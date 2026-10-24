@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 9): cyca and cycb import each other.
+import { b } from '../cycb/index';
+export const a = b;

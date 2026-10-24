@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 13): require('process').
+const e = require('process').env;
+export const v = e.X;

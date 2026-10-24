@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 13): destructuring.
+const { env } = process;
+export const v = env.X;

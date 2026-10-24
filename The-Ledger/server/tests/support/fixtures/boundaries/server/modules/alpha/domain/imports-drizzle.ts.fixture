@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 3): domain imports a package.
+import { sql } from 'drizzle-orm';
+export const s = sql;

@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 3): domain imports a Node built-in.
+import { randomUUID } from 'node:crypto';
+export const id = randomUUID;

@@ -1,0 +1,6 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// CONTROL (rules 1a, 11): test files may import testing/ and the system surface.
+import { rebuildTestDatabase } from '../../platform/testing/index';
+import { createSystemContext } from '../../platform/system/index';
+rebuildTestDatabase();
+createSystemContext();

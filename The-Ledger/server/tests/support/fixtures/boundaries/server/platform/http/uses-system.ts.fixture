@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// CONTROL (rule 11): platform code may import the system surface.
+import { createSystemContext } from '../system/index';
+export const c = createSystemContext();

@@ -1,0 +1,8 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// CONTROL (rule 13): an entry point that only exits and handles signals is not flagged.
+// CONTROL (rules 8, 11): entry points may import the registry and the system surface.
+import { modules } from './modules/registry';
+import { createSystemContext } from './platform/system/index';
+process.on('SIGTERM', () => process.exit(0));
+if (modules.length > 100) process.exit(1);
+export const c = createSystemContext;

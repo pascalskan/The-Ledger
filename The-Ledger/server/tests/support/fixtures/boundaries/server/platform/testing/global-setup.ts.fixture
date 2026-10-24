@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// CONTROL (rule 1a): files in testing/ may import each other.
+import { rebuildTestDatabase } from './index';
+rebuildTestDatabase();

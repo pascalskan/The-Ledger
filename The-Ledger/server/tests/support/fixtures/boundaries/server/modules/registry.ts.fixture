@@ -1,0 +1,5 @@
+// G0-40 fixture (planted file; never compiled, never run).
+import { alpha } from './alpha/index';
+import { beta } from './beta/index';
+import { delta } from './delta/index';
+export const modules = [alpha, beta, delta];

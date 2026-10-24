@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 13): import of node:process.
+import { env } from 'node:process';
+export const v = env.X;

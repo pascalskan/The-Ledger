@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 2): another module's application/.
+import { thing } from '../../beta/application/thing';
+export const t = thing;

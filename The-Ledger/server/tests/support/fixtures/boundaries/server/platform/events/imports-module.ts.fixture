@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 8): platform imports a module.
+import { beta } from '../../modules/beta/index';
+export const b = beta;

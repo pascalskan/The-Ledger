@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 13): entry point reads process.env.
+import { modules } from './modules/registry';
+export const v = [process.env.PORT, modules];
