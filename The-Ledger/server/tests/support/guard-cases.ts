@@ -158,18 +158,25 @@ const injectedOwner = (extra: Record<string, string | undefined>, label: string)
  * rules applies to an ambiguous shape, the case lists every acceptable value; the test requires one of them.
  */
 export const GUARD_CASES: readonly GuardCase[] = Object.freeze([
+  // Loose on `variable`: spec 9.10 does not fix the order in which the three test URLs are checked.
   refused('G0-39(a)', 'database ledger_dev', '9.10', want(['database-name'], ALL_TEST_URLS), (s) => setAllDb(s, 'ledger_dev')),
+  // Loose on `variable`: spec 9.10 does not fix the order in which the three test URLs are checked.
   refused('G0-39(b)', 'database ledger_test_backup (suffix, not "_test")', '9.10', want(['database-name'], ALL_TEST_URLS), (s) => setAllDb(s, 'ledger_test_backup')),
+  // Loose on `variable`: spec 9.10 does not fix the order in which the three test URLs are checked.
   refused('G0-39(c)', 'database ledger_TEST (case-sensitive)', '9.10; 4.6', want(['database-name'], ALL_TEST_URLS), (s) => setAllDb(s, 'ledger_TEST')),
   refused('G0-39(d1)', 'a test URL is missing (worker)', '9.10; 4.6 "missing or empty"', want(['missing'], [V.worker]), (_s, extra) => { extra[V.worker] = undefined; }),
   refused('G0-39(d2)', 'a test URL is empty (worker)', '9.10; 4.6 "missing or empty"', want(['missing'], [V.worker]), (_s, extra) => { extra[V.worker] = ''; }),
+  // Loose on `variable`: spec 9.10 does not say which of the differing URLs is the one reported.
   refused('G0-39(e)', 'the three URLs name different databases (all end in _test)', '9.10; 4.6', want(['differing-databases'], ALL_TEST_URLS), (s) => setDb(s, 'worker', 'other_test')),
+  // Loose on `variable`: spec 4.6 does not say whether the runtime URL or the test URL is named.
   refused('G0-39(f1)', 'test database equals the database in LEDGER_APP_DATABASE_URL', '9.10; 4.6', want(['matches-non-test-database'], ['LEDGER_APP_DATABASE_URL', V.app]), (_s, extra) => {
     extra.LEDGER_APP_DATABASE_URL = url({ user: 'ledger_app', password: placeholder('f1-runtime'), path: '/ledger_test' });
   }),
+  // Loose on `variable`: spec 4.6 does not say whether the runtime URL or the test URL is named.
   refused('G0-39(f2)', 'test database equals the database in LEDGER_WORKER_DATABASE_URL', '4.6', want(['matches-non-test-database'], ['LEDGER_WORKER_DATABASE_URL', V.worker]), (_s, extra) => {
     extra.LEDGER_WORKER_DATABASE_URL = url({ user: 'ledger_worker', password: placeholder('f2-runtime'), path: '/ledger_test' });
   }),
+  // Loose on `variable`: spec 4.6 does not say whether the runtime URL or the test URL is named.
   refused('G0-39(f3)', 'test database equals the database in LEDGER_MIGRATION_DATABASE_URL', '4.6', want(['matches-non-test-database'], ['LEDGER_MIGRATION_DATABASE_URL', V.owner]), (_s, extra) => {
     extra.LEDGER_MIGRATION_DATABASE_URL = url({ user: 'postgres', password: placeholder('f3-runtime'), path: '/ledger_test' });
   }),
@@ -178,8 +185,8 @@ export const GUARD_CASES: readonly GuardCase[] = Object.freeze([
   refused('G0-39(i)', 'a socket URL', '9.10; 4.6', want(['invalid-url'], [V.app]), (s) => {
     s.app = { ...s.app, host: '%2Fvar%2Frun%2Fpostgresql', port: null, query: '' };
   }),
-  // 4.6 lists "a socket URL or an empty database path" with the URL-shape rules, and lists a missing
-  // database under "incomplete" too: either rule is acceptable for an empty path.
+  // Loose on `rule`: spec 4.6 lists an empty database path with the URL-shape rules and a missing database
+  // under "incomplete" too, so spec 9.10 does not fix which rule reports it.
   refused('G0-39(j)', 'an empty database path', '9.10; 4.6', want(['invalid-url', 'incomplete'], [V.app]), (s) => { s.app = { ...s.app, path: '/' }; }),
   refused('G0-39(k)', 'a mysql:// URL', '9.10; 4.6 "only postgres: and postgresql:"', want(['invalid-url'], [V.app]), (s) => { s.app = { ...s.app, scheme: 'mysql', port: 3306 }; }),
   refused('G0-39(l)', '/ledger_test?options=-c%20search_path%3Dx (session settings in the query)', '9.10; 4.6 query allowlist', want(['invalid-url'], [V.app]), (s) => setQuery(s, '?options=-c%20search_path%3Dx')),
@@ -193,9 +200,8 @@ export const GUARD_CASES: readonly GuardCase[] = Object.freeze([
     s.app = { ...s.app, user: undefined };
     injectedOwner(extra, 'o2-pg');
   }),
-  // (p): the injected DATABASE_URL (Replit's development database) names the test database. The spec words the
-  // rule as "the database named by the injected DATABASE_URL or PGDATABASE (heliumdb)"; the interface has both a
-  // heliumdb and a matches-non-test-database rule, and the spec does not say which one reports this case.
+  // (p) is loose on `rule`: spec 4.6 words it "the database named by the injected DATABASE_URL or PGDATABASE
+  // (heliumdb)" and does not fix whether that is the heliumdb or the matches-non-test-database rule.
   refused('G0-39(p1)', 'DATABASE_URL names ledger_test (as if the Replit development database were the test database)', '9.10; 4.6; RP-01', want(['heliumdb', 'matches-non-test-database'], ['DATABASE_URL']), (_s, extra) => {
     extra.DATABASE_URL = url({ user: 'postgres', password: placeholder('p1-injected'), path: '/ledger_test' });
   }),
