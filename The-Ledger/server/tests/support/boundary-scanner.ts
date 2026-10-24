@@ -50,7 +50,16 @@ export interface ScanStats {
 export interface ScanResult {
   readonly violations: readonly Violation[];
   readonly stats: ScanStats;
+  /** Logical paths of every source and migration file that was read (so a test can prove a file was reached). */
+  readonly scannedFiles: readonly string[];
 }
+
+/**
+ * When one construct breaks more than one rule, only the first rule in this
+ * list is reported (PM ruling on d39cac8). Specific rules come before the
+ * general ones they overlap: 11 before 1, 10 before 13, 1a before 1.
+ */
+export const RULE_PRECEDENCE: readonly RuleId[] = ['12', '11', '1a', '10', '8', '6', '5', '4', '3', '2', '9', '1', '13'];
 
 export interface SourceInput {
   /** Logical path relative to the app root, e.g. `server/modules/alpha/index.ts`. */
@@ -311,7 +320,11 @@ export function analyseSources(
   }
 
   violations.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.rule.localeCompare(b.rule));
-  return { violations, stats: { sourceFiles: parsed.length, migrationFiles: migrations.length, importEdges } };
+  return {
+    violations,
+    stats: { sourceFiles: parsed.length, migrationFiles: migrations.length, importEdges },
+    scannedFiles: [...sources.map((s) => s.path), ...migrations.map((m) => m.path)].sort(),
+  };
 }
 
 const isPortImpl = (target: string): boolean => /^server\/modules\/[^/]+\/application\/ports\/[^/]+\.impl$/.test(target);
@@ -368,7 +381,7 @@ function classifyImport(
   // Rule 8 — platform never imports modules; only the entry points import the registry.
   if (local && local.startsWith('server/modules/')) {
     if (where.inPlatform) return { rule: '8', message: `rule 8: server/platform imports a module (${local})` };
-    if ((local === 'server/modules/registry' || local.startsWith('server/modules/registry/')) && !ENTRY_POINTS.has(path) && !f.test && !mod) {
+    if ((local === 'server/modules/registry' || local.startsWith('server/modules/registry/')) && !ENTRY_POINTS.has(path) && !f.test) {
       return { rule: '8', message: 'rule 8: only server/index.ts and server/worker.ts import server/modules/registry' };
     }
   }

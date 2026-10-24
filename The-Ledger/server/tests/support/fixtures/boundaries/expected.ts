@@ -7,7 +7,14 @@
  * that flags too much fails as surely as one that flags too little.
  *
  * Paths are relative to the fixture root and have no `.fixture` suffix.
+ *
+ * One violation is reported per construct, the most specific rule first
+ * (PM ruling on d39cac8): 12, 11, 1a, 10, 8, 6, 5, 4, 3, 2, 9, 1, 13. So a
+ * module importing `platform/system` is rule 11 and not also rule 1, and a
+ * module reading `process.env` is rule 10 and not also rule 13. The gate file
+ * asserts this order against the scanner's `RULE_PRECEDENCE`.
  */
+export const EXPECTED_RULE_PRECEDENCE: readonly string[] = ['12', '11', '1a', '10', '8', '6', '5', '4', '3', '2', '9', '1', '13'];
 export interface ExpectedViolation {
   readonly file: string;
   readonly rule: string;
@@ -38,6 +45,9 @@ export const EXPECTED_VIOLATIONS: readonly ExpectedViolation[] = [
   // Rules 8 and 9
   m('server/platform/events/imports-module.ts', '8'),
   m('server/static.ts', '8'),
+  // A module file importing the registry: not rule 2 (the registry is not inside a module) and not
+  // rule 9 (no cycle), so rule 8 is what catches it.
+  m('server/modules/alpha/application/imports-registry.ts', '8'),
   m('server/modules/cyca/index.ts', '9'),
   m('server/modules/cycb/index.ts', '9'),
   // Rule 10
