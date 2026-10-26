@@ -1,0 +1,263 @@
+/**
+ * The test app and worker builders (spec 9.1: "Test app and worker builders").
+ *
+ * One `Harness` per gate file: real pools on the test database (owner, `ledger_app`, `ledger_worker`, through
+ * `createTestPools()`), the in-memory log capture, the probe kit, this process's key material, and builders for
+ * - the full-mode API app (`buildApp`), with the probe modules registered, on a pool of your choice;
+ * - an outbox worker (`createTestWorker`), on its OWN `ledger_worker` pool (max 2, as in production), with
+ *   test-sized backoff and the test-only hooks. A worker is never reused after `stop()`.
+ *
+ * Everything the harness opens is closed by `close()`; call it in `afterAll`, so a gate file leaves no open
+ * handle behind.
+ *
+ * Nothing here changes platform code or reads the environment directly: configuration comes from `apiEnv()`
+ * (test-env.ts) through the platform's own `loadApiConfig`.
+ */
+import type { Express } from 'express';
+import type { Logger } from 'pino';
+import type pg from 'pg';
+import type { ApiConfig, FullApiConfig, OutboxSettings } from '../../platform/config/index.ts';
+import {
+  buildRegistries,
+  createExecutionContext,
+  createLogger,
+  createOutboxWorker,
+  createRuntimePool,
+  createApiApp,
+  createTestPools,
+  importAuthKeys,
+  loadApiConfig,
+  testDatabase,
+  toCompanyId,
+  type AuthKeys,
+  type DbPool,
+  type ExecutionContext,
+  type ModuleRegistration,
+  type OutboxWorker,
+  type OutboxWorkerHooks,
+  type Registries,
+  type TestPools,
+  type UnitOfWork,
+} from '../../platform/testing/index.ts';
+import { gateIds, type GateIds } from './ids.ts';
+import { gateKeys, type GateKeys, type PlatformRole } from './keys.ts';
+import { createLogCapture, type LogCapture } from './log-capture.ts';
+import { createProbeKit, type ProbeKit } from './probe-modules.ts';
+import { ensureGateFixtures } from './gate-fixtures.ts';
+import { apiEnv } from './test-env.ts';
+
+/** Test-sized outbox settings (spec 4.5: "All are configurable, so tests run in milliseconds"). */
+export const TEST_OUTBOX: OutboxSettings = Object.freeze({
+  maxAttempts: 5,
+  baseBackoffMs: 20,
+  pollIntervalMs: 10,
+  batchSize: 10,
+  staleLockMs: 300_000,
+});
+
+export interface BuiltApp {
+  readonly app: Express;
+  readonly config: ApiConfig;
+  /** Undefined in frontend-only mode. */
+  readonly registries: Registries | undefined;
+  readonly logger: Logger;
+}
+
+export interface BuildAppOptions {
+  /** The environment object the loader reads. Default: `apiEnv()` (full mode, this run's keys, the test database). */
+  readonly env?: Record<string, string | undefined>;
+  /** The pool the API uses. Default: the harness's `ledger_app` pool. */
+  readonly db?: DbPool;
+  /** The modules to register. Default: the probe kit's three modules. */
+  readonly modules?: readonly ModuleRegistration[];
+  /** Default: a `debug` logger writing to the harness log capture. */
+  readonly logger?: Logger;
+}
+
+export interface TestWorker {
+  readonly worker: OutboxWorker;
+  readonly registries: Registries;
+  readonly pool: DbPool;
+  readonly instanceId: string;
+  /** Stops the loop and closes this worker's pool. The worker must not be used afterwards. */
+  stop(): Promise<void>;
+}
+
+export interface CreateTestWorkerOptions {
+  readonly modules?: readonly ModuleRegistration[];
+  readonly settings?: Partial<OutboxSettings>;
+  readonly hooks?: OutboxWorkerHooks;
+  readonly instanceId?: string;
+  /** Default: a new `ledger_worker` pool of this worker's own. */
+  readonly pool?: DbPool;
+}
+
+export interface Harness {
+  readonly ids: GateIds;
+  readonly keys: GateKeys;
+  readonly logs: LogCapture;
+  readonly kit: ProbeKit;
+  readonly pools: TestPools;
+  readonly auth: AuthKeys;
+  /** The API logger: service `api`, level `debug`, into `logs`. */
+  readonly logger: Logger;
+  /** Builds the full-mode API app. Called once at creation with the defaults; call again for variations. */
+  buildApp(options?: BuildAppOptions): Promise<BuiltApp>;
+  /** The default app (`buildApp()` with no options). */
+  readonly api: BuiltApp;
+  createTestWorker(options?: CreateTestWorkerOptions): Promise<TestWorker>;
+  /** `ensureGateFixtures` through the owner pool. Call in each gate file's `beforeAll`. */
+  fixtures(): Promise<void>;
+  /** A genuine user context (default: company A, user U1, role `pm`). */
+  userContext(options?: { role?: PlatformRole; companyId?: string; userId?: string }): ExecutionContext;
+  /** Runs `work` in a unit bound to `module`, on the default app's runner (ledger_app). */
+  run<T>(module: string, context: ExecutionContext, work: (uow: UnitOfWork) => Promise<T>): Promise<T>;
+  /** Runs SQL as the owner (setup, assertions, simulated failures). */
+  ownerQuery<R extends pg.QueryResultRow = pg.QueryResultRow>(text: string, values?: unknown[]): Promise<pg.QueryResult<R>>;
+  /** Closes every worker, the pools and anything else the harness opened. */
+  close(): Promise<void>;
+}
+
+export async function createHarness(options: { modules?: readonly ModuleRegistration[]; kit?: ProbeKit } = {}): Promise<Harness> {
+  const ids = gateIds();
+  const keys = gateKeys();
+  const logs = createLogCapture();
+  const kit = options.kit ?? createProbeKit();
+  const logger = createLogger({ service: 'api', level: 'debug', destination: logs.destination });
+  const pools = createTestPools({ logger });
+  const workers: TestWorker[] = [];
+
+  const loadFull = (env: Record<string, string | undefined>): FullApiConfig => {
+    const config = loadApiConfig(env, { loadDotEnv: false });
+    if (config.mode !== 'full') throw new Error('the harness env did not produce a full-mode configuration');
+    return config;
+  };
+  const auth = await importAuthKeys(loadFull(apiEnv()));
+
+  async function buildApp(appOptions: BuildAppOptions = {}): Promise<BuiltApp> {
+    const env = appOptions.env ?? apiEnv();
+    const config = loadApiConfig(env, { loadDotEnv: false });
+    const appLogger = appOptions.logger ?? logger;
+    if (config.mode !== 'full') {
+      return { app: createApiApp({ config, logger: appLogger }), config, registries: undefined, logger: appLogger };
+    }
+    const db = appOptions.db ?? pools.app;
+    const registries = buildRegistries({
+      modules: appOptions.modules ?? options.modules ?? kit.modules,
+      process: 'api',
+      pool: db,
+      logger: appLogger,
+      nodeEnv: config.nodeEnv,
+    });
+    const app = createApiApp({ config, logger: appLogger, db, auth: await importAuthKeys(config), registries });
+    return { app, config, registries, logger: appLogger };
+  }
+
+  const api = await buildApp();
+
+  async function createTestWorker(workerOptions: CreateTestWorkerOptions = {}): Promise<TestWorker> {
+    const workerLogger = createLogger({ service: 'worker', level: 'debug', destination: logs.destination });
+    const pool =
+      workerOptions.pool ??
+      createRuntimePool({
+        settings: testDatabase().worker,
+        logger: workerLogger,
+        expectedRole: 'ledger_worker',
+        max: 2,
+      });
+    const registries = buildRegistries({
+      modules: workerOptions.modules ?? options.modules ?? kit.modules,
+      process: 'worker',
+      pool,
+      logger: workerLogger,
+      nodeEnv: 'test',
+    });
+    const worker = createOutboxWorker(
+      {
+        pool,
+        runner: registries.runner,
+        subscribers: registries.subscribers,
+        settings: { ...TEST_OUTBOX, ...(workerOptions.settings ?? {}) },
+        logger: workerLogger,
+        ...(workerOptions.instanceId === undefined ? {} : { instanceId: workerOptions.instanceId }),
+      },
+      workerOptions.hooks,
+    );
+    const handle: TestWorker = {
+      worker,
+      registries,
+      pool,
+      instanceId: worker.instanceId,
+      async stop() {
+        await worker.stop();
+        if (workerOptions.pool === undefined) await pool.end();
+      },
+    };
+    workers.push(handle);
+    return handle;
+  }
+
+  return {
+    ids,
+    keys,
+    logs,
+    kit,
+    pools,
+    auth,
+    logger,
+    buildApp,
+    api,
+    createTestWorker,
+    async fixtures() {
+      await pools.owner.withClient((client) => ensureGateFixtures(client));
+    },
+    userContext(contextOptions = {}) {
+      return createExecutionContext({
+        companyId: toCompanyId(contextOptions.companyId ?? ids.companyA),
+        actor: { kind: 'user', userId: contextOptions.userId ?? ids.userU1, role: contextOptions.role ?? 'pm' },
+      });
+    },
+    run(module, context, work) {
+      if (api.registries === undefined) throw new Error('the default app has no registries');
+      return api.registries.runner.run(module, context, work);
+    },
+    ownerQuery<R extends pg.QueryResultRow = pg.QueryResultRow>(text: string, values?: unknown[]) {
+      return pools.owner.withClient((client) => client.query<R>(text, values));
+    },
+    async close() {
+      for (const w of workers.splice(0)) await w.stop().catch(() => undefined);
+      await pools.end();
+    },
+  };
+}
+
+/**
+ * A pool wrapper that records every statement text sent on its clients (spec G0-07(c), G0-08: "checked with a
+ * statement log on the client", "a statement counter"). The wrapped pool still runs the role check; the
+ * recording starts when the caller's function gets the client, so the check itself is not in the log.
+ */
+export function recordStatements(pool: DbPool): { pool: DbPool; statements: string[]; clear(): void } {
+  const statements: string[] = [];
+  const recording: DbPool = {
+    role: pool.role,
+    end: () => pool.end(),
+    withClient: (fn) =>
+      pool.withClient((client) => {
+        const proxy = new Proxy(client, {
+          get(target, property, receiver) {
+            if (property === 'query') {
+              return (...args: unknown[]) => {
+                const first = args[0];
+                statements.push(typeof first === 'string' ? first : String((first as { text?: unknown })?.text ?? ''));
+                return (target.query as (...a: unknown[]) => unknown)(...args);
+              };
+            }
+            const value = Reflect.get(target, property, receiver) as unknown;
+            return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+          },
+        });
+        return fn(proxy);
+      }),
+  };
+  return { pool: recording, statements, clear: () => void (statements.length = 0) };
+}

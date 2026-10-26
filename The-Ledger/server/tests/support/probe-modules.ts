@@ -1,0 +1,178 @@
+/**
+ * Probe module registrations (spec 9.1: "probe routes in namespaces /__probe, /__alpha, /__beta; probe
+ * subscribers; ... catalogue entries gate_test_probe and gate_test_job_probe (jobRequired) for audit, and
+ * GateProbeRecorded and GateJobProbeRecorded (jobRequired) for events").
+ *
+ * Three modules, registered only in tests:
+ *
+ *   gate_probe  owns /__probe on both surfaces: the routes the token, logging and routing tests call.
+ *   gate_alpha  owns /__alpha and the public route POST /__alpha/login (G0-48); owns the audit type
+ *               gate_test_probe and the event GateProbeRecorded (G0-50); registers the probe subscribers
+ *               gate_alpha.one and gate_alpha.two, whose behaviour each test sets with `kit.on(...)`.
+ *   gate_beta   owns /__beta; owns gate_test_job_probe and GateJobProbeRecorded, both jobRequired (G0-50).
+ *
+ * The `__` namespace prefix is accepted by the platform only under Vitest (PM note on the platform review).
+ * The kit keeps what the routes and subscribers saw (handler runs, subscriber calls), so a test can assert that
+ * a handler never ran, or ran exactly once. A kit is shared by the API app and the worker of one test file.
+ */
+import { setTimeout as delay } from 'node:timers/promises';
+import { Router, type Request, type Response } from 'express';
+import type { EventEnvelope, ExecutionContext, ModuleDeps, ModuleRegistration, UnitOfWork } from '../../platform/testing/index.ts';
+
+export const PROBE_MODULES = Object.freeze({ probe: 'gate_probe', alpha: 'gate_alpha', beta: 'gate_beta' });
+export const PROBE_SUBSCRIBERS = Object.freeze({ one: 'gate_alpha.one', two: 'gate_alpha.two' });
+export const PROBE_AUDIT_TYPES = Object.freeze({ plain: 'gate_test_probe', job: 'gate_test_job_probe' });
+export const PROBE_EVENT_TYPES = Object.freeze({ plain: 'GateProbeRecorded', job: 'GateJobProbeRecorded' });
+
+export type SubscriberHandler = (event: EventEnvelope, uow: UnitOfWork) => Promise<void> | void;
+export type SubscriberShortName = 'one' | 'two';
+
+export interface SubscriberCall {
+  readonly subscriber: string;
+  readonly event: EventEnvelope;
+  readonly context: ExecutionContext;
+}
+
+export interface ProbeKit {
+  /** The three modules, in registration order. */
+  readonly modules: ModuleRegistration[];
+  /** Every call a probe subscriber received, in order. */
+  readonly calls: SubscriberCall[];
+  /** How many times each probe route handler ran (e.g. `context`, `echo`, `alpha-login`, `beta-x`). */
+  readonly handlerRuns: Map<string, number>;
+  /** Sets what subscriber `one` or `two` does after its call is recorded. Default: nothing. */
+  on(subscriber: SubscriberShortName, handler: SubscriberHandler): void;
+  /** Forgets calls and handler runs, and resets every subscriber to its default. */
+  reset(): void;
+  runs(name: string): number;
+  callsOf(subscriber: string): SubscriberCall[];
+}
+
+/** The JSON a context route returns: everything module code can see of a context. */
+export function describeContext(context: ExecutionContext): Record<string, unknown> {
+  return {
+    companyId: context.companyId,
+    actor: context.actor,
+    causation: context.causation,
+    ...(context.requestId === undefined ? {} : { requestId: context.requestId }),
+  };
+}
+
+export function createProbeKit(): ProbeKit {
+  const calls: SubscriberCall[] = [];
+  const handlerRuns = new Map<string, number>();
+  const handlers = new Map<SubscriberShortName, SubscriberHandler>();
+  const ran = (name: string): void => {
+    handlerRuns.set(name, (handlerRuns.get(name) ?? 0) + 1);
+  };
+
+  const contextRoute = (deps: ModuleDeps) => (req: Request, res: Response): void => {
+    ran('context');
+    res.json(describeContext(deps.contextOf(req)));
+  };
+
+  const probeRouter = (deps: ModuleDeps): Router => {
+    const router = Router();
+    router.get('/context', contextRoute(deps));
+    // G0-48(e): the context is read after the request's async scope has been left, through contextOf(req) only.
+    router.get('/deferred-context', async (req, res) => {
+      ran('deferred-context');
+      await delay(0);
+      res.json(describeContext(deps.contextOf(req)));
+    });
+    router.post('/echo', (req, res) => {
+      ran('echo');
+      res.json(req.body ?? null);
+    });
+    return router;
+  };
+
+  const alphaRouter = (): Router => {
+    const router = Router();
+    // Router-level middleware: must never run on another module's paths (G0-48(a)).
+    router.use((_req, res, next) => {
+      res.setHeader('X-Alpha', '1');
+      next();
+    });
+    router.get('/ping', (_req, res) => {
+      ran('alpha-ping');
+      res.json({ alpha: true });
+    });
+    return router;
+  };
+
+  const betaRouter = (): Router => {
+    const router = Router();
+    router.get('/x', (_req, res) => {
+      ran('beta-x');
+      res.json({ beta: true });
+    });
+    return router;
+  };
+
+  const subscriber = (short: SubscriberShortName) => ({
+    name: PROBE_SUBSCRIBERS[short],
+    eventTypes: [PROBE_EVENT_TYPES.plain] as readonly string[],
+    async handle(event: EventEnvelope, uow: UnitOfWork): Promise<void> {
+      calls.push({ subscriber: PROBE_SUBSCRIBERS[short], event, context: uow.context });
+      await handlers.get(short)?.(event, uow);
+    },
+  });
+
+  const modules: ModuleRegistration[] = [
+    {
+      name: PROBE_MODULES.probe,
+      apiRouters: { '/__probe': probeRouter },
+      portalRouters: { '/__probe': (deps) => {
+        const router = Router();
+        router.get('/context', contextRoute(deps));
+        return router;
+      } },
+    },
+    {
+      name: PROBE_MODULES.alpha,
+      apiRouters: { '/__alpha': alphaRouter },
+      publicRoutes: [
+        {
+          surface: 'api',
+          method: 'POST',
+          path: '/__alpha/login',
+          handler: (deps) => (req, res) => {
+            ran('alpha-login');
+            // G0-48(d): the public handler asks for a context it cannot have.
+            if (req.query.mode === 'context') {
+              res.json(describeContext(deps.contextOf(req)));
+              return;
+            }
+            res.json({ public: true });
+          },
+        },
+      ],
+      auditEntryTypes: [{ type: PROBE_AUDIT_TYPES.plain, jobRequired: false }],
+      producesEvents: [{ type: PROBE_EVENT_TYPES.plain, jobRequired: false }],
+      subscribers: () => [subscriber('one'), subscriber('two')],
+    },
+    {
+      name: PROBE_MODULES.beta,
+      apiRouters: { '/__beta': betaRouter },
+      auditEntryTypes: [{ type: PROBE_AUDIT_TYPES.job, jobRequired: true }],
+      producesEvents: [{ type: PROBE_EVENT_TYPES.job, jobRequired: true }],
+    },
+  ];
+
+  return {
+    modules,
+    calls,
+    handlerRuns,
+    on: (short, handler) => {
+      handlers.set(short, handler);
+    },
+    reset: () => {
+      calls.length = 0;
+      handlerRuns.clear();
+      handlers.clear();
+    },
+    runs: (name) => handlerRuns.get(name) ?? 0,
+    callsOf: (name) => calls.filter((c) => c.subscriber === name),
+  };
+}

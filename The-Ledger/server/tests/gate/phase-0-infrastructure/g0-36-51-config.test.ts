@@ -270,6 +270,8 @@ describe('G0-51 case data and the fallback control (section 9.11)', () => {
     expect(seen.user).not.toBe('ledger_app'); // not the role any runtime URL names
   });
 
+  // Expected: node-postgres prints a one-line "pgpass support is deprecated" warning here. The password-file fallback is
+  // exactly what this control proves real, so the warning is kept (PM ruling).
   it('G0-51(e2): control - the password FILE fallback is real too (PGUSER and PGPASSFILE only, no PGPASSWORD)', async () => {
     const o = owner();
     const escape = (v: string): string => v.replace(/\\/g, '\\\\').replace(/:/g, '\\:');
