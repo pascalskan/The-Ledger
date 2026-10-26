@@ -56,6 +56,7 @@ export interface OutboxRowView {
   actor_id: string | null;
   source_module: string;
   job_id: string | null;
+  occurred_at: Date;
 }
 
 export async function outboxRow(h: Harness, eventId: string): Promise<OutboxRowView | undefined> {

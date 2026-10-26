@@ -314,12 +314,15 @@ describe('G0-28 worker logs carry no payloads', () => {
     });
     expect(calls).toBe(2);
     expect((await h.ownerQuery(`SELECT status FROM intelligence.event_outbox WHERE event_id = $1`, [eventId])).rows).toEqual([{ status: 'delivered' }]);
-    const failed = h.logs.withMessage('Subscriber failed').filter((l) => l.eventId === eventId);
-    expect(failed).toHaveLength(1);
-    expect(failed[0]).toMatchObject({ eventId, eventType: 'GateProbeRecorded', companyId: h.ids.companyA, subscriber: 'gate_alpha.one', attempt: 1 });
-    const retry = h.logs.withMessage('Event delivery failed; it will be retried').filter((l) => l.eventId === eventId);
-    expect(retry).toHaveLength(1);
-    expect(retry[0]).toMatchObject({ eventId, eventType: 'GateProbeRecorded', companyId: h.ids.companyA, attempt: 1 });
+    // Primary: two WARN lines about the event (the subscriber's failure and the scheduled retry), no ERROR line, every
+    // one naming the event, its type and the company; the failure line also names the subscriber and the attempt.
+    const warn = h.logs.lines().filter((l) => l.eventId === eventId && l.level === 'WARN');
+    expect(warn).toHaveLength(2);
+    expect(h.logs.lines().filter((l) => l.eventId === eventId && l.level === 'ERROR')).toEqual([]);
+    for (const line of warn) expect(line).toMatchObject({ eventId, eventType: 'GateProbeRecorded', companyId: h.ids.companyA, attempt: 1 });
+    expect(warn.filter((l) => l.subscriber === 'gate_alpha.one')).toHaveLength(1);
+    // Secondary: the wording.
+    expect(warn.map((l) => l.message).sort()).toEqual(['Event delivery failed; it will be retried', 'Subscriber failed']);
     expect(h.logs.leaks([m]), 'the payload marker was logged').toEqual([]);
   });
 });

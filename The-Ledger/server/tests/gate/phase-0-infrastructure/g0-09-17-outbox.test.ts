@@ -17,7 +17,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AuditWriteFailedError } from '../../../platform/errors/platform-errors.ts';
 import type { EventEnvelope, UnitOfWork } from '../../../platform/testing/index.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
-import { Latch, bounded } from '../../support/latch.ts';
+import { Latch, bounded, pollUntil } from '../../support/latch.ts';
 import {
   commitEvent,
   dbClock,
@@ -159,9 +159,19 @@ describe('G0-11 delivery happy path, tenant context and envelope', () => {
       source_module: ALPHA,
       company_id: h.ids.companyA,
       actor_id: h.ids.userU1,
+      source_object_type: 'probe',
       source_object_id: id,
+      job_id: null,
       payload: { n: 11, label: 'envelope' },
     });
+    // The log row matches the envelope (and the outbox row) on the time, the version and the source fields too.
+    const envelope = callsFor(ONE, eventId)[0]!.event;
+    expect((log[0]!.occurred_at as Date).toISOString()).toBe(envelope.occurredAt);
+    expect(row!.occurred_at.toISOString()).toBe(envelope.occurredAt);
+    expect(log[0]!.event_version).toBe(envelope.eventVersion);
+    expect(log[0]!.source_object_type).toBe(envelope.sourceObjectType);
+    expect(log[0]!.job_id).toBeNull();
+    expect(envelope.jobId).toBeNull();
   });
 });
 
@@ -209,14 +219,39 @@ describe('G0-12 a redelivered event is handled once by an idempotent subscriber 
 });
 
 describe('G0-13 claim exclusivity', () => {
-  it('G0-13: 30 events, two workers running concurrently on separate pools -> every event delivered, each subscriber called once per event', async () => {
+  it('G0-13: 30 events, two workers running concurrently on separate pools -> every event delivered once, and BOTH workers claimed rows', async () => {
     const ids: string[] = [];
     for (let i = 0; i < 30; i++) ids.push((await commitEvent(h, { payload: { i } })).eventId);
-    const w1 = await h.createTestWorker({ instanceId: `gate-w1-${randomUUID().slice(0, 8)}` });
-    const w2 = await h.createTestWorker({ instanceId: `gate-w2-${randomUUID().slice(0, 8)}` });
+    const claimedBy = new Map<string, string>(); // event ID -> the worker that held it (locked_by of the claimed row)
+    const hooks = {
+      afterSubscriber(row: { event_id: string; locked_by?: string | null }): void {
+        if (row.locked_by) claimedBy.set(row.event_id, row.locked_by);
+      },
+    };
+    const w1 = await h.createTestWorker({ instanceId: `gate-w1-${randomUUID().slice(0, 8)}`, hooks });
+    const w2 = await h.createTestWorker({ instanceId: `gate-w2-${randomUUID().slice(0, 8)}`, hooks });
+    // The first subscriber call waits (latch-like, bounded) until BOTH workers hold claimed rows, so the claims
+    // genuinely overlap and the test cannot pass with one worker doing everything.
+    let first = true;
+    h.kit.on('one', async () => {
+      if (!first) return;
+      first = false;
+      await pollUntil(
+        async () => {
+          const r = await h.ownerQuery<{ n: string }>(`SELECT count(DISTINCT locked_by) AS n FROM intelligence.event_outbox WHERE status = 'processing' AND locked_by = ANY($1)`, [[w1.instanceId, w2.instanceId]]);
+          return Number(r.rows[0]!.n) === 2;
+        },
+        { label: 'both workers holding claimed rows' },
+      );
+    });
     const claimed = await runUntilIdle([w1, w2], h, ids);
     // No event was claimed twice: the claims across both workers add up to exactly the events.
     expect(claimed).toBe(30);
+    // Both workers did claim: two distinct lock holders, each with rows, together covering every event.
+    const holders = new Map<string, number>();
+    for (const holder of claimedBy.values()) holders.set(holder, (holders.get(holder) ?? 0) + 1);
+    expect([...holders.keys()].sort(), 'only one worker claimed rows').toEqual([w1.instanceId, w2.instanceId].sort());
+    expect([...holders.values()].reduce((a, b) => a + b, 0)).toBe(30);
     for (const eventId of ids) {
       expect(callsFor(ONE, eventId), eventId).toHaveLength(1);
       expect(callsFor(TWO, eventId), eventId).toHaveLength(1);
@@ -262,9 +297,13 @@ describe('G0-14 fencing after stale-lock recovery', () => {
     expect(await eventLogRows(h, eventId)).toHaveLength(1);
     expect(await outboxRow(h, eventId)).toMatchObject({ status: 'delivered', retry_count: 1, locked_by: null });
     // W1 learned it lost the claim (LockLostError) and recorded no failure, delivery or event_log row.
-    const lost = h.logs.withMessage('Claim lost during delivery; stopping this event').filter((l) => l.eventId === eventId);
-    expect(lost).toHaveLength(1);
-    expect(h.logs.withMessage('Event delivery failed; it will be retried').filter((l) => l.eventId === eventId)).toEqual([]);
+    // Primary: levels, event ID and counts. About this event there are exactly two WARN lines (W2's stale-lock
+    // recovery and W1's lost claim), no ERROR line, and no failure line from W1 (a second counted attempt).
+    const aboutEvent = h.logs.lines().filter((l) => l.eventId === eventId);
+    expect(aboutEvent.filter((l) => l.level === 'WARN')).toHaveLength(2);
+    expect(aboutEvent.filter((l) => l.level === 'ERROR')).toEqual([]);
+    // Secondary: the wording.
+    expect(aboutEvent.filter((l) => l.level === 'WARN').map((l) => l.message).sort()).toEqual(['Claim lost during delivery; stopping this event', 'Recovered a stale lock']);
     expect(callsFor(ONE, eventId)).toHaveLength(2); // W1 (held, then fenced) and W2
   });
 
@@ -338,7 +377,11 @@ describe('G0-14 fencing after stale-lock recovery', () => {
     );
     expect(await eventLogRows(h, eventId), 'a finish without the locked_by guard wrote an event_log row').toEqual([]);
     expect(await outboxRow(h, eventId)).toMatchObject({ status: 'processing', locked_by: 'other' });
-    expect(h.logs.withMessage('Claim lost before the event was finished; not counted as an attempt').filter((l) => l.eventId === eventId)).toHaveLength(1);
+    // Primary: one WARN line about this event and no ERROR line. Secondary: the wording.
+    const aboutEvent = h.logs.lines().filter((l) => l.eventId === eventId);
+    expect(aboutEvent.filter((l) => l.level === 'WARN')).toHaveLength(1);
+    expect(aboutEvent.filter((l) => l.level === 'ERROR')).toEqual([]);
+    expect(aboutEvent.find((l) => l.level === 'WARN')!.message).toMatch(/Claim lost before the event was finished/);
   });
 
   it("G0-14(d): the lock heartbeat covers the whole batch: a second row's locked_at is refreshed after the first row's subscriber commits", async () => {
@@ -418,8 +461,10 @@ describe('G0-15 and G0-16 retry, backoff and dead letter', () => {
     expect(await eventLogRows(h, eventId)).toEqual([]);
     expect(final.last_error).toContain(ONE);
     expect(final.last_error).not.toContain(marker);
+    // Primary: exactly one ERROR line about the event, with its fields. Secondary: the wording.
     const deadLetters = h.logs.atLevel('ERROR').filter((l) => l.eventId === eventId);
     expect(deadLetters).toHaveLength(1);
+    expect(deadLetters[0]).toMatchObject({ eventId, eventType: 'GateProbeRecorded', companyId: h.ids.companyA, attempt: 5 });
     expect(deadLetters[0]!.message).toBe('Event dead-lettered');
     expect(h.logs.leaks([marker]), 'the payload marker was logged').toEqual([]);
   });
@@ -505,8 +550,10 @@ describe('G0-44 stale-lock recovery counts as an attempt; delivered subscribers 
     });
     expect(await outboxRow(h, eventId)).toMatchObject({ status: 'dead_lettered', retry_count: 5 });
     expect(h.kit.calls.filter((c) => c.event.eventId === eventId)).toEqual([]);
+    // Primary: exactly one ERROR line about the event, at the fifth attempt. Secondary: the wording.
     const errors = h.logs.atLevel('ERROR').filter((l) => l.eventId === eventId);
     expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ eventId, eventType: 'GateProbeRecorded', companyId: h.ids.companyA, attempt: 5 });
     expect(errors[0]!.message).toBe('Event dead-lettered after a stale lock');
   });
 });
