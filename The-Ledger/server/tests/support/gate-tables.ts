@@ -15,3 +15,6 @@ export const probeState = gateTestSchema.table('probe_state', {
 
 /** `api_only (id uuid primary key)`: no company column, so it cannot be tenant-scoped. */
 export const apiOnly = gateTestSchema.table('api_only', { id: uuid('id').primaryKey() });
+
+/** `unique_probe (value text primary key)`: a duplicate insert gives a 23505 whose detail quotes the value (G0-27(k)). */
+export const uniqueProbe = gateTestSchema.table('unique_probe', { value: text('value').primaryKey() });

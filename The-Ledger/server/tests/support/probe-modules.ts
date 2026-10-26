@@ -18,9 +18,15 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { sql } from 'drizzle-orm';
 import { Router, type Request, type Response } from 'express';
+import { z } from 'zod';
+import { probeState, uniqueProbe } from './gate-tables.ts';
 import type { EventEnvelope, ExecutionContext, ModuleDeps, ModuleRegistration, UnitOfWork } from '../../platform/testing/index.ts';
 
 export const PROBE_MODULES = Object.freeze({ probe: 'gate_probe', alpha: 'gate_alpha', beta: 'gate_beta' });
+/** The 300-character literal route of G0-29: `/api/v1/__probe` + this segment is exactly 300 characters. */
+export const LONG_ROUTE_SEGMENT = `/${'l'.repeat(300 - '/api/v1/__probe/'.length)}`;
+export const LONG_ROUTE_TEMPLATE = `/api/v1/__probe${LONG_ROUTE_SEGMENT}`;
+
 export const PROBE_SUBSCRIBERS = Object.freeze({ one: 'gate_alpha.one', two: 'gate_alpha.two' });
 export const PROBE_AUDIT_TYPES = Object.freeze({ plain: 'gate_test_probe', job: 'gate_test_job_probe' });
 export const PROBE_EVENT_TYPES = Object.freeze({ plain: 'GateProbeRecorded', job: 'GateJobProbeRecorded' });
@@ -77,7 +83,79 @@ export function createProbeKit(): ProbeKit {
 
   const probeRouter = (deps: ModuleDeps): Router => {
     const router = Router();
+    // G0-27(o): router-level middleware that throws for a marker path, so the request ends in a 500 without
+    // matching any route.
+    router.use((req, _res, next) => {
+      if (req.path.startsWith('/MARK-')) throw new Error('the probe middleware refuses this path');
+      next();
+    });
     router.get('/context', contextRoute(deps));
+    // G0-27(e): a body validated with Zod; the invalid enum value is the caller's marker.
+    router.post('/validate', (req, res) => {
+      ran('validate');
+      z.object({ kind: z.enum(['alpha', 'beta']) }).parse(req.body);
+      res.json({ ok: true });
+    });
+    // G0-27(g): the marker goes into a failing query, SELECT $1::uuid -> 22P02, whose message quotes the value.
+    router.post('/bad-query', async (req, res) => {
+      ran('bad-query');
+      const value = (req.body as { value: string }).value;
+      await deps.runInTransaction(deps.contextOf(req), (uow) => uow.tx.execute(sql`SELECT ${value}::uuid`));
+      res.json({});
+    });
+    // G0-27(h): a failing Drizzle insert with the marker as a bound parameter.
+    router.post('/bad-insert', async (req, res) => {
+      ran('bad-insert');
+      const value = (req.body as { value: string }).value;
+      const ctx = deps.contextOf(req);
+      await deps.runInTransaction(ctx, (uow) => uow.tx.insert(probeState).values({ id: value, companyId: ctx.companyId }));
+      res.json({});
+    });
+    // G0-27(i): reads a marker-bearing body, then fails with an unrelated message.
+    router.post('/throws', (req) => {
+      ran('throws');
+      void req.body;
+      throw new Error('internal');
+    });
+    // G0-27(k): inserts the marker twice into unique_probe (23505, whose `detail` quotes it) and logs the errors
+    // under the key `failure` (not `err`) and nested as { context: { errors: [e] } } - for the raw driver error and
+    // for a Drizzle-style query error that also carries the marker as a bound parameter (R3-13).
+    router.post('/log-23505', async (req, res) => {
+      ran('log-23505');
+      const value = (req.body as { value: string }).value;
+      const ctx = deps.contextOf(req);
+      const raw = (): Promise<unknown> =>
+        deps.runInTransaction(ctx, (uow) => uow.tx.execute(sql`INSERT INTO gate_test.unique_probe (value) VALUES (${value})`));
+      await raw(); // the first insert succeeds
+      const duplicate = await raw().catch((e: unknown) => e);
+      const viaBuilder = await deps.runInTransaction(ctx, (uow) => uow.tx.insert(uniqueProbe).values({ value })).catch((e: unknown) => e);
+      const queryError = Object.assign(new Error('Failed query: insert into "gate_test"."unique_probe" ("value") values ($1)'), {
+        query: 'insert into "gate_test"."unique_probe" ("value") values ($1)',
+        params: [value],
+        cause: duplicate,
+      });
+      for (const e of [duplicate, viaBuilder, queryError]) {
+        deps.logger.error({ failure: e }, 'logged under failure');
+        deps.logger.error({ context: { errors: [e] } }, 'logged nested');
+      }
+      res.json({ logged: 6 });
+    });
+    // G0-27(n): a matched route with a path parameter that is not a UUID.
+    router.get('/items/:id', (req, res) => {
+      ran('items');
+      res.json({ id: z.string().uuid().parse(req.params.id) });
+    });
+    // G0-29: a route that writes its own log line, and one whose literal path is 300 characters long.
+    router.get('/logs', (req, res) => {
+      ran('logs');
+      deps.logger.info({ probe: 'own-line' }, 'probe own line');
+      res.json({ requestId: res.getHeader('X-Request-Id') });
+      void req;
+    });
+    router.get(LONG_ROUTE_SEGMENT, (_req, res) => {
+      ran('long');
+      res.json({ long: true });
+    });
     // G0-48(e): the context is read after the request's async scope has been left, through contextOf(req) only.
     router.get('/deferred-context', async (req, res) => {
       ran('deferred-context');
