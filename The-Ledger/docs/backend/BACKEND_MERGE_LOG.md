@@ -20,6 +20,7 @@ Only the PM edits this file.
 |---|---|---|---|---|---|
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
 | phase-0-platform | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0 | Merged | 03af379 |
+| phase-0-fix-1 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-1 | Merged | fc9fa54 |
 | phase-0-gate-tests | 0 Infrastructure | backend-test-engineer | agent/backend-test-engineer/phase-0 | Open | — |
 | phase-0-replit | 0 Infrastructure | backend-architect | agent/backend-architect/phase-0-replit | Merged | 99746d9 |
 | phase-0-spec | 0 Infrastructure | backend-architect | agent/backend-architect/phase-0-spec | Merged — approved by owner Oct 21, 2026 | 5768030 |
@@ -121,6 +122,21 @@ Review rounds
 
 
 Merged into backend at 03af379 (October 26, 2026) after three review rounds; merged code is identical to 33ccefa outside docs. Notified: backend-test-engineer (pull instruction with all accumulated rulings and interfaces). Follow-ups for phase verification: a Vitest 'something prevents the main process from exiting' warning after the test run (open handle to find); the Linux-only SIGTERM test and orphan check run first on the Replit gate; runbook note 'npm run db:migrate before starting a production build'; fold into the Phase 0 spec at its next amendment: rule-13 test-file ruling, ALTER USER lint, `__` namespaces only under Vitest, G0-51 PGDATABASE, createApiApp auth, startApi/startWorker seam, release-on-stop, pre-COMMIT integrity check, multi-statement refusal.
+### phase-0-fix-1 — backend-platform-engineer — Merged
+
+Phase: 0 Infrastructure Foundation (gate fix)
+Branch: agent/backend-platform-engineer/phase-0-fix-1   (from backend @ 3ec483e)
+Why: gate test G0-46(d) — the runtime-role refusal for unexpected memberships must name the extra role (spec §9, G0-46 row); the platform names only the connecting role.
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+| 1 | 814bfc8 | platform: name the unexpected role(s) in the self-check refusal (phase-0-fix-1, G0-46 d) | Accepted | RuntimeRoleError.unexpectedRoles (members other than ledger_runtime, sorted) in the message and the ERROR/FATAL line; role names only. Test fails on the old code. PM re-ran on ledger_pm_test: unit 651/651, db 200 + 1 skipped |
+
+Review rounds (PM, inline — the change is ~70 lines): 1 correctness — derivation from the existing member_of list, sort, only for the membership condition: pass. 2 security — role names only, no URL/password/host; pino JSON-escapes names: pass. 3 quality — test covers one and two extra roles, sort and absence of ledger_runtime: pass. Note to agent: never use git stash (the stash stack is shared across worktrees).
+
+Merged into backend at fc9fa54 (October 26, 2026). Notified: backend-test-engineer (pull, make the G0-46(d) todo a real assertion).
+
 ### phase-0-gate-tests — backend-test-engineer — Open
 
 Phase: 0 Infrastructure Foundation
@@ -138,6 +154,13 @@ Commits checked
 | 4 | d067610 | tests(phase-0): token attack cases (G0-32, G0-33, G0-35) with generator controls | Accepted, continue | Spec-only token case data with one-defect-per-case and cryptographic controls (33 pass, 37 todo awaiting platform); keys generated at run time, none embedded. Probe context paths /api/v1/__probe/context and /portal/v1/__probe/context accepted. Next: G0-39, then G0-36 + G0-51; then stop until the platform merges |
 | 5 | a578ceb | tests(phase-0): G0-39 test-database guard cases with placeholder-password controls | Accepted, continue | Per-run placeholder passwords on unroutable .invalid hosts; leakedSecrets proven non-vacuous; one defect per case; 42 pass, 63 todo. Rows where §9.10 does not fix the reported rule/variable stay loose, with a comment |
 | 6 | 1adcdcb | tests(phase-0): G0-36 and G0-51 configuration cases and fallback control | Accepted — spec-only work complete; agent idle until the platform merges | Env-object cases with exact expected ConfigError.variables and leak lists; G0-51(e) proves the PG* owner fallback is real on the test DB; mutation check fails as designed; 55 pass, 93 todo. Scrub test uses the PG* prefix rule (§9 RB2-02 row) |
+| 7 | 0b7584a + 7efc745 | merge backend (platform); tests(phase-0): G0-40(l) unconditional on the merged platform; sql.raw rule | Accepted, continue | Pulled backend at 7cd21f2, no conflicts. PLATFORM_PRESENT skip removed; real-tree scan of 115 files + 3 migrations finds no violation; sql.raw in module code is a rule-10 violation. PM re-ran: check clean, gate 56 passed / 92 todo. G0-51(e2) pgpass deprecation warning kept on purpose |
+| 8 | 12a89fd | tests(phase-0): support layer - probe modules, app and worker builders, log capture | Accepted, continue | gate_probe / gate_alpha / gate_beta probe modules with a call-recording kit; createHarness builds full-mode apps through the platform's own loaders and registries; statement recorder; in-memory log capture; harness smoke test. PM re-ran: gate 63 passed / 92 todo; test-only files only |
+| 9 | 99a4f73 | tests(phase-0): G0-03 to G0-08 audit atomicity and the Unit of Work | Accepted, continue | 39 tests read back as owner; G0-03 revoke/restore with control; G0-05 direct and swallowed; G0-07 no SAVEPOINT; G0-08 zero statements per refusal. PM re-ran: gate 102 passed / 92 todo; no platform defect. Next commit adds a per-file §3.5 grant check so a failed revoke restore is loud |
+| 10 | 9d1b0bf | tests(phase-0): G0-31 to G0-35 and G0-48 against the platform; grant check before every file | Accepted, continue | Token attack cases sent over Supertest with handler-never-ran, WWW-Authenticate and token-not-logged checks; surface swaps; API/frontend separation; namespaces, public routes, contextOf. assertGrantsIntact before every file. G0-48(e) reading confirmed (contextOf after leaving the async scope). PM re-ran: gate 138 passed / 56 todo; no platform defect |
+| 11 | 4c0cd97 | tests(phase-0): G0-09 to G0-19 and G0-44 outbox integrity and causation | Accepted, continue | Outbox delivery, idempotency, concurrency, fencing, heartbeat, backoff/dead letter, recovery, causation. Mutation checks (platform temporarily mutated, restored, nothing committed) fail the right tests. Rulings: G0-14(a2) added (W1 resumes while W2 holds the row — fences on locked_by; spec note at next amendment); 5 s base backoff + owner-set next_attempt_at for determinism. PM re-ran: gate 175 passed / 57 todo; platform files unchanged vs backend |
+| 12 | c4aa3c0 | tests(phase-0): G0-20 to G0-26, G0-43, G0-45, G0-46 roles, grants, triggers, self-check | Accepted, continue | 106 tests; every role statement in BEGIN…ROLLBACK with SQLSTATE and privilege cross-checks; exact column sets; owner-proof triggers; throwaway roles. Mutation checks fail the right tests. G0-46(d) found a platform defect (refusal doesn't name the extra role, spec says it must) → fix job phase-0-fix-1; todo until merged. G0-45 rebuild substitute accepted. PM re-ran: gate 281 passed / 58 todo |
+| 13 | 403386f | tests(phase-0): G0-27 to G0-30 logging, error envelope and response headers | Accepted, continue (two fixes folded into next commit) | 23 tests with whole-line marker search; non-vacuity controls for (k), (g), (d); six mutation checks fail the right tests. PM verification first failed G0-18 and G0-46(b) because the fix job's run rebuilt ledger_test concurrently → PM created ledger_fix_test and ledger_pm_test on the local mirror (same roles and ACL); on ledger_pm_test only G0-46(c) fails — it hard-codes the database name 'ledger_test' (test bug; fix requested, plus a grep for other literals) |
 
 Review rounds
 | Round | Focus | Findings sent | Agent answer | Result |
