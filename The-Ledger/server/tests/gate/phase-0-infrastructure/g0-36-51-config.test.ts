@@ -25,7 +25,8 @@ import { describe, expect, it } from 'vitest';
 import {
   BACKEND_VARIABLES,
   OWNER_PORT,
-  SCRUB_KEPT,
+  HARDENED_API,
+  SCRUB_KEPT_API,
   SCRUB_NAMES,
   dotEnvCase,
   envExampleCase,
@@ -203,7 +204,8 @@ describe('G0-36 case data - controls (section 9.10, 4.6)', () => {
 
   it('G0-36(controls-10): (o) the grandchild probe sees a variable that is set, and not one that is not', async () => {
     expect(SCRUB_NAMES).toEqual(expect.arrayContaining(['DATABASE_URL', 'PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD', 'PGDATABASE', 'LEDGER_MIGRATION_DATABASE_URL', 'LEDGER_MIGRATION_DATABASE_URL_TEST']));
-    expect(SCRUB_KEPT).toEqual(expect.arrayContaining([...BACKEND_VARIABLES]));
+    expect(HARDENED_API).toEqual(expect.arrayContaining([...BACKEND_VARIABLES]));
+    expect(SCRUB_KEPT_API).toEqual(expect.arrayContaining(['NODE_ENV', 'LOG_LEVEL', 'PORT']));
     const set = Object.fromEntries(SCRUB_NAMES.map((n) => [n, 'gate-marker-value']));
     // Some of these may already be set by the harness (the test-database URLs); withProcessEnv restores every one.
     await withProcessEnv(set, async () => {

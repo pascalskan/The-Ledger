@@ -20,11 +20,11 @@ import {
 } from '../../../platform/testing/index.ts';
 import type { FullApiConfig } from '../../../platform/config/index.ts';
 import { defaultAppRoot } from '../../support/boundary-scanner.ts';
-import { SCRUB_KEPT, SCRUB_NAMES, dotEnvCase, envExampleCase, g036Cases, type ConfigCase, type VariablesExpectation } from '../../support/config-cases.ts';
+import { HARDENED_API, HARDENED_WORKER, SCRUB_KEPT_API, SCRUB_KEPT_WORKER, SCRUB_NAMES, dotEnvCase, envExampleCase, g036Cases, type ConfigCase, type VariablesExpectation } from '../../support/config-cases.ts';
 import { deepContains, runScrubSequence } from '../../support/config-runner.ts';
 import { createLogCapture } from '../../support/log-capture.ts';
 import { withTempAppDir } from '../../support/temp-app.ts';
-import { apiEnv } from '../../support/test-env.ts';
+import { apiEnv, workerEnv } from '../../support/test-env.ts';
 import { marker } from '../../support/ids.ts';
 
 type Loaded = { config: ReturnType<typeof loadApiConfig> | ReturnType<typeof loadWorkerConfig> } | { error: unknown };
@@ -190,25 +190,39 @@ describe('G0-36(n) no .env on Replit (RB2-04)', () => {
   });
 });
 
-describe('G0-36(o) the owner variables are scrubbed after loading (RB2-02)', () => {
-  it('G0-36(o): in a spawned process the owner variables are present before the scrub, absent in the process and in a new grandchild after it, and the runtime variables remain', async () => {
-    const owner: Record<string, string> = Object.fromEntries(SCRUB_NAMES.map((n) => [n, marker('g036o')]));
-    const env = { ...apiEnv(), ...owner } as Record<string, string | undefined>;
-    const report = await runScrubSequence(env, SCRUB_NAMES, SCRUB_KEPT);
-    // Before: every name is set, in the process and in the first grandchild (so the test cannot pass vacuously).
-    for (const n of SCRUB_NAMES) {
-      expect(report.before.process[n], `${n} not present in the process before scrubbing`).toBe(true);
-      expect(report.before.grandchild[n], `${n} not present in the first grandchild`).toBe(true);
-    }
-    // After: absent in the process and in a NEW grandchild started with the default inherited environment.
-    for (const n of SCRUB_NAMES) {
-      expect(report.after.process[n], `${n} still in the process after scrubbing`).toBe(false);
-      expect(report.after.grandchild[n], `${n} still in a new grandchild after scrubbing`).toBe(false);
-    }
-    // The runtime variables are still present (the start sequence stops at the scrub).
-    for (const n of SCRUB_KEPT) {
-      expect(report.kept.process[n], `${n} missing from the process`).toBe(true);
-      expect(report.kept.grandchild[n], `${n} missing from the grandchild`).toBe(true);
-    }
-  });
+describe('G0-36(o) the entry points scrub the owner variables after loading (RB2-02)', () => {
+  const owner = (): Record<string, string> => Object.fromEntries(SCRUB_NAMES.map((n) => [n, marker('g036o')]));
+
+  for (const mode of ['api', 'worker'] as const) {
+    it(`G0-36(o): the ${mode} entry sequence, run in a spawned process on its real environment, removes the owner variables (and the runtime credentials it consumed) from the process and from a new grandchild`, async () => {
+      const hardened = mode === 'api' ? HARDENED_API : HARDENED_WORKER;
+      const kept = mode === 'api' ? SCRUB_KEPT_API : SCRUB_KEPT_WORKER;
+      const base = mode === 'api' ? apiEnv() : workerEnv();
+      const env = { ...base, ...owner(), PORT: '5999', OUTBOX_BATCH_SIZE: '7' } as Record<string, string | undefined>;
+      const watched = [...SCRUB_NAMES, ...hardened];
+      const report = await runScrubSequence(mode, env, watched, kept);
+      expect(report.started, 'the entry sequence did not complete').toBe(true);
+      expect(report.exits).toEqual([]);
+      // Before: every name is set, in the process and in the first grandchild (so the test cannot pass vacuously).
+      for (const n of watched) {
+        expect(report.before.process[n], `${n} not present in the process before the entry sequence`).toBe(true);
+        expect(report.before.grandchild[n], `${n} not present in the first grandchild`).toBe(true);
+      }
+      // After: the owner variables are gone from the process and from a NEW grandchild with the default inherited environment ...
+      for (const n of SCRUB_NAMES) {
+        expect(report.after.process[n], `${n} still in the process after the entry sequence`).toBe(false);
+        expect(report.after.grandchild[n], `${n} still in a new grandchild after the entry sequence`).toBe(false);
+      }
+      // ... and so are the runtime credentials the process had consumed (hardenEnvironment, accepted beyond the spec).
+      for (const n of hardened) {
+        expect(report.after.process[n], `${n} still in the process after the entry sequence`).toBe(false);
+        expect(report.after.grandchild[n], `${n} still in a new grandchild after the entry sequence`).toBe(false);
+      }
+      // Variables neither step removes are untouched.
+      for (const n of kept) {
+        expect(report.kept.process[n], `${n} missing from the process`).toBe(true);
+        expect(report.kept.grandchild[n], `${n} missing from the grandchild`).toBe(true);
+      }
+    });
+  }
 });

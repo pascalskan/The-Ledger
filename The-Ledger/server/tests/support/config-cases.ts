@@ -404,8 +404,17 @@ export const SCRUB_NAMES: readonly string[] = Object.freeze([
   'LEDGER_MIGRATION_DATABASE_URL_TEST',
 ]);
 
-/** Variables that must survive scrubbing (4.6: "NODE_ENV is not touched"; the runtime variables stay). */
-export const SCRUB_KEPT: readonly string[] = Object.freeze(['NODE_ENV', ...BACKEND_VARIABLES]);
+/**
+ * What an entry point removes besides the owner variables: hardenEnvironment deletes the runtime credentials
+ * (accepted beyond the spec, as a narrowing of accidental use). The API consumes the four backend variables; the
+ * worker consumes its URL.
+ */
+export const HARDENED_API: readonly string[] = Object.freeze([...BACKEND_VARIABLES]);
+export const HARDENED_WORKER: readonly string[] = Object.freeze(['LEDGER_WORKER_DATABASE_URL']);
+
+/** Variables neither the scrub nor the hardening removes (4.6: "NODE_ENV is not touched"), so they must survive. */
+export const SCRUB_KEPT_API: readonly string[] = Object.freeze(['NODE_ENV', 'LOG_LEVEL', 'PORT']);
+export const SCRUB_KEPT_WORKER: readonly string[] = Object.freeze(['NODE_ENV', 'LOG_LEVEL', 'OUTBOX_BATCH_SIZE']);
 
 // ---------------------------------------------------------------------------
 // G0-51 (a), (b): incomplete URLs, with the libpq variables set to the owner's credentials

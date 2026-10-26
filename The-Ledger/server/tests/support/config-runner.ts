@@ -42,30 +42,51 @@ export function deepContains(value: unknown, needles: readonly string[]): string
   return [...found];
 }
 
+export interface ScrubSnapshot {
+  readonly process: Record<string, boolean>;
+  readonly grandchild: Record<string, boolean>;
+}
+
 export interface ScrubReport {
-  readonly before: { readonly process: Record<string, boolean>; readonly grandchild: Record<string, boolean> };
-  readonly after: { readonly process: Record<string, boolean>; readonly grandchild: Record<string, boolean> };
-  readonly kept: { readonly process: Record<string, boolean>; readonly grandchild: Record<string, boolean> };
+  readonly before: ScrubSnapshot;
+  readonly after: ScrubSnapshot;
+  readonly kept: ScrubSnapshot;
+  /** Exit codes the entry sequence called (none is expected). */
+  readonly exits: number[];
+  readonly started: boolean;
 }
 
 /**
- * G0-36(o): in a spawned Node process, with `env` as its environment, print `names` from process.env and from a
- * `node -e` grandchild (proving they were present); run the API's start sequence up to scrubOwnerVariables()
- * (loadApiConfig, then the scrub); print again from process.env and from a NEW grandchild started with the default
- * inherited environment; and print `kept` the same way.
+ * G0-36(o): in a spawned Node process, with `env` as its REAL environment, print `names` (and `kept`) from process.env
+ * and from a `node -e` grandchild (proving they were present); run the process ENTRY SEQUENCE - `startApi` or
+ * `startWorker`, with no env object, so it reads and scrubs the real `process.env`, exactly as `server/index.ts` and
+ * `server/worker.ts` do - and print again from process.env and from a NEW grandchild started with the default
+ * inherited environment. An entry point that dropped its `scrubOwnerVariables()` call leaves them in place.
  */
-export async function runScrubSequence(env: Record<string, string | undefined>, names: readonly string[], kept: readonly string[]): Promise<ScrubReport> {
+export async function runScrubSequence(
+  mode: 'api' | 'worker',
+  env: Record<string, string | undefined>,
+  names: readonly string[],
+  kept: readonly string[],
+): Promise<ScrubReport> {
   const root = defaultAppRoot();
   const href = (relative: string): string => pathToFileURL(join(root, relative)).href;
   const script = `
 import { presenceInGrandchild, presenceInProcess } from ${JSON.stringify(href('server/tests/support/child-env.ts'))};
-import { loadApiConfig, scrubOwnerVariables } from ${JSON.stringify(href('server/platform/config/index.ts'))};
-const [names, kept] = JSON.parse(process.argv[2]);
+import { createLogger, startApi, startWorker } from ${JSON.stringify(href('server/platform/testing/index.ts'))};
+const [mode, names, kept] = JSON.parse(process.argv[2]);
 const snapshot = (list) => ({ process: presenceInProcess(list), grandchild: presenceInGrandchild(list) });
 const before = snapshot(names);
-loadApiConfig(process.env, { loadDotEnv: false });
-scrubOwnerVariables();
-process.stdout.write('REPORT:' + JSON.stringify({ before, after: snapshot(names), kept: snapshot(kept) }));
+const exits = [];
+const logger = createLogger({ service: mode, level: 'fatal', destination: { write() {} } });
+const common = { modules: [], loadOptions: { loadDotEnv: false }, exit: (code) => exits.push(code), logger, installRunner: () => undefined, registerCrashHandlers: () => undefined };
+let running;
+if (mode === 'api') running = await startApi({ ...common, listen: false });
+else running = await startWorker({ ...common, startLoop: false, handleSignals: false });
+const after = snapshot(names);
+const keptNow = snapshot(kept);
+if (mode === 'api') await running?.close(); else await running?.stop();
+process.stdout.write('REPORT:' + JSON.stringify({ before, after, kept: keptNow, exits, started: running !== undefined }));
 `;
   return withTempAppDir({}, (dir) => {
     const file = join(dir, 'scrub-sequence.mts');
@@ -75,7 +96,7 @@ process.stdout.write('REPORT:' + JSON.stringify({ before, after: snapshot(names)
       if (value === undefined) delete childEnv[name];
       else childEnv[name] = value;
     }
-    const out = execFileSync(process.execPath, ['--import', 'tsx', file, JSON.stringify([names, kept])], {
+    const out = execFileSync(process.execPath, ['--import', 'tsx', file, JSON.stringify([mode, names, kept])], {
       cwd: root,
       env: childEnv,
       encoding: 'utf8',
