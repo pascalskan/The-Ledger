@@ -45,6 +45,7 @@ import { createLogCapture, type LogCapture } from './log-capture.ts';
 import { createProbeKit, type ProbeKit } from './probe-modules.ts';
 import { ensureGateFixtures } from './gate-fixtures.ts';
 import { apiEnv } from './test-env.ts';
+import { assertGrantsIntact } from './unit-helpers.ts';
 
 /** Test-sized outbox settings (spec 4.5: "All are configurable, so tests run in milliseconds"). */
 export const TEST_OUTBOX: OutboxSettings = Object.freeze({
@@ -106,7 +107,7 @@ export interface Harness {
   /** The default app (`buildApp()` with no options). */
   readonly api: BuiltApp;
   createTestWorker(options?: CreateTestWorkerOptions): Promise<TestWorker>;
-  /** `ensureGateFixtures` through the owner pool. Call in each gate file's `beforeAll`. */
+  /** Asserts the 3.5 grants are intact, then `ensureGateFixtures` through the owner pool. Call in each gate file's `beforeAll`. */
   fixtures(): Promise<void>;
   /** A genuine user context (default: company A, user U1, role `pm`). */
   userContext(options?: { role?: PlatformRole; companyId?: string; userId?: string }): ExecutionContext;
@@ -197,7 +198,7 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
     return handle;
   }
 
-  return {
+  const harness: Harness = {
     ids,
     keys,
     logs,
@@ -209,6 +210,8 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
     api,
     createTestWorker,
     async fixtures() {
+      // Loud, not cascading: if an earlier test died between a REVOKE and its restore, say so here.
+      await assertGrantsIntact(harness);
       await pools.owner.withClient((client) => ensureGateFixtures(client));
     },
     userContext(contextOptions = {}) {
@@ -229,6 +232,7 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
       await pools.end();
     },
   };
+  return harness;
 }
 
 /**

@@ -2,26 +2,23 @@
  * G0-31 to G0-35 and G0-48 - tokens, tenant context and routing.
  * Spec: docs/backend/phases/PHASE-0-infrastructure.md 9.9; token rules in 4.3 (R2-14), S-09, S-10, R2-04.
  *
- * What runs now: the controls on the case generator in `support/token-cases.ts`.
- * Each G0-32 attack token is decoded and proved to differ from the valid
- * baseline in exactly the one way the spec row names, and the baseline itself
- * is proved to be a properly signed token. Without these, an attack case that
- * was accidentally malformed in two ways (or not at all) would still get a
- * 401 from a correct platform and the gate would prove nothing.
+ * Two parts:
+ * - controls on the case generator in `support/token-cases.ts`: each G0-32 attack token is decoded and proved to
+ *   differ from the valid baseline in exactly the one way the spec row names, and the baseline itself is proved to
+ *   be a properly signed token. Without these, an attack case that was malformed in two ways (or not at all)
+ *   would still get a 401 from a correct platform and the gate would prove nothing;
+ * - the cases sent to the full-mode app over Supertest: status and code, `WWW-Authenticate`, the request ID in
+ *   the envelope, that the probe handler never ran, and that no token or header value was logged.
  *
- * What waits for the platform (`it.todo`): sending each case to the probe
- * route over Supertest and asserting the response, that the probe handler
- * never ran, that nothing was logged with the token, and the context checks of
- * G0-31, G0-34 and G0-48. They need `createApiApp`, the probe registrations
- * and the log capture, none of which exist on this branch. Wire them after the
- * merge; do not leave a todo behind.
- *
- * No database is used. All data is synthetic.
+ * All data is synthetic.
  */
 import { createHmac, verify as cryptoVerify } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
-import { gateIds } from '../../support/ids.ts';
-import { gateKeys, nowSeconds } from '../../support/keys.ts';
+import type { Express } from 'express';
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHarness, type Harness } from '../../support/harness.ts';
+import { gateIds, syntheticEmail } from '../../support/ids.ts';
+import { gateKeys, nowSeconds, platformToken } from '../../support/keys.ts';
 import {
   G035_CASES,
   PROBE_PATHS,
@@ -237,27 +234,175 @@ describe('G0-33 and G0-35 case generators - controls (section 9.9)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Waiting for the platform. Each todo names the row it will become.
+// Against the platform: the case data above is sent to the probe routes over Supertest.
 // ---------------------------------------------------------------------------
 
-describe('G0-32 against the probe route (needs createApiApp, the probe registrations and log capture)', () => {
-  for (const c of cases) {
-    it.todo(`${c.id}: ${c.description} -> ${c.expect.status} ${c.expect.code}, WWW-Authenticate set, handler not run, token not logged: wire to platform after merge`);
-  }
-  it.todo('G0-32(baseline): a valid platform token reaches the probe handler: wire to platform after merge');
+let gate: Harness;
+
+beforeAll(async () => {
+  gate = await createHarness();
+  await gate.fixtures();
+});
+afterAll(async () => {
+  await gate.close();
 });
 
-describe('G0-31, G0-33, G0-34, G0-35, G0-48 (need the platform)', () => {
-  it.todo('G0-31: a valid platform token (company A, user U1, role pm) -> contextOf(req) is company A, actor { kind: user, userId: U1, role: pm }, causation null: wire to platform after merge');
-  it.todo('G0-33(a): a valid portal token on /api/v1/__probe -> 401 and the handler does not run: wire to platform after merge');
-  it.todo('G0-33(b): a valid platform token on /portal/v1/__probe -> 401 and the handler does not run: wire to platform after merge');
-  it.todo('G0-34: a valid portal token on /portal/v1/__probe -> actor { kind: portal_user, portalAccountId, clientId, role: client } with the token company: wire to platform after merge');
-  for (const c of G035_CASES) {
-    it.todo(`${c.id}: ${c.description} -> ${c.expect.status}${c.expect.code ? ` ${c.expect.code}` : ''}, not HTML: wire to platform after merge`);
+/** Sends one token case to the full-mode app. */
+function send(app: Express, c: TokenCase): request.Test {
+  let req = request(app).get(c.path);
+  for (const [name, value] of Object.entries(c.headers)) req = req.set(name, value);
+  if (Object.keys(c.query).length > 0) req = req.query({ ...c.query });
+  return req;
+}
+
+/** Everything of a case that must never be logged: the token, and the whole Authorization header value. */
+const secretsOf = (c: TokenCase): string[] =>
+  [c.token, c.headers.Authorization, ...Object.values(c.query)].filter((v): v is string => typeof v === 'string' && v.length > 20);
+
+describe('G0-31 tenant context from the token (S-10)', () => {
+  it('G0-31: a valid platform token for company A, user U1, role pm -> contextOf(req) is that context, causation null', async () => {
+    const token = platformToken({ userId: gate.ids.userU1, companyId: gate.ids.companyA, role: 'pm', email: syntheticEmail('g031') });
+    const res = await request(gate.api.app).get(PROBE_PATHS.apiContext).set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      companyId: gate.ids.companyA,
+      actor: { kind: 'user', userId: gate.ids.userU1, role: 'pm' },
+      causation: null,
+    });
+    // The context never carries the token's other claims.
+    expect(Object.keys(res.body.actor).sort()).toEqual(['kind', 'role', 'userId']);
+  });
+});
+
+describe('G0-32 token verification rules against the probe route (4.3, R2-14)', () => {
+  it('G0-32(baseline): a valid platform token reaches the probe handler', async () => {
+    const c = g032Baseline(ctx);
+    const before = gate.kit.runs('context');
+    const res = await send(gate.api.app, c);
+    expect(res.status).toBe(200);
+    expect(gate.kit.runs('context')).toBe(before + 1);
+  });
+
+  for (const c of cases) {
+    it(`${c.id}: ${c.description} -> ${c.expect.status} ${c.expect.code}, WWW-Authenticate set, handler not run, nothing secret logged`, async () => {
+      const before = gate.kit.runs('context');
+      const res = await send(gate.api.app, c);
+      expect(res.status).toBe(c.expect.status);
+      expect(res.body?.error?.code).toBe(c.expect.code);
+      expect(res.headers['www-authenticate']).toBeTruthy();
+      expect(res.body.error.requestId).toBe(res.headers['x-request-id']);
+      expect(gate.kit.runs('context'), 'the probe handler ran').toBe(before);
+      expect(gate.logs.leaks(secretsOf(c)), 'a token or header value was logged').toEqual([]);
+    });
   }
-  it.todo('G0-48(a): GET /api/v1/__beta/x with a valid token -> no X-Alpha header (Alpha middleware never runs on Beta paths): wire to platform after merge');
-  it.todo('G0-48(b): POST /api/v1/__alpha/login without a token reaches the public handler: wire to platform after merge');
-  it.todo('G0-48(c): GET /api/v1/__alpha/login without a token -> 401 (only the declared method and path are public): wire to platform after merge');
-  it.todo('G0-48(d): the public handler calls contextOf(req) -> 500 INTERNAL_ERROR, MissingRequestContextError in the log: wire to platform after merge');
-  it.todo('G0-48(e): a handler reads the context after await setTimeout(0) outside run() -> the request still behaves, contextOf does not depend on AsyncLocalStorage: wire to platform after merge');
+});
+
+describe('G0-33 token types cannot be swapped', () => {
+  for (const c of g033Cases(ctx)) {
+    it(`${c.id}: ${c.description} -> 401, handler not run`, async () => {
+      const before = gate.kit.runs('context');
+      const res = await send(gate.api.app, c);
+      expect(res.status).toBe(401);
+      expect(res.headers['www-authenticate']).toBeTruthy();
+      expect(gate.kit.runs('context')).toBe(before);
+      expect(gate.logs.leaks(secretsOf(c))).toEqual([]);
+    });
+  }
+
+  it('G0-33(control): each token type is accepted on its own surface', async () => {
+    const platform = await request(gate.api.app).get(PROBE_PATHS.apiContext).set('Authorization', `Bearer ${validPlatformToken(ctx)}`);
+    const portal = await request(gate.api.app).get(PROBE_PATHS.portalContext).set('Authorization', `Bearer ${validPortalToken(ctx)}`);
+    expect([platform.status, portal.status]).toEqual([200, 200]);
+  });
+});
+
+describe('G0-34 portal middleware', () => {
+  it('G0-34: a valid portal token -> actor portal_user { portalAccountId, clientId, role client } with the token company', async () => {
+    const token = validPortalToken(ctx);
+    const res = await request(gate.api.app).get(PROBE_PATHS.portalContext).set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      companyId: ctx.ids.companyA,
+      actor: { kind: 'portal_user', portalAccountId: ctx.ids.portalAccount, clientId: ctx.ids.clientId, role: 'client' },
+      causation: null,
+      requestId: res.headers['x-request-id'],
+    });
+  });
+});
+
+describe('G0-35 unmatched API paths never reach the frontend', () => {
+  it('G0-35: the four requests in order; none returns HTML and none reaches the frontend handler', async () => {
+    const built = await gate.buildApp();
+    let reachedFrontend = 0;
+    // The frontend is mounted LAST (PS-02 step 5): a catch-all that would answer anything left over.
+    built.app.use((_req, res) => {
+      reachedFrontend += 1;
+      res.status(200).type('html').send('<html><body>FRONTEND-SENTINEL</body></html>');
+    });
+    const tokens = { platform: validPlatformToken(ctx), portal: validPortalToken(ctx), none: undefined };
+    for (const c of G035_CASES) {
+      const req = request(built.app).get(c.path);
+      const t = tokens[c.token];
+      const res = await (t === undefined ? req : req.set('Authorization', `Bearer ${t}`));
+      expect(res.status, c.id).toBe(c.expect.status);
+      if (c.expect.code) expect(res.body.error.code, c.id).toBe(c.expect.code);
+      expect(res.headers['content-type'], c.id).not.toMatch(/html/);
+      expect(res.text, c.id).not.toContain('FRONTEND-SENTINEL');
+    }
+    expect(reachedFrontend).toBe(0);
+    // Control: a path that is not the API's reaches the frontend handler.
+    const spa = await request(built.app).get('/portal/projects');
+    expect(spa.status).toBe(200);
+    expect(spa.text).toContain('FRONTEND-SENTINEL');
+    expect(reachedFrontend).toBe(1);
+  });
+});
+
+describe('G0-48 namespaces, public routes and contextOf (R2-04)', () => {
+  const token = (): string => platformToken({ userId: gate.ids.userU1, companyId: gate.ids.companyA, role: 'pm', email: syntheticEmail('g048') });
+  const authed = (path: string): request.Test => request(gate.api.app).get(path).set('Authorization', `Bearer ${token()}`);
+
+  it("G0-48(a): GET /api/v1/__beta/x with a valid token -> no X-Alpha header (Alpha's middleware never runs on Beta's paths)", async () => {
+    const res = await authed('/api/v1/__beta/x');
+    expect(res.status).toBe(200);
+    expect(res.headers['x-alpha']).toBeUndefined();
+    expect(gate.kit.runs('beta-x')).toBeGreaterThan(0);
+  });
+
+  it("G0-48(a)(control): Alpha's middleware does run on Alpha's own paths", async () => {
+    const res = await authed('/api/v1/__alpha/ping');
+    expect(res.status).toBe(200);
+    expect(res.headers['x-alpha']).toBe('1');
+  });
+
+  it('G0-48(b): POST /api/v1/__alpha/login without a token reaches the public handler', async () => {
+    const before = gate.kit.runs('alpha-login');
+    const res = await request(gate.api.app).post('/api/v1/__alpha/login');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ public: true });
+    expect(gate.kit.runs('alpha-login')).toBe(before + 1);
+  });
+
+  it('G0-48(c): GET /api/v1/__alpha/login without a token -> 401 (only the declared method and path are public)', async () => {
+    const before = gate.kit.runs('alpha-login');
+    const res = await request(gate.api.app).get('/api/v1/__alpha/login');
+    expect(res.status).toBe(401);
+    expect(gate.kit.runs('alpha-login')).toBe(before);
+  });
+
+  it('G0-48(d): the public handler calls contextOf(req) -> 500 INTERNAL_ERROR, MissingRequestContextError in the log', async () => {
+    gate.logs.clear();
+    const res = await request(gate.api.app).post('/api/v1/__alpha/login').query({ mode: 'context' });
+    expect(res.status).toBe(500);
+    expect(res.body.error.code).toBe('INTERNAL_ERROR');
+    expect(res.body.error.message).toBe('An unexpected error occurred.');
+    const errors = gate.logs.atLevel('ERROR');
+    expect(errors.some((l) => JSON.stringify(l).includes('MissingRequestContextError'))).toBe(true);
+  });
+
+  it('G0-48(e): a handler that reads the context after await setTimeout(0), outside the request async scope, still behaves', async () => {
+    const res = await authed('/api/v1/__probe/deferred-context');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ companyId: gate.ids.companyA, actor: { kind: 'user', userId: gate.ids.userU1, role: 'pm' } });
+  });
 });

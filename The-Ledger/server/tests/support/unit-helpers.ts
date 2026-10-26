@@ -66,3 +66,79 @@ export async function withAuditInsertRevoked<T>(h: Harness, fn: () => Promise<T>
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// The 3.5 grants, asserted before every gate file (so a test that died between a revoke and its restore is
+// loud, not a cascade of unrelated failures in later files).
+// ---------------------------------------------------------------------------
+
+const OUTBOX_INSERT_COLUMNS = [
+  'event_id', 'event_type', 'event_version', 'source_module', 'company_id', 'actor_id', 'source_object_type',
+  'source_object_id', 'job_id', 'payload', 'causation_event_id', 'causation_actor_id',
+];
+const OUTBOX_DELIVERY_COLUMNS = [
+  'status', 'retry_count', 'next_attempt_at', 'locked_at', 'locked_by', 'delivered_subscribers', 'last_error',
+  'delivered_at', 'dead_lettered_at',
+];
+const EVENT_LOG_INSERT_COLUMNS = [...OUTBOX_INSERT_COLUMNS, 'occurred_at'];
+
+interface Expectation {
+  readonly role: 'ledger_app' | 'ledger_worker';
+  readonly table: string;
+  readonly privilege: 'INSERT' | 'UPDATE';
+  readonly columns: readonly string[];
+}
+
+const EXPECTED: readonly Expectation[] = [
+  ...(['ledger_app', 'ledger_worker'] as const).flatMap((role): Expectation[] => [
+    { role, table: 'audit.audit_entries', privilege: 'INSERT', columns: AUDIT_INSERT_COLUMNS },
+    { role, table: 'audit.audit_entries', privilege: 'UPDATE', columns: [] },
+    { role, table: 'intelligence.event_outbox', privilege: 'INSERT', columns: OUTBOX_INSERT_COLUMNS },
+    { role, table: 'intelligence.event_log', privilege: 'UPDATE', columns: [] },
+  ]),
+  { role: 'ledger_app', table: 'intelligence.event_outbox', privilege: 'UPDATE', columns: [] },
+  { role: 'ledger_app', table: 'intelligence.event_log', privilege: 'INSERT', columns: [] },
+  { role: 'ledger_worker', table: 'intelligence.event_outbox', privilege: 'UPDATE', columns: OUTBOX_DELIVERY_COLUMNS },
+  { role: 'ledger_worker', table: 'intelligence.event_log', privilege: 'INSERT', columns: EVENT_LOG_INSERT_COLUMNS },
+];
+
+/**
+ * Throws, naming the role, table and columns, unless the column-level INSERT/UPDATE grants of the two runtime
+ * roles are exactly those of spec 3.5, SELECT is held on the three tables, and neither role has table-level
+ * DELETE or TRUNCATE on them. Run in `beforeAll` of every gate file through `Harness.fixtures()`.
+ */
+export async function assertGrantsIntact(h: Harness): Promise<void> {
+  const problems: string[] = [];
+  for (const e of EXPECTED) {
+    const result = await h.ownerQuery<{ column_name: string }>(
+      `SELECT a.attname AS column_name
+         FROM pg_attribute a
+        WHERE a.attrelid = $2::regclass AND a.attnum > 0 AND NOT a.attisdropped
+          AND has_column_privilege($1, $2::regclass, a.attname, $3)
+        ORDER BY a.attname`,
+      [e.role, e.table, e.privilege],
+    );
+    const got = result.rows.map((r) => r.column_name).sort();
+    const want = [...e.columns].sort();
+    // Column-level or table-level, the effective set of columns must be exactly the expected one.
+    if (JSON.stringify(got) !== JSON.stringify(want)) {
+      problems.push(`${e.role} ${e.privilege} on ${e.table}: expected [${want.join(', ')}], found [${got.join(', ')}]`);
+    }
+  }
+  for (const role of ['ledger_app', 'ledger_worker']) {
+    for (const table of ['audit.audit_entries', 'intelligence.event_outbox', 'intelligence.event_log']) {
+      const r = await h.ownerQuery<{ select: boolean; delete: boolean; truncate: boolean }>(
+        `SELECT has_table_privilege($1, $2, 'SELECT') AS "select", has_table_privilege($1, $2, 'DELETE') AS "delete",
+                has_table_privilege($1, $2, 'TRUNCATE') AS "truncate"`,
+        [role, table],
+      );
+      const row = r.rows[0]!;
+      if (!row.select || row.delete || row.truncate) {
+        problems.push(`${role} on ${table}: SELECT=${row.select} DELETE=${row.delete} TRUNCATE=${row.truncate}`);
+      }
+    }
+  }
+  if (problems.length > 0) {
+    throw new Error(`gate: the 3.5 grants are not intact (an earlier test may have died before restoring them):\n${problems.join('\n')}`);
+  }
+}

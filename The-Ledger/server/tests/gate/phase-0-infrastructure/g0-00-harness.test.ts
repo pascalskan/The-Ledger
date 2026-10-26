@@ -13,6 +13,7 @@ import { platformToken } from '../../support/keys.ts';
 import { PROBE_AUDIT_TYPES, PROBE_EVENT_TYPES, PROBE_MODULES, PROBE_SUBSCRIBERS } from '../../support/probe-modules.ts';
 import { PROBE_PATHS } from '../../support/token-cases.ts';
 import { syntheticEmail } from '../../support/ids.ts';
+import { assertGrantsIntact, withAuditInsertRevoked } from '../../support/unit-helpers.ts';
 
 let h: Harness;
 
@@ -121,5 +122,15 @@ describe('harness smoke: unit of work, statement recorder, worker', () => {
     expect(call.event).toMatchObject({ eventType: PROBE_EVENT_TYPES.plain, eventVersion: '1.0', companyId: h.ids.companyA, actorId: h.ids.userU1 });
     const row = await h.ownerQuery('SELECT status FROM intelligence.event_outbox WHERE event_id = $1', [eventId]);
     expect(row.rows).toEqual([{ status: 'delivered' }]);
+  });
+});
+
+describe('harness smoke: the grant check that runs before every file', () => {
+  it('HARNESS(grants): passes with the 3.5 grants intact and fails, naming the grant, while one is revoked', async () => {
+    await expect(assertGrantsIntact(h)).resolves.toBeUndefined();
+    await withAuditInsertRevoked(h, async () => {
+      await expect(assertGrantsIntact(h)).rejects.toThrow(/ledger_app INSERT on audit\.audit_entries/);
+    });
+    await expect(assertGrantsIntact(h)).resolves.toBeUndefined();
   });
 });
