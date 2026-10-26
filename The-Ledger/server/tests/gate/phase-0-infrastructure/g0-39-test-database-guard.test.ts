@@ -12,11 +12,8 @@
  *   and the spec query excludes them while a naive "everything but public"
  *   query would not.
  *
- * What waits for the platform (`it.todo`): calling `assertTestDatabase` with
- * each case and asserting `TestDatabaseGuardError` (its `.rule` and `.variable`),
- * a message free of every placeholder password (`leakedSecrets`), and that no pg
- * client or pool was constructed (spy); (m), (n) and the implementation half of
- * (q). They need `server/platform/config` and `server/platform/testing`.
+ * The calls to the platform guard (`assertTestDatabase`, `rebuildTestDatabase`, the pool factories, `listSchemasToDrop`)
+ * are in `g0-39-guard-wiring.test.ts`.
  */
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
@@ -213,25 +210,4 @@ describe('G0-39(q) control - the owner owns the system schemas, so the rebuild m
       await client.end();
     }
   });
-});
-
-// ---------------------------------------------------------------------------
-// Waiting for the platform (server/platform/config and server/platform/testing).
-// ---------------------------------------------------------------------------
-
-describe('G0-39 against assertTestDatabase (needs server/platform/config)', () => {
-  for (const c of refusedCases) {
-    it.todo(
-      `${c.id}: ${c.description} -> TestDatabaseGuardError, rule in [${c.rules.join(', ')}], variable in [${c.variables.join(', ')}], no placeholder password in the message, no pg client or pool constructed: wire to platform after merge`,
-    );
-  }
-  for (const c of acceptedCases) {
-    it.todo(`${c.id}: ${c.description} -> passes: wire to platform after merge`);
-  }
-});
-
-describe('G0-39(m), (n), (q) against the platform (need server/platform/testing and db/client)', () => {
-  it.todo('G0-39(m): rebuildTestDatabase with an owner client whose current_database() returns ledger_dev -> refused before any DROP (the statement log shows none): wire to platform after merge');
-  it.todo('G0-39(n): under Vitest, building a db/client.ts pool from a non-_test URL is refused before connecting: wire to platform after merge');
-  it.todo('G0-39(q): the list of schemas the rebuild would drop contains audit, intelligence, drizzle and gate_test and no public, information_schema or pg_* schema: wire to platform after merge');
 });
