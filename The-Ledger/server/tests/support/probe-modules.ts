@@ -20,6 +20,7 @@ import { sql } from 'drizzle-orm';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { probeState, uniqueProbe } from './gate-tables.ts';
+import { bind, definePort } from '../../platform/testing/index.ts';
 import type { EventEnvelope, ExecutionContext, ModuleDeps, ModuleRegistration, UnitOfWork } from '../../platform/testing/index.ts';
 
 export const PROBE_MODULES = Object.freeze({ probe: 'gate_probe', alpha: 'gate_alpha', beta: 'gate_beta' });
@@ -27,12 +28,23 @@ export const PROBE_MODULES = Object.freeze({ probe: 'gate_probe', alpha: 'gate_a
 export const LONG_ROUTE_SEGMENT = `/${'l'.repeat(300 - '/api/v1/__probe/'.length)}`;
 export const LONG_ROUTE_TEMPLATE = `/api/v1/__probe${LONG_ROUTE_SEGMENT}`;
 
-export const PROBE_SUBSCRIBERS = Object.freeze({ one: 'gate_alpha.one', two: 'gate_alpha.two' });
+export const PROBE_SUBSCRIBERS = Object.freeze({ one: 'gate_alpha.one', two: 'gate_alpha.two', job: 'gate_beta.job' });
+
+/**
+ * The probe ports (spec 9.1: "probe ports, one of them humanOnly"). Alpha, the requiring (lower) module, defines both
+ * tokens; Beta, the implementing (higher) module, provides them. Both implementations write a `probe_state` row and
+ * an audit entry of a type Beta owns (`gate_test_job_probe`, jobRequired), through the caller's unit.
+ */
+export interface ProbePort {
+  write(uow: UnitOfWork, input: { id: string; jobId: string }): Promise<void>;
+}
+export const HUMAN_PORT = definePort<ProbePort>('gate_alpha.humanEffects', { humanOnly: true, roles: ['ceo', 'pm'] });
+export const PLAIN_PORT = definePort<ProbePort>('gate_alpha.plainEffects');
 export const PROBE_AUDIT_TYPES = Object.freeze({ plain: 'gate_test_probe', job: 'gate_test_job_probe' });
 export const PROBE_EVENT_TYPES = Object.freeze({ plain: 'GateProbeRecorded', job: 'GateJobProbeRecorded' });
 
 export type SubscriberHandler = (event: EventEnvelope, uow: UnitOfWork) => Promise<void> | void;
-export type SubscriberShortName = 'one' | 'two';
+export type SubscriberShortName = 'one' | 'two' | 'job';
 
 export interface SubscriberCall {
   readonly subscriber: string;
@@ -55,6 +67,16 @@ export interface ProbeKit {
   reset(): void;
   runs(name: string): number;
   callsOf(subscriber: string): SubscriberCall[];
+  /**
+   * The API-wired port implementations, as Alpha's router factory received them from `deps.ports.get`. Tests hand them
+   * into closures that no module could (a subscriber's, a system unit's) to prove the wrapper refuses.
+   */
+  readonly ports: { human?: ProbePort; plain?: ProbePort };
+  /**
+   * Beta's public function: writes Beta's job-required audit entry and event through `uow`. With `adopt` it first
+   * calls Beta's `deps.adopt(uow)` (R3-10); without, it uses the caller's unit as it is.
+   */
+  betaWrite(uow: UnitOfWork, input: { id: string; jobId?: string; adopt: boolean }): Promise<void>;
 }
 
 /** The JSON a context route returns: everything module code can see of a context. */
@@ -72,6 +94,8 @@ export function createProbeKit(): ProbeKit {
   const handlerRuns = new Map<string, number>();
   const captured: ProbeKit['captured'] = [];
   const handlers = new Map<SubscriberShortName, SubscriberHandler>();
+  const ports: ProbeKit['ports'] = {};
+  let betaDeps: ModuleDeps | undefined;
   const ran = (name: string): void => {
     handlerRuns.set(name, (handlerRuns.get(name) ?? 0) + 1);
   };
@@ -187,6 +211,8 @@ export function createProbeKit(): ProbeKit {
   };
 
   const alphaRouter = (deps: ModuleDeps): Router => {
+    ports.human = deps.ports.get(HUMAN_PORT);
+    ports.plain = deps.ports.get(PLAIN_PORT);
     const router = Router();
     // Router-level middleware: must never run on another module's paths (G0-48(a)).
     router.use((_req, res, next) => {
@@ -198,6 +224,13 @@ export function createProbeKit(): ProbeKit {
       res.json({ alpha: true });
     });
     // G0-18: a human commits an audit entry and the first event of a chain through a probe route.
+    // G0-41: a correct wiring hands the requiring module the implementation; a human's request writes through it.
+    router.post('/port', async (req, res) => {
+      ran('alpha-port');
+      const body = req.body as { id: string; jobId: string };
+      await deps.runInTransaction(deps.contextOf(req), (uow) => ports.human!.write(uow, body));
+      res.json({ ok: true });
+    });
     router.post('/commit', async (req, res) => {
       ran('alpha-commit');
       const id = (req.body as { id: string }).id;
@@ -210,7 +243,8 @@ export function createProbeKit(): ProbeKit {
     return router;
   };
 
-  const betaRouter = (): Router => {
+  const betaRouter = (deps: ModuleDeps): Router => {
+    betaDeps = deps;
     const router = Router();
     router.get('/x', (_req, res) => {
       ran('beta-x');
@@ -219,9 +253,16 @@ export function createProbeKit(): ProbeKit {
     return router;
   };
 
+  const portImplementation = (): ProbePort => ({
+    async write(uow, input) {
+      await uow.tx.execute(sql`INSERT INTO gate_test.probe_state (id, company_id, value) VALUES (${input.id}, ${uow.context.companyId}, 'port')`);
+      await uow.audit.append({ entryType: PROBE_AUDIT_TYPES.job, sourceObjectType: 'probe', sourceObjectId: input.id, jobId: input.jobId });
+    },
+  });
+
   const subscriber = (short: SubscriberShortName) => ({
     name: PROBE_SUBSCRIBERS[short],
-    eventTypes: [PROBE_EVENT_TYPES.plain] as readonly string[],
+    eventTypes: [short === 'job' ? PROBE_EVENT_TYPES.job : PROBE_EVENT_TYPES.plain] as readonly string[],
     async handle(event: EventEnvelope, uow: UnitOfWork): Promise<void> {
       calls.push({ subscriber: PROBE_SUBSCRIBERS[short], event, context: uow.context });
       await handlers.get(short)?.(event, uow);
@@ -259,6 +300,7 @@ export function createProbeKit(): ProbeKit {
       ],
       auditEntryTypes: [{ type: PROBE_AUDIT_TYPES.plain, jobRequired: false }],
       producesEvents: [{ type: PROBE_EVENT_TYPES.plain, jobRequired: false }],
+      requiresPorts: [HUMAN_PORT, PLAIN_PORT],
       subscribers: () => [subscriber('one'), subscriber('two')],
     },
     {
@@ -266,6 +308,8 @@ export function createProbeKit(): ProbeKit {
       apiRouters: { '/__beta': betaRouter },
       auditEntryTypes: [{ type: PROBE_AUDIT_TYPES.job, jobRequired: true }],
       producesEvents: [{ type: PROBE_EVENT_TYPES.job, jobRequired: true }],
+      providesPorts: [bind(HUMAN_PORT, () => portImplementation()), bind(PLAIN_PORT, () => portImplementation())],
+      subscribers: () => [subscriber('job')],
     },
   ];
 
@@ -285,5 +329,12 @@ export function createProbeKit(): ProbeKit {
     },
     runs: (name) => handlerRuns.get(name) ?? 0,
     callsOf: (name) => calls.filter((c) => c.subscriber === name),
+    ports,
+    async betaWrite(uow, input) {
+      if (betaDeps === undefined) throw new Error('gate: Beta has not been built yet');
+      const view = input.adopt ? betaDeps.adopt(uow) : uow;
+      await view.audit.append({ entryType: PROBE_AUDIT_TYPES.job, sourceObjectType: 'probe', sourceObjectId: input.id, ...(input.jobId === undefined ? {} : { jobId: input.jobId }) });
+      await view.events.record({ eventType: PROBE_EVENT_TYPES.job, sourceObjectType: 'probe', sourceObjectId: input.id, payload: { n: 1 }, ...(input.jobId === undefined ? {} : { jobId: input.jobId }) });
+    },
   };
 }

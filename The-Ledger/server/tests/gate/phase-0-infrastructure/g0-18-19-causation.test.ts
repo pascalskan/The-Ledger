@@ -241,5 +241,5 @@ describe('G0-19 causation cannot be forged or read by module code (R2-01, R2-02)
     }
   });
 
-  it.todo('G0-19(f): the same altered copies passed to a probe port are refused with ForgedContextError before any SQL: wire with the probe ports (G0-41/G0-47 commit)');
+  // The port half of G0-19(f) (altered copies passed to a probe port) is in g0-47-49-50-ports-and-catalogues.test.ts.
 });

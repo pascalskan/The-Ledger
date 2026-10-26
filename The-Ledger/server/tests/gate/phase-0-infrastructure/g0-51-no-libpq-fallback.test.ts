@@ -80,11 +80,11 @@ describe('G0-51(a)(b) a runtime URL missing a part is refused, never filled in f
         const configError = error as ConfigError;
         expect(configError.variables).toEqual(['LEDGER_APP_DATABASE_URL']);
         const issue = configError.issues.find((i) => i.variable === 'LEDGER_APP_DATABASE_URL')!;
-        // "naming the missing part": a fixed phrase naming user, password or database. For a missing HOST the
-        // platform says only "is not a valid URL" - see the todo below.
-        if (c.missingPart !== 'host') expect(issue.problem, `the issue should name the missing ${c.missingPart}`).toMatch(new RegExp(c.missingPart, 'i'));
+        // "naming the missing part": a fixed phrase naming the user, password, host or database.
+        expect(issue.problem, `the issue should name the missing ${c.missingPart}`).toMatch(new RegExp(c.missingPart, 'i'));
         // Never a value: no password, no owner credential, no URL.
         expect(deepContains(JSON.stringify({ m: configError.message, i: configError.issues }), c.forbidden)).toEqual([]);
+        expect(JSON.stringify({ m: configError.message, i: configError.issues }), 'URL text in the error').not.toMatch(/postgres(ql)?:\/\//i);
       });
       expect(spy.poolCalls, 'a pool was constructed').toEqual([]);
       } finally {
@@ -93,11 +93,6 @@ describe('G0-51(a)(b) a runtime URL missing a part is refused, never filled in f
     });
   }
 
-  // Open question for the PM: 9.11 says (b) is refused "naming the variable and the missing part". For a URL with no
-  // host (postgresql://user:pw@:5432/db) the platform names the variable but its fixed phrase is "is not a valid URL",
-  // which does not say that the host is the missing part (user, password and database are named). Minimal repro:
-  // loadApiConfig({ NODE_ENV: 'test', LEDGER_APP_DATABASE_URL: 'postgresql://u:p@:5432/db', ...keys }) and read issues.
-  it.todo('G0-51(b2): the ConfigError names the missing HOST, as it names the missing user, password and database');
 });
 
 describe('G0-51(c)(d) complete URLs give explicit pool settings and the role named in the URL', () => {
