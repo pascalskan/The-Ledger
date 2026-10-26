@@ -58,6 +58,16 @@ export const EXPECTED_VIOLATIONS: readonly ExpectedViolation[] = [
   m('server/modules/alpha/infrastructure/declares-audit-schema.ts', '10'),
   m('server/modules/alpha/infrastructure/savepoint-in-sql.ts', '10'),
   m('server/modules/alpha/infrastructure/uses-sql-raw.ts', '10'), // PM ruling after the platform review
+  m('server/modules/alpha/infrastructure/sql-rollback.ts', '10'),
+  m('server/modules/alpha/infrastructure/sql-commit.ts', '10'),
+  m('server/modules/alpha/infrastructure/sql-begin.ts', '10'),
+  m('server/modules/alpha/infrastructure/sql-set-role.ts', '10'),
+  m('server/modules/alpha/infrastructure/sql-set-session-authorization.ts', '10'),
+  m('server/modules/alpha/infrastructure/sql-set-config.ts', '10'),
+  m('server/modules/alpha/infrastructure/names-event-outbox.ts', '10'),
+  m('server/modules/alpha/infrastructure/names-event-log.ts', '10'),
+  m('server/modules/alpha/infrastructure/declares-intelligence-schema.ts', '10'),
+  m('server/modules/intelligence/infrastructure/names-event-outbox.ts', '10'),
   // Rules 11 and 12
   m('server/modules/alpha/infrastructure/imports-system.ts', '11'),
   m('server/modules/alpha/api/routes-import-impl.ts', '12'),
@@ -103,5 +113,6 @@ export const EXPECTED_CLEAN: readonly string[] = [
   'server/modules/delta/application/ports/port.impl.ts',
   'server/modules/delta/application/service.ts',
   'server/modules/delta/infrastructure/repo.ts',
+  'server/modules/intelligence/infrastructure/schema.ts',
   'migrations/pass-clean.sql',
 ];

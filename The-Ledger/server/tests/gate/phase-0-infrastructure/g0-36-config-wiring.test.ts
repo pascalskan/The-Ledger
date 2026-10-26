@@ -105,7 +105,11 @@ describe('G0-36 refusals: ConfigError names the right variables and holds no val
       expect(error).toBeInstanceOf(ConfigError);
       expectVariables(error.variables, (example.expect as { throws: VariablesExpectation }).throws, 'G0-36(e)');
       expect(deepContains(JSON.stringify({ m: error.message, i: error.issues }), example.forbidden)).toEqual([]);
-      const { capture } = await startAndCapture(example, appDir);
+      const { capture, exits } = await startAndCapture(example, appDir);
+      expect(exits).toEqual([1]);
+      const fatal = capture.atLevel('FATAL');
+      expect(fatal).toHaveLength(1);
+      expectVariables(fatal[0]!.variables as string[], (example.expect as { throws: VariablesExpectation }).throws, 'G0-36(e) FATAL');
       expect(capture.leaks(example.forbidden)).toEqual([]);
     });
   });

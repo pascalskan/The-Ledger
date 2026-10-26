@@ -68,6 +68,17 @@ async function rawGet(app: Express, path: string, headers: Record<string, string
 
 const GENERIC_500 = 'An unexpected error occurred.';
 
+/** An app whose logger has the platform's formatters, hooks and serializers removed: the control that a leak case can leak. */
+async function unprotectedApp() {
+  const capture = createLogCapture();
+  const { formatters, hooks, serializers, ...base } = buildLoggerOptions('api', 'debug');
+  void hooks;
+  void serializers;
+  const logger = pino({ ...base, formatters: { level: formatters!.level! } }, capture.destination);
+  const built = await h.buildApp({ logger });
+  return { app: built.app, capture };
+}
+
 describe('G0-27 no log line contains a request or response body, query, header, parameter or token (gate item 6)', () => {
   it('G0-27(a): a JSON body containing a marker, echoed in the response -> not in any log line', async () => {
     const m = marker('g027a');
@@ -151,9 +162,15 @@ describe('G0-27 no log line contains a request or response body, query, header, 
     expect(res.body.error).toMatchObject({ code: 'INTERNAL_ERROR', message: GENERIC_500 });
     expect(res.text).not.toContain(m);
     await requestLines();
-    // Control: the database really did quote the marker in its error (so the protection is what keeps it out).
+    // Controls: the database really does quote the marker, and WITHOUT the platform's logger protections the same
+    // route puts it in the log (so the protection is what keeps it out).
     const direct = await h.pools.owner.withClient((c) => c.query('SELECT $1::uuid', [m]).catch((e: Error) => e.message));
     expect(String(direct)).toContain(m);
+    const loose = await unprotectedApp();
+    const control = marker('g027g-control');
+    expect((await request(loose.app).post('/api/v1/__probe/bad-query').set('Authorization', bearer(token)).send({ value: control })).status).toBe(500);
+    await pollUntil(async () => loose.capture.raw().length > 0, { label: 'the unprotected log' });
+    expect(loose.capture.leaks([control]).length, 'the unprotected logger did not leak: the case would be vacuous').toBeGreaterThan(0);
     expect(h.logs.leaks([m, token])).toEqual([]);
     expect(h.logs.atLevel('ERROR').length).toBeGreaterThanOrEqual(1);
   });
@@ -167,6 +184,12 @@ describe('G0-27 no log line contains a request or response body, query, header, 
     expect(res.text).not.toContain(m);
     await requestLines();
     expect(h.logs.leaks([m, token])).toEqual([]);
+    // Control: without the platform's logger protections the same route does leak the bound parameter.
+    const loose = await unprotectedApp();
+    const control = marker('g027h-control');
+    expect((await request(loose.app).post('/api/v1/__probe/bad-insert').set('Authorization', bearer(token)).send({ value: control })).status).toBe(500);
+    await pollUntil(async () => loose.capture.raw().length > 0, { label: 'the unprotected log' });
+    expect(loose.capture.leaks([control]).length, 'the unprotected logger did not leak: the case would be vacuous').toBeGreaterThan(0);
   });
 
   it("G0-27(i): a route that throws new Error('internal') after reading a marker-bearing body -> 500, no marker anywhere", async () => {

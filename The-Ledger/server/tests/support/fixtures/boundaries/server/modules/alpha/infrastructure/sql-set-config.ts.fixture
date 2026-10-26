@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 10): module SQL contains set_config.
+import { sql } from 'drizzle-orm';
+export const q = sql`SELECT set_config('app.company_id', 'x', false)`;

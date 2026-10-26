@@ -125,6 +125,24 @@ describe('G0-40 boundary scanner - fixture tree', () => {
     expect(rulesFor('server/modules/m/domain/a.ts', "import pg from 'pg';\n")).toEqual(['10']);
     // rule 12, not also rule 6 or rule 2
     expect(rulesFor('server/modules/m/api/a.ts', "import { i } from '../application/ports/p.impl';\n")).toEqual(['12']);
+    // rule 12 over rule 2: another module's port implementation
+    expect(rulesFor('server/modules/m/application/a.ts', "import { i } from '../../other/application/ports/p.impl';\n")).toEqual(['12']);
+    // rule 10 over rule 4: application importing a driver
+    expect(rulesFor('server/modules/m/application/a.ts', "import pg from 'pg';\n")).toEqual(['10']);
+    // rule 8 over rule 2: a platform file importing a module's internals
+    expect(rulesFor('server/platform/http/a.ts', "import { x } from '../../modules/m/application/x';\n")).toEqual(['8']);
+    // rule 3 over rule 2: domain importing another module's domain
+    expect(rulesFor('server/modules/m/domain/a.ts', "import { x } from '../../other/domain/x';\n")).toEqual(['3']);
+    // rule 3 over rule 1: domain importing platform internals
+    expect(rulesFor('server/modules/m/domain/a.ts', "import { c } from '../../../platform/db/client';\n")).toEqual(['3']);
+    // rule 4 over rule 1: application importing express (the layer rule is the specific one)
+    expect(rulesFor('server/modules/m/application/a.ts', "import express from 'express';\n")).toEqual(['4']);
+    // rule 2 over rule 9: importing another module's internals, in a cycle
+    const cycle = [{ path: 'server/modules/other/index.ts', text: "import { m } from '../m/index';\nexport const o = m;\n" }];
+    expect(rulesFor('server/modules/m/application/a.ts', "import { x } from '../../other/application/x';\n", cycle)).toEqual(['2']);
+    // rule 5 and rule 6 stand alone where nothing outranks them
+    expect(rulesFor('server/modules/m/infrastructure/a.ts', "import { x } from '../api/x';\n")).toEqual(['5']);
+    expect(rulesFor('server/modules/m/api/a.ts', "import { x } from '../infrastructure/x';\n")).toEqual(['6']);
   });
 
   it('G0-40(i): the rule-13 member allowlist is the spec one, and a member outside it is reported', () => {

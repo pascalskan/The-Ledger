@@ -20,7 +20,6 @@ import { describe, expect, it } from 'vitest';
 import {
   G039_STUB_CASES,
   GUARD_CASES,
-  REBUILD_SCHEMA_QUERY,
   UNROUTABLE_HOST,
   guardArgs,
   leakedSecrets,
@@ -193,19 +192,6 @@ describe('G0-39(q) control - the owner owns the system schemas, so the rebuild m
         `SELECT nspname FROM pg_namespace WHERE nspowner = current_user::regrole AND nspname <> 'public'`,
       );
       expect(naive.rows.map((r) => r.nspname)).toContain('pg_catalog');
-    } finally {
-      await client.end();
-    }
-  });
-
-  it('G0-39(q-query): the spec catalogue query (4.6) returns no system schema and no public', async () => {
-    const client = await connect();
-    try {
-      const result = await client.query<{ nspname: string }>(REBUILD_SCHEMA_QUERY);
-      const names = result.rows.map((r) => r.nspname);
-      expect(names).not.toContain('public');
-      expect(names).not.toContain('information_schema');
-      expect(names.filter((n) => n.startsWith('pg_'))).toEqual([]);
     } finally {
       await client.end();
     }

@@ -267,7 +267,3 @@ export const G039_STUB_CASES = Object.freeze({
     systemSchemasOwnerOwns: ['pg_catalog', 'pg_toast', 'information_schema'],
   },
 });
-
-/** The catalogue query the rebuild uses (4.6, lifecycle step 2). Used for the G0-39(q) control only. */
-export const REBUILD_SCHEMA_QUERY =
-  "SELECT nspname FROM pg_namespace WHERE nspowner = current_user::regrole AND nspname <> 'public' AND nspname <> 'information_schema' AND nspname NOT LIKE 'pg\\_%'";

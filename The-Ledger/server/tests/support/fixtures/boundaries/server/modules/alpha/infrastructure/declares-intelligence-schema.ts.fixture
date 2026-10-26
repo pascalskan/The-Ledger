@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 10): pgSchema('intelligence') outside the Intelligence & Automation module.
+import { pgSchema } from 'drizzle-orm/pg-core';
+export const s = pgSchema('intelligence');

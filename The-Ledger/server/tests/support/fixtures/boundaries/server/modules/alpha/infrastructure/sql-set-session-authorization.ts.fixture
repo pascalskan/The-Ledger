@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 10): module SQL contains SET SESSION AUTHORIZATION.
+import { sql } from 'drizzle-orm';
+export const q = sql`SET SESSION AUTHORIZATION admin`;
