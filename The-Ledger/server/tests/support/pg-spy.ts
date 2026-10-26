@@ -4,6 +4,7 @@
  * constructors are replaced by subclasses that record their first argument and then behave exactly as before.
  * Always call `restore()` (in `finally` or `afterEach`).
  */
+import net from 'node:net';
 import pg from 'pg';
 
 export interface PgSpy {
@@ -38,6 +39,25 @@ export function spyOnPgConstructors(): PgSpy {
     restore() {
       (pg as unknown as { Pool: unknown }).Pool = OriginalPool;
       (pg as unknown as { Client: unknown }).Client = OriginalClient;
+    },
+  };
+}
+
+/** Records connections opened to one TCP port (the database's), by wrapping `net.Socket.prototype.connect`. */
+export function watchPort(port: number): { connections: unknown[][]; restore(): void } {
+  const proto = net.Socket.prototype;
+  const original = proto.connect;
+  const connections: unknown[][] = [];
+  proto.connect = function (this: net.Socket, ...args: unknown[]) {
+    const first = args[0] as { port?: number } | number | undefined;
+    const target = typeof first === 'object' && first !== null ? first.port : first;
+    if (target === port) connections.push(args);
+    return (original as (...a: unknown[]) => net.Socket).apply(this, args);
+  } as typeof proto.connect;
+  return {
+    connections,
+    restore() {
+      proto.connect = original;
     },
   };
 }

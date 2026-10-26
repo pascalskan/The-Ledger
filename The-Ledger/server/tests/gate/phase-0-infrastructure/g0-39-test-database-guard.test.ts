@@ -143,7 +143,7 @@ describe('G0-39 guard case data - controls (section 9.10)', () => {
     expect(byId('G0-39(p2)').env.PGDATABASE).toBe('ledger_test');
     // Every refused case other than these keeps the other two URLs valid (database ledger_test, user and password present).
     for (const c of refusedCases) {
-      if (/\((a|b|c|d1|d2|e)\)/.test(c.id)) continue;
+      if (/\((a|b|c|d1|d2|d3|e)\)/.test(c.id)) continue;
       const w = pieces(c.env.LEDGER_WORKER_DATABASE_URL_TEST!);
       expect(w, c.id).toMatchObject({ scheme: 'postgresql', database: 'ledger_test' });
       expect(w.user && w.password, c.id).toBeTruthy();

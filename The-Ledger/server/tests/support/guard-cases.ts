@@ -166,6 +166,7 @@ export const GUARD_CASES: readonly GuardCase[] = Object.freeze([
   refused('G0-39(c)', 'database ledger_TEST (case-sensitive)', '9.10; 4.6', want(['database-name'], ALL_TEST_URLS), (s) => setAllDb(s, 'ledger_TEST')),
   refused('G0-39(d1)', 'a test URL is missing (worker)', '9.10; 4.6 "missing or empty"', want(['missing'], [V.worker]), (_s, extra) => { extra[V.worker] = undefined; }),
   refused('G0-39(d2)', 'a test URL is empty (worker)', '9.10; 4.6 "missing or empty"', want(['missing'], [V.worker]), (_s, extra) => { extra[V.worker] = ''; }),
+  refused('G0-39(d3)', 'a test URL with no database path at all (no slash after the port)', '4.6 "an empty database path"', want(['invalid-url', 'incomplete'], [V.worker]), (s) => { s.worker = { ...s.worker, path: '' }; }),
   // Loose on `variable`: spec 9.10 does not say which of the differing URLs is the one reported.
   refused('G0-39(e)', 'the three URLs name different databases (all end in _test)', '9.10; 4.6', want(['differing-databases'], ALL_TEST_URLS), (s) => setDb(s, 'worker', 'other_test')),
   // Loose on `variable`: spec 4.6 does not say whether the runtime URL or the test URL is named.

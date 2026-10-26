@@ -8,7 +8,10 @@
  * targeted did not exist); each also has a control that an allowed statement of the same shape succeeds.
  */
 import { randomUUID } from 'node:crypto';
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { defaultAppRoot } from '../../support/boundary-scanner.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { gateIds } from '../../support/ids.ts';
 import {
@@ -388,12 +391,9 @@ describe('G0-26 database constraints hold against direct SQL', () => {
   });
   it("G0-26: an outbox row with status 'done', inserted by the owner (ledger_app cannot name status)", async () => {
     const q = outboxInsert({ column: 'status', value: 'done' });
-    await h.ownerQuery('BEGIN');
-    try {
-      await expect(h.ownerQuery(q.sql, q.values)).rejects.toMatchObject({ code: '23514' });
-    } finally {
-      await h.ownerQuery('ROLLBACK').catch(() => undefined);
-    }
+    await h.ownerTransaction(async (client) => {
+      await expect(client.query(q.sql, q.values)).rejects.toMatchObject({ code: '23514' });
+    });
   });
   it('G0-26(control): the same statements with valid values succeed', async () => {
     const a = auditBase();
@@ -413,15 +413,16 @@ describe('G0-45 owner DML on the append-only tables is refused too (R2-09)', () 
         else await seedEventLogRow(h);
         const before = await h.ownerQuery<{ n: string; digest: string }>(`SELECT count(*)::text AS n, md5(string_agg(t::text, '' ORDER BY t::text)) AS digest FROM ${table} t`);
         expect(Number(before.rows[0]!.n)).toBeGreaterThan(0);
-        await h.ownerQuery('BEGIN');
+        // BEGIN, the statement and ROLLBACK on ONE owner connection: if a trigger were missing, the statement
+        // would be undone, not committed.
         let error: { code?: string; message?: string } | undefined;
-        try {
-          await h.ownerQuery(statement);
-        } catch (e) {
-          error = e as { code?: string; message?: string };
-        } finally {
-          await h.ownerQuery('ROLLBACK').catch(() => undefined);
-        }
+        await h.ownerTransaction(async (client) => {
+          try {
+            await client.query(statement);
+          } catch (e) {
+            error = e as { code?: string; message?: string };
+          }
+        });
         expect(error?.code, 'the owner changed history').toBe('42501');
         expect(error?.message).toMatch(/append-only table/);
         const after = await h.ownerQuery<{ n: string; digest: string }>(`SELECT count(*)::text AS n, md5(string_agg(t::text, '' ORDER BY t::text)) AS digest FROM ${table} t`);
@@ -459,7 +460,10 @@ describe('G0-45 owner DML on the append-only tables is refused too (R2-09)', () 
     const gone = await h.ownerQuery(`SELECT 1 FROM pg_namespace WHERE nspname = $1`, [schema]);
     expect(gone.rowCount).toBe(0);
     // And the real schemas were built by migrations after such a drop: the three migrations are recorded.
+    // Every migration file in migrations/ is recorded (the number is the folder's, not a constant here).
+    const files = readdirSync(join(defaultAppRoot(), 'migrations')).filter((f) => f.endsWith('.sql'));
+    expect(files.length).toBeGreaterThanOrEqual(3);
     const applied = await h.ownerQuery(`SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`);
-    expect(applied.rows[0]).toEqual({ n: 3 });
+    expect(applied.rows[0]).toEqual({ n: files.length });
   });
 });

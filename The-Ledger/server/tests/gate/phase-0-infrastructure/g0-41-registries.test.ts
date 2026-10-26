@@ -26,7 +26,8 @@ import {
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { createLogCapture } from '../../support/log-capture.ts';
 import { commitEvent, drainOutbox, outboxRow } from '../../support/outbox-helpers.ts';
-import { apiEnv, workerEnv } from '../../support/test-env.ts';
+import { watchPort } from '../../support/pg-spy.ts';
+import { apiEnv, testUrls, urlParts, workerEnv } from '../../support/test-env.ts';
 
 let h: Harness;
 
@@ -287,7 +288,9 @@ describe('G0-41(i) both process entry sequences stop on a registry error before 
     const capture = createLogCapture();
     const logger = createLogger({ service: 'worker', level: 'debug', destination: capture.destination });
     const exits: number[] = [];
-    const running = await startWorker({ modules: missingPort(), env: workerEnv(), loadOptions: { loadDotEnv: false }, exit: (code) => void exits.push(code), logger, handleSignals: false });
+    // A short poll interval, so a wrongly started loop would have claimed within a few milliseconds.
+    const sockets = watchPort(urlParts(testUrls().worker).port);
+    const running = await startWorker({ modules: missingPort(), env: { ...workerEnv(), OUTBOX_POLL_INTERVAL_MS: '5' }, loadOptions: { loadDotEnv: false }, exit: (code) => void exits.push(code), logger, handleSignals: false });
     try {
       expect(running, 'the worker started').toBeUndefined();
       expect(exits).toEqual([1]);
@@ -295,10 +298,14 @@ describe('G0-41(i) both process entry sequences stop on a registry error before 
       expect(fatal).toHaveLength(1);
       expect(JSON.stringify(fatal[0])).toContain('gate_one.missing');
       expect(capture.withMessage('worker started')).toEqual([]);
-      // Give a (wrongly started) loop time to claim: its poll interval is 10 ms in workerEnv().
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      // Primary: no connection to the database was opened by the failed start (it never reached a claim, which needs one).
+      expect(sockets.connections, 'the worker opened a database connection').toEqual([]);
+      // Secondary: several poll intervals (5 ms each) later the due event is still unclaimed.
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(sockets.connections).toEqual([]);
       expect(await outboxRow(h, eventId)).toMatchObject({ status: 'pending', locked_by: null });
     } finally {
+      sockets.restore();
       await running?.stop();
       await drainOutbox(h);
     }

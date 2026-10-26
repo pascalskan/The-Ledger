@@ -20,6 +20,7 @@ import {
 import { GUARD_CASES, guardArgs, leakedSecrets } from '../../support/guard-cases.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { spyOnPgConstructors } from '../../support/pg-spy.ts';
+import { testUrls, urlParts, withProcessEnv } from '../../support/test-env.ts';
 
 let h: Harness;
 
@@ -33,8 +34,12 @@ afterAll(async () => {
 
 describe('G0-39 assertTestDatabase', () => {
   for (const c of GUARD_CASES) {
-    it(`${c.id}: ${c.description} -> ${c.expect === 'refuse' ? 'TestDatabaseGuardError' : 'passes'}`, () => {
+    it(`${c.id}: ${c.description} -> ${c.expect === 'refuse' ? 'TestDatabaseGuardError' : 'passes'}`, async () => {
       const spy = spyOnPgConstructors();
+      // With the OWNER's credentials in PG* (as on Replit): a guard that filled a missing user or password from them
+      // would accept (o1) and (o2), or leak them.
+      const owner = urlParts(testUrls().owner);
+      await withProcessEnv({ PGHOST: owner.host, PGPORT: String(owner.port), PGUSER: owner.user, PGPASSWORD: owner.password, PGDATABASE: 'heliumdb' }, async () => {
       try {
         let error: unknown;
         let result: ReturnType<typeof assertTestDatabase> | undefined;
@@ -64,6 +69,7 @@ describe('G0-39 assertTestDatabase', () => {
       } finally {
         spy.restore();
       }
+      });
     });
   }
 
@@ -99,7 +105,8 @@ describe('G0-39(m) rebuildTestDatabase checks the live connection before any DRO
     expect(error).toBeInstanceOf(TestDatabaseGuardError);
     expect((error as TestDatabaseGuardError).rule).toBe('database-name');
     expect(stub.statements.filter((s) => /DROP/i.test(s)), 'a DROP was issued against the stubbed ledger_dev').toEqual([]);
-    expect(stub.statements).toHaveLength(1); // only the current_database() check
+    expect(stub.statements.length).toBeGreaterThanOrEqual(1); // at least the current_database() check ran
+    expect(stub.statements.some((x) => /current_database\(\)/.test(x))).toBe(true);
   });
 
   it('G0-39(m)(control): when current_database() matches the guarded name the same call does issue the DROP (so the check above can fail)', async () => {

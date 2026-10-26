@@ -115,6 +115,12 @@ export interface Harness {
   run<T>(module: string, context: ExecutionContext, work: (uow: UnitOfWork) => Promise<T>): Promise<T>;
   /** Runs SQL as the owner (setup, assertions, simulated failures). */
   ownerQuery<R extends pg.QueryResultRow = pg.QueryResultRow>(text: string, values?: unknown[]): Promise<pg.QueryResult<R>>;
+  /**
+   * Runs `fn` on ONE owner connection inside BEGIN ... ROLLBACK. Everything `fn` does is undone, so a statement that is
+   * wrongly allowed (a DELETE, a TRUNCATE) can never commit. BEGIN, the statements and ROLLBACK share one connection:
+   * the owner pool has several, and separate ownerQuery calls would each autocommit on whichever one they get.
+   */
+  ownerTransaction<T>(fn: (client: pg.PoolClient) => Promise<T>): Promise<T>;
   /** Closes every worker, the pools and anything else the harness opened. */
   close(): Promise<void>;
 }
@@ -226,6 +232,16 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
     },
     ownerQuery<R extends pg.QueryResultRow = pg.QueryResultRow>(text: string, values?: unknown[]) {
       return pools.owner.withClient((client) => client.query<R>(text, values));
+    },
+    ownerTransaction(fn) {
+      return pools.owner.withClient(async (client) => {
+        await client.query('BEGIN');
+        try {
+          return await fn(client);
+        } finally {
+          await client.query('ROLLBACK').catch(() => undefined);
+        }
+      });
     },
     async close() {
       for (const w of workers.splice(0)) await w.stop().catch(() => undefined);

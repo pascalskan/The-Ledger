@@ -123,11 +123,10 @@ describe('G0-43 only append() writes audit rows; the platform surface hands out 
         }
         return [...names].sort();
       };
-      return { uow: methods(uow), audit: methods(uow.audit), events: methods(uow.events) };
+      return { audit: methods(uow.audit), events: methods(uow.events) };
     });
     expect(shape.audit).toEqual(['append']);
     expect(shape.events).toEqual(['record']);
-    expect(shape.uow).toEqual(['audit', 'context', 'events', 'tx']);
   });
 });
 

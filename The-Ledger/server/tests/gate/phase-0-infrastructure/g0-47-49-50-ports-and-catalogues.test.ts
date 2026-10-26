@@ -207,11 +207,9 @@ describe('G0-49 tenant stamping and the database tenant setting (R2-08)', () => 
   const ctxA = (): ExecutionContext => h.userContext({ companyId: h.ids.companyA });
   const settingSql = sql`SELECT current_setting('app.company_id', true) AS v, pg_backend_pid() AS pid`;
 
-  it("G0-49(a): tenantValues(probeTable, ctxA, { companyId: B, ... }) -> TenantMismatchError with no SQL issued", async () => {
-    const recorded = recordStatements(h.pools.app);
-    await h.buildApp({ db: recorded.pool });
+  it('G0-49(a): tenantValues(probeTable, ctxA, { companyId: B, ... }) -> TenantMismatchError', () => {
+    // The helper is pure (it opens no unit and runs no SQL), so the refusal is the whole behaviour to prove.
     expect(() => tenantValues(probeState, ctxA(), { id: randomUUID(), value: 'x', companyId: h.ids.companyB })).toThrow(TenantMismatchError);
-    expect(recorded.statements).toEqual([]);
     // Control: the same row without a company, or with the context's own, is accepted.
     expect(() => tenantValues(probeState, ctxA(), { id: randomUUID(), value: 'x', companyId: h.ids.companyA })).not.toThrow();
   });

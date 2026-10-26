@@ -13,7 +13,7 @@ import type { FullApiConfig } from '../../../platform/config/index.ts';
 import { createRuntimePool, loadApiConfig, testDatabase } from '../../../platform/testing/index.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { Latch, bounded } from '../../support/latch.ts';
-import { spyOnPgConstructors } from '../../support/pg-spy.ts';
+import { spyOnPgConstructors, watchPort } from '../../support/pg-spy.ts';
 import { apiEnv, frontendOnlyEnv, testUrls, urlParts } from '../../support/test-env.ts';
 
 let h: Harness;
@@ -25,25 +25,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await h.close();
 });
-
-/** Records connections opened to one TCP port (the database's). */
-function watchPort(port: number): { connections: unknown[][]; restore(): void } {
-  const proto = net.Socket.prototype;
-  const original = proto.connect;
-  const connections: unknown[][] = [];
-  proto.connect = function (this: net.Socket, ...args: unknown[]) {
-    const first = args[0] as { port?: number } | number | undefined;
-    const target = typeof first === 'object' && first !== null ? first.port : first;
-    if (target === port) connections.push(args);
-    return (original as (...a: unknown[]) => net.Socket).apply(this, args);
-  } as typeof proto.connect;
-  return {
-    connections,
-    restore() {
-      proto.connect = original;
-    },
-  };
-}
 
 describe('G0-37 frontend-only mode (4.6; D-13)', () => {
   it('G0-37: NODE_ENV=development and none of the four variables -> /api and /portal/v1 are 503 BACKEND_NOT_CONFIGURED; /health is ok; the frontend is reached; no pool, no socket, one WARN', async () => {
