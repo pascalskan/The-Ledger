@@ -57,6 +57,7 @@ export const EXPECTED_VIOLATIONS: readonly ExpectedViolation[] = [
   m('server/modules/alpha/infrastructure/names-audit-table.ts', '10'),
   m('server/modules/alpha/infrastructure/declares-audit-schema.ts', '10'),
   m('server/modules/alpha/infrastructure/savepoint-in-sql.ts', '10'),
+  m('server/modules/alpha/infrastructure/uses-sql-raw.ts', '10'), // PM ruling after the platform review
   // Rules 11 and 12
   m('server/modules/alpha/infrastructure/imports-system.ts', '11'),
   m('server/modules/alpha/api/routes-import-impl.ts', '12'),

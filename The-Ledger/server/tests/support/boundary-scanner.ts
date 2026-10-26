@@ -481,9 +481,15 @@ function checkModuleContent(f: ParsedFile, add: Add): void {
       }
     }
     // SQL keywords inside sql`…` templates and SQL strings handed to raw/execute/query.
-    for (const text of sqlTextOf(node)) {
-      const hit = SQL_KEYWORDS.exec(text);
-      if (hit) add('10', path, lineOf(sf, node), `rule 10: module SQL contains ${hit[1].toUpperCase()}`);
+    // sql.raw bypasses the platform's parameterised SQL and statement checks: any use in module code is refused
+    // (PM ruling after the platform review; one violation for the call, not also one for its text).
+    if (ts.isCallExpression(node) && /(^|\.)sql\.raw$/.test(node.expression.getText())) {
+      add('10', path, lineOf(sf, node), 'rule 10: module uses sql.raw');
+    } else {
+      for (const text of sqlTextOf(node)) {
+        const hit = SQL_KEYWORDS.exec(text);
+        if (hit) add('10', path, lineOf(sf, node), `rule 10: module SQL contains ${hit[1].toUpperCase()}`);
+      }
     }
     ts.forEachChild(node, visit);
   };

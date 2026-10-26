@@ -208,8 +208,7 @@ describe('G0-36 case data - controls (section 9.10, 4.6)', () => {
     expect(SCRUB_NAMES).toEqual(expect.arrayContaining(['DATABASE_URL', 'PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD', 'PGDATABASE', 'LEDGER_MIGRATION_DATABASE_URL', 'LEDGER_MIGRATION_DATABASE_URL_TEST']));
     expect(SCRUB_KEPT).toEqual(expect.arrayContaining([...BACKEND_VARIABLES]));
     const set = Object.fromEntries(SCRUB_NAMES.map((n) => [n, 'gate-marker-value']));
-    const before = SCRUB_NAMES.every((n) => process.env[n] === undefined);
-    expect(before, 'a scrub name is already set in this process').toBe(true);
+    // Some of these may already be set by the harness (the test-database URLs); withProcessEnv restores every one.
     await withProcessEnv(set, async () => {
       expect(Object.values(presenceInProcess(SCRUB_NAMES)).every(Boolean)).toBe(true);
       expect(Object.values(presenceInGrandchild(SCRUB_NAMES)).every(Boolean)).toBe(true);

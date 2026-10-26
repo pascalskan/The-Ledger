@@ -3,18 +3,14 @@
  * the rule-13 allowlist (RB2-01) and the migration lint (RB2-05).
  * Spec: docs/backend/phases/PHASE-0-infrastructure.md 9.11 (G0-40), 9.12.
  *
- * Two halves:
- * - The FIXTURE tree (`support/fixtures/boundaries/`) runs now: exactly one
- *   violation per planted file, with the rule number, and none for any control.
- * - The REAL tree needs the platform. That describe block runs only when
- *   `server/platform/index.ts` exists (`PLATFORM_PRESENT`): it is skipped on a
- *   branch with no platform, and switches itself on once the platform has been
- *   merged. It is not weakened: once enabled, any violation fails it.
+ * Two halves, both unconditional:
+ * - The FIXTURE tree (`support/fixtures/boundaries/`): exactly one violation per
+ *   planted file, with the rule number, and none for any control.
+ * - The REAL tree (`server/`, `migrations/`): no violations, and the scan
+ *   demonstrably reached the platform's files and its three migrations.
  *
  * No database is used. All data is synthetic.
  */
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   FIXTURES_RELATIVE_ROOT,
@@ -33,8 +29,6 @@ import {
   EXPECTED_RULE_PRECEDENCE,
   EXPECTED_VIOLATIONS,
 } from '../../support/fixtures/boundaries/expected.ts';
-
-const PLATFORM_PRESENT = existsSync(join(defaultAppRoot(), 'server', 'platform', 'index.ts'));
 
 const keyOf = (v: { file: string; rule: string }): string => `${v.file} :: rule ${v.rule}`;
 
@@ -146,6 +140,10 @@ describe('G0-40 boundary scanner - fixture tree', () => {
     for (const member of ['env', 'binding', 'mainModule', 'getuid', 'config']) {
       expect(rulesFor('server/platform/http/a.ts', `export const v = process.${member};\n`), member).toEqual(['13']);
     }
+    // A path that merely contains the word (server/platform/process/) is not the identifier `process`.
+    expect(rulesFor('server/platform/http/a.ts', "import { onSignal } from '../process/signals';" + String.fromCharCode(10) + 'export const v = onSignal;' + String.fromCharCode(10))).toEqual([]);
+    // sql.raw in module code is refused (rule 10), as one violation.
+    expect(rulesFor('server/modules/m/infrastructure/a.ts', "import { sql } from 'drizzle-orm';" + String.fromCharCode(10) + "export const q = sql.raw('select 1');" + String.fromCharCode(10))).toEqual(['10']);
     // Comments, strings and unrelated properties named `process` are not uses of the global.
     expect(
       rulesFor(
@@ -195,9 +193,8 @@ describe('G0-40 migration lint - pattern by pattern (RB2-05)', () => {
   });
 });
 
-// The real `server/` tree. Red until the platform has merged (the starter's server/index.ts still reads
-// process.env), so it is skipped while there is no platform and enabled automatically afterwards.
-describe.skipIf(!PLATFORM_PRESENT)('G0-40 boundary scanner - real server/ tree (needs the platform)', () => {
+// The real `server/` tree.
+describe('G0-40 boundary scanner - real server/ tree', () => {
   it('G0-40(l): the real tree reports no violations, and the scan reached real files', () => {
     const result = scanBoundaries(defaultAppRoot());
     expect(result.violations.map((v) => `${keyOf(v)} (${v.file}:${v.line}) ${v.message}`)).toEqual([]);
@@ -207,9 +204,10 @@ describe.skipIf(!PLATFORM_PRESENT)('G0-40 boundary scanner - real server/ tree (
     expect(result.stats.sourceFiles).toBeGreaterThan(20);
     expect(result.stats.migrationFiles).toBeGreaterThanOrEqual(3);
     expect(result.scannedFiles.some((f) => f.startsWith(FIXTURES_RELATIVE_ROOT))).toBe(false);
+    // The platform folders that look risky to a text search were scanned and are clean: `process/` (a path, not the
+    // identifier `process`) and `testing/` (platform code, so rule 13 applies to it).
+    expect(result.scannedFiles.some((f) => f.startsWith('server/platform/process/'))).toBe(true);
+    expect(result.scannedFiles.some((f) => f.startsWith('server/platform/testing/'))).toBe(true);
+    expect(result.scannedFiles.filter((f) => f.startsWith('migrations/') && f.endsWith('.sql')).length).toBeGreaterThanOrEqual(3);
   });
-});
-
-describe.skipIf(PLATFORM_PRESENT)('G0-40 boundary scanner - real server/ tree (skipped: no platform on this branch)', () => {
-  it.todo('G0-40(l): the real tree reports no violations - enabled when server/platform/index.ts exists');
 });
