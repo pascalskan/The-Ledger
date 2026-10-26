@@ -38,6 +38,8 @@ export interface ProbeKit {
   readonly modules: ModuleRegistration[];
   /** Every call a probe subscriber received, in order. */
   readonly calls: SubscriberCall[];
+  /** Contexts captured by `GET /__probe/capture`, with a promise that resolves when that response has closed. */
+  readonly captured: Array<{ context: ExecutionContext; closed: Promise<void> }>;
   /** How many times each probe route handler ran (e.g. `context`, `echo`, `alpha-login`, `beta-x`). */
   readonly handlerRuns: Map<string, number>;
   /** Sets what subscriber `one` or `two` does after its call is recorded. Default: nothing. */
@@ -61,6 +63,7 @@ export function describeContext(context: ExecutionContext): Record<string, unkno
 export function createProbeKit(): ProbeKit {
   const calls: SubscriberCall[] = [];
   const handlerRuns = new Map<string, number>();
+  const captured: ProbeKit['captured'] = [];
   const handlers = new Map<SubscriberShortName, SubscriberHandler>();
   const ran = (name: string): void => {
     handlerRuns.set(name, (handlerRuns.get(name) ?? 0) + 1);
@@ -79,6 +82,15 @@ export function createProbeKit(): ProbeKit {
       ran('deferred-context');
       await delay(0);
       res.json(describeContext(deps.contextOf(req)));
+    });
+    // G0-08(e): keeps the request's context, to be used after the response has finished.
+    router.get('/capture', (req, res) => {
+      ran('capture');
+      const context = deps.contextOf(req);
+      // Registered after the platform's own listeners, so by the time this resolves the context is expired.
+      const closed = new Promise<void>((resolve) => res.once('close', resolve));
+      captured.push({ context, closed });
+      res.json(describeContext(context));
     });
     router.post('/echo', (req, res) => {
       ran('echo');
@@ -163,12 +175,14 @@ export function createProbeKit(): ProbeKit {
   return {
     modules,
     calls,
+    captured,
     handlerRuns,
     on: (short, handler) => {
       handlers.set(short, handler);
     },
     reset: () => {
       calls.length = 0;
+      captured.length = 0;
       handlerRuns.clear();
       handlers.clear();
     },
