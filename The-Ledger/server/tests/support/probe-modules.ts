@@ -99,7 +99,7 @@ export function createProbeKit(): ProbeKit {
     return router;
   };
 
-  const alphaRouter = (): Router => {
+  const alphaRouter = (deps: ModuleDeps): Router => {
     const router = Router();
     // Router-level middleware: must never run on another module's paths (G0-48(a)).
     router.use((_req, res, next) => {
@@ -109,6 +109,16 @@ export function createProbeKit(): ProbeKit {
     router.get('/ping', (_req, res) => {
       ran('alpha-ping');
       res.json({ alpha: true });
+    });
+    // G0-18: a human commits an audit entry and the first event of a chain through a probe route.
+    router.post('/commit', async (req, res) => {
+      ran('alpha-commit');
+      const id = (req.body as { id: string }).id;
+      const eventId = await deps.runInTransaction(deps.contextOf(req), async (uow) => {
+        await uow.audit.append({ entryType: PROBE_AUDIT_TYPES.plain, sourceObjectType: 'probe', sourceObjectId: id });
+        return uow.events.record({ eventType: PROBE_EVENT_TYPES.plain, sourceObjectType: 'probe', sourceObjectId: id, payload: { step: 1 } });
+      });
+      res.json({ eventId });
     });
     return router;
   };
