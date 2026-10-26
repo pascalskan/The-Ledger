@@ -179,6 +179,7 @@ describe('G0-19(f) (port half) altered copies of a subscriber context are refuse
         ['spread with a user actor', { ...c, actor: { kind: 'user', userId: h.ids.userU1, role: 'ceo' } }],
         ['Object.assign copy', Object.assign({}, c)],
         ['Object.assign with causation null', Object.assign({}, c, { causation: null })],
+        ['Object.assign with a user actor', Object.assign({}, c, { actor: { kind: 'user', userId: h.ids.userU1, role: 'ceo' } })],
       ];
       for (const [label, context] of forged) {
         const view = { ...uow, context } as unknown as UnitOfWork; // a copy of the unit carrying the altered context
@@ -191,7 +192,7 @@ describe('G0-19(f) (port half) altered copies of a subscriber context are refuse
     await withWorker(h, {}, async (w) => {
       await w.worker.runOnce();
     });
-    expect(results).toHaveLength(4);
+    expect(results).toHaveLength(5);
     for (const r of results) {
       expect(r.plain, `${r.label}: plain port`).toBeInstanceOf(ForgedContextError);
       // The human-only wrapper checks the unit before the context and says so; either way nothing runs.

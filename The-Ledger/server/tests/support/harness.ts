@@ -240,13 +240,24 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
  * statement log on the client", "a statement counter"). The wrapped pool still runs the role check; the
  * recording starts when the caller's function gets the client, so the check itself is not in the log.
  */
-export function recordStatements(pool: DbPool): { pool: DbPool; statements: string[]; clear(): void } {
+export interface StatementRecorder {
+  readonly pool: DbPool;
+  /** The SQL text of every statement sent on a client of the wrapped pool. */
+  readonly statements: string[];
+  /** How many times a client was asked for (withClient), whether or not the role check then refused it. */
+  acquisitions(): number;
+  clear(): void;
+}
+
+export function recordStatements(pool: DbPool): StatementRecorder {
   const statements: string[] = [];
+  let acquired = 0;
   const recording: DbPool = {
     role: pool.role,
     end: () => pool.end(),
-    withClient: (fn) =>
-      pool.withClient((client) => {
+    withClient: (fn) => {
+      acquired += 1;
+      return pool.withClient((client) => {
         const proxy = new Proxy(client, {
           get(target, property, receiver) {
             if (property === 'query') {
@@ -261,7 +272,16 @@ export function recordStatements(pool: DbPool): { pool: DbPool; statements: stri
           },
         });
         return fn(proxy);
-      }),
+      });
+    },
   };
-  return { pool: recording, statements, clear: () => void (statements.length = 0) };
+  return {
+    pool: recording,
+    statements,
+    acquisitions: () => acquired,
+    clear: () => {
+      statements.length = 0;
+      acquired = 0;
+    },
+  };
 }

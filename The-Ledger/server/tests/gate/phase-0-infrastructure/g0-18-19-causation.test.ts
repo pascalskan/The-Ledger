@@ -151,6 +151,7 @@ describe('G0-19 causation cannot be forged or read by module code (R2-01, R2-02)
     };
     await expect(built.registries!.runner.run(ALPHA, literal, async () => undefined)).rejects.toBeInstanceOf(ForgedContextError);
     expect(recorded.statements).toEqual([]);
+    expect(recorded.acquisitions(), 'a pool client was acquired for a forged context').toBe(0);
   });
 
   it('G0-19(d): createSystemContext(A, "script") then a write -> the rows carry causation NULL, a system actor and no actor ID', async () => {
@@ -231,6 +232,7 @@ describe('G0-19 causation cannot be forged or read by module code (R2-01, R2-02)
     expect(refusals.map((r) => r.label)).toHaveLength(5);
     for (const r of refusals) expect(r.error, r.label).toBeInstanceOf(ForgedContextError);
     expect(recorded.statements, 'a forged context reached the database').toEqual([]);
+    expect(recorded.acquisitions(), 'a forged context acquired a pool client').toBe(0);
 
     expect(seen.keys).toEqual(['eventId']);
     expect(seen.ownKeys).toEqual(['eventId']);

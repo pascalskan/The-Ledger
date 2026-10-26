@@ -69,7 +69,9 @@ describe('G0-03 an audit write that fails rolls back its whole transaction', () 
       ),
     );
     // A database failure gives the driver error: PostgreSQL insufficient_privilege.
-    expect((error as { code?: string }).code).toBe('42501');
+    // The unit rejects with the driver's error; accept it directly or as the cause of a wrapper.
+    const code = (error as { code?: string; cause?: { code?: string } }).code ?? (error as { cause?: { code?: string } }).cause?.code;
+    expect(code).toBe('42501');
     expect(await rowCounts(h, id)).toEqual(never);
   });
 
@@ -282,6 +284,7 @@ describe('G0-08 missing, forged and expired contexts are refused before any SQL 
     const error = await rejection(Promise.resolve().then(() => attempt(run)));
     expect(error).toBeInstanceOf(expected);
     expect(recorded.statements, 'a statement was sent before the refusal').toEqual([]);
+    expect(recorded.acquisitions(), 'a pool client was acquired before the refusal').toBe(0);
   }
 
   for (const [label, value] of [['undefined', undefined], ["''", ''], ["'not-a-uuid'", 'not-a-uuid']] as const) {
@@ -300,25 +303,28 @@ describe('G0-08 missing, forged and expired contexts are refused before any SQL 
 
   describe('G0-08(c): copies of a genuine context are forged, unchanged or altered', () => {
     const genuine = () => h.userContext();
-    const otherCompany = (): string => h.ids.companyB;
-    type Copy = (ctx: ReturnType<typeof genuine>) => unknown;
-    const copies: Array<[string, Copy]> = [
-      ['spread', (c) => ({ ...c })],
-      ['Object.assign', (c) => Object.assign({}, c)],
-      ['structuredClone', (c) => structuredClone(c)],
-      ['spread with a changed companyId', (c) => ({ ...c, companyId: otherCompany() })],
-      ['spread with a changed actor', (c) => ({ ...c, actor: { kind: 'user', userId: h.ids.userU2, role: 'ceo' } })],
-      ['spread with a changed causation', (c) => ({ ...c, causation: { eventId: randomUUID() } })],
-      ['Object.assign with a changed companyId', (c) => Object.assign({}, c, { companyId: otherCompany() })],
-      ['structuredClone with a changed actor', (c) => ({ ...structuredClone(c), actor: { kind: 'system', component: 'script' } })],
+    type Ctx = ReturnType<typeof genuine>;
+    // The three ways of copying, applied to every variant: unchanged, a changed companyId, a changed actor, a changed causation.
+    const methods: Array<[string, (c: Ctx, over: Record<string, unknown>) => unknown]> = [
+      ['spread', (c, over) => ({ ...c, ...over })],
+      ['Object.assign', (c, over) => Object.assign({}, c, over)],
+      ['structuredClone', (c, over) => ({ ...structuredClone(c), ...over })],
     ];
-    for (const [label, copy] of copies) {
-      it(`${label} -> ForgedContextError from runInTransaction, tenantWhere and tenantValues`, async () => {
-        const bad = copy(genuine()) as never;
-        await refused(ForgedContextError, (run) => run(bad));
-        expect(() => tenantWhere(probeState, bad)).toThrow(ForgedContextError);
-        expect(() => tenantValues(probeState, bad, row(randomUUID()))).toThrow(ForgedContextError);
-      });
+    const variants: Array<[string, () => Record<string, unknown>]> = [
+      ['unchanged', () => ({})],
+      ['a changed companyId', () => ({ companyId: h.ids.companyB })],
+      ['a changed actor', () => ({ actor: { kind: 'user', userId: h.ids.userU2, role: 'ceo' } })],
+      ['a changed causation', () => ({ causation: { eventId: randomUUID() } })],
+    ];
+    for (const [method, copy] of methods) {
+      for (const [variant, over] of variants) {
+        it(`${method}, ${variant} -> ForgedContextError from runInTransaction, tenantWhere and tenantValues`, async () => {
+          const bad = copy(genuine(), over()) as never;
+          await refused(ForgedContextError, (run) => run(bad));
+          expect(() => tenantWhere(probeState, bad)).toThrow(ForgedContextError);
+          expect(() => tenantValues(probeState, bad, row(randomUUID()))).toThrow(ForgedContextError);
+        });
+      }
     }
 
     it('G0-08(c)(control): the genuine context itself is accepted', async () => {
@@ -326,6 +332,7 @@ describe('G0-08 missing, forged and expired contexts are refused before any SQL 
       const built = await h.buildApp({ db: recorded.pool });
       await built.registries!.runner.run(ALPHA, genuine(), async () => undefined);
       expect(recorded.statements.length).toBeGreaterThan(0);
+      expect(recorded.acquisitions()).toBeGreaterThan(0); // control: an accepted context does acquire a client
       expect(() => tenantWhere(probeState, genuine())).not.toThrow();
     });
   });
