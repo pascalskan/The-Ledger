@@ -14,11 +14,8 @@
  *   DOES connect as the owner (and so does the password-file variant). That is
  *   what proves the fallback the platform prevents is real here.
  *
- * What waits for the platform (`it.todo`): calling `loadApiConfig` /
- * `loadWorkerConfig` with each case and asserting "throws ConfigError whose
- * `.variables` are exactly [...]", a message, issues and FATAL line free of
- * every forbidden string, and for successes a deep scan of the returned object;
- * G0-36(e), (n), (o); G0-51(c), (d).
+ * The calls to the platform loaders are in `g0-36-config-wiring.test.ts` (G0-36) and
+ * `g0-51-no-libpq-fallback.test.ts` (G0-51); this file is the controls on their data.
  */
 import { createPublicKey } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -284,33 +281,4 @@ describe('G0-51 case data and the fallback control (section 9.11)', () => {
     );
     expect(seen).toEqual({ user: o.user, database: o.database });
   });
-});
-
-// ---------------------------------------------------------------------------
-// Waiting for the platform (server/platform/config, and the harness role clients).
-// ---------------------------------------------------------------------------
-
-describe('G0-36 against loadApiConfig / loadWorkerConfig (need server/platform/config)', () => {
-  const describeExpectation = (c: ConfigCase): string => {
-    if ('succeeds' in c.expect) {
-      return `succeeds${c.expect.ssl === 'verified' ? ' with ssl.rejectUnauthorized true' : c.expect.ssl === 'off' ? ' with ssl false' : ' and the returned object holds none of the forbidden strings'}`;
-    }
-    const t = c.expect.throws;
-    const vars = 'exact' in t ? `.variables exactly [${t.exact.join(', ')}]` : 'includes' in t ? `.variables include [${t.includes.join(', ')}]` : `.variables non-empty, drawn from [${t.onlyFrom.join(', ')}]`;
-    return `throws ConfigError with ${vars}; message, issues and FATAL line hold no forbidden string`;
-  };
-  for (const c of cases) {
-    it.todo(`${c.id}: ${c.description} -> ${describeExpectation(c)}: wire to platform after merge`);
-  }
-  it.todo('G0-36(e): every value from the committed .env.example -> throws ConfigError naming every backend variable, no value in the message (build the case with envExampleCase(<text of .env.example>)): wire to platform after merge');
-  it.todo('G0-36(n): .env in a temporary app dir - first load without REPL_ID loads the marker variable; load with REPL_ID loads nothing and logs exactly one WARN naming .env without its contents (dotEnvCase()): wire to platform after merge');
-  it.todo('G0-36(o): in a spawned Node process set the SCRUB_NAMES, print them from process.env and a grandchild (all present), run the API start sequence to scrubOwnerVariables(), print again (all absent; SCRUB_KEPT still present): wire to platform after merge');
-});
-
-describe('G0-51 against the platform (needs server/platform/config, db/client and the harness role clients)', () => {
-  for (const c of g051Incomplete()) {
-    it.todo(`${c.id}: ${c.description} -> ConfigError naming LEDGER_APP_DATABASE_URL and the missing ${c.missingPart}, no value in the message, no Pool constructed: wire to platform after merge`);
-  }
-  it.todo('G0-51(c): a complete LEDGER_APP_DATABASE_URL_TEST with PG* set to the owner credentials -> the Pool constructor receives host, port, user, password, database and ssl and NO connectionString; the probe query returns current_user ledger_app and current_database ledger_test: wire to platform after merge');
-  it.todo('G0-51(d): as (c) for loadWorkerConfig and the harness role clients -> every pool current_user is the role named in its own URL: wire to platform after merge');
 });

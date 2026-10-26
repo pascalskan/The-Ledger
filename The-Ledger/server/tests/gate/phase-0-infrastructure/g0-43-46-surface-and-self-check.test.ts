@@ -184,7 +184,7 @@ describe('G0-46 the runtime role self-check refuses a connection that is not the
     expect(h.kit.calls.filter((c) => c.event.eventId === eventId)).toEqual([]);
   });
 
-  it("G0-46(c): Replit's shape - DATABASE_URL and PG* hold the owner's credentials; the API from complete _TEST settings still runs as ledger_app on ledger_test (RP-02)", async () => {
+  it("G0-46(c): Replit's shape - DATABASE_URL and PG* hold the owner's credentials; the API from complete _TEST settings still runs as ledger_app on the guarded test database (RP-02)", async () => {
     const owner = testUrls().owner;
     const o = urlParts(owner);
     const result = await withProcessEnv(
@@ -203,7 +203,8 @@ describe('G0-46 the runtime role self-check refuses a connection that is not the
       },
     );
     expect(result.status).toBe(200);
-    expect(result.body).toEqual({ current_user: 'ledger_app', current_database: 'ledger_test' });
+    // The guarded test database, whatever it is called on this host (ledger_test, ledger_pm_test, ...).
+    expect(result.body).toEqual({ current_user: 'ledger_app', current_database: testDatabase().database });
   });
 
   describe('throwaway roles (R3-12, RB2-06): created with VALID UNTIL and CONNECTION LIMIT 2, dropped in finally', () => {
@@ -233,10 +234,14 @@ describe('G0-46 the runtime role self-check refuses a connection that is not the
         const withExtra = await attemptConnect(roles.login, roles.loginPassword);
         expect(withExtra).toBeInstanceOf(RuntimeRoleError);
         expect((withExtra as RuntimeRoleError).condition).toBe('unexpected memberships');
-        // The refusal names the failed condition and the connecting role (3.5), never the password.
+        // The refusal names the failed condition, the connecting role AND the extra role (9.7), never the password.
         expect((withExtra as RuntimeRoleError).role).toBe(roles.login);
+        expect((withExtra as RuntimeRoleError).unexpectedRoles).toEqual([roles.extra]);
+        expect((withExtra as Error).message).toContain(roles.extra);
         expect((withExtra as Error).message).not.toContain(roles.loginPassword);
-        expect(h.logs.raw().some((l) => l.includes('unexpected memberships') && l.includes(roles.login))).toBe(true);
+        const refusal = h.logs.atLevel('ERROR').filter((l) => l.message === 'Database connection refused by the runtime role self-check');
+        expect(refusal).toHaveLength(1);
+        expect(refusal[0]).toMatchObject({ condition: 'unexpected memberships', role: roles.login, unexpectedRoles: [roles.extra] });
         expect(h.logs.leaks([roles.loginPassword])).toEqual([]);
 
         await h.ownerQuery(`REVOKE ${roles.extra} FROM ${roles.login}`);
@@ -248,13 +253,14 @@ describe('G0-46 the runtime role self-check refuses a connection that is not the
         const withPredefined = await attemptConnect(roles.login, roles.loginPassword);
         expect(withPredefined).toBeInstanceOf(RuntimeRoleError);
         expect((withPredefined as RuntimeRoleError).condition).toBe('unexpected memberships');
+        expect((withPredefined as RuntimeRoleError).unexpectedRoles).toEqual(['pg_write_all_data']);
+        expect((withPredefined as Error).message).toContain('pg_write_all_data');
+        const predefinedLine = h.logs.atLevel('ERROR').filter((l) => l.message === 'Database connection refused by the runtime role self-check');
+        expect(predefinedLine).toHaveLength(1);
+        expect(predefinedLine[0]).toMatchObject({ role: roles.login, unexpectedRoles: ['pg_write_all_data'] });
+        expect(h.logs.leaks([roles.loginPassword])).toEqual([]);
       });
     });
-
-    // Open question for the PM: 9.7 says the (d) refusal is "unexpected memberships, naming the extra role". Section 3.5
-    // says the ERROR line names "the failed condition and the role name". The platform names the connecting role and
-    // not the extra membership (it has the member_of list but does not put it in the message). Which is meant?
-    it.todo('G0-46(d): the refusal names the extra role (gate_extra_...) or pg_write_all_data - needs a ruling on what "naming the extra role" means');
 
     it("G0-46(e): a role in ledger_runtime only that was granted UPDATE (payload) on the outbox directly is refused ('can rewrite envelope')", async () => {
       await withThrowawayRoles(h, async (roles) => {
