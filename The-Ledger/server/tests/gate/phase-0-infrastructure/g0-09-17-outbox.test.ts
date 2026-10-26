@@ -5,6 +5,11 @@
  * Every test commits its own events, drains leftovers of earlier tests first, and asserts on the outbox, the event
  * log and the probe subscribers' calls (keyed by event ID), as the owner. Timing uses explicit latches and the
  * database clock, never a fixed sleep (9.13): every await is bounded at 10 s, every test at 30 s.
+ *
+ * The backoff numbers of the spec (20 ms and so on) describe production-like settings, not a test contract (PM ruling):
+ * where a test must observe a recovery or a failure BEFORE the next claim, it uses a 5 s base backoff and the owner
+ * sets `next_attempt_at = now()` to simulate the backoff having passed (makeDue), so it never depends on how long
+ * a statement takes on a loaded machine. G0-15 and G0-16 keep the spec's settings and the database-clock bounds.
  */
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';

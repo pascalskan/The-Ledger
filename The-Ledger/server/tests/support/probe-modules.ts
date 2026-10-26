@@ -16,6 +16,7 @@
  * a handler never ran, or ran exactly once. A kit is shared by the API app and the worker of one test file.
  */
 import { setTimeout as delay } from 'node:timers/promises';
+import { sql } from 'drizzle-orm';
 import { Router, type Request, type Response } from 'express';
 import type { EventEnvelope, ExecutionContext, ModuleDeps, ModuleRegistration, UnitOfWork } from '../../platform/testing/index.ts';
 
@@ -82,6 +83,14 @@ export function createProbeKit(): ProbeKit {
       ran('deferred-context');
       await delay(0);
       res.json(describeContext(deps.contextOf(req)));
+    });
+    // G0-46: runs one query through the unit of work and reports who the database says it is.
+    router.get('/db', async (req, res) => {
+      ran('db');
+      const result = await deps.runInTransaction(deps.contextOf(req), (uow) =>
+        uow.tx.execute(sql`SELECT current_user::text AS current_user, current_database()::text AS current_database`),
+      );
+      res.json(result.rows[0]);
     });
     // G0-08(e): keeps the request's context, to be used after the response has finished.
     router.get('/capture', (req, res) => {
