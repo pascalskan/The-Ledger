@@ -20,6 +20,7 @@ Only the PM edits this file.
 |---|---|---|---|---|---|
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
 | phase-0-platform | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0 | Merged | 03af379 |
+| phase-0-amend-1 | 0 Infrastructure | backend-architect | agent/backend-architect/phase-0-amend-1 | Open | — |
 | phase-0-fix-2 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-2 | Merged | e8ca0fc |
 | phase-0-fix-1 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-1 | Merged | fc9fa54 |
 | phase-0-gate-tests | 0 Infrastructure | backend-test-engineer | agent/backend-test-engineer/phase-0 | Merged | e3e1312 |
@@ -123,6 +124,22 @@ Review rounds
 
 
 Merged into backend at 03af379 (October 26, 2026) after three review rounds; merged code is identical to 33ccefa outside docs. Notified: backend-test-engineer (pull instruction with all accumulated rulings and interfaces). Follow-ups for phase verification: a Vitest 'something prevents the main process from exiting' warning after the test run (open handle to find); the Linux-only SIGTERM test and orphan check run first on the Replit gate; runbook note 'npm run db:migrate before starting a production build'; fold into the Phase 0 spec at its next amendment: rule-13 test-file ruling, ALTER USER lint, `__` namespaces only under Vitest, G0-51 PGDATABASE, createApiApp auth, startApi/startWorker seam, release-on-stop, pre-COMMIT integrity check, multi-statement refusal.
+### phase-0-amend-1 — backend-architect — Open
+
+Phase: 0 Infrastructure Foundation (spec amendment v0.7)
+Branch: agent/backend-architect/phase-0-amend-1   (from backend @ 9b9600d)
+Why: fold every behaviour-changing ruling made during the Phase 0 build (merge-log entries phase-0-platform, phase-0-gate-tests, phase-0-fix-1, phase-0-fix-2) into the approved Phase 0 specification before the phase is closed; the amendment goes to the owner as a change to an approved document.
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+
+## PHASE 0 VERIFICATION (PM) — November 28, 2026
+
+- Integration worktree on backend @ 9b9600d, npm ci: `npm run check` clean; `npm test` on ledger_pm_test: unit 671/671, db 200 + 1 skipped (Linux-only SIGTERM), gate 18 files 433/433, zero todo; no 'prevents the main process from exiting' warning.
+- Local ledger_dev migrated (3 migrations; audit and intelligence schemas present).
+- G0-02 criterion fixed BEFORE running: both runs at the suite's workers=3, sequential on this laptop, Playwright 1.60.0 / chromium 1223; pass = equal test count, and every first-pass failure of the Phase 0 run passes on a --workers=1 rerun, and the Phase 0 run's duration is within 15% of the baseline's. Baseline = pre-Phase-0 commit 359fa02 (detached worktree). Results to follow; then G0-01 (temporary .env, removed after).
+
 ### phase-0-fix-2 — backend-platform-engineer — Merged
 
 Phase: 0 Infrastructure Foundation (gate fix)
