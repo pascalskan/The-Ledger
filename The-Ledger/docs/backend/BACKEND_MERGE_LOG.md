@@ -133,6 +133,12 @@ Why: fold every behaviour-changing ruling made during the Phase 0 build (merge-l
 Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
+| 1 | 00d4990 | docs(backend): Phase 0 spec v0.7 - describe the platform as built and approved | Accepted — review rounds start | All 15 items folded with a v0.7 change-log table; §11 commit plan left as the historical record. PM check: createApiApp takes modules OR registries (http/app.ts:25-30, 84-85), so v0.7 must state both. Phase 1 impacts listed by the architect (lock/statement timeouts via the platform's own client or opening statement; install-once runner in openScriptRuntime; start-api/start-worker and registry/* as the extension points; worker pool max 2; loadCliEnvironment vs hardenEnvironment; harness hooks; scanner precedence) → a Phase 1 spec amendment follows |
+
+Review rounds
+| Round | Focus | Findings sent | Agent answer | Result |
+|---|---|---|---|---|
+| 1 | Correctness against code and merge log (independent Sonnet reviewer) | in progress | — | — |
 
 ## PHASE 0 VERIFICATION (PM) — November 28, 2026
 
