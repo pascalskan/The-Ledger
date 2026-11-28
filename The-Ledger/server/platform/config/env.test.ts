@@ -633,3 +633,29 @@ describe("hardenEnvironment (review round 2, minor 7)", () => {
     expect(out.kept).toBe("kept");
   });
 });
+
+describe("VITEST in a production process (phase-0-fix-3, item 1)", () => {
+  const migration = { LEDGER_MIGRATION_DATABASE_URL: "postgresql://postgres:pw@127.0.0.1:55432/ledger_dev" };
+  const loaders: Array<[string, (env: Env) => unknown, Env]> = [
+    ["API", (env) => loadApiConfig(env, options()), backend()],
+    ["worker", (env) => loadWorkerConfig(env, options()), { LEDGER_WORKER_DATABASE_URL: workerUrl }],
+    ["migration", (env) => loadMigrationConfig(env, options()), migration],
+  ];
+
+  it.each(loaders)("the %s loader refuses any non-empty VITEST in production, naming VITEST and no value", (_name, load, base) => {
+    for (const vitest of ["1", "true", "0", "false", " x "]) {
+      const error = configError(() => load({ NODE_ENV: "production", ...base, VITEST: vitest }));
+      expect(error.issues, vitest).toContainEqual({ variable: "VITEST", problem: "must not be set in production" });
+      expect(JSON.stringify([error.message, error.issues])).not.toContain(vitest.trim() === "" ? " " : `"${vitest}"`);
+    }
+  });
+
+  it.each(loaders)("the %s loader accepts VITEST in development and test, and accepts production without it", (_name, load, base) => {
+    expect(() => load({ NODE_ENV: "development", ...base, VITEST: "1" })).not.toThrow();
+    expect(() => load({ NODE_ENV: "test", ...base, VITEST: "1" })).not.toThrow();
+    expect(() => load({ NODE_ENV: "production", ...base })).not.toThrow();
+    // an empty VITEST counts as unset
+    expect(() => load({ NODE_ENV: "production", ...base, VITEST: "" })).not.toThrow();
+  });
+});
+

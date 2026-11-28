@@ -267,6 +267,12 @@ function prelude(env: Env, options: LoadOptions): Prelude {
   }
   const nodeEnv = resolved as NodeEnv;
 
+  // VITEST switches on test-only behaviour (the `__` module namespace, the runner reset, no crash
+  // handlers). A production process must never run with it, whatever the variable's value.
+  if (nodeEnv === "production" && value(env, "VITEST") !== undefined) {
+    issues.push({ variable: "VITEST", problem: "must not be set in production" });
+  }
+
   // A session setting injected into every connection could change what a role may do (RP-03).
   if (value(env, "PGOPTIONS") !== undefined) {
     issues.push({ variable: "PGOPTIONS", problem: "must not be set" });
