@@ -5,6 +5,7 @@ import {
   createRuntimePool,
   createTestPools,
   dropLeftoverGateRoles,
+  GATE_ROLE_LABEL,
   listSchemasToDrop,
   rebuildTestDatabase,
   RuntimeRoleError,
@@ -134,11 +135,13 @@ describe("effective memberships and privileges (G0-46 d, e)", () => {
       try {
         const until = new Date(Date.now() + 15 * 60_000).toISOString();
         await owner.query(`CREATE ROLE ${extra} NOLOGIN`);
+        await owner.query(`COMMENT ON ROLE ${extra} IS '${GATE_ROLE_LABEL}'`);
         const create = await owner.query(
           `SELECT format('CREATE ROLE %I LOGIN PASSWORD %L VALID UNTIL %L CONNECTION LIMIT 2', $1::text, $2::text, $3::text) AS s`,
           [role, password, until],
         );
         await owner.query(create.rows[0].s);
+        await owner.query(`COMMENT ON ROLE ${role} IS '${GATE_ROLE_LABEL}'`);
         await owner.query(`GRANT ledger_runtime TO ${role}`);
         await owner.query(`GRANT CONNECT ON DATABASE ${testDatabase().database} TO ${role}`);
         await run(role, password, owner);
@@ -378,20 +381,48 @@ describe("rebuildTestDatabase (4.6 lifecycle, RP-04)", () => {
     });
   });
 
-  it("drops leftover gate_probe_ and gate_extra_ roles and never the ledger_* roles (RB2-06)", async () => {
+  it("drops leftover gate_probe_ and gate_extra_ roles that carry the ledger-gate label, and never the ledger_* roles (RB2-06)", async () => {
     const suffix = randomBytes(4).toString("hex");
     await pools.owner.withClient(async (client) => {
       await client.query(`CREATE ROLE gate_probe_leftover_${suffix} LOGIN VALID UNTIL '2030-01-01' CONNECTION LIMIT 2`);
       await client.query(`CREATE ROLE gate_extra_leftover_${suffix} NOLOGIN`);
+      for (const name of [`gate_probe_leftover_${suffix}`, `gate_extra_leftover_${suffix}`]) {
+        await client.query(`COMMENT ON ROLE ${name} IS '${GATE_ROLE_LABEL}'`);
+      }
       const result = await dropLeftoverGateRoles(client);
       expect(result.dropped).toEqual(
         expect.arrayContaining([`gate_probe_leftover_${suffix}`, `gate_extra_leftover_${suffix}`]),
       );
       expect(result.failed).toEqual([]);
       const left = await client.query(
-        "SELECT rolname FROM pg_roles WHERE rolname LIKE 'gate\\_%' OR rolname LIKE 'ledger\\_%' ORDER BY rolname",
+        "SELECT rolname FROM pg_roles WHERE rolname LIKE 'gate\_%' OR rolname LIKE 'ledger\_%' ORDER BY rolname",
       );
-      expect(left.rows.map((r) => r.rolname)).toEqual(["ledger_app", "ledger_runtime", "ledger_worker"]);
+      expect(left.rows.map((r) => r.rolname)).toEqual(expect.arrayContaining(["ledger_app", "ledger_runtime", "ledger_worker"]));
+      expect(left.rows.map((r) => r.rolname)).not.toContain(`gate_probe_leftover_${suffix}`);
+    });
+  });
+
+  it("(phase-0-fix-3, item 3) a pattern-matching role WITHOUT the label is not dropped; with the label it is", async () => {
+    const suffix = randomBytes(4).toString("hex");
+    const unlabelled = `gate_probe_unlabelled_${suffix}`;
+    const wrongLabel = `gate_extra_wronglabel_${suffix}`;
+    const labelled = `gate_extra_labelled_${suffix}`;
+    await pools.owner.withClient(async (client) => {
+      try {
+        await client.query(`CREATE ROLE ${unlabelled} NOLOGIN`);
+        await client.query(`CREATE ROLE ${wrongLabel} NOLOGIN`);
+        await client.query(`COMMENT ON ROLE ${wrongLabel} IS 'ledger-gate-not'`);
+        await client.query(`CREATE ROLE ${labelled} NOLOGIN`);
+        await client.query(`COMMENT ON ROLE ${labelled} IS '${GATE_ROLE_LABEL}'`);
+        const result = await dropLeftoverGateRoles(client);
+        expect(result.dropped).toContain(labelled);
+        expect(result.dropped).not.toContain(unlabelled);
+        expect(result.dropped).not.toContain(wrongLabel);
+        const present = await client.query("SELECT rolname FROM pg_roles WHERE rolname = ANY($1::text[]) ORDER BY rolname", [[unlabelled, wrongLabel, labelled]]);
+        expect(present.rows.map((r) => r.rolname)).toEqual([wrongLabel, unlabelled].sort());
+      } finally {
+        for (const name of [unlabelled, wrongLabel, labelled]) await client.query(`DROP ROLE IF EXISTS ${name}`).catch(() => undefined);
+      }
     });
   });
 
