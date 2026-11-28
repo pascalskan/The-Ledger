@@ -126,6 +126,20 @@ Review rounds
 
 
 Merged into backend at 03af379 (October 26, 2026) after three review rounds; merged code is identical to 33ccefa outside docs. Notified: backend-test-engineer (pull instruction with all accumulated rulings and interfaces). Follow-ups for phase verification: a Vitest 'something prevents the main process from exiting' warning after the test run (open handle to find); the Linux-only SIGTERM test and orphan check run first on the Replit gate; runbook note 'npm run db:migrate before starting a production build'; fold into the Phase 0 spec at its next amendment: rule-13 test-file ruling, ALTER USER lint, `__` namespaces only under Vitest, G0-51 PGDATABASE, createApiApp auth, startApi/startWorker seam, release-on-stop, pre-COMMIT integrity check, multi-statement refusal.
+### phase-0-fix-3 — backend-platform-engineer — Open
+
+Phase: 0 Infrastructure Foundation (fix from the v0.7 amendment's security review)
+Branch: agent/backend-platform-engineer/phase-0-fix-3   (from backend @ 7d008f5, in the fix worktree)
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+| 1 | e15419a | platform: refuse VITEST in a production process | Accepted | Loaders refuse non-empty VITEST when the baked NODE_ENV is production; bundles exit 1 naming VITEST |
+| 2 | 9e2fb04 | platform: only the platform's own failures are free releases, and bound them | Accepted | Driver/unit-machinery errors only are infrastructure; errors thrown from inside the subscriber callback count; OUTBOX_MAX_INFRA_RELEASES (default 20), success resets, in memory; 11 new db tests fail on the old code |
+| 3 | 35a70c0 | platform: drop leftover gate roles only when they carry the ledger-gate label | Accepted | Label AND pattern; unlabelled and look-alike labels survive; GATE_ROLE_LABEL exported |
+
+PM re-ran on ledger_pm_test: unit 677/677, db 213 + 1 skipped; no server/tests change. Expected gate failure G0-46(f) until phase-0-gate-fix-1 (test engineer told to sibling-merge fix-3). Review rounds (PM, inline): correctness — matches the brief and the v0.7 spec (success resets the count; spec agrees); security — VITEST cannot weaken a production bundle; the free-release path cannot be triggered from module code; quality — small, tested. Passed.
+
 ### phase-0-amend-1 — backend-architect — Open
 
 Phase: 0 Infrastructure Foundation (spec amendment v0.7)
