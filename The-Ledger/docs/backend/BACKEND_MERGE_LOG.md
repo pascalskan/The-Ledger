@@ -20,6 +20,8 @@ Only the PM edits this file.
 |---|---|---|---|---|---|
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
 | phase-0-platform | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0 | Merged | 03af379 |
+| phase-0-gate-fix-1 | 0 Infrastructure | backend-test-engineer | agent/backend-test-engineer/phase-0-gate-fix-1 | Open | — |
+| phase-0-fix-3 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-3 | Open | — |
 | phase-0-amend-1 | 0 Infrastructure | backend-architect | agent/backend-architect/phase-0-amend-1 | Open | — |
 | phase-0-fix-2 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-2 | Merged | e8ca0fc |
 | phase-0-fix-1 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-1 | Merged | fc9fa54 |
@@ -139,7 +141,7 @@ Review rounds
 | Round | Focus | Findings sent | Agent answer | Result |
 |---|---|---|---|---|
 | 1 | Correctness against code and merge log (independent Sonnet reviewer) | 5 majors (stale G0-36(o) row contradicting hardenEnvironment; createApiApp modules-or-registries; stop finishes the event in hand, not the subscriber; COMMENT is a label, cleanup is by name pattern; G0-51/G0-46(c)/§9.1 still say owner credentials instead of a throwaway role), 9 minors, 4 missing rulings (client error watch; case-insensitive VITE_ checks + build-env scan; §10.2 additions; stale change-log cross-refs) | 47a9707: all 18 fixed, none disputed; change-log rows R1 and 16–19 | Passed (PM checked the §3.2 citation for top-level JSON null) |
-| 2 | Security and doctrine (independent Sonnet reviewer) | in progress | — | — |
+| 2 | Security and doctrine (independent Sonnet reviewer) | 0 majors, 7 minors: pre-COMMIT check overstated (defence in depth; functions that set and restore settings unseen); infrastructure releases unbounded and classifiable by subscriber-thrown errors; VITEST read at run time in production bundles; unstated obligations (no late process.env reads, deploy order and restart back-off, FATAL flush); OQ-20 owner/timing; Replit heliumdb datacl and label-based role cleanup; wording. PM: code gaps → platform fix job phase-0-fix-3 (VITEST refused in production; infra classification + OUTBOX_MAX_INFRA_RELEASES bound; cleanup requires label AND pattern) and test job phase-0-gate-fix-1 (label the G0-46(f) leftover role; unlabelled-role control); spec wording to the architect | pending | — |
 
 ## PHASE 0 VERIFICATION (PM) — November 28, 2026
 
