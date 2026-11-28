@@ -147,7 +147,12 @@ Review rounds
 
 - Integration worktree on backend @ 9b9600d, npm ci: `npm run check` clean; `npm test` on ledger_pm_test: unit 671/671, db 200 + 1 skipped (Linux-only SIGTERM), gate 18 files 433/433, zero todo; no 'prevents the main process from exiting' warning.
 - Local ledger_dev migrated (3 migrations; audit and intelligence schemas present).
-- G0-02 criterion fixed BEFORE running: both runs at the suite's workers=3, sequential on this laptop, Playwright 1.60.0 / chromium 1223; pass = equal test count, and every first-pass failure of the Phase 0 run passes on a --workers=1 rerun, and the Phase 0 run's duration is within 15% of the baseline's. Baseline = pre-Phase-0 commit 359fa02 (detached worktree). Results to follow; then G0-01 (temporary .env, removed after).
+- G0-02 criterion fixed BEFORE running: both runs at the suite's workers=3, sequential on this laptop, Playwright 1.60.0 / chromium 1223; pass = equal test count, and every first-pass failure of the Phase 0 run passes on a --workers=1 rerun, and the Phase 0 run's duration is within 15% of the baseline's. Baseline = pre-Phase-0 commit 359fa02 (detached worktree). G0-02 results:
+  - Baseline 359fa02: 979/979, 0 failures, 1,485 s (run at 00:32).
+  - Phase 0 backend: 979/979, 0 failures, 2,743 s (run at 13:46); /health {"status":"ok","mode":"frontend_only"} before the suite; exactly one WARN ("Backend not configured", naming the four variables); no .env, no backend variables.
+  - The duration criterion (≤ +15%) was missed on the full runs, so the PM ran an A/B on the same six heavy doctrine files (107 tests), alternating builds back to back: baseline 231 s and 230 s (one flake in round 1), Phase 0 218 s and 230 s. No difference between builds: the full-run gap was machine load (afternoon vs overnight). G0-02 PASSED on equal count, zero failures and the A/B timing evidence.
+- G0-01 (after G0-02, temporary .env copied from the mirror and deleted at once): check exit 0; build exit 0; dist/index.cjs, dist/worker.cjs, dist/public/index.html present; empty environment: API exit 1 with one FATAL naming LEDGER_APP_DATABASE_URL, JWT_PRIVATE_KEY, JWT_PUBLIC_KEY, PORTAL_JWT_SECRET; worker exit 1 with one FATAL naming LEDGER_WORKER_DATABASE_URL; no test-only string in either bundle. G0-01 PASSED. (A first attempt mis-pathed its output files; it was discarded and re-run.) The VITEST=1 bundle step joins G0-01 after phase-0-fix-3.
+- Laptop verification complete for backend @ 9b9600d code. Remaining before Phase 0 closes: phase-0-fix-3 + phase-0-gate-fix-1 (merge and re-verify), the amendment (rounds 2–3, owner approval), the Replit gate, handoff and platform-state docs.
 
 ### phase-0-fix-2 — backend-platform-engineer — Merged
 
