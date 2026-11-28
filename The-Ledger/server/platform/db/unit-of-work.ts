@@ -21,7 +21,7 @@ import {
 } from "../errors/platform-errors";
 import { createOutboxWriter, type OutboxWriter } from "../events/outbox-writer";
 import { isUuid } from "../context/uuid";
-import { markForClientDestruction, withTransaction, type DbPool } from "./client";
+import { markForClientDestruction, noteDriverError, withTransaction, type DbPool } from "./client";
 import { poisonUnit, type UnitPoison, type UnitState } from "./unit-state";
 import { assertNoTransactionControl } from "./statement-guard";
 
@@ -140,7 +140,16 @@ function guardClient(client: pg.PoolClient, state: () => UnitState): pg.PoolClie
     } else {
       refuseUnit(unit, new UnitOfWorkIntegrityError("a query must be a string or a config object"));
     }
-    return (client.query as (...a: unknown[]) => unknown)(...args);
+    const result = (client.query as (...a: unknown[]) => unknown)(...args);
+    // Remember which errors the driver raised, so the outbox worker can tell a real database
+    // failure inside a subscriber's callback from an error the subscriber made up.
+    if (typeof (result as { then?: unknown } | null)?.then === "function") {
+      return (result as Promise<unknown>).then(undefined, (error: unknown) => {
+        noteDriverError(error);
+        throw error;
+      });
+    }
+    return result;
   };
   return new Proxy(client, {
     // `constructor` is what Drizzle reads to tell a client from a config object.

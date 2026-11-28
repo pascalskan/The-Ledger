@@ -458,6 +458,7 @@ describe("worker configuration", () => {
       pollIntervalMs: 1000,
       batchSize: 10,
       staleLockMs: 300000,
+      maxInfraReleases: 20,
     });
   });
 
@@ -469,6 +470,7 @@ describe("worker configuration", () => {
       OUTBOX_POLL_INTERVAL_MS: "50",
       OUTBOX_BATCH_SIZE: "2",
       OUTBOX_STALE_LOCK_MS: "600000",
+      OUTBOX_MAX_INFRA_RELEASES: "7",
     };
     expect(loadWorkerConfig(env, options()).outbox).toEqual({
       maxAttempts: 3,
@@ -476,8 +478,9 @@ describe("worker configuration", () => {
       pollIntervalMs: 50,
       batchSize: 2,
       staleLockMs: 600000,
+      maxInfraReleases: 7,
     });
-    for (const name of ["OUTBOX_MAX_ATTEMPTS", "OUTBOX_BASE_BACKOFF_MS", "OUTBOX_POLL_INTERVAL_MS", "OUTBOX_BATCH_SIZE", "OUTBOX_STALE_LOCK_MS"]) {
+    for (const name of ["OUTBOX_MAX_ATTEMPTS", "OUTBOX_BASE_BACKOFF_MS", "OUTBOX_POLL_INTERVAL_MS", "OUTBOX_BATCH_SIZE", "OUTBOX_STALE_LOCK_MS", "OUTBOX_MAX_INFRA_RELEASES"]) {
       for (const bad of ["0", "-1", "1.5", "x"]) {
         expect(configError(() => loadWorkerConfig({ ...env, [name]: bad }, options())).variables, `${name}=${bad}`).toEqual([name]);
       }

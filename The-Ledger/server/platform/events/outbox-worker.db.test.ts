@@ -820,16 +820,22 @@ describe("infrastructure failures are not subscriber failures (review M2, combin
     ["an infrastructure error wrapped as a cause", () => new Error("wrapper", { cause: Object.assign(new Error("inner"), { code: "57P01" }) })],
   ];
 
+  // The failure comes from the platform's own machinery (after a subscriber's unit committed), not from a
+  // subscriber's callback: only that kind is infrastructure (phase-0-fix-3, item 2a).
   it.each(infrastructure)("%s: the rows are handed back without counting an attempt, and the error reaches the loop", async (_label, make) => {
     const [e1, e2, e3] = await commitThree();
     let thrown = false;
-    behaviour["alpha.second"] = async (event) => {
-      if (event.eventId === e2 && !thrown) {
-        thrown = true;
-        throw make();
-      }
-    };
-    const worker = makeWorker({ settings: { batchSize: 3 } });
+    const worker = makeWorker({
+      settings: { batchSize: 3 },
+      hooks: {
+        afterSubscriber(row, entry) {
+          if (row.event_id === e2 && entry.subscriber.name === "alpha.first" && !thrown) {
+            thrown = true;
+            throw make();
+          }
+        },
+      },
+    });
     await expect(worker.runOnce()).rejects.toBeDefined();
     const row2 = await rowOf(e2);
     expect(["pending", "failed"]).toContain(row2.status);
@@ -841,6 +847,64 @@ describe("infrastructure failures are not subscriber failures (review M2, combin
     await worker.runOnce();
     for (const id of [e1, e2, e3]) expect((await rowOf(id)).status).toBe("delivered");
     expect((await rowOf(e2)).retry_count).toBe(0);
+  });
+
+  it.each(infrastructure)("(2a) %s thrown from INSIDE a subscriber's callback is the subscriber's failure and counts an attempt", async (_label, make) => {
+    const eventId = await commitEvent();
+    behaviour["alpha.first"] = async () => {
+      throw make();
+    };
+    await makeWorker().runOnce();
+    expect(await rowOf(eventId)).toMatchObject({ status: "failed", retry_count: 1 });
+  });
+
+  it("(2a) a real driver failure inside the callback (its backend killed) is still infrastructure: no attempt is counted", async () => {
+    const eventId = await commitEvent();
+    let killed = false;
+    behaviour["alpha.first"] = async (_event, uow) => {
+      if (killed) return;
+      killed = true;
+      await uow.tx.execute(sql`SELECT pg_terminate_backend(pg_backend_pid())`);
+    };
+    const worker = makeWorker();
+    await expect(worker.runOnce()).rejects.toBeDefined();
+    expect(await rowOf(eventId)).toMatchObject({ retry_count: 0, locked_by: null });
+    expect(["pending", "failed"]).toContain((await rowOf(eventId)).status);
+    await worker.runOnce();
+    expect((await rowOf(eventId)).status).toBe("delivered");
+  });
+
+  it("(2b) after OUTBOX_MAX_INFRA_RELEASES consecutive releases the next infrastructure failure counts, with one WARN; a delivery resets the count", async () => {
+    // A subscriber whose connection is killed every time: a real, repeating infrastructure failure.
+    let failing = true;
+    behaviour["alpha.first"] = async (_event, uow) => {
+      if (failing) await uow.tx.execute(sql`SELECT pg_terminate_backend(pg_backend_pid())`);
+    };
+    const settings = { maxInfraReleases: 2, maxAttempts: 50 };
+    const eventId = await commitEvent();
+    const worker = makeWorker({ settings });
+    for (let i = 1; i <= 2; i++) {
+      await expect(worker.runOnce(), `release ${i}`).rejects.toBeDefined();
+      expect(await rowOf(eventId), `release ${i}`).toMatchObject({ retry_count: 0, locked_by: null });
+    }
+    // the third failure is counted as a failed attempt, not thrown to the loop
+    await worker.runOnce();
+    expect(await rowOf(eventId)).toMatchObject({ status: "failed", retry_count: 1 });
+    const warns = records().filter((r) => r.level === "WARN" && r.message === "Infrastructure failures no longer free for this event; counting an attempt");
+    expect(warns).toHaveLength(1);
+    expect(warns[0]).toMatchObject({ eventId, subscriber: "alpha.first", infrastructureReleases: 2 });
+
+    // a successful delivery resets the count: two more free releases are allowed again
+    failing = false;
+    await makeDue(eventId);
+    await worker.runOnce();
+    expect((await rowOf(eventId)).status).toBe("delivered");
+    const second = await commitEvent();
+    failing = true;
+    for (let i = 1; i <= 2; i++) {
+      await expect(worker.runOnce(), `after reset, release ${i}`).rejects.toBeDefined();
+      expect(await rowOf(second), `after reset, release ${i}`).toMatchObject({ retry_count: 0 });
+    }
   });
 
   it.each([

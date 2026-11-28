@@ -6,7 +6,7 @@ import type { Logger } from "pino";
 import type { OutboxSettings } from "../config";
 import { runWithLogContext } from "../context/request-context";
 import { createExecutionContext, toCompanyId } from "../context/execution-context";
-import { RuntimeRoleError, withTransaction, type DbPool } from "../db/client";
+import { isDriverError, RuntimeRoleError, withTransaction, type DbPool } from "../db/client";
 import type { UnitOfWorkRunner } from "../db/unit-of-work";
 import { LockLostError } from "../errors/platform-errors";
 import { isErrorObject, safeError } from "../logging/error-serializer";
@@ -108,6 +108,12 @@ export function summarizeError(error: unknown): string {
   const parts = [safe.name, code, safe.message].filter((part): part is string => typeof part === "string" && part !== "");
   return parts.join(": ");
 }
+
+/**
+ * Errors thrown out of a subscriber's own callback that did not come from the database driver. Such
+ * an error is the subscriber's failure whatever its code or message says (phase-0-fix-3, item 2a).
+ */
+const thrownBySubscriber = new WeakSet<object>();
 
 const INFRASTRUCTURE_CODES = new Set(["57P01", "57P02", "57P03", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EPIPE"]);
 const INFRASTRUCTURE_MESSAGES = /^(Connection terminated|timeout exceeded when trying to connect|Client has encountered a connection error|Cannot use a pool after calling end)/;
@@ -253,7 +259,14 @@ export function createOutboxSteps(deps: OutboxWorkerDeps): OutboxSteps {
         module,
         context,
         async (uow) => {
-          await subscriber.handle(envelopeOf(row), uow);
+          try {
+            await subscriber.handle(envelopeOf(row), uow);
+          } catch (error) {
+            // From the callback: a subscriber failure, unless the driver raised it for a statement
+            // the callback ran (a backend killed mid-unit is still a database failure).
+            if (typeof error === "object" && error !== null && !isDriverError(error)) thrownBySubscriber.add(error);
+            throw error;
+          }
           // Record that this subscriber has handled the event, in the same transaction, fenced
           // by the claim: a worker that has lost its claim cannot commit a subscriber's work.
           const marked = await uow.tx.execute(sql`
@@ -360,6 +373,11 @@ export function createOutboxWorkerFromSteps(
   let inRun = 0;
   let loop: Promise<void> | undefined;
   let wake: AbortController | undefined;
+  // Consecutive infrastructure releases per event (in memory, this process): bounded so that an
+  // error that keeps looking like infrastructure cannot hold an event out of the attempt count
+  // for ever. Reset by a successful delivery.
+  const infraReleases = new Map<string, number>();
+  const maxInfraReleases = settings.maxInfraReleases ?? 20;
 
   async function deliver(row: OutboxRow, runId: string): Promise<void> {
     // 0. Refresh the whole batch's locks; the answer says whether this row is still ours.
@@ -386,7 +404,18 @@ export function createOutboxWorkerFromSteps(
         }
         // A database or network failure is not the subscriber's fault: do not count an attempt.
         // runOnce hands this row and the rest back, and the loop waits a poll interval.
-        if (isInfrastructureError(error)) throw error;
+        if (isInfrastructureError(error) && !(typeof error === "object" && error !== null && thrownBySubscriber.has(error))) {
+          const releases = infraReleases.get(row.event_id) ?? 0;
+          if (releases < maxInfraReleases) {
+            infraReleases.set(row.event_id, releases + 1);
+            throw error;
+          }
+          // The bound is reached: this failure counts as a failed attempt like any other.
+          logger.warn(
+            { eventId: row.event_id, subscriber: entry.subscriber.name, infrastructureReleases: releases },
+            "Infrastructure failures no longer free for this event; counting an attempt",
+          );
+        }
         failures.push({ subscriber: entry.subscriber.name, error });
         logger.warn(
           { err: error, eventId: row.event_id, eventType: row.event_type, companyId: row.company_id, subscriber: entry.subscriber.name, attempt: row.retry_count + 1 },
@@ -405,6 +434,7 @@ export function createOutboxWorkerFromSteps(
     if (failures.length === 0) {
       try {
         await steps.finish(row);
+        infraReleases.delete(row.event_id);
       } catch (error) {
         if (error instanceof LockLostError) {
           logger.warn({ eventId: row.event_id, eventType: row.event_type, companyId: row.company_id }, "Claim lost before the event was finished; not counted as an attempt");
