@@ -138,7 +138,8 @@ Commits checked
 Review rounds
 | Round | Focus | Findings sent | Agent answer | Result |
 |---|---|---|---|---|
-| 1 | Correctness against code and merge log (independent Sonnet reviewer) | 5 majors (stale G0-36(o) row contradicting hardenEnvironment; createApiApp modules-or-registries; stop finishes the event in hand, not the subscriber; COMMENT is a label, cleanup is by name pattern; G0-51/G0-46(c)/§9.1 still say owner credentials instead of a throwaway role), 9 minors, 4 missing rulings (client error watch; case-insensitive VITE_ checks + build-env scan; §10.2 additions; stale change-log cross-refs) | pending | — |
+| 1 | Correctness against code and merge log (independent Sonnet reviewer) | 5 majors (stale G0-36(o) row contradicting hardenEnvironment; createApiApp modules-or-registries; stop finishes the event in hand, not the subscriber; COMMENT is a label, cleanup is by name pattern; G0-51/G0-46(c)/§9.1 still say owner credentials instead of a throwaway role), 9 minors, 4 missing rulings (client error watch; case-insensitive VITE_ checks + build-env scan; §10.2 additions; stale change-log cross-refs) | 47a9707: all 18 fixed, none disputed; change-log rows R1 and 16–19 | Passed (PM checked the §3.2 citation for top-level JSON null) |
+| 2 | Security and doctrine (independent Sonnet reviewer) | in progress | — | — |
 
 ## PHASE 0 VERIFICATION (PM) — November 28, 2026
 
