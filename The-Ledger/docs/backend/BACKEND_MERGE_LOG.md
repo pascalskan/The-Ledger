@@ -22,7 +22,7 @@ Only the PM edits this file.
 | phase-0-platform | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0 | Merged | 03af379 |
 | phase-0-fix-2 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-2 | Merged | e8ca0fc |
 | phase-0-fix-1 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-1 | Merged | fc9fa54 |
-| phase-0-gate-tests | 0 Infrastructure | backend-test-engineer | agent/backend-test-engineer/phase-0 | In review | — |
+| phase-0-gate-tests | 0 Infrastructure | backend-test-engineer | agent/backend-test-engineer/phase-0 | Merged | e3e1312 |
 | phase-0-replit | 0 Infrastructure | backend-architect | agent/backend-architect/phase-0-replit | Merged | 99746d9 |
 | phase-0-spec | 0 Infrastructure | backend-architect | agent/backend-architect/phase-0-spec | Merged — approved by owner Oct 21, 2026 | 5768030 |
 
@@ -153,7 +153,7 @@ Review rounds (PM, inline — the change is ~70 lines): 1 correctness — deriva
 
 Merged into backend at fc9fa54 (October 26, 2026). Notified: backend-test-engineer (pull, make the G0-46(d) todo a real assertion).
 
-### phase-0-gate-tests — backend-test-engineer — In review
+### phase-0-gate-tests — backend-test-engineer — Merged
 
 Phase: 0 Infrastructure Foundation
 Branch: agent/backend-test-engineer/phase-0   (from backend @ 359fa02)
@@ -185,8 +185,10 @@ Review rounds
 |---|---|---|---|---|
 | 1 | Correctness (independent Sonnet reviewer; PM verified #1 and #13 in code) | 1 major (G0-36(o) scrub tested without an entry point — calls scrubOwnerVariables itself), 14 minors (refusals counted only after checkout; incomplete copy cross-product; raw driver code in G0-03; G0-13 may not exercise two workers; log-text coupling; partial event_log comparison; G0-39(o) without PG*; vacuous G0-49(a) no-SQL; hard-coded migration and uow-key counts; sleep in G0-41(i); owner BEGIN/stmt/ROLLBACK across separate checkouts; no unprotected-logger control for G0-27(g)(h)), nits. PM: all accepted; G0-36(o) 'kept' list restricted to variables neither scrub nor hardenEnvironment removes; strengthened tests need mutation proof | 94b4219, 01768f8, 0c5ff38, 7587a20, 38917e5: all 15 fixed, each stronger test shown to fail against its targeted defect (temporary platform/migration/scanner edits, restored, no stash) | Passed (PM re-ran on ledger_pm_test: 18 files, 427/427; no platform or migration change) |
 | 2 | Security and doctrine (independent Sonnet reviewer; PM verified #1 and #6) | 4 majors (real secrets printed by assertions on failure; no suite-wide sweep for real secrets in logs; audit atomicity untested for 'append succeeds, then work throws'; confirm G0-41(p) in the worker) + the G0-51(e2)/asReplit real owner password written to a temp file (Replit superuser) + minors (child env inherits real secrets; throwaway role LOGIN window and silent cleanup; unquoted db identifier; no event payload cap test). PM rulings: throwaway-role pgpass, never the owner password on disk; counts/booleans only in leak assertions; suite-wide secret sweep; NOLOGIN until connect, VALID UNTIL 2 min, COMMENT marker | 88f6d7a, 20b8cf1, a6edfb2: all fixed (throwaway-role Replit shape, no owner password on disk; position-only leak reports; suite-wide real-secret sweep over a never-cleared capture; G0-03(atomic) with mid-unit invisibility; G0-19(payload) cap); G0-41(p) confirmed at g0-41-registries.test.ts:205 | Passed (PM re-ran on ledger_pm_test: 18 files, 432/432; file writes limited to the helper script and 0600 wx temp files) |
-| 3 | Efficiency and quality (independent Sonnet reviewer; PM verified #3) | 2 majors (no single hook for the Phase 1 tenant-status stub across all app/registry call sites; fixtures() cannot take new steps for D1 seeding), 9 minors (secret sweep's '-----BEGIN' needle can never match; setup failure leaks pools and masks errors; sync spawns outlast testTimeout; duplicated helpers; dead exports incl. a TRUNCATE helper; magic numbers and a runUntilIdle trap; one 60 ms sleep; ~30 sequential fixture round trips; ROLLBACK in finally masks errors), nits, over-specified message text. PM: all accepted | pending | — |
+| 3 | Efficiency and quality (independent Sonnet reviewer; PM verified #3) | 2 majors (no single hook for the Phase 1 tenant-status stub across all app/registry call sites; fixtures() cannot take new steps for D1 seeding), 9 minors (secret sweep's '-----BEGIN' needle can never match; setup failure leaks pools and masks errors; sync spawns outlast testTimeout; duplicated helpers; dead exports incl. a TRUNCATE helper; magic numbers and a runUntilIdle trap; one 60 ms sleep; ~30 sequential fixture round trips; ROLLBACK in finally masks errors), nits, over-specified message text. PM: all accepted | dbb59d8, cfcec5f, 01d1858: all fixed (withPlatformStubs hook proven at every call site; registerFixtureStep; PEM needle; setup-failure cleanup; async spawns; shared helpers; dead code removed; named bounds; one-query grant check) | Passed (PM re-ran full npm test on ledger_pm_test: unit 671, db 200 + 1 skipped, gate 18 files 433/433, zero todo) |
 
+
+Merged into backend at e3e1312 (November 28, 2026) after three review rounds. Next: Phase 0 verification on backend (PM): full npm test, G0-01 build checks, G0-02 frontend-only Playwright on chromium 1223, then the Replit gate on ledger_test (owner must set the ledger_app / ledger_worker passwords and add the three _TEST Secrets).
 ### phase-0-replit — backend-architect — Merged
 
 Phase: 0 Infrastructure Foundation (amendment)
