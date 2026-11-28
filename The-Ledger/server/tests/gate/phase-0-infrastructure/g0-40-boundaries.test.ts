@@ -55,8 +55,10 @@ describe('G0-40 boundary scanner - fixture tree', () => {
     for (const e of EXPECTED_VIOLATIONS) expect(scanned.has(e.file), `planted file not scanned: ${e.file}`).toBe(true);
     for (const c of EXPECTED_CLEAN) expect(scanned.has(c), `control not scanned: ${c}`).toBe(true);
     // The tree is large enough that a scanner which found no files would fail here.
-    expect(result.stats.sourceFiles).toBeGreaterThanOrEqual(55);
-    expect(result.stats.migrationFiles).toBe(18); // 17 refused patterns + 1 passing file
+    const plantedSources = EXPECTED_VIOLATIONS.filter((e) => e.rule !== 'migration-lint').length;
+    const plantedLint = EXPECTED_VIOLATIONS.filter((e) => e.rule === 'migration-lint').length;
+    expect(result.stats.sourceFiles).toBeGreaterThanOrEqual(plantedSources + EXPECTED_CLEAN.filter((c) => c.endsWith('.ts')).length);
+    expect(result.stats.migrationFiles).toBe(plantedLint + 1); // one file per refused pattern, plus the passing file
     expect(result.stats.importEdges).toBeGreaterThan(40);
   });
 
@@ -67,7 +69,7 @@ describe('G0-40 boundary scanner - fixture tree', () => {
 
   it('G0-40(d): migration lint reports the pattern each refused fixture plants', () => {
     const lint = result.violations.filter((v) => v.rule === 'migration-lint');
-    expect(lint).toHaveLength(17);
+    expect(lint).toHaveLength(EXPECTED_VIOLATIONS.filter((e) => e.rule === 'migration-lint').length);
     for (const v of lint) {
       const expected = EXPECTED_VIOLATIONS.find((e) => e.file === v.file);
       expect(v.pattern, v.file).toBe(expected?.pattern);

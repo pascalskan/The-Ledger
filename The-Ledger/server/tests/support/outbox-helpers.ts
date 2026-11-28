@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ExecutionContext } from '../../platform/testing/index.ts';
 import type { Harness, TestWorker } from './harness.ts';
-import { bounded, pollUntil } from './latch.ts';
+import { CYCLE_BOUND_MS, bounded, pollUntil } from './latch.ts';
 import { PROBE_EVENT_TYPES, PROBE_MODULES } from './probe-modules.ts';
 
 export interface CommittedEvent {
@@ -99,10 +99,12 @@ export async function makeDue(h: Harness, eventId: string): Promise<void> {
 export async function runUntilIdle(workers: readonly TestWorker[], h: Harness, eventIds: readonly string[], maxCycles = 20): Promise<number> {
   let claimed = 0;
   for (let cycle = 0; cycle < maxCycles; cycle++) {
-    const results = await bounded(Promise.all(workers.map((w) => w.worker.runOnce())), 20_000, 'worker cycle');
+    const results = await bounded(Promise.all(workers.map((w) => w.worker.runOnce())), CYCLE_BOUND_MS, 'worker cycle');
     claimed += results.reduce((n, r) => n + r.claimed, 0);
-    const open = await h.ownerQuery(`SELECT 1 FROM intelligence.event_outbox WHERE event_id = ANY($1::uuid[]) AND status IN ('pending','processing')`, [eventIds]);
+    const open = await h.ownerQuery(`SELECT event_id FROM intelligence.event_outbox WHERE event_id = ANY($1::uuid[]) AND status IN ('pending','processing','failed')`, [eventIds]);
     if ((open.rowCount ?? 0) === 0) return claimed;
+    // A failed row waits out its backoff on the DATABASE clock, so a failing subscriber cannot use up the cycles in milliseconds.
+    for (const row of open.rows as Array<{ event_id: string }>) await waitUntilDue(h, row.event_id).catch(() => undefined);
   }
   throw new Error('gate: the outbox did not go idle');
 }

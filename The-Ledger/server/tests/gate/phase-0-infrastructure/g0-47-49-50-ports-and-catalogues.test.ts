@@ -31,6 +31,7 @@ import {
   type UnitOfWork,
 } from '../../../platform/testing/index.ts';
 import { ZodError } from 'zod';
+import { rejectionOf } from '../../support/helpers.ts';
 import { probeState } from '../../support/gate-tables.ts';
 import { createHarness, recordStatements, type Harness } from '../../support/harness.ts';
 import { commitEvent, drainOutbox, eventLogRows, outboxRow, runUntilIdle, withWorker } from '../../support/outbox-helpers.ts';
@@ -54,16 +55,6 @@ beforeEach(async () => {
   await drainOutbox(h);
 });
 
-/** The error a promise rejects with (fails if it resolves). */
-async function rejection(promise: Promise<unknown>): Promise<unknown> {
-  try {
-    await promise;
-  } catch (error) {
-    return error;
-  }
-  throw new Error('expected the promise to reject, but it resolved');
-}
-
 const humanPort = () => {
   const port = h.kit.ports.human;
   if (!port) throw new Error('gate: the API-wired human-only port was not captured');
@@ -80,7 +71,7 @@ describe('G0-47 a humanOnly port refuses a system or subscriber unit, a portal u
 
   it('G0-47(a): a createSystemContext unit -> HumanActorRequiredError; no probe row, no audit row', async () => {
     const id = randomUUID();
-    const error = await rejection(h.run(ALPHA, createSystemContext(h.ids.companyA, 'script'), (uow) => callHuman(uow, id)));
+    const error = await rejectionOf(h.run(ALPHA, createSystemContext(h.ids.companyA, 'script'), (uow) => callHuman(uow, id)));
     expect(error).toBeInstanceOf(HumanActorRequiredError);
     expect(await rowCounts(h, id)).toEqual(NOTHING);
   });
@@ -112,20 +103,20 @@ describe('G0-47 a humanOnly port refuses a system or subscriber unit, a portal u
       companyId: toCompanyId(h.ids.companyA),
       actor: { kind: 'portal_user', portalAccountId: h.ids.portalAccount, clientId: h.ids.clientId, role: 'client' },
     });
-    expect(await rejection(h.run(ALPHA, portal, (uow) => callHuman(uow, id)))).toBeInstanceOf(HumanActorRequiredError);
+    expect(await rejectionOf(h.run(ALPHA, portal, (uow) => callHuman(uow, id)))).toBeInstanceOf(HumanActorRequiredError);
     expect(await rowCounts(h, id)).toEqual(NOTHING);
   });
 
   it('G0-47(d): a platform user with role worker -> HumanActorRequiredError; no rows', async () => {
     const id = randomUUID();
-    expect(await rejection(h.run(ALPHA, h.userContext({ role: 'worker' }), (uow) => callHuman(uow, id)))).toBeInstanceOf(HumanActorRequiredError);
+    expect(await rejectionOf(h.run(ALPHA, h.userContext({ role: 'worker' }), (uow) => callHuman(uow, id)))).toBeInstanceOf(HumanActorRequiredError);
     expect(await rowCounts(h, id)).toEqual(NOTHING);
   });
 
   it("G0-47(e): the caller writes its own row, catches the refusal and returns normally -> the unit is poisoned and rolls back, the caller's row included", async () => {
     const id = randomUUID();
     const own = randomUUID();
-    const error = await rejection(
+    const error = await rejectionOf(
       h.run(ALPHA, createSystemContext(h.ids.companyA, 'script'), async (uow) => {
         await insertProbeState(uow, own);
         try {
@@ -157,7 +148,7 @@ describe('G0-47 a humanOnly port refuses a system or subscriber unit, a portal u
   }
 
   it("G0-47(control): the wrapper adopts the unit - Beta's type is refused when Alpha writes it directly, accepted through the port", async () => {
-    const direct = await rejection(
+    const direct = await rejectionOf(
       h.run(ALPHA, h.userContext(), (uow) => uow.audit.append({ entryType: PROBE_AUDIT_TYPES.job, sourceObjectType: 'probe', sourceObjectId: randomUUID(), jobId: h.ids.jobJ })),
     );
     expect(direct).toBeInstanceOf(AuditEntryTypeError);
@@ -285,7 +276,7 @@ describe('G0-50 event catalogue, type ownership and job attribution on events (R
   for (const c of refused) {
     it(`${c.id}: ${c.label} -> refused; the unit (which also inserted a probe row) is poisoned and rolled back`, async () => {
       const id = randomUUID();
-      const direct = await rejection(
+      const direct = await rejectionOf(
         h.run(c.module, h.userContext(), async (uow) => {
           await insertProbeState(uow, id);
           await c.run(uow, id);
@@ -295,7 +286,7 @@ describe('G0-50 event catalogue, type ownership and job attribution on events (R
       if (c.id === 'G0-50(c)') expect((direct as Error).cause).toBeInstanceOf(ZodError);
       expect(await rowCounts(h, id)).toEqual(NOTHING);
 
-      const swallowed = await rejection(
+      const swallowed = await rejectionOf(
         h.run(c.module, h.userContext(), async (uow) => {
           await insertProbeState(uow, id);
           try {

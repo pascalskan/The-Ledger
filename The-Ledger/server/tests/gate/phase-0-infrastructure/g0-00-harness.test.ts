@@ -16,6 +16,7 @@ import { platformToken } from '../../support/keys.ts';
 import { PROBE_AUDIT_TYPES, PROBE_EVENT_TYPES, PROBE_MODULES, PROBE_SUBSCRIBERS } from '../../support/probe-modules.ts';
 import { PROBE_PATHS } from '../../support/token-cases.ts';
 import { syntheticEmail } from '../../support/ids.ts';
+import { countSecretLines, createLogCapture, createdCaptures } from '../../support/log-capture.ts';
 import { sweepStaleTempDirs } from '../../support/temp-app.ts';
 import { assertGrantsIntact, withAuditInsertRevoked } from '../../support/unit-helpers.ts';
 
@@ -157,7 +158,6 @@ describe('harness smoke: stale temp directories', () => {
 
 describe('harness smoke: the secret sweep', () => {
   it('HARNESS(secrets): the sweep counts lines holding a secret and says nothing else; leaks() returns positions only', async () => {
-    const { createLogCapture, countSecretLines } = await import('../../support/log-capture.ts');
     const capture = createLogCapture();
     const fake = `fake-secret-${crypto.randomUUID()}`;
     capture.destination.write(JSON.stringify({ message: `a line with ${fake} in it` }) + '\n');
@@ -168,7 +168,6 @@ describe('harness smoke: the secret sweep', () => {
     expect(countSecretLines([capture], ['line'])).toBe(0);
     expect(capture.leaks(['x', fake])).toEqual([{ marker: 1, line: 0 }]);
     // Remove it from the registry: it was created on purpose to hold a (fake) secret.
-    const { createdCaptures } = await import('../../support/log-capture.ts');
     createdCaptures.splice(createdCaptures.indexOf(capture), 1);
   });
 });

@@ -303,8 +303,8 @@ describe('G0-41(i) both process entry sequences stop on a registry error before 
       expect(capture.withMessage('worker started')).toEqual([]);
       // Primary: no connection to the database was opened by the failed start (it never reached a claim, which needs one).
       expect(sockets.connections, 'the worker opened a database connection').toEqual([]);
-      // Secondary: several poll intervals (5 ms each) later the due event is still unclaimed.
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      // Secondary: after a few turns of the event loop the due event is still unclaimed.
+      for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
       expect(sockets.connections).toEqual([]);
       expect(await outboxRow(h, eventId)).toMatchObject({ status: 'pending', locked_by: null });
     } finally {

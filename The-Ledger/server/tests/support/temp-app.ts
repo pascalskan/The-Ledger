@@ -27,8 +27,6 @@ export async function withTempAppDir<T>(files: Readonly<Record<string, string>>,
   }
 }
 
-/** Names of the entries directly inside `dir` (for asserting cleanup in tests). */
-export const listDir = (dir: string): string[] => readdirSync(dir).sort();
 
 let swept = false;
 

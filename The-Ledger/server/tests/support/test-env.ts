@@ -103,12 +103,6 @@ export function buildUrl(p: Partial<UrlParts> & Pick<UrlParts, 'host' | 'databas
   return `${protocol}//${auth}${p.host}${port}/${encodeURIComponent(p.database)}${p.search ?? ''}`;
 }
 
-/** The same server and database as `base`, with a different user and password (G0-46(d)–(e)). */
-export function withCredentials(base: string, user: string, password: string): string {
-  const p = urlParts(base);
-  return buildUrl({ ...p, user, password });
-}
-
 /** The same URL with a different database name (G0-39). */
 export function withDatabase(base: string, database: string): string {
   const p = urlParts(base);

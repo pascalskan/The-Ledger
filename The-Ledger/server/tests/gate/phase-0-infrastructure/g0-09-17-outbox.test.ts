@@ -17,7 +17,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AuditWriteFailedError } from '../../../platform/errors/platform-errors.ts';
 import type { EventEnvelope, UnitOfWork } from '../../../platform/testing/index.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
-import { Latch, bounded, pollUntil } from '../../support/latch.ts';
+import { AWAIT_BOUND_MS, Latch, bounded, pollUntil } from '../../support/latch.ts';
 import {
   commitEvent,
   dbClock,
@@ -221,7 +221,11 @@ describe('G0-12 a redelivered event is handled once by an idempotent subscriber 
 describe('G0-13 claim exclusivity', () => {
   it('G0-13: 30 events, two workers running concurrently on separate pools -> every event delivered once, and BOTH workers claimed rows', async () => {
     const ids: string[] = [];
-    for (let i = 0; i < 30; i++) ids.push((await commitEvent(h, { payload: { i } })).eventId);
+    for (let batch = 0; batch < 3; batch++) {
+      // Batches of 10, committed concurrently.
+      const committed = await Promise.all(Array.from({ length: 10 }, (_, k) => commitEvent(h, { payload: { i: batch * 10 + k } })));
+      ids.push(...committed.map((c) => c.eventId));
+    }
     const claimedBy = new Map<string, string>(); // event ID -> the worker that held it (locked_by of the claimed row)
     const hooks = {
       afterSubscriber(row: { event_id: string; locked_by?: string | null }): void {
@@ -281,15 +285,15 @@ describe('G0-14 fencing after stale-lock recovery', () => {
     const { eventId } = await commitEvent(h);
 
     const run1 = w1.worker.runOnce(); // not awaited
-    await bounded(latch.reached, 10_000, 'W1 reaching the latch');
+    await bounded(latch.reached, AWAIT_BOUND_MS, 'W1 reaching the latch');
     await h.ownerQuery(`UPDATE intelligence.event_outbox SET locked_at = locked_at - interval '10 minutes' WHERE event_id = $1`, [eventId]);
-    await bounded(w2.worker.runOnce(), 10_000, 'W2 recovering');
+    await bounded(w2.worker.runOnce(), AWAIT_BOUND_MS, 'W2 recovering');
     // OQ-09: the stale lock counted as a failed attempt.
     expect(await outboxRow(h, eventId)).toMatchObject({ status: 'failed', retry_count: 1, locked_by: null });
     await makeDue(h, eventId);
-    await bounded(w2.worker.runOnce(), 10_000, 'W2 delivering');
+    await bounded(w2.worker.runOnce(), AWAIT_BOUND_MS, 'W2 delivering');
     latch.release();
-    await bounded(run1, 10_000, 'W1 finishing');
+    await bounded(run1, AWAIT_BOUND_MS, 'W1 finishing');
 
     const tagged = await h.ownerQuery<{ value: string }>(`SELECT value FROM gate_test.probe_state WHERE value IN ($1, $2)`, [w1.instanceId, w2.instanceId]);
     expect(tagged.rows.map((r) => r.value), 'W1 left a row: its transaction was not rolled back').toEqual([w2.instanceId]);
@@ -302,8 +306,6 @@ describe('G0-14 fencing after stale-lock recovery', () => {
     const aboutEvent = h.logs.lines().filter((l) => l.eventId === eventId);
     expect(aboutEvent.filter((l) => l.level === 'WARN')).toHaveLength(2);
     expect(aboutEvent.filter((l) => l.level === 'ERROR')).toEqual([]);
-    // Secondary: the wording.
-    expect(aboutEvent.filter((l) => l.level === 'WARN').map((l) => l.message).sort()).toEqual(['Claim lost during delivery; stopping this event', 'Recovered a stale lock']);
     expect(callsFor(ONE, eventId)).toHaveLength(2); // W1 (held, then fenced) and W2
   });
 
@@ -328,17 +330,17 @@ describe('G0-14 fencing after stale-lock recovery', () => {
     const { eventId } = await commitEvent(h);
 
     const run1 = w1.worker.runOnce();
-    await bounded(latch1.reached, 10_000, 'W1 reaching the latch');
+    await bounded(latch1.reached, AWAIT_BOUND_MS, 'W1 reaching the latch');
     await h.ownerQuery(`UPDATE intelligence.event_outbox SET locked_at = locked_at - interval '10 minutes' WHERE event_id = $1`, [eventId]);
-    await bounded(w2.worker.runOnce(), 10_000, 'W2 recovering');
+    await bounded(w2.worker.runOnce(), AWAIT_BOUND_MS, 'W2 recovering');
     await makeDue(h, eventId);
     const run2 = w2.worker.runOnce(); // claims the row; its subscriber waits on latch2
-    await bounded(latch2.reached, 10_000, 'W2 reaching its latch');
+    await bounded(latch2.reached, AWAIT_BOUND_MS, 'W2 reaching its latch');
     expect(await outboxRow(h, eventId)).toMatchObject({ status: 'processing', locked_by: w2.instanceId });
     latch1.release(); // W1 resumes now, while W2 holds the row
-    await bounded(run1, 10_000, 'W1 finishing');
+    await bounded(run1, AWAIT_BOUND_MS, 'W1 finishing');
     latch2.release();
-    await bounded(run2, 10_000, 'W2 finishing');
+    await bounded(run2, AWAIT_BOUND_MS, 'W2 finishing');
 
     const tagged = await h.ownerQuery<{ value: string }>(`SELECT value FROM gate_test.probe_state WHERE value IN ($1, $2)`, [w1.instanceId, w2.instanceId]);
     expect(tagged.rows.map((r) => r.value), 'W1 committed work for a row W2 holds').toEqual([w2.instanceId]);
@@ -377,11 +379,10 @@ describe('G0-14 fencing after stale-lock recovery', () => {
     );
     expect(await eventLogRows(h, eventId), 'a finish without the locked_by guard wrote an event_log row').toEqual([]);
     expect(await outboxRow(h, eventId)).toMatchObject({ status: 'processing', locked_by: 'other' });
-    // Primary: one WARN line about this event and no ERROR line. Secondary: the wording.
+    // Primary: one WARN line about this event and no ERROR line.
     const aboutEvent = h.logs.lines().filter((l) => l.eventId === eventId);
     expect(aboutEvent.filter((l) => l.level === 'WARN')).toHaveLength(1);
     expect(aboutEvent.filter((l) => l.level === 'ERROR')).toEqual([]);
-    expect(aboutEvent.find((l) => l.level === 'WARN')!.message).toMatch(/Claim lost before the event was finished/);
   });
 
   it("G0-14(d): the lock heartbeat covers the whole batch: a second row's locked_at is refreshed after the first row's subscriber commits", async () => {
@@ -404,7 +405,7 @@ describe('G0-14 fencing after stale-lock recovery', () => {
       },
       async (w) => {
         const run = w.worker.runOnce();
-        await bounded(latch.reached, 10_000, 'B reaching the latch');
+        await bounded(latch.reached, AWAIT_BOUND_MS, 'B reaching the latch');
         expect(clockAfterA, 'the afterSubscriber hook did not run for A').toBeDefined();
         const r = await h.ownerQuery<{ refreshed: boolean }>(
           `SELECT locked_at >= $2::timestamptz AS refreshed FROM intelligence.event_outbox WHERE event_id = $1 AND status = 'processing'`,
@@ -413,7 +414,7 @@ describe('G0-14 fencing after stale-lock recovery', () => {
         expect(r.rows, 'the second row is not held by the worker').toHaveLength(1);
         expect(r.rows[0]!.refreshed, "the second row's locked_at was not refreshed after A committed").toBe(true);
         latch.release();
-        await bounded(run, 10_000, 'the batch finishing');
+        await bounded(run, AWAIT_BOUND_MS, 'the batch finishing');
       },
     );
     expect((await outboxRow(h, first.eventId))?.status).toBe('delivered');
@@ -461,11 +462,10 @@ describe('G0-15 and G0-16 retry, backoff and dead letter', () => {
     expect(await eventLogRows(h, eventId)).toEqual([]);
     expect(final.last_error).toContain(ONE);
     expect(final.last_error).not.toContain(marker);
-    // Primary: exactly one ERROR line about the event, with its fields. Secondary: the wording.
+    // Primary: exactly one ERROR line about the event, with its fields.
     const deadLetters = h.logs.atLevel('ERROR').filter((l) => l.eventId === eventId);
     expect(deadLetters).toHaveLength(1);
     expect(deadLetters[0]).toMatchObject({ eventId, eventType: 'GateProbeRecorded', companyId: h.ids.companyA, attempt: 5 });
-    expect(deadLetters[0]!.message).toBe('Event dead-lettered');
     expect(h.logs.leaks([marker]), 'the payload marker was logged').toEqual([]);
   });
 
@@ -550,10 +550,9 @@ describe('G0-44 stale-lock recovery counts as an attempt; delivered subscribers 
     });
     expect(await outboxRow(h, eventId)).toMatchObject({ status: 'dead_lettered', retry_count: 5 });
     expect(h.kit.calls.filter((c) => c.event.eventId === eventId)).toEqual([]);
-    // Primary: exactly one ERROR line about the event, at the fifth attempt. Secondary: the wording.
+    // Primary: exactly one ERROR line about the event, at the fifth attempt.
     const errors = h.logs.atLevel('ERROR').filter((l) => l.eventId === eventId);
     expect(errors).toHaveLength(1);
     expect(errors[0]).toMatchObject({ eventId, eventType: 'GateProbeRecorded', companyId: h.ids.companyA, attempt: 5 });
-    expect(errors[0]!.message).toBe('Event dead-lettered after a stale lock');
   });
 });

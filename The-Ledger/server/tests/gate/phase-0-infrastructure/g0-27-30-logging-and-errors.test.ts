@@ -15,7 +15,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildLoggerOptions } from '../../../platform/logging/logger.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { marker, syntheticEmail } from '../../support/ids.ts';
-import { platformToken } from '../../support/keys.ts';
+import { bearer, platformToken } from '../../support/keys.ts';
 import { pollUntil } from '../../support/latch.ts';
 import { createLogCapture, type LogLine } from '../../support/log-capture.ts';
 import { LONG_ROUTE_SEGMENT, LONG_ROUTE_TEMPLATE } from '../../support/probe-modules.ts';
@@ -37,7 +37,6 @@ beforeEach(() => {
 
 const tokenFor = (email = syntheticEmail('g027')): string =>
   platformToken({ userId: h.ids.userU1, companyId: h.ids.companyA, role: 'pm', email });
-const bearer = (token: string): string => `Bearer ${token}`;
 
 /** Waits until the request line of a finished request has been written (the logger writes on `finish`). */
 async function requestLines(expected = 1): Promise<LogLine[]> {

@@ -19,6 +19,7 @@ import {
   UnitOfWorkClosedError,
 } from '../../../platform/errors/platform-errors.ts';
 import { tenantValues, tenantWhere, type UnitOfWork } from '../../../platform/testing/index.ts';
+import { rejectionOf } from '../../support/helpers.ts';
 import { probeState } from '../../support/gate-tables.ts';
 import { createHarness, recordStatements, type Harness } from '../../support/harness.ts';
 import { syntheticEmail } from '../../support/ids.ts';
@@ -45,22 +46,12 @@ interface RowShape {
   audit: number;
 }
 
-/** The error a promise rejects with (fails if it resolves). */
-async function rejection(promise: Promise<unknown>): Promise<unknown> {
-  try {
-    await promise;
-  } catch (error) {
-    return error;
-  }
-  throw new Error('expected the promise to reject, but it resolved');
-}
-
 describe('G0-03 an audit write that fails rolls back its whole transaction', () => {
   it('G0-03: with INSERT on audit_entries revoked, the unit rejects and leaves no probe row, outbox row or audit row', async () => {
     const id = randomUUID();
     const ctx = h.userContext();
     const error = await withAuditInsertRevoked(h, () =>
-      rejection(
+      rejectionOf(
         h.run(ALPHA, ctx, async (uow) => {
           await insertProbeState(uow, id);
           await uow.events.record(validEvent(id));
@@ -91,7 +82,7 @@ describe('G0-04 a unit whose audit write failed cannot commit, even if the work 
     const id = randomUUID();
     const ctx = h.userContext();
     const error = await withAuditInsertRevoked(h, () =>
-      rejection(
+      rejectionOf(
         h.run(ALPHA, ctx, async (uow) => {
           await insertProbeState(uow, id);
           await uow.events.record(validEvent(id));
@@ -136,7 +127,7 @@ describe('G0-05 validation and catalogue failures roll back too', () => {
     it(`${c.id}: ${c.label} -> rejects, no probe row survives`, async () => {
       const id = c.entry.sourceObjectId as string;
       const ctx = h.userContext();
-      const error = await rejection(
+      const error = await rejectionOf(
         h.run(c.module, ctx, async (uow) => {
           await insertProbeState(uow, id);
           await uow.audit.append(c.entry as never);
@@ -150,7 +141,7 @@ describe('G0-05 validation and catalogue failures roll back too', () => {
     it(`${c.id} (swallowed): the same, with the error caught -> AuditWriteFailedError whose cause is the first failure`, async () => {
       const id = c.entry.sourceObjectId as string;
       const ctx = h.userContext();
-      const error = await rejection(
+      const error = await rejectionOf(
         h.run(c.module, ctx, async (uow) => {
           await insertProbeState(uow, id);
           try {
@@ -182,7 +173,7 @@ describe('G0-03 (other direction) a write that succeeded is still uncommitted un
   it('G0-03(atomic): append and record succeed, then the work throws -> nothing exists afterwards, and a read on ANOTHER connection saw nothing mid-unit', async () => {
     const id = randomUUID();
     let midUnit: Awaited<ReturnType<typeof rowCounts>> | undefined;
-    const error = await rejection(
+    const error = await rejectionOf(
       h.run(ALPHA, h.userContext(), async (uow) => {
         await insertProbeState(uow, id);
         await uow.audit.append(validAudit(id));
@@ -219,8 +210,8 @@ describe('G0-06 no write outside a transaction', () => {
       kept = uow;
       await insertProbeState(uow, id);
     });
-    expect(await rejection(kept.audit.append(validAudit(id)))).toBeInstanceOf(UnitOfWorkClosedError);
-    expect(await rejection(kept.events.record(validEvent(id)))).toBeInstanceOf(UnitOfWorkClosedError);
+    expect(await rejectionOf(kept.audit.append(validAudit(id)))).toBeInstanceOf(UnitOfWorkClosedError);
+    expect(await rejectionOf(kept.events.record(validEvent(id)))).toBeInstanceOf(UnitOfWorkClosedError);
     // Only the committed probe row exists: nothing was written through the stale reference.
     expect(await rowCounts(h, id)).toEqual({ probeState: 1, outbox: 0, audit: 0 });
   });
@@ -228,7 +219,7 @@ describe('G0-06 no write outside a transaction', () => {
   it('G0-06(rejected): after the unit has rejected, append and record throw UnitOfWorkClosedError and write nothing', async () => {
     const id = randomUUID();
     let kept!: UnitOfWork;
-    const error = await rejection(
+    const error = await rejectionOf(
       h.run(ALPHA, h.userContext(), async (uow) => {
         kept = uow;
         await insertProbeState(uow, id);
@@ -236,8 +227,8 @@ describe('G0-06 no write outside a transaction', () => {
       }),
     );
     expect((error as Error).message).toBe('the use case failed');
-    expect(await rejection(kept.audit.append(validAudit(id)))).toBeInstanceOf(UnitOfWorkClosedError);
-    expect(await rejection(kept.events.record(validEvent(id)))).toBeInstanceOf(UnitOfWorkClosedError);
+    expect(await rejectionOf(kept.audit.append(validAudit(id)))).toBeInstanceOf(UnitOfWorkClosedError);
+    expect(await rejectionOf(kept.events.record(validEvent(id)))).toBeInstanceOf(UnitOfWorkClosedError);
     expect(await rowCounts(h, id)).toEqual(never);
   });
 });
@@ -249,7 +240,7 @@ describe('G0-07 one transaction per use case; no savepoints (R2-06)', () => {
     const runner = built.registries!.runner;
     const id = randomUUID();
     const ctx = h.userContext();
-    const error = await rejection(
+    const error = await rejectionOf(
       runner.run(ALPHA, ctx, async (outer) => {
         await insertProbeState(outer, id);
         await runner.run(ALPHA, ctx, async () => undefined);
@@ -264,7 +255,7 @@ describe('G0-07 one transaction per use case; no savepoints (R2-06)', () => {
     const recorded = recordStatements(h.pools.app);
     const built = await h.buildApp({ db: recorded.pool });
     const id = randomUUID();
-    const error = await rejection(
+    const error = await rejectionOf(
       built.registries!.runner.run(ALPHA, h.userContext(), async (uow) => {
         await insertProbeState(uow, id);
         // transaction() rejects asynchronously.
@@ -280,7 +271,7 @@ describe('G0-07 one transaction per use case; no savepoints (R2-06)', () => {
     const recorded = recordStatements(h.pools.app);
     const built = await h.buildApp({ db: recorded.pool });
     const id = randomUUID();
-    const error = await rejection(
+    const error = await rejectionOf(
       built.registries!.runner.run(ALPHA, h.userContext(), async (uow) => {
         await uow.tx.transaction(async () => undefined).catch(() => undefined);
         await insertProbeState(uow, id);
@@ -314,7 +305,7 @@ describe('G0-08 missing, forged and expired contexts are refused before any SQL 
     const built = await h.buildApp({ db: recorded.pool });
     const runner = built.registries!.runner;
     const run = (ctx: never): Promise<unknown> => runner.run(ALPHA, ctx, async () => 'ran');
-    const error = await rejection(Promise.resolve().then(() => attempt(run)));
+    const error = await rejectionOf(Promise.resolve().then(() => attempt(run)));
     expect(error).toBeInstanceOf(expected);
     expect(recorded.statements, 'a statement was sent before the refusal').toEqual([]);
     expect(recorded.acquisitions(), 'a pool client was acquired before the refusal').toBe(0);

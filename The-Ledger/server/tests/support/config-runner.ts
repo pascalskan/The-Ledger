@@ -2,7 +2,8 @@
  * Helpers for wiring the configuration gate tests (G0-36, G0-51) to the platform loaders: a deep search for
  * forbidden strings in a returned configuration, and the spawned process of G0-36(o).
  */
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -41,6 +42,9 @@ export function deepContains(value: unknown, needles: readonly string[]): string
   walk(value, '$');
   return [...found];
 }
+
+/** A spawned child must finish within this; below the 30 s test timeout. */
+export const CHILD_TIMEOUT_MS = 25_000;
 
 export interface ScrubSnapshot {
   readonly process: Record<string, boolean>;
@@ -84,12 +88,11 @@ const common = { modules: withPlatformStubs([]), loadOptions: { loadDotEnv: fals
 let running;
 if (mode === 'api') running = await startApi({ ...common, listen: false });
 else running = await startWorker({ ...common, startLoop: false, handleSignals: false });
-const after = snapshot(names);
-const keptNow = snapshot(kept);
+const after = snapshot([...names, ...kept]);
 if (mode === 'api') await running?.close(); else await running?.stop();
-process.stdout.write('REPORT:' + JSON.stringify({ before, after, kept: keptNow, exits, started: running !== undefined }));
+process.stdout.write('REPORT:' + JSON.stringify({ before, after, kept: after, exits, started: running !== undefined }));
 `;
-  return withTempAppDir({}, (dir) => {
+  return withTempAppDir({}, async (dir) => {
     const file = join(dir, 'scrub-sequence.mts');
     writeFileSync(file, script, 'utf8');
     // Only what a Node process needs to start, plus the case's own variables: no inherited LEDGER_*, JWT or portal values.
@@ -101,11 +104,12 @@ process.stdout.write('REPORT:' + JSON.stringify({ before, after, kept: keptNow, 
       if (value === undefined) delete childEnv[name];
       else childEnv[name] = value;
     }
-    const out = execFileSync(process.execPath, ['--import', 'tsx', file, JSON.stringify([mode, names, kept])], {
+    // Below the 30 s test timeout, so a hung child fails here with its own label.
+    const { stdout: out } = await promisify(execFile)(process.execPath, ['--import', 'tsx', file, JSON.stringify([mode, names, kept])], {
       cwd: root,
       env: childEnv,
       encoding: 'utf8',
-      timeout: 60_000,
+      timeout: CHILD_TIMEOUT_MS,
     });
     const line = out.split('\n').find((l) => l.startsWith('REPORT:'));
     if (!line) throw new Error('gate: the scrub child printed no report');

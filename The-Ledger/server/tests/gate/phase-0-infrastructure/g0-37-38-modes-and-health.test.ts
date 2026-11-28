@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FullApiConfig } from '../../../platform/config/index.ts';
 import { createRuntimePool, loadApiConfig, testDatabase } from '../../../platform/testing/index.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
-import { Latch, bounded } from '../../support/latch.ts';
+import { CYCLE_BOUND_MS, Latch, bounded } from '../../support/latch.ts';
 import { spyOnPgConstructors, watchPort } from '../../support/pg-spy.ts';
 import { apiEnv, frontendOnlyEnv, testUrls, urlParts } from '../../support/test-env.ts';
 
@@ -159,7 +159,7 @@ describe('G0-38 health (S-08; R2-15)', () => {
       const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       const responses = await bounded(
         Promise.all(Array.from({ length: 50 }, () => request(base).get('/health'))),
-        20_000,
+        CYCLE_BOUND_MS,
         '50 concurrent /health requests',
       );
       expect(responses.map((r) => r.status)).toEqual(new Array(50).fill(200));

@@ -39,8 +39,6 @@ export const GATE_SCHEMA = 'gate_test';
 export const GATE_TABLES = ['probe_state', 'subscriber_effects', 'api_only', 'unique_probe'] as const;
 export type GateTable = (typeof GATE_TABLES)[number];
 
-/** `gate_test.<table>`, for use inside SQL text (names are constants, never input). */
-export const gateTable = (table: GateTable): string => `${GATE_SCHEMA}.${table}`;
 
 /** The statements `ensureGateFixtures` runs, in order. Exported so a test can read them. */
 export const GATE_FIXTURE_STATEMENTS: readonly string[] = Object.freeze([

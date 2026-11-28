@@ -7,6 +7,9 @@
 /** Default bound for a single await in a latch-driven test (§9.13: 10 seconds). */
 export const AWAIT_BOUND_MS = 10_000;
 
+/** Bound for a whole worker cycle, or a burst of concurrent requests (two awaits' worth). */
+export const CYCLE_BOUND_MS = 20_000;
+
 export interface Deferred<T> {
   readonly promise: Promise<T>;
   resolve(value: T): void;
