@@ -458,6 +458,7 @@ describe("worker configuration", () => {
       pollIntervalMs: 1000,
       batchSize: 10,
       staleLockMs: 300000,
+      maxInfraReleases: 20,
     });
   });
 
@@ -469,6 +470,7 @@ describe("worker configuration", () => {
       OUTBOX_POLL_INTERVAL_MS: "50",
       OUTBOX_BATCH_SIZE: "2",
       OUTBOX_STALE_LOCK_MS: "600000",
+      OUTBOX_MAX_INFRA_RELEASES: "7",
     };
     expect(loadWorkerConfig(env, options()).outbox).toEqual({
       maxAttempts: 3,
@@ -476,8 +478,9 @@ describe("worker configuration", () => {
       pollIntervalMs: 50,
       batchSize: 2,
       staleLockMs: 600000,
+      maxInfraReleases: 7,
     });
-    for (const name of ["OUTBOX_MAX_ATTEMPTS", "OUTBOX_BASE_BACKOFF_MS", "OUTBOX_POLL_INTERVAL_MS", "OUTBOX_BATCH_SIZE", "OUTBOX_STALE_LOCK_MS"]) {
+    for (const name of ["OUTBOX_MAX_ATTEMPTS", "OUTBOX_BASE_BACKOFF_MS", "OUTBOX_POLL_INTERVAL_MS", "OUTBOX_BATCH_SIZE", "OUTBOX_STALE_LOCK_MS", "OUTBOX_MAX_INFRA_RELEASES"]) {
       for (const bad of ["0", "-1", "1.5", "x"]) {
         expect(configError(() => loadWorkerConfig({ ...env, [name]: bad }, options())).variables, `${name}=${bad}`).toEqual([name]);
       }
@@ -633,3 +636,29 @@ describe("hardenEnvironment (review round 2, minor 7)", () => {
     expect(out.kept).toBe("kept");
   });
 });
+
+describe("VITEST in a production process (phase-0-fix-3, item 1)", () => {
+  const migration = { LEDGER_MIGRATION_DATABASE_URL: "postgresql://postgres:pw@127.0.0.1:55432/ledger_dev" };
+  const loaders: Array<[string, (env: Env) => unknown, Env]> = [
+    ["API", (env) => loadApiConfig(env, options()), backend()],
+    ["worker", (env) => loadWorkerConfig(env, options()), { LEDGER_WORKER_DATABASE_URL: workerUrl }],
+    ["migration", (env) => loadMigrationConfig(env, options()), migration],
+  ];
+
+  it.each(loaders)("the %s loader refuses any non-empty VITEST in production, naming VITEST and no value", (_name, load, base) => {
+    for (const vitest of ["1", "true", "0", "false", " x "]) {
+      const error = configError(() => load({ NODE_ENV: "production", ...base, VITEST: vitest }));
+      expect(error.issues, vitest).toContainEqual({ variable: "VITEST", problem: "must not be set in production" });
+      expect(JSON.stringify([error.message, error.issues])).not.toContain(vitest.trim() === "" ? " " : `"${vitest}"`);
+    }
+  });
+
+  it.each(loaders)("the %s loader accepts VITEST in development and test, and accepts production without it", (_name, load, base) => {
+    expect(() => load({ NODE_ENV: "development", ...base, VITEST: "1" })).not.toThrow();
+    expect(() => load({ NODE_ENV: "test", ...base, VITEST: "1" })).not.toThrow();
+    expect(() => load({ NODE_ENV: "production", ...base })).not.toThrow();
+    // an empty VITEST counts as unset
+    expect(() => load({ NODE_ENV: "production", ...base, VITEST: "" })).not.toThrow();
+  });
+});
+
