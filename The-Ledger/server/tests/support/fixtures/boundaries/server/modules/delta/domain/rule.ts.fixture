@@ -1,0 +1,3 @@
+// G0-40 fixture (planted file; never compiled, never run).
+import { other } from './other';
+export const rule = other;

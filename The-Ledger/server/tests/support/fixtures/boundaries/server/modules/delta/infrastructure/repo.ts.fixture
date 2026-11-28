@@ -1,0 +1,7 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// CONTROL (rule 10): pg-core schema declarations and drizzle-orm itself are allowed.
+import { pgSchema } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { rule } from '../domain/rule';
+export const schema = pgSchema('delta');
+export const q = [sql`select 1`, rule];

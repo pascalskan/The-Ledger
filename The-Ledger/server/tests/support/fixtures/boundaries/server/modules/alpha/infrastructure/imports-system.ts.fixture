@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 11): module imports the system surface.
+import { createSystemContext } from '../../../platform/system/index';
+export const c = createSystemContext;

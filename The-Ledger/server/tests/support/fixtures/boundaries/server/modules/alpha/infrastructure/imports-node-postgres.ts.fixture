@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 10): driver import.
+import { drizzle } from 'drizzle-orm/node-postgres';
+export const d = drizzle;

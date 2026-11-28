@@ -1,0 +1,3 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 13): named like a test, but NOT a test file (only *.test.ts and server/tests/ are).
+export const v = process.env.X;

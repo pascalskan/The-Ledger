@@ -1,0 +1,94 @@
+/**
+ * In-memory log capture at level `debug` (spec 9.1: "In-memory log capture at level debug, so even debug
+ * lines are checked").
+ *
+ * `capture.destination` goes to the platform's `createLogger({ destination })`. Every line the logger writes is
+ * kept as raw text and as parsed JSON. The leak checks (G0-27, G0-28, G0-15, G0-46 ...) search EVERY captured
+ * line, whole, for every marker, so a marker hidden in any field, at any depth, is found.
+ */
+import type { DestinationStream } from 'pino';
+
+export type LogLine = Record<string, unknown> & { level?: string; message?: string };
+
+export interface LogCapture {
+  readonly destination: DestinationStream;
+  /** Raw JSON text of every captured line, in order. */
+  raw(): string[];
+  /** Parsed lines, in order. A line that is not JSON is returned as `{ unparsed: <text> }`. */
+  lines(): LogLine[];
+  /** Lines at an upper-case level label (`ERROR`, `WARN` ...). */
+  atLevel(level: string): LogLine[];
+  /** Lines whose `message` equals `message`. */
+  withMessage(message: string): LogLine[];
+  /**
+   * Every (marker, line) pair where `marker` occurs anywhere in the line's text, as POSITIONS only: the index of the
+   * marker in `markers` and the line number. Never the marker or the line, so a failing assertion cannot print a secret.
+   */
+  leaks(markers: readonly string[]): Array<{ marker: number; line: number }>;
+  /** Every line ever written, even those `clear()` has since dropped (for the suite-wide secret sweep). */
+  everything(): string[];
+  clear(): void;
+}
+
+/** Every capture created since the last sweep, so the harness can check them all for real secrets when it closes. */
+export const createdCaptures: LogCapture[] = [];
+
+export function createLogCapture(): LogCapture {
+  const store: string[] = [];
+  const ever: string[] = []; // never cleared
+  const destination: DestinationStream = {
+    write(chunk: string): void {
+      // pino writes one JSON object per write, newline-terminated; be tolerant of batching.
+      for (const piece of String(chunk).split('\n')) {
+        if (piece.trim() !== '') {
+          store.push(piece);
+          ever.push(piece);
+        }
+      }
+    },
+  };
+  const parse = (text: string): LogLine => {
+    try {
+      return JSON.parse(text) as LogLine;
+    } catch {
+      return { unparsed: text };
+    }
+  };
+  const capture: LogCapture = {
+    destination,
+    raw: () => [...store],
+    everything: () => [...ever],
+    lines: () => store.map(parse),
+    atLevel: (level) => store.map(parse).filter((l) => l.level === level),
+    withMessage: (message) => store.map(parse).filter((l) => l.message === message),
+    leaks: (markers) => {
+      const found: Array<{ marker: number; line: number }> = [];
+      store.forEach((line, lineNumber) => {
+        markers.forEach((marker, index) => {
+          if (marker !== '' && line.includes(marker)) found.push({ marker: index, line: lineNumber });
+        });
+      });
+      return found;
+    },
+    clear: () => {
+      store.length = 0;
+    },
+  };
+  createdCaptures.push(capture);
+  return capture;
+}
+
+/**
+ * The number of captured lines that hold any of `secrets` (a secret shorter than 12 characters is only matched in
+ * URL position, `:secret@`, so a common word cannot cause false alarms). Counts only: nothing here returns, prints
+ * or throws a secret or a line.
+ */
+export function countSecretLines(captures: readonly LogCapture[], secrets: readonly string[], substrings: readonly string[] = []): number {
+  // `substrings` (for example the PEM header) are matched as given, whatever their length.
+  const needles = [...secrets.flatMap((s) => (s === '' ? [] : s.length >= 12 ? [s] : [`:${s}@`])), ...substrings.filter((s) => s !== '')];
+  let count = 0;
+  for (const capture of captures) {
+    for (const line of capture.everything()) if (needles.some((n) => line.includes(n))) count += 1;
+  }
+  return count;
+}

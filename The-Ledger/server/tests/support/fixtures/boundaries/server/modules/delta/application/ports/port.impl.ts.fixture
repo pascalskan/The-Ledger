@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+import { platform } from '../../../../platform/index';
+import { rule } from '../../domain/rule';
+export const createPort = () => [platform, rule];

@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 13): alias.
+const p = process;
+export const v = p.cwd();

@@ -1,0 +1,5 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// CONTROL (rule 13 exemption): a *.test.ts file may read the environment and may import testing/.
+import { rebuildTestDatabase } from '../testing/index';
+rebuildTestDatabase();
+export const x = process.env.ANYTHING;

@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 3): domain imports the platform index.
+import { platform } from '../../../platform/index';
+export const p = platform;

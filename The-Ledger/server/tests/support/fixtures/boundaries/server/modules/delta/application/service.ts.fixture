@@ -1,0 +1,5 @@
+// G0-40 fixture (planted file; never compiled, never run).
+import { rule } from '../domain/rule';
+import { platform } from '../../../platform/index';
+import { beta } from '../../beta/index';
+export const s = [rule, platform, beta];

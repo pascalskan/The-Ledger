@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 4): application imports express.
+import express from 'express';
+export const e = express;

@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 10): module code uses sql.raw.
+import { sql } from 'drizzle-orm';
+export const q = sql.raw('select 1');

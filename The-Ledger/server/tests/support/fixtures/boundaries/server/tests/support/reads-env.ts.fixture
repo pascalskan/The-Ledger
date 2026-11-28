@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// CONTROL (rule 13 exemption): everything under server/tests/ is a test file.
+export const x = process.env.ANYTHING;
+export const { env } = process;

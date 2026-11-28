@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 1a): production code imports platform/testing/.
+import { rebuildTestDatabase } from '../testing/index';
+export const r = rebuildTestDatabase;

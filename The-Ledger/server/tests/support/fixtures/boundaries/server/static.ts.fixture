@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 8): only the two entry points import the registry.
+import { modules } from './modules/registry';
+export const m = modules;

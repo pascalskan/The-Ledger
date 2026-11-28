@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 5): infrastructure imports application/.
+import { t } from '../application/reaches-into-beta';
+export const u = t;

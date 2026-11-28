@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 1): module reaches platform internals.
+import { client } from '../../../platform/db/client';
+export const c = client;

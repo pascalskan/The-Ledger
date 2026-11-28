@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 8): a module file imports the registry. No other rule catches this.
+import { modules } from '../../registry';
+export const m = modules;

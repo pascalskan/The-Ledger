@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 12): a route file imports its module's port implementation.
+import { createThing } from '../application/ports/thing.impl';
+export const t = createThing;

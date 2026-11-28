@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// PLANTED (rule 6): api imports domain/.
+import { s } from '../domain/imports-drizzle';
+export const y = s;

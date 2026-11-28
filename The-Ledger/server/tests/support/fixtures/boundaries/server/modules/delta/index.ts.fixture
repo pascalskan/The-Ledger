@@ -1,0 +1,4 @@
+// G0-40 fixture (planted file; never compiled, never run).
+// CONTROL (rule 12): index.ts may import the implementation to pass it to bind.
+import { createPort } from './application/ports/port.impl';
+export const delta = { name: 'delta', provides: createPort };
