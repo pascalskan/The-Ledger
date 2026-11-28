@@ -20,8 +20,8 @@ Only the PM edits this file.
 |---|---|---|---|---|---|
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
 | phase-0-platform | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0 | Merged | 03af379 |
-| phase-0-gate-fix-1 | 0 Infrastructure | backend-test-engineer | agent/backend-test-engineer/phase-0-gate-fix-1 | Open | — |
-| phase-0-fix-3 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-3 | Open | — |
+| phase-0-gate-fix-1 | 0 Infrastructure | backend-test-engineer | agent/backend-test-engineer/phase-0-gate-fix-1 | Merged | 12cd298 |
+| phase-0-fix-3 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-3 | Merged | cdce25e |
 | phase-0-amend-1 | 0 Infrastructure | backend-architect | agent/backend-architect/phase-0-amend-1 | Open | — |
 | phase-0-fix-2 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-2 | Merged | e8ca0fc |
 | phase-0-fix-1 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-1 | Merged | fc9fa54 |
@@ -126,7 +126,7 @@ Review rounds
 
 
 Merged into backend at 03af379 (October 26, 2026) after three review rounds; merged code is identical to 33ccefa outside docs. Notified: backend-test-engineer (pull instruction with all accumulated rulings and interfaces). Follow-ups for phase verification: a Vitest 'something prevents the main process from exiting' warning after the test run (open handle to find); the Linux-only SIGTERM test and orphan check run first on the Replit gate; runbook note 'npm run db:migrate before starting a production build'; fold into the Phase 0 spec at its next amendment: rule-13 test-file ruling, ALTER USER lint, `__` namespaces only under Vitest, G0-51 PGDATABASE, createApiApp auth, startApi/startWorker seam, release-on-stop, pre-COMMIT integrity check, multi-statement refusal.
-### phase-0-fix-3 — backend-platform-engineer — Open
+### phase-0-fix-3 — backend-platform-engineer — Merged
 
 Phase: 0 Infrastructure Foundation (fix from the v0.7 amendment's security review)
 Branch: agent/backend-platform-engineer/phase-0-fix-3   (from backend @ 7d008f5, in the fix worktree)
@@ -139,6 +139,10 @@ Commits checked
 | 3 | 35a70c0 | platform: drop leftover gate roles only when they carry the ledger-gate label | Accepted | Label AND pattern; unlabelled and look-alike labels survive; GATE_ROLE_LABEL exported |
 
 PM re-ran on ledger_pm_test: unit 677/677, db 213 + 1 skipped; no server/tests change. Expected gate failure G0-46(f) until phase-0-gate-fix-1 (test engineer told to sibling-merge fix-3). Review rounds (PM, inline): correctness — matches the brief and the v0.7 spec (success resets the count; spec agrees); security — VITEST cannot weaken a production bundle; the free-release path cannot be triggered from module code; quality — small, tested. Passed.
+
+phase-0-gate-fix-1 (a05eec0, 4a0da88 sibling merge of fix-3, 33a7d48): G0-46(f) leftover role labelled with GATE_ROLE_LABEL; unlabelled-role control; no other test needed changing; two gate runs 434/434.
+
+Merged into backend: fix-3 at cdce25e, gate-fix-1 at 12cd298 (November 28, 2026). PM re-ran full npm test on backend (ledger_pm_test): unit 677/677, db 213 + 1 skipped, gate 434/434. G0-01 VITEST step: `env -i … VITEST=1 node dist/index.cjs` exits 1 naming VITEST (+ the four backend variables); dist/worker.cjs exits 1 naming VITEST (+ LEDGER_WORKER_DATABASE_URL). Spec v0.7 check against the code: one correction sent (driver-raised errors during a subscriber's own statement are infrastructure).
 
 ### phase-0-amend-1 — backend-architect — Open
 
