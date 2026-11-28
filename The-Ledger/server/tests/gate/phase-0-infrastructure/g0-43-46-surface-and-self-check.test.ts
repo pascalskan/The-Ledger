@@ -268,6 +268,20 @@ describe('G0-46 the runtime role self-check refuses a connection that is not the
       });
     });
 
+    it('G0-46(f)(control): an UNLABELLED gate_probe_ role (not ours, e.g. on a shared server) survives the global-setup cleanup', async () => {
+      const unlabelled = `gate_probe_unlabelled_${randomUUID().replace(/-/g, '').slice(0, 10)}`;
+      try {
+        // Bounded all the same: VALID UNTIL two minutes ahead (database clock), CONNECTION LIMIT 2, NOLOGIN.
+        const until = (await h.ownerQuery<{ u: string }>(`SELECT (now() + interval '2 minutes')::text AS u`)).rows[0]!.u;
+        await h.ownerQuery(`CREATE ROLE ${unlabelled} NOLOGIN VALID UNTIL '${until}' CONNECTION LIMIT 2`);
+        const cleanup = await h.pools.owner.withClient((client) => dropLeftoverGateRoles(client));
+        expect(cleanup.dropped).not.toContain(unlabelled);
+        expect((await h.ownerQuery(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [unlabelled])).rowCount, 'the cleanup dropped an unlabelled role').toBe(1);
+      } finally {
+        await h.ownerQuery(`DROP ROLE IF EXISTS ${unlabelled}`).catch(() => undefined);
+      }
+    });
+
     it('G0-46(f): the throwaway role is bounded (VALID UNTIL within 2 minutes, CONNECTION LIMIT 2), and the global-setup cleanup drops a leftover gate_probe_ role', async () => {
       await withThrowawayRoles(h, async (roles) => {
         const r = await h.ownerQuery<{ bounded: boolean; rolconnlimit: number }>(
@@ -280,6 +294,7 @@ describe('G0-46 the runtime role self-check refuses a connection that is not the
       const leftover = `gate_probe_leftover_${randomUUID().replace(/-/g, '').slice(0, 10)}`;
       try {
         await h.ownerQuery(`CREATE ROLE ${leftover} NOLOGIN`);
+        await h.ownerQuery(`COMMENT ON ROLE ${leftover} IS 'ledger-gate'`); // the cleanup drops only labelled roles
         expect((await h.ownerQuery(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [leftover])).rowCount).toBe(1);
         const cleanup = await h.pools.owner.withClient((client) => dropLeftoverGateRoles(client));
         expect(cleanup.dropped).toContain(leftover);
