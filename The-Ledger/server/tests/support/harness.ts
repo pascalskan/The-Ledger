@@ -41,11 +41,11 @@ import {
 } from '../../platform/testing/index.ts';
 import { gateIds, type GateIds } from './ids.ts';
 import { gateKeys, type GateKeys, type PlatformRole } from './keys.ts';
-import { createLogCapture, type LogCapture } from './log-capture.ts';
+import { countSecretLines, createLogCapture, createdCaptures, type LogCapture } from './log-capture.ts';
 import { createProbeKit, type ProbeKit } from './probe-modules.ts';
 import { ensureGateFixtures } from './gate-fixtures.ts';
 import { sweepStaleTempDirs } from './temp-app.ts';
-import { apiEnv } from './test-env.ts';
+import { apiEnv, testUrls, urlParts } from './test-env.ts';
 import { assertGrantsIntact } from './unit-helpers.ts';
 
 /** Test-sized outbox settings (spec 4.5: "All are configurable, so tests run in milliseconds"). */
@@ -56,6 +56,9 @@ export const TEST_OUTBOX: OutboxSettings = Object.freeze({
   batchSize: 10,
   staleLockMs: 300_000,
 });
+
+/** The base64 body lines of a PEM (key material), at least 20 characters each. */
+const pemSecretLines = (pem: string): string[] => pem.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length >= 20 && !l.startsWith('-----'));
 
 export interface BuiltApp {
   readonly app: Express;
@@ -248,6 +251,12 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
     async close() {
       for (const w of workers.splice(0)) await w.stop().catch(() => undefined);
       await pools.end();
+      // Suite-wide secret sweep: no log line any test captured may hold a real secret of this run. Counts only.
+      const captures = createdCaptures.splice(0);
+      const urls = Object.values(testUrls());
+      const secrets = [...urls, ...urls.map((u) => urlParts(u).password), ...pemSecretLines(keys.privateKeyPem), keys.portalSecret, '-----BEGIN'];
+      const found = countSecretLines(captures, secrets);
+      if (found > 0) throw new Error(`gate: ${found} captured log line(s) hold a real secret of this run (URL, password, key material or portal secret); values withheld`);
     },
   };
   return harness;

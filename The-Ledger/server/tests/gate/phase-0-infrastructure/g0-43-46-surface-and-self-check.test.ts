@@ -159,7 +159,8 @@ describe('G0-46 the runtime role self-check refuses a connection that is not the
         expect(['unexpected role', 'owns platform schema']).toContain(line.condition);
         expect(line.role).toBe(urlParts(owner).user);
       }
-      expect(h.logs.leaks([owner, urlParts(owner).password].filter((v) => v !== ''))).toEqual([]);
+      const found = h.logs.leaks([owner, urlParts(owner).password].filter((v) => v !== '')).length > 0;
+      expect(found, 'an owner credential (URL or password) was found in a log line').toBe(false);
     } finally {
       await pool.end();
     }
@@ -175,7 +176,7 @@ describe('G0-46 the runtime role self-check refuses a connection that is not the
       const error = await w.worker.runOnce().catch((e: unknown) => e);
       expect(error).toBeInstanceOf(RuntimeRoleError);
       expect((error as RuntimeRoleError).condition).toBe('unexpected role');
-      expect((error as Error).message).not.toContain(urlParts(testUrls().app).password);
+      expect((error as Error).message.includes(urlParts(testUrls().app).password), 'the app password was found in the refusal message').toBe(false);
     } finally {
       await w.stop();
       await pool.end();

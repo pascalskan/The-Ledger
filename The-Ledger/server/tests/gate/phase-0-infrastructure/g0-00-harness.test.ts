@@ -154,3 +154,21 @@ describe('harness smoke: stale temp directories', () => {
     }
   });
 });
+
+describe('harness smoke: the secret sweep', () => {
+  it('HARNESS(secrets): the sweep counts lines holding a secret and says nothing else; leaks() returns positions only', async () => {
+    const { createLogCapture, countSecretLines } = await import('../../support/log-capture.ts');
+    const capture = createLogCapture();
+    const fake = `fake-secret-${crypto.randomUUID()}`;
+    capture.destination.write(JSON.stringify({ message: `a line with ${fake} in it` }) + '\n');
+    capture.destination.write(JSON.stringify({ message: 'a clean line' }) + '\n');
+    expect(countSecretLines([capture], [fake])).toBe(1);
+    expect(countSecretLines([capture], ['absent-secret-value-1234'])).toBe(0);
+    // A short secret is matched only in URL position.
+    expect(countSecretLines([capture], ['line'])).toBe(0);
+    expect(capture.leaks(['x', fake])).toEqual([{ marker: 1, line: 0 }]);
+    // Remove it from the registry: it was created on purpose to hold a (fake) secret.
+    const { createdCaptures } = await import('../../support/log-capture.ts');
+    createdCaptures.splice(createdCaptures.indexOf(capture), 1);
+  });
+});
