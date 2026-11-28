@@ -74,12 +74,13 @@ export async function runScrubSequence(
   const script = `
 import { presenceInGrandchild, presenceInProcess } from ${JSON.stringify(href('server/tests/support/child-env.ts'))};
 import { createLogger, startApi, startWorker } from ${JSON.stringify(href('server/platform/testing/index.ts'))};
+import { withPlatformStubs } from ${JSON.stringify(href('server/tests/support/probe-modules.ts'))};
 const [mode, names, kept] = JSON.parse(process.argv[2]);
 const snapshot = (list) => ({ process: presenceInProcess(list), grandchild: presenceInGrandchild(list) });
 const before = snapshot(names);
 const exits = [];
 const logger = createLogger({ service: mode, level: 'fatal', destination: { write() {} } });
-const common = { modules: [], loadOptions: { loadDotEnv: false }, exit: (code) => exits.push(code), logger, installRunner: () => undefined, registerCrashHandlers: () => undefined };
+const common = { modules: withPlatformStubs([]), loadOptions: { loadDotEnv: false }, exit: (code) => exits.push(code), logger, installRunner: () => undefined, registerCrashHandlers: () => undefined };
 let running;
 if (mode === 'api') running = await startApi({ ...common, listen: false });
 else running = await startWorker({ ...common, startLoop: false, handleSignals: false });

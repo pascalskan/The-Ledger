@@ -35,7 +35,7 @@ beforeAll(async () => {
   await h.fixtures();
 });
 afterAll(async () => {
-  await h.close();
+  await h?.close();
 });
 
 const never: RowShape = { probeState: 0, outbox: 0, audit: 0 };

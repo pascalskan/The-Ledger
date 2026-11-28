@@ -23,6 +23,7 @@ import { defaultAppRoot } from '../../support/boundary-scanner.ts';
 import { HARDENED_API, HARDENED_WORKER, SCRUB_KEPT_API, SCRUB_KEPT_WORKER, SCRUB_NAMES, dotEnvCase, envExampleCase, g036Cases, type ConfigCase, type VariablesExpectation } from '../../support/config-cases.ts';
 import { deepContains, runScrubSequence } from '../../support/config-runner.ts';
 import { createLogCapture } from '../../support/log-capture.ts';
+import { withPlatformStubs } from '../../support/probe-modules.ts';
 import { withTempAppDir } from '../../support/temp-app.ts';
 import { apiEnv, workerEnv } from '../../support/test-env.ts';
 import { marker } from '../../support/ids.ts';
@@ -53,8 +54,8 @@ async function startAndCapture(c: ConfigCase, appDir: string) {
   const logger = createLogger({ service: c.loader === 'api' ? 'api' : 'worker', level: 'debug', destination: capture.destination });
   const exits: number[] = [];
   const common = { env: c.env, loadOptions: { appDir, loadDotEnv: false }, exit: (code: number) => void exits.push(code), logger };
-  if (c.loader === 'api') await startApi({ ...common, modules: [], listen: false });
-  else await startWorker({ ...common, modules: [], handleSignals: false, startLoop: false });
+  if (c.loader === 'api') await startApi({ ...common, modules: withPlatformStubs([]), listen: false });
+  else await startWorker({ ...common, modules: withPlatformStubs([]), handleSignals: false, startLoop: false });
   return { capture, exits };
 }
 
@@ -181,7 +182,7 @@ describe('G0-36(n) no .env on Replit (RB2-04)', () => {
       // The WARN line the entry point writes: exactly one names .env, and it holds no contents.
       const capture = createLogCapture();
       const logger = createLogger({ service: 'api', level: 'debug', destination: capture.destination });
-      const running = await startApi({ modules: [], env: { ...base, REPL_ID: c.replId }, loadOptions: { appDir, loadDotEnv: true }, logger, listen: false, exit: () => undefined });
+      const running = await startApi({ modules: withPlatformStubs([]), env: { ...base, REPL_ID: c.replId }, loadOptions: { appDir, loadDotEnv: true }, logger, listen: false, exit: () => undefined });
       try {
         const warnings = capture.atLevel('WARN').filter((l) => String(l.message).includes('.env'));
         expect(warnings).toHaveLength(1);

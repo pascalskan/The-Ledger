@@ -46,7 +46,7 @@ beforeAll(async () => {
   h = await createHarness();
 });
 afterAll(async () => {
-  await h.close();
+  await h?.close();
 });
 
 const cases = g036Cases();

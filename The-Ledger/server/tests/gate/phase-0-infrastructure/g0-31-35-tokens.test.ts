@@ -244,7 +244,7 @@ beforeAll(async () => {
   await gate.fixtures();
 });
 afterAll(async () => {
-  await gate.close();
+  await gate?.close();
 });
 
 /** Sends one token case to the full-mode app. */

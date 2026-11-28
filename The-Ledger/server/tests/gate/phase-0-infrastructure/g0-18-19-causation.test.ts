@@ -28,7 +28,7 @@ beforeAll(async () => {
   await h.fixtures();
 });
 afterAll(async () => {
-  await h.close();
+  await h?.close();
 });
 beforeEach(async () => {
   h.kit.reset();

@@ -29,7 +29,7 @@ beforeAll(async () => {
   await h.fixtures();
 });
 afterAll(async () => {
-  await h.close();
+  await h?.close();
 });
 beforeEach(() => {
   h.logs.clear();

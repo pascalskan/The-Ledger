@@ -23,7 +23,7 @@ beforeAll(async () => {
   await h.fixtures();
 });
 afterAll(async () => {
-  await h.close();
+  await h?.close();
 });
 
 describe('G0-37 frontend-only mode (4.6; D-13)', () => {

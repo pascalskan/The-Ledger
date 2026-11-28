@@ -34,7 +34,7 @@ beforeAll(async () => {
   await h.fixtures();
 });
 afterAll(async () => {
-  await h.close();
+  await h?.close();
 });
 
 const ROLES: RuntimeRole[] = ['ledger_app', 'ledger_worker'];

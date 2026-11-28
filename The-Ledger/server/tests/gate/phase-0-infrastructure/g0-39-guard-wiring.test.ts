@@ -30,7 +30,7 @@ beforeAll(async () => {
   await h.fixtures();
 });
 afterAll(async () => {
-  await h.close();
+  await h?.close();
 });
 
 describe('G0-39 assertTestDatabase', () => {

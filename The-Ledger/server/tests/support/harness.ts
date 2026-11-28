@@ -42,7 +42,7 @@ import {
 import { gateIds, type GateIds } from './ids.ts';
 import { gateKeys, type GateKeys, type PlatformRole } from './keys.ts';
 import { countSecretLines, createLogCapture, createdCaptures, type LogCapture } from './log-capture.ts';
-import { createProbeKit, type ProbeKit } from './probe-modules.ts';
+import { createProbeKit, withPlatformStubs, type ProbeKit } from './probe-modules.ts';
 import { ensureGateFixtures } from './gate-fixtures.ts';
 import { sweepStaleTempDirs } from './temp-app.ts';
 import { apiEnv, testUrls, urlParts } from './test-env.ts';
@@ -59,6 +59,19 @@ export const TEST_OUTBOX: OutboxSettings = Object.freeze({
 
 /** The base64 body lines of a PEM (key material), at least 20 characters each. */
 const pemSecretLines = (pem: string): string[] => pem.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length >= 20 && !l.startsWith('-----'));
+
+/** One fixture step; each receives the harness. Run in order by `Harness.fixtures()`. */
+export type FixtureStep = (h: Harness) => Promise<void>;
+
+const fixtureSteps: FixtureStep[] = [
+  (h) => assertGrantsIntact(h),
+  (h) => h.pools.owner.withClient((client) => ensureGateFixtures(client)),
+];
+
+/** Appends a step (for example a later phase's `seedCompanies`) to every gate file's fixtures. */
+export function registerFixtureStep(step: FixtureStep): void {
+  fixtureSteps.push(step);
+}
 
 export interface BuiltApp {
   readonly app: Express;
@@ -138,6 +151,7 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
   const logger = createLogger({ service: 'api', level: 'debug', destination: logs.destination });
   const pools = createTestPools({ logger });
   const workers: TestWorker[] = [];
+  try {
 
   const loadFull = (env: Record<string, string | undefined>): FullApiConfig => {
     const config = loadApiConfig(env, { loadDotEnv: false });
@@ -155,7 +169,7 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
     }
     const db = appOptions.db ?? pools.app;
     const registries = buildRegistries({
-      modules: appOptions.modules ?? options.modules ?? kit.modules,
+      modules: withPlatformStubs(appOptions.modules ?? options.modules ?? kit.modules),
       process: 'api',
       pool: db,
       logger: appLogger,
@@ -178,7 +192,7 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
         max: 2,
       });
     const registries = buildRegistries({
-      modules: workerOptions.modules ?? options.modules ?? kit.modules,
+      modules: withPlatformStubs(workerOptions.modules ?? options.modules ?? kit.modules),
       process: 'worker',
       pool,
       logger: workerLogger,
@@ -221,9 +235,8 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
     api,
     createTestWorker,
     async fixtures() {
-      // Loud, not cascading: if an earlier test died between a REVOKE and its restore, say so here.
-      await assertGrantsIntact(harness);
-      await pools.owner.withClient((client) => ensureGateFixtures(client));
+      // Ordered steps (see fixtureSteps): the grant check first, so a test that died between a REVOKE and its restore is loud.
+      for (const step of fixtureSteps) await step(harness);
     },
     userContext(contextOptions = {}) {
       return createExecutionContext({
@@ -260,6 +273,11 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
     },
   };
   return harness;
+  } catch (error) {
+    // A construction failure must show its real error, not a hung pool.
+    await pools.end().catch(() => undefined);
+    throw error;
+  }
 }
 
 /**

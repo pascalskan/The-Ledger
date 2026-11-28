@@ -23,6 +23,17 @@ import { probeState, uniqueProbe } from './gate-tables.ts';
 import { bind, definePort } from '../../platform/testing/index.ts';
 import type { EventEnvelope, ExecutionContext, ModuleDeps, ModuleRegistration, UnitOfWork } from '../../platform/testing/index.ts';
 
+/**
+ * The platform-owned stand-ins every registry the gate builds must include. TODAY there are none, so this returns the
+ * modules unchanged; it is the single hook for later phases: when the platform requires a port or a module that
+ * the probe modules do not provide (Phase 1's tenant-status check, for instance), its stub is added HERE and every
+ * call site that builds registries or starts an entry point picks it up. A tenant-status stub must answer `active`
+ * for ANY company the gate uses.
+ */
+export function withPlatformStubs(modules: readonly ModuleRegistration[]): ModuleRegistration[] {
+  return [...modules];
+}
+
 export const PROBE_MODULES = Object.freeze({ probe: 'gate_probe', alpha: 'gate_alpha', beta: 'gate_beta' });
 /** The 300-character literal route of G0-29: `/api/v1/__probe` + this segment is exactly 300 characters. */
 export const LONG_ROUTE_SEGMENT = `/${'l'.repeat(300 - '/api/v1/__probe/'.length)}`;

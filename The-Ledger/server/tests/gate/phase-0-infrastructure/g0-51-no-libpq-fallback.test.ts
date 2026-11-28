@@ -38,7 +38,7 @@ beforeAll(async () => {
   await h.fixtures();
 });
 afterAll(async () => {
-  await h.close();
+  await h?.close();
 });
 
 /** A throwaway role's credentials in the libpq variables, DATABASE_URL and a password file, for the duration of `fn`. */

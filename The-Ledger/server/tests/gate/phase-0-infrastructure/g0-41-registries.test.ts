@@ -25,6 +25,7 @@ import {
 } from '../../../platform/testing/index.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { createLogCapture } from '../../support/log-capture.ts';
+import { withPlatformStubs } from '../../support/probe-modules.ts';
 import { commitEvent, drainOutbox, outboxRow } from '../../support/outbox-helpers.ts';
 import { watchPort } from '../../support/pg-spy.ts';
 import { apiEnv, testUrls, urlParts, workerEnv } from '../../support/test-env.ts';
@@ -36,7 +37,7 @@ beforeAll(async () => {
   await h.fixtures();
 });
 afterAll(async () => {
-  await h.close();
+  await h?.close();
 });
 
 type ProcessKind = 'api' | 'worker';
@@ -49,7 +50,7 @@ const provides = (token: PortToken<unknown>, create: (deps: ModuleDeps) => unkno
 
 function build(modules: readonly ModuleRegistration[], process: ProcessKind) {
   return buildRegistries({
-    modules,
+    modules: withPlatformStubs(modules),
     process,
     pool: process === 'api' ? h.pools.app : h.pools.worker,
     logger: h.logger,
@@ -263,7 +264,7 @@ describe('G0-41 registries fail at build time, naming what is wrong', () => {
 
 describe('G0-41(i) both process entry sequences stop on a registry error before they listen or claim', () => {
   // Case (c): a port nobody provides. The API runs in FULL mode: frontend-only mode never reads the registry.
-  const missingPort = () => [mod('gate_one', { requiresPorts: [port('gate_one.missing')] })];
+  const missingPort = () => withPlatformStubs([mod('gate_one', { requiresPorts: [port('gate_one.missing')] })]);
 
   it('G0-41(i): startApi exits 1 with one FATAL line naming the port, and does not listen', async () => {
     const capture = createLogCapture();
@@ -275,6 +276,7 @@ describe('G0-41(i) both process entry sequences stop on a registry error before 
       expect(exits).toEqual([1]);
       const fatal = capture.atLevel('FATAL');
       expect(fatal).toHaveLength(1);
+      // The FATAL line must NAME this port; it need not be the only one (a later platform-required port may be unbound too).
       expect(JSON.stringify(fatal[0])).toContain('gate_one.missing');
       expect(capture.withMessage('serving')).toEqual([]); // never reached the listening step
     } finally {
@@ -296,6 +298,7 @@ describe('G0-41(i) both process entry sequences stop on a registry error before 
       expect(exits).toEqual([1]);
       const fatal = capture.atLevel('FATAL');
       expect(fatal).toHaveLength(1);
+      // The FATAL line must NAME this port; it need not be the only one (a later platform-required port may be unbound too).
       expect(JSON.stringify(fatal[0])).toContain('gate_one.missing');
       expect(capture.withMessage('worker started')).toEqual([]);
       // Primary: no connection to the database was opened by the failed start (it never reached a claim, which needs one).
