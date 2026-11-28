@@ -83,8 +83,9 @@ export function createLogCapture(): LogCapture {
  * URL position, `:secret@`, so a common word cannot cause false alarms). Counts only: nothing here returns, prints
  * or throws a secret or a line.
  */
-export function countSecretLines(captures: readonly LogCapture[], secrets: readonly string[]): number {
-  const needles = secrets.flatMap((s) => (s === '' ? [] : s.length >= 12 ? [s] : [`:${s}@`]));
+export function countSecretLines(captures: readonly LogCapture[], secrets: readonly string[], substrings: readonly string[] = []): number {
+  // `substrings` (for example the PEM header) are matched as given, whatever their length.
+  const needles = [...secrets.flatMap((s) => (s === '' ? [] : s.length >= 12 ? [s] : [`:${s}@`])), ...substrings.filter((s) => s !== '')];
   let count = 0;
   for (const capture of captures) {
     for (const line of capture.everything()) if (needles.some((n) => line.includes(n))) count += 1;

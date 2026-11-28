@@ -172,3 +172,14 @@ describe('harness smoke: the secret sweep', () => {
     createdCaptures.splice(createdCaptures.indexOf(capture), 1);
   });
 });
+
+describe('harness smoke: the PEM header needle', () => {
+  it('HARNESS(pem): a captured -----BEGIN line makes close() throw, with the count only', async () => {
+    const other = await createHarness();
+    other.logs.destination.write(JSON.stringify({ message: '-----BEGIN PRIVATE KEY----- pretend' }) + '\n');
+    const error = (await other.close().then(() => undefined, (e: unknown) => e)) as Error | undefined;
+    expect(error, 'the sweep did not fire').toBeInstanceOf(Error);
+    expect(error!.message).toMatch(/^gate: 1 captured log line\(s\)/);
+    expect(error!.message.includes('-----BEGIN')).toBe(false);
+  });
+});

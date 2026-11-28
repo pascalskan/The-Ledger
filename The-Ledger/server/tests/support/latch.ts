@@ -90,7 +90,12 @@ export async function pollUntil(
   const intervalMs = options.intervalMs ?? 5;
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    if (await check()) return;
+    // A check that itself hangs is bounded too.
+    const remaining = Math.max(1, deadline - Date.now());
+    const done = await bounded(check(), remaining, `${options.label ?? 'condition'} check`).catch((error: unknown) => {
+      throw error;
+    });
+    if (done) return;
     if (Date.now() > deadline) {
       throw new Error(`gate: ${options.label ?? 'condition'} not met within ${timeoutMs} ms`);
     }

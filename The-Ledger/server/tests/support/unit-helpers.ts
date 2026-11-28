@@ -109,34 +109,38 @@ const EXPECTED: readonly Expectation[] = [
  */
 export async function assertGrantsIntact(h: Harness): Promise<void> {
   const problems: string[] = [];
+  const tables = ['audit.audit_entries', 'intelligence.event_outbox', 'intelligence.event_log'];
+  const roles = ['ledger_app', 'ledger_worker'];
+  // ONE round trip: the effective column sets for every (role, table, privilege), and the table-level privileges.
+  const values = EXPECTED.map((_, i) => `($${i * 3 + 1}, $${i * 3 + 2}, $${i * 3 + 3})`).join(', ');
+  const params = EXPECTED.flatMap((e) => [e.role, e.table, e.privilege]);
+  const result = await h.ownerQuery<{ columns: Array<{ role: string; tbl: string; priv: string; cols: string[] }>; tables: Array<{ role: string; tbl: string; sel: boolean; del: boolean; trunc: boolean }> }>(
+    `SELECT
+       (SELECT json_agg(x) FROM (
+          SELECT e.role, e.tbl, e.priv,
+                 COALESCE(array_agg(a.attname::text ORDER BY a.attname) FILTER (WHERE a.attname IS NOT NULL), '{}') AS cols
+            FROM (VALUES ${values}) AS e(role, tbl, priv)
+            LEFT JOIN pg_attribute a ON a.attrelid = e.tbl::regclass AND a.attnum > 0 AND NOT a.attisdropped
+                 AND has_column_privilege(e.role, e.tbl::regclass, a.attname, e.priv)
+           GROUP BY e.role, e.tbl, e.priv) x) AS columns,
+       (SELECT json_agg(y) FROM (
+          SELECT r.role, t.tbl, has_table_privilege(r.role, t.tbl, 'SELECT') AS sel,
+                 has_table_privilege(r.role, t.tbl, 'DELETE') AS del, has_table_privilege(r.role, t.tbl, 'TRUNCATE') AS trunc
+            FROM unnest($${params.length + 1}::text[]) AS r(role) CROSS JOIN unnest($${params.length + 2}::text[]) AS t(tbl)) y) AS tables`,
+    [...params, roles, tables],
+  );
+  const row = result.rows[0]!;
   for (const e of EXPECTED) {
-    const result = await h.ownerQuery<{ column_name: string }>(
-      `SELECT a.attname AS column_name
-         FROM pg_attribute a
-        WHERE a.attrelid = $2::regclass AND a.attnum > 0 AND NOT a.attisdropped
-          AND has_column_privilege($1, $2::regclass, a.attname, $3)
-        ORDER BY a.attname`,
-      [e.role, e.table, e.privilege],
-    );
-    const got = result.rows.map((r) => r.column_name).sort();
+    const found = row.columns.find((c) => c.role === e.role && c.tbl === e.table && c.priv === e.privilege);
+    const got = [...(found?.cols ?? [])].sort();
     const want = [...e.columns].sort();
     // Column-level or table-level, the effective set of columns must be exactly the expected one.
     if (JSON.stringify(got) !== JSON.stringify(want)) {
       problems.push(`${e.role} ${e.privilege} on ${e.table}: expected [${want.join(', ')}], found [${got.join(', ')}]`);
     }
   }
-  for (const role of ['ledger_app', 'ledger_worker']) {
-    for (const table of ['audit.audit_entries', 'intelligence.event_outbox', 'intelligence.event_log']) {
-      const r = await h.ownerQuery<{ select: boolean; delete: boolean; truncate: boolean }>(
-        `SELECT has_table_privilege($1, $2, 'SELECT') AS "select", has_table_privilege($1, $2, 'DELETE') AS "delete",
-                has_table_privilege($1, $2, 'TRUNCATE') AS "truncate"`,
-        [role, table],
-      );
-      const row = r.rows[0]!;
-      if (!row.select || row.delete || row.truncate) {
-        problems.push(`${role} on ${table}: SELECT=${row.select} DELETE=${row.delete} TRUNCATE=${row.truncate}`);
-      }
-    }
+  for (const t of row.tables) {
+    if (!t.sel || t.del || t.trunc) problems.push(`${t.role} on ${t.tbl}: SELECT=${t.sel} DELETE=${t.del} TRUNCATE=${t.trunc}`);
   }
   if (problems.length > 0) {
     throw new Error(`gate: the 3.5 grants are not intact (an earlier test may have died before restoring them):\n${problems.join('\n')}`);

@@ -144,6 +144,7 @@ export interface Harness {
 
 export async function createHarness(options: { modules?: readonly ModuleRegistration[]; kit?: ProbeKit } = {}): Promise<Harness> {
   sweepStaleTempDirs();
+  const firstCapture = createdCaptures.length; // this harness sweeps only the captures made since here
   const ids = gateIds();
   const keys = gateKeys();
   const logs = createLogCapture();
@@ -265,10 +266,10 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
       for (const w of workers.splice(0)) await w.stop().catch(() => undefined);
       await pools.end();
       // Suite-wide secret sweep: no log line any test captured may hold a real secret of this run. Counts only.
-      const captures = createdCaptures.splice(0);
+      const captures = createdCaptures.splice(firstCapture);
       const urls = Object.values(testUrls());
-      const secrets = [...urls, ...urls.map((u) => urlParts(u).password), ...pemSecretLines(keys.privateKeyPem), keys.portalSecret, '-----BEGIN'];
-      const found = countSecretLines(captures, secrets);
+      const secrets = [...urls, ...urls.map((u) => urlParts(u).password), ...pemSecretLines(keys.privateKeyPem), keys.portalSecret];
+      const found = countSecretLines(captures, secrets, ['-----BEGIN']);
       if (found > 0) throw new Error(`gate: ${found} captured log line(s) hold a real secret of this run (URL, password, key material or portal secret); values withheld`);
     },
   };

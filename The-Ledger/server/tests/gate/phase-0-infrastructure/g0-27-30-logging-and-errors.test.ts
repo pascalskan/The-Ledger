@@ -58,6 +58,7 @@ async function rawGet(app: Express, path: string, headers: Record<string, string
         res.on('data', (c: Buffer) => chunks.push(c));
         res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8'), headers: res.headers }));
       });
+      req.setTimeout(10_000, () => req.destroy(new Error(`gate: raw GET ${path.slice(0, 40)} timed out after 10 s`)));
       req.on('error', reject);
       req.end();
     });

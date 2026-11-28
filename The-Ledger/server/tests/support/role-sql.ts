@@ -28,7 +28,8 @@ export async function attempt(h: Harness, role: RuntimeRole, text: string, value
       const e = error as { code?: string; message?: string };
       return { ok: false, code: e.code, message: e.message };
     } finally {
-      await client.query('ROLLBACK');
+      // A failing ROLLBACK must not replace the statement's own SQLSTATE.
+      await client.query('ROLLBACK').catch(() => undefined);
     }
   });
 }
@@ -106,8 +107,10 @@ export async function withThrowawayRoles<T>(h: Harness, fn: (roles: ThrowawayRol
       await h.ownerQuery(`ALTER ROLE ${login} LOGIN`);
     },
   };
-  const validUntil = new Date(Date.now() + 2 * 60 * 1000).toISOString();
-  const db = (await h.ownerQuery<{ db: string }>('SELECT current_database()::text AS db')).rows[0]!.db;
+  // The expiry comes from the database clock, in the same query that names the database.
+  const info = (await h.ownerQuery<{ db: string; until: string }>(`SELECT current_database()::text AS db, (now() + interval '2 minutes')::text AS until`)).rows[0]!;
+  const db = info.db;
+  const validUntil = info.until;
   const attributes = 'NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 2';
   try {
     await h.ownerQuery(`CREATE ROLE ${login} NOLOGIN PASSWORD '${roles.loginPassword}' VALID UNTIL '${validUntil}' ${attributes}`);

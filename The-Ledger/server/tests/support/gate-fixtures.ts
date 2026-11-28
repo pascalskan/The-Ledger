@@ -76,14 +76,6 @@ export const GATE_FIXTURE_STATEMENTS: readonly string[] = Object.freeze([
 
 /** Creates `gate_test` and its four tables with their grants. Idempotent. Call with the owner client. */
 export async function ensureGateFixtures(owner: OwnerQueryable): Promise<void> {
-  for (const statement of GATE_FIXTURE_STATEMENTS) {
-    await owner.query(statement);
-  }
-}
-
-/** Removes every row from the four tables (owner client), for tests that want a clean slate within a file. */
-export async function clearGateTables(owner: OwnerQueryable): Promise<void> {
-  await owner.query(
-    `TRUNCATE ${GATE_SCHEMA}.probe_state, ${GATE_SCHEMA}.subscriber_effects, ${GATE_SCHEMA}.api_only, ${GATE_SCHEMA}.unique_probe`,
-  );
+  // One simple query (no parameters): the whole script in a single round trip, run by the owner pool, not a unit.
+  await owner.query(GATE_FIXTURE_STATEMENTS.join(';\n'));
 }
