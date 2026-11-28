@@ -37,13 +37,24 @@ export interface LeftoverRoleCleanup {
 }
 
 /**
- * Drops leftover throwaway roles `gate_probe_%` and `gate_extra_%` (RB2-06): `DROP OWNED BY`
+ * Drops leftover throwaway roles `gate_probe_%` and `gate_extra_%` that carry the `ledger-gate` label (RB2-06): `DROP OWNED BY`
  * in the test database, then `DROP ROLE`. A crashed run therefore leaves nothing usable
  * behind on the shared server. It never touches ledger_app, ledger_worker or ledger_runtime.
  */
+/**
+ * The comment every throwaway gate role carries (`COMMENT ON ROLE ... IS 'ledger-gate'`). The
+ * leftover cleanup drops a role only when its name matches AND it has this label.
+ */
+export const GATE_ROLE_LABEL = "ledger-gate";
+
 export async function dropLeftoverGateRoles(client: OwnerClientLike): Promise<LeftoverRoleCleanup> {
   const found = await client.query(
-    `SELECT rolname::text AS rolname FROM pg_roles WHERE rolname ~ '^gate_(probe|extra)_' ORDER BY rolname`,
+    // The NAME alone is not enough: a Replit server also hosts heliumdb, and a role there may match
+    // the pattern. Only a role that carries the label the throwaway-role creators set is dropped.
+    `SELECT rolname::text AS rolname FROM pg_roles
+      WHERE rolname ~ '^gate_(probe|extra)_' AND shobj_description(oid, 'pg_authid') = $1
+      ORDER BY rolname`,
+    [GATE_ROLE_LABEL],
   );
   const dropped: string[] = [];
   const failed: string[] = [];

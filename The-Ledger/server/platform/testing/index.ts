@@ -89,6 +89,7 @@ export { startApi, type RunningApi, type StartApiOptions } from "../process/star
 export { startWorker, type RunningWorker, type StartWorkerOptions } from "../process/start-worker";
 export {
   dropLeftoverGateRoles,
+  GATE_ROLE_LABEL,
   listSchemasToDrop,
   rebuildTestDatabase,
   type OwnerClientLike,
