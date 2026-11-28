@@ -124,6 +124,28 @@ describe('G0-19 causation cannot be forged or read by module code (R2-01, R2-02)
     });
   }
 
+  it('G0-19(payload): an event payload over 64 KB is refused (4.5), with the exact boundary and a control just under the cap', async () => {
+    // {"blob":"<N x>"} serialises to N + 11 bytes; the cap is 64 KB = 65 536 bytes.
+    const payload = (bytes: number) => ({ blob: 'x'.repeat(bytes - 11) });
+    const attempt = (bytes: number, id: string) =>
+      h.run(ALPHA, h.userContext(), async (uow) => {
+        await insertProbeState(uow, id);
+        await uow.events.record({ ...validEvent(id), payload: payload(bytes) });
+      });
+    for (const bytes of [65_537, 80_000]) {
+      const id = randomUUID();
+      const error = await attempt(bytes, id).catch((e: unknown) => e);
+      expect(error, `${bytes} bytes`).toBeInstanceOf(OutboxWriteFailedError);
+      expect((error as Error).cause).toBeInstanceOf(ZodError);
+      expect(await rowCounts(h, id)).toEqual({ probeState: 0, outbox: 0, audit: 0 });
+    }
+    for (const bytes of [65_536, 1_000]) {
+      const id = randomUUID();
+      await attempt(bytes, id);
+      expect((await rowCounts(h, id)).outbox, `${bytes} bytes`).toBe(1);
+    }
+  });
+
   it("G0-19(b): caller metadata keys requestId and runId lose to the context's values; with none in the context they are dropped", async () => {
     const withIds = createExecutionContext({
       companyId: toCompanyId(h.ids.companyA),

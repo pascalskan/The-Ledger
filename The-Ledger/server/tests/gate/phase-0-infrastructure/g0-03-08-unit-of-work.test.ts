@@ -178,6 +178,39 @@ describe('G0-05 validation and catalogue failures roll back too', () => {
   });
 });
 
+describe('G0-03 (other direction) a write that succeeded is still uncommitted until the unit commits', () => {
+  it('G0-03(atomic): append and record succeed, then the work throws -> nothing exists afterwards, and a read on ANOTHER connection saw nothing mid-unit', async () => {
+    const id = randomUUID();
+    let midUnit: Awaited<ReturnType<typeof rowCounts>> | undefined;
+    const error = await rejection(
+      h.run(ALPHA, h.userContext(), async (uow) => {
+        await insertProbeState(uow, id);
+        await uow.audit.append(validAudit(id));
+        await uow.events.record(validEvent(id));
+        // The owner pool is a different connection: if the writes were on the unit's own client they are invisible here.
+        midUnit = await rowCounts(h, id);
+        throw new Error('the use case failed after its writes');
+      }),
+    );
+    expect((error as Error).message).toBe('the use case failed after its writes');
+    expect(midUnit, 'the writes were visible to another connection before the unit committed').toEqual(never);
+    expect(await rowCounts(h, id)).toEqual(never);
+  });
+
+  it('G0-03(atomic)(control): when the work does not throw, the same writes are invisible mid-unit and present after the commit', async () => {
+    const id = randomUUID();
+    let midUnit: Awaited<ReturnType<typeof rowCounts>> | undefined;
+    await h.run(ALPHA, h.userContext(), async (uow) => {
+      await insertProbeState(uow, id);
+      await uow.audit.append(validAudit(id));
+      await uow.events.record(validEvent(id));
+      midUnit = await rowCounts(h, id);
+    });
+    expect(midUnit).toEqual(never);
+    expect(await rowCounts(h, id)).toEqual({ probeState: 1, outbox: 1, audit: 1 });
+  });
+});
+
 describe('G0-06 no write outside a transaction', () => {
   it('G0-06: after the unit has resolved, append and record throw UnitOfWorkClosedError and write nothing', async () => {
     const id = randomUUID();
