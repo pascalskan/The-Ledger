@@ -18,6 +18,7 @@ import {
   createOwnerPool,
   createRuntimePool,
   createSystemContext,
+  GATE_ROLE_LABEL,
   dropLeftoverGateRoles,
   loadApiConfig,
   testDatabase,
@@ -294,7 +295,7 @@ describe('G0-46 the runtime role self-check refuses a connection that is not the
       const leftover = `gate_probe_leftover_${randomUUID().replace(/-/g, '').slice(0, 10)}`;
       try {
         await h.ownerQuery(`CREATE ROLE ${leftover} NOLOGIN`);
-        await h.ownerQuery(`COMMENT ON ROLE ${leftover} IS 'ledger-gate'`); // the cleanup drops only labelled roles
+        await h.ownerQuery(`COMMENT ON ROLE ${leftover} IS '${GATE_ROLE_LABEL}'`); // the cleanup drops only labelled roles
         expect((await h.ownerQuery(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [leftover])).rowCount).toBe(1);
         const cleanup = await h.pools.owner.withClient((client) => dropLeftoverGateRoles(client));
         expect(cleanup.dropped).toContain(leftover);
