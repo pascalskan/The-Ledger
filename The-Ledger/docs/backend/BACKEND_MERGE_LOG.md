@@ -23,7 +23,7 @@ Only the PM edits this file.
 | phase-0-deps-1 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-deps-1 | Open | — |
 | phase-0-gate-fix-1 | 0 Infrastructure | backend-test-engineer | agent/backend-test-engineer/phase-0-gate-fix-1 | Merged | 12cd298 |
 | phase-0-fix-3 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-3 | Merged | cdce25e |
-| phase-0-amend-1 | 0 Infrastructure | backend-architect | agent/backend-architect/phase-0-amend-1 | Open | — |
+| phase-0-amend-1 | 0 Infrastructure | backend-architect | agent/backend-architect/phase-0-amend-1 | Merged — approved by owner Nov 28, 2026 | 14e12ba |
 | phase-0-fix-2 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-2 | Merged | e8ca0fc |
 | phase-0-fix-1 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-1 | Merged | fc9fa54 |
 | phase-0-gate-tests | 0 Infrastructure | backend-test-engineer | agent/backend-test-engineer/phase-0 | Merged | e3e1312 |
@@ -145,7 +145,7 @@ phase-0-gate-fix-1 (a05eec0, 4a0da88 sibling merge of fix-3, 33a7d48): G0-46(f) 
 
 Merged into backend: fix-3 at cdce25e, gate-fix-1 at 12cd298 (November 28, 2026). PM re-ran full npm test on backend (ledger_pm_test): unit 677/677, db 213 + 1 skipped, gate 434/434. G0-01 VITEST step: `env -i … VITEST=1 node dist/index.cjs` exits 1 naming VITEST (+ the four backend variables); dist/worker.cjs exits 1 naming VITEST (+ LEDGER_WORKER_DATABASE_URL). Spec v0.7 check against the code: one correction sent (driver-raised errors during a subscriber's own statement are infrastructure).
 
-### phase-0-amend-1 — backend-architect — Open
+### phase-0-amend-1 — backend-architect — Merged (approved by owner)
 
 Phase: 0 Infrastructure Foundation (spec amendment v0.7)
 Branch: agent/backend-architect/phase-0-amend-1   (from backend @ 9b9600d)
@@ -162,6 +162,8 @@ Review rounds
 | 1 | Correctness against code and merge log (independent Sonnet reviewer) | 5 majors (stale G0-36(o) row contradicting hardenEnvironment; createApiApp modules-or-registries; stop finishes the event in hand, not the subscriber; COMMENT is a label, cleanup is by name pattern; G0-51/G0-46(c)/§9.1 still say owner credentials instead of a throwaway role), 9 minors, 4 missing rulings (client error watch; case-insensitive VITE_ checks + build-env scan; §10.2 additions; stale change-log cross-refs) | 47a9707: all 18 fixed, none disputed; change-log rows R1 and 16–19 | Passed (PM checked the §3.2 citation for top-level JSON null) |
 | 2 | Security and doctrine (independent Sonnet reviewer) | 0 majors, 7 minors: pre-COMMIT check overstated (defence in depth; functions that set and restore settings unseen); infrastructure releases unbounded and classifiable by subscriber-thrown errors; VITEST read at run time in production bundles; unstated obligations (no late process.env reads, deploy order and restart back-off, FATAL flush); OQ-20 owner/timing; Replit heliumdb datacl and label-based role cleanup; wording. PM: code gaps → platform fix job phase-0-fix-3 (VITEST refused in production; infra classification + OUTBOX_MAX_INFRA_RELEASES bound; cleanup requires label AND pattern) and test job phase-0-gate-fix-1 (label the G0-46(f) leftover role; unlabelled-role control); spec wording to the architect | d90a3c8: all 7 written (R2 row). PM check of item 4(iii): pino 10.4.0 default destination is an ASYNC SonicBoom on fd 1 (sync=false) with pino's on-exit hook calling flushSync on process 'exit', so a FATAL logged before process.exit(1) is written, but not on SIGKILL; the spec's 'synchronous writing to fd 1' is to be corrected in round 3. The infra-release count reset rule is to be checked against fix-3 | Passed (with the pino correction carried into round 3) |
 | 3 | Quality and usability (independent Sonnet reviewer) | 2 majors (change log not readable for the owner: no 'why', run-on review rows; harness hooks described only in §10.2), 8 minors (release bound missing from §4.5 and mis-cited; stale 'entry points scrub'; opening-statement extension point hard to find; PS-03 logger twice; §4.7 error list out of date; self-reference; 'three tables' vs four; duplicated Replit/throwaway-role text), nits + the PM's pino correction (async SonicBoom with on-exit flushSync, not synchronous) | c391d11: all done, none disputed (owner summary + 'Why it matters' column; harness hooks in §9.1; release bound in §4.5; single homes; §10.2a; cuts) | Passed, subject to a final PM check of the spec against phase-0-fix-3's code once fix-3 merges (release-count reset rule) |
+
+Follow-up commits: 47a9707 (round 1), d90a3c8 (round 2), c391d11 (round 3), 35a61d3 (merge backend), 20de163 (PM check against the merged fix-3: driver-raised errors during a subscriber's statement are infrastructure; status line). Merged into backend at 14e12ba (November 28, 2026). Owner approval (November 28, 2026): "Approve v0.7" — the owner approved PHASE-0-infrastructure.md v0.7 as written, including OQ-20 left open for the owner's decision before the first production data and at the latest before Phase 9 closes.
 
 ## PHASE 0 VERIFICATION (PM) — November 28, 2026
 
