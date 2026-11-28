@@ -8,7 +8,7 @@
  * directory and never touches the real `client/` folder or the real `.env`.
  * The directory is removed in `finally`, even when the callback throws.
  */
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -19,7 +19,7 @@ export async function withTempAppDir<T>(files: Readonly<Record<string, string>>,
     for (const [relative, contents] of Object.entries(files)) {
       const target = join(dir, relative);
       mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, contents, { encoding: 'utf8', mode: 0o600 });
+      writeFileSync(target, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
     }
     return await fn(dir);
   } finally {
@@ -29,3 +29,28 @@ export async function withTempAppDir<T>(files: Readonly<Record<string, string>>,
 
 /** Names of the entries directly inside `dir` (for asserting cleanup in tests). */
 export const listDir = (dir: string): string[] => readdirSync(dir).sort();
+
+let swept = false;
+
+/**
+ * Removes `ledger-gate-*` temp directories left by earlier runs (a killed run skips its `finally`). Only directories
+ * older than ten minutes are removed, so a run in progress elsewhere on the machine is never touched. Once per process.
+ */
+export function sweepStaleTempDirs(maxAgeMs = 10 * 60 * 1000, force = false): number {
+  if (swept && !force) return 0;
+  swept = true;
+  let removed = 0;
+  for (const name of readdirSync(tmpdir())) {
+    if (!name.startsWith('ledger-gate-')) continue;
+    const path = join(tmpdir(), name);
+    try {
+      if (Date.now() - statSync(path).mtimeMs > maxAgeMs) {
+        rmSync(path, { recursive: true, force: true });
+        removed += 1;
+      }
+    } catch {
+      // another process may have removed it first
+    }
+  }
+  return removed;
+}

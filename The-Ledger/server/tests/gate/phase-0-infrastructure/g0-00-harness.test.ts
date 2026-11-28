@@ -6,6 +6,9 @@
  * statement recorder, and the app and worker builders, each against the real platform and the real database.
  */
 import { sql } from 'drizzle-orm';
+import { existsSync, mkdtempSync, utimesSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, recordStatements, type Harness } from '../../support/harness.ts';
@@ -13,6 +16,7 @@ import { platformToken } from '../../support/keys.ts';
 import { PROBE_AUDIT_TYPES, PROBE_EVENT_TYPES, PROBE_MODULES, PROBE_SUBSCRIBERS } from '../../support/probe-modules.ts';
 import { PROBE_PATHS } from '../../support/token-cases.ts';
 import { syntheticEmail } from '../../support/ids.ts';
+import { sweepStaleTempDirs } from '../../support/temp-app.ts';
 import { assertGrantsIntact, withAuditInsertRevoked } from '../../support/unit-helpers.ts';
 
 let h: Harness;
@@ -132,5 +136,21 @@ describe('harness smoke: the grant check that runs before every file', () => {
       await expect(assertGrantsIntact(h)).rejects.toThrow(/ledger_app INSERT on audit\.audit_entries/);
     });
     await expect(assertGrantsIntact(h)).resolves.toBeUndefined();
+  });
+});
+
+describe('harness smoke: stale temp directories', () => {
+  it('HARNESS(sweep): a ledger-gate-* directory older than the limit is removed, a fresh one is kept', () => {
+    const stale = mkdtempSync(join(tmpdir(), 'ledger-gate-sweep-'));
+    const fresh = mkdtempSync(join(tmpdir(), 'ledger-gate-sweep-'));
+    const old = new Date(Date.now() - 60 * 60 * 1000);
+    utimesSync(stale, old, old);
+    try {
+      expect(sweepStaleTempDirs(10 * 60 * 1000, true)).toBeGreaterThanOrEqual(1);
+      expect(existsSync(stale)).toBe(false);
+      expect(existsSync(fresh)).toBe(true);
+    } finally {
+      sweepStaleTempDirs(-1, true); // removes our fresh one too
+    }
   });
 });

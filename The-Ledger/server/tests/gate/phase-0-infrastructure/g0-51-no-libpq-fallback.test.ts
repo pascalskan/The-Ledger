@@ -27,6 +27,7 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import { syntheticEmail } from '../../support/ids.ts';
 import { spyOnPgConstructors } from '../../support/pg-spy.ts';
 import { platformToken } from '../../support/keys.ts';
+import { asReplitShape } from '../../support/replit-shape.ts';
 import { withTempAppDir } from '../../support/temp-app.ts';
 import { apiEnv, testUrls, urlParts, withDatabase, withProcessEnv, workerEnv } from '../../support/test-env.ts';
 
@@ -40,27 +41,8 @@ afterAll(async () => {
   await h.close();
 });
 
-/** The owner's credentials in the libpq variables and in a password file, for the duration of `fn`. */
-async function asReplit<T>(fn: () => Promise<T>): Promise<T> {
-  const owner = urlParts(testUrls().owner);
-  const escape = (v: string): string => v.replace(/\\/g, '\\\\').replace(/:/g, '\\:');
-  const line = [owner.host, String(owner.port), owner.database, owner.user, owner.password].map(escape).join(':');
-  return withTempAppDir({ 'pgpass.gate': `${line}\n` }, (dir) =>
-    withProcessEnv(
-      {
-        // Replit's injected DATABASE_URL is the superuser's URL for the DEVELOPMENT database (heliumdb), not the test one.
-        DATABASE_URL: withDatabase(testUrls().owner, 'heliumdb'),
-        PGHOST: owner.host,
-        PGPORT: String(owner.port),
-        PGUSER: owner.user,
-        PGPASSWORD: owner.password,
-        PGDATABASE: 'heliumdb',
-        PGPASSFILE: `${dir}/pgpass.gate`,
-      },
-      fn,
-    ),
-  );
-}
+/** A throwaway role's credentials in the libpq variables, DATABASE_URL and a password file, for the duration of `fn`. */
+const asReplit = <T>(fn: () => Promise<T>): Promise<T> => asReplitShape(h, fn);
 
 const token = (): string => platformToken({ userId: h.ids.userU1, companyId: h.ids.companyA, role: 'pm', email: syntheticEmail('g051') });
 

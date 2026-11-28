@@ -74,40 +74,56 @@ export async function seedEventLogRow(h: Harness): Promise<string> {
 // ---- throwaway roles (G0-46(d)-(f)) --------------------------------------------------------------------------
 
 export interface ThrowawayRoles {
-  /** A LOGIN role `gate_probe_<random>`, member of ledger_runtime, with CONNECT on the test database. */
+  /** A role `gate_probe_<random>`, member of ledger_runtime, with CONNECT on the test database. Created NOLOGIN. */
   readonly login: string;
   readonly loginPassword: string;
   /** A NOLOGIN group role `gate_extra_<random>`. */
   readonly extra: string;
+  /** `ALTER ROLE ... LOGIN`, to be called immediately before a connect attempt (the role cannot log in until then). */
+  enableLogin(): Promise<void>;
 }
 
 const hex = (n: number): string => randomBytes(n).toString('hex');
+/** A safely quoted SQL identifier. */
+export const quoteIdent = (name: string): string => `"${name.replace(/"/g, '""')}"`;
 
 /**
- * Creates the throwaway roles, runs `fn`, and drops them in `finally` (DROP OWNED BY, then DROP ROLE). Both match
- * the global setup's leftover cleanup patterns (`gate_probe_%`, `gate_extra_%`), which is the backstop if this
- * process dies first. Each is created with `VALID UNTIL` 15 minutes ahead and `CONNECTION LIMIT 2` (RB2-06).
- * No existing role's attributes are touched; `ledger_runtime` only gains the throwaway role as a member.
+ * Creates the throwaway roles, runs `fn`, and drops them in `finally` (DROP OWNED BY, then DROP ROLE). Both match the
+ * global setup's leftover cleanup patterns (`gate_probe_%`, `gate_extra_%`), the backstop if this process dies first.
+ * Each is created NOLOGIN (the login role is made LOGIN only just before a connect attempt), with `VALID UNTIL` two
+ * minutes ahead, `CONNECTION LIMIT 2` and the comment `ledger-gate` (RB2-06). No existing role's attributes are
+ * touched; `ledger_runtime` only gains the throwaway role as a member. A cleanup failure is reported with the role
+ * name only, never swallowed silently.
  */
 export async function withThrowawayRoles<T>(h: Harness, fn: (roles: ThrowawayRoles) => Promise<T>): Promise<T> {
-  const roles: ThrowawayRoles = { login: `gate_probe_${hex(6)}`, loginPassword: hex(16), extra: `gate_extra_${hex(6)}` };
-  const validUntil = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+  const login = `gate_probe_${hex(6)}`;
+  const extra = `gate_extra_${hex(6)}`;
+  const roles: ThrowawayRoles = {
+    login,
+    loginPassword: hex(16),
+    extra,
+    enableLogin: async () => {
+      await h.ownerQuery(`ALTER ROLE ${login} LOGIN`);
+    },
+  };
+  const validUntil = new Date(Date.now() + 2 * 60 * 1000).toISOString();
   const db = (await h.ownerQuery<{ db: string }>('SELECT current_database()::text AS db')).rows[0]!.db;
+  const attributes = 'NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 2';
   try {
-    await h.ownerQuery(
-      `CREATE ROLE ${roles.login} LOGIN PASSWORD '${roles.loginPassword}' VALID UNTIL '${validUntil}' CONNECTION LIMIT 2
-         NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`,
-    );
-    await h.ownerQuery(
-      `CREATE ROLE ${roles.extra} NOLOGIN VALID UNTIL '${validUntil}' CONNECTION LIMIT 2 NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`,
-    );
-    await h.ownerQuery(`GRANT ledger_runtime TO ${roles.login}`);
-    await h.ownerQuery(`GRANT CONNECT ON DATABASE ${db} TO ${roles.login}`);
+    await h.ownerQuery(`CREATE ROLE ${login} NOLOGIN PASSWORD '${roles.loginPassword}' VALID UNTIL '${validUntil}' ${attributes}`);
+    await h.ownerQuery(`CREATE ROLE ${extra} NOLOGIN VALID UNTIL '${validUntil}' ${attributes}`);
+    for (const name of [login, extra]) await h.ownerQuery(`COMMENT ON ROLE ${name} IS 'ledger-gate'`);
+    await h.ownerQuery(`GRANT ledger_runtime TO ${login}`);
+    await h.ownerQuery(`GRANT CONNECT ON DATABASE ${quoteIdent(db)} TO ${login}`);
     return await fn(roles);
   } finally {
-    for (const name of [roles.login, roles.extra]) {
-      await h.ownerQuery(`DROP OWNED BY ${name}`).catch(() => undefined);
-      await h.ownerQuery(`DROP ROLE IF EXISTS ${name}`).catch(() => undefined);
+    for (const name of [login, extra]) {
+      try {
+        await h.ownerQuery(`DROP OWNED BY ${name}`);
+        await h.ownerQuery(`DROP ROLE IF EXISTS ${name}`);
+      } catch {
+        console.warn(`gate: could not drop the throwaway role ${name}; the global-setup cleanup will remove it`);
+      }
     }
   }
 }

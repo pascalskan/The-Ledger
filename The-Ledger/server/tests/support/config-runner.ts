@@ -91,7 +91,11 @@ process.stdout.write('REPORT:' + JSON.stringify({ before, after, kept: keptNow, 
   return withTempAppDir({}, (dir) => {
     const file = join(dir, 'scrub-sequence.mts');
     writeFileSync(file, script, 'utf8');
-    const childEnv: Record<string, string> = { ...processEnvSnapshot() };
+    // Only what a Node process needs to start, plus the case's own variables: no inherited LEDGER_*, JWT or portal values.
+    const inherited = ['PATH', 'Path', 'HOME', 'USERPROFILE', 'SystemRoot', 'SYSTEMROOT', 'TEMP', 'TMP', 'TMPDIR', 'NODE_OPTIONS'];
+    const parent = processEnvSnapshot();
+    const childEnv: Record<string, string> = {};
+    for (const name of inherited) if (parent[name] !== undefined) childEnv[name] = parent[name]!;
     for (const [name, value] of Object.entries(env)) {
       if (value === undefined) delete childEnv[name];
       else childEnv[name] = value;

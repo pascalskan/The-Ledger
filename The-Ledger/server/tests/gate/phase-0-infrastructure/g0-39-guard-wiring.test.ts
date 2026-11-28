@@ -7,6 +7,7 @@
  * the case's placeholder passwords, and no `pg` pool or client constructed. The unroutable hosts mean nothing could
  * connect even if the guard let one through.
  */
+import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   TestDatabaseGuardError,
@@ -39,7 +40,7 @@ describe('G0-39 assertTestDatabase', () => {
       // With the OWNER's credentials in PG* (as on Replit): a guard that filled a missing user or password from them
       // would accept (o1) and (o2), or leak them.
       const owner = urlParts(testUrls().owner);
-      await withProcessEnv({ PGHOST: owner.host, PGPORT: String(owner.port), PGUSER: owner.user, PGPASSWORD: owner.password, PGDATABASE: 'heliumdb' }, async () => {
+      await withProcessEnv({ PGHOST: owner.host, PGPORT: String(owner.port), PGUSER: owner.user, PGPASSWORD: `wrong-owner-password-${randomBytes(6).toString('hex')}`, PGDATABASE: 'heliumdb' }, async () => {
       try {
         let error: unknown;
         let result: ReturnType<typeof assertTestDatabase> | undefined;

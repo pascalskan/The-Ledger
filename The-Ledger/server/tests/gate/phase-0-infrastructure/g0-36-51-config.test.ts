@@ -21,7 +21,8 @@ import { createPublicKey } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import pg from 'pg';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHarness, type Harness } from '../../support/harness.ts';
 import {
   BACKEND_VARIABLES,
   OWNER_PORT,
@@ -36,8 +37,17 @@ import {
   type ConfigCase,
 } from '../../support/config-cases.ts';
 import { presenceInGrandchild, presenceInProcess } from '../../support/child-env.ts';
+import { asReplitShape } from '../../support/replit-shape.ts';
 import { withTempAppDir } from '../../support/temp-app.ts';
 import { testUrls, urlParts, withProcessEnv } from '../../support/test-env.ts';
+
+let h: Harness;
+beforeAll(async () => {
+  h = await createHarness();
+});
+afterAll(async () => {
+  await h.close();
+});
 
 const cases = g036Cases();
 const byId = (id: string): ConfigCase => {
@@ -259,28 +269,22 @@ describe('G0-51 case data and the fallback control (section 9.11)', () => {
     }
   };
 
-  it('G0-51(e1): control - with PG* set to the owner credentials, a raw Pool from a host/port/database-only URL connects as the OWNER', async () => {
+  it('G0-51(e1): control - with PG* set to a role\'s credentials, a raw Pool from a host/port/database-only URL connects as THAT role', async () => {
     const o = owner();
-    const seen = await withProcessEnv(
-      { PGHOST: o.host, PGPORT: String(o.port), PGUSER: o.user, PGPASSWORD: o.password, PGDATABASE: o.database, PGPASSFILE: undefined },
-      probe,
+    const seen = await asReplitShape(
+      h,
+      async ({ roles }) => ({ roles, seen: await probe() }),
+      { includePassFile: false },
     );
-    expect(seen).toEqual({ user: o.user, database: o.database });
-    expect(seen.user).not.toBe('ledger_app'); // not the role any runtime URL names
+    expect(seen.seen).toEqual({ user: seen.roles.login, database: o.database });
+    expect(seen.seen.user).not.toBe('ledger_app'); // not the role any runtime URL names
   });
 
   // Expected: node-postgres prints a one-line "pgpass support is deprecated" warning here. The password-file fallback is
   // exactly what this control proves real, so the warning is kept (PM ruling).
-  it('G0-51(e2): control - the password FILE fallback is real too (PGUSER and PGPASSFILE only, no PGPASSWORD)', async () => {
+  it('G0-51(e2): control - the password FILE fills a missing password (PGUSER and PGPASSFILE only, no PGPASSWORD) and connects as that role', async () => {
     const o = owner();
-    const escape = (v: string): string => v.replace(/\\/g, '\\\\').replace(/:/g, '\\:');
-    const line = [o.host, String(o.port), o.database, o.user, o.password].map(escape).join(':');
-    const seen = await withTempAppDir({ 'pgpass.gate': `${line}\n` }, (dir) =>
-      withProcessEnv(
-        { PGHOST: o.host, PGPORT: String(o.port), PGUSER: o.user, PGDATABASE: o.database, PGPASSWORD: undefined, PGPASSFILE: join(dir, 'pgpass.gate') },
-        probe,
-      ),
-    );
-    expect(seen).toEqual({ user: o.user, database: o.database });
+    const result = await asReplitShape(h, async ({ roles }) => ({ roles, seen: await probe() }), { includePassword: false });
+    expect(result.seen).toEqual({ user: result.roles.login, database: o.database });
   });
 });

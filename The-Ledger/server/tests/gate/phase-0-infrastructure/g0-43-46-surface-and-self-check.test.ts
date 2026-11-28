@@ -27,6 +27,7 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import { syntheticEmail } from '../../support/ids.ts';
 import { platformToken } from '../../support/keys.ts';
 import { PROBE_MODULES } from '../../support/probe-modules.ts';
+import { asReplitShape } from '../../support/replit-shape.ts';
 import { withThrowawayRoles } from '../../support/role-sql.ts';
 import { apiEnv, testUrls, urlParts, withProcessEnv } from '../../support/test-env.ts';
 import { commitEvent, drainOutbox, outboxRow } from '../../support/outbox-helpers.ts';
@@ -183,24 +184,18 @@ describe('G0-46 the runtime role self-check refuses a connection that is not the
     expect(h.kit.calls.filter((c) => c.event.eventId === eventId)).toEqual([]);
   });
 
-  it("G0-46(c): Replit's shape - DATABASE_URL and PG* hold the owner's credentials; the API from complete _TEST settings still runs as ledger_app on the guarded test database (RP-02)", async () => {
-    const owner = testUrls().owner;
-    const o = urlParts(owner);
-    const result = await withProcessEnv(
-      // PGDATABASE names a different, non-test database (heliumdb), as on Replit; the test-database guard is unchanged.
-      { DATABASE_URL: owner, PGHOST: o.host, PGPORT: String(o.port), PGUSER: o.user, PGPASSWORD: o.password, PGDATABASE: 'heliumdb' },
-      async () => {
-        const env = apiEnv();
-        const config = loadApiConfig(env, { loadDotEnv: false }) as FullApiConfig;
-        const pool = createRuntimePool({ settings: config.database, logger: h.logger, expectedRole: 'ledger_app', max: 1 });
-        try {
-          const built = await h.buildApp({ env, db: pool });
-          return await request(built.app).get('/api/v1/__probe/db').set('Authorization', `Bearer ${token()}`);
-        } finally {
-          await pool.end();
-        }
-      },
-    );
+  it("G0-46(c): Replit's shape - DATABASE_URL, PG* and a password file hold a role's credentials (not the app's); the API from complete _TEST settings still runs as ledger_app on the guarded test database (RP-02)", async () => {
+    const result = await asReplitShape(h, async () => {
+      const env = apiEnv();
+      const config = loadApiConfig(env, { loadDotEnv: false }) as FullApiConfig;
+      const pool = createRuntimePool({ settings: config.database, logger: h.logger, expectedRole: 'ledger_app', max: 1 });
+      try {
+        const built = await h.buildApp({ env, db: pool });
+        return await request(built.app).get('/api/v1/__probe/db').set('Authorization', `Bearer ${token()}`);
+      } finally {
+        await pool.end();
+      }
+    });
     expect(result.status).toBe(200);
     // The guarded test database, whatever it is called on this host (ledger_test, ledger_pm_test, ...).
     expect(result.body).toEqual({ current_user: 'ledger_app', current_database: testDatabase().database });
@@ -211,8 +206,9 @@ describe('G0-46 the runtime role self-check refuses a connection that is not the
     const poolFor = (login: string, password: string) =>
       createRuntimePool({ settings: { ...testDatabase().app, user: login, password }, logger: h.logger, expectedRole: login, max: 1 });
 
-    const attemptConnect = async (login: string, password: string): Promise<unknown> => {
-      const pool = poolFor(login, password);
+    const attemptConnect = async (roles: { login: string; loginPassword: string; enableLogin(): Promise<void> }): Promise<unknown> => {
+      await roles.enableLogin(); // the role is NOLOGIN until just before a connect attempt
+      const pool = poolFor(roles.login, roles.loginPassword);
       try {
         await pool.withClient((c) => c.query('SELECT 1'));
         return undefined;
@@ -226,11 +222,11 @@ describe('G0-46 the runtime role self-check refuses a connection that is not the
     it('G0-46(d): a role in ledger_runtime only is accepted; then with an extra group role, and with pg_write_all_data, it is refused (unexpected memberships)', async () => {
       await withThrowawayRoles(h, async (roles) => {
         // Control: the check does not refuse everything.
-        expect(await attemptConnect(roles.login, roles.loginPassword), 'the granted role was refused').toBeUndefined();
+        expect(await attemptConnect(roles), 'the granted role was refused').toBeUndefined();
 
         await h.ownerQuery(`GRANT ${roles.extra} TO ${roles.login}`);
         h.logs.clear();
-        const withExtra = await attemptConnect(roles.login, roles.loginPassword);
+        const withExtra = await attemptConnect(roles);
         expect(withExtra).toBeInstanceOf(RuntimeRoleError);
         expect((withExtra as RuntimeRoleError).condition).toBe('unexpected memberships');
         // The refusal names the failed condition, the connecting role AND the extra role (9.7), never the password.
@@ -244,12 +240,12 @@ describe('G0-46 the runtime role self-check refuses a connection that is not the
         expect(h.logs.leaks([roles.loginPassword])).toEqual([]);
 
         await h.ownerQuery(`REVOKE ${roles.extra} FROM ${roles.login}`);
-        expect(await attemptConnect(roles.login, roles.loginPassword), 'revoking the extra role should restore acceptance').toBeUndefined();
+        expect(await attemptConnect(roles), 'revoking the extra role should restore acceptance').toBeUndefined();
 
         // Unconditional (RP-04): the owner is a superuser, so it can always grant this.
         await h.ownerQuery(`GRANT pg_write_all_data TO ${roles.login}`);
         h.logs.clear();
-        const withPredefined = await attemptConnect(roles.login, roles.loginPassword);
+        const withPredefined = await attemptConnect(roles);
         expect(withPredefined).toBeInstanceOf(RuntimeRoleError);
         expect((withPredefined as RuntimeRoleError).condition).toBe('unexpected memberships');
         expect((withPredefined as RuntimeRoleError).unexpectedRoles).toEqual(['pg_write_all_data']);
@@ -263,18 +259,18 @@ describe('G0-46 the runtime role self-check refuses a connection that is not the
 
     it("G0-46(e): a role in ledger_runtime only that was granted UPDATE (payload) on the outbox directly is refused ('can rewrite envelope')", async () => {
       await withThrowawayRoles(h, async (roles) => {
-        expect(await attemptConnect(roles.login, roles.loginPassword), 'control').toBeUndefined();
+        expect(await attemptConnect(roles), 'control').toBeUndefined();
         await h.ownerQuery(`GRANT UPDATE (payload) ON intelligence.event_outbox TO ${roles.login}`);
-        const error = await attemptConnect(roles.login, roles.loginPassword);
+        const error = await attemptConnect(roles);
         expect(error).toBeInstanceOf(RuntimeRoleError);
         expect((error as RuntimeRoleError).condition).toBe('can rewrite envelope');
       });
     });
 
-    it('G0-46(f): the throwaway role is bounded (VALID UNTIL within 15 minutes, CONNECTION LIMIT 2), and the global-setup cleanup drops a leftover gate_probe_ role', async () => {
+    it('G0-46(f): the throwaway role is bounded (VALID UNTIL within 2 minutes, CONNECTION LIMIT 2), and the global-setup cleanup drops a leftover gate_probe_ role', async () => {
       await withThrowawayRoles(h, async (roles) => {
         const r = await h.ownerQuery<{ bounded: boolean; rolconnlimit: number }>(
-          `SELECT (rolvaliduntil > now() AND rolvaliduntil <= now() + interval '15 minutes') AS bounded, rolconnlimit FROM pg_roles WHERE rolname = $1`,
+          `SELECT (rolvaliduntil > now() AND rolvaliduntil <= now() + interval '2 minutes') AS bounded, rolconnlimit FROM pg_roles WHERE rolname = $1`,
           [roles.login],
         );
         expect(r.rows).toEqual([{ bounded: true, rolconnlimit: 2 }]);

@@ -44,6 +44,7 @@ import { gateKeys, type GateKeys, type PlatformRole } from './keys.ts';
 import { createLogCapture, type LogCapture } from './log-capture.ts';
 import { createProbeKit, type ProbeKit } from './probe-modules.ts';
 import { ensureGateFixtures } from './gate-fixtures.ts';
+import { sweepStaleTempDirs } from './temp-app.ts';
 import { apiEnv } from './test-env.ts';
 import { assertGrantsIntact } from './unit-helpers.ts';
 
@@ -126,6 +127,7 @@ export interface Harness {
 }
 
 export async function createHarness(options: { modules?: readonly ModuleRegistration[]; kit?: ProbeKit } = {}): Promise<Harness> {
+  sweepStaleTempDirs();
   const ids = gateIds();
   const keys = gateKeys();
   const logs = createLogCapture();
