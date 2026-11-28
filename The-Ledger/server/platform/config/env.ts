@@ -79,6 +79,11 @@ export interface OutboxSettings {
   readonly pollIntervalMs: number;
   readonly batchSize: number;
   readonly staleLockMs: number;
+  /**
+   * How many times in a row an event may be handed back for an infrastructure failure without
+   * counting an attempt (default 20). After that the next such failure counts as a failed attempt.
+   */
+  readonly maxInfraReleases?: number;
 }
 
 export interface WorkerConfig extends BaseConfig {
@@ -266,6 +271,12 @@ function prelude(env: Env, options: LoadOptions): Prelude {
     fail([{ variable: "NODE_ENV", problem: "must be development, test or production" }]);
   }
   const nodeEnv = resolved as NodeEnv;
+
+  // VITEST switches on test-only behaviour (the `__` module namespace, the runner reset, no crash
+  // handlers). A production process must never run with it, whatever the variable's value.
+  if (nodeEnv === "production" && value(env, "VITEST") !== undefined) {
+    issues.push({ variable: "VITEST", problem: "must not be set in production" });
+  }
 
   // A session setting injected into every connection could change what a role may do (RP-03).
   if (value(env, "PGOPTIONS") !== undefined) {
@@ -493,6 +504,7 @@ export function loadWorkerConfig(env: Env = process.env, options: LoadOptions = 
     pollIntervalMs: parseWith(issues, "OUTBOX_POLL_INTERVAL_MS", value(env, "OUTBOX_POLL_INTERVAL_MS"), positiveIntSchema, problem, 1000),
     batchSize: parseWith(issues, "OUTBOX_BATCH_SIZE", value(env, "OUTBOX_BATCH_SIZE"), positiveIntSchema, problem, 10),
     staleLockMs: parseWith(issues, "OUTBOX_STALE_LOCK_MS", value(env, "OUTBOX_STALE_LOCK_MS"), positiveIntSchema, problem, 300000),
+    maxInfraReleases: parseWith(issues, "OUTBOX_MAX_INFRA_RELEASES", value(env, "OUTBOX_MAX_INFRA_RELEASES"), positiveIntSchema, problem, 20),
   };
 
   if (issues.length > 0 || database === undefined) fail(issues);

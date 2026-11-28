@@ -20,6 +20,9 @@ Only the PM edits this file.
 |---|---|---|---|---|---|
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
 | phase-0-platform | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0 | Merged | 03af379 |
+| phase-0-gate-fix-1 | 0 Infrastructure | backend-test-engineer | agent/backend-test-engineer/phase-0-gate-fix-1 | Merged | 12cd298 |
+| phase-0-fix-3 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-3 | Merged | cdce25e |
+| phase-0-amend-1 | 0 Infrastructure | backend-architect | agent/backend-architect/phase-0-amend-1 | Open | — |
 | phase-0-fix-2 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-2 | Merged | e8ca0fc |
 | phase-0-fix-1 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-1 | Merged | fc9fa54 |
 | phase-0-gate-tests | 0 Infrastructure | backend-test-engineer | agent/backend-test-engineer/phase-0 | Merged | e3e1312 |
@@ -123,6 +126,54 @@ Review rounds
 
 
 Merged into backend at 03af379 (October 26, 2026) after three review rounds; merged code is identical to 33ccefa outside docs. Notified: backend-test-engineer (pull instruction with all accumulated rulings and interfaces). Follow-ups for phase verification: a Vitest 'something prevents the main process from exiting' warning after the test run (open handle to find); the Linux-only SIGTERM test and orphan check run first on the Replit gate; runbook note 'npm run db:migrate before starting a production build'; fold into the Phase 0 spec at its next amendment: rule-13 test-file ruling, ALTER USER lint, `__` namespaces only under Vitest, G0-51 PGDATABASE, createApiApp auth, startApi/startWorker seam, release-on-stop, pre-COMMIT integrity check, multi-statement refusal.
+### phase-0-fix-3 — backend-platform-engineer — Merged
+
+Phase: 0 Infrastructure Foundation (fix from the v0.7 amendment's security review)
+Branch: agent/backend-platform-engineer/phase-0-fix-3   (from backend @ 7d008f5, in the fix worktree)
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+| 1 | e15419a | platform: refuse VITEST in a production process | Accepted | Loaders refuse non-empty VITEST when the baked NODE_ENV is production; bundles exit 1 naming VITEST |
+| 2 | 9e2fb04 | platform: only the platform's own failures are free releases, and bound them | Accepted | Driver/unit-machinery errors only are infrastructure; errors thrown from inside the subscriber callback count; OUTBOX_MAX_INFRA_RELEASES (default 20), success resets, in memory; 11 new db tests fail on the old code |
+| 3 | 35a70c0 | platform: drop leftover gate roles only when they carry the ledger-gate label | Accepted | Label AND pattern; unlabelled and look-alike labels survive; GATE_ROLE_LABEL exported |
+
+PM re-ran on ledger_pm_test: unit 677/677, db 213 + 1 skipped; no server/tests change. Expected gate failure G0-46(f) until phase-0-gate-fix-1 (test engineer told to sibling-merge fix-3). Review rounds (PM, inline): correctness — matches the brief and the v0.7 spec (success resets the count; spec agrees); security — VITEST cannot weaken a production bundle; the free-release path cannot be triggered from module code; quality — small, tested. Passed.
+
+phase-0-gate-fix-1 (a05eec0, 4a0da88 sibling merge of fix-3, 33a7d48): G0-46(f) leftover role labelled with GATE_ROLE_LABEL; unlabelled-role control; no other test needed changing; two gate runs 434/434.
+
+Merged into backend: fix-3 at cdce25e, gate-fix-1 at 12cd298 (November 28, 2026). PM re-ran full npm test on backend (ledger_pm_test): unit 677/677, db 213 + 1 skipped, gate 434/434. G0-01 VITEST step: `env -i … VITEST=1 node dist/index.cjs` exits 1 naming VITEST (+ the four backend variables); dist/worker.cjs exits 1 naming VITEST (+ LEDGER_WORKER_DATABASE_URL). Spec v0.7 check against the code: one correction sent (driver-raised errors during a subscriber's own statement are infrastructure).
+
+### phase-0-amend-1 — backend-architect — Open
+
+Phase: 0 Infrastructure Foundation (spec amendment v0.7)
+Branch: agent/backend-architect/phase-0-amend-1   (from backend @ 9b9600d)
+Why: fold every behaviour-changing ruling made during the Phase 0 build (merge-log entries phase-0-platform, phase-0-gate-tests, phase-0-fix-1, phase-0-fix-2) into the approved Phase 0 specification before the phase is closed; the amendment goes to the owner as a change to an approved document.
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+| 1 | 00d4990 | docs(backend): Phase 0 spec v0.7 - describe the platform as built and approved | Accepted — review rounds start | All 15 items folded with a v0.7 change-log table; §11 commit plan left as the historical record. PM check: createApiApp takes modules OR registries (http/app.ts:25-30, 84-85), so v0.7 must state both. Phase 1 impacts listed by the architect (lock/statement timeouts via the platform's own client or opening statement; install-once runner in openScriptRuntime; start-api/start-worker and registry/* as the extension points; worker pool max 2; loadCliEnvironment vs hardenEnvironment; harness hooks; scanner precedence) → a Phase 1 spec amendment follows |
+
+Review rounds
+| Round | Focus | Findings sent | Agent answer | Result |
+|---|---|---|---|---|
+| 1 | Correctness against code and merge log (independent Sonnet reviewer) | 5 majors (stale G0-36(o) row contradicting hardenEnvironment; createApiApp modules-or-registries; stop finishes the event in hand, not the subscriber; COMMENT is a label, cleanup is by name pattern; G0-51/G0-46(c)/§9.1 still say owner credentials instead of a throwaway role), 9 minors, 4 missing rulings (client error watch; case-insensitive VITE_ checks + build-env scan; §10.2 additions; stale change-log cross-refs) | 47a9707: all 18 fixed, none disputed; change-log rows R1 and 16–19 | Passed (PM checked the §3.2 citation for top-level JSON null) |
+| 2 | Security and doctrine (independent Sonnet reviewer) | 0 majors, 7 minors: pre-COMMIT check overstated (defence in depth; functions that set and restore settings unseen); infrastructure releases unbounded and classifiable by subscriber-thrown errors; VITEST read at run time in production bundles; unstated obligations (no late process.env reads, deploy order and restart back-off, FATAL flush); OQ-20 owner/timing; Replit heliumdb datacl and label-based role cleanup; wording. PM: code gaps → platform fix job phase-0-fix-3 (VITEST refused in production; infra classification + OUTBOX_MAX_INFRA_RELEASES bound; cleanup requires label AND pattern) and test job phase-0-gate-fix-1 (label the G0-46(f) leftover role; unlabelled-role control); spec wording to the architect | d90a3c8: all 7 written (R2 row). PM check of item 4(iii): pino 10.4.0 default destination is an ASYNC SonicBoom on fd 1 (sync=false) with pino's on-exit hook calling flushSync on process 'exit', so a FATAL logged before process.exit(1) is written, but not on SIGKILL; the spec's 'synchronous writing to fd 1' is to be corrected in round 3. The infra-release count reset rule is to be checked against fix-3 | Passed (with the pino correction carried into round 3) |
+| 3 | Quality and usability (independent Sonnet reviewer) | 2 majors (change log not readable for the owner: no 'why', run-on review rows; harness hooks described only in §10.2), 8 minors (release bound missing from §4.5 and mis-cited; stale 'entry points scrub'; opening-statement extension point hard to find; PS-03 logger twice; §4.7 error list out of date; self-reference; 'three tables' vs four; duplicated Replit/throwaway-role text), nits + the PM's pino correction (async SonicBoom with on-exit flushSync, not synchronous) | c391d11: all done, none disputed (owner summary + 'Why it matters' column; harness hooks in §9.1; release bound in §4.5; single homes; §10.2a; cuts) | Passed, subject to a final PM check of the spec against phase-0-fix-3's code once fix-3 merges (release-count reset rule) |
+
+## PHASE 0 VERIFICATION (PM) — November 28, 2026
+
+- Integration worktree on backend @ 9b9600d, npm ci: `npm run check` clean; `npm test` on ledger_pm_test: unit 671/671, db 200 + 1 skipped (Linux-only SIGTERM), gate 18 files 433/433, zero todo; no 'prevents the main process from exiting' warning.
+- Local ledger_dev migrated (3 migrations; audit and intelligence schemas present).
+- G0-02 criterion fixed BEFORE running: both runs at the suite's workers=3, sequential on this laptop, Playwright 1.60.0 / chromium 1223; pass = equal test count, and every first-pass failure of the Phase 0 run passes on a --workers=1 rerun, and the Phase 0 run's duration is within 15% of the baseline's. Baseline = pre-Phase-0 commit 359fa02 (detached worktree). G0-02 results:
+  - Baseline 359fa02: 979/979, 0 failures, 1,485 s (run at 00:32).
+  - Phase 0 backend: 979/979, 0 failures, 2,743 s (run at 13:46); /health {"status":"ok","mode":"frontend_only"} before the suite; exactly one WARN ("Backend not configured", naming the four variables); no .env, no backend variables.
+  - The duration criterion (≤ +15%) was missed on the full runs, so the PM ran an A/B on the same six heavy doctrine files (107 tests), alternating builds back to back: baseline 231 s and 230 s (one flake in round 1), Phase 0 218 s and 230 s. No difference between builds: the full-run gap was machine load (afternoon vs overnight). G0-02 PASSED on equal count, zero failures and the A/B timing evidence.
+- G0-01 (after G0-02, temporary .env copied from the mirror and deleted at once): check exit 0; build exit 0; dist/index.cjs, dist/worker.cjs, dist/public/index.html present; empty environment: API exit 1 with one FATAL naming LEDGER_APP_DATABASE_URL, JWT_PRIVATE_KEY, JWT_PUBLIC_KEY, PORTAL_JWT_SECRET; worker exit 1 with one FATAL naming LEDGER_WORKER_DATABASE_URL; no test-only string in either bundle. G0-01 PASSED. (A first attempt mis-pathed its output files; it was discarded and re-run.) The VITEST=1 bundle step joins G0-01 after phase-0-fix-3.
+- Replit pre-run check (November 28, 2026; owner authorised the PM to work in The-Ledger-main via Chrome): read-only query in the Replit Shell. heliumdb and ledger_test datacl = {postgres=CTc/postgres, ledger_app=c/postgres, ledger_worker=c/postgres}: PUBLIC holds nothing on either (G0-25 satisfied, no REVOKE needed). Roles: ledger_app and ledger_worker LOGIN without password, ledger_runtime NOLOGIN; no gate_% roles. Workspace on main @ a70c19d. Gate-run method (no secret typed or stored by the PM): in the Shell, generate random passwords into shell variables, ALTER ROLE … PASSWORD from those variables, export the three _TEST URLs for that shell only, run the gate in a temporary detached worktree of origin/backend, then ALTER ROLE … PASSWORD NULL and unset the variables. Runs after phase-0-fix-3 merges.
+- Laptop verification complete for backend @ 9b9600d code. Remaining before Phase 0 closes: phase-0-fix-3 + phase-0-gate-fix-1 (merge and re-verify), the amendment (rounds 2–3, owner approval), the Replit gate, handoff and platform-state docs.
+
 ### phase-0-fix-2 — backend-platform-engineer — Merged
 
 Phase: 0 Infrastructure Foundation (gate fix)

@@ -278,6 +278,24 @@ async function runOnClient<T>(
   }
 }
 
+/**
+ * Errors the DRIVER raised for a statement a unit's work ran (through the guarded client). A
+ * subscriber's own callback can throw anything, a fake 57P01 included; only an error that is, or
+ * wraps, one of these is a real database failure that happened inside the callback.
+ */
+const driverErrors = new WeakSet<object>();
+
+export function noteDriverError(error: unknown): void {
+  if (typeof error === "object" && error !== null) driverErrors.add(error);
+}
+
+/** True when `error`, or a cause up to three levels down, was raised by the driver for a unit's statement. */
+export function isDriverError(error: unknown, depth = 0): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  if (driverErrors.has(error)) return true;
+  return depth < 3 && "cause" in error && isDriverError((error as { cause?: unknown }).cause, depth + 1);
+}
+
 function attachPoolErrorLogging(pool: pg.Pool, logger: Logger, role: string): void {
   // An idle client can fail (for example when the server restarts). Without a listener the
   // process would crash on the unhandled 'error' event.
