@@ -141,7 +141,7 @@ Commits checked
 Review rounds
 | Round | Focus | Findings sent | Agent answer | Result |
 |---|---|---|---|---|
-| 1 | Correctness against Phase 0 v0.7 and the code (independent Sonnet reviewer) | in progress | — | — |
+| 1 | Correctness against Phase 0 v0.7 and the code (independent Sonnet reviewer; PM verified finding 1 in outbox-worker.ts) | 2 majors (OQ1-19/G1-77(d) copied Phase 0's loose PS-18 prose — the code frees only connection-class failures not thrown by subscriber code; the 'script' ProcessKind would fail planPorts), 6 minors (install-once vs in-process run tests; unbounded unit-timeout option; startApi/startWorker take modules; ports accessor for the platform; crash-handler export and logger Service; withPlatformStubs conditional), notes (OQ1-20 not forced; cache-miss wording). PM rulings: Phase 0 erratum v0.7.1 (PS-18 stated as the code applies it; no behaviour change; owner to confirm); OQ1-19 narrowed to connection-class failures; OQ1-20 withdrawn — keep exit 4 via an injected exit; timeout option 1–60000 ms, platform callers only | pending | — |
 
 ### phase-0-fix-3 — backend-platform-engineer — Merged
 
