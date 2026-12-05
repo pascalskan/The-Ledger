@@ -21,7 +21,7 @@ Only the PM edits this file.
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
 | phase-0-platform | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0 | Merged | 03af379 |
 | phase-1-amend-1 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-1 | In review | — |
-| phase-0-deps-1 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-deps-1 | Open | — |
+| phase-0-deps-1 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-deps-1 | Merged | 13e0f07 |
 | phase-0-gate-fix-1 | 0 Infrastructure | backend-test-engineer | agent/backend-test-engineer/phase-0-gate-fix-1 | Merged | 12cd298 |
 | phase-0-fix-3 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-3 | Merged | cdce25e |
 | phase-0-amend-1 | 0 Infrastructure | backend-architect | agent/backend-architect/phase-0-amend-1 | Merged — approved by owner Nov 28, 2026 | 14e12ba |
@@ -128,6 +128,22 @@ Review rounds
 
 
 Merged into backend at 03af379 (October 26, 2026) after three review rounds; merged code is identical to 33ccefa outside docs. Notified: backend-test-engineer (pull instruction with all accumulated rulings and interfaces). Follow-ups for phase verification: a Vitest 'something prevents the main process from exiting' warning after the test run (open handle to find); the Linux-only SIGTERM test and orphan check run first on the Replit gate; runbook note 'npm run db:migrate before starting a production build'; fold into the Phase 0 spec at its next amendment: rule-13 test-file ruling, ALTER USER lint, `__` namespaces only under Vitest, G0-51 PGDATABASE, createApiApp auth, startApi/startWorker seam, release-on-stop, pre-COMMIT integrity check, multi-statement refusal.
+### phase-0-deps-1 — backend-platform-engineer — Merged
+
+Phase: 0 Infrastructure Foundation (security dependency updates; Replit's package firewall refused vite 7.3.1)
+Branch: agent/backend-platform-engineer/phase-0-deps-1   (from backend @ 0f84717)
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+| 1 | f6916a6 | deps: npm audit fix, vite to 7.3.8 | Accepted | No --force; vite range ^7.3.7 |
+| 2 | 33d1b44 | deps: drizzle-orm 0.45.4 | Accepted (process slip: committed before the db run) | db:generate reports no changes; migrations byte-identical (SHA-256) |
+| 3 | 9868d02 | platform: take drizzle 0.45's DrizzleQueryError wrapper off again | Accepted | db/drizzle-compat.ts patches PgPreparedQuery.queryWithCache to rethrow the cause (0.39 semantics); also keeps 'Failed query: <sql>' text away from callers |
+| 4 | 9b070e2 | deps: cross-spawn 7.1.2 via npm audit fix | Accepted | Clears the critical advisory |
+| 5 | 33afdac | test: guard db/drizzle-compat against a drizzle upgrade | Accepted | Patch marker + original 22P02 DatabaseError through uow.tx; both fail with the patch import removed |
+
+npm audit: 22 (1 critical, 14 high, 6 moderate, 1 low) → 6 (0 critical, 2 high, 4 moderate). Remaining: drizzle-kit → @esbuild-kit → esbuild (moderate, dev-only, not in the bundles; the "fix" is a downgrade); zod 3.25.76 and zod-validation-error (high, reach production; fix is the zod 4 major — owner decision, mitigated by the 1 MB body limit and 64 KB JSON caps). PM re-ran the full suite on ledger_pm_test: unit 677/677, db 215 + 1 skipped, gate 434/434. Review (PM, inline): correctness — versions confirmed by npm ls, migrations unchanged; security — advisories cleared, the compat patch reduces leakage; quality — guard test pins the patch. Merged into backend at 13e0f07 (December 5, 2026). Next: frontend-only Playwright on the new vite, then the Replit gate.
+
 ### phase-1-amend-1 — backend-architect — In review
 
 Phase: 1 Tenant (spec alignment v0.7 with the owner-approved Phase 0 v0.7)
