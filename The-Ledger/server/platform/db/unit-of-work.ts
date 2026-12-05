@@ -23,6 +23,7 @@ import { createOutboxWriter, type OutboxWriter } from "../events/outbox-writer";
 import { isUuid } from "../context/uuid";
 import { markForClientDestruction, noteDriverError, withTransaction, type DbPool } from "./client";
 import { poisonUnit, type UnitPoison, type UnitState } from "./unit-state";
+import "./drizzle-compat";
 import { assertNoTransactionControl } from "./statement-guard";
 
 // PS-12, Phase 0 spec §4.4: the Unit of Work.
