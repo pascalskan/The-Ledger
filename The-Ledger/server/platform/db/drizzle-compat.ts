@@ -7,6 +7,9 @@ import { PgPreparedQuery } from "drizzle-orm/pg-core";
 // SQLSTATE, the outbox worker classifies driver errors. So the wrapper is taken off again where it is
 // made: queryWithCache rethrows the cause, which is what 0.39 did (phase-0-deps-1). The patch is
 // applied once, when this module is first imported; it touches nothing else.
+//
+// RE-CHECK THIS FILE ON EVERY drizzle-orm UPGRADE: drizzle-compat.db.test.ts fails if the method is
+// renamed or the wrapper changes.
 
 type QueryWithCache = (this: unknown, ...args: unknown[]) => Promise<unknown>;
 
