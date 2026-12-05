@@ -20,7 +20,7 @@ Only the PM edits this file.
 |---|---|---|---|---|---|
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
 | phase-0-platform | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0 | Merged | 03af379 |
-| phase-1-amend-1 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-1 | Open | — |
+| phase-1-amend-1 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-1 | In review | — |
 | phase-0-deps-1 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-deps-1 | Open | — |
 | phase-0-gate-fix-1 | 0 Infrastructure | backend-test-engineer | agent/backend-test-engineer/phase-0-gate-fix-1 | Merged | 12cd298 |
 | phase-0-fix-3 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-3 | Merged | cdce25e |
@@ -128,6 +128,21 @@ Review rounds
 
 
 Merged into backend at 03af379 (October 26, 2026) after three review rounds; merged code is identical to 33ccefa outside docs. Notified: backend-test-engineer (pull instruction with all accumulated rulings and interfaces). Follow-ups for phase verification: a Vitest 'something prevents the main process from exiting' warning after the test run (open handle to find); the Linux-only SIGTERM test and orphan check run first on the Replit gate; runbook note 'npm run db:migrate before starting a production build'; fold into the Phase 0 spec at its next amendment: rule-13 test-file ruling, ALTER USER lint, `__` namespaces only under Vitest, G0-51 PGDATABASE, createApiApp auth, startApi/startWorker seam, release-on-stop, pre-COMMIT integrity check, multi-statement refusal.
+### phase-1-amend-1 — backend-architect — In review
+
+Phase: 1 Tenant (spec alignment v0.7 with the owner-approved Phase 0 v0.7)
+Branch: agent/backend-architect/phase-1-amend-1   (from backend @ 5bb37df)
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+| 1 | 9c1b72a | docs(backend): Phase 1 spec v0.7 - aligned with Phase 0 v0.7 as built | Accepted — review rounds start | Seven impacts applied (timeouts via the unit's opening statement; install-once runner with a 'script' process kind; start-api/start-worker and registry/* as extension points; PA-06 own short unit on the worker pool; CLI env built independently of hardenEnvironment; harness hooks; scanner fixtures SC-13–16) plus alignment (infra-error rule and bound in G1-77, VITEST, test DB per runner, trigger-function obligation, crash handlers). Forced changes flagged for the owner: OQ1-19 (failed PA-06 status read is an infrastructure release, not a counted attempt), OQ1-20 (unhandled script crash exits 1, not 4) |
+
+Review rounds
+| Round | Focus | Findings sent | Agent answer | Result |
+|---|---|---|---|---|
+| 1 | Correctness against Phase 0 v0.7 and the code (independent Sonnet reviewer) | in progress | — | — |
+
 ### phase-0-fix-3 — backend-platform-engineer — Merged
 
 Phase: 0 Infrastructure Foundation (fix from the v0.7 amendment's security review)
