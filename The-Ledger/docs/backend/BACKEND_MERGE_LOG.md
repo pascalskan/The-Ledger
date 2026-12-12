@@ -155,6 +155,7 @@ Specification: docs/backend/phases/PHASE-1-tenant.md v0.7 (approved), §11.1 com
 Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
+| A1 | 96ab575 | platform: pagination helper (PA-01) | Accepted, continue | parsePageQuery/encodeCursor/decodeCursor/buildPage per §5.5, canonical cursors, never echoed; G1-64…67 at unit level (G1-68 in D2). PM re-ran: check clean, unit 732/732. Rulings: empty cursor= is absent; leading zeros in limit accepted |
 
 ### phase-1-amend-1 — backend-architect — Merged (approved by owner)
 
