@@ -58,6 +58,8 @@ interface BaseConfig {
 export interface FullApiConfig extends BaseConfig {
   readonly mode: "full";
   readonly port: number;
+  /** How long the token middleware may reuse a tenant-status lookup, in ms (PA-05; 0 disables the cache). */
+  readonly tenantStatusCacheMs: number;
   /** Settings for the `ledger_app` pool. */
   readonly database: PoolSettings;
   /** Normalised PEM text; auth/keys.ts imports these with jose. */
@@ -69,6 +71,7 @@ export interface FullApiConfig extends BaseConfig {
 export interface FrontendOnlyApiConfig extends BaseConfig {
   readonly mode: "frontend_only";
   readonly port: number;
+  readonly tenantStatusCacheMs: number;
 }
 
 export type ApiConfig = FullApiConfig | FrontendOnlyApiConfig;
@@ -167,6 +170,12 @@ const positiveIntSchema = z
   .regex(/^\d{1,15}$/)
   .transform(Number)
   .pipe(z.number().int().positive());
+// PA-05: no sign, no decimal point, no exponent, no leading zero or space; 0 to 60 000.
+const tenantStatusCacheSchema = z
+  .string()
+  .regex(/^(0|[1-9][0-9]{0,4})$/)
+  .transform(Number)
+  .pipe(z.number().int().min(0).max(60000));
 const logLevelSchema = z.enum(["fatal", "error", "warn", "info", "debug"]);
 
 // --- .env handling ---------------------------------------------------------
@@ -393,6 +402,14 @@ export function loadApiConfig(env: Env = process.env, options: LoadOptions = {})
     "must be an integer from 1 to 65535",
     5000,
   );
+  const tenantStatusCacheMs = parseWith(
+    issues,
+    "TENANT_STATUS_CACHE_MS",
+    value(env, "TENANT_STATUS_CACHE_MS"),
+    tenantStatusCacheSchema,
+    "must be an integer from 0 to 60000",
+    5000,
+  );
 
   // No backend secret behind a VITE_ prefix (R2-14) ...
   for (const name of Object.keys(env)) {
@@ -416,6 +433,7 @@ export function loadApiConfig(env: Env = process.env, options: LoadOptions = {})
       mode: "frontend_only",
       nodeEnv,
       port,
+      tenantStatusCacheMs,
       logLevel,
       warnings: Object.freeze(warnings),
     });
@@ -474,6 +492,7 @@ export function loadApiConfig(env: Env = process.env, options: LoadOptions = {})
     mode: "full",
     nodeEnv,
     port,
+    tenantStatusCacheMs,
     logLevel,
     warnings: Object.freeze(warnings),
     database: databaseResult.settings,

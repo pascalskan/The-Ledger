@@ -734,3 +734,40 @@ describe("script configuration (PA-03, phase-1 A2a)", () => {
   });
 });
 
+describe("TENANT_STATUS_CACHE_MS (PA-05, phase-1 A2b; G1-36 d)", () => {
+  const api = (extra: Record<string, string | undefined>) => ({ NODE_ENV: "development", ...extra });
+
+  it("absent and empty mean 5000, in both API modes", () => {
+    expect(loadApiConfig(api({}), options()).tenantStatusCacheMs).toBe(5000);
+    expect(loadApiConfig(api({ TENANT_STATUS_CACHE_MS: "" }), options()).tenantStatusCacheMs).toBe(5000);
+    expect(loadApiConfig(api({ TENANT_STATUS_CACHE_MS: "   " }), options()).tenantStatusCacheMs).toBe(5000);
+    const full = loadApiConfig({ NODE_ENV: "production", ...backend() }, options());
+    expect(full.mode).toBe("full");
+    expect(full.tenantStatusCacheMs).toBe(5000);
+  });
+
+  it.each([["0", 0], ["1", 1], ["250", 250], ["5000", 5000], ["60000", 60000]])("accepts %s", (text, expected) => {
+    expect(loadApiConfig(api({ TENANT_STATUS_CACHE_MS: text }), options()).tenantStatusCacheMs).toBe(expected);
+    expect(loadApiConfig({ NODE_ENV: "production", ...backend({ TENANT_STATUS_CACHE_MS: text }) }, options()).tenantStatusCacheMs).toBe(expected);
+  });
+
+  it.each(["abc", "-1", "60001", "1.5", "1e3", "0x10", "+5", "05", "5 5", "100000", "NaN", "Infinity"])(
+    "refuses %j with a ConfigError naming the variable, never the value",
+    (bad) => {
+      const error = configError(() => loadApiConfig(api({ TENANT_STATUS_CACHE_MS: bad }), options()));
+      expect(error.issues).toEqual([{ variable: "TENANT_STATUS_CACHE_MS", problem: "must be an integer from 0 to 60000" }]);
+      expect(JSON.stringify([error.message, error.issues])).not.toContain(`"${bad}"`);
+    },
+  );
+
+  it("the worker and script loaders ignore it, even when it is invalid", () => {
+    const worker = { LEDGER_WORKER_DATABASE_URL: workerUrl, NODE_ENV: "development" };
+    const script = { LEDGER_APP_DATABASE_URL: appUrl, NODE_ENV: "development" };
+    for (const value of ["abc", "-1", "60001", "123"]) {
+      expect(loadWorkerConfig({ ...worker, TENANT_STATUS_CACHE_MS: value }, options())).toEqual(loadWorkerConfig(worker, options()));
+      expect(loadScriptConfig({ ...script, TENANT_STATUS_CACHE_MS: value }, options())).toEqual(loadScriptConfig(script, options()));
+    }
+    expect(loadWorkerConfig(worker, options())).not.toHaveProperty("tenantStatusCacheMs");
+    expect(loadScriptConfig(script, options())).not.toHaveProperty("tenantStatusCacheMs");
+  });
+});
