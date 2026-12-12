@@ -14,6 +14,9 @@ import type { UnitOfWork } from "../db/unit-of-work";
 
 export { toCompanyId };
 
+// PA-03: the script configuration loader lives in config/ (rule 13); scripts reach it through here.
+export { loadScriptConfig, type ScriptConfig } from "../config/env";
+
 /**
  * A genuine, frozen context with a `system` actor (no human, no causation), for scripts
  * and the platform: for example the D-15 provisioning script, or a scheduled job.

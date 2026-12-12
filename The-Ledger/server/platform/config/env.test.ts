@@ -11,6 +11,7 @@ import {
   loadApiConfig,
   loadDotEnv,
   loadMigrationConfig,
+  loadScriptConfig,
   loadWorkerConfig,
   scanClientEnvFiles,
   scrubOwnerVariables,
@@ -659,6 +660,73 @@ describe("VITEST in a production process (phase-0-fix-3, item 1)", () => {
     expect(() => load({ NODE_ENV: "production", ...base })).not.toThrow();
     // an empty VITEST counts as unset
     expect(() => load({ NODE_ENV: "production", ...base, VITEST: "" })).not.toThrow();
+  });
+});
+
+describe("script configuration (PA-03, phase-1 A2a)", () => {
+  it("reads LEDGER_APP_DATABASE_URL, NODE_ENV and LOG_LEVEL and returns explicit pool settings", () => {
+    const config = loadScriptConfig({ LEDGER_APP_DATABASE_URL: appUrl, NODE_ENV: "development", LOG_LEVEL: "debug" }, options());
+    expect(config).toMatchObject({ nodeEnv: "development", logLevel: "debug" });
+    expect(config.database).toMatchObject({ host: "127.0.0.1", port: 55432, user: "ledger_app", database: "ledger_test", application_name: "ledger-script" });
+    expect(config.database).not.toHaveProperty("connectionString");
+    expect(Object.isFrozen(config)).toBe(true);
+  });
+
+  it("a missing URL names the variable and falls back to nothing", () => {
+    const error = configError(() => loadScriptConfig({ NODE_ENV: "development", LEDGER_WORKER_DATABASE_URL: workerUrl, LEDGER_MIGRATION_DATABASE_URL: "postgresql://postgres:pw@127.0.0.1:55432/ledger_dev", DATABASE_URL: appUrl }, options()));
+    expect(error.variables).toEqual(["LEDGER_APP_DATABASE_URL"]);
+    expect(error.issues).toEqual([{ variable: "LEDGER_APP_DATABASE_URL", problem: "missing" }]);
+  });
+
+  it("ignores the owner, worker, API and PG variables, and malformed values of them", () => {
+    const base = { LEDGER_APP_DATABASE_URL: appUrl, NODE_ENV: "development" };
+    const noise = {
+      LEDGER_WORKER_DATABASE_URL: "not a url",
+      LEDGER_MIGRATION_DATABASE_URL: "not a url either",
+      DATABASE_URL: "nope",
+      PGHOST: "elsewhere",
+      PGOPTIONS: "-c role=postgres",
+      PORT: "banana",
+      JWT_PRIVATE_KEY: "x",
+      PORTAL_JWT_SECRET: "x",
+      OUTBOX_MAX_ATTEMPTS: "0",
+      TENANT_STATUS_CACHE_MS: "banana",
+      API_LOCK_TIMEOUT_MS: "banana",
+      VITE_SECRET_TOKEN: "x",
+    };
+    expect(loadScriptConfig({ ...base, ...noise }, options())).toEqual(loadScriptConfig(base, options()));
+  });
+
+  it("refuses an incomplete or invalid URL by naming the variable, never the value", () => {
+    for (const bad of ["postgresql://ledger_app@h/db", "not a url", "mysql://u:p@h/db"]) {
+      const error = configError(() => loadScriptConfig({ LEDGER_APP_DATABASE_URL: bad }, options()));
+      expect(error.variables).toEqual(["LEDGER_APP_DATABASE_URL"]);
+      expect(JSON.stringify([error.message, error.issues])).not.toContain(bad);
+    }
+  });
+
+  it("validates LOG_LEVEL and NODE_ENV like the other loaders", () => {
+    expect(configError(() => loadScriptConfig({ LEDGER_APP_DATABASE_URL: appUrl, LOG_LEVEL: "loud" }, options())).variables).toEqual(["LOG_LEVEL"]);
+    expect(configError(() => loadScriptConfig({ LEDGER_APP_DATABASE_URL: appUrl, NODE_ENV: "staging" }, options())).variables).toEqual(["NODE_ENV"]);
+  });
+
+  it("refuses VITEST in production, naming it, and accepts it in development and test", () => {
+    const env = { LEDGER_APP_DATABASE_URL: appUrl };
+    for (const vitest of ["1", "true", "0"]) {
+      expect(configError(() => loadScriptConfig({ ...env, NODE_ENV: "production", VITEST: vitest }, options())).issues).toContainEqual({ variable: "VITEST", problem: "must not be set in production" });
+    }
+    expect(() => loadScriptConfig({ ...env, NODE_ENV: "development", VITEST: "1" }, options())).not.toThrow();
+    expect(() => loadScriptConfig({ ...env, NODE_ENV: "test", VITEST: "1" }, options())).not.toThrow();
+    expect(() => loadScriptConfig({ ...env, NODE_ENV: "production" }, options())).not.toThrow();
+  });
+
+  it("applies Phase 0's production TLS rule for now (the all-environments rule arrives with A3c)", () => {
+    expect(configError(() => loadScriptConfig({ NODE_ENV: "production", LEDGER_APP_DATABASE_URL: "postgresql://u:p@db.example.com/db" }, options())).variables).toEqual(["LEDGER_APP_DATABASE_URL"]);
+  });
+
+  it("is re-exported through system/ for scripts", async () => {
+    const system = await import("../system");
+    expect(system.loadScriptConfig).toBe(loadScriptConfig);
   });
 });
 

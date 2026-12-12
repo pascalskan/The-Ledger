@@ -92,6 +92,12 @@ export interface WorkerConfig extends BaseConfig {
   readonly outbox: OutboxSettings;
 }
 
+/** What an operator script (PA-03) is configured from: the ledger_app URL, NODE_ENV and LOG_LEVEL. */
+export interface ScriptConfig extends BaseConfig {
+  /** Settings for the `ledger_app` pool. */
+  readonly database: PoolSettings;
+}
+
 export interface MigrationConfig extends BaseConfig {
   /** Settings for the owner pool. */
   readonly database: PoolSettings;
@@ -256,7 +262,7 @@ interface Prelude {
   readonly logLevel: LogLevel;
 }
 
-function prelude(env: Env, options: LoadOptions): Prelude {
+function prelude(env: Env, options: LoadOptions, readsPgOptions = true): Prelude {
   const warnings: string[] = [];
   const issues: ConfigIssue[] = [];
 
@@ -279,7 +285,7 @@ function prelude(env: Env, options: LoadOptions): Prelude {
   }
 
   // A session setting injected into every connection could change what a role may do (RP-03).
-  if (value(env, "PGOPTIONS") !== undefined) {
+  if (readsPgOptions && value(env, "PGOPTIONS") !== undefined) {
     issues.push({ variable: "PGOPTIONS", problem: "must not be set" });
   }
 
@@ -515,6 +521,35 @@ export function loadWorkerConfig(env: Env = process.env, options: LoadOptions = 
     database,
     outbox: Object.freeze(outbox),
   });
+}
+
+/**
+ * Loads the configuration of an operator script (PA-03, Phase 1 section 5.7). It reads ONLY
+ * LEDGER_APP_DATABASE_URL, NODE_ENV and LOG_LEVEL (and VITEST, to refuse it in production): the
+ * owner and worker URLs, DATABASE_URL, the PG* variables and the JWT keys are never looked at, and
+ * a missing URL is a ConfigError naming the variable, with no fallback. The script's own TLS rule
+ * for non-local hosts arrives with the CLI wiring.
+ */
+export function loadScriptConfig(env: Env = process.env, options: LoadOptions = {}): ScriptConfig {
+  const { nodeEnv, warnings, issues, logLevel } = prelude(env, options, false);
+  const urlText = value(env, "LEDGER_APP_DATABASE_URL");
+  let database: PoolSettings | undefined;
+  if (urlText === undefined) {
+    issues.push({ variable: "LEDGER_APP_DATABASE_URL", problem: "missing" });
+  } else {
+    const result = inspectDatabaseUrl(urlText, {
+      production: nodeEnv === "production",
+      applicationName: "ledger-script",
+    });
+    if (result.ok) {
+      database = result.settings;
+      if (result.sslrootcertIgnored) warnings.push(sslrootcertWarning("LEDGER_APP_DATABASE_URL"));
+    } else {
+      issues.push({ variable: "LEDGER_APP_DATABASE_URL", problem: result.problem });
+    }
+  }
+  if (issues.length > 0 || database === undefined) fail(issues);
+  return Object.freeze({ nodeEnv, logLevel, warnings: Object.freeze(warnings), database });
 }
 
 /**
