@@ -20,7 +20,7 @@ Only the PM edits this file.
 |---|---|---|---|---|---|
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
 | phase-0-platform | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0 | Merged | 03af379 |
-| phase-1-amend-1 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-1 | In review | — |
+| phase-1-amend-1 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-1 | Merged — awaiting owner approval | 42f5c51 |
 | phase-0-deps-1 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-deps-1 | Merged | 13e0f07 |
 | phase-0-gate-fix-1 | 0 Infrastructure | backend-test-engineer | agent/backend-test-engineer/phase-0-gate-fix-1 | Merged | 12cd298 |
 | phase-0-fix-3 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-3 | Merged | cdce25e |
@@ -144,7 +144,7 @@ Commits checked
 
 npm audit: 22 (1 critical, 14 high, 6 moderate, 1 low) → 6 (0 critical, 2 high, 4 moderate). Remaining: drizzle-kit → @esbuild-kit → esbuild (moderate, dev-only, not in the bundles; the "fix" is a downgrade); zod 3.25.76 and zod-validation-error (high, reach production; fix is the zod 4 major — owner decision, mitigated by the 1 MB body limit and 64 KB JSON caps). PM re-ran the full suite on ledger_pm_test: unit 677/677, db 215 + 1 skipped, gate 434/434. Review (PM, inline): correctness — versions confirmed by npm ls, migrations unchanged; security — advisories cleared, the compat patch reduces leakage; quality — guard test pins the patch. Merged into backend at 13e0f07 (December 5, 2026). G0-02 re-run on the new vite (backend @ feaa384, chromium 1223, frontend-only, /health frontend_only, one WARN): 979/979, 0 failures, 1,521 s — within 15% of the 1,485 s baseline. Passed. Next: the Replit gate (Chrome was too slow to drive during the Playwright run).
 
-### phase-1-amend-1 — backend-architect — In review
+### phase-1-amend-1 — backend-architect — Merged (awaiting owner approval)
 
 Phase: 1 Tenant (spec alignment v0.7 with the owner-approved Phase 0 v0.7)
 Branch: agent/backend-architect/phase-1-amend-1   (from backend @ 5bb37df)
@@ -159,7 +159,9 @@ Review rounds
 |---|---|---|---|---|
 | 1 | Correctness against Phase 0 v0.7 and the code (independent Sonnet reviewer; PM verified finding 1 in outbox-worker.ts) | 2 majors (OQ1-19/G1-77(d) copied Phase 0's loose PS-18 prose — the code frees only connection-class failures not thrown by subscriber code; the 'script' ProcessKind would fail planPorts), 6 minors (install-once vs in-process run tests; unbounded unit-timeout option; startApi/startWorker take modules; ports accessor for the platform; crash-handler export and logger Service; withPlatformStubs conditional), notes (OQ1-20 not forced; cache-miss wording). PM rulings: Phase 0 erratum v0.7.1 (PS-18 stated as the code applies it; no behaviour change; owner to confirm); OQ1-19 narrowed to connection-class failures; OQ1-20 withdrawn — keep exit 4 via an injected exit; timeout option 1–60000 ms, platform callers only | 020b31c (Phase 0 v0.7.1 erratum: PS-18 as the code applies it) + 6bb01f1 (all 9 fixed; OQ1-20 withdrawn, exit 4 kept) + 6fbb2f2 (PM decision PA-07: API_LOCK_TIMEOUT_MS default 5000 on every API unit, so UC-06 keeps its approved 5 s limit; the interim OQ1-20 removed) | Passed |
 | 2 | Security and doctrine (independent Sonnet reviewer) | 0 majors, 7 minors (pin fixed-arity forModule; drop raw-client timeout path; strict integer interpolation; 'script' kind calls no factories and ports.get throws, scanner reachability rule; installRunner tests-only; script deletes LEDGER_APP_DATABASE_URL after the pool opens; crash handlers installed first, exit 2 kept for caught config errors). Erratum confirmed to match the code exactly. PM: all accepted | 396f532: all 7 applied | Passed |
-| 3 | Quality and usability (independent Sonnet reviewer) | 4 majors (A4a start-up refusal would turn the Phase 0 gate red before D0a — moved to A4c; A3a and A3b/A3b2 cite tests needing job B; job C dependency circular — C branches from B2c), minors (owner summary must say what the owner decides incl. confirming Phase 0 v0.7.1; stale status line; single statement of the 1–60000 rule), nits | pending | — |
+| 3 | Quality and usability (independent Sonnet reviewer) | 4 majors (A4a start-up refusal would turn the Phase 0 gate red before D0a — moved to A4c; A3a and A3b/A3b2 cite tests needing job B; job C dependency circular — C branches from B2c), minors (owner summary must say what the owner decides incl. confirming Phase 0 v0.7.1; stale status line; single statement of the 1–60000 rule), nits | 47bd4ea: all applied (A4a without start-up refusal, moved to A4c; probe module in A3a; G1-78(a) in D2; C from B2c; owner 'You are asked to' line; one home for the timeout rule) | Passed |
+
+Merged into backend at 42f5c51 (December 12, 2026). Awaiting the owner: approve Phase 1 v0.7 (incl. OQ1-19) and confirm Phase 0 v0.7.1.
 
 ### phase-0-fix-3 — backend-platform-engineer — Merged
 
