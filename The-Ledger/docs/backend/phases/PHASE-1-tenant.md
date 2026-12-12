@@ -1,7 +1,7 @@
 # THE LEDGER — PHASE 1 SPECIFICATION — TENANT MODULE
 
 Version: 0.7 — Complete (sections 1–12); aligned with Phase 0 v0.7 as built, including the round-1 and round-2 hardening (timeout option, script runtime, crash handling). v0.6 was approved by the owner after review rounds 1, 2 and 3.
-Status: **v0.6 APPROVED by the owner, October 25, 2026, with all recommended answers to OQ1-01 … OQ1-18 as written (PM-accepted and merged into `backend` at f3a4ef1). v0.7 (this amendment, job `phase-1-amend-1`): aligned with the owner-approved Phase 0 v0.7 and the built platform; changes no approved Phase 1 decision except where the built platform forces it (OQ1-19); review rounds 1–3 complete; awaiting owner approval.**
+Status: **v0.7 APPROVED by the owner, December 12, 2026, including OQ1-19.** **v0.6 APPROVED by the owner, October 25, 2026, with all recommended answers to OQ1-01 … OQ1-18 as written (PM-accepted and merged into `backend` at f3a4ef1). v0.7 (this amendment, job `phase-1-amend-1`): aligned with the owner-approved Phase 0 v0.7 and the built platform; changes no approved Phase 1 decision except where the built platform forces it (OQ1-19); review rounds 1–3 complete; awaiting owner approval.**
 Date: October 2026
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-1-spec` (v0.1–v0.6, from `backend` @ 7cf8b58); `agent/backend-architect/phase-1-amend-1` (v0.7, from `backend` @ 5bb37df)

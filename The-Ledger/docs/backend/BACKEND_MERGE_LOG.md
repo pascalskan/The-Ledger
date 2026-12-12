@@ -20,7 +20,7 @@ Only the PM edits this file.
 |---|---|---|---|---|---|
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
 | phase-0-platform | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0 | Merged | 03af379 |
-| phase-1-amend-1 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-1 | Merged — awaiting owner approval | 42f5c51 |
+| phase-1-amend-1 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-1 | Merged — approved by owner Dec 12, 2026 | 42f5c51 |
 | phase-0-deps-1 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-deps-1 | Merged | 13e0f07 |
 | phase-0-gate-fix-1 | 0 Infrastructure | backend-test-engineer | agent/backend-test-engineer/phase-0-gate-fix-1 | Merged | 12cd298 |
 | phase-0-fix-3 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-fix-3 | Merged | cdce25e |
@@ -145,7 +145,7 @@ Commits checked
 npm audit: 22 (1 critical, 14 high, 6 moderate, 1 low) → 6 (0 critical, 2 high, 4 moderate). Remaining: drizzle-kit → @esbuild-kit → esbuild (moderate, dev-only, not in the bundles; the "fix" is a downgrade); zod 3.25.76 and zod-validation-error (high, reach production; fix is the zod 4 major — owner decision, mitigated by the 1 MB body limit and 64 KB JSON caps). PM re-ran the full suite on ledger_pm_test: unit 677/677, db 215 + 1 skipped, gate 434/434. Review (PM, inline): correctness — versions confirmed by npm ls, migrations unchanged; security — advisories cleared, the compat patch reduces leakage; quality — guard test pins the patch. Merged into backend at 13e0f07 (December 5, 2026). G0-02 re-run on the new vite (backend @ feaa384, chromium 1223, frontend-only, /health frontend_only, one WARN): 979/979, 0 failures, 1,521 s — within 15% of the 1,485 s baseline. Passed. - REPLIT GATE PASSED (December 12, 2026), The-Ledger-main Shell driven by the PM through Chrome (owner authorised), backend @ 616bc66 (code identical to the current head; later commits are docs only): temporary detached worktree of origin/backend; npm ci passed Replit's package firewall; throwaway role passwords generated in the Shell (never seen or typed by the PM), cleared afterwards. Results on Replit's ledger_test: unit 29 files 677/677; db 11 files 216/216 — the Linux-only SIGTERM test RAN and passed ("graceful shutdown of the real worker file > SIGTERM: exit code 0, 'worker stopped' logged, and the worker's database connections are closed"); gate 18 files 434/434. Post-run checks: ledger_app / ledger_worker / ledger_runtime have no password; no gate_% roles; no stray server/(index|worker).ts processes; no ledger-gate-* temp dirs; temporary worktree removed; workspace git status clean.
 - PHASE 0 GATE: PASSED on the laptop (G0-01, G0-02, full suite) and on Replit. Remaining to close Phase 0: handoff document, CURRENT_DEVELOPMENT_STATE and CLAUDE.md platform-state update, owner confirmation of Phase 0 v0.7.1.
 
-### phase-1-amend-1 — backend-architect — Merged (awaiting owner approval)
+### phase-1-amend-1 — backend-architect — Merged (approved by owner)
 
 Phase: 1 Tenant (spec alignment v0.7 with the owner-approved Phase 0 v0.7)
 Branch: agent/backend-architect/phase-1-amend-1   (from backend @ 5bb37df)
@@ -162,7 +162,7 @@ Review rounds
 | 2 | Security and doctrine (independent Sonnet reviewer) | 0 majors, 7 minors (pin fixed-arity forModule; drop raw-client timeout path; strict integer interpolation; 'script' kind calls no factories and ports.get throws, scanner reachability rule; installRunner tests-only; script deletes LEDGER_APP_DATABASE_URL after the pool opens; crash handlers installed first, exit 2 kept for caught config errors). Erratum confirmed to match the code exactly. PM: all accepted | 396f532: all 7 applied | Passed |
 | 3 | Quality and usability (independent Sonnet reviewer) | 4 majors (A4a start-up refusal would turn the Phase 0 gate red before D0a — moved to A4c; A3a and A3b/A3b2 cite tests needing job B; job C dependency circular — C branches from B2c), minors (owner summary must say what the owner decides incl. confirming Phase 0 v0.7.1; stale status line; single statement of the 1–60000 rule), nits | 47bd4ea: all applied (A4a without start-up refusal, moved to A4c; probe module in A3a; G1-78(a) in D2; C from B2c; owner 'You are asked to' line; one home for the timeout rule) | Passed |
 
-Merged into backend at 42f5c51 (December 12, 2026). Awaiting the owner: approve Phase 1 v0.7 (incl. OQ1-19) and confirm Phase 0 v0.7.1.
+Merged into backend at 42f5c51 (December 12, 2026). Owner approval (December 12, 2026): "Approve both" — the owner approved PHASE-1-tenant.md v0.7 including OQ1-19, and confirmed the PHASE-0-infrastructure.md v0.7.1 erratum. Next: open the Phase 1 build jobs (A with D0, then B with D1 and C, then D2).
 
 ### phase-0-fix-3 — backend-platform-engineer — Merged
 
