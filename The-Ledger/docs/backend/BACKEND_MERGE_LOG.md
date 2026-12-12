@@ -149,7 +149,7 @@ npm audit: 22 (1 critical, 14 high, 6 moderate, 1 low) → 6 (0 critical, 2 high
 ### phase-1-platform — backend-platform-engineer — Open
 
 Phase: 1 Tenant — job A (platform additions PA-01 … PA-07)
-Branch: agent/backend-platform-engineer/phase-1-platform   (from backend @ 0ebc7cf, in the platform engineer's fix worktree; .env → ledger_fix_test)
+Branch: agent/backend-platform-engineer/phase-1-platform   (from backend @ 1d978f7, in the platform engineer's fix worktree; .env → ledger_fix_test). Briefed December 12, 2026; Docker engine unresponsive at briefing, so A1–A2b (unit-only) first
 Specification: docs/backend/phases/PHASE-1-tenant.md v0.7 (approved), §11.1 commits A1 … A6. D0a (test engineer) branches from A4a; A4b/A4c are checked after A merges D0a; D0b follows A5a.
 
 Commits checked
