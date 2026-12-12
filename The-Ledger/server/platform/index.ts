@@ -54,6 +54,10 @@ export {
   ValidationError,
 } from "./errors/app-error";
 
+// --- pagination (PA-01) -----------------------------------------------------
+export { buildPage, decodeCursor, encodeCursor, parsePageQuery } from "./http/pagination";
+export type { CursorKey, Page, PageQuery } from "./http/pagination";
+
 // --- events and subscribers (4.5) -------------------------------------------
 export type { EventEnvelope, Subscriber } from "./events/subscriber-registry";
 

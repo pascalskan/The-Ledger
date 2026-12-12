@@ -18,9 +18,13 @@ const ALLOWED_VALUES = [
   "UnauthenticatedError",
   "ValidationError",
   "bind",
+  "buildPage",
+  "decodeCursor",
+  "encodeCursor",
   "definePort",
   "intelligenceSchema",
   "isHumanActor",
+  "parsePageQuery",
   "tenantScope",
   "tenantValues",
   "tenantWhere",
@@ -32,6 +36,7 @@ const ALLOWED_TYPES = [
   "AuditWriter",
   "Causation",
   "CompanyId",
+  "CursorKey",
   "DbTransaction",
   "DomainEventInput",
   "EventEnvelope",
@@ -42,6 +47,8 @@ const ALLOWED_TYPES = [
   "ModuleDeps",
   "ModuleRegistration",
   "OutboxWriter",
+  "Page",
+  "PageQuery",
   "PlatformRole",
   "PortBinding",
   "PortToken",
@@ -114,6 +121,8 @@ describe("the platform's public surface", () => {
     const source = readFileSync(path.join(__dirname, "index.ts"), "utf8");
     const sources = [...source.matchAll(/from "([^"]+)"/g)].map((m) => m[1]!);
     for (const from of sources) {
+      // PA-01: the pagination helper is the one module of http/ that is part of the surface.
+      if (from === "./http/pagination") continue;
       for (const banned of ["/testing", "/system", "/process", "db/client", "db/default-runner", "db/migrate", "config", "auth/", "http/", "registry/build-registries"]) {
         expect(from, `${from} must not be re-exported`).not.toContain(banned);
       }
