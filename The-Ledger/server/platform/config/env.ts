@@ -262,7 +262,7 @@ interface Prelude {
   readonly logLevel: LogLevel;
 }
 
-function prelude(env: Env, options: LoadOptions, readsPgOptions = true): Prelude {
+function prelude(env: Env, options: LoadOptions): Prelude {
   const warnings: string[] = [];
   const issues: ConfigIssue[] = [];
 
@@ -285,7 +285,7 @@ function prelude(env: Env, options: LoadOptions, readsPgOptions = true): Prelude
   }
 
   // A session setting injected into every connection could change what a role may do (RP-03).
-  if (readsPgOptions && value(env, "PGOPTIONS") !== undefined) {
+  if (value(env, "PGOPTIONS") !== undefined) {
     issues.push({ variable: "PGOPTIONS", problem: "must not be set" });
   }
 
@@ -526,12 +526,12 @@ export function loadWorkerConfig(env: Env = process.env, options: LoadOptions = 
 /**
  * Loads the configuration of an operator script (PA-03, Phase 1 section 5.7). It reads ONLY
  * LEDGER_APP_DATABASE_URL, NODE_ENV and LOG_LEVEL (and VITEST, to refuse it in production): the
- * owner and worker URLs, DATABASE_URL, the PG* variables and the JWT keys are never looked at, and
- * a missing URL is a ConfigError naming the variable, with no fallback. The script's own TLS rule
+ * owner and worker URLs, DATABASE_URL, the other PG* variables and the JWT keys are never looked at
+ * (PGOPTIONS is refused, as everywhere: the driver reads it at connect time), and a missing URL is a ConfigError naming the variable, with no fallback. The script's own TLS rule
  * for non-local hosts arrives with the CLI wiring.
  */
 export function loadScriptConfig(env: Env = process.env, options: LoadOptions = {}): ScriptConfig {
-  const { nodeEnv, warnings, issues, logLevel } = prelude(env, options, false);
+  const { nodeEnv, warnings, issues, logLevel } = prelude(env, options);
   const urlText = value(env, "LEDGER_APP_DATABASE_URL");
   let database: PoolSettings | undefined;
   if (urlText === undefined) {

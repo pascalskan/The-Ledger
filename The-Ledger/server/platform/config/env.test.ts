@@ -685,7 +685,6 @@ describe("script configuration (PA-03, phase-1 A2a)", () => {
       LEDGER_MIGRATION_DATABASE_URL: "not a url either",
       DATABASE_URL: "nope",
       PGHOST: "elsewhere",
-      PGOPTIONS: "-c role=postgres",
       PORT: "banana",
       JWT_PRIVATE_KEY: "x",
       PORTAL_JWT_SECRET: "x",
@@ -695,6 +694,11 @@ describe("script configuration (PA-03, phase-1 A2a)", () => {
       VITE_SECRET_TOKEN: "x",
     };
     expect(loadScriptConfig({ ...base, ...noise }, options())).toEqual(loadScriptConfig(base, options()));
+  });
+
+  it("refuses PGOPTIONS, as every loader does: the driver reads it at connect time", () => {
+    const error = configError(() => loadScriptConfig({ LEDGER_APP_DATABASE_URL: appUrl, PGOPTIONS: "-c role=postgres" }, options()));
+    expect(error.issues).toEqual([{ variable: "PGOPTIONS", problem: "must not be set" }]);
   });
 
   it("refuses an incomplete or invalid URL by naming the variable, never the value", () => {
