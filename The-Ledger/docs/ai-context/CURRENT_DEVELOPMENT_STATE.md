@@ -1,7 +1,22 @@
 # THE LEDGER
 ## Current Development State
 
-Last Updated: October 20, 2026
+Last Updated: December 12, 2026
+
+---
+
+## BACKEND PHASE 0 — INFRASTRUCTURE FOUNDATION (December 2026)
+
+Status: **BUILT AND GATED** — merged into `backend`; gate passed on the laptop and on Replit (December 12, 2026)
+Branch: `backend` (GitHub). `main` does not contain the backend yet; the frontend stays mock-driven until Track F.
+Handoff: `docs/handoffs/backend-phase-0-handoff-2026-12-12.md`
+Specification: `docs/backend/phases/PHASE-0-infrastructure.md` v0.7 (approved) + v0.7.1 erratum (awaiting owner confirmation)
+
+- Platform layer in `server/platform/`: configuration and modes, database roles and self-check, Unit of Work with audit and outbox writers, append-only audit and event logs, outbox worker (`server/worker.ts`), JWT utilities, HTTP pipeline, module/subscriber/port registries.
+- Tests: unit 677, database 216, gate 434 (G0-03 … G0-51); frontend Playwright 979/979 in frontend-only mode.
+- Security dependency updates applied (22 → 6 advisories; zod 4 upgrade pending an owner decision).
+- Next: owner confirms Phase 0 v0.7.1 and approves the Phase 1 (Tenant) spec v0.7 (`docs/backend/phases/PHASE-1-tenant.md`), then the Phase 1 build jobs open.
+- Local development: Docker Desktop container `ledger-pg` holds the test databases; Replit's The-Ledger-main runs `main`.
 
 ---
 
