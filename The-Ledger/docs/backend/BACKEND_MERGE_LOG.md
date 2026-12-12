@@ -156,6 +156,7 @@ Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
 | A1 | 96ab575 | platform: pagination helper (PA-01) | Accepted, continue | parsePageQuery/encodeCursor/decodeCursor/buildPage per §5.5, canonical cursors, never echoed; G1-64…67 at unit level (G1-68 in D2). PM re-ran: check clean, unit 732/732. Rulings: empty cursor= is absent; leading zeros in limit accepted |
+| A2a | a1801b1 | platform: script configuration loader (PA-03) | Accepted, with a fix | loadScriptConfig reads only LEDGER_APP_DATABASE_URL, NODE_ENV, LOG_LEVEL (+ VITEST refusal in production); explicit pool settings. PM re-ran: check clean, unit 740/740. Fix requested: keep the PGOPTIONS refusal (defence in depth; drop the readsPgOptions flag) |
 
 ### phase-1-amend-1 — backend-architect — Merged (approved by owner)
 
