@@ -286,6 +286,7 @@ export function createProbeKit(): ProbeKit {
   const subscriber = (short: SubscriberShortName) => ({
     name: PROBE_SUBSCRIBERS[short],
     eventTypes: [short === 'job' ? PROBE_EVENT_TYPES.job : PROBE_EVENT_TYPES.plain] as readonly string[],
+    tenantStatusPolicy: 'any' as const,
     async handle(event: EventEnvelope, uow: UnitOfWork): Promise<void> {
       calls.push({ subscriber: PROBE_SUBSCRIBERS[short], event, context: uow.context });
       await handlers.get(short)?.(event, uow);
