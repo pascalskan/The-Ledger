@@ -30,6 +30,13 @@ function issueDetails(error: ZodError): Record<string, unknown> {
   return details;
 }
 
+/** PostgreSQL's lock_not_available (55P03), on the error or up to three levels of its cause chain. */
+function isLockTimeout(error: unknown, depth = 0): boolean {
+  if (!isErrorObject(error)) return false;
+  if ((error as { code?: unknown }).code === "55P03") return true;
+  return depth < 3 && isLockTimeout((error as { cause?: unknown }).cause, depth + 1);
+}
+
 function describe(error: unknown): Described {
   if (error instanceof AppError) {
     return {
@@ -47,6 +54,16 @@ function describe(error: unknown): Described {
       message: "Request validation failed.",
       details: issueDetails(error),
       level: "debug",
+    };
+  }
+  if (isErrorObject(error) && isLockTimeout(error)) {
+    // A lock wait ended at the platform-set lock_timeout: nothing was written, retrying is safe.
+    return {
+      status: 503,
+      code: "SERVICE_BUSY",
+      message: "The service is busy. Please try again.",
+      details: {},
+      level: "error",
     };
   }
   if (isErrorObject(error)) {

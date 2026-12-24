@@ -79,6 +79,33 @@ export interface UnitOfWorkRunnerOptions {
 export interface RunOptions {
   /** Subscriber contexts die when their unit closes (spec §4.1). */
   readonly expireContextWhenClosed?: boolean;
+  /**
+   * Platform callers only (PA-03, Phase 1 section 5.7): appended to the unit's opening statement as
+   * set_config('lock_timeout' | 'statement_timeout', <ms>, true). A safe integer from 1 to 60 000
+   * (0 is refused: PostgreSQL reads it as "no timeout"). Never on the module-facing
+   * runInTransaction, which takes no options.
+   */
+  readonly lockTimeoutMs?: number;
+  readonly statementTimeoutMs?: number;
+}
+
+export const MAX_TIMEOUT_MS = 60000;
+
+/** The opening statement's extra columns for the given timeouts; throws before any connection if one is invalid. */
+function timeoutColumns(options: RunOptions): string {
+  let columns = "";
+  for (const [setting, value] of [
+    ["lock_timeout", options.lockTimeoutMs],
+    ["statement_timeout", options.statementTimeoutMs],
+  ] as const) {
+    if (value === undefined) continue;
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > MAX_TIMEOUT_MS) {
+      throw new RangeError(`${setting} must be a whole number of milliseconds from 1 to ${MAX_TIMEOUT_MS}`);
+    }
+    // A validated safe integer, so it can be inlined into the simple query.
+    columns += `, set_config('${setting}', '${String(value)}', true)`;
+  }
+  return columns;
 }
 
 export type RunInTransaction = <T>(
@@ -279,6 +306,7 @@ export function createUnitOfWorkRunner(options: UnitOfWorkRunnerOptions): UnitOf
     // Checks before the transaction opens: no SQL, and no connection, if any fails.
     assertLiveContext(context);
     if (!isUuid(context.companyId)) throw new ForgedContextError("The execution context's company ID is not a UUID");
+    const timeouts = timeoutColumns(runOptions);
     const active = activeUnit.getStore();
     if (active !== undefined && !active.closed) throw new NestedUnitOfWorkError();
 
@@ -319,9 +347,9 @@ export function createUnitOfWorkRunner(options: UnitOfWorkRunnerOptions): UnitOf
           // ONE simple-protocol round trip opens the transaction, sets the tenant and captures the
           // transaction identity for the pre-COMMIT check. The company ID is inlined (a simple
           // query takes no parameters) after the strict UUID check above, so it cannot carry SQL.
-          // Phase 1's lock_timeout joins this same statement through
-          // set_config('lock_timeout', ..., true).
-          open: `BEGIN ISOLATION LEVEL READ COMMITTED; SELECT set_config('app.company_id', '${context.companyId}', true), transaction_timestamp()::text AS started`,
+          // Lock and statement timeouts (Phase 1) join this same statement, after `started`, which is
+          // read by position.
+          open: `BEGIN ISOLATION LEVEL READ COMMITTED; SELECT set_config('app.company_id', '${context.companyId}', true), transaction_timestamp()::text AS started${timeouts}`,
           // Pre-COMMIT integrity check (one statement): it is still the SAME transaction, run by the
           // pool role, for this company. A COMMIT, ROLLBACK, BEGIN, SET ROLE or set_config issued
           // through the unit by any route changes at least one of these.

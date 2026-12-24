@@ -16,7 +16,12 @@ export { toCompanyId };
 
 // PA-03: the script configuration loader lives in config/ (rule 13); scripts reach it through here.
 export { loadScriptConfig, type ScriptConfig } from "../config/env";
-export { openScriptRuntime, type OpenScriptRuntimeOptions, type ScriptRuntime } from "./script-runtime";
+export {
+  openScriptRuntime,
+  type OpenScriptRuntimeOptions,
+  type ScriptRuntime,
+  type ScriptUnitOptions,
+} from "./script-runtime";
 
 /**
  * A genuine, frozen context with a `system` actor (no human, no causation), for scripts

@@ -4,11 +4,13 @@ import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ConfigError } from "../errors/config-error";
 import { createLogger } from "../logging/logger";
+import { isScriptRuntimeContext } from "../context/script-brand";
+import type { UnitOfWork } from "../db/unit-of-work";
 import { definePort, bind } from "../registry/ports";
 import { RegistryError } from "../registry/registry-error";
 import type { ModuleRegistration } from "../registry/types";
 import { createTestPools, resetDefaultRunnerForTests, testDatabase, type TestPools } from "../testing";
-import { createSystemContext, openScriptRuntime, type ScriptRuntime } from "./index";
+import { createSystemContext, openScriptRuntime, runInTransactionAs, type ScriptRuntime } from "./index";
 
 // PA-03 (A3a): G1-73 at unit level with a FAKE tenant-shaped probe module (the real tenant module
 // arrives in Phase 1 job B), against the test database as ledger_app.
@@ -166,5 +168,72 @@ describe("openScriptRuntime (G1-73)", () => {
     await runtime.close();
     await runtime.close();
     await expect(runtime.runInTransactionAs("tenant", context(), async () => 1)).rejects.toBeDefined();
+  });
+});
+
+describe("script context brand (A3b)", () => {
+  it("createContext brands a genuine system context; copies and createSystemContext are not branded", async () => {
+    const runtime = await open([probeModule()]);
+    const companyId = randomUUID();
+    const ctx = runtime.createContext(companyId, "tenant-cli");
+    expect(ctx.actor).toEqual({ kind: "system", component: "tenant-cli" });
+    expect(ctx.causation).toBeNull();
+    expect(isScriptRuntimeContext(ctx)).toBe(true);
+    await expect(runtime.runInTransactionAs("tenant", ctx, async () => "ok")).resolves.toBe("ok");
+    for (const forged of [{ ...ctx }, structuredClone(ctx), Object.create(ctx), createSystemContext(companyId, "tenant-cli"), null, undefined, "x"]) {
+      expect(isScriptRuntimeContext(forged)).toBe(false);
+    }
+    expect(() => runtime.createContext("not-a-uuid", "tenant-cli")).toThrow();
+  });
+});
+
+describe("unit timeouts (A3b)", () => {
+  const settingsOf = async (uow: UnitOfWork) =>
+    (await uow.tx.execute(sql`SELECT current_setting('lock_timeout') AS lock, current_setting('statement_timeout') AS statement`)).rows[0];
+
+  it("a script unit has a 5 s lock timeout by default, raised or lowered by the caller, never switched off", async () => {
+    const runtime = await open([probeModule()]);
+    const run = (options?: object) => runtime.runInTransactionAs("tenant", context(), settingsOf, options);
+    expect(await run()).toMatchObject({ lock: "5s", statement: "0" });
+    expect(await run({ lockTimeoutMs: 1500 })).toMatchObject({ lock: "1500ms" });
+    expect(await run({ lockTimeoutMs: 60000 })).toMatchObject({ lock: "1min" });
+    expect(await run({ lockTimeoutMs: undefined, statementTimeoutMs: 2000 })).toMatchObject({ lock: "5s", statement: "2s" });
+  });
+
+  it("the runner the opener installs (runInTransactionAs from system/) has the same default", async () => {
+    await open([probeModule()]);
+    expect(await runInTransactionAs("tenant", context(), settingsOf)).toMatchObject({ lock: "5s" });
+  });
+
+  it.each([0, -1, 1.5, 60001, Number.NaN, Infinity, "5000", null, 2 ** 53])("refuses lockTimeoutMs %s before any SQL", async (bad) => {
+    const runtime = await open([probeModule()]);
+    await expect(
+      runtime.runInTransactionAs("tenant", context(), async () => "ran", { lockTimeoutMs: bad as number }),
+    ).rejects.toThrow(RangeError);
+  });
+
+  it("a wait longer than the limit ends in 55P03 and the settings do not outlive the unit", async () => {
+    await pools.owner.withClient(async (c) => {
+      await c.query("CREATE SCHEMA IF NOT EXISTS uow_probe");
+      await c.query("CREATE TABLE IF NOT EXISTS uow_probe.lock_probe (id int PRIMARY KEY)");
+      await c.query("GRANT USAGE ON SCHEMA uow_probe TO ledger_runtime");
+      await c.query("GRANT SELECT, UPDATE ON uow_probe.lock_probe TO ledger_runtime");
+      await c.query("INSERT INTO uow_probe.lock_probe VALUES (1) ON CONFLICT DO NOTHING");
+    });
+    const runtime = await open([probeModule()]);
+    await pools.owner.withClient(async (holder) => {
+      await holder.query("BEGIN");
+      await holder.query("SELECT 1 FROM uow_probe.lock_probe WHERE id = 1 FOR UPDATE");
+      try {
+        const started = Date.now();
+        await expect(
+          runtime.runInTransactionAs("tenant", context(), (uow) => uow.tx.execute(sql`SELECT 1 FROM uow_probe.lock_probe WHERE id = 1 FOR UPDATE`), { lockTimeoutMs: 300 }),
+        ).rejects.toMatchObject({ code: "55P03" });
+        expect(Date.now() - started).toBeLessThan(4000);
+      } finally {
+        await holder.query("ROLLBACK");
+      }
+    });
+    await expect(runtime.runInTransactionAs("tenant", context(), settingsOf)).resolves.toMatchObject({ lock: "5s" });
   });
 });

@@ -24,6 +24,7 @@ const ALLOWED_VALUES = [
   "definePort",
   "intelligenceSchema",
   "isHumanActor",
+  "isScriptRuntimeContext",
   "parsePageQuery",
   "tenantScope",
   "tenantValues",
@@ -65,6 +66,8 @@ const ALLOWED_TYPES = [
 /** Names that must never be reachable from the module surface. */
 const FORBIDDEN = [
   "createSystemContext",
+  "brandScriptContext",
+  "openScriptRuntime",
   "toCompanyId",
   "runInTransactionAs",
   "createExecutionContext",

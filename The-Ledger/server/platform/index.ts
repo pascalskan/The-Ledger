@@ -23,6 +23,7 @@ export type {
   TenantContext,
 } from "./context/execution-context";
 export { isHumanActor } from "./context/execution-context";
+export { isScriptRuntimeContext } from "./context/script-brand";
 
 // --- Unit of Work, audit and events (4.4) -----------------------------------
 export type {
