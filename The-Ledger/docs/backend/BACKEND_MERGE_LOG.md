@@ -20,6 +20,7 @@ Only the PM edits this file.
 |---|---|---|---|---|---|
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
 | phase-0-platform | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0 | Merged | 03af379 |
+| phase-1-policy | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-policy | Open | — |
 | phase-1-stub | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-stub | Accepted — travels in job A | — |
 | phase-1-platform | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-platform | Open | — |
 | phase-1-amend-1 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-1 | Merged — approved by owner Dec 12, 2026 | 42f5c51 |
@@ -147,6 +148,16 @@ Commits checked
 npm audit: 22 (1 critical, 14 high, 6 moderate, 1 low) → 6 (0 critical, 2 high, 4 moderate). Remaining: drizzle-kit → @esbuild-kit → esbuild (moderate, dev-only, not in the bundles; the "fix" is a downgrade); zod 3.25.76 and zod-validation-error (high, reach production; fix is the zod 4 major — owner decision, mitigated by the 1 MB body limit and 64 KB JSON caps). PM re-ran the full suite on ledger_pm_test: unit 677/677, db 215 + 1 skipped, gate 434/434. Review (PM, inline): correctness — versions confirmed by npm ls, migrations unchanged; security — advisories cleared, the compat patch reduces leakage; quality — guard test pins the patch. Merged into backend at 13e0f07 (December 5, 2026). G0-02 re-run on the new vite (backend @ feaa384, chromium 1223, frontend-only, /health frontend_only, one WARN): 979/979, 0 failures, 1,521 s — within 15% of the 1,485 s baseline. Passed. - REPLIT GATE PASSED (December 12, 2026), The-Ledger-main Shell driven by the PM through Chrome (owner authorised), backend @ 616bc66 (code identical to the current head; later commits are docs only): temporary detached worktree of origin/backend; npm ci passed Replit's package firewall; throwaway role passwords generated in the Shell (never seen or typed by the PM), cleared afterwards. Results on Replit's ledger_test: unit 29 files 677/677; db 11 files 216/216 — the Linux-only SIGTERM test RAN and passed ("graceful shutdown of the real worker file > SIGTERM: exit code 0, 'worker stopped' logged, and the worker's database connections are closed"); gate 18 files 434/434. Post-run checks: ledger_app / ledger_worker / ledger_runtime have no password; no gate_% roles; no stray server/(index|worker).ts processes; no ledger-gate-* temp dirs; temporary worktree removed; workspace git status clean.
 - PHASE 0 GATE: PASSED on the laptop (G0-01, G0-02, full suite) and on Replit. Remaining to close Phase 0: handoff document, CURRENT_DEVELOPMENT_STATE and CLAUDE.md platform-state update, owner confirmation of Phase 0 v0.7.1.
 
+### phase-1-policy — backend-test-engineer — Open
+
+Phase: 1 Tenant — job D0b (tenantStatusPolicy on the Phase 0 probe subscribers)
+Branch: agent/backend-test-engineer/phase-1-policy   (from job A's commit A5a, 528250b; merged into job A's branch when accepted)
+Scope note: §1.5 names probe-modules.ts only; the PM adds the `sub` helper of g0-41-registries.test.ts (a helper, not an assertion), which also builds subscribers.
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+
 ### phase-1-stub — backend-test-engineer — Open
 
 Phase: 1 Tenant — job D0a (harness stub for platform.tenantStatus)
@@ -179,6 +190,8 @@ Commits checked
 | merge D0a | d727fd4 | Merge branch 'agent/backend-test-engineer/phase-1-stub' | Accepted | PM-directed sibling merge; only the two harness files changed |
 | A4b | 62797e2 | platform: tenant-status cache (PA-02) | Accepted, continue | Lifetime from lookup start, single flight above 0, nothing cached or shared at 0, 10,000 entries LRU, failures never cached; lookup is one unit with a 2 s statement timeout and fails closed. PM confirmed one rule beyond the text: a caller does not join a lookup that started a whole lifetime ago (follows from the §5.6(3) staleness bound). Not wired yet. PM read the diff and re-ran on ledger_pm_test: check clean, unit 826/826, db 248 + 1 skipped, gate 436/436. For A4c, PM asked that every lookup failure be 500, including 55P03 (otherwise mapped to 503 by A3b) |
 | A4c | cbc95a4 | platform: token-middleware status check (PA-02) | Accepted, continue | Check after token verification and before any context, on both surfaces, one cache per process; §5.6(4) table exact; every lookup failure is 500 (TenantStatusLookupError tested first, incl. 55P03 and pool failure); API and worker refuse to start in full mode with the port unbound. PM read the production diff and re-ran on ledger_pm_test: check clean, unit 858/858, db 252 + 1 skipped, gate 436/436. PM asked for the bad-token no-lookup cases on /portal/v1 too (tests-only commit). **Tracked:** (1) with the production registry empty, the real API and worker refuse full mode until job B registers tenantModule; (2) at that commit the PM directs the platform engineer to remove the refusal case in process/entry-points.db.test.ts, point BOUND_WORKER back at server/worker.ts and delete testing/stub-worker-entry.ts, so the real worker file's full-mode start is covered again; (3) add TENANT_SUSPENDED, TENANT_TERMINATED and SERVICE_BUSY to the Phase 0 §6.3 table at its next amendment |
+| A4c-tests | 9ffce26 | platform tests: no status lookup for a bad token on either surface (PA-02) | Accepted | Missing, malformed, forged, expired and other-surface tokens on both surfaces |
+| A5a | 528250b | platform: required tenantStatusPolicy on subscribers (PA-06) | Accepted; hold for D0b | Required 'active_only' or 'any'; registry refuses a missing or unknown value naming the subscriber; no worker change. PM re-ran unit 868/868 and both type checks: the only errors are in server/tests/ (probe-modules.ts, g0-41-registries.test.ts line 46). db and gate follow D0b |
 
 ### phase-1-amend-1 — backend-architect — Merged (approved by owner)
 
