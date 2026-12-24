@@ -2,10 +2,12 @@ import { randomUUID } from "node:crypto";
 import os from "node:os";
 import { sql } from "drizzle-orm";
 import { Router } from "express";
+import pg from "pg";
 import request from "supertest";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { signPlatformToken } from "../auth/jwt";
 import { importAuthKeys } from "../auth/keys";
+import { ROLE_CHECK_SQL } from "../db/client";
 import { createLogger } from "../logging/logger";
 import { startApi, type RunningApi } from "../process/start-api";
 import { tenantStatusPort, type TenantStatusPort } from "../registry/platform-ports";
@@ -35,7 +37,7 @@ afterEach(async () => {
 
 const blockedQuery = sql`SELECT pg_advisory_xact_lock(${LOCK_KEY})`;
 
-async function api(url: string, port: TenantStatusPort) {
+async function api(url: string, port: TenantStatusPort, cacheMs = "5000") {
   const lines: string[] = [];
   const probe: ModuleRegistration = {
     name: "probe",
@@ -56,7 +58,7 @@ async function api(url: string, port: TenantStatusPort) {
       LEDGER_APP_DATABASE_URL: url,
       ...testKeyEnv(),
       API_LOCK_TIMEOUT_MS: "300",
-      TENANT_STATUS_CACHE_MS: "5000",
+      TENANT_STATUS_CACHE_MS: cacheMs,
     },
     loadOptions: { appDir: os.tmpdir() },
     exit: vi.fn(),
@@ -126,5 +128,59 @@ describe("the status check against the database", () => {
     expect(res.status).toBe(500);
     expect(res.body.error).toMatchObject({ code: "INTERNAL_ERROR", details: {} });
     expect(lines.join("\n")).toContain("The tenant status lookup failed");
+  });
+});
+
+// What the check costs: it runs on every authenticated request (Phase 1 spec section 5.6 (2)).
+// One query() call is one round trip to the server; the unit's opening call holds two SQL statements
+// (BEGIN and set_config), so round trips, not SQL statements, are what is counted here.
+describe("what the status check sends to the server", () => {
+  const sent: string[] = [];
+  beforeEach(() => {
+    const original = pg.Client.prototype.query;
+    vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+      const [query] = args;
+      sent.push(typeof query === "string" ? query : (query as { text: string }).text);
+      return Reflect.apply(original, this, args);
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    sent.length = 0;
+  });
+
+  const portQuery: TenantStatusPort = {
+    async getStatus(uow) {
+      await uow.tx.execute(sql`SELECT 'active' AS tenant_status`);
+      return "active";
+    },
+  };
+
+  /** The statements one successful request on a route with no database work of its own sends. */
+  async function statementsOf(get: (path: string) => request.Test) {
+    sent.length = 0;
+    expect((await get("x")).status).toBe(200);
+    return [...sent];
+  }
+
+  const unit = [
+    expect.stringMatching(/^BEGIN ISOLATION LEVEL READ COMMITTED; SELECT set_config\('app\.company_id'/),
+    expect.stringContaining("tenant_status"),
+    expect.stringMatching(/^SELECT transaction_timestamp\(\)/),
+    "COMMIT",
+  ];
+
+  it("a miss is three platform round trips and the one query, plus the role check on a new connection; a hit is nothing", async () => {
+    const { get } = await api(appUrl(), portQuery, "60000");
+    expect(sent).toEqual([]); // start-up opened no connection, so the first request pays the role check
+    expect(await statementsOf(get)).toEqual([ROLE_CHECK_SQL, ...unit]);
+    expect(await statementsOf(get)).toEqual([]);
+  });
+
+  it("with a lifetime of 0 every request pays for the unit, and the role check only once per connection", async () => {
+    const { get } = await api(appUrl(), portQuery, "0");
+    expect(await statementsOf(get)).toEqual([ROLE_CHECK_SQL, ...unit]);
+    expect(await statementsOf(get)).toEqual(unit);
+    expect(await statementsOf(get)).toEqual(unit);
   });
 });

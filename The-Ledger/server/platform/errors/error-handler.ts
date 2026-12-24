@@ -67,7 +67,7 @@ function describe(error: unknown): Described {
       level: "debug",
     };
   }
-  if (isErrorObject(error) && isLockTimeout(error)) {
+  if (isLockTimeout(error)) {
     // A lock wait ended at the platform-set lock_timeout: nothing was written, retrying is safe.
     return {
       status: 503,

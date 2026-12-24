@@ -12,8 +12,8 @@ import type { ModuleRegistration } from "../registry/types";
 import { createTestPools, resetDefaultRunnerForTests, testDatabase, type TestPools } from "../testing";
 import { createSystemContext, openScriptRuntime, runInTransactionAs, type ScriptRuntime } from "./index";
 
-// PA-03: G1-73 at unit level with a FAKE tenant-shaped probe module (the real tenant module
-// arrives in Phase 1 job B), against the test database as ledger_app.
+// PA-03: G1-73 at unit level with a FAKE tenant-shaped probe module, so that the script opener is
+// tested without depending on any business module, against the test database as ledger_app.
 
 let pools: TestPools;
 let appUrl: string;
