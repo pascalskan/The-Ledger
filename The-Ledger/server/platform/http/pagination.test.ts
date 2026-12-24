@@ -105,6 +105,23 @@ describe("decodeCursor (G1-65)", () => {
   });
 });
 
+describe("the length of a cursor", () => {
+  const one = z.object({ k: z.string() }).strict();
+
+  it("is at most 1 024 characters, which decodeCursor accepts", () => {
+    const key = { k: "a".repeat(760) };
+    const cursor = encodeCursor(key);
+    expect(cursor).toHaveLength(1024);
+    expect(decodeCursor(cursor, one)).toEqual(key);
+  });
+
+  it("one byte more of sort key is a programming error, not a cursor the next page refuses", () => {
+    // 769 bytes of JSON would encode to 1 026 characters, the first length over the limit
+    expect(() => encodeCursor({ k: "a".repeat(761) })).toThrow("at most 1 024 characters");
+    expect(() => encodeCursor({ k: "\u00e9".repeat(400) })).toThrow("at most 1 024 characters");
+  });
+});
+
 describe("encodeCursor and the round trip (G1-66)", () => {
   const keys: Record<string, string | number | boolean | null>[] = [
     { createdAt: "2026-12-12T10:00:00.000Z", id: "7b2c1a10-0000-4000-8000-000000000001" },

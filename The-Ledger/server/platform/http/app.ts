@@ -86,7 +86,14 @@ export function createApiApp({ config, logger, db, auth, modules, registries }: 
   if (db === undefined) throw new Error("Full mode needs a database pool");
   const wired =
     registries ??
-    buildRegistries({ modules: modules ?? [], process: "api", pool: db, logger, nodeEnv: config.nodeEnv });
+    buildRegistries({
+      modules: modules ?? [],
+      process: "api",
+      pool: db,
+      logger,
+      nodeEnv: config.nodeEnv,
+      defaultLockTimeoutMs: config.apiLockTimeoutMs,
+    });
 
   // PA-02: one status cache per API process, shared by both surfaces.
   const checkTenant = createTenantStatusCheck(

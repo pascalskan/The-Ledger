@@ -65,14 +65,20 @@ function isCursorValue(value: unknown): value is CursorValue {
   return value === null || typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value));
 }
 
-/** The base64url encoding (no padding) of the key's JSON. A key that breaks the shape is a programming error. */
+/**
+ * The base64url encoding (no padding) of the key's JSON. A key that breaks the shape is a programming
+ * error, and so is one whose cursor would be over 1 024 characters, which decodeCursor refuses: sort
+ * keys must be short (an id or a timestamp, not free text).
+ */
 export function encodeCursor(key: CursorKey): string {
   const entries = Object.entries(key);
   if (entries.length > MAX_KEY_FIELDS) throw new Error("A cursor key has at most 8 fields");
   for (const [name, value] of entries) {
     if (FORBIDDEN_KEYS.has(name) || !isCursorValue(value)) throw new Error("A cursor key is a flat object of strings, numbers, booleans and nulls");
   }
-  return Buffer.from(JSON.stringify(key), "utf8").toString("base64url");
+  const cursor = Buffer.from(JSON.stringify(key), "utf8").toString("base64url");
+  if (cursor.length > MAX_CURSOR_LENGTH) throw new Error("A cursor is at most 1 024 characters: use a shorter sort key");
+  return cursor;
 }
 
 const invalidCursor = () => new ValidationError(undefined, { cursor: [CURSOR_MESSAGE] });

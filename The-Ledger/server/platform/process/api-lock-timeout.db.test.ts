@@ -4,7 +4,11 @@ import { sql } from "drizzle-orm";
 import { Router, type RequestHandler } from "express";
 import request from "supertest";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { importAuthKeys } from "../auth/keys";
+import { loadApiConfig } from "../config";
+import { createRuntimePool } from "../db/client";
 import { createUnitOfWorkRunner } from "../db/unit-of-work";
+import { createApiApp } from "../http/app";
 import { createLogger } from "../logging/logger";
 import type { ModuleDeps, ModuleRegistration } from "../registry/types";
 import { createSystemContext } from "../system";
@@ -88,12 +92,28 @@ async function api(extra: Record<string, string> = {}): Promise<RunningApi> {
   return started!;
 }
 
-const get = (started: RunningApi, path: string) => request(started.app).get(`/api/v1/__probe/${path}`);
+const get = (started: Pick<RunningApi, "app">, path: string) => request(started.app).get(`/api/v1/__probe/${path}`);
 
 describe("the API's default lock timeout (PA-07)", () => {
   it("a module's unit gets 5 s by default, or the configured value; statement_timeout is untouched", async () => {
     expect((await get(await api(), "settings")).body).toEqual({ lock: "5s", statement: "0" });
     expect((await get(await api({ API_LOCK_TIMEOUT_MS: "750" }), "settings")).body).toEqual({ lock: "750ms", statement: "0" });
+  });
+
+  it("applies to an app that builds its own registries in createApiApp", async () => {
+    const config = loadApiConfig(
+      { NODE_ENV: "test", LEDGER_APP_DATABASE_URL: appUrl, API_LOCK_TIMEOUT_MS: "750", ...testKeyEnv() },
+      { appDir: os.tmpdir() },
+    );
+    if (config.mode !== "full") throw new Error("expected full mode");
+    const logger = createLogger({ service: "api", level: "fatal", destination: { write: () => undefined } });
+    const db = createRuntimePool({ settings: config.database, logger, expectedRole: "ledger_app", max: 2 });
+    try {
+      const app = createApiApp({ config, logger, db, auth: await importAuthKeys(config), modules: [probeModule(), stubTenantModule()] });
+      expect((await get({ app }, "settings")).body).toEqual({ lock: "750ms", statement: "0" });
+    } finally {
+      await db.end();
+    }
   });
 
   it("(G1-78 c) an extra options argument on deps.runInTransaction is not forwarded", async () => {

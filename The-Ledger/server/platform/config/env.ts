@@ -173,7 +173,8 @@ const positiveIntSchema = z
   .regex(/^\d{1,15}$/)
   .transform(Number)
   .pipe(z.number().int().positive());
-// PA-05: no sign, no decimal point, no exponent, no leading zero or space; 0 to 60 000.
+// PA-05: no sign, decimal point, exponent or leading zero; 0 to 60 000. Surrounding space is trimmed
+// first, as for most variables (value()).
 const tenantStatusCacheSchema = z
   .string()
   .regex(/^(0|[1-9][0-9]{0,4})$/)
