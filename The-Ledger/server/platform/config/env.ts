@@ -567,8 +567,9 @@ export function loadWorkerConfig(env: Env = process.env, options: LoadOptions = 
  * Loads the configuration of an operator script (PA-03, Phase 1 section 5.7). It reads ONLY
  * LEDGER_APP_DATABASE_URL, NODE_ENV and LOG_LEVEL (and VITEST, to refuse it in production): the
  * owner and worker URLs, DATABASE_URL, the other PG* variables and the JWT keys are never looked at
- * (PGOPTIONS is refused, as everywhere: the driver reads it at connect time), and a missing URL is a ConfigError naming the variable, with no fallback. The script's own TLS rule
- * for non-local hosts arrives with the CLI wiring.
+ * (PGOPTIONS is refused, as everywhere: the driver reads it at connect time), and a missing URL is a
+ * ConfigError naming the variable, with no fallback. TLS: whatever NODE_ENV says, a host other than
+ * localhost, 127.0.0.1, ::1 or helium needs sslmode=verify-full or require.
  */
 export function loadScriptConfig(env: Env = process.env, options: LoadOptions = {}): ScriptConfig {
   const { nodeEnv, warnings, issues, logLevel } = prelude(env, options);
@@ -578,7 +579,7 @@ export function loadScriptConfig(env: Env = process.env, options: LoadOptions = 
     issues.push({ variable: "LEDGER_APP_DATABASE_URL", problem: "missing" });
   } else {
     const result = inspectDatabaseUrl(urlText, {
-      production: nodeEnv === "production",
+      requireTls: true,
       applicationName: "ledger-script",
     });
     if (result.ok) {

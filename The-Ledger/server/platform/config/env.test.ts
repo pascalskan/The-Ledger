@@ -724,8 +724,42 @@ describe("script configuration (PA-03, phase-1 A2a)", () => {
     expect(() => loadScriptConfig({ ...env, NODE_ENV: "production" }, options())).not.toThrow();
   });
 
-  it("applies Phase 0's production TLS rule for now (the all-environments rule arrives with A3c)", () => {
-    expect(configError(() => loadScriptConfig({ NODE_ENV: "production", LEDGER_APP_DATABASE_URL: "postgresql://u:p@db.example.com/db" }, options())).variables).toEqual(["LEDGER_APP_DATABASE_URL"]);
+  describe("TLS for non-local hosts, whatever NODE_ENV is (G1-55 e)", () => {
+    const load = (host: string, query: string, nodeEnv: string) =>
+      loadScriptConfig({ NODE_ENV: nodeEnv, LEDGER_APP_DATABASE_URL: `postgresql://u:p@${host}:5432/db${query}` }, options());
+    const envs = ["development", "test", "production"];
+
+    it.each(["localhost", "127.0.0.1", "[::1]", "helium", "HELIUM"])("%s needs no sslmode", (host) => {
+      for (const nodeEnv of envs) expect(() => load(host, "", nodeEnv), nodeEnv).not.toThrow();
+    });
+
+    it.each(["", "?sslmode=disable", "?sslmode=allow", "?sslmode=prefer", "?sslmode=verify-ca", "?sslmode=no-verify"])(
+      "a non-local host with %j is refused in every NODE_ENV",
+      (query) => {
+        for (const nodeEnv of envs) {
+          const error = configError(() => load("db.example.com", query, nodeEnv));
+          expect(error.issues, nodeEnv).toEqual([
+            { variable: "LEDGER_APP_DATABASE_URL", problem: "needs sslmode=verify-full or sslmode=require for a non-local host" },
+          ]);
+        }
+      },
+    );
+
+    it.each(["require", "verify-full"])("a non-local host with sslmode=%s is accepted, with certificate checking", (mode) => {
+      for (const nodeEnv of envs) {
+        expect(load("db.example.com", `?sslmode=${mode}`, nodeEnv).database.ssl).toEqual({ rejectUnauthorized: true, servername: "db.example.com" });
+      }
+    });
+
+    it("a look-alike of a local host is not local", () => {
+      for (const host of ["localhost.example.com", "127.0.0.2", "helium.example.com"]) {
+        expect(configError(() => load(host, "", "development")).variables).toEqual(["LEDGER_APP_DATABASE_URL"]);
+      }
+    });
+
+    it("the API's own production-only rule is unchanged", () => {
+      expect(() => loadWorkerConfig({ NODE_ENV: "development", LEDGER_WORKER_DATABASE_URL: "postgresql://u:p@db.example.com/db" }, options())).not.toThrow();
+    });
   });
 
   it("is re-exported through system/ for scripts", async () => {

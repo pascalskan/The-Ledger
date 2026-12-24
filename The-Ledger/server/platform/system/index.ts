@@ -16,6 +16,10 @@ export { toCompanyId };
 
 // PA-03: the script configuration loader lives in config/ (rule 13); scripts reach it through here.
 export { loadScriptConfig, type ScriptConfig } from "../config/env";
+export { forgetScriptDatabaseUrl, loadCliEnvironment } from "../config/cli-environment";
+// The wrapper installs these first, with an exit that returns 4 for anything uncaught.
+export { installCrashHandlers, type RegisterCrashHandlers } from "../process/crash-handlers";
+export { createScriptLogger } from "./script-logger";
 export {
   openScriptRuntime,
   type OpenScriptRuntimeOptions,

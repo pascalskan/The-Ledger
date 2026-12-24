@@ -1,13 +1,13 @@
-import pino, { type Logger } from "pino";
+import type { Logger } from "pino";
 import { loadScriptConfig, type Env, type LoadOptions } from "../config";
 import { createExecutionContext, toCompanyId, type ExecutionContext } from "../context/execution-context";
 import { brandScriptContext } from "../context/script-brand";
 import { createRuntimePool, type DbPool } from "../db/client";
 import { installDefaultRunner } from "../db/default-runner";
 import type { RunOptions, UnitOfWork, UnitOfWorkRunner } from "../db/unit-of-work";
-import { createLogger } from "../logging/logger";
 import { buildRegistries } from "../registry/build-registries";
 import type { ModuleRegistration } from "../registry/types";
+import { createScriptLogger } from "./script-logger";
 
 // PA-03, Phase 1 spec section 5.7: what an operator script (the tenant CLI) opens to do its work.
 // It takes the registrations of the modules it serves and nothing else, so it can write only the
@@ -70,9 +70,7 @@ export async function openScriptRuntime(
   options: OpenScriptRuntimeOptions = {},
 ): Promise<ScriptRuntime> {
   const config = loadScriptConfig(env, options.loadOptions);
-  const logger =
-    options.logger ??
-    createLogger({ service: "script", level: config.logLevel, destination: pino.destination(2) });
+  const logger = options.logger ?? createScriptLogger(config.logLevel);
   for (const warning of config.warnings) logger.warn(warning);
 
   let pool: DbPool | undefined;
