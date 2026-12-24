@@ -39,6 +39,8 @@ export interface BuildRegistriesOptions {
   readonly pool: DbPool;
   readonly logger: Logger;
   readonly nodeEnv: NodeEnv;
+  /** PA-07: the lock timeout every unit of the built runner carries. The API passes it; nothing else does. */
+  readonly defaultLockTimeoutMs?: number;
   /** Default: the real process environment. Injectable so the Vitest-only rule can be tested. */
   readonly env?: Env;
 }
@@ -239,6 +241,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
     auditCatalogue: catalogues.audit,
     eventCatalogue: catalogues.event,
     logger,
+    ...(options.defaultLockTimeoutMs === undefined ? {} : { defaultLockTimeoutMs: options.defaultLockTimeoutMs }),
   });
 
   if (options.process === "script") {

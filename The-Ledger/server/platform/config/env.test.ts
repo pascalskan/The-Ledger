@@ -771,3 +771,36 @@ describe("TENANT_STATUS_CACHE_MS (PA-05, phase-1 A2b; G1-36 d)", () => {
     expect(loadScriptConfig(script, options())).not.toHaveProperty("tenantStatusCacheMs");
   });
 });
+
+describe("API_LOCK_TIMEOUT_MS (PA-07; G1-78 c)", () => {
+  const api = (extra: Record<string, string | undefined>) => ({ NODE_ENV: "development", ...extra });
+
+  it("absent and empty mean 5000, in both API modes", () => {
+    expect(loadApiConfig(api({}), options()).apiLockTimeoutMs).toBe(5000);
+    expect(loadApiConfig(api({ API_LOCK_TIMEOUT_MS: "" }), options()).apiLockTimeoutMs).toBe(5000);
+    expect(loadApiConfig({ NODE_ENV: "production", ...backend() }, options()).apiLockTimeoutMs).toBe(5000);
+  });
+
+  it.each([["1", 1], ["750", 750], ["5000", 5000], ["60000", 60000]])("accepts %s", (text, expected) => {
+    expect(loadApiConfig(api({ API_LOCK_TIMEOUT_MS: text }), options()).apiLockTimeoutMs).toBe(expected);
+  });
+
+  it.each(["abc", "0", "-1", "60001", "1.5", "1e3", "0x10", "+5", "05000", " 5000", "5000 ", "5000abc", "   ", "100000"])(
+    "refuses %j with a ConfigError naming the variable, never the value",
+    (bad) => {
+      const error = configError(() => loadApiConfig(api({ API_LOCK_TIMEOUT_MS: bad }), options()));
+      expect(error.issues).toEqual([{ variable: "API_LOCK_TIMEOUT_MS", problem: "must be an integer from 1 to 60000" }]);
+      expect(JSON.stringify([error.message, error.issues])).not.toContain(`"${bad}"`);
+    },
+  );
+
+  it("the worker and script loaders ignore it, even when invalid", () => {
+    const worker = { LEDGER_WORKER_DATABASE_URL: workerUrl, NODE_ENV: "development" };
+    const script = { LEDGER_APP_DATABASE_URL: appUrl, NODE_ENV: "development" };
+    for (const value of ["abc", "0", "1234"]) {
+      expect(loadWorkerConfig({ ...worker, API_LOCK_TIMEOUT_MS: value }, options())).toEqual(loadWorkerConfig(worker, options()));
+      expect(loadScriptConfig({ ...script, API_LOCK_TIMEOUT_MS: value }, options())).toEqual(loadScriptConfig(script, options()));
+    }
+  });
+});
+

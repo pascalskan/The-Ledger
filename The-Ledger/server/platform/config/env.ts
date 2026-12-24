@@ -58,6 +58,8 @@ interface BaseConfig {
 export interface FullApiConfig extends BaseConfig {
   readonly mode: "full";
   readonly port: number;
+  /** The lock timeout every unit this process opens carries, in ms (PA-07). */
+  readonly apiLockTimeoutMs: number;
   /** How long the token middleware may reuse a tenant-status lookup, in ms (PA-05; 0 disables the cache). */
   readonly tenantStatusCacheMs: number;
   /** Settings for the `ledger_app` pool. */
@@ -72,6 +74,7 @@ export interface FrontendOnlyApiConfig extends BaseConfig {
   readonly mode: "frontend_only";
   readonly port: number;
   readonly tenantStatusCacheMs: number;
+  readonly apiLockTimeoutMs: number;
 }
 
 export type ApiConfig = FullApiConfig | FrontendOnlyApiConfig;
@@ -176,6 +179,12 @@ const tenantStatusCacheSchema = z
   .regex(/^(0|[1-9][0-9]{0,4})$/)
   .transform(Number)
   .pipe(z.number().int().min(0).max(60000));
+// PA-07: no sign, exponent, leading zero or space; 1 to 60 000.
+const apiLockTimeoutSchema = z
+  .string()
+  .regex(/^[1-9][0-9]{0,4}$/)
+  .transform(Number)
+  .pipe(z.number().int().min(1).max(60000));
 const logLevelSchema = z.enum(["fatal", "error", "warn", "info", "debug"]);
 
 // --- .env handling ---------------------------------------------------------
@@ -411,6 +420,16 @@ export function loadApiConfig(env: Env = process.env, options: LoadOptions = {})
     5000,
   );
 
+  const apiLockTimeoutMs = parseWith(
+    issues,
+    "API_LOCK_TIMEOUT_MS",
+    // Not value(): that trims, and PA-07 refuses a leading space. Empty still counts as absent.
+    env.API_LOCK_TIMEOUT_MS === "" ? undefined : env.API_LOCK_TIMEOUT_MS,
+    apiLockTimeoutSchema,
+    "must be an integer from 1 to 60000",
+    5000,
+  );
+
   // No backend secret behind a VITE_ prefix (R2-14) ...
   for (const name of Object.keys(env)) {
     if (isForbiddenViteName(name)) {
@@ -434,6 +453,7 @@ export function loadApiConfig(env: Env = process.env, options: LoadOptions = {})
       nodeEnv,
       port,
       tenantStatusCacheMs,
+      apiLockTimeoutMs,
       logLevel,
       warnings: Object.freeze(warnings),
     });
@@ -493,6 +513,7 @@ export function loadApiConfig(env: Env = process.env, options: LoadOptions = {})
     nodeEnv,
     port,
     tenantStatusCacheMs,
+    apiLockTimeoutMs,
     logLevel,
     warnings: Object.freeze(warnings),
     database: databaseResult.settings,

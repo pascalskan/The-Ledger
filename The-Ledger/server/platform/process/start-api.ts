@@ -109,6 +109,7 @@ export async function startApi(options: StartApiOptions): Promise<RunningApi | u
         pool: db,
         logger,
         nodeEnv: config.nodeEnv,
+        defaultLockTimeoutMs: config.apiLockTimeoutMs,
       });
       // The process's single runner install, carrying the registry's catalogues.
       (options.installRunner ?? installDefaultRunner)(registries.runner);

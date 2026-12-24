@@ -74,6 +74,11 @@ export interface UnitOfWorkRunnerOptions {
   readonly eventCatalogue?: TypeCatalogue;
   /** Used to report an integrity failure at ERROR. */
   readonly logger?: Logger;
+  /**
+   * The lock timeout every unit of this runner carries unless the caller (a platform caller only)
+   * passes its own (PA-07: the API process). Undefined: none, as in the worker.
+   */
+  readonly defaultLockTimeoutMs?: number;
 }
 
 export interface RunOptions {
@@ -306,7 +311,11 @@ export function createUnitOfWorkRunner(options: UnitOfWorkRunnerOptions): UnitOf
     // Checks before the transaction opens: no SQL, and no connection, if any fails.
     assertLiveContext(context);
     if (!isUuid(context.companyId)) throw new ForgedContextError("The execution context's company ID is not a UUID");
-    const timeouts = timeoutColumns(runOptions);
+    const lockTimeoutMs =
+      runOptions.lockTimeoutMs === undefined ? options.defaultLockTimeoutMs : runOptions.lockTimeoutMs;
+    const timeouts = timeoutColumns(
+      lockTimeoutMs === undefined ? runOptions : { ...runOptions, lockTimeoutMs },
+    );
     const active = activeUnit.getStore();
     if (active !== undefined && !active.closed) throw new NestedUnitOfWorkError();
 
