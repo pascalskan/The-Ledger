@@ -8,13 +8,15 @@ import { runWithLogContext } from "../context/request-context";
 import { createExecutionContext, toCompanyId } from "../context/execution-context";
 import { isDriverError, RuntimeRoleError, withTransaction, type DbPool } from "../db/client";
 import type { UnitOfWorkRunner } from "../db/unit-of-work";
+import type { TenantStatus } from "../registry/platform-ports";
 import { LockLostError } from "../errors/platform-errors";
 import { isErrorObject, safeError } from "../logging/error-serializer";
+import { createSkipLogLimiter } from "./skip-log-limiter";
 import type { EventEnvelope, RegisteredSubscriber, SubscriberRegistry } from "./subscriber-registry";
 
 // PS-17 to PS-20, Phase 0 spec §4.5: the outbox delivery worker.
 //
-// Built from STEP FUNCTIONS (claim, recover, run one subscriber, refresh the heartbeat,
+// Built from STEP FUNCTIONS (claim, recover, run or skip one subscriber, refresh the heartbeat,
 // finish, fail) so that server/platform/testing/ can decorate them with the test-only hooks
 // `afterSubscriber` and `beforeFinish` (spec §9.1, R3-07). The production factory
 // `createOutboxWorker(deps)` takes NO hooks option and its code contains no hook call.
@@ -57,6 +59,8 @@ export interface OutboxWorkerDeps {
   readonly logger: Logger;
   /** `<hostname>:<pid>:<8 random hex>` by default (PS-03). */
   readonly instanceId?: string;
+  /** Milliseconds on a clock that only moves forward, for the log rate limit. Default: `performance.now`. */
+  readonly clock?: () => number;
 }
 
 /** The steps the worker is made of. The testing surface decorates `runSubscriber` and `finish`. */
@@ -74,6 +78,11 @@ export interface OutboxSteps {
   refreshHeld(): Promise<readonly string[]>;
   /** PS-18 step 2: one subscriber, in its own unit of work. Throws LockLostError if the claim was lost. */
   runSubscriber(row: OutboxRow, entry: RegisteredSubscriber, runId: string): Promise<void>;
+  /**
+   * PA-06: records a subscriber as done without calling it (its tenant is not active), fenced by
+   * the claim like runSubscriber. Throws LockLostError if the claim was lost.
+   */
+  skipSubscriber(row: OutboxRow, entry: RegisteredSubscriber): Promise<void>;
   /** PS-18 step 3. Throws LockLostError if the claim was lost (and rolls back). */
   finish(row: OutboxRow): Promise<void>;
   /** PS-19. Returns false when the claim was lost. */
@@ -281,6 +290,19 @@ export function createOutboxSteps(deps: OutboxWorkerDeps): OutboxSteps {
       );
     },
 
+    async skipSubscriber(row, entry) {
+      const marked = await pool.withClient((client) =>
+        client.query(
+          `UPDATE intelligence.event_outbox
+              SET delivered_subscribers = array_append(delivered_subscribers, $3::text), locked_at = now()
+            WHERE outbox_id = $1 AND status = 'processing' AND locked_by = $2
+              AND NOT ($3::text = ANY(delivered_subscribers))`,
+          [row.outbox_id, instanceId, entry.subscriber.name],
+        ),
+      );
+      if (marked.rowCount !== 1) throw new LockLostError();
+    },
+
     async finish(row) {
       await pool.withClient((client) =>
         withTransaction(client, async () => {
@@ -362,7 +384,7 @@ export function createOutboxWorker(deps: OutboxWorkerDeps): OutboxWorker {
  * factory in server/platform/testing/ passes decorated ones.
  */
 export function createOutboxWorkerFromSteps(
-  deps: Pick<OutboxWorkerDeps, "subscribers" | "settings" | "logger">,
+  deps: Pick<OutboxWorkerDeps, "subscribers" | "settings" | "logger" | "clock">,
   steps: OutboxSteps,
 ): OutboxWorker {
   const { subscribers, settings, logger } = deps;
@@ -378,8 +400,38 @@ export function createOutboxWorkerFromSteps(
   // for ever. Reset by a successful delivery.
   const infraReleases = new Map<string, number>();
   const maxInfraReleases = settings.maxInfraReleases ?? 20;
+  const skipLog = createSkipLogLimiter(deps.clock ?? (() => performance.now()));
 
-  async function deliver(row: OutboxRow, runId: string): Promise<void> {
+  /**
+   * A database or network failure is nobody's fault: throws it, so that runOnce hands the row and
+   * the rest of the batch back without counting an attempt. Returns when the failure is to be
+   * counted: not infrastructure, or the event's bound of free releases is used up.
+   */
+  function releaseIfInfrastructure(row: OutboxRow, error: unknown, what: Record<string, string>): void {
+    if (!isInfrastructureError(error) || (typeof error === "object" && error !== null && thrownBySubscriber.has(error))) return;
+    const releases = infraReleases.get(row.event_id) ?? 0;
+    if (releases < maxInfraReleases) {
+      infraReleases.set(row.event_id, releases + 1);
+      throw error;
+    }
+    // The bound is reached: this failure counts as a failed attempt like any other.
+    logger.warn(
+      { eventId: row.event_id, ...what, infrastructureReleases: releases },
+      "Infrastructure failures no longer free for this event; counting an attempt",
+    );
+  }
+
+  function logSkip(row: OutboxRow, subscriber: string, status: TenantStatus | null): void {
+    const deliveries = skipLog.take(`${row.company_id} ${subscriber}`);
+    if (deliveries === undefined) return;
+    logger.info(
+      { eventType: row.event_type, subscriber, companyId: row.company_id, status: status ?? "missing", deliveries },
+      "Tenant not active: event handled with no effect",
+    );
+  }
+
+  /** `statuses` is the batch's memo of successful status reads, by company ID. */
+  async function deliver(row: OutboxRow, runId: string, statuses: Map<string, TenantStatus | null>): Promise<void> {
     // 0. Refresh the whole batch's locks; the answer says whether this row is still ours.
     const held = await steps.refreshHeld();
     if (!held.includes(row.outbox_id)) {
@@ -391,31 +443,47 @@ export function createOutboxWorkerFromSteps(
     const done = new Set(row.delivered_subscribers);
     const pending = subscribers.subscribersFor(row.event_type).filter((entry) => !done.has(entry.subscriber.name));
 
+    // PA-06: the tenant's status, read before any subscriber's unit starts, and only if a subscriber
+    // still to run needs it. A failed read is not an answer: it is not memoised and nothing is skipped.
+    let status: TenantStatus | null | undefined = statuses.get(row.company_id);
+    let readFailure: { error: unknown } | undefined;
+    if (status === undefined && pending.some((entry) => entry.subscriber.tenantStatusPolicy === "active_only")) {
+      try {
+        status = await subscribers.readTenantStatus(row.company_id);
+        statuses.set(row.company_id, status);
+      } catch (error) {
+        releaseIfInfrastructure(row, error, { read: "tenant status" });
+        readFailure = { error };
+        logger.warn(
+          { err: error, eventId: row.event_id, eventType: row.event_type, companyId: row.company_id, attempt: row.retry_count + 1 },
+          "Tenant status read failed",
+        );
+      }
+    }
+
     // 2. Call each subscriber in its own unit; a failing one does not hold back the others.
     const failures: SubscriberFailure[] = [];
     for (const [index, entry] of pending.entries()) {
+      const activeOnly = entry.subscriber.tenantStatusPolicy === "active_only";
+      if (activeOnly && readFailure !== undefined) {
+        // Neither called nor skipped: it stays to be delivered, and the attempt counts.
+        failures.push({ subscriber: entry.subscriber.name, error: readFailure.error });
+        continue;
+      }
       try {
-        await steps.runSubscriber(row, entry, runId);
+        if (activeOnly && status !== "active") {
+          await steps.skipSubscriber(row, entry);
+          logSkip(row, entry.subscriber.name, status!);
+        } else {
+          await steps.runSubscriber(row, entry, runId);
+        }
       } catch (error) {
         if (error instanceof LockLostError) {
           // Another worker owns the event now: stop at once and record nothing more.
           logger.warn({ eventId: row.event_id, eventType: row.event_type, companyId: row.company_id, subscriber: entry.subscriber.name }, "Claim lost during delivery; stopping this event");
           return;
         }
-        // A database or network failure is not the subscriber's fault: do not count an attempt.
-        // runOnce hands this row and the rest back, and the loop waits a poll interval.
-        if (isInfrastructureError(error) && !(typeof error === "object" && error !== null && thrownBySubscriber.has(error))) {
-          const releases = infraReleases.get(row.event_id) ?? 0;
-          if (releases < maxInfraReleases) {
-            infraReleases.set(row.event_id, releases + 1);
-            throw error;
-          }
-          // The bound is reached: this failure counts as a failed attempt like any other.
-          logger.warn(
-            { eventId: row.event_id, subscriber: entry.subscriber.name, infrastructureReleases: releases },
-            "Infrastructure failures no longer free for this event; counting an attempt",
-          );
-        }
+        releaseIfInfrastructure(row, error, { subscriber: entry.subscriber.name });
         failures.push({ subscriber: entry.subscriber.name, error });
         logger.warn(
           { err: error, eventId: row.event_id, eventType: row.event_type, companyId: row.company_id, subscriber: entry.subscriber.name, attempt: row.retry_count + 1 },
@@ -453,6 +521,7 @@ export function createOutboxWorkerFromSteps(
       await steps.recover();
       const rows = await steps.claim();
       let index = 0;
+      const statuses = new Map<string, TenantStatus | null>();
       try {
         for (; index < rows.length; index++) {
           if (stopRequested) {
@@ -462,7 +531,7 @@ export function createOutboxWorkerFromSteps(
           }
           const row = rows[index]!;
           const runId = randomUUID();
-          await runWithLogContext({ runId, companyId: row.company_id }, () => deliver(row, runId));
+          await runWithLogContext({ runId, companyId: row.company_id }, () => deliver(row, runId, statuses));
         }
       } catch (error) {
         // Whatever went wrong, the claimed rows must not stay locked (the heartbeat would keep them

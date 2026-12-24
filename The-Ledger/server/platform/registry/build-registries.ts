@@ -15,6 +15,7 @@ import {
   type RegisteredSubscriber,
   type SubscriberRegistry,
 } from "../events/subscriber-registry";
+import { createTenantStatusLookup } from "../tenant-status/tenant-status-lookup";
 import { PLATFORM_REQUIRER, tenantStatusPort, type TenantStatusPort } from "./platform-ports";
 import { wrapPortImplementation, type PortBinding, type PortToken, type Ports } from "./ports";
 import { RegistryError } from "./registry-error";
@@ -386,6 +387,9 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
     phase = "sealed";
   }
 
+  const platformPorts: PlatformPorts = Object.freeze({
+    tenantStatus: () => implementations.get(tenantStatusPort.name) as TenantStatusPort | undefined,
+  });
   return Object.freeze({
     process: options.process,
     runner,
@@ -394,9 +398,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
     apiRouters: Object.freeze(apiRouters),
     portalRouters: Object.freeze(portalRouters),
     publicRoutes: Object.freeze(publicRoutes),
-    subscribers: createSubscriberRegistry(subscribers, catalogues.event),
-    platformPorts: Object.freeze({
-      tenantStatus: () => implementations.get(tenantStatusPort.name) as TenantStatusPort | undefined,
-    }),
+    subscribers: createSubscriberRegistry(subscribers, catalogues.event, createTenantStatusLookup({ runner, platformPorts })),
+    platformPorts,
   });
 }
