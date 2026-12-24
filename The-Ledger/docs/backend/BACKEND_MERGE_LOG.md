@@ -159,6 +159,7 @@ Commits checked
 | A2a | a1801b1 | platform: script configuration loader (PA-03) | Accepted, with a fix | loadScriptConfig reads only LEDGER_APP_DATABASE_URL, NODE_ENV, LOG_LEVEL (+ VITEST refusal in production); explicit pool settings. PM re-ran: check clean, unit 740/740. Fix requested: keep the PGOPTIONS refusal (defence in depth; drop the readsPgOptions flag) |
 | A2a-fix | ff09153 | platform: script configuration loader refuses PGOPTIONS too (PA-03) | Accepted | Flag removed; test added |
 | A2b | a3bf3c3 | platform: tenant-status cache setting (PA-05) | Accepted; hold before A3a | TENANT_STATUS_CACHE_MS strict parse 0–60000, default 5000; worker/script ignore it. PM re-ran: check clean, unit 760/760. db/gate run owed (Docker engine down); A3a needs the database |
+| A3a | 3474e53 | platform: script runtime opener (PA-03) | Accepted, continue | Owed db/gate run at a3bf3c3 cleared (db 215 + 1 skipped, gate 434). openScriptRuntime with the 'script' process kind (no port wiring, no factories), eager role check at open, runner installed once, pool closed on any failure. PM read the code and re-ran on ledger_pm_test: check clean, unit 760/760, db 228 + 1 skipped, gate 434/434. Open item: G1-73(g) closes in A4a (platform accessor throws RegistryError for 'script') |
 
 ### phase-1-amend-1 — backend-architect — Merged (approved by owner)
 
