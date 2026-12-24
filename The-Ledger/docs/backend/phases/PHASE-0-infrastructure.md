@@ -1,10 +1,10 @@
 # THE LEDGER — PHASE 0 SPECIFICATION — INFRASTRUCTURE FOUNDATION
 
-Version: 0.7.1 — **one rule corrected (change-log row 24): the PS-18 infrastructure rule now states what the code does; text corrected to match the code; code unchanged. The owner approved v0.7 on November 28, 2026; v0.7.1 is a correction for the owner to confirm.** History: v0.6 added the Replit hosting amendment (§2.5); v0.7 describes the platform as built (change log below). Where code is the authority on a detail, the file is cited.
+Version: 0.7.2 — **alignment with approved Phase 1 behaviour, no new decision (change-log row 25).** Previous, 0.7.1: **one rule corrected (change-log row 24): the PS-18 infrastructure rule now states what the code does; text corrected to match the code; code unchanged. The owner approved v0.7 on November 28, 2026; v0.7.1 is a correction for the owner to confirm.** History: v0.6 added the Replit hosting amendment (§2.5); v0.7 describes the platform as built (change log below). Where code is the authority on a detail, the file is cited.
 Status: **v0.7.1 CONFIRMED by the owner, December 12, 2026.** **v0.6 APPROVED by the owner, October 21, 2026. v0.7 (this amendment): as built, **APPROVED by the owner, November 28, 2026**; PM review rounds 1–3 and the PM check against the merged code applied. The platform fix job `phase-0-fix-3` is merged into `backend` (cdce25e) together with the gate update `phase-0-gate-fix-1` (12cd298); this specification describes the merged behaviour (the bound on infrastructure releases, the `VITEST` refusal in production, the labelled-role cleanup). The full suite on `backend` passes (unit 677, db 213 and 1 skipped, gate 434), and G0-01's `VITEST` step passed: both bundles exit 1 naming `VITEST`.**
 Date: October 20, 2026 (revised October 21, 2026; v0.7 revised November 28, 2026)
 Author: `backend-architect`
-Branch: `agent/backend-architect/phase-0-spec` (v0.1–v0.5, merged into `backend` @ 5768030); `agent/backend-architect/phase-0-replit` (v0.6, merged); `agent/backend-architect/phase-0-amend-1` (v0.7, from `backend` @ 9b9600d)
+Branch: `agent/backend-architect/phase-0-spec` (v0.1–v0.5, merged into `backend` @ 5768030); `agent/backend-architect/phase-0-replit` (v0.6, merged); `agent/backend-architect/phase-0-amend-1` (v0.7, from `backend` @ 9b9600d); `agent/backend-architect/phase-0-amend-2` (v0.7.2)
 Implements: `BACKEND_IMPLEMENTATION_ROADMAP.md` v2.2, Phase 0, under `BACKEND_OPEN_DECISIONS.md` v1.2 (D-01 … D-17)
 Implementer: `backend-platform-engineer` · Gate tests: `backend-test-engineer`
 
@@ -69,6 +69,7 @@ Source of every row: the merge-log entries named above. "Code" cites the file th
 | 22 | **Review round 3 (quality and usability):** this plain-words summary and the "Why it matters" column; the harness hooks described in §9.1; the bound and reset rule in the outbox state table; one home for the throwaway-role attributes (§4.6) and the post-run checklist (§9.1); the unit's setting statement named; PS-03 logger once; all platform error classes listed (§4.7, §6.3); §10.2a split out; redundant passages cut; the `FATAL`-line rule corrected to pino's actual behaviour | Makes the amendment readable and each fact stated once. | as listed | — |
 | 23 | **PM check against the merged fix-3 (`backend` @ 12cd298):** Status line updated: fix-3 and `phase-0-gate-fix-1` are merged and the suite passes; the infrastructure classification was restated (corrected in row 24) | The amendment now matches the merged code. | PS-18, Status line | `db/client.ts`, `events/outbox-worker.ts` |
 | 24 | **v0.7.1 erratum (PM): the infrastructure rule stated as the code applies it; text corrected to match the code; code unchanged.** Release without counting only if the failure is connection-class (`isInfrastructureError`) and not thrown by the subscriber's own code; every other failure, including non-connection driver errors such as `42501` and `57014`, counts | The approved v0.7 text was looser than the code; this makes the specification match what runs. | PS-18, version line | `events/outbox-worker.ts` |
+| 25 | **v0.7.2: alignment with approved Phase 1 behaviour (v0.7, PA-02, PA-03, PA-05, PA-07), as merged by job A; no new decision.** `SERVICE_BUSY`, `TENANT_SUSPENDED` and `TENANT_TERMINATED` join the platform error codes; `API_LOCK_TIMEOUT_MS` and `TENANT_STATUS_CACHE_MS` join the variable table | The platform tables list what the merged platform returns and reads. | §4.6, §6.3, version line | `errors/error-handler.ts`, `tenant-status/tenant-status-check.ts`, `config/env.ts` |
 
 ---
 
@@ -939,6 +940,8 @@ Source: BACKEND_INFRASTRUCTURE_ARCHITECTURE.md, Application Configuration and Re
 | `NODE_ENV` | optional | optional | `development` \| `test` \| `production`, default `development` |
 | `PORT` | optional | — | integer 1–65535, default `5000` (unchanged) |
 | `LOG_LEVEL` | optional | optional | `fatal`…`debug`, default `info` |
+| `TENANT_STATUS_CACHE_MS` | optional | — | tenant-status cache lifetime, default `5000`; rules in Phase 1 §5.7 (PA-05), their home |
+| `API_LOCK_TIMEOUT_MS` | optional | — | lock timeout of every API unit, default `5000`; rules in Phase 1 §5.7 (PA-07), their home |
 | `LEDGER_APP_DATABASE_URL` | backend variable (below) | — | PostgreSQL URL for the `ledger_app` role. It must be **complete** (RP-03, below) |
 | `JWT_PRIVATE_KEY` | backend variable | — | PKCS#8 PEM, P-256; `\n` escapes accepted; must parse as a P-256 private key (checked by the loader with `node:crypto`); `jose` imports it at start-up (PS-01) |
 | `JWT_PUBLIC_KEY` | backend variable | — | SPKI PEM, P-256; must parse as a P-256 public key (checked by the loader with `node:crypto`) and match the private key; `jose` imports it at start-up (PS-01) |
@@ -1737,6 +1740,8 @@ Every error response under `/api/` and `/portal/v1/` uses this envelope (BACKEND
 | `UNAUTHENTICATED` | 401 | No token, wrong scheme, or invalid token | PS-10, PS-11 |
 | `TOKEN_EXPIRED` | 401 | The token has expired | PS-10, PS-11 |
 | `FORBIDDEN` | 403 | Authenticated but not allowed (`ForbiddenError`; first used in Phase 2) | modules |
+| `TENANT_SUSPENDED` | 403 | "This account is suspended." The token's company is suspended | PS-10, PS-11 (tenant-status check, Phase 1 §5.6); tenant use cases' own re-check (Phase 1 §6.3) |
+| `TENANT_TERMINATED` | 403 | "This account has been closed." The token's company is terminated | As above |
 | `NOT_FOUND` | 404 | No route; or the resource does not exist or belongs to another tenant (`NotFoundError`) | PS-07; modules |
 | `CONFLICT` | 409 | State conflict (`ConflictError`; modules may use more specific codes) | modules |
 | `PAYLOAD_TOO_LARGE` | 413 | Body over 1 MB | PS-07 |
@@ -1746,6 +1751,9 @@ Every error response under `/api/` and `/portal/v1/` uses this envelope (BACKEND
 | `BUSINESS_RULE_VIOLATION` | 422 | A business rule refused the request (`BusinessRuleError`; modules use specific codes such as those in BACKEND_API_ARCHITECTURE.md, Error Codes) | modules |
 | `INTERNAL_ERROR` | 500 | Anything unexpected, including every platform programming and infrastructure error listed in §4.7 | PS-07 |
 | `BACKEND_NOT_CONFIGURED` | 503 | Frontend-only mode (§4.6) | PS-04 |
+| `SERVICE_BUSY` | 503 | "The service is busy. Please try again." A lock wait reached the platform-set `lock_timeout` (`55P03`, on the error or in its cause chain); nothing was written by that unit (Phase 1 §5.7) | PS-07 |
+
+A failed tenant-status lookup is always `500 INTERNAL_ERROR`, even when its cause is a lock timeout (Phase 1 §5.6).
 
 Modules define their own codes as `AppError`s (for example `SUBMISSION_ALREADY_APPROVED`). Codes are `UPPER_SNAKE_CASE`. Messages are British English, written for the user, and contain no input values.
 
