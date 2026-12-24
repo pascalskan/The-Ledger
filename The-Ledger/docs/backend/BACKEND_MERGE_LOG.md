@@ -20,6 +20,9 @@ Only the PM edits this file.
 |---|---|---|---|---|---|
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
 | phase-0-platform | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0 | Merged | 03af379 |
+| phase-0-amend-2 | 0 Infrastructure | backend-architect | agent/backend-architect/phase-0-amend-2 | Open | — |
+| phase-1-gate | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-gate | Open | — |
+| phase-1-tenant | 1 Tenant | backend-module-engineer | agent/backend-module-engineer/phase-1-tenant | Open | — |
 | phase-1-policy | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-policy | Merged | f1371ee (in job A) |
 | phase-1-stub | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-stub | Merged | f1371ee (in job A) |
 | phase-1-platform | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-platform | Merged | f1371ee |
@@ -147,6 +150,34 @@ Commits checked
 
 npm audit: 22 (1 critical, 14 high, 6 moderate, 1 low) → 6 (0 critical, 2 high, 4 moderate). Remaining: drizzle-kit → @esbuild-kit → esbuild (moderate, dev-only, not in the bundles; the "fix" is a downgrade); zod 3.25.76 and zod-validation-error (high, reach production; fix is the zod 4 major — owner decision, mitigated by the 1 MB body limit and 64 KB JSON caps). PM re-ran the full suite on ledger_pm_test: unit 677/677, db 215 + 1 skipped, gate 434/434. Review (PM, inline): correctness — versions confirmed by npm ls, migrations unchanged; security — advisories cleared, the compat patch reduces leakage; quality — guard test pins the patch. Merged into backend at 13e0f07 (December 5, 2026). G0-02 re-run on the new vite (backend @ feaa384, chromium 1223, frontend-only, /health frontend_only, one WARN): 979/979, 0 failures, 1,521 s — within 15% of the 1,485 s baseline. Passed. - REPLIT GATE PASSED (December 12, 2026), The-Ledger-main Shell driven by the PM through Chrome (owner authorised), backend @ 616bc66 (code identical to the current head; later commits are docs only): temporary detached worktree of origin/backend; npm ci passed Replit's package firewall; throwaway role passwords generated in the Shell (never seen or typed by the PM), cleared afterwards. Results on Replit's ledger_test: unit 29 files 677/677; db 11 files 216/216 — the Linux-only SIGTERM test RAN and passed ("graceful shutdown of the real worker file > SIGTERM: exit code 0, 'worker stopped' logged, and the worker's database connections are closed"); gate 18 files 434/434. Post-run checks: ledger_app / ledger_worker / ledger_runtime have no password; no gate_% roles; no stray server/(index|worker).ts processes; no ledger-gate-* temp dirs; temporary worktree removed; workspace git status clean.
 - PHASE 0 GATE: PASSED on the laptop (G0-01, G0-02, full suite) and on Replit. Remaining to close Phase 0: handoff document, CURRENT_DEVELOPMENT_STATE and CLAUDE.md platform-state update, owner confirmation of Phase 0 v0.7.1.
+
+### phase-1-tenant — backend-module-engineer — Open
+
+Phase: 1 Tenant — job B (tenant module, migrations and script)
+Branch: agent/backend-module-engineer/phase-1-tenant   (from backend @ 877fc8d)
+Pauses: D1 and C branch from B2c; the platform engineer's entry-points follow-up branches from B5.
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+
+### phase-1-gate — backend-test-engineer — Open
+
+Phase: 1 Tenant — job D2 (G1 gate tests, written from the specification in parallel with job B)
+Branch: agent/backend-test-engineer/phase-1-gate   (from backend @ 877fc8d)
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+
+### phase-0-amend-2 — backend-architect — Open
+
+Phase: 0 Infrastructure — §6.3 error table and variable list aligned with Phase 1 job A; no new decision
+Branch: agent/backend-architect/phase-0-amend-2   (from backend @ 877fc8d)
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
 
 ### phase-1-policy — backend-test-engineer — Merged (in job A)
 
