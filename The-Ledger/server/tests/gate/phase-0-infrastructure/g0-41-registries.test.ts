@@ -43,7 +43,7 @@ afterAll(async () => {
 type ProcessKind = 'api' | 'worker';
 const noRouter = (): Router => Router();
 const evt = (...types: string[]) => types.map((type) => ({ type, jobRequired: false }));
-const sub = (name: string, eventTypes: readonly string[]): Subscriber => ({ name, eventTypes, async handle() {} });
+const sub = (name: string, eventTypes: readonly string[]): Subscriber => ({ name, eventTypes, tenantStatusPolicy: 'any', async handle() {} });
 const mod = (name: string, extra: Partial<ModuleRegistration> = {}): ModuleRegistration => ({ name, ...extra });
 const port = <T>(name: string, options?: { humanOnly?: boolean }): PortToken<T> => definePort<T>(name, options);
 const provides = (token: PortToken<unknown>, create: (deps: ModuleDeps) => unknown = () => ({})) => bind(token, create as never);

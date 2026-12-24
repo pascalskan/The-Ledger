@@ -4,3 +4,4 @@
 export * from "./database-url";
 export * from "./env";
 export * from "./test-database";
+export * from "./cli-environment";

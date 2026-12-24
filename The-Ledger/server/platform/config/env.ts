@@ -58,6 +58,10 @@ interface BaseConfig {
 export interface FullApiConfig extends BaseConfig {
   readonly mode: "full";
   readonly port: number;
+  /** The lock timeout every unit this process opens carries, in ms (PA-07). */
+  readonly apiLockTimeoutMs: number;
+  /** How long the token middleware may reuse a tenant-status lookup, in ms (PA-05; 0 disables the cache). */
+  readonly tenantStatusCacheMs: number;
   /** Settings for the `ledger_app` pool. */
   readonly database: PoolSettings;
   /** Normalised PEM text; auth/keys.ts imports these with jose. */
@@ -69,6 +73,8 @@ export interface FullApiConfig extends BaseConfig {
 export interface FrontendOnlyApiConfig extends BaseConfig {
   readonly mode: "frontend_only";
   readonly port: number;
+  readonly tenantStatusCacheMs: number;
+  readonly apiLockTimeoutMs: number;
 }
 
 export type ApiConfig = FullApiConfig | FrontendOnlyApiConfig;
@@ -90,6 +96,12 @@ export interface WorkerConfig extends BaseConfig {
   /** Settings for the `ledger_worker` pool. */
   readonly database: PoolSettings;
   readonly outbox: OutboxSettings;
+}
+
+/** What an operator script (PA-03) is configured from: the ledger_app URL, NODE_ENV and LOG_LEVEL. */
+export interface ScriptConfig extends BaseConfig {
+  /** Settings for the `ledger_app` pool. */
+  readonly database: PoolSettings;
 }
 
 export interface MigrationConfig extends BaseConfig {
@@ -161,6 +173,19 @@ const positiveIntSchema = z
   .regex(/^\d{1,15}$/)
   .transform(Number)
   .pipe(z.number().int().positive());
+// PA-05: no sign, decimal point, exponent or leading zero; 0 to 60 000. Surrounding space is trimmed
+// first, as for most variables (value()).
+const tenantStatusCacheSchema = z
+  .string()
+  .regex(/^(0|[1-9][0-9]{0,4})$/)
+  .transform(Number)
+  .pipe(z.number().int().min(0).max(60000));
+// PA-07: no sign, exponent, leading zero or space; 1 to 60 000.
+const apiLockTimeoutSchema = z
+  .string()
+  .regex(/^[1-9][0-9]{0,4}$/)
+  .transform(Number)
+  .pipe(z.number().int().min(1).max(60000));
 const logLevelSchema = z.enum(["fatal", "error", "warn", "info", "debug"]);
 
 // --- .env handling ---------------------------------------------------------
@@ -387,6 +412,24 @@ export function loadApiConfig(env: Env = process.env, options: LoadOptions = {})
     "must be an integer from 1 to 65535",
     5000,
   );
+  const tenantStatusCacheMs = parseWith(
+    issues,
+    "TENANT_STATUS_CACHE_MS",
+    value(env, "TENANT_STATUS_CACHE_MS"),
+    tenantStatusCacheSchema,
+    "must be an integer from 0 to 60000",
+    5000,
+  );
+
+  const apiLockTimeoutMs = parseWith(
+    issues,
+    "API_LOCK_TIMEOUT_MS",
+    // Not value(): that trims, and PA-07 refuses a leading space. Empty still counts as absent.
+    env.API_LOCK_TIMEOUT_MS === "" ? undefined : env.API_LOCK_TIMEOUT_MS,
+    apiLockTimeoutSchema,
+    "must be an integer from 1 to 60000",
+    5000,
+  );
 
   // No backend secret behind a VITE_ prefix (R2-14) ...
   for (const name of Object.keys(env)) {
@@ -410,6 +453,8 @@ export function loadApiConfig(env: Env = process.env, options: LoadOptions = {})
       mode: "frontend_only",
       nodeEnv,
       port,
+      tenantStatusCacheMs,
+      apiLockTimeoutMs,
       logLevel,
       warnings: Object.freeze(warnings),
     });
@@ -468,6 +513,8 @@ export function loadApiConfig(env: Env = process.env, options: LoadOptions = {})
     mode: "full",
     nodeEnv,
     port,
+    tenantStatusCacheMs,
+    apiLockTimeoutMs,
     logLevel,
     warnings: Object.freeze(warnings),
     database: databaseResult.settings,
@@ -515,6 +562,36 @@ export function loadWorkerConfig(env: Env = process.env, options: LoadOptions = 
     database,
     outbox: Object.freeze(outbox),
   });
+}
+
+/**
+ * Loads the configuration of an operator script (PA-03, Phase 1 section 5.7). It reads ONLY
+ * LEDGER_APP_DATABASE_URL, NODE_ENV and LOG_LEVEL (and VITEST, to refuse it in production): the
+ * owner and worker URLs, DATABASE_URL, the other PG* variables and the JWT keys are never looked at
+ * (PGOPTIONS is refused, as everywhere: the driver reads it at connect time), and a missing URL is a
+ * ConfigError naming the variable, with no fallback. TLS: whatever NODE_ENV says, a host other than
+ * localhost, 127.0.0.1, ::1 or helium needs sslmode=verify-full or require.
+ */
+export function loadScriptConfig(env: Env = process.env, options: LoadOptions = {}): ScriptConfig {
+  const { nodeEnv, warnings, issues, logLevel } = prelude(env, options);
+  const urlText = value(env, "LEDGER_APP_DATABASE_URL");
+  let database: PoolSettings | undefined;
+  if (urlText === undefined) {
+    issues.push({ variable: "LEDGER_APP_DATABASE_URL", problem: "missing" });
+  } else {
+    const result = inspectDatabaseUrl(urlText, {
+      requireTls: true,
+      applicationName: "ledger-script",
+    });
+    if (result.ok) {
+      database = result.settings;
+      if (result.sslrootcertIgnored) warnings.push(sslrootcertWarning("LEDGER_APP_DATABASE_URL"));
+    } else {
+      issues.push({ variable: "LEDGER_APP_DATABASE_URL", problem: result.problem });
+    }
+  }
+  if (issues.length > 0 || database === undefined) fail(issues);
+  return Object.freeze({ nodeEnv, logLevel, warnings: Object.freeze(warnings), database });
 }
 
 /**

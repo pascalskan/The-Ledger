@@ -8,6 +8,9 @@ import { sendErrorEnvelope } from "../errors/error-envelope";
 import { createErrorHandler } from "../errors/error-handler";
 import { buildRegistries, type Registries } from "../registry/build-registries";
 import type { ModuleRegistration } from "../registry/types";
+import { createTenantStatusCache } from "../tenant-status/tenant-status-cache";
+import { createTenantStatusCheck } from "../tenant-status/tenant-status-check";
+import { createTenantStatusLookup } from "../tenant-status/tenant-status-lookup";
 import { createHealthHandler } from "./health";
 import { notFoundHandler } from "./not-found";
 import { requestId } from "./request-id";
@@ -44,7 +47,8 @@ const NOT_CONFIGURED: RequestHandler = (_req, res) => {
  *
  *   1. request ID and context     2. request logger
  *   3. GET /health
- *   4. /api/v1       parser, public routes, platform-token auth, module routers, not-found, errors
+ *   4. /api/v1       parser, public routes, platform-token auth (with the tenant-status check),
+ *                    module routers, not-found, errors
  *   5. /api          anything else under /api: not-found (or 503 in frontend-only mode)
  *   6. /portal/v1    parser, public routes, portal-token auth, module routers, not-found, errors
  *   7. everything else falls through to the caller's frontend handlers
@@ -82,11 +86,23 @@ export function createApiApp({ config, logger, db, auth, modules, registries }: 
   if (db === undefined) throw new Error("Full mode needs a database pool");
   const wired =
     registries ??
-    buildRegistries({ modules: modules ?? [], process: "api", pool: db, logger, nodeEnv: config.nodeEnv });
+    buildRegistries({
+      modules: modules ?? [],
+      process: "api",
+      pool: db,
+      logger,
+      nodeEnv: config.nodeEnv,
+      defaultLockTimeoutMs: config.apiLockTimeoutMs,
+    });
+
+  // PA-02: one status cache per API process, shared by both surfaces.
+  const checkTenant = createTenantStatusCheck(
+    createTenantStatusCache({ lifetimeMs: config.tenantStatusCacheMs, lookup: createTenantStatusLookup(wired) }),
+  );
 
   const surfaces = [
-    { surface: "api" as const, mount: "/api/v1", authenticate: createPlatformAuth(auth), routers: wired.apiRouters },
-    { surface: "portal" as const, mount: "/portal/v1", authenticate: createPortalAuth(auth), routers: wired.portalRouters },
+    { surface: "api" as const, mount: "/api/v1", authenticate: createPlatformAuth(auth, checkTenant), routers: wired.apiRouters },
+    { surface: "portal" as const, mount: "/portal/v1", authenticate: createPortalAuth(auth, checkTenant), routers: wired.portalRouters },
   ];
   for (const { surface, mount, authenticate, routers } of surfaces) {
     const publicRouter = Router();

@@ -85,6 +85,11 @@ function build() {
     throw new Error("after headers");
   });
 
+  probe.get("/busy/:kind", (req) => {
+    const locked = Object.assign(new pg.DatabaseError("canceling statement due to lock timeout", 1, "error"), { code: "55P03", severity: "ERROR" });
+    throw req.params.kind === "wrapped" ? new Error("an audit write failed", { cause: locked }) : locked;
+  });
+
   const mount = Router();
   mount.use("/__probe", probe);
   app.use("/api/v1", securityHeaders, express.json({ limit: "1mb" }), mount, notFoundHandler, createErrorHandler(logger));
@@ -126,6 +131,13 @@ describe("error envelope (PS-07, §6.3)", () => {
     expect(res.status).toBe(status);
     expect(errorBody(res).code).toBe(code);
     expect(errorBody(res).details).toEqual({});
+  });
+
+  it.each(["direct", "wrapped"])("(G1-78 b) a 55P03 lock timeout (%s) is 503 SERVICE_BUSY with a fixed message, never a 500", async (kind) => {
+    const res = await request(ctx.app).get(`/api/v1/__probe/busy/${kind}`);
+    expect(res.status).toBe(503);
+    expect(errorBody(res)).toMatchObject({ code: "SERVICE_BUSY", message: "The service is busy. Please try again.", details: {} });
+    expect(JSON.stringify(res.body)).not.toContain("lock timeout");
   });
 
   it("an AppError with status 500 is logged at ERROR; a 4xx at DEBUG", async () => {

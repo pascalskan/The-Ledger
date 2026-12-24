@@ -6,6 +6,8 @@ import type { RunInTransaction, UnitOfWork } from "../db/unit-of-work";
 import type { Subscriber } from "../events/subscriber-registry";
 import type { PortBinding, PortToken, Ports } from "./ports";
 
+export type { Subscriber };
+
 // Phase 0 spec §4.8: the registration every module adds one line of to
 // server/modules/registry.ts, and the dependencies the platform gives its factories.
 

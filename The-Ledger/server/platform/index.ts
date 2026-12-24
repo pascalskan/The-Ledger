@@ -23,6 +23,7 @@ export type {
   TenantContext,
 } from "./context/execution-context";
 export { isHumanActor } from "./context/execution-context";
+export { isScriptRuntimeContext } from "./context/script-brand";
 
 // --- Unit of Work, audit and events (4.4) -----------------------------------
 export type {
@@ -54,6 +55,10 @@ export {
   ValidationError,
 } from "./errors/app-error";
 
+// --- pagination (PA-01) -----------------------------------------------------
+export { buildPage, decodeCursor, encodeCursor, parsePageQuery } from "./http/pagination";
+export type { CursorKey, Page, PageQuery } from "./http/pagination";
+
 // --- events and subscribers (4.5) -------------------------------------------
 export type { EventEnvelope, Subscriber } from "./events/subscriber-registry";
 
@@ -67,6 +72,8 @@ export type {
 } from "./registry/types";
 export type { PortBinding, PortToken, Ports } from "./registry/ports";
 export { bind, definePort } from "./registry/ports";
+export { tenantStatusPort } from "./registry/platform-ports";
+export type { TenantStatus, TenantStatusPort } from "./registry/platform-ports";
 
 // --- logging ----------------------------------------------------------------
 export type { Logger } from "pino";

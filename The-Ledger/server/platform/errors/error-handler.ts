@@ -5,6 +5,7 @@ import { routeTemplate } from "../http/route-template";
 import { exposedClientStatus, isErrorObject } from "../logging/error-serializer";
 import { AppError, UnauthenticatedError } from "./app-error";
 import { sendErrorEnvelope } from "./error-envelope";
+import { TenantStatusLookupError } from "./platform-errors";
 
 // PS-07, Phase 0 spec §6.3. The error handler knows only AppError, ZodError, the
 // body parser's errors, other http-errors-style client errors, and "anything
@@ -30,7 +31,24 @@ function issueDetails(error: ZodError): Record<string, unknown> {
   return details;
 }
 
+/** PostgreSQL's lock_not_available (55P03), on the error or up to three levels of its cause chain. */
+function isLockTimeout(error: unknown, depth = 0): boolean {
+  if (!isErrorObject(error)) return false;
+  if ((error as { code?: unknown }).code === "55P03") return true;
+  return depth < 3 && isLockTimeout((error as { cause?: unknown }).cause, depth + 1);
+}
+
+const INTERNAL_ERROR: Described = {
+  status: 500,
+  code: "INTERNAL_ERROR",
+  message: "An unexpected error occurred.",
+  details: {},
+  level: "error",
+};
+
 function describe(error: unknown): Described {
+  // First: a failed tenant-status lookup is a 500 whatever its cause chain holds (fail closed).
+  if (error instanceof TenantStatusLookupError) return INTERNAL_ERROR;
   if (error instanceof AppError) {
     return {
       status: error.status,
@@ -47,6 +65,16 @@ function describe(error: unknown): Described {
       message: "Request validation failed.",
       details: issueDetails(error),
       level: "debug",
+    };
+  }
+  if (isLockTimeout(error)) {
+    // A lock wait ended at the platform-set lock_timeout: nothing was written, retrying is safe.
+    return {
+      status: 503,
+      code: "SERVICE_BUSY",
+      message: "The service is busy. Please try again.",
+      details: {},
+      level: "error",
     };
   }
   if (isErrorObject(error)) {
@@ -92,13 +120,7 @@ function describe(error: unknown): Described {
       };
     }
   }
-  return {
-    status: 500,
-    code: "INTERNAL_ERROR",
-    message: "An unexpected error occurred.",
-    details: {},
-    level: "error",
-  };
+  return INTERNAL_ERROR;
 }
 
 /**

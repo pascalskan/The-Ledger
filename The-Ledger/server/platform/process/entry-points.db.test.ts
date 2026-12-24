@@ -81,6 +81,14 @@ const records = (output: string) =>
     .filter((line) => line.startsWith("{"))
     .map((line) => JSON.parse(line) as Record<string, any>);
 
+// server/worker.ts with a binding of platform.tenantStatus, for as long as no module registers one.
+const BOUND_WORKER = "server/platform/testing/stub-worker-entry.ts";
+
+function workerUrl(): string {
+  const { worker } = testDatabase();
+  return `postgresql://${worker.user}:${encodeURIComponent(worker.password)}@${worker.host}:${worker.port}/${worker.database}`;
+}
+
 describe("server/index.ts", () => {
   it("starts in frontend-only mode with no configuration, serving /health", async () => {
     const port = await freePort();
@@ -110,11 +118,20 @@ describe("server/worker.ts", () => {
     expect(fatal[0]!.variables).toEqual(["LEDGER_WORKER_DATABASE_URL"]);
   });
 
+  it("exits 1 naming platform.tenantStatus in full mode, while no registered module binds it", async () => {
+    const outcome = await run("server/worker.ts", { NODE_ENV: "development", LEDGER_WORKER_DATABASE_URL: workerUrl() });
+    expect(outcome.exitCode).toBe(1);
+    const fatal = records(outcome.output).filter((l) => l.level === "FATAL");
+    expect(fatal).toHaveLength(1);
+    expect(fatal[0]!.message).toContain('"platform.tenantStatus"');
+    expect(outcome.output).not.toContain('"message":"worker started"');
+  });
+
   it("starts against the test database and logs its instance ID, with the owner's variables scrubbed", async () => {
     const { worker, migration } = testDatabase();
     const url = `postgresql://${worker.user}:${encodeURIComponent(worker.password)}@${worker.host}:${worker.port}/${worker.database}`;
     const outcome = await run(
-      "server/worker.ts",
+      BOUND_WORKER,
       {
         NODE_ENV: "development",
         LEDGER_WORKER_DATABASE_URL: url,
@@ -141,7 +158,7 @@ describe("graceful shutdown of the real worker file", () => {
     async () => {
       const { worker } = testDatabase();
       const url = `postgresql://${worker.user}:${encodeURIComponent(worker.password)}@${worker.host}:${worker.port}/${worker.database}`;
-      const child = spawn(process.execPath, ["--import", tsxLoader, path.join(root, "server/worker.ts")], {
+      const child = spawn(process.execPath, ["--import", tsxLoader, path.join(root, BOUND_WORKER)], {
         cwd: os.tmpdir(),
         env: { PATH: process.env.PATH ?? "", NODE_ENV: "development", LEDGER_WORKER_DATABASE_URL: url, OUTBOX_POLL_INTERVAL_MS: "100" },
         stdio: ["ignore", "pipe", "pipe"],

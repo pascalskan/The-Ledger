@@ -17,6 +17,7 @@ import {
   type TestPools,
   type UnitOfWork,
 } from "../testing";
+import { stubTenantModule } from "../testing/stub-tenant-module";
 
 // Human-only ports at run time (spec PS-16, G0-47), and a correct wiring (G0-41): the
 // wrapper checks the caller before the implementation runs, adopts the unit for the
@@ -83,7 +84,7 @@ beforeAll(async () => {
     },
   };
   registries = buildRegistries({
-    modules: [capture, beta],
+    modules: [capture, beta, stubTenantModule()],
     process: "api",
     pool: pools.app,
     logger: createLogger({ service: "api", level: "fatal" }),

@@ -14,6 +14,19 @@ import type { UnitOfWork } from "../db/unit-of-work";
 
 export { toCompanyId };
 
+// PA-03: the script configuration loader lives in config/ (rule 13); scripts reach it through here.
+export { loadScriptConfig, type ScriptConfig } from "../config/env";
+export { forgetScriptDatabaseUrl, loadCliEnvironment } from "../config/cli-environment";
+// The wrapper installs these first, with an exit that returns 4 for anything uncaught.
+export { installCrashHandlers, type RegisterCrashHandlers } from "../process/crash-handlers";
+export { createScriptLogger } from "./script-logger";
+export {
+  openScriptRuntime,
+  type OpenScriptRuntimeOptions,
+  type ScriptRuntime,
+  type ScriptUnitOptions,
+} from "./script-runtime";
+
 /**
  * A genuine, frozen context with a `system` actor (no human, no causation), for scripts
  * and the platform: for example the D-15 provisioning script, or a scheduled job.

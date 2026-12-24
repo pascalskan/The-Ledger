@@ -45,6 +45,8 @@ export interface PoolSettings {
 export interface ParseDatabaseUrlOptions {
   /** True when NODE_ENV resolves to production: TLS then fails closed (RB2-03). */
   readonly production?: boolean;
+  /** The same rule whatever NODE_ENV is: operator scripts, run by hand from many places (PA-03). */
+  readonly requireTls?: boolean;
   /** Shown in pg_stat_activity. Default "ledger". */
   readonly applicationName?: string;
 }
@@ -158,8 +160,9 @@ export function inspectDatabaseUrl(
   }
 
   const secure = sslmode === "verify-full" || sslmode === "require";
-  if (options.production === true && !secure && !INTERNAL_HOSTS.has(host.toLowerCase())) {
-    return fail("needs sslmode=verify-full or sslmode=require in production");
+  if (!secure && !INTERNAL_HOSTS.has(host.toLowerCase())) {
+    if (options.requireTls === true) return fail("needs sslmode=verify-full or sslmode=require for a non-local host");
+    if (options.production === true) return fail("needs sslmode=verify-full or sslmode=require in production");
   }
 
   return {

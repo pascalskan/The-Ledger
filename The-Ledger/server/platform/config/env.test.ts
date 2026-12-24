@@ -11,6 +11,7 @@ import {
   loadApiConfig,
   loadDotEnv,
   loadMigrationConfig,
+  loadScriptConfig,
   loadWorkerConfig,
   scanClientEnvFiles,
   scrubOwnerVariables,
@@ -659,6 +660,181 @@ describe("VITEST in a production process (phase-0-fix-3, item 1)", () => {
     expect(() => load({ NODE_ENV: "production", ...base })).not.toThrow();
     // an empty VITEST counts as unset
     expect(() => load({ NODE_ENV: "production", ...base, VITEST: "" })).not.toThrow();
+  });
+});
+
+describe("script configuration (PA-03)", () => {
+  it("reads LEDGER_APP_DATABASE_URL, NODE_ENV and LOG_LEVEL and returns explicit pool settings", () => {
+    const config = loadScriptConfig({ LEDGER_APP_DATABASE_URL: appUrl, NODE_ENV: "development", LOG_LEVEL: "debug" }, options());
+    expect(config).toMatchObject({ nodeEnv: "development", logLevel: "debug" });
+    expect(config.database).toMatchObject({ host: "127.0.0.1", port: 55432, user: "ledger_app", database: "ledger_test", application_name: "ledger-script" });
+    expect(config.database).not.toHaveProperty("connectionString");
+    expect(Object.isFrozen(config)).toBe(true);
+  });
+
+  it("a missing URL names the variable and falls back to nothing", () => {
+    const error = configError(() => loadScriptConfig({ NODE_ENV: "development", LEDGER_WORKER_DATABASE_URL: workerUrl, LEDGER_MIGRATION_DATABASE_URL: "postgresql://postgres:pw@127.0.0.1:55432/ledger_dev", DATABASE_URL: appUrl }, options()));
+    expect(error.variables).toEqual(["LEDGER_APP_DATABASE_URL"]);
+    expect(error.issues).toEqual([{ variable: "LEDGER_APP_DATABASE_URL", problem: "missing" }]);
+  });
+
+  it("ignores the owner, worker, API and PG variables, and malformed values of them", () => {
+    const base = { LEDGER_APP_DATABASE_URL: appUrl, NODE_ENV: "development" };
+    const noise = {
+      LEDGER_WORKER_DATABASE_URL: "not a url",
+      LEDGER_MIGRATION_DATABASE_URL: "not a url either",
+      DATABASE_URL: "nope",
+      PGHOST: "elsewhere",
+      PORT: "banana",
+      JWT_PRIVATE_KEY: "x",
+      PORTAL_JWT_SECRET: "x",
+      OUTBOX_MAX_ATTEMPTS: "0",
+      TENANT_STATUS_CACHE_MS: "banana",
+      API_LOCK_TIMEOUT_MS: "banana",
+      VITE_SECRET_TOKEN: "x",
+    };
+    expect(loadScriptConfig({ ...base, ...noise }, options())).toEqual(loadScriptConfig(base, options()));
+  });
+
+  it("refuses PGOPTIONS, as every loader does: the driver reads it at connect time", () => {
+    const error = configError(() => loadScriptConfig({ LEDGER_APP_DATABASE_URL: appUrl, PGOPTIONS: "-c role=postgres" }, options()));
+    expect(error.issues).toEqual([{ variable: "PGOPTIONS", problem: "must not be set" }]);
+  });
+
+  it("refuses an incomplete or invalid URL by naming the variable, never the value", () => {
+    for (const bad of ["postgresql://ledger_app@h/db", "not a url", "mysql://u:p@h/db"]) {
+      const error = configError(() => loadScriptConfig({ LEDGER_APP_DATABASE_URL: bad }, options()));
+      expect(error.variables).toEqual(["LEDGER_APP_DATABASE_URL"]);
+      expect(JSON.stringify([error.message, error.issues])).not.toContain(bad);
+    }
+  });
+
+  it("validates LOG_LEVEL and NODE_ENV like the other loaders", () => {
+    expect(configError(() => loadScriptConfig({ LEDGER_APP_DATABASE_URL: appUrl, LOG_LEVEL: "loud" }, options())).variables).toEqual(["LOG_LEVEL"]);
+    expect(configError(() => loadScriptConfig({ LEDGER_APP_DATABASE_URL: appUrl, NODE_ENV: "staging" }, options())).variables).toEqual(["NODE_ENV"]);
+  });
+
+  it("refuses VITEST in production, naming it, and accepts it in development and test", () => {
+    const env = { LEDGER_APP_DATABASE_URL: appUrl };
+    for (const vitest of ["1", "true", "0"]) {
+      expect(configError(() => loadScriptConfig({ ...env, NODE_ENV: "production", VITEST: vitest }, options())).issues).toContainEqual({ variable: "VITEST", problem: "must not be set in production" });
+    }
+    expect(() => loadScriptConfig({ ...env, NODE_ENV: "development", VITEST: "1" }, options())).not.toThrow();
+    expect(() => loadScriptConfig({ ...env, NODE_ENV: "test", VITEST: "1" }, options())).not.toThrow();
+    expect(() => loadScriptConfig({ ...env, NODE_ENV: "production" }, options())).not.toThrow();
+  });
+
+  describe("TLS for non-local hosts, whatever NODE_ENV is (G1-55 e)", () => {
+    const load = (host: string, query: string, nodeEnv: string) =>
+      loadScriptConfig({ NODE_ENV: nodeEnv, LEDGER_APP_DATABASE_URL: `postgresql://u:p@${host}:5432/db${query}` }, options());
+    const envs = ["development", "test", "production"];
+
+    it.each(["localhost", "127.0.0.1", "[::1]", "helium", "HELIUM"])("%s needs no sslmode", (host) => {
+      for (const nodeEnv of envs) expect(() => load(host, "", nodeEnv), nodeEnv).not.toThrow();
+    });
+
+    it.each(["", "?sslmode=disable", "?sslmode=allow", "?sslmode=prefer", "?sslmode=verify-ca", "?sslmode=no-verify"])(
+      "a non-local host with %j is refused in every NODE_ENV",
+      (query) => {
+        for (const nodeEnv of envs) {
+          const error = configError(() => load("db.example.com", query, nodeEnv));
+          expect(error.issues, nodeEnv).toEqual([
+            { variable: "LEDGER_APP_DATABASE_URL", problem: "needs sslmode=verify-full or sslmode=require for a non-local host" },
+          ]);
+        }
+      },
+    );
+
+    it.each(["require", "verify-full"])("a non-local host with sslmode=%s is accepted, with certificate checking", (mode) => {
+      for (const nodeEnv of envs) {
+        expect(load("db.example.com", `?sslmode=${mode}`, nodeEnv).database.ssl).toEqual({ rejectUnauthorized: true, servername: "db.example.com" });
+      }
+    });
+
+    it("a look-alike of a local host is not local", () => {
+      for (const host of ["localhost.example.com", "127.0.0.2", "helium.example.com"]) {
+        expect(configError(() => load(host, "", "development")).variables).toEqual(["LEDGER_APP_DATABASE_URL"]);
+      }
+    });
+
+    it("the API's own production-only rule is unchanged", () => {
+      expect(() => loadWorkerConfig({ NODE_ENV: "development", LEDGER_WORKER_DATABASE_URL: "postgresql://u:p@db.example.com/db" }, options())).not.toThrow();
+    });
+  });
+
+  it("is re-exported through system/ for scripts", async () => {
+    const system = await import("../system");
+    expect(system.loadScriptConfig).toBe(loadScriptConfig);
+  });
+});
+
+describe("TENANT_STATUS_CACHE_MS (PA-05; G1-36 d)", () => {
+  const api = (extra: Record<string, string | undefined>) => ({ NODE_ENV: "development", ...extra });
+
+  it("absent and empty mean 5000, in both API modes", () => {
+    expect(loadApiConfig(api({}), options()).tenantStatusCacheMs).toBe(5000);
+    expect(loadApiConfig(api({ TENANT_STATUS_CACHE_MS: "" }), options()).tenantStatusCacheMs).toBe(5000);
+    expect(loadApiConfig(api({ TENANT_STATUS_CACHE_MS: "   " }), options()).tenantStatusCacheMs).toBe(5000);
+    const full = loadApiConfig({ NODE_ENV: "production", ...backend() }, options());
+    expect(full.mode).toBe("full");
+    expect(full.tenantStatusCacheMs).toBe(5000);
+  });
+
+  it.each([["0", 0], ["1", 1], ["250", 250], ["5000", 5000], ["60000", 60000]])("accepts %s", (text, expected) => {
+    expect(loadApiConfig(api({ TENANT_STATUS_CACHE_MS: text }), options()).tenantStatusCacheMs).toBe(expected);
+    expect(loadApiConfig({ NODE_ENV: "production", ...backend({ TENANT_STATUS_CACHE_MS: text }) }, options()).tenantStatusCacheMs).toBe(expected);
+  });
+
+  it.each(["abc", "-1", "60001", "1.5", "1e3", "0x10", "+5", "05", "5 5", "100000", "NaN", "Infinity"])(
+    "refuses %j with a ConfigError naming the variable, never the value",
+    (bad) => {
+      const error = configError(() => loadApiConfig(api({ TENANT_STATUS_CACHE_MS: bad }), options()));
+      expect(error.issues).toEqual([{ variable: "TENANT_STATUS_CACHE_MS", problem: "must be an integer from 0 to 60000" }]);
+      expect(JSON.stringify([error.message, error.issues])).not.toContain(`"${bad}"`);
+    },
+  );
+
+  it("the worker and script loaders ignore it, even when it is invalid", () => {
+    const worker = { LEDGER_WORKER_DATABASE_URL: workerUrl, NODE_ENV: "development" };
+    const script = { LEDGER_APP_DATABASE_URL: appUrl, NODE_ENV: "development" };
+    for (const value of ["abc", "-1", "60001", "123"]) {
+      expect(loadWorkerConfig({ ...worker, TENANT_STATUS_CACHE_MS: value }, options())).toEqual(loadWorkerConfig(worker, options()));
+      expect(loadScriptConfig({ ...script, TENANT_STATUS_CACHE_MS: value }, options())).toEqual(loadScriptConfig(script, options()));
+    }
+    expect(loadWorkerConfig(worker, options())).not.toHaveProperty("tenantStatusCacheMs");
+    expect(loadScriptConfig(script, options())).not.toHaveProperty("tenantStatusCacheMs");
+  });
+});
+
+describe("API_LOCK_TIMEOUT_MS (PA-07; G1-78 c)", () => {
+  const api = (extra: Record<string, string | undefined>) => ({ NODE_ENV: "development", ...extra });
+
+  it("absent and empty mean 5000, in both API modes", () => {
+    expect(loadApiConfig(api({}), options()).apiLockTimeoutMs).toBe(5000);
+    expect(loadApiConfig(api({ API_LOCK_TIMEOUT_MS: "" }), options()).apiLockTimeoutMs).toBe(5000);
+    expect(loadApiConfig({ NODE_ENV: "production", ...backend() }, options()).apiLockTimeoutMs).toBe(5000);
+  });
+
+  it.each([["1", 1], ["750", 750], ["5000", 5000], ["60000", 60000]])("accepts %s", (text, expected) => {
+    expect(loadApiConfig(api({ API_LOCK_TIMEOUT_MS: text }), options()).apiLockTimeoutMs).toBe(expected);
+  });
+
+  it.each(["abc", "0", "-1", "60001", "1.5", "1e3", "0x10", "+5", "05000", " 5000", "5000 ", "5000abc", "   ", "100000"])(
+    "refuses %j with a ConfigError naming the variable, never the value",
+    (bad) => {
+      const error = configError(() => loadApiConfig(api({ API_LOCK_TIMEOUT_MS: bad }), options()));
+      expect(error.issues).toEqual([{ variable: "API_LOCK_TIMEOUT_MS", problem: "must be an integer from 1 to 60000" }]);
+      expect(JSON.stringify([error.message, error.issues])).not.toContain(`"${bad}"`);
+    },
+  );
+
+  it("the worker and script loaders ignore it, even when invalid", () => {
+    const worker = { LEDGER_WORKER_DATABASE_URL: workerUrl, NODE_ENV: "development" };
+    const script = { LEDGER_APP_DATABASE_URL: appUrl, NODE_ENV: "development" };
+    for (const value of ["abc", "0", "1234"]) {
+      expect(loadWorkerConfig({ ...worker, API_LOCK_TIMEOUT_MS: value }, options())).toEqual(loadWorkerConfig(worker, options()));
+      expect(loadScriptConfig({ ...script, API_LOCK_TIMEOUT_MS: value }, options())).toEqual(loadScriptConfig(script, options()));
+    }
   });
 });
 

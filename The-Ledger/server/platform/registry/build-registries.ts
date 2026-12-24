@@ -15,6 +15,8 @@ import {
   type RegisteredSubscriber,
   type SubscriberRegistry,
 } from "../events/subscriber-registry";
+import { createTenantStatusLookup } from "../tenant-status/tenant-status-lookup";
+import { PLATFORM_REQUIRER, tenantStatusPort, type TenantStatusPort } from "./platform-ports";
 import { wrapPortImplementation, type PortBinding, type PortToken, type Ports } from "./ports";
 import { RegistryError } from "./registry-error";
 import type { Method, ModuleDeps, ModuleRegistration } from "./types";
@@ -26,7 +28,11 @@ import type { Method, ModuleDeps, ModuleRegistration } from "./types";
 // the API builds routers and public routes (never `subscribers`), the worker builds
 // subscribers (never routers) and its `deps.ports` refuses human-only ports.
 
-export type ProcessKind = "api" | "worker";
+// 'script' (PA-03, Phase 1 section 5.7) is an operator script serving a few modules: catalogue,
+// namespace, public-route and port-token-uniqueness checks and the runner only. It skips the
+// "required port has no provider" and "provided but not required" checks, creates and wires no port
+// implementation and calls no router, public-route or subscriber factory.
+export type ProcessKind = "api" | "worker" | "script";
 
 export interface BuildRegistriesOptions {
   readonly modules: readonly ModuleRegistration[];
@@ -35,6 +41,8 @@ export interface BuildRegistriesOptions {
   readonly pool: DbPool;
   readonly logger: Logger;
   readonly nodeEnv: NodeEnv;
+  /** PA-07: the lock timeout every unit of the built runner carries. The API passes it; nothing else does. */
+  readonly defaultLockTimeoutMs?: number;
   /** Default: the real process environment. Injectable so the Vitest-only rule can be tested. */
   readonly env?: Env;
 }
@@ -53,6 +61,14 @@ export interface BuiltPublicRoute {
   readonly handler: RequestHandler;
 }
 
+export interface PlatformPorts {
+  /**
+   * The bound `platform.tenantStatus` implementation in the api and worker kinds, where building the
+   * registries refuses an unbound port. Throws RegistryError in a script runtime, which wires none.
+   */
+  tenantStatus(): TenantStatusPort;
+}
+
 export interface Registries {
   readonly process: ProcessKind;
   /** The process's single unit of work runner, carrying the catalogues. Install it once with `installDefaultRunner`. */
@@ -65,6 +81,8 @@ export interface Registries {
   readonly publicRoutes: readonly BuiltPublicRoute[];
   /** Worker process only (empty in the API). */
   readonly subscribers: SubscriberRegistry;
+  /** Platform-only: the implementations of the ports the platform itself requires. */
+  readonly platformPorts: PlatformPorts;
 }
 
 const MODULE_NAME = /^[a-z][a-z_]{1,49}$/;
@@ -83,6 +101,10 @@ function checkModuleNames(modules: readonly ModuleRegistration[]): void {
   for (const { name } of modules) {
     if (typeof name !== "string" || !MODULE_NAME.test(name)) {
       throw new RegistryError(`Module name "${String(name)}" must be a lower-case schema name such as review_centre`);
+    }
+    // The platform records itself as a port requirer under this name; a module must not share it.
+    if (name === PLATFORM_REQUIRER) {
+      throw new RegistryError(`Module name "${PLATFORM_REQUIRER}" is reserved for the platform`);
     }
     if (seen.has(name)) throw new RegistryError(`Module "${name}" is registered more than once`);
     seen.add(name);
@@ -171,7 +193,7 @@ interface PortPlan {
   readonly provided: Map<string, { binding: PortBinding<unknown>; module: string }>;
 }
 
-function planPorts(modules: readonly ModuleRegistration[]): PortPlan {
+function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolean): PortPlan {
   const tokens = new Map<string, PortToken<unknown>>();
   const remember = (token: PortToken<unknown>) => {
     const known = tokens.get(token.name);
@@ -203,6 +225,14 @@ function planPorts(modules: readonly ModuleRegistration[]): PortPlan {
       provided.set(binding.token.name, { binding, module: module.name });
     }
   }
+  // The platform requires its own ports in the api and worker: unbound is refused like any other port.
+  if (requireWiring) {
+    remember(tenantStatusPort);
+    const entry = required.get(tenantStatusPort.name) ?? { token: tenantStatusPort, modules: [] };
+    entry.modules.push(PLATFORM_REQUIRER);
+    required.set(tenantStatusPort.name, entry);
+  }
+  if (!requireWiring) return { required, provided };
   for (const [name, { modules: requirers }] of required) {
     if (!provided.has(name)) {
       throw new RegistryError(`The port "${name}" is required by "${requirers.join('", "')}" but no module provides it`);
@@ -227,14 +257,34 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
   const catalogues = buildCatalogues(modules);
   checkNamespaces(modules, isVitest(options.env));
   checkPublicRoutes(modules);
-  const plan = planPorts(modules);
+  const plan = planPorts(modules, options.process !== "script");
 
   const runner = createUnitOfWorkRunner({
     pool,
     auditCatalogue: catalogues.audit,
     eventCatalogue: catalogues.event,
     logger,
+    ...(options.defaultLockTimeoutMs === undefined ? {} : { defaultLockTimeoutMs: options.defaultLockTimeoutMs }),
   });
+
+  if (options.process === "script") {
+    // No deps are built and no factory is called, so no module code holds a Ports object.
+    return Object.freeze({
+      process: options.process,
+      runner,
+      auditCatalogue: catalogues.audit,
+      eventCatalogue: catalogues.event,
+      apiRouters: Object.freeze([]),
+      portalRouters: Object.freeze([]),
+      publicRoutes: Object.freeze([]),
+      subscribers: createSubscriberRegistry([], catalogues.event),
+      platformPorts: Object.freeze({
+        tenantStatus(): TenantStatusPort {
+          throw new RegistryError("A script runtime wires no port implementation: platform ports are not available");
+        },
+      }),
+    });
+  }
 
   let phase: Phase = "create";
   const implementations = new Map<string, unknown>();
@@ -336,6 +386,9 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
     phase = "sealed";
   }
 
+  const platformPorts: PlatformPorts = Object.freeze({
+    tenantStatus: () => implementations.get(tenantStatusPort.name) as TenantStatusPort,
+  });
   return Object.freeze({
     process: options.process,
     runner,
@@ -344,6 +397,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
     apiRouters: Object.freeze(apiRouters),
     portalRouters: Object.freeze(portalRouters),
     publicRoutes: Object.freeze(publicRoutes),
-    subscribers: createSubscriberRegistry(subscribers, catalogues.event),
+    subscribers: createSubscriberRegistry(subscribers, catalogues.event, createTenantStatusLookup({ runner, platformPorts })),
+    platformPorts,
   });
 }

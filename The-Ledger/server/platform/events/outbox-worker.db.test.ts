@@ -21,6 +21,8 @@ import {
   type TestPools,
   type UnitOfWork,
 } from "../testing";
+import { FAST_OUTBOX, outboxRows } from "../testing/outbox-rows";
+import { stubTenantModule } from "../testing/stub-tenant-module";
 import type { OutboxSettings } from "../config";
 
 // The outbox worker (PS-17 to PS-20) against the local mirror's test database. The full
@@ -36,6 +38,7 @@ const calls: { subscriber: string; eventId: string; companyId: string; actorRole
 const subscribe = (name: string, eventTypes: string[]) => ({
   name,
   eventTypes,
+  tenantStatusPolicy: "any" as const,
   async handle(event: EventEnvelope, uow: UnitOfWork) {
     calls.push({ subscriber: name, eventId: event.eventId, companyId: uow.context.companyId, actorRole: uow.context.actor.kind });
     await (behaviour[name] ?? (async () => undefined))(event, uow);
@@ -62,7 +65,8 @@ const loggedLines: string[] = [];
 const logger = createLogger({ service: "worker", level: "debug", destination: { write: (c: string) => void loggedLines.push(c) } });
 const records = () => loggedLines.map((l) => JSON.parse(l) as Record<string, any>);
 
-const fast: OutboxSettings = { maxAttempts: 5, baseBackoffMs: 20, pollIntervalMs: 20, batchSize: 10, staleLockMs: 300000 };
+const fast = FAST_OUTBOX;
+const { rowOf, makeDue } = outboxRows(() => pools);
 
 beforeAll(async () => {
   pools = createTestPools();
@@ -73,7 +77,7 @@ beforeAll(async () => {
     await client.query("GRANT USAGE ON SCHEMA uow_probe TO ledger_runtime");
     await client.query("GRANT SELECT, INSERT ON uow_probe.probe_state, uow_probe.subscriber_effects TO ledger_runtime");
   });
-  registries = buildRegistries({ modules: [alpha], process: "worker", pool: pools.worker, logger, nodeEnv: "test" });
+  registries = buildRegistries({ modules: [alpha, stubTenantModule()], process: "worker", pool: pools.worker, logger, nodeEnv: "test" });
 });
 afterAll(async () => {
   await pools.end();
@@ -124,15 +128,10 @@ async function commitEvent(options: { companyId?: string; type?: string; payload
   );
 }
 
-const rowOf = async (eventId: string) =>
-  pools.owner.withClient(async (c) => (await c.query("SELECT * FROM intelligence.event_outbox WHERE event_id = $1", [eventId])).rows[0]);
 const logRows = async (eventId: string) =>
   pools.owner.withClient(async (c) => (await c.query("SELECT * FROM intelligence.event_log WHERE event_id = $1", [eventId])).rows);
 const setRow = (eventId: string, assignments: string) =>
   pools.owner.withClient((c) => c.query(`UPDATE intelligence.event_outbox SET ${assignments} WHERE event_id = $1`, [eventId]));
-/** Makes a row waiting for its backoff due now, instead of sleeping until it is. */
-const makeDue = (eventId: string) => setRow(eventId, "next_attempt_at = now() - interval '1 second'");
-
 describe("delivery (PS-18)", () => {
   it("(G0-11) calls each subscriber once with the documented envelope, then writes the event log and marks delivered", async () => {
     const jobId = randomUUID();
