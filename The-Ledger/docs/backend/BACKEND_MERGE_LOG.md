@@ -178,6 +178,7 @@ Branch: agent/backend-architect/phase-0-amend-2   (from backend @ 877fc8d)
 Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
+| 1 | 9ca99fa | docs(backend): align Phase 0 error table with Phase 1 job A | Accepted; one follow-up commit asked | v0.7.2: §6.3 gains SERVICE_BUSY, TENANT_SUSPENDED and TENANT_TERMINATED; §4.6 gains both variables. PM checked wording against the code. Review question 1: PS-07's table and §4.7's class list still describe the old behaviour, and is anything else in the file now false? |
 
 ### phase-1-policy — backend-test-engineer — Merged (in job A)
 
