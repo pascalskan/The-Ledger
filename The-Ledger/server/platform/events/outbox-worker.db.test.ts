@@ -37,6 +37,7 @@ const calls: { subscriber: string; eventId: string; companyId: string; actorRole
 const subscribe = (name: string, eventTypes: string[]) => ({
   name,
   eventTypes,
+  tenantStatusPolicy: "any" as const,
   async handle(event: EventEnvelope, uow: UnitOfWork) {
     calls.push({ subscriber: name, eventId: event.eventId, companyId: uow.context.companyId, actorRole: uow.context.actor.kind });
     await (behaviour[name] ?? (async () => undefined))(event, uow);

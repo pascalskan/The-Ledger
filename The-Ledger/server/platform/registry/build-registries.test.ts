@@ -76,7 +76,7 @@ describe("an empty or correct registration", () => {
       apiRouters: { "/__alpha": () => router() },
       portalRouters: { "/__alpha": () => router() },
       publicRoutes: [{ surface: "api", method: "POST", path: "/__alpha/login", handler: () => (_req, res) => void res.end() }],
-      subscribers: () => [{ name: "alpha.reactor", eventTypes: ["AlphaRecorded"], handle: async () => undefined }],
+      subscribers: () => [{ name: "alpha.reactor", eventTypes: ["AlphaRecorded"], tenantStatusPolicy: "active_only", handle: async () => undefined }],
     });
     const api = build([module], "api");
     expect(api.apiRouters.map((r) => r.namespace)).toEqual(["/__alpha"]);
@@ -234,7 +234,7 @@ describe("namespaces and public routes (G0-41 j to m)", () => {
 describe("subscribers (PS-15, G0-41 a, b, n)", () => {
   const handle = async () => undefined;
   const withSubscribers = (...subscribers: { name: string; eventTypes: string[] }[]) =>
-    alpha({ subscribers: () => subscribers.map((s) => ({ ...s, handle })) });
+    alpha({ subscribers: () => subscribers.map((s) => ({ ...s, tenantStatusPolicy: "any", handle })) });
 
   it("(a) two subscribers with the same name, within or across modules", () => {
     expectRegistryError(
@@ -250,7 +250,7 @@ describe("subscribers (PS-15, G0-41 a, b, n)", () => {
         build(
           [
             withSubscribers({ name: "alpha.x", eventTypes: ["AlphaRecorded"] }),
-            beta({ subscribers: () => [{ name: "alpha.x", eventTypes: ["AlphaRecorded"], handle }] }),
+            beta({ subscribers: () => [{ name: "alpha.x", eventTypes: ["AlphaRecorded"], tenantStatusPolicy: "any", handle }] }),
           ],
           "worker",
         ),
@@ -299,7 +299,7 @@ describe("subscribers (PS-15, G0-41 a, b, n)", () => {
           { name: "alpha.first", eventTypes: ["AlphaRecorded"] },
           { name: "alpha.second", eventTypes: ["AlphaRecorded"] },
         ),
-        beta({ subscribers: () => [{ name: "beta.third", eventTypes: ["AlphaRecorded"], handle }] }),
+        beta({ subscribers: () => [{ name: "beta.third", eventTypes: ["AlphaRecorded"], tenantStatusPolicy: "active_only", handle }] }),
       ],
       "worker",
     );
@@ -402,7 +402,7 @@ describe("ports (PS-16, G0-41 c to h, p)", () => {
       requiresPorts: [secret],
       subscribers: (deps) => {
         deps.ports.get(secret);
-        return [{ name: "alpha.x", eventTypes: ["AlphaRecorded"], handle: async () => undefined }];
+        return [{ name: "alpha.x", eventTypes: ["AlphaRecorded"], tenantStatusPolicy: "any", handle: async () => undefined }];
       },
     });
     expectRegistryError(() => build([subscriber, humanProvider], "worker"), '"alpha.secret"', "human-only", "worker");

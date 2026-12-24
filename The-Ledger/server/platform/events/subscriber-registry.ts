@@ -24,6 +24,12 @@ export interface Subscriber {
   /** Unique, `<module>.<purpose>`, for example `identity.createInitialCeo`. */
   name: string;
   eventTypes: readonly string[];
+  /**
+   * Required, with no default (PA-06, Phase 1 section 5.8). `active_only`: not to be called for a
+   * suspended or terminated tenant. `any`: called whatever the tenant's status, for subscribers whose
+   * job is to act on a lifecycle event or on an inactive tenant.
+   */
+  tenantStatusPolicy: "active_only" | "any";
   /** Must be idempotent: delivery is at least once (spec §4.5). */
   handle(event: EventEnvelope, uow: UnitOfWork): Promise<void>;
 }
@@ -45,8 +51,8 @@ const EVENT_TYPE = /^[A-Z][A-Za-z0-9]{2,99}$/;
 
 /**
  * Builds the registry, checking at start-up (never at run time): unique subscriber names
- * matching the pattern; at least one event type each, in PascalCase, none listed twice; and
- * every subscribed event type registered in the event catalogue. Immutable afterwards.
+ * matching the pattern; a `tenantStatusPolicy` of `active_only` or `any`; at least one event
+ * type each, in PascalCase, none listed twice; and every subscribed event type registered in the event catalogue. Immutable afterwards.
  */
 export function createSubscriberRegistry(
   registered: readonly RegisteredSubscriber[],
@@ -66,6 +72,11 @@ export function createSubscriberRegistry(
       throw new RegistryError(`Subscriber name "${name}" is registered more than once`);
     }
     names.add(name);
+
+    const { tenantStatusPolicy } = entry.subscriber;
+    if (tenantStatusPolicy !== "active_only" && tenantStatusPolicy !== "any") {
+      throw new RegistryError(`Subscriber "${name}" must declare tenantStatusPolicy as "active_only" or "any"`);
+    }
 
     if (!Array.isArray(eventTypes) || eventTypes.length === 0) {
       throw new RegistryError(`Subscriber "${name}" lists no event types`);
