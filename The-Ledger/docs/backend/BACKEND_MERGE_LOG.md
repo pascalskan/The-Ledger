@@ -20,7 +20,7 @@ Only the PM edits this file.
 |---|---|---|---|---|---|
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
 | phase-0-platform | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0 | Merged | 03af379 |
-| phase-0-amend-2 | 0 Infrastructure | backend-architect | agent/backend-architect/phase-0-amend-2 | Open | — |
+| phase-0-amend-2 | 0 Infrastructure | backend-architect | agent/backend-architect/phase-0-amend-2 | Merged | ea59770 |
 | phase-1-gate | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-gate | Open | — |
 | phase-1-tenant | 1 Tenant | backend-module-engineer | agent/backend-module-engineer/phase-1-tenant | Open | — |
 | phase-1-policy | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-policy | Merged | f1371ee (in job A) |
@@ -170,7 +170,7 @@ Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
 
-### phase-0-amend-2 — backend-architect — Open
+### phase-0-amend-2 — backend-architect — Merged
 
 Phase: 0 Infrastructure — §6.3 error table and variable list aligned with Phase 1 job A; no new decision
 Branch: agent/backend-architect/phase-0-amend-2   (from backend @ 877fc8d)
@@ -180,6 +180,9 @@ Commits checked
 |---|---|---|---|---|
 | 1 | 9ca99fa | docs(backend): align Phase 0 error table with Phase 1 job A | Accepted; one follow-up commit asked | v0.7.2: §6.3 gains SERVICE_BUSY, TENANT_SUSPENDED and TENANT_TERMINATED; §4.6 gains both variables. PM checked wording against the code. Review question 1: PS-07's table and §4.7's class list still describe the old behaviour, and is anything else in the file now false? |
 | 2 | a2dddf8 | docs(backend): PS-07 and error classes match Phase 1 job A | Accepted; final round open | Answers round 1: PS-07 rows in the handler's order with the lock-timeout and status-lookup rows; §4.7, §6.3, §4.4 and PS-10 reworded. PM checked each passage against the code. Left as they are, PM agrees: §4.10's Phase 2 obligation, the OQ-12 row. Final round: four error classes outside errors/, and proof that a 503 always means the unit rolled back |
+| 3 | 54b40fe | docs(backend): complete the error class list | Accepted | Four classes outside errors/ explained in §4.7; small clarity fixes. The SERVICE_BUSY promise is confirmed from the code: a failed append or record poisons the unit, which then always rolls back, even if the module catches the error (PM checked unit-of-work.ts, unit-state.ts, client.ts, audit-writer.ts) |
+
+Merged as ea59770 after three rounds. Docs only; no tests run.
 
 ### phase-1-policy — backend-test-engineer — Merged (in job A)
 
