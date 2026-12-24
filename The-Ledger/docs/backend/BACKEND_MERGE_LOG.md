@@ -195,6 +195,13 @@ Commits checked
 | A5a | 528250b | platform: required tenantStatusPolicy on subscribers (PA-06) | Accepted; hold for D0b | Required 'active_only' or 'any'; registry refuses a missing or unknown value naming the subscriber; no worker change. PM re-ran unit 868/868 and both type checks: the only errors are in server/tests/ (probe-modules.ts, g0-41-registries.test.ts line 46). db and gate follow D0b |
 | merge D0b | af2f356 | (fast-forward) | Accepted | PM-directed sibling merge; tree identical to the one the PM verified |
 | A5b | eada1bd | platform: worker honours tenantStatusPolicy (PA-06) | Accepted, continue to A6 | Status read in deliver, its own unit, before any subscriber unit; memoised per batch; skipped when no pending active_only subscriber needs it; inactive or missing company = recorded as delivered, not called, INFO rate-limited; a failed read is never a skip (connection-class: released uncounted within the bound; anything else: counted attempt, `any` still runs once). PM read the diff and all of deliver, and re-ran on ledger_pm_test: check clean, unit 871/871, db 264 + 1 skipped, gate 436/436. PM asked for a 57014 worker test in A6. PM runs Playwright on the A6 commit |
+| A6 | 7a94609 | platform: final verification for Phase 1 additions | Accepted as a commit; review rounds open | 57014 worker test; every new export has a spec reference; test helpers shared; tenantStatus() no longer admits undefined; frontend-only start checked by the engineer. PM re-ran on ledger_pm_test: check clean, unit 871/871, db 265 + 1 skipped, gate 436/436. Playwright on this commit is being run by the PM |
+
+Review round 1 — correctness (whole branch diff, PM): three findings sent.
+- R1-1: createApiApp's fallback buildRegistries passes no defaultLockTimeoutMs (startApi does).
+- R1-2: encodeCursor can return a cursor over 1,024 characters, which decodeCursor refuses.
+- R1-3: comment on tenantStatusCacheSchema says a leading space is refused; it is trimmed, as PA-05 allows.
+- For the test engineer (D1/D2): the gate harness's API buildRegistries must pass config.apiLockTimeoutMs, or G1-78 cannot be tested through it.
 
 ### phase-1-amend-1 — backend-architect — Merged (approved by owner)
 
