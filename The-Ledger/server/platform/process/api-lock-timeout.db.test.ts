@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import os from "node:os";
 import { sql } from "drizzle-orm";
 import { Router, type RequestHandler } from "express";
@@ -10,9 +10,10 @@ import type { ModuleDeps, ModuleRegistration } from "../registry/types";
 import { createSystemContext } from "../system";
 import { createTestPools, testDatabase, type TestPools } from "../testing";
 import { stubTenantModule } from "../testing/stub-tenant-module";
+import { testKeyEnv } from "../testing/test-env";
 import { startApi, type RunningApi } from "./start-api";
 
-// PA-07 (A3b2): every unit the API process opens carries the platform's lock timeout, through the
+// PA-07: every unit the API process opens carries the platform's lock timeout, through the
 // module-facing deps.runInTransaction too, which takes no options. G1-78 (b)/(c) with a probe route.
 
 let pools: TestPools;
@@ -39,14 +40,6 @@ const running: RunningApi[] = [];
 afterEach(async () => {
   await Promise.all(running.splice(0).map((api) => api.close()));
 });
-
-const pem = (() => {
-  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-  return {
-    privateKey: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-    publicKey: publicKey.export({ type: "spki", format: "pem" }).toString(),
-  };
-})();
 
 const settings = sql`SELECT current_setting('lock_timeout') AS lock, current_setting('statement_timeout') AS statement`;
 
@@ -82,9 +75,7 @@ async function api(extra: Record<string, string> = {}): Promise<RunningApi> {
       NODE_ENV: "test",
       LEDGER_APP_DATABASE_URL: appUrl,
       LEDGER_WORKER_DATABASE_URL: workerUrl,
-      JWT_PRIVATE_KEY: pem.privateKey,
-      JWT_PUBLIC_KEY: pem.publicKey,
-      PORTAL_JWT_SECRET: randomBytes(48).toString("base64"),
+      ...testKeyEnv(),
       ...extra,
     },
     loadOptions: { appDir: os.tmpdir() },

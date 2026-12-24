@@ -4,7 +4,7 @@ import type { Subscriber } from "../index";
 import { RegistryError } from "../registry/registry-error";
 import { createSubscriberRegistry } from "./subscriber-registry";
 
-// PA-06 (A5a): every subscriber declares tenantStatusPolicy; there is no default (G1-77 c, e).
+// PA-06: every subscriber declares tenantStatusPolicy; there is no default (G1-77 c, e).
 
 const catalogue = buildTypeCatalogue("event type", [{ module: "alpha", types: [{ type: "AlphaRecorded", jobRequired: false }] }]);
 const handle = async () => undefined;

@@ -17,8 +17,10 @@ import {
 import type { OutboxSettings } from "../config";
 import { tenantStatusPort, type TenantStatus } from "../registry/platform-ports";
 import { bind } from "../registry/ports";
+import { createSystemContext } from "../system";
+import { FAST_OUTBOX, outboxRows } from "../testing/outbox-rows";
 
-// PA-06 (A5b), Phase 1 section 5.8 and G1-77: the worker honours tenantStatusPolicy. The status
+// PA-06, Phase 1 section 5.8 and G1-77: the worker honours tenantStatusPolicy. The status
 // port is a probe over this file's own table, so no tenant module is needed.
 
 let pools: TestPools;
@@ -101,14 +103,18 @@ async function company(status: TenantStatus | null): Promise<string> {
 const setStatus = (id: string, status: TenantStatus) =>
   owner("INSERT INTO uow_probe.tenant_status VALUES ($1, $2) ON CONFLICT (company_id) DO UPDATE SET status = $2", [id, status]);
 
-const fast: OutboxSettings = { maxAttempts: 5, baseBackoffMs: 20, pollIntervalMs: 20, batchSize: 10, staleLockMs: 300000 };
+const { rowOf, makeDue } = outboxRows(() => pools);
 
-function makeWorker(settings: Partial<OutboxSettings> = {}, clock?: () => number): OutboxWorker {
+function makeWorker(
+  settings: Partial<OutboxSettings> = {},
+  clock?: () => number,
+  subscribers: Registries["subscribers"] = registries.subscribers,
+): OutboxWorker {
   return createOutboxWorker({
     pool: pools.worker,
     runner: registries.runner,
-    subscribers: registries.subscribers,
-    settings: { ...fast, ...settings },
+    subscribers,
+    settings: { ...FAST_OUTBOX, ...settings },
     logger,
     ...(clock === undefined ? {} : { clock }),
   });
@@ -122,9 +128,6 @@ async function commit(companyId: string, type = "StatusProbed"): Promise<string>
   );
 }
 
-const rowOf = async (eventId: string) => (await owner("SELECT * FROM intelligence.event_outbox WHERE event_id = $1", [eventId])).rows[0];
-const makeDue = (eventId: string) =>
-  owner("UPDATE intelligence.event_outbox SET next_attempt_at = now() - interval '1 second' WHERE event_id = $1", [eventId]);
 const calledFor = (name: string, eventId: string) => calls.filter((c) => c === `${name} ${eventId}`).length;
 const ALL = ["probe.always", "probe.gated", "probe.gatedToo"];
 
@@ -311,6 +314,32 @@ describe("a failed status read is never a skip (G1-77 d, g)", () => {
     await expect(worker.runOnce()).rejects.toThrow();
     // released, not counted: the row keeps its earlier failed attempt
     expect(await rowOf(first)).toMatchObject({ status: "failed", retry_count: 1, locked_by: null, delivered_subscribers: [] });
+  });
+
+  it("a read that times out (57014) is a counted attempt with backoff, never a free release", async () => {
+    const x = await company("active");
+    const eventId = await commit(x);
+    // a real statement under a 50 ms limit, instead of waiting out the lookup's own 2 s
+    const worker = makeWorker({}, undefined, {
+      ...registries.subscribers,
+      readTenantStatus: (companyId) =>
+        registries.runner.run(
+          "probe",
+          createSystemContext(companyId, "platform.tenantStatus"),
+          async (uow) => {
+            await uow.tx.execute(sql`SELECT pg_sleep(2)`);
+            return "active" as const;
+          },
+          { statementTimeoutMs: 50 },
+        ),
+    });
+    await worker.runOnce(); // a free release would reject
+    const row = await rowOf(eventId);
+    expect(row).toMatchObject({ status: "failed", retry_count: 1, locked_by: null, delivered_subscribers: ["probe.always"] });
+    expect(row.next_attempt_at.getTime()).toBeGreaterThan(row.created_at.getTime());
+    expect(row.last_error).toContain("57014");
+    expect(calls).toEqual([`probe.always ${eventId}`]);
+    expect(skipLines()).toEqual([]);
   });
 
   it("(g) a subscriber's own 57P01, after a successful read, is that subscriber's counted failure", async () => {

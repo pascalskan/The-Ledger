@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createScriptLogger, installCrashHandlers } from "./index";
 
-describe("the script logger and crash handlers (A3c)", () => {
+describe("the script logger and crash handlers", () => {
   it("logs as the script service", () => {
     const lines: string[] = [];
     createScriptLogger("info", { write: (chunk: string) => void lines.push(chunk) }).info("hello");

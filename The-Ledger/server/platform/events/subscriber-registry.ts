@@ -59,7 +59,8 @@ const EVENT_TYPE = /^[A-Z][A-Za-z0-9]{2,99}$/;
 /**
  * Builds the registry, checking at start-up (never at run time): unique subscriber names
  * matching the pattern; a `tenantStatusPolicy` of `active_only` or `any`; at least one event
- * type each, in PascalCase, none listed twice; and every subscribed event type registered in the event catalogue. Immutable afterwards.
+ * type each, in PascalCase, none listed twice; and every subscribed event type registered in the
+ * event catalogue. Immutable afterwards.
  */
 export function createSubscriberRegistry(
   registered: readonly RegisteredSubscriber[],

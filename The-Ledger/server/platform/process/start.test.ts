@@ -273,7 +273,7 @@ describe("startWorker", () => {
   });
 });
 
-// PA-02 (A4c), G1-60 at unit level: both processes require platform.tenantStatus in full mode.
+// PA-02, G1-60 at unit level: both processes require platform.tenantStatus in full mode.
 describe.each([
   ["startApi", (options: Parameters<typeof startApi>[0]) => startApi({ ...options, port: 0 })],
   ["startWorker", (options: Parameters<typeof startWorker>[0]) => startWorker({ ...options, handleSignals: false, startLoop: false })],

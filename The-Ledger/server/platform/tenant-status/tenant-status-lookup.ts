@@ -15,8 +15,6 @@ const STATUSES: readonly string[] = ["active", "suspended", "terminated"];
 export function createTenantStatusLookup(registries: Pick<Registries, "runner" | "platformPorts">): TenantStatusLookup {
   return async (companyId) => {
     const port = registries.platformPorts.tenantStatus();
-    // Unbound: the start-up refusal (A4c) makes this unreachable; fail closed all the same.
-    if (port === undefined) throw new Error("No module provides platform.tenantStatus");
     const context = createExecutionContext({
       companyId: toCompanyId(companyId),
       actor: { kind: "system", component: TENANT_STATUS_COMPONENT },

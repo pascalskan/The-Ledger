@@ -12,7 +12,7 @@ import type { ModuleRegistration } from "../registry/types";
 import { createTestPools, resetDefaultRunnerForTests, testDatabase, type TestPools } from "../testing";
 import { createSystemContext, openScriptRuntime, runInTransactionAs, type ScriptRuntime } from "./index";
 
-// PA-03 (A3a): G1-73 at unit level with a FAKE tenant-shaped probe module (the real tenant module
+// PA-03: G1-73 at unit level with a FAKE tenant-shaped probe module (the real tenant module
 // arrives in Phase 1 job B), against the test database as ledger_app.
 
 let pools: TestPools;
@@ -171,7 +171,7 @@ describe("openScriptRuntime (G1-73)", () => {
   });
 });
 
-describe("script context brand (A3b)", () => {
+describe("script context brand", () => {
   it("createContext brands a genuine system context; copies and createSystemContext are not branded", async () => {
     const runtime = await open([probeModule()]);
     const companyId = randomUUID();
@@ -187,7 +187,7 @@ describe("script context brand (A3b)", () => {
   });
 });
 
-describe("unit timeouts (A3b)", () => {
+describe("unit timeouts", () => {
   const settingsOf = async (uow: UnitOfWork) =>
     (await uow.tx.execute(sql`SELECT current_setting('lock_timeout') AS lock, current_setting('statement_timeout') AS statement`)).rows[0];
 

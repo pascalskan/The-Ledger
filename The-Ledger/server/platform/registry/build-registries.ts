@@ -63,11 +63,10 @@ export interface BuiltPublicRoute {
 
 export interface PlatformPorts {
   /**
-   * The bound `platform.tenantStatus` implementation in the api and worker kinds (building the
-   * registries refuses when no module provides it). Throws RegistryError in a script runtime, which
-   * wires no port implementation.
+   * The bound `platform.tenantStatus` implementation in the api and worker kinds, where building the
+   * registries refuses an unbound port. Throws RegistryError in a script runtime, which wires none.
    */
-  tenantStatus(): TenantStatusPort | undefined;
+  tenantStatus(): TenantStatusPort;
 }
 
 export interface Registries {
@@ -280,7 +279,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
       publicRoutes: Object.freeze([]),
       subscribers: createSubscriberRegistry([], catalogues.event),
       platformPorts: Object.freeze({
-        tenantStatus(): TenantStatusPort | undefined {
+        tenantStatus(): TenantStatusPort {
           throw new RegistryError("A script runtime wires no port implementation: platform ports are not available");
         },
       }),
@@ -388,7 +387,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
   }
 
   const platformPorts: PlatformPorts = Object.freeze({
-    tenantStatus: () => implementations.get(tenantStatusPort.name) as TenantStatusPort | undefined,
+    tenantStatus: () => implementations.get(tenantStatusPort.name) as TenantStatusPort,
   });
   return Object.freeze({
     process: options.process,

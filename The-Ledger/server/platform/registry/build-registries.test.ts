@@ -488,8 +488,8 @@ describe("ports (PS-16, G0-41 c to h, p)", () => {
   });
 });
 
-// Phase 1 A4a: the platform's own port (platform.tenantStatus), OQ1-08; G1-73(g).
-describe("platform ports (A4a)", () => {
+// Phase 1: the platform's own port (platform.tenantStatus), OQ1-08; G1-73(g).
+describe("platform ports", () => {
   const status = { getStatus: async () => "active" as const };
   const tenant: ModuleRegistration = { name: "tenant", providesPorts: [bind(tenantStatusPort, () => status)] };
 
@@ -503,7 +503,7 @@ describe("platform ports (A4a)", () => {
   const unbound = (modules: readonly ModuleRegistration[], process: ProcessKind) => () =>
     buildRegistries({ modules, process, pool, logger, nodeEnv: "test" });
 
-  it.each(["api", "worker"] as const)("%s: unbound is refused, naming the port (A4c)", (process) => {
+  it.each(["api", "worker"] as const)("%s: unbound is refused, naming the port", (process) => {
     for (const modules of [[], [alpha()]]) {
       expectRegistryError(unbound(modules, process), 'The port "platform.tenantStatus" is required by "platform"');
     }

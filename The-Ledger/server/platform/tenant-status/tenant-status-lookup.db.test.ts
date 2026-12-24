@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createUnitOfWorkRunner } from "../db/unit-of-work";
 import { createLogger } from "../logging/logger";
 import { buildRegistries } from "../registry/build-registries";
 import { tenantStatusPort, type TenantStatusPort } from "../registry/platform-ports";
@@ -20,18 +19,15 @@ afterAll(async () => {
 });
 
 const logger = createLogger({ service: "api", level: "fatal", destination: { write: () => undefined } });
-const lookupWith = (port: TenantStatusPort | undefined) =>
+const lookupWith = (port: TenantStatusPort) =>
   createTenantStatusLookup(
-    port === undefined
-      ? // start-up refuses this (A4c): the lookup still fails closed on its own
-        { runner: createUnitOfWorkRunner({ pool: pools.app }), platformPorts: { tenantStatus: () => undefined } }
-      : buildRegistries({
-          modules: [{ name: "tenant", providesPorts: [bind(tenantStatusPort, () => port)] }],
-          process: "api",
-          pool: pools.app,
-          logger,
-          nodeEnv: "test",
-        }),
+    buildRegistries({
+      modules: [{ name: "tenant", providesPorts: [bind(tenantStatusPort, () => port)] }],
+      process: "api",
+      pool: pools.app,
+      logger,
+      nodeEnv: "test",
+    }),
   );
 
 describe("the status lookup", () => {
@@ -61,9 +57,8 @@ describe("the status lookup", () => {
     await expect(lookup(randomUUID())).rejects.toMatchObject({ code: "57014" });
   });
 
-  it("returns null for no company, and fails closed on an unknown status or an unbound port", async () => {
+  it("returns null for no company, and fails closed on an unknown status", async () => {
     expect(await lookupWith({ getStatus: async () => null })(randomUUID())).toBeNull();
     await expect(lookupWith({ getStatus: async () => "paused" as never })(randomUUID())).rejects.toThrow("unknown status");
-    await expect(lookupWith(undefined)(randomUUID())).rejects.toThrow("platform.tenantStatus");
   });
 });

@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import os from "node:os";
 import { sql } from "drizzle-orm";
 import { Router } from "express";
@@ -13,8 +13,9 @@ import { bind } from "../registry/ports";
 import type { ModuleRegistration } from "../registry/types";
 import { createSystemContext } from "../system";
 import { createTestPools, testDatabase, type TestPools } from "../testing";
+import { testKeyEnv } from "../testing/test-env";
 
-// PA-02 (A4c) against the database: the real lookup unit fails closed on a lock timeout and on an
+// PA-02 against the database: the real lookup unit fails closed on a lock timeout and on an
 // unreachable database, while a handler's own lock timeout stays a 503.
 
 const LOCK_KEY = 40_2000_55;
@@ -31,14 +32,6 @@ const running: RunningApi[] = [];
 afterEach(async () => {
   await Promise.all(running.splice(0).map((api) => api.close()));
 });
-
-const pem = (() => {
-  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-  return {
-    privateKey: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-    publicKey: publicKey.export({ type: "spki", format: "pem" }).toString(),
-  };
-})();
 
 const blockedQuery = sql`SELECT pg_advisory_xact_lock(${LOCK_KEY})`;
 
@@ -61,9 +54,7 @@ async function api(url: string, port: TenantStatusPort) {
     env: {
       NODE_ENV: "test",
       LEDGER_APP_DATABASE_URL: url,
-      JWT_PRIVATE_KEY: pem.privateKey,
-      JWT_PUBLIC_KEY: pem.publicKey,
-      PORTAL_JWT_SECRET: randomBytes(48).toString("base64"),
+      ...testKeyEnv(),
       API_LOCK_TIMEOUT_MS: "300",
       TENANT_STATUS_CACHE_MS: "5000",
     },

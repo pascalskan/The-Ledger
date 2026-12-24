@@ -663,7 +663,7 @@ describe("VITEST in a production process (phase-0-fix-3, item 1)", () => {
   });
 });
 
-describe("script configuration (PA-03, phase-1 A2a)", () => {
+describe("script configuration (PA-03)", () => {
   it("reads LEDGER_APP_DATABASE_URL, NODE_ENV and LOG_LEVEL and returns explicit pool settings", () => {
     const config = loadScriptConfig({ LEDGER_APP_DATABASE_URL: appUrl, NODE_ENV: "development", LOG_LEVEL: "debug" }, options());
     expect(config).toMatchObject({ nodeEnv: "development", logLevel: "debug" });
@@ -768,7 +768,7 @@ describe("script configuration (PA-03, phase-1 A2a)", () => {
   });
 });
 
-describe("TENANT_STATUS_CACHE_MS (PA-05, phase-1 A2b; G1-36 d)", () => {
+describe("TENANT_STATUS_CACHE_MS (PA-05; G1-36 d)", () => {
   const api = (extra: Record<string, string | undefined>) => ({ NODE_ENV: "development", ...extra });
 
   it("absent and empty mean 5000, in both API modes", () => {

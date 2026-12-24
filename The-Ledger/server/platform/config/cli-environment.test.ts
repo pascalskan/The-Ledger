@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ConfigError } from "../errors/config-error";
 import { CLI_ENVIRONMENT_ALLOWLIST, forgetScriptDatabaseUrl, loadCliEnvironment } from "./cli-environment";
 
-// PA-03 (A3c), Phase 1 sections 5.4 and 5.7; G1-75 at unit level (the real child process is D2).
+// PA-03, Phase 1 sections 5.4 and 5.7; G1-75 at unit level (the real child process is D2).
 
 const appUrl = "postgresql://ledger_app:pw-app@127.0.0.1:55432/ledger_test";
 const options = { appDir: os.tmpdir() };

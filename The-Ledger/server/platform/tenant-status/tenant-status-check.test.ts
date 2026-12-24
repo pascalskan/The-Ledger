@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import os from "node:os";
 import { Router, type RequestHandler } from "express";
 import request from "supertest";
@@ -16,28 +16,19 @@ import { buildRegistries } from "../registry/build-registries";
 import type { TenantStatus } from "../registry/platform-ports";
 import type { ModuleRegistration } from "../registry/types";
 import { stubTenantModule } from "../testing/stub-tenant-module";
+import { testKeyEnv } from "../testing/test-env";
 
 // PA-02, Phase 1 spec section 5.6 (1), (4), (5): the check in PS-10 and PS-11, through createApiApp
 // with a fake port. The unit of work around the lookup is faked too (tenant-status-lookup.db.test.ts
 // and tenant-status-check.db.test.ts cover the real one).
 
 const company = randomUUID();
-const PEM = (() => {
-  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-  return {
-    privateKey: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-    publicKey: publicKey.export({ type: "spki", format: "pem" }).toString(),
-  };
-})();
-
 function load(cacheMs: string): FullApiConfig {
   const config = loadApiConfig(
     {
       NODE_ENV: "development",
       LEDGER_APP_DATABASE_URL: "postgresql://ledger_app:pw@127.0.0.1:55432/ledger_test",
-      JWT_PRIVATE_KEY: PEM.privateKey,
-      JWT_PUBLIC_KEY: PEM.publicKey,
-      PORTAL_JWT_SECRET: randomBytes(48).toString("base64"),
+      ...testKeyEnv(),
       TENANT_STATUS_CACHE_MS: cacheMs,
     },
     { appDir: os.tmpdir() },
