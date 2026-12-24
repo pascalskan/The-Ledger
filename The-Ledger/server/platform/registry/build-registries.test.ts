@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { DbPool } from "../db/client";
 import { createLogger } from "../logging/logger";
 import { buildRegistries, type ProcessKind } from "./build-registries";
+import { tenantStatusPort } from "./platform-ports";
 import { bind, definePort, type PortToken } from "./ports";
 import { RegistryError } from "./registry-error";
 import type { ModuleRegistration } from "./types";
@@ -476,5 +477,38 @@ describe("ports (PS-16, G0-41 c to h, p)", () => {
     expect(() => definePort("a.b", { roles: [] })).toThrow(/no roles/);
     expect(definePort("a.b", { roles: ["ceo"] })).toMatchObject({ humanOnly: true, roles: ["ceo"] });
     expect(definePort("a.b")).toMatchObject({ humanOnly: false });
+  });
+});
+
+// Phase 1 A4a: the platform's own port (platform.tenantStatus), OQ1-08; G1-73(g).
+describe("platform ports (A4a)", () => {
+  const status = { getStatus: async () => "active" as const };
+  const tenant: ModuleRegistration = { name: "tenant", providesPorts: [bind(tenantStatusPort, () => status)] };
+
+  it.each(["api", "worker"] as const)("%s: a provider of platform.tenantStatus is accepted and reached only through platformPorts", (process) => {
+    const registries = build([tenant], process);
+    const port = registries.platformPorts.tenantStatus();
+    expect(port).toBeDefined();
+    expect(typeof port!.getStatus).toBe("function");
+  });
+
+  it.each(["api", "worker"] as const)("%s: unbound is not a start-up error yet, and the accessor returns undefined", (process) => {
+    expect(build([], process).platformPorts.tenantStatus()).toBeUndefined();
+    expect(build([alpha()], process).platformPorts.tenantStatus()).toBeUndefined();
+  });
+
+  it("another module requiring the same token with no provider is still refused, naming the module only", () => {
+    expectRegistryError(() => build([alpha({ requiresPorts: [tenantStatusPort] })]), '"platform.tenantStatus"', '"alpha"');
+  });
+
+  it("a different token under the platform's name is refused", () => {
+    const imposter = definePort<object>("platform.tenantStatus");
+    expectRegistryError(() => build([alpha({ providesPorts: [bind(imposter, () => ({}))] })]), "more than one token");
+  });
+
+  it("(G1-73 g) a script runtime wires none: the accessor throws RegistryError, even with a provider", () => {
+    for (const modules of [[], [tenant]]) {
+      expectRegistryError(() => build(modules, "script").platformPorts.tenantStatus(), "script runtime");
+    }
   });
 });

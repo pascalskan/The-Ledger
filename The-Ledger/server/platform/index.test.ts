@@ -27,6 +27,7 @@ const ALLOWED_VALUES = [
   "isScriptRuntimeContext",
   "parsePageQuery",
   "tenantScope",
+  "tenantStatusPort",
   "tenantValues",
   "tenantWhere",
 ];
@@ -58,6 +59,8 @@ const ALLOWED_TYPES = [
   "RunInTransaction",
   "Subscriber",
   "TenantContext",
+  "TenantStatus",
+  "TenantStatusPort",
   "TenantTable",
   "TypeRegistration",
   "UnitOfWork",

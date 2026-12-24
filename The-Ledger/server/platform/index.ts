@@ -72,6 +72,8 @@ export type {
 } from "./registry/types";
 export type { PortBinding, PortToken, Ports } from "./registry/ports";
 export { bind, definePort } from "./registry/ports";
+export { tenantStatusPort } from "./registry/platform-ports";
+export type { TenantStatus, TenantStatusPort } from "./registry/platform-ports";
 
 // --- logging ----------------------------------------------------------------
 export type { Logger } from "pino";

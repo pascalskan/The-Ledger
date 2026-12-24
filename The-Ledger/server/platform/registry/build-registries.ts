@@ -15,6 +15,7 @@ import {
   type RegisteredSubscriber,
   type SubscriberRegistry,
 } from "../events/subscriber-registry";
+import { PLATFORM_REQUIRER, tenantStatusPort, type TenantStatusPort } from "./platform-ports";
 import { wrapPortImplementation, type PortBinding, type PortToken, type Ports } from "./ports";
 import { RegistryError } from "./registry-error";
 import type { Method, ModuleDeps, ModuleRegistration } from "./types";
@@ -59,6 +60,15 @@ export interface BuiltPublicRoute {
   readonly handler: RequestHandler;
 }
 
+export interface PlatformPorts {
+  /**
+   * The bound `platform.tenantStatus` implementation in the api and worker kinds, or undefined while
+   * no module provides it (the start-up refusal arrives with the middleware). Throws RegistryError in
+   * a script runtime, which wires no port implementation.
+   */
+  tenantStatus(): TenantStatusPort | undefined;
+}
+
 export interface Registries {
   readonly process: ProcessKind;
   /** The process's single unit of work runner, carrying the catalogues. Install it once with `installDefaultRunner`. */
@@ -71,6 +81,8 @@ export interface Registries {
   readonly publicRoutes: readonly BuiltPublicRoute[];
   /** Worker process only (empty in the API). */
   readonly subscribers: SubscriberRegistry;
+  /** Platform-only: the implementations of the ports the platform itself requires. */
+  readonly platformPorts: PlatformPorts;
 }
 
 const MODULE_NAME = /^[a-z][a-z_]{1,49}$/;
@@ -209,10 +221,19 @@ function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolea
       provided.set(binding.token.name, { binding, module: module.name });
     }
   }
+  // The platform requires its own ports in the api and worker. Recorded only for now: nothing is refused
+  // when no module provides one (that arrives with the token middleware).
+  if (requireWiring) {
+    remember(tenantStatusPort);
+    const entry = required.get(tenantStatusPort.name) ?? { token: tenantStatusPort, modules: [] };
+    entry.modules.push(PLATFORM_REQUIRER);
+    required.set(tenantStatusPort.name, entry);
+  }
   if (!requireWiring) return { required, provided };
   for (const [name, { modules: requirers }] of required) {
-    if (!provided.has(name)) {
-      throw new RegistryError(`The port "${name}" is required by "${requirers.join('", "')}" but no module provides it`);
+    const modulesRequiring = requirers.filter((module) => module !== PLATFORM_REQUIRER);
+    if (modulesRequiring.length > 0 && !provided.has(name)) {
+      throw new RegistryError(`The port "${name}" is required by "${modulesRequiring.join('", "')}" but no module provides it`);
     }
   }
   for (const [name, { module }] of provided) {
@@ -255,6 +276,11 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
       portalRouters: Object.freeze([]),
       publicRoutes: Object.freeze([]),
       subscribers: createSubscriberRegistry([], catalogues.event),
+      platformPorts: Object.freeze({
+        tenantStatus(): TenantStatusPort | undefined {
+          throw new RegistryError("A script runtime wires no port implementation: platform ports are not available");
+        },
+      }),
     });
   }
 
@@ -367,5 +393,8 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
     portalRouters: Object.freeze(portalRouters),
     publicRoutes: Object.freeze(publicRoutes),
     subscribers: createSubscriberRegistry(subscribers, catalogues.event),
+    platformPorts: Object.freeze({
+      tenantStatus: () => implementations.get(tenantStatusPort.name) as TenantStatusPort | undefined,
+    }),
   });
 }
