@@ -506,6 +506,12 @@ describe("platform ports (A4a)", () => {
     expectRegistryError(() => build([alpha({ providesPorts: [bind(imposter, () => ({}))] })]), "more than one token");
   });
 
+  it.each(["api", "worker", "script"] as const)("%s: the module name \"platform\" is reserved", (process) => {
+    expectRegistryError(() => build([{ name: "platform" }], process), '"platform" is reserved');
+    // the case the reservation closes: a module of that name with an unprovided required port
+    expectRegistryError(() => build([{ name: "platform", requiresPorts: [ping] }], process), '"platform" is reserved');
+  });
+
   it("(G1-73 g) a script runtime wires none: the accessor throws RegistryError, even with a provider", () => {
     for (const modules of [[], [tenant]]) {
       expectRegistryError(() => build(modules, "script").platformPorts.tenantStatus(), "script runtime");

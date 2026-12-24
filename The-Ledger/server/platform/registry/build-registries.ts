@@ -102,6 +102,10 @@ function checkModuleNames(modules: readonly ModuleRegistration[]): void {
     if (typeof name !== "string" || !MODULE_NAME.test(name)) {
       throw new RegistryError(`Module name "${String(name)}" must be a lower-case schema name such as review_centre`);
     }
+    // The platform records itself as a port requirer under this name; a module must not share it.
+    if (name === PLATFORM_REQUIRER) {
+      throw new RegistryError(`Module name "${PLATFORM_REQUIRER}" is reserved for the platform`);
+    }
     if (seen.has(name)) throw new RegistryError(`Module "${name}" is registered more than once`);
     seen.add(name);
   }
