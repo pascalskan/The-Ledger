@@ -26,7 +26,11 @@ import type { Method, ModuleDeps, ModuleRegistration } from "./types";
 // the API builds routers and public routes (never `subscribers`), the worker builds
 // subscribers (never routers) and its `deps.ports` refuses human-only ports.
 
-export type ProcessKind = "api" | "worker";
+// 'script' (PA-03, Phase 1 section 5.7) is an operator script serving a few modules: catalogue,
+// namespace, public-route and port-token-uniqueness checks and the runner only. It skips the
+// "required port has no provider" and "provided but not required" checks, creates and wires no port
+// implementation and calls no router, public-route or subscriber factory.
+export type ProcessKind = "api" | "worker" | "script";
 
 export interface BuildRegistriesOptions {
   readonly modules: readonly ModuleRegistration[];
@@ -171,7 +175,7 @@ interface PortPlan {
   readonly provided: Map<string, { binding: PortBinding<unknown>; module: string }>;
 }
 
-function planPorts(modules: readonly ModuleRegistration[]): PortPlan {
+function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolean): PortPlan {
   const tokens = new Map<string, PortToken<unknown>>();
   const remember = (token: PortToken<unknown>) => {
     const known = tokens.get(token.name);
@@ -203,6 +207,7 @@ function planPorts(modules: readonly ModuleRegistration[]): PortPlan {
       provided.set(binding.token.name, { binding, module: module.name });
     }
   }
+  if (!requireWiring) return { required, provided };
   for (const [name, { modules: requirers }] of required) {
     if (!provided.has(name)) {
       throw new RegistryError(`The port "${name}" is required by "${requirers.join('", "')}" but no module provides it`);
@@ -227,7 +232,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
   const catalogues = buildCatalogues(modules);
   checkNamespaces(modules, isVitest(options.env));
   checkPublicRoutes(modules);
-  const plan = planPorts(modules);
+  const plan = planPorts(modules, options.process !== "script");
 
   const runner = createUnitOfWorkRunner({
     pool,
@@ -235,6 +240,20 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
     eventCatalogue: catalogues.event,
     logger,
   });
+
+  if (options.process === "script") {
+    // No deps are built and no factory is called, so no module code holds a Ports object.
+    return Object.freeze({
+      process: options.process,
+      runner,
+      auditCatalogue: catalogues.audit,
+      eventCatalogue: catalogues.event,
+      apiRouters: Object.freeze([]),
+      portalRouters: Object.freeze([]),
+      publicRoutes: Object.freeze([]),
+      subscribers: createSubscriberRegistry([], catalogues.event),
+    });
+  }
 
   let phase: Phase = "create";
   const implementations = new Map<string, unknown>();

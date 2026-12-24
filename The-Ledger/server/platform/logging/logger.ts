@@ -15,7 +15,7 @@ export { redactUrlCredentials };
 // or as a format argument (`%o`, `%j`, `%s`), and behind a `toJSON`. Strings that carry URL
 // credentials (`scheme://user:password@host`) lose them in the same pass.
 
-export type Service = "api" | "worker" | "migrate";
+export type Service = "api" | "worker" | "migrate" | "script";
 
 /** Containers deeper than this are replaced, so nothing below the walk is logged unexamined (R3-13). */
 const MAX_WALK_DEPTH = 3;
