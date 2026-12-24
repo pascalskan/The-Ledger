@@ -20,7 +20,7 @@ Only the PM edits this file.
 |---|---|---|---|---|---|
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
 | phase-0-platform | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0 | Merged | 03af379 |
-| phase-1-stub | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-stub | Open | — |
+| phase-1-stub | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-stub | Accepted — travels in job A | — |
 | phase-1-platform | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-platform | Open | — |
 | phase-1-amend-1 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-1 | Merged — approved by owner Dec 12, 2026 | 42f5c51 |
 | phase-0-deps-1 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-deps-1 | Merged | 13e0f07 |
@@ -155,6 +155,7 @@ Branch: agent/backend-test-engineer/phase-1-stub   (from job A's commit A4a, 057
 Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
+| D0a | ccc6f4e | tests: stub platform.tenantStatus binding in the Phase 0 harness | Accepted; job A told to merge it | withPlatformStubs appends gate_tenant_stub (active for any company) only when no module provides the port; two harness smoke tests; no Phase 0 assertion edited. PM read the diff and re-ran on ledger_pm_test: check clean, unit 811/811, db 245 + 1 skipped, gate 436/436 |
 
 ### phase-1-platform — backend-platform-engineer — Open
 
