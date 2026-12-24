@@ -179,6 +179,7 @@ Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
 | 1 | 9ca99fa | docs(backend): align Phase 0 error table with Phase 1 job A | Accepted; one follow-up commit asked | v0.7.2: §6.3 gains SERVICE_BUSY, TENANT_SUSPENDED and TENANT_TERMINATED; §4.6 gains both variables. PM checked wording against the code. Review question 1: PS-07's table and §4.7's class list still describe the old behaviour, and is anything else in the file now false? |
+| 2 | a2dddf8 | docs(backend): PS-07 and error classes match Phase 1 job A | Accepted; final round open | Answers round 1: PS-07 rows in the handler's order with the lock-timeout and status-lookup rows; §4.7, §6.3, §4.4 and PS-10 reworded. PM checked each passage against the code. Left as they are, PM agrees: §4.10's Phase 2 obligation, the OQ-12 row. Final round: four error classes outside errors/, and proof that a 503 always means the unit rolled back |
 
 ### phase-1-policy — backend-test-engineer — Merged (in job A)
 
