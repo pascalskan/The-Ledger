@@ -203,6 +203,12 @@ Review round 1 — correctness (whole branch diff, PM): three findings sent.
 - R1-3: comment on tenantStatusCacheSchema says a leading space is refused; it is trimmed, as PA-05 allows.
 - For the test engineer (D1/D2): the gate harness's API buildRegistries must pass config.apiLockTimeoutMs, or G1-78 cannot be tested through it.
 
+Round 1 closed by c825b09 (three fixes with tests). PM re-ran on ledger_pm_test: check clean, unit 873/873, db 266 + 1 skipped, gate 436/436. Playwright on 7a94609 (frontend-only, 3 workers, separate worktree without .env): 979/979, 0 flaky, 1,439 s; /health reported frontend_only.
+
+Review round 2 — security and doctrine (PM): no defect found. The PM broke 15 protections one at a time in a separate worktree (status decision, fail-closed, cache lifetime, CLI allowlist, TLS rule, unbound port, 55P03 leak, script brand, worker skip and fence, memo, lock-timeout override, zero timeout, cursor keys); the tests caught all 15. One item sent.
+- R2-1: test that a client disconnecting during the status lookup leaves nothing written (expired context), because A4c widened that window.
+- For jobs B and D2: a CLI spawned from Vitest must get an environment without VITEST, or the crash handlers are not installed and the exit-4 case fails for the wrong reason.
+
 ### phase-1-amend-1 — backend-architect — Merged (approved by owner)
 
 Phase: 1 Tenant (spec alignment v0.7 with the owner-approved Phase 0 v0.7)
