@@ -20,6 +20,7 @@ Only the PM edits this file.
 |---|---|---|---|---|---|
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
 | phase-0-platform | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0 | Merged | 03af379 |
+| phase-1-stub | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-stub | Open | — |
 | phase-1-platform | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-platform | Open | — |
 | phase-1-amend-1 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-1 | Merged — approved by owner Dec 12, 2026 | 42f5c51 |
 | phase-0-deps-1 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-deps-1 | Merged | 13e0f07 |
@@ -146,6 +147,15 @@ Commits checked
 npm audit: 22 (1 critical, 14 high, 6 moderate, 1 low) → 6 (0 critical, 2 high, 4 moderate). Remaining: drizzle-kit → @esbuild-kit → esbuild (moderate, dev-only, not in the bundles; the "fix" is a downgrade); zod 3.25.76 and zod-validation-error (high, reach production; fix is the zod 4 major — owner decision, mitigated by the 1 MB body limit and 64 KB JSON caps). PM re-ran the full suite on ledger_pm_test: unit 677/677, db 215 + 1 skipped, gate 434/434. Review (PM, inline): correctness — versions confirmed by npm ls, migrations unchanged; security — advisories cleared, the compat patch reduces leakage; quality — guard test pins the patch. Merged into backend at 13e0f07 (December 5, 2026). G0-02 re-run on the new vite (backend @ feaa384, chromium 1223, frontend-only, /health frontend_only, one WARN): 979/979, 0 failures, 1,521 s — within 15% of the 1,485 s baseline. Passed. - REPLIT GATE PASSED (December 12, 2026), The-Ledger-main Shell driven by the PM through Chrome (owner authorised), backend @ 616bc66 (code identical to the current head; later commits are docs only): temporary detached worktree of origin/backend; npm ci passed Replit's package firewall; throwaway role passwords generated in the Shell (never seen or typed by the PM), cleared afterwards. Results on Replit's ledger_test: unit 29 files 677/677; db 11 files 216/216 — the Linux-only SIGTERM test RAN and passed ("graceful shutdown of the real worker file > SIGTERM: exit code 0, 'worker stopped' logged, and the worker's database connections are closed"); gate 18 files 434/434. Post-run checks: ledger_app / ledger_worker / ledger_runtime have no password; no gate_% roles; no stray server/(index|worker).ts processes; no ledger-gate-* temp dirs; temporary worktree removed; workspace git status clean.
 - PHASE 0 GATE: PASSED on the laptop (G0-01, G0-02, full suite) and on Replit. Remaining to close Phase 0: handoff document, CURRENT_DEVELOPMENT_STATE and CLAUDE.md platform-state update, owner confirmation of Phase 0 v0.7.1.
 
+### phase-1-stub — backend-test-engineer — Open
+
+Phase: 1 Tenant — job D0a (harness stub for platform.tenantStatus)
+Branch: agent/backend-test-engineer/phase-1-stub   (from job A's commit A4a, 057abc5; merged into job A's branch when accepted)
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+
 ### phase-1-platform — backend-platform-engineer — Open
 
 Phase: 1 Tenant — job A (platform additions PA-01 … PA-07)
@@ -163,6 +173,7 @@ Commits checked
 | A3b | fbe2048 | platform: script context brand and lock timeout (PA-03) | Accepted, continue | WeakSet brand (runtime.createContext, isScriptRuntimeContext); lock/statement timeout unit options (safe integer 1–60000, appended after `started`, platform callers only); 5 s script default that cannot be switched off; 55P03 → 503 SERVICE_BUSY, message "The service is busy. Please try again." approved. PM read the diff and re-ran on ledger_pm_test: check clean, unit 762/762, db 241 + 1 skipped, gate 434/434. For the next Phase 0 spec amendment: add SERVICE_BUSY to the §6.3 error table |
 | A3b2 | d9c51c7 | platform: API default lock timeout (PA-07) | Accepted, continue | API_LOCK_TIMEOUT_MS strict parse (untrimmed), 1–60000, default 5000; only startApi supplies it; platform callers may override; module-facing call cannot (G1-78(c) runtime check); held row lock → 503 then 200 (G1-78(b)). PM read the diff and re-ran on ledger_pm_test: check clean, unit 782/782, db 245 + 1 skipped, gate 434/434 |
 | A3c | 6539898 | platform: script TLS rule, CLI environment and root configuration (PA-03) | Accepted, continue to A4a then hold | TLS for every non-local host in any NODE_ENV; loadCliEnvironment keeps exactly the §5.4 allowlist; forgetScriptDatabaseUrl; crash handlers and createScriptLogger exported through system/; `tenant` package.json entry (no placeholder: fails until job B adds server/scripts/tenant.ts); schemaFilter gains 'tenant'. PM read the diff and re-ran on ledger_pm_test: check clean, unit 804/804, db 245 + 1 skipped, gate 434/434. For job B's wrapper, call order: createScriptLogger + installCrashHandlers (exit 4) → loadCliEnvironment (ConfigError: exit 2) → openScriptRuntime → forgetScriptDatabaseUrl |
+| A4a | 057abc5 | platform: tenant-status port token and registry extension (PA-02, OQ1-08) | Accepted; one small fix before A4b | tenantStatusPort exported; platform recorded as a requirer in api and worker; Registries.platformPorts.tenantStatus() returns the wrapped implementation, undefined when unbound, throws RegistryError in script (G1-73(g) closed). PM read the diff and re-ran on ledger_pm_test: check clean, unit 811/811, db 245 + 1 skipped, gate 434/434 with no stub. PM finding: PLATFORM_REQUIRER = "platform" is also a valid module name, so a module called "platform" with an unprovided required port would not be refused — reserve the name |
 
 ### phase-1-amend-1 — backend-architect — Merged (approved by owner)
 
