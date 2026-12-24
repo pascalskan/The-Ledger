@@ -209,6 +209,13 @@ Review round 2 — security and doctrine (PM): no defect found. The PM broke 15 
 - R2-1: test that a client disconnecting during the status lookup leaves nothing written (expired context), because A4c widened that window.
 - For jobs B and D2: a CLI spawned from Vitest must get an environment without VITEST, or the crash handlers are not installed and the exit-4 case fails for the wrong reason.
 
+Round 2 closed by b9068b8 (test only): the late handler's unit is refused with ContextExpiredError, nothing is written; a waiting client writes. PM re-ran on ledger_pm_test: check clean, unit 873/873, db 268 + 1 skipped, gate 436/436. Decision: do not add an early stop before the router; revisit if a handler gains a side effect outside a unit, or if the log noise shows up.
+
+Review round 3 — efficiency and quality (PM): three items sent.
+- R3-1: pin the round trips of the status check by test (miss, hit, lifetime 0).
+- R3-2: redundant guard in error-handler.ts.
+- R3-3: a job name left in a test comment.
+
 ### phase-1-amend-1 — backend-architect — Merged (approved by owner)
 
 Phase: 1 Tenant (spec alignment v0.7 with the owner-approved Phase 0 v0.7)
