@@ -20,9 +20,9 @@ Only the PM edits this file.
 |---|---|---|---|---|---|
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
 | phase-0-platform | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0 | Merged | 03af379 |
-| phase-1-policy | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-policy | Accepted — travels in job A | — |
-| phase-1-stub | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-stub | Accepted — travels in job A | — |
-| phase-1-platform | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-platform | Open | — |
+| phase-1-policy | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-policy | Merged | f1371ee (in job A) |
+| phase-1-stub | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-stub | Merged | f1371ee (in job A) |
+| phase-1-platform | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-platform | Merged | f1371ee |
 | phase-1-amend-1 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-1 | Merged — approved by owner Dec 12, 2026 | 42f5c51 |
 | phase-0-deps-1 | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-deps-1 | Merged | 13e0f07 |
 | phase-0-gate-fix-1 | 0 Infrastructure | backend-test-engineer | agent/backend-test-engineer/phase-0-gate-fix-1 | Merged | 12cd298 |
@@ -148,7 +148,7 @@ Commits checked
 npm audit: 22 (1 critical, 14 high, 6 moderate, 1 low) → 6 (0 critical, 2 high, 4 moderate). Remaining: drizzle-kit → @esbuild-kit → esbuild (moderate, dev-only, not in the bundles; the "fix" is a downgrade); zod 3.25.76 and zod-validation-error (high, reach production; fix is the zod 4 major — owner decision, mitigated by the 1 MB body limit and 64 KB JSON caps). PM re-ran the full suite on ledger_pm_test: unit 677/677, db 215 + 1 skipped, gate 434/434. Review (PM, inline): correctness — versions confirmed by npm ls, migrations unchanged; security — advisories cleared, the compat patch reduces leakage; quality — guard test pins the patch. Merged into backend at 13e0f07 (December 5, 2026). G0-02 re-run on the new vite (backend @ feaa384, chromium 1223, frontend-only, /health frontend_only, one WARN): 979/979, 0 failures, 1,521 s — within 15% of the 1,485 s baseline. Passed. - REPLIT GATE PASSED (December 12, 2026), The-Ledger-main Shell driven by the PM through Chrome (owner authorised), backend @ 616bc66 (code identical to the current head; later commits are docs only): temporary detached worktree of origin/backend; npm ci passed Replit's package firewall; throwaway role passwords generated in the Shell (never seen or typed by the PM), cleared afterwards. Results on Replit's ledger_test: unit 29 files 677/677; db 11 files 216/216 — the Linux-only SIGTERM test RAN and passed ("graceful shutdown of the real worker file > SIGTERM: exit code 0, 'worker stopped' logged, and the worker's database connections are closed"); gate 18 files 434/434. Post-run checks: ledger_app / ledger_worker / ledger_runtime have no password; no gate_% roles; no stray server/(index|worker).ts processes; no ledger-gate-* temp dirs; temporary worktree removed; workspace git status clean.
 - PHASE 0 GATE: PASSED on the laptop (G0-01, G0-02, full suite) and on Replit. Remaining to close Phase 0: handoff document, CURRENT_DEVELOPMENT_STATE and CLAUDE.md platform-state update, owner confirmation of Phase 0 v0.7.1.
 
-### phase-1-policy — backend-test-engineer — Open
+### phase-1-policy — backend-test-engineer — Merged (in job A)
 
 Phase: 1 Tenant — job D0b (tenantStatusPolicy on the Phase 0 probe subscribers)
 Branch: agent/backend-test-engineer/phase-1-policy   (from job A's commit A5a, 528250b; merged into job A's branch when accepted)
@@ -159,7 +159,7 @@ Commits checked
 |---|---|---|---|---|
 | D0b | af2f356 | tests: declare tenantStatusPolicy on the Phase 0 probe subscribers | Accepted; job A told to merge it | 'any' in the probe subscriber factory and the g0-41 `sub` helper; no Phase 0 assertion edited; the engineer checked that every G0-41 refusal still fires for its own reason. PM re-ran on ledger_pm_test (tree includes A5a): check clean, unit 868/868, db 252 + 1 skipped, gate 436/436 |
 
-### phase-1-stub — backend-test-engineer — Open
+### phase-1-stub — backend-test-engineer — Merged (in job A)
 
 Phase: 1 Tenant — job D0a (harness stub for platform.tenantStatus)
 Branch: agent/backend-test-engineer/phase-1-stub   (from job A's commit A4a, 057abc5; merged into job A's branch when accepted)
@@ -169,7 +169,7 @@ Commits checked
 |---|---|---|---|---|
 | D0a | ccc6f4e | tests: stub platform.tenantStatus binding in the Phase 0 harness | Accepted; job A told to merge it | withPlatformStubs appends gate_tenant_stub (active for any company) only when no module provides the port; two harness smoke tests; no Phase 0 assertion edited. PM read the diff and re-ran on ledger_pm_test: check clean, unit 811/811, db 245 + 1 skipped, gate 436/436 |
 
-### phase-1-platform — backend-platform-engineer — Open
+### phase-1-platform — backend-platform-engineer — Merged
 
 Phase: 1 Tenant — job A (platform additions PA-01 … PA-07)
 Branch: agent/backend-platform-engineer/phase-1-platform   (from backend @ 1d978f7, in the platform engineer's fix worktree; .env → ledger_fix_test). Briefed December 12, 2026; Docker engine unresponsive at briefing, so A1–A2b (unit-only) first
@@ -215,6 +215,14 @@ Review round 3 — efficiency and quality (PM): three items sent.
 - R3-1: pin the round trips of the status check by test (miss, hit, lifetime 0).
 - R3-2: redundant guard in error-handler.ts.
 - R3-3: a job name left in a test comment.
+
+Round 3 closed by d31a9e6. The status check costs four round trips on a miss (opening, port query, integrity check, COMMIT), one more for the role check on a new connection, and none on a hit, as §5.6(2) says.
+
+Merged as f1371ee (--no-ff) after three rounds. The merged tree equals d31a9e6 outside docs. PM ran on the merged tree, ledger_pm_test: check clean, unit 873/873, db 270 + 1 skipped, gate 436/436. Bundles built from d31a9e6: both exit 1 with a ConfigError on an emptied environment, with and without VITEST=1; no test-only strings. Playwright ran on 7a94609, not on d31a9e6: later production changes (a comment, the full-mode fallback in app.ts, encodeCursor, one error-handler condition) are not on the frontend-only path.
+
+Hand-over to other jobs
+- Job B: when tenantModule is registered (B5), the platform engineer branches from that commit, removes the refusal case and stub-worker-entry.ts, and B merges it before B8. Every mutating route must do all its writes in ONE unit of work, because 503 SERVICE_BUSY promises that nothing was written.
+- Jobs D1/D2: the harness's API buildRegistries passes config.apiLockTimeoutMs; a spawned CLI gets an environment without VITEST.
 
 ### phase-1-amend-1 — backend-architect — Merged (approved by owner)
 
