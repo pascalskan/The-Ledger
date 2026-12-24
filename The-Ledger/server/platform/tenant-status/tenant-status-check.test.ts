@@ -5,7 +5,7 @@ import request from "supertest";
 import { SignJWT } from "jose";
 import { beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { PLATFORM_AUDIENCE, TOKEN_ISSUER, signPlatformToken, signPortalToken } from "../auth/jwt";
+import { PLATFORM_AUDIENCE, PORTAL_AUDIENCE, TOKEN_ISSUER, signPlatformToken, signPortalToken } from "../auth/jwt";
 import { importAuthKeys, type AuthKeys } from "../auth/keys";
 import { loadApiConfig, type FullApiConfig } from "../config";
 import type { DbPool } from "../db/client";
@@ -176,30 +176,49 @@ describe.each(SURFACES)("the decision on the status, on $mount", (surface) => {
 });
 
 describe("when there is no lookup", () => {
-  it("none for a missing, malformed, forged, expired or other-surface token, or on a public route", async () => {
-    const { app, seen } = build();
-    const forged = await new SignJWT({ company_id: company, role: "ceo", email: "ceo@example.test" })
+  const forged = () =>
+    new SignJWT({ company_id: company, role: "ceo", email: "ceo@example.test" })
       .setProtectedHeader({ alg: "HS256" })
       .setSubject(randomUUID())
       .setIssuedAt()
       .setExpirationTime("5m")
       .sign(randomBytes(48));
-    const expired = await new SignJWT({ company_id: company, role: "ceo", email: "ceo@example.test" })
-      .setProtectedHeader({ alg: "ES256" })
-      .setSubject(randomUUID())
-      .setIssuer(TOKEN_ISSUER)
-      .setAudience(PLATFORM_AUDIENCE)
-      .setIssuedAt(Math.floor(Date.now() / 1000) - 3600)
-      .setExpirationTime(Math.floor(Date.now() / 1000) - 1800)
-      .sign(auth.platform.privateKey);
-    const [apiSurface, portalSurface] = SURFACES;
-    expect((await request(app).get("/api/v1/__probe/x")).status).toBe(401);
-    expect((await call(app, apiSurface, "not.a.token")).status).toBe(401);
-    expect((await call(app, apiSurface, forged)).status).toBe(401);
-    expect((await call(app, apiSurface, expired)).body.error.code).toBe("TOKEN_EXPIRED");
-    expect((await call(app, apiSurface, await portalToken())).status).toBe(401);
-    expect((await call(app, portalSurface, await platformToken())).status).toBe(401);
-    expect(seen.lookups).toBe(0);
+  const anHourAgo = () => Math.floor(Date.now() / 1000) - 3600;
+  // Signed with each surface's own key, issuer and audience, so only the expiry is wrong.
+  const EXPIRED = {
+    "/api/v1": () =>
+      new SignJWT({ company_id: company, role: "ceo", email: "ceo@example.test" })
+        .setProtectedHeader({ alg: "ES256" })
+        .setSubject(randomUUID())
+        .setIssuer(TOKEN_ISSUER)
+        .setAudience(PLATFORM_AUDIENCE)
+        .setIssuedAt(anHourAgo())
+        .setExpirationTime(anHourAgo() + 900)
+        .sign(auth.platform.privateKey),
+    "/portal/v1": () =>
+      new SignJWT({ company_id: company, client_id: randomUUID(), role: "client" })
+        .setProtectedHeader({ alg: "HS256" })
+        .setSubject(randomUUID())
+        .setIssuer(TOKEN_ISSUER)
+        .setAudience(PORTAL_AUDIENCE)
+        .setIssuedAt(anHourAgo())
+        .setExpirationTime(anHourAgo() + 900)
+        .sign(auth.portal),
+  };
+
+  it.each(SURFACES)("none on $mount for a missing, malformed, forged, expired or other-surface token", async (surface) => {
+    const { app, seen } = build();
+    const otherSurfaceToken = surface.mount === "/api/v1" ? portalToken : platformToken;
+    expect((await request(app).get(`${surface.mount}/__probe/x`)).status).toBe(401);
+    expect((await call(app, surface, "not.a.token")).status).toBe(401);
+    expect((await call(app, surface, await forged())).status).toBe(401);
+    expect((await call(app, surface, await EXPIRED[surface.mount]())).body.error.code).toBe("TOKEN_EXPIRED");
+    expect((await call(app, surface, await otherSurfaceToken())).status).toBe(401);
+    expect(seen).toEqual({ lookups: 0, handlers: 0 });
+  });
+
+  it("none on a public route", async () => {
+    const { app, seen } = build();
     expect((await request(app).get("/api/v1/__probe/open")).status).toBe(200);
     expect(seen.lookups).toBe(0);
   });
