@@ -21,17 +21,29 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { probeState, uniqueProbe } from './gate-tables.ts';
 import { bind, definePort } from '../../platform/testing/index.ts';
+import { tenantStatusPort } from '../../platform/index.ts';
 import type { EventEnvelope, ExecutionContext, ModuleDeps, ModuleRegistration, UnitOfWork } from '../../platform/testing/index.ts';
 
+/** The name of the stand-in module that binds `platform.tenantStatus` when nothing else does. */
+export const TENANT_STATUS_STUB_MODULE = 'gate_tenant_stub';
+
+const tenantStatusStub: ModuleRegistration = Object.freeze({
+  name: TENANT_STATUS_STUB_MODULE,
+  providesPorts: [bind(tenantStatusPort, () => ({ getStatus: async () => 'active' as const }))],
+});
+
 /**
- * The platform-owned stand-ins every registry the gate builds must include. TODAY there are none, so this returns the
- * modules unchanged; it is the single hook for later phases: when the platform requires a port or a module that
- * the probe modules do not provide (Phase 1's tenant-status check, for instance), its stub is added HERE and every
- * call site that builds registries or starts an entry point picks it up. A tenant-status stub must answer `active`
- * for ANY company the gate uses.
+ * The platform-owned stand-ins every registry the gate builds must include. It is the single hook for later phases:
+ * when the platform requires a port or a module that the probe modules do not provide, its stub is added HERE and
+ * every call site that builds registries or starts an entry point picks it up.
+ *
+ * Phase 1: `platform.tenantStatus` is answered `active` for any company. The stub is added only when no module in
+ * the list provides a port of that name (two providers, or two tokens of one name, is a RegistryError), so a test
+ * that registers the real tenant module, or its own binding, replaces it.
  */
 export function withPlatformStubs(modules: readonly ModuleRegistration[]): ModuleRegistration[] {
-  return [...modules];
+  const provided = modules.some((m) => m.providesPorts?.some((b) => b.token.name === tenantStatusPort.name));
+  return provided ? [...modules] : [...modules, tenantStatusStub];
 }
 
 export const PROBE_MODULES = Object.freeze({ probe: 'gate_probe', alpha: 'gate_alpha', beta: 'gate_beta' });

@@ -13,7 +13,9 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, recordStatements, type Harness } from '../../support/harness.ts';
 import { platformToken } from '../../support/keys.ts';
-import { PROBE_AUDIT_TYPES, PROBE_EVENT_TYPES, PROBE_MODULES, PROBE_SUBSCRIBERS } from '../../support/probe-modules.ts';
+import { PROBE_AUDIT_TYPES, PROBE_EVENT_TYPES, PROBE_MODULES, PROBE_SUBSCRIBERS, withPlatformStubs } from '../../support/probe-modules.ts';
+import { tenantStatusPort } from '../../../platform/index.ts';
+import { bind, type ModuleRegistration } from '../../../platform/testing/index.ts';
 import { PROBE_PATHS } from '../../support/token-cases.ts';
 import { syntheticEmail } from '../../support/ids.ts';
 import { countSecretLines, createLogCapture, createdCaptures } from '../../support/log-capture.ts';
@@ -180,5 +182,27 @@ describe('harness smoke: the PEM header needle', () => {
     expect(error, 'the sweep did not fire').toBeInstanceOf(Error);
     expect(error!.message).toMatch(/^gate: 1 captured log line\(s\)/);
     expect(error!.message.includes('-----BEGIN')).toBe(false);
+  });
+});
+
+describe('harness smoke: the platform.tenantStatus stub', () => {
+  it('HARNESS(tenant-status): the accessor answers active for a gate company', async () => {
+    const port = h.api.registries?.platformPorts.tenantStatus();
+    expect(port).toBeDefined();
+    for (const companyId of [h.ids.companyA, h.ids.companyB]) {
+      const status = await h.run(PROBE_MODULES.probe, h.userContext({ companyId }), (uow) => port!.getStatus(uow));
+      expect(status).toBe('active');
+    }
+  });
+
+  it('HARNESS(tenant-status): a module list that provides the port gets no stub', async () => {
+    const own: ModuleRegistration = {
+      name: 'gate_own_tenant',
+      providesPorts: [bind(tenantStatusPort, () => ({ getStatus: async () => 'suspended' as const }))],
+    };
+    expect(withPlatformStubs([own])).toEqual([own]);
+    const built = await h.buildApp({ modules: [own] });
+    const port = built.registries!.platformPorts.tenantStatus()!;
+    await expect(h.run(PROBE_MODULES.probe, h.userContext(), (uow) => port.getStatus(uow))).resolves.toBe('suspended');
   });
 });
