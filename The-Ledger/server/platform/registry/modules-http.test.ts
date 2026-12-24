@@ -11,6 +11,8 @@ import type { DbPool } from "../db/client";
 import { createApiApp } from "../http/app";
 import { createLogger } from "../logging/logger";
 import type { ModuleRegistration } from "./types";
+import { buildRegistries } from "./build-registries";
+import { stubTenantModule, withoutStatusLookup } from "../testing/stub-tenant-module";
 
 // Namespaces, public routes, contextOf and the route template through nested routers
 // (spec 4.8, G0-48, the trackRoute case of PS-06).
@@ -97,7 +99,10 @@ const beta: ModuleRegistration = {
 function build(modules: readonly ModuleRegistration[]) {
   const lines: string[] = [];
   const logger = createLogger({ service: "api", level: "debug", destination: { write: (c: string) => void lines.push(c) } });
-  const app = createApiApp({ config, logger, db, auth, modules });
+  const registries = withoutStatusLookup(
+    buildRegistries({ modules: [...modules, stubTenantModule()], process: "api", pool: db, logger, nodeEnv: "test" }),
+  );
+  const app = createApiApp({ config, logger, db, auth, registries });
   const records = () => lines.map((l) => JSON.parse(l) as Record<string, any>);
   return { app, lines, records };
 }
@@ -218,9 +223,10 @@ describe("startup", () => {
   });
 
   it("accepts prebuilt registries (the entry point's route)", async () => {
-    const { buildRegistries } = await import("./build-registries");
     const logger = createLogger({ service: "api", level: "fatal" });
-    const registries = buildRegistries({ modules: [beta], process: "api", pool: db, logger, nodeEnv: "test" });
+    const registries = withoutStatusLookup(
+      buildRegistries({ modules: [beta, stubTenantModule()], process: "api", pool: db, logger, nodeEnv: "test" }),
+    );
     const app = createApiApp({ config, logger, db, auth, registries });
     const res = await request(app).get("/api/v1/__beta/x").set("Authorization", `Bearer ${await token()}`);
     expect(res.body).toEqual({ beta: true });

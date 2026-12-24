@@ -7,6 +7,7 @@ import { tenantStatusPort } from "./platform-ports";
 import { bind, definePort, type PortToken } from "./ports";
 import { RegistryError } from "./registry-error";
 import type { ModuleRegistration } from "./types";
+import { stubTenantModule } from "../testing/stub-tenant-module";
 
 // PS-15, PS-16 and the namespace rules of section 4.8 (G0-41), without a database: no
 // connection is ever made while registries are built.
@@ -20,7 +21,14 @@ const pool: DbPool = {
 };
 const logger = createLogger({ service: "api", level: "fatal" });
 
-function build(modules: readonly ModuleRegistration[], process: ProcessKind = "api") {
+/** The api and worker need platform.tenantStatus bound: added unless the test binds it itself. */
+function wired(modules: readonly ModuleRegistration[]): ModuleRegistration[] {
+  const bound = modules.some((m) => m.providesPorts?.some((p) => p.token.name === tenantStatusPort.name));
+  return bound ? [...modules] : [...modules, stubTenantModule()];
+}
+
+function build(given: readonly ModuleRegistration[], process: ProcessKind = "api") {
+  const modules = process === "script" ? given : wired(given);
   return buildRegistries({ modules, process, pool, logger, nodeEnv: "test" });
 }
 
@@ -165,13 +173,13 @@ describe("namespaces and public routes (G0-41 j to m)", () => {
 
   it("a leading __ namespace is accepted only under Vitest (production modules never claim one)", () => {
     const probe = alpha({ apiRouters: { "/__x": router } });
-    const outside = () => buildRegistries({ modules: [probe], process: "api", pool, logger, nodeEnv: "production", env: {} });
+    const outside = () => buildRegistries({ modules: [probe, stubTenantModule()], process: "api", pool, logger, nodeEnv: "production", env: {} });
     expect(outside).toThrow(RegistryError);
     expect(outside).toThrow(/single lower-case path segment/);
-    expect(() => buildRegistries({ modules: [probe], process: "api", pool, logger, nodeEnv: "production", env: { NODE_ENV: "production" } })).toThrow(RegistryError);
-    expect(() => buildRegistries({ modules: [probe], process: "api", pool, logger, nodeEnv: "test", env: { VITEST: "true" } })).not.toThrow();
+    expect(() => buildRegistries({ modules: [probe, stubTenantModule()], process: "api", pool, logger, nodeEnv: "production", env: { NODE_ENV: "production" } })).toThrow(RegistryError);
+    expect(() => buildRegistries({ modules: [probe, stubTenantModule()], process: "api", pool, logger, nodeEnv: "test", env: { VITEST: "true" } })).not.toThrow();
     // ... and a plain namespace is fine everywhere
-    expect(() => buildRegistries({ modules: [alpha({ apiRouters: { "/jobs": router } })], process: "api", pool, logger, nodeEnv: "production", env: {} })).not.toThrow();
+    expect(() => buildRegistries({ modules: [alpha({ apiRouters: { "/jobs": router } }), stubTenantModule()], process: "api", pool, logger, nodeEnv: "production", env: {} })).not.toThrow();
   });
 
   it("(l) a public route outside its module's namespaces, or on the other surface's namespaces", () => {
@@ -492,13 +500,21 @@ describe("platform ports (A4a)", () => {
     expect(typeof port!.getStatus).toBe("function");
   });
 
-  it.each(["api", "worker"] as const)("%s: unbound is not a start-up error yet, and the accessor returns undefined", (process) => {
-    expect(build([], process).platformPorts.tenantStatus()).toBeUndefined();
-    expect(build([alpha()], process).platformPorts.tenantStatus()).toBeUndefined();
+  const unbound = (modules: readonly ModuleRegistration[], process: ProcessKind) => () =>
+    buildRegistries({ modules, process, pool, logger, nodeEnv: "test" });
+
+  it.each(["api", "worker"] as const)("%s: unbound is refused, naming the port (A4c)", (process) => {
+    for (const modules of [[], [alpha()]]) {
+      expectRegistryError(unbound(modules, process), 'The port "platform.tenantStatus" is required by "platform"');
+    }
   });
 
-  it("another module requiring the same token with no provider is still refused, naming the module only", () => {
-    expectRegistryError(() => build([alpha({ requiresPorts: [tenantStatusPort] })]), '"platform.tenantStatus"', '"alpha"');
+  it("a module requiring the same token with no provider is named beside the platform", () => {
+    expectRegistryError(unbound([alpha({ requiresPorts: [tenantStatusPort] })], "api"), '"platform.tenantStatus"', '"alpha", "platform"');
+  });
+
+  it("the script kind starts unbound", () => {
+    expect(unbound([], "script")).not.toThrow();
   });
 
   it("a different token under the platform's name is refused", () => {

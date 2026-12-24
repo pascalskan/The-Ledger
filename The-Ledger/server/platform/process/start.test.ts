@@ -6,6 +6,7 @@ import { createLogger } from "../logging/logger";
 import { createSystemContext } from "../system";
 import { bind, definePort } from "../registry/ports";
 import type { ModuleRegistration } from "../registry/types";
+import { stubTenantModule } from "../testing/stub-tenant-module";
 import { startApi, type RunningApi } from "./start-api";
 import { startWorker } from "./start-worker";
 
@@ -82,7 +83,7 @@ describe("startApi", () => {
       LEDGER_MIGRATION_DATABASE_URL: "postgresql://postgres:x@h/d",
     });
     const { logger } = capture();
-    const api = await startApi({ modules: [], env, loadOptions, exit: vi.fn(), logger, installRunner: vi.fn(), listen: false });
+    const api = await startApi({ modules: [stubTenantModule()], env, loadOptions, exit: vi.fn(), logger, installRunner: vi.fn(), listen: false });
     expect(api).toBeDefined();
     started.push(api!);
     expect(env.DATABASE_URL).toBeUndefined();
@@ -94,7 +95,7 @@ describe("startApi", () => {
   it("(review round 2, minor 7) removes the credentials it has read and the worker's, keeping the configuration", async () => {
     const env: Record<string, string | undefined> = fullEnv({ LEDGER_APP_DATABASE_URL_TEST: "a", LEDGER_WORKER_DATABASE_URL_TEST: "a" });
     const { logger } = capture();
-    const api = await startApi({ modules: [], env, loadOptions, exit: vi.fn(), logger, installRunner: vi.fn(), listen: false });
+    const api = await startApi({ modules: [stubTenantModule()], env, loadOptions, exit: vi.fn(), logger, installRunner: vi.fn(), listen: false });
     expect(api).toBeDefined();
     started.push(api!);
     for (const name of [
@@ -120,7 +121,7 @@ describe("startApi", () => {
     const mountFrontend = vi.fn((app: import("express").Express) => {
       app.use((_req, res) => void res.type("html").send("<html>frontend</html>"));
     });
-    const api = await startApi({ modules: [], env: fullEnv(), loadOptions, exit: vi.fn(), logger, installRunner, mountFrontend, port: 0 });
+    const api = await startApi({ modules: [stubTenantModule()], env: fullEnv(), loadOptions, exit: vi.fn(), logger, installRunner, mountFrontend, port: 0 });
     expect(api).toBeDefined();
     started.push(api!);
     expect(installRunner).toHaveBeenCalledTimes(1);
@@ -192,7 +193,7 @@ describe("startWorker", () => {
     const env: Record<string, string | undefined> = fullEnv({ DATABASE_URL: "postgresql://postgres:x@helium/heliumdb", PGPASSWORD: "x" });
     const { logger } = capture();
     const installRunner = vi.fn();
-    const worker = await startWorker({ modules: [], env, loadOptions, exit: vi.fn(), logger, installRunner, handleSignals: false, startLoop: false });
+    const worker = await startWorker({ modules: [stubTenantModule()], env, loadOptions, exit: vi.fn(), logger, installRunner, handleSignals: false, startLoop: false });
     expect(worker).toBeDefined();
     expect(env.DATABASE_URL).toBeUndefined();
     expect(env.PGPASSWORD).toBeUndefined();
@@ -220,6 +221,7 @@ describe("startWorker", () => {
         },
       },
       { name: "beta", providesPorts: [bind(secret, () => ({ approve: async () => undefined }))] },
+      stubTenantModule(),
     ];
     expect(await startWorker({ modules, env: fullEnv(), loadOptions, exit, logger, handleSignals: false })).toBeUndefined();
     expect(exit).toHaveBeenCalledWith(1);
@@ -231,7 +233,7 @@ describe("startWorker", () => {
     const exit = vi.fn();
     let shutdown!: () => void;
     const worker = await startWorker({
-      modules: [],
+      modules: [stubTenantModule()],
       env: fullEnv(),
       loadOptions,
       exit,
@@ -256,7 +258,7 @@ describe("startWorker", () => {
     const exit = vi.fn();
     let shutdown!: () => void;
     const worker = await startWorker({
-      modules: [],
+      modules: [stubTenantModule()],
       env: fullEnv(),
       loadOptions,
       exit,
@@ -268,5 +270,25 @@ describe("startWorker", () => {
     vi.spyOn(worker!.worker, "stop").mockRejectedValue(new Error("stop failed"));
     shutdown();
     await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
+  });
+});
+
+// PA-02 (A4c), G1-60 at unit level: both processes require platform.tenantStatus in full mode.
+describe.each([
+  ["startApi", (options: Parameters<typeof startApi>[0]) => startApi({ ...options, port: 0 })],
+  ["startWorker", (options: Parameters<typeof startWorker>[0]) => startWorker({ ...options, handleSignals: false, startLoop: false })],
+] as const)("%s without a platform.tenantStatus binding", (_name, start) => {
+  it("is one FATAL line naming the port, then exit 1, with nothing installed", async () => {
+    const { logger, records } = capture();
+    const exit = vi.fn();
+    const installRunner = vi.fn();
+    expect(await start({ modules: [], env: fullEnv(), loadOptions, exit, logger, installRunner })).toBeUndefined();
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(1);
+    const fatal = records().filter((r) => r.level === "FATAL");
+    expect(fatal).toHaveLength(1);
+    expect(fatal[0]!.message).toContain('"platform.tenantStatus"');
+    expect(records().some((r) => r.message === "serving" || r.message === "worker started")).toBe(false);
+    expect(installRunner).not.toHaveBeenCalled();
   });
 });

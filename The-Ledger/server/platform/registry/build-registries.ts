@@ -62,9 +62,9 @@ export interface BuiltPublicRoute {
 
 export interface PlatformPorts {
   /**
-   * The bound `platform.tenantStatus` implementation in the api and worker kinds, or undefined while
-   * no module provides it (the start-up refusal arrives with the middleware). Throws RegistryError in
-   * a script runtime, which wires no port implementation.
+   * The bound `platform.tenantStatus` implementation in the api and worker kinds (building the
+   * registries refuses when no module provides it). Throws RegistryError in a script runtime, which
+   * wires no port implementation.
    */
   tenantStatus(): TenantStatusPort | undefined;
 }
@@ -225,8 +225,7 @@ function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolea
       provided.set(binding.token.name, { binding, module: module.name });
     }
   }
-  // The platform requires its own ports in the api and worker. Recorded only for now: nothing is refused
-  // when no module provides one (that arrives with the token middleware).
+  // The platform requires its own ports in the api and worker: unbound is refused like any other port.
   if (requireWiring) {
     remember(tenantStatusPort);
     const entry = required.get(tenantStatusPort.name) ?? { token: tenantStatusPort, modules: [] };
@@ -235,9 +234,8 @@ function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolea
   }
   if (!requireWiring) return { required, provided };
   for (const [name, { modules: requirers }] of required) {
-    const modulesRequiring = requirers.filter((module) => module !== PLATFORM_REQUIRER);
-    if (modulesRequiring.length > 0 && !provided.has(name)) {
-      throw new RegistryError(`The port "${name}" is required by "${modulesRequiring.join('", "')}" but no module provides it`);
+    if (!provided.has(name)) {
+      throw new RegistryError(`The port "${name}" is required by "${requirers.join('", "')}" but no module provides it`);
     }
   }
   for (const [name, { module }] of provided) {

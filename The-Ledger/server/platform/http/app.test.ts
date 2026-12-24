@@ -8,6 +8,7 @@ import { importAuthKeys } from "../auth/keys";
 import type { DbPool } from "../db/client";
 import { createLogger } from "../logging/logger";
 import { createApiApp } from "./app";
+import { stubTenantModule } from "../testing/stub-tenant-module";
 
 const MARK = "MARKER-a77e02";
 
@@ -58,7 +59,7 @@ function build(config: ReturnType<typeof loadApiConfig>) {
   const app: Express = createApiApp({
     config,
     logger,
-    ...(config.mode === "full" ? { db: healthyPool, auth: fullAuth } : {}),
+    ...(config.mode === "full" ? { db: healthyPool, auth: fullAuth, modules: [stubTenantModule()] } : {}),
   });
   app.use((req, res) => {
     res.status(200).type("html").send(`<html>frontend ${req.method}</html>`);

@@ -5,6 +5,7 @@ import { routeTemplate } from "../http/route-template";
 import { exposedClientStatus, isErrorObject } from "../logging/error-serializer";
 import { AppError, UnauthenticatedError } from "./app-error";
 import { sendErrorEnvelope } from "./error-envelope";
+import { TenantStatusLookupError } from "./platform-errors";
 
 // PS-07, Phase 0 spec §6.3. The error handler knows only AppError, ZodError, the
 // body parser's errors, other http-errors-style client errors, and "anything
@@ -37,7 +38,17 @@ function isLockTimeout(error: unknown, depth = 0): boolean {
   return depth < 3 && isLockTimeout((error as { cause?: unknown }).cause, depth + 1);
 }
 
+const INTERNAL_ERROR: Described = {
+  status: 500,
+  code: "INTERNAL_ERROR",
+  message: "An unexpected error occurred.",
+  details: {},
+  level: "error",
+};
+
 function describe(error: unknown): Described {
+  // First: a failed tenant-status lookup is a 500 whatever its cause chain holds (fail closed).
+  if (error instanceof TenantStatusLookupError) return INTERNAL_ERROR;
   if (error instanceof AppError) {
     return {
       status: error.status,
@@ -109,13 +120,7 @@ function describe(error: unknown): Described {
       };
     }
   }
-  return {
-    status: 500,
-    code: "INTERNAL_ERROR",
-    message: "An unexpected error occurred.",
-    details: {},
-    level: "error",
-  };
+  return INTERNAL_ERROR;
 }
 
 /**

@@ -9,6 +9,7 @@ import { createLogger } from "../logging/logger";
 import { installCrashHandlers, registerOnProcess, type CrashHandler } from "./crash-handlers";
 import { startApi } from "./start-api";
 import { startWorker } from "./start-worker";
+import { stubTenantModule } from "../testing/stub-tenant-module";
 
 // Review round 2, minor 6: an unhandled rejection or an uncaught exception is logged through the
 // safe logger at FATAL and the process exits 1; Node's default handler (raw error on stderr,
@@ -133,7 +134,7 @@ describe("both start-up sequences install them", () => {
     const exit = vi.fn();
     let handler: CrashHandler | undefined;
     const running = await startWorker({
-      modules: [],
+      modules: [stubTenantModule()],
       env: {
         NODE_ENV: "development",
         LEDGER_WORKER_DATABASE_URL: "postgresql://ledger_worker:pw-worker@127.0.0.1:55432/ledger_test",

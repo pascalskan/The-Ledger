@@ -14,6 +14,8 @@ import { requestId } from "../http/request-id";
 import { requestLogger } from "../http/request-logger";
 import { securityHeaders } from "../http/security-headers";
 import { createLogger } from "../logging/logger";
+import { buildRegistries } from "../registry/build-registries";
+import { stubTenantModule, withoutStatusLookup } from "../testing/stub-tenant-module";
 import { importAuthKeys, type AuthKeys } from "./keys";
 import { signPlatformToken, signPortalToken } from "./jwt";
 import { createPlatformAuth, createPortalAuth } from "./tenant-context";
@@ -60,6 +62,9 @@ function capture() {
   };
 }
 
+/** The status check is not what these tests are about (see tenant-status-check.test.ts). */
+const anyTenant = async () => undefined;
+
 /** The platform and portal pipelines with a probe route that returns what `contextOf(req)` gives. */
 function build() {
   const out = capture();
@@ -85,8 +90,8 @@ function build() {
     return router;
   };
   const errorHandler = createErrorHandler(logger);
-  app.use("/api/v1", securityHeaders, express.json(), createPlatformAuth(auth), probe("api"), notFoundHandler, errorHandler);
-  app.use("/portal/v1", securityHeaders, express.json(), createPortalAuth(auth), probe("portal"), notFoundHandler, errorHandler);
+  app.use("/api/v1", securityHeaders, express.json(), createPlatformAuth(auth, anyTenant), probe("api"), notFoundHandler, errorHandler);
+  app.use("/portal/v1", securityHeaders, express.json(), createPortalAuth(auth, anyTenant), probe("portal"), notFoundHandler, errorHandler);
   return { app, out, captured };
 }
 
@@ -268,12 +273,11 @@ describe("createApiApp in full mode (G0-35)", () => {
   function fullApp() {
     const out = capture();
     const logger = createLogger({ service: "api", level: "debug", destination: out.destination });
-    const app = createApiApp({
-      config,
-      logger,
-      auth,
-      db: { role: "ledger_app", withClient: async () => { throw new Error("no database in this test"); }, end: async () => undefined },
-    });
+    const db = { role: "ledger_app" as const, withClient: async () => { throw new Error("no database in this test"); }, end: async () => undefined };
+    const registries = withoutStatusLookup(
+      buildRegistries({ modules: [stubTenantModule()], process: "api", pool: db, logger, nodeEnv: "test" }),
+    );
+    const app = createApiApp({ config, logger, auth, db, registries });
     app.use((_req, res) => void res.status(200).type("html").send("<html>frontend</html>"));
     return { app, out };
   }

@@ -12,6 +12,7 @@ import {
   testDatabase,
   type TestPools,
 } from "../testing";
+import { stubTenantModule } from "../testing/stub-tenant-module";
 import { importAuthKeys } from "../auth/keys";
 import type { PoolSettings } from "../config";
 import { createHealthHandler } from "./health";
@@ -47,7 +48,7 @@ async function appFor(settings: PoolSettings, expectedRole = "ledger_app") {
   if (config.mode !== "full") throw new Error("expected full mode");
   const { lines, logger } = capture();
   const db = createRuntimePool({ settings: config.database, logger, expectedRole, max: 2 });
-  const app = createApiApp({ config, logger, db, auth: await importAuthKeys(config) });
+  const app = createApiApp({ config, logger, db, auth: await importAuthKeys(config), modules: [stubTenantModule()] });
   return { app, db, lines };
 }
 

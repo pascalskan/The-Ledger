@@ -2,7 +2,9 @@ import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import os from "node:os";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
+import { stubTenantModule, withoutStatusLookup } from "./stub-tenant-module";
 import {
+  buildRegistries,
   createApiApp,
   createLogger,
   importAuthKeys,
@@ -31,7 +33,11 @@ describe("the testing surface builds a full-mode app by itself", () => {
     if (config.mode !== "full") throw new Error("expected full mode");
     const auth = await importAuthKeys(config);
     const db: DbPool = { role: "ledger_app", withClient: async () => ({}) as never, end: async () => undefined };
-    const app = createApiApp({ config, logger: createLogger({ service: "api", level: "fatal" }), db, auth });
+    const logger = createLogger({ service: "api", level: "fatal" });
+    const registries = withoutStatusLookup(
+      buildRegistries({ modules: [stubTenantModule()], process: "api", pool: db, logger, nodeEnv: "test" }),
+    );
+    const app = createApiApp({ config, logger, db, auth, registries });
 
     const claims = { sub: randomUUID(), company_id: randomUUID(), role: "ceo" as const, email: "ceo@example.test" };
     const token = await signPlatformToken(claims, auth.platform);

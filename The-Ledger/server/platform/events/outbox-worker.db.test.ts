@@ -21,6 +21,7 @@ import {
   type TestPools,
   type UnitOfWork,
 } from "../testing";
+import { stubTenantModule } from "../testing/stub-tenant-module";
 import type { OutboxSettings } from "../config";
 
 // The outbox worker (PS-17 to PS-20) against the local mirror's test database. The full
@@ -73,7 +74,7 @@ beforeAll(async () => {
     await client.query("GRANT USAGE ON SCHEMA uow_probe TO ledger_runtime");
     await client.query("GRANT SELECT, INSERT ON uow_probe.probe_state, uow_probe.subscriber_effects TO ledger_runtime");
   });
-  registries = buildRegistries({ modules: [alpha], process: "worker", pool: pools.worker, logger, nodeEnv: "test" });
+  registries = buildRegistries({ modules: [alpha, stubTenantModule()], process: "worker", pool: pools.worker, logger, nodeEnv: "test" });
 });
 afterAll(async () => {
   await pools.end();

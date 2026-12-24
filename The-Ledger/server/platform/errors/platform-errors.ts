@@ -79,6 +79,18 @@ export class HumanActorRequiredError extends Error {
   }
 }
 
+/**
+ * The tenant-status lookup of the token middleware failed, whatever the cause (Phase 1 section
+ * 5.6): the request fails closed with a generic 500. The error handler tests for this class before
+ * it looks at any cause, so a lock timeout or another mapped error cannot change the response.
+ */
+export class TenantStatusLookupError extends Error {
+  constructor(options: { cause: unknown }) {
+    super("The tenant status lookup failed", options);
+    this.name = "TenantStatusLookupError";
+  }
+}
+
 /** `append()` refused an unregistered entry type, a type owned by another module, or a missing `jobId` (§4.4). */
 export class AuditEntryTypeError extends Error {
   constructor(message: string) {

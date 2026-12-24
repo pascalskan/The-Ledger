@@ -9,6 +9,7 @@ import { createLogger } from "../logging/logger";
 import type { ModuleDeps, ModuleRegistration } from "../registry/types";
 import { createSystemContext } from "../system";
 import { createTestPools, testDatabase, type TestPools } from "../testing";
+import { stubTenantModule } from "../testing/stub-tenant-module";
 import { startApi, type RunningApi } from "./start-api";
 
 // PA-07 (A3b2): every unit the API process opens carries the platform's lock timeout, through the
@@ -76,7 +77,7 @@ function probeModule(): ModuleRegistration {
 
 async function api(extra: Record<string, string> = {}): Promise<RunningApi> {
   const started = await startApi({
-    modules: [probeModule()],
+    modules: [probeModule(), stubTenantModule()],
     env: {
       NODE_ENV: "test",
       LEDGER_APP_DATABASE_URL: appUrl,
