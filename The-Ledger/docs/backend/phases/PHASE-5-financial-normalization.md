@@ -1,7 +1,7 @@
 # PHASE 5 — FINANCIAL NORMALIZATION MODULE
 
 Version: DRAFT v0.6 — corrected after three review rounds: correctness; security and doctrine; efficiency, simplicity and wording
-Status: **DRAFT.** Nothing is approved.
+Status: **DRAFT.** The three review rounds are done. Nothing is approved: the owner's questions (§12) are open.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-5-spec` (from `backend` @ 59cdb7e)
 
