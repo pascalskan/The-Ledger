@@ -636,6 +636,7 @@ Events are the roadmap's list and nothing else; their payloads are ids, statuses
 | `isJobManager(uow, jobId, userId)` | Whether the user is the job's PM now |
 | `listManagedJobIds(uow, userId, statuses?)` | Ids of the jobs whose PM is the user **now**; with `statuses`, only those in one of them |
 | `wasEverAssigned(uow, jobId, workerId)` | Any assignment of the worker on the job, removed ones included (index `(company_id, job_id, worker_id)`) |
+| `getLastRemoval(uow, jobId, workerId)` | `removed_at` of the worker's most recent assignment on the job; `null` when one is current or there never was one (another company's job included). Same index |
 | `getWorkerClassification(uow, workerId)` | For Phase 5 |
 
 **`listManagedJobIds` and its bound.** Without `statuses` the list grows with the PM's whole history (index `(company_id, assigned_pm_id, scheduled_date, job_id)`). A queue of pending items passes `scheduled`, `active`, `pending_closure`: only those can hold one, since `draft` takes no submission and neither closure nor cancellation passes with one pending. That is bounded by current work (index `(company_id, assigned_pm_id, status, job_id)`). History lists need the unfiltered form.
@@ -1230,6 +1231,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-113 | `listManagedJobIds` for P1: jobs of P1, of P2 and of company B; one then moved to P2; with and without `statuses` | Exactly P1's present jobs; only the asked statuses; nothing of B |
 | G3-114 | `wasEverAssigned` for a current, a removed and a never-assigned worker, and B's job | `true`, `true`, `false`, `false` |
 | G3-115 | `getJobContexts` with own, unknown and B's ids, none, and 201; `getJobContext`, `lockJobForSubmission` and, from part 3.3, `getShiftRecord` with an unknown id and B's | Own only, with the fields of §4.9 and equal to `getJobContext`; empty; refused; `null` for each of the others |
+| G3-116 | `getLastRemoval` for a worker who is current, removed, removed and re-added, removed twice and never assigned; then for B's job | `null`; the removal time; `null`; the later removal time; `null`; `null` |
 
 ### 9.13 Mutations that must turn a test red
 
@@ -1282,7 +1284,7 @@ Each row lands with the first part that can run it. A row marked "grows" is exte
 | Part | Rows | Of these, growing later |
 |---|---|---|
 | 3.1 | 01–07, 09, 12, 14, 19, 22, 26, 28, 31, 33, 61–71, 82, 92, 93, 96, 101–103, 106, 107, 109, 111 | 01–07, 09, 12, 19, 22, 31, 61–71, 82, 92, 96, 101–103, 109, 111 |
-| 3.2 | 08, 10, 11, 13, 15–18, 20, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 97–99, 104, 110, 113–115 | 08, 10, 11, 13, 16, 18, 30, 115 |
+| 3.2 | 08, 10, 11, 13, 15–18, 20, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 97–99, 104, 110, 113–116 | 08, 10, 11, 13, 16, 18, 30, 115 |
 | 3.3 | 25, 29, 34–36, 43–45, 52–60, 73, 74, 77, 78, 80, 81, 83–88, 100, 105, 108, 112 | — |
 | 3.4 | 94 | the final lists of 01, 10, 16, 66, 70 |
 
@@ -1352,7 +1354,7 @@ The four module jobs run one after another: they share one folder and one migrat
 | | M1c `operational: clients, sites, profiles` | UC3-01 to 07, 09 to 16; repositories; factory, catalogues (3.1 types), routes `/clients`, `/sites`, `/workers`; registry line | `userAuthority` has a provider (Phase 2); no port is provided |
 | | G1 | §9.15, part 3.1 | After M1c is merged |
 | **3.2** | M2a `operational: job tables` | T3-7 to T3-9 | New tables with their keys |
-| | M2b `operational: jobs, assignment, schedule` | UC3-08, 17 to 28; `pendingSubmissions` placeholder; closure port behind `exposeClosurePort`; routes `/jobs`, `/schedule`, worker job routes; public functions of §4.9 for jobs and assignments (`listManagedJobIds`, `wasEverAssigned`, `getJobContexts` included); job scope for sites and workers | Archiving ships here, when there are jobs to check |
+| | M2b `operational: jobs, assignment, schedule` | UC3-08, 17 to 28; `pendingSubmissions` placeholder; closure port behind `exposeClosurePort`; routes `/jobs`, `/schedule`, worker job routes; public functions of §4.9 for jobs and assignments (`listManagedJobIds`, `wasEverAssigned`, `getLastRemoval`, `getJobContexts` included); job scope for sites and workers | Archiving ships here, when there are jobs to check |
 | | G2 | §9.15, part 3.2. Nothing reaches `active` before part 3.3, so these tests seed `active` and `pending_closure` jobs as the owner, through allowed transitions | |
 | **3.3** | M3a `operational: shift table` | T3-10, its composite `UNIQUE` included | |
 | | M3b `operational: shifts` | UC3-29 to 33; `shiftEnded` placeholder; "no shift in progress" added to UC3-21, 23, 26 and to closure; `job_activated` | No earlier gate row creates a shift |
