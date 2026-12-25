@@ -1,5 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -29,7 +30,26 @@ const WAIT_MS = 40_000;
 interface Child {
   readonly process: ChildProcess;
   readonly exited: Promise<number | null>;
+  /** What the child has written, with every secret of its environment taken out. */
   output(): string;
+  /** The names of the variables whose secret the child has written. */
+  leaked(): string[];
+}
+
+const SECRET_VARIABLE = /(_URL|PRIVATE_KEY|_SECRET|PASSWORD)$/;
+
+/**
+ * Every form in which the secret in one variable could turn up: the value, its JSON escaping, each
+ * line of a PEM key, and a URL's password on its own, both encoded and decoded.
+ */
+function secretForms(value: string): string[] {
+  const forms = [value, JSON.stringify(value).slice(1, -1)];
+  if (value.includes("\n")) forms.push(...value.split("\n").filter((line) => line.length >= 16 && !line.startsWith("-----")));
+  if (URL.canParse(value)) {
+    const { password } = new URL(value);
+    forms.push(password, decodeURIComponent(password));
+  }
+  return forms.filter((form) => form !== "");
 }
 
 /** Every child that has not exited. Emptied after each test, whatever the test's outcome. */
@@ -58,46 +78,50 @@ afterEach(async () => {
 function launch(file: string, env: Record<string, string>): Child {
   const spawned = spawn(
     process.execPath,
-    ["--import", tsxLoader, ...(windows ? ["--import", RAISE_SIGTERM] : []), path.join(root, file)],
+    ["--import", tsxLoader, ...(windows ? ["--import", RAISE_SIGTERM] : []), path.resolve(root, file)],
     {
       cwd: os.tmpdir(),
       env: { PATH: process.env.PATH ?? "", ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}), ...env },
       stdio: ["ignore", "pipe", "pipe", ...(windows ? (["ipc"] as const) : [])],
     },
   );
-  let output = "";
-  const onData = (chunk: Buffer) => (output += chunk.toString());
+  // The raw text stays in here: a failing assertion prints whatever it was given.
+  let raw = "";
+  const secrets = Object.entries(env)
+    .filter(([name]) => SECRET_VARIABLE.test(name))
+    .flatMap(([name, value]) => secretForms(value).map((form) => ({ name, form })))
+    .sort((a, b) => b.form.length - a.form.length);
+  const onData = (chunk: Buffer) => (raw += chunk.toString());
   spawned.stdout!.on("data", onData);
   spawned.stderr!.on("data", onData);
   const child: Child = {
     process: spawned,
     // "close", not "exit": by then all output has been read.
     exited: new Promise((resolve) => spawned.on("close", (code) => (live.delete(child), resolve(code)))),
-    output: () => output,
+    output: () => secrets.reduce((text, { form }) => text.split(form).join("[redacted]"), raw),
+    leaked: () => [...new Set(secrets.filter(({ form }) => raw.includes(form)).map(({ name }) => name))].sort(),
   };
   live.add(child);
   return child;
 }
 
+/** The end of the child's output, for an error message. Secrets are removed before the cut. */
+const tail = (child: Child) => child.output().slice(-2000);
+
 /** Waits until the child's output matches. Throws, with the output, if it exits or takes too long. */
-async function waitFor(child: Child, pattern: RegExp): Promise<void> {
-  const deadline = Date.now() + WAIT_MS;
+async function waitFor(child: Child, pattern: RegExp, waitMs = WAIT_MS): Promise<void> {
+  const deadline = Date.now() + waitMs;
   while (!pattern.test(child.output())) {
     const gone = child.process.exitCode !== null || child.process.signalCode !== null;
     if (gone || Date.now() > deadline) {
-      throw new Error(`no ${pattern} from the child (${gone ? "it exited" : "timed out"}). Output:\n${child.output().slice(-2000)}`);
+      throw new Error(`no ${pattern} from the child (${gone ? "it exited" : "timed out"}). Output:\n${tail(child)}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
 
-/** For an entry point that is expected to stop by itself. One that does not is killed, and is a failure. */
-async function runToExit(
-  file: string,
-  env: Record<string, string>,
-  waitMs = WAIT_MS,
-): Promise<{ output: string; exitCode: number | null }> {
-  const child = launch(file, env);
+/** The child's exit code. A child that does not exit in time is killed, and that is a failure. */
+async function exitCodeWithin(child: Child, waitMs: number): Promise<number | null> {
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
@@ -105,15 +129,22 @@ async function runToExit(
   }, waitMs);
   const exitCode = await child.exited;
   clearTimeout(timer);
-  if (timedOut) throw new Error(`${file} did not exit in ${waitMs} ms. Output:\n${child.output().slice(-2000)}`);
-  return { output: child.output(), exitCode };
+  if (timedOut) throw new Error(`the child did not exit in ${waitMs} ms. Output:\n${tail(child)}`);
+  return exitCode;
+}
+
+/** For an entry point that is expected to stop by itself. */
+async function runToExit(file: string, env: Record<string, string>, waitMs = WAIT_MS) {
+  const child = launch(file, env);
+  const exitCode = await exitCodeWithin(child, waitMs);
+  return { exitCode, output: child.output() };
 }
 
 /** Asks the child to stop, as a host does, and returns its exit code. */
-async function terminate(child: Child): Promise<number | null> {
+async function terminate(child: Child, waitMs = WAIT_MS): Promise<number | null> {
   if (windows) child.process.send("stop");
   else child.process.kill("SIGTERM");
-  return child.exited;
+  return exitCodeWithin(child, waitMs);
 }
 
 async function freePort(): Promise<number> {
@@ -143,19 +174,17 @@ afterAll(async () => {
   await pools.end();
 });
 
+function openConnections(applicationName: string): Promise<number> {
+  return pools.owner.withClient(
+    async (client) =>
+      (await client.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = $1 AND datname = current_database()", [applicationName]))
+        .rows[0].n as number,
+  );
+}
+
 /** Backends can linger for a moment after their client goes: poll briefly. */
 async function expectNoConnections(applicationName: string): Promise<void> {
-  await expect
-    .poll(
-      () =>
-        pools.owner.withClient(
-          async (client) =>
-            (await client.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = $1 AND datname = current_database()", [applicationName]))
-              .rows[0].n as number,
-        ),
-      { timeout: 5_000 },
-    )
-    .toBe(0);
+  await expect.poll(() => openConnections(applicationName), { timeout: 5_000 }).toBe(0);
 }
 
 describe("server/index.ts", { timeout: SPAWN_TEST_TIMEOUT_MS }, () => {
@@ -199,6 +228,7 @@ describe("server/index.ts", { timeout: SPAWN_TEST_TIMEOUT_MS }, () => {
     expect(await answerFor(await company("suspended"))).toEqual([403, "TENANT_SUSPENDED"]);
     expect(await answerFor(randomUUID())).toEqual([401, "UNAUTHENTICATED"]);
 
+    expect(child.leaked()).toEqual([]);
     // The API has no shutdown handler yet: it is ended, and must leave nothing behind.
     kill(child);
     await child.exited;
@@ -225,13 +255,13 @@ describe("server/worker.ts", { timeout: SPAWN_TEST_TIMEOUT_MS }, () => {
   });
 
   it("starts in full mode with the registered modules, the owner's variables scrubbed, and stops on SIGTERM", async () => {
-    const { worker, migration } = testDatabase();
+    const { migration } = testDatabase();
     const child = launch("server/worker.ts", {
       NODE_ENV: "development",
       LEDGER_WORKER_DATABASE_URL: databaseUrl("worker"),
       OUTBOX_POLL_INTERVAL_MS: "100",
       // the owner's variables are present, as on Replit; the worker must never use them
-      DATABASE_URL: `postgresql://${migration.user}:x@${migration.host}:${migration.port}/heliumdb`,
+      DATABASE_URL: `postgresql://${migration.user}:not-the-owners-password@${migration.host}:${migration.port}/heliumdb`,
       PGUSER: migration.user,
     });
     await waitFor(child, /"message":"worker started"/);
@@ -239,12 +269,71 @@ describe("server/worker.ts", { timeout: SPAWN_TEST_TIMEOUT_MS }, () => {
     expect(started).toMatchObject({ service: "worker", subscribers: expect.any(Number) });
     expect(started!.instanceId).toMatch(/^.+:\d+:[0-9a-f]{8}$/);
 
-    // let it poll, so a connection is open
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    // it is polling: its connection is what stopping has to close
+    await expect.poll(() => openConnections("ledger-worker"), { timeout: 10_000 }).toBeGreaterThan(0);
     expect(await terminate(child)).toBe(0);
     expect(child.output()).toContain('"message":"worker stopped"');
     expect(records(child.output()).filter((l) => l.level === "ERROR" || l.level === "FATAL")).toEqual([]);
-    expect(child.output()).not.toContain(worker.password);
+    expect(child.leaked()).toEqual([]);
     await expectNoConnections("ledger-worker");
+  });
+});
+
+describe("the helpers of this file", { timeout: SPAWN_TEST_TIMEOUT_MS }, () => {
+  let folder: string;
+  let script: string;
+  beforeAll(() => {
+    folder = mkdtempSync(path.join(os.tmpdir(), "ledger-entry-points-"));
+    script = path.join(folder, "prints-its-secrets.mjs");
+    // writes its secrets in several forms, ignores SIGTERM and never exits
+    writeFileSync(
+      script,
+      `const { LEDGER_APP_DATABASE_URL: url, JWT_PRIVATE_KEY: key, PORTAL_JWT_SECRET: secret } = process.env;
+       process.on("SIGTERM", () => {});
+       const password = new URL(url).password;
+       console.log([url, password, decodeURIComponent(password), key, key.split("\\n")[1], secret, JSON.stringify(process.env)].join("\\n"));
+       console.log("ready");
+       setInterval(() => {}, 1000);`,
+    );
+  });
+  afterAll(() => rmSync(folder, { recursive: true, force: true }));
+
+  // made-up values: if this test fails, what it prints is harmless
+  const env = {
+    LEDGER_APP_DATABASE_URL: "postgresql://someone:made%40up-password@127.0.0.1:1/nowhere_test",
+    JWT_PRIVATE_KEY: "-----BEGIN PRIVATE KEY-----\nbWFkZS11cC1rZXktbGluZS1vbmU\n-----END PRIVATE KEY-----\n",
+    PORTAL_JWT_SECRET: "made-up-portal-secret",
+  };
+  const fragments = ["made%40up-password", "made@up-password", "bWFkZS11cC1rZXktbGluZS1vbmU", "made-up-portal-secret"];
+
+  async function messageOf(failing: Promise<unknown>): Promise<string> {
+    return failing.then(
+      () => {
+        throw new Error("expected a failure");
+      },
+      (error: Error) => error.message,
+    );
+  }
+
+  function expectNoSecret(message: string): void {
+    expect(message).toContain("ready");
+    expect(message).toContain("[redacted]");
+    for (const fragment of fragments) expect(message).not.toContain(fragment);
+  }
+
+  it("waitFor and terminate fail without printing a secret, and say which variables leaked", async () => {
+    const child = launch(script, env);
+    await waitFor(child, /ready/);
+    expect(child.leaked()).toEqual(["JWT_PRIVATE_KEY", "LEDGER_APP_DATABASE_URL", "PORTAL_JWT_SECRET"]);
+    expectNoSecret(await messageOf(waitFor(child, /never written/, 200)));
+    const stopped = await messageOf(terminate(child, 2_000));
+    expect(stopped).toContain("did not exit in 2000 ms");
+    expectNoSecret(stopped);
+  });
+
+  it("runToExit fails on a child that does not exit, without printing a secret", async () => {
+    const message = await messageOf(runToExit(script, env, 8_000));
+    expect(message).toContain("did not exit in 8000 ms");
+    expectNoSecret(message);
   });
 });
