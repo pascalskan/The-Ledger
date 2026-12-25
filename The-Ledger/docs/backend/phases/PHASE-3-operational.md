@@ -178,7 +178,7 @@ Nothing here is settled silently. Each row names the recommendation's question.
 | C3-12 | SITE_DOMAIN lists `job_created_at_site` as a type and says it is "carried on the job audit". Both entries are written | — |
 | C3-13 | JOB_DOMAIN: an active job's cancellation has an audit entry "with mandatory reason". §4.8 keeps free text out of the permanent log so it can be erased (OQ3-06) | Follow the frozen domain: the reason is in `job_cancelled`, and only there is free text recorded. It cannot be erased, so the screen tells the user not to name people. No frozen domain asks this of an override or a PM close |
 | C3-14 | WORKER_CLASSIFICATION_DOMAIN: classification is set by the CEO "at the time of worker account creation". Phase 2 creates accounts and knows no classification | Cannot be followed: the CEO creates the profile, with classification and rate, after the account. Until then the worker cannot be assigned, so no work is done unclassified |
-| C3-15 | SITE_DOMAIN says neither who may create a site nor that a PM's new site is assigned to them | **Both rules are this specification's own:** CEO or PM; a PM only for a client in their change scope (§4.3), and is then the assigned PM | 05 |
+| C3-15 | SITE_DOMAIN says neither who may create a site nor that a PM's new site is assigned to them. **Both rules are this specification's own:** CEO or PM; a PM only for a client in their change scope (§4.3), and is then the assigned PM | OQ3-05 |
 
 ---
 
@@ -189,7 +189,7 @@ Nothing here is settled silently. Each row names the recommendation's question.
 1. One schema, `operational`. Phase 0 §3.1 and Phase 1 §3.1 apply: `uuid` keys, `timestamptz`, explicit constraint names, no hard deletes (no runtime role has `DELETE` or `TRUNCATE`, and triggers refuse both).
 2. **Every table has `company_id uuid NOT NULL`**, with the foreign key to `tenant.companies` added by custom migration.
 3. **Every reference between tables is a composite key that includes `company_id`**, so a row can never name another company's row. Each referenced table has a primary key or `UNIQUE` on `(company_id, <id>)`. **An id a caller supplies is never unique on its own**: a single-column key would tell one company that another holds an id. Every read uses `tenantWhere`; another company's id answers exactly as an unknown id (`404`).
-4. **Staff are referred to by `(company_id, user_id)`** to `identity.users` `[Phase 2]`; like the keys to `tenant.companies`, these are added by custom SQL, because a module cannot import another's tables. **Every table with a caller-made id has `created_by` and `created_at`**, whether or not its table below lists them. `worker_id` and `pm_id` in domain language are the user id. No table holds a staff name or address `[OQ2-27]`.
+4. **Staff are referred to by `(company_id, user_id)`** to `identity.users` `[Phase 2]`; like the keys to `tenant.companies`, these are added by custom SQL, because a module cannot import another's tables. **Every table with a caller-made id has `created_by` and `created_at`**, whether or not its table below lists them; on `shifts` the creator is `recorded_by` and there is no separate `created_by`. `worker_id` and `pm_id` in domain language are the user id. No table holds a staff name or address `[OQ2-27]`.
 5. Text rule of Phase 1 §3.1.9. Multi-line fields (`description`, `notes`, `access_notes`, reasons) also allow a line feed.
 6. "Immutable" below is enforced by the column grant and a trigger. `company_id`, primary keys, `created_at` and `created_by` are immutable in every table and are not repeated. Mutable tables carry `updated_at`.
 
@@ -691,7 +691,7 @@ Queries run in one unit, take no lock and write nothing. They rely on the reques
 | UC3-10 | Edit contact | CEO, PM | site NKU | Same; contact not removed |
 | UC3-11 | Remove contact | CEO, PM | site NKU | Same; a removed contact answers as it is |
 
-UC3-05 and 09 to 11 write `site_updated`, naming fields only (§4.8).
+UC3-05 and 09 to 11 write `site_updated`: names of changed fields, site type previous and new, and `contactId` for a contact (§4.8).
 
 ### 5.2 Worker and PM profiles, base rates
 
@@ -1360,6 +1360,6 @@ Rows that list "every column", "every route" or "every type" grow with each gate
 | OQ3-04 | A worker's phone had no signal and their hours arrive after the job was closed or cancelled. Accept them? | No, but know the cost: the hours never appear on the job, so its labour cost stays too low; the system keeps no trace, and a manager cannot type them in either. It can happen if a job not yet shown as started is cancelled while someone working on it is offline. The phone keeps the record and tells the worker to speak to their manager, who settles pay outside the system. |
 | OQ3-05 | Who may add, change and switch off clients, and add their sites? | The CEO and project managers add and change clients; only the CEO switches one off. A manager may add a site only for a client they added or already manage a site for, and manages that site. A manager who added a client can still change it after you give its sites to someone else. |
 | OQ3-06 | If a person asks to have their details removed, can we do it? | Yes. The permanent record notes that a detail changed but never copies it. The cost: a corrected address also changes what finished jobs show, and the old one is gone; we could instead keep old addresses in a separate list that can be erased. One exception, which your documents require: the reason for cancelling a job already under way is kept for good, so it should not name people. |
-| OQ3-32 | A shift arrives late and the worker's rate has changed since. Which rate pays it? | The rate that was already set when the shift ended, going by the end time the phone or the manager gives. A rate entered afterwards never applies, even the same day. |
+| OQ3-32 | A shift arrives late and the worker's rate has changed since. Which rate pays it? | The rate that was already set when the shift ended, going by the end time the phone or the manager gives. A rate entered afterwards never applies, even the same day, unless it is the worker's very first rate. |
 | OQ3-34 | Should a worker see the job's description as well as its title, address and entry instructions? | Not for now, because your documents list only those. It is easy to add, and the work may be harder to do without it. |
 
