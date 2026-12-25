@@ -170,6 +170,10 @@ Branch: agent/backend-test-engineer/phase-1-gate   (from backend @ 877fc8d)
 Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
+| 1 | 5f2852f | tests: Phase 1 gate harness additions | Accepted | Probe list route, subscribers, faulty port, race helpers, spawned CLI, table FB, G1-24 rules; the harness app now gets API_LOCK_TIMEOUT_MS. PM re-ran everything: check, unit 873, db 270 + 1 skipped, gate 486 (436 Phase 0 unchanged) |
+| 2 | fd99604 | tests: close two gaps in the G1-24 rules and sweep tokens from logs | Accepted; follow-up asked | Follow-up: check logs after every test, not only when a harness closes; the script SQL rule misses lower case (PM finding) |
+
+PM rulings: `gate_test.probe_list` accepted for paging. `buildRegistries` is allowed in any platform file, because the merged API and worker use it (G1-24's sentence needs correcting in the next Phase 1 spec amendment). The `assertPlatformAdministrator` fake-context test belongs to the module engineer's unit tests (B4a), with the brand check stubbed.
 
 ### phase-0-amend-2 — backend-architect — Merged
 
