@@ -46,14 +46,17 @@ describe("migrations on the test database", () => {
       "0001_platform_grants",
       "0002_platform_immutability",
     ]);
+    // Drizzle skips a migration whose `when` is not later than the last one applied. A rebuilt
+    // database applies every entry whatever the order, so the order is checked on the journal.
+    const whens = journal.map((entry) => entry.when);
+    expect(whens).toEqual([...new Set(whens)].sort((a, b) => a - b));
     // The database records no tags, only each entry's `when`: that ties its rows to the journal.
     const applied = async () =>
       (await rows<{ at: string }>("SELECT created_at::text AS at FROM drizzle.__drizzle_migrations ORDER BY id")).map(
         (row) => Number(row.at),
       );
     const before = await applied();
-    expect(before).toHaveLength(journal.length);
-    expect(before.slice(0, 3)).toEqual(journal.slice(0, 3).map((entry) => entry.when));
+    expect(before).toEqual(whens);
     await pools.owner.withClient((client) => runMigrations(client));
     expect(await applied()).toEqual(before);
   });
