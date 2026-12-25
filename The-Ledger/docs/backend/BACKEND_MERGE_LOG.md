@@ -25,6 +25,7 @@ Only the PM edits this file.
 | phase-1-company-fk | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-company-fk | Open | — |
 | phase-1-fixtures | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-fixtures | Open | — |
 | phase-1-amend-1 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-1 | Merged | 312267f |
+| phase-1-amend-2 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-2 | Merged | a3e7241 |
 | phase-1-gate | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-gate | Open | — |
 | phase-1-tenant | 1 Tenant | backend-module-engineer | agent/backend-module-engineer/phase-1-tenant | Open | — |
 | phase-1-policy | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-policy | Merged | f1371ee (in job A) |
@@ -169,6 +170,8 @@ Commits checked
 | 3 | e2ffe76 | tenant: schema and tables migration (B2a) | Accepted | PM compared the SQL with §3.1 to §3.4 and re-ran all suites: unit 995, gate 436, db 300 passed, 2 failed. Both failures are migrate.db.test.ts assuming that only Phase 0 migrations exist; fixed in phase-1-migrate-test, to be merged before anyone branches from B2c. For the next Phase 1 spec amendment: §3.1.9 says every free-text CHECK refuses the forbidden characters, but §3.4 leaves them out for contact_email and website (the value objects refuse them) |
 | 4 | 28113b0 | tenant: grants migration (B2b) | Accepted | Matches §3.5 line by line. PM ran it merged with phase-1-migrate-test: unit 995, db 337 + 1 skipped, gate 436, all green; two extra grants added by the PM were both caught |
 | 5 | 7dcc512 | tenant: rules and seed migrations (B2c) | Accepted | PM read both migrations against §3.6 and §3.2 and ran them merged with phase-1-migrate-test and the G1 tests: unit 995, db 408 + 1 skipped, gate 603 passed; the only 7 gate failures need job C. Confirmed trigger names that §3.6 leaves open: `companies_enforce_rules`, `subscriptions_immutable_columns`, `configurations_immutable_columns` (add to the next spec amendment). The database rules alone do not order a configuration update against a suspension, so B4b and B4c must prove their row locks |
+| 6 | 975d63d | tenant: repositories (B3) | Accepted | PM read the code and tests against §3.5, §4.2 and §5. Run merged with jobs C, D1 and the G1 tests: check, unit 995, db 438 + 1 skipped, gate 673 passed; the one failure (G1-24) waits for the script. On termination the two times are separate clock reads and may differ by microseconds: accepted |
+| 7 | 6026297 | Merge of `backend` (e152a81) into the module branch | Accepted | Brings in spec v0.7.1 and the migration test fix; no expected db failures remain |
 
 ### phase-1-migrate-test — backend-platform-engineer — Merged
 
@@ -195,6 +198,7 @@ Commits checked
 |---|---|---|---|---|
 | 1 | 92a7002 | platform: test companies for the platform db tests | Accepted | §11.4 names one commit for job C; the PM asked for two, so that the test set-up is checked green without the keys |
 | 2 | 5691b08 | platform: company_id foreign keys on the platform tables (PA-04) | Accepted | Round 1: PM ran it merged with D1 (36ff683) and the G1 tests: check, unit 995, db 409 + 1 skipped, gate 673 passed, G1-11, G1-12 and G1-76 included; the one failure (G1-24) waits for the script. On its own branch the Phase 0 gate fails as planned until D1 |
+| — | 5691b08 | Round 2 (security and doctrine), no code change | Accepted | Reported by the engineer from one-off scripts: inserts never wait behind a lifecycle command; neither runtime role can drop, disable or defer the keys; an API client sees no row value. `ledger_dev` holds 0 rows in the three tables. **Before migrating any Replit database, count the rows in the three tables:** the migration fails cleanly and rolls back if a row names a missing company, and on a database without the tenant tables any existing row blocks it. Round 3 follows once jobs B and D1 are merged |
 
 ### phase-1-fixtures — backend-test-engineer — Open
 
@@ -205,6 +209,7 @@ Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
 | 1 | 36ff683 | tests: seedCompany helper registered as a fixture step | Accepted | Round 1: PM ran it merged with job C (5691b08) and the G1 tests: check, unit 995, db 409 + 1 skipped, gate 673 passed; the one failure (G1-24) waits for the script |
+| — | 36ff683 | Round 2 (security and doctrine), no code change | Accepted | Each check of `seedCompany` was broken in turn and a test failed; no gate file depends on an unseeded company; adds about 1 s to the gate |
 
 ### phase-1-amend-1 — backend-architect — Merged
 
@@ -217,6 +222,18 @@ Commits checked
 | 1 | babbc41 | docs(backend): Phase 1 spec v0.7.1 — clarifications from jobs B and D2 | Changes requested | Round 1: PM read the whole diff; the rulings are correct and no approved rule changed. Accepted: `checkProvisionInput`, the fixed codes and exit codes, the order of the `started` line. Requested: name the option in usage and validation lines, let test files import `admin.ts` (G1-24), correct the Status line and the change-log row |
 | 2 | c761fed | docs(backend): Phase 1 spec v0.7.1 — round 1 changes | Accepted | Round 2: all four changes made. The architect re-read §5.4 as the engineer building the script. PM rulings for round 3: the wrapper removes the database URL from the environment before `run` starts; return values of `change-plan` and `show`; a bad stored value is an internal error, never `InvalidValueError` |
 | 3 | a620521 | docs(backend): Phase 1 spec v0.7.1 — round 2 changes | Accepted | Round 3: PM read the diff; all seven rulings are in and the cross-references agree. Merged as 312267f |
+
+### phase-1-amend-2 — backend-architect — Merged
+
+Phase: 1 Tenant — spec v0.7.2: real currencies only
+Branch: agent/backend-architect/phase-1-amend-2   (from backend)
+Decision (December 25, 2026): the owner left the currency question to the PM. The list becomes real currencies only: XAF, XOF, XPF, XCD and XCG are added; BOV, CHE, CHW, CLF, COU, MXV, USN, UYI and UYW are removed (155 codes). Reason: a company's currency can't be changed after provisioning (INV-10), so a wrong choice would be permanent. No migration changes
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+| 1 | aa92de9 | docs(backend): Phase 1 spec v0.7.2 — real currencies only | Accepted | Round 1: PM read the diff and compared the 155 codes with ISO 4217 List One (published 2026-09-17): all are on it, and every code left out is one the rule excludes. Round 2 asked for a wording fix and for what happens when ISO retires a code |
+| 2 | 7e6dff7 | docs(backend): Phase 1 spec v0.7.2 — round 1 changes | Accepted | Round 2: a retired code stays stored and readable; no other backend document states a currency rule. Round 3: PM checked the final text against the repository code, which already returns the stored code as it is. Merged as a3e7241 |
 
 ### phase-1-gate — backend-test-engineer — Open
 
@@ -234,6 +251,8 @@ Commits checked
 | 6 | 00bc25a | tests: G1-05 UPDATE cases | Accepted | Rows 6 to 8 run by the PM merged with B2c and `backend`: gate 662 passed; 7 failures need job C, 1 (G1-24) needs the script |
 | 7 | e2e8a39 | tests: G1-24 boundaries; exact revoke and statement spy | Accepted | — |
 | 8 | 42bdbd2 | tests: the rollback check proved on a real unit | Accepted | G1-13 … G1-23 and G1-25 … G1-27 are written but held back until B4a, because their imports don't exist yet |
+| 9 | 9e50ba0 | tests: freshCompany is a thin wrapper over seedCompany | Accepted | — |
+| 10 | dd4830e | tests: status cache bounds, configuration values, lock timeout and subscriber status policy | Accepted | G1-32(a), G1-36(c)(d), G1-77(c)–(g), G1-78(b)(c). PM ran it merged with B3 and job C: gate 716 passed; the one failure (G1-24) waits for the script. The rest of G1-13 … G1-39, G1-74, G1-77(a)(b) and G1-78(a) is written but held back until the module's public files exist, and has never run. G1-77 must run again with `tenantModule` after B5 |
 
 PM rulings: `gate_test.probe_list` accepted for paging. `buildRegistries` is allowed in any platform file, because the merged API and worker use it (G1-24's sentence needs correcting in the next Phase 1 spec amendment). The `assertPlatformAdministrator` fake-context test belongs to the module engineer's unit tests (B4a), with the brand check stubbed. For the next Phase 1 spec amendment: G1-12(b) also needs job C, because the `event_log` key comes from PA-04.
 
