@@ -28,7 +28,7 @@ const PLATFORM_TABLES = ['audit.audit_entries', 'intelligence.event_outbox', 'in
 /** Rows naming `companyId` across the three platform tables and the tenant tables. */
 async function rowsFor(companyId: string): Promise<number> {
   const counts = await Promise.all(
-    [...PLATFORM_TABLES, 'gate_test.probe_state'].map(async (t) => (await h.ownerQuery<{ n: number }>(`SELECT count(*)::int AS n FROM ${t} WHERE company_id = $1`, [companyId])).rows[0]!.n),
+    [...PLATFORM_TABLES, 'gate_test.probe_state', 'tenant.subscriptions', 'tenant.configurations'].map(async (t) => (await h.ownerQuery<{ n: number }>(`SELECT count(*)::int AS n FROM ${t} WHERE company_id = $1`, [companyId])).rows[0]!.n),
   );
   return counts.reduce((a, b) => a + b, 0);
 }
@@ -61,6 +61,7 @@ describe('G1-12 no row for an absent company', () => {
 
   it('G1-12(a) (after job C): an audit entry and an event for an absent company are 23503 and the unit rolls back', async () => {
     const companyId = randomUUID();
+    const before = await rowsFor(h.ids.companyA);
     const audit = await rejectionOf(
       absentUnit(companyId, (uow) => uow.audit.append({ entryType: PROBE_AUDIT_TYPES.plain, sourceObjectType: 'probe', sourceObjectId: randomUUID() })),
     );
@@ -70,6 +71,7 @@ describe('G1-12 no row for an absent company', () => {
     );
     expect(codeOf(event)).toBe('23503');
     expect(await rowsFor(companyId)).toBe(0);
+    expect(await rowsFor(h.ids.companyA)).toBe(before);
   });
 
   it('G1-12(b) (after job C): ledger_worker cannot write an event_log row for an absent company', async () => {

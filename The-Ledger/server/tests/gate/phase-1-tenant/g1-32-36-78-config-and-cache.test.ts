@@ -116,8 +116,11 @@ describe('G1-32(a) the staleness bound, with an injected clock', () => {
     c.statuses.set('x', to);
     c.at(1_299); // t + lifetime - 1: the cached value may be used
     expect(await c.cache.get('x')).toBe(from);
-    c.at(1_301); // t + lifetime + 1
+    c.at(1_300); // t + lifetime: "at or after expiry" looks again
     expect(await c.cache.get('x')).toBe(to);
+    c.statuses.set('x', from);
+    c.at(1_601); // and one past the next expiry
+    expect(await c.cache.get('x')).toBe(from);
   });
 
   it('G1-32(a): at 0 the very next call looks again', async () => {
@@ -229,7 +232,7 @@ describe('G1-78(c) API_LOCK_TIMEOUT_MS and the unit a module opens', () => {
   ])('G1-78(c): a module unit cannot switch it off with %s', async (_what, statement) => {
     const spy = spyOnStatements();
     try {
-      await expect(deps.runInTransaction(h.userContext(), (uow) => uow.tx.execute(statement))).rejects.toThrow();
+      await expect(deps.runInTransaction(h.userContext(), (uow) => uow.tx.execute(statement))).rejects.toMatchObject({ name: 'UnitOfWorkIntegrityError' });
     } finally {
       spy.restore();
     }

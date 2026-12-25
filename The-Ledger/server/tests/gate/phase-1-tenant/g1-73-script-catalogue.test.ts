@@ -92,7 +92,7 @@ describe('G1-73 (platform level) the script has its own catalogue', () => {
 
   it('G1-73(d): a second runtime needs a reset, which only a test process may do', async () => {
     await open([scriptModule]);
-    await expect(open([scriptModule])).rejects.toThrow();
+    await expect(open([scriptModule])).rejects.toThrow(/already installed/);
     resetDefaultRunnerForTests();
     await expect(open([scriptModule])).resolves.toBeDefined();
 

@@ -82,7 +82,8 @@ describe('G1-51 and G1-53 by SQL', () => {
     if (demo) await h.ownerQuery(`INSERT INTO tenant.companies (company_id, name, is_demo) VALUES ($1, 'Gate Demo', true)`, [id]);
     await frozen(
       id,
-      'UPDATE tenant.companies SET is_demo = NOT is_demo WHERE company_id = $1',
+      // the control's legal transition with the flag flipped: only a rule about the flag can refuse it
+      `UPDATE tenant.companies SET is_demo = NOT is_demo, status = 'suspended', lifecycle_version = lifecycle_version + 1, status_changed_at = clock_timestamp() WHERE company_id = $1`,
       'SELECT is_demo, status, lifecycle_version FROM tenant.companies WHERE company_id = $1',
       `UPDATE tenant.companies SET status = 'suspended', lifecycle_version = lifecycle_version + 1, status_changed_at = clock_timestamp() WHERE company_id = $1`,
     );

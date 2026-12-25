@@ -557,7 +557,13 @@ describe('G1-09 the runtime-role guarantees survive Phase 1', () => {
 
   it('G1-09: ledger_worker still cannot update the audit table or the outbox envelope', async () => {
     refused(await asRole(h, 'ledger_worker', "UPDATE audit.audit_entries SET entry_type = entry_type"), '42501', 'audit update');
-    for (const column of ['company_id', 'event_type', 'payload', 'actor_id', 'occurred_at']) {
+    // every column of the outbox that is not about delivery is the envelope
+    const DELIVERY = ['status', 'retry_count', 'locked_by', 'locked_at', 'delivered_at', 'dead_lettered_at', 'delivered_subscribers', 'last_error', 'next_attempt_at'];
+    const envelope = (await h.ownerQuery<{ column_name: string }>(`SELECT column_name FROM information_schema.columns WHERE table_schema = 'intelligence' AND table_name = 'event_outbox'`)).rows
+      .map((r) => r.column_name)
+      .filter((column) => !DELIVERY.includes(column));
+    expect(envelope).toEqual(expect.arrayContaining(['event_id', 'event_type', 'company_id', 'payload', 'occurred_at', 'created_at']));
+    for (const column of envelope) {
       refused(await asRole(h, 'ledger_worker', `UPDATE intelligence.event_outbox SET ${column} = ${column}`), '42501', `outbox ${column}`);
     }
     allowed(await asRole(h, 'ledger_worker', 'UPDATE intelligence.event_outbox SET status = status'), 'outbox status (control)');

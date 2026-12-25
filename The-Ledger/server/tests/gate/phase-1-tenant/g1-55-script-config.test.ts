@@ -5,7 +5,7 @@
  * Every environment is an explicit object, so no `.env` is read. No assertion holds a URL or a password: refusals
  * are reduced to the error's class, the variables it names, and how often a secret stands in its message.
  */
-import { createServer, type Server } from 'node:net';
+import { connect, createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createScriptLogger, loadCliEnvironment, loadScriptConfig, openScriptRuntime } from '../../../platform/system/index.ts';
@@ -84,6 +84,9 @@ describe('G1-55 (platform level) the script never connects as the owner', () => 
     expect(wrapper).toEqual(namesUrl);
     expect(await open(env)).toEqual(namesUrl);
     expect(knocks).toBe(0);
+    // control: a connection to the sentinel is counted
+    await new Promise<void>((done) => connect(port, '127.0.0.1').on('close', () => done()).on('error', () => done()));
+    expect(knocks).toBe(1);
   });
 
   it('G1-55(b): the worker role and the owner role are refused by the self-check', async () => {

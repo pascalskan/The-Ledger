@@ -67,15 +67,21 @@ describe('G1-77(c), (e), (f): the policy is required, and so is the port', () =>
       name: 'gate_bad_policy',
       subscribers: () => [{ name: 'gate_bad_policy.sub', eventTypes: [PROBE_EVENT_TYPES.plain], handle: async () => undefined, ...extra } as unknown as Subscriber],
     };
-    expect(() =>
+    const build = (module: ModuleRegistration) => () =>
       buildRegistries({
-        modules: [...modules(), bad],
+        modules: [...modules(), module],
         process: 'worker',
         pool: h.pools.worker,
         logger: createLogger({ service: 'worker', level: 'debug', destination: createLogCapture().destination }),
         nodeEnv: 'test',
-      }),
-    ).toThrow(/gate_bad_policy\.sub/);
+      });
+    // control: the same registration with a policy builds
+    const good: ModuleRegistration = {
+      name: 'gate_bad_policy',
+      subscribers: () => [{ name: 'gate_bad_policy.sub', eventTypes: [PROBE_EVENT_TYPES.plain], handle: async () => undefined, tenantStatusPolicy: 'any' }],
+    };
+    expect(build(good)).not.toThrow();
+    expect(build(bad)).toThrow(/gate_bad_policy\.sub/);
   });
 
   it('G1-77(e): a registration without the field does not type-check', () => {
@@ -174,6 +180,8 @@ describe('G1-77(d), (g): a failed status read is never a skip', () => {
     const failed = await row(eventId);
     expect(failed).toMatchObject({ status: 'failed', retry_count: 1 });
     expect(failed.last_error).toContain('42501');
+    // "with backoff": it is not due again at once
+    expect((await h.ownerQuery<{ later: boolean }>('SELECT next_attempt_at > now() AS later FROM intelligence.event_outbox WHERE event_id = $1', [eventId])).rows[0]!.later).toBe(true);
     expect(await delivered(eventId)).toEqual(ANY_SUBSCRIBERS);
     expect(calls(POLICY_SUBSCRIBERS.activeOnly, eventId)).toBe(0);
 
