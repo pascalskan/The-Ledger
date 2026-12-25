@@ -10,7 +10,7 @@ const good = {
   current_database: "ledger_test",
   rolsuper: false,
   rolbypassrls: false,
-  owns_platform_schema: false,
+  owned_kind: null,
   member_of: ["ledger_runtime"],
   can_backdate_audit: false,
   can_change_audit: false,
@@ -40,7 +40,9 @@ describe("evaluateRoleCheck", () => {
     ["a different role", { current_user: "postgres" }, "unexpected role"],
     ["a superuser", { rolsuper: true }, "is superuser"],
     ["BYPASSRLS", { rolbypassrls: true }, "bypasses row security"],
-    ["a schema owner", { owns_platform_schema: true }, "owns platform schema"],
+    ["a schema owner", { owned_kind: "schema" as const }, "owns platform schema"],
+    ["a relation owner", { owned_kind: "relation" as const }, "owns platform schema"],
+    ["a function owner", { owned_kind: "function" as const }, "owns platform schema"],
     ["no memberships", { member_of: [] }, "unexpected memberships"],
     ["an extra membership", { member_of: ["gate_extra_x", "ledger_runtime"] }, "unexpected memberships"],
     ["a predefined-role membership", { member_of: ["ledger_runtime", "pg_write_all_data"] }, "unexpected memberships"],
@@ -52,6 +54,11 @@ describe("evaluateRoleCheck", () => {
     ["another database", { current_database: "ledger_dev" }, "unexpected database"],
   ])("refuses %s", (_label, change, condition) => {
     expect(evaluateRoleCheck({ ...good, ...change }, expected)).toBe(condition);
+  });
+
+  it("reports an extra membership before ownership, so the unexpected role is still named", () => {
+    const row = { ...good, owned_kind: "relation" as const, member_of: ["gate_extra_x", "ledger_runtime"] };
+    expect(evaluateRoleCheck(row, expected)).toBe("unexpected memberships");
   });
 
   it("under Vitest refuses a database whose name does not end in _test", () => {

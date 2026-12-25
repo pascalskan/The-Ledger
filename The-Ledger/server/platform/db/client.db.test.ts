@@ -16,6 +16,7 @@ import {
   type OwnerClientLike,
   type TestPools,
 } from "../testing";
+import { evaluateRoleCheck, ROLE_CHECK_SQL } from "./client";
 
 // The runtime role self-check, the explicit pool settings and the test-database rebuild,
 // against the local mirror's test database.
@@ -249,6 +250,119 @@ describe("effective memberships and privileges (G0-46 d, e)", () => {
         await pool.end();
       }
     });
+  });
+
+  /** A fresh pool's verdict: "accepted", or the refusal with its log lines. */
+  async function verdict(role: string, password: string) {
+    const { lines, logger } = capture();
+    const pool = createRuntimePool({
+      settings: { ...testDatabase().app, user: role, password },
+      logger,
+      expectedRole: role,
+      max: 1,
+    });
+    try {
+      await pool.withClient(async () => 1);
+      return "accepted" as const;
+    } catch (error) {
+      const logged = lines.map((l) => JSON.parse(l) as Record<string, unknown>).find((l) => l.level === "ERROR");
+      return { error: error as RuntimeRoleError, logged, text: `${(error as Error).message} ${lines.join(" ")}` };
+    } finally {
+      await pool.end();
+    }
+  }
+
+  // Each object is made for this test. Whatever is committed is owned by the throwaway role, or
+  // sits in a schema of the database owner that the next rebuild drops, so a crashed run leaves
+  // nothing behind (withThrowawayRole and the leftover cleanup both run DROP OWNED BY).
+  it.each([
+    // The schema's name starts with "pg" but is not a system schema: the "_" must not be a wildcard.
+    ["schema", "schema", (s: string, role: string) => [`CREATE SCHEMA pgx_${s} AUTHORIZATION ${role}`]],
+    ["table", "relation", (s: string, role: string) => [`CREATE TABLE ${s}.owned_thing (id int)`, `ALTER TABLE ${s}.owned_thing OWNER TO ${role}`]],
+    ["view", "relation", (s: string, role: string) => [`CREATE VIEW ${s}.owned_thing AS SELECT 1 AS one`, `ALTER VIEW ${s}.owned_thing OWNER TO ${role}`]],
+    ["sequence", "relation", (s: string, role: string) => [`CREATE SEQUENCE ${s}.owned_thing`, `ALTER SEQUENCE ${s}.owned_thing OWNER TO ${role}`]],
+    ["function", "function", (s: string, role: string) => [`CREATE FUNCTION ${s}.owned_thing() RETURNS int LANGUAGE sql AS 'SELECT 1'`, `ALTER FUNCTION ${s}.owned_thing() OWNER TO ${role}`]],
+  ])("refuses a role that owns a %s, naming only the kind", async (_label, kind, statements) => {
+    const schema = `gate_test_own_${randomBytes(5).toString("hex")}`;
+    await withThrowawayRole(async (role, password, owner) => {
+      try {
+        await owner.query(`CREATE SCHEMA ${schema}`);
+        expect(await verdict(role, password)).toBe("accepted");
+        for (const statement of statements(schema, role)) await owner.query(statement);
+
+        const refused = await verdict(role, password);
+        if (refused === "accepted") throw new Error("the owning role was accepted");
+        expect(refused.error).toBeInstanceOf(RuntimeRoleError);
+        expect(refused.error.condition).toBe("owns platform schema");
+        expect(refused.error.message).toBe(`Database connection refused: owns platform schema (role ${role})`);
+        expect(refused.logged).toMatchObject({ condition: "owns platform schema", role, ownedKind: kind });
+        expect(refused.text).not.toContain("owned_thing");
+        expect(refused.text).not.toContain(schema);
+        expect(refused.text).not.toContain(`pgx_${schema}`);
+
+        await owner.query(`DROP OWNED BY ${role}`); // removes the object, and the role's grants
+        await owner.query(`GRANT CONNECT ON DATABASE ${testDatabase().database} TO ${role}`);
+        expect(await verdict(role, password)).toBe("accepted");
+      } finally {
+        await owner.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+        await owner.query(`DROP SCHEMA IF EXISTS pgx_${schema} CASCADE`);
+      }
+    });
+  });
+
+  it("still names the membership when an extra role is the owner", async () => {
+    await withThrowawayRole(async (role, password, owner) => {
+      const extra = `gate_extra_${role.slice("gate_probe_".length)}`;
+      await owner.query(`CREATE SCHEMA gate_test_own_${extra} AUTHORIZATION ${extra}`);
+      await owner.query(`GRANT ${extra} TO ${role}`);
+      const refused = await verdict(role, password);
+      if (refused === "accepted") throw new Error("the member of an owning role was accepted");
+      expect(refused.error.condition).toBe("unexpected memberships");
+      expect(refused.error.unexpectedRoles).toEqual([extra]);
+    });
+  });
+
+  // Real objects, `public`, and ownership by the shared roles are never committed: the change, the
+  // check (as ledger_app) and the undo are one owner transaction that is always rolled back.
+  async function checkAsApp(changes: string[]) {
+    return pools.owner.withClient(async (owner) => {
+      await owner.query("BEGIN");
+      try {
+        for (const statement of changes) await owner.query(statement);
+        await owner.query("SET LOCAL ROLE ledger_app");
+        const row = (await owner.query(ROLE_CHECK_SQL)).rows[0];
+        const condition = evaluateRoleCheck(row, {
+          role: "ledger_app",
+          database: testDatabase().database,
+          forbidOutboxUpdate: true,
+          testDatabaseOnly: true,
+        });
+        return { condition, kind: row.owned_kind as string | null };
+      } finally {
+        await owner.query("ROLLBACK");
+      }
+    });
+  }
+
+  it.each([
+    ["the public schema", "schema", ["ALTER SCHEMA public OWNER TO ledger_app"]],
+    ["a platform schema", "schema", ["ALTER SCHEMA intelligence OWNER TO ledger_app"]],
+    ["a platform table", "relation", ["ALTER TABLE audit.audit_entries OWNER TO ledger_app"]],
+    ["the immutability trigger's function", "function", ["ALTER FUNCTION audit.refuse_change() OWNER TO ledger_app"]],
+    ["a schema, through ledger_runtime", "schema", ["CREATE SCHEMA gate_test_rolled_back AUTHORIZATION ledger_runtime"]],
+    ["a table, through ledger_runtime", "relation", ["CREATE TABLE public.gate_test_rolled_back (id int)", "ALTER TABLE public.gate_test_rolled_back OWNER TO ledger_runtime"]],
+    ["a function, through ledger_runtime", "function", ["ALTER FUNCTION audit.refuse_change() OWNER TO ledger_runtime"]],
+  ])("refuses ledger_app when it owns %s", async (_label, kind, changes) => {
+    expect(await checkAsApp([])).toEqual({ condition: undefined, kind: null });
+    expect(await checkAsApp(changes)).toEqual({ condition: "owns platform schema", kind });
+    expect(await checkAsApp([])).toEqual({ condition: undefined, kind: null });
+  });
+
+  it("accepts an object the database owner owns, and a temporary table of the runtime role", async () => {
+    expect(await checkAsApp(["CREATE TABLE public.gate_test_rolled_back (id int)"])).toEqual({ condition: undefined, kind: null });
+    expect(
+      await checkAsApp(["CREATE TEMP TABLE gate_test_temp (id int)", "ALTER TABLE gate_test_temp OWNER TO ledger_app"]),
+    ).toEqual({ condition: undefined, kind: null });
   });
 
   it("(e) refuses a throwaway role that can UPDATE (payload) on the outbox", async () => {
