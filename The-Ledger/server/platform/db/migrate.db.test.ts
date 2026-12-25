@@ -6,7 +6,9 @@ import { MIGRATIONS_FOLDER } from "./migrate";
 
 // The generated and custom migrations, applied to the test database by the global
 // setup, reviewed against spec §3.2 to §3.6. Modules add their own schemas and
-// migrations, so the checks here are about the platform's objects.
+// migrations. The journal, schema and `public` checks cover the whole database; the
+// table, column, index, constraint and trigger checks look only at the platform's
+// own schemas, and each module tests its own objects.
 
 let pools: TestPools;
 beforeAll(() => {
@@ -61,7 +63,7 @@ describe("migrations on the test database", () => {
     expect(await applied()).toEqual(before);
   });
 
-  it("creates the platform schemas, no schema drizzle.config.ts does not declare, and nothing in public", async () => {
+  it("creates the platform schemas, no schema drizzle.config.ts does not declare, and no relation in public", async () => {
     const schemas = await rows<{ nspname: string }>(
       `SELECT nspname FROM pg_namespace
         WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema'
@@ -75,11 +77,17 @@ describe("migrations on the test database", () => {
     const knownTestSchemas = ["uow_probe"];
     const allowed = new Set([...platformSchemas, ...declaredSchemas(), ...knownTestSchemas]);
     expect(names.filter((name) => !allowed.has(name))).toEqual([]);
-    const inPublic = await rows(
-      `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = 'public' AND c.relkind IN ('r','v','m','S','f','p')`,
-    );
-    expect(inPublic).toEqual([]);
+    const inPublic = (
+      await rows<{ relname: string }>(
+        `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = 'public' AND c.relkind IN ('r','v','m','S','f','p') ORDER BY c.relname`,
+      )
+    ).map((row) => row.relname);
+    expect(
+      inPublic,
+      `Found in schema public: ${inPublic.join(", ")}. The test database rebuild does not clear public, ` +
+        "so these stay until removed by hand. Fix what created them first, then remove them.",
+    ).toEqual([]);
   });
 
   it("creates exactly the three Phase 0 tables", async () => {
@@ -287,12 +295,12 @@ describe("T-3 intelligence.event_log (spec 3.4)", () => {
 });
 
 describe("immutability triggers (3.5)", () => {
-  it("creates the four enabled platform triggers on T-1 and T-3 and nothing on T-2", async () => {
+  it("creates the four enabled triggers on T-1 and T-3, and no other in the platform's schemas", async () => {
     const triggers = await rows<{ tgname: string; tgrelid: string; tgenabled: string }>(
       `SELECT t.tgname, t.tgrelid::regclass::text AS tgrelid, t.tgenabled FROM pg_trigger t
          JOIN pg_class c ON c.oid = t.tgrelid
          JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE NOT t.tgisinternal AND n.nspname IN ('audit','intelligence') ORDER BY t.tgname`,
+        WHERE NOT t.tgisinternal AND n.nspname IN ('audit','intelligence','drizzle') ORDER BY t.tgname`,
     );
     expect(triggers).toEqual([
       { tgname: "audit_entries_no_truncate", tgrelid: "audit.audit_entries", tgenabled: "O" },
