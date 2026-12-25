@@ -34,18 +34,31 @@ export interface ProvisionTenantResult {
   readonly isDemo: boolean;
 }
 
-/** The value objects of UC-01, built in the order of its inputs, so the first bad value is reported. */
-export function readProvisionValues(input: ProvisionValuesInput) {
+/**
+ * The flag can never be corrected after provisioning, so a wrong type must not quietly make a real
+ * company. Missing means real.
+ */
+function readDemoFlag(isDemo: unknown = false): boolean {
+  if (typeof isDemo !== "boolean") throw new InvalidValueError("isDemo", "type", "Enter true or false.");
+  return isDemo;
+}
+
+/**
+ * The values of UC-01, read in the order of its inputs, so the first bad value is reported.
+ * `checkProvisionInput` takes no demo flag.
+ */
+export function readProvisionValues(input: ProvisionValuesInput, demoFlag?: unknown) {
   const name = new CompanyName(input.name);
   const planCode = new PlanCode(input.planCode);
   const defaultCurrency = new CurrencyCode(input.defaultCurrency);
+  const isDemo = readDemoFlag(demoFlag);
   const operator = new OperatorIdentity(input.operator);
   // The audit entry records the command, so it may only say what was run.
   if (operator.command !== "provision") {
     throw new InvalidValueError("command", "format", "The command is not valid.");
   }
   // The legal name starts as the company name, which the same rule has just accepted.
-  return { name, legalName: new LegalName(name.value), planCode, defaultCurrency, operator };
+  return { name, legalName: new LegalName(name.value), planCode, defaultCurrency, isDemo, operator };
 }
 
 export interface ProvisioningDependencies {
@@ -59,9 +72,7 @@ export async function provisionTenant(
   input: ProvisionTenantInput,
 ): Promise<ProvisionTenantResult> {
   requirePlatformAdministrator(uow.context, "provision", logger);
-  const { name, legalName, planCode, defaultCurrency, operator } = readProvisionValues(input);
-  // Only an explicit true makes a demo company.
-  const isDemo = input.isDemo === true;
+  const { name, legalName, planCode, defaultCurrency, isDemo, operator } = readProvisionValues(input, input.isDemo);
 
   const plan = await repository.findPlanByCode(uow, planCode);
   if (plan === null) throw new PlanNotFoundError();

@@ -53,8 +53,8 @@ afterAll(async () => {
   await pools.end();
 });
 
-const inUnit = <T>(module: string, work: (uow: UnitOfWork) => Promise<T>) =>
-  registries.runner.run(module, createSystemContext(randomUUID(), "tenant-cli"), work);
+const inUnit = <T>(module: string, work: (uow: UnitOfWork) => Promise<T>, companyId: string = randomUUID()) =>
+  registries.runner.run(module, createSystemContext(companyId, "tenant-cli"), work);
 
 const entry = (entryType: string) => ({ entryType, sourceObjectType: "Company", sourceObjectId: randomUUID() });
 const event = (eventType: string) => ({
@@ -76,10 +76,16 @@ describe("tenant catalogue registration", () => {
   });
 
   it("lets the tenant module write every one of its types", async () => {
-    await inUnit("tenant", async (uow) => {
+    // The audit and outbox rows refer to their company.
+    const companyId = randomUUID();
+    await pools.owner.withClient((client) =>
+      client.query("INSERT INTO tenant.companies (company_id, name) VALUES ($1, 'Catalogue')", [companyId]),
+    );
+    const work = async (uow: UnitOfWork) => {
       for (const type of AUDIT) await uow.audit.append(entry(type));
       for (const type of EVENTS) await uow.events.record(event(type));
-    });
+    };
+    await inUnit("tenant", work, companyId);
   });
 
   it.each(AUDIT)("refuses another module writing %s", async (type) => {

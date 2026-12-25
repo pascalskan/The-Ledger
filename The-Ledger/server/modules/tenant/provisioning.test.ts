@@ -93,6 +93,24 @@ describe("provisionTenant", () => {
     expect(sent("event")).toMatchObject({ payload: { isDemo: true } });
   });
 
+  it.each([undefined, false])("makes a real company when the demo flag is %s", async (isDemo) => {
+    expect((await run({ isDemo })).isDemo).toBe(false);
+    expect(sent("company")).toMatchObject({ isDemo: false });
+  });
+
+  it.each([null, "true", "", 0, 1, {}])("refuses a demo flag of the wrong type: %j, with no SQL", async (isDemo) => {
+    await expect(run({ isDemo })).rejects.toEqual(
+      expect.objectContaining({ name: "InvalidValueError", field: "isDemo", rule: "type" }),
+    );
+    expect(done).toEqual([]);
+  });
+
+  it("reads the demo flag after the currency and before the operator", async () => {
+    const operator = { ...input.operator, name: "" };
+    await expect(run({ defaultCurrency: "ZZZ", isDemo: "yes" })).rejects.toMatchObject({ field: "defaultCurrency" });
+    await expect(run({ isDemo: "yes", operator })).rejects.toMatchObject({ field: "isDemo" });
+  });
+
   it.each([
     ["unknown", null, PlanNotFoundError],
     ["inactive", { planId: randomUUID(), code: "standard", isActive: false }, PlanNotAssignableError],
