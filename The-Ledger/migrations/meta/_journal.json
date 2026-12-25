@@ -29,6 +29,13 @@
       "when": 1798157038552,
       "tag": "0003_tenant_tables",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798157601480,
+      "tag": "0004_tenant_grants",
+      "breakpoints": true
     }
   ]
 }
