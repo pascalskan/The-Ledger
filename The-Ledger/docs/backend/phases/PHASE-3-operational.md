@@ -1,6 +1,6 @@
 # PHASE 3 — OPERATIONAL MODULE
 
-Version: DRAFT v0.7 — what the Phase 4a draft needs from this phase
+Version: DRAFT v0.7.1 — what the Phase 4a draft needs from this phase
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-3-spec` (from `backend` @ 2e6a508)
@@ -107,7 +107,7 @@ The obligations of Phase 0 §4.10 that apply to every phase apply here; §9.14 m
 | Phase | Needs | Given by |
 |---|---|---|
 | 4 | Job context; the job row lock; closure; a guard for cancellation; the shift-end hook with the resolved rate and who set it; "may this PM act on this job"; which jobs a PM manages; whether a worker was ever assigned; job contexts for a page; a shift key to reference | §4.5, §4.9 |
-| 4a | Sites and jobs to attach assets to; `ShiftStarted` / `ShiftEnded` for `in_use` (ASSET_DOMAIN, Lifecycle); a site lock and site contexts; open shifts; a site's jobs | §4.9, §7 |
+| 4a | Sites and jobs to attach assets to; `ShiftStarted` / `ShiftEnded` for `in_use` (ASSET_DOMAIN, Lifecycle); a site lock and site contexts; open shifts | §4.9, §7 |
 | 5 | Classification at approval time (Invariant 23); job attribution | §4.9 |
 | 6a | Sites by client, jobs by status, crew, milestones, deliverables | §3, D-08 |
 
@@ -648,7 +648,6 @@ Events are the roadmap's list and nothing else; their payloads are ids, statuses
 | `lockSiteForUse(uow, siteId)` | Takes the site `FOR SHARE`; `{ siteId, status, assignedPmId }`; `null`, locking nothing, for an unknown id or another company's. Index: the primary key |
 | `getSiteContexts(uow, siteIds)` | The same fields for one page, no lock; at most 200 ids (more is refused); unknown ids absent. Index: the primary key |
 | `listOpenShifts(uow, { jobIds, workerIds })` | `{ shiftId, jobId, workerId }[]` of shifts in progress on any of those jobs or by any of those workers; at most 200 ids each. Index: `shifts_one_open_key`, which holds only the open shifts, so both filters read at most one row per working worker |
-| `listJobIdsBySite(uow, siteId, statuses)` | Ids of the site's jobs in those statuses. Index `(company_id, site_id, scheduled_date, job_id)`; the read grows with the site's history |
 
 **`listManagedJobIds` and its bound.** Without `statuses` the list grows with the PM's whole history (index `(company_id, assigned_pm_id, scheduled_date, job_id)`). A queue of pending items passes `scheduled`, `active`, `pending_closure`: only those can hold one, since `draft` takes no submission and neither closure nor cancellation passes with one pending. That is bounded by current work (index `(company_id, assigned_pm_id, status, job_id)`). History lists need the unfiltered form.
 
@@ -1253,7 +1252,6 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-120 | End a shift after: (a) override set, worker removed and re-assigned; (b) the same, removed and re-assigned twice; (c) override removed, then removed and re-assigned; (d) the new assignment given its own override; (e) no override ever | `overrideRemovedBy` is (a), (b) who removed the assignment that carried it; (c) who removed the override; (d), (e) `null` |
 | G3-121 | `lockSiteForUse` and `getSiteContexts` with own, unknown and B's site ids, none, and 201 | The three fields; `null`, or absent; empty; refused |
 | G3-122 | A test unit holds `lockSiteForUse` while the CEO archives the site, and the reverse order (L) | The archive waits; after an archive the function answers `archived` |
-| G3-123 | `listJobIdsBySite` for a site with jobs in several statuses; an unknown and B's site | Exactly the asked statuses of that site; empty |
 | G3-124 | `listOpenShifts` by jobs, by workers, both, neither and 201, with ended shifts and B's ids among them | Exactly the open shifts of A that match either list, each once, three fields; empty; refused |
 
 ### 9.13 Mutations that must turn a test red
@@ -1310,7 +1308,7 @@ Each row lands with the first part that can run it. A row marked "grows" is exte
 | Part | Rows | Of these, growing later |
 |---|---|---|
 | 3.1 | 01–07, 09, 12, 14, 19, 22, 26, 28, 31, 33, 61–71, 82, 92, 93, 96, 101–103, 106, 107, 109, 111, 121 | 01–07, 09, 12, 19, 22, 31, 61–71, 82, 92, 96, 101–103, 109, 111 |
-| 3.2 | 08, 10, 11, 13, 15–18, 20, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 97–99, 104, 110, 113–119, 122, 123 | 08, 10, 11, 13, 16, 18, 30, 115 |
+| 3.2 | 08, 10, 11, 13, 15–18, 20, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 97–99, 104, 110, 113–119, 122 | 08, 10, 11, 13, 16, 18, 30, 115 |
 | 3.3 | 25, 29, 34–36, 43–45, 52–60, 73, 74, 77, 78, 80, 81, 83–88, 100, 105, 108, 112, 120, 124 | — |
 | 3.4 | 94 | the final lists of 01, 10, 16, 66, 70 |
 
@@ -1380,7 +1378,7 @@ The four module jobs run one after another: they share one folder and one migrat
 | | M1c `operational: clients, sites, profiles` | UC3-01 to 07, 09 to 16; repositories; `lockSiteForUse`, `getSiteContexts`; factory, catalogues (3.1 types), routes `/clients`, `/sites`, `/workers`; registry line | `userAuthority` has a provider (Phase 2); no port is provided |
 | | G1 | §9.15, part 3.1 | After M1c is merged |
 | **3.2** | M2a `operational: job tables` | T3-7 to T3-9 | New tables with their keys |
-| | M2b `operational: jobs, assignment, schedule` | UC3-08, 17 to 28; `pendingSubmissions` placeholder (nothing pending, no losses), `acknowledgedLosses`; closure port behind `exposeClosurePort`; routes `/jobs`, `/schedule`, worker job routes; public functions of §4.9 for jobs and assignments (`listManagedJobIds`, `wasEverAssigned`, `getLastRemoval`, `listJobIdsBySite`, `getJobContexts` included); job scope for sites and workers | Archiving ships here, when there are jobs to check |
+| | M2b `operational: jobs, assignment, schedule` | UC3-08, 17 to 28; `pendingSubmissions` placeholder (nothing pending, no losses), `acknowledgedLosses`; closure port behind `exposeClosurePort`; routes `/jobs`, `/schedule`, worker job routes; public functions of §4.9 for jobs and assignments (`listManagedJobIds`, `wasEverAssigned`, `getLastRemoval`, `getJobContexts` included); job scope for sites and workers | Archiving ships here, when there are jobs to check |
 | | G2 | §9.15, part 3.2. Nothing reaches `active` before part 3.3, so these tests seed `active` and `pending_closure` jobs as the owner, through allowed transitions | |
 | **3.3** | M3a `operational: shift table` | T3-10, its composite `UNIQUE` included | |
 | | M3b `operational: shifts` | UC3-29 to 33; `listOpenShifts`; `shiftEnded` placeholder; "no shift in progress" added to UC3-21, 23, 26 and to closure; `job_activated` | No earlier gate row creates a shift |
