@@ -175,7 +175,7 @@ describe('G1-77(d), (g): a failed status read is never a skip', () => {
 
   it('G1-77(d2): a refused read is a counted attempt; restoring the grant delivers', async () => {
     const eventId = await commit();
-    worker = await h.createTestWorker({ modules: modules() });
+    worker = await h.createTestWorker({ modules: modules(), settings: { baseBackoffMs: 60_000 } }); // long: the retry cannot fall due by itself
     await withRevoked(h, 'tenant.companies', 'SELECT', () => worker!.worker.runOnce());
     const failed = await row(eventId);
     expect(failed).toMatchObject({ status: 'failed', retry_count: 1 });

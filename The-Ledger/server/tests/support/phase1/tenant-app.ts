@@ -8,8 +8,15 @@ import type { ModuleRegistration } from '../../../platform/testing/index.ts';
 import type { BuildAppOptions, Harness } from '../harness.ts';
 import { forbidInLogs } from '../log-capture.ts';
 import { apiEnv } from '../test-env.ts';
+import { syntheticEmail } from '../ids.ts';
+import { platformToken } from '../keys.ts';
+import { TEXT_FIELDS } from './edge-inputs.ts';
 import { marker } from './markers.ts';
 import { companyState, written } from './tenant-db.ts';
+
+/** The `Authorization` value of the harness's CEO user, signed for `companyId`. */
+export const ceoBearer = (h: Harness, companyId: string): string =>
+  `Bearer ${platformToken({ userId: h.ids.userU1, companyId, role: 'ceo', email: syntheticEmail('g1-tenant') })}`;
 
 export const CONFIGURATION = '/api/v1/tenant/configuration';
 export const CONTEXT_PROBE = '/api/v1/__probe/context';
@@ -51,7 +58,7 @@ export async function databaseNow(h: Harness): Promise<number> {
 
 // --- the configuration API (G1-40 to G1-54) ---------------------------------
 
-export const FIELDS = ['legalName', 'address', 'contactEmail', 'contactPhone', 'website'] as const;
+export const FIELDS = TEXT_FIELDS;
 
 export async function tenantBuilt(h: Harness, modules: readonly ModuleRegistration[] = [...h.kit.modules, tenantModule]) {
   const built = await h.buildApp({ env: apiEnv({ TENANT_STATUS_CACHE_MS: '0' }), modules });

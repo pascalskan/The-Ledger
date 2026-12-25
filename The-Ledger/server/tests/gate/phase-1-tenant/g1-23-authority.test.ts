@@ -11,7 +11,8 @@ import { PROBE_EVENT_TYPES, PROBE_MODULES } from '../../support/probe-modules.ts
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { createPolicyWatch, POLICY_SUBSCRIBERS } from '../../support/phase1/probe-modules.ts';
 import { ensureGatePlans } from '../../support/companies.ts';
-import { companyState, errorName, openAdmin, operator, written } from '../../support/phase1/tenant-db.ts';
+import { callCommand, COMMANDS } from '../../support/phase1/tenant-commands.ts';
+import { companyState, errorName, openAdmin, written, type ScriptCommand } from '../../support/phase1/tenant-db.ts';
 
 let h: Harness;
 let registries: Registries;
@@ -32,31 +33,10 @@ afterAll(async () => {
   await h?.close();
 });
 
-type Command = 'provision' | 'suspend' | 'reactivate' | 'terminate' | 'change-plan' | 'show';
-const COMMANDS: readonly Command[] = ['provision', 'suspend', 'reactivate', 'terminate', 'change-plan', 'show'];
-
-/** UC-01 … UC-05 and UC-12 with an input that would be accepted, so only the context can be what refuses it. */
-function call(command: Command, uow: UnitOfWork, companyId: string): Promise<unknown> {
-  const { admin } = session;
-  const base = { reason: 'gate reason', operator: operator(command) };
-  switch (command) {
-    case 'provision':
-      return admin.provisionTenant(uow, { name: 'Gate Refused Ltd', planCode: 'standard', defaultCurrency: 'GBP', isDemo: false, operator: base.operator });
-    case 'suspend':
-      return admin.suspendTenant(uow, base);
-    case 'reactivate':
-      return admin.reactivateTenant(uow, base);
-    case 'terminate':
-      return admin.terminateTenant(uow, { ...base, confirmCompanyId: companyId });
-    case 'change-plan':
-      return admin.changeTenantPlan(uow, { ...base, planCode: 'gate_plan_alt' });
-    case 'show':
-      return admin.showTenant(uow);
-  }
-}
+const call = (command: ScriptCommand, uow: UnitOfWork, companyId: string) => callCommand(session, command, uow, companyId);
 
 /** A company in the state from which `command` is legal; provision gets an id that has no company. */
-const target = (command: Command): Promise<string> =>
+const target = (command: ScriptCommand): Promise<string> =>
   command === 'provision' ? Promise.resolve(randomUUID()) : freshCompany(h, { status: command === 'reactivate' ? 'suspended' : 'active' });
 
 const user = (role: 'ceo' | 'pm' | 'worker') => (id: string) => h.userContext({ companyId: id, role });
@@ -155,7 +135,7 @@ describe('G1-23 only the platform administrator', () => {
   it('G1-23 / G1-24: a subscriber built by the worker has its own name and causation, no brand, and is refused', async () => {
     const companyId = await freshCompany(h);
     const policy = createPolicyWatch();
-    const seen: Array<{ command: Command; component: string | undefined; caused: boolean; branded: boolean; outcome: string }> = [];
+    const seen: Array<{ command: ScriptCommand; component: string | undefined; caused: boolean; branded: boolean; outcome: string }> = [];
     policy.on(POLICY_SUBSCRIBERS.any, async (_event, uow) => {
       const actor = uow.context.actor;
       for (const command of COMMANDS) {

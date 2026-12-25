@@ -5,6 +5,8 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getTenantConfiguration } from '../../../modules/tenant/index.ts';
 import type { UnitOfWorkRunner } from '../../../platform/testing/index.ts';
+import { updateTenantConfiguration } from '../../../modules/tenant/index.ts';
+import { freshCompany } from '../../support/phase1/companies.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { companyTokens, ensureGatePlans } from '../../support/companies.ts';
 import { syntheticEmail } from '../../support/ids.ts';
@@ -188,4 +190,20 @@ describe('G1-46 the text rule and the no-op', () => {
     expect(res.body).toEqual({ data: expectedData(a, { legalName: 'Acme', address: null }) });
     expect(await snapshot(h, a.id)).toEqual(before);
   });
+});
+
+// No §9 row: spec UC-06 (v0.7.3). Over HTTP the schema refuses first (G1-45), so the use case is called directly.
+describe('UC-06 an input with no field to change', () => {
+  it.each([['{}', {}], ['only undefined values', { legalName: undefined, address: undefined }]])(
+    'UC-06: %s is InvalidValueError("configuration", "required") and writes nothing',
+    async (_what, input) => {
+      const id = await freshCompany(h);
+      const before = await snapshot(h, id);
+      const call = (change: object) => runner.run('tenant', h.userContext({ companyId: id, role: 'ceo' }), (uow) => updateTenantConfiguration(uow, change));
+      const error = await call(input).then(() => undefined, (e: unknown) => e);
+      expect(error).toMatchObject({ name: 'InvalidValueError', field: 'configuration', rule: 'required' });
+      expect(await snapshot(h, id)).toEqual(before);
+      await expect(call({ address: '2 High Street' })).resolves.toBeDefined(); // control: the same call with a field
+    },
+  );
 });

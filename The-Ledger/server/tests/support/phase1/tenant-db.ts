@@ -1,6 +1,6 @@
 /**
  * What the tenant tests share that does NOT go through the script: a script runtime with the administrator functions,
- * and reading what was written. A file that imports only this one does not wait for `server/scripts/tenant.ts`.
+ * and reading what was written.
  */
 import { randomUUID } from 'node:crypto';
 import { createTenantAdmin } from '../../../modules/tenant/admin.ts';
@@ -11,6 +11,9 @@ import { createLogCapture, forbidInLogs, type LogCapture } from '../log-capture.
 import { testUrls } from '../test-env.ts';
 
 export const OPERATOR = 'Gate Operator';
+
+/** The company row lock the lifecycle and plan commands take (spec 5.3). */
+export const COMPANY_ROW_LOCK = 'SELECT 1 FROM tenant.companies WHERE company_id = $1 FOR NO KEY UPDATE';
 
 export const scriptEnv = (): Record<string, string> => ({ LEDGER_APP_DATABASE_URL: testUrls().app, NODE_ENV: 'development', LOG_LEVEL: 'debug' });
 
@@ -36,16 +39,21 @@ export interface CompanyState {
 
 /** Everything held about one company, timestamps as the database prints them (microseconds kept). */
 export async function companyState(h: Harness, id: string): Promise<CompanyState> {
-  const rows = async (text: string): Promise<Row[]> => (await h.ownerQuery<{ row: Row }>(text, [id])).rows.map((r) => r.row);
-  return {
-    company: (await rows(`SELECT to_jsonb(t) AS row FROM tenant.companies t WHERE company_id = $1`))[0],
-    configuration: (await rows(`SELECT to_jsonb(t) AS row FROM tenant.configurations t WHERE company_id = $1`))[0],
-    subscription: (await rows(
-      `SELECT to_jsonb(t) || jsonb_build_object('plan_code', p.code) AS row FROM tenant.subscriptions t JOIN tenant.plans p USING (plan_id) WHERE t.company_id = $1`,
-    ))[0] as CompanyState['subscription'],
-    audit: await rows(`SELECT to_jsonb(t) AS row FROM audit.audit_entries t WHERE company_id = $1 ORDER BY sequence_no`),
-    outbox: await rows(`SELECT to_jsonb(t) AS row FROM intelligence.event_outbox t WHERE company_id = $1 ORDER BY (payload->>'lifecycleVersion')::int NULLS LAST, created_at`),
-  };
+  // one statement: the equivalence tests read this many hundreds of times
+  const all = (table: string, order: string) => `coalesce((SELECT jsonb_agg(to_jsonb(t) ORDER BY ${order}) FROM ${table} t WHERE company_id = $1), '[]')`;
+  const one = (table: string) => `(SELECT to_jsonb(t) FROM ${table} t WHERE company_id = $1)`;
+  const r = await h.ownerQuery<{ state: { [K in keyof CompanyState]: CompanyState[K] | null } }>(
+    `SELECT jsonb_build_object(
+       'company', ${one('tenant.companies')},
+       'configuration', ${one('tenant.configurations')},
+       'subscription', (SELECT to_jsonb(t) || jsonb_build_object('plan_code', p.code) FROM tenant.subscriptions t JOIN tenant.plans p USING (plan_id) WHERE t.company_id = $1),
+       'audit', ${all('audit.audit_entries', 'sequence_no')},
+       'outbox', ${all('intelligence.event_outbox', "(payload->>'lifecycleVersion')::int NULLS LAST, created_at")}
+     ) AS state`,
+    [id],
+  );
+  const state = r.rows[0]!.state;
+  return { ...state, company: state.company ?? undefined, configuration: state.configuration ?? undefined, subscription: state.subscription ?? undefined } as CompanyState;
 }
 
 export type ScriptCommand = 'provision' | 'suspend' | 'reactivate' | 'terminate' | 'change-plan' | 'show';

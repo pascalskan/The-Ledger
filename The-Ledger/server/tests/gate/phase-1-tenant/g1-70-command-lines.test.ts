@@ -6,11 +6,14 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { UnitOfWork } from '../../../platform/testing/index.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
+import type { Registries } from '../../../platform/testing/index.ts';
 import { ensureGatePlans } from '../../support/companies.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
-import { errorName, openAdmin, operator } from '../../support/phase1/tenant-db.ts';
+import { callCommand, COMMANDS } from '../../support/phase1/tenant-commands.ts';
+import { errorName, openAdmin, type ScriptCommand } from '../../support/phase1/tenant-db.ts';
 
 let h: Harness;
+let registries: Registries;
 let session: Awaited<ReturnType<typeof openAdmin>>;
 
 beforeAll(async () => {
@@ -18,6 +21,7 @@ beforeAll(async () => {
   await h.fixtures();
   await ensureGatePlans(h);
   session = await openAdmin();
+  registries = (await h.buildApp()).registries!;
 });
 afterAll(async () => {
   await session?.close();
@@ -27,21 +31,9 @@ afterAll(async () => {
 const NAMES_A_COMMAND = /\b(provision|provisionTenant|suspend|suspendTenant|reactivate|reactivateTenant|terminate|terminateTenant|change-plan|changeTenantPlan|show|showTenant)\b/;
 const naming = () => session.logs.lines().filter((line) => 'command' in line || NAMES_A_COMMAND.test(String(line.message)));
 
-const COMMANDS = ['provision', 'suspend', 'reactivate', 'terminate', 'change-plan', 'show'] as const;
-type Command = (typeof COMMANDS)[number];
+const call = (command: ScriptCommand, uow: UnitOfWork, companyId: string) => callCommand(session, command, uow, companyId);
 
-function call(command: Command, uow: UnitOfWork, companyId: string): Promise<unknown> {
-  const { admin } = session;
-  const base = { reason: 'gate reason', operator: operator(command) };
-  if (command === 'provision') return admin.provisionTenant(uow, { name: 'Gate Refused Ltd', planCode: 'standard', defaultCurrency: 'GBP', isDemo: false, operator: base.operator });
-  if (command === 'suspend') return admin.suspendTenant(uow, base);
-  if (command === 'reactivate') return admin.reactivateTenant(uow, base);
-  if (command === 'terminate') return admin.terminateTenant(uow, { ...base, confirmCompanyId: companyId });
-  if (command === 'change-plan') return admin.changeTenantPlan(uow, { ...base, planCode: 'gate_plan_alt' });
-  return admin.showTenant(uow);
-}
-
-const run = (command: Command, id: string) =>
+const run = (command: ScriptCommand, id: string) =>
   session.runtime.runInTransactionAs('tenant', session.runtime.createContext(id, 'tenant-cli'), (uow) => call(command, uow, id));
 
 describe('G1-70 lines that name an administrator command', () => {
@@ -58,7 +50,6 @@ describe('G1-70 lines that name an administrator command', () => {
 
   it.each(COMMANDS)('G1-70: a refused caller of %s gets one WARN line naming component, command and company', async (command) => {
     const id = command === 'provision' ? randomUUID() : await freshCompany(h);
-    const registries = (await h.buildApp()).registries!;
     session.logs.clear();
     const outcome = await registries.runner
       .run('tenant', h.userContext({ companyId: id, role: 'ceo' }), (uow) => call(command, uow, id))

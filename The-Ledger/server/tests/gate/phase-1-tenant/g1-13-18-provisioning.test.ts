@@ -1,4 +1,5 @@
 /** G1-13 … G1-18: provisioning (spec 9.5; INV-3, INV-4, INV-5, INV-6, INV-12). */
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getTenantContext, tenantModule } from '../../../modules/tenant/index.ts';
 import type { Registries } from '../../../platform/testing/index.ts';
@@ -8,8 +9,9 @@ import { marker } from '../../support/phase1/markers.ts';
 import { withRevoked } from '../../support/phase1/revoke.ts';
 import { rollbackProblems, spyOnStatements } from '../../support/phase1/statement-spy.ts';
 import { ensureGatePlans } from '../../support/companies.ts';
-import { companyState, OPERATOR, written } from '../../support/phase1/tenant-db.ts';
+import { companyState, errorName, openAdmin, operator, OPERATOR, written } from '../../support/phase1/tenant-db.ts';
 import { assertRefused, outcomeLines, provision, provisionArgs, refusal, resultOf, runTenant, SHOW_KEYS, STARTED } from '../../support/phase1/tenant-script.ts';
+import { UUID } from '../../support/phase1/tenant-records.ts';
 
 let h: Harness;
 let registries: Registries;
@@ -25,8 +27,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await h?.close();
 });
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const tenantInfo = (companyId: string) => registries.runner.run<{ isDemo: boolean }>('tenant', h.userContext({ companyId, role: 'ceo' }), (uow) => getTenantContext(uow));
 
@@ -182,5 +182,43 @@ describe('G1-17 input handling', () => {
     expect(r.code).toBe(0);
     expect(outcomeLines(r)[0]).toMatchObject({ outcome: 'started', currency });
     expect((await companyState(h, String(resultOf(r).companyId))).configuration?.default_currency).toBe(currency);
+  });
+});
+
+// No §9 row: spec UC-01 (v0.7.3). The flag can never be corrected later, so nothing but a boolean is read as one.
+describe('UC-01 isDemo', () => {
+  let session: Awaited<ReturnType<typeof openAdmin>>;
+  beforeAll(async () => {
+    session = await openAdmin();
+  });
+  afterAll(async () => {
+    await session?.close();
+  });
+
+  const provisionDirect = (companyId: string, isDemo: unknown) =>
+    session.runtime.runInTransactionAs('tenant', session.runtime.createContext(companyId, 'tenant-cli'), (uow) =>
+      session.admin.provisionTenant(uow, {
+        name: 'Gate Trading Ltd',
+        planCode: 'standard',
+        defaultCurrency: 'GBP',
+        operator: operator('provision'),
+        ...(isDemo === undefined ? {} : { isDemo: isDemo as boolean }),
+      }),
+    );
+
+  it.each([['the string "true"', 'true'], ['the string "false"', 'false'], ['1', 1], ['0', 0], ['null', null], ['an object', {}]])(
+    'UC-01: isDemo as %s is InvalidValueError("isDemo", "type") and writes nothing',
+    async (_what, isDemo) => {
+      const before = await written(h);
+      const error = await provisionDirect(randomUUID(), isDemo).then(() => undefined, (e: unknown) => e);
+      expect(error).toMatchObject({ name: 'InvalidValueError', field: 'isDemo', rule: 'type' });
+      expect(await written(h)).toEqual(before);
+    },
+  );
+
+  it.each([['absent', undefined, false], ['false', false, false], ['true', true, true]])('UC-01 (control): isDemo %s is stored as %s', async (_what, isDemo, stored) => {
+    const id = randomUUID();
+    expect(await provisionDirect(id, isDemo).then(() => 'accepted', errorName)).toBe('accepted');
+    expect((await companyState(h, id)).company?.is_demo).toBe(stored);
   });
 });

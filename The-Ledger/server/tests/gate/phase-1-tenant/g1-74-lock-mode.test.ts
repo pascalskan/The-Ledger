@@ -29,19 +29,19 @@ afterAll(async () => {
 
 const PROBES = [
   [
-    'audit entry (ledger_app), after job C',
+    'audit entry (ledger_app)',
     'ledger_app',
     `INSERT INTO audit.audit_entries (company_id, entry_type, actor_role, source_object_type, source_object_id)
      VALUES ($1, 'gate_child_write', 'system', 'Company', gen_random_uuid())`,
   ],
   [
-    'outbox event (ledger_app), after job C',
+    'outbox event (ledger_app)',
     'ledger_app',
     `INSERT INTO intelligence.event_outbox (event_id, event_type, source_module, company_id, source_object_type, source_object_id, payload)
      VALUES (gen_random_uuid(), 'GateProbeRecorded', 'gate_alpha', $1, 'probe', gen_random_uuid(), '{}'::jsonb)`,
   ],
   [
-    'event_log row (ledger_worker), after job C',
+    'event_log row (ledger_worker)',
     'ledger_worker',
     `INSERT INTO intelligence.event_log (event_id, event_type, event_version, source_module, company_id, source_object_type, source_object_id, payload, occurred_at)
      VALUES (gen_random_uuid(), 'GateProbeRecorded', '1.0', 'gate_alpha', $1, 'probe', gen_random_uuid(), '{}'::jsonb, now())`,

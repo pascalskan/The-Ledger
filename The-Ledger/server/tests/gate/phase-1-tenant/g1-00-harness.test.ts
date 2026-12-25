@@ -31,6 +31,7 @@ import { SCANNER_FIXTURES } from '../../support/phase1/scanner-fixtures.ts';
 import { killChildren, spawnCli, startCli } from '../../support/phase1/spawn-cli.ts';
 import { asRole } from '../../support/phase1/db-outcome.ts';
 import { scriptIo, unsweptRuns } from '../../support/phase1/sweep-coverage.ts';
+import { ceoBearer } from '../../support/phase1/tenant-app.ts';
 
 let h: Harness;
 const list = createListModule();
@@ -44,9 +45,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await h?.close();
 });
-
-const bearer = (companyId: string): string =>
-  `Bearer ${platformToken({ userId: h.ids.userU1, companyId, role: 'ceo', email: syntheticEmail('p1-smoke') })}`;
 
 async function probeRow(): Promise<string> {
   const id = randomUUID();
@@ -154,15 +152,15 @@ describe('Phase 1 harness: probe routes and subscribers', () => {
     for (const [companyId, id] of [...ids.map((i) => [h.ids.companyA, i]), [h.ids.companyB, randomUUID()]]) {
       await h.ownerQuery("INSERT INTO gate_test.probe_list (id, company_id, created_at) VALUES ($1, $2, '2026-01-01 00:00:00.000001+00')", [id, companyId]);
     }
-    const first = await request(built.app).get('/api/v1/__list?limit=2').set('Authorization', bearer(h.ids.companyA));
+    const first = await request(built.app).get('/api/v1/__list?limit=2').set('Authorization', ceoBearer(h, h.ids.companyA));
     expect(first.status).toBe(200);
     const second = await request(built.app)
       .get(`/api/v1/__list?limit=2&cursor=${first.body.pagination.nextCursor}`)
-      .set('Authorization', bearer(h.ids.companyA));
+      .set('Authorization', ceoBearer(h, h.ids.companyA));
     expect([...first.body.data, ...second.body.data].map((r: { id: string }) => r.id)).toEqual(ids);
     expect(second.body.pagination).toEqual({ nextCursor: null, hasMore: false, limit: 2 });
     const forged = encodeCursor({ createdAt: '2026-01-01 00:00:00+00', id: ids[0]!, companyId: h.ids.companyB });
-    const refused = await request(built.app).get(`/api/v1/__list?cursor=${forged}`).set('Authorization', bearer(h.ids.companyA));
+    const refused = await request(built.app).get(`/api/v1/__list?cursor=${forged}`).set('Authorization', ceoBearer(h, h.ids.companyA));
     expect(refused.status).toBe(400);
     expect(list.runs()).toBe(3);
   });

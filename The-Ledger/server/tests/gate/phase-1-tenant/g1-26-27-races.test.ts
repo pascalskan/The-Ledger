@@ -8,7 +8,7 @@ import { bounded, Latch } from '../../support/latch.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { LifecycleProjection } from '../../support/phase1/probe-modules.ts';
 import { holdRowLock, seededRuns, waitForLockWaiters } from '../../support/phase1/race.ts';
-import { companyState, errorName, openAdmin, operator } from '../../support/phase1/tenant-db.ts';
+import { companyState, errorName, openAdmin, operator, COMPANY_ROW_LOCK } from '../../support/phase1/tenant-db.ts';
 
 let h: Harness;
 let session: Awaited<ReturnType<typeof openAdmin>>;
@@ -25,7 +25,6 @@ afterAll(async () => {
 });
 
 type Command = 'suspend' | 'reactivate' | 'terminate';
-const LOCK = 'SELECT 1 FROM tenant.companies WHERE company_id = $1 FOR NO KEY UPDATE';
 const DONE: Record<Command, string> = { suspend: 'suspended', reactivate: 'active', terminate: 'terminated' };
 
 const use = (command: Command, companyId: string, uow: Parameters<Parameters<typeof session.runtime.runInTransactionAs>[2]>[0]): Promise<unknown> => {
@@ -54,7 +53,7 @@ describe('G1-26 concurrent lifecycle commands', () => {
       const base: number = (await companyState(h, id)).company!.lifecycle_version;
       const order: Command[] = prng.int(0, 1) === 0 ? [first, second] : [second, first];
       const queueOneFirst = prng.int(0, 1) === 0;
-      const lock = await holdRowLock(h, LOCK, [id]);
+      const lock = await holdRowLock(h, COMPANY_ROW_LOCK, [id]);
       const running: Array<Promise<string>> = [];
       try {
         running.push(start(order[0]!, id));

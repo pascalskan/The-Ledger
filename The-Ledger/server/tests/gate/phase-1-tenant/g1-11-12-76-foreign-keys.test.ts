@@ -33,7 +33,7 @@ async function rowsFor(companyId: string): Promise<number> {
   return counts.reduce((a, b) => a + b, 0);
 }
 
-describe('G1-11 PA-04 exactly (runs after job C)', () => {
+describe('G1-11 PA-04 exactly', () => {
   it.each(PLATFORM_TABLES)('G1-11: %s has one foreign key on company_id to tenant.companies, ON DELETE RESTRICT', async (table) => {
     const fks = await h.ownerQuery<{ def: string }>(
       `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid = to_regclass($1::text) AND contype = 'f'`,
@@ -59,7 +59,7 @@ describe('G1-12 no row for an absent company', () => {
       return work(uow);
     });
 
-  it('G1-12(a) (after job C): an audit entry and an event for an absent company are 23503 and the unit rolls back', async () => {
+  it('G1-12(a): an audit entry and an event for an absent company are 23503 and the unit rolls back', async () => {
     const companyId = randomUUID();
     const before = await rowsFor(h.ids.companyA);
     const audit = await rejectionOf(
@@ -74,7 +74,7 @@ describe('G1-12 no row for an absent company', () => {
     expect(await rowsFor(h.ids.companyA)).toBe(before);
   });
 
-  it('G1-12(b) (after job C): ledger_worker cannot write an event_log row for an absent company', async () => {
+  it('G1-12(b): ledger_worker cannot write an event_log row for an absent company', async () => {
     const insert = `INSERT INTO intelligence.event_log (event_id, event_type, event_version, source_module, company_id, source_object_type, source_object_id, payload, occurred_at)
                     VALUES (gen_random_uuid(), 'GateProbeRecorded', '1.0', 'gate_alpha', $1, 'probe', gen_random_uuid(), '{}'::jsonb, now())`;
     const control = await asRole(h, 'ledger_worker', insert, [await freshCompany(h)]);
@@ -122,7 +122,7 @@ const UNCOVERED = `
 
 const uncovered = async (client: pg.PoolClient): Promise<string[]> => (await client.query<{ name: string }>(UNCOVERED)).rows.map((r) => r.name);
 
-describe('G1-76 the company_id convention holds for every table (runs after job C)', () => {
+describe('G1-76 the company_id convention holds for every table', () => {
   it('G1-76: every company_id column outside gate_test has the foreign key', async () => {
     const names = await h.pools.owner.withClient(uncovered);
     expect(names).toEqual([]);

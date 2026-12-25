@@ -3,30 +3,26 @@
  * accepts what it should is the platform part (g1-55-script-config): here a refusal and a failed connection both
  * end in STARTUP_FAILED, so only refusals prove anything.
  */
-import { connect, createServer, type Server } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
+import { openSentinel, type Sentinel } from '../../support/phase1/sentinel.ts';
 import { testUrls } from '../../support/test-env.ts';
 import { scriptEnv, written } from '../../support/phase1/tenant-db.ts';
 import { assertRefused, outcomeLines, provisionArgs, resultOf, runTenant, spawnTenant, type ScriptRun } from '../../support/phase1/tenant-script.ts';
 
 let h: Harness;
-let sentinel: Server;
-let knocks = 0;
+/** Stands where the owner's database would be. */
+let sentinel: Sentinel;
 let port = 0;
 
 beforeAll(async () => {
   h = await createHarness();
   await h.fixtures();
-  sentinel = createServer((socket) => {
-    knocks += 1;
-    socket.destroy();
-  });
-  await new Promise<void>((done) => sentinel.listen(0, '127.0.0.1', done));
-  port = (sentinel.address() as { port: number }).port;
+  sentinel = await openSentinel();
+  port = sentinel.port;
 });
 afterAll(async () => {
-  await new Promise((done) => sentinel.close(done));
+  await sentinel.close();
   await h?.close();
 });
 
@@ -50,10 +46,10 @@ describe('G1-55 the script connects as ledger_app or not at all', () => {
   it('G1-55(a): the real CLI with only owner variables exits 2, names the variable and connects to nothing', async () => {
     await refusedToStart(() => spawnTenant(provisionArgs(), ownerOnly()), 'LEDGER_APP_DATABASE_URL');
     await refusedToStart(() => runTenant(provisionArgs(), ownerOnly()), 'LEDGER_APP_DATABASE_URL');
-    expect(knocks).toBe(0);
+    expect(sentinel.knocks).toBe(0);
     // control: a connection to the sentinel is counted
-    await new Promise<void>((done) => connect(port, '127.0.0.1').on('close', () => done()).on('error', () => done()));
-    expect(knocks).toBe(1);
+    await sentinel.knock();
+    expect(sentinel.knocks).toBe(1);
   });
 
   it.each(['worker', 'owner'] as const)('G1-55(b): with the %s URL as the application URL it exits 2', async (role) => {

@@ -5,12 +5,12 @@
  * Every environment is an explicit object, so no `.env` is read. No assertion holds a URL or a password: refusals
  * are reduced to the error's class, the variables it names, and how often a secret stands in its message.
  */
-import { connect, createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createScriptLogger, loadCliEnvironment, loadScriptConfig, openScriptRuntime } from '../../../platform/system/index.ts';
 import { createLogCapture } from '../../support/log-capture.ts';
 import '../../support/phase1/sweep.ts';
+import { openSentinel, type Sentinel } from '../../support/phase1/sentinel.ts';
 import { redact } from '../../support/phase1/redact.ts';
 import { testUrls } from '../../support/test-env.ts';
 
@@ -18,20 +18,15 @@ const VARIABLES = ['LEDGER_APP_DATABASE_URL', 'VITEST'] as const;
 const loadOptions = { appDir: tmpdir() };
 const capture = createLogCapture();
 
-/** A listener that stands where the owner's database would be, and counts who knocks. */
-let sentinel: Server;
-let knocks = 0;
+/** Stands where the owner's database would be. */
+let sentinel: Sentinel;
 let port = 0;
 beforeAll(async () => {
-  sentinel = createServer((socket) => {
-    knocks += 1;
-    socket.destroy();
-  });
-  await new Promise<void>((done) => sentinel.listen(0, '127.0.0.1', done));
-  port = (sentinel.address() as { port: number }).port;
+  sentinel = await openSentinel();
+  port = sentinel.port;
 });
 afterAll(async () => {
-  await new Promise((done) => sentinel.close(done));
+  await sentinel.close();
 });
 
 const fakeUrl = (host: string, query = '', at = 5432): string => `postgresql://ledger_app:gate-fake-password@${host}:${at}/gate${query}`;
@@ -83,10 +78,10 @@ describe('G1-55 (platform level) the script never connects as the owner', () => 
     }
     expect(wrapper).toEqual(namesUrl);
     expect(await open(env)).toEqual(namesUrl);
-    expect(knocks).toBe(0);
+    expect(sentinel.knocks).toBe(0);
     // control: a connection to the sentinel is counted
-    await new Promise<void>((done) => connect(port, '127.0.0.1').on('close', () => done()).on('error', () => done()));
-    expect(knocks).toBe(1);
+    await sentinel.knock();
+    expect(sentinel.knocks).toBe(1);
   });
 
   it('G1-55(b): the worker role and the owner role are refused by the self-check', async () => {

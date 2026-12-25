@@ -4,7 +4,7 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import { bounded } from '../../support/latch.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { holdRowLock } from '../../support/phase1/race.ts';
-import { companyState, openAdmin, written } from '../../support/phase1/tenant-db.ts';
+import { companyState, openAdmin, written, COMPANY_ROW_LOCK } from '../../support/phase1/tenant-db.ts';
 import { assertRefused, lifecycleArgs, runTenant } from '../../support/phase1/tenant-script.ts';
 
 let h: Harness;
@@ -21,14 +21,13 @@ afterAll(async () => {
   await h?.close();
 });
 
-const LOCK = 'SELECT 1 FROM tenant.companies WHERE company_id = $1 FOR NO KEY UPDATE';
 
 describe('G1-26(e) a held company row', () => {
   it('G1-26(e): a lock held past 5 s makes suspend exit 5, write nothing, and succeed when re-run', async () => {
     const id = await freshCompany(h);
     const before = await companyState(h, id);
     const counts = await written(h);
-    const lock = await holdRowLock(h, LOCK, [id]);
+    const lock = await holdRowLock(h, COMPANY_ROW_LOCK, [id]);
     let elapsed: number;
     let blocked: Awaited<ReturnType<typeof runTenant>>;
     try {

@@ -7,8 +7,6 @@ import type { Express } from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { tenantModule } from '../../../modules/tenant/index.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
-import { syntheticEmail } from '../../support/ids.ts';
-import { platformToken } from '../../support/keys.ts';
 import { apiEnv } from '../../support/test-env.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { asOwner, asRole } from '../../support/phase1/db-outcome.ts';
@@ -18,6 +16,7 @@ import { rollbackProblems, spyOnStatements } from '../../support/phase1/statemen
 import { ensureGatePlans } from '../../support/companies.ts';
 import { companyState, OPERATOR, written } from '../../support/phase1/tenant-db.ts';
 import { assertRefused, lifecycleArgs, outcomeLines, refusal, resultOf, runTenant, SHOW_KEYS } from '../../support/phase1/tenant-script.ts';
+import { ceoBearer } from '../../support/phase1/tenant-app.ts';
 
 let h: Harness;
 let app: Express;
@@ -32,9 +31,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await h?.close();
 });
-
-const bearer = (companyId: string): string =>
-  `Bearer ${platformToken({ userId: h.ids.userU1, companyId, role: 'ceo', email: syntheticEmail('g1-lifecycle') })}`;
 
 type Status = 'active' | 'suspended' | 'terminated';
 type Command = 'suspend' | 'reactivate' | 'terminate';
@@ -84,7 +80,7 @@ describe('G1-20 termination is final and deletes nothing', () => {
     for (const command of ['suspend', 'reactivate', 'terminate', 'change-plan'] as const) {
       assertRefused(await runTenant(lifecycleArgs(command, id)), command === 'change-plan' ? 'TENANT_TERMINATED' : 'INVALID_TENANT_TRANSITION');
     }
-    const patch = await request(app).patch('/api/v1/tenant/configuration').set('Authorization', bearer(id)).send({ legalName: 'Changed Ltd' });
+    const patch = await request(app).patch('/api/v1/tenant/configuration').set('Authorization', ceoBearer(h, id)).send({ legalName: 'Changed Ltd' });
     expect([patch.status, patch.body?.error?.code]).toEqual([403, 'TENANT_TERMINATED']);
     expect(await companyState(h, id)).toEqual(terminated);
     expect(await written(h)).toEqual(counts);

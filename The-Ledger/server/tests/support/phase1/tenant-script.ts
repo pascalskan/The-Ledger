@@ -1,6 +1,5 @@
 /**
- * Driving `server/scripts/tenant.ts` in-process (spec 9.1), and reading what it wrote. `run` is taken to resolve to
- * the exit code (spec 5.4 names the signature `run(argv, io)` and not its result).
+ * Driving `server/scripts/tenant.ts` in-process (spec 9.1), and reading what it wrote. `run` resolves to the exit code.
  */
 import { expect } from 'vitest';
 import { run } from '../../../scripts/tenant.ts';

@@ -18,7 +18,7 @@ export const CASES = {
 export type TenantEvent = keyof typeof CASES;
 
 const FIELD_NAMES = ['legalName', 'address', 'contactEmail', 'contactPhone', 'website'];
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CODE = /^(active|suspended|terminated|standard|gate_plan_alt)$/;
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/;
 

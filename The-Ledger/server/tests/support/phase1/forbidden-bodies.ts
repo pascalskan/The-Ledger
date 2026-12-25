@@ -2,13 +2,14 @@
  * Table FB (spec 9.1): the forbidden `PATCH /api/v1/tenant/configuration` bodies, used by G1-25, G1-43 and G1-45.
  * Bodies are raw JSON TEXT, so FB-9's `__proto__` key is sent as written. None of them may change anything.
  */
+import { TEXT_FIELDS } from './edge-inputs.ts';
+
 export interface ForbiddenBody {
   readonly id: string;
   /** The raw request body (send with `Content-Type: application/json`). */
   readonly body: string;
 }
 
-const TEXT_FIELDS = ['legalName', 'address', 'contactEmail', 'contactPhone', 'website'] as const;
 
 /** `marker` goes where the body carries free text the spec does not fix. FB-14 is one row per field and wrong type. */
 export function forbiddenBodies(options: { companyB: string; marker: string }): ForbiddenBody[] {

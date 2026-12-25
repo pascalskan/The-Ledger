@@ -2,7 +2,8 @@
  * G1-47: the API, the value objects and the script accept and refuse exactly the same inputs (spec 4.1, 9.8). The
  * value objects are reached through UC-06 called directly (no Zod) and `checkProvisionInput`; the spec oracle of
  * support/phase1/edge-inputs.ts is the fourth side. The seed is fixed and is in every failure message. A Zod rule
- * LOOSER than the value object cannot show here: the request is refused either way.
+ * LOOSER than the value object cannot show here: the request is refused either way. NUL and unpaired surrogates are
+ * among the generated inputs.
  */
 import type { Express } from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -35,15 +36,6 @@ const COLUMN: Readonly<Record<TextField, string>> = {
   contactEmail: 'contact_email',
   contactPhone: 'contact_phone',
   website: 'website',
-};
-
-// A value each field accepts, so that only the surrogate can be the reason for the refusal.
-const BASE_VALUE: Readonly<Record<TextField, string>> = {
-  legalName: 'Acme Trading',
-  address: '1 High Street',
-  contactEmail: 'office@acme.example',
-  contactPhone: '0113 496 0000',
-  website: 'https://acme.example/a',
 };
 
 /** Compared without `expect`, so that a difference is reported with its field, input and seed. */
@@ -81,20 +73,4 @@ describe('G1-47 the API and the value objects agree', () => {
     }
     expect(problems).toEqual([]);
   }, 120_000);
-
-  // PM ruling: an unpaired surrogate is refused, because the database would store a different character.
-  it.each(TEXT_FIELDS)('G1-47: a lone surrogate in %s is refused by the API and the value objects', async (field) => {
-    const company = await freshCompany(h);
-    const before = await snapshot(h, company);
-    for (const lone of ['\ud800', '\udc00']) {
-      const input = `${BASE_VALUE[field]}${lone}`;
-      const res = await patchBody(app, companyTokens(company).ceo(), { [field]: input });
-      expect({ status: res.status, code: res.body.error?.code }, describeInput(field, input)).toEqual({ status: 400, code: 'VALIDATION_ERROR' });
-      const direct = await runner
-        .run('tenant', h.userContext({ companyId: company, role: 'ceo' }), (uow) => updateTenantConfiguration(uow, { [field]: input }))
-        .then(() => 'accepted', errorName);
-      expect(direct, describeInput(field, input)).toBe('InvalidValueError');
-    }
-    expect(await snapshot(h, company)).toEqual(before);
-  });
 });
