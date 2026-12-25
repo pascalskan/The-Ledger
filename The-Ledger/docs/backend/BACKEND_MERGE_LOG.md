@@ -31,7 +31,7 @@ Only the PM edits this file.
 | phase-1-tenant | 1 Tenant | backend-module-engineer | agent/backend-module-engineer/phase-1-tenant | Open | — |
 | phase-1-entry-points | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-entry-points | Open | — |
 | phase-0-role-check | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-role-check | Merged | 1e59503 |
-| phase-2-spec | 2 Identity | backend-architect | agent/backend-architect/phase-2-spec | Open | — |
+| phase-2-spec | 2 Identity | backend-architect | agent/backend-architect/phase-2-spec | Merged | f0e402c |
 | phase-1-policy | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-policy | Merged | f1371ee (in job A) |
 | phase-1-stub | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-stub | Merged | f1371ee (in job A) |
 | phase-1-platform | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-platform | Merged | f1371ee |
@@ -285,7 +285,7 @@ Commits checked
 | 1 | 3fd9f60 | platform: refuse a runtime role that owns any application object | Accepted | Round 1. The old check let a role own `public`, any module schema, `intelligence.event_log` or the function behind the immutability triggers. Run by the PM with phase-1-tenant (8a018ef), job C and phase-1-gate: check, unit 1099, db 673, gate 827 passed and 1 failed (G1-24). Rounds 2 and 3 asked for: types and domains, the database itself, a simpler way to carry the kind to the log. The §3.5 wording goes to the architect. **Before deploying to Replit:** run the ownership query from the agent's report there; a runtime role that owns anything would stop the process |
 | 2 | 57c77db | platform: the role check covers types and the database itself | Accepted — job complete | Rounds 2 and 3. Types and domains now count; owning the database was already refused by the membership rule, and is now tested; the kind travels on `RuntimeRoleError`. Merged as 1e59503. Run by the PM on `backend` after the merge: check clean, unit 877, db 292 (1 skipped on Windows), gate 436. Also with phase-1-tenant, job C and phase-1-gate: unit 1100, db 681, gate 827 passed and 1 failed (G1-24). The §3.5 wording is in the Phase 0 spec v0.7.3 (architect, 8fc47a9, branch agent/backend-architect/phase-0-amend-role-check, read by the PM and merged as 7c6f7ae) |
 
-### phase-2-spec — backend-architect — Open
+### phase-2-spec — backend-architect — Merged
 
 Phase: 2 Identity Module — specification, written while Phase 1 is finished (the owner asked on December 25, 2026 to keep moving)
 Branch: agent/backend-architect/phase-2-spec   (from backend)
@@ -304,7 +304,7 @@ Review rounds
 |---|---|---|---|---|
 | 1 | Correctness (independent Sonnet reviewer) | 5 blockers, 6 major, a group of minors: port wiring between steps 2 and 9, a tenant test without `sid`, gate G1-24, `drizzle.config.ts`, e-mail as a port; most in the commit plan. Data model, grants and lock order found sound. PM decisions: an optional state for `userAuthority` until P6; e-mail as a `ModuleDeps` member; `lockAndConfirm` throws `ForbiddenError` | All answered in dd728a4 and b551d6f (v0.4); one disagreement, on the grant for `company_guards`, accepted | Accepted. PM decisions: OQ2-39 as recommended; G2-68 is a module test, because a gate file cannot import a module's internals |
 | 2 | Security and doctrine (independent Sonnet reviewer) | No blocker, 5 major, 7 minor: sign-out with a rotated cookie, no operator recorded for script actions, an address in a transport error, no way to recover a CEO, addresses held by a terminated company. No cross-company read or write found. PM decisions: 14 points sent; three new owner questions (CEO recovery, address release, password re-entry for CEO changes) | All 14 points answered in 152ceab (v0.5) | Accepted. One follow-up from the PM: a stranger's reset requests must not use up a CEO's invitations, so the link counter is split (070dd97, v0.5.1, accepted) |
-| 3 | Efficiency and wording, and the effects of round 2 (independent Sonnet reviewer, on 152ceab) | No blocker, 4 major (the owner table can be misread and is incomplete in places; the throttle can be read two ways), 19 minor. PM decision added: every lock on a user row is `FOR NO KEY UPDATE`, so a user's own requests can't hold off their deactivation | Sent, in progress (v0.6) | — |
+| 3 | Efficiency and wording, and the effects of round 2 (independent Sonnet reviewer, on 152ceab) | No blocker, 4 major (the owner table can be misread and is incomplete in places; the throttle can be read two ways), 19 minor. PM decision added: every lock on a user row is `FOR NO KEY UPDATE`, so a user's own requests can't hold off their deactivation | All 23 answered in ddd2363 (v0.6) | Accepted — job complete, merged as f0e402c. The PM checked in PostgreSQL that locks follow the sort order. **Waiting for the owner's approval; no Phase 2 code before it** |
 
 ### phase-1-gate — backend-test-engineer — Open
 
