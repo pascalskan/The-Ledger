@@ -676,6 +676,105 @@ Names come from `getDisplayNames`, called once per page.
 
 ---
 
+## 6. API
+
+Under `/api/v1`, platform token and tenant check as built. Namespaces (Phase 0 §4.8): `/clients`, `/sites`, `/workers`, `/jobs`, `/schedule`. No portal route, no public route.
+
+**Rules for every route.**
+- Every `:param` is `z.string().uuid()`, caller-made ids included. Literal paths are registered before `/:userId`.
+- Bodies and queries are strict Zod objects: an unknown key is `400`. No money, name or free text goes in a path or query.
+- A role not listed gets `403`, decided before any row is read. A row outside scope or company gets `404`.
+- `201` for a row made, `200` for a repeat (§4.11). Removal is a `POST …/remove`: there is no `DELETE`.
+- Lists use the Phase 1 pagination helper (`cursor`, `limit`) with a stable order ending in the id. No free-text search.
+- Every response passes a strict output schema for the caller's role.
+
+### 6.1 Management routes (CEO, PM)
+
+"CEO" marks a CEO-only route.
+
+| Route | Use case or query | Body or query |
+|---|---|---|
+| `GET /clients`, `GET /clients/:clientId` | Q3-01, 02 | `status` |
+| `POST /clients` | UC3-01 | `clientId, name, email?, phone?, billingAddress?, paymentTermsDays?` |
+| `PATCH /clients/:clientId` | UC3-02 | the same fields, any of them |
+| `POST /clients/:clientId/status` (CEO) | UC3-03 | `status` |
+| `GET /sites`, `GET /sites/:siteId` | Q3-03, 04 | `clientId`, `status` |
+| `POST /sites` | UC3-04 | `siteId, clientId, name, address{street,city,postcode,country}, siteType, assignedPmId?, accessNotes?, latitude?, longitude?` |
+| `PATCH /sites/:siteId` | UC3-05 | any of the above but `siteId`, `clientId`, `assignedPmId` |
+| `POST /sites/:siteId/status` | UC3-06 | `status`: `active` \| `inactive` |
+| `POST /sites/:siteId/pm` (CEO) | UC3-07 | `assignedPmId` (nullable) |
+| `POST /sites/:siteId/archive` (CEO) | UC3-08 | — |
+| `POST /sites/:siteId/contacts` | UC3-09 | `contactId, kind, name, role?, phone?, email?` |
+| `PATCH /sites/:siteId/contacts/:contactId`, `POST …/remove` | UC3-10, 11 | |
+| `GET /workers`, `GET /workers/:userId` | Q3-05, 06 | |
+| `GET /workers/assignable` | Q3-07 | |
+| `GET /workers/managers` (CEO) | Q3-08 | |
+| `POST /workers` (CEO) | UC3-12 | `userId, classification, rate, profileLabel?` |
+| `POST /workers/:userId/classification` (CEO) | UC3-13 | `classification` |
+| `POST /workers/:userId/rate` (CEO) | UC3-14 | `rate` (decimal string) |
+| `PATCH /workers/:userId` (CEO) | UC3-15 | `profileLabel` |
+| `POST /workers/managers/:userId` (CEO) | UC3-16 | `profileLabel` |
+| `GET /jobs`, `GET /jobs/:jobId` | Q3-09, 10 | `status`, `clientId`, `siteId` |
+| `POST /jobs` | UC3-17 | `jobId, siteId, clientId, title, description?, assignedPmId, scheduledDate, scheduledEndDate?` |
+| `PATCH /jobs/:jobId` | UC3-18 | `title?, description?` |
+| `POST /jobs/:jobId/dates` | UC3-19 | `scheduledDate, scheduledEndDate?, overrideConflicts?` |
+| `POST /jobs/:jobId/schedule`, `/pending-closure`, `/reopen` | UC3-20 to 22 | — |
+| `POST /jobs/:jobId/cancel` | UC3-23 | `reason?` |
+| `POST /jobs/:jobId/pm` (CEO) | UC3-24 | `assignedPmId` |
+| `GET /jobs/:jobId/assignments` | Q3-11 | |
+| `POST /jobs/:jobId/assignments` | UC3-25 | `workerId, overrideConflicts?: jobId[]` |
+| `POST /jobs/:jobId/assignments/:assignmentId/remove` | UC3-26 | |
+| `POST /jobs/:jobId/assignments/:assignmentId/rate` | UC3-27 | `rate` (decimal string or `null`) |
+| `GET /jobs/:jobId/shifts` | Q3-12 | `status` |
+| `POST /jobs/:jobId/shifts` | UC3-33, hand entry | `shiftId, workerId, startedAt, endedAt, breakMinutes, notes?, reason` |
+| `POST /jobs/:jobId/shifts/:shiftId/close` | UC3-32 | `endedAt, breakMinutes, reason` |
+| `GET /jobs/:jobId/milestones`, `/deliverables` | Q3-14 | |
+| `POST` the same; `PATCH …/:itemId`; `POST …/:itemId/remove` | UC3-34 to 39 | `milestoneId` or `deliverableId`, `title, description?, status, targetDate?, completedDate?, issuedDate?` |
+| `GET /schedule` | Q3-13 | `from`, `to` (at most 62 days) |
+
+There is **no route** to `closed`.
+
+### 6.2 Worker routes (role `worker` only)
+
+One prefix, its own queries and types (§4.4). The worker is always the token's user; no route takes a worker id.
+
+| Route | Use case or query | Body or query |
+|---|---|---|
+| `GET /workers/me` | Q3-18 | |
+| `GET /workers/me/jobs`, `/workers/me/jobs/:jobId` | Q3-15, 16 | `from`, `to` |
+| `GET /workers/me/shifts` | Q3-17 | `status` |
+| `POST /workers/me/shifts` | UC3-29, or UC3-31 when `endedAt` is sent | `shiftId, jobId, startedAt, endedAt?, breakMinutes?, notes?, deviceId?, offlineQueued` |
+| `POST /workers/me/shifts/:shiftId/end` | UC3-30 | `endedAt, breakMinutes, notes?, deviceId?, offlineQueued` |
+
+### 6.3 Response shapes
+
+| View | Fields |
+|---|---|
+| `WorkerJob` | `jobId, title, status, scheduledDate, scheduledEndDate, siteAddress`; `accessNotes` and `siteContacts` (OQ3-24), `null` unless the job is `scheduled` or `active` |
+| `WorkerShift` | `shiftId, jobId, status, startedAt, endedAt, breakMinutes, notes, pmClosed, offlineQueued, startReceivedAt` |
+| `Job` (CEO, PM) | `WorkerJob`'s job fields plus `description, clientId, clientName, siteId, siteName, assignedPm{userId,displayName}, completedAt, closedAt, closedBy, closureNotes, cancelledAt, cancellationReason, createdAt, updatedAt` |
+| `Client`, `Site` | The columns of §3; a PM's "active clients" entry outside their scope is `clientId, name` only |
+| `Worker` for CEO | `userId, displayName, profileLabel, classification, baseRate, rateCurrency` |
+| `Worker` for PM | `userId, displayName, profileLabel`, and `baseRate, rateCurrency` for a worker on the PM's own jobs (OQ3-03); never `classification` |
+| `Assignment` (CEO, PM) | `assignmentId, jobId, worker{userId,displayName}, assignedAt, removedAt, overrideRate` |
+
+The worker job view holds what JOB_DOMAIN and SITE_DOMAIN list and no `description` or site name (OQ3-34).
+
+### 6.4 Errors
+
+Platform envelope. `details` carries only what is listed.
+
+| Status | Codes |
+|---|---|
+| 400 | `VALIDATION_ERROR` |
+| 403, 404 | `FORBIDDEN`, `NOT_FOUND` |
+| 409 | `ID_IN_USE`, `PROFILE_EXISTS`, `SHIFT_KEY_REUSED`, `SHIFT_ALREADY_OPEN`, `SHIFT_ALREADY_ENDED`, `SCHEDULING_CONFLICT` |
+| 422 | `INVALID_TRANSITION`, `JOB_NOT_OPEN`, `NOT_ASSIGNED`, `NOT_ELIGIBLE` (the named user or client cannot take that place), `SITE_NOT_ACTIVE`, `SITE_ARCHIVED`, `SITE_HAS_OPEN_JOBS`, `SHIFT_IN_PROGRESS`, `PENDING_SUBMISSIONS`, `NO_ASSIGNED_WORKER`, `LAST_WORKER`, `TIME_IN_FUTURE`, `INVALID_INTERVAL`, `REASON_REQUIRED` |
+
+`SCHEDULING_CONFLICT` details: per clash `jobId, scheduledDate, scheduledEndDate, assignedPm`, and `title, siteName` only when the job is in the actor's scope (OQ3-19).
+
+---
+
 ## 12. OPEN QUESTIONS
 
 "Owner" is a business choice. "PM" is technical. **The PM has ruled on the PM questions** (December 25, 2026): all as recommended, with OQ3-09 and OQ3-29 as written below. The owner's questions are open; a plain-English table of them closes this section.
@@ -691,6 +790,7 @@ Names come from `getDisplayNames`, called once per page.
 | OQ3-05 | There is no Client domain document. Who creates, edits and deactivates clients, and what does `inactive` stop? | CEO and PM create and edit; only the CEO deactivates; an inactive client gets no new site or job; existing jobs continue | CEO only for clients, which stops a PM adding a new customer |
 | OQ3-06 | Clients and site contacts are people. May their details be erased on request, and does the permanent audit log hold them? | Audit entries name which personal fields changed, never their values. A later operator command overwrites them in place (extends `[OQ2-27]`) | Keep old and new values: nothing can then ever be erased |
 | OQ3-32 | Which rate prices a shift that arrives late, when the rate has changed since? (affects pay) | The rate in force when the shift ended: what someone earns for a day does not depend on their signal | The rate in force when the server receives the end, the literal reading of "submission time" (TIMESHEET_DOMAIN, Rate Model) |
+| OQ3-34 | What does a worker see of a job besides its title, address and access notes? | Nothing more for now: the frozen documents list only these (and contacts, OQ3-24). Say if the task description should be shown | Add `description` and the site name to the worker's view |
 
 ### For the PM
 
