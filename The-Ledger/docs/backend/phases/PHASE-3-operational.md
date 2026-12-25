@@ -181,6 +181,7 @@ Nothing here is settled silently. Each row names the recommendation's question.
 | C3-13 | JOB_DOMAIN: an active job's cancellation has an audit entry "with mandatory reason". §4.8 keeps free text out of the permanent log so it can be erased (OQ3-06) | Follow the frozen domain: the reason is in `job_cancelled`, and only there is free text recorded. It cannot be erased, so the screen tells the user not to name people. No frozen domain asks this of an override or a PM close |
 | C3-14 | WORKER_CLASSIFICATION_DOMAIN: classification is set by the CEO "at the time of worker account creation". Phase 2 creates accounts and knows no classification | Cannot be followed: the CEO creates the profile, with classification and rate, after the account. Until then the worker cannot be assigned, so no work is done unclassified |
 | C3-15 | SITE_DOMAIN says neither who may create a site nor that a PM's new site is assigned to them. **Both rules are this specification's own:** CEO or PM; a PM only for a client in their change scope (§4.3), and is then the assigned PM | OQ3-05 |
+| C3-16 | JOB_DOMAIN: a PM or the CEO cancels a `draft` or `scheduled` job. But a PM can reject a cost, cancel and acknowledge the loss alone. **This specification is narrower than the frozen domain:** a job with losses is cancelled by the CEO only | OQ3-35 |
 
 ---
 
@@ -426,7 +427,7 @@ Value objects: `JobStatus`, `SiteStatus`, `SiteType`, `Classification`, `Rate` (
 | `active → pending_closure` | CEO, PM | No shift in progress (OQ3-13) | `job_pending_closure` | `JobPendingClosure` |
 | `pending_closure → active` | CEO, PM | Conflict check (§4.5): a `pending_closure` job did not count | `job_reopened`* | — |
 | `pending_closure → closed` | **CEO, only through the closure port** (§4.9) | No pending submission (Phase 4); no shift in progress | `job_closed`; refusal: `job_closure_blocked` | `JobClosed` |
-| `draft`/`scheduled → cancelled` | CEO, PM | No pending submission; every loss acknowledged (Phase 4) | `job_cancelled` | `JobCancelled` |
+| `draft`/`scheduled → cancelled` | CEO; PM only if the job has no losses (C3-16) | No pending submission; every loss acknowledged (Phase 4) | `job_cancelled` | `JobCancelled` |
 | `active → cancelled` | **CEO** | Reason required; no shift in progress (OQ3-14); no pending submission (OQ3-08); every loss acknowledged | `job_cancelled` | `JobCancelled` |
 | Change PM | CEO | Not `closed` or `cancelled` | `job_pm_reassigned` | — |
 
@@ -623,7 +624,8 @@ Events are the roadmap's list and nothing else; their payloads are ids, statuses
 - **No other way to `closed`.** `index.ts` exports no function that sets it, there is no route, and no general `transitionJobStatus`. `exposeClosurePort` is off by default (G3-95). Phase 4's registry test pins that only `review_centre` requires `operational.jobClosure`. This narrows the public surface SERVICE_ARCHITECTURE lists (OQ3-09).
 - **Before Phase 4 exists** none of the three can be registered (§1.5). The use cases take the last two as arguments; Phase 3 passes "nothing pending", "no losses" (an empty list) and "no timesheet", which are true while no submission exists. Phase 4 replaces them with the ports, adds the registrations, and its gate proves no placeholder remains. Shifts ended before then have no timesheet and never get one: **part 3.3 must not be used for real work before Phase 4** (OQ3-30).
 - **The module is built by a factory**, `createOperationalModule({ pendingSubmissions?, shiftEnded?, exposeClosurePort? })`, exported from `index.ts` beside `operationalModule`, which is the factory with no argument: placeholders, and the closure port not provided. Tests pass fakes (a failing one included) and bind the closure port to a test-owned requirer (as Identity's factory does, Phase 2 §9.1).
-- **`removedAt`** is when the assignment was removed, or `null`. With an override in force at `endedAt`, `rateSetBy` is whoever set the override. Without one (never set, or removed) it is whoever set the base rate. **`overrideRemovedBy`** is who removed the override, where one was removed; otherwise `null`.
+- **`removedAt`** is when the assignment was removed, or `null`. With an override in force at `endedAt`, `rateSetBy` is whoever set the override; without one, whoever set the base rate.
+- **`overrideRemovedBy`** names who dropped an override, and is `null` otherwise. With none in force at `endedAt`: (a) if the shift's assignment had one that was removed, whoever removed it; (b) else, if the worker's **previous** assignment on the job carried one when it was removed, whoever removed that assignment. "Previous" is the one with the latest `removed_at` before this assignment's `assigned_at`.
 - A failing hook fails the shift end: the shift stays in progress and the device retries. Hours are never ended without their timesheet.
 
 **Public functions** (`index.ts`), each for the unit's company. None returns a rate, writes, or applies a scope: the caller decides who may see the answer.
@@ -751,7 +753,7 @@ All take the job `NKU` unless stated. "Open" means not `closed` or `cancelled`.
 | UC3-20 | Schedule | CEO, PM | job | `draft`; at least one current assignment |
 | UC3-21 | Declare pending closure | CEO, PM | job | `active`; no shift in progress |
 | UC3-22 | Reopen (with `overrideConflicts`) | CEO, PM | job, every assigned worker NKU | `pending_closure`; conflicts (§4.5) |
-| UC3-23 | Cancel | CEO, PM (`active`: CEO) | job | §4.2. No shift in progress. From `active`: a reason. From any status: every count of `pendingSubmissions.countForJob` is zero (`422 PENDING_SUBMISSIONS`). Then, under the same lock, every item of `lossesForJob` must be in `acknowledgedLosses`, else `409 UNRESOLVED_LOSSES` and nothing is written; an id that is no present loss is ignored. The role is checked against the status read under the lock |
+| UC3-23 | Cancel | CEO, PM (`active`, or with losses: CEO) | job | §4.2. No shift in progress. From `active`: a reason. From any status: every count of `pendingSubmissions.countForJob` is zero (`422 PENDING_SUBMISSIONS`). Then, under the same lock, for a PM any loss at all is `403 FORBIDDEN`; for the CEO every item of `lossesForJob` must be in `acknowledgedLosses`, else `409 UNRESOLVED_LOSSES` and nothing is written; an id that is no present loss is ignored. The role is checked against the status read under the lock |
 | UC3-24 | Change PM | CEO | job | Open; new PM eligible |
 | UC3-25 | Assign worker (with `overrideConflicts`) | CEO, PM | job, worker NKU, assignment | §4.5 |
 | UC3-26 | Remove worker | CEO, PM | job, worker NKU, assignment | Open; no shift in progress on this job; not the last worker of a `scheduled` job |
@@ -818,7 +820,7 @@ Under `/api/v1`, platform token and tenant check as built. Namespaces (Phase 0 �
 **Rules for every route.**
 - Every `:param` is `z.string().uuid()`, caller-made ids included. Literal paths are registered before `/:userId`.
 - Bodies and queries are strict Zod objects: an unknown key is `400`. No money, name or free text goes in a path or query.
-- A role not listed gets `403`, decided before any row is read. A row outside scope or company gets `404`. **Two exceptions:** `OWN_PAY` is a `403` decided after the row is read; and a PM who cancels an `active` job gets `403` after the row is read, because the role needed depends on the status. A PM's job outside their scope is `404` first.
+- A role not listed gets `403`, decided before any row is read. A row outside scope or company gets `404`. **Two exceptions:** `OWN_PAY` is a `403` decided after the row is read; and a PM who cancels an `active` job, or a job with losses, gets `403` after the row is read, because the role needed depends on the status and the losses. A PM's job outside their scope is `404` first.
 - `201` for a row made, `200` for a repeat (§4.11). Removal is a `POST …/remove`: there is no `DELETE`.
 - Lists use the Phase 1 pagination helper (`cursor`, `limit`) with the orders of §6.5. No free-text search.
 - In a `PATCH`, an omitted field is unchanged and `null` clears it; `null` for a required field is `400`. Latitude and longitude are sent together. `/dates` requires both fields; `scheduledEndDate` may be `null`.
@@ -929,7 +931,7 @@ Platform envelope. `details` carries only what is listed. `401`, a suspended ten
 | Code | Status | Refused when |
 |---|---|---|
 | `VALIDATION_ERROR` | 400 | Shape, type or unknown key; a reason missing where the body requires one; `to` before `from`; schedule range over 62 days; a job's dates out of order or over 1,096 days |
-| `FORBIDDEN` | 403 | Role not listed; `lockAndConfirm` refuses; PM cancels an `active` job; a PM names another user as the PM of a new site |
+| `FORBIDDEN` | 403 | Role not listed; `lockAndConfirm` refuses; PM cancels an `active` job, or a job with a present loss (decided after the pending count); a PM names another user as the PM of a new site |
 | `OWN_PAY` | 403 | The worker of a base rate change, rate override, PM close or hand entry is the actor |
 | `NOT_FOUND` | 404 | Unknown, another company, outside scope; an item not under its parent; a worker never assigned to the job; another worker's shift on the end route |
 | `ID_IN_USE` | 409 | A caller-made id already used by something that is not a repeat |
@@ -1237,6 +1239,8 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-116 | `getLastRemoval` for a worker who is current, removed, removed and re-added, removed twice and never assigned; then for B's job | `null`; the removal time; `null`; the later removal time; `null`; `null` |
 | G3-117 | Cancel `draft`, `scheduled` and `active` jobs with the fake reporting two losses: name none, then one; then both and an id that is no loss; with one pending as well | `409 UNRESOLVED_LOSSES` with `details.losses` holding both, each with `submissionId` and `type`, S; accepted, the audit listing the two only; `PENDING_SUBMISSIONS` comes first |
 | G3-118 | A fake intake holding the job `S` adds a correction while a cancel waits, and the reverse order (L) | Correction first: `PENDING_SUBMISSIONS`; cancel first: the intake finds the job `cancelled`. The fake's answers are read after the job lock |
+| G3-119 | As PM, cancel `draft` and `scheduled` jobs that have losses, naming all and naming none; with one pending as well; then a job with no loss. As CEO, the same job with losses named | `403 FORBIDDEN`, S, the job unchanged; `PENDING_SUBMISSIONS`; the PM succeeds; the CEO succeeds |
+| G3-120 | Set an override, remove the worker, assign them again, end a shift; then with the new assignment given its own override; then with no override on either | The port's `overrideRemovedBy` is who removed the earlier assignment; `null`; `null` |
 
 ### 9.13 Mutations that must turn a test red
 
@@ -1250,6 +1254,8 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | Lock a `scheduled` job `S` in shift start | G3-83 (`40P01`) |
 | Lock an `active` job `NKU` in shift start | G3-108 |
 | Skip the losses check, or ask before the job lock | G3-117, 118 |
+| Let a PM acknowledge losses | G3-119 |
+| Look only at the shift's own assignment for a dropped override | G3-120 |
 | Take `nextCursor` from the last kept row, or use `buildPage`, in Q3-07 | G3-107 |
 | Choose the current assignment for every completed record | G3-84, 87 |
 | Skip `lockForClosure`'s lock | G3-77 |
@@ -1290,8 +1296,8 @@ Each row lands with the first part that can run it. A row marked "grows" is exte
 | Part | Rows | Of these, growing later |
 |---|---|---|
 | 3.1 | 01–07, 09, 12, 14, 19, 22, 26, 28, 31, 33, 61–71, 82, 92, 93, 96, 101–103, 106, 107, 109, 111 | 01–07, 09, 12, 19, 22, 31, 61–71, 82, 92, 96, 101–103, 109, 111 |
-| 3.2 | 08, 10, 11, 13, 15–18, 20, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 97–99, 104, 110, 113–118 | 08, 10, 11, 13, 16, 18, 30, 115 |
-| 3.3 | 25, 29, 34–36, 43–45, 52–60, 73, 74, 77, 78, 80, 81, 83–88, 100, 105, 108, 112 | — |
+| 3.2 | 08, 10, 11, 13, 15–18, 20, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 97–99, 104, 110, 113–119 | 08, 10, 11, 13, 16, 18, 30, 115 |
+| 3.3 | 25, 29, 34–36, 43–45, 52–60, 73, 74, 77, 78, 80, 81, 83–88, 100, 105, 108, 112, 120 | — |
 | 3.4 | 94 | the final lists of 01, 10, 16, 66, 70 |
 
 ---
@@ -1392,6 +1398,7 @@ Rows that list "every column", "every route" or "every type" grow with each gate
 | OQ3-06 | Clients and site contacts are people. May their details be erased on request, and does the permanent audit log hold them? | Audit entries name which personal fields changed, never their values. The records are designed so that details can be removed, but the removal tool is a later operator command (extends `[OQ2-27]`). Exception: the reason for cancelling an active job (C3-13). **Cost:** a corrected address also changes what a closed job shows, and the old one is kept nowhere | Keep old addresses in a table of their own, which can be erased |
 | OQ3-32 | Which rate prices a shift that arrives late, when the rate has changed since? (affects pay) | The rate that had been set by the end time the phone or the PM gives. A rate entered later never applies, even on the same day (one exception: an end before the worker's first rate takes the first) | The rate in force when the server receives the end, the literal reading of "submission time" (TIMESHEET_DOMAIN, Rate Model) |
 | OQ3-34 | What does a worker see of a job besides its title, address and access notes? | Nothing more for now: the frozen documents list only these (and contacts, OQ3-24). Say if the task description should be shown | Add `description` and the site name to the worker's view |
+| OQ3-35 | May a PM cancel a job when doing so loses rejected or withdrawn hours or costs? (C3-16) | No: only the CEO, so the person who rejected a cost cannot also make it disappear. With no losses a PM cancels as before | As JOB_DOMAIN reads: the PM acknowledges the losses and cancels, and the audit entry is the only check |
 
 ### For the PM
 
@@ -1436,6 +1443,7 @@ Rows that list "every column", "every route" or "every type" grow with each gate
 | OQ3-06 | If a person asks to have their details removed, can we do it? | The records are designed so that details can be removed, but the removal tool is built later. The history notes that a detail changed but never copies it. So a corrected address also changes what finished jobs show, and the old one is gone. One exception, which your documents require: the reason for cancelling a job already under way is kept for good, so it should not name people. | Old addresses are kept in a separate list that can be erased. |
 | OQ3-32 | A shift arrives late and the worker's rate has changed since. Which rate pays it? | We use the rate that had been entered by the time the shift ended, so a pay rise typed in late is not backdated. A worker's first rate is the exception. | The rate in force when the phone's record reaches us. |
 | OQ3-34 | What should a worker see of a job? | Workers see the title, dates, address, entry instructions and the site contacts' names, roles, phone numbers and e-mail addresses, but not the description or the site name. | Show those two as well. |
+| OQ3-35 | May a manager cancel a job if that would permanently lose hours or costs that were rejected and not re-sent? | No, only the CEO, so that a manager cannot reject a cost and then make it vanish. Your documents let managers cancel a job that has not started; this is stricter. | Managers may cancel after confirming the losses; the history records it. |
 
 **Notes, not questions.**
 - Shifts recorded before Phase 4 never get a timesheet, so the shift feature must not be used for real work until then.
