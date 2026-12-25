@@ -37,7 +37,11 @@ export function issuedGateIds(): readonly GateIds[] {
   return issued;
 }
 
-/** Fresh synthetic IDs. Call once per gate file (or per test, where isolation needs it). */
+/**
+ * Fresh synthetic IDs. Call once per gate file, before `fixtures()` runs: a set taken later has no company rows, and
+ * a write for one of its companies ends in 23503. A test that needs a company of its own uses `seedCompany` or
+ * `freshCompany`.
+ */
 export function gateIds(): GateIds {
   const ids: GateIds = Object.freeze({
     companyA: randomUUID(),
