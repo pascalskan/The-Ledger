@@ -164,6 +164,7 @@ Commits checked
 | 1 | e6d785e | tenant: domain model (B1) | Accepted | PM read the code against §4.1, §4.2 and the CHECKs of §3; check and unit 993/993 re-run. Accepted choices: tests sit beside domain/ (import rule 3), NUL and unpaired surrogates refused, strict snake_case plan keys. Follow-up asked: hostAccount refuses control characters. With the owner: currencies starting with X that are real money (XAF, XOF, XCD, XCG, XPF) and the non-X fund codes; the list stays as written until answered |
 | 2 | 58039fb | tenant: host account character rule | Accepted | The follow-up asked on B1 |
 | 3 | e2ffe76 | tenant: schema and tables migration (B2a) | Accepted | PM compared the SQL with §3.1 to §3.4 and re-ran all suites: unit 995, gate 436, db 300 passed, 2 failed. Both failures are migrate.db.test.ts assuming that only Phase 0 migrations exist; fixed in phase-1-migrate-test, to be merged before anyone branches from B2c. For the next Phase 1 spec amendment: §3.1.9 says every free-text CHECK refuses the forbidden characters, but §3.4 leaves them out for contact_email and website (the value objects refuse them) |
+| 4 | 28113b0 | tenant: grants migration (B2b) | Accepted | Matches §3.5 line by line. PM ran it merged with phase-1-migrate-test: unit 995, db 337 + 1 skipped, gate 436, all green; two extra grants added by the PM were both caught |
 
 ### phase-1-migrate-test — backend-platform-engineer — Open
 
@@ -173,6 +174,7 @@ Branch: agent/backend-platform-engineer/phase-1-migrate-test   (from backend @ 7
 Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
+| 1 | 901cfe6 | platform: migration test allows module migrations | Accepted (round 1) | PM ran it with the real tenant migrations: green. Round 2: compare the whole journal, and name the test that catches an unexpected trigger in each schema |
 
 ### phase-1-gate — backend-test-engineer — Open
 
