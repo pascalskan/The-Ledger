@@ -517,6 +517,67 @@ describe("a busy configuration row", () => {
   }, 30_000);
 });
 
+describe("updates queued behind one that is under way", () => {
+  /** Resolves once `count` backends of the test database are waiting for a lock. */
+  async function lockWaiters(count: number): Promise<void> {
+    await vi.waitFor(
+      async () => {
+        const waiting = await owner(
+          "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        );
+        expect(waiting.length).toBeGreaterThanOrEqual(count);
+      },
+      { timeout: 4_000, interval: 10 },
+    );
+  }
+
+  it("do not keep a suspension waiting once that one ends", async () => {
+    const id = await company();
+    await get(id);
+    // The update under way, stood in for by its two locks on two connections, so that the lock on
+    // the company can be dropped while the queue for the configuration still stands.
+    const under = createTestPools();
+    const rowHeld = signal();
+    const endRow = signal();
+    const shareHeld = signal();
+    const endShare = signal();
+    const hold = (statement: string, held: ReturnType<typeof signal>, end: ReturnType<typeof signal>) =>
+      under.owner.withClient(async (client) => {
+        await client.query("BEGIN");
+        try {
+          await client.query(statement, [id]);
+          held.resolve();
+          await end.promise;
+        } finally {
+          await client.query("ROLLBACK");
+        }
+      });
+    const row = hold("SELECT 1 FROM tenant.configurations WHERE company_id = $1 FOR NO KEY UPDATE", rowHeld, endRow);
+    const share = hold("SELECT 1 FROM tenant.companies WHERE company_id = $1 FOR SHARE", shareHeld, endShare);
+    let queued: Promise<request.Response[]> | undefined;
+    let suspension: Promise<unknown> | undefined;
+    try {
+      await Promise.all([rowHeld.promise, shareHeld.promise]);
+      queued = Promise.all(["one", "two", "three"].map((address) => patch(id, { address })));
+      await lockWaiters(3);
+      suspension = suspend(id);
+      suspension.catch(() => undefined);
+      await lockWaiters(4);
+      endShare.resolve();
+      // The configuration row is still held, so the queue has not moved.
+      await suspension;
+    } finally {
+      endShare.resolve();
+      endRow.resolve();
+      await Promise.allSettled([row, share, queued, suspension]);
+      await under.end();
+    }
+    const responses = await queued!;
+    expect(responses.map((response) => response.body.error?.code)).toStrictEqual(Array(3).fill("TENANT_SUSPENDED"));
+    expect((await snapshot(id)).configuration).toMatchObject([{ row: { address: null } }]);
+  }, 30_000);
+});
+
 describe("the logs", () => {
   const MARKED = {
     legalName: "ZQX-leak-name",
