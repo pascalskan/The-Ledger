@@ -775,6 +775,33 @@ Platform envelope. `details` carries only what is listed.
 
 ---
 
+## 7. EVENTS
+
+The roadmap's fifteen and no others (EVENT_ARCHITECTURE, Operational Module Events). All are owned by `operational`, recorded through `uow.events` in the writing unit, and consumed by nothing in this phase. Payloads hold ids, statuses, dates and times: **never an amount, a name, free text, a location or a classification.**
+
+| Event | Source object | `jobRequired` | Payload |
+|---|---|---|---|
+| `ClientCreated` | client | no | `clientId` |
+| `SiteCreated` | site | no | `siteId, clientId` |
+| `SiteStatusChanged` | site | no | `siteId, clientId, previousStatus, newStatus` |
+| `SiteArchived` | site | no | `siteId, clientId` |
+| `JobCreated` | job | yes | `jobId, siteId, clientId, assignedPmId, scheduledDate` |
+| `JobActivated` | job | yes | `jobId, shiftId` |
+| `JobPendingClosure` | job | yes | `jobId, completedAt` |
+| `JobClosed` | job | yes | `jobId, siteId, clientId, closedAt` |
+| `JobCancelled` | job | yes | `jobId, previousStatus` (no reason text) |
+| `WorkerAssignedToJob`, `WorkerRemovedFromJob` | job | yes | `jobId, assignmentId, workerId` |
+| `SchedulingConflictDetected`, `SchedulingConflictOverridden` | job | yes | `jobId, workerId, conflictingJobIds` |
+| `ShiftStarted` | shift | yes | `shiftId, jobId, workerId, startedAt` |
+| `ShiftEnded` | shift | yes | `shiftId, jobId, workerId, startedAt, endedAt, pmClosed` |
+
+- A repeat, or a change to the state already held, records nothing.
+- Both conflict events are recorded only when a conflict is overridden: a refused request writes nothing. One pair per clashing worker.
+- A completed record records `ShiftEnded` without `ShiftStarted` (§4.2). Consumers must not assume a pair or an order (Phase 0 §4.5).
+- **`ShiftEnded` does not create the timesheet** (C3-02, OQ3-07), although EVENT_ARCHITECTURE names the Review Centre as its consumer for that. Phase 4 must not add such a subscriber beside the port, or a shift gets two timesheets.
+
+---
+
 ## 12. OPEN QUESTIONS
 
 "Owner" is a business choice. "PM" is technical. **The PM has ruled on the PM questions** (December 25, 2026): all as recommended, with OQ3-09 and OQ3-29 as written below. The owner's questions are open; a plain-English table of them closes this section.
