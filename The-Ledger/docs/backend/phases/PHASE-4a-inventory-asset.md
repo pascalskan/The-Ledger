@@ -1,6 +1,6 @@
 # PHASE 4a — INVENTORY & ASSET MODULE
 
-Version: DRAFT v0.6.1 — v0.5 after three review rounds, plus stock corrections (§4.16), which Phase 5 builds
+Version: DRAFT v0.6.2 — v0.5 after three review rounds, plus stock corrections (§4.16), which Phase 5 builds
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
@@ -734,7 +734,7 @@ Invariant 24 (demo data stays apart): every row and reference carries `company_i
 
 **Alerts** follow §4.4, with `correction` counted as `usage` is: `negative` when a correction takes goods (`quantity < 0`) and `new < 0`; `below_threshold` when it takes the level through `T`. A correction that puts goods back never alerts, though it re-arms the threshold by rising above it. Every movement records `StockLevelUpdated`. Inventory writes no audit entry for the movement (the correction's is Phase 5's), only `stock_low_alert_triggered`.
 
-**`findUnappliedUsage`** also takes `corrections`, each the payload above with `stock` set, at most 200, and returns the ids not applied or applied differently. Asset history is not corrected.
+**`findUnappliedUsage`** also takes `corrections`, each the payload above, at most 200. With `stock` set it returns the ids not applied or applied differently; with `stock: null`, those for which a movement **exists**, since the key also accepts a record that changed no stock. Asset history is not corrected.
 
 ---
 
@@ -1177,7 +1177,7 @@ G4a-73 and 75 to 78 seed their correction records (and usage records) with the s
 | G4a-75 | Redeliver; two workers at once; the same id with another quantity; an extra field, quantity 0, 4 decimals, B's location | Applied once; dead letter for each of the rest; level unchanged |
 | G4a-76 | A correction delivered before its usage; on an inactive location, a discontinued item, a suspended company | All apply; the same sum |
 | G4a-77 | Corrections that take the level through the threshold and below 0; one that puts it back above | `below_threshold`; `negative`; no alert |
-| G4a-78 | As app insert a `correction`; as worker one with an unknown correction id; P1 reads one of J2's; `madeBy=people`; `findUnappliedUsage` with unapplied and altered corrections | `_usage_check` or **G**; the foreign key; job, worker and submission null; not listed; exactly those |
+| G4a-78 | As app insert a `correction`; as worker one with an unknown correction id; P1 reads one of J2's; `madeBy=people`; `findUnappliedUsage` with unapplied and altered corrections, and a movement seeded on a cost-only one, entered with `stock: null` | `_usage_check` or **G**; the foreign key; job, worker and submission null; not listed; exactly those |
 
 A mutation that negates the payload's quantity turns G4a-73 red.
 
