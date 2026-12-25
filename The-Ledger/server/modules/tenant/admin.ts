@@ -8,6 +8,7 @@ import {
   type TerminateTenantInput,
 } from "./application/lifecycle-service";
 import { changeTenantPlan, type ChangePlanInput, type ChangePlanResult } from "./application/plan-service";
+import { showTenant, type TenantSummary } from "./application/tenant-queries";
 import {
   provisionTenant,
   readProvisionValues,
@@ -33,6 +34,7 @@ export function createTenantAdmin({ logger }: { readonly logger: Logger }) {
       terminateTenant(dependencies, uow, input),
     changeTenantPlan: (uow: UnitOfWork, input: ChangePlanInput): Promise<ChangePlanResult> =>
       changeTenantPlan(dependencies, uow, input),
+    showTenant: (uow: UnitOfWork): Promise<TenantSummary> => showTenant(dependencies, uow),
   };
 }
 
@@ -42,6 +44,7 @@ export function checkProvisionInput(input: ProvisionValuesInput): void {
 }
 
 export type { ChangePlanInput, ChangePlanResult, LifecycleInput, LifecycleResult, TerminateTenantInput };
+export type { TenantSummary };
 export type { ProvisionTenantInput, ProvisionTenantResult, ProvisionValuesInput };
 export {
   ConfirmationMismatchError,

@@ -476,3 +476,53 @@ describe("G1-27: the version, not the time, orders transitions", () => {
     expect(later).toBe(true);
   });
 });
+
+describe("UC-12: show", () => {
+  const show = (id: string) => inUnit(id, (uow) => admin.showTenant(uow));
+
+  it.each(["active", "suspended", "terminated"] as const)("returns seven fields of a %s company and writes nothing", async (status) => {
+    const id = await company(status);
+    const row = (await owner<{ status_changed_at: Date; terminated_at: Date | null }>(
+      "SELECT status_changed_at, terminated_at FROM tenant.companies WHERE company_id = $1",
+      [id],
+    ))[0];
+    const before = await snapshot(id);
+    let shown: unknown;
+    const { sent, error } = await statementsDuring(async () => (shown = await show(id)));
+    expect(error).toBeUndefined();
+    expect(shown).toStrictEqual({
+      companyId: id,
+      status,
+      isDemo: false,
+      planCode: "standard",
+      statusChangedAt: row.status_changed_at,
+      terminatedAt: row.terminated_at,
+      lifecycleVersion: status === "active" ? 1 : 2,
+    });
+    expect(sent.filter((text) => /^(insert|update)|for (share|no key update|update)/i.test(text))).toEqual([]);
+    expect(await snapshot(id)).toEqual(before);
+  });
+
+  it("of an unknown company is not found", async () => {
+    await expect(show(randomUUID())).rejects.toThrow(TenantNotFoundError);
+  });
+
+  it("is for the administrator only, refused before any SQL with one WARN line", async () => {
+    const id = await company();
+    const contexts = [
+      createExecutionContext({ companyId: toCompanyId(id), actor: { kind: "system", component: "tenant-cli" } }),
+      createExecutionContext({ companyId: toCompanyId(id), actor: { kind: "user", role: "ceo", userId: randomUUID() } }),
+    ];
+    for (const context of contexts) {
+      logged.length = 0;
+      const { sent, error } = await statementsDuring(() =>
+        runtime.runInTransactionAs("tenant", context, (uow) => admin.showTenant(uow)),
+      );
+      expect(error).toBeInstanceOf(NotAuthorisedError);
+      expect(sent).toEqual([]);
+      expect(logged.map((line) => JSON.parse(line) as object)).toEqual([
+        expect.objectContaining({ level: "WARN", command: "show", companyId: id }),
+      ]);
+    }
+  });
+});
