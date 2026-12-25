@@ -71,7 +71,7 @@ Source of every row: the merge-log entries named above. "Code" cites the file th
 | 24 | **v0.7.1 erratum (PM): the infrastructure rule stated as the code applies it; text corrected to match the code; code unchanged.** Release without counting only if the failure is connection-class (`isInfrastructureError`) and not thrown by the subscriber's own code; every other failure, including non-connection driver errors such as `42501` and `57014`, counts | The approved v0.7 text was looser than the code; this makes the specification match what runs. | PS-18, version line | `events/outbox-worker.ts` |
 | 25 | **v0.7.2: alignment with approved Phase 1 behaviour (v0.7, PA-02, PA-03, PA-05, PA-07), as merged by job A; no new decision.** `SERVICE_BUSY`, `TENANT_SUSPENDED` and `TENANT_TERMINATED` join the platform error codes; `API_LOCK_TIMEOUT_MS` and `TENANT_STATUS_CACHE_MS` join the variable table. PS-07, §4.7, §4.4 and PS-10 are reworded to match | The platform tables list what the merged platform returns and reads. | §4.4, §4.6, §4.7, PS-07, PS-10, §6.3, version line | `errors/error-handler.ts`, `tenant-status/tenant-status-check.ts`, `config/env.ts` |
 | 26 | The runtime role self-check refuses a role that owns, itself or through a role it belongs to, any schema, relation, function, type or domain outside the system schemas, not only the `audit` and `intelligence` schemas | An owner can drop the protections on its own objects or grant itself rights on them | §3.5, §4.10, §9 (run-time estimate) | `db/client.ts` (`ROLE_CHECK_SQL`) |
-| 27 | **v0.8 DRAFT, unmerged until the owner approves Phase 2.** The platform additions of Phase 2 §1.5 (PA2-01 to PA2-06, PA2-08, PA2-09), written against the merged code: the `sid` claim; `APP_ORIGIN`; `capabilities` with `deps.auth` and `deps.email`; the unit with no company; the `platform.userAuthority` port; the status port's version; the cookie and `Origin` rules; the script additions; and the gate changes. New §4.11 holds them; §4.3, §4.6, §4.8, PS-10, PS-16, §6.2 and G0-32 point to it. Owner questions are marked OQ2-nn (Phase 2 §12). PM review round 1 applied: the declared `origin` of a public route and the platform's cookie functions; the name `platform.userAuthority` for PS-10's system context; a refusal by `lockAndConfirm` poisons the unit; a rule on row locks (§4.10). Review round 2 applied: the end of `deps.auth`'s contexts; the protections of the unit with no company; PS-10 failing closed; an unsettled `lockAndConfirm`; `/auth` itself; the exact form of `APP_ORIGIN`; clearing the cookie. | Phase 2 §1.5 | §4.11 | — (specification only) |
+| 27 | **v0.8 DRAFT, unmerged until the owner approves Phase 2.** The platform additions of Phase 2 §1.5 (PA2-01 to PA2-06, PA2-08, PA2-09), written against the merged code: the `sid` claim; `APP_ORIGIN`; `capabilities` with `deps.auth` and `deps.email`; the unit with no company; the `platform.userAuthority` port; the status port's version; the cookie and `Origin` rules; the script additions; and the gate changes. New §4.11 holds them; §4.3, §4.6, §4.8, PS-10, PS-16, §6.2 and G0-32 point to it. Owner questions are marked OQ2-nn (Phase 2 §12). PM review round 1 applied: the declared `origin` of a public route and the platform's cookie functions; the name `platform.userAuthority` for PS-10's system context; a refusal by `lockAndConfirm` poisons the unit; a rule on row locks (§4.10). Review round 2 applied: the end of `deps.auth`'s contexts; the protections of the unit with no company; PS-10 failing closed; an unsettled `lockAndConfirm`; `/auth` itself; the exact form of `APP_ORIGIN`; clearing the cookie. | Phase 2 §1.5 | §4.11 | — (specification only) Review round 3: an unsettled `lockAndConfirm` is judged when the work settles; the helper for standard input; wording. |
 
 ---
 
@@ -1173,7 +1173,7 @@ interface PublicRoute {                           // R2-04: public routes are de
   method: Method;
   path: string;                                   // exact, e.g. '/auth/login'; inside one of the module's namespaces
   handler: (deps: ModuleDeps) => RequestHandler;
-  origin?: 'required' | 'same_if_sent';             // v0.8 draft: §4.11.4; required at or under /api/v1/auth
+  origin?: 'required' | 'same_if_sent';             // v0.8 draft: §4.11.4; must be declared at or under /api/v1/auth
 }
 interface ModuleRegistration {
   name: string;                                   // the module's schema name, e.g. 'review_centre'
@@ -1336,7 +1336,7 @@ Some of what Phase 0 guarantees holds only if later specifications respect it. E
 
 ### 4.11 Phase 2 additions (DRAFT: not approved, unmerged until the owner approves Phase 2)
 
-Source: `PHASE-2-identity.md` v0.6 §1.5, §4, §5, §6 (its additions PA2-01 to PA2-09). Phase 2 §11 gives the order of the commits (P1 to P6, H1); this section says what the platform does. Nothing here is in the merged code. Member names that neither document gives are the platform engineer's to choose. Text that depends on an owner question carries its number.
+Source: `PHASE-2-identity.md` v0.6.1 (draft) §1.5, §4, §5, §6 (its additions PA2-01 to PA2-09). Phase 2 §11 gives the order of the commits (P1 to P6, H1); this section says what the platform does. Nothing here is in the merged code. Member names that neither document gives are the platform engineer's to choose. Text that depends on an owner question carries its number.
 
 #### 4.11.1 The `sid` claim
 
@@ -1391,7 +1391,7 @@ Two checks run in all three, because they read only the registration: the allowl
 
 #### 4.11.4 The cookie and `Origin` rules
 
-For public routes under `/api/v1/auth` (Phase 2 §6). Both rules are the platform's: `APP_ORIGIN` never reaches a module.
+For public routes at or under `/api/v1/auth` (Phase 2 §6). Both rules are the platform's: `APP_ORIGIN` never reaches a module.
 
 **`Origin` is declared on the route.** `PublicRoute` (§4.8) gains an optional field, `origin: 'required' | 'same_if_sent'`, which the platform enforces **before the handler runs and after the body parse** (which already precedes every public route). The value is compared exactly with `APP_ORIGIN`.
 
@@ -1399,7 +1399,7 @@ For public routes under `/api/v1/auth` (Phase 2 §6). Both rules are the platfor
 |---|---|---|---|
 | `required` | refused | refused | login, refresh, logout |
 | `same_if_sent` | accepted | refused | the two password-reset routes |
-| not declared | no check | no check | none under `/api/v1/auth` |
+| not declared | no check | no check | none at or under `/api/v1/auth` |
 
 A refusal is `403 FORBIDDEN`; the handler never runs, so nothing is written or counted. **`buildRegistries` refuses (`RegistryError`) an `api` public route whose path is `/auth` or is under `/auth/` and declares no `origin`.** Like the inputs of §4.11.3, the origin is an optional input of `buildRegistries`: in the API, a route that declares the field without it stops start-up with one `FATAL` line (the table of §4.11.3). After the check comes the handler's shape and length validation.
 
@@ -1420,12 +1420,12 @@ Defined by the platform (`registry/platform-ports.ts`, exported from the platfor
 
 **A refusal poisons the unit.** The port is not `humanOnly`, so it does not get that wrapper's poisoning (`registry/ports.ts`). The platform's wrapper for **this port** does it instead: when `lockAndConfirm` refuses, the unit can no longer commit. A caller that catches the `ForbiddenError` and returns normally still commits nothing, and `runInTransaction` rejects with a `ForbiddenError`, so the answer stays `403`. P5 adds a poison kind of its own, whose rejection is the `ForbiddenError`: the existing `human` kind would reject with `HumanActorRequiredError`, a `500`.
 
-**An unsettled call.** A `lockAndConfirm` that was not awaited could let the unit commit before its refusal is known. The unit therefore **refuses to commit while such a call is unsettled**: it rolls back and `runInTransaction` rejects with `UnitOfWorkIntegrityError`. The same wrapper does this, from P5, which tests both this and the caught refusal.
+**An unsettled call.** A `lockAndConfirm` that was not awaited could let the unit commit before its refusal is known. The unit therefore **refuses to commit while such a call is unsettled**: it rolls back and `runInTransaction` rejects with `UnitOfWorkIntegrityError`. The same wrapper does this, from P5, which tests both this and the caught refusal. **Unsettled is judged at the moment the work settles**, even if the call would have finished before `COMMIT`. The wrapper also attaches its own handler to the call's promise: without one, a later rejection reaches `crash-handlers.ts` and ends the process.
 
 **PS-10 from P5.** After the token and the tenant status check, the platform opens a short unit under a **system** context for the token's company, as the status lookup does (PA-02), and calls `check` with the token's `sub` and `sid`. It builds the request's user context only after every check has passed. That system context's component is **`platform.userAuthority`**, as the status lookup's is `platform.tenantStatus`. **The check fails closed**, in this order:
 
 1. No provider, or **any failed read**, is `500 INTERNAL_ERROR`, wrapped as `TenantStatusLookupError` wraps the status lookup, so that a `55P03` does not become `503`. The unit has a statement timeout of **2 seconds**, as the status lookup's.
-2. A user who is missing or not `active` (not merely not `deactivated`), or a session that is unknown, revoked or expired, is `401 UNAUTHENTICATED`.
+2. A user who is missing or not `active` (so an `invited` user is refused too), or a session that is unknown, revoked or expired, is `401 UNAUTHENTICATED`.
 3. Then, if the session's version or the company's is not an integer: `500`.
 4. A session version **lower** than the company's is `401 UNAUTHENTICATED` (a higher one is not: the cache may be behind).
 5. A role that differs from the token's is `401 TOKEN_EXPIRED`, so the client refreshes.
@@ -1447,7 +1447,7 @@ A module that lists the port in `requiresPorts` (the tenant module from commit T
 #### 4.11.6 Script additions
 
 - **A view of a unit for another module.** The script runtime can turn its unit into one bound to another of the modules it was opened with, as `deps.adopt` does for a module; a module it was not opened with is refused. The tenant script opens `[tenantModule, identityModule]`, and without this Identity's writes would be refused as another module's.
-- **A hidden prompt**, exported from `platform/system`, used by both scripts. At a terminal it writes the question to stderr and reads one line with the typing hidden. When standard input is not a terminal it asks nothing and reads one line per value, in order. A line is at most 1,024 characters; an end of input or an empty line is a validation error. No value is ever echoed or logged. It restores the terminal and releases standard input when it finishes, on success or failure, because the script wrapper sets `process.exitCode` and waits for the process to end by itself.
+- **A hidden prompt**, exported from `platform/system`, used by both scripts. At a terminal it writes the question to stderr and reads one line with the typing hidden. When standard input is not a terminal it asks nothing and reads one line per value, in order. A line is at most 1,024 characters; an end of input or an empty line is a validation error. No value is ever echoed or logged. The process's standard input comes from a helper in `server/platform/config/`, exported through `platform/system` as `forgetScriptDatabaseUrl` is, because rule 13 lets no other code name `process.stdin`, and its list of allowed members does not change; the script wrappers pass it to `run`. The prompt restores the terminal and releases standard input when it finishes, on success or failure, because the script wrapper sets `process.exitCode` and waits for the process to end by itself.
 - **`npm run -s`.** Without `-s`, npm prints the whole command line, option values included. Every operator instruction uses `npm run -s <script> -- …`. The shell's own history still holds the line, so personal data is never an option (Phase 2 §5.8).
 
 #### 4.11.7 Gate changes (commit H1)
@@ -1457,7 +1457,7 @@ A module that lists the port in `requiresPorts` (the tenant module from commit T
 | `server/tests/support/probe-modules.ts` | An authority stub, added separately from the status stub, each only when no module provides that port. The stub cannot see the token: the token factories use one fixed `sid` for each role; `check` answers that role, `active`, a live session and the lifecycle version `Number.MAX_SAFE_INTEGER` (an integer: `Infinity` would answer `500`); an unknown `sid` is not live; `lockAndConfirm` accepts the role in the context. No state |
 | `g0-00-harness.test.ts:203` | A module list that provides the status port alone now gets the authority stub beside it |
 | `token-cases.ts`, `keys.ts`, `companies.ts`; `g0-31-35-tokens.test.ts:96` | `sid` in the signed claims and in the baseline's claim list (G0-32) |
-| `test-env.ts`, `config-cases.ts` | `APP_ORIGIN` in every full-mode environment |
+| `test-env.ts`, `config-cases.ts` | `APP_ORIGIN` in every API and worker environment, refusal cases that expect an exact list of variables included (`g036worker`) |
 | `probe-modules.ts`, `phase1/status-binding.ts`, `phase1/faulty-port.ts` (faults and counts both methods), `g0-00-harness.test.ts:201`, `g1-00-harness.test.ts:104`, `g1-73-script-catalogue.test.ts:126` | `getStatusAndVersion` on every status binding |
 | The controls of `g1-60` and `g1-77(f)` | An authority binding |
 
