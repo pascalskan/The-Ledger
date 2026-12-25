@@ -46,7 +46,7 @@ const allowed = (outcome: Outcome, what: string): void => {
 
 describe('G1-01, G1-02 build and the earlier gate', () => {
   it.todo('G1-01 (Command, run by the PM): npm run check and npm run build pass with all jobs merged; dist/ holds no file from server/tests/');
-  it.todo('G1-02 (Command, run by the PM after job C): npm test passes with the PA-04 migration applied');
+  it.todo('G1-02 (Command, run by the PM): npm test passes with the PA-04 migration applied');
 });
 
 describe('G1-03 migrations', () => {
