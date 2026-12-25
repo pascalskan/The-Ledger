@@ -292,6 +292,14 @@ Commits checked
 |---|---|---|---|---|
 | 1 | 35aa11f | docs(backend): Phase 2 spec sections 1-4 (scope, sources, data model, domain model) | Accepted, continue (with nine notes for commit 2) | PM read all of it. PM decisions: every OQ2 question marked PM as recommended, including OQ2-06 (the provisioning script creates the first CEO in the provisioning transaction, instead of a `TenantProvisioned` subscriber). For the owner with the finished specification: OQ2-01 (one address signs in to one company), OQ2-02 (no reactivation; a leaver's address is freed) and the e-mail provider. Notes: personal data on the command line; erasure; where the link's token sits; a bounded queue for password work; lock order at refresh |
 | 2 | 987bf2d | docs(backend): Phase 2 spec v0.2 - use cases, API, events, audit; PM review points 1-9 | Accepted, continue (with five notes for commit 3) | PM decisions: OQ2-28 to OQ2-35 as recommended. For the owner: the retention and erasure policy (OQ2-27). Notes: a deadlock between two CEOs revoking each other's sessions; 429 instead of a silent 202 for a repeated invitation; the e-mail sent inside an open transaction; overlapping attempts; upgrading Phase 1 companies. `bcryptjs` is still to be measured (PA2-07) |
+| 3 | 8060133, bed2cfd | docs(backend): Phase 2 spec v0.3 - gate tests, prototype differences, commit plan | Accepted — job complete, review rounds start | The five notes are answered; PM decisions: OQ2-36 to OQ2-38 as recommended. `idle_in_transaction_session_timeout` is 0 on the local mirror (checked by the PM); Replit still to check |
+
+PM to do before Phase 2 is built: the owner's approval, `bcryptjs` included (it is a download); the Phase 1 specification amendment (§1.5); on Replit, the hidden-typing check (§5.8), the timeout above and the new variable `APP_ORIGIN`.
+
+Review rounds
+| Round | Focus | Findings sent | Agent answer | Result |
+|---|---|---|---|---|
+| 1 | Correctness (independent Sonnet reviewer) | In progress | — | — |
 
 ### phase-1-gate — backend-test-engineer — Open
 
