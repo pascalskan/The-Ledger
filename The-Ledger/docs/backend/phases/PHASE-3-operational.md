@@ -885,7 +885,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | ID | Attack | Expected |
 |---|---|---|
 | G3-10 | Plant base and override rates. As W1, call **every** route the app registers, with good and bad input, ids of others, `?include=rate`, extra body keys | No marker rate, and no key `rate*`, `classification`, `paymentTerms*`, in any body, error or header |
-| G3-11 | The same calls: read logs, events and W1's audit-free surface | No marker anywhere outside the two rate audit entries and rate tables |
+| G3-11 | The same calls, plus a shift end with a failing fake: read logs, the outbox and the audit log | No marker outside the rate tables and the two rate audit types |
 | G3-12 | W1 calls every management route of §6.1 | `403`, nothing read (statement spy) |
 | G3-13 | Every `WorkerJob` and `WorkerShift` response | Exactly the keys of §6.3 |
 | G3-14 | Import the rate repository from anywhere but the allowed use cases (planted fixture) | Boundary rule fails |
@@ -1031,6 +1031,30 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | Authority re-loaded inside the unit (Phase 2) | G3-22 |
 
 Unit tests of `access-policy.ts`, the state machine and the rate resolution belong to the module engineer and are not gate tests.
+
+---
+
+## 10. PROTOTYPE DIFFERENCES
+
+The frontend does not change in this phase (D-13). Track F meets these.
+
+| Prototype | Backend | What Track F does |
+|---|---|---|
+| Job statuses `Planned`, `Active`, `Completed`, `Cancelled` | `draft`, `scheduled`, `active`, `pending_closure`, `closed`, `cancelled` | New labels and actions. "Completed" splits: declare pending closure (here), close (Review Centre, Phase 4) |
+| `managerId` filter in the jobs list, job detail, workers, dashboard and schedule; **none in the map, clients list, client detail or worker detail** | One server-side scope on every read (OQ3-01) | Those four pages show a PM less than today |
+| A job has its own address, site contacts, emergency contacts, access instructions and coordinates | They belong to the site (D-03); the job shows them | Pick or create a site first |
+| A job holds `costs` and `estimatedRevenue` | Not stored (Approval Doctrine) | Hide until Phase 5 gives figures |
+| A job has `priority` | Not stored: no domain names it | Drop it, or raise it |
+| Workers have `firstName`, `lastName`, `phone`, `costRate`, `billableRate`, documents | Name from Identity; one pay rate; no phone, billing rate or documents | Remove or wait for the owning phase |
+| Client statuses `Active`, `On Hold`, `Do Not Serve` | `active`, `inactive` (OQ3-05) | Map; "On Hold" has no equivalent |
+| Records are deleted | Status changes and `remove` actions (D-05) | No delete buttons |
+| Short string ids made by the store | UUIDs, made by the caller for creates and shifts | `crypto.randomUUID()` when the form opens or the action is queued |
+| Scheduling overlaps are not refused | `409` with the clashes, then an explicit override | A confirmation dialog |
+| `shiftStore` keeps shifts on the device; a worker's page submits the timesheet on shift end | The server holds shifts; the timesheet follows the shift end (Phase 4) | Queue start and end with `shiftId`; keep and show refused records |
+| Offline items carry `sourceQueueId` | `shiftId` is the key | Make it once, at first queueing |
+| The worker sees a job's description and site details | Title, dates, address, access notes, contacts (OQ3-34) | Trim the worker page |
+| A search box on lists, filtering all rows | Paged lists with filters, no text search | Raise if needed |
+| The map geocodes and searches places in the browser | Coordinates are optional on the site and supplied by the caller (OQ3-23) | Keep its own search |
 
 ---
 
