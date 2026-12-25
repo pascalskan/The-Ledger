@@ -116,7 +116,7 @@ The obligations of Phase 0 §4.10 that apply to every phase apply here; §9.13 m
 |---|---|
 | 4 | **Self-approval.** A PM can set a rate override, enter a shift by hand or close one, and may then approve the timesheet for it. Phase 3 records who did each (`set_by`, `recorded_by`, `pm_closed_by`) and hands all three over (§4.9). Phase 4 puts the question to the owner: may the same person approve? |
 | 4 | A rejected timesheet is corrected on a **new timesheet submission** (hours, break, notes: TIMESHEET_DOMAIN, Correction and Resubmission). The shift stays as recorded |
-| 4 | Call `lockAndConfirm(uow, ['ceo'])` before `lockForClosure`; a port implementation cannot call another port |
+| 4 | Call `lockAndConfirm(uow, ['ceo'])` before `lockForClosure` (a port implementation cannot call another port), and count pending submissions **after** it, never before |
 | 4 | Wire the three ports, require them, and prove no placeholder remains (§4.9). **Part 3.3 is not for real work before this** |
 | 4a | A `ShiftStarted` subscriber reads the shift's present state: events have no ordering guarantee (Phase 0 §4.5) |
 | 6a | Clients see a *summary* description (CLIENT_PORTAL_DOMAIN, Job Visibility); this phase has one `description` |
@@ -171,6 +171,7 @@ Nothing here is settled silently. Each row names the recommendation's question.
 | C3-10 | SITE_DOMAIN: archive needs no job "in a non-closed state", then lists "open, active, or pending-closure". A cancelled job is not closed | 28 |
 | C3-11 | EVENT_ARCHITECTURE lists Operational as a consumer of `ClientRequestJobCreated`. CLIENT_REQUEST_DOMAIN: only a PM or CEO creates a job. Phase 3 has no subscriber; Phase 6a must call a use case with the human's context | — |
 | C3-12 | SITE_DOMAIN lists `job_created_at_site` as a type and says it is "carried on the job audit". Both entries are written | — |
+| C3-13 | JOB_DOMAIN: an active job's cancellation has an audit entry "with mandatory reason". §4.8 keeps free text out of the permanent log so it can be erased (OQ3-06) | Follow the frozen domain: the reason is in `job_cancelled`, and only there is free text recorded. It cannot be erased, so the screen tells the user not to name people. No frozen domain asks this of an override or a PM close |
 
 ---
 
@@ -311,6 +312,8 @@ Both may be shown to a client later, so neither is for internal notes.
 
 Free text (titles, descriptions, notes, reasons) can name anyone. It is not guaranteed erasable by rule; the erasure command must be able to overwrite it.
 
+**Obligation on that later command (not built now).** The triggers freeze archived sites, `closed` and `cancelled` jobs and `ended` shifts, for the owner too. Its migration must open a narrow exception, for these columns only: `clients.name`, `email`, `phone`, `billing_address`; `sites.name`, the four address columns, `latitude`, `longitude`, `access_notes`; `site_contacts.name`, `role`, `phone`, `email`; `jobs.title`, `description`, `closure_notes`, `cancellation_reason`; `shifts.notes`, `pm_close_reason`; `title` and `description` of milestones and deliverables. The copy of a cancellation reason in the audit log stays (C3-13).
+
 ---
 
 ## 4. DOMAIN MODEL
@@ -406,7 +409,7 @@ One domain file, `domain/access-policy.ts`, answers two questions: **what may th
 | Job | All | `assigned_pm_id` = self | Holds a current assignment; `scheduled`, `active`, `pending_closure`; limited view |
 | Site, read | All | Assigned to self, or has a job of theirs | Address for the jobs above; access notes and contacts while `scheduled` or `active` |
 | Site, change | All | Assigned to self | None |
-| Client | All | Clients of sites in scope; plus id and name of active clients, to add a site | None |
+| Client | All | Clients of sites in scope, **and clients the PM created** (a new client has no site yet); plus id and name of active clients, to add a site | None |
 | Worker | All, with classification and rate | Workers on own jobs (no classification; rate per OQ3-03); the assignable list (OQ3-20) | Self (no classification, no rate) |
 | Shift | All | Shifts of own jobs | Own |
 | Schedule | All | Own jobs | Own assignments |
@@ -448,7 +451,7 @@ One domain file, `domain/access-policy.ts`, answers two questions: **what may th
 
 **A completed record** (start and end in one request) obeys the same rules and is stored as `ended`. A queued shift that has already finished is sent this way, so it is accepted even while a newer shift is open.
 
-**Repeats** are recognised by `shift_id`, which the device makes before it first queues the action. The table below is read from the top: after authority (the sender is that worker), **a known id is answered before the job, the assignment or the clock is looked at**, so a retry after a lost reply never meets `JOB_NOT_OPEN` for something already saved. A completed record for an open shift takes the path of §4.10's "completed or hand record" (job `NKU`, worker `NKU`, shift).
+**Repeats** are recognised by `shift_id`, which the device makes before it first queues the action. The table below is read from the top: after authority (the sender is that worker), **a known id is answered before the job, the assignment or the clock is looked at**, so a retry after a lost reply never meets `JOB_NOT_OPEN` for something already saved. The one row that writes, a completed record ending an open shift, still gets every check on its end: future time, interval and break. A completed record for an open shift takes the path of §4.10's "completed or hand record" (job `NKU`, worker `NKU`, shift).
 
 | Request arrives | Answer |
 |---|---|
@@ -492,7 +495,7 @@ Invariant 27 (access notes never reach the portal) is 6a's; this module gives it
 
 `who`, `when`, company and actor come from the writer. The source object is the client, site, job, shift or worker named; `jobId`, `siteId`, `clientId` are set where they apply. Worker ids of a scheduling entry go in the values.
 
-- **Values:** previous and new for status, dates, ids, classification and rates. **For personal data and access notes, the names of the changed fields only** (OQ3-06). This is less than "previous value, new value"; none of these fields is financial.
+- **Values:** previous and new for status, dates, ids, classification and rates. **For personal data and access notes, the names of the changed fields only** (OQ3-06), with one exception a frozen domain requires: the reason for cancelling an active job (C3-13). This is less than "previous value, new value"; none of these fields is financial.
 - **`jobRequired`:** true for every `job_*`, `shift_*` and `scheduling_*` type and for `job_assignment_rate_changed`. A base rate and a classification belong to no job, so theirs are false, although Phase 0 asks `jobRequired` of every financially relevant type: they set a price and are no financial event (OQ3-33).
 - **Domain types used:** those named in §4.2 and §4.5 without `*` (listed in §8).
 - **Proposed, not to be registered until OQ3-02 is approved:** `client_created`, `client_updated`, `client_status_changed`, `job_updated`, `job_reopened`, `shift_recorded_manually`, `worker_rate_changed`, `job_assignment_rate_changed`, `worker_profile_updated`, `pm_profile_updated`, `job_milestone_changed`, `job_deliverable_changed`. The first base rate is written in `worker_created`'s transaction as `worker_rate_changed`; if that type is refused, the rate goes into `worker_created`'s values.
@@ -568,13 +571,13 @@ A double click or a lost reply must not make two of anything.
 
 **For a caller-made id:** the same id, the same `created_by` and the same parent that never changes (client of a site; client and site of a job; site of a contact; job of a milestone or deliverable) is a repeat: the **current** row is returned with `200` and nothing is written. Anything else is `409 ID_IN_USE`, which says nothing about the row. The other fields are not compared, because the row may have been edited since, and a stored fingerprint of the request would keep a trace of erased personal data. A repeat by a creator who has since lost scope answers `404`, like any read. A profile follows the same rule with the user id (`409 PROFILE_EXISTS`).
 
-**Order inside the unit:** (1) authority; (2) locks; (3) read by id in a new statement and, if found, the rule above; (4) state checks (parent active, job open, scope of the parent); (5) `INSERT … ON CONFLICT DO NOTHING`; (6) if nothing was inserted, read again in a new statement and apply the rule. A unique violation would abort the unit, and there are no savepoints. Audit and events are written only when a row was inserted.
+**Order inside the unit:** (1) authority; (2) locks; (3) read by id in a new statement; if found, **scope first** (outside it: `404`), then the rule above; (4) the parent's scope and state (active, open); (5) `INSERT … ON CONFLICT DO NOTHING`; (6) if nothing was inserted, read again in a new statement and apply (3). A unique violation would abort the unit, and there are no savepoints. Audit and events are written only when a row was inserted.
 
 ---
 
 ## 5. USE CASES
 
-**Common rules.** One use case is one Unit of Work. A failed check writes nothing. Every command runs: (1) `lockAndConfirm(uow, roles)`, with the roles of the "Who" column; (2) the locks of §4.10, in order; (3) the repeat rule of §4.11 or "already in that state"; (4) scope and state checks on rows read after the locks; (5) the write, then audit and events (§4.2, §7, §8). Phase 2's refusal from `lockAndConfirm` poisons the unit, so no use case catches it.
+**Common rules.** One use case is one Unit of Work. A failed check writes nothing. Every command runs: (1) `lockAndConfirm(uow, roles)`, with the roles of the "Who" column; (2) the locks of §4.10, in order; (3) **scope** (§4.3) of the row that exists, or that a repeat would return, read after the locks: outside it, `404`; (4) the repeat rule of §4.11 or "already in that state"; (5) state checks, and for a create the parent's scope and state; (6) the write, then audit and events (§4.2, §7, §8). Phase 2's refusal from `lockAndConfirm` poisons the unit, so no use case catches it.
 
 **How a use case gets the port.** Ports reach only a module's factories. `createOperationalModule` declares `requiresPorts: [userAuthorityPort]`; each router factory takes `deps.ports.get(userAuthorityPort)` and builds its use cases with it. **The port is a required argument of every command**, so no path writes without it. No command is exported on `index.ts`.
 
@@ -636,7 +639,7 @@ UC3-28 is the three methods of `operational.jobClosure` (§4.9), run inside the 
 | `close(uow, jobId, notes)` | Under the same lock: state checked again; sets `closed`, `closed_at`, `closed_by`, `closure_notes`; `job_closed`, `JobClosed`. A second call refuses |
 | `recordBlocked(uow, jobId, counts)` | `job_closure_blocked` with the counts; changes no row |
 
-`close` and `recordBlocked` refuse a unit that did not call `lockForClosure` for that job. The check is the implementation's own note keyed on the unit, not a database query.
+`close` and `recordBlocked` **take the job lock and check the state and open shifts again themselves**, so neither depends on having been preceded. No note is kept between calls: each port call gets a new view of the unit (`adoptUnit`). That the pending count is made after `lockForClosure` is Phase 4's obligation.
 
 ### 5.5 Shifts
 
@@ -804,7 +807,7 @@ The roadmap's fifteen and no others (EVENT_ARCHITECTURE, Operational Module Even
 
 ## 8. AUDIT
 
-Every type is registered to `operational` with its `jobRequired` flag. Every entry is written in the unit of the change; a failed write rolls the change back. Values follow §4.8: **no name, address, phone, e-mail, access note or free text** is ever a value. `clientId`, `siteId`, `jobId` are set wherever the object has one.
+Every type is registered to `operational` with its `jobRequired` flag. Every entry is written in the unit of the change; a failed write rolls the change back. Values follow §4.8: **no name, address, phone, e-mail, access note or free text** is ever a value, except the reason for cancelling an active job (C3-13). `clientId`, `siteId`, `jobId` are set wherever the object has one.
 
 ### 8.1 Domain types (named by a frozen domain)
 
@@ -823,7 +826,7 @@ Every type is registered to `operational` with its `jobRequired` flag. Every ent
 | `job_schedule_updated` | job | yes | dates | 3.2 |
 | `job_worker_assigned`, `job_worker_removed` | job | yes | `assignmentId`, `workerId` | 3.2 |
 | `job_pending_closure` | job | yes | status, `completedAt` | 3.2 |
-| `job_cancelled` | job | yes | status | 3.2 |
+| `job_cancelled` | job | yes | status; **the reason**, when cancelled from `active` (C3-13) | 3.2 |
 | `job_pm_reassigned` | job | yes | `assignedPmId` | 3.2 |
 | `job_closed` | job | yes | status | 3.2 |
 | `job_closure_blocked` | job | yes | — → pending counts | 3.2 |
@@ -843,7 +846,7 @@ Every type is registered to `operational` with its `jobRequired` flag. Every ent
 | `client_updated` | client | no | names of changed fields | 3.1 |
 | `client_status_changed` | client | no | status | 3.1 |
 | `worker_rate_changed` | worker profile | no (OQ3-33) | rate, currency | 3.1 |
-| `worker_profile_updated`, `pm_profile_updated` | profile | no | label | 3.1 |
+| `worker_profile_updated`, `pm_profile_updated` | profile | no | names of changed fields (a label is free text) | 3.1 |
 | `job_updated` | job | yes | names of changed fields | 3.2 |
 | `job_reopened` | job | yes | status | 3.2 |
 | `job_assignment_rate_changed` | job; assignment id in metadata | yes | rate, currency | 3.2 |
@@ -886,7 +889,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 |---|---|---|
 | G3-10 | Plant base and override rates. As W1, call **every** route the app registers, with good and bad input, ids of others, `?include=rate`, extra body keys | No marker rate, and no key `rate*`, `classification`, `paymentTerms*`, in any body, error or header |
 | G3-11 | The same calls, plus a shift end with a failing fake: read logs, the outbox and the audit log | No marker outside the rate tables and the two rate audit types |
-| G3-12 | W1 calls every management route of §6.1 | `403`, nothing read (statement spy) |
+| G3-12 | W1 calls every management route of §6.1 | `403`; no statement names the `operational` schema |
 | G3-13 | Every `WorkerJob` and `WorkerShift` response | Exactly the keys of §6.3 |
 | G3-14 | Import the rate repository from anywhere but the allowed use cases (planted fixture) | Boundary rule fails |
 | G3-15 | PM reads a worker not on their jobs; any worker as PM | No rate for the first; never `classification` |
@@ -895,8 +898,8 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 
 | ID | Attack | Expected |
 |---|---|---|
-| G3-16 | P2 reads and changes P1's job by **every** job route, shifts, assignments, rates and milestones included | `404`, body equal to an unknown id; S |
-| G3-17 | P2's lists, schedule and conflict details | Nothing of P1's; clash shows dates and PM only (OQ3-19) |
+| G3-16 | P2 reads and changes P1's job by **every** job route, shifts, assignments, rates and milestones included; among them `schedule` on an already-scheduled job and assigning an already-assigned worker | `404`, body equal to an unknown id (CEO-only routes: `403`); S |
+| G3-17 | P2's lists, schedule and conflict details | Nothing of P1's but a clash's `jobId`, dates and PM (OQ3-19) |
 | G3-18 | P1 posts under P2's job id with an `assignmentId`, `shiftId` or item id of their own job, and the reverse | `404` |
 | G3-19 | B's CEO uses every A id, path and body | `404` / `422` exactly as for unknown ids |
 | G3-20 | A PM creates a site or job naming another PM; creates a job at a site out of scope; changes PM; archives; sets a base rate or classification; cancels an `active` job | `403` or `404` per §6 |
@@ -926,10 +929,10 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 
 | ID | Attack | Expected |
 |---|---|---|
-| G3-37 | Every (status, command) pair, both roles | Only §4.2's succeed |
+| G3-37 | Every (status, command) pair, both roles | Only §4.2's succeed; a command for the state already held answers `200` and writes nothing |
 | G3-38 | Look for any way to `closed`: routes, exports of `index.ts`, the production registry's ports | None |
 | G3-39 | `close` as PM, system, subscriber or script context | Port refuses; unit poisoned |
-| G3-40 | `close` or `recordBlocked` without `lockForClosure`; twice; on `active`; with a shift open | Refused; S |
+| G3-40 | `close` twice, on `active`, on an unknown job, or with a shift open; `recordBlocked` outside `pending_closure` | Refused; S |
 | G3-41 | A blocked closure | Commits `job_closure_blocked`; job unchanged |
 | G3-42 | Cancel `active` with the fake reporting one pending; with no reason | `PENDING_SUBMISSIONS`; `REASON_REQUIRED` |
 | G3-43 | Declare pending closure or cancel with a shift open | `SHIFT_IN_PROGRESS` |
@@ -968,8 +971,9 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-61 | Each create of §4.11 sent twice, then twice at once | One row, one audit set, one event; `201` then `200` |
 | G3-62 | Repeat after another user edited the row | `200`, current row |
 | G3-63 | Same id, other creator or other parent | `409 ID_IN_USE`, no row data |
-| G3-64 | Repeat after the creator lost scope | `404` |
+| G3-64 | Repeat after the creator lost scope; another PM's id outside the sender's scope | `404` |
 | G3-65 | The same rate, status, assignment again | Nothing written |
+| G3-82 | P1 creates a client with no site, then repeats the request, edits and reads it; P2 does the same with its id | P1: `200`; P2: `404`, unless a site in P2's scope makes it theirs |
 
 ### 9.10 Audit, personal data and logs
 
@@ -977,7 +981,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 |---|---|---|
 | G3-66 | Each command: actor, role, ids, job, values of §8 | Present; registered types and `jobRequired` flags equal §8's list |
 | G3-67 | Make the audit write, then the outbox write, fail on each command | Nothing changes |
-| G3-68 | Markers in names, contacts, access notes, titles, reasons; then read audit, events, logs, error bodies | None found |
+| G3-68 | Markers in names, labels, contacts, access notes, titles and reasons; then read audit, events, logs, error bodies | None found, but the active-cancellation reason in `job_cancelled` (C3-13) |
 | G3-69 | Another module writes an Operational type or records its event | Refused |
 | G3-70 | Every route's params | UUIDs only (route table scan) |
 | G3-71 | No table holds a staff name or address: create, then search every text column for the users' markers | None |
@@ -1010,6 +1014,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | Skip `lockForClosure`'s lock | G3-77 |
 | Resolve the rate at receipt time | G3-36, 80 |
 | Check state before the repeat rule | G3-54 |
+| Answer the repeat or "already in that state" before checking scope | G3-16, 64 |
 | Catch the port's error in shift end | G3-44 |
 | Put a changed value of a personal field in the audit | G3-68 |
 
@@ -1019,7 +1024,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 |---|---|
 | Roadmap gate 1: invariants 13, 14, 18, 28, 31 | G3-27; 28; 29, 73; 30, 77; 08, 31 |
 | Gate 2: no financial field for a worker | G3-10 to 15 |
-| Gate 3: a PM cannot read or change another PM's job | G3-16 to 18, 21 |
+| Gate 3: a PM cannot read or change another PM's job | G3-16 to 18, 21, 64, 82 |
 | Invariants 21, 22; 24; 26 | G3-33; 19, 26; 10 |
 | `INV3-01` to `INV3-04` | G3-08, 37 to 40; 34; 35, 78; 03, 36 |
 | Lock pairs of §4.10 | G3-72 to 80 (account deactivated while assigned: accepted risk, no test) |
@@ -1100,7 +1105,7 @@ The four module jobs run one after another: they share one folder and one migrat
 | | G1 | §9 rows that need only these tables | After M1c is merged |
 | **3.2** | M2a `operational: job tables` | T3-7 to T3-9 | New tables with their keys |
 | | M2b `operational: jobs, assignment, schedule` | UC3-08, 17 to 28; `pendingSubmissions` placeholder; closure port behind `exposeClosurePort`; routes `/jobs`, `/schedule`, worker job routes; job scope for sites and workers | Archiving ships here, when there are jobs to check |
-| | G2 | Jobs, closure, assignment, schedule | |
+| | G2 | Jobs, closure, assignment, schedule. Nothing reaches `active` before part 3.3, so these tests seed `active` and `pending_closure` jobs as the owner, through allowed transitions | |
 | **3.3** | M3a `operational: shift table` | T3-10 | |
 | | M3b `operational: shifts` | UC3-29 to 33; `shiftEnded` placeholder; "no shift in progress" added to UC3-21, 23, 26 and to closure; `job_activated` | No earlier gate row creates a shift |
 | | G3 | Shifts, late records, their races | |
@@ -1127,7 +1132,7 @@ Rows that list "every column", "every route" or "every type" grow with each gate
 | OQ3-02 | The frozen documents name no audit entry type for: client created, changed, deactivated, reactivated; base rate and override changes; PM or worker profile edits; job details edited; `pending_closure → active`; hand-entered shift; milestones and deliverables. An unrecorded change breaks the Audit Doctrine | Approve adding the types listed in §4.8. They are proposals until you do | Do not build the changes that would go unrecorded |
 | OQ3-03 | Who may set and see a worker's pay rate? No source says for the base rate | The CEO sets the base rate, required with the classification. A PM sets an override on own jobs (TIMESHEET_DOMAIN) and sees rates only for workers on own jobs. Workers never | PM never sees the base rate, only the override they set |
 | OQ3-04 | A phone was offline. Its shift reaches us after the job was closed or cancelled. JOB_DOMAIN and invariant 28 allow no new submission | Refuse it, keep it on the phone, and tell the worker to tell their manager. The job is not reopened. Pay is then settled outside the system | Accept it into a held list for the CEO, which is new scope |
-| OQ3-05 | There is no Client domain document. Who creates, edits and deactivates clients, and what does `inactive` stop? | CEO and PM create and edit; only the CEO deactivates; an inactive client gets no new site or job; existing jobs continue | CEO only for clients, which stops a PM adding a new customer |
+| OQ3-05 | There is no Client domain document. Who creates, edits and deactivates clients, and what does `inactive` stop? | CEO and PM create and edit (a PM edits clients of their sites and those they added); only the CEO deactivates; an inactive client gets no new site or job; existing jobs continue | CEO only for clients, which stops a PM adding a new customer |
 | OQ3-06 | Clients and site contacts are people. May their details be erased on request, and does the permanent audit log hold them? | Audit entries name which personal fields changed, never their values. A later operator command overwrites them in place (extends `[OQ2-27]`) | Keep old and new values: nothing can then ever be erased |
 | OQ3-32 | Which rate prices a shift that arrives late, when the rate has changed since? (affects pay) | The rate in force when the shift ended: what someone earns for a day does not depend on their signal | The rate in force when the server receives the end, the literal reading of "submission time" (TIMESHEET_DOMAIN, Rate Model) |
 | OQ3-34 | What does a worker see of a job besides its title, address and access notes? | Nothing more for now: the frozen documents list only these (and contacts, OQ3-24). Say if the task description should be shown | Add `description` and the site name to the worker's view |
