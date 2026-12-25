@@ -29,6 +29,7 @@ Only the PM edits this file.
 | phase-1-amend-3 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-3 | Merged | 9990512 |
 | phase-1-gate | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-gate | Open | — |
 | phase-1-tenant | 1 Tenant | backend-module-engineer | agent/backend-module-engineer/phase-1-tenant | Open | — |
+| phase-1-entry-points | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-entry-points | Open | — |
 | phase-1-policy | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-policy | Merged | f1371ee (in job A) |
 | phase-1-stub | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-stub | Merged | f1371ee (in job A) |
 | phase-1-platform | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-platform | Merged | f1371ee |
@@ -179,6 +180,8 @@ Commits checked
 | 11 | 2cf1c53 | tenant: refuse a demo flag of the wrong type; test companies exist | Accepted | The two changes asked for after ea0d22f |
 | 12 | 07043ed | tenant: lifecycle use cases (B4b) | Accepted | With 5bf4157 and a4d861e (tests only). An upper-case or padded confirmation stays refused |
 | 13 | 1883087 | tenant: plan and configuration use cases (B4c) | Accepted | PM read the services and the G1-33 tests. a4d861e run merged with job C and phase-1-gate: check, unit 1044, db 562 + 1 skipped, gate 745 passed and 1 failed (G1-24, needs the script). An empty update is refused as `configuration`, `required` |
+| 14 | dadd985 | tenant: context queries and status lookup (B4d) | Accepted | PM read the queries against §4.5 and UC-08 to UC-12 |
+| 15 | 81176c4 | tenant: status port and public surface (B5) | Accepted | With c575af7 (merge of `backend`) and 8f88f85 (tests). One platform test fails as expected, because the worker now has its port: fixed by phase-1-entry-points. 8f88f85 run by the PM with job C, phase-1-gate and 13 held files: gate 925 passed, 5 failed (4 need the B6 route, 1 is G1-24) |
 
 ### phase-1-migrate-test — backend-platform-engineer — Merged
 
@@ -254,6 +257,15 @@ Commits checked
 | 1 | ff5c675 | docs(backend): Phase 1 spec v0.7.3 — text rule, log and bundle rows | Accepted | Round 1: PM read the diff; the gap found was what an empty PATCH body returns |
 | 2 | 67eebd0 | docs(backend): Phase 1 spec v0.7.3 — an empty PATCH body | Accepted | Round 2 (security and doctrine): nothing loosened beyond the two rulings on G1-71 and G1-72 |
 | 3 | bd00990 | docs(backend): Phase 1 spec v0.7.3 — message for an empty change | Accepted | Round 3 (consistency): a second fixed message for the path `body`; NUL and unpaired surrogates added to G1-47. Merged as 9990512 |
+
+### phase-1-entry-points — backend-platform-engineer — Open
+
+Phase: 1 Tenant — the entry-point tests run the real worker, now that the tenant module binds the status port
+Branch: agent/backend-platform-engineer/phase-1-entry-points   (from phase-1-tenant @ 8f88f85; merged into it before B8)
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
 
 ### phase-1-gate — backend-test-engineer — Open
 
