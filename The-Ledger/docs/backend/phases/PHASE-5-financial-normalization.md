@@ -346,6 +346,9 @@ Names as Phase 4a §3.10 (`<table>_pkey`, `_company_id_fkey`, `_<column>_fkey`, 
 | `<kind>_matches_source` (before insert, five) | The child's values, and the header's amount and currency, equal the frozen `review` rows and the formula of §3.1: hours, rate and gross from `timesheet_pricing`; the expense; the report line by `line_no`. An invoice line: its source is the billable expense entry of the same submission |
 | `records_child_present` (deferred) | A commit of a record with no row of its kind |
 | `records_status_only` (before update) | Anything but `status`; a status that is not the kind of a correction record made **in this transaction** (`voided`, `adjusted`) |
+| `payroll_records_rules` (before insert) | Its export was made in **this** transaction |
+| `payroll_record_entries_rules` (before insert) | Its payroll record's export was made in this transaction; `record_id` is a timesheet entry of that row's worker and class, and is not `voided` |
+| `payroll_records_totals` (deferred) | A commit of a row whose `worked_seconds`, `billable_seconds`, `gross_value` or `entry_count` differ from its entries' sums and count |
 | `correction_requests_rules` | A change of content; any change but `pending → approved \| rejected` |
 | `correction_records_match_request` (before insert) | Its request was approved in this transaction, by `approved_by` at `approved_at`; `record_id`, `kind`, job and currency match the request and the record; `sequence` is the next, and `base_sequence + 1` on the request's own record; `previous_amount` is the current amount; **a void:** amount, quantity and worked time are 0 and the unit value unchanged, with no formula; **an adjustment:** the corrected values are the request's, or the current ones where it states none, and `corrected_amount` is §3.1's formula of them (`per_use`: the rate, whatever the minutes). A caused row instead: its record is the invoice line whose `source_record_id` is the request's record, its cause is that request's row, and its kind and amount are that row's. A row for a line from its own request: `corrected_amount` is not above the entry's current amount |
 | `correction_requests_applied` (deferred) | A commit of an approved request with no correction record for its own record; a commit that leaves an invoice line's current amount above its expense entry's (`INV5-07`) |
@@ -362,9 +365,9 @@ Names as Phase 4a §3.10 (`<table>_pkey`, `_company_id_fkey`, `_<column>_fkey`, 
 
 **Copied in SQL.** `approved_at`, `decided_at` and shift times are copied from their row by `INSERT … SELECT`, never passed through JavaScript, whose dates drop microseconds and would fail every match.
 
-**What the database guarantees.** No record without an approval made in the same transaction by the person it names; hours, rate, pay, expense amounts and report quantities as the submission holds them; no change to a record but its status, and that only with a correction record; no correction record that differs from a request approved with it, and no approved request without one; no entry exported twice.
+**What the database guarantees.** No record without an approval made in the same transaction by the person it names; hours, rate, pay, expense amounts and report quantities as the submission holds them; no change to a record but its status, and that only with a correction record; no correction record that differs from a request approved with it, and no approved request without one; no entry exported twice; nothing added to an earlier export; a payroll row's totals equal its entries', none of them voided or another worker's.
 
-**What it does not.** It cannot tell a person from a compromised API that writes a whole approval or a whole request. It does not check the role of an approver, the unit cost, cost rate and location (from `inventory`), or the classification (from `operational`). Those are code (§4.11). The other direction, no approval without its records, is Phase 4's check of the port's answer.
+**What it does not.** It cannot tell a person from a compromised API that writes a whole approval or a whole request. It does not check the role of an approver, the unit cost, cost rate and location (from `inventory`), or the classification (from `operational`). Nor that a payroll entry's hours and pay are the entry's current ones, or that an export took every entry it should. Those are code (§4.11). The other direction, no approval without its records, is Phase 4's check of the port's answer.
 
 ### 3.10 Indexes and sort keys
 
@@ -567,11 +570,13 @@ When `stock` is null the subscriber does nothing. Events have no order: a correc
 
 **Not yet exported:** timesheet entries in no export whose status is not `voided`. The Ledger does not know what was paid.
 
-**Export** (CEO): `exportId, periodStart, periodEnd`, the end not after today. In one unit it takes **every entry not yet exported with `work_date ≤ periodEnd`**, those from before the period included, so hours approved late are in the next export (OQ5-07). It writes one `payroll_record` per worker and class and one row per entry with its current worked time, billable time and pay. Nothing to take: `409 NOTHING_TO_EXPORT`. Both classes are in it (C5-05). An entry with a correction **waiting** for decision is exported at its present value: export is not blocked. The list of entries not yet exported counts such entries before the export is made, and the export's answer counts them again, besides marking each. A wrong export cannot be undone: it is the record of what was given out.
+**Export** (CEO): `exportId, periodStart, periodEnd`, the end not after today. In one unit it takes **every entry not yet exported with `work_date ≤ periodEnd`**, those from before the period included, so hours approved late are in the next export (OQ5-07). The conditions are applied again after the locks (§4.13), so an entry voided while the export waited is not taken. It writes one `payroll_record` per worker and class and one row per entry with its current worked time, billable time and pay. Nothing to take: `409 NOTHING_TO_EXPORT`. Both classes are in it (C5-05). An entry with a correction **waiting** for decision is exported at its present value: export is not blocked. The list of entries not yet exported counts such entries before the export is made, and the export's answer counts them again, besides marking each. A wrong export cannot be undone: it is the record of what was given out.
 
-**After export,** a correction of an exported entry (void, adjustment or reinstatement) is **not** re-exported and changes no export. **No later file carries the difference.** Its approval writes `payroll_record_correction_required`. A payroll record is `correction_pending` when any of its entries has a later correction than `correction_sequence`: worked out when read. The reader of the flag is one list (CEO): **corrections after export**, by worker: each such entry with its job, work date, export, the pay **as exported** (`payroll_record_entries`), the pay **now**, and the difference. The company settles it in its payroll system (CORRECTION). Nothing marks a difference as settled (no source): the CEO narrows the list by export.
+**After export,** a correction of an exported entry (void, adjustment or reinstatement) is **not** re-exported and changes no export. **No later file carries the difference.** Its approval writes `payroll_record_correction_required`. A payroll record is `correction_pending` when any of its entries has a later correction than `correction_sequence`: worked out when read. The reader of the flag is one list (CEO): **corrections after export**, by worker: each such entry with its job, work date, export, the pay **as exported** (`payroll_record_entries`), the pay **now**, and the difference. **An entry stays listed once it has been corrected after its export, even when a later correction brings the difference back to 0.00:** the CEO may already have acted on the first figure, and the Ledger cannot know. So a payroll record is flagged exactly when the list holds one of its entries. The difference is against the pay as exported, not against anything settled since. The company settles it in its payroll system (CORRECTION). Nothing marks a difference as settled (no source): the CEO narrows the list by export.
 
 **Billable and worked hours.** Pay is on **billable** hours (TIMESHEET `gross_value`), so a reviewer who lowers them lowers the pay figure. The file shows both (OQ5-03). No overtime, rate tiers, tax or deductions.
+
+**Names and titles** for the file are read in chunks of 200 ids: `getJobContexts` refuses more (Phase 3 §4.9). `getDisplayNames` states no limit and is read the same way. A page of any list holds at most 200 rows, so one chunk serves it.
 
 **The file.** One per class: UTF-8, comma, one header, one row per payroll record, no total row (own: it breaks imports).
 
@@ -640,7 +645,7 @@ After Phases 3 and 4 (… job → … → 8 submission → 9 file) and before 4a
 | Request | job `S`, record `NKU` |
 | Approve a correction | job `S`, record `NKU` (entry and line together, ascending), request `NKU` |
 | Reject a correction | job `S`, record `NKU`, request `NKU` |
-| Export | the entries' records `NKU`, ascending; then, in a new statement, which are still not exported, and their current values |
+| Export | the entries' records `NKU`, ascending; then, in a new statement, **every condition again** (not exported, not `voided`, `work_date ≤ periodEnd`) with their current values; none left is `409 NOTHING_TO_EXPORT` |
 
 | Pair | Outcome |
 |---|---|
@@ -700,7 +705,7 @@ Each returns `{ recordType, recordId }[]`; `reportApproved` also returns `applie
 | UC5-05 | ApproveCorrection | **CEO** | request exists; `approved`: answer; `rejected` (`409 ALREADY_DECIDED`); `OWN_RECORD`; sequence, `exported` and `lineSequence` as shown (`409 RECORD_CHANGED`); the invoice line has no pending request of its own (`409 CORRECTION_PENDING`); approving a line's request, its amount not above its entry's (`422 ABOVE_EXPENSE`) | request decided; correction record, then, in a **second insert**, the caused one; status; audit; events. Nothing relies on the order of rows within an insert | 19 |
 | UC5-06 | RejectCorrection | **CEO** | request exists; `rejected`: answer; `approved` (`409 ALREADY_DECIDED`); `OWN_RECORD` | request; audit; event | 8 |
 | UC5-07 | ExportPayroll | **CEO** | end ≥ start and not after today in `Europe/London` (`400`); repeat by `exportId` (`409 ID_IN_USE`); something to take (`409 NOTHING_TO_EXPORT`) | export, its rows and entries, multi-row, in chunks of 1,000; one audit entry | 8 + 1 per further 1,000 entries |
-| UC5-08 | DownloadPayrollFile | **CEO** | export exists | one audit entry; the file is sent **after** the commit | 6 |
+| UC5-08 | DownloadPayrollFile | **CEO** | export exists | one audit entry; the file is sent **after** the commit | 4 + 1 per 200 workers + 1 per 200 jobs, or part of 200 |
 
 An invoice line's record lock is taken together with its expense entry's (§4.13); the line is found before locking by `source_record_id`.
 
@@ -874,7 +879,7 @@ Tests live in `server/tests/gate/phase-5-financial/`. `backend-test-engineer` wr
 | G5-08 | A header with no row of its kind, committed | `records_child_present` |
 | G5-09 | A row in A naming B's job, submission, user, item, location, asset, record or export (inv 24) | Foreign key, by name |
 | G5-10 | Inside and outside a request's approval: a correction record with no approved request, another kind, job, currency, sequence, previous amount or value, or wrong arithmetic (a void of a `per_use` record left at its rate included); a caused row for another line or amount; a line above its entry, by its own correction or by an entry corrected with no caused row; approve a request and commit with no record (inv 3, 4) | `correction_records_match_request`; `correction_requests_applied` |
-| G5-11 | As owner put one entry in two exports; two pending requests on one record | `payroll_record_entries_pkey`; the partial unique key |
+| G5-11 | As owner put one entry in two exports; two pending requests on one record. As app: a row or entry added to an earlier export; an entry of another worker or class, or voided; a row whose totals differ from its entries (inv `INV5-04`) | `payroll_record_entries_pkey`; the partial unique key; `payroll_records_rules`, `payroll_record_entries_rules`, `payroll_records_totals` |
 | G5-12 | List the functions of `financial` | No `EXECUTE` for `PUBLIC`; invoker's rights; fixed `search_path` |
 
 ### 9.3 Part 5.2: approval and usage
@@ -909,7 +914,7 @@ Tests live in `server/tests/gate/phase-5-financial/`. `backend-test-engineer` wr
 
 ### 9.5 Part 5.4: corrections
 
-G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied here. G4a-75 and 78 need seeded correction records (§9.1), since the new key refuses an invented id.
+G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied here. G4a-73 and 75 to 78 need seeded correction records (§9.1), since the new key refuses an invented id. **G5-60 is the end-to-end row:** real corrections, through the real worker, to a level.
 
 | ID | Attack | Expected |
 |---|---|---|
@@ -926,6 +931,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | G5-43 | Void a timesheet approved on the wrong job and enter it by hand on the right one | Cost leaves one job; the new entry has the rate then in force |
 | G5-44 | Totals and lists after G5-33's corrections (inv 5) | Net values everywhere |
 | G5-45 | A dead-lettered and an altered stock correction; an applied one | The first two listed |
+| G5-60 | With the real modules and worker: approve a report; adjust the stock record through the routes; void it; reinstate it; run the worker after each (inv `INV4a-02`) | Each step moves the level by the signed change; the level equals the sum of movements at every step; `source_correction_id` names the correction |
 
 ### 9.6 Part 5.5: payroll
 
@@ -933,10 +939,10 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 |---|---|---|
 | G5-46 | Entries before, inside and after the period, voided, adjusted, of an employee and a contractor, and one worker with both classes; export | All up to the end date, none voided or later; a row per worker and class; values at export |
 | G5-47 | Export nothing; a period ending tomorrow or before its start; resend; the same id with other dates; as PM | `409 NOTHING_TO_EXPORT`; `400`; `200`; `409 ID_IN_USE`; `403` |
-| G5-48 | **L:** two exports at once; export against a correction approval, both orders; against an approval of hours | Every entry exported at most once; no `500`. Approval first: the export holds the corrected value. Export first: `409 RECORD_CHANGED`, and after a second approval with `exported: true` the correction is flagged |
+| G5-48 | **L:** two exports at once; export against a correction approval, both orders; against an approval of hours | Every entry exported at most once; no `500`. Approval first: the export holds the corrected value, and **an entry voided by that approval is not in it** (only that entry selected: `409 NOTHING_TO_EXPORT`). Export first: `409 RECORD_CHANGED`, and after a second approval with `exported: true` the correction is flagged |
 | G5-49 | Shifts starting at 23:30 and 00:30 UK time, in winter and summer | The UK date of the start |
 | G5-50 | Entries with a waiting request: list, export, detail | Counted before and in the answer, marked per row; exported at present values |
-| G5-51 | After an export: void, adjust, reinstate; export again (C5-18) | No export row changes; `payroll_record_correction_required`; the corrections list shows exported pay, pay now and the difference; `correctionPending`; not re-exported |
+| G5-51 | After an export: void, adjust, reinstate; export again (C5-18) | No export row changes; `payroll_record_correction_required`; the corrections list shows exported pay, pay now and the difference; after reinstating the exported value the row stays with 0.00; `correctionPending` true throughout; not re-exported |
 | G5-52 | Void an exported entry for the wrong job and enter the shift on the right one; export | The new entry is exported in full; the old one is in the corrections list |
 | G5-53 | Approve a correction with `exported: false` after the export was made | `409 RECORD_CHANGED` |
 | G5-54 | Download both classes, one with no rows; hours of 1 second and 31 days | §4.9's columns, order and formats; header only; same figures on every download |
@@ -944,7 +950,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | G5-56 | Download as PM, worker, B's CEO; twice as C1; with the audit append failing | `403`, `404`; a `payroll_export_downloaded` entry each time; `500` and no byte of file |
 | G5-57 | Headers of a download; rename the worker and the job; download again | §6.3; new names, same figures |
 | G5-58 | B's rows in the not-yet-exported list, exports, corrections list and file | Nothing of B |
-| G5-59 | Export 1,001 entries; read audit | All exported; one `payroll_exported` with §8's values |
+| G5-59 | Export 1,001 entries over 201 jobs and 201 workers; read audit; download | All exported; one `payroll_exported` with §8's values; the file holds every row and job title, no `500`; the statements of §5.3 |
 
 ### 9.7 Mutations that must turn a test red
 
@@ -963,7 +969,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | Skip the `baseSequence` or `lineSequence` check | G5-37 |
 | Cascade always sets the line | G5-39 |
 | Apply the formula to a void | G5-33 |
-| Negate the payload's quantity | G4a-73 |
+| Negate the payload's quantity | G4a-73, G5-60 |
 | Export only entries inside the period | G5-46 |
 | Export without the record locks | G5-48 |
 | UTC work date | G5-49 |
@@ -988,7 +994,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | 5.1 | G5-01–12 | — |
 | 5.2 | G5-13–25 | 22 |
 | 5.3 | G5-26–32 | 26–28, 31 (correction and payroll routes) |
-| 5.4 | G5-33–45; G4a-73–78 | — |
+| 5.4 | G5-33–45, G5-60; G4a-73–78 | — |
 | 5.5 | G5-46–59 | — |
 
 "Grow later" rows are extended as routes arrive.
@@ -1131,7 +1137,7 @@ OQ5-11 to 18 are **decided** by the PM as recommended.
 
 Notes for you; nothing to decide:
 
-- Once a pay file is made it cannot be unmade, and later files do not carry a later correction. A list shows you each one, by worker, with the old and new pay; you adjust it in your payroll system.
+- Once a pay file is made it cannot be unmade, and later files do not carry a later correction. A list shows you each one, by worker, with the old and new pay; you adjust it in your payroll system. An entry stays on the list even if a later change brings it back to the old figure (shown as a difference of 0.00), so that you can reverse anything you already adjusted.
 - The Ledger knows what was put in a file, never what was paid.
 - Reasons typed on corrections stay in the history, even if they name a person.
 - Workers and clients never see any of these figures.
