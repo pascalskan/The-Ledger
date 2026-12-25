@@ -26,6 +26,7 @@ Only the PM edits this file.
 | phase-1-fixtures | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-fixtures | Open | — |
 | phase-1-amend-1 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-1 | Merged | 312267f |
 | phase-1-amend-2 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-2 | Merged | a3e7241 |
+| phase-1-amend-3 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-3 | Merged | 9990512 |
 | phase-1-gate | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-gate | Open | — |
 | phase-1-tenant | 1 Tenant | backend-module-engineer | agent/backend-module-engineer/phase-1-tenant | Open | — |
 | phase-1-policy | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-policy | Merged | f1371ee (in job A) |
@@ -241,6 +242,18 @@ Commits checked
 |---|---|---|---|---|
 | 1 | aa92de9 | docs(backend): Phase 1 spec v0.7.2 — real currencies only | Accepted | Round 1: PM read the diff and compared the 155 codes with ISO 4217 List One (published 2026-09-17): all are on it, and every code left out is one the rule excludes. Round 2 asked for a wording fix and for what happens when ISO retires a code |
 | 2 | 7e6dff7 | docs(backend): Phase 1 spec v0.7.2 — round 1 changes | Accepted | Round 2: a retired code stays stored and readable; no other backend document states a currency rule. Round 3: PM checked the final text against the repository code, which already returns the stored code as it is. Merged as a3e7241 |
+
+### phase-1-amend-3 — backend-architect — Merged
+
+Phase: 1 Tenant — spec v0.7.3: PM rulings that clarify the text; no new decision for the owner
+Branch: agent/backend-architect/phase-1-amend-3   (from backend @ 1c234d5)
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+| 1 | ff5c675 | docs(backend): Phase 1 spec v0.7.3 — text rule, log and bundle rows | Accepted | Round 1: PM read the diff; the gap found was what an empty PATCH body returns |
+| 2 | 67eebd0 | docs(backend): Phase 1 spec v0.7.3 — an empty PATCH body | Accepted | Round 2 (security and doctrine): nothing loosened beyond the two rulings on G1-71 and G1-72 |
+| 3 | bd00990 | docs(backend): Phase 1 spec v0.7.3 — message for an empty change | Accepted | Round 3 (consistency): a second fixed message for the path `body`; NUL and unpaired surrogates added to G1-47. Merged as 9990512 |
 
 ### phase-1-gate — backend-test-engineer — Open
 
