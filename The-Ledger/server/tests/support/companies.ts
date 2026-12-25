@@ -8,6 +8,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { Harness } from './harness.ts';
+import { forbidInLogs } from './log-capture.ts';
 import { issuedGateIds, syntheticEmail } from './ids.ts';
 import { platformToken, portalToken, type PlatformRole } from './keys.ts';
 
@@ -25,6 +26,7 @@ interface SeedCompanyOptions {
  * rows are left as they are, and it throws unless the company is `active` and matches `isDemo` (and `plan`, if given).
  */
 export async function seedCompany(h: Harness, options: SeedCompanyOptions): Promise<string> {
+  forbidInLogs(options.name);
   const id = options.id ?? randomUUID();
   const isDemo = options.isDemo ?? false;
   const plan = options.plan ?? 'standard';

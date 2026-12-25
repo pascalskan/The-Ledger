@@ -9,6 +9,7 @@ import request from 'supertest';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bind, encodeCursor, tenantStatusPort, type ModuleRegistration } from '../../../platform/index.ts';
+import { drainOutbox } from '../../support/outbox-helpers.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { bounded } from '../../support/latch.ts';
 import { platformToken } from '../../support/keys.ts';
@@ -183,6 +184,8 @@ describe('Phase 1 harness: probe routes and subscribers', () => {
       name: 'gate_tenant_events',
       producesEvents: TENANT_EVENT_TYPES.map((type) => ({ type, jobRequired: false })),
     };
+    // rows other files left undelivered would fill the one batch this test runs
+    await drainOutbox(h);
     const worker = await h.createTestWorker({ modules: [...h.kit.modules, events, tenant.module, policy.module] });
     expect(worker.registries.subscribers.subscribersFor('TenantSuspended').map((s) => s.subscriber.tenantStatusPolicy).sort()).toEqual(['active_only', 'any']);
     const eventId = await h.run(PROBE_MODULES.alpha, h.userContext(), (uow) =>
