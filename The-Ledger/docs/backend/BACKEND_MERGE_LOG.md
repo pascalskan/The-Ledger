@@ -21,7 +21,10 @@ Only the PM edits this file.
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
 | phase-0-platform | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0 | Merged | 03af379 |
 | phase-0-amend-2 | 0 Infrastructure | backend-architect | agent/backend-architect/phase-0-amend-2 | Merged | ea59770 |
-| phase-1-migrate-test | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-migrate-test | Open | — |
+| phase-1-migrate-test | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-migrate-test | Merged | 1972d42 |
+| phase-1-company-fk | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-company-fk | Open | — |
+| phase-1-fixtures | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-fixtures | Open | — |
+| phase-1-amend-1 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-1 | Open | — |
 | phase-1-gate | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-gate | Open | — |
 | phase-1-tenant | 1 Tenant | backend-module-engineer | agent/backend-module-engineer/phase-1-tenant | Open | — |
 | phase-1-policy | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-policy | Merged | f1371ee (in job A) |
@@ -167,7 +170,7 @@ Commits checked
 | 4 | 28113b0 | tenant: grants migration (B2b) | Accepted | Matches §3.5 line by line. PM ran it merged with phase-1-migrate-test: unit 995, db 337 + 1 skipped, gate 436, all green; two extra grants added by the PM were both caught |
 | 5 | 7dcc512 | tenant: rules and seed migrations (B2c) | Accepted | PM read both migrations against §3.6 and §3.2 and ran them merged with phase-1-migrate-test and the G1 tests: unit 995, db 408 + 1 skipped, gate 603 passed; the only 7 gate failures need job C. Confirmed trigger names that §3.6 leaves open: `companies_enforce_rules`, `subscriptions_immutable_columns`, `configurations_immutable_columns` (add to the next spec amendment). The database rules alone do not order a configuration update against a suspension, so B4b and B4c must prove their row locks |
 
-### phase-1-migrate-test — backend-platform-engineer — Open
+### phase-1-migrate-test — backend-platform-engineer — Merged
 
 Phase: 1 Tenant — migrate.db.test.ts no longer assumes that only Phase 0 migrations exist
 Branch: agent/backend-platform-engineer/phase-1-migrate-test   (from backend @ 7be5afc)
@@ -177,9 +180,37 @@ Commits checked
 |---|---|---|---|---|
 | 1 | 901cfe6 | platform: migration test allows module migrations | Accepted (round 1) | PM ran it with the real tenant migrations: green. Round 2: compare the whole journal, and name the test that catches an unexpected trigger in each schema |
 | 2 | 4023351 | platform: migration test compares the whole journal | Accepted (round 2) | Also checks that journal times only rise, because Drizzle silently skips a migration dated before the last one applied. PM ran it with the tenant migrations: db 337 + 1 skipped. Round 3: cover drizzle's own table again and explain stray objects in public |
+| 3 | 7965baf | platform: migration test covers drizzle's triggers and explains strays | Accepted | Merged as 1972d42 after three rounds. PM verified the merged tree: check, unit 873, db 270 + 1 skipped, gate 436 |
 
 For job C and every later migration: a migration generated on a branch must have a later journal time than the ones merged before it, or an existing database skips it.
 Later platform job (changes Phase 0 §3.5): the role self-check should refuse a runtime role that owns any non-system schema; today it looks at audit and intelligence only.
+
+### phase-1-company-fk — backend-platform-engineer — Open
+
+Phase: 1 Tenant — job C (PA-04 foreign keys); merged only after jobs B and D1
+Branch: agent/backend-platform-engineer/phase-1-company-fk   (from 7dcc512, with backend merged in)
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+
+### phase-1-fixtures — backend-test-engineer — Open
+
+Phase: 1 Tenant — job D1 (seedCompany)
+Branch: agent/backend-test-engineer/phase-1-fixtures   (from 7dcc512, with backend merged in)
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+
+### phase-1-amend-1 — backend-architect — Open
+
+Phase: 1 Tenant — spec v0.7.1: clarifications found by jobs B and D2, as ruled by the PM
+Branch: agent/backend-architect/phase-1-amend-1   (from backend)
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
 
 ### phase-1-gate — backend-test-engineer — Open
 
@@ -194,6 +225,9 @@ Commits checked
 | 3 | d661bae | tests: per-test log sweep and lower-case SQL rule | Accepted | Answers the follow-up; no change to vitest.config.ts |
 | 4 | c944bc2 | tests: G1 schema, grants and rules gate (G1-01 … G1-12, G1-76) | Accepted | Written from the spec only. Red on its own branch until B2c and job C are merged, as expected |
 | 5 | 7c07e74 | tests: exact tenant privilege matrix and CHECK behaviour | Accepted | PM ran the branch merged with B2a and B2b: 60 of the 102 waiting tests pass unchanged; the other 42 need the seeded plan, the triggers or the PA-04 keys |
+| 6 | 00bc25a | tests: G1-05 UPDATE cases | Accepted | Rows 6 to 8 run by the PM merged with B2c and `backend`: gate 662 passed; 7 failures need job C, 1 (G1-24) needs the script |
+| 7 | e2e8a39 | tests: G1-24 boundaries; exact revoke and statement spy | Accepted | — |
+| 8 | 42bdbd2 | tests: the rollback check proved on a real unit | Accepted | G1-13 … G1-23 and G1-25 … G1-27 are written but held back until B4a, because their imports don't exist yet |
 
 PM rulings: `gate_test.probe_list` accepted for paging. `buildRegistries` is allowed in any platform file, because the merged API and worker use it (G1-24's sentence needs correcting in the next Phase 1 spec amendment). The `assertPlatformAdministrator` fake-context test belongs to the module engineer's unit tests (B4a), with the brand check stubbed. For the next Phase 1 spec amendment: G1-12(b) also needs job C, because the `event_log` key comes from PA-04.
 
