@@ -282,6 +282,12 @@ describe("effective memberships and privileges (G0-46 d, e)", () => {
     ["view", "relation", (s: string, role: string) => [`CREATE VIEW ${s}.owned_thing AS SELECT 1 AS one`, `ALTER VIEW ${s}.owned_thing OWNER TO ${role}`]],
     ["sequence", "relation", (s: string, role: string) => [`CREATE SEQUENCE ${s}.owned_thing`, `ALTER SEQUENCE ${s}.owned_thing OWNER TO ${role}`]],
     ["function", "function", (s: string, role: string) => [`CREATE FUNCTION ${s}.owned_thing() RETURNS int LANGUAGE sql AS 'SELECT 1'`, `ALTER FUNCTION ${s}.owned_thing() OWNER TO ${role}`]],
+    ["domain", "type", (s: string, role: string) => [`CREATE DOMAIN ${s}.owned_thing AS int`, `ALTER DOMAIN ${s}.owned_thing OWNER TO ${role}`]],
+    // A domain over an array is in the arrays' type category, but is not an array type.
+    ["domain over an array", "type", (s: string, role: string) => [`CREATE DOMAIN ${s}.owned_thing AS int[]`, `ALTER DOMAIN ${s}.owned_thing OWNER TO ${role}`]],
+    ["enum", "type", (s: string, role: string) => [`CREATE TYPE ${s}.owned_thing AS ENUM ('a')`, `ALTER TYPE ${s}.owned_thing OWNER TO ${role}`]],
+    ["range type", "type", (s: string, role: string) => [`CREATE TYPE ${s}.owned_thing AS RANGE (subtype = int4)`, `ALTER TYPE ${s}.owned_thing OWNER TO ${role}`]],
+    ["composite type", "relation", (s: string, role: string) => [`CREATE TYPE ${s}.owned_thing AS (a int)`, `ALTER TYPE ${s}.owned_thing OWNER TO ${role}`]],
   ])("refuses a role that owns a %s, naming only the kind", async (_label, kind, statements) => {
     const schema = `gate_test_own_${randomBytes(5).toString("hex")}`;
     await withThrowawayRole(async (role, password, owner) => {
@@ -294,6 +300,7 @@ describe("effective memberships and privileges (G0-46 d, e)", () => {
         if (refused === "accepted") throw new Error("the owning role was accepted");
         expect(refused.error).toBeInstanceOf(RuntimeRoleError);
         expect(refused.error.condition).toBe("owns platform schema");
+        expect(refused.error.ownedKind).toBe(kind);
         expect(refused.error.message).toBe(`Database connection refused: owns platform schema (role ${role})`);
         expect(refused.logged).toMatchObject({ condition: "owns platform schema", role, ownedKind: kind });
         expect(refused.text).not.toContain("owned_thing");
@@ -352,9 +359,17 @@ describe("effective memberships and privileges (G0-46 d, e)", () => {
     ["a schema, through ledger_runtime", "schema", ["CREATE SCHEMA gate_test_rolled_back AUTHORIZATION ledger_runtime"]],
     ["a table, through ledger_runtime", "relation", ["CREATE TABLE public.gate_test_rolled_back (id int)", "ALTER TABLE public.gate_test_rolled_back OWNER TO ledger_runtime"]],
     ["a function, through ledger_runtime", "function", ["ALTER FUNCTION audit.refuse_change() OWNER TO ledger_runtime"]],
+    ["a type, through ledger_runtime", "type", ["CREATE TYPE public.gate_test_rolled_back AS ENUM ('a')", "ALTER TYPE public.gate_test_rolled_back OWNER TO ledger_runtime"]],
   ])("refuses ledger_app when it owns %s", async (_label, kind, changes) => {
     expect(await checkAsApp([])).toEqual({ condition: undefined, kind: null });
     expect(await checkAsApp(changes)).toEqual({ condition: "owns platform schema", kind });
+    expect(await checkAsApp([])).toEqual({ condition: undefined, kind: null });
+  });
+
+  // Owning the database is implicit membership of pg_database_owner, which owns `public`.
+  it.each(["ledger_app", "ledger_runtime"])("refuses ledger_app when %s owns the database", async (owning) => {
+    const change = `ALTER DATABASE ${testDatabase().database} OWNER TO ${owning}`;
+    expect((await checkAsApp([change])).condition).toBe("unexpected memberships");
     expect(await checkAsApp([])).toEqual({ condition: undefined, kind: null });
   });
 

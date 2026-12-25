@@ -41,6 +41,9 @@ export type RoleCheckFailure =
   | "unexpected database"
   | "not a test database";
 
+/** The kinds of object whose ownership the self-check refuses. */
+export type OwnedKind = "schema" | "relation" | "function" | "type";
+
 /** Thrown by `withClient` when the self-check refuses a connection. No statement of the caller's ran. */
 export class RuntimeRoleError extends Error {
   readonly condition: RoleCheckFailure;
@@ -50,12 +53,15 @@ export class RuntimeRoleError extends Error {
    * ledger_runtime, sorted. Role names are not secrets; no URL or password is ever included.
    */
   readonly unexpectedRoles: readonly string[];
+  /** For "owns platform schema": the kind of one object found. Never its name. */
+  readonly ownedKind?: OwnedKind;
 
   constructor(
     condition: RoleCheckFailure,
     role: string,
     detail?: string,
     unexpectedRoles: readonly string[] = [],
+    ownedKind?: OwnedKind,
   ) {
     const extra = unexpectedRoles.length > 0 ? ` - unexpected role${unexpectedRoles.length > 1 ? "s" : ""}: ${unexpectedRoles.join(", ")}` : "";
     super(`Database connection refused: ${condition} (role ${role})${extra}${detail ? `: ${detail}` : ""}`);
@@ -63,6 +69,7 @@ export class RuntimeRoleError extends Error {
     this.condition = condition;
     this.role = role;
     this.unexpectedRoles = [...unexpectedRoles].sort();
+    this.ownedKind = ownedKind;
   }
 }
 
@@ -70,9 +77,12 @@ export class RuntimeRoleError extends Error {
  * The one statement run as a new connection's first statement.
  *
  * `owned_kind` is set when the role, or a role it is a member of (ledger_runtime included), owns a
- * schema, relation or function outside the system schemas (`pg_*`, `information_schema`): an owner
- * can drop the triggers that protect an object, replace a function, or grant itself any right.
- * It names only the kind. The backslash is doubled for TypeScript; the server sees `pg\_%`.
+ * schema, relation, function, type or domain outside the system schemas (`pg_*`,
+ * `information_schema`): an owner can drop the triggers that protect an object, replace a function,
+ * drop a type and with it the columns that use it, or grant itself any right. Array types and
+ * composite types are left out of the type branch: an array follows its element type, and a
+ * composite type (a table's row type included) is counted as its relation. It names only the kind.
+ * Owning the database needs no branch: that is membership of pg_database_owner, refused below. The backslash is doubled for TypeScript; the server sees `pg\_%`.
  */
 export const ROLE_CHECK_SQL = `
 SELECT current_user::text AS current_user,
@@ -81,7 +91,9 @@ SELECT current_user::text AS current_user,
        (SELECT o.kind
           FROM (SELECT 'schema' AS kind, nspowner AS owner, oid AS namespace FROM pg_namespace
                  UNION ALL SELECT 'relation', relowner, relnamespace FROM pg_class
-                 UNION ALL SELECT 'function', proowner, pronamespace FROM pg_proc) o
+                 UNION ALL SELECT 'function', proowner, pronamespace FROM pg_proc
+                 UNION ALL SELECT 'type', typowner, typnamespace FROM pg_type
+                            WHERE typtype <> 'c' AND NOT (typtype = 'b' AND typcategory = 'A')) o
           JOIN pg_namespace n ON n.oid = o.namespace
          WHERE o.owner IN (SELECT b.oid FROM pg_roles b WHERE pg_has_role(r.oid, b.oid, 'MEMBER'))
            AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%'
@@ -101,7 +113,7 @@ interface RoleCheckRow {
   current_database: string;
   rolsuper: boolean;
   rolbypassrls: boolean;
-  owned_kind: "schema" | "relation" | "function" | null;
+  owned_kind: OwnedKind | null;
   member_of: string[];
   can_backdate_audit: boolean;
   can_change_audit: boolean;
@@ -331,8 +343,6 @@ export function createRuntimePool(options: CreateRuntimePoolOptions): DbPool {
 
   const verified = new WeakSet<pg.PoolClient>();
   const testDatabaseOnly = isVitest();
-  // For the log line of an ownership refusal: the kind of object owned, never its name.
-  const ownedKinds = new WeakMap<Error, string>();
 
   async function verify(client: pg.PoolClient): Promise<void> {
     let row: RoleCheckRow | undefined;
@@ -364,14 +374,13 @@ export function createRuntimePool(options: CreateRuntimePoolOptions): DbPool {
     if (failure !== undefined) {
       // Role names only (the connecting role and, for a membership refusal, the unexpected ones);
       // never the URL, password or host.
-      const error = new RuntimeRoleError(
+      throw new RuntimeRoleError(
         failure,
         row?.current_user ?? expectedRole,
         undefined,
         failure === "unexpected memberships" && row !== undefined ? unexpectedMemberships(row) : [],
+        failure === "owns platform schema" ? (row?.owned_kind ?? undefined) : undefined,
       );
-      if (failure === "owns platform schema" && row?.owned_kind) ownedKinds.set(error, row.owned_kind);
-      throw error;
     }
   }
 
@@ -394,10 +403,9 @@ export function createRuntimePool(options: CreateRuntimePoolOptions): DbPool {
         watch.stop();
         client.release(refusal);
         if (refusal instanceof RuntimeRoleError) {
-          const ownedKind = ownedKinds.get(refusal);
           const named = {
             ...(refusal.unexpectedRoles.length > 0 ? { unexpectedRoles: refusal.unexpectedRoles } : {}),
-            ...(ownedKind !== undefined ? { ownedKind } : {}),
+            ...(refusal.ownedKind !== undefined ? { ownedKind: refusal.ownedKind } : {}),
           };
           logger.error(
             { condition: refusal.condition, role: refusal.role, ...named },

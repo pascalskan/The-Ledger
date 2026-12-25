@@ -43,6 +43,7 @@ describe("evaluateRoleCheck", () => {
     ["a schema owner", { owned_kind: "schema" as const }, "owns platform schema"],
     ["a relation owner", { owned_kind: "relation" as const }, "owns platform schema"],
     ["a function owner", { owned_kind: "function" as const }, "owns platform schema"],
+    ["a type owner", { owned_kind: "type" as const }, "owns platform schema"],
     ["no memberships", { member_of: [] }, "unexpected memberships"],
     ["an extra membership", { member_of: ["gate_extra_x", "ledger_runtime"] }, "unexpected memberships"],
     ["a predefined-role membership", { member_of: ["ledger_runtime", "pg_write_all_data"] }, "unexpected memberships"],
