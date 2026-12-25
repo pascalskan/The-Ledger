@@ -319,12 +319,18 @@ describe("the checks, in the order of §5.3", () => {
     await expect(run(id, name)).rejects.toThrow(TenantNotFoundError);
   });
 
+  // A bad value too: the authority check comes before the values and before any SQL.
   it.each(["suspend", "reactivate", "terminate"] as const)("%s is for the administrator only", async (name) => {
     const id = await company(name === "reactivate" ? "suspended" : "active");
     const before = await snapshot(id);
     logged.length = 0;
-    const work = runtime.runInTransactionAs("tenant", createSystemContext(id, "tenant-cli"), (uow) => command(uow, name));
-    await expect(work).rejects.toThrow(NotAuthorisedError);
+    const { sent, error } = await statementsDuring(() =>
+      runtime.runInTransactionAs("tenant", createSystemContext(id, "tenant-cli"), (uow) =>
+        command(uow, name, { reason: " " }),
+      ),
+    );
+    expect(error).toBeInstanceOf(NotAuthorisedError);
+    expect(sent).toEqual([]);
     expect(await snapshot(id)).toEqual(before);
     expect(logged.map((line) => JSON.parse(line) as object)).toEqual([
       expect.objectContaining({ level: "WARN", command: name, companyId: id }),

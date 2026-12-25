@@ -655,9 +655,21 @@ describe("G1-52: changing the plan", () => {
     expect(await snapshot(id)).toEqual(before);
   });
 
-  it("is refused to a CEO before any SQL", async () => {
+  it("refuses an operator record that names another command", async () => {
     const id = await company();
     const planCode = await newPlan();
+    const before = await snapshot(id);
+    const work = adminUnit(id, (uow) =>
+      admin.changeTenantPlan(uow, { planCode, reason: "x", operator: operator("suspend") }),
+    );
+    await expect(work).rejects.toThrow(InvalidValueError);
+    expect(await snapshot(id)).toEqual(before);
+  });
+
+  it("is refused to a CEO before any SQL, with one WARN line", async () => {
+    const id = await company();
+    const planCode = await newPlan();
+    logged.length = 0;
     const { sent, error } = await statementsDuring(() =>
       ceoUnit(id, (uow) =>
         admin.changeTenantPlan(uow, { planCode, reason: "x", operator: operator("change-plan") }),
@@ -665,6 +677,9 @@ describe("G1-52: changing the plan", () => {
     );
     expect(error).toBeInstanceOf(NotAuthorisedError);
     expect(sent).toEqual([]);
+    expect(logged.map((line) => JSON.parse(line) as object)).toEqual([
+      expect.objectContaining({ level: "WARN", component: "user", command: "change-plan", companyId: id }),
+    ]);
   });
 
   it("waits for an uncommitted termination, then refuses", async () => {
