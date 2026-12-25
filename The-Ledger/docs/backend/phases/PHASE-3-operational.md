@@ -613,7 +613,7 @@ Events are the roadmap's list and nothing else; their payloads are ids, statuses
 
 | Contract | Implemented by | Shape |
 |---|---|---|
-| `operational.jobClosure` (`roles: ['ceo']`, so people only) | **Operational**; required by the Review Centre | `lockForClosure(uow, jobId)` → job; `close(uow, jobId, notes)`; `recordBlocked(uow, jobId, pendingCounts)` |
+| `operational.jobClosure` (`roles: ['ceo']`, so people only) | **Operational**; required by the Review Centre | `lockForClosure(uow, jobId)` → job; `close(uow, jobId, notes, acknowledgedLosses)`; `recordBlocked(uow, jobId, pendingCounts)` |
 | `operational.pendingSubmissions` | Review Centre | `countForJob(uow, jobId)` → `{ timesheet, report, expense }`, items awaiting review; `lossesForJob(uow, jobId)` → `{ submissionId, type }[]`, what cancelling or closing would lose for good. Both asked on **every** cancellation (UC3-23) |
 | `operational.shiftEnded` (`humanOnly`) | Review Centre | `onShiftEnded(uow, {shiftId, jobId, assignmentId, assignedAt, workerId, startedAt, endedAt, breakMinutes, notes, deviceId, offlineQueued, startReceivedAt, endReceivedAt, pmClosed, pmClosedBy, pmCloseReason, recordedBy, removedAt, rate, rateCurrency, rateSource, rateSetBy, overrideRemovedBy})` → `timesheetId` |
 
@@ -764,7 +764,7 @@ UC3-28 is the three methods of `operational.jobClosure` (§4.9), run inside the 
 | Method | Does |
 |---|---|
 | `lockForClosure(uow, jobId)` | Locks the job `NKU`. Unknown: `404`. Not `pending_closure`: refused. A shift in progress: refused. Returns the job context |
-| `close(uow, jobId, notes)` | Under the same lock: state checked again; sets `closed`, `closed_at`, `closed_by`, `closure_notes`; `job_closed`, `JobClosed`. A `closed` or `cancelled` job, so a second call: `JOB_NOT_OPEN` |
+| `close(uow, jobId, notes, acknowledgedLosses)` | Under the same lock: state checked again; sets `closed`, `closed_at`, `closed_by`, `closure_notes`; `job_closed` (with the submission ids given, possibly none), `JobClosed`. Operational records them and checks nothing: Phase 4 checks the losses under this lock. A `closed` or `cancelled` job, so a second call: `JOB_NOT_OPEN` |
 | `recordBlocked(uow, jobId, counts)` | `job_closure_blocked` with the counts; changes no row |
 
 `close` and `recordBlocked` **take the job lock and check the state and open shifts again themselves**, so neither depends on having been preceded. No note is kept between calls: each port call gets a new view of the unit (`adoptUnit`). That the pending count is made after `lockForClosure` is Phase 4's obligation.
@@ -938,7 +938,7 @@ Platform envelope. `details` carries only what is listed. `401`, a suspended ten
 | `SHIFT_ALREADY_OPEN` | 409 | A second open shift |
 | `SHIFT_ALREADY_ENDED` | 409 | End or PM close of an ended shift with other values (a PM close: end, break or reason) |
 | `SCHEDULING_CONFLICT` | 409 | A clash not named in `overrideConflicts`. Details: `Clash[]` |
-| `UNRESOLVED_LOSSES` | 409 | A cancellation that does not name a present loss. Details: every present loss, `{ submissionId, type }[]` |
+| `UNRESOLVED_LOSSES` | 409 | A cancellation that does not name a present loss. `details`: `{ losses: [{ submissionId, type }] }`, every present loss |
 | `INVALID_TRANSITION` | 422 | On a job not `closed` or `cancelled`: a command, date change or shift record its status does not allow (assigning in `pending_closure` included). Editing a removed contact, milestone or deliverable |
 | `JOB_NOT_OPEN` | 422 | Every write that would change something on a `closed` or `cancelled` job, date changes and status commands included (a request for the state already held still answers `200`) |
 | `NOT_ASSIGNED` | 422 | No assignment qualifies for a shift (§4.6); a rate override on a removed assignment |
@@ -1024,7 +1024,7 @@ Every type is registered to `operational` with its `jobRequired` flag. Every ent
 | `job_pending_closure` | job | yes | status, `completedAt` | 3.2 |
 | `job_cancelled` | job | yes | status; the acknowledged submission ids; **the reason**, when cancelled from `active` (C3-13) | 3.2 |
 | `job_pm_reassigned` | job | yes | `assignedPmId` | 3.2 |
-| `job_closed` | job | yes | status | 3.2 |
+| `job_closed` | job | yes | status; the acknowledged submission ids | 3.2 |
 | `job_closure_blocked` | job | yes | — → pending counts | 3.2 |
 | `scheduling_conflict_override` (one per clashing worker) | job | yes | — → `workerId`, clashing job ids | 3.2 |
 | `job_activated` | job | yes | status | 3.3 |
@@ -1128,7 +1128,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-37 | Every (status, command) pair, both roles | Only §4.2's succeed; a command for the state already held answers `200` and writes nothing; others are `INVALID_TRANSITION`, or `JOB_NOT_OPEN` on `closed` and `cancelled` |
 | G3-38 | Look for any way to `closed`: routes, exports of `index.ts`, the production registry's ports | None |
 | G3-39 | `close` as PM, system, subscriber or script context | Port refuses; unit poisoned |
-| G3-40 | `close` on `closed` (a second call), on `active`, on an unknown job; `recordBlocked` outside `pending_closure` | `JOB_NOT_OPEN`; `INVALID_TRANSITION`; `NOT_FOUND`; as `close`; S |
+| G3-40 | `close` with two ids, then with none (two jobs; the audit values are read); `close` on `closed` (a second call), on `active`, on an unknown job; `recordBlocked` outside `pending_closure` | `job_closed` lists exactly the ids given, or none; `JOB_NOT_OPEN`; `INVALID_TRANSITION`; `NOT_FOUND`; as `close`; S |
 | G3-41 | A blocked closure | Commits `job_closure_blocked`; job unchanged |
 | G3-42 | Cancel `draft`, `scheduled` and `active` jobs with the fake reporting one pending of each kind in turn; cancel `active` with no reason | `PENDING_SUBMISSIONS`, S; `REASON_REQUIRED` |
 | G3-43 | Declare pending closure, cancel, `lockForClosure` or `close` with a shift open | `SHIFT_IN_PROGRESS` |
@@ -1235,7 +1235,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-114 | `wasEverAssigned` for a current, a removed and a never-assigned worker, and B's job | `true`, `true`, `false`, `false` |
 | G3-115 | `getJobContexts` with own, unknown and B's ids, none, and 201; `getJobContext`, `lockJobForSubmission` and, from part 3.3, `getShiftRecord` with an unknown id and B's | Own only, with the fields of §4.9 and equal to `getJobContext`; empty; refused; `null` for each of the others |
 | G3-116 | `getLastRemoval` for a worker who is current, removed, removed and re-added, removed twice and never assigned; then for B's job | `null`; the removal time; `null`; the later removal time; `null`; `null` |
-| G3-117 | Cancel `draft`, `scheduled` and `active` jobs with the fake reporting two losses: name none, then one; then both and an id that is no loss; with one pending as well | `409 UNRESOLVED_LOSSES` with both in `details`, S; accepted, the audit listing the two only; `PENDING_SUBMISSIONS` comes first |
+| G3-117 | Cancel `draft`, `scheduled` and `active` jobs with the fake reporting two losses: name none, then one; then both and an id that is no loss; with one pending as well | `409 UNRESOLVED_LOSSES` with `details.losses` holding both, each with `submissionId` and `type`, S; accepted, the audit listing the two only; `PENDING_SUBMISSIONS` comes first |
 | G3-118 | A fake intake holding the job `S` adds a correction while a cancel waits, and the reverse order (L) | Correction first: `PENDING_SUBMISSIONS`; cancel first: the intake finds the job `cancelled`. The fake's answers are read after the job lock |
 
 ### 9.13 Mutations that must turn a test red
