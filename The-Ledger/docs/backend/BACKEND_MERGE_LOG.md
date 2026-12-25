@@ -21,6 +21,7 @@ Only the PM edits this file.
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
 | phase-0-platform | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0 | Merged | 03af379 |
 | phase-0-amend-2 | 0 Infrastructure | backend-architect | agent/backend-architect/phase-0-amend-2 | Merged | ea59770 |
+| phase-1-migrate-test | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-migrate-test | Open | — |
 | phase-1-gate | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-gate | Open | — |
 | phase-1-tenant | 1 Tenant | backend-module-engineer | agent/backend-module-engineer/phase-1-tenant | Open | — |
 | phase-1-policy | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-policy | Merged | f1371ee (in job A) |
@@ -161,6 +162,17 @@ Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
 | 1 | e6d785e | tenant: domain model (B1) | Accepted | PM read the code against §4.1, §4.2 and the CHECKs of §3; check and unit 993/993 re-run. Accepted choices: tests sit beside domain/ (import rule 3), NUL and unpaired surrogates refused, strict snake_case plan keys. Follow-up asked: hostAccount refuses control characters. With the owner: currencies starting with X that are real money (XAF, XOF, XCD, XCG, XPF) and the non-X fund codes; the list stays as written until answered |
+| 2 | 58039fb | tenant: host account character rule | Accepted | The follow-up asked on B1 |
+| 3 | e2ffe76 | tenant: schema and tables migration (B2a) | Accepted | PM compared the SQL with §3.1 to §3.4 and re-ran all suites: unit 995, gate 436, db 300 passed, 2 failed. Both failures are migrate.db.test.ts assuming that only Phase 0 migrations exist; fixed in phase-1-migrate-test, to be merged before anyone branches from B2c. For the next Phase 1 spec amendment: §3.1.9 says every free-text CHECK refuses the forbidden characters, but §3.4 leaves them out for contact_email and website (the value objects refuse them) |
+
+### phase-1-migrate-test — backend-platform-engineer — Open
+
+Phase: 1 Tenant — migrate.db.test.ts no longer assumes that only Phase 0 migrations exist
+Branch: agent/backend-platform-engineer/phase-1-migrate-test   (from backend @ 7be5afc)
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
 
 ### phase-1-gate — backend-test-engineer — Open
 
