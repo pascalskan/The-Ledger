@@ -935,6 +935,243 @@ Not written here: `shift_ended_timesheet_created`, `job_closed`, `job_closure_bl
 
 ---
 
+## 9. GATE TESTS
+
+### 9.1 How the gate is run
+
+Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer` writes them from this document, not from the implementation. Phase 3 §9.1 applies with its refusal words: **T** (a twin differing in one fact succeeds), exact status and code, **S** (rows, audit, events and stored files unchanged), **C** (SQLSTATE and constraint name), **G** (`42501` as the named role), **L** (hold the request after the earlier check, change the fact). Every refusal below implies **S** and **T**. The gate includes every earlier phase. The module engineer writes unit tests of the policy, state machines, flags, rounding and content comparison, and database tests in the module folder; they are not gate tests.
+
+**Seams.** The app registers the real tenant, identity, Operational and Review Centre modules. For approval, `createReviewCentreModule({ requireApprovalEffects: true })` and a test-owned module that `bind`s a fake effects port, so the platform wrapper runs. The fake records what it receives, calls `readApprovalForEffects`, can write to a test table, and can throw. `usageCatalogue` and `FileStorage` fakes are injected the same way; the local adapter has its own rows. Files import a module's `index.ts` only.
+
+**Users.** Companies A and B. In A: CEOs C1 and C2, PMs P1 and P2, workers W1 and W2. P1 manages job J1, P2 job J2. **Markers:** rates such as `7391.17` and marker strings in every free text.
+
+### 9.2 Storage and schema (part 4.0 and schema rows)
+
+| ID | Attack (protects) | Expected |
+|---|---|---|
+| G4-01 | A local URL with a changed key, method, expiry or signature; an expired one; a key with `..` or an absolute path (tenant separation, D-11) | Refused; nothing read or written outside the folder |
+| G4-02 | Upload 10 MiB, then 10 MiB and one byte; upload with `Content-Type: application/json` | Stored; refused; stored as bytes, never parsed |
+| G4-03 | `NODE_ENV=production`: every storage operation; look for a `.data` folder | `503 FILES_UNAVAILABLE`; none made |
+| G4-04 | Sweep the logs after uploads and downloads | No signature, expiry or query string |
+| G4-05 | List every column of `review` against a pinned list | Equal. Money about a timesheet only in `timesheet_pricing` |
+| G4-06 | `DELETE`, `TRUNCATE` every table as app, worker, runtime and owner (D-05) | Refused; triggers stop the owner |
+| G4-07 | Compare every grant with §3.10; `INSERT` a withheld column (`status`, `submitted_at`, a decision column) as app; any access as `ledger_worker`, `ledger_runtime` (Inv 8) | Equal; **G** |
+| G4-08 | `UPDATE` each content column as app, then as owner (Inv 10, 11) | **G**; trigger |
+| G4-09 | Every constraint, trigger and index of §3 by name or columns; break each check and key (as owner) | Present; **C** |
+| G4-10 | A row in A naming B's job, shift, user, submission, issue or file; a timesheet whose shift is another worker's or job's (Inv 15, 16) | Foreign key, by name |
+
+### 9.3 Shift end (part 4.1)
+
+| ID | Attack | Expected |
+|---|---|---|
+| G4-11 | Start and end by worker, PM close, completed record, hand entry | One pending timesheet and price each, in the shift's unit; `shift_ended_timesheet_created` names it |
+| G4-12 | Shifts of 30 s, of 90.5 s, of 1 s; a break one second short of the duration | All accepted and stored; `worked_seconds` rounded up; `under_one_minute` |
+| G4-13 | Make the insert fail (owner-added constraint) during shift end (Financial Integrity) | The shift stays in progress; no row, audit or event; retry after removal succeeds once |
+| G4-14 | Repeat the end; end twice at once | One timesheet (Inv 17, `INV4-02`) |
+| G4-15 | Change the worker's rate after the end; read and approve | The frozen rate; `gross_value` to the penny, a half-penny case rounding up |
+| G4-16 | End after removal, start before assignment, end after completion; two overlapping shifts on two jobs | Each flag; accepted. P1 sees of P2's job only id, times and manager |
+| G4-17 | Call the port from system and subscriber contexts; start the app with `operationalModule` and no Review Centre | Refused; start-up refuses, naming the port |
+
+### 9.4 Intake and files (part 4.2)
+
+| ID | Attack | Expected |
+|---|---|---|
+| G4-18 | A report by W2 for W1's shift; by a PM for W1's; for an unknown shift; for an open one (Inv 15, 16) | `404 SHIFT_NOT_FOUND` three times; `422 SHIFT_NOT_ENDED` |
+| G4-19 | A second report for one shift; two at once (Inv 17) | `409 REPORT_EXISTS`; one row |
+| G4-20 | Each intake on `draft`, `scheduled`, `closed`, `cancelled` | §4.5's table |
+| G4-21 | A worker never assigned: expense, issue (Job Attribution) | `404` |
+| G4-22 | Removed W1 sends an expense and an issue with `captured_at` before, after, years off and absent; removed, re-assigned, removed; removed and re-assigned | All accepted; removal time = latest; none when assigned now |
+| G4-23 | Resend each type with the same content, then after approval and after closure; change one field, one line, one file declaration; reuse the id as W2, as another type | `200` and no write; `409 SUBMISSION_KEY_REUSED`; S |
+| G4-24 | Resend with only `capturedAt`, `offlineQueued`, `deviceId` changed | `200` |
+| G4-25 | Amounts `0`, `0.001`, `-1`, `12.345`, a number not a string; date tomorrow at UTC+14 plus one; 51 lines (Inv 19) | `400`; `_amount_check` by owner insert |
+| G4-26 | `requiresCeo` for £500.00, £500.01, billable £1.00, EUR 1.00, and reports | No, yes, yes, yes, no |
+| G4-27 | A stock line with the default catalogue; a report without lines; with a fake catalogue, an inactive item | `422 USAGE_NOT_AVAILABLE`; accepted; `422`. A client-sent unit is `400` |
+| G4-28 | An expense linked to W2's issue, another job's, an unknown one | `404 ISSUE_NOT_FOUND` |
+| G4-29 | A file id already used; a fourth observation photo; a PDF as a photo; too large a size | `409 FILE_ID_IN_USE` (no `23505`); `400` |
+| G4-30 | W2, P2, company B's CEO ask to upload, confirm and download W1's file | `404`; P2 too on upload |
+| G4-31 | Confirm with nothing uploaded; wrong size; PNG bytes declared JPEG; then reuse a still-valid upload URL after a good confirm | `422 UPLOAD_MISSING`, `UPLOAD_MISMATCH`; the confirmed bytes and key unchanged |
+| G4-32 | Confirm after the decision; **L**: decide between the copy and the lock; two confirms at once | `422 UPLOAD_CLOSED`; the copy deleted; one stored object |
+| G4-33 | Every command as system, subscriber, script and causation context; `lockAndConfirm` after deactivation and after a role change (Inv 8) | `403`; S |
+| G4-34 | Issue: each (status, command) pair, both roles; P2 on J1; a closed job; resolved 6 and 8 days ago | §4.2; `404`; `422 JOB_NOT_OPEN`; `resolved`, then `closed` with nothing written |
+
+### 9.5 Review (part 4.3)
+
+| ID | Attack | Expected |
+|---|---|---|
+| G4-35 | Approve with no effects provider (the production wiring) (`INV4-04`) | `503 APPROVAL_UNAVAILABLE`; row, price and audit unchanged |
+| G4-36 | The fake writes, then throws; the audit write fails; the event write fails | Everything rolls back, the fake's row and the billable change included |
+| G4-37 | `readApprovalForEffects`: on a pending row; in a later unit; as another user inside a test unit; after rejection (`INV4-06`) | Refused each time; succeeds only inside the approval |
+| G4-38 | Approve as worker, system, subscriber; the port taken in the worker process (Gate 2) | `403`; start-up or port refusal |
+| G4-39 | P2 opens, approves, rejects, reads J1's items; **L**: change J1's manager from P1 to P2 during P1's approval (Gate 2) | `404`; refused after the change |
+| G4-40 | W1 made CEO, then PM, decides their own item; owner `UPDATE` of `decided_by` = submitter (`INV4-01`) | `403 OWN_SUBMISSION`; `_self_decision_check` |
+| G4-41 | P1 approves a CEO-only expense; rejects it | `403 CEO_REQUIRED` |
+| G4-42 | P1 approves a timesheet P1 hand-entered, closed, priced by override, or whose override P1 removed. Then C1; then a new manager P2 with no part; then P1 on a correction of it | `403 SEPARATION_OF_DUTIES`; succeeds; succeeds; refused. P1 may reject |
+| G4-43 | P1 set an override that a later base-rate shift does not use | P1 approves |
+| G4-44 | Approve twice; twice at once; with other inputs the second time (Gate 3) | One fake call; `200`, the stored row |
+| G4-45 | Approve against reject; withdraw against open; withdraw against approve; both orders | One wins; `409 ALREADY_DECIDED` or `REVIEW_STARTED`; open after withdrawal writes nothing |
+| G4-46 | Reject with no reason, 9 characters, spaces (Inv 9) | `400`; `_reason_check` |
+| G4-47 | Change or re-decide a rejected, approved or withdrawn row by every command (Inv 10, 11) | `409`, or the stored row; S |
+| G4-48 | Billable above worked, zero, lower without reason, a reason when equal | `422`, `400`, `422 REASON_REQUIRED`, `400`; a good lower value gives the new gross and both audit values |
+| G4-49 | Approve a 25.00 expense without receipt; 25.01 without and with a reason | Approved; `422 RECEIPT_REASON_REQUIRED`; approved and audited |
+| G4-50 | Report with a QA observation and two lines: approve; reject (Inv 12) | One status; the fake gets all lines or none is made |
+| G4-51 | A possible decider reads a pending unopened item and its files; P1 reads a CEO-only expense; the submitter reads their own | `openRequired` and no content, no file URL; content; content |
+| G4-52 | Two corrections of one rejection at once, two devices (`INV4-03`) | One; `409` for the other. A withdrawn correction does not block |
+| G4-53 | A correction with no reference, an older one, another user's, a pending row; a timesheet correction while one is live | §6.4 codes |
+| G4-54 | Correct a timesheet after a rate change, with more time than the shift | The old price copied; `hours_differ`; no rate resolved |
+| G4-55 | Correct a CEO-only expense to £10, not billable | `requiresCeo` still true |
+| G4-56 | Withdraw a timesheet, then replace it; withdraw then resubmit a report | Accepted from the same shift; one live row |
+| G4-57 | A removed, or promoted, worker corrects their rejection | Accepted |
+| G4-58 | Worker responses, errors and event payloads of every submitter route, swept for the rate and value markers and for `decided`, `openedBy`, `flags` (Gate: worker invisibility) | None |
+| G4-59 | Source scan: who imports the pricing repository; what the advisory folder imports; who exports or imports a write to `status` | Only §4.4's four; no writing repository |
+| G4-60 | Page Q4-01 to 06 with `limit=1`, equal timestamps to the microsecond; P2 pages with P1's cursor | Each row once, in §3.12's order; only P2's rows; no name in a cursor |
+| G4-61 | Each new submission, decision and issue change: read audit and events (Audit Doctrine) | Exactly §8 and §7; one event per act; no free text but the named reasons |
+| G4-62 | Send `status`, `decidedBy`, `approvedBy`, `requiresCeo`, `rate` in any body | `400` |
+
+### 9.6 Closure and advisory (part 4.4)
+
+| ID | Attack | Expected |
+|---|---|---|
+| G4-63 | Close as PM, worker; with each type pending (Inv 29) | `403`; `200 blocked` with the list, `job_closure_blocked` committed, job unchanged |
+| G4-64 | Closure against a report, an expense and a correction, held in both orders | Counted and blocked, or `422 JOB_NOT_OPEN`; never a pending row on a closed job |
+| G4-65 | Closure against the last approval, and against a shift end, both orders | §4.12's outcomes; no `40P01` |
+| G4-66 | Uncorrected rejection, unreplaced withdrawn timesheet: close without, with part, with all of `acknowledgedLosses`; add one between preview and close | `409 CLOSURE_WARNING` naming them; S; closed; `409` again |
+| G4-67 | After closure: correct, replace, submit, withdraw, confirm upload, change an issue (Inv 30) | Refused (`JOB_NOT_OPEN`, or `UPLOAD_CLOSED`); reads work |
+| G4-68 | Repeat the close; close a `cancelled` job; an `active` one; one with a shift open | `closed`, nothing written; `JOB_NOT_OPEN`; `INVALID_TRANSITION`; `SHIFT_IN_PROGRESS` |
+| G4-69 | Cancel a job (`scheduled`, `active`) with a pending expense | `422 PENDING_SUBMISSIONS` |
+| G4-70 | A second module requiring `operational.jobClosure`; production registry: list providers and requirers | Only the Review Centre requires it; no placeholder |
+| G4-71 | Call every advisory route as worker; as PM; compare rows before and after | `403`; own jobs; nothing changed; no amount; no approve or reject word in `checks` |
+| G4-72 | A seeded stress run of intake, review, confirm, issue and closure commands | No `40P01`; invariants of §4.10 hold at the end |
+
+### 9.7 Mutations that must turn a test red
+
+| Change to the implementation | Red |
+|---|---|
+| Skip the job lock in intake | G4-64 |
+| Drop `submissions_live_shift_key` or `_correction_key` | G4-14, 19, 52 |
+| Approve when there is no provider | G4-35 |
+| Catch the effects error | G4-36 |
+| Make `readApprovalForEffects` ignore `decided_xact` | G4-37 |
+| Drop rule 3, rule 5, or the source test on `rate_set_by` | G4-40, 42, 43 |
+| Read the job's manager before the lock | G4-39 |
+| Add a length or minute rule at shift end | G4-12 |
+| Resolve the rate again on correction | G4-54 |
+| Check job state before the repeat rule | G4-23 |
+| Test `captured_at` against the assignment | G4-22 |
+| Join pricing into a submitter query | G4-58, 59 |
+| Sign an upload for the final key, or skip the copy | G4-31 |
+| Sort by `submitted_at` alone | G4-60 |
+| Return content on an unopened row to a decider | G4-51 |
+
+### 9.8 Coverage
+
+| Requirement | Tests |
+|---|---|
+| Roadmap gate 1: invariants 8, 9, 10, 11, 12 | 07, 33; 46; 08, 47; 08, 47; 50 |
+| Invariants 15, 16, 17, 19 | 10, 18; 10, 18; 14, 19; 25 |
+| Invariants 29, 30 | 63, 64; 67 |
+| Gate 2, 3, 4 | 38, 39; 44; 63, 64 |
+| Invariants 24, 26 | 10, 30, 60; 58 |
+| `INV4-01` to `06` | 40; 14; 52; 35, 36; 08; 37 |
+| Lock pairs of §4.12 | 45 (the first three); 14, 23; 52; 64; 65; 39; 69; 32; 72 |
+| Audit, events | 61 |
+
+### 9.9 Rows by part
+
+| Part | Rows | Grow later |
+|---|---|---|
+| 4.0 | 01–04 | — |
+| 4.1 | 05–17 | 05–10 |
+| 4.2 | 18–34 | 23, 30, 33 |
+| 4.3 | 35–62 | 58, 60, 61 |
+| 4.4 | 63–72 | — |
+
+"Grow later" rows are extended as tables, routes and types arrive; only the last part asserts final lists.
+
+---
+
+## 10. PROTOTYPE DIFFERENCES
+
+The frontend does not change in this phase (D-13). Track F meets these.
+
+| Prototype (`mockData.ts`, `offlineQueueStore.ts`, `review*.ts`, review pages) | Backend | Rule that requires it |
+|---|---|---|
+| One `ReviewItem` with arrays of labour, materials, equipment, expenses, uploads | Four typed aggregates, one queue | D-04 |
+| Statuses `pending`, `needs-correction`, `escalated` | `pending_review`, `approved`, `rejected`, `withdrawn`; reject replaces "needs correction"; no escalation | REJECTION |
+| The browser approves, with no role check; `approvedBy` can be `"System"` | Server only; a signed-in person with authority | Approval; automation never approves |
+| Approval creates timesheet, expense and invoice entries in the browser, with mark-up and billing rate | The effects port; Phase 5 | D-17; Financial Integrity |
+| Workers' reports create timesheets and labour lines | Timesheets come only from shifts | TIMESHEET |
+| Batch approve, reject, correct | One command per submission | OQ4-22 |
+| Items keyed by `sourceQueueId`; a mixed `worker-report` payload | Typed requests with `submissionId`, made at first queueing; dependent items wait (§4.5) | D-04; §4.5 |
+| A missing company id falls back to a fixed one | From the token only | Tenancy |
+| Priority, recommendation and impact engines with money exposure and batch suggestions | Advisory queries without amounts or actions | Review Centre protection |
+| Photos kept as data in the store | Declared, then uploaded to `FileStorage` | D-11 |
+| Review detail shows content at once | A decider opens first | TIMESHEET (withdraw before review) |
+
+---
+
+## 11. COMMIT PLAN
+
+**Before any job starts:** Phases 2 and 3 are built, gated and merged into `backend`, Phase 3 with the changes of §1.5; this document is approved. Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch.
+
+Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each job repeats the search on the merged `backend` before its first commit and reports any file it must change and may not.
+
+### 11.1 Jobs
+
+| Job | Agent | Branch `agent/<agent>/…` | Files it may change |
+|---|---|---|---|
+| P | `backend-platform-engineer` | `phase-4-platform` | `server/platform/**`, `drizzle.config.ts`, `.gitignore` |
+| T0 | `backend-test-engineer` | `phase-4-gate-prep` | Phase 3 tests under `server/tests/**` |
+| G0 to G4 | `backend-test-engineer` | `phase-4-gate-40` … `-44` | `server/tests/**` |
+| M1 to M4 | `backend-module-engineer` | `phase-4-review-41` … `-44` | `server/modules/review_centre/**`, its migrations; M1 also `server/modules/operational/**` and one line in `server/modules/registry.ts`; M4 also `operational/index.ts` |
+
+**Job P** adds the `FileStorage` interface, the local and refusing adapters, the `/files-local` route, `deps.fileStorage`, `.data/` in `.gitignore`, `review` in `schemaFilter`, and the adapter's unit tests.
+
+### 11.2 What earlier tests pin
+
+| Test or list | Pins | Who changes it, when |
+|---|---|---|
+| `server/platform/registry/build-registries.test.ts` (about line 126) | The keys of `ModuleDeps` | P: add `fileStorage` |
+| `server/platform/index.test.ts` | The platform's exports, types included | P: the `FileStorage` types |
+| `server/platform/db/migrate.db.test.ts` | Every schema is declared in `drizzle.config.ts` | P declares `review` before M1's first migration |
+| Phase 3 gate harness and G3-95 | Apps built with `operationalModule` or one fake; the production module provides no port | **T0, before M1:** every Phase 3 app passes both fakes; G3-95 asserts only the factory with fakes; any row that expects the placeholder's behaviour passes a fake that behaves so. Green before and after |
+| Operational module's own registration test | Its required and provided ports | M1, then M4 |
+| `server/modules/tenant/registration.db.test.ts` | The registry's content | Relaxed by Phase 2; confirm |
+| G1-03, `g1-01-10-schema.test.ts` | Migrations after Phase 0 | Narrowed by Phase 2; confirm |
+| G1-76 | A single-column `company_id` key on every table | Each migration adds it by custom SQL with the table |
+| G1-08, G1-24 | Migration lint; import boundaries | Written within |
+| `entry-points.db.test.ts`, G0-43, G0-36, `env.test.ts`, `.env.example` | Start-up, surface, environment | No new variable, so unchanged; P confirms |
+| Phase 3 catalogue rows (G3-66, 67) | Audit and event types | If they assert the whole catalogue of all modules, T0 narrows them to `operational` |
+
+### 11.3 Order
+
+**The wiring rule.** Start-up refuses a required port with no provider and a provided port with no requirer. So each port is switched on in **one commit** that changes both modules.
+
+| Step | Commit | Contents | Why it stays green |
+|---|---|---|---|
+| 0 | P1 `platform: file storage and the review schema` | Job P | A declared, empty schema is allowed |
+| | T0 | §11.2 | Fakes work before and after |
+| **4.1** | M1a `review: domain and approval policy` | §4.1 to 4.3 as pure code, unit tests | New folder |
+| | M1b `review: header, timesheet and pricing tables` | T4-1 to 3, rejections, grants, triggers, company keys | Not registered |
+| | M1c `review: timesheets from shift end` | UC4-01, `shiftEnded`, `pendingSubmissions`; catalogue types of 4.1; registry line; Operational requires both, placeholders removed | **The one atomic wiring commit** |
+| | G0, G1 | §9.9, parts 4.0, 4.1 | G0 after P1; G1 after M1c |
+| **4.2** | M2a `review: report, expense, issue and file tables` | T4-4 to 8, 10, 11 | |
+| | M2b `review: intake and files` | UC4-03 to 05, 14, 15; submitter routes and queries | |
+| | M2c `review: issue lifecycle` | UC4-10 to 13, Q4-05 | |
+| | G2 | Part 4.2 | |
+| **4.3** | M3a `review: queue, open, reject, withdraw` | UC4-06, 07, 09, Q4-01 to 03 | |
+| | M3b `review: corrections` | UC4-02; references in UC4-03, 04 | |
+| | M3c `review: approval and the effects port` | UC4-08, the port token, `readApprovalForEffects`, `requireApprovalEffects` | The port is not required in production |
+| | G3 | Part 4.3 | |
+| **4.4** | M4a `review: financial closure` | UC4-16, Q4-08; requires `jobClosure`; `operationalModule` provides it (`exposeClosurePort: true`) | Atomic. Factories with fakes keep the option off |
+| | M4b `review: advisory read models` | Q4-09, 10 | |
+| | G4 | Part 4.4; the final column, route, type and port lists | |
+
+**Merge order:** P1 → T0 → M1 → G0, G1 → M2 → G2 → M3 → G3 → M4 → G4 → phase gate and reviews. Each is merged before the next, except that a gate job may be written while the next module job runs. Nothing is pushed or merged without the PM.
+
+**Not for real work before Phase 5:** approvals answer `503`, and a job with a submission cannot close (§1.4).
+
+---
+
 ## 12. OPEN QUESTIONS
 
 "Owner" is a business choice. "PM" is technical. **The PM has ruled on the PM questions** (December 25, 2026). Five questions are open, all for the owner.
