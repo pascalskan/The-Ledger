@@ -32,7 +32,9 @@ afterAll(async () => {
   await h?.close();
 });
 
-const CONFIGURATION_ROW = 'SELECT 1 FROM tenant.configurations WHERE company_id = $1 FOR UPDATE';
+// Stops a PATCH at its audit insert, when it holds every row lock it will take, in whichever order it takes them. A
+// lifecycle command waits for the company row before it reaches the audit table.
+const AUDIT_TABLE = 'LOCK TABLE audit.audit_entries IN SHARE MODE';
 const COMPANY_ROW = 'SELECT 1 FROM tenant.companies WHERE company_id = $1 FOR NO KEY UPDATE';
 
 async function warmed() {
@@ -56,17 +58,21 @@ async function noUpdateAfterSuspension(id: string): Promise<string[]> {
 describe('G1-33 a configuration update against a suspension', () => {
   it('G1-33 order 1: the PATCH holds the company share lock first: it commits, then the suspension', async () => {
     const { id, token, asked } = await warmed();
-    const lock = await holdRowLock(h, CONFIGURATION_ROW, [id]);
+    const lock = await holdRowLock(h, AUDIT_TABLE);
     let update: ReturnType<typeof patch>;
     let command: ReturnType<typeof suspend>;
+    const began = performance.now();
+    let released = 0;
     try {
       update = patch(token);
       await waitForLockWaiters(h, 1);
       command = suspend(id);
       await waitForLockWaiters(h, 2);
     } finally {
+      released = performance.now();
       await lock.release();
     }
+    expect(released - began).toBeLessThan(4_000);
     const [res, r] = await bounded(Promise.all([update, command]), 20_000, 'both');
     expect([res.status, r.code]).toEqual([200, 0]);
     expect(port.calls).toBe(asked); // the middleware used its cached answer
@@ -100,7 +106,7 @@ describe('G1-33 a configuration update against a suspension', () => {
     await seededRuns('G1-33', 20, async (prng) => {
       const { id, token, asked } = await warmed();
       const before = (await companyState(h, id)).configuration;
-      const scene = prng.pick(['row: patch first', 'company: patch first', 'company: suspend first', 'free'] as const);
+      const scene = prng.pick(['patch holds its locks', 'company: patch first', 'company: suspend first', 'free'] as const);
       let lock: HeldLock | undefined;
       let update: ReturnType<typeof patch>;
       let command: ReturnType<typeof suspend>;
@@ -114,7 +120,7 @@ describe('G1-33 a configuration update against a suspension', () => {
             update = patch(token);
           }
         } else {
-          lock = await holdRowLock(h, scene === 'row: patch first' ? CONFIGURATION_ROW : COMPANY_ROW, [id]);
+          lock = scene === 'patch holds its locks' ? await holdRowLock(h, AUDIT_TABLE) : await holdRowLock(h, COMPANY_ROW, [id]);
           if (scene === 'company: suspend first') {
             command = suspend(id);
             await waitForLockWaiters(h, 1);
