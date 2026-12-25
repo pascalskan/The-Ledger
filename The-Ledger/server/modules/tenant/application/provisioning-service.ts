@@ -2,19 +2,12 @@ import type { Logger, UnitOfWork } from "../../../platform";
 import { AUDIT_TYPES, EVENT_TYPES } from "../domain/catalogue";
 import { INITIAL_COMPANY_STATUS, type CompanyStatus } from "../domain/company-status";
 import { InvalidValueError, PlanNotAssignableError, PlanNotFoundError } from "../domain/errors";
-import { OperatorIdentity, type ScriptCommand } from "../domain/operator-identity";
 import type { TenantRepository } from "../domain/tenant-repository";
 import { CompanyName, CurrencyCode, LegalName, PlanCode } from "../domain/values";
 import { requirePlatformAdministrator } from "./authority";
+import { platformAdmin, readOperator, type OperatorInput } from "./operator";
 
 // UC-01 ProvisionTenant (Phase 1 spec §5.3, §7.1, §8).
-
-export interface OperatorInput {
-  readonly name: string;
-  readonly hostAccount: string;
-  readonly scriptRunId: string;
-  readonly command: ScriptCommand;
-}
 
 export interface ProvisionValuesInput {
   readonly operator: OperatorInput;
@@ -52,11 +45,7 @@ export function readProvisionValues(input: ProvisionValuesInput, demoFlag?: unkn
   const planCode = new PlanCode(input.planCode);
   const defaultCurrency = new CurrencyCode(input.defaultCurrency);
   const isDemo = readDemoFlag(demoFlag);
-  const operator = new OperatorIdentity(input.operator);
-  // The audit entry records the command, so it may only say what was run.
-  if (operator.command !== "provision") {
-    throw new InvalidValueError("command", "format", "The command is not valid.");
-  }
+  const operator = readOperator(input.operator, "provision");
   // The legal name starts as the company name, which the same rule has just accepted.
   return { name, legalName: new LegalName(name.value), planCode, defaultCurrency, isDemo, operator };
 }
@@ -98,14 +87,7 @@ export async function provisionTenant(
       planCode: plan.code,
       defaultCurrency: defaultCurrency.value,
     },
-    metadata: {
-      platformAdmin: {
-        operator: operator.name,
-        hostAccount: operator.hostAccount,
-        scriptRunId: operator.scriptRunId,
-        command: operator.command,
-      },
-    },
+    metadata: platformAdmin(operator),
   });
   // No name and nothing about the operator: the payload is copied into the permanent event log.
   await uow.events.record({
