@@ -100,7 +100,7 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 | Answer `lossesForJob` with what cancelling or closing would lose | §4.8, §4.9 |
 | Show that a shift starts before its assignment | §4.5 flags |
 
-**Needed from Phase 3 v0.6** (this job does not edit it; a row marked "being added" was not there when this was written):
+**Needed from Phase 3 v0.6** (this job does not edit it):
 
 | Need | Why |
 |---|---|
@@ -111,8 +111,8 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 | `UNIQUE (company_id, shift_id, job_id, worker_id)` on `shifts` | The composite foreign key of §3.2 |
 | Every cancellation asks `pendingSubmissions.countForJob` and `lossesForJob`, takes `acknowledgedLosses` and answers `409 UNRESOLVED_LOSSES` | §4.2 accepts expenses on a `scheduled` job (C4-04), and cancelling loses the same work as closing (§4.9) |
 | `close(uow, jobId, notes, acknowledgedLosses)`, and `job_closed` lists the ids | Closure leaves the same trace as cancellation (§4.9) |
-| Only the CEO cancels a job that has losses; a PM gets `403` (**being added**) | §4.9, C4-29 |
-| `overrideRemovedBy` also names whoever removed an earlier assignment that carried an override (**being added**) | §4.3 rule 5 |
+| Only the CEO cancels a job that has losses; a PM gets `403` [OQ3-35] | §4.9, C4-29 |
+| `overrideRemovedBy` also names whoever removed an earlier assignment that carried an override | §4.3 rule 5 |
 
 ### 1.6 Open answers of earlier phases that this draft rests on
 
@@ -126,6 +126,7 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 | OQ3-10, 15, 16, 17 | `completed_at`; `pm_closed` flag; hand entry; device times | Flags of §4.5 change |
 | OQ3-18 | Overlapping ended shifts are accepted | The overlap flag becomes unnecessary |
 | OQ3-27 | Rates are GBP | §3.4 check changes |
+| OQ3-35 | Only the CEO cancels a job that has losses | A PM acknowledges the losses and cancels; C4-29 goes |
 
 ---
 
@@ -266,7 +267,7 @@ PK `(company_id, submission_id)`, FK to the header. All immutable. Also `UNIQUE 
 | `rate_set_by` | `uuid` | no | As handed over |
 | `override_removed_by` | `uuid` | yes | As handed over |
 | `billable_seconds` | `integer` | no | 1 to `worked_seconds`; starts equal |
-| `gross_value` | `numeric(20,2)` | no | `round(rate × billable_seconds / 3600, 2)`, half away from zero (OQ4-21) |
+| `gross_value` | `numeric(20,2)` | no | `round(rate × billable_seconds / 3600, 2)`, half away from zero (§12, notes) |
 | `billable_adjustment_reason` | `text` | yes | 1–1000. Required exactly when `billable_seconds < worked_seconds` |
 
 Checks: `billable_seconds <= worked_seconds`; a reason exactly when lower; `gross_value = round(rate * billable_seconds / 3600, 2)`, the expression the insert and the approval also compute it with. Only `billable_seconds`, `gross_value` and the reason change, once, inside the approval.
@@ -456,13 +457,13 @@ A submission: `(none) → pending_review → approved | rejected | withdrawn`. T
 | Submit an expense | Anyone ever assigned | §4.5 | `expense_submitted`, `expense_pending_review`, `submission_pending_review`; with an issue, `issue_expense_linked` | `ExpenseSubmitted` |
 | Correct or replace (any type) | The original submitter, in any role | §4.5, Lineage | For a correction: `<type>_resubmitted`, `submission_correction_created`, `submission_resubmitted`, `submission_pending_review`, and the type's `…_pending_review`. A replacement of a withdrawn one with no rejection behind it is audited as a submission | `<Type>Resubmitted`, or `<Type>Submitted` |
 | Open | A user who could decide it (§4.3 rules 1 to 5) | `pending_review`, not yet opened | none (C4-15) | none |
-| Approve | §4.3 | `pending_review`; §4.7 | §4.7 | `<Type>Approved` |
+| Approve | §4.3 | `pending_review`, opened; §4.7 | §4.7 | `<Type>Approved` |
 | Reject | §4.3 | `pending_review`; reason | `<type>_rejected`, `submission_rejected` | `<Type>Rejected` |
 | Withdraw | The submitter, in any role | `pending_review`, not opened | `submission_withdrawn` | `<Type>Withdrawn` |
 
 - **Open** is its own command; no query writes. It counts only for a user who could decide the item, so a PM looking at a CEO-only expense blocks nobody. On a row that is opened or final it answers with the content and writes nothing.
 - **The detail query** (`GetSubmission`) returns the content, within the read scope of §4.4, to the submitter; and to a reviewer when the row is final or opened, or when they could not decide it (§4.3: a PM and a CEO-only expense, or a timesheet whose hours or price they made). To a possible decider of a pending, unopened row it returns the summary and `openRequired: true`, without content, files included: they call open.
-- Approving needs an open first, because the `reviewToken` comes only with content (§4.7). Rejecting does not.
+- Approving needs an open first (`409 OPEN_REQUIRED`, §4.7). Rejecting does not.
 - A request for the state a row already has answers with the row and writes nothing: approve on `approved`, reject on `rejected` (the stored reason stands), withdraw on `withdrawn`, open on an opened row. Approve, reject or withdraw on any other final row is `409 ALREADY_DECIDED`. Withdraw on an opened row is `409 REVIEW_STARTED`.
 
 An issue: `open → acknowledged → in_progress → resolved → closed`.
@@ -581,7 +582,7 @@ Two flags show the reviewer both: `same_day_expenses` and `uncorrected_ceo_expen
 | `ends_after_removal` | timesheet | removed, and `ended_at > removed_at` | stored |
 | `ends_after_completion` | timesheet | `ended_at > completed_at` as read at creation (reopening clears it) | stored |
 | `under_one_minute` | timesheet | times less than 60 s apart | computed |
-| `overlap` | timesheet | another shift of this worker, on **any** job, that has a timesheet in any state, whose times intersect | computed, with the other timesheet's status. Inside the viewer's scope, its id too; outside, only `jobId`, times, status and manager |
+| `overlap` | timesheet | another shift of this worker, on **any** job, that has a timesheet in any state, whose times intersect | computed. Where the other shift has several timesheets, the latest by `submitted_at, submission_id` gives the status and id, here and in the review token. Inside the viewer's scope, its id too; outside, only `jobId`, times, status and manager |
 | `hours_differ` | timesheet | worked time **or break** differs from the shift's **first** timesheet, the one made at shift end; never compared with the same row | computed |
 | `manual_entry`, `pm_closed`, `offline` | timesheet and others | from the stored facts | computed |
 | `reviewer_involved` | timesheet | rule 5 facts name the viewer | computed per viewer |
@@ -607,16 +608,16 @@ The catalogue and register do not exist, so "active items only" cannot be checke
 | 4 | Scope (§4.3 rule 2). Then, if the row is already `approved`, answer with it and stop |
 | 5 | §4.3 rules 3 to 5 |
 | 6 | `rejected` or `withdrawn` is `409`; a `closed` job is `422`; no effects provider is `503 APPROVAL_UNAVAILABLE`, nothing written |
-| 7 | `reviewToken` computed again, under the locks; if it differs from the one sent, `409 CONTENT_CHANGED`. Then the inputs: for a timesheet, optional `billableSeconds` (1 to worked) with a reason when lower; for an expense with `receipt_missing`, `receiptOverrideReason` (`422 RECEIPT_REASON_REQUIRED`); giving one when a receipt has arrived, or none is needed (25.00 or less), is `400` |
+| 7 | An unopened row is `409 OPEN_REQUIRED`. `reviewToken` computed again, under the locks; if it differs from the one sent, `409 CONTENT_CHANGED`. Then the inputs: for a timesheet, optional `billableSeconds` (1 to worked) with a reason when lower; for an expense with `receipt_missing`, `receiptOverrideReason` (`422 RECEIPT_REASON_REQUIRED`); giving one when a receipt has arrived, or none is needed (25.00 or less), is `400` |
 | 8 | Write those inputs, while the header is still `pending_review` |
-| 9 | Header → `approved`, with `decided_by` = the actor, `decided_at`, `decided_xact` |
+| 9 | Header → `approved`, with `decided_by` = the actor and `decided_at`; the trigger sets `decided_xact` |
 | 10 | Call the effects port; it returns the records it made |
 | 11 | Audit: `<type>_approved`; `submission_approved` for a correction; `timesheet_billable_hours_adjusted`, `expense_receipt_override`, `expense_billable_approved` where they apply |
 | 12 | Event `<Type>Approved` |
 
 Any failure from 8 on rolls back all of it: no approved submission without its records, no record without its approval. The reviewer adjusts and decides in one command, so nobody approves another's unseen change.
 
-**The review token** (own). A digest (SHA-256), made by the server, of the ids of the arrived files and of every flag with its facts: for `overlap` and the expense flags, the other rows' ids and statuses. A reviewer's detail returns it; approval needs it, so nobody approves what they were not shown; rejection does not. **Limit:** a shift or an expense committed at the same instant as the approval can still be missed, because other rows are not locked.
+**The review token** (own). A digest (SHA-256), made by the server, of **the submission id, the viewer's user id**, the ids of the arrived files and every flag with its full facts, those outside the viewer's scope included (they are never shown): for `overlap` and the expense flags, the other rows' ids and statuses. So one item's token approves no other. A reviewer's detail returns it; approval needs it, so nobody approves what they were not shown; rejection does not. **Limit:** a shift or an expense committed at the same instant as the approval can still be missed, because other rows are not locked.
 
 **The port,** `review_centre.approvalEffects`, `{ humanOnly: true, roles: ['ceo','pm'] }`, exported with its types:
 
@@ -713,7 +714,7 @@ Phase 3's order, extended: acting user `NKU` → … → job → (worker profile
 |---|---|
 | Approve / approve; approve / reject | Submission lock: the second finds it decided |
 | Withdraw / open | Open first: `REVIEW_STARTED`. Withdraw first: open answers the withdrawn row and writes nothing |
-| Withdraw / approve | The first wins |
+| Withdraw / reject | The first wins. Approval needs an opened row, which cannot be withdrawn |
 | The same item sent twice | The worker's own user lock serialises them |
 | Two corrections of one rejection | Predecessor lock and `submissions_correction_key` |
 | Closure / intake or correction | Job lock: it is counted, or refused |
@@ -733,7 +734,7 @@ Phase 3's order, extended: acting user `NKU` → … → job → (worker profile
 
 - **Declare, then upload.** The submission or issue names its files (id, purpose, type, size). It is accepted without their bytes, so a failed upload never holds back the record (REPORT, Offline Reliability).
 - **Upload** by signed URL to `<company_id>/incoming/<file_id>`, asked by the submitter only, while the submission is `pending_review` or the issue is not `closed`.
-- **Confirm** works outside any unit first: after a permission read, it copies the incoming object to a new final key and reads **the copy**. Its real size and leading bytes must match what was declared; otherwise it is deleted and the confirm refused. Then one unit takes the locks of §4.12, checks the state again and sets `storage_key` and `uploaded_at`; if it refuses, or another confirm won, the copy is deleted. An upload URL that is still valid can therefore never change a confirmed file. The **incoming object is deleted** after a confirm and after a refusal. A confirm that finds it gone reads the row again, and answers it if it has arrived. A URL used again after that leaves an object that no row names (§6.5).
+- **Confirm** works outside any unit first: after a permission read, it copies the incoming object to a new final key and reads **the copy**. Its real size and leading bytes must match what was declared; otherwise it is deleted and the confirm refused. Then one unit takes the locks of §4.12, checks the state again and sets `storage_key` and `uploaded_at`; if it refuses, or another confirm won, the copy is deleted. An upload URL that is still valid can therefore never change a confirmed file. **Deleting the incoming object:** after a confirm, only once the unit has **committed**; after a refusal, only a final one (`UPLOAD_MISMATCH`, `UPLOAD_CLOSED`, `JOB_NOT_OPEN`). Never after a lock timeout, a `5xx` or a rollback, because the phone sends the confirm again. A failed delete does not fail the confirm; the Phase 9 clean-up takes it. A confirm that finds it gone reads the row again, and answers it if it has arrived. A URL used again after that leaves an object that no row names (§6.5).
 - A file not confirmed when the decision is made stays absent for good: the content is frozen. A missing receipt is then `receipt_missing` and needs the override reason.
 - **A file id already in use** (by any row of the company, other than in an exact repeat of the same item) is `409 FILE_ID_IN_USE`. The insert uses `ON CONFLICT DO NOTHING`; a short count refuses and rolls back the unit, so no `23505` reaches the caller.
 - **Carry forward.** A correction may name an arrived file of the submission it corrects; a new row shares the stored object.
@@ -775,7 +776,7 @@ A new row answers `201`; a repeat answers `200`.
 |---|---|---|---|---|---|
 | UC4-06 | Withdraw | Any of the three; own | job `S`, submission `NKU` | Own, else `404`; `withdrawn` answers; other final, `409 ALREADY_DECIDED`; opened, `409 REVIEW_STARTED` | `status`, `withdrawn_at` |
 | UC4-07 | Open | `ceo`, `pm` | job `S`, submission `NKU` | Scope; opened or final answers with no write; rules 3 to 5 | `opened_at`, `opened_by` |
-| UC4-08 | Approve | `ceo`, `pm` | job `S`, submission `NKU` | §4.7 steps 1 to 7; `billableSeconds` in 1 to worked (`422 BILLABLE_OUT_OF_RANGE`), a reason exactly when lower (`422 REASON_REQUIRED` if missing, `400` if given when not lower) | §4.7 steps 8 to 12 |
+| UC4-08 | Approve | `ceo`, `pm` | job `S`, submission `NKU` | §4.7 steps 1 to 7 (`409 OPEN_REQUIRED`, `409 CONTENT_CHANGED`); `billableSeconds` in 1 to worked (`422 BILLABLE_OUT_OF_RANGE`), a reason exactly when lower (`422 REASON_REQUIRED` if missing, `400` if given when not lower) | §4.7 steps 8 to 12 |
 | UC4-09 | Reject | `ceo`, `pm` | job `S`, submission `NKU` | Scope; `rejected` answers; rules 3 to 5; `approved` or `withdrawn`, `409 ALREADY_DECIDED`; job open | `rejections`, `status`, `decided_*` |
 
 A type in the path that is not the row's type is `404`. A repeat of UC4-08 answers with the stored row whatever inputs it carries.
@@ -996,6 +997,8 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 
 **Seams.** The app registers the real tenant, identity, Operational and Review Centre modules. For approval, `createReviewCentreModule({ requireApprovalEffects: true })` and a test-owned module that `bind`s a fake effects port, so the platform wrapper runs. The fake records what it receives, calls `readApprovalForEffects`, answers by default with the records §4.7 requires, can write to a test table, answer short, and throw. A `usageCatalogue` fake is a factory option. A `FileStorage` fake is the `fileStorage` option of `createApiApp` (§6.5); the local adapter has its own rows. Files import a module's `index.ts` only.
 
+**Approvals** open the item first and carry a fresh token, unless the row says otherwise. **Seeding:** a submission seeded as the owner needs its header and child rows in one transaction, because the insert triggers stop the owner too.
+
 **Users.** Companies A and B. In A: CEOs C1 and C2, PMs P1 and P2, workers W1 and W2. P1 manages job J1, P2 job J2. **Markers:** rates such as `7391.17` and marker strings in every free text.
 
 ### 9.2 Storage and schema (part 4.0 and schema rows)
@@ -1060,15 +1063,15 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-40 | W1 made CEO, then PM, decides their own item; owner `UPDATE` of `decided_by` = submitter (`INV4-01`) | `403 OWN_SUBMISSION`; `_self_decision_check` |
 | G4-41 | P1 approves a CEO-only expense; rejects it | `403 CEO_REQUIRED` |
 | G4-42 | A separate timesheet for each step. P1 opens, approves and rejects one that P1 hand-entered, closed, priced by override, or whose override P1 removed; C1 approves such a one; a new manager P2 with no part approves another; P1, still managing J1, approves a correction of a hand-entered one and of an override-removed one | `403 SEPARATION_OF_DUTIES` each, the row not opened and the worker still able to withdraw; succeeds; succeeds; refused both |
-| G4-43 | P1 set an override for W2 on J1; W1's shift on J1 is priced at the base rate | P1 approves W1's |
+| G4-43 | C1 sets W1's base rate, is then made PM and manages J1; W1's shift on J1 is priced at that rate | C1, now a PM, approves |
 | G4-44 | Approve twice; twice at once; with other inputs the second time; a PM barred by rule 5 repeats an approval C1 gave (Gate 3) | One fake call; `200`, the stored row |
-| G4-45 | Approve against reject; withdraw against open; withdraw against approve; both orders | One wins; `409 ALREADY_DECIDED` or `REVIEW_STARTED`; open after withdrawal writes nothing |
+| G4-45 | Approve against reject; withdraw against open; withdraw against reject; both orders | One wins; `409 ALREADY_DECIDED` or `REVIEW_STARTED`; open after withdrawal writes nothing |
 | G4-46 | Reject with no reason, 9 characters, spaces (Inv 9) | `400`; `_reason_check` |
 | G4-47 | Change or re-decide a rejected, approved or withdrawn row by every command (Inv 10, 11) | `409`, or the stored row; S |
 | G4-48 | Billable above worked, zero, lower without reason, a reason when equal | `422`, `400`, `422 REASON_REQUIRED`, `400`; a good lower value gives the new gross and both audit values |
 | G4-49 | Approve a 25.00 expense without receipt; 25.01 without and with a reason; with an arrived receipt, giving a reason | Approved; `422 RECEIPT_REASON_REQUIRED`; approved and audited; `400` |
 | G4-50 | Report with a QA observation and two lines: approve; reject (Inv 12) | One status; the fake gets all lines or none is made |
-| G4-51 | A possible decider reads a pending unopened item and asks for its file; P1 reads a CEO-only expense; the submitter reads their own | `openRequired`, no content, `409 OPEN_REQUIRED`; content; content |
+| G4-51 | A possible decider reads a pending unopened item, asks for its file and approves it; P1 reads a CEO-only expense; the submitter reads their own | `openRequired`, no content, `409 OPEN_REQUIRED` twice; content; content |
 | G4-52 | Two corrections of one rejection at once, two devices (`INV4-03`) | One; `409` for the other. A withdrawn correction does not block |
 | G4-53 | A correction with no reference, an older one, another user's, a pending row; a timesheet correction while one is live | §6.4 codes |
 | G4-54 | Correct a timesheet after a rate change, with more time than the shift | The old price copied; `hours_differ`; no rate resolved |
@@ -1082,7 +1085,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-62 | Send `status`, `decidedBy`, `approvedBy`, `requiresCeo`, `rate` in any body | `400` |
 | G4-73 | Read a 30 s shift and overlapping shifts for review; approve after a later rate change | `under_one_minute`, `overlap`; P1 sees of P2's job only id, times and manager; the fake gets the frozen rate |
 | G4-74 | Confirm an upload after a decision or withdrawal; **L**: decide between the copy and the lock | `422 UPLOAD_CLOSED`; the copy deleted |
-| G4-75 | **L**: between the review read and the approval, a file arrives; an overlapping shift ends; the other timesheet is approved; another expense arrives on the job. Then approve with a fresh token; with none; with a made-up one | `409 CONTENT_CHANGED` each, S; approved; `400`; `409` |
+| G4-75 | **L**: between the review read and the approval, a file arrives; an overlapping shift ends; the other timesheet is approved; another expense of W1 with the same date arrives. Then approve with a fresh token; with none; with a made-up one; with the token of another item that has no files or flags, or of another viewer | `409 CONTENT_CHANGED` each, S; approved; `400`; `409`; `409` |
 | G4-77 | P1 removes W1's assignment that carried P1's override; W1 is assigned again with none; P1 opens, approves and rejects the later timesheet | `403 SEPARATION_OF_DUTIES` |
 | G4-78 | A £600 expense rejected, then £400 sent afresh the same day; another day; withdrawn instead of rejected; with a counting correction | `same_day_expenses` with status and `requiresCeo`; `uncorrected_ceo_expense`; the same; gone |
 | G4-79 | The fake answers `[]`, for a timesheet, an expense, a billable expense with only an `expense_entry`, a report with two lines and one record; a report with no lines | `500`, everything rolled back, four times; approved |
@@ -1134,12 +1137,12 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 
 | Requirement | Tests |
 |---|---|
-| Roadmap gate 1: invariants 8, 9, 10, 11, 12 | 07, 33; 46; 08, 47; 08, 47; 50 |
+| Roadmap gate 1: invariants 8, 9, 10, 11, 12 | 07, 33; 46, 80; 08, 47, 80; 08, 47, 80; 50 |
 | Invariants 15, 16, 17, 19 | 10, 18; 10, 18; 14, 19; 25 |
 | Invariants 29, 30 | 63, 64; 67 |
 | Gate 2, 3, 4 | 38, 39; 44; 63, 64 |
 | Invariants 24, 26 | 10, 30, 60; 58 |
-| `INV4-01` to `06` | 40; 14; 52; 35, 36; 08; 37 |
+| `INV4-01` to `06` | 40; 14; 52; 35, 36, 79; 08, 80; 37 |
 | Lock pairs of §4.12 | 45 (the first three); 14, 23; 52; 64; 65; 39; 69; 74; 72 |
 | Audit, events | 61 |
 
@@ -1248,7 +1251,7 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 
 | ID | Question | Recommendation (in the text) | Other answer, and what changes |
 |---|---|---|---|
-| OQ4-01 | A PM can type in a shift, close one, or set a special rate. May the same PM then approve that timesheet? | No; the CEO approves it. The CEO may approve anything but their own (§4.3 rule 5, C4-20) | Allow and flag only: rule 5 goes. Or bar the CEO too: rule 5 loses the CEO's exemption |
+| OQ4-01 | A PM can type in a shift, close one, or set a special rate. May the same PM then decide on that timesheet? | No: they cannot open, approve or reject it; the CEO does. The CEO may decide anything but their own (§4.3 rule 5, C4-20) | Allow and flag only: rule 5 goes. Or bar the CEO too: rule 5 loses the CEO's exemption |
 | OQ4-06 | A worker is taken off a job while it is open. May they still send a cost or a problem? (C4-09) | Yes. The reviewer sees the flag, the time on the phone and the time of removal | Refuse unless assigned when captured: `wasAssigned` returns and a wrong phone clock can lose a real cost |
 | OQ4-07 | Closing or cancelling a job ends the chance to correct rejected hours and costs, and to replace a withdrawn timesheet, report or expense | Show the list first; the person confirms | Block until corrected, or no warning |
 | OQ4-09 | A worker corrects a rejected timesheet. May they claim more time, or a shorter break, than the shift recorded? (C4-06) | Yes, flagged; the reviewer decides | Cap at the shift: `400` above it, and a wrong end time can never be put right |
@@ -1289,7 +1292,7 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 |---|---|---|
 | **1.** A project manager typed in a worker's hours (or ended the shift for them, or set a special pay rate). May that same manager decide on the hours? (OQ4-01) | **No. They can neither approve nor reject them; you do.** Otherwise one person can create hours, price them and put them into payroll with nobody else looking. You can decide anything except your own work. The cost: more lands on your desk, every time for jobs where the manager set a special rate | Let the manager decide, with a warning on screen: quicker, but no second pair of eyes |
 | **2.** You take a worker off a job that is still running. Their phone then sends a cost or a problem from that job. Accept it? (OQ4-06) | **Yes.** It is shown with a warning and the time they were removed, and you or the manager decide. Phone clocks are often wrong, so we do not guess from them | Refuse it: the worker may be out of pocket for money really spent |
-| **3.** When you close or cancel a job, hours or costs that were rejected or withdrawn and never sent again are lost for good. What should happen? (OQ4-07) Also: whatever is still on a phone at that moment (a cost, a report, a problem, even a whole shift), or on the phone of someone since deactivated, can never be recorded, and no list can show it. A job with such losses can be cancelled only by you, not by a manager | **Show you the list first; you confirm** | Block until they are sent again (one silent worker holds the job open), or close without warning |
+| **3.** When you close or cancel a job, hours or costs that were rejected or withdrawn and never sent again are lost for good. What should happen? (OQ4-07) Also: whatever is still on a phone at that moment (a cost, a report, a problem, even a whole shift), or on the phone of someone since deactivated, can never be recorded, and no list can show it. A job with such losses can be cancelled only by you, not by a manager (the same question as OQ3-35 in Phase 3) | **Show you the list first; you confirm** | Block until they are sent again (one silent worker holds the job open), or close without warning |
 | **4.** A worker pays for something in another currency. (OQ4-11) | **Accept it; only you can approve it.** How it adds into totals is decided when the money records are built | Refuse anything but pounds until currency conversion exists |
 | **5.** Photos from a phone can carry the place they were taken. (OQ4-17) | **Keep the photo as sent; it is evidence.** Only the sender, the job's manager and you can see it | Remove that data on upload: more work to build, and the proof of place is lost |
 | **6.** A worker fixes rejected hours. May they claim more time, or a shorter break, than the clock recorded? (OQ4-09) | **Yes, with a warning to whoever checks it.** A forgotten or wrong clock-out has to be put right somehow | Never more than the clock recorded: a wrong time can then not be fixed |
