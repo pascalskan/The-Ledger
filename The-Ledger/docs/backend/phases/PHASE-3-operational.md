@@ -160,6 +160,145 @@ Nothing here is settled silently. Each row names the recommendation's question.
 
 ---
 
+## 3. DATA MODEL
+
+### 3.1 Conventions
+
+1. One schema, `operational`. Phase 0 §3.1 and Phase 1 §3.1 apply: `uuid` keys, `timestamptz`, explicit constraint names, no hard deletes (no runtime role has `DELETE` or `TRUNCATE`, and triggers refuse both).
+2. **Every table has `company_id uuid NOT NULL`**, with the foreign key to `tenant.companies` added by custom migration.
+3. **Every reference between tables is a composite key that includes `company_id`**, so a row can never name another company's row. Each referenced table has `UNIQUE (company_id, <id>)`. Every read uses `tenantWhere`; another company's id answers exactly as an unknown id (`404`).
+4. **Staff are referred to by `(company_id, user_id)`** to `identity.users` `[Phase 2]`. `worker_id` and `pm_id` in domain language are the user id. No table holds a staff name or address `[OQ2-27]`.
+5. Text rule of Phase 1 §3.1.9. Multi-line fields (`description`, `notes`, `access_notes`, reasons) also allow a line feed.
+6. "Immutable" below is enforced by the column grant and a trigger. `company_id`, primary keys, `created_at` and `created_by` are immutable in every table and are not repeated. Mutable tables carry `updated_at`.
+
+### 3.2 T3-1 `operational.clients`
+
+| Column | Type | Null | Rules |
+|---|---|---|---|
+| `client_id` | `uuid` | no | PK |
+| `name` | `text` | no | 1–200. May be a person's name |
+| `status` | `text` | no | `active` \| `inactive`; default `active` |
+| `email`, `phone`, `billing_address` | `text` | yes | Personal data possible |
+| `payment_terms_days` | `integer` | yes | 0–365. Commercial: CEO and PM only |
+| `created_by`, `created_at` | | no | |
+
+Index `(company_id, status, name, client_id)`. No portal flag: Phase 6a owns portal accounts, and a flag here would be a second source of truth (SITE_DOMAIN lists one).
+
+### 3.3 T3-2 `operational.sites` and T3-3 `operational.site_contacts`
+
+`sites`:
+
+| Column | Type | Null | Rules |
+|---|---|---|---|
+| `site_id` | `uuid` | no | PK; also `UNIQUE (company_id, site_id, client_id)` |
+| `client_id` | `uuid` | no | FK `(company_id, client_id)`. **Immutable** (SITE_DOMAIN constraint 1; invariant 14) |
+| `name` | `text` | no | 1–200 |
+| `address_street`, `address_city`, `address_postcode`, `address_country` | `text` | no | Country is ISO 3166 alpha-2 |
+| `site_type` | `text` | no | The ten codes of SITE_DOMAIN, Site Types |
+| `status` | `text` | no | `active` \| `inactive` \| `archived` |
+| `assigned_pm_id` | `uuid` | yes | User reference |
+| `access_notes` | `text` | yes | ≤ 4000. Sensitive: never in audit values, events or logs |
+| `latitude`, `longitude` | `double precision` | yes | Both or neither; in range (OQ3-23) |
+| `archived_at`, `archived_by` | | yes | Set together, only with `archived` |
+
+An archived row refuses every update (invariant 31). Indexes `(company_id, client_id)`, `(company_id, assigned_pm_id)`.
+
+`site_contacts` (D-03): `contact_id` PK; `site_id` (immutable, FK); `kind` (`site` \| `emergency`); `name` (1–200); `role`, `phone`, `email` (nullable); `removed_at`, `removed_by` (nullable, set once). All personal data.
+
+### 3.4 T3-4 `operational.worker_profiles` and T3-5 `operational.pm_profiles`
+
+| Table | Columns | Key |
+|---|---|---|
+| `worker_profiles` | `user_id`; `classification` `NOT NULL`, `employee` \| `contractor` (invariant 21); `profile_label` (nullable, ≤ 50, **not authorisation**, D-02) | PK `(company_id, user_id)`; FK to `identity.users` |
+| `pm_profiles` | `user_id`; `profile_label` | Same (OQ3-21) |
+
+No name, phone, address or status column (OQ3-22). There is no `subcontractor` value (invariant 22).
+
+### 3.5 T3-6 `operational.worker_rates` and T3-7 `operational.assignment_rates`
+
+**The only two tables that hold money.** Both are append-only: no `UPDATE` at all.
+
+| Table | Columns |
+|---|---|
+| `worker_rates` | `rate_id` PK; `worker_id` (FK to the profile); `rate numeric(10,2)` > 0; `rate_currency` = `GBP` (OQ3-27); `set_by`; `set_at` |
+| `assignment_rates` | `assignment_rate_id` PK; `assignment_id` (FK); `rate numeric(10,2)` > 0 or `NULL` (override removed); `rate_currency`; `set_by`; `set_at` |
+
+The rate at a moment is the newest row with `set_at` ≤ that moment. Rate resolution (TIMESHEET_DOMAIN, Rate Model): the assignment's rate if one is in force, else the profile's base rate, with `rate_source` `job_assignment_override` or `worker_profile`. If a device time is earlier than the first base-rate row, the first row applies. A profile is created together with its first rate (one transaction), so a rate always exists (OQ3-03). Indexes `(company_id, worker_id, set_at)`, `(company_id, assignment_id, set_at)`.
+
+### 3.6 T3-8 `operational.jobs`
+
+| Column | Type | Null | Rules |
+|---|---|---|---|
+| `job_id` | `uuid` | no | PK |
+| `client_id`, `site_id` | `uuid` | no | FK `(company_id, site_id, client_id)` to `sites`, so the client is always the site's (invariant 13). **Immutable** |
+| `title` | `text` | no | 1–200 |
+| `description` | `text` | yes | ≤ 4000 |
+| `status` | `text` | no | `draft`, `scheduled`, `active`, `pending_closure`, `closed`, `cancelled` |
+| `assigned_pm_id` | `uuid` | no | User reference |
+| `scheduled_date` | `date` | no | OQ3-11 |
+| `scheduled_end_date` | `date` | yes | `>= scheduled_date` |
+| `completed_at` | `timestamptz` | yes | Non-null exactly in `pending_closure` and `closed` (OQ3-10) |
+| `closed_at`, `closed_by` | | yes | Set together, exactly in `closed` |
+| `closure_notes` | `text` | yes | Only in `closed` |
+| `cancelled_at`, `cancelled_by` | | yes | Set together, exactly in `cancelled` |
+| `cancellation_reason` | `text` | yes | Required when cancelled from `active` |
+
+A trigger allows only the status changes of §4.2 and freezes every column of a `closed` or `cancelled` job. Indexes `(company_id, assigned_pm_id, status)`, `(company_id, site_id, status)`, `(company_id, status, scheduled_date, job_id)`.
+
+No revenue, cost, estimate or margin column (Approval Doctrine).
+
+### 3.7 T3-9 `operational.job_assignments`
+
+`assignment_id` PK; `job_id`, `worker_id` (FKs; immutable); `assigned_by`, `assigned_at`; `removed_by`, `removed_at` (set once, together). Partial unique `(company_id, job_id, worker_id) WHERE removed_at IS NULL`. Also `UNIQUE (company_id, assignment_id, job_id, worker_id)` for shifts. Index `(company_id, worker_id) WHERE removed_at IS NULL`. Rows are history: a removal and re-adding make two rows.
+
+### 3.8 T3-10 `operational.shifts`
+
+| Column | Type | Null | Rules |
+|---|---|---|---|
+| `shift_id` | `uuid` | no | **Made by the client.** PK is `(company_id, shift_id)` |
+| `assignment_id`, `job_id`, `worker_id` | `uuid` | no | One composite FK to `job_assignments`, so no shift exists without an assignment (TIMESHEET constraint 4). Immutable |
+| `status` | `text` | no | `in_progress` \| `ended` (OQ3-15) |
+| `started_at` | `timestamptz` | no | Device time (OQ3-17). Immutable |
+| `ended_at` | `timestamptz` | yes | Null exactly when `in_progress`; `> started_at` |
+| `break_minutes` | `integer` | no | Default 0; ≥ 0 and less than the duration, so hours are positive (TIMESHEET constraint 2) |
+| `notes` | `text` | yes | Entered at end |
+| `device_id` | `text` | yes | 1–100 |
+| `offline_queued` | `boolean` | no | Set if either action was queued |
+| `start_received_at` | `timestamptz` | no | Server clock. Immutable |
+| `end_received_at` | `timestamptz` | yes | Server clock |
+| `pm_closed` | `boolean` | no | Default false |
+| `pm_closed_by`, `pm_close_reason` | | yes | Present exactly when `pm_closed` |
+| `recorded_by` | `uuid` | no | The worker, or the PM or CEO who entered it by hand |
+
+**Partial unique `(company_id, worker_id) WHERE status = 'in_progress'`** (invariant 18). An `ended` row refuses every update. Indexes `(company_id, job_id, status)`, `(company_id, worker_id, started_at)`.
+
+A shift under one minute is stored; the warning is Phase 4's (TIMESHEET, Minimum Shift Duration).
+
+### 3.9 T3-11 `job_milestones` and T3-12 `job_deliverables` (D-08, OQ3-25)
+
+| Table | Columns |
+|---|---|
+| `job_milestones` | `milestone_id` PK; `job_id` (FK, immutable); `title`; `description`; `status` `upcoming` \| `in_progress` \| `completed` \| `delayed`; `target_date`; `completed_date`; `removed_at`, `removed_by` |
+| `job_deliverables` | `deliverable_id` PK; `job_id`; `title`; `description`; `status` `pending` \| `submitted` \| `approved`; `issued_date`; `removed_at`, `removed_by` |
+
+Both may be shown to a client later, so neither is for internal notes.
+
+### 3.10 Grants
+
+`ledger_app` only: `SELECT`, column-level `INSERT`, and `UPDATE` of the mutable columns named above; no `UPDATE` on either rate table. `ledger_worker` and `ledger_runtime` get **nothing** in `operational`: this phase has no subscriber. A later phase that needs a read adds its own narrow grant, and never on the rate tables.
+
+### 3.11 Where personal data sits
+
+| Person | Columns | Erasure (OQ3-06) |
+|---|---|---|
+| Client (may be a person) | `clients.name`, `email`, `phone`, `billing_address`; `sites.name`, address, coordinates, `access_notes` | Overwritten in place; ids and history stay |
+| Site and emergency contacts | `site_contacts.name`, `role`, `phone`, `email` | Same |
+| Staff | **No name, address or phone in this module** `[OQ2-27]` | Identity's job |
+
+Free text (titles, descriptions, notes, reasons) can name anyone. It is not guaranteed erasable by rule; the erasure command must be able to overwrite it.
+
+---
+
 ## 12. OPEN QUESTIONS
 
 "Owner" is a business choice. "PM" is technical.
