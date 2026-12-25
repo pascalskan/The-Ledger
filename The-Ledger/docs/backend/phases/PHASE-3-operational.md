@@ -79,7 +79,7 @@ Phase 4 needs 3.1 to 3.3. Only Phase 6a needs 3.4.
 | **Start-up refuses a port that is required with no provider, or provided with no requirer** (`registry/build-registries.ts`) | A port to or from Phase 4 cannot be registered in Phase 3 (§4.9, OQ3-30) |
 | Pagination helper | Every list |
 
-The obligations of Phase 0 §4.10 that apply to every phase apply here; §9.13 maps each to a test.
+The obligations of Phase 0 §4.10 that apply to every phase apply here; §9.14 maps each to a test.
 
 **Phase 1 (tenant).**
 
@@ -118,6 +118,7 @@ The obligations of Phase 0 §4.10 that apply to every phase apply here; §9.13 m
 | 4 | A rejected timesheet is corrected on a **new timesheet submission** (hours, break, notes: TIMESHEET_DOMAIN, Correction and Resubmission). The shift stays as recorded |
 | 4 | Call `lockAndConfirm(uow, ['ceo'])` before `lockForClosure` (a port implementation cannot call another port), and count pending submissions **after** it, never before |
 | 4 | Wire the three ports, require them, and prove no placeholder remains (§4.9). **Part 3.3 is not for real work before this** |
+| 4 | Show the reviewer that a shift starts before its assignment (`startedAt` before `assignedAt`, §4.6) |
 | 4a | A `ShiftStarted` subscriber reads the shift's present state: events have no ordering guarantee (Phase 0 §4.5) |
 | 6a | Clients see a *summary* description (CLIENT_PORTAL_DOMAIN, Job Visibility); this phase has one `description` |
 | 6a | Crew are shown with a "role" such as "Cleaning Operative": not the classification, and `profile_label` is only a free label |
@@ -239,7 +240,7 @@ No name, phone, address or status column (OQ3-22). There is no `subcontractor` v
 | `worker_rates` | `rate_id` PK; `worker_id` (FK to the profile); `rate numeric(10,2)` > 0; `rate_currency` = `GBP` (OQ3-27); `set_by`; `set_at`; `seq bigint` identity |
 | `assignment_rates` | `assignment_rate_id` PK; `assignment_id` (FK); `rate numeric(10,2)` > 0 or `NULL` (override removed); `rate_currency`; `set_by`; `set_at`; `seq bigint` identity |
 
-`set_at` is `clock_timestamp()`, taken after the worker lock (§4.10), so the order of rows is the order of the writes. The rate at a moment is the newest row with `set_at` ≤ that moment, **newest meaning by `set_at`, then by `seq`** where two are equal. Rate resolution (TIMESHEET_DOMAIN, Rate Model): the assignment's rate if one is in force, else the profile's base rate, with `rate_source` `job_assignment_override` or `worker_profile`. If a device time is earlier than the first base-rate row, the first row applies. A profile is created together with its first rate (one transaction), so a rate always exists (OQ3-03). A request to set the rate already in force writes no row. Indexes `(company_id, worker_id, set_at)`, `(company_id, assignment_id, set_at)`.
+`set_at` is `clock_timestamp()`, taken after the worker lock (§4.10; for a new profile, after its insert), so the order of rows is the order of the writes. The rate at a moment is the newest row with `set_at` ≤ that moment, **newest meaning by `set_at`, then by `seq`** where two are equal. Rate resolution (TIMESHEET_DOMAIN, Rate Model): the assignment's rate if one is in force, else the profile's base rate, with `rate_source` `job_assignment_override` or `worker_profile`. If a device time is earlier than the first base-rate row, the first row applies. A profile is created together with its first rate (one transaction), so a rate always exists (OQ3-03). A request to set the rate already in force writes no row. Indexes `(company_id, worker_id, set_at)`, `(company_id, assignment_id, set_at)`.
 
 ### 3.6 T3-8 `operational.jobs`
 
@@ -491,6 +492,8 @@ Worker shift commands do not use the job row above (§4.6).
 3. The job is `closed` or `cancelled`: `422 JOB_NOT_OPEN` (invariant 28, OQ3-04).
 4. No assignment qualifies (next table): `422 NOT_ASSIGNED`.
 5. The job's status and the times: a start needs `scheduled` or `active`, or `pending_closure` with `started_at` before `completed_at`; otherwise (`draft` included) `422 JOB_NOT_OPEN`.
+
+**The PM's commands** (close, hand entry) keep the job scope of §4.3. A hand entry then applies checks 3 to 5.
 
 **Which assignment a shift belongs to.** One rule, with no time allowance:
 
@@ -1053,7 +1056,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 |---|---|---|
 | G3-52 | A time 6 minutes ahead; end before start; break ≥ duration; a record a month old | Refused, refused, refused; accepted |
 | G3-53 | Every row of §4.6's replay table | As written; S where nothing is written |
-| G3-54 | Replay a saved start or completed record after the job was closed, the worker removed, the clock window passed | The stored shift, `200` |
+| G3-54 | Replay a saved start or completed record after the job was closed and the worker removed | The stored shift, `200` |
 | G3-55 | A queued finished shift while a newer one is open | Accepted as `ended` |
 | G3-56 | Completed record for the open shift | Ends it once; port called once |
 | G3-57 | First start, completed record and hand entry on a `scheduled` job; on `draft` | `active`, `job_activated`, `JobActivated` once; refused |
@@ -1068,7 +1071,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-61 | Each create of §4.11 sent twice, then twice at once | One row, one audit set, one event; `201` then `200` |
 | G3-62 | Repeat after another user edited the row | `200`, current row |
 | G3-63 | Same id, in scope, other creator or other parent | `409 ID_IN_USE`, no row data |
-| G3-64 | Repeat after the creator lost scope; another PM's id outside the sender's scope | `404` |
+| G3-64 | Repeat after the creator lost scope; another PM's id outside the sender's scope | `404` (a job's creator: `200` with `{jobId}`, §4.11) |
 | G3-65 | The same rate, status, assignment again | Nothing written |
 | G3-82 | P1 creates a client with no site, then repeats the request, edits and reads it; P2 does the same with its id | P1: `200`; P2: `404`, unless a site in P2's scope makes it theirs |
 
