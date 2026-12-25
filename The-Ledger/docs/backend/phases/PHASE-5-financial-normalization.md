@@ -376,19 +376,20 @@ Names as Phase 4a §3.10 (`<table>_pkey`, `_company_id_fkey`, `_<column>_fkey`, 
 
 ### 3.10 Indexes and sort keys
 
-| List or look-up | Sort | Index (all start `company_id`) |
+| List or look-up | Sort, and direction | Index (all start `company_id`) |
 |---|---|---|
-| Records: all; of a job; of a worker | `approved_at, record_id`, newest first | `(approved_at, record_id)`; with `job_id` or `worker_id` first. `type` and `status` are filtered |
+| Records: all; of a job; of a worker; of a payroll row | `approved_at, record_id`, newest first | `(approved_at, record_id)`; with `job_id` or `worker_id` first; `payroll_record_entries (payroll_record_id)`. `type` and `status` are filtered |
 | Job totals | — | the job index; corrections by `(record_id, sequence)` |
-| Corrections of a record | `sequence` | the unique key |
-| Requests: by status; of a record | `requested_at, request_id` | `(status, requested_at, request_id)`; `(record_id, requested_at, request_id)` |
-| Entries not yet exported | `work_date, record_id` | `timesheet_entries (work_date, record_id)`; the entries' primary key |
-| Corrections after export | `worker_id, work_date, record_id` | `payroll_record_entries` with its row's `worker_id`; `(record_id, sequence)` |
-| Stock corrections not applied | `approved_at, correction_id` | `correction_records (approved_at, correction_id)` |
-| Exports; rows of an export; entries of a row | `created_at, export_id` | `(created_at, export_id)`; the unique key of `payroll_records`; `payroll_record_entries (payroll_record_id)` |
-| Usage not applied | `approved_at, record_id` | the records index |
+| Corrections of a record | `sequence`, ascending | the unique key |
+| Requests: by status; of a record | `requested_at, request_id`, oldest first | `(status, requested_at, request_id)`; `(record_id, requested_at, request_id)` |
+| Entries not yet exported | `work_date, record_id`, oldest first | `timesheet_entries (work_date, record_id)`; the entries' primary key |
+| Corrections after export | `worker_id, work_date, record_id`, ascending | none of its own: driven from `correction_records`, joined by primary key, then sorted |
+| Exports | `created_at, export_id`, newest first | `(created_at, export_id)` |
+| Rows of an export | `worker_id, classification`, ascending | the unique key of `payroll_records` |
+| Usage not applied | `approved_at, record_id`, newest first | the records index |
+| Stock corrections not applied | `approved_at, correction_id`, newest first | `correction_records (approved_at, correction_id)` |
 
-A PM's lists take the job ids of `listManagedJobIds`.
+A PM's lists take the job ids of `listManagedJobIds`. The list of entries not yet exported checks every timesheet entry up to the date against the entries' key, so its cost grows with all entries ever made: accepted for v1.
 
 ### 3.11 Personal data and erasure
 
@@ -543,7 +544,7 @@ A line may be corrected alone (for example voided: not to be recharged after all
 
 **Alerts** for a correction are 4a §4.16's.
 
-**Usage never applied.** A dead letter leaves a count wrong. **Nothing starts this check by itself:** the worker logs `ERROR` (Phase 0), Phase 9 is to run it on a schedule (§1.5, OQ5-20), and until then somebody must open it. The CEO's query takes mutations, usage records and **every correction record, those with `stock: null` included** (4a reports one if a movement exists for it), with `approved_at < clock_timestamp() − 15 min`, builds their payloads, calls `findUnappliedUsage` (at most 200 of each kind a call), and returns the ids reported, paginated. It runs in the API (`ledger_app`): the worker cannot read `financial`. Nobody patches a level by hand (Phase 4a §4.7).
+**Usage never applied.** A dead letter leaves a count wrong. **Nothing starts this check by itself:** the worker logs `ERROR` (Phase 0), Phase 9 is to run it on a schedule (§1.5, OQ5-20), and until then somebody must open it. The CEO's query takes mutations, usage records and **every correction record, those with `stock: null` included** (4a reports one if a movement exists for it), with `approved_at < clock_timestamp() − 15 min`, builds their payloads, calls `findUnappliedUsage`, and returns the ids reported, paged as §6.5 (so never more than its 200 a call). It runs in the API (`ledger_app`): the worker cannot read `financial`. Nobody patches a level by hand (Phase 4a §4.7).
 
 ### 4.9 Payroll
 
@@ -561,7 +562,7 @@ A line may be corrected alone (for example voided: not to be recharged after all
 
 **Names and titles** for the file are read in chunks of 200 ids: `getJobContexts` refuses more (Phase 3 §4.9). `getDisplayNames` states no limit and is read the same way. A page of any list holds at most 200 rows, so at most 200 jobs; it may name more than 200 people (a record row names a worker and an approver), and those are read in chunks too.
 
-**The file.** One per class: UTF-8, comma, one header, one row per payroll record, no total row (own: it breaks imports).
+**The file.** One per class: UTF-8, comma, one header, one row per payroll record in `worker_id` order, no total row (own: it breaks imports).
 
 | Export ID, Period Start, Period End, Classification, Worker ID, Worker Name, Total Hours, Billable Hours, Labour Cost (GBP), Timesheet Count, Jobs, Earliest Work Date, Generated At |
 |---|
@@ -729,7 +730,28 @@ No statement count grows with the number of rows in a page; job titles are read 
 
 One namespace, `/api/v1/financial` (API_ARCHITECTURE). Platform token and tenant check as built. No portal, public or worker route.
 
-**Rules for every route** are Phase 3 §6's: UUID path parameters, strict schemas, the role refused before any row is read, `404` outside scope, `201` and `200`, no `DELETE`, a strict output schema for the route and role (the CSV route excepted). Money and quantities are decimal strings.
+**Rules for every route** are Phase 3 §6's: UUID path parameters, strict schemas, the role refused before any row is read, `404` outside scope, `201` and `200`, no `DELETE`, a strict output schema for the route and role (the CSV route excepted).
+
+**Formats, in every body, query and response.** A string has at most the stated places in input, exactly that many in output.
+
+| Value | JSON |
+|---|---|
+| Money: amounts, gross, totals, `delta`, `difference` | string, 2 places |
+| Unit value: `rate`, `costRate`; `unitCost` | string, 2 places; 4 places |
+| Stock quantity | string, 3 places |
+| Seconds, minutes, counts, sequences | integer, inside `current`, `values` and `correctedQuantity` too |
+
+What depends on the record type. `current`, and `correctedQuantity`, `correctedUnitValue` and `correctedWorkedSeconds` of a correction, are in the same units:
+
+| Record | `current` `{quantity, unitValue, workedSeconds}` | `values` (only those stated) | `detail` |
+|---|---|---|---|
+| Timesheet entry | billable seconds, rate, worked seconds | `workedSeconds, billableSeconds, rate` | `shiftId, startedAt, endedAt, workDate, breakMinutes, workedSeconds, billableSeconds, rate, rateSource, pmClosed, billableAdjustmentReason`; CEO: `classification` |
+| Inventory mutation | stock quantity, unit cost, `null` | `quantity, unitCost` | `stockItemId, quantity, unit, locationId, unitCost` |
+| Equipment usage | minutes, cost rate, `null` | `durationMinutes, costRate` | `assetId, durationMinutes, costModel, costRate` |
+| Expense entry | `current` is `null` | `amount` | `category, dateIncurred, description, billableToClient, receiptFileId, receiptOverrideReason` |
+| Invoice line | `current` is `null` | `amount` | `sourceRecordId, description, inclusionStatus` |
+
+For a void request `values` is `null`.
 
 ### 6.1 Routes (CEO, PM unless marked)
 
@@ -738,8 +760,8 @@ One namespace, `/api/v1/financial` (API_ARCHITECTURE). Platform token and tenant
 | `GET /records` | Q5-01 | `jobId`, `workerId`, `type`, `status`; `payrollRecordId` (CEO; from a PM `403`) |
 | `GET /records/:recordId` | Q5-02 | |
 | `GET /jobs/:jobId/totals` | Q5-03 | |
-| `POST /records/:recordId/correction-requests` | UC5-04 | `requestId, kind, reason, baseSequence`, and for an adjustment any of `workedSeconds, billableSeconds, rate, quantity, unitCost, durationMinutes, costRate, amount`. An unknown field, or one of another type, is `400` |
-| `GET /correction-requests` | Q5-04 | `status` |
+| `POST /records/:recordId/correction-requests` | UC5-04 | `requestId, kind, reason, baseSequence`, and for an adjustment the values of its record type (above). A void with any value, an unknown field, or one of another type, is `400` |
+| `GET /correction-requests` | Q5-04 | `status`, required |
 | `GET /correction-requests/:requestId` | Q5-05 | |
 | `POST /correction-requests/:requestId/approve` (CEO) | UC5-05 | `exported`, `lineSequence` (`null` if none) |
 | `POST /correction-requests/:requestId/reject` (CEO) | UC5-06 | `decisionNote` |
@@ -754,24 +776,23 @@ A PM filtering by a job they do not manage gets `404`.
 
 ### 6.2 Response shapes
 
-`PersonRef` is `{userId, displayName}`. PM types are **separate types**, not the CEO's with fields removed: they have no `classification`, no `exported` and no `payrollRecordId`.
+`PersonRef` is `{userId, displayName}`. **Every list answers `{data, pagination}`** (Phase 1 §5.5); any total stands beside `data`. PM types are **separate types**, not the CEO's with fields removed: they have no `classification`, no `exported` and no `payrollRecordId`.
 
 | Type | Fields |
 |---|---|
-| `RecordView` | `recordId, recordType, jobId, jobTitle, worker: PersonRef, submissionId, lineNo, currency, originalAmount, currentAmount, status, sequence, pendingRequestId, approvedBy: PersonRef, approvedAt, detail, current` (`{quantity, unitValue, workedSeconds}`, `null` where the type has none) |
-| `detail` | The columns of the record's kind table (§3.3). **CEO only:** `classification`, and beside the record `payrollRecordId` |
-| `CorrectionView` | `correctionId, requestId, sequence, kind, previousAmount, correctedAmount, delta, correctedQuantity, correctedUnitValue, correctedWorkedSeconds, reason, approvedBy: PersonRef, approvedAt, causedByCorrectionId` |
+| `RecordView` | `recordId, recordType, jobId, jobTitle, worker: PersonRef, submissionId, lineNo, currency, originalAmount, currentAmount, status, sequence, pendingRequestId, approvedBy: PersonRef, approvedAt, detail, current`; CEO, on a record: `payrollRecordId` |
+| `CorrectionView` | `correctionId, requestId, sequence, kind, previousAmount, correctedAmount, delta, correctedQuantity, correctedUnitValue, correctedWorkedSeconds, reason, approvedBy: PersonRef, approvedAt` |
 | Record detail | `RecordView` plus `corrections[]`, `requests[]` |
 | `RequestView` | `requestId, recordId, recordType, jobId, kind, reason, values, baseSequence, requestedBy: PersonRef, requestedAt, status, decidedBy, decidedAt, decisionNote` |
-| Request detail | `RequestView` plus `record: RecordView`, `resultingAmount`, `line: {recordId, sequence, currentAmount, effect}` or `null` (`effect`: `voided`, `set`, `lowered`, `left`, `blocked`), `canDecide`; **CEO:** `exported` |
-| Totals | `jobId, currency: "GBP", labourCost, expenseCost, materialsCost, equipmentCost, totalCost, rechargedExpenses, notYetInvoiced, margin, marginPercent, marginUnavailableReason, otherCurrencies[{currency, expenseCost, rechargedExpenses}], pendingCorrections` |
-| Not yet exported | `entryCount, grossValue, pendingCorrections, items[{recordId, worker: PersonRef, classification, jobId, jobTitle, workDate, workedSeconds, billableSeconds, grossValue, requestWaiting}], nextCursor`. The three totals are over the whole selection |
-| `ExportView` | `exportId, periodStart, periodEnd, createdBy: PersonRef, createdAt, entryCount, grossValue, pendingCorrections` |
-| Export detail | `ExportView` plus `records[{payrollRecordId, worker: PersonRef, classification, workedSeconds, billableSeconds, grossValue, entryCount, correctionPending, requestWaiting}]`, paginated |
+| Request detail | `RequestView` plus `record: RecordView`, `resultingAmount`, `line`, `canDecide`; **CEO:** `exported`. `line` is the invoice line of an expense entry under this request, `{recordId, sequence, currentAmount, effect}` (`effect`: `voided`, `set`, `lowered`, `left`, `blocked`); else `null`, a request on the line itself included, and approval then sends `lineSequence: null`. `canDecide`: the caller is a CEO, the request is `pending` and the record is not from the caller's own submission; approval can still refuse (§5.3). For a decided request `resultingAmount` and `line` are `null` |
+| Totals | `jobId, currency: "GBP", labourCost, expenseCost, materialsCost, equipmentCost, totalCost, rechargedExpenses, notYetInvoiced, margin, marginPercent, marginUnavailableReason, otherCurrencies[{currency, expenseCost, rechargedExpenses}], pendingRequests` (requests waiting for a decision) |
+| Not yet exported | `entryCount, grossValue, pendingRequests` over the whole selection, beside `data[{recordId, worker: PersonRef, classification, jobId, jobTitle, workDate, workedSeconds, billableSeconds, grossValue, requestWaiting}]` |
+| `ExportView` | `exportId, periodStart, periodEnd, createdBy: PersonRef, createdAt, entryCount, grossValue, pendingRequests` |
+| Export detail | `ExportView` plus `data[{payrollRecordId, worker: PersonRef, classification, workedSeconds, billableSeconds, grossValue, entryCount, correctedSinceExport, requestWaiting}]` |
 | Corrections after export | `{recordId, worker: PersonRef, jobId, jobTitle, workDate, exportId, exportedGross, currentGross, difference, lastCorrectedAt}` |
 | Unapplied | `{recordId, recordType, jobId, approvedAt}`; for corrections also `correctionId` |
 
-Commands answer: request and reject `RequestView`; approve the request detail with its corrections; export `ExportView`. `pendingCorrections` is counted when answered.
+Commands answer: request and reject `RequestView`; export `ExportView`; approve the request detail plus `corrections[]`, the correction records of this request, its own first, a repeat too. `pendingRequests` is counted when answered.
 
 ### 6.3 The payroll file
 
@@ -781,7 +802,7 @@ Commands answer: request and reject `RequestView`; approve the request detail wi
 
 | Code | Status | When |
 |---|---|---|
-| `VALIDATION_ERROR` | 400 | Shape and limits of §3 and §4.7; a value for another record type; a change of nothing; a period that ends before it starts or in the future |
+| `VALIDATION_ERROR` | 400 | Shape and limits of §3 and §4.7; a value for another record type, or any value on a void; a missing `status`; a change of nothing; a period that ends before it starts or in the future |
 | `FORBIDDEN` | 403 | Role not listed; `lockAndConfirm` refuses; `payrollRecordId` from a PM |
 | `OWN_RECORD` | 403 | §4.3 |
 | `NOT_FOUND` | 404 | Outside scope or company, or no such row |
@@ -789,7 +810,8 @@ Commands answer: request and reject `RequestView`; approve the request detail wi
 | `CORRECTION_PENDING`, `RECORD_CHANGED`, `ALREADY_DECIDED` | 409 | UC5-04 to 06; `RECORD_CHANGED` also UC5-07 |
 | `NOTHING_TO_EXPORT` | 409 | UC5-07 |
 | `PASSWORD_REQUIRED`, `PASSWORD_INCORRECT` | 403 | UC5-07; Phase 2's codes |
-| `TOO_MANY_ATTEMPTS`, `SERVICE_BUSY` | 429, 503 | UC5-07; Phase 2's codes |
+| `TOO_MANY_ATTEMPTS` | 429 | UC5-07; Phase 2's code |
+| `SERVICE_BUSY` | 503 | Any command: a lock wait (§4.13); UC5-07 also the password queue |
 | `JOB_NOT_OPEN`, `ALREADY_VOIDED` | 422 | UC5-04 |
 | `ABOVE_EXPENSE` | 422 | UC5-04, 05 (§4.7) |
 | `LOCATION_NOT_AVAILABLE` | 422 | UC5-03, answered by Phase 4's approve route |
@@ -798,7 +820,7 @@ A database refusal of §3.9 that slips through is `500`.
 
 ### 6.5 Lists
 
-The Phase 1 pagination helper; order and index in §3.10. No free-text search. Q5-09 is different: a page **examines** the next 200 candidates, older than 15 minutes, newest approval first, and returns those not applied. A page may be empty and still carry `nextCursor`; the cursor is the last row examined.
+`cursor` and `limit` of the Phase 1 helper; order, direction and index in §3.10. A cursor holds the sort keys, a timestamp as text to the microsecond, since a JavaScript `Date` would lose it (Phase 3 §6.5). No free-text search. Q5-09 differs, as Phase 3 Q3-07 does: `limit` is the number of candidates **examined**, it answers those not applied, so a page may be short or empty, `nextCursor` holds the last candidate examined, and `hasMore` follows `nextCursor`.
 
 ---
 
@@ -851,7 +873,7 @@ Tests live in `server/tests/gate/phase-5-financial/`. `backend-test-engineer` wr
 
 **Seams.** The app registers the real tenant, identity, Operational, Review Centre, Inventory and Financial modules, with `consumeUsage`; the **real** outbox worker delivers as `ledger_worker`. Test files import a module's `index.ts` only. Records are made through the real approve routes unless a row says otherwise. An export sends the current `entryCount` and `grossValue` and the CEO's right password, unless a row says otherwise.
 
-**The seeding helper** (one, shared with Phase 4a's tests, §11.2). As the owner, **in one transaction**: a submission with its content rows, its approval, then header and kind rows that match it; for a correction, a request, its approval and the correction record. The triggers stop the owner too, so there is no other way.
+**The seeding helper** (one, shared with Phase 4a's tests, §11.2). As the owner, **in one transaction**: a submission with its content rows, its approval, then header and kind rows that match it; for a correction, a request, its approval and the correction record. It takes `decided_at`, which the records' `approved_at` copy, so that rows can be old. The triggers stop the owner too, so there is no other way.
 
 **Users.** Companies A and B. In A: CEOs C1 and C2, PMs P1 and P2, workers W1 and W2. P1 manages job J1, P2 job J2. **Markers:** rates, unit costs and amounts such as `7391.17`, and a marker string in every free text.
 
@@ -899,8 +921,8 @@ Tests live in `server/tests/gate/phase-5-financial/`. `backend-test-engineer` wr
 | G5-28 | Seed rows in B; read every list and total as A's CEO; B's ids in every path and filter | Nothing of B; `404` |
 | G5-29 | Totals of a job with all five kinds, a non-billable expense, a EUR billable expense, a pending submission | §4.6 exactly; EUR apart; pending not counted; `margin` and `marginPercent` `null` with `no_invoiced_line` |
 | G5-30 | **Prototype comparison:** the work of `dj-kitchen-extract-1`, entered as §1.7 (Gate 3) | 896.00, 84.00, 1200.00, 185.00; total 2365.00; recharged 185.00; no margin, with the reason. Each other difference is a row of §10 |
-| G5-31 | Lists with page size 2; each filter; counts for 1 and 50 rows | Every row once in §3.10's order; equal statement counts |
-| G5-32 | Usage applied, dead-lettered, altered, younger than 15 minutes, B's; more than 200 candidates; P1 asks | Exactly the unapplied and altered, older, of A, across pages; `403` |
+| G5-31 | Lists with page size 2, and with `limit=1` over rows of equal and of microsecond-different times; each filter; the request list with no `status`; counts for 1 and 50 rows | Every row once in §3.10's order and direction; `400`; equal statement counts |
+| G5-32 | Usage applied, dead-lettered, altered, younger than 15 minutes, B's, old rows seeded by `decided_at`; more candidates than `limit`, a page with none unapplied among them; P1 asks | Exactly the unapplied and altered, older, of A, by following `nextCursor`; `403` |
 | G5-61 | **Every CEO-only route as a PM.** The test holds two lists, CEO-only and CEO-or-PM, and compares them with the routes the app registers under `/financial`, so a new route fails until it is listed; then calls each CEO-only route as P1 with good input | Every route listed; `403`; no pay, classification or export id in any body |
 
 ### 9.5 Part 5.4: corrections
@@ -910,18 +932,18 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | ID | Attack | Expected |
 |---|---|---|
 | G5-33 | For each of the five record types, equipment **on a `per_hour` rate and, separately, on a `per_use` rate**: void; adjust; adjust again; void; adjust after the void (inv 2, 3, 5). A `per_use` record voided, then reinstated by minutes alone; its minutes changed alone | The request detail shows the resulting amount before approval; amounts by §3.1; statuses of §4.1; a chain of correction records, in the record's detail; the original rows byte-identical throughout. A voided `per_use` record is 0.00 and 0 minutes; reinstated, it is the rate; a change of minutes is 0.00 |
-| G5-34 | Zero, negative or out-of-range values (worked above 31 days; on an entry first approved longer than that, a change of rate alone **succeeds**); billable above worked; a value of another type; a typed total on a timesheet; no change; adjustment after a void with no quantity; void of a voided record | `400 VALIDATION_ERROR`, `422 ALREADY_VOIDED` |
+| G5-34 | Zero, negative or out-of-range values (worked above 31 days; on an entry first approved longer than that, a change of rate alone **succeeds**); billable above worked; a value of another type; a typed total on a timesheet; no change; adjustment after a void with no quantity; a void with any value; void of a voided record | `400 VALIDATION_ERROR`, `422 ALREADY_VOIDED` |
 | G5-35 | P1 approves or rejects; P1 requests on J2; P1 and C1 request on a closed and a cancelled job; P1 requests while open, the job closes (and, separately, is cancelled), C1 approves and rejects | `403`; `404`; `422 JOB_NOT_OPEN` for P1, accepted for C1; the earlier request is decided by C1 |
 | G5-36 | C1's own timesheet, expense and report records (C1 and P1 were workers when their shifts were recorded and were promoted since, Phase 2; C2 approved them): C1 requests, approves, rejects; then C2 (C5-21) | `403 OWN_RECORD` each; C2 succeeds; a PM's request on C1's record waits. P1 requesting on that timesheet of P1's on J1: `403 OWN_RECORD` |
 | G5-37 | A second request while one waits; a stale `baseSequence`; approve after the invoice line was corrected since the request detail was read | `409 CORRECTION_PENDING`; `409 RECORD_CHANGED`, twice |
-| G5-38 | Resend request, approval, rejection; the request id with another value, and with another `reason`; approve a rejected one | `200`, nothing written; `409 ID_IN_USE`; `409 ALREADY_DECIDED` |
+| G5-38 | Resend request, approval, rejection; the request id with another value, and with another `reason`; approve a rejected one; read a decided request | `200`, nothing written, the repeated approval with the same `corrections[]`; `line` and `resultingAmount` `null`; `409 ID_IN_USE`; `409 ALREADY_DECIDED` |
 | G5-39 | Correct a billable expense: void; adjust; void then adjust. With the line first lowered alone to 80: the entry to 90, then to 70; void then back to 100. A line request above the entry, and on a voided entry. A rejected line request, then adjust the entry. With a line request pending (inv `INV5-07`) | §4.7's table: `set`; `left`, `lowered`; the line 0 and `left`; `422 ABOVE_EXPENSE`; `set`; `409 CORRECTION_PENDING`. No state has the line above the entry |
 | G5-40 | **L:** two requests; approve against approve and against reject; a PM's request against job closure; an entry's approval against a new request on its line | One wins, the other a §6.4 code; never `500` or a deadlock |
 | G5-41 | Make the audit append, an event write and the second correction record of a cascade fail | Nothing changed, the request still pending |
 | G5-42 | **Table of corrections:** audit and events of request, approval, rejection, for a quantity change, a cost-only change and a timesheet | §7 and §8; `stock` set only for a changed stock quantity, signed; no reason or amount in an event |
 | G5-43 | Void a timesheet approved on the wrong job and enter it by hand on the right one | Cost leaves one job; the new entry has the rate then in force |
 | G5-44 | Totals and lists after G5-33's corrections (inv 5) | Net values everywhere |
-| G5-45 | A dead-lettered and an altered stock correction; an applied one; a movement planted for a correction with `stock: null` | The first two and the planted one listed |
+| G5-45 | Seeded with an old `decided_at`: a dead-lettered and an altered stock correction; an applied one; a movement planted for a correction with `stock: null` | The first two and the planted one listed |
 | G5-60 | With the real modules and worker: approve a report; adjust the stock record through the routes; void it; reinstate it; run the worker after each (inv `INV4a-02`) | Each step moves the level by the signed change; the level equals the sum of movements at every step; `source_correction_id` names the correction |
 | G5-62 | **L:** for approve and for reject, hold the request after the request-level check; demote C1 to PM, and separately deactivate C1; release | `403`; nothing decided, recorded or audited |
 
@@ -933,8 +955,8 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | G5-47 | Export nothing; a period ending tomorrow or before its start; resend; the same id with other dates or figures; a count or total that is not the current one; as PM | `409 NOTHING_TO_EXPORT`; `400`; `200`; `409 ID_IN_USE`; `403`; the stale figures `409 RECORD_CHANGED` |
 | G5-48 | **L:** two exports at once; export against a correction approval, both orders; against an approval of hours | Every entry exported at most once; no `500`. Approval first, export sent with the earlier figures: `409 RECORD_CHANGED`; with the new figures: the corrected value, and **an entry voided by that approval is not in it** (only that entry selected: `409 NOTHING_TO_EXPORT`). Export first: `409 RECORD_CHANGED`, and after a second approval with `exported: true` the correction is flagged |
 | G5-49 | Shifts starting at 23:30 and 00:30 UK time, in winter and summer | The UK date of the start |
-| G5-50 | Entries with a waiting request: list, export, detail | Counted before and in the answer, marked per row; exported at present values |
-| G5-51 | After an export: void, adjust, reinstate; export again (C5-18) | No export row changes; `payroll_record_correction_required`; the corrections list shows exported pay, pay now and the difference; after reinstating the exported value the row stays with 0.00; `correctionPending` true throughout; not re-exported |
+| G5-50 | Entries with a waiting request: list, export, detail | `pendingRequests` counted before and in the answer, `requestWaiting` per row; exported at present values |
+| G5-51 | After an export: void, adjust, reinstate; export again (C5-18) | No export row changes; `payroll_record_correction_required`; the corrections list shows exported pay, pay now and the difference; after reinstating the exported value the row stays with 0.00; `correctedSinceExport` true throughout; not re-exported |
 | G5-52 | Void an exported entry for the wrong job and enter the shift on the right one; export | The new entry is exported in full; the old one is in the corrections list |
 | G5-54 | Download both classes, one with no rows; hours of 1 second and 31 days | §4.9's columns, order and formats; header only; same figures on every download |
 | G5-55 | A worker name and a job title beginning `=HYPERLINK(`, `+`, `-`, `@`, tab, carriage return, line feed, `＝`, `＋`, `－`, `＠`, each also after leading spaces; a second title in the same cell beginning so; a title holding `;`; holding quotes, commas and line breaks | Each cell quoted; prefixed `'`; one record per row when parsed |
