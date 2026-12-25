@@ -840,6 +840,236 @@ Every type is registered to `financial_normalization` and written in the unit of
 
 ---
 
+## 9. GATE TESTS
+
+### 9.1 How the gate is run
+
+Tests live in `server/tests/gate/phase-5-financial/`. `backend-test-engineer` writes them from this document, not from the implementation. Phase 3 §9.1 applies with its refusal words: **T** (a twin differing in one fact succeeds), exact status and code, **S** (rows, audit and events unchanged), **C** (SQLSTATE and constraint name), **G** (`42501` as the named role), **L** (hold the request after the earlier check, change the fact). Every refusal implies **S** and **T**. The gate includes every earlier phase.
+
+**Seams.** The app registers the real tenant, identity, Operational, Review Centre, Inventory and Financial modules, with `consumeUsage`; the **real** outbox worker delivers as `ledger_worker`. Test files import a module's `index.ts` only. Records are made through the real approve routes unless a row says otherwise.
+
+**The seeding helper** (one, shared with Phase 4a's tests, §11.2). As the owner, **in one transaction**: a submission with its content rows, its approval, then header and kind rows that match it; for a correction, a request, its approval and the correction record. The triggers stop the owner too, so there is no other way.
+
+**Users.** Companies A and B. In A: CEOs C1 and C2, PMs P1 and P2, workers W1 and W2. P1 manages job J1, P2 job J2. **Markers:** rates, unit costs and amounts such as `7391.17`, and a marker string in every free text.
+
+### 9.2 Part 5.1: storage
+
+| ID | Attack (protects) | Expected |
+|---|---|---|
+| G5-01 | List every column of `financial` against a pinned list | Equal |
+| G5-02 | Compare every grant with §3.8; `INSERT` a withheld column as app; any access as `ledger_worker`, `ledger_runtime`, an insert into each table included (Gate 2) | Equal; **G** |
+| G5-03 | `DELETE`, `TRUNCATE` every table as app, worker, runtime and owner; the owner's `TRUNCATE … CASCADE` (D-05) | Refused; the `_no_delete` and `_no_truncate` triggers stop the owner |
+| G5-04 | `UPDATE` each content column of each table as app, then as owner; set `records.status` with no correction record; change a request's content, decide it twice (inv 2, 3) | **G**; `_no_update`, `records_status_only`, `correction_requests_rules` |
+| G5-05 | Every constraint and index of §3 by name or columns; break each check and key as owner | Present; **C** |
+| G5-06 | As app, **call the storage directly**: a header and entry for a submission that is pending, rejected, unknown, or approved in an **earlier** transaction; inside an approval, another `approved_by`, `approved_at`, job or worker, and a record type that does not fit (inv 1, 6; Gate 2) | `records_approved_only` |
+| G5-07 | As app, in one transaction that approves the submission, the five wrong inserts of §3.9's source table, and each other column its trigger compares | The named `_matches_source` trigger; the right values insert |
+| G5-08 | A header with no row of its kind, committed | `records_child_present` |
+| G5-09 | A row in A naming B's job, submission, user, item, location, asset, record or export (inv 24) | Foreign key, by name |
+| G5-10 | Inside and outside a request's approval: a correction record with no approved request, another kind, job, currency, sequence, previous amount or value, or wrong arithmetic; a caused row for another line or amount; approve a request and commit with no record (inv 3, 4) | `correction_records_match_request`; `correction_requests_applied` |
+| G5-11 | As owner put one entry in two exports; two pending requests on one record | `payroll_record_entries_pkey`; the partial unique key |
+| G5-12 | List the functions of `financial` | No `EXECUTE` for `PUBLIC`; invoker's rights; fixed `search_path` |
+
+### 9.3 Part 5.2: approval and usage
+
+| ID | Attack | Expected |
+|---|---|---|
+| G5-13 | Approve a timesheet; then change the worker's rate, classification and override (inv 7, 23) | One entry with the frozen rate, the classification at approval, gross and UK work date; unchanged by the later changes |
+| G5-14 | Approve with billable time lowered; with none lowered | Amount and billable seconds as approved, reason kept |
+| G5-15 | Approve expenses: billable, not billable, in EUR, over £500 | One entry; a `pending_inclusion` line only for billable, same amount and currency |
+| G5-16 | Approve a report with two stock lines and two equipment lines after a price change since the visit, with one location override; then a report with no lines (inv 7) | Records at the price at approval and the chosen place; `applied` equals them; no entry, expense or invoice line; nothing |
+| G5-17 | Quantities and rates whose product is exactly half a penny, per-hour and per-use; the largest quantity × unit cost | Rounded half away from zero, once; stored |
+| G5-18 | Two lines overridden to an inactive and another company's location | `422 LOCATION_NOT_AVAILABLE` with both `lineNos`; submission still pending |
+| G5-19 | Make a record insert, an audit append and an event write fail, for each approval type | No decision, record, audit, event or level change |
+| G5-20 | Approve twice; two approvals at once (L) | One set of records; the repeat answers `applied: null` |
+| G5-21 | Approve as worker, system, subscriber, script; take the port in the worker process (Gate 2) | `403`; refusal at start-up |
+| G5-22 | Start with the real registry; start the Review Centre without Financial; read `index.ts`; scan importers of `priceUsage` | The port has this one provider; refused, naming `review_centre.approvalEffects`; registration and factory only; only this module |
+| G5-23 | Approve a report; run the real worker; redeliver; run again | One movement and level change per stock line, one history row per equipment line, once |
+| G5-24 | **Table of approvals:** read audit and events; sweep events, outbox and logs for the markers | §7 and §8 exactly; no amount, cost or free text in an event or log |
+| G5-25 | Count statements for reports of 1 and of 10 lines; 1 and 10 equipment lines | The difference is 2 per added line |
+
+### 9.4 Part 5.3: reads and figures
+
+| ID | Attack | Expected |
+|---|---|---|
+| G5-26 | W1 and a portal token call every `/financial` route; sweep every worker and portal response of the app for the markers (Gate 4; inv 26) | `403` before any read; no financial value |
+| G5-27 | P1 reads J2's record, totals and list; after J1 is given to P2; PM bodies searched for `classification`, `exported`, `payrollRecordId`; P1 filters by `payrollRecordId` | `404`; follows the manager; absent; `403` |
+| G5-28 | Seed rows in B; read every list and total as A's CEO; B's ids in every path and filter | Nothing of B; `404` |
+| G5-29 | Totals of a job with all five kinds, a non-billable expense, a EUR billable expense, a pending submission | §4.6 exactly; EUR apart; pending not counted; `margin` and `marginPercent` `null` with `no_invoiced_line` |
+| G5-30 | **Prototype comparison:** the work of `dj-kitchen-extract-1`, entered as §1.7 (Gate 3) | 896.00, 84.00, 1200.00, 185.00; total 2365.00; recharged 185.00; no margin, with the reason. Each other difference is a row of §10 |
+| G5-31 | Lists with page size 2; each filter; counts for 1 and 50 rows | Every row once in §3.10's order; equal statement counts |
+| G5-32 | Usage applied, dead-lettered, altered, younger than 15 minutes, B's; more than 200 candidates; P1 asks | Exactly the unapplied and altered, older, of A, across pages; `403` |
+
+### 9.5 Part 5.4: corrections
+
+G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied here. G4a-75 and 78 need seeded correction records (§9.1), since the new key refuses an invented id.
+
+| ID | Attack | Expected |
+|---|---|---|
+| G5-33 | For each of the five record types: void; adjust; adjust again; void; adjust after the void (inv 2, 3, 5) | Amounts by §3.1; statuses of §4.1; a chain of correction records; the original rows byte-identical throughout |
+| G5-34 | Zero, negative or out-of-range values; billable above worked; a value of another type; a typed total on a timesheet; no change; adjustment after a void with no quantity; void of a voided record | `400`, `422 ALREADY_VOIDED` |
+| G5-35 | P1 approves or rejects; P1 requests on J2; P1 and C1 request on a closed and a cancelled job | `403`; `404`; `422 JOB_NOT_OPEN` for P1, accepted for C1 |
+| G5-36 | C1's own timesheet, expense and report records (approved by C2): C1 requests, approves, rejects; then C2 (C5-21) | `403 OWN_RECORD` each; C2 succeeds; a PM's request on C1's record waits |
+| G5-37 | A second request while one waits; a stale `baseSequence`; approve after the invoice line was corrected since the request detail was read | `409 CORRECTION_PENDING`; `409 RECORD_CHANGED`, twice |
+| G5-38 | Resend request, approval, rejection; the request id with another value; approve a rejected one | `200`, nothing written; `409 ID_IN_USE`; `409 ALREADY_DECIDED` |
+| G5-39 | Correct a billable expense: void; adjust; with the line already corrected alone; with a line request pending; void then adjust | §4.7's table; `effect` says `left` where left; `409 CORRECTION_PENDING` |
+| G5-40 | **L:** two requests; approve against approve and against reject; a PM's request against job closure; an entry's approval against a new request on its line | One wins, the other a §6.4 code; never `500` or a deadlock |
+| G5-41 | Make the audit append, an event write and the second correction record of a cascade fail | Nothing changed, the request still pending |
+| G5-42 | **Table of corrections:** audit and events of request, approval, rejection, for a quantity change, a cost-only change and a timesheet | §7 and §8; `stock` set only for a changed stock quantity, signed; no reason or amount in an event |
+| G5-43 | Void a timesheet approved on the wrong job and enter it by hand on the right one | Cost leaves one job; the new entry has the rate then in force |
+| G5-44 | Totals and lists after G5-33's corrections (inv 5) | Net values everywhere |
+| G5-45 | A dead-lettered and an altered stock correction; an applied one | The first two listed |
+
+### 9.6 Part 5.5: payroll
+
+| ID | Attack | Expected |
+|---|---|---|
+| G5-46 | Entries before, inside and after the period, voided, adjusted, of an employee and a contractor, and one worker with both classes; export | All up to the end date, none voided or later; a row per worker and class; values at export |
+| G5-47 | Export nothing; a period ending tomorrow or before its start; resend; the same id with other dates; as PM | `409 NOTHING_TO_EXPORT`; `400`; `200`; `409 ID_IN_USE`; `403` |
+| G5-48 | **L:** two exports at once; export against a correction approval, both orders; against an approval of hours | Every entry exported at most once; the correction is in the export or flagged after it; no `500` |
+| G5-49 | Shifts starting at 23:30 and 00:30 UK time, in winter and summer | The UK date of the start |
+| G5-50 | Entries with a waiting request: list, export, detail | Counted before and in the answer, marked per row; exported at present values |
+| G5-51 | After an export: void, adjust, reinstate; export again (C5-18) | No export row changes; `payroll_record_correction_required`; the corrections list shows exported pay, pay now and the difference; `correctionPending`; not re-exported |
+| G5-52 | Void an exported entry for the wrong job and enter the shift on the right one; export | The new entry is exported in full; the old one is in the corrections list |
+| G5-53 | Approve a correction with `exported: false` after the export was made | `409 RECORD_CHANGED` |
+| G5-54 | Download both classes, one with no rows; hours of 1 second and 31 days | §4.9's columns, order and formats; header only; same figures on every download |
+| G5-55 | A worker name and a job title beginning `=HYPERLINK(`, `+`, `-`, `@`, tab, carriage return, line feed; holding quotes, commas and line breaks | Each cell quoted; prefixed `'`; one record per row when parsed |
+| G5-56 | Download as PM, worker, B's CEO; twice as C1; with the audit append failing | `403`, `404`; an audit entry each time; `500` and no byte of file |
+| G5-57 | Headers of a download; rename the worker and the job; download again | §6.3; new names, same figures |
+| G5-58 | B's rows in the not-yet-exported list, exports, corrections list and file | Nothing of B |
+| G5-59 | Export 1,001 entries; read audit | All exported; one `payroll_exported` with §8's values |
+
+### 9.7 Mutations that must turn a test red
+
+| Change to the implementation | Red |
+|---|---|
+| Drop the `decided_xact` check | G5-06 |
+| Drop any one `_matches_source` trigger | G5-07 |
+| Take the current rate at approval | G5-07, 13 |
+| Read classification when the entry is shown | G5-13 |
+| Round half to even, or sum in binary floating point | G5-17, 29 |
+| Omit `consumeUsage` | G5-23 |
+| Void negates the original, not the current value | G5-33 |
+| Totals read `records.amount` | G5-44 |
+| Margin keyed on revenue being 0 | G5-30 |
+| Drop the `OWN_RECORD` check | G5-36 |
+| Skip the `baseSequence` or `lineSequence` check | G5-37 |
+| Cascade always sets the line | G5-39 |
+| Negate the payload's quantity | G4a-73 |
+| Export only entries inside the period | G5-46 |
+| Export without the record locks | G5-48 |
+| UTC work date | G5-49 |
+| Escape `=` only | G5-55 |
+| Send the file before the audit commit | G5-56 |
+
+### 9.8 Coverage
+
+| Requirement | Rows |
+|---|---|
+| Roadmap gate 1 (invariants 1 to 7, 23); gate 2; gate 3; gate 4 | 06 (1, 6), 04 (2, 3), 35 (4), 44 (5), 16 (7), 13 (23); 02, 06; 30; 26 |
+| `INV5-01` to `06` | 19, 20; 07; 34, 05; 11, 48; 11, 40; 26 |
+| Use cases 01–03; 04; 05, 06; 07; 08 | 13–20; 33–37; 33, 35, 38; 46–48; 54–57 |
+| Every trigger by behaviour | 03, 04, 06, 07, 08, 10 |
+| Audit and events of every command | 24, 42, 56, 59 |
+| Company isolation in every list | 28, 58; G4a-78 |
+
+### 9.9 Rows by part
+
+| Part | Rows | Grow later |
+|---|---|---|
+| 5.1 | G5-01–12 | — |
+| 5.2 | G5-13–25 | 22 |
+| 5.3 | G5-26–32 | 26–28, 31 (correction and payroll routes) |
+| 5.4 | G5-33–45; G4a-73–78 | 42 (the exported case) |
+| 5.5 | G5-46–59 | — |
+
+"Grow later" rows are extended as routes arrive.
+
+---
+
+## 10. PROTOTYPE DIFFERENCES
+
+The frontend does not change in this phase (D-13). Track F meets these.
+
+| Prototype (`mockData.ts`, `payrollExportEngine.ts`) | Backend | Rule |
+|---|---|---|
+| Records made by the review screen's code | Made only inside the approval | Doctrine; D-17 |
+| Labour, materials and equipment revenue from client day rates; 15% mark-up on expenses | None; recharged expenses at their amount | §1.7 |
+| A non-billable expense counts as revenue | It does not | JOB |
+| Margin always shown, 0% with no revenue | `null` with a reason until a line is invoiced | OQ5-01 |
+| Sums with no rounding; all currencies added | Each record rounded once; GBP, others apart | §3.1, §4.6 |
+| Records edited or removed | Never; void and adjustment as new rows | CORRECTION |
+| Equipment cost as day rate ÷ 8 | Per hour or per use | ASSET |
+| Payroll file with revenue and margin columns, built in the browser from current data | Columns of §4.9, from a stored export; downloads audited | D-09; C5-06 |
+| Hours may be exported again for another period | An entry is exported once | `INV5-04` |
+
+---
+
+## 11. COMMIT PLAN
+
+**Before any job starts:** Phases 2 to 4a are built, gated and merged into `backend` (4a from v0.6), and this document is approved. Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch. That earlier code does not exist yet, so each job first repeats §11.2's search on the merged `backend` and reports any file it must change and may not.
+
+### 11.1 Jobs
+
+| Job | Agent | Branch `agent/<agent>/…` | Files it may change |
+|---|---|---|---|
+| P | `backend-platform-engineer` | `phase-5-platform` | `drizzle.config.ts` (add `financial` to `schemaFilter`) |
+| T0, T1 | `backend-test-engineer` | `phase-5-gate-prep-0`, `-1` | Earlier phases' tests under `server/tests/**` |
+| G1 to G5 | `backend-test-engineer` | `phase-5-gate-1` … `-5` | `server/tests/**` |
+| M1, M3, M5 | `backend-module-engineer` | `phase-5-financial-1`, `-3`, `-5` | `server/modules/financial_normalization/**` and its migrations |
+| M2 | `backend-module-engineer` | `phase-5-financial-2` | The same; `server/modules/review_centre/**`; `server/modules/registry.ts`; the two keys' declarations in `server/modules/inventory/**` |
+| M4 | `backend-module-engineer` | `phase-5-financial-4` | `financial_normalization/**`; `inventory/**` and one new migration, as 4a §11.4 |
+
+The platform needs no new feature.
+
+### 11.2 What earlier tests pin
+
+Each row is changed by the named job **before** the commit that would break it, so that it passes both before and after.
+
+| Test or list | Why it breaks | Change | Job |
+|---|---|---|---|
+| **Phase 4a:** G4a-51 to 58, 60, 70 (usage events with invented record ids) | The new keys on `stock_movements` and `asset_usage`: `23503` | Seed real records with the helper of §9.1, A's own, in one transaction with the approval. G4a-53 and 70 keep their forged field and must still dead-letter for it | T0 |
+| Phase 4a: G4a-59 (no inventory subscriber in the real registry) | `consumeUsage` is set | It asserts that both processes start; G5-22 and 23 assert the subscribers | T0 |
+| Phase 4a: G4a-05 and any exact list of keys on `stock_movements`, `asset_usage` | Two new keys | "At least" | T0 |
+| Phase 4a: G4a-01, 02, 05 (columns, grants, checks) | Part 5.4's column, grant and checks | "At least" for that table; the Phase 5 gate pins the final list | T1 |
+| Phase 4a: the test-owned module of its §9.1 | The correction subscriber: start-up refuses an unregistered type | It registers `VoidRecordCreated` and `AdjustmentRecordCreated` | T1 |
+| **Phase 4:** G4-35 (no provider: `503`), any row expecting `approvalAvailable: false`, and every app that builds the Review Centre with no provider of the effects port | The port is required by default: start-up refuses | They pass the factory option that leaves it optional | T0 |
+| Phase 4 approval rows with the fake port | None: the fake is the provider | — | — |
+| Phase 4a: G4a-47, 49 and other apps with a Review Centre and a fake or no effects port | The same | The same option | T0 |
+| Lists of every module's audit or event types (Phases 3 to 4a) | New types | Narrow to the own module | T0 |
+| **Phase 3 and earlier:** `migrate.db.test.ts` | `financial` must be declared | P, first | P |
+| G1-76 | Each new table needs the single-column `company_id` key | Custom SQL in the commit that creates it | M1 |
+| Earlier `TRUNCATE` rows on tables `financial` references (jobs, users, submissions, items, locations, assets) | Those are referenced already, so their answers should not change | T0 confirms | T0 |
+| `entry-points.db.test.ts`, `env` tests, `.env.example` | Start-up; no new variable | M2 confirms | — |
+
+The factory option of the Review Centre changes meaning: the port is **required unless switched off** (`requireApprovalEffects: false`). T0 passes it before M2; an unused option is ignored until then, which T0 confirms on Phase 4's merged factory.
+
+### 11.3 Order
+
+**The wiring rule.** A required port with no provider, or a provided one with no requirer, stops start-up; so does a subscription to a type no module registers.
+
+| Step | Commit | Contents | Why it stays green |
+|---|---|---|---|
+| 0 | P1 `platform: declare the financial schema` | Job P | A declared, empty schema is allowed |
+| **5.1** | M1a `financial: domain and access policy` | §4.1 to 4.3, 4.6, 4.7 as pure code, unit tests | New folder |
+| | M1b `financial: tables` | T5-1 to 11, grants, triggers, company keys | Not registered |
+| | G1 | §9.2 | |
+| | T0 | §11.2 | A seeded record and the option work before and after |
+| **5.2** | M2 `financial: approval effects` | UC5-01 to 03; types; the port provided **and** required; registry line; `consumeUsage`; the two keys into `inventory` | **The one atomic wiring commit** |
+| | G2 | §9.3 | |
+| **5.3** | M3 `financial: records and totals` | Q5-01 to 03, the usage part of Q5-09; routes | Reads only |
+| | G3 | §9.4 | |
+| **5.4** | T1 | §11.2 | A registered type with no subscriber is allowed |
+| | M4a `financial: correction types` | Correction domain; the correction audit and event types registered | Nothing records them yet |
+| | M4b `inventory: stock corrections` | 4a §4.16: migration, subscriber, `findUnappliedUsage` | Its types exist |
+| | M4c `financial: corrections` | UC5-04 to 06, Q5-04, 05, the correction part of Q5-09 | Every event has its subscriber from the first one |
+| | G4 | §9.5, with G4a-73 to 78 | |
+| **5.5** | M5 `financial: payroll` | UC5-07, 08, Q5-06 to 08; `payroll_record_correction_required` | |
+| | G5 | §9.6 and the final column, route, type and port lists | |
+
+**Merge order:** P1 → M1 → G1 → T0 → M2 → G2 → M3 → G3 → T1 → M4 → G4 → M5 → G5 → phase gate and reviews. Nothing is pushed or merged without the PM. **5.2 to 5.4 should reach real use together** (§1.4).
+
+---
+
 ## 12. OPEN QUESTIONS
 
 ### For the owner
