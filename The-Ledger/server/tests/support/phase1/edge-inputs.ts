@@ -31,8 +31,9 @@ export function verdict(field: TextField, input: string): Verdict {
   const value = input.trim();
   const basic = value !== '' && [...value].length <= MAX[field] && !FORBIDDEN.test(value);
   const accepted = basic && (PATTERN[field]?.test(value) ?? true);
-  // "the last label at least two characters": `a@b.co.` matches the pattern and its last label is empty.
-  if (field === 'contactEmail' && accepted && value.split('.').at(-1)!.length < 2) return { accepted: 'open', stored: value };
+  // "the last label at least two characters" (code points): the pattern, which counts otherwise, also takes `a@b.co.`,
+  // whose last label is empty, and `a@b.𝒜`, whose last label is one character.
+  if (field === 'contactEmail' && accepted && [...value.split('.').at(-1)!].length < 2) return { accepted: 'open', stored: value };
   return { accepted, stored: value };
 }
 
