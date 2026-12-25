@@ -59,7 +59,7 @@ Also, from Phase 0 §4.10: `ledger_worker` is refused an insert into every `fina
 | 5.2 | The three effects handlers; the port becomes required; 4a's subscriber switched on; the two keys from 4a | 5.1 | **Approval.** Stock counts and asset history follow |
 | 5.3 | Record reads, mini-ledger, the unapplied-usage check | 5.2 | Job figures |
 | 5.4 | Corrections and their stock effect | 5.2, 5.3 | A wrong record can be put right |
-| 5.5 | Payroll export | 5.2, 5.4, `platform.passwordReentry` (§4.15) | Pay data, everything approved since 5.2 included |
+| 5.5 | Payroll export | 5.2, 5.4; Identity's password functions (§4.15), added here | Pay data, everything approved since 5.2 included |
 
 The port is one object, so all three handlers arrive together. **Parts 5.2 to 5.4 should reach real use together:** between 5.2 and 5.4 an approval cannot be undone. No database state depends on it.
 
@@ -107,7 +107,7 @@ The port is one object, so all three handlers arrive together. **Parts 5.2 to 5.
 | Phase 3 `getWorkerClassification`, `getJobContext(s)`, `isJobManager`, `listManagedJobIds`, `lockJobForSubmission` | Given (§4.9 there) | — |
 | Phase 4 `readApprovalForEffects`, `ApprovalRefused`, the port types; `SELECT` on `review` | Given | The triggers of §3.9 read `review` |
 | Phase 2 `userAuthority`, `getDisplayNames` | Given | Names are read when shown, never stored |
-| Phase 2 `platform.passwordReentry` | **Not given.** Asked for in §4.15 | An export cannot be undone (OQ5-21) |
+| Phase 2 password re-entry, for another module | **Added by this phase** (part 5.5): two Identity functions (§4.15) | An export cannot be undone (OQ5-21) |
 | A company time zone and pay cycle | **Not given by Phase 1. Not needed** | §4.9: dates are UK dates (own); the CEO types the period |
 | A route that answers a CSV file | Needs no platform feature (§6.3) | The router sets the headers |
 | A way to write many audit entries or events at once | **Not given** by Phase 0 | §5.2: one statement each (OQ5-19) |
@@ -631,7 +631,7 @@ Invariant 24: every query is tenant-scoped, every key includes `company_id`.
 
 `index.ts` exports the module registration and factory, and nothing else: the provider is reachable only through `bind` (Phase 0), and no other module reads records yet. Phase 6 adds what it needs.
 
-Imports, all downward: `review_centre` (token, types, `ApprovalRefused`, `readApprovalForEffects`), `inventory` (`priceUsage`, `findUnappliedUsage`), `operational` (the functions of §1.5), and Identity (`getDisplayNames`). The `review_centre.approvalEffects` port becomes required; its only provider is this module. Financial also **requires `platform.passwordReentry`**, defined by the platform and bound by Identity (§4.15).
+Imports, all downward: `review_centre` (token, types, `ApprovalRefused`, `readApprovalForEffects`), `inventory` (`priceUsage`, `findUnappliedUsage`), `operational` (the functions of §1.5), and Identity (`getDisplayNames` and the two password functions of §4.15, of which this module is the only importer outside Identity). The `review_centre.approvalEffects` port becomes required; its only provider is this module.
 
 ### 4.13 Lock order
 
@@ -669,24 +669,26 @@ Every insert under a caller's id is `ON CONFLICT DO NOTHING`, then read again.
 
 ### 4.15 The password again, to make an export (OQ5-21)
 
-An export cannot be undone and takes every waiting entry. A stolen CEO session must not be enough to do that (Phase 2 §4.12 asks for the password again for the same reason on CEO changes). So **making an export asks for the CEO's own current password**, in the body field `currentPassword`. Corrections and downloads do not: a correction can be corrected, is audited and is seen, and a download shows pay the CEO's screens show already.
+An export cannot be undone and takes every waiting entry. A stolen CEO session must not be enough to do that (Phase 2 §4.12 asks again for the same reason). So **making an export asks for the CEO's own current password**, in `currentPassword`. Corrections and downloads do not: a correction can be corrected, is audited and is seen, and a download shows pay the CEO's screens show already.
 
 Phase 2's mechanism, attempt limit and codes apply unchanged (its §4.12, §5.3): the password queue, the count against the CEO's **own** sign-in address, five attempts in 15 minutes (which also blocks that address's next sign-in), `403 PASSWORD_REQUIRED`, `403 PASSWORD_INCORRECT`, `429 TOO_MANY_ATTEMPTS`, `503 SERVICE_BUSY`, never `401`. **No unit is open while the password is compared.** The password is never stored, logged, audited, put in an event, or compared on a repeat.
 
-**Needed from Phase 2** (not given: §4.12 is inside Identity, and `platform.userAuthority` has no method for it). A second platform port, defined by the platform and bound by Identity, `platform.passwordReentry`, `{ humanOnly: true, roles: ['ceo'] }`:
+**Identity exports the two steps** from `index.ts`, beside `getDisplayNames`. Part 5.5 adds them, built from the code of its §4.12. There is no platform port and no change to Phase 2's specification.
 
-| Method | Does |
+| Function | Does |
 |---|---|
-| `prepare(uow)` | Reads the acting user's address and hash, without lock (§4.12 step 1). Answers `{ compare(currentPassword?) }`, to be called **after** the unit closes: steps 2 to 4, in Identity's own units; it throws the codes above and answers an opaque proof |
-| `confirm(uow, proof)` | In the use case's unit: the hash is unchanged, else `403 PASSWORD_INCORRECT` |
+| `preparePasswordReentry(uow)` | Reads the acting user's address and hash, without lock (§4.12 step 1). Answers `{ compare(currentPassword?) }`, to be called **after** the unit closes: steps 2 to 4, in Identity's own units; it throws the codes above and answers an opaque proof |
+| `confirmPasswordReentry(uow, proof)` | In the use case's unit: the hash is unchanged, else `403 PASSWORD_INCORRECT` |
 
-A port method takes the caller's unit (Phase 0 §4.9), and the comparison must run outside one, hence the function `prepare` answers. Financial never sees a hash. UC5-07 runs:
+Both refuse, `403 FORBIDDEN`, a context that is not a live human CEO: a user actor with no causation, `active`, with role `ceo`. The attempt counter and the password queue need what only Identity's factory holds (`deps.auth`), so the factory keeps what it built for §4.12 inside the module and the two functions use it; where it built none (worker, scripts) they refuse. Financial never sees a hash. It is their only importer outside Identity.
 
-1. A short unit: `lockAndConfirm(['ceo'])`; an export with this `exportId` is answered at once (§4.14), **with no password**; else `prepare`.
+UC5-07 runs:
+
+1. A short unit: `lockAndConfirm(['ceo'])`; an export with this `exportId` is answered at once (§4.14), **with no password**; else `preparePasswordReentry`.
 2. `compare`, with no unit open.
-3. The use case's unit: `lockAndConfirm`, the locks, `confirm`, then the repeat check again and the write.
+3. The use case's unit: `lockAndConfirm`, the locks, `confirmPasswordReentry`, then the repeat check again and the write.
 
-**If the owner says no to OQ5-21,** this section, the port, the `currentPassword` field, the password codes and G5-64 and 65 go.
+**If the owner says no to OQ5-21,** this section, the two functions, the `currentPassword` field, the password codes and G5-64, 66 and 67 go.
 
 ---
 
@@ -976,7 +978,8 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | G5-59 | Export 1,001 entries over 201 jobs and 201 workers; read audit; download | All exported; one `payroll_exported` with §8's values; the file holds every row and job title, no `500`; the statements of §5.3 |
 | G5-63 | **L:** the same for export (after the password) and for download | `403`; no export; no audit entry, no byte of file |
 | G5-64 | In order, each with a new `exportId` unless it says otherwise (§4.15): (a) export with no password; (b) a wrong one, four times in all; (c) a fifth wrong one; (d) the right one while blocked; (e) after the block is cleared, the hash changed between the comparison and the unit; (f) the right one; (g) resend (f) with no password; (h) approve a correction and download with none. Then search logs, events, audit and rows for a marker password | (a) `403 PASSWORD_REQUIRED`; (b) `403 PASSWORD_INCORRECT`, each counted on C1's address; (c) still compared: `403 PASSWORD_INCORRECT`; (d) `429 TOO_MANY_ATTEMPTS`; (e) `403 PASSWORD_INCORRECT`; (f) `201`; (g) `200`; (h) both succeed. The marker is nowhere |
-| G5-65 | Start with Financial and no provider of `platform.passwordReentry` | Refused, naming the port |
+| G5-66 | Call `preparePasswordReentry` and `confirmPasswordReentry` with the context of a PM, a worker, a system actor, a subscriber, a script, a CEO with causation and a deactivated CEO | `403` each time; no attempt counted |
+| G5-67 | Scan every importer of the two names | Outside `identity`, only `financial_normalization` |
 
 ### 9.7 Mutations that must turn a test red
 
@@ -1006,6 +1009,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | Drop `lockAndConfirm` from a CEO command | G5-62, 63 |
 | Admit a PM to a CEO-only route | G5-61 |
 | Export without the password, or compare it on a repeat | G5-64 |
+| Drop the CEO check from a password function | G5-66 |
 
 ### 9.8 Coverage
 
@@ -1013,7 +1017,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 |---|---|
 | Roadmap gate 1 (invariants 1 to 7, 23); gate 2; gate 3; gate 4 | 06 (1, 6), 04 (2, 3), 35 (4), 44 (5), 16 (7), 13 (23); 02, 06; 30; 26 |
 | `INV5-01` to `07` | 19, 20; 07; 34, 05; 11, 48; 11, 40; 26; 10, 39 |
-| Use cases 01–03; 04; 05, 06; 07; 08 | 13–20; 33–37; 33, 35, 38, 62; 46–48, 63–65; 54–57, 63 |
+| Use cases 01–03; 04; 05, 06; 07; 08 | 13–20; 33–37; 33, 35, 38, 62; 46–48, 63, 64, 66, 67; 54–57, 63 |
 | Every trigger by behaviour | 03, 04, 06, 07, 08, 10, 11 |
 | Audit and events of every command | 24, 42, 51, 56, 59 |
 | Company isolation in every list | 28, 58; G4a-78 |
@@ -1026,7 +1030,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | 5.2 | G5-13–25 | 22 |
 | 5.3 | G5-26–32, G5-61 | 26–28, 31, 61 (correction and payroll routes) |
 | 5.4 | G5-33–45, G5-60, G5-62; G4a-73–78 | — |
-| 5.5 | G5-46–59, G5-63–65 | — |
+| 5.5 | G5-46–59, G5-63, G5-64, G5-66, G5-67 | — |
 
 "Grow later" rows are extended as routes arrive.
 
@@ -1059,14 +1063,11 @@ The frontend does not change in this phase (D-13). Track F meets these.
 | Job | Agent | Branch `agent/<agent>/…` | Files it may change |
 |---|---|---|---|
 | P | `backend-platform-engineer` | `phase-5-platform` | `drizzle.config.ts` (add `financial` to `schemaFilter`) |
-| P5 | `backend-platform-engineer` | `phase-5-platform-password` | The `platform.passwordReentry` token in `server/platform/registry/**`, not yet required |
 | T0, T1 | `backend-test-engineer` | `phase-5-gate-prep-0`, `-1` | Earlier phases' tests under `server/tests/**` |
 | G1 to G5 | `backend-test-engineer` | `phase-5-gate-1` … `-5` | `server/tests/**` |
-| M1, M3, M5 | `backend-module-engineer` | `phase-5-financial-1`, `-3`, `-5` | `server/modules/financial_normalization/**` and its migrations; M5 also `server/modules/identity/**`, for the binding of §4.15 |
+| M1, M3, M5 | `backend-module-engineer` | `phase-5-financial-1`, `-3`, `-5` | `server/modules/financial_normalization/**` and its migrations; M5 also `server/modules/identity/**`, for the two exports of §4.15 |
 | M2 | `backend-module-engineer` | `phase-5-financial-2` | The same; `server/modules/review_centre/**`; `server/modules/registry.ts`. The two keys into `inventory` are custom SQL in its own migration (§3.1) |
 | M4 | `backend-module-engineer` | `phase-5-financial-4` | `financial_normalization/**`; `inventory/**` and one new migration, as 4a §11.4 |
-
-The platform needs one port token, and Identity one binding of it (§4.15). If Phase 2 adds both before it is built, job P5 and M5's Identity work fall away.
 
 ### 11.2 What earlier tests pin
 
@@ -1084,9 +1085,7 @@ Each row is changed by the named job **before** the commit that would break it, 
 | Phase 4a: G4a-49 and any app with a Review Centre and **no** effects provider | The same: the refusal must still name only what the row is about | The same option | T0 |
 | Any app that **binds a fake** effects port (G4a-47 and the seam of 4a §9.1 included) | None: it keeps `true`; passing `false` would leave a provided port with no requirer | — | — |
 | Lists of every module's audit or event types (Phases 3 to 4a) | New types | Narrow to the own module | T0 |
-| **Phase 2:** `server/platform/index.test.ts`, if the token is exported there | It pins the platform's exports | Add the token | P5 |
-| Phase 2: Identity's registration test and any list of the ports it provides (found by search) | One more binding | Add it | M5 |
-| Phase 2: any gate row that pins the list of platform ports (found by search) | One more port | "At least" | T1 |
+| Phase 2: any test that pins Identity's `index.ts` exports (found by search) | Two more | Add them | M5 |
 | **Phase 3 and earlier:** `migrate.db.test.ts` | `financial` must be declared | P, first | P |
 | G1-76 | Each new table needs the single-column `company_id` key | Custom SQL in the commit that creates it | M1 |
 | Earlier `TRUNCATE` rows on tables `financial` references (jobs, users, submissions, items, locations, assets) | Those are referenced already, so their answers should not change | T0 confirms | T0 |
@@ -1114,11 +1113,10 @@ M2 turns the default of Phase 4's option `requireApprovalEffects` to `true`. "Th
 | | M4b `inventory: stock corrections` | 4a §4.16: migration, subscriber, `findUnappliedUsage` | Its types exist |
 | | M4c `financial: corrections` | UC5-04 to 06, Q5-04, 05, the correction part of Q5-09 | Every event has its subscriber from the first one |
 | | G4 | §9.5, with G4a-73 to 78 | |
-| **5.5** | P5 `platform: the password re-entry port` | The token, required and provided by nobody | As `approvalEffects` before Phase 5: a token no module lists stops nothing |
-| | M5 `financial: payroll` | **One commit:** Identity's binding, UC5-07, 08, Q5-06 to 08, `payroll_record_correction_required` | A provided port and its requirer arrive together |
-| | G5 | §9.6 and the final column, route, type and port lists | |
+| **5.5** | M5 `financial: payroll` | **One commit:** Identity's two exports, UC5-07, 08, Q5-06 to 08, `payroll_record_correction_required` | New exports and their only importer arrive together |
+| | G5 | §9.6 and the final column, route and type lists | |
 
-**Merge order:** P1 → M1 → G1 → T0 → M2 → G2 → M3 → G3 → T1 → M4 → G4 → P5 → M5 → G5 → phase gate and reviews. Nothing is pushed or merged without the PM. **5.2 to 5.4 should reach real use together** (§1.4).
+**Merge order:** P1 → M1 → G1 → T0 → M2 → G2 → M3 → G3 → T1 → M4 → G4 → M5 → G5 → phase gate and reviews. Nothing is pushed or merged without the PM. **5.2 to 5.4 should reach real use together** (§1.4).
 
 ---
 
