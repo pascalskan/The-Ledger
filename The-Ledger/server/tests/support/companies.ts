@@ -11,7 +11,7 @@ import type { Harness } from './harness.ts';
 import { issuedGateIds, syntheticEmail } from './ids.ts';
 import { platformToken, portalToken, type PlatformRole } from './keys.ts';
 
-export interface SeedCompanyOptions {
+interface SeedCompanyOptions {
   /** Default: a new UUID. */
   readonly id?: string;
   readonly name: string;
