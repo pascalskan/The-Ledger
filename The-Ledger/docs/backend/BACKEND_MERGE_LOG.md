@@ -208,6 +208,7 @@ Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
 | 1 | 36ff683 | tests: seedCompany helper registered as a fixture step | Accepted | Round 1: PM ran it merged with job C (5691b08) and the G1 tests: check, unit 995, db 409 + 1 skipped, gate 673 passed; the one failure (G1-24) waits for the script |
+| — | 36ff683 | Round 2 (security and doctrine), no code change | Accepted | Each check of `seedCompany` was broken in turn and a test failed; no gate file depends on an unseeded company; adds about 1 s to the gate |
 
 ### phase-1-amend-1 — backend-architect — Merged
 
@@ -237,6 +238,8 @@ Commits checked
 | 6 | 00bc25a | tests: G1-05 UPDATE cases | Accepted | Rows 6 to 8 run by the PM merged with B2c and `backend`: gate 662 passed; 7 failures need job C, 1 (G1-24) needs the script |
 | 7 | e2e8a39 | tests: G1-24 boundaries; exact revoke and statement spy | Accepted | — |
 | 8 | 42bdbd2 | tests: the rollback check proved on a real unit | Accepted | G1-13 … G1-23 and G1-25 … G1-27 are written but held back until B4a, because their imports don't exist yet |
+| 9 | 9e50ba0 | tests: freshCompany is a thin wrapper over seedCompany | Accepted | — |
+| 10 | dd4830e | tests: status cache bounds, configuration values, lock timeout and subscriber status policy | Accepted | G1-32(a), G1-36(c)(d), G1-77(c)–(g), G1-78(b)(c). PM ran it merged with B3 and job C: gate 716 passed; the one failure (G1-24) waits for the script. The rest of G1-13 … G1-39, G1-74, G1-77(a)(b) and G1-78(a) is written but held back until the module's public files exist, and has never run. G1-77 must run again with `tenantModule` after B5 |
 
 PM rulings: `gate_test.probe_list` accepted for paging. `buildRegistries` is allowed in any platform file, because the merged API and worker use it (G1-24's sentence needs correcting in the next Phase 1 spec amendment). The `assertPlatformAdministrator` fake-context test belongs to the module engineer's unit tests (B4a), with the brand check stubbed. For the next Phase 1 spec amendment: G1-12(b) also needs job C, because the `event_log` key comes from PA-04.
 
