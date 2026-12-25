@@ -18,6 +18,19 @@ export function isLongerThan(value: string, max: number): boolean {
   return Array.from(value).length > max;
 }
 
+/** True if the value holds a character that no stored text may hold. */
+export function hasForbiddenCharacters(value: string): boolean {
+  return FORBIDDEN_CHARACTERS.test(value) || UNPAIRED_SURROGATE.test(value);
+}
+
+export function forbiddenCharactersError(field: string): InvalidValueError {
+  return new InvalidValueError(
+    field,
+    "forbidden_characters",
+    "This text contains characters that are not allowed.",
+  );
+}
+
 /** The trimmed value, or an InvalidValueError naming the field and rule. */
 export function cleanText(field: string, raw: unknown, max: number): string {
   if (typeof raw !== "string") throw new InvalidValueError(field, "type", "Enter text.");
@@ -26,12 +39,6 @@ export function cleanText(field: string, raw: unknown, max: number): string {
   if (isLongerThan(value, max)) {
     throw new InvalidValueError(field, "too_long", "This text is too long.");
   }
-  if (FORBIDDEN_CHARACTERS.test(value) || UNPAIRED_SURROGATE.test(value)) {
-    throw new InvalidValueError(
-      field,
-      "forbidden_characters",
-      "This text contains characters that are not allowed.",
-    );
-  }
+  if (hasForbiddenCharacters(value)) throw forbiddenCharactersError(field);
   return value;
 }

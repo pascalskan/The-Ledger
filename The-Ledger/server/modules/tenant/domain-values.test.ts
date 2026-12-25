@@ -178,6 +178,21 @@ describe("operator identity", () => {
     expect(new OperatorIdentity({ ...valid, hostAccount: "" }).hostAccount).toBe("");
   });
 
+  it("keeps the host account exactly as given", () => {
+    for (const hostAccount of [" runner ", "   ", "DOMAIN\\jo", "Jos\u00e9 \u{1F600}"]) {
+      expect(new OperatorIdentity({ ...valid, hostAccount }).hostAccount).toBe(hostAccount);
+    }
+  });
+
+  it("refuses forbidden characters in the host account, at the ends as well", () => {
+    const forbidden = ["\u0000", "\u0001", "\t", "\n", "\u001f", "\u007f", "\u0085", "\u009f", "\u2028", "\u2029", "\ud800", "\udc00"];
+    for (const character of forbidden) {
+      for (const hostAccount of [`a${character}b`, `${character}ab`, `ab${character}`]) {
+        expectRule(() => new OperatorIdentity({ ...valid, hostAccount }), "hostAccount", "forbidden_characters");
+      }
+    }
+  });
+
   it.each([
     [{ name: "" }, "operator", "required"],
     [{ name: "a".repeat(101) }, "operator", "too_long"],

@@ -1,5 +1,5 @@
 import { InvalidValueError } from "./errors";
-import { cleanText, isLongerThan } from "./text-rule";
+import { cleanText, forbiddenCharactersError, hasForbiddenCharacters, isLongerThan } from "./text-rule";
 
 // Who ran the script (Phase 1 spec §4.1, §4.4). Goes into audit metadata only, never into an
 // event or a log line. The name is self-declared.
@@ -36,6 +36,9 @@ export class OperatorIdentity {
     if (typeof input.hostAccount !== "string" || isLongerThan(input.hostAccount, HOST_ACCOUNT_MAX)) {
       throw new InvalidValueError("hostAccount", "too_long", "The host account name is too long.");
     }
+    // Supplied by the operating system, so kept exactly as given; only characters the audit entry
+    // could not store faithfully are refused.
+    if (hasForbiddenCharacters(input.hostAccount)) throw forbiddenCharactersError("hostAccount");
     this.hostAccount = input.hostAccount;
     if (!UUID.test(input.scriptRunId)) {
       throw new InvalidValueError("scriptRunId", "format", "The script run identifier is not valid.");
