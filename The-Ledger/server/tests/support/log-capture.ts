@@ -6,6 +6,9 @@
  * kept as raw text and as parsed JSON. The leak checks (G0-27, G0-28, G0-15, G0-46 ...) search EVERY captured
  * line, whole, for every marker, so a marker hidden in any field, at any depth, is found.
  */
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { format } from 'node:util';
 import type { DestinationStream } from 'pino';
 import { afterAll, afterEach } from 'vitest';
 
@@ -79,6 +82,7 @@ export function discardCapture(capture: LogCapture): void {
 }
 
 function sweep(): void {
+  flushOutput();
   const found = takeForbiddenLines();
   if (found > 0) throw new Error(`gate: ${found} captured log line(s) hold a forbidden string (marker, name, contact detail or token); values withheld`);
 }
@@ -148,4 +152,60 @@ export function countSecretLines(captures: readonly LogCapture[], secrets: reado
     for (const line of capture.everything()) if (needles.some((n) => line.includes(n))) count += 1;
   }
   return count;
+}
+
+// --- what bypasses every destination (G1-70) ----------------------------------------------------------------------
+// A logger made without a destination writes to file descriptor 1 or 2 itself (the platform's `createScriptLogger`
+// does by default), and code may print. Everything this process writes there, and to the console, is copied into
+// `outputCapture`, so the sweep reads it too. Spawned processes are not covered here: `spawnCli` pipes theirs.
+
+/** Lines written past every destination by the current test file. */
+export const outputCapture: LogCapture = createLogCapture();
+
+let pending = '';
+function record(text: string): void {
+  pending += text;
+  const end = pending.lastIndexOf('\n');
+  if (end < 0) return;
+  outputCapture.destination.write(pending.slice(0, end + 1));
+  pending = pending.slice(end + 1);
+}
+
+function flushOutput(): void {
+  if (pending !== '') outputCapture.destination.write(pending);
+  pending = '';
+}
+
+function textOf(chunk: unknown, offset?: unknown, length?: unknown): string {
+  if (typeof chunk === 'string') return chunk;
+  if (!ArrayBuffer.isView(chunk)) return '';
+  const from = typeof offset === 'number' ? offset : 0;
+  return Buffer.from(chunk.buffer, chunk.byteOffset + from, typeof length === 'number' ? length : chunk.byteLength - from).toString('utf8');
+}
+
+type Recorder = { record: (text: string) => void };
+const TAP = Symbol.for('ledger.gate.outputTap');
+type AnyFunction = (...args: unknown[]) => unknown;
+
+/** Wraps `target[name]` once, so that what `read` returns is recorded and the call goes through as before. */
+function tap(target: object, name: string, read: (args: unknown[]) => string): void {
+  const host = target as Record<string, AnyFunction>;
+  const original = host[name]!;
+  host[name] = function (this: unknown, ...args: unknown[]) {
+    (globalThis as { [TAP]?: Recorder })[TAP]?.record(read(args));
+    return original.apply(this, args);
+  };
+}
+
+const shared = globalThis as { [TAP]?: Recorder };
+const installed = shared[TAP] !== undefined;
+shared[TAP] = { record };
+if (!installed) {
+  const toStandard = ([fd, chunk, offset, length]: unknown[]) => (fd === 1 || fd === 2 ? textOf(chunk, offset, length) : '');
+  tap(fs, 'write', toStandard);
+  tap(fs, 'writeSync', toStandard);
+  tap(process.stdout, 'write', ([chunk]) => textOf(chunk));
+  tap(process.stderr, 'write', ([chunk]) => textOf(chunk));
+  for (const method of ['log', 'info', 'warn', 'error', 'debug', 'trace']) tap(console, method, (args) => `${format(...args)}\n`);
+  syncBuiltinESMExports(); // so that `import { writeSync } from 'node:fs'` sees the wrapper too
 }

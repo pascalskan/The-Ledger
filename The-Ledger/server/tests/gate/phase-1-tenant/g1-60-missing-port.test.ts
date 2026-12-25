@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { createLogger, startApi, startWorker, type ModuleRegistration } from '../../../platform/testing/index.ts';
 import { createLogCapture } from '../../support/log-capture.ts';
+import '../../support/phase1/sweep.ts';
 import { statusBinding } from '../../support/phase1/status-binding.ts';
 import { apiEnv, workerEnv } from '../../support/test-env.ts';
 

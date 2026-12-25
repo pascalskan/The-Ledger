@@ -248,6 +248,15 @@ describe('Phase 1 harness: table FB, the log sweep, the spawned CLI', () => {
     for (const name of files) expect(unsweptRuns(readFileSync(new URL(name, dir), 'utf8')), name).toEqual([]);
   });
 
+  // The hook and the list of forbidden strings come with an import; a file without one would be swept for less.
+  it('P1-HARNESS(sweep coverage): every Phase 1 gate file installs the sweep', () => {
+    const dir = new URL('./', import.meta.url);
+    const without = readdirSync(dir)
+      .filter((name) => name.endsWith('.test.ts'))
+      .filter((name) => !/from '\.\.\/\.\.\/support\/harness\.ts'|'\.\.\/\.\.\/support\/phase1\/sweep\.ts'/.test(readFileSync(new URL(name, dir), 'utf8')));
+    expect(without).toEqual([]);
+  });
+
   it.each([
     ['an app without a logger', 'createApiApp({ config });'],
     ['an entry point without a logger', 'await startWorker({ modules: [], env });'],
@@ -256,6 +265,7 @@ describe('Phase 1 harness: table FB, the log sweep, the spawned CLI', () => {
     ['a pino logger of its own', "import pino from 'pino';"],
     ['the script run without scriptIo', "import { run } from '../../../scripts/tenant.ts';\nawait run([], io);"],
     ['a script logger without a destination', "createScriptLogger('info');"],
+    ['a process of its own', "import { spawn } from 'node:child_process';"],
   ])('P1-HARNESS(sweep coverage): %s is reported', (_name, source) => {
     expect(unsweptRuns(source)).toHaveLength(1);
   });

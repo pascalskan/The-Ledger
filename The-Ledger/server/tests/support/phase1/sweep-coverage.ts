@@ -22,6 +22,8 @@ export function unsweptRuns(source: string): string[] {
     if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier)) {
       const spec = node.moduleSpecifier.text;
       if (spec === 'pino' && !node.importClause?.isTypeOnly) problems.push('imports pino: use createLogger with a capture destination');
+      // a child's own output is invisible to this process unless it is piped into a capture, as spawnCli does
+      if (/^(node:)?child_process$/.test(spec) && !node.importClause?.isTypeOnly) problems.push('starts processes of its own: use spawnCli');
       if (/\/scripts\/tenant(\.ts)?$/.test(spec)) importsScript = true;
     }
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {

@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createScriptLogger, loadCliEnvironment, loadScriptConfig, openScriptRuntime } from '../../../platform/system/index.ts';
 import { createLogCapture } from '../../support/log-capture.ts';
+import '../../support/phase1/sweep.ts';
 import { redact } from '../../support/phase1/redact.ts';
 import { testUrls } from '../../support/test-env.ts';
 
