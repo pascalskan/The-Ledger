@@ -9,7 +9,7 @@ import { companyTokens } from '../../support/companies.ts';
 import { bounded } from '../../support/latch.ts';
 import { holdRowLock, seededRuns, waitForLockWaiters, type Prng } from '../../support/phase1/race.ts';
 import { distinctCompany, startPatch, tenantApp } from '../../support/phase1/tenant-app.ts';
-import { companyState } from '../../support/phase1/tenant-db.ts';
+import { companyState, CONFIGURATION_ROW_LOCK } from '../../support/phase1/tenant-db.ts';
 
 let h: Harness;
 let app: Express;
@@ -27,7 +27,7 @@ afterAll(async () => {
 async function together(prng: Prng, id: string, bodies: [object, object]) {
   const token = companyTokens(id).ceo();
   const order = prng.int(0, 1) === 0 ? [0, 1] : [1, 0];
-  const lock = await holdRowLock(h, 'SELECT 1 FROM tenant.configurations WHERE company_id = $1 FOR UPDATE', [id]);
+  const lock = await holdRowLock(h, CONFIGURATION_ROW_LOCK, [id]);
   const running: Array<ReturnType<typeof startPatch>> = [];
   try {
     for (const [i, which] of order.entries()) {

@@ -8,7 +8,8 @@ import { bounded, Latch } from '../../support/latch.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { LifecycleProjection } from '../../support/phase1/probe-modules.ts';
 import { holdRowLock, seededRuns, waitForLockWaiters } from '../../support/phase1/race.ts';
-import { companyState, errorName, openAdmin, operator, COMPANY_ROW_LOCK } from '../../support/phase1/tenant-db.ts';
+import { companyState, errorName, openAdmin, COMPANY_ROW_LOCK } from '../../support/phase1/tenant-db.ts';
+import { callCommand } from '../../support/phase1/tenant-commands.ts';
 
 let h: Harness;
 let session: Awaited<ReturnType<typeof openAdmin>>;
@@ -27,12 +28,8 @@ afterAll(async () => {
 type Command = 'suspend' | 'reactivate' | 'terminate';
 const DONE: Record<Command, string> = { suspend: 'suspended', reactivate: 'active', terminate: 'terminated' };
 
-const use = (command: Command, companyId: string, uow: Parameters<Parameters<typeof session.runtime.runInTransactionAs>[2]>[0]): Promise<unknown> => {
-  const input = { reason: 'gate race', operator: operator(command) };
-  if (command === 'suspend') return session.admin.suspendTenant(uow, input);
-  if (command === 'reactivate') return session.admin.reactivateTenant(uow, input);
-  return session.admin.terminateTenant(uow, { ...input, confirmCompanyId: companyId });
-};
+const use = (command: Command, companyId: string, uow: Parameters<Parameters<typeof session.runtime.runInTransactionAs>[2]>[0]): Promise<unknown> =>
+  callCommand(session, command, uow, companyId, { reason: 'gate race' });
 
 const start = (command: Command, companyId: string): Promise<'ok' | string> =>
   session.runtime

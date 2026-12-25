@@ -1,10 +1,9 @@
 /** G1-13 … G1-18: provisioning (spec 9.5; INV-3, INV-4, INV-5, INV-6, INV-12). */
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { getTenantContext, tenantModule } from '../../../modules/tenant/index.ts';
-import type { Registries } from '../../../platform/testing/index.ts';
+import { getTenantContext } from '../../../modules/tenant/index.ts';
+import type { UnitOfWorkRunner } from '../../../platform/testing/index.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
-import { apiEnv } from '../../support/test-env.ts';
 import { marker } from '../../support/phase1/markers.ts';
 import { withRevoked } from '../../support/phase1/revoke.ts';
 import { rollbackProblems, spyOnStatements } from '../../support/phase1/statement-spy.ts';
@@ -12,23 +11,23 @@ import { ensureGatePlans } from '../../support/companies.ts';
 import { companyState, errorName, openAdmin, operator, OPERATOR, written } from '../../support/phase1/tenant-db.ts';
 import { assertRefused, outcomeLines, provision, provisionArgs, refusal, resultOf, runTenant, SHOW_KEYS, STARTED } from '../../support/phase1/tenant-script.ts';
 import { UUID } from '../../support/phase1/tenant-records.ts';
+import { tenantBuilt } from '../../support/phase1/tenant-app.ts';
 
 let h: Harness;
-let registries: Registries;
+let runner: UnitOfWorkRunner;
 
 beforeAll(async () => {
   h = await createHarness();
   await h.fixtures();
   await ensureGatePlans(h);
-  const built = await h.buildApp({ env: apiEnv({ TENANT_STATUS_CACHE_MS: '0' }), modules: [...h.kit.modules, tenantModule] });
-  registries = built.registries!;
+  ({ runner } = await tenantBuilt(h));
 });
 
 afterAll(async () => {
   await h?.close();
 });
 
-const tenantInfo = (companyId: string) => registries.runner.run<{ isDemo: boolean }>('tenant', h.userContext({ companyId, role: 'ceo' }), (uow) => getTenantContext(uow));
+const tenantInfo = (companyId: string) => runner.run<{ isDemo: boolean }>('tenant', h.userContext({ companyId, role: 'ceo' }), (uow) => getTenantContext(uow));
 
 describe('G1-13 provision, the happy path and the script identity', () => {
   it('G1-13: one company, configuration, subscription, audit entry and event, all from one transaction', async () => {

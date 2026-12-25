@@ -5,9 +5,7 @@
 import request from 'supertest';
 import type { Express } from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { tenantModule } from '../../../modules/tenant/index.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
-import { apiEnv } from '../../support/test-env.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { asOwner, asRole } from '../../support/phase1/db-outcome.ts';
 import { marker } from '../../support/phase1/markers.ts';
@@ -16,7 +14,7 @@ import { rollbackProblems, spyOnStatements } from '../../support/phase1/statemen
 import { ensureGatePlans } from '../../support/companies.ts';
 import { companyState, OPERATOR, written } from '../../support/phase1/tenant-db.ts';
 import { assertRefused, lifecycleArgs, outcomeLines, refusal, resultOf, runTenant, SHOW_KEYS } from '../../support/phase1/tenant-script.ts';
-import { ceoBearer } from '../../support/phase1/tenant-app.ts';
+import { ceoBearer, tenantBuilt } from '../../support/phase1/tenant-app.ts';
 
 let h: Harness;
 let app: Express;
@@ -25,7 +23,7 @@ beforeAll(async () => {
   h = await createHarness();
   await h.fixtures();
   await ensureGatePlans(h);
-  app = (await h.buildApp({ env: apiEnv({ TENANT_STATUS_CACHE_MS: '0' }), modules: [...h.kit.modules, tenantModule] })).app;
+  ({ app } = await tenantBuilt(h));
 });
 
 afterAll(async () => {

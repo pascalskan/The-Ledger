@@ -1,7 +1,7 @@
 /**
  * G1-74: a lifecycle command does not block child writes (spec 9.7). (a) holds a real suspend unit open and writes
  * child rows of the same company from another connection. The foreign keys that make a child insert take KEY SHARE on
- * the company come from job C (PA-04), so those cases are "after job C"; the control under FOR UPDATE shows that each
+ * the company come from PA-04; the control under FOR UPDATE shows that each
  * probe can detect waiting. `gate_test.probe_state` has no foreign key, so its insert proves nothing about the lock mode.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';

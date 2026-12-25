@@ -13,7 +13,7 @@ import { freshCompany } from '../../support/phase1/companies.ts';
 import { createFaultyPort, type FaultyPort } from '../../support/phase1/faulty-port.ts';
 import { holdRowLock, seededRuns, waitForLockWaiters, type HeldLock } from '../../support/phase1/race.ts';
 import { CONFIGURATION, expectClosed, get, startPatch, tenantApp } from '../../support/phase1/tenant-app.ts';
-import { companyState } from '../../support/phase1/tenant-db.ts';
+import { companyState, COMPANY_ROW_LOCK } from '../../support/phase1/tenant-db.ts';
 import { lifecycleArgs, runTenant } from '../../support/phase1/tenant-script.ts';
 
 let h: Harness;
@@ -35,7 +35,6 @@ afterAll(async () => {
 // Stops a PATCH at its audit insert, when it holds every row lock it will take, in whichever order it takes them. A
 // lifecycle command waits for the company row before it reaches the audit table.
 const AUDIT_TABLE = 'LOCK TABLE audit.audit_entries IN SHARE MODE';
-const COMPANY_ROW = 'SELECT 1 FROM tenant.companies WHERE company_id = $1 FOR NO KEY UPDATE';
 
 async function warmed() {
   const id = await freshCompany(h);
@@ -83,7 +82,7 @@ describe('G1-33 a configuration update against a suspension', () => {
   it('G1-33 order 2: the suspension is queued first: the use case refuses the PATCH, with no change', async () => {
     const { id, token, asked } = await warmed();
     const before = await companyState(h, id);
-    const lock = await holdRowLock(h, COMPANY_ROW, [id]);
+    const lock = await holdRowLock(h, COMPANY_ROW_LOCK, [id]);
     let update: ReturnType<typeof patch>;
     let command: ReturnType<typeof suspend>;
     try {
@@ -120,7 +119,7 @@ describe('G1-33 a configuration update against a suspension', () => {
             update = patch(token);
           }
         } else {
-          lock = scene === 'patch holds its locks' ? await holdRowLock(h, AUDIT_TABLE) : await holdRowLock(h, COMPANY_ROW, [id]);
+          lock = scene === 'patch holds its locks' ? await holdRowLock(h, AUDIT_TABLE) : await holdRowLock(h, COMPANY_ROW_LOCK, [id]);
           if (scene === 'company: suspend first') {
             command = suspend(id);
             await waitForLockWaiters(h, 1);

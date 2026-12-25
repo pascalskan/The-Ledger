@@ -8,10 +8,10 @@ import type { ModuleDeps } from '../../../platform/testing/index.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { syntheticEmail } from '../../support/ids.ts';
 import { platformToken } from '../../support/keys.ts';
-import { apiEnv } from '../../support/test-env.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { ensureGatePlans } from '../../support/companies.ts';
 import { companyState, written } from '../../support/phase1/tenant-db.ts';
+import { tenantBuilt } from '../../support/phase1/tenant-app.ts';
 
 let h: Harness;
 let app: Express;
@@ -20,8 +20,7 @@ beforeAll(async () => {
   h = await createHarness();
   await h.fixtures();
   await ensureGatePlans(h);
-  const built = await h.buildApp({ env: apiEnv({ TENANT_STATUS_CACHE_MS: '0' }), modules: [...h.kit.modules, tenantModule] });
-  app = built.app;
+  ({ app } = await tenantBuilt(h));
 });
 
 afterAll(async () => {

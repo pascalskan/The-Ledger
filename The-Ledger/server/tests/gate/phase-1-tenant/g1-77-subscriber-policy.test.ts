@@ -194,7 +194,7 @@ describe('G1-77(d), (g): a failed status read is never a skip', () => {
 
   it('G1-77(d2): a read that stays refused is dead-lettered after the maximum attempts', async () => {
     const eventId = await commit();
-    worker = await h.createTestWorker({ modules: modules(), settings: { maxAttempts: 2 } });
+    worker = await h.createTestWorker({ modules: modules(), settings: { maxAttempts: 2, baseBackoffMs: 60_000 } });
     await withRevoked(h, 'tenant.companies', 'SELECT', async () => {
       await worker!.worker.runOnce();
       await makeDue(eventId);
@@ -206,7 +206,7 @@ describe('G1-77(d), (g): a failed status read is never a skip', () => {
 
   it("G1-77(g): a subscriber's own 57P01, after a successful read, is a counted failure", async () => {
     const eventId = await commit();
-    worker = await h.createTestWorker({ modules: modules() });
+    worker = await h.createTestWorker({ modules: modules(), settings: { baseBackoffMs: 60_000 } });
     policy.on(POLICY_SUBSCRIBERS.any, async () => {
       throw Object.assign(new Error('gate: the subscriber failed'), { code: '57P01' });
     });

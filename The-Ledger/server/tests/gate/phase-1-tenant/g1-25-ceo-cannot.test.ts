@@ -2,15 +2,13 @@
 import request from 'supertest';
 import type { Express } from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { tenantModule } from '../../../modules/tenant/index.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
-import { apiEnv } from '../../support/test-env.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { forbiddenBodies } from '../../support/phase1/forbidden-bodies.ts';
 import { marker } from '../../support/phase1/markers.ts';
 import { ensureGatePlans } from '../../support/companies.ts';
 import { companyState, written } from '../../support/phase1/tenant-db.ts';
-import { ceoBearer } from '../../support/phase1/tenant-app.ts';
+import { ceoBearer, tenantBuilt } from '../../support/phase1/tenant-app.ts';
 
 let h: Harness;
 let app: Express;
@@ -19,7 +17,7 @@ beforeAll(async () => {
   h = await createHarness();
   await h.fixtures();
   await ensureGatePlans(h);
-  app = (await h.buildApp({ env: apiEnv({ TENANT_STATUS_CACHE_MS: '0' }), modules: [...h.kit.modules, tenantModule] })).app;
+  ({ app } = await tenantBuilt(h));
 });
 
 afterAll(async () => {

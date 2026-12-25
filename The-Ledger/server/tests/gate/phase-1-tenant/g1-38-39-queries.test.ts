@@ -35,7 +35,7 @@ describe('G1-38 assertTenantActive', () => {
     expect(await written(id)).toBe(1);
   });
 
-  // The error is taken to carry the status as `status` (spec 4.1 says it carries it, not under which name).
+  // The error carries the status as `status`; spec 4.1 says that it carries it, and does not name the property.
   it.each(['suspended', 'terminated'] as const)('G1-38: throws for a %s company, and nothing is written', async (status) => {
     const id = randomUUID();
     const companyId = await freshCompany(h, { status });

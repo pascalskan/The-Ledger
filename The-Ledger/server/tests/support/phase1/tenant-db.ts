@@ -15,6 +15,9 @@ export const OPERATOR = 'Gate Operator';
 /** The company row lock the lifecycle and plan commands take (spec 5.3). */
 export const COMPANY_ROW_LOCK = 'SELECT 1 FROM tenant.companies WHERE company_id = $1 FOR NO KEY UPDATE';
 
+/** Holds a company's configuration row against any update of it. */
+export const CONFIGURATION_ROW_LOCK = 'SELECT 1 FROM tenant.configurations WHERE company_id = $1 FOR UPDATE';
+
 export const scriptEnv = (): Record<string, string> => ({ LEDGER_APP_DATABASE_URL: testUrls().app, NODE_ENV: 'development', LOG_LEVEL: 'debug' });
 
 /** Rows in the five tables a tenant use case can write. For "nothing is written". */
