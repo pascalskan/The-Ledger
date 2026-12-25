@@ -1,6 +1,6 @@
 # PHASE 5 — FINANCIAL NORMALIZATION MODULE
 
-Version: DRAFT v0.3 — sections 1 to 4 settled with the PM; sections 5 to 11 added, not yet reviewed
+Version: DRAFT v0.4 — all sections written; corrected after review round 1 (correctness). Further rounds to follow
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-5-spec` (from `backend` @ 59cdb7e)
@@ -94,7 +94,7 @@ The port is one object, so all three handlers arrive together. **Parts 5.2 to 5.
 | Price each line with `priceUsage`, never reading `inventory` for it | §4.5 |
 | Record the two usage events with the payloads of its §4.7; write the two audit types | §4.8, §4.10 |
 | Switch the subscriber on and prove it | §4.8 |
-| Keys from `stock_movements` and `asset_usage`; tie each record to its approval; no `ledger_worker` grant; seed records in its tests | §3.9 |
+| Keys from `stock_movements` and `asset_usage`; tie each record to its approval; no `ledger_worker` grant; seed records in its tests | §3.7, §3.9, §11.2 |
 | Check for usage never applied, or differing | §4.8 |
 | Say what a void or adjustment does to stock (C4a-20) | §4.8 |
 | Hold the largest quantity times the largest unit cost | §3.1 |
@@ -191,7 +191,7 @@ Other differences that the gate test must name: the prototype also counts a non-
 | C5-03 | CORRECTION and EVENT: record statuses `synced`, `*_post_sync`, and Financial Normalization updating status on `AccountingSyncSucceeded`. Roadmap Phase 6: sync never writes `financial`. `ledger_worker` has no grant there | Statuses are `normalized`, `voided`, `adjusted`. Sync state belongs to Phase 6, which adds its own flag |
 | C5-04 | CORRECTION: a PM's request enters the "Financial Controls queue". Financial Controls are Phase 6, in `accounting`; roadmap Phase 5 builds requests and CEO approval | The queue is this module's pending requests. Phase 6 may list them |
 | C5-05 | WORKER_CLASSIFICATION: "a unified export with a classification flag". D-09: "one generic CSV export per classification segment" | Both: one export action covers both classes, and gives one file per class, each row carrying the class |
-| C5-06 | D-09: match the prototype's columns, which include labour revenue and margin. No billing rate exists | Those two columns are left out (§4.9) |
+| C5-06 | D-09: match the prototype's columns: Worker ID, Worker Name, Total Hours, Labour Cost (£), Labour Revenue (£), Margin (%), Timesheet Count, Jobs, Period, Export Number, Generated At, and a TOTAL row. No billing rate exists, and no export number | **Every difference** (§4.9). Left out: Labour Revenue, Margin, the TOTAL row. Renamed: Labour Cost (£) → Labour Cost (GBP); Export Number → Export ID. Period → Period Start and Period End. Added: Classification, Billable Hours, Earliest Work Date. Order: the export's columns first |
 | C5-07 | TIMESHEET: approval updates a `PayrollRecord` that "accumulates". A record that grows is a record that changes, and it races with its own export | **A departure:** an approved entry is the contribution. What is not yet exported is a query; the `PayrollRecord` is made, once, at export (§4.9) |
 | C5-08 | TIMESHEET: the pay cycle is weekly or monthly, "configurable per company". No setting or time zone exists | The export takes the two dates (OQ5-07) |
 | C5-09 | Roadmap and architecture list `FinancialMutation`, "CEO-created direct adjustment". No domain gives it a workflow, and it has no submission to be approved | Not built (OQ5-08) |
@@ -208,6 +208,7 @@ Other differences that the gate test must name: the prototype also counts a non-
 | C5-20 | JOB: revenue is the sum of approved invoice lines, billable expense included. EXPENSE: a pending line has not reached the client | Counted as recharged expenses and marked not yet invoiced. JOB's margin formula is applied from the first invoiced line; before it, no margin (OQ5-01) |
 | C5-21 | CORRECTION RBAC: a CEO approves corrections, "Yes (all)" | **A departure**, pending OQ5-04: not on a record from the CEO's own submission (§4.3) |
 | C5-22 | Phase 4a gate 2 and `INV4a-02`: a level changes only by approved usage, replenishment, transfer or write-off | **Widened** by a fifth way, the approved correction (§4.8; 4a §4.16 from part 5.4) |
+| C5-23 | CORRECTION: for a record in another currency, "conversion rate at time of correction is recorded" | Nothing is converted in v1 and no rate has a source, so none is stored; a correction stays in the record's currency |
 
 ---
 
@@ -363,6 +364,8 @@ Names as Phase 4a §3.10 (`<table>_pkey`, `_company_id_fkey`, `_<column>_fkey`, 
 | `equipment_usage_records_matches_source` | Another line's duration or asset; a per-hour amount on a per-use rate |
 | `invoice_line_items_matches_source` | A client charge for an expense that is **not billable**, or for another amount |
 
+**Generated columns.** In a before trigger they are not yet set, so no trigger reads one (`record_type` of a kind table, `delta`) from `NEW`: each knows its kind from its table, and compares the two amounts.
+
 **Copied in SQL.** `approved_at`, `decided_at` and shift times are copied from their row by `INSERT … SELECT`, never passed through JavaScript, whose dates drop microseconds and would fail every match.
 
 **What the database guarantees.** No record without an approval made in the same transaction by the person it names; hours, rate, pay, expense amounts and report quantities as the submission holds them; no change to a record but its status, and that only with a correction record; no correction record that differs from a request approved with it, and no approved request without one; no entry exported twice; nothing added to an earlier export; a payroll row's totals equal its entries', none of them voided or another worker's.
@@ -452,7 +455,7 @@ The provider implements `review_centre.approvalEffects`. Each handler runs in th
 
 1. calls `readApprovalForEffects`; refuses unless it answers;
 2. reads the records of the submission: if any exist, returns them and writes nothing (idempotent by submission);
-3. inserts the records; writes audit entries and events; returns `{ recordType, recordId }[]`.
+3. inserts the records; writes audit entries and events; returns Phase 4's answer: `{ recordType, recordId }[]`, and for a report `{ records, applied }`.
 
 | Approval | Makes | Frozen here |
 |---|---|---|
@@ -493,7 +496,7 @@ A billable expense is a cost and, by the same amount, a recharge. A voided recor
 
 | Record | An adjustment states | Limits |
 |---|---|---|
-| Timesheet entry | worked seconds, billable seconds and/or rate | 1 ≤ billable ≤ worked ≤ 2,678,400 s (31 days); rate > 0. Worked may exceed the recorded shift (OQ5-10) |
+| Timesheet entry | worked seconds, billable seconds and/or rate | 1 ≤ billable ≤ worked; worked at most the **greater of 2,678,400 s (31 days) and the entry's worked seconds as first approved** (Phase 4 UC4-02), so a change of rate alone is never refused for the hours; rate > 0. Worked may exceed the recorded shift (OQ5-10) |
 | Inventory mutation | quantity and/or unit cost | quantity > 0; cost ≥ 0 |
 | Equipment usage | minutes and/or cost rate | minutes ≥ 1; rate ≥ 0 |
 | Expense entry, invoice line | amount | ≥ 0.01, as an expense |
@@ -564,7 +567,7 @@ When `stock` is null the subscriber does nothing. Events have no order: a correc
 
 ### 4.9 Payroll
 
-**Contribution.** An approved timesheet entry is the contribution (C5-07). `PayrollRecordContributed` is recorded with it: `recordId, jobId, workerId, submissionId, workDate, classification`.
+**Contribution.** An approved timesheet entry is the contribution (C5-07). `PayrollRecordContributed` is recorded with it: `recordId, jobId, workerId, submissionId, workDate`.
 
 **Work date** (own): the date of the shift's start in `Europe/London` (v1 assumes UK payroll, WORKER_CLASSIFICATION). A night shift belongs to the day it began.
 
@@ -663,7 +666,7 @@ Authority, locks, read by id, **scope first**, then:
 | Command | Recognised by |
 |---|---|
 | Approval handler | records of the submission already there (same transaction) |
-| Correction request | `request_id`, same requester, record, kind, `baseSequence` and values: `200`; else `409 ID_IN_USE` |
+| Correction request | `request_id`, same requester, record, kind, `reason`, `baseSequence` and values: `200`; else `409 ID_IN_USE` |
 | Approve, reject | the status already asked for: `200`, the stored result |
 | Export | `export_id`, same creator and dates: the stored export. Else `409 ID_IN_USE` |
 
@@ -695,7 +698,7 @@ No route, no second `lockAndConfirm` and no lock of their own: each runs in the 
 | UC5-02 | `expenseApproved` | the same | 1 or 2 headers, their rows; `ExpenseEntryCreated`, `InvoiceLineItemCreated` | 7 |
 | UC5-03 | `reportApproved` | the same; then one `priceUsage` call; `LOCATION_NOT_AVAILABLE` → `ApprovalRefused` with its `lineNos` | headers, rows; per usage record one audit entry and one event | 5 + those of `priceUsage` + **2 per line**, at most 100 lines (OQ5-19) |
 
-Each returns `{ recordType, recordId }[]`; `reportApproved` also returns `applied` (Phase 4 §4.7), from the values just frozen. A repeat in the same transaction answers the existing records and the same `applied`: every price from the records; `locationName`, which no record stores, from a `priceUsage` call with the stored locations as overrides, its prices ignored. Phase 4 answers a repeated request before the port, so only a module test reaches this.
+`timesheetApproved` and `expenseApproved` return `{ recordType, recordId }[]`; `reportApproved` returns `{ records, applied }` (Phase 4 §4.7), `applied` from the values just frozen. A repeat in the same transaction answers the existing records and the same `applied`: every price from the records; `locationName`, which no record stores, from a `priceUsage` call with the stored locations as overrides, its prices ignored. Phase 4 answers a repeated request before the port, so only a module test reaches this.
 
 ### 5.3 Commands
 
@@ -820,7 +823,7 @@ Owned by `financial_normalization`, recorded through `uow.events` in the writing
 |---|---|---|---|
 | `TimesheetEntryCreated`, `ExpenseEntryCreated` | the record | UC5-01, 02 | `recordId, submissionId, jobId, workerId` |
 | `InvoiceLineItemCreated` | the record | UC5-02, billable | `recordId, sourceRecordId, submissionId, jobId` |
-| `PayrollRecordContributed` | the entry | UC5-01 | `recordId, jobId, workerId, submissionId, workDate, classification` |
+| `PayrollRecordContributed` | the entry | UC5-01 | `recordId, jobId, workerId, submissionId, workDate` |
 | `InventoryMutationCreated` | the record | UC5-03 | `mutationId, jobId, workerId, submissionId, stockItemId, locationId, quantity` (4a §4.7) |
 | `EquipmentUsageRecorded` | the record | UC5-03 | `equipmentRecordId, jobId, workerId, submissionId, assetId, durationMinutes` (4a §4.7) |
 | `CorrectionRequestCreated` | the request | UC5-04 | `requestId, recordId, recordType, jobId, kind, requestedBy` |
@@ -835,19 +838,19 @@ The usage events are registered and recorded from part 5.2, when their subscribe
 
 ## 8. AUDIT
 
-Every type is registered to `financial_normalization` and written in the unit of the change; a failed write rolls the change back. `sourceObjectType` is `financial_record`, `correction_request` or `payroll_export`. `jobId` and `externalReference` are the job, where there is one. Types marked `*` are new (OQ5-13).
+Every type is registered to `financial_normalization` and written in the unit of the change; a failed write rolls the change back. Each entry names its source and destination object, as CORRECTION requires (source the original record, destination the correction record; before one exists, the request). Object types: `submission`, `financial_record`, `correction_request`, `correction_record`, `payroll_export`. `jobId` and `externalReference` are the job, where there is one. Types marked `*` are new (OQ5-13).
 
-| Type | `jobRequired` | When | Values (previous → new) | Part |
-|---|---|---|---|---|
-| `inventory_mutation_created` | yes | UC5-03, one per record | — → item, location, quantity, unit cost, amount | 5.2 |
-| `equipment_usage_recorded` | yes | UC5-03, one per record | — → asset, minutes, cost model, rate, amount | 5.2 |
-| `void_request_created` | yes | UC5-04 | — → record type, current amount; **reason** | 5.4 |
-| `adjustment_request_created` | yes | UC5-04 | current values → asked values; **reason** | 5.4 |
-| `correction_approved` | yes | UC5-05, one per correction record | amount, quantity, unit value, worked seconds, status; `requestId` | 5.4 |
-| `correction_rejected` | yes | UC5-06 | request status; **note** | 5.4 |
-| `payroll_record_correction_required` | yes | UC5-05 on an exported entry | gross as exported → gross now; `exportId`, `payrollRecordId` | 5.5 |
-| `payroll_exported`* | no (C5-17) | UC5-07 | — → dates, entry count, payroll record count, total gross | 5.5 |
-| `payroll_export_downloaded`* | no | UC5-08, every download | — → `exportId`, classification, row count | 5.5 |
+| Type | `jobRequired` | When | Source → destination | Values (previous → new) | Part |
+|---|---|---|---|---|---|
+| `inventory_mutation_created` | yes | UC5-03, one per record | `submission` → the `financial_record` | — → item, location, quantity, unit cost, amount | 5.2 |
+| `equipment_usage_recorded` | yes | UC5-03, one per record | `submission` → the `financial_record` | — → asset, minutes, cost model, rate, amount | 5.2 |
+| `void_request_created` | yes | UC5-04 | `financial_record` → `correction_request` | — → record type, current amount; **reason** | 5.4 |
+| `adjustment_request_created` | yes | UC5-04 | `financial_record` → `correction_request` | current values → asked values; **reason** | 5.4 |
+| `correction_approved` | yes | UC5-05, one per correction record | `financial_record` → `correction_record` | amount, quantity, unit value, worked seconds, status; `requestId` | 5.4 |
+| `correction_rejected` | yes | UC5-06 | `financial_record` → `correction_request` | request status; **note** | 5.4 |
+| `payroll_record_correction_required` | yes | UC5-05 on an exported entry | `financial_record` → `correction_record` | gross as exported → gross now; `exportId`, `payrollRecordId` | 5.5 |
+| `payroll_exported`* | no (C5-17) | UC5-07 | `payroll_export` → none | — → dates, entry count, payroll record count, total gross | 5.5 |
+| `payroll_export_downloaded`* | no | UC5-08, every download | `payroll_export` → none | — → `exportId`, classification, row count | 5.5 |
 
 `correction_approved` for the invoice line a cascade changes is its own entry. `payroll_record_correction_required` is written from part 5.5, when the first export can exist. Timesheet and expense entries and invoice lines are traced by Phase 4's approval entries (§4.10).
 
@@ -890,7 +893,7 @@ Tests live in `server/tests/gate/phase-5-financial/`. `backend-test-engineer` wr
 | G5-14 | Approve with billable time lowered; with none lowered | Amount and billable seconds as approved, reason kept |
 | G5-15 | Approve expenses: billable, not billable, in EUR, over £500 | One entry; a `pending_inclusion` line only for billable, same amount and currency |
 | G5-16 | Approve a report with two stock lines and two equipment lines after a price change since the visit, with one location override; then a report with no lines (inv 7) | Records at the price at approval and the chosen place; `applied` equals them; no entry, expense or invoice line; nothing |
-| G5-17 | Quantities and rates whose product is exactly half a penny, per-hour and per-use; the largest quantity × unit cost | Rounded half away from zero, once; stored |
+| G5-17 | A quantity × unit cost, and a per-hour duration × rate, that fall exactly on half a penny; the largest quantity × unit cost | Rounded half away from zero, once; stored |
 | G5-18 | Two lines overridden to an inactive and another company's location | `422 LOCATION_NOT_AVAILABLE` with both `lineNos`; submission still pending |
 | G5-19 | Make a record insert, an audit append and an event write fail, for each approval type | No decision, record, audit, event or level change |
 | G5-20 | Approve twice; two approvals at once (L) | One set of records; the repeat answers `applied: null` |
@@ -919,11 +922,11 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | ID | Attack | Expected |
 |---|---|---|
 | G5-33 | For each of the five record types, equipment **on a `per_hour` rate and, separately, on a `per_use` rate**: void; adjust; adjust again; void; adjust after the void (inv 2, 3, 5). A `per_use` record voided, then reinstated by minutes alone; its minutes changed alone | The request detail shows the resulting amount before approval; amounts by §3.1; statuses of §4.1; a chain of correction records, in the record's detail; the original rows byte-identical throughout. A voided `per_use` record is 0.00 and 0 minutes; reinstated, it is the rate; a change of minutes is 0.00 |
-| G5-34 | Zero, negative or out-of-range values; billable above worked; a value of another type; a typed total on a timesheet; no change; adjustment after a void with no quantity; void of a voided record | `400 VALIDATION_ERROR`, `422 ALREADY_VOIDED` |
+| G5-34 | Zero, negative or out-of-range values (worked above 31 days; on an entry first approved longer than that, a change of rate alone **succeeds**); billable above worked; a value of another type; a typed total on a timesheet; no change; adjustment after a void with no quantity; void of a voided record | `400 VALIDATION_ERROR`, `422 ALREADY_VOIDED` |
 | G5-35 | P1 approves or rejects; P1 requests on J2; P1 and C1 request on a closed and a cancelled job | `403`; `404`; `422 JOB_NOT_OPEN` for P1, accepted for C1 |
-| G5-36 | C1's own timesheet, expense and report records (approved by C2): C1 requests, approves, rejects; then C2 (C5-21) | `403 OWN_RECORD` each; C2 succeeds; a PM's request on C1's record waits. P1 requesting on P1's own timesheet on J1: `403 OWN_RECORD` |
+| G5-36 | C1's own timesheet, expense and report records (C1 and P1 were workers when their shifts were recorded and were promoted since, Phase 2; C2 approved them): C1 requests, approves, rejects; then C2 (C5-21) | `403 OWN_RECORD` each; C2 succeeds; a PM's request on C1's record waits. P1 requesting on that timesheet of P1's on J1: `403 OWN_RECORD` |
 | G5-37 | A second request while one waits; a stale `baseSequence`; approve after the invoice line was corrected since the request detail was read | `409 CORRECTION_PENDING`; `409 RECORD_CHANGED`, twice |
-| G5-38 | Resend request, approval, rejection; the request id with another value; approve a rejected one | `200`, nothing written; `409 ID_IN_USE`; `409 ALREADY_DECIDED` |
+| G5-38 | Resend request, approval, rejection; the request id with another value, and with another `reason`; approve a rejected one | `200`, nothing written; `409 ID_IN_USE`; `409 ALREADY_DECIDED` |
 | G5-39 | Correct a billable expense: void; adjust; void then adjust. With the line first lowered alone to 80: the entry to 90, then to 70; void then back to 100. A line request above the entry, and on a voided entry. A rejected line request, then adjust the entry. With a line request pending (inv `INV5-07`) | §4.7's table: `set`; `left`, `lowered`; the line 0 and `left`; `422 ABOVE_EXPENSE`; `set`; `409 CORRECTION_PENDING`. No state has the line above the entry |
 | G5-40 | **L:** two requests; approve against approve and against reject; a PM's request against job closure; an entry's approval against a new request on its line | One wins, the other a §6.4 code; never `500` or a deadlock |
 | G5-41 | Make the audit append, an event write and the second correction record of a cascade fail | Nothing changed, the request still pending |
@@ -1014,7 +1017,7 @@ The frontend does not change in this phase (D-13). Track F meets these.
 | Sums with no rounding; all currencies added | Each record rounded once; GBP, others apart | §3.1, §4.6 |
 | Records edited or removed | Never; void and adjustment as new rows | CORRECTION |
 | Equipment cost as day rate ÷ 8 | Per hour or per use | ASSET |
-| Payroll file with revenue and margin columns, built in the browser from current data | Columns of §4.9, from a stored export; downloads audited | D-09; C5-06 |
+| Payroll file with revenue and margin columns and a total row (every column difference: C5-06), built in the browser from current data | Columns of §4.9, from a stored export; downloads audited | D-09; C5-06 |
 | Hours may be exported again for another period | An entry is exported once | `INV5-04` |
 
 ---
