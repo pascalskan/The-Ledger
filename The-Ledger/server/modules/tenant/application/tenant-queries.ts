@@ -18,7 +18,7 @@ export interface TenantSummary {
   readonly lifecycleVersion: number;
 }
 
-export interface QueryDependencies {
+interface QueryDependencies {
   readonly repository: TenantRepository<UnitOfWork>;
 }
 
@@ -41,8 +41,11 @@ async function readInfo({ repository }: QueryDependencies, uow: UnitOfWork): Pro
   return frozen(info);
 }
 
-export function getTenantContext(dependencies: QueryDependencies, uow: UnitOfWork): Promise<TenantInfo> {
+export async function getTenantContext(dependencies: QueryDependencies, uow: UnitOfWork): Promise<TenantInfo> {
   const key = uow.tx;
+  // A remembered answer would otherwise outlive its unit. This sends nothing: every member of a
+  // closed unit's transaction refuses to be called, and no other check is offered.
+  key.select();
   let info = memo.get(key);
   if (info === undefined) {
     info = readInfo(dependencies, uow);

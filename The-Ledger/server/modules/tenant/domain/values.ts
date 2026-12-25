@@ -5,12 +5,12 @@ import { cleanText } from "./text-rule";
 // Value objects (Phase 1 spec §4.1). Each validates in its constructor and is frozen. Their rules
 // are never looser than the CHECK constraint of the matching column.
 
-export const NAME_MAX = 200;
-export const ADDRESS_MAX = 500;
-export const EMAIL_MAX = 254;
-export const PHONE_MAX = 40;
-export const WEBSITE_MAX = 300;
-export const REASON_MAX = 500;
+const NAME_MAX = 200;
+const ADDRESS_MAX = 500;
+const EMAIL_MAX = 254;
+const PHONE_MAX = 40;
+const WEBSITE_MAX = 300;
+const REASON_MAX = 500;
 
 export class CompanyName {
   readonly value: string;

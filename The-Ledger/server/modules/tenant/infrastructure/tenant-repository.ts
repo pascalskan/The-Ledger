@@ -148,13 +148,16 @@ export const tenantRepository: TenantRepository<UnitOfWork> = {
   },
 
   async lockForConfigurationUpdate(uow) {
-    const company = await selectCompany(uow, "share");
-    if (company === null) return null;
+    // The configuration first: updates queue here holding nothing on the company, so only one of
+    // them at a time has the shared lock. Waiting here while holding it would let each new update
+    // overtake a waiting suspension or termination. Nothing locks the two the other way round.
     const [configuration] = await uow.tx
       .select(configurationColumns)
       .from(configurations)
       .where(tenantWhere(configurations, uow.context))
       .for("no key update");
+    const company = await selectCompany(uow, "share");
+    if (company === null) return null;
     return { company, configuration: required(configuration) };
   },
 

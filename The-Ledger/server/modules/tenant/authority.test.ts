@@ -6,7 +6,7 @@ import { NotAuthorisedError } from "./domain/errors";
 
 // The two authority checks (Phase 1 spec §5.2), with fake contexts. The brand check is stubbed to
 // pass, so that each case is refused for exactly one reason. The real brand is proven against the
-// script runtime in provisioning.db.test.ts.
+// script runtime in server/scripts/tenant-provisioning.db.test.ts.
 
 const brand = vi.hoisted(() => ({ isScriptRuntimeContext: vi.fn() }));
 vi.mock("../../platform", async (importOriginal) => ({ ...(await importOriginal<object>()), ...brand }));

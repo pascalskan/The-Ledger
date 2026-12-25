@@ -6,8 +6,8 @@ import type { UpdateConfigurationInput } from "../application/configuration-serv
 // The PATCH body (Phase 1 spec §6.2) and the sanitised details of a refused one (§6.3): only the
 // five field names and `body` are ever named, and every message is fixed.
 
-export const NOTHING_TO_CHANGE = "Send at least one field to change, as JSON.";
-export const FIELD_NOT_ALLOWED = "The request contains a field that is not allowed.";
+const NOTHING_TO_CHANGE = "Send at least one field to change, as JSON.";
+const FIELD_NOT_ALLOWED = "The request contains a field that is not allowed.";
 
 const field = (name: ConfigurationField) =>
   z.string().superRefine((value, context) => {

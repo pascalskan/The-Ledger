@@ -36,7 +36,7 @@ import {
 // stdout carries the one result line; everything else goes to stderr. No value from the command
 // line is printed, apart from the company ID and a currency already found to be a real code.
 
-export interface ScriptIo {
+interface ScriptIo {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly stdout: { write(text: string): unknown };
   readonly stderr: { write(text: string): unknown };

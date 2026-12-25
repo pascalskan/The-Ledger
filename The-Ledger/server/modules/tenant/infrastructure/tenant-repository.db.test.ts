@@ -420,29 +420,53 @@ describe("row locks (§4.2)", () => {
     });
   });
 
-  it.each([
-    ["lockForPlanChange", "subscriptions"],
-    ["lockForConfigurationUpdate", "configurations"],
-  ] as const)("%s locks the company before the row in %s", async (method, table) => {
-    const id = await newCompany();
+  /** Runs `method` while another unit holds what it locks second, and reports what it holds then. */
+  async function heldWhileWaiting(
+    id: string,
+    table: "companies" | "configurations",
+    holdSecond: (uow: UnitOfWork) => Promise<unknown>,
+    method: (uow: UnitOfWork) => Promise<unknown>,
+  ) {
     const held = signal();
     const release = signal();
-    // Another unit holds the second row, so the method stops between its two locks.
     const blocker = inUnit(id, async (uow) => {
-      const rows = table === "subscriptions" ? subscriptions : configurations;
-      await uow.tx.select({ companyId: rows.companyId }).from(rows).where(tenantWhere(rows, uow.context)).for("update");
+      await holdSecond(uow);
       held.resolve();
       await release.promise;
     });
     await held.promise;
-    const waiting = inUnit<unknown>(id, (uow) => repository[method](uow));
+    const waiting = inUnit(id, method);
     try {
       await lockWaiter();
-      expect(await grantable("companies", id)).toEqual(UNDER_SHARE);
+      return await grantable(table, id);
     } finally {
       release.resolve();
       await Promise.all([blocker, waiting]);
     }
+  }
+
+  it("lockForPlanChange locks the company before the subscription", async () => {
+    const id = await newCompany();
+    const holdSubscription = (uow: UnitOfWork) =>
+      uow.tx
+        .select({ companyId: subscriptions.companyId })
+        .from(subscriptions)
+        .where(tenantWhere(subscriptions, uow.context))
+        .for("update");
+    expect(await heldWhileWaiting(id, "companies", holdSubscription, (uow) => repository.lockForPlanChange(uow))).toEqual(
+      UNDER_SHARE,
+    );
+  });
+
+  it("lockForConfigurationUpdate locks the configuration before the company", async () => {
+    const id = await newCompany();
+    const holding = await heldWhileWaiting(
+      id,
+      "configurations",
+      (uow) => repository.lockCompanyForLifecycle(uow),
+      (uow) => repository.lockForConfigurationUpdate(uow),
+    );
+    expect(holding).toEqual(UNDER_NO_KEY_UPDATE);
   });
 
   it("makes a second lifecycle command wait, then see what the first did", async () => {

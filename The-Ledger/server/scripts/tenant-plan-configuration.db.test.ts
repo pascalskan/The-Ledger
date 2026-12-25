@@ -493,10 +493,14 @@ describe("G1-33: no configuration write commits after a committed suspension", (
     ]);
   });
 
-  /** Both queue behind a held row, in the order given. */
-  async function race(id: string, table: "companies" | "configurations", order: ("patch" | "suspend")[]) {
+  /** Both queue behind what `hold` keeps locked, in the order given. */
+  async function race(
+    id: string,
+    hold: (work: () => Promise<void>) => Promise<void>,
+    order: ("patch" | "suspend")[],
+  ) {
     const results: Promise<PromiseSettledResult<unknown>>[] = [];
-    await withRowHeld(table, id, async () => {
+    await hold(async () => {
       for (const [index, name] of order.entries()) {
         const work = name === "patch" ? patch(id, { address: "raced" }) : suspend(id);
         results.push(Promise.allSettled([work]).then(([settled]) => settled));
@@ -506,9 +510,21 @@ describe("G1-33: no configuration write commits after a committed suspension", (
     return Promise.all(results);
   }
 
-  it("commits an update that holds the company before the suspension that queues behind it", async () => {
+  /** Stops an update at its audit entry, when it holds every row it locks. */
+  const withAuditClosed = (work: () => Promise<void>) =>
+    pools.owner.withClient(async (holder) => {
+      await holder.query("BEGIN");
+      try {
+        await holder.query("LOCK TABLE audit.audit_entries IN SHARE MODE");
+        await work();
+      } finally {
+        await holder.query("ROLLBACK");
+      }
+    });
+
+  it("commits an update that holds its locks before the suspension that queues behind it", async () => {
     const id = await company();
-    const settled = await race(id, "configurations", ["patch", "suspend"]);
+    const settled = await race(id, withAuditClosed, ["patch", "suspend"]);
     expect(settled.map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
     expect((await auditRows(id)).slice(-2).map((entry) => entry.entry_type)).toEqual([
       "tenant_configuration_updated",
@@ -518,7 +534,7 @@ describe("G1-33: no configuration write commits after a committed suspension", (
 
   it("refuses an update that queues behind a suspension", async () => {
     const id = await company();
-    const [suspension, update] = await race(id, "companies", ["suspend", "patch"]);
+    const [suspension, update] = await race(id, (work) => withRowHeld("companies", id, work), ["suspend", "patch"]);
     expect(suspension.status).toBe("fulfilled");
     expect(update).toMatchObject({ status: "rejected", reason: expect.any(TenantNotActiveError) });
     expect((await row("configurations", id)).address).toBeNull();

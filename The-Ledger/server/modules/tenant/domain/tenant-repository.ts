@@ -39,7 +39,7 @@ export interface TenantRepository<Unit> {
   lockForPlanChange(unit: Unit): Promise<{ company: Company; subscription: Subscription } | null>;
   saveSubscriptionPlan(unit: Unit, planId: string): Promise<void>;
 
-  /** Locks the company (shared), then its configuration. */
+  /** Locks the configuration, then the company (shared). */
   lockForConfigurationUpdate(unit: Unit): Promise<{ company: Company; configuration: Configuration } | null>;
   saveConfiguration(unit: Unit, changes: ConfigurationChanges, updatedBy: string): Promise<Configuration>;
 
