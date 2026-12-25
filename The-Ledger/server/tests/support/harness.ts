@@ -41,7 +41,7 @@ import {
 } from '../../platform/testing/index.ts';
 import { gateIds, type GateIds } from './ids.ts';
 import { gateKeys, type GateKeys, type PlatformRole } from './keys.ts';
-import { countForbiddenLines, countSecretLines, createLogCapture, createdCaptures, type LogCapture } from './log-capture.ts';
+import { countSecretLines, createLogCapture, createdCaptures, takeForbiddenLines, type LogCapture } from './log-capture.ts';
 import { createProbeKit, withPlatformStubs, type ProbeKit } from './probe-modules.ts';
 import { ensureGateFixtures } from './gate-fixtures.ts';
 import { sweepStaleTempDirs } from './temp-app.ts';
@@ -272,8 +272,8 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
       const secrets = [...urls, ...urls.map((u) => urlParts(u).password), ...pemSecretLines(keys.privateKeyPem), keys.portalSecret];
       const found = countSecretLines(captures, secrets, ['-----BEGIN']);
       if (found > 0) throw new Error(`gate: ${found} captured log line(s) hold a real secret of this run (URL, password, key material or portal secret); values withheld`);
-      // G1-70: the strings the tests registered with forbidInLogs.
-      const leaked = countForbiddenLines(captures);
+      // G1-70: lines written since the last per-test sweep (see log-capture.ts).
+      const leaked = takeForbiddenLines(captures);
       if (leaked > 0) throw new Error(`gate: ${leaked} captured log line(s) hold a forbidden string (marker, name, contact detail or token); values withheld`);
     },
   };

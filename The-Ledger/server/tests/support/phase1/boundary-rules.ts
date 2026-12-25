@@ -30,7 +30,18 @@ export interface Phase1Violation {
 const CLI = 'server/scripts/tenant.ts';
 const ADMIN = 'server/modules/tenant/admin';
 const DRIVER_OR_ORM = /^(pg|pg-.+|postgres|drizzle-orm)(\/.*)?$/;
-const SQL_TEXT = /\b(SELECT\s|INSERT\s+INTO\s|UPDATE\s+\S+\s+SET\s|DELETE\s+FROM\s|TRUNCATE\s)/;
+// SQL by statement SHAPE, in any case, so that English ("select a plan from the list") is not SQL.
+const COLUMN = String.raw`(?:\*|[\w."?]+(?:\([^)]*\))?(?:\s+as\s+\w+)?)`;
+const SQL_SHAPES: readonly RegExp[] = [
+  new RegExp(String.raw`\bselect\s+(?:distinct\s+)?${COLUMN}(?:\s*,\s*${COLUMN})*\s+from\s+["a-z_?]`, 'i'),
+  /\binsert\s+into\s+[\w."?]+\s*(?:\(|values\b|select\b)/i,
+  /\bupdate\s+(?:only\s+)?[\w."?]+(?:\s+(?:as\s+)?\w+)?\s+set\s+[\w"?]+\s*=/i,
+  /\bdelete\s+from\s+[\w."?]+\s*(?:$|;|where\b|returning\b)/i,
+  /^\s*truncate\s+(?:table\s+)?(?:only\s+)?[\w."?]+(?:\s+restart\s+identity)?(?:\s+cascade)?\s*;?\s*$/i,
+];
+// The upper-case keywords of SQL as this code base writes it, whatever the shape around them.
+const SQL_UPPER = /\b(SELECT\s|INSERT\s+INTO\s|UPDATE\s+\S+\s+SET\s|DELETE\s+FROM\s|TRUNCATE\s)/;
+const isSql = (text: string): boolean => SQL_UPPER.test(text) || SQL_SHAPES.some((shape) => shape.test(text));
 
 function target(importer: string, spec: string): string | undefined {
   if (!spec.startsWith('.') && !spec.startsWith('server/')) return undefined;
@@ -96,8 +107,13 @@ function phase1Violations(source: SourceInput): Phase1Violation[] {
       }
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'loadCliEnvironment') loadsCliEnvironment = true;
       if (inScripts) {
-        const sql = ts.isStringLiteralLike(node) || ts.isTemplateHead(node) ? node.text : undefined;
-        if (sql !== undefined && SQL_TEXT.test(sql)) add('P1-script-sql', node);
+        // A template with substitutions is read whole, each substitution standing as `?`.
+        const sql = ts.isStringLiteralLike(node)
+          ? node.text
+          : ts.isTemplateExpression(node)
+            ? [node.head.text, ...node.templateSpans.map((span) => span.literal.text)].join('?')
+            : undefined;
+        if (sql !== undefined && isSql(sql)) add('P1-script-sql', node);
       }
     }
     ts.forEachChild(node, visit);

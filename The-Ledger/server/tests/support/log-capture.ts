@@ -7,6 +7,7 @@
  * line, whole, for every marker, so a marker hidden in any field, at any depth, is found.
  */
 import type { DestinationStream } from 'pino';
+import { afterAll, afterEach } from 'vitest';
 
 export type LogLine = Record<string, unknown> & { level?: string; message?: string };
 
@@ -52,6 +53,42 @@ export function countForbiddenLines(captures: readonly LogCapture[]): number {
   return captures.reduce((n, capture) => n + capture.everything().filter((line) => needles.some((s) => line.includes(s))).length, 0);
 }
 
+/** Every capture of this test file, never spliced by a harness: the per-test sweep reads them all. */
+const allCaptures: LogCapture[] = [];
+/** How many of each capture's lines the sweep has already looked at, so one leak is reported once. */
+const swept = new WeakMap<LogCapture, number>();
+
+/** Lines holding a forbidden string among those not yet swept; marks them swept. */
+export function takeForbiddenLines(captures: readonly LogCapture[] = allCaptures): number {
+  const needles = [...forbidden];
+  let found = 0;
+  for (const capture of captures) {
+    const lines = capture.everything();
+    found += lines.slice(swept.get(capture) ?? 0).filter((line) => needles.some((s) => line.includes(s))).length;
+    swept.set(capture, lines.length);
+  }
+  return found;
+}
+
+/** Takes a capture that leaks on purpose (a harness test) out of every sweep. */
+export function discardCapture(capture: LogCapture): void {
+  for (const list of [allCaptures, createdCaptures]) {
+    const at = list.indexOf(capture);
+    if (at >= 0) list.splice(at, 1);
+  }
+}
+
+function sweep(): void {
+  const found = takeForbiddenLines();
+  if (found > 0) throw new Error(`gate: ${found} captured log line(s) hold a forbidden string (marker, name, contact detail or token); values withheld`);
+}
+
+// G1-70. Registered when a test file first imports this module (directly or through the harness), so it applies to
+// every test of that file, with or without a harness. The afterAll catches lines written after the last test.
+// This module can therefore only be imported under Vitest.
+afterEach(sweep);
+afterAll(sweep);
+
 export function createLogCapture(): LogCapture {
   const store: string[] = [];
   const ever: string[] = []; // never cleared
@@ -94,6 +131,7 @@ export function createLogCapture(): LogCapture {
     },
   };
   createdCaptures.push(capture);
+  allCaptures.push(capture);
   return capture;
 }
 

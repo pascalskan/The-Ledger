@@ -22,8 +22,8 @@ export interface SpawnCliOptions {
   readonly env: Record<string, string | undefined>;
   /** Makes the preload reject a promise once the CLI's crash handlers are installed. */
   readonly forceRejection?: boolean;
-  /** The child's stderr is also written here, so the log sweep sees it (G1-70). */
-  readonly capture?: LogCapture;
+  /** The child's stderr is also written here, so the log sweep sees it (G1-70). Required: no run escapes the sweep. */
+  readonly capture: LogCapture;
   readonly timeoutMs?: number;
 }
 
@@ -58,7 +58,7 @@ export async function spawnCli(options: SpawnCliOptions): Promise<SpawnCliResult
       child.on('error', reject);
       child.on('close', resolve);
     });
-    options.capture?.destination.write(stderr);
+    options.capture.destination.write(stderr);
     const variablesAtExit = existsSync(report) ? (JSON.parse(readFileSync(report, 'utf8')) as string[]) : undefined;
     return { code, stdout, stderr, variablesAtExit };
   } finally {

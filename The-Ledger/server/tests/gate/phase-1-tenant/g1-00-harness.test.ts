@@ -4,6 +4,7 @@
  * exist yet; stand-in modules take its place where one is needed.
  */
 import { randomUUID } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
 import request from 'supertest';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -12,7 +13,7 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import { bounded } from '../../support/latch.ts';
 import { platformToken } from '../../support/keys.ts';
 import { apiEnv, testUrls } from '../../support/test-env.ts';
-import { countForbiddenLines, createdCaptures, createLogCapture, forbidInLogs, type LogCapture } from '../../support/log-capture.ts';
+import { countForbiddenLines, createLogCapture, discardCapture, forbidInLogs, takeForbiddenLines } from '../../support/log-capture.ts';
 import { readBoundaryInputs } from '../../support/boundary-scanner.ts';
 import { syntheticEmail } from '../../support/ids.ts';
 import { PROBE_EVENT_TYPES, PROBE_MODULES, PROBE_SUBSCRIBERS } from '../../support/probe-modules.ts';
@@ -25,9 +26,9 @@ import { createListModule, createPolicyWatch, createTenantWatch, LifecycleProjec
 import { createPrng, holdRowLock, seededRuns, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { SCANNER_FIXTURES } from '../../support/phase1/scanner-fixtures.ts';
 import { spawnCli } from '../../support/phase1/spawn-cli.ts';
+import { scriptIo, unsweptRuns } from '../../support/phase1/sweep-coverage.ts';
 
 let h: Harness;
-const forgetCapture = (capture: LogCapture): void => void createdCaptures.splice(createdCaptures.indexOf(capture), 1);
 const list = createListModule();
 
 beforeAll(async () => {
@@ -210,7 +211,7 @@ describe('Phase 1 harness: table FB, the log sweep, the spawned CLI', () => {
     expect(countForbiddenLines([leaking])).toBe(1);
     expect(() => forbidInLogs('a')).toThrow('at least 6');
     leaking.clear();
-    forgetCapture(leaking);
+    discardCapture(leaking);
   });
 
   it('P1-HARNESS(log sweep): closing a harness fails when one of its captures leaked', async () => {
@@ -225,19 +226,68 @@ describe('Phase 1 harness: table FB, the log sweep, the spawned CLI', () => {
     const token = platformToken({ userId: h.ids.userU1, companyId: h.ids.companyA, role: 'pm', email: syntheticEmail('sweep') });
     capture.destination.write(`{"authorization":"${token.slice(0, -4)}AAAA"}\n`);
     expect(countForbiddenLines([capture])).toBe(1);
-    forgetCapture(capture);
+    discardCapture(capture);
+  });
+
+  // The hook fails this test; `it.fails` turns that into a pass, and without the hook it would fail.
+  it.fails('P1-HARNESS(per-test sweep): a test that leaks a forbidden string is failed', () => {
+    createLogCapture().destination.write(`{"message":"${marker('per-test')}"}\n`);
+  });
+
+  it('P1-HARNESS(per-test sweep): and the line is reported once, not against later tests', () => {
+    expect(takeForbiddenLines()).toBe(0);
+  });
+
+  it('P1-HARNESS(sweep coverage): every Phase 1 gate file runs apps, workers and scripts with a capture', () => {
+    const dir = new URL('./', import.meta.url);
+    const files = readdirSync(dir).filter((name) => name.endsWith('.test.ts'));
+    expect(files).toContain('g1-00-harness.test.ts');
+    for (const name of files) expect(unsweptRuns(readFileSync(new URL(name, dir), 'utf8')), name).toEqual([]);
+  });
+
+  it.each([
+    ['an app without a logger', 'createApiApp({ config });'],
+    ['an entry point without a logger', 'await startWorker({ modules: [], env });'],
+    ['a logger that writes to stdout', "const l = createLogger({ service: 'api' });"],
+    ['a logger on another destination', "const l = createLogger({ service: 'api', destination: process.stdout });"],
+    ['a pino logger of its own', "import pino from 'pino';"],
+    ['the script run without scriptIo', "import { run } from '../../../scripts/tenant.ts';\nawait run([], io);"],
+    ['a script logger without a destination', "createScriptLogger('info');"],
+  ])('P1-HARNESS(sweep coverage): %s is reported', (_name, source) => {
+    expect(unsweptRuns(source)).toHaveLength(1);
+  });
+
+  it('P1-HARNESS(sweep coverage): the same calls with a capture pass', () => {
+    const source = [
+      "const c = createLogCapture(); const logger = createLogger({ service: 'api', destination: c.destination });",
+      'createApiApp({ config, logger }); await startApi({ modules: [], logger });',
+      "import { run } from '../../../scripts/tenant.ts'; await run([], scriptIo(env, c).io);",
+    ].join('\n');
+    expect(unsweptRuns(source)).toEqual([]);
+  });
+
+  it('P1-HARNESS(script io): output written in pieces reaches the sweep as whole lines', () => {
+    const capture = createLogCapture();
+    const run = scriptIo({ A: 'b' }, capture);
+    run.io.stdout.write('{"outcome":');
+    run.io.stdout.write('"ok"}\n');
+    run.io.stderr.write('tail');
+    expect(run.stdout()).toBe('{"outcome":"ok"}\n');
+    expect(run.stderr()).toBe('tail');
+    expect(capture.raw()).toEqual(['{"outcome":"ok"}', 'tail']);
   });
 
   it('P1-HARNESS(spawn): the child has no VITEST, reports variable names, and an unhandled rejection exits 4', async () => {
     const script = 'server/tests/support/phase1/fixtures-smoke.cli.ts';
     const env = { SOME_OTHER_SECRET: 'x', VITEST: '1', NODE_ENV: 'development' };
-    const plain = await spawnCli({ script, env });
+    const capture = createLogCapture();
+    const plain = await spawnCli({ script, env, capture });
     expect(plain.code).toBe(0);
     expect(plain.variablesAtExit).toContain('SOME_OTHER_SECRET');
     expect(plain.variablesAtExit?.filter((n) => n.startsWith('VITEST'))).toEqual([]);
     expect(plain.variablesAtExit).not.toContain('LEDGER_APP_DATABASE_URL_TEST');
     expect(testUrls().app).toBeTruthy(); // the harness's own variables are untouched
-    const crashed = await spawnCli({ script, args: ['wait'], env, forceRejection: true });
+    const crashed = await spawnCli({ script, args: ['wait'], env, capture, forceRejection: true });
     expect(crashed.code).toBe(4);
     expect(crashed.stderr).toContain('Unhandled promise rejection');
   });
