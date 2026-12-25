@@ -6,8 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createTestPools, readTestDatabaseInputs, resetDefaultRunnerForTests, type TestPools } from "../platform/testing/index";
-import { run } from "./tenant";
+import { createTestPools, readTestDatabaseInputs, type TestPools } from "../platform/testing/index";
 
 // The command line of the platform administrator (Phase 1 spec §5.4): arguments, exit codes and
 // what is printed. Every expected code and message is written out here as the specification has it.
@@ -61,16 +60,15 @@ function result(code: number, stdout: string, stderr: string): Result {
 async function cli(argv: string[], env: Record<string, string> = {}): Promise<Result> {
   let stdout = "";
   let stderr = "";
-  try {
-    const code = await run(argv, {
-      env: { NODE_ENV: "test", LEDGER_APP_DATABASE_URL: appUrl, ...env },
-      stdout: { write: (text) => (stdout += text) },
-      stderr: { write: (text) => (stderr += text) },
-    });
-    return result(code, stdout, stderr);
-  } finally {
-    resetDefaultRunnerForTests();
-  }
+  // The runner installs once per process, so each call loads the script and the platform afresh.
+  vi.resetModules();
+  const { run } = await import("./tenant");
+  const code = await run(argv, {
+    env: { NODE_ENV: "test", LEDGER_APP_DATABASE_URL: appUrl, ...env },
+    stdout: { write: (text) => (stdout += text) },
+    stderr: { write: (text) => (stderr += text) },
+  });
+  return result(code, stdout, stderr);
 }
 
 async function newPlan(isActive: boolean): Promise<string> {
@@ -201,6 +199,7 @@ describe("usage errors (exit 1)", () => {
     ["the first missing option, in table order", ["terminate", "--company", id], "--operator"],
     ["a missing --confirm", lifecycle("terminate", id), "--confirm"],
     ["a missing --company", ["show"], "--company"],
+    ["a company that is a dash", ["show", "--company", "-"], "--company"],
     ["a company that is not a UUID", ["show", "--company", "acme"], "--company"],
     ["an empty company", ["show", "--company", ""], "--company"],
     ["a missing option before a bad company", ["suspend", "--company", "acme", "--reason", "x"], "--operator"],
@@ -360,6 +359,48 @@ describe("failures once the runtime is open", () => {
         await client.query("ROLLBACK");
       }
     });
+  });
+
+  /** Suspends a company while `atCommit` stands in for the sending of COMMIT. */
+  async function suspendLosing(atCommit: (connection: unknown, send: () => Promise<unknown>) => Promise<unknown>) {
+    const id = await company();
+    // The client class is reached through a connection: only the platform imports the driver.
+    const prototype = await pools.owner.withClient(async (client) => Object.getPrototypeOf(client) as typeof client);
+    const original = prototype.query as unknown as (...args: unknown[]) => Promise<unknown>;
+    let commits = 0;
+    const spy = vi.spyOn(prototype, "query").mockImplementation(function (this: unknown, ...args: unknown[]) {
+      const send = () => original.apply(this, args);
+      const first = args[0] as string | { text: string };
+      if (!/^\s*commit\b/i.test(typeof first === "string" ? first : first.text)) return send() as never;
+      commits++;
+      return atCommit(this, send) as never;
+    });
+    try {
+      const lost = await cli(lifecycle("suspend", id));
+      expect(commits).toBe(1);
+      expect(lost.code).toBe(4);
+      expect(lost.stdout).toBe("");
+      expect(lost.lines).toStrictEqual([INTERNAL]);
+    } finally {
+      spy.mockRestore();
+    }
+    return (await cli(["show", "--company", id])).out!.status;
+  }
+
+  it("answers exit 4 when the connection is lost before COMMIT arrives, and show says unchanged", async () => {
+    const status = await suspendLosing(async (connection, send) => {
+      await owner("SELECT pg_terminate_backend($1, 5000)", [(connection as { processID: number }).processID]);
+      return send();
+    });
+    expect(status).toBe("active");
+  });
+
+  it("answers exit 4 when the reply to COMMIT is lost, and show says what was stored", async () => {
+    const status = await suspendLosing(async (_connection, send) => {
+      await send();
+      throw Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET" });
+    });
+    expect(status).toBe("suspended");
   });
 
   it("leaves no company behind when the audit entry fails after 'started'", async () => {

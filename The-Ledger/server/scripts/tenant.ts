@@ -117,8 +117,9 @@ function readCommandLine(argv: readonly string[]): CommandLine {
     if (typeof value !== "string") throw new UsageError(`--${name}`);
     values[name] = value;
   }
-  // parseArgs takes a lone "-" as a value; no value may start with one.
-  if (Object.values(values).some((value) => value.startsWith("-"))) throw new UsageError();
+  // parseArgs takes a lone "-" as a value; no value may start with one. A company is left to the
+  // check of its form, which names the option.
+  if (names.some((name) => name !== "company" && values[name].startsWith("-"))) throw new UsageError();
   return { command: command as Command, values, demo: parsed.values.demo === true };
 }
 
