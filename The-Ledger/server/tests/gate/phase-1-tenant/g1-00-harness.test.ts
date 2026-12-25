@@ -27,7 +27,7 @@ import { grantsOn, withRevoked } from '../../support/phase1/revoke.ts';
 import { rollbackProblems, spyOnStatements, type SpiedStatement } from '../../support/phase1/statement-spy.ts';
 import { createPrng, holdRowLock, seededRuns, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { SCANNER_FIXTURES } from '../../support/phase1/scanner-fixtures.ts';
-import { spawnCli } from '../../support/phase1/spawn-cli.ts';
+import { killChildren, spawnCli, startCli } from '../../support/phase1/spawn-cli.ts';
 import { asRole } from '../../support/phase1/db-outcome.ts';
 import { scriptIo, unsweptRuns } from '../../support/phase1/sweep-coverage.ts';
 
@@ -287,12 +287,26 @@ describe('Phase 1 harness: table FB, the log sweep, the spawned CLI', () => {
     const plain = await spawnCli({ script, env, capture });
     expect(plain.code).toBe(0);
     expect(plain.variablesAtExit).toContain('SOME_OTHER_SECRET');
+    expect(plain.variablesAtStart).toContain('SOME_OTHER_SECRET');
+    expect(plain.secretHits).toBe(0);
     expect(plain.variablesAtExit?.filter((n) => n.startsWith('VITEST'))).toEqual([]);
     expect(plain.variablesAtExit).not.toContain('LEDGER_APP_DATABASE_URL_TEST');
     expect(testUrls().app).toBeTruthy(); // the harness's own variables are untouched
     const crashed = await spawnCli({ script, args: ['wait'], env, capture, forceRejection: true });
     expect(crashed.code).toBe(4);
     expect(crashed.stderr).toContain('Unhandled promise rejection');
+  });
+
+  it('P1-HARNESS(spawnCli): runs outside the app folder, takes secrets out of the output, and kills what a test leaves', async () => {
+    const script = 'server/tests/support/phase1/fixtures-smoke.cli.ts';
+    const capture = createLogCapture();
+    const planted = 'gate-planted-secret-value';
+    const echoed = await spawnCli({ script, args: ['echo', planted], env: { SOME_OTHER_SECRET: planted }, capture });
+    expect({ code: echoed.code, stdout: echoed.stdout, secretHits: echoed.secretHits }).toEqual({ code: 0, stdout: 'ready\nno-dotenv\n<secret>\n', secretHits: 1 });
+    const running = startCli({ script, args: ['wait'], env: {}, capture });
+    await killChildren(); // what the after-each hook does when a test fails while its child runs
+    expect((await running.done).code).not.toBe(0);
+    expect(() => process.kill(running.pid!, 0)).toThrow();
   });
 });
 
