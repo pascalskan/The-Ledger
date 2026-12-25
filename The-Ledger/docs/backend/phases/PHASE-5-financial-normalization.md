@@ -7,7 +7,7 @@ Branch: `agent/backend-architect/phase-5-spec` (from `backend` @ 59cdb7e)
 
 Every choice the sources do not settle is a question in §12, numbered `OQ5-nn`. The text describes the recommended answer. Where sources disagree, or this draft departs from one, §2.3 says so (`C5-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
-**Depends on unapproved specifications.** Phase 2 (amendments), Phase 3 (draft v0.7.1), Phase 4 (draft v0.7) and Phase 4a (draft v0.6.1). What rests on an open answer is marked `[OQ3-nn]`, `[OQ4-nn]` or `[OQ4a-nn]` (§1.6).
+**Depends on unapproved specifications.** Phase 2 (amendments), Phase 3 (draft v0.7.1), Phase 4 (draft v0.7) and Phase 4a (draft v0.6.2). What rests on an open answer is marked `[OQ3-nn]`, `[OQ4-nn]` or `[OQ4a-nn]` (§1.6).
 
 ---
 
@@ -59,7 +59,7 @@ Also, from Phase 0 §4.10: `ledger_worker` is refused an insert into every `fina
 | 5.2 | The three effects handlers; the port becomes required; 4a's subscriber switched on; the two keys from 4a | 5.1 | **Approval.** Stock counts and asset history follow |
 | 5.3 | Record reads, mini-ledger, the unapplied-usage check | 5.2 | Job figures |
 | 5.4 | Corrections and their stock effect | 5.2, 5.3 | A wrong record can be put right |
-| 5.5 | Payroll export | 5.2, 5.4 | Pay data, everything approved since 5.2 included |
+| 5.5 | Payroll export | 5.2, 5.4, `platform.passwordReentry` (§4.15) | Pay data, everything approved since 5.2 included |
 
 The port is one object, so all three handlers arrive together. **Parts 5.2 to 5.4 should reach real use together:** between 5.2 and 5.4 an approval cannot be undone. No database state depends on it.
 
@@ -1048,7 +1048,7 @@ The frontend does not change in this phase (D-13). Track F meets these.
 
 ## 11. COMMIT PLAN
 
-**Before any job starts:** Phases 2 to 4a are built, gated and merged into `backend` (4a from v0.6.1), and this document is approved. Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch. That earlier code does not exist yet, so each job first repeats §11.2's search on the merged `backend` and reports any file it must change and may not.
+**Before any job starts:** Phases 2 to 4a are built, gated and merged into `backend` (4a from v0.6.2), and this document is approved. Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch. That earlier code does not exist yet, so each job first repeats §11.2's search on the merged `backend` and reports any file it must change and may not.
 
 ### 11.1 Jobs
 
