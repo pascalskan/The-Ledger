@@ -143,3 +143,57 @@ The prototype's seeded job `dj-kitchen-extract-1`:
 Other differences that the gate test must name: the prototype also counts a non-billable expense as revenue; rounds nothing (this rounds each record to the penny, then adds); shows margin 0% with no revenue (this shows none); keeps other currencies in the same sum (§4.6); and has no corrections.
 
 ---
+
+## 2. SOURCES
+
+### 2.1 Doctrine and decisions
+
+| Source | Used for |
+|---|---|
+| `CLAUDE.md`; LEDGER_CANONICAL_CONTEXT | Nothing financial without approval; every record has a job; full audit; workers see no money; automation never approves |
+| D-05 | No hard deletes; corrections only |
+| D-07 | No invoice document, credit note or payment |
+| D-09 | Payroll by worker, period and class; one generic CSV per class, "matching the prototype's payroll export columns" |
+| D-13 | API first; the frontend does not change |
+| D-17 | Records are made in the approval's transaction, through a port |
+
+### 2.2 Domains, architecture and code
+
+| Source | Used for |
+|---|---|
+| FINANCIAL_RECORD_CORRECTION | All of corrections; net reporting; payroll flag |
+| TIMESHEET, WORKER_CLASSIFICATION | Entry fields, rate, billable time, payroll, segments |
+| EXPENSE | Entry and invoice line fields |
+| STOCK, ASSET, REPORT | Usage records, cost formulas |
+| JOB | Mini-ledger, closure, cancellation, corrections after closure |
+| DOMAIN_MODEL_SUMMARY | Invariants 1 to 7 and 23 |
+| BACKEND_DATA, SERVICE, DOMAIN, EVENT, AUTH architecture; roadmap | Ownership, events, permissions, gate |
+| Phase 0 §3.5, §4.5, §4.9, §4.10; Phases 2, 3, 4, 4a drafts | Platform rules and interfaces |
+| `mockData.ts` (`updateReviewItem`, seeds, `getJobFinancialSummary`), `payrollExportEngine.ts` | Behaviour only. The prototype prices from the payload, invents billing rates, records `approvedBy: "System"` when nobody is signed in, and writes CSV cells that a spreadsheet would run as formulas. None of that carries over |
+
+### 2.3 Where the sources disagree, and where this draft departs
+
+| ID | Conflict | Treatment |
+|---|---|---|
+| C5-01 | Roadmap: rate resolution "at approval". TIMESHEET: the rate is frozen at submission (shift end) | TIMESHEET. Phase 4 already holds the frozen rate. Classification is frozen at approval (WORKER_CLASSIFICATION) |
+| C5-02 | CORRECTION invariant 5: a void is "the exact negation of the original". After an adjustment from 100 to 80, negating 100 leaves −20, and the same document says a void brings the effect to zero | **A departure:** a void and an adjustment work on the record's **current** value (§4.7) |
+| C5-03 | CORRECTION and EVENT: record statuses `synced`, `*_post_sync`, and Financial Normalization updating status on `AccountingSyncSucceeded`. Roadmap Phase 6: sync never writes `financial`. `ledger_worker` has no grant there | Statuses are `normalized`, `voided`, `adjusted`. Sync state belongs to Phase 6, which adds its own flag |
+| C5-04 | CORRECTION: a PM's request enters the "Financial Controls queue". Financial Controls are Phase 6, in `accounting`; roadmap Phase 5 builds requests and CEO approval | The queue is this module's pending requests. Phase 6 may list them |
+| C5-05 | WORKER_CLASSIFICATION: "a unified export with a classification flag". D-09: "one generic CSV export per classification segment" | Both: one export action covers both classes, and gives one file per class, each row carrying the class |
+| C5-06 | D-09: match the prototype's columns, which include labour revenue and margin. No billing rate exists | Those two columns are left out (§4.9) |
+| C5-07 | TIMESHEET: approval updates a `PayrollRecord` that "accumulates". A record that grows is a record that changes, and it races with its own export | **A departure:** an approved entry is the contribution. Unpaid pay is a query; the `PayrollRecord` is made, once, at export (§4.9) |
+| C5-08 | TIMESHEET: the pay cycle is weekly or monthly, "configurable per company". No setting or time zone exists | The export takes the two dates (OQ5-07) |
+| C5-09 | Roadmap and architecture list `FinancialMutation`, "CEO-created direct adjustment". No domain gives it a workflow, and it has no submission to be approved | Not built (OQ5-08) |
+| C5-10 | SERVICE: `requestVoid` returns a `VoidRecord` that is pending. CORRECTION: the void record is created on approval; invariant 1: a record needs an approval | Requests and records are separate tables |
+| C5-11 | DATA: `void_records` and `adjustment_records` | One table, `correction_records`, with a kind: same columns, same rules |
+| C5-12 | DATA mini-ledger: "excludes voided and adjusted records". CORRECTION: an adjusted record is reported at its corrected value | CORRECTION |
+| C5-13 | AUTH matrix: a CEO does not "request" a correction. CORRECTION: PM or CEO | CORRECTION |
+| C5-14 | CORRECTION: a PM may request. JOB: after closure, "requested by the CEO" | JOB, the more specific: on a `closed` or `cancelled` job only the CEO |
+| C5-15 | STOCK: a mutation's quantity is negative. Its total cost is from the absolute value | The quantity **used** is stored positive; the usage event of 4a takes it positive |
+| C5-16 | WORKER_CLASSIFICATION: PMs never see classification. It is a field of the timesheet entry, which PMs read | PM views leave it out |
+| C5-17 | Invariant 6: no financial record without a `job_id`. A payroll record spans jobs; DOMAIN_MODEL_SUMMARY gives it a worker and a company | A payroll record has no job. Every entry in it has one |
+| C5-18 | CORRECTION: a `PayrollRecord` is flagged `correction_pending` | Worked out when read (§4.9): nothing on an export is updated |
+| C5-19 | No event for a rejected correction, though CORRECTION notifies the PM; no audit type for a payroll export, though every financially relevant act is audited | Own types, OQ5-13 |
+| C5-20 | JOB: revenue is the sum of approved invoice lines, billable expense included. EXPENSE: a pending line has not reached the client | Counted as revenue, and shown apart as not invoiced (OQ5-01) |
+
+---
