@@ -197,3 +197,166 @@ Other differences that the gate test must name: the prototype also counts a non-
 | C5-20 | JOB: revenue is the sum of approved invoice lines, billable expense included. EXPENSE: a pending line has not reached the client | Counted as revenue, and shown apart as not invoiced (OQ5-01) |
 
 ---
+
+## 3. DATA MODEL
+
+### 3.1 Conventions
+
+1. One schema, `financial`, in `server/modules/financial_normalization/`. Phase 3 §3.1 items 2 to 6 apply: `company_id` on every table, composite keys that include it, staff by `(company_id, user_id)`, no staff name stored, the Phase 1 text rule, no hard delete.
+2. Keys and triggers that reach other schemas are custom SQL.
+3. Every table has `company_id`, not repeated below. `created_at`, `requested_at` and `recorded_at` default to `clock_timestamp()`; `created_xact` to `pg_current_xact_id()`. No runtime role can set them.
+4. **Money and quantities are `numeric`.** A total is `numeric(30,2)`: it holds the largest quantity × unit cost and any duration × rate, so no approval fails on size. A record is rounded once, to two places, half away from zero (`round`), when it is made; totals add rounded figures and are never rounded again.
+
+| Record | Total |
+|---|---|
+| Timesheet entry | Phase 4's `gross_value`: `round(rate × billable_seconds / 3600, 2)`. Copied |
+| Expense entry, invoice line | The expense's amount. Copied |
+| Inventory mutation | `round(quantity × unit_cost, 2)` |
+| Equipment usage | `per_hour`: `round(duration_minutes × cost_rate / 60, 2)`; `per_use`: `cost_rate` |
+
+A total of 0.00 is valid: a unit cost or rate may be 0. No check says `> 0` on a total.
+
+### 3.2 T5-1 `financial.records`: the header of every record
+
+| Column | Type | Null | Rules |
+|---|---|---|---|
+| `record_id` | `uuid` | no | Server-made. PK with `company_id` |
+| `record_type` | `text` | no | `timesheet_entry` \| `expense_entry` \| `inventory_mutation` \| `equipment_usage_record` \| `invoice_line_item` |
+| `job_id` | `uuid` | no | FK to `operational.jobs` (invariant 6) |
+| `submission_id` | `uuid` | no | FK to `review.submissions` (invariant 1) |
+| `line_no` | `integer` | no | The report line; 0 for the other three |
+| `worker_id` | `uuid` | no | The submitter. FK to `identity.users` |
+| `amount` | `numeric(30,2)` | no | ≥ 0. As first approved; never changes |
+| `currency` | `text` | no | Three capitals |
+| `status` | `text` | no | `normalized` \| `voided` \| `adjusted`; default `normalized`. **The only column that changes** (invariant 2) |
+| `approved_by`, `approved_at` | | no | The submission's decision |
+| `created_xact` | `xid8` | no | |
+
+Unique: `(company_id, submission_id, record_type, line_no)`. So a submission has one entry, one record per report line, and at most one invoice line. Also `(company_id, record_id, record_type)`, for the keys below.
+
+One header gives one place for the approval rule, one key for corrections, one row to lock and one sum for a job.
+
+### 3.3 T5-2 to T5-6: what each kind holds
+
+All immutable. PK `(company_id, record_id)`; a generated constant `record_type` and the FK `(company_id, record_id, record_type)` to the header, so a child cannot belong to another kind.
+
+| Table | Columns | Rules |
+|---|---|---|
+| `timesheet_entries` | `shift_id`, `started_at`, `ended_at`, `work_date date`, `break_minutes`, `worked_seconds`, `billable_seconds`, `rate numeric(10,2)`, `rate_source`, `classification`, `pm_closed`, `billable_adjustment_reason` | `classification` is `employee` \| `contractor` (invariant 23). `work_date` §4.9 |
+| `expense_entries` | `category`, `date_incurred`, `description`, `billable_to_client`, `receipt_file_id`, `receipt_override_reason` | The last two nullable |
+| `inventory_mutations` | `stock_item_id`, `quantity numeric(12,3)`, `unit`, `location_id`, `unit_cost numeric(12,4)` | `quantity` > 0 (C5-15); FKs to item and location |
+| `equipment_usage_records` | `asset_id`, `duration_minutes bigint`, `cost_model`, `cost_rate numeric(10,2)` | FK to the asset |
+| `invoice_line_items` | `source_record_id`, `description`, `inclusion_status` | Source is the expense entry. `inclusion_status` is `pending_inclusion`, the only value until D-07; not insertable |
+
+No worker name, job title, item name or asset name is stored.
+
+### 3.4 T5-7 `financial.correction_requests`
+
+| Column | Type | Null | Rules |
+|---|---|---|---|
+| `request_id` | `uuid` | no | Made by the caller. PK with `company_id` |
+| `record_id` | `uuid` | no | FK to `records` |
+| `kind` | `text` | no | `void` \| `adjustment` |
+| `reason` | `text` | no | 10–1000 (mandatory, CORRECTION constraint 4; length own) |
+| `new_quantity` | `numeric(19,3)` | yes | Billable seconds, stock quantity or minutes (§4.7) |
+| `new_unit_value` | `numeric(12,4)` | yes | Rate, unit cost or cost rate |
+| `new_amount` | `numeric(30,2)` | yes | Expense entry and invoice line only |
+| `base_sequence` | `integer` | no | The record's correction count when asked (0 at first) |
+| `requested_by`, `requested_at` | | no | |
+| `status` | `text` | no | `pending` \| `approved` \| `rejected`; default `pending` |
+| `decided_by`, `decided_at` | | yes | Together, exactly when decided |
+| `decision_note` | `text` | yes | 10–1000. Required for `rejected` |
+| `decided_xact` | `xid8` | yes | Set by the trigger when approved |
+
+Unique: `(company_id, record_id) WHERE status = 'pending'`, so two requests at once cannot both wait.
+
+### 3.5 T5-8 `financial.correction_records` (Void Record, Adjustment Record)
+
+Append-only. One per approved change of one record.
+
+| Column | Type | Null | Rules |
+|---|---|---|---|
+| `correction_id` | `uuid` | no | Server-made. PK with `company_id` |
+| `request_id` | `uuid` | no | FK to the request |
+| `caused_by_correction_id` | `uuid` | yes | Set on the invoice line's row that an expense correction causes (§4.7) |
+| `record_id` | `uuid` | no | FK to `records`: the **original**, always |
+| `sequence` | `integer` | no | 1, 2, 3 … per record. Unique with `record_id`. The predecessor is `sequence − 1` |
+| `kind` | `text` | no | `void` \| `adjustment` |
+| `job_id`, `currency` | | no | The record's |
+| `previous_amount`, `corrected_amount` | `numeric(30,2)` | no | ≥ 0; 0 for a void |
+| `delta` | `numeric(30,2)` | no | Generated: corrected − previous. May be negative |
+| `corrected_quantity` | `numeric(19,3)` | yes | The state after this correction; 0 for a void; null for expense and line |
+| `corrected_unit_value` | `numeric(12,4)` | yes | The same; unchanged by a void |
+| `approved_by`, `approved_at` | | no | The request's decision |
+| `created_xact` | `xid8` | no | |
+
+**The current state of a record** is its row with the highest `sequence`, else the record itself.
+
+### 3.6 T5-9 to T5-11: payroll. All insert only
+
+| Table | Columns | Unique |
+|---|---|---|
+| `payroll_exports` | `export_id` (caller's), `period_start date`, `period_end date`, `created_by`, `created_at`, `created_xact` | PK. `period_end ≥ period_start` |
+| `payroll_records` | `payroll_record_id`, `export_id`, `worker_id`, `classification`, `worked_seconds bigint`, `billable_seconds bigint`, `gross_value numeric(30,2)`, `entry_count` | PK; `(export_id, worker_id, classification)` |
+| `payroll_record_entries` | `record_id` (the timesheet entry), `payroll_record_id`, `billable_seconds`, `gross_value`, `correction_sequence` | **PK `(company_id, record_id)`: an entry is exported once, ever** |
+
+The values are those at export. GBP only `[OQ3-27]`.
+
+### 3.7 Changes outside this schema
+
+Phase 5's migration adds `stock_movements (company_id, source_mutation_id)` → `inventory_mutations` and `asset_usage (company_id, equipment_record_id)` → `equipment_usage_records`, both as keys on the child tables' primary keys. §4.8 adds the correction movement to `inventory`. A key is checked with the referenced owner's rights, so `ledger_worker` needs nothing in `financial` (the gate proves it).
+
+### 3.8 Grants
+
+`ledger_app` has `USAGE` on `financial` and `SELECT` on every table. **`ledger_worker` and `ledger_runtime` get nothing:** this phase has no subscriber. Inserts name exactly the granted columns.
+
+| Table | `INSERT` (with `company_id`) | `UPDATE` |
+|---|---|---|
+| `records` | every column of §3.2 but `status`, `created_xact` | `status` |
+| the five kinds | every column of §3.3 but the generated `record_type` and `inclusion_status` | none |
+| `correction_requests` | `request_id, record_id, kind, reason, new_quantity, new_unit_value, new_amount, base_sequence, requested_by` | `status, decided_by, decided_at, decision_note` |
+| `correction_records` | every column of §3.5 but `delta`, `created_xact` | none |
+| the three payroll tables | every column of §3.6 but the two defaults | none |
+
+### 3.9 Constraint names and triggers
+
+Names as Phase 4a §3.10 (`<table>_pkey`, `_company_id_fkey`, `_<column>_fkey`, `_<rule>_check`). Triggers refuse with `42501`; functions have a fixed `search_path`, are invoker's, call no `set_config`, and have `EXECUTE` revoked from `PUBLIC`.
+
+| Trigger | Rule |
+|---|---|
+| `<table>_no_delete`, `_no_truncate` (all), `<table>_no_update` (all but `records` and `correction_requests`) | The owner included |
+| `records_approved_only` (before insert) | The submission is `approved`, its `decided_xact` is **this transaction**, its `decided_by`, `decided_at`, `job_id` and `submitter_id` equal the row's, and its type fits the record type |
+| `<kind>_matches_source` (before insert, five) | The child's values, and the header's amount and currency, equal the frozen `review` rows and the formula of §3.1: hours, rate and gross from `timesheet_pricing`; the expense; the report line by `line_no`. An invoice line: its source is the billable expense entry of the same submission |
+| `records_child_present` (deferred) | A commit of a record with no row of its kind |
+| `records_status_only` (before update) | Anything but `status`; a status that is not the kind of a correction record made **in this transaction** (`voided`, `adjusted`) |
+| `correction_requests_rules` | A change of content; any change but `pending → approved \| rejected` |
+| `correction_records_approved_only` (before insert) | Its request was approved in this transaction by `approved_by`; `sequence` is the next; `previous_amount` is the current amount |
+
+**What the database guarantees.** No record without an approval made in the same transaction by the person it names; no value that the reviewer's submission did not hold; no change to a record but its status, and that only with a correction record; no correction record without a request approved with it; no entry exported twice.
+
+**What it does not.** It cannot tell a person from a compromised API that writes a whole approval or a whole request. It does not check the role of an approver, the unit cost, cost rate and location (from `inventory`), or the classification (from `operational`). Those are code (§4.11). The other direction, no approval without its records, is Phase 4's check of the port's answer.
+
+### 3.10 Indexes and sort keys
+
+| List or look-up | Sort | Index (all start `company_id`) |
+|---|---|---|
+| Records: all; of a job; of a worker | `approved_at, record_id`, newest first | `(approved_at, record_id)`; with `job_id` or `worker_id` first. `type` and `status` are filtered |
+| Job totals | — | the job index; corrections by `(record_id, sequence)` |
+| Corrections of a record | `sequence` | the unique key |
+| Requests: by status; of a record | `requested_at, request_id` | `(status, requested_at, request_id)`; `(record_id, requested_at, request_id)` |
+| Unpaid entries | `work_date, record_id` | `timesheet_entries (work_date, record_id)`; the entries' primary key |
+| Exports; rows of an export; entries of a row | `created_at, export_id` | `(created_at, export_id)`; the unique key of `payroll_records`; `payroll_record_entries (payroll_record_id)` |
+| Usage not applied | `approved_at, record_id` | the records index |
+
+A PM's lists take the job ids of `listManagedJobIds`.
+
+### 3.11 Personal data and erasure
+
+| Data | Where | Erasure |
+|---|---|---|
+| Worker, approver, requester | ids only | Names are erased in Identity |
+| Pay rate, pay, classification, expenses | `financial` | Kept: financial records |
+| Expense description; reasons and notes | records, requests | Kept and not edited, as OQ4-15 `[OQ4-15]`. They may name a person |
+| Worker names in a CSV | not stored; read at download | A downloaded file is outside the Ledger |
+
+---
