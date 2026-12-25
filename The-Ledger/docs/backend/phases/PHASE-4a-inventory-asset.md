@@ -1,13 +1,13 @@
 # PHASE 4a — INVENTORY & ASSET MODULE
 
-Version: DRAFT v0.1 — sections 1 to 4 and the open questions. Sections 5 to 11 follow.
+Version: DRAFT v0.2 — sections 5 to 11 added; the PM's four points on sections 1 to 4
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
 
 Every choice the sources do not settle is a question in §12, numbered `OQ4a-nn`. The text describes the recommended answer. Where sources disagree, or this draft departs from one, §2.3 says so (`C4a-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
-**Depends on unapproved specifications.** Phase 2 (v0.6.1), Phase 3 (draft v0.6) and Phase 4 (draft v0.5) wait for the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
+**Depends on unapproved specifications.** Phase 2 (amendments, 15451a8), Phase 3 (draft v0.7, 06e02c8) and Phase 4 (draft v0.5) wait for the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
 
 ---
 
@@ -41,7 +41,7 @@ Every choice the sources do not settle is a question in §12, numbered `OQ4a-nn`
 | A stock-count correction movement | Not built (OQ4a-03) |
 | Any frontend change | Track F (D-13) |
 
-### 1.3 Roadmap gate (proven in §9, later)
+### 1.3 Roadmap gate (proven in §9)
 
 1. Invariant 20 (an asset is on one active job at a time) and invariant 32 (retirement is terminal).
 2. A stock level changes only through an approved report's mutation, or an audited replenishment, transfer or write-off.
@@ -79,24 +79,23 @@ So until Phase 5 the levels leave out all usage reported so far. When those old 
 | `*_by` only from `ctx.actor` of a user context | §4.3 |
 | Every type listed with its `jobRequired` flag, owned by one module | §4.12 |
 | Event payloads carry identifiers, never amounts | §4.7, §4.12 |
-| Path parameters are UUIDs | §6 (later) |
+| Path parameters are UUIDs | §6 |
 | Functions: `REVOKE EXECUTE … FROM PUBLIC`; no `set_config`; no `SECURITY DEFINER` | §3.10 |
 | **Name a detection path for a dead-lettered event whose subscribers have effects** | §4.7 |
 
-**Phase 2 (identity), unapproved:** `platform.userAuthority.lockAndConfirm`, `getUserContext`, `getDisplayNames`, `identity.users` with `UNIQUE (company_id, user_id)`.
+**Phase 2 (identity), unapproved:** `platform.userAuthority.lockAndConfirm`, `getUserContext`, `getDisplayNames`, `identity.users` with `UNIQUE (company_id, user_id)`, and `getUserContexts(uow, userIds)` → role and status of each known id, at most 200 (Phase 2 §4.10, 15451a8).
 
 **Phase 3 (operational), unapproved.** Used as written: `getJobContext`, `getJobContexts`, `isJobManager`, `listManagedJobIds`, `lockJobForSubmission` (taken here as the public job `S` lock, whatever its name).
 
-**Needed from Phase 3 and not given.** This specification does not edit it.
+**Given by Phase 3 v0.7** (§4.9; this job does not edit it). None takes more than 200 ids.
 
 | Function | Answer | Why |
 |---|---|---|
 | `lockSiteForUse(uow, siteId)` | Takes the site `S`; `{ siteId, status, assignedPmId }`, or `null` | A site location or a site assignment; the race with archiving; the PM's scope |
 | `getSiteContexts(uow, siteIds)` | The same fields for one page, no lock | Flags and scope on lists |
 | `listOpenShifts(uow, { jobIds, workerIds })` | `{ shiftId, jobId, workerId }[]` for shifts in progress on any of those jobs or by any of those workers; at most 200 ids each | `in_use` (§4.9), for a page in one query |
-| `listJobIdsBySite(uow, siteId, statuses)` | Ids of the site's jobs in those statuses | Which site-stationed assets a job sees |
 
-**Needed from Phase 2 and not given:** `getUserContexts(uow, userIds)` → id, role, status, for at most 200 ids, for the `holder_inactive` list (§4.10).
+Phase 3 v0.7 also gives `listJobIdsBySite`, which this draft asked for. **It is not used:** a job's site comes from `getJobContext`, and no rule here needs a site's jobs. Its read grows with the site's history, so it is better not called.
 
 **Needed from Phase 4** (§4.6 gives the reasons):
 
@@ -106,6 +105,8 @@ So until Phase 5 the levels leave out all usage reported so far. When those old 
 | Reviewer flags `item_discontinued`, `asset_retired`, `asset_in_maintenance`, `asset_not_assigned`, `asset_elsewhere`; all of them in the review token | The reviewer is the control that replaces the refusal |
 | The port gains `describeUsage` and `suggestStockLocations`, and the reviewer's view shows their answers | Names, status and the suggested location; Review cannot import Inventory |
 | Approval of a report takes `stockLocations: [{ lineNo, locationId }]` and passes it to `reportApproved` | The location override (C4-17) |
+| `reportApproved` also answers `applied`: per stock line `{ lineNo, locationId, unit, unitCost }`, per equipment line `{ lineNo, costModel, costRate }`; the approval's answer to the CEO or PM carries it | The price and location used may differ from what was shown (§4.5). Review cannot read Inventory or Financial |
+| Approval's refusals include `422 LOCATION_NOT_AVAILABLE`, thrown through the port | A bad override (§4.6) |
 
 **Obligations this specification puts on Phase 5:**
 
@@ -116,6 +117,9 @@ So until Phase 5 the levels leave out all usage reported so far. When those old 
 | Switch the subscriber on and prove it in the Phase 5 gate | §4.7 |
 | Provide the check that finds usage never applied, with `findUnappliedUsage` | §4.7 |
 | Say what a void or an adjustment does to stock (C4a-20) | §12 |
+| Return `applied` from `reportApproved`, from the values it froze | §4.5 |
+| Hold `total_cost` wide enough for the largest quantity times the largest unit cost (`999,999,999.999 × 99,999,999.9999`), or an approval fails | §4.4 |
+| Let `priceUsage`'s refusal pass through unchanged | §4.6 |
 
 ### 1.6 Open answers of earlier phases that this draft rests on
 
@@ -226,7 +230,7 @@ Partial unique keys: one active location per site; one active vehicle location p
 
 ### 3.4 T4a-4 `stock_levels`, T4a-5 `stock_movements`, T4a-6 `stock_movement_costs`
 
-`stock_levels`: `level_id` (default `gen_random_uuid()`), `stock_item_id`, `location_id`, `quantity_available numeric(15,3)` (**may be negative**), `updated_at`. PK `(company_id, stock_item_id, location_id)`. A row appears with the first movement.
+`stock_levels`: `level_id` (default `gen_random_uuid()`), `stock_item_id`, `location_id`, `quantity_available numeric(24,3)` (**may be negative**; width in §4.4), `updated_at`. PK `(company_id, stock_item_id, location_id)`. A row appears with the first movement.
 
 `stock_movements`, append-only:
 
@@ -283,7 +287,7 @@ Unique: `(company_id, source_mutation_id)` where not null; `(company_id, transfe
 
 `asset_maintenance`: `maintenance_id` (made by the caller), `asset_id`, `started_at`, `started_by`, `notes` (≤ 1000), `completed_at`, `completed_by`, `completion_notes` (≤ 1000). At most one open row per asset.
 
-`asset_usage`, append-only (the history EVENT_ARCHITECTURE asks for; no money): `equipment_record_id` (PK with `company_id`; Phase 5's id), `asset_id`, `job_id`, `worker_id`, `submission_id`, `duration_minutes` (> 0), `recorded_at`.
+`asset_usage`, append-only (the history EVENT_ARCHITECTURE asks for; no money): `equipment_record_id` (PK with `company_id`; Phase 5's id), `asset_id`, `job_id`, `worker_id`, `submission_id`, `duration_minutes bigint` (> 0; no narrower than a report line), `recorded_at`.
 
 ### 3.8 What a level is, and why it is right
 
@@ -381,7 +385,9 @@ No list sorts by a name. Every sort ends with an id. Discontinued, retired, inac
 | Below threshold (levels joined to active items with a threshold) | `location_id, stock_item_id` | `stock_levels (company_id, location_id, stock_item_id)` and the items' primary key |
 | Negative levels | `location_id, stock_item_id` | `stock_levels (company_id, location_id, stock_item_id) WHERE quantity_available < 0` |
 | Movements: all; of an item, a location, a job | `recorded_at, movement_id`, newest first | `stock_movements (company_id, recorded_at, movement_id)` and the same with `stock_item_id`, `location_id` or `job_id` after `company_id` |
-| Cost or rate in force; history | `set_at, seq` | `(company_id, <item or asset id>, set_at, seq)` on each of the three history tables |
+| Cost or rate in force; history | `set_at, seq`, newest first | `(company_id, <item or asset id>, set_at, seq)` on each of the three history tables |
+| Recent unit cost changes; recent rate changes (company) | `set_at`, then the row's id, newest first | `stock_item_costs (company_id, set_at, cost_id)`; `asset_rates (company_id, set_at, rate_id)` |
+| Stores with stock at a site (archived-site list) | `site_id, location_id` | the site-stores index above and `stock_levels (company_id, location_id, stock_item_id)` |
 | Assets; assets by status | `created_at, asset_id` | `assets (company_id, created_at, asset_id)`; `(company_id, status, created_at, asset_id)` |
 | Open assignments of a job, worker, site | the target id, then `asset_id` | `asset_assignments (company_id, job_id, asset_id) WHERE ended_at IS NULL`, and the same for `worker_id` and `site_id` |
 | Assignment history of an asset | `assigned_at, assignment_id` | `(company_id, asset_id, assigned_at, assignment_id)` |
@@ -424,11 +430,11 @@ The later erasure command `[OQ2-27]` needs one narrow exception to `stock_moveme
 | Edit item; set threshold | Not discontinued | `stock_item_updated`* | — |
 | Set unit cost | Not discontinued. The cost already in force writes nothing | `stock_item_cost_changed`* | — |
 | Discontinue (one way, own) | Levels may still hold stock | `stock_item_discontinued` | — |
-| Create or edit a location | A site location needs a site that is not archived. A holder is a live `worker` account (own) | `stock_location_created`*, `…_updated`* | — |
+| Create or edit a location | A site location needs a site that is not archived, and for a PM one they are the assigned PM of. A holder is a live `worker` account (own) | `stock_location_created`*, `…_updated`* | — |
 | Move the default depot (CEO, own) | The new one is an active depot | `stock_location_updated`* | — |
 | Reactivate a location | The unique keys of §3.3 are free; the site is not archived; a holder is still a live worker (else cleared in the same command) | `stock_location_updated`* | — |
 | Deactivate a location | Every level is 0 (`409 LOCATION_HOLDS_STOCK`); not the default (`409 DEFAULT_LOCATION`) | `stock_location_updated`* | — |
-| **Replenish** | Item `active`; location active and its site not archived (but see *Clearing a negative level*); quantity > 0; unit cost given. With `updateCatalogueCost`, also a cost row | `stock_replenishment_recorded` | `StockReplenishmentRecorded`, `StockLevelUpdated` |
+| **Replenish** | Item `active`; location active and its site not archived (but see *Clearing a negative level*); quantity > 0; unit cost given. With `updateCatalogueCost`, also a cost row | `stock_replenishment_recorded`; with a new cost row also `stock_item_cost_changed`* | `StockReplenishmentRecorded`, `StockLevelUpdated` |
 | **Transfer** | Two different locations; the destination active and its site not archived (but see *Clearing a negative level*); any source and any item status, so stock can be cleared out; quantity ≤ the source level | `stock_transfer_recorded` (one, naming both rows) | `StockLevelUpdated` ×2 |
 | **Write off** | CEO only; a reason; any item and location status; quantity ≤ the level | `stock_writeoff_approved` | `StockWriteOffApproved`, `StockLevelUpdated` |
 | **Usage** | Only the subscriber of §4.7 | none here (Phase 5's `inventory_mutation_created`) | `StockLevelUpdated` |
@@ -459,6 +465,8 @@ One domain file, `domain/access-policy.ts`, holds these rules. Every command nee
 | Maintenance | Yes | Yes, any asset (ASSET RBAC) | — |
 | Retire | Yes | **No** (ASSET) | — |
 
+**A PM's site stores:** created or changed only for a site whose assigned PM they are `[OQ3-01]`. Depots and vans: any PM.
+
 **A PM's assignments:** to a job they manage (`isJobManager`); to any live worker; to a site whose assigned PM they are. They end or move an assignment only if they could make it. An assignment whose job is over may be ended by the PM of that job, or replaced by any PM (§4.8). Refusal: `403 NOT_YOUR_ASSIGNMENT`.
 
 **Approval.**
@@ -475,6 +483,8 @@ Nothing here creates a cost, a revenue or an invoice line. No automation approve
 ### 4.4 Levels, discrepancies and the low stock alert
 
 A level is the sum of its movements (§3.8). An approved usage always applies, so a level may go below zero. That means the count was wrong, not the report.
+
+**Widths.** A report line, a person's movement and an asset's duration keep Phase 4's limits: a quantity is `numeric(12,3)`, at most 999,999,999.999, and more is `400`. A level is `numeric(24,3)`: it would take more than 10¹² movements of the largest size to overflow it, so a usage event never dead-letters for size. `numeric(15,3)` would have overflowed after about a thousand.
 
 After each movement the same unit reads the level, which it now holds locked. `new` is that figure; `old` is `new − quantity`. At most one alert per movement, the first that fits:
 
@@ -502,7 +512,7 @@ There is always a step 4: the first depot becomes the default; no item can be cr
 
 **The first depot.** The command inserts it as default with `ON CONFLICT DO NOTHING`. Two people doing this at once: the second inserts nothing, reads by its own id (a repeat), and otherwise inserts again as not default. To move the default, clear the old one first and then set the new: the partial unique index is checked at once.
 
-Limits. The levels and the van holder are those at approval, not at the visit, so **the location used may differ from the one the reviewer was shown.** A screen that wants it fixed sends it as the override. Usage approved a moment ago may not be applied yet. The reviewer may override.
+Limits. The levels and the van holder are those at approval, not at the visit. **So the location used, and the unit cost and rate used, may differ from what the reviewer was shown.** Neither is a flag, so the review token does not cover them. The approval's answer shows what was used (§1.5, `applied`). A screen that wants the location fixed sends it as the override. Usage approved a moment ago may not be applied yet. The reviewer may override.
 
 ### 4.6 Public surface and ports
 
@@ -527,7 +537,7 @@ No method returns money: intake runs as a worker.
 | A discontinued item; a retired asset; one in maintenance | **Accepted**, flagged (OQ4a-02) |
 | An asset not assigned to this job, worker or site | Accepted, flagged `asset_not_assigned` or `asset_elsewhere`. ASSET: assignment is not a condition of use |
 
-**`priceUsage(uow, { jobId, workerId, stock, assets })`**, for Phase 5 only. Stock lines give `lineNo`, `stockItemId` and any override; asset lines `lineNo`, `assetId`. It returns for each the location, unit and **unit cost**, or the **cost model and rate**. It answers for any status. It throws unless the context is a live CEO or PM with no causation. A boundary test lets only `financial_normalization` import it.
+**`priceUsage(uow, { jobId, workerId, stock, assets })`**, for Phase 5 only. Stock lines give `lineNo`, `stockItemId` and any override; asset lines `lineNo`, `assetId`. It returns for each the location, unit and **unit cost**, or the **cost model and rate**. It answers for any status. A bad override throws the **platform's** error type with `422 LOCATION_NOT_AVAILABLE`, so it reaches the client as itself and not as `500` (the trap of Phase 2 §4.9). It is the one way this module can stop an approval, and the reviewer mends it by choosing again. It throws unless the context is a live CEO or PM with no causation. A boundary test lets only `financial_normalization` import it.
 
 **Which cost prices a line:** the one in force **when the report is approved** (STOCK and ASSET), not at the visit. A report approved weeks late takes the newer price. Phase 5 freezes it on its record; history here is never rewritten.
 
@@ -596,6 +606,7 @@ An asset held by a worker is available on all that worker's jobs; an asset stati
 
 - **Shift events late, twice, out of order or never have no effect:** nothing is stored and no event is consumed (C4a-10).
 - A start still on an offline phone: the asset shows `assigned`. An end still on the phone: it shows `in_use` until the end arrives. A completed record sent at once never shows it.
+- **A PM sees `in_use`, never where.** A worker-held asset may be `in_use` because of a shift on another PM's job. No response, a list's or a command's, carries a shift id, or the job or site of that shift. That the holder is working is visible; accepted, as the clash dates of OQ3-19 are.
 - **`in_use` blocks nothing** (C4a-11): not a return, a move, maintenance or retirement. Otherwise a lost phone would lock equipment, and freeing it by closing the shift for the worker would refuse the hours the phone still holds (Phase 3, `SHIFT_ALREADY_ENDED`). The answer to such a command says that a shift is open.
 - No audit entry records `in_use`: nobody did anything.
 
@@ -624,7 +635,7 @@ Nothing here blocks a job or a site, and nothing is returned or moved automatica
 | `site_archived`, equipment | Open site assignments in batches; `getSiteContexts` | `site_id, asset_id` |
 | `site_archived`, stores | Site locations with a level that is not 0, in batches; `getSiteContexts` | `site_id, location_id` |
 
-The status that decides lives in another module, so SQL here cannot page it. A page reads batches until it is full or the rows end; the cursor is the last row examined. The work is bounded by the number of open assignments and site stores. §3.12 has the indexes.
+The status that decides lives in another module, so SQL here cannot page it. A page reads batches until it has `limit + 1` **matching** rows or the rows end; the cursor is the last row **returned**, so nothing is skipped. The work is bounded by the number of open assignments and site stores. §3.12 has the indexes.
 
 ### 4.11 Who sees what; workers see no money
 
@@ -635,6 +646,11 @@ The status that decides lives in another module, so SQL here cannot page it. A p
 | Worker | Items: id, name, SKU, category, unit; active ones, and by id any one, to correct an old report. Assets: id, name, type, serial number, and whether it is theirs; not `maintenance` or `retired` |
 
 A worker sees no level, threshold, location, movement, assignment of others, date of purchase or money.
+
+**A price changed by the person who then approves.** A PM may raise a unit cost and then approve a report on their own job. It is not refused (OQ4a-01), so it is made visible:
+
+- every management view of an item or asset shows who set the price in force, and when;
+- the CEO has two lists, of recent unit cost changes and of recent rate changes, newest first, each row with the previous value (§6, indexes §3.12).
 
 **By construction:** money is only in the four cost tables; one repository reads them, and a boundary test names its importers (cost commands, management views, `priceUsage`); worker responses have their own queries, types and strict output schemas; a schema test fails on a new column not listed; `ledger_worker` has no grant on those tables; events carry no amount.
 
@@ -655,11 +671,12 @@ After every level of Phases 3 and 4 (and Phase 5's records): **10 asset `NKU` �
 |---|---|
 | Assign, move to a job or site | site `S` or job `S`, asset `NKU` |
 | Assign, move to a worker | asset `NKU` |
-| Start or complete maintenance, retire, end, asset edit, rate, purchase cost | asset `NKU` |
+| Start or complete maintenance, retire, asset edit, rate, purchase cost | asset `NKU` |
 | Item edit, threshold, cost, discontinue | item `NKU` |
 | Create an item or asset | none |
 | Create or edit a location; deactivate; reactivate; move the default | site `S` if a site store; location `NKU` (both defaults, ascending) |
-| Replenish, transfer, write off | site `S` for a site store; item `S`, **or `NKU` from the start for a replenishment with `updateCatalogueCost`**; locations `S`; then the level or both levels `NKU`, to check quantity and status rules |
+| End an assignment | site `S` or job `S` of its target (read without a lock first), asset `NKU` |
+| Replenish, transfer, write off | site `S` for each site store, ascending; item `S`, **or `NKU` from the start for a replenishment with `updateCatalogueCost`**; locations `S`; then the level or both levels `NKU`, to check quantity and status rules |
 | Usage subscriber | only the level row, through the trigger |
 | `priceUsage`, the port | none |
 
@@ -683,7 +700,7 @@ As Phase 3 §4.11: authority, locks, read by id, **scope first**, then the repea
 | Command | Recognised by |
 |---|---|
 | Create item, location, asset | The caller's id and the same `created_by` |
-| Replenish, write off | `movement_id`; the same kind, item, location, quantity, note and unit cost: `200`, nothing written |
+| Replenish, write off | `movement_id`; the same `recorded_by`, kind, item, location, quantity, note and unit cost: `200`, nothing written. `updateCatalogueCost` is not stored and not compared, so a repeat never updates the cost |
 | Transfer | `transfer_id`, the same way |
 | Assign, move; start maintenance | `assignment_id`; `maintenance_id`; same asset and target, even if since ended |
 | Cost, rate, status | The value already in force |
@@ -701,13 +718,215 @@ Anything else with a known id is `409 ID_IN_USE`. A doubled click never doubles 
 | `INV4a-03` One usage mutation changes a level once | `stock_movements_source_key`, `AFTER INSERT` |
 | `INV4a-04` Cost history is only added to | No `UPDATE` grant; trigger |
 | `INV4a-05` Workers see no money | §4.11 |
-| `INV4a-06` No approved report fails on a count, a location or a status | §4.4, §4.5, §4.6 |
+| `INV4a-06` No approved report fails on a count, a location or a status | §4.4, §4.5, §4.6. The one refusal is an override naming an unusable location, which the reviewer changes |
 
 Invariant 24 (demo data stays apart): every row and reference carries `company_id`.
 
 ---
 
-Sections 5 to 11 (use cases, API, events, audit detail, gate tests, prototype differences, commit plan) follow after review.
+## 5. USE CASES
+
+### 5.1 Common rules
+
+One use case is one Unit of Work. A failed check writes nothing. Every command runs:
+
+1. A live human user with no causation; `lockAndConfirm` with the roles of the "Who" column. No use case catches its refusal.
+2. The locks of §4.13, in order.
+3. Read by id in a new statement. **Scope first** (§4.3), then the repeat rule of §4.14 or "already in that state", which answers with the row and writes nothing.
+4. State checks, and for a create the parent's scope and state.
+5. The write, then audit and events (§7, §8).
+
+The shape and limits of a body are checked before the unit opens (`400`). The port is a required argument of every command. No command is exported from `index.ts`. Every command also answers `403 FORBIDDEN` for a role not listed and `404` for an unknown or another company's id; those are not repeated below.
+
+### 5.2 Stock
+
+| ID | Use case | Who | Checks, in order | Writes |
+|---|---|---|---|---|
+| UC4a-01 | CreateStockItem | CEO, PM | repeat; a default depot exists (`409 NO_DEPOT`) | item and first cost, with `ON CONFLICT DO NOTHING` |
+| UC4a-02 | UpdateStockItem (name, SKU, category, description, threshold) | CEO, PM | same values: nothing; not discontinued (`422 ITEM_DISCONTINUED`); `description` when `other` (`400`) | item |
+| UC4a-03 | SetStockItemCost | CEO, PM | cost in force: nothing; not discontinued | one cost row |
+| UC4a-04 | DiscontinueStockItem | CEO, PM | already: answer | status |
+| UC4a-05 | CreateLocation | CEO, PM | a site store: the site exists (`404 SITE_NOT_FOUND`); PM scope (`404 SITE_NOT_FOUND`); repeat; site not archived (`422 SITE_ARCHIVED`); no store yet (`409 SITE_HAS_STORE`). A holder: live worker (`422 HOLDER_NOT_ALLOWED`), no van yet (`409 HOLDER_HAS_VAN`). The first depot: §4.5 | location |
+| UC4a-06 | UpdateLocation (name, holder) | CEO, PM | PM scope of a site store; same values: nothing; holder rules | location |
+| UC4a-07 | DeactivateLocation | CEO, PM | scope; already; not the default (`409 DEFAULT_LOCATION`); every level 0, read after the lock (`409 LOCATION_HOLDS_STOCK`) | status |
+| UC4a-08 | ReactivateLocation | CEO, PM | scope; already; site not archived; unique keys free (`409`); a holder no longer a live worker is cleared | status, holder |
+| UC4a-09 | MoveDefaultDepot | CEO | already the default: answer; an active depot (`422 NOT_A_DEPOT`) | old cleared, then new set |
+| UC4a-10 | Replenish | CEO, PM | repeat; item and location exist (`404`); read the level under lock; the status rules of §4.2 unless the clearing rule admits it (`422 ITEM_DISCONTINUED`, `LOCATION_INACTIVE`, `SITE_ARCHIVED`). `updateCatalogueCost` on a discontinued item is `422 ITEM_DISCONTINUED` | movement, its cost; a catalogue cost row if asked and different |
+| UC4a-11 | Transfer | CEO, PM | repeat; two different locations (`400`); destination rules as above; source level ≥ quantity (`409 INSUFFICIENT_STOCK`) | two movements in **one** insert, in ascending location id |
+| UC4a-12 | WriteOff | CEO | repeat; a reason (`400`); level ≥ quantity | movement, its cost in force |
+
+A PM may move stock into or out of any site store: the PM scope of §4.3 covers creating and changing the store, not the goods in it.
+
+### 5.3 Assets
+
+| ID | Use case | Who | Checks, in order | Writes |
+|---|---|---|---|---|
+| UC4a-13 | CreateAsset, with its rate, optional purchase cost and place | CEO | repeat; `description` when `other`; the place is an active location (`422 LOCATION_NOT_AVAILABLE`) | asset, rate, purchase cost |
+| UC4a-14 | UpdateAsset | CEO | same values: nothing; not retired (`422 ASSET_RETIRED`); place as above if it changes | asset |
+| UC4a-15 | SetAssetRate | CEO | the model and rate in force: nothing; not retired | rate row |
+| UC4a-16 | SetPurchaseCost | CEO | in force: nothing; not retired | purchase cost row |
+| UC4a-17 | AssignAsset, or move with `replaces` | CEO, PM | target exists and is in the actor's scope (`404 TARGET_NOT_FOUND`); repeat; asset not retired or in maintenance (`422 ASSET_RETIRED`, `ASSET_IN_MAINTENANCE`); target open (`422 JOB_NOT_OPEN`, `HOLDER_NOT_ALLOWED`, `SITE_ARCHIVED`). With `replaces`: that row is the open one (`409 ASSIGNMENT_CHANGED`) and the actor may end it (`403 NOT_YOUR_ASSIGNMENT`). Without: §4.8's table | assignment (and the ended one), status |
+| UC4a-18 | EndAssignment | CEO, PM | the assignment exists; already ended: answer; the actor may end it (`403 NOT_YOUR_ASSIGNMENT`, §4.3) | assignment, status `available` |
+| UC4a-19 | StartMaintenance | CEO, PM | repeat; not retired; not already in maintenance by another record (`409 ALREADY_IN_MAINTENANCE`) | maintenance, status; any open assignment ended |
+| UC4a-20 | CompleteMaintenance | CEO, PM | the record is this asset's (`404`); completed: answer | record, status |
+| UC4a-21 | RetireAsset | CEO | already retired: answer; no open assignment (`409 ASSIGNMENT_OPEN`) | open maintenance completed; status |
+
+### 5.4 Subscribers
+
+| ID | Use case | Who | Steps | Writes |
+|---|---|---|---|---|
+| UC4a-22 | ApplyStockUsage (`InventoryMutationCreated`) | system, `ledger_worker` | §4.7; a payload that does not parse throws | movement; `StockLevelUpdated`; alert |
+| UC4a-23 | ApplyAssetUsage (`EquipmentUsageRecorded`) | same | §4.7 | usage row |
+
+### 5.5 Functions for other modules
+
+Each runs in the caller's unit, writes nothing and reads by set: one statement per kind of thing asked, never one per id. More than 200 ids is refused; a report has at most 50 lines of each kind.
+
+| ID | Function | Caller | Checks |
+|---|---|---|---|
+| F4a-1 | `resolveStock`, `resolveAssets` | Review intake (any of the three roles) | none; company scope |
+| F4a-2 | `describeUsage` | Review detail (CEO, PM) | none of its own: the caller has decided who may see the submission |
+| F4a-3 | `suggestStockLocations` | Review detail | same |
+| F4a-4 | `priceUsage` | Financial Normalization | live CEO or PM, no causation; override (§4.6) |
+| F4a-5 | `findUnappliedUsage` | Phase 5's check | none; company scope; returns ids only |
+
+### 5.6 Queries
+
+One unit, no lock, no write. Scope is §4.11's for the caller's role.
+
+| ID | Query | Who |
+|---|---|---|
+| Q4a-01 | Items; one item (with the cost in force) | CEO, PM |
+| Q4a-02 | Cost history of an item | CEO, PM |
+| Q4a-03 | Locations; one location | CEO, PM |
+| Q4a-04 | Levels of an item; levels at a location | CEO, PM |
+| Q4a-05 | Movements | CEO, PM |
+| Q4a-06 | Recent unit cost changes; recent rate changes | **CEO** |
+| Q4a-07 | Stock lists needing attention: negative, below threshold, stores at archived sites | CEO, PM |
+| Q4a-08 | Assets; one asset | CEO, PM |
+| Q4a-09 | An asset's assignments, maintenance, usage, rates and purchase costs | CEO, PM |
+| Q4a-10 | Equipment needing attention: job over, holder inactive, site archived | CEO, PM |
+| Q4a-11 | Catalogue for a report: items | worker, PM, CEO |
+| Q4a-12 | Catalogue for a report: equipment | worker, PM, CEO |
+
+**Statement estimates** (not measured; the acting user's confirmation included):
+
+| Path | Statements |
+|---|---|
+| Create item | 7 |
+| Replenish | 10 to 12 |
+| Transfer | 12 |
+| Assign to a job | 10; a move 12 |
+| A page of 50 items with cost and names | 3 |
+| A page of 50 assets: rows with assignment and rate; open shifts; jobs; names | 5 |
+| `resolveStock` and `resolveAssets` for a report | 2 |
+| `priceUsage` for a report of 50 and 50 lines | 6 |
+| One usage event | 5 |
+
+---
+
+## 6. API
+
+Two namespaces, `/api/v1/stock` and `/api/v1/assets` (API_ARCHITECTURE), owned by this module. Platform token and tenant check as built. No portal route, no public route.
+
+**Rules for every route** are Phase 3 §6's: UUID parameters, strict schemas, the role refused before any row is read, `404` outside scope, `201` and `200`, no `DELETE`, a strict output schema for the route and role. Quantities and money are decimal strings. A fixed path (`/catalogue`, `/attention`, `/rate-changes`, `/price-changes`) is registered before `/:assetId`.
+
+### 6.1 Stock routes (CEO, PM unless marked)
+
+| Route (under `/stock`) | Use case | Body or query | Order (§3.12 row) |
+|---|---|---|---|
+| `GET /items`, `GET /items/:itemId` | Q4a-01 | `status` | Items |
+| `POST /items` | UC4a-01 | `itemId, name, sku?, category, description?, unit, reorderThreshold?, unitCost` | — |
+| `PATCH /items/:itemId` | UC4a-02 | any of `name, sku, category, description, reorderThreshold` | — |
+| `POST /items/:itemId/cost` | UC4a-03 | `unitCost` | — |
+| `POST /items/:itemId/discontinue` | UC4a-04 | — | — |
+| `GET /items/:itemId/costs` | Q4a-02 | | Cost history |
+| `GET /items/:itemId/levels` | Q4a-04 | | Levels of an item |
+| `GET /locations`, `GET /locations/:locationId` | Q4a-03 | `type`, `status` | Locations |
+| `GET /locations/:locationId/levels` | Q4a-04 | | Levels at a location |
+| `POST /locations` | UC4a-05 | `locationId, type, name, siteId?, holderWorkerId?` | — |
+| `PATCH /locations/:locationId` | UC4a-06 | `name?, holderWorkerId?` (`null` clears) | — |
+| `POST /locations/:locationId/{deactivate\|reactivate}` | UC4a-07, 08 | — | — |
+| `POST /locations/:locationId/make-default` (CEO) | UC4a-09 | — | — |
+| `POST /replenishments` | UC4a-10 | `movementId, itemId, locationId, quantity, unitCost, note?, updateCatalogueCost?` | — |
+| `POST /transfers` | UC4a-11 | `transferId, itemId, fromLocationId, toLocationId, quantity, note?` | — |
+| `POST /write-offs` (CEO) | UC4a-12 | `movementId, itemId, locationId, quantity, reason` | — |
+| `GET /movements` | Q4a-05 | `itemId`, `locationId`, `jobId`, `kind` | Movements |
+| `GET /price-changes` (CEO) | Q4a-06 | | Recent unit cost changes |
+| `GET /attention/{negative\|below-threshold\|archived-site-stores}` | Q4a-07 | | §4.10 |
+| `GET /catalogue` (worker, PM, CEO) | Q4a-11 | `ids` (up to 50) | Items |
+
+A PM filtering movements by a job they do not manage gets `404`.
+
+### 6.2 Asset routes (CEO, PM unless marked)
+
+| Route (under `/assets`) | Use case | Body or query | Order (§3.12 row) |
+|---|---|---|---|
+| `GET /`, `GET /:assetId` | Q4a-08 | `status`, `jobId`, `siteId`, `workerId` (of the open assignment) | Assets |
+| `POST /` (CEO) | UC4a-13 | `assetId, name, type, description?, serialNumber?, purchaseDate?, locationId?, costModel, costRate, purchaseCost?` | — |
+| `PATCH /:assetId` (CEO) | UC4a-14 | any of `name, type, description, serialNumber, purchaseDate, locationId` | — |
+| `POST /:assetId/rate` (CEO) | UC4a-15 | `costModel, costRate` | — |
+| `POST /:assetId/purchase-cost` (CEO) | UC4a-16 | `purchaseCost` | — |
+| `POST /:assetId/assignments` | UC4a-17 | `assignmentId, targetType, jobId?, workerId?, siteId?, replaces?` | — |
+| `POST /:assetId/assignments/:assignmentId/end` | UC4a-18 | — | — |
+| `POST /:assetId/maintenance` | UC4a-19 | `maintenanceId, notes?` | — |
+| `POST /:assetId/maintenance/:maintenanceId/complete` | UC4a-20 | `notes?` | — |
+| `POST /:assetId/retire` (CEO) | UC4a-21 | — | — |
+| `GET /:assetId/{assignments\|maintenance\|usage}` | Q4a-09 | | Assignment history; maintenance and usage |
+| `GET /:assetId/{rates\|purchase-costs}` | Q4a-09 | | Cost history |
+| `GET /rate-changes` (CEO) | Q4a-06 | | Recent rate changes |
+| `GET /attention/{job-over\|holder-inactive\|site-archived}` | Q4a-10 | | §4.10 |
+| `GET /catalogue` (worker, PM, CEO) | Q4a-12 | `ids` | Assets |
+
+A PM filtering by a `jobId` they do not manage gets `404`. The scheduling view of ASSET_DOMAIN (equipment of a job, of its site, of its workers) is these three filters; the screen knows the crew from the job.
+
+### 6.3 Response shapes
+
+`PersonRef` is `{userId, displayName}`; names are read once per page.
+
+| Type | Fields |
+|---|---|
+| `ItemView` | `itemId, name, sku, category, description, unit, reorderThreshold, status, unitCost, currency, costSetBy: PersonRef, costSetAt, createdAt` |
+| `CostRow` | `id, unitCost` or `costModel, costRate` or `purchaseCost`; `currency, setBy: PersonRef, setAt` |
+| `PriceChange` | `CostRow` plus the item's or asset's id and name, and `previous` (the row before it, or `null`) |
+| `LocationView` | `locationId, type, name, siteId, holder: PersonRef\|null, isDefault, status, siteArchived` |
+| `LevelView` | `itemId, itemName, unit, locationId, locationName, quantity, negative, belowThreshold, updatedAt` |
+| `MovementView` | `movementId, kind, itemId, locationId, quantity, transferId, note, recordedBy, recordedAt, unitCost, totalCost, jobId, workerId, submissionId`. Cost only on replenishments and write-offs. The last three only on usage, and `null` for a PM on another PM's job |
+| `AssetView` | `assetId, name, type, description, serialNumber, purchaseDate, locationId, status` (`in_use` included), `rate: CostRow, purchaseCost: CostRow\|null, assignment\|null, openMaintenance\|null, shiftOpen` |
+| `assignment` | `assignmentId, targetType, jobId, jobTitle, managerId, workerId, siteId, assignedBy, assignedAt, jobOver`. On another PM's job: `jobTitle` is `null` |
+| `UsageRow` | `equipmentRecordId, recordedAt, durationMinutes, jobId, workerId, submissionId`, the last three `null` for a PM on another PM's job |
+| `CatalogueItem` (worker routes) | `itemId, name, sku, category, unit, active` |
+| `CatalogueAsset` (worker routes) | `assetId, name, type, serialNumber, mine, active` |
+
+The catalogue types are separate types with their own queries, not the views above with fields removed. Without `ids`, the catalogue lists active ones only.
+
+`shiftOpen` is true exactly when `status` would read `in_use`, or did before the command. It carries no id (§4.9).
+
+**Answers of commands** (`201` or `200`; a repeat answers the same type): item commands `ItemView`; location commands `LocationView`; replenish and write-off `MovementView`; transfer `{movements: MovementView[2]}`; asset commands `AssetView`.
+
+### 6.4 Refusals
+
+| Code | Status | When |
+|---|---|---|
+| `VALIDATION_ERROR` | 400 | Shape and limits of §3; a field required for the type that is missing, or one that must be absent; transfer to the same location |
+| `FORBIDDEN` | 403 | Role not listed; `lockAndConfirm` refuses |
+| `NOT_YOUR_ASSIGNMENT` | 403 | §4.3 |
+| `NOT_FOUND` | 404 | Outside scope or company, or no such row |
+| `SITE_NOT_FOUND`, `TARGET_NOT_FOUND` | 404 | The named site or assignment target, unknown or outside scope |
+| `ID_IN_USE` | 409 | §4.14 |
+| `NO_DEPOT`, `DEFAULT_LOCATION`, `LOCATION_HOLDS_STOCK`, `SITE_HAS_STORE`, `HOLDER_HAS_VAN` | 409 | UC4a-01, 05, 07 |
+| `INSUFFICIENT_STOCK` | 409 | UC4a-11, 12 |
+| `ASSET_ALREADY_ASSIGNED` (`details`: target kind, and for a job its id and manager), `ASSIGNMENT_CHANGED`, `ASSIGNMENT_OPEN`, `ALREADY_IN_MAINTENANCE` | 409 | §4.8 |
+| `ITEM_DISCONTINUED`, `LOCATION_INACTIVE`, `SITE_ARCHIVED`, `NOT_A_DEPOT`, `HOLDER_NOT_ALLOWED`, `LOCATION_NOT_AVAILABLE` | 422 | §5.2, §5.3, §4.6 |
+| `ASSET_RETIRED`, `ASSET_IN_MAINTENANCE`, `JOB_NOT_OPEN` | 422 | §5.3 |
+
+A database refusal of §3.10 that slips through is `500`.
+
+### 6.5 Lists
+
+The Phase 1 pagination helper. The order and index of each list are in §3.12, the one place they are stated. The cursor holds the sort keys, a timestamp as text to the microsecond and `seq` as text. No free-text search.
+
+---
 
 ## 12. OPEN QUESTIONS
 
