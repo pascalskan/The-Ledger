@@ -1,6 +1,6 @@
 # PHASE 5 — FINANCIAL NORMALIZATION MODULE
 
-Version: DRAFT v0.4 — all sections written; corrected after review round 1 (correctness). Further rounds to follow
+Version: DRAFT v0.5 — corrected after review rounds 1 (correctness) and 2 (security and doctrine). Further rounds to follow
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-5-spec` (from `backend` @ 59cdb7e)
@@ -118,7 +118,7 @@ The port is one object, so all three handlers arrive together. **Parts 5.2 to 5.
 |---|---|
 | Phase 9 | Run the check for usage never applied (§4.8) on a schedule and alert the operator (OQ5-20). Q5-09 needs a live CEO and covers one company, so Phase 9 needs its own system entry point, run per company. Until then only the dead letter's `ERROR` line and a CEO opening the list show it |
 | Phase 6 | Add the record functions it needs to `index.ts` (§4.12) |
-| Phase 7 | Tell a PM that a request was rejected (CORRECTION) |
+| Phase 7 | CORRECTION's notifications: to the CEO that a correction was requested (`financial_correction_requested`); to the PM that it was approved or rejected; to the company that an exported payroll period holds a corrected entry (`CorrectionApproved.exported`) |
 | D-07 | An invoiced `inclusion_status`: it is what makes a margin appear (§4.6) |
 
 ### 1.6 Open answers of earlier phases that this draft rests on
@@ -200,12 +200,12 @@ Other differences that the gate test must name: the prototype also counts a non-
 | C5-11 | DATA: `void_records` and `adjustment_records` | One table, `correction_records`, with a kind: same columns, same rules |
 | C5-12 | DATA mini-ledger: "excludes voided and adjusted records". CORRECTION: an adjusted record is reported at its corrected value | CORRECTION |
 | C5-13 | AUTH matrix: a CEO does not "request" a correction. CORRECTION: PM or CEO | CORRECTION |
-| C5-14 | CORRECTION: a PM may request. JOB: after closure, "requested by the CEO" | JOB, the more specific: on a `closed` or `cancelled` job only the CEO |
+| C5-14 | CORRECTION: a PM may request. JOB: after closure, "requested by the CEO" | JOB, the more specific: on a `closed` or `cancelled` job only the CEO. A PM's request **made while the job was open** stays decidable after closure or cancellation, and the CEO decides it: JOB speaks of requests made after closure |
 | C5-15 | STOCK: a mutation's quantity is negative. Its total cost is from the absolute value | The quantity **used** is stored positive; the usage event of 4a takes it positive |
 | C5-16 | WORKER_CLASSIFICATION: PMs never see classification. It is a field of the timesheet entry, which PMs read | PM views leave it out |
-| C5-17 | Invariant 6: no financial record without a `job_id`. A payroll record spans jobs; DOMAIN_MODEL_SUMMARY gives it a worker and a company | A payroll record has no job. Every entry in it has one |
+| C5-17 | Invariant 6: no financial record without a `job_id`. A payroll record spans jobs; DOMAIN_MODEL_SUMMARY gives it a worker and a company | A payroll record has no job. Every entry in it has one. So `payroll_exported` and `payroll_export_downloaded` are `jobRequired: false` |
 | C5-18 | CORRECTION: a `PayrollRecord` is flagged `correction_pending` | Worked out when read (§4.9): nothing on an export is updated |
-| C5-19 | No event for a rejected correction, though CORRECTION notifies the PM; no audit type for a payroll export, though every financially relevant act is audited | Own types, OQ5-13 |
+| C5-19 | No event for a rejected correction, though CORRECTION notifies the PM; no audit type for a payroll export, though every financially relevant act is audited | Own types, OQ5-13. The canonical context's Export & Distribution types `export_generated`, `export_downloaded`, `export_archived` are **not** used: its exports are informational copies of existing reports that change nothing, while a payroll export makes records, takes entries for good and is never archived |
 | C5-20 | JOB: revenue is the sum of approved invoice lines, billable expense included. EXPENSE: a pending line has not reached the client | Counted as recharged expenses and marked not yet invoiced. JOB's margin formula is applied from the first invoiced line; before it, no margin (OQ5-01) |
 | C5-21 | CORRECTION RBAC: a CEO approves corrections, "Yes (all)" | **A departure**, pending OQ5-04: not on a record from the CEO's own submission (§4.3) |
 | C5-22 | Phase 4a gate 2 and `INV4a-02`: a level changes only by approved usage, replenishment, transfer or write-off | **Widened** by a fifth way, the approved correction (§4.8; 4a §4.16 from part 5.4) |
@@ -399,8 +399,10 @@ A PM's lists take the job ids of `listManagedJobIds`.
 |---|---|---|
 | Worker, approver, requester | ids only | Names are erased in Identity |
 | Pay rate, pay, classification, expenses | `financial` | Kept: financial records |
-| Expense description; reasons and notes | records, requests | Kept and not edited, as OQ4-15 `[OQ4-15]`. They may name a person |
+| Expense description; reasons and notes | records, requests, **invoice lines** and the **audit log** | Kept and not edited, as OQ4-15 `[OQ4-15]`. They may name a person |
 | Worker names in a CSV | not stored; read at download | A downloaded file is outside the Ledger |
+
+**Obligation on any future audit read route:** pay, rates, classification and payroll export ids are hidden from PMs, as here; the audit entries of §8 hold them. **Reading pay on a screen writes no audit entry** (own): only acts and downloads do.
 
 ---
 
@@ -440,7 +442,7 @@ One file, `domain/access-policy.ts`. Every command needs a live human user with 
 | Entries not yet exported, export, download, past exports, corrections after export | Yes | no: `403` | no |
 | Usage-not-applied check | Yes | no | no |
 
-**Nobody acts on their own money** (own, OQ5-04). A request, approval or rejection on a record whose `worker_id` is the actor is `403 OWN_RECORD`, the CEO included, as Phase 3 `OWN_PAY` and Phase 4's rule against deciding one's own submission. Another CEO must do it. It covers every kind of record from the actor's submission, materials and equipment included (C5-21). **A company with one CEO cannot correct that CEO's own records** until it has a second; a PM's request on one stays `pending` until then, and blocks only further corrections of that record. The export is not such an act: it changes nothing and includes everyone.
+**Nobody acts on their own money** (own, OQ5-04). A request, approval or rejection on a record whose `worker_id` is the actor is `403 OWN_RECORD`, the CEO included, as Phase 3 `OWN_PAY` and Phase 4's rule against deciding one's own submission. Another CEO must do it. It covers every kind of record from the actor's submission, materials and equipment included (C5-21). **A company with one CEO cannot correct that CEO's own records** until it has a second; a PM's request on one stays `pending` until then, and blocks only further corrections of that record. The export is not such an act: it changes nothing and includes everyone. **A stated limit:** the rule compares accounts, not people. One person with two CEO accounts can get round it; no flag is raised.
 
 A CEO may approve their own request (CORRECTION). A PM's request and the CEO's approval are two people by construction.
 
@@ -556,7 +558,7 @@ When `stock` is null the subscriber does nothing. Events have no order: a correc
 
 **Alerts** for a correction are 4a §4.16's.
 
-**Usage never applied.** A dead letter leaves a count wrong. **Nothing starts this check by itself:** the worker logs `ERROR` (Phase 0), Phase 9 is to run it on a schedule (§1.5, OQ5-20), and until then somebody must open it. The CEO's query takes mutations, usage records and stock corrections older than 15 minutes, builds their payloads, calls `findUnappliedUsage` (at most 200 of each kind a call), and returns the ids reported, paginated. It runs in the API (`ledger_app`): the worker cannot read `financial`. Nobody patches a level by hand (Phase 4a §4.7).
+**Usage never applied.** A dead letter leaves a count wrong. **Nothing starts this check by itself:** the worker logs `ERROR` (Phase 0), Phase 9 is to run it on a schedule (§1.5, OQ5-20), and until then somebody must open it. The CEO's query takes mutations, usage records and **every correction record, those with `stock: null` included** (4a reports one if a movement exists for it), older than 15 minutes, builds their payloads, calls `findUnappliedUsage` (at most 200 of each kind a call), and returns the ids reported, paginated. It runs in the API (`ledger_app`): the worker cannot read `financial`. Nobody patches a level by hand (Phase 4a §4.7).
 
 ### 4.9 Payroll
 
@@ -579,7 +581,7 @@ When `stock` is null the subscriber does nothing. Events have no order: a correc
 | Export ID, Period Start, Period End, Classification, Worker ID, Worker Name, Total Hours, Billable Hours, Labour Cost (GBP), Timesheet Count, Jobs, Earliest Work Date, Generated At |
 |---|
 
-Every figure is the value **at export**, earlier corrections included. Hours are seconds ÷ 3600 to two places, for reading; pay is never computed from them. **Formula injection:** every cell is quoted, quotes doubled, and a text cell beginning `=`, `+`, `-`, `@`, tab, carriage return or line feed gets a leading `'`. Names and job titles are read when the file is made, so an erased name stays erased; all figures come from the export's rows, so two downloads differ only in names, titles and `Generated At`. A class with no rows gives the header alone. Each download is audited (own).
+Every figure is the value **at export**, earlier corrections included. Hours are seconds ÷ 3600 to two places, for reading; pay is never computed from them. **Formula injection:** every cell is quoted and its quotes doubled. A text is **neutralised** by putting `'` before it when its first character, after any leading spaces, is `=`, `+`, `-`, `@`, their full-width forms `＝` `＋` `－` `＠`, tab, carriage return or line feed. `Jobs` is the distinct titles joined by `"; "` in title order: each title has any `;` in it written as `,`, is neutralised **before** joining, and the joined cell is neutralised again. Names and job titles are read when the file is made, so an erased name stays erased; all figures come from the export's rows, so two downloads differ only in names, titles and `Generated At`. A class with no rows gives the header alone. Each download is audited (own).
 
 ### 4.10 Audit and events
 
@@ -841,7 +843,7 @@ Owned by `financial_normalization`, recorded through `uow.events` in the writing
 | `InventoryMutationCreated` | the record | UC5-03 | `mutationId, jobId, workerId, submissionId, stockItemId, locationId, quantity` (4a §4.7) |
 | `EquipmentUsageRecorded` | the record | UC5-03 | `equipmentRecordId, jobId, workerId, submissionId, assetId, durationMinutes` (4a §4.7) |
 | `CorrectionRequestCreated` | the request | UC5-04 | `requestId, recordId, recordType, jobId, kind, requestedBy` |
-| `CorrectionApproved`, `CorrectionRejected` | the request | UC5-05, 06 | `requestId, recordId, jobId` |
+| `CorrectionApproved`, `CorrectionRejected` | the request | UC5-05, 06 | `requestId, recordId, jobId`; approved also `exported` (boolean: the entry is in a payroll export) |
 | `VoidRecordCreated`, `AdjustmentRecordCreated` | the correction record | UC5-05, one per correction record | `correctionId, recordId, recordType, jobId, workerId, submissionId, stock` |
 
 `stock` is `null`, or `{stockItemId, locationId, quantity}` with the signed change to the count (§4.8). It is set only for an inventory mutation whose quantity changed.
@@ -938,7 +940,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 |---|---|---|
 | G5-33 | For each of the five record types, equipment **on a `per_hour` rate and, separately, on a `per_use` rate**: void; adjust; adjust again; void; adjust after the void (inv 2, 3, 5). A `per_use` record voided, then reinstated by minutes alone; its minutes changed alone | The request detail shows the resulting amount before approval; amounts by §3.1; statuses of §4.1; a chain of correction records, in the record's detail; the original rows byte-identical throughout. A voided `per_use` record is 0.00 and 0 minutes; reinstated, it is the rate; a change of minutes is 0.00 |
 | G5-34 | Zero, negative or out-of-range values (worked above 31 days; on an entry first approved longer than that, a change of rate alone **succeeds**); billable above worked; a value of another type; a typed total on a timesheet; no change; adjustment after a void with no quantity; void of a voided record | `400 VALIDATION_ERROR`, `422 ALREADY_VOIDED` |
-| G5-35 | P1 approves or rejects; P1 requests on J2; P1 and C1 request on a closed and a cancelled job | `403`; `404`; `422 JOB_NOT_OPEN` for P1, accepted for C1 |
+| G5-35 | P1 approves or rejects; P1 requests on J2; P1 and C1 request on a closed and a cancelled job; P1 requests while open, the job closes (and, separately, is cancelled), C1 approves and rejects | `403`; `404`; `422 JOB_NOT_OPEN` for P1, accepted for C1; the earlier request is decided by C1 |
 | G5-36 | C1's own timesheet, expense and report records (C1 and P1 were workers when their shifts were recorded and were promoted since, Phase 2; C2 approved them): C1 requests, approves, rejects; then C2 (C5-21) | `403 OWN_RECORD` each; C2 succeeds; a PM's request on C1's record waits. P1 requesting on that timesheet of P1's on J1: `403 OWN_RECORD` |
 | G5-37 | A second request while one waits; a stale `baseSequence`; approve after the invoice line was corrected since the request detail was read | `409 CORRECTION_PENDING`; `409 RECORD_CHANGED`, twice |
 | G5-38 | Resend request, approval, rejection; the request id with another value, and with another `reason`; approve a rejected one | `200`, nothing written; `409 ID_IN_USE`; `409 ALREADY_DECIDED` |
@@ -948,7 +950,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | G5-42 | **Table of corrections:** audit and events of request, approval, rejection, for a quantity change, a cost-only change and a timesheet | §7 and §8; `stock` set only for a changed stock quantity, signed; no reason or amount in an event |
 | G5-43 | Void a timesheet approved on the wrong job and enter it by hand on the right one | Cost leaves one job; the new entry has the rate then in force |
 | G5-44 | Totals and lists after G5-33's corrections (inv 5) | Net values everywhere |
-| G5-45 | A dead-lettered and an altered stock correction; an applied one | The first two listed |
+| G5-45 | A dead-lettered and an altered stock correction; an applied one; a movement planted for a correction with `stock: null` | The first two and the planted one listed |
 | G5-60 | With the real modules and worker: approve a report; adjust the stock record through the routes; void it; reinstate it; run the worker after each (inv `INV4a-02`) | Each step moves the level by the signed change; the level equals the sum of movements at every step; `source_correction_id` names the correction |
 | G5-62 | **L:** for approve and for reject, hold the request after the request-level check; demote C1 to PM, and separately deactivate C1; release | `403`; nothing decided, recorded or audited |
 
@@ -965,7 +967,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | G5-52 | Void an exported entry for the wrong job and enter the shift on the right one; export | The new entry is exported in full; the old one is in the corrections list |
 | G5-53 | Approve a correction with `exported: false` after the export was made | `409 RECORD_CHANGED` |
 | G5-54 | Download both classes, one with no rows; hours of 1 second and 31 days | §4.9's columns, order and formats; header only; same figures on every download |
-| G5-55 | A worker name and a job title beginning `=HYPERLINK(`, `+`, `-`, `@`, tab, carriage return, line feed; holding quotes, commas and line breaks | Each cell quoted; prefixed `'`; one record per row when parsed |
+| G5-55 | A worker name and a job title beginning `=HYPERLINK(`, `+`, `-`, `@`, tab, carriage return, line feed, `＝`, `＋`, `－`, `＠`, each also after leading spaces; a second title in the same cell beginning so; a title holding `;`; holding quotes, commas and line breaks | Each cell quoted; prefixed `'`; one record per row when parsed |
 | G5-56 | Download as PM, worker, B's CEO; twice as C1; with the audit append failing | `403`, `404`; a `payroll_export_downloaded` entry each time; `500` and no byte of file |
 | G5-57 | Headers of a download; rename the worker and the job; download again | §6.3; new names, same figures |
 | G5-58 | B's rows in the not-yet-exported list, exports, corrections list and file | Nothing of B |
@@ -1139,7 +1141,7 @@ OQ5-11 to 20 are **decided** by the PM as recommended.
 |---|---|---|---|
 | OQ5-11 | Void after an adjustment (C5-02) | Works on the current value | Invariant 5's wording gives a negative net |
 | OQ5-12 | Payroll record made at export (C5-07) | Yes | Nothing grows or changes; approvals and exports never contend |
-| OQ5-13 | New types `payroll_exported`, `payroll_export_downloaded`, `CorrectionRejected` (C5-19) | Add | As OQ3-02 |
+| OQ5-13 | New types `payroll_exported`, `payroll_export_downloaded`, `CorrectionRejected` (C5-19) | Add | As OQ3-02; `export_generated` and `export_downloaded` belong to report exports (C5-19) |
 | OQ5-14 | Phase 4a additions for the correction movement (§4.8) | Amended (4a §4.16); built in 5.4 | C4a-20 left it here |
 | OQ5-15 | One header table, one correction table (C5-11) | Yes | One approval rule, one key, one sum |
 | OQ5-16 | Unified export or one file per class (C5-05); revenue and margin columns (C5-06) | One action, two files; drop the two columns | D-09 is later; no source for the figures |
@@ -1155,7 +1157,7 @@ OQ5-11 to 20 are **decided** by the PM as recommended.
 | **1.** Until the invoicing part is designed, what should a job show? (OQ5-01) | **What it cost, and which costs you have marked to charge the client. No profit figure yet.** Your documents give no charge-out rate and no mark-up, so a profit figure now would show a loss on nearly every job, and it would not be real. It appears once a job has invoiced lines. | Show it anyway, with a warning. Or define charge-out rates and mark-up now: profit means something sooner, but it is new design work before this can be built |
 | **2.** A job has an expense in euros. (OQ5-02) | **Show it beside the pound totals, not inside them.** We have no exchange rate to trust. The pound profit figure then leaves it out. | You type the pound value when approving: totals are complete, but it is more work for you and depends on your figure |
 | **3.** A manager cuts the chargeable hours on a shift. Should the worker's pay figure fall too? (OQ5-03) | **Yes, as your documents define it,** and the payroll file shows both the hours worked and the billable hours, so you can see the difference. **The worker is not told:** their app shows the hours they worked and "approved", not the lower figure or the reason. Watch for this before running pay. | Pay all worked hours, which changes your written rule. Or show the worker the billable hours: a change to the worker's screen |
-| **4.** May you correct a record from your own work: your pay, your expenses, or materials and equipment you reported? (OQ5-04) | **No. Another CEO must.** Otherwise one person could raise their own pay. If you are the only CEO, those wrong records cannot be corrected until you add a second. | Allow you, with a mark in the history: convenient, with no second pair of eyes |
+| **4.** May you correct a record from your own work: your pay, your expenses, or materials and equipment you reported? (OQ5-04) | **No. Another CEO must.** (The rule stops an account, not a person: someone with two CEO accounts could still do it.) Otherwise one person could raise their own pay. If you are the only CEO, those wrong records cannot be corrected until you add a second. | Allow you, with a mark in the history: convenient, with no second pair of eyes |
 | **5.** You cancel a record of materials used. Do the items go back into stock? (OQ5-05) | **Yes, the stock count always follows what the records say was used.** If the items really are gone, you write them off, which leaves its own trace. | A tick box "they were really used": one step less, one more thing to get wrong |
 | **6.** Hours or a cost were approved on the wrong job. (OQ5-06) | **Cancel the record, then enter it again on the right job and approve it.** If the right job is already closed, it cannot be entered; you settle pay outside the system. If the wrong one was already in a pay file, the hours will be in two files: take them off in your payroll system. | A "move to another job" button: easier, but a new kind of correction to design and test |
 | **7.** Some hours are approved after you have already run pay for that week. (OQ5-07) | **They appear in your next pay file, with the date they were worked.** No approved hours are left out by accident. You choose the dates each time you run it. | Keep each period separate: you must remember to run old periods again |
