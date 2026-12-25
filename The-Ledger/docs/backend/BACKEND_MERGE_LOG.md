@@ -175,6 +175,9 @@ Commits checked
 | 8 | 01d9490 | tenant: catalogue registration (B4.0) | Accepted, fix requested | Merged with job C, one of its tests fails: it writes audit and outbox rows for a company that doesn't exist (the test, not the module). Fix requested before B4b |
 | 9 | ea0d22f | tenant: authority checks and ProvisionTenant (B4a) | Accepted, change requested | PM read the code and tests. Run merged with job C and the committed G1 tests: check, unit 1035, db 477 passed + 1 skipped + the 1 failure above, gate 716 passed; the one gate failure (G1-24) waits for the script. A demo flag of the wrong type must be refused, because the flag can't be changed later |
 | 10 | bb34779 | tenant: real currencies only (after 1cd7509, a merge of `backend`) | Accepted | 155 codes, as spec v0.7.2; a stored retired code is still readable |
+| 11 | 2cf1c53 | tenant: refuse a demo flag of the wrong type; test companies exist | Accepted | The two changes asked for after ea0d22f |
+| 12 | 07043ed | tenant: lifecycle use cases (B4b) | Accepted | With 5bf4157 and a4d861e (tests only). An upper-case or padded confirmation stays refused |
+| 13 | 1883087 | tenant: plan and configuration use cases (B4c) | Accepted | PM read the services and the G1-33 tests. a4d861e run merged with job C and phase-1-gate: check, unit 1044, db 562 + 1 skipped, gate 745 passed and 1 failed (G1-24, needs the script). An empty update is refused as `configuration`, `required` |
 
 ### phase-1-migrate-test — backend-platform-engineer — Merged
 
