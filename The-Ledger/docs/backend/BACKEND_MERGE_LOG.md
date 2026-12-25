@@ -30,7 +30,7 @@ Only the PM edits this file.
 | phase-1-gate | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-gate | Open | — |
 | phase-1-tenant | 1 Tenant | backend-module-engineer | agent/backend-module-engineer/phase-1-tenant | Open | — |
 | phase-1-entry-points | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-entry-points | Open | — |
-| phase-0-role-check | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-role-check | Open | — |
+| phase-0-role-check | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-role-check | Merged | 1e59503 |
 | phase-2-spec | 2 Identity | backend-architect | agent/backend-architect/phase-2-spec | Open | — |
 | phase-1-policy | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-policy | Merged | f1371ee (in job A) |
 | phase-1-stub | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-stub | Merged | f1371ee (in job A) |
@@ -272,7 +272,7 @@ Commits checked
 | 1 | 89f203a | platform: entry-point tests run the real worker | Accepted | Round 1. The real API and worker start in full mode with the tenant module; the worker stops cleanly. Run by the PM with job C and phase-1-gate: check, unit 1045, db 599, gate 827 passed and 1 failed (G1-24). Rounds 2 and 3 asked for: no secret in a failure message; waits instead of a fixed pause. The API has no clean stop yet: stays in Phase 9 |
 | 2 | a92224b | platform: entry-point tests never print a secret | Accepted | Rounds 2 and 3. Every secret in a child's environment is taken out of what a failure prints; a wait for an open connection replaces the fixed pause. Complete: the module engineer merges it into phase-1-tenant before B8 |
 
-### phase-0-role-check — backend-platform-engineer — Open
+### phase-0-role-check — backend-platform-engineer — Merged
 
 Phase: 0 Infrastructure — the runtime role self-check refuses a role that owns any application schema, relation or function, not only `audit` and `intelligence` (§3.5)
 Branch: agent/backend-platform-engineer/phase-0-role-check   (from backend)
@@ -281,6 +281,7 @@ Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
 | 1 | 3fd9f60 | platform: refuse a runtime role that owns any application object | Accepted | Round 1. The old check let a role own `public`, any module schema, `intelligence.event_log` or the function behind the immutability triggers. Run by the PM with phase-1-tenant (8a018ef), job C and phase-1-gate: check, unit 1099, db 673, gate 827 passed and 1 failed (G1-24). Rounds 2 and 3 asked for: types and domains, the database itself, a simpler way to carry the kind to the log. The §3.5 wording goes to the architect. **Before deploying to Replit:** run the ownership query from the agent's report there; a runtime role that owns anything would stop the process |
+| 2 | 57c77db | platform: the role check covers types and the database itself | Accepted — job complete | Rounds 2 and 3. Types and domains now count; owning the database was already refused by the membership rule, and is now tested; the kind travels on `RuntimeRoleError`. Merged as 1e59503. Run by the PM on `backend` after the merge: check clean, unit 877, db 292 (1 skipped on Windows), gate 436. Also with phase-1-tenant, job C and phase-1-gate: unit 1100, db 681, gate 827 passed and 1 failed (G1-24). Still to do: the §3.5 wording in the Phase 0 spec (architect, after review round 1 of phase-2-spec) |
 
 ### phase-2-spec — backend-architect — Open
 
