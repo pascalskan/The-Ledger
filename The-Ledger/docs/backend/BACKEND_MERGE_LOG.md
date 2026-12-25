@@ -280,6 +280,7 @@ Branch: agent/backend-platform-engineer/phase-0-role-check   (from backend)
 Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
+| 1 | 3fd9f60 | platform: refuse a runtime role that owns any application object | Accepted | Round 1. The old check let a role own `public`, any module schema, `intelligence.event_log` or the function behind the immutability triggers. Run by the PM with phase-1-tenant (8a018ef), job C and phase-1-gate: check, unit 1099, db 673, gate 827 passed and 1 failed (G1-24). Rounds 2 and 3 asked for: types and domains, the database itself, a simpler way to carry the kind to the log. The §3.5 wording goes to the architect. **Before deploying to Replit:** run the ownership query from the agent's report there; a runtime role that owns anything would stop the process |
 
 ### phase-2-spec — backend-architect — Open
 
