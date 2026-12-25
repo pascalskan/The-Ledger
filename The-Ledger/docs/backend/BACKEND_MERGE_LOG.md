@@ -30,6 +30,7 @@ Only the PM edits this file.
 | phase-1-gate | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-gate | Open | — |
 | phase-1-tenant | 1 Tenant | backend-module-engineer | agent/backend-module-engineer/phase-1-tenant | Open | — |
 | phase-1-entry-points | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-entry-points | Open | — |
+| phase-2-spec | 2 Identity | backend-architect | agent/backend-architect/phase-2-spec | Open | — |
 | phase-1-policy | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-policy | Merged | f1371ee (in job A) |
 | phase-1-stub | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-stub | Merged | f1371ee (in job A) |
 | phase-1-platform | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-platform | Merged | f1371ee |
@@ -262,6 +263,16 @@ Commits checked
 
 Phase: 1 Tenant — the entry-point tests run the real worker, now that the tenant module binds the status port
 Branch: agent/backend-platform-engineer/phase-1-entry-points   (from phase-1-tenant @ 8f88f85; merged into it before B8)
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+| 1 | 89f203a | platform: entry-point tests run the real worker | Accepted | Round 1. The real API and worker start in full mode with the tenant module; the worker stops cleanly. Run by the PM with job C and phase-1-gate: check, unit 1045, db 599, gate 827 passed and 1 failed (G1-24). Rounds 2 and 3 asked for: no secret in a failure message; waits instead of a fixed pause. The API has no clean stop yet: stays in Phase 9 |
+
+### phase-2-spec — backend-architect — Open
+
+Phase: 2 Identity Module — specification, written while Phase 1 is finished (the owner asked on December 25, 2026 to keep moving)
+Branch: agent/backend-architect/phase-2-spec   (from backend)
 
 Commits checked
 | # | SHA | Message | PM verdict | Notes |
