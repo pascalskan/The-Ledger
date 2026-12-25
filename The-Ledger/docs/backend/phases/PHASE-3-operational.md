@@ -177,7 +177,7 @@ Nothing here is settled silently. Each row names the recommendation's question.
 | C3-11 | EVENT_ARCHITECTURE lists Operational as a consumer of `ClientRequestJobCreated`. CLIENT_REQUEST_DOMAIN: only a PM or CEO creates a job. Phase 3 has no subscriber; Phase 6a must call a use case with the human's context | — |
 | C3-12 | SITE_DOMAIN lists `job_created_at_site` as a type and says it is "carried on the job audit". Both entries are written | — |
 | C3-13 | JOB_DOMAIN: an active job's cancellation has an audit entry "with mandatory reason". §4.8 keeps free text out of the permanent log so it can be erased (OQ3-06) | Follow the frozen domain: the reason is in `job_cancelled`, and only there is free text recorded. It cannot be erased, so the screen tells the user not to name people. No frozen domain asks this of an override or a PM close |
-| C3-14 | WORKER_CLASSIFICATION_DOMAIN: classification is set by the CEO "at the time of worker account creation". Phase 2 creates accounts and knows no classification | Cannot be followed: the CEO creates the profile, with classification and rate, after the account. Until then the worker cannot be assigned, so no work is done unclassified | — |
+| C3-14 | WORKER_CLASSIFICATION_DOMAIN: classification is set by the CEO "at the time of worker account creation". Phase 2 creates accounts and knows no classification | Cannot be followed: the CEO creates the profile, with classification and rate, after the account. Until then the worker cannot be assigned, so no work is done unclassified |
 | C3-15 | SITE_DOMAIN says neither who may create a site nor that a PM's new site is assigned to them | **Both rules are this specification's own:** CEO or PM; a PM only for a client in their change scope (§4.3), and is then the assigned PM | 05 |
 
 ---
@@ -402,7 +402,7 @@ Value objects: `JobStatus`, `SiteStatus`, `SiteType`, `Classification`, `Rate` (
 
 | Change | Who | Condition | Audit | Event |
 |---|---|---|---|---|
-| Create | CEO; PM (assigned to self) | Client active | `site_created` | `SiteCreated` |
+| Create | CEO; PM (assigned to self) | Client active; for a PM, in change scope (§4.3, C3-15) | `site_created` | `SiteCreated` |
 | Edit, contacts included | CEO, PM | Not archived | `site_updated` | — |
 | `active ↔ inactive` | CEO, PM | — | `site_status_changed` | `SiteStatusChanged` |
 | Change assigned PM | CEO | Not archived | `site_pm_reassigned` | — |
@@ -434,8 +434,8 @@ No other change exists; in particular `pending_closure → cancelled` is refused
 |---|---|---|---|---|
 | Start | The assigned worker | §4.6 | `shift_started` | `ShiftStarted` |
 | End | The same worker | §4.6 | `shift_ended_timesheet_created` | `ShiftEnded` |
-| PM close | CEO, PM of the job | Shift in progress; end time and reason | `shift_pm_closed` | `ShiftEnded` |
-| Hand-entered record (OQ3-16) | CEO, PM of the job | As a completed record; reason | `shift_recorded_manually`* | `ShiftEnded` |
+| PM close | CEO, PM of the job; never their own shift (§4.5) | Shift in progress; end time and reason | `shift_pm_closed` | `ShiftEnded` |
+| Hand-entered record (OQ3-16) | CEO, PM of the job; never for themselves | As a completed record; reason | `shift_recorded_manually`* | `ShiftEnded` |
 
 **Every path that ends a shift** writes `shift_ended_timesheet_created`. Before Phase 4 no timesheet exists: the entry's destination type and id are both `null` and its metadata says `timesheet: not_created_before_phase_4`. From Phase 4 the destination is the timesheet (OQ3-07).
 
@@ -1214,7 +1214,7 @@ Each row lands with the first part that can run it. A row marked "grows" is exte
 
 | Part | Rows | Of these, growing later |
 |---|---|---|
-| 3.1 | 01–07, 09, 12, 14, 19, 22, 26, 28, 31, 33, 61–71, 82, 92, 93, 96, 101–103 | 01–07, 09, 12, 19, 22, 31, 61–71, 92, 101–103 |
+| 3.1 | 01–07, 09, 12, 14, 19, 22, 26, 28, 31, 33, 61–71, 82, 92, 93, 96, 101–103 | 01–07, 09, 12, 19, 22, 31, 61–71, 82, 92, 96, 101–103 |
 | 3.2 | 08, 10, 11, 13, 15–18, 20, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 97–99, 104 | 08, 10, 11, 13, 16, 30 |
 | 3.3 | 25, 29, 34–36, 43–45, 52–60, 73, 74, 77, 78, 80, 81, 83–88, 100, 105 | — |
 | 3.4 | 94 | the final lists of 01, 10, 16, 66, 70 |
