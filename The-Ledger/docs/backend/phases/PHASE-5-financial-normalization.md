@@ -621,3 +621,60 @@ Authority, locks, read by id, **scope first**, then:
 Every insert under a caller's id is `ON CONFLICT DO NOTHING`, then read again.
 
 ---
+
+## 5 to 11. NOT WRITTEN
+
+Use cases, API, events, audit, gate tests, prototype differences and commit plan follow the PM's review of sections 1 to 4.
+
+---
+
+## 12. OPEN QUESTIONS
+
+### For the owner
+
+| ID | Question | Recommendation (in the text) | Other answer, and what changes |
+|---|---|---|---|
+| OQ5-01 | What is revenue on a job before invoices exist? (§1.7, C5-20) | Only recharged expenses, at cost, counted and marked "not yet invoiced" | Count nothing until invoiced: revenue is 0 until D-07. Or add billing rates and mark-up now: a new domain definition |
+| OQ5-02 | Expenses in other currencies on a job (OQ4-11) | Listed apart, never added to pounds | The CEO types the pound value when approving: a change to Phase 4 and a column here |
+| OQ5-03 | Lowering billable hours also lowers pay | Keep the frozen formula; show both hours in the file | Pay on worked hours: departs from TIMESHEET's `gross_value`; the entry needs two figures |
+| OQ5-04 | May anyone correct their own record? | No, the CEO included | The CEO may correct their own, flagged: §4.3's rule gets an exception |
+| OQ5-05 | What a void or adjustment does to the stock count | The count follows the quantity; write off what was really used | A "goods were used" tick on the request that leaves the count alone |
+| OQ5-06 | Approved on the wrong job | Void, then enter again on the right job; no "move" button | A move correction: a new correction kind and a record made without its own submission |
+| OQ5-07 | Payroll periods and hours approved late (C5-08) | The CEO chooses the dates; an export takes everything unpaid up to the end date | Only hours dated inside the period: late hours need their old period exported again, by hand |
+| OQ5-08 | A direct money adjustment with no submission (C5-09) | Not built | A new domain definition: who, why, on which job |
+| OQ5-09 | A corrected billable expense and its client recharge | The recharge follows it | Each corrected separately: the two can disagree unnoticed |
+| OQ5-10 | May a correction pay more time than the shift recorded? | Yes, CEO only, with a reason | Cap at recorded time: an under-recorded shift cannot be put right here |
+
+### For the PM
+
+| ID | Question | Recommendation | Reason |
+|---|---|---|---|
+| OQ5-11 | Void after an adjustment (C5-02) | Works on the current value | Invariant 5's wording gives a negative net |
+| OQ5-12 | Payroll record made at export (C5-07) | Yes | Nothing grows or changes; approvals and exports never contend |
+| OQ5-13 | New types `payroll_exported`, `payroll_export_downloaded`, `CorrectionRejected` (C5-19) | Add | As OQ3-02 |
+| OQ5-14 | Phase 4a additions for the correction movement (§4.8) | Amend the 4a specification; build them in 5.4 | C4a-20 left it here |
+| OQ5-15 | One header table, one correction table (C5-11) | Yes | One approval rule, one key, one sum |
+| OQ5-16 | Unified export or one file per class (C5-05); revenue and margin columns (C5-06) | One action, two files; drop the two columns | D-09 is later; no source for the figures |
+| OQ5-17 | The database does not check an approver's role (§3.9) | Leave it to code, as Phase 4 does | A trigger would read Identity's tables from another module |
+| OQ5-18 | Schema `financial`, module `financial_normalization` | As Phase 4 OQ4-23 and 4a §4.6 name it | — |
+
+### The owner's questions in plain words
+
+| Question | What we recommend, and why | The other choice, and what it costs |
+|---|---|---|
+| **1.** Until the invoicing part is designed, what should a job show as money earned? (OQ5-01) | **Only the costs you have marked to charge the client, at what they cost, labelled "not yet invoiced".** Your documents give no charge-out rate and no mark-up, so we will not make one up. **So most jobs will show a loss on screen. That is not a real loss: the charges for work are simply not in the system yet.** | Define charge-out rates and mark-up now: job profit means something sooner, but it is new design work before this can be built |
+| **2.** A job has an expense in euros. (OQ5-02) | **Show it beside the pound totals, not inside them.** We have no exchange rate to trust. The pound profit figure then leaves it out. | You type the pound value when approving: totals are complete, but it is more work for you and depends on your figure |
+| **3.** A manager cuts the chargeable hours on a shift. Should the worker's pay figure fall too? (OQ5-03) | **Yes, as your documents define it,** and the payroll file shows both the hours worked and the hours paid, so you can see the difference. Watch for this before running pay. | Pay all worked hours: safer for workers, but it changes your written rule |
+| **4.** May you correct a record about your own pay or expenses? (OQ5-04) | **No. Another CEO must.** Otherwise one person could raise their own pay. If you are the only CEO, your own wrong records cannot be corrected until you add a second. | Allow you, with a mark in the history: convenient, with no second pair of eyes |
+| **5.** You cancel a record of materials used. Do the items go back into stock? (OQ5-05) | **Yes, the stock count always follows what the records say was used.** If the items really are gone, you write them off, which leaves its own trace. | A tick box "they were really used": one step less, one more thing to get wrong |
+| **6.** Hours or a cost were approved on the wrong job. (OQ5-06) | **Cancel the record, then enter it again on the right job and approve it.** If the right job is already closed, it cannot be entered; you settle pay outside the system. | A "move to another job" button: easier, but a new kind of correction to design and test |
+| **7.** Some hours are approved after you have already run pay for that week. (OQ5-07) | **They appear in your next pay file, with the date they were worked.** Nothing is left unpaid by accident. You choose the dates each time you run it. | Keep each period separate: you must remember to run old periods again |
+| **8.** Do you want to add or take money on a job without any worker's submission? (OQ5-08) | **Not now.** Everything financial starts with something a person sent and another approved. | We design it: another thing only you could approve, and a way round that rule |
+| **9.** You correct an expense that is to be charged to the client. (OQ5-09) | **The client charge changes with it,** so you never charge for a cost you cancelled. | Change each by hand: they can drift apart without anyone seeing |
+| **10.** A shift was recorded too short and already approved. May you pay the extra? (OQ5-10) | **Yes, with a written reason.** | No: the worker stays underpaid in the system and you settle it outside |
+
+Notes for you; nothing to decide:
+
+- Once a pay file is made it cannot be unmade. A later correction is flagged, and you adjust it in your payroll system.
+- Reasons typed on corrections stay in the history, even if they name a person.
+- Workers and clients never see any of these figures.
