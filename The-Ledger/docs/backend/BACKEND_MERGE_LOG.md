@@ -22,14 +22,15 @@ Only the PM edits this file.
 | phase-0-platform | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0 | Merged | 03af379 |
 | phase-0-amend-2 | 0 Infrastructure | backend-architect | agent/backend-architect/phase-0-amend-2 | Merged | ea59770 |
 | phase-1-migrate-test | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-migrate-test | Merged | 1972d42 |
-| phase-1-company-fk | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-company-fk | Open | — |
-| phase-1-fixtures | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-fixtures | Open | — |
+| phase-1-company-fk | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-company-fk | Merged | 681981e |
+| phase-1-fixtures | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-fixtures | Merged | 26405fa |
 | phase-1-amend-1 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-1 | Merged | 312267f |
 | phase-1-amend-2 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-2 | Merged | a3e7241 |
 | phase-1-amend-3 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-3 | Merged | 9990512 |
-| phase-1-gate | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-gate | Open | — |
-| phase-1-tenant | 1 Tenant | backend-module-engineer | agent/backend-module-engineer/phase-1-tenant | Open | — |
-| phase-1-entry-points | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-entry-points | Open | — |
+| phase-1-amend-4 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-4 | Merged | bda5e85 (spec v0.7.4, 76387ed, read by the PM) |
+| phase-1-gate | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-gate | Merged | 1f3fc2f |
+| phase-1-tenant | 1 Tenant | backend-module-engineer | agent/backend-module-engineer/phase-1-tenant | Merged | a4f7016 |
+| phase-1-entry-points | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-entry-points | Merged | a4f7016 (in job B) |
 | phase-0-role-check | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-role-check | Merged | 1e59503 |
 | phase-2-spec | 2 Identity | backend-architect | agent/backend-architect/phase-2-spec | Merged | f0e402c |
 | phase-1-policy | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-policy | Merged | f1371ee (in job A) |
@@ -160,7 +161,7 @@ Commits checked
 npm audit: 22 (1 critical, 14 high, 6 moderate, 1 low) → 6 (0 critical, 2 high, 4 moderate). Remaining: drizzle-kit → @esbuild-kit → esbuild (moderate, dev-only, not in the bundles; the "fix" is a downgrade); zod 3.25.76 and zod-validation-error (high, reach production; fix is the zod 4 major — owner decision, mitigated by the 1 MB body limit and 64 KB JSON caps). PM re-ran the full suite on ledger_pm_test: unit 677/677, db 215 + 1 skipped, gate 434/434. Review (PM, inline): correctness — versions confirmed by npm ls, migrations unchanged; security — advisories cleared, the compat patch reduces leakage; quality — guard test pins the patch. Merged into backend at 13e0f07 (December 5, 2026). G0-02 re-run on the new vite (backend @ feaa384, chromium 1223, frontend-only, /health frontend_only, one WARN): 979/979, 0 failures, 1,521 s — within 15% of the 1,485 s baseline. Passed. - REPLIT GATE PASSED (December 12, 2026), The-Ledger-main Shell driven by the PM through Chrome (owner authorised), backend @ 616bc66 (code identical to the current head; later commits are docs only): temporary detached worktree of origin/backend; npm ci passed Replit's package firewall; throwaway role passwords generated in the Shell (never seen or typed by the PM), cleared afterwards. Results on Replit's ledger_test: unit 29 files 677/677; db 11 files 216/216 — the Linux-only SIGTERM test RAN and passed ("graceful shutdown of the real worker file > SIGTERM: exit code 0, 'worker stopped' logged, and the worker's database connections are closed"); gate 18 files 434/434. Post-run checks: ledger_app / ledger_worker / ledger_runtime have no password; no gate_% roles; no stray server/(index|worker).ts processes; no ledger-gate-* temp dirs; temporary worktree removed; workspace git status clean.
 - PHASE 0 GATE: PASSED on the laptop (G0-01, G0-02, full suite) and on Replit. Remaining to close Phase 0: handoff document, CURRENT_DEVELOPMENT_STATE and CLAUDE.md platform-state update, owner confirmation of Phase 0 v0.7.1.
 
-### phase-1-tenant — backend-module-engineer — Open
+### phase-1-tenant — backend-module-engineer — Merged
 
 Phase: 1 Tenant — job B (tenant module, migrations and script)
 Branch: agent/backend-module-engineer/phase-1-tenant   (from backend @ 877fc8d)
@@ -187,7 +188,8 @@ Commits checked
 | 16 | 2548403, 0ac2d31 | tenant: configuration API (B6), and its tests | Accepted | PM read the router and schema against §6; the API layer asks the value objects through the application layer, so no rule is written twice. 8a018ef merges phase-1-entry-points. Run by the PM with job C, phase-1-gate and the 27 held files that need no script: gate 999 passed, 1 failed (G1-24, needs the script) |
 | 17 | 056a3de, 103086b | tenant: provisioning script (B7), and its tests | Accepted, one fix asked for | PM read the script against §5.4. Run by the PM with `backend`, job C, phase-1-gate and all 42 held files: check, unit 1106, db 732, gate 1124 passed and 2 failed (G1-58: the INFO start line names the command, which G1-70 forbids; the test is right). G1-24 passes for the first time. An independent review of the whole module follows, then B8 |
 | 18 | 717c935 | tenant: the script's start line names no command | Accepted | Run by the PM with `backend`, job C, phase-1-gate and the 42 held files: gate 1126 passed, none failed. Independent review of the whole module (Sonnet): isolation, authority, audit and leaks sound; one major: overlapping configuration updates can hold off a suspension past its 5 s limit. PM decision: UC-06 locks the configuration row first, then the company. This and the small fixes go to B8; spec wording to the architect (v0.7.4) |
-| 19 | 04a681b, 4c94155 | tenant: configuration updates queue on their own row first; review fixes | Accepted | PM read the lock change and its tests; run in 86a7666 (phase-1-gate row 16). c74038d merges `backend`. The module engineer's own final verification (B8) is still to come |
+| 19 | 04a681b, 4c94155 | tenant: configuration updates queue on their own row first; review fixes | Accepted | PM read the lock change and its tests; run in 86a7666 (phase-1-gate row 16). c74038d merges `backend` |
+| — | c74038d | Final verification (B8), no code change | Accepted — job complete | The engineer ran check, build, unit, db and gate, and every command by hand against its own development database: provision, show, suspend, reactivate, change-plan, terminate. Operators should use `npm run -s tenant -- …`: without `-s`, npm prints the whole command line, company name and reason included. For the handoff and the next spec amendment |
 
 ### phase-1-migrate-test — backend-platform-engineer — Merged
 
@@ -204,7 +206,7 @@ Commits checked
 For job C and every later migration: a migration generated on a branch must have a later journal time than the ones merged before it, or an existing database skips it.
 Later platform job (changes Phase 0 §3.5): the role self-check should refuse a runtime role that owns any non-system schema; today it looks at audit and intelligence only.
 
-### phase-1-company-fk — backend-platform-engineer — Open
+### phase-1-company-fk — backend-platform-engineer — Merged
 
 Phase: 1 Tenant — job C (PA-04 foreign keys); merged only after jobs B and D1
 Branch: agent/backend-platform-engineer/phase-1-company-fk   (from 7dcc512, with backend merged in)
@@ -215,8 +217,9 @@ Commits checked
 | 1 | 92a7002 | platform: test companies for the platform db tests | Accepted | §11.4 names one commit for job C; the PM asked for two, so that the test set-up is checked green without the keys |
 | 2 | 5691b08 | platform: company_id foreign keys on the platform tables (PA-04) | Accepted | Round 1: PM ran it merged with D1 (36ff683) and the G1 tests: check, unit 995, db 409 + 1 skipped, gate 673 passed, G1-11, G1-12 and G1-76 included; the one failure (G1-24) waits for the script. On its own branch the Phase 0 gate fails as planned until D1 |
 | — | 5691b08 | Round 2 (security and doctrine), no code change | Accepted | Reported by the engineer from one-off scripts: inserts never wait behind a lifecycle command; neither runtime role can drop, disable or defer the keys; an API client sees no row value. `ledger_dev` holds 0 rows in the three tables. **Before migrating any Replit database, count the rows in the three tables:** the migration fails cleanly and rolls back if a row names a missing company, and on a database without the tenant tables any existing row blocks it. Round 3 follows once jobs B and D1 are merged |
+| — | 5691b08 | Round 3 (efficiency and quality), no code change | Accepted — job complete | By the PM after merging jobs B and D1: `0007` has the latest journal time, merges without conflict, and passes in 86a7666 |
 
-### phase-1-fixtures — backend-test-engineer — Open
+### phase-1-fixtures — backend-test-engineer — Merged
 
 Phase: 1 Tenant — job D1 (seedCompany)
 Branch: agent/backend-test-engineer/phase-1-fixtures   (from 7dcc512, with backend merged in)
@@ -264,7 +267,7 @@ Commits checked
 | 2 | 67eebd0 | docs(backend): Phase 1 spec v0.7.3 — an empty PATCH body | Accepted | Round 2 (security and doctrine): nothing loosened beyond the two rulings on G1-71 and G1-72 |
 | 3 | bd00990 | docs(backend): Phase 1 spec v0.7.3 — message for an empty change | Accepted | Round 3 (consistency): a second fixed message for the path `body`; NUL and unpaired surrogates added to G1-47. Merged as 9990512 |
 
-### phase-1-entry-points — backend-platform-engineer — Open
+### phase-1-entry-points — backend-platform-engineer — Merged
 
 Phase: 1 Tenant — the entry-point tests run the real worker, now that the tenant module binds the status port
 Branch: agent/backend-platform-engineer/phase-1-entry-points   (from phase-1-tenant @ 8f88f85; merged into it before B8)
@@ -307,7 +310,7 @@ Review rounds
 | 2 | Security and doctrine (independent Sonnet reviewer) | No blocker, 5 major, 7 minor: sign-out with a rotated cookie, no operator recorded for script actions, an address in a transport error, no way to recover a CEO, addresses held by a terminated company. No cross-company read or write found. PM decisions: 14 points sent; three new owner questions (CEO recovery, address release, password re-entry for CEO changes) | All 14 points answered in 152ceab (v0.5) | Accepted. One follow-up from the PM: a stranger's reset requests must not use up a CEO's invitations, so the link counter is split (070dd97, v0.5.1, accepted) |
 | 3 | Efficiency and wording, and the effects of round 2 (independent Sonnet reviewer, on 152ceab) | No blocker, 4 major (the owner table can be misread and is incomplete in places; the throttle can be read two ways), 19 minor. PM decision added: every lock on a user row is `FOR NO KEY UPDATE`, so a user's own requests can't hold off their deactivation | All 23 answered in ddd2363 (v0.6) | Accepted — job complete, merged as f0e402c. The PM checked in PostgreSQL that locks follow the sort order. **Waiting for the owner's approval; no Phase 2 code before it** |
 
-### phase-1-gate — backend-test-engineer — Open
+### phase-1-gate — backend-test-engineer — Merged
 
 Phase: 1 Tenant — job D2 (G1 gate tests, written from the specification in parallel with job B)
 Branch: agent/backend-test-engineer/phase-1-gate   (from backend @ 877fc8d)
@@ -331,6 +334,7 @@ Commits checked
 | 14 | cf5a5b9 | tests: tighten Phase 1 gate tests against what section 9 says (after 2a0df1b, a merge of `backend`) | Accepted | Round 2: every sentence of §9 compared with the test bodies; about 30 rows tightened, 21 held files changed. Run by the PM with job C, the module at 8f88f85 and the 27 held files that need no script: gate 952 passed, 48 failed (47 need the B6 routes, 1 is G1-24). Round 3 (efficiency and quality) follows once the routes and the script exist, so that every held file can run |
 | 15 | 68c00aa to 3c7d11a | tests: the 42 held files in six groups; UC-01 and UC-06 cases; shared helpers; clean-up | Accepted | Round 3 (efficiency and quality). Two tests that passed by luck and one loose check corrected; five breaks of the script each fail a named test; gate time 218 s to 196 s |
 | 16 | 86a7666 | tests: G1-79 queued configuration updates do not delay a suspension | Accepted — job complete | Fails on the old lock order, passes on the new. The PM ran 86a7666, which holds `backend`, phase-1-tenant (c74038d) and job C: check, unit 1106, db 735, gate 1133 passed and none failed, build and bundle scan ok, nothing changed under `client/`, `tests/` or `.replit` |
+| — | 1f3fc2f | **All Phase 1 jobs merged into `backend`** in the order B, D1, C, D2 | Verified | `backend` differs from the tested 86a7666 only in two documents. Still to do for the phase gate: Playwright (running), the check on Replit, the handoff |
 
 PM rulings: `gate_test.probe_list` accepted for paging. `buildRegistries` is allowed in any platform file, because the merged API and worker use it (G1-24's sentence needs correcting in the next Phase 1 spec amendment). The `assertPlatformAdministrator` fake-context test belongs to the module engineer's unit tests (B4a), with the brand check stubbed. For the next Phase 1 spec amendment: G1-12(b) also needs job C, because the `event_log` key comes from PA-04.
 
