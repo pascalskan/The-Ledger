@@ -33,7 +33,8 @@ const journalTags = (): string[] =>
     .sort((a, b) => a.idx - b.idx)
     .map((e) => e.tag);
 const PHASE_1_NAMES = ['tenant_tables', 'tenant_grants', 'tenant_rules', 'tenant_seed_plans'];
-const phase1Tags = (): string[] => journalTags().filter((tag) => /_tenant_/.test(tag));
+/** Everything after Phase 0, job C's platform_company_fk included. */
+const phase1Tags = (): string[] => journalTags().slice(Object.keys(PHASE_0_MIGRATIONS).length);
 
 const refused = (outcome: Outcome, code: string, what: string): void => {
   expect(outcome.ok, `${what} was allowed`).toBe(false);
@@ -170,7 +171,8 @@ describe('G1-05 the constraints hold against direct SQL by the owner', () => {
     const columns: Record<string, string> = { code: "'gate_plan_check'", name: "'Fine'", [column]: value };
     return `INSERT INTO tenant.plans (${Object.keys(columns).join(', ')}) VALUES (${Object.values(columns).join(', ')})`;
   };
-  const BAD_NAMES = ["''", "' padded '", "repeat('a', 201)", "E'a\\tb'"];
+  // U+0085 and U+2028 are what separates the 3.1.9 character set from [[:cntrl:]].
+  const BAD_NAMES = ["''", "' padded '", "repeat('a', 201)", "E'a\\tb'", "E'a\\u0085b'", "E'a\\u2028b'"];
 
   const companyCases: Array<[string, string, string]> = [
     ["status 'deleted'", company('status', "'deleted'"), 'companies_status_check'],
@@ -178,7 +180,7 @@ describe('G1-05 the constraints hold against direct SQL by the owner', () => {
     ['a terminated company without terminated_at', company('status', "'terminated'"), 'companies_terminated_at_check'],
     ['lifecycle_version 0', company('lifecycle_version', '0'), 'companies_lifecycle_version_check'],
     ...BAD_NAMES.map((v): [string, string, string] => [`company name ${v}`, company('name', v), 'companies_name_check']),
-    ...["repeat('a', 101)", "''", "' padded '", "E'a\\tb'"].map((v): [string, string, string] => [`plan name ${v}`, plan('name', v), 'plans_name_check']),
+    ...["repeat('a', 101)", "''", "' padded '", "E'a\\tb'", "E'a\\u0085b'", "E'a\\u2028b'"].map((v): [string, string, string] => [`plan name ${v}`, plan('name', v), 'plans_name_check']),
     ["plan code 'Standard'", plan('code', "'Standard'"), 'plans_code_check'],
     ["plan code '1abc'", plan('code', "'1abc'"), 'plans_code_check'],
     ["feature_flags '[]'", plan('feature_flags', "'[]'"), 'plans_feature_flags_check'],
@@ -204,6 +206,11 @@ describe('G1-05 the constraints hold against direct SQL by the owner', () => {
     ['contact_phone', "'07x'"],
     ['website', "'ftp://x'"],
     ['website', "'https://a b'"],
+    ...["''", "' padded '", "repeat('a', 501)", "E'a\\tb'", "E'a\\u0085b'", "E'a\\u2028b'"].map((v): [string, string] => ['address', v]),
+    // One over each length limit, otherwise well formed.
+    ['contact_email', "repeat('a', 250) || '@b.co'"],
+    ['contact_phone', "repeat('1', 41)"],
+    ['website', "'https://a.b/' || repeat('a', 289)"],
   ];
   const config = (companyId: string, column: string, value: string): string => {
     const columns: Record<string, string> = { company_id: `'${companyId}'`, legal_name: "'Fine'", default_currency: "'GBP'", [column]: value };
@@ -216,6 +223,17 @@ describe('G1-05 the constraints hold against direct SQL by the owner', () => {
     const outcome = await asOwner(h, config(id, column, value));
     refused(outcome, '23514', `${column} = ${value}`);
     expect(outcome.constraint).toBe(`configurations_${column}_check`);
+  });
+
+  it.each([
+    ['legal_name', "repeat('a', 200)"],
+    ['address', "repeat('a', 500)"],
+    ['contact_email', "repeat('a', 249) || '@b.co'"],
+    ['contact_phone', "repeat('1', 40)"],
+    ['website', "'https://a.b/' || repeat('a', 288)"],
+  ])('G1-05(control): configuration %s at its length limit is accepted', async (column, value) => {
+    const id = await freshCompany(h, { complete: false });
+    allowed(await asOwner(h, config(id, column, value)), `${column} = ${value}`);
   });
 
   it('G1-05: a second subscription for one company is 23505, a configuration for no company is 23503', async () => {
@@ -275,6 +293,51 @@ describe('G1-06 grants', () => {
       ...TABLES.map((t) => `TRUNCATE tenant.${t}`),
     ];
     for (const sql of statements) refused(await asRole(h, 'ledger_app', sql), '42501', sql);
+  });
+
+  // The triggers of 3.6 also raise 42501, so a refused statement alone does not prove a grant is absent. This does.
+  it('G1-06: the column privileges of both roles are exactly the table of 3.5, and neither can DELETE or TRUNCATE', async () => {
+    const all = (table: (typeof TABLES)[number]): string[] => Object.keys(COLUMNS[table]);
+    const runtime: Record<(typeof TABLES)[number], string[]> = {
+      plans: all('plans'), companies: all('companies'), subscriptions: all('subscriptions'),
+      configurations: ['company_id', 'legal_name', 'default_currency'],
+    };
+    const CONFIG_TEXT = ['legal_name', 'address', 'contact_email', 'contact_phone', 'website'];
+    const app: Record<'INSERT' | 'UPDATE', Partial<Record<(typeof TABLES)[number], string[]>>> = {
+      INSERT: {
+        companies: ['company_id', 'name', 'is_demo'],
+        subscriptions: ['company_id', 'plan_id'],
+        configurations: ['company_id', ...CONFIG_TEXT, 'default_currency'],
+      },
+      UPDATE: {
+        companies: ['status', 'lifecycle_version', 'status_changed_at', 'terminated_at'],
+        subscriptions: ['plan_id', 'updated_at'],
+        configurations: [...CONFIG_TEXT, 'updated_by', 'updated_at'],
+      },
+    };
+    const expected = TABLES.flatMap((t) => [
+      ...runtime[t].map((c) => `ledger_worker SELECT ${t}.${c}`),
+      ...all(t).map((c) => `ledger_app SELECT ${t}.${c}`),
+      ...(['INSERT', 'UPDATE'] as const).flatMap((p) => (app[p][t] ?? []).map((c) => `ledger_app ${p} ${t}.${c}`)),
+    ]);
+    const held = await h.ownerQuery<{ grant: string }>(
+      `SELECT r.role || ' ' || p.privilege || ' ' || c.table_name || '.' || c.column_name AS grant
+       FROM information_schema.columns c,
+            unnest(ARRAY['ledger_app', 'ledger_worker']) AS r(role),
+            unnest(ARRAY['SELECT', 'INSERT', 'UPDATE']) AS p(privilege)
+       WHERE c.table_schema = 'tenant'
+         AND has_column_privilege(r.role, format('tenant.%I', c.table_name), c.column_name::text, p.privilege)`,
+    );
+    expect(held.rows.map((r) => r.grant).sort()).toEqual(expected.sort());
+    const removal = await h.ownerQuery<{ grant: string }>(
+      `SELECT r.role || ' ' || p.privilege || ' ' || t.name AS grant
+       FROM unnest($1::text[]) AS t(name),
+            unnest(ARRAY['ledger_app', 'ledger_worker']) AS r(role),
+            unnest(ARRAY['DELETE', 'TRUNCATE']) AS p(privilege)
+       WHERE has_table_privilege(r.role, 'tenant.' || t.name, p.privilege)`,
+      [[...TABLES]],
+    );
+    expect(removal.rows).toEqual([]);
   });
 
   it('G1-06: ledger_worker reads legal_name and default_currency and no other configuration detail; ledger_app reads all', async () => {

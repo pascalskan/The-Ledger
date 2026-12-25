@@ -72,7 +72,7 @@ describe('G1-12 no row for an absent company', () => {
     expect(await rowsFor(companyId)).toBe(0);
   });
 
-  it('G1-12(b): ledger_worker cannot write an event_log row for an absent company', async () => {
+  it('G1-12(b) (after job C): ledger_worker cannot write an event_log row for an absent company', async () => {
     const insert = `INSERT INTO intelligence.event_log (event_id, event_type, event_version, source_module, company_id, source_object_type, source_object_id, payload, occurred_at)
                     VALUES (gen_random_uuid(), 'GateProbeRecorded', '1.0', 'gate_alpha', $1, 'probe', gen_random_uuid(), '{}'::jsonb, now())`;
     const control = await asRole(h, 'ledger_worker', insert, [await freshCompany(h)]);
