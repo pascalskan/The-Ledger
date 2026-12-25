@@ -799,6 +799,47 @@ The Phase 1 pagination helper; order and index in §3.10. No free-text search. Q
 
 ---
 
+## 7. EVENTS
+
+Owned by `financial_normalization`, recorded through `uow.events` in the writing unit, all `jobRequired: true` with `jobId` on the envelope. **The module consumes none.** A repeat records nothing. Payloads are strict; never an amount, rate, cost, name or free text.
+
+| Event | Source object | When | Payload |
+|---|---|---|---|
+| `TimesheetEntryCreated`, `ExpenseEntryCreated` | the record | UC5-01, 02 | `recordId, submissionId, jobId, workerId` |
+| `InvoiceLineItemCreated` | the record | UC5-02, billable | `recordId, sourceRecordId, submissionId, jobId` |
+| `PayrollRecordContributed` | the entry | UC5-01 | `recordId, jobId, workerId, submissionId, workDate, classification` |
+| `InventoryMutationCreated` | the record | UC5-03 | `mutationId, jobId, workerId, submissionId, stockItemId, locationId, quantity` (4a §4.7) |
+| `EquipmentUsageRecorded` | the record | UC5-03 | `equipmentRecordId, jobId, workerId, submissionId, assetId, durationMinutes` (4a §4.7) |
+| `CorrectionRequestCreated` | the request | UC5-04 | `requestId, recordId, recordType, jobId, kind, requestedBy` |
+| `CorrectionApproved`, `CorrectionRejected` | the request | UC5-05, 06 | `requestId, recordId, jobId` |
+| `VoidRecordCreated`, `AdjustmentRecordCreated` | the correction record | UC5-05, one per correction record | `correctionId, recordId, recordType, jobId, workerId, submissionId, stock` |
+
+`stock` is `null`, or `{stockItemId, locationId, quantity}` with the signed change to the count (§4.8). It is set only for an inventory mutation whose quantity changed.
+
+The usage events are registered and recorded from part 5.2, when their subscriber is switched on. The two correction events are **registered one commit before** their subscriber is added, and first recorded one commit after it (§11.3).
+
+---
+
+## 8. AUDIT
+
+Every type is registered to `financial_normalization` and written in the unit of the change; a failed write rolls the change back. `sourceObjectType` is `financial_record`, `correction_request` or `payroll_export`. `jobId` and `externalReference` are the job, where there is one. Types marked `*` are new (OQ5-13).
+
+| Type | `jobRequired` | When | Values (previous → new) | Part |
+|---|---|---|---|---|
+| `inventory_mutation_created` | yes | UC5-03, one per record | — → item, location, quantity, unit cost, amount | 5.2 |
+| `equipment_usage_recorded` | yes | UC5-03, one per record | — → asset, minutes, cost model, rate, amount | 5.2 |
+| `void_request_created` | yes | UC5-04 | — → record type, current amount; **reason** | 5.4 |
+| `adjustment_request_created` | yes | UC5-04 | current values → asked values; **reason** | 5.4 |
+| `correction_approved` | yes | UC5-05, one per correction record | amount, quantity, unit value, worked seconds, status; `requestId` | 5.4 |
+| `correction_rejected` | yes | UC5-06 | request status; **note** | 5.4 |
+| `payroll_record_correction_required` | yes | UC5-05 on an exported entry | gross as exported → gross now; `exportId`, `payrollRecordId` | 5.5 |
+| `payroll_exported`* | no (C5-17) | UC5-07 | — → dates, entry count, payroll record count, total gross | 5.5 |
+| `payroll_export_downloaded`* | no | UC5-08, every download | — → `exportId`, classification, row count | 5.5 |
+
+`correction_approved` for the invoice line a cascade changes is its own entry. `payroll_record_correction_required` is written from part 5.5, when the first export can exist. Timesheet and expense entries and invoice lines are traced by Phase 4's approval entries (§4.10).
+
+---
+
 ## 12. OPEN QUESTIONS
 
 ### For the owner
