@@ -1,5 +1,5 @@
 /**
- * Synthetic identifiers for the Phase 0 gate (spec §9.1, "Rules").
+ * Synthetic identifiers for the gate (spec §9.1, "Rules").
  *
  * Two real companies (A and B), a demo company (D) and a probe human actor (`ceo` user U1) are used
  * throughout. The test database is rebuilt once per run, not per file, and
@@ -52,8 +52,6 @@ export function gateIds(): GateIds {
   issued.push(ids);
   return ids;
 }
-
-export const uuid = (): string => randomUUID();
 
 /**
  * A unique marker string for log-leak tests (spec §9.8): `MARK-<test>-<random>`.

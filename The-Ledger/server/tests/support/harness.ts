@@ -69,7 +69,7 @@ const fixtureSteps: FixtureStep[] = [
   (h) => h.pools.owner.withClient((client) => ensureGateFixtures(client)),
 ];
 
-/** Appends a step (for example a later phase's `seedCompanies`) to every gate file's fixtures. */
+/** Appends a step (for example a later phase's own rows) to every gate file's fixtures. */
 export function registerFixtureStep(step: FixtureStep): void {
   fixtureSteps.push(step);
 }
