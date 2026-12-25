@@ -315,6 +315,23 @@ describe("a stored value the domain refuses", () => {
   });
 });
 
+// A company keeps a code that has since left the list: reading must not judge it again.
+describe("a stored currency no longer on the list", () => {
+  it("is returned as stored", async () => {
+    const id = randomUUID();
+    await owner("INSERT INTO tenant.companies (company_id, name) VALUES ($1, 'Old money')", [id]);
+    await owner(
+      "INSERT INTO tenant.configurations (company_id, legal_name, default_currency) VALUES ($1, 'Old money', 'USN')",
+      [id],
+    );
+    await owner("INSERT INTO tenant.subscriptions (company_id, plan_id) VALUES ($1, $2)", [id, planId]);
+    await inUnit(id, async (uow) => {
+      expect((await repository.readConfiguration(uow))?.configuration.defaultCurrency).toBe("USN");
+      expect((await repository.readTenantInfo(uow))?.configuration.defaultCurrency).toBe("USN");
+    });
+  });
+});
+
 describe("saves", () => {
   it("advances the version and sets the termination time only on termination", async () => {
     const id = await newCompany();
