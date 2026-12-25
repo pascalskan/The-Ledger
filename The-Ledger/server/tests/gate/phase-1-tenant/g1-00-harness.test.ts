@@ -220,6 +220,14 @@ describe('Phase 1 harness: table FB, the log sweep, the spawned CLI', () => {
     await expect(other.close()).rejects.toThrow('forbidden string');
   });
 
+  it('P1-HARNESS(log sweep): a minted token, even tampered, is a forbidden string', () => {
+    const capture = createLogCapture();
+    const token = platformToken({ userId: h.ids.userU1, companyId: h.ids.companyA, role: 'pm', email: syntheticEmail('sweep') });
+    capture.destination.write(`{"authorization":"${token.slice(0, -4)}AAAA"}\n`);
+    expect(countForbiddenLines([capture])).toBe(1);
+    forgetCapture(capture);
+  });
+
   it('P1-HARNESS(spawn): the child has no VITEST, reports variable names, and an unhandled rejection exits 4', async () => {
     const script = 'server/tests/support/phase1/fixtures-smoke.cli.ts';
     const env = { SOME_OTHER_SECRET: 'x', VITEST: '1', NODE_ENV: 'development' };

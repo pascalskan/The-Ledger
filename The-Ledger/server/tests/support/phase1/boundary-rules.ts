@@ -2,8 +2,10 @@
  * The Phase 1 boundary rules (spec G1-24), added on top of the Phase 0 scanner: `analysePhase1` reports the Phase 0
  * violations and then the Phase 1 ones. A line the Phase 0 scanner already reports is not reported twice.
  *
- * `server/platform/**` may refer to `buildRegistries` (the API, the worker and the testing surface do); SC-18 is
- * about non-platform files. The `'script'` process kind is limited to `platform/system/` and `platform/registry/`.
+ * One allowance wider than the spec's sentence: any `server/platform/**` file may refer to `buildRegistries` (the
+ * API, the worker and the testing surface do; SC-18 is about non-platform files). `openScriptRuntime` and the
+ * `'script'` process kind are limited, as written, to `platform/system/`, `platform/registry/` and the CLI.
+ * Test files may import a module's `index.ts`, and the tenant module's `admin.ts` (G1-23); nothing else of it.
  */
 import { posix } from 'node:path';
 import ts from 'typescript';
@@ -48,14 +50,15 @@ function phase1Violations(source: SourceInput): Phase1Violation[] {
   const inScripts = path.startsWith('server/scripts/');
   const module = /^server\/modules\/([^/]+)\//.exec(path)?.[1];
   const platform = path.startsWith('server/platform/');
+  const scriptRuntimeHome = path.startsWith('server/platform/system/') || path.startsWith('server/platform/registry/');
   let loadsCliEnvironment = false;
 
   const checkImport = (node: ts.Node, spec: string, reexport: boolean): void => {
     const local = target(path, spec);
     if (test) {
       // No test-file exemption for rules 2 and 8 (rule 12 is the Phase 0 scanner's, which exempts nobody).
-      const inner = local === undefined ? null : /^server\/modules\/([^/]+)\/infrastructure\//.exec(local);
-      if (inner && inner[1] !== module) add('2', node);
+      const inner = local === undefined ? null : /^server\/modules\/([^/]+)\/(.+)$/.exec(local);
+      if (inner && inner[1] !== module && inner[2] !== 'index' && local !== ADMIN) add('2', node);
       if (local === 'server/modules/registry') add('8', node);
       return;
     }
@@ -82,14 +85,14 @@ function phase1Violations(source: SourceInput): Phase1Violation[] {
       const word = ts.isIdentifier(node) || ts.isStringLiteralLike(node) ? node.text : undefined;
       if (word === 'tenant-cli' && !(path === CLI || module === 'tenant')) add('P1-cli-literal', node);
       if ((word === 'installRunner' || word === 'resetDefaultRunnerForTests') && (inScripts || module)) add('P1-runner-reset', node);
-      // The import binding itself is not a second "use": a specifier is skipped, the reference is reported.
-      const specifier = node.parent && ts.isImportSpecifier(node.parent);
-      if (ts.isIdentifier(node) && !specifier) {
+      // Import specifiers count too, or `{ openScriptRuntime as open }` would pass.
+      if (ts.isIdentifier(node)) {
         if (node.text === 'createSystemContext' && inScripts) add('P1-script-context', node);
-        if ((node.text === 'openScriptRuntime' || node.text === 'buildRegistries') && !platform && path !== CLI) add('P1-runtime-reference', node);
+        if (node.text === 'openScriptRuntime' && !scriptRuntimeHome && path !== CLI) add('P1-runtime-reference', node);
+        if (node.text === 'buildRegistries' && !platform && path !== CLI) add('P1-runtime-reference', node);
       }
       if (ts.isPropertyAssignment(node) && node.name.getText(sf) === 'process' && ts.isStringLiteralLike(node.initializer) && node.initializer.text === 'script') {
-        if (!path.startsWith('server/platform/system/') && !path.startsWith('server/platform/registry/')) add('P1-runtime-reference', node);
+        if (!scriptRuntimeHome) add('P1-runtime-reference', node);
       }
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'loadCliEnvironment') loadsCliEnvironment = true;
       if (inScripts) {

@@ -13,6 +13,7 @@
  *   portal:   iss 'the-ledger', aud 'ledger-portal',   sub, company_id, client_id, role 'client', iat, exp, HS256
  */
 import { createHmac, generateKeyPairSync, randomBytes, sign as cryptoSign } from 'node:crypto';
+import { forbidInLogs } from './log-capture.ts';
 
 export const TOKEN_ISSUER = 'the-ledger';
 export const PLATFORM_AUDIENCE = 'ledger-platform';
@@ -109,6 +110,8 @@ export function encodeJwt(
       signature = Buffer.alloc(0);
       break;
   }
+  // G1-70: no token in a log line. The signed part also matches a tampered copy.
+  forbidInLogs(signingInput);
   return `${signingInput}.${b64url(signature)}`;
 }
 
