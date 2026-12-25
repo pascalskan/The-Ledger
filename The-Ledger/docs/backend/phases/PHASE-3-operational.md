@@ -572,6 +572,110 @@ A double click or a lost reply must not make two of anything.
 
 ---
 
+## 5. USE CASES
+
+**Common rules.** One use case is one Unit of Work. A failed check writes nothing. Every command runs: (1) `lockAndConfirm(uow, roles)`, with the roles of the "Who" column; (2) the locks of §4.10, in order; (3) the repeat rule of §4.11 or "already in that state"; (4) scope and state checks on rows read after the locks; (5) the write, then audit and events (§4.2, §7, §8). Phase 2's refusal from `lockAndConfirm` poisons the unit, so no use case catches it.
+
+**How a use case gets the port.** Ports reach only a module's factories. `createOperationalModule` declares `requiresPorts: [userAuthorityPort]`; each router factory takes `deps.ports.get(userAuthorityPort)` and builds its use cases with it. **The port is a required argument of every command**, so no path writes without it. No command is exported on `index.ts`.
+
+Queries run in one unit, take no lock and write nothing. They rely on the request's token check (Phase 2), take a scope value from `access-policy.ts` (§4.3), and use the response type of the caller's role.
+
+### 5.1 Clients, sites and contacts
+
+| ID | Use case | Who | Locks | Checks after the locks |
+|---|---|---|---|---|
+| UC3-01 | Create client | CEO, PM | — | §4.11 |
+| UC3-02 | Edit client | CEO, PM | client NKU | In scope. An `inactive` client can be edited |
+| UC3-03 | Set client status | CEO | client NKU | — |
+| UC3-04 | Create site | CEO, PM | client S | Client `active` and in the actor's scope or on the PM's "active clients" list (§4.3). A PM is the assigned PM; a CEO may name a `pm` or `ceo` user who is not deactivated, or none |
+| UC3-05 | Edit site | CEO, PM | site NKU | In scope, not archived |
+| UC3-06 | Set site status | CEO, PM | site NKU | In scope, not archived |
+| UC3-07 | Change site PM | CEO | site NKU | Not archived; new PM eligible as in UC3-04 |
+| UC3-08 | Archive site | CEO | site NKU | No job in `draft`, `scheduled`, `active`, `pending_closure` |
+| UC3-09 | Add contact | CEO, PM | site NKU | In scope, not archived |
+| UC3-10 | Edit contact | CEO, PM | site NKU | Same; contact not removed |
+| UC3-11 | Remove contact | CEO, PM | site NKU | Same; a removed contact answers as it is |
+
+UC3-05 and 09 to 11 write `site_updated`, naming fields only (§4.8).
+
+### 5.2 Worker and PM profiles, base rates
+
+| ID | Use case | Who | Locks | Checks after the locks | Writes |
+|---|---|---|---|---|---|
+| UC3-12 | Create worker profile with classification and base rate | CEO | — (the insert is the arbiter) | `getUserContext`: role `worker`, not deactivated | Profile and first rate row together |
+| UC3-13 | Change classification | CEO | worker NKU | Profile exists | `worker_classification_changed` |
+| UC3-14 | Set base rate | CEO | worker NKU | Differs from the rate in force | A new `worker_rates` row |
+| UC3-15 | Edit worker label | CEO | worker NKU | — | `worker_profile_updated` |
+| UC3-16 | Set PM profile label (creates it the first time) | CEO | worker profile level, the PM profile row NKU | User has role `pm` or `ceo` | `pm_profile_updated` |
+
+### 5.3 Jobs
+
+All take the job `NKU` unless stated. "Open" means not `closed` or `cancelled`.
+
+| ID | Use case | Who | Locks | Checks after the locks |
+|---|---|---|---|---|
+| UC3-17 | Create job | CEO, PM | client S, site S | Site `active`, client `active`, site in scope; a PM assigns self |
+| UC3-18 | Edit title, description | CEO, PM | job | In scope, open |
+| UC3-19 | Change dates | CEO, PM | job, every assigned worker NKU | `draft`, `scheduled`, `active`; end ≥ start; conflicts (§4.5) |
+| UC3-20 | Schedule | CEO, PM | job | `draft`; at least one current assignment |
+| UC3-21 | Declare pending closure | CEO, PM | job | `active`; no shift in progress |
+| UC3-22 | Reopen | CEO, PM | job | `pending_closure` |
+| UC3-23 | Cancel | CEO, PM (`active`: CEO) | job | §4.2. No shift in progress. From `active`: a reason, and `pendingSubmissions.countForJob` is zero (`422 PENDING_SUBMISSIONS`). The role is checked against the status read under the lock |
+| UC3-24 | Change PM | CEO | job | Open; new PM eligible |
+| UC3-25 | Assign worker (with `overrideConflicts`) | CEO, PM | job, worker NKU, assignment | §4.5 |
+| UC3-26 | Remove worker | CEO, PM | job, worker NKU, assignment | Open; no shift in progress on this job; not the last worker of a `scheduled` job |
+| UC3-27 | Set or remove the rate override | CEO, PM | job S, worker NKU | Open; current assignment. No row if nothing changes |
+
+### 5.4 Closure (no route in this module)
+
+UC3-28 is the three methods of `operational.jobClosure` (§4.9), run inside the **Review Centre's** unit:
+
+| Method | Does |
+|---|---|
+| `lockForClosure(uow, jobId)` | Locks the job `NKU`. Unknown: `404`. Not `pending_closure`: refused. A shift in progress: refused. Returns the job context |
+| `close(uow, jobId, notes)` | Under the same lock: state checked again; sets `closed`, `closed_at`, `closed_by`, `closure_notes`; `job_closed`, `JobClosed`. A second call refuses |
+| `recordBlocked(uow, jobId, counts)` | `job_closure_blocked` with the counts; changes no row |
+
+`close` and `recordBlocked` refuse a unit that did not call `lockForClosure` for that job. The check is the implementation's own note keyed on the unit, not a database query.
+
+### 5.5 Shifts
+
+| ID | Use case | Who | Locks | Notes |
+|---|---|---|---|---|
+| UC3-29 | Start | Worker (own) | job NKU, worker NKU | §4.6 |
+| UC3-30 | End | Worker (own) | job S, worker S, shift NKU | Calls `shiftEnded` in the same unit |
+| UC3-31 | Completed record | Worker (own) | job NKU, worker NKU, shift if it exists | §4.6; an open shift with this id is ended (UC3-30's writes) |
+| UC3-32 | PM close | CEO, PM of the job | job S, worker S, shift NKU | `ended_at` and reason; sets `pm_closed` |
+| UC3-33 | Hand entry | CEO, PM of the job | job NKU, worker NKU | As UC3-31, with a reason and `pm_closed`; `recorded_by` is the actor. An id already in use follows §4.11 with `recorded_by`, never the end path |
+
+For all five: `ended_at > started_at`; `break_minutes` less than the duration; no time more than 5 minutes ahead; the rate is resolved at `ended_at` after the worker lock and goes only into the port. A thrown port error rolls the whole unit back.
+
+### 5.6 Milestones and deliverables (part 3.4)
+
+UC3-34 to 36 add, edit (status included) and remove a milestone; UC3-37 to 39 the same for a deliverable. CEO or PM; job `S`, then the row `NKU` to edit or remove; job open and in scope. A removed row is not edited again. `completed_date` and `issued_date` are given by the caller, not derived.
+
+### 5.7 Queries
+
+| ID | Query | Who |
+|---|---|---|
+| Q3-01, 02 | List clients; one client | CEO, PM |
+| Q3-03, 04 | List sites; one site with contacts | CEO, PM |
+| Q3-05, 06 | List workers; one worker | CEO, PM |
+| Q3-07 | Assignable workers (id, name, label) | CEO, PM |
+| Q3-08 | Project managers (id, name, label) | CEO |
+| Q3-09, 10 | List jobs; one job | CEO, PM |
+| Q3-11 | Assignments of a job, with override rate | CEO, PM |
+| Q3-12 | Shifts of a job | CEO, PM |
+| Q3-13 | Schedule between two dates | CEO, PM |
+| Q3-14 | Milestones and deliverables of a job | CEO, PM |
+| Q3-15, 16 | My jobs; one of my jobs | Worker |
+| Q3-17 | My shifts | Worker |
+| Q3-18 | My profile (label only) | Worker |
+
+Names come from `getDisplayNames`, called once per page.
+
+---
+
 ## 12. OPEN QUESTIONS
 
 "Owner" is a business choice. "PM" is technical. **The PM has ruled on the PM questions** (December 25, 2026): all as recommended, with OQ3-09 and OQ3-29 as written below. The owner's questions are open; a plain-English table of them closes this section.
