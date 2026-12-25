@@ -1,6 +1,6 @@
 # PHASE 5 — FINANCIAL NORMALIZATION MODULE
 
-Version: DRAFT v0.6 — corrected after three review rounds: correctness; security and doctrine; efficiency, simplicity and wording
+Version: DRAFT v0.6.1 — corrected after three review rounds: correctness; security and doctrine; efficiency, simplicity and wording
 Status: **DRAFT.** The three review rounds are done. Nothing is approved: the owner's questions (§12) are open.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-5-spec` (from `backend` @ 59cdb7e)
@@ -59,7 +59,7 @@ Also, from Phase 0 §4.10: `ledger_worker` is refused an insert into every `fina
 | 5.2 | The three effects handlers; the port becomes required; 4a's subscriber switched on; the two keys from 4a | 5.1 | **Approval.** Stock counts and asset history follow |
 | 5.3 | Record reads, mini-ledger, the unapplied-usage check | 5.2 | Job figures |
 | 5.4 | Corrections and their stock effect | 5.2, 5.3 | A wrong record can be put right |
-| 5.5 | Payroll export | 5.2, 5.4; Identity's password functions (§4.15), added here | Pay data, everything approved since 5.2 included |
+| 5.5 | Payroll export | 5.2, 5.4; the port `identity.passwordReentry` (§4.15), added here | Pay data, everything approved since 5.2 included |
 
 The port is one object, so all three handlers arrive together. **Parts 5.2 to 5.4 should reach real use together:** between 5.2 and 5.4 an approval cannot be undone. No database state depends on it.
 
@@ -85,7 +85,7 @@ The port is one object, so all three handlers arrive together. **Parts 5.2 to 5.
 | Phase 3 `getWorkerClassification`, `getJobContext(s)`, `isJobManager`, `listManagedJobIds`, `lockJobForSubmission` | Given (§4.9 there) |
 | Phase 4 `readApprovalForEffects`, `ApprovalRefused`, the port types; `SELECT` on `review` (read by the triggers of §3.9) | Given |
 | Phase 2 `userAuthority`, `getDisplayNames` | Given; names are read when shown, never stored |
-| Phase 2 password re-entry, for another module | **Added by this phase** (part 5.5): two Identity functions (§4.15) |
+| Phase 2 password re-entry, for another module | **Added by this phase** (part 5.5): the port `identity.passwordReentry` (§4.15) |
 | A company time zone and pay cycle | Not given by Phase 1 and **not needed**: dates are UK dates (§4.9, own); the CEO types the period |
 | A route that answers a CSV file | No platform feature: the router sets the headers (§6.3) |
 | Writing many audit entries or events at once | **Not given** by Phase 0: one statement each (§5.2, OQ5-19) |
@@ -563,7 +563,7 @@ Invariant 24: every query is tenant-scoped, every key includes `company_id`.
 
 `index.ts` exports the module registration and factory, and nothing else: the provider is reachable only through `bind` (Phase 0), and no other module reads records yet. Phase 6 adds what it needs.
 
-Imports, all downward: `review_centre` (token, types, `ApprovalRefused`, `readApprovalForEffects`), `inventory` (`priceUsage`, `findUnappliedUsage`), `operational` (the functions of §1.5), and Identity (`getDisplayNames` and the two password functions of §4.15, of which this module is the only importer outside Identity). The `review_centre.approvalEffects` port becomes required; its only provider is this module.
+Imports, all downward: `review_centre` (token, types, `ApprovalRefused`, `readApprovalForEffects`), `inventory` (`priceUsage`, `findUnappliedUsage`), `operational` (the functions of §1.5), and Identity (`getDisplayNames`, and the `passwordReentry` token and its type). This module requires `identity.passwordReentry` (§4.15). The `review_centre.approvalEffects` port becomes required; its only provider is this module.
 
 ### 4.13 Lock order
 
@@ -607,18 +607,22 @@ An export cannot be undone and takes every waiting entry. A stolen CEO session m
 
 Phase 2's mechanism, attempt limit and codes apply unchanged (its §4.12, §5.3): the password queue, the count against the CEO's **own** sign-in address, five attempts in 15 minutes (which also blocks that address's next sign-in), `403 PASSWORD_REQUIRED`, `403 PASSWORD_INCORRECT`, `429 TOO_MANY_ATTEMPTS`, `503 SERVICE_BUSY`, never `401`. **No unit is open while the password is compared.** The password is never stored, logged, audited, put in an event, or compared on a repeat.
 
-**Identity exports the two steps** from `index.ts`, beside `getDisplayNames`. Part 5.5 adds them, built from the code of its §4.12. There is no platform port and no change to Phase 2's specification.
+**The port `identity.passwordReentry`**, `{ humanOnly: true, roles: ['ceo'] }`. Identity defines it, exports the token and its type from `index.ts`, and binds it with its own `deps.auth`; Financial imports the token and lists it in `requiresPorts`. Token, binding and requirer arrive in part 5.5's one commit. No platform file and no Phase 2 specification changes.
 
-| Function | Does |
+| Method | Does |
 |---|---|
-| `preparePasswordReentry(uow)` | Reads the acting user's address and hash, without lock (§4.12 step 1). Answers `{ compare(currentPassword?) }`, to be called **after** the unit closes: steps 2 to 4, in Identity's own units; it throws the codes above and answers an opaque proof |
-| `confirmPasswordReentry(uow, proof)` | In the use case's unit: the hash is unchanged, else `403 PASSWORD_INCORRECT` |
+| `prepare(uow)` | Reads the acting user's address and hash, without lock (§4.12 step 1). Answers `{ compare(currentPassword?) }`, to be called **after** the unit closes: steps 2 to 4, in Identity's own units; it throws the codes above and answers an opaque proof |
+| `confirm(uow, proof)` | In the use case's unit: the hash is unchanged, else `403 PASSWORD_INCORRECT` |
 
-Both refuse, `403 FORBIDDEN`, a context that is not a live human CEO: a user actor with no causation, `active`, with role `ceo`. The attempt counter and the password queue need what only Identity's factory holds (`deps.auth`), so the factory keeps what it built for §4.12 inside the module and the two functions use it; A factory without `deps.auth` never touches what is kept, and a later one with it replaces it; workers and scripts are refused by the context check, not by the gap. Financial never sees a hash. It is their only importer outside Identity.
+The platform's wrapper refuses every caller but a human CEO without causation. It does not check that the CEO is still active: `lockAndConfirm` does, in both units. Financial never sees a hash.
 
-UC5-07 therefore runs a short unit (`lockAndConfirm`; a repeat of this `exportId` is answered at once, **with no password**; else `preparePasswordReentry`), then `compare` with no unit open, then the writing unit (`lockAndConfirm`, the locks, `confirmPasswordReentry`, the repeat check again, the write).
+**Processes.** The binding is built in the API and the worker, so it must build without `deps.auth`, which the worker has not got; its methods are never reached there, since `ports.get` refuses a human-only port in the worker and Financial asks for this one only when building its router. It satisfies the worker's start-up check of required ports. Scripts build no binding and check no wiring. The binding and Identity's router come from one `createIdentityModule` instance, so they share its one password queue.
 
-**If the owner says no to OQ5-21,** this section, the two functions, the `currentPassword` field, the password codes and G5-64, 66 and 67 go.
+**Apps without Financial.** A provided port that nobody requires stops start-up. So `createIdentityModule` takes `providePasswordReentry` (default `true`), and an app that registers Identity without Financial passes `false` (§11.2), as `requireApprovalEffects` does for Phase 4.
+
+UC5-07 therefore runs a short unit (`lockAndConfirm`; a repeat of this `exportId` is answered at once, **with no password**; else `prepare`), then `compare` with no unit open, then the writing unit (`lockAndConfirm`, the locks, `confirm`, the repeat check again, the write).
+
+**If the owner says no to OQ5-21,** this section, the port and its option, the `currentPassword` field, the password codes and G5-64, 66 and 67 go.
 
 ---
 
@@ -924,8 +928,8 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | G5-59 | Export 1,001 entries over 201 jobs and 201 workers; read audit; download | All exported; one `payroll_exported` with §8's values; the file holds every row and job title, no `500`. The export makes as many statements as for 2 entries; the download two more (one more chunk of names, one of titles) |
 | G5-63 | **L:** the same for export (after the password) and for download | `403`; no export; no audit entry, no byte of file |
 | G5-64 | In order, each with a new `exportId` unless it says otherwise (§4.15): (a) export with no password; (b) a wrong one, four times in all; (c) a fifth wrong one; (d) the right one while blocked; (e) after `identity clear-block` (Phase 2 UC2-18, used as in its G2-57), the hash changed between the comparison and the unit; (f) the right one; (g) resend (f) with no password; (h) approve a correction and download with none. Then search logs, events, audit and rows for a marker password | (a) `403 PASSWORD_REQUIRED`; (b) `403 PASSWORD_INCORRECT`, each counted on C1's address; (c) still compared: `403 PASSWORD_INCORRECT`; (d) `429 TOO_MANY_ATTEMPTS`; (e) `403 PASSWORD_INCORRECT`; (f) `201`; (g) `200`; (h) both succeed. The marker is nowhere |
-| G5-66 | Call `preparePasswordReentry` and `confirmPasswordReentry` with the context of a PM, a worker, a system actor, a subscriber, a script, a CEO with causation and a deactivated CEO | `403` each time; no attempt counted |
-| G5-67 | Scan every importer of the two names | Outside `identity`, only `financial_normalization` |
+| G5-66 | From a test module that requires the port too, call `prepare` and `confirm` as a PM and as a CEO with causation; start the real worker registry | `HumanActorRequiredError`, the unit cannot commit and no attempt is counted; the worker starts |
+| G5-67 | Start with Financial and `providePasswordReentry: false`; scan importers of the token | Start-up refuses, naming `identity.passwordReentry`; outside `identity`, only `financial_normalization` |
 
 ### 9.7 Mutations that must turn a test red
 
@@ -954,7 +958,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | Drop `lockAndConfirm` from a CEO command | G5-62, 63 |
 | Admit a PM to a CEO-only route | G5-61 |
 | Export without the password, or compare it on a repeat | G5-64 |
-| Drop the CEO check from a password function | G5-66 |
+| Define the port without its roles | G5-66 |
 
 ### 9.8 Coverage
 
@@ -1010,7 +1014,7 @@ The frontend does not change in this phase (D-13). Track F meets these.
 | P | `backend-platform-engineer` | `phase-5-platform` | `drizzle.config.ts` (add `financial` to `schemaFilter`) |
 | T0 | `backend-test-engineer` | `phase-5-gate-prep-0` | Earlier phases' tests under `server/tests/**` |
 | G1 to G5 | `backend-test-engineer` | `phase-5-gate-1` … `-5` | `server/tests/**` |
-| M1, M3, M5 | `backend-module-engineer` | `phase-5-financial-1`, `-3`, `-5` | `server/modules/financial_normalization/**` and its migrations; M5 also `server/modules/identity/**`, for the two exports of §4.15 |
+| M1, M3, M5 | `backend-module-engineer` | `phase-5-financial-1`, `-3`, `-5` | `server/modules/financial_normalization/**` and its migrations; M1 and M5 also `server/modules/identity/**`, for the option and the port of §4.15 |
 | M2 | `backend-module-engineer` | `phase-5-financial-2` | The same; `server/modules/review_centre/**`; `server/modules/registry.ts`. The two keys into `inventory` are custom SQL in its own migration (§3.1) |
 | M4 | `backend-module-engineer` | `phase-5-financial-4` | `financial_normalization/**`; `inventory/**` and one new migration, as 4a §11.4 |
 
@@ -1028,7 +1032,8 @@ Each row is changed by the named job **before** the commit that would break it, 
 | **Phase 4:** G4-35 (no provider: `503`), any row expecting `approvalAvailable: false`, and every app that builds the Review Centre with no provider of the effects port | The port is required by default: start-up refuses | They pass the factory option that leaves it optional | T0 |
 | Phase 4a: G4a-49 and any app with a Review Centre and **no** effects provider | The same: the refusal must still name only what the row is about | The same option | T0 |
 | Lists of every module's audit or event types (Phases 3 to 4a) | New types | Narrow to the own module | T0 |
-| Phase 2: any test that pins Identity's `index.ts` exports (found by search) | Part 5.5 adds two | "At least" | T0 |
+| Phase 2: any test that pins Identity's `index.ts` exports or provided ports (found by search) | Part 5.5 adds the token and its binding | "At least" | T0 |
+| Every app that registers the real Identity module without Financial (gates of Phases 2 to 4a) | From M5 Identity provides a port nobody requires: start-up refuses | Pass `providePasswordReentry: false` | T0 |
 | **Phase 3 and earlier:** `migrate.db.test.ts` | `financial` must be declared | P, first | P |
 | G1-76 | Each new table needs the single-column `company_id` key | Custom SQL in the commit that creates it | M1 |
 | Earlier `TRUNCATE` rows on tables `financial` references (jobs, users, submissions, items, locations, assets) | Those are referenced already, so their answers should not change | T0 confirms | T0 |
@@ -1043,7 +1048,7 @@ Apps that bind a fake effects port need no change: they keep `true`. M2 turns th
 | Step | Commit | Contents | Why it stays green |
 |---|---|---|---|
 | 0 | P `platform: declare the financial schema` | Job P | A declared, empty schema is allowed |
-| **5.1** | M1a `financial: domain and access policy` | §4.1 to 4.3, 4.6, 4.7 as pure code, unit tests | New folder |
+| **5.1** | M1a `financial: domain and access policy` | §4.1 to 4.3, 4.6, 4.7 as pure code, unit tests; `createIdentityModule` accepts `providePasswordReentry`, with no effect yet | New folder; an option nothing reads |
 | | M1b `financial: tables` | T5-1 to 11, grants, triggers, company keys | Not registered |
 | | G1 | §9.2 | |
 | | T0 | §11.2 | A seeded record and the option work before and after |
@@ -1055,7 +1060,7 @@ Apps that bind a fake effects port need no change: they keep `true`. M2 turns th
 | | M4b `inventory: stock corrections` | 4a §4.16: migration, subscriber, `findUnappliedUsage` | Its types exist |
 | | M4c `financial: corrections` | UC5-04 to 06, Q5-04, 05, the correction part of Q5-09 | Every event has its subscriber from the first one |
 | | G4 | §9.5, with G4a-73 to 78 | |
-| **5.5** | M5 `financial: payroll` | **One commit:** Identity's two exports, UC5-07, 08, Q5-06 to 08, `payroll_record_correction_required` | New exports and their only importer arrive together |
+| **5.5** | M5 `financial: payroll` | **One commit:** the token, its binding under the option, the requirer, UC5-07, 08, Q5-06 to 08, `payroll_record_correction_required` | A provided port and its requirer arrive together |
 | | G5 | §9.6 and the final column, route and type lists | |
 
 **Merge order:** P → M1 → G1 → T0 → M2 → G2 → M3 → G3 → M4 → G4 → M5 → G5 → phase gate and reviews. Nothing is pushed or merged without the PM. **5.2 to 5.4 should reach real use together** (§1.4).
@@ -1102,7 +1107,7 @@ OQ5-11 to 20 are **decided** by the PM.
 | Question | What we recommend, and why | The other choice, and what it costs |
 |---|---|---|
 | **1.** Until the invoicing part is designed, what should a job show? (OQ5-01) | **What it cost, and which costs you have marked to charge the client. No profit figure yet.** Your documents give no charge-out rate and no mark-up, so a profit figure now would show a loss on nearly every job, and it would not be real. It comes with the invoicing design. | Show it anyway, with a warning. Or define charge-out rates and mark-up now: profit means something sooner, but it is new design work before this can be built |
-| **2.** A job has an expense in euros. Should it count in the job's pound totals? (OQ5-02) | **Show it beside the pound totals, not inside them.** We have no exchange rate to trust. The pound profit figure then leaves it out. | You type the pound value when approving: totals are complete, but it is more work for you and depends on your figure |
+| **2.** A job has an expense in euros. Should it count in the job's pound totals? (OQ5-02) | **Show it beside the pound totals, not inside them.** We have no exchange rate to trust. The pound totals then leave it out. | You type the pound value when approving: totals are complete, but it is more work for you and depends on your figure |
 | **3.** A manager cuts the chargeable hours on a shift. Should the worker's pay figure fall too? (OQ5-03) | **Yes, as your documents define it:** it lowers the hours accepted for pay, and the payroll file shows both the hours worked and the billable hours. **The worker is not told:** their app shows the hours they worked and "approved", not the lower figure or the reason, and a later correction is not shown to them either. Watch for this before running pay. | Pay all worked hours, which changes your written rule. Or show the worker the billable hours: a change to the worker's screen |
 | **4.** May you correct a record from your own work: your pay, your expenses, or materials and equipment you reported? (OQ5-04) | **No. Another CEO must.** (The rule stops an account, not a person: someone with two CEO accounts could still do it.) Otherwise one person could raise their own pay. If you are the only CEO, those wrong records cannot be corrected until you add a second. | Allow you, with a mark in the history: convenient, with no second pair of eyes |
 | **5.** You cancel a record of materials used. Do the items go back into stock? (OQ5-05) | **Yes, the stock count always follows what the records say was used.** If the items really are gone, you write them off, which leaves its own trace. | A tick box "they were really used": one step less, one more thing to get wrong |
