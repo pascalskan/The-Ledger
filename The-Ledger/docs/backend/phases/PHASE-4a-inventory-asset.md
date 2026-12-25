@@ -96,6 +96,8 @@ So until Phase 5 the levels leave out all usage reported so far. When those old 
 | `listOpenShifts(uow, { jobIds, workerIds })` | `{ shiftId, jobId, workerId }[]` for shifts in progress on any of those jobs or by any of those workers; at most 200 ids each | `in_use` (§4.9), for a page in one query |
 | `listJobIdsBySite(uow, siteId, statuses)` | Ids of the site's jobs in those statuses | Which site-stationed assets a job sees |
 
+**Needed from Phase 2 and not given:** `getUserContexts(uow, userIds)` → id, role, status, for at most 200 ids, for the `holder_inactive` list (§4.10).
+
 **Needed from Phase 4** (§4.6 gives the reasons):
 
 | Change to Phase 4 | Why |
@@ -138,8 +140,7 @@ So until Phase 5 the levels leave out all usage reported so far. When those old 
 | D-02 | Four doctrine roles only |
 | D-05 | No hard deletes: discontinue, deactivate, retire, end |
 | D-17 | Approval and financial records in one transaction; the mutation events follow asynchronously |
-
-No other approved decision names stock or assets.
+| D-04 | Stock and equipment usage are parts of a report, not submissions |
 
 ### 2.2 Domains, architecture and code
 
@@ -188,7 +189,7 @@ No other approved decision names stock or assets.
 
 1. One schema, `inventory`, in `server/modules/inventory/`. Phase 3 §3.1 items 2 to 6 apply: `company_id` on every table, composite keys that include it, no id unique on its own, staff referred to by `(company_id, user_id)`, no staff name stored, the Phase 1 text rule, no hard delete.
 2. Keys to other schemas (`tenant.companies`, `identity.users`, `operational.sites`, `operational.jobs`) are added by custom SQL. So are the two keys from `review` into this schema (§3.11).
-3. Every table has `company_id`; it is not repeated below. `created_at`, `updated_at`, `recorded_at`, `set_at`, `assigned_at` and `started_at` default to `clock_timestamp()`. `seq` is `bigint` identity. **No column default is ever granted for insert.**
+3. Every table has `company_id`; it is not repeated below. `created_at`, `updated_at`, `recorded_at`, `set_at`, `assigned_at` and `started_at` default to `clock_timestamp()`. `seq` is `bigint` identity. A column that §3.9 leaves to a default is not granted. The one time that is granted is `stock_levels.updated_at`, which the trigger of §3.8 names.
 4. **Money is only in the four cost tables** (T4a-2, T4a-6, T4a-8, T4a-9). No catalogue, level, movement, asset or usage row holds any.
 
 ### 3.2 Stock: T4a-1 `stock_items`, T4a-2 `stock_item_costs`
@@ -240,6 +241,7 @@ Partial unique keys: one active location per site; one active vehicle location p
 | `note` | `text` | yes | 1–500. **Required** for `writeoff` (the reason); never on `usage` |
 | `recorded_by` | `uuid` | yes | The person. Null exactly for `usage` |
 | `recorded_at` | `timestamptz` | no | Default |
+| `created_xact` | `xid8` | no | Default `pg_current_xact_id()` |
 
 Unique: `(company_id, source_mutation_id)` where not null; `(company_id, transfer_id, kind)` where not null.
 
@@ -295,7 +297,7 @@ So for every item and location, `quantity_available = sum(quantity)`. The gate p
 
 ### 3.9 Grants
 
-`ledger_runtime` gets nothing in `inventory`. `ledger_app` has `SELECT` on every table. Inserts name exactly the granted columns (Phase 3 §3.10); every list below includes `company_id`.
+`ledger_app` and `ledger_worker` have `USAGE` on schema `inventory`. `ledger_runtime` gets nothing there. `ledger_app` has `SELECT` on every table. Inserts name exactly the granted columns (Phase 3 §3.10); every list below includes `company_id`.
 
 | Table | `ledger_app` `INSERT` | `ledger_app` `UPDATE` | Left to a default |
 |---|---|---|---|
@@ -303,7 +305,7 @@ So for every item and location, `quantity_available = sum(quantity)`. The gate p
 | `stock_item_costs` | `cost_id, stock_item_id, unit_cost, currency, set_by` | none | `set_at, seq` |
 | `stock_locations` | `location_id, location_type, name, site_id, holder_worker_id, is_default, created_by` | `name, holder_worker_id, is_default, status, updated_at` | `status`, times |
 | `stock_levels` | `stock_item_id, location_id, quantity_available, updated_at` (through the trigger only) | `quantity_available, updated_at` (same) | `level_id` |
-| `stock_movements` | `movement_id, kind, stock_item_id, location_id, quantity, transfer_id, note, recorded_by` | none | `recorded_at` |
+| `stock_movements` | `movement_id, kind, stock_item_id, location_id, quantity, transfer_id, note, recorded_by` | none | `recorded_at, created_xact` |
 | `stock_movement_costs` | `movement_id, unit_cost, currency` | none | — |
 | `assets` | `asset_id, name, asset_type, description, serial_number, purchase_date, location_id, created_by` | `name, asset_type, description, serial_number, purchase_date, location_id, status, retired_at, retired_by, updated_at` | `status`, times |
 | `asset_rates` | `rate_id, asset_id, cost_model, cost_rate, currency, set_by` | none | `set_at, seq` |
@@ -325,7 +327,7 @@ The two insert lists for movements make the kinds separate by grant and check to
 
 ### 3.10 Constraint names and triggers
 
-Every table has `<table>_pkey`, `<table>_company_id_fkey`, and `<table>_<column>_fkey` for each reference. A check breaks with `23514`, a unique key with `23505`, a foreign key with `23503`.
+Every table has `<table>_pkey`, `<table>_company_id_fkey`, and `<table>_<column>_fkey` for each reference. A check breaks with `23514`, a unique key with `23505`, a foreign key with `23503`. References to items, assets, locations, users, sites and jobs are keys. `submission_id`, `source_mutation_id` and `equipment_record_id` have **none**: they name another module's records, the last two of a module not yet built, and the subscriber must not fail on them.
 
 | Table | Unique keys | Checks |
 |---|---|---|
@@ -354,6 +356,10 @@ Every table has `<table>_pkey`, `<table>_company_id_fkey`, and `<table>_<column>
 | `stock_locations_default_kept` (constraint trigger, deferred) | A commit that leaves a company that has a depot without exactly one default |
 | `assets_enforce_rules` | **Any update of a `retired` row** (invariant 32) |
 | `asset_assignments_insert_rule` | An insert unless the asset is `available` or `assigned` |
+| `stock_movements_transfer_pair` (constraint trigger, deferred; `WHEN transfer_id IS NOT NULL`) | A commit where a transfer is not exactly one `transfer_out` and one `transfer_in`, of one item, at two different locations, with quantities summing to zero |
+| `stock_movement_costs_insert_rule` | A cost row unless its movement is a `replenishment` or `writeoff` whose `created_xact` is this transaction |
+| `stock_movements_cost_present` (constraint trigger, deferred; `WHEN kind IN ('replenishment','writeoff')`) | A commit of such a movement with no cost row. The `WHEN` matters: `ledger_worker` writes `usage` and cannot read the cost table |
+| `stock_items_cost_present`, `assets_rate_present` (constraint triggers, deferred, on insert) | A commit of a new item with no unit cost, or a new asset with no rate: `priceUsage` would fail an approval |
 | `asset_assignments_enforce_rules`, `asset_maintenance_enforce_rules` | Any change of an ended or completed row, or of an immutable column |
 | `assets_status_pairing` (constraint trigger, deferred; on `assets`, assignments and maintenance) | A commit where `assigned` does not match an open assignment, or `maintenance` an open maintenance row |
 
@@ -369,15 +375,19 @@ No list sorts by a name. Every sort ends with an id. Discontinued, retired, inac
 |---|---|---|
 | Items; items by status | `created_at, stock_item_id` | `stock_items (company_id, created_at, stock_item_id)`; `(company_id, status, created_at, stock_item_id)` |
 | Locations | `created_at, location_id` | `stock_locations (company_id, created_at, location_id)` |
+| Stores of sites | `site_id, location_id` | `stock_locations (company_id, site_id, location_id) WHERE site_id IS NOT NULL` |
 | Levels of an item | `location_id` | the primary key |
 | Levels at a location | `stock_item_id` | `stock_levels (company_id, location_id, stock_item_id)` |
+| Below threshold (levels joined to active items with a threshold) | `location_id, stock_item_id` | `stock_levels (company_id, location_id, stock_item_id)` and the items' primary key |
 | Negative levels | `location_id, stock_item_id` | `stock_levels (company_id, location_id, stock_item_id) WHERE quantity_available < 0` |
 | Movements: all; of an item, a location, a job | `recorded_at, movement_id`, newest first | `stock_movements (company_id, recorded_at, movement_id)` and the same with `stock_item_id`, `location_id` or `job_id` after `company_id` |
 | Cost or rate in force; history | `set_at, seq` | `(company_id, <item or asset id>, set_at, seq)` on each of the three history tables |
 | Assets; assets by status | `created_at, asset_id` | `assets (company_id, created_at, asset_id)`; `(company_id, status, created_at, asset_id)` |
-| Open assignments of a job, worker, site | `asset_id` | `asset_assignments (company_id, job_id, asset_id) WHERE ended_at IS NULL`, and the same for `worker_id` and `site_id` |
+| Open assignments of a job, worker, site | the target id, then `asset_id` | `asset_assignments (company_id, job_id, asset_id) WHERE ended_at IS NULL`, and the same for `worker_id` and `site_id` |
 | Assignment history of an asset | `assigned_at, assignment_id` | `(company_id, asset_id, assigned_at, assignment_id)` |
 | Maintenance and usage of an asset | `started_at, maintenance_id`; `recorded_at, equipment_record_id` | the same columns after `company_id, asset_id` |
+
+`in_use` is computed (§4.9), so no list filters by it: a filter on `assigned` includes it.
 
 `recorded_at` is the time a movement was written, not the order two concurrent movements reached one level. No running balance is shown.
 
@@ -416,13 +426,16 @@ The later erasure command `[OQ2-27]` needs one narrow exception to `stock_moveme
 | Discontinue (one way, own) | Levels may still hold stock | `stock_item_discontinued` | — |
 | Create or edit a location | A site location needs a site that is not archived. A holder is a live `worker` account (own) | `stock_location_created`*, `…_updated`* | — |
 | Move the default depot (CEO, own) | The new one is an active depot | `stock_location_updated`* | — |
+| Reactivate a location | The unique keys of §3.3 are free; the site is not archived; a holder is still a live worker (else cleared in the same command) | `stock_location_updated`* | — |
 | Deactivate a location | Every level is 0 (`409 LOCATION_HOLDS_STOCK`); not the default (`409 DEFAULT_LOCATION`) | `stock_location_updated`* | — |
-| **Replenish** | Item `active`; location active and its site not archived; quantity > 0; unit cost given. With `updateCatalogueCost`, also a cost row | `stock_replenishment_recorded` | `StockReplenishmentRecorded`, `StockLevelUpdated` |
-| **Transfer** | Two different locations; the destination active and its site not archived; any source and any item status, so stock can be cleared out; quantity ≤ the source level | `stock_transfer_recorded` (one, naming both rows) | `StockLevelUpdated` ×2 |
+| **Replenish** | Item `active`; location active and its site not archived (but see *Clearing a negative level*); quantity > 0; unit cost given. With `updateCatalogueCost`, also a cost row | `stock_replenishment_recorded` | `StockReplenishmentRecorded`, `StockLevelUpdated` |
+| **Transfer** | Two different locations; the destination active and its site not archived (but see *Clearing a negative level*); any source and any item status, so stock can be cleared out; quantity ≤ the source level | `stock_transfer_recorded` (one, naming both rows) | `StockLevelUpdated` ×2 |
 | **Write off** | CEO only; a reason; any item and location status; quantity ≤ the level | `stock_writeoff_approved` | `StockWriteOffApproved`, `StockLevelUpdated` |
 | **Usage** | Only the subscriber of §4.7 | none here (Phase 5's `inventory_mutation_created`) | `StockLevelUpdated` |
 
 `*` = a proposed type (OQ4a-04).
+
+**Clearing a negative level** (own). A replenishment, or a transfer in, is allowed **whatever the status of the item, the location or the site**, if the level there is below 0 and stays at or below 0 afterwards. Late usage can take a discontinued item or a closed store below zero, and this is the way back, so that a van can always be deactivated. The level is read under its lock.
 
 A transfer or write-off of more than the level is `409 INSUFFICIENT_STOCK` (own). These are typed by a person who can first record the missing receipt. An approved usage is never refused (§4.4).
 
@@ -453,7 +466,7 @@ One domain file, `domain/access-policy.ts`, holds these rules. Every command nee
 | Change with financial meaning | Whose approval |
 |---|---|
 | Stock or equipment used on a job | The report's approval (Phase 4). Phase 5 creates the records |
-| Write-off | The CEO. Recording it is the approval; there is no request step (STOCK) |
+| Write-off | The CEO. Recording it is the approval (STOCK). That there is no request step is own |
 | Replenishment, transfer | None (STOCK). Audited |
 | Unit cost, rate | None. Audited. It prices only what is approved afterwards |
 
@@ -487,7 +500,9 @@ One function, used for the reviewer's suggestion and for pricing. The first that
 
 There is always a step 4: the first depot becomes the default; no item can be created before a depot exists; the default cannot be deactivated or cleared without naming another. So a wrong count or a missing van never fails an approval.
 
-Limits. The levels and the van holder are those at approval, not at the visit. Usage approved a moment ago may not be applied yet. The reviewer may override.
+**The first depot.** The command inserts it as default with `ON CONFLICT DO NOTHING`. Two people doing this at once: the second inserts nothing, reads by its own id (a repeat), and otherwise inserts again as not default. To move the default, clear the old one first and then set the new: the partial unique index is checked at once.
+
+Limits. The levels and the van holder are those at approval, not at the visit, so **the location used may differ from the one the reviewer was shown.** A screen that wants it fixed sends it as the override. Usage approved a moment ago may not be applied yet. The reviewer may override.
 
 ### 4.6 Public surface and ports
 
@@ -599,7 +614,17 @@ Nothing here blocks a job or a site, and nothing is returned or moved automatica
 | A worker is deactivated or changes role | Their equipment is listed as `holder_inactive`; CEO or PM returns it. Their late reports are still accepted by Phase 4 |
 | An item is discontinued, an asset retired | Waiting reports are still approved and priced |
 
-**One "needs attention" list** shows `job_over`, `holder_inactive`, `site_archived`, `negative` and `below_threshold`, each a set query.
+**"Needs attention"** is one screen made of separate lists, each paged on its own:
+
+| List | How it is read | Sort key and cursor |
+|---|---|---|
+| `negative`, `below_threshold` | One query in this schema | `location_id, stock_item_id` |
+| `job_over` | Open job assignments in batches of 200; `getJobContexts`; keep `closed` and `cancelled` | `job_id, asset_id` |
+| `holder_inactive` | Open worker assignments in batches; `getUserContexts`; keep the deactivated and non-workers | `worker_id, asset_id` |
+| `site_archived`, equipment | Open site assignments in batches; `getSiteContexts` | `site_id, asset_id` |
+| `site_archived`, stores | Site locations with a level that is not 0, in batches; `getSiteContexts` | `site_id, location_id` |
+
+The status that decides lives in another module, so SQL here cannot page it. A page reads batches until it is full or the rows end; the cursor is the last row examined. The work is bounded by the number of open assignments and site stores. §3.12 has the indexes.
 
 ### 4.11 Who sees what; workers see no money
 
@@ -628,11 +653,13 @@ After every level of Phases 3 and 4 (and Phase 5's records): **10 asset `NKU` �
 
 | Path | Locks after the acting user |
 |---|---|
-| Assign, move | site `S` or job `S`, asset `NKU` |
-| Maintenance, retire, end, asset edit, rate | asset `NKU` |
-| Item edit, cost, discontinue | item `NKU` |
-| Create or edit a location; deactivate; move the default | site `S` if a site store; location `NKU` (both defaults, ascending) |
-| Replenish, transfer, write off | site `S` for a site store; item `S`; locations `S`; then, to check a quantity, both levels `NKU` |
+| Assign, move to a job or site | site `S` or job `S`, asset `NKU` |
+| Assign, move to a worker | asset `NKU` |
+| Start or complete maintenance, retire, end, asset edit, rate, purchase cost | asset `NKU` |
+| Item edit, threshold, cost, discontinue | item `NKU` |
+| Create an item or asset | none |
+| Create or edit a location; deactivate; reactivate; move the default | site `S` if a site store; location `NKU` (both defaults, ascending) |
+| Replenish, transfer, write off | site `S` for a site store; item `S`, **or `NKU` from the start for a replenishment with `updateCatalogueCost`**; locations `S`; then the level or both levels `NKU`, to check quantity and status rules |
 | Usage subscriber | only the level row, through the trigger |
 | `priceUsage`, the port | none |
 
@@ -642,6 +669,7 @@ After every level of Phases 3 and 4 (and Phase 5's records): **10 asset `NKU` �
 | Deactivate a location / a transfer into it | Location lock: one is refused |
 | Deactivate / usage arriving | Not locked against. The level of an inactive location may move; it is listed |
 | Discontinue / replenish | Item lock |
+| Two cost changes, or a cost change and a replenishment that updates the cost | Item `NKU`: the second sees the first |
 | Write off / usage | Level row: whichever is second applies to the new figure; usage may take it below zero |
 | Assign / retire or maintenance | Asset lock |
 | Assign / close the job | Job lock: refused, or the asset is then listed `job_over` |
@@ -710,8 +738,8 @@ Sections 5 to 11 (use cases, API, events, audit detail, gate tests, prototype di
 | OQ4a-14 | Subscriber built but off until Phase 5 | Yes (§4.7) |
 | OQ4a-15 | May a discontinued item come back? | No. A new item |
 | OQ4a-16 | Maintenance ends the assignment | Yes |
-| OQ4a-17 | Four new functions from Phase 3 (§1.5) | Add them to Phase 3 |
-| OQ4a-18 | Four changes to Phase 4 (§1.5) | Make them when OQ4a-02 is answered |
+| OQ4a-17 | Four new functions from Phase 3 and one from Phase 2 (§1.5) | Add them |
+| OQ4a-18 | Four changes to Phase 4 (§1.5) | The port methods and the location override are needed whatever the owner says: make them now. The acceptance rule and the status flags follow OQ4a-02 |
 | OQ4a-19 | Stock effect of a void or adjustment (C4a-20) | Phase 5 specifies it. It will need a movement kind, and may need the owner |
 
 ### The owner's questions in plain words
