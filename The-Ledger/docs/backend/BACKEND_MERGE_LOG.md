@@ -34,7 +34,8 @@ Only the PM edits this file.
 | phase-0-role-check | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-role-check | Merged | 1e59503 |
 | phase-2-spec | 2 Identity | backend-architect | agent/backend-architect/phase-2-spec | Merged | f0e402c |
 | phase-2-amendments | 2 Identity | backend-architect | agent/backend-architect/phase-2-amendments | Reviews complete; unmerged until the owner approves Phase 2 | — |
-| phase-3-spec | 3 Operational | backend-architect (new instance) | agent/backend-architect/phase-3-spec | In progress | — |
+| phase-3-spec | 3 Operational | backend-architect (new instance) | agent/backend-architect/phase-3-spec | Merged | 8fee9a3 |
+| phase-4-spec | 4 Review Centre | backend-architect (new instance) | agent/backend-architect/phase-4-spec | In progress | — |
 | phase-1-policy | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-policy | Merged | f1371ee (in job A) |
 | phase-1-stub | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-stub | Merged | f1371ee (in job A) |
 | phase-1-platform | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-platform | Merged | f1371ee |
@@ -307,9 +308,15 @@ Review rounds
 |---|---|---|---|---|
 | 1 | Correctness (PM) | The agent reported seven gaps between the merged code and Phase 2 §11. PM decisions: the module tests that replace four gate cases land in T1, **before** H3 removes the gate copies; the `planPorts` exception names one token only; `PublicRoute` declares an `origin` rule that the platform enforces, and an `/auth` route without one is refused at start-up; the system context is `platform.userAuthority`; a `lockAndConfirm` refusal poisons the unit; the reason why no lock cycle arises is corrected (foreign keys take `FOR KEY SHARE`). The build-order corrections go into a Phase 2 v0.6.1 draft; no owner question changes | 6593956 and a260821 (v0.6.1 draft). The agent also found that T2's key would break three gate calls before H3 removes them | Accepted |
 | 2 | Security and doctrine (independent Sonnet reviewer, on a260821) | No blocker, 4 should fix, 6 minor: I9 breaks a test that pins the module registry; `deps.auth` contexts have no end and no request id; the unit with no company lacks four of `run()`'s protections; the refusal is not tested where it is built. All ten accepted. PM adds `getDisplayNames` for Phase 3 | 88a545f; the agent put PS-10's refusals in a fixed order, so that a missing user stays `401` | Accepted |
-| 3 | Efficiency, wording and the effects of round 2 (independent Sonnet reviewer, on 88a545f), and G1-03 (found by the Phase 3 architect) | 1 major (P5 breaks the platform's own tests, repaired only at P6), 16 minor; G1-03 pins the whole migration list. Cost: one more unit, four round trips, on every signed-in request; accepted | 9847e56. A search for every other pinned list found eight more test files; each now has a commit | Accepted. PM decisions: standard input through a helper in `platform/config/`; at P5 the active-company case of `entry-points.db.test.ts` is **not dropped**: it asserts that the request is refused (`500`, then `401` from I9) until P6 restores the `200`. That one line is written when the branch is merged |
+| 3 | Efficiency, wording and the effects of round 2 (independent Sonnet reviewer, on 88a545f), and G1-03 (found by the Phase 3 architect) | 1 major (P5 breaks the platform's own tests, repaired only at P6), 16 minor; G1-03 pins the whole migration list. Cost: one more unit, four round trips, on every signed-in request; accepted | 9847e56. A search for every other pinned list found eight more test files; each now has a commit | Accepted. PM decisions: standard input through a helper in `platform/config/`; at P5 the active-company case of `entry-points.db.test.ts` is **not dropped**: it asserts that the request is refused (`500`, then `401` from I9) until P6 restores the `200`. Written in b967140, with `listActiveUsers(uow, { roles, afterUserId, limit })` for Phase 3's lists of workers and managers (gate row G2-150); the PM read it and accepts it |
 
-### phase-3-spec — backend-architect — In review
+### phase-4-spec — backend-architect — In progress
+
+Phase: 4 Review Centre Module — specification, written while Phases 2 and 3 wait for the owner
+Branch: agent/backend-architect/phase-4-spec   (from backend, after the Phase 3 merge)
+Briefed December 25, 2026: sections 1 to 4 first, then review. The input includes the obligations that Phase 3 leaves to Phase 4 (Phase 3 §1.5).
+
+### phase-3-spec — backend-architect — Merged as a draft
 
 Phase: 3 Operational Module — specification, written while Phase 2 waits for the owner (the owner asked on December 25, 2026 to move straight on)
 Branch: agent/backend-architect/phase-3-spec   (from backend @ 2e6a508)
@@ -320,6 +327,13 @@ Commits checked
 |---|---|---|---|---|
 | 1 | ba59264, 2c4958c, cc24d23, cbb25af | Phase 3 spec sections 1 to 4, and two fixes | Accepted, continue | PM read all of it. PM decisions: the PM questions OQ3-07 to OQ3-31 and OQ3-33 as recommended (OQ3-29 is answered in Phase 2); OQ3-32 (which rate prices a late shift) goes to the owner. D-06's technical wording recorded in BACKEND_OPEN_DECISIONS. Added: a PM may approve hours or a price they set themselves (an obligation of Phase 4); how a repeated create is recognised |
 | 2 | 09e703d … cf9dc56 | Phase 3 spec v0.2: sections 5 to 12 | Job finished, review rounds start | PM decisions: the repeat rule (§4.11), `createOperationalModule` with `exposeClosurePort`, the `/workers/me` routes, the 62-day limit, `ShiftEnded` without `ShiftStarted` for a completed record, and C3-13 (the reason for cancelling an active job stays in the audit entry, as JOB_DOMAIN requires) as proposed. Eight questions for the owner |
+
+Review rounds
+| Round | Focus | Findings sent | Agent answer | Result |
+|---|---|---|---|---|
+| 1 | Correctness (independent Sonnet reviewer, on cf9dc56) | 1 blocker (two different answers for a worker's late shift), 8 major, 9 minor. Locks, closure and events found sound. PM decisions: one rule for the assignment a shift belongs to, without a time allowance; clashes are worker-and-job pairs; the creating PM may name another PM | 384a6fa, b951a24 (v0.3) | Accepted, with the agent's six readings |
+| 2 | Security and doctrine (independent Sonnet reviewer, on b951a24) | 1 blocker (a PM could take over any client by adding a site to it), 6 should fix, 7 minor. Tenant isolation, the path to `closed` and worker invisibility of money found sound. PM decisions: a PM adds sites only for clients in their change scope; a PM sees no base rates; nobody acts on their own pay, a CEO included; exact insert columns | 92ce7ed, 206bf73, a967c49 (v0.4) | Accepted. Follow-up: UC3-14 joins the own-pay refusal |
+| 3 | Efficiency, wording and the effects of round 2 (independent Sonnet reviewer, on a967c49) | 9 major, 14 minor: lists by role that Identity did not export, missing indexes, no sort keys, refusal codes, an owner's table without the alternatives | 35d76f8, 0a9d0ae (v0.5) | Accepted — job complete, merged as a draft in 8fee9a3. **Waiting for the owner's eight answers and approval; no Phase 3 code before Phase 2 is built and both are approved** |
 
 ### phase-2-spec — backend-architect — Merged
 
