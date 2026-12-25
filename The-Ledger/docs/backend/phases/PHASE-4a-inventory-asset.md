@@ -1,6 +1,6 @@
 # PHASE 4a — INVENTORY & ASSET MODULE
 
-Version: DRAFT v0.6 — v0.5 after three review rounds, plus stock corrections (§4.16), which Phase 5 builds
+Version: DRAFT v0.6.1 — v0.5 after three review rounds, plus stock corrections (§4.16), which Phase 5 builds
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
@@ -727,7 +727,7 @@ Invariant 24 (demo data stays apart): every row and reference carries `company_i
 | Added to | Addition |
 |---|---|
 | `stock_movements` | Kind `correction`: `quantity` not 0, either sign; `job_id`, `worker_id`, `submission_id` set; `recorded_by`, `note`, `source_mutation_id`, `transfer_id` null. Column `source_correction_id uuid`, set exactly for `correction`, unique per company, with Phase 5's key to `correction_records` |
-| Checks | `_kind_check`, `_sign_check`, `_usage_check` widened; `stock_movements_correction_key` |
+| Checks | `_kind_check`, `_sign_check`, `_usage_check` widened; `_note_check` widened to refuse a `note` on a correction, as on usage; new `stock_movements_correction_check` (`source_correction_id` set exactly for `correction`); unique `stock_movements_correction_key` |
 | Grants | `ledger_worker` inserts `source_correction_id` too; `ledger_app` does not |
 
 **Subscriber `inventory.applyStockCorrection`**, on `VoidRecordCreated` and `AdjustmentRecordCreated`, under `consumeUsage`, with `tenantStatusPolicy: 'any'`. The payload is strict: `correctionId, recordId, recordType, jobId, workerId, submissionId, stock`, where `stock` is `null` or `{ stockItemId, locationId, quantity }`, `quantity` being the **signed change to the count**: not 0, at most 3 decimals, within `numeric(12,3)` either way. `null` does nothing. Otherwise the steps of §4.7, with `source_correction_id = correctionId` and the quantity **as sent**; `movement_id` is made by the server. Same content means item, location, quantity, job, worker and submission. **No business refusal.** Events have no order; a correction applied before its usage gives the same sum.
@@ -1168,10 +1168,12 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 
 ### 9.9 Rows for Phase 5 part 5.4 (not in 4a's gate)
 
+G4a-73 and 75 to 78 seed their correction records (and usage records) with the shared helper of Phase 5 §9.1: the keys refuse an invented id. The unknown id of G4a-78 is the one exception.
+
 | ID | Attack | Expected |
 |---|---|---|
 | G4a-73 | After an applied usage: adjust down, adjust up, void, adjust after the void; the real worker | The level follows each signed change and equals the sum of movements; as `ledger_worker`; `StockLevelUpdated` |
-| G4a-74 | A cost-only adjustment; a correction of a timesheet (`stock: null`) | No movement, no event |
+| G4a-74 | A cost-only adjustment; a correction of a timesheet (`stock: null`) | No movement and no `StockLevelUpdated` |
 | G4a-75 | Redeliver; two workers at once; the same id with another quantity; an extra field, quantity 0, 4 decimals, B's location | Applied once; dead letter for each of the rest; level unchanged |
 | G4a-76 | A correction delivered before its usage; on an inactive location, a discontinued item, a suspended company | All apply; the same sum |
 | G4a-77 | Corrections that take the level through the threshold and below 0; one that puts it back above | `below_threshold`; `negative`; no alert |
@@ -1273,7 +1275,7 @@ The factory `createReviewCentreModule({ usageCatalogue })` still switches the re
 
 ### 11.4 The correction movement: Phase 5 part 5.4
 
-Part 5.4's `backend-module-engineer` job builds §4.16; for this it may change `server/modules/inventory/**` and add **one new** migration, `migrations/NNNN_inventory_correction.sql` (the column also in `server/modules/inventory/infrastructure/schema.ts`). No earlier migration is edited. The column, its grant, checks and key arrive together. Its gate job also changes this phase's tests, or they fail: the pinned columns, grants and constraints (G4a-01, 02, 05); the test-owned module of §9.1, which must register the two correction events, else start-up refuses; G4a-59, once part 5.2 sets `consumeUsage`.
+Part 5.4's `backend-module-engineer` job builds §4.16; for this it may change `server/modules/inventory/**` and add **one new** migration, `migrations/NNNN_inventory_correction.sql` (the column also in `server/modules/inventory/infrastructure/schema.ts`). No earlier migration is edited. The column, its grant, checks and key arrive together. Phase 5 §11.2 lists the changes this phase's tests need and which job (T0 or T1) makes each before the commit that would break them.
 
 ---
 
