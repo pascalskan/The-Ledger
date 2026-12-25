@@ -184,3 +184,9 @@ export async function withProcessEnv<T>(vars: Record<string, string | undefined>
 export function processEnvSnapshot(): Record<string, string> {
   return Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined));
 }
+
+/** What the operating system and Node need in a child process's environment; nothing secret (spec 5.4's system names). */
+export function systemEnv(): Record<string, string> {
+  const names = ['PATH', 'Path', 'HOME', 'USERPROFILE', 'TZ', 'TMPDIR', 'TEMP', 'TMP', 'SystemRoot', 'LANG', 'LC_ALL'];
+  return Object.fromEntries(names.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]!]])));
+}

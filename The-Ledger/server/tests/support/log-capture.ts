@@ -33,6 +33,25 @@ export interface LogCapture {
 /** Every capture created since the last sweep, so the harness can check them all for real secrets when it closes. */
 export const createdCaptures: LogCapture[] = [];
 
+/**
+ * Strings no captured line may hold: markers, company names, contact details, tokens (spec 9.1, G1-70). Checked,
+ * with the real secrets, when a harness closes. Vitest isolates files, so a registration stays in its file.
+ */
+const forbidden = new Set<string>();
+
+export function forbidInLogs(...values: readonly string[]): void {
+  for (const value of values) {
+    if (value.length < 6) throw new Error('gate: a forbidden log string needs at least 6 characters, or it matches by accident');
+    forbidden.add(value);
+  }
+}
+
+/** The number of captured lines holding a forbidden string. A count only, like `countSecretLines`. */
+export function countForbiddenLines(captures: readonly LogCapture[]): number {
+  const needles = [...forbidden];
+  return captures.reduce((n, capture) => n + capture.everything().filter((line) => needles.some((s) => line.includes(s))).length, 0);
+}
+
 export function createLogCapture(): LogCapture {
   const store: string[] = [];
   const ever: string[] = []; // never cleared

@@ -634,6 +634,12 @@ const SOURCE_FILE = /\.(?:[cm]?tsx?)(?:\.fixture)?$/;
  * `server/public` (build output) are skipped; a fixture root has neither.
  */
 export function scanBoundaries(appRoot: string = defaultAppRoot(), options: ScanOptions = {}): ScanResult {
+  const { sources, migrations } = readBoundaryInputs(appRoot);
+  return analyseSources(sources, migrations, options);
+}
+
+/** The source and migration files `scanBoundaries` reads (the Phase 1 rules analyse the same ones). */
+export function readBoundaryInputs(appRoot: string = defaultAppRoot()): { sources: SourceInput[]; migrations: SourceInput[] } {
   const root = resolve(appRoot);
   const skip = (rel: string): boolean =>
     rel === 'node_modules' || rel.endsWith('/node_modules') || rel === FIXTURES_RELATIVE_ROOT || rel === 'server/public';
@@ -650,5 +656,5 @@ export function scanBoundaries(appRoot: string = defaultAppRoot(), options: Scan
     .filter((f) => f.rel.endsWith('.sql'))
     .map((f) => ({ path: f.rel, text: readFileSync(f.abs, 'utf8') }));
 
-  return analyseSources(sources, migrations, options);
+  return { sources, migrations };
 }
