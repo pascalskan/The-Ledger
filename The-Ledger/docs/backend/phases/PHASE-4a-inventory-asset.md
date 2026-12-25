@@ -391,11 +391,13 @@ No list sorts by a name. Every sort ends with an id. Discontinued, retired, inac
 | Recent unit cost changes; recent rate changes (company) | `set_at`, then the row's id, newest first | `stock_item_costs (company_id, set_at, cost_id)`; `asset_rates (company_id, set_at, rate_id)` |
 | Stores with stock at a site (archived-site list) | `site_id, location_id` | the site-stores index above and `stock_levels (company_id, location_id, stock_item_id)` |
 | Assets; assets by status | `created_at, asset_id` | `assets (company_id, created_at, asset_id)`; `(company_id, status, created_at, asset_id)` |
-| Open assignments of a job, worker, site | the target id, then `asset_id` | `asset_assignments (company_id, job_id, asset_id) WHERE ended_at IS NULL`, and the same for `worker_id` and `site_id` |
+| Open assignments of a job, worker, site; the asset list filtered by one of them | the target id, then `asset_id` | `asset_assignments (company_id, job_id, asset_id) WHERE ended_at IS NULL`, and the same for `worker_id` and `site_id` |
 | Assignment history of an asset | `assigned_at, assignment_id` | `(company_id, asset_id, assigned_at, assignment_id)` |
 | Maintenance and usage of an asset | `started_at, maintenance_id`; `recorded_at, equipment_record_id` | the same columns after `company_id, asset_id` |
 
 `in_use` is computed (§4.9), so no list filters by it: a filter on `assigned` includes it.
+
+**Filters with no index of their own** (locations `type` and `status`; movements `kind`; assets `status` beside a target) are applied while reading the list's index. Movements take one of `itemId`, `locationId`, `jobId` from an index and apply the others the same way. The asset list takes at most one of `jobId`, `workerId`, `siteId` (more is `400`) and is then ordered by `asset_id`. Its `status` is one of the four stored values.
 
 `recorded_at` is the time a movement was written, not the order two concurrent movements reached one level. No running balance is shown.
 
@@ -468,6 +470,8 @@ One domain file, `domain/access-policy.ts`, holds these rules. Every command nee
 | Retire | Yes | **No** (ASSET) | — |
 
 **A PM's site stores:** created or changed only for a site whose assigned PM they are `[OQ3-01]`. Depots and vans: any PM.
+
+**Maintenance ends any assignment** (own, OQ4a-24). A PM who may start maintenance may thereby end an assignment they could not end or move, on another PM's job too: broken equipment is taken out of use by whoever learns of it. It is audited, with who did it.
 
 **A PM's assignments:** to a job they manage (`isJobManager`); to any live worker; to a site whose assigned PM they are. They end or move an assignment only if they could make it. An assignment whose job is over may be ended by the PM of that job, or replaced by any PM (§4.8). Refusal: `403 NOT_YOUR_ASSIGNMENT`.
 
@@ -608,7 +612,7 @@ An asset held by a worker is available on all that worker's jobs; an asset stati
 
 - **Shift events late, twice, out of order or never have no effect:** nothing is stored and no event is consumed (C4a-10).
 - A start still on an offline phone: the asset shows `assigned`. An end still on the phone: it shows `in_use` until the end arrives. A completed record sent at once never shows it.
-- **A PM sees `in_use`, never where.** A worker-held asset may be `in_use` because of a shift on another PM's job. No response, a list's or a command's, carries a shift id, or the job or site of that shift. That the holder is working is visible; accepted, as the clash dates of OQ3-19 are.
+- **A PM sees `in_use`, never where.** A worker-held asset may be `in_use` because of a shift on another PM's job. No response about a worker-held asset, a list's or a command's, carries the shift's id, job or site. That the holder is working is visible; accepted, as the clash dates of OQ3-19 are.
 - **`in_use` blocks nothing** (C4a-11): not a return, a move, maintenance or retirement. Otherwise a lost phone would lock equipment, and freeing it by closing the shift for the worker would refuse the hours the phone still holds (Phase 3, `SHIFT_ALREADY_ENDED`). The answer to such a command says that a shift is open.
 - No audit entry records `in_use`: nobody did anything.
 
@@ -671,8 +675,7 @@ After every level of Phases 3 and 4 (and Phase 5's records): **10 asset `NKU` �
 
 | Path | Locks after the acting user |
 |---|---|
-| Assign, move to a job or site | site `S` or job `S`, asset `NKU` |
-| Assign, move to a worker | asset `NKU` |
+| Assign or move | for the new target and, with `replaces`, the replaced one: sites `S` ascending, then jobs `S` ascending; then asset `NKU`. A worker target takes no lock. A row's target never changes, so it is read before the locks; that it is still open is checked after the asset lock |
 | Start or complete maintenance, retire, asset edit, rate, purchase cost | asset `NKU` |
 | Item edit, threshold, cost, discontinue | item `NKU` |
 | Create an item or asset | none |
@@ -768,7 +771,7 @@ A PM may move stock into or out of any site store: the PM scope of §4.3 covers 
 | UC4a-15 | SetAssetRate | CEO | the model and rate in force: nothing; not retired | rate row |
 | UC4a-16 | SetPurchaseCost | CEO | in force: nothing; not retired | purchase cost row |
 | UC4a-17 | AssignAsset, or move with `replaces` | CEO, PM | target exists and is in the actor's scope (`404 TARGET_NOT_FOUND`); repeat; asset not retired or in maintenance (`422 ASSET_RETIRED`, `ASSET_IN_MAINTENANCE`); target open (`422 JOB_NOT_OPEN`, `HOLDER_NOT_ALLOWED`, `SITE_ARCHIVED`). With `replaces`: that row is the open one (`409 ASSIGNMENT_CHANGED`) and the actor may end it (`403 NOT_YOUR_ASSIGNMENT`). Without: §4.8's table | assignment (and the ended one), status |
-| UC4a-18 | EndAssignment | CEO, PM | the assignment exists; already ended: answer; the actor may end it (`403 NOT_YOUR_ASSIGNMENT`, §4.3) | assignment, status `available` |
+| UC4a-18 | EndAssignment | CEO, PM | the assignment exists; the actor may end it (`403 NOT_YOUR_ASSIGNMENT`, §4.3); already ended: answer | assignment, status `available` |
 | UC4a-19 | StartMaintenance | CEO, PM | repeat; not retired; not already in maintenance by another record (`409 ALREADY_IN_MAINTENANCE`) | maintenance, status; any open assignment ended |
 | UC4a-20 | CompleteMaintenance | CEO, PM | the record is this asset's (`404`); completed: answer | record, status |
 | UC4a-21 | RetireAsset | CEO | already retired: answer; no open assignment (`409 ASSIGNMENT_OPEN`) | open maintenance completed; status |
@@ -1035,13 +1038,13 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 
 | ID | Attack | Expected |
 |---|---|---|
-| G4a-28 | A PM creates, edits, re-rates, retires; the CEO re-rates twice with one value; as owner an asset with no rate | `403`; one row; refused at commit |
+| G4a-28 | A PM creates, edits, re-rates, sets a purchase cost, retires; the CEO edits, re-rates twice with one value and sets a purchase cost twice; as owner an asset with no rate | `403`; the edit saved, one row each; refused at commit |
 | G4a-29 | Assign one free asset to J1 and J2 at once, both orders; the same target twice (Inv 20) | One `201`, one `409`; `200` |
 | G4a-30 | As owner insert a second open assignment | `asset_assignments_open_key` |
 | G4a-31 | Move with `replaces`; with a `replaces` already ended; assign over a closed job's assignment; over an open job's without `replaces` | Moved; `409 ASSIGNMENT_CHANGED`; old ended `job_over`; `409` |
-| G4a-32 | P1 assigns to J2, to S2; ends or moves P2's job assignment; assigns to any worker; replaces P2's finished job's | `404`; `403`; `201`; `201` |
+| G4a-32 | P1 assigns to J2, to S2; ends or moves P2's job assignment, open or already ended; assigns to any worker; replaces P2's finished job's | `404`; `403`; `201`; `201` |
 | G4a-33 | Assign to a draft, pending-closure, closed, cancelled job, a deactivated user, a PM, an archived site; assign against closing the job (L) | Draft accepted, the rest refused; refused, or listed `job_over` |
-| G4a-34 | Maintenance on an assigned asset; assign during it; start twice; complete twice | Assignment ended `maintenance`; `422`; `409` or `200`; `200` |
+| G4a-34 | Maintenance on an assigned asset, one of them P1's on P2's job; assign during it; start twice; complete twice | Assignment ended `maintenance`, P1 in the audit; `422`; `409` or `200`; `200` |
 | G4a-35 | Retire assigned; retire in maintenance; every command on a retired asset; `UPDATE` it as owner (Inv 32) | `409 ASSIGNMENT_OPEN`; record completed; refused; trigger |
 | G4a-36 | As owner: `assigned` with no open row, `available` with one, `maintenance` with no record | Refused at commit |
 | G4a-37 | Start and end shifts on a job-held and a worker-held asset; a completed record; a shift never ended; return, move, maintain, retire while `in_use`; a site-held asset during a shift | `in_use` and back; all succeed, `shiftOpen` true; site asset stays `assigned` |
@@ -1260,6 +1263,7 @@ The PM accepted the recommendations for OQ4a-05 to 19.
 | OQ4a-21 | "Recent price and rate changes": one list or two? | Two (unit costs; rates), each with one index. Purchase costs price nothing and are left out |
 | OQ4a-22 | `listJobIdsBySite` is given and not used | Phase 3 may drop it, unless another phase wants it |
 | OQ4a-23 | A PM may move stock into and out of any site store, but creates stores only for their own sites | Yes: STOCK lets a PM transfer; the site rule is OQ3-01's |
+| OQ4a-24 | Starting maintenance ends an assignment the PM could not end (§4.3) | Allow: ASSET lets a PM record maintenance of any equipment |
 
 ### The owner's questions in plain words
 
