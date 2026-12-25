@@ -1177,7 +1177,7 @@ Rows that list "every column", "every route" or "every type" grow with each gate
 | OQ3-03 | Who may set and see what a worker is paid per hour? | The CEO sets the normal rate. A project manager may set a special rate on their own jobs and sees rates only for people on those jobs. Workers never see any. |
 | OQ3-04 | A worker's phone had no signal and their hours arrive after the job was closed or cancelled. Accept them? | No. A finished job stays finished; the phone keeps the record and tells the worker to speak to their manager, who settles the pay outside the system. |
 | OQ3-05 | Who may add, change and switch off clients? | The CEO and project managers add and change them; only the CEO switches one off. A switched-off client gets no new work, and current work carries on. |
-| OQ3-06 | If a person asks to have their details removed, can we do it? | Yes. The permanent record notes that a detail changed but never copies the detail, so it can later be overwritten. |
+| OQ3-06 | If a person asks to have their details removed, can we do it? | Yes. The permanent record notes that a detail changed but never copies the detail, so it can later be overwritten. One exception, which your documents require: the reason for cancelling a job already under way is kept in the record for good, so it should not name people. |
 | OQ3-32 | A shift arrives late and the worker's rate has changed since. Which rate pays it? | The rate on the day the shift ended, so nobody's pay depends on their phone signal. |
 | OQ3-34 | Should a worker see the job's description as well as its title, address and entry instructions? | Not for now, because your documents list only those. It is easy to add, and the work may be harder to do without it. |
 
