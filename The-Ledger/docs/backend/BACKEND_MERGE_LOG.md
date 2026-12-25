@@ -281,7 +281,7 @@ Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
 | 1 | 3fd9f60 | platform: refuse a runtime role that owns any application object | Accepted | Round 1. The old check let a role own `public`, any module schema, `intelligence.event_log` or the function behind the immutability triggers. Run by the PM with phase-1-tenant (8a018ef), job C and phase-1-gate: check, unit 1099, db 673, gate 827 passed and 1 failed (G1-24). Rounds 2 and 3 asked for: types and domains, the database itself, a simpler way to carry the kind to the log. The §3.5 wording goes to the architect. **Before deploying to Replit:** run the ownership query from the agent's report there; a runtime role that owns anything would stop the process |
-| 2 | 57c77db | platform: the role check covers types and the database itself | Accepted — job complete | Rounds 2 and 3. Types and domains now count; owning the database was already refused by the membership rule, and is now tested; the kind travels on `RuntimeRoleError`. Merged as 1e59503. Run by the PM on `backend` after the merge: check clean, unit 877, db 292 (1 skipped on Windows), gate 436. Also with phase-1-tenant, job C and phase-1-gate: unit 1100, db 681, gate 827 passed and 1 failed (G1-24). Still to do: the §3.5 wording in the Phase 0 spec (architect, after review round 1 of phase-2-spec) |
+| 2 | 57c77db | platform: the role check covers types and the database itself | Accepted — job complete | Rounds 2 and 3. Types and domains now count; owning the database was already refused by the membership rule, and is now tested; the kind travels on `RuntimeRoleError`. Merged as 1e59503. Run by the PM on `backend` after the merge: check clean, unit 877, db 292 (1 skipped on Windows), gate 436. Also with phase-1-tenant, job C and phase-1-gate: unit 1100, db 681, gate 827 passed and 1 failed (G1-24). The §3.5 wording is in the Phase 0 spec v0.7.3 (architect, 8fc47a9, branch agent/backend-architect/phase-0-amend-role-check, read by the PM and merged as 7c6f7ae) |
 
 ### phase-2-spec — backend-architect — Open
 
@@ -295,12 +295,13 @@ Commits checked
 | 2 | 987bf2d | docs(backend): Phase 2 spec v0.2 - use cases, API, events, audit; PM review points 1-9 | Accepted, continue (with five notes for commit 3) | PM decisions: OQ2-28 to OQ2-35 as recommended. For the owner: the retention and erasure policy (OQ2-27). Notes: a deadlock between two CEOs revoking each other's sessions; 429 instead of a silent 202 for a repeated invitation; the e-mail sent inside an open transaction; overlapping attempts; upgrading Phase 1 companies. `bcryptjs` is still to be measured (PA2-07) |
 | 3 | 8060133, bed2cfd | docs(backend): Phase 2 spec v0.3 - gate tests, prototype differences, commit plan | Accepted — job complete, review rounds start | The five notes are answered; PM decisions: OQ2-36 to OQ2-38 as recommended. `idle_in_transaction_session_timeout` is 0 on the local mirror (checked by the PM); Replit still to check |
 
-PM to do before Phase 2 is built: the owner's approval, `bcryptjs` included (it is a download); the Phase 1 specification amendment (§1.5); on Replit, the hidden-typing check (§5.8), the timeout above and the new variable `APP_ORIGIN`.
+PM to do before Phase 2 is built: the owner's approval, `bcryptjs` included (it is a download); the Phase 0 and Phase 1 specification amendments (§1.5); on Replit, the hidden-typing check (§5.8), the timeout above and the new variable `APP_ORIGIN`.
 
 Review rounds
 | Round | Focus | Findings sent | Agent answer | Result |
 |---|---|---|---|---|
-| 1 | Correctness (independent Sonnet reviewer) | 5 blockers, 6 major, a group of minors: port wiring between steps 2 and 9, a tenant test without `sid`, gate G1-24, `drizzle.config.ts`, e-mail as a port; most in the commit plan. Data model, grants and lock order found sound. PM decisions: an optional state for `userAuthority` until P6; e-mail as a `ModuleDeps` member; `lockAndConfirm` throws `ForbiddenError` | Sent, in progress (v0.4) | — |
+| 1 | Correctness (independent Sonnet reviewer) | 5 blockers, 6 major, a group of minors: port wiring between steps 2 and 9, a tenant test without `sid`, gate G1-24, `drizzle.config.ts`, e-mail as a port; most in the commit plan. Data model, grants and lock order found sound. PM decisions: an optional state for `userAuthority` until P6; e-mail as a `ModuleDeps` member; `lockAndConfirm` throws `ForbiddenError` | All answered in dd728a4 and b551d6f (v0.4); one disagreement, on the grant for `company_guards`, accepted | Accepted. PM decisions: OQ2-39 as recommended; G2-68 is a module test, because a gate file cannot import a module's internals |
+| 2 | Security and doctrine (independent Sonnet reviewer) | In progress | — | — |
 
 ### phase-1-gate — backend-test-engineer — Open
 
