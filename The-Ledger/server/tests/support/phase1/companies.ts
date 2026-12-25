@@ -7,9 +7,8 @@ import { randomUUID } from 'node:crypto';
 import { seedCompany } from '../companies.ts';
 import type { Harness } from '../harness.ts';
 
-export interface FreshCompanyOptions {
+interface FreshCompanyOptions {
   readonly status?: 'active' | 'suspended' | 'terminated';
-  readonly isDemo?: boolean;
   /** Also a subscription to `standard` and a configuration. Default true. */
   readonly complete?: boolean;
 }
@@ -17,8 +16,8 @@ export interface FreshCompanyOptions {
 export async function freshCompany(h: Harness, options: FreshCompanyOptions = {}): Promise<string> {
   const id = randomUUID();
   const name = `Gate company ${id.slice(0, 8)}`;
-  if (options.complete ?? true) await seedCompany(h, { id, name, isDemo: options.isDemo ?? false });
-  else await h.ownerQuery('INSERT INTO tenant.companies (company_id, name, is_demo) VALUES ($1, $2, $3)', [id, name, options.isDemo ?? false]);
+  if (options.complete ?? true) await seedCompany(h, { id, name });
+  else await h.ownerQuery('INSERT INTO tenant.companies (company_id, name) VALUES ($1, $2)', [id, name]);
   const status = options.status ?? 'active';
   if (status !== 'active') {
     await h.ownerQuery(
