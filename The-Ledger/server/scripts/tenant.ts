@@ -271,7 +271,7 @@ export async function run(argv: readonly string[], io: ScriptIo): Promise<number
 
   try {
     const scriptRunId = randomUUID();
-    logger.info({ command: line.command, scriptRunId, dbRole: runtime.dbRole }, "Script started");
+    logger.info({ scriptRunId, dbRole: runtime.dbRole }, "Script started");
     // Printed before the transaction, so the ID is known even if the process dies after the commit.
     if (line.command === "provision") {
       const { currency } = line.values;

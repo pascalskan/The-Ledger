@@ -139,7 +139,9 @@ describe("a command that is done", () => {
       command: "provision",
     });
     const [start] = parsed(made.stderr).filter((line) => line.message === "Script started");
-    expect(start).toMatchObject({ dbRole: "ledger_app" });
+    expect(start).toMatchObject({ dbRole: "ledger_app", scriptRunId });
+    // Only the WARN line of a refusal names an administrator command.
+    expect(start).not.toHaveProperty("command");
   });
 
   it("runs each lifecycle command and change-plan, each with its own run ID", async () => {
