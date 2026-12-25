@@ -300,7 +300,7 @@ PM to do before Phase 2 is built: the owner's approval, `bcryptjs` included (it 
 Review rounds
 | Round | Focus | Findings sent | Agent answer | Result |
 |---|---|---|---|---|
-| 1 | Correctness (independent Sonnet reviewer) | In progress | — | — |
+| 1 | Correctness (independent Sonnet reviewer) | 5 blockers, 6 major, a group of minors: port wiring between steps 2 and 9, a tenant test without `sid`, gate G1-24, `drizzle.config.ts`, e-mail as a port; most in the commit plan. Data model, grants and lock order found sound. PM decisions: an optional state for `userAuthority` until P6; e-mail as a `ModuleDeps` member; `lockAndConfirm` throws `ForbiddenError` | Sent, in progress (v0.4) | — |
 
 ### phase-1-gate — backend-test-engineer — Open
 
