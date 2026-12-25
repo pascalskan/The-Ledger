@@ -629,14 +629,13 @@ Events are the roadmap's list and nothing else; their payloads are ids, statuses
 
 | Function | Answer |
 |---|---|
-| `getShiftRecord(uow, shiftId)` | The port's fields except `rate`, `rateCurrency` |
-| `getJobContext(uow, jobId)` | `{ jobId, title, status, siteId, assignedPmId, completedAt }` |
+| `getShiftRecord(uow, shiftId)` | The port's fields except `rate`, `rateCurrency`; `null` for an unknown id or another company's |
+| `getJobContext(uow, jobId)` | `{ jobId, title, status, siteId, assignedPmId, completedAt }`; `null` for an unknown id or another company's |
 | `getJobContexts(uow, jobIds)` | The same, for one page: at most 200 ids (more is refused, as a programming error). An unknown id, or another company's, is absent. One query, by the primary key |
-| `lockJobForSubmission(uow, jobId)` | Takes `FOR SHARE`, returns the status |
+| `lockJobForSubmission(uow, jobId)` | Takes `FOR SHARE`, returns the status; `null`, locking nothing, for an unknown id or another company's |
 | `isJobManager(uow, jobId, userId)` | Whether the user is the job's PM now |
 | `listManagedJobIds(uow, userId, statuses?)` | Ids of the jobs whose PM is the user **now**; with `statuses`, only those in one of them |
 | `wasEverAssigned(uow, jobId, workerId)` | Any assignment of the worker on the job, removed ones included (index `(company_id, job_id, worker_id)`) |
-| `wasAssigned(uow, jobId, workerId, at)` | Whether an assignment covered that moment |
 | `getWorkerClassification(uow, workerId)` | For Phase 5 |
 
 **`listManagedJobIds` and its bound.** Without `statuses` the list grows with the PM's whole history (index `(company_id, assigned_pm_id, scheduled_date, job_id)`). A queue of pending items passes `scheduled`, `active`, `pending_closure`: only those can hold one, since `draft` takes no submission and neither closure nor cancellation passes with one pending. That is bounded by current work (index `(company_id, assigned_pm_id, status, job_id)`). History lists need the unfiltered form.
@@ -1230,7 +1229,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-112 | PM close repeated with the same values, then another reason; read a hand entry | `200`; `409 SHIFT_ALREADY_ENDED`; `offlineQueued` is `false` |
 | G3-113 | `listManagedJobIds` for P1: jobs of P1, of P2 and of company B; one then moved to P2; with and without `statuses` | Exactly P1's present jobs; only the asked statuses; nothing of B |
 | G3-114 | `wasEverAssigned` for a current, a removed and a never-assigned worker, and B's job | `true`, `true`, `false`, `false` |
-| G3-115 | `getJobContexts` with own, unknown and B's ids, none, and 201 | Own only, with the fields of §4.9 and equal to `getJobContext`; empty; refused |
+| G3-115 | `getJobContexts` with own, unknown and B's ids, none, and 201; `getJobContext`, `lockJobForSubmission` and, from part 3.3, `getShiftRecord` with an unknown id and B's | Own only, with the fields of §4.9 and equal to `getJobContext`; empty; refused; `null` for each of the others |
 
 ### 9.13 Mutations that must turn a test red
 
@@ -1283,7 +1282,7 @@ Each row lands with the first part that can run it. A row marked "grows" is exte
 | Part | Rows | Of these, growing later |
 |---|---|---|
 | 3.1 | 01–07, 09, 12, 14, 19, 22, 26, 28, 31, 33, 61–71, 82, 92, 93, 96, 101–103, 106, 107, 109, 111 | 01–07, 09, 12, 19, 22, 31, 61–71, 82, 92, 96, 101–103, 109, 111 |
-| 3.2 | 08, 10, 11, 13, 15–18, 20, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 97–99, 104, 110, 113–115 | 08, 10, 11, 13, 16, 18, 30 |
+| 3.2 | 08, 10, 11, 13, 15–18, 20, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 97–99, 104, 110, 113–115 | 08, 10, 11, 13, 16, 18, 30, 115 |
 | 3.3 | 25, 29, 34–36, 43–45, 52–60, 73, 74, 77, 78, 80, 81, 83–88, 100, 105, 108, 112 | — |
 | 3.4 | 94 | the final lists of 01, 10, 16, 66, 70 |
 
