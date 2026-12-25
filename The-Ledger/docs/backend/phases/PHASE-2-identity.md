@@ -106,7 +106,7 @@ Modules cannot create a context, sign a token or read across companies (Phase 0 
 | PA2-04 | Public routes under `/api/v1/auth` that read one cookie and set it, with an `Origin` check against a configured origin | §4.6 |
 | PA2-05 | E-mail delivery as a member of `ModuleDeps`, `deps.email`, built by the platform in the API and the worker (never in a script), over a transport that tests can inject. It is **not a port**: a port's methods take a unit first and only a module can provide one | §4.7 |
 | PA2-06 | Configuration variables for the above, named in §5.9: `APP_ORIGIN` is read by the loaders and used only inside the platform, by the `Origin` check (PA2-04) and the link builder (PA2-05) | Phase 0 rule 13 |
-| PA2-07 | Remove the five packages and their types; add `bcryptjs` | D-14 |
+| PA2-07 | Remove the five packages and their types; add `bcryptjs`; add the `identity` npm script to `package.json`; tidy the bundle list in `script/build.ts` | D-14 |
 | PA2-08 | The script runtime can give a script a view of its unit bound to a listed module. Today only a module's factories receive `adopt`, and a script runtime calls none, so Identity's writes in the tenant script's unit would be refused as another module's | §4.8 |
 
 **Who gets `deps.auth` and `deps.email`.** A registration declares `capabilities: ['auth', 'email']`. The platform holds the list of module names that may declare each (both: `identity` only), refuses at start-up any other module that declares one, and sets the member only for a module that declared it. Any other module sees no member. Scripts need neither.
@@ -118,6 +118,8 @@ Changes to the tenant module, built by the module engineer: the foreign key on `
 A further change to Phase 1: its status port gains a second method, `getStatusAndVersion`, which returns the company's `lifecycleVersion` with the status from the same row (§4.9). The existing method stays.
 
 **The Phase 1 specification amendment** covers these and the changes to its gate (§11): G1-04 and the new key, G1-24 and the second script and `admin.ts`, `provision`'s input, and the public surface.
+
+**A Phase 0 specification amendment is needed too**, written by the architect before H1: the `sid` claim (§4.3); `APP_ORIGIN` (§4.6); `capabilities`, `deps.auth`, `deps.email`, the unit with no company and the `platform.userAuthority` port (§4.8 and §5); and the Phase 0 gate assertions that H1 changes.
 
 **Before PA2-07 is finished**, measure `bcryptjs` (§5.3).
 
@@ -363,7 +365,7 @@ Triggers as in Phase 1 §3.6, `BEFORE` row triggers unless stated, not `SECURITY
 
 | Constraint name | Rule |
 |---|---|
-| `identity_no_delete` | No `DELETE` and no `TRUNCATE` on any `identity` table except `sign_in_attempts`, which holds counters and not records. No runtime role has either privilege there; Phase 9's maintenance job trims it |
+| `identity_no_delete` | (A row trigger for `DELETE` and a statement trigger for `TRUNCATE`.) No `DELETE` and no `TRUNCATE` on any `identity` table except `sign_in_attempts`, which holds counters and not records. No runtime role has either privilege there; Phase 9's maintenance job trims it |
 | `identity_column_frozen` | A column marked "never" in §3 cannot change |
 | `identity_column_once` | A column marked "once" goes from `NULL` to a value and never back |
 | `users_status_transition` | `users.status` moves only as §4.2 allows |
@@ -522,7 +524,9 @@ The tenant module requires the port and imports nothing from Identity.
 | Script (`tenant-cli` for `provision`, `identity-cli` for the identity commands; §5.8) | Create a first CEO, correct an invited user's address, resend an invitation, clear a sign-in block |
 | Subscribers | Create password tokens; revoke sessions on tenant events |
 
-**Public surface.** `createInitialCeo` (scripts only), and `getUserContext(uow, userId)`: user id, role, status, for the context's company. Names are added when a later phase needs them. The acting user's id and role are already in `ctx.actor`.
+**Public surface** (`index.ts`): the module registration and `getUserContext(uow, userId)`: user id, role, status, for the context's company. Names are added when a later phase needs them. The acting user's id and role are already in `ctx.actor`.
+
+**`admin.ts`**, imported by the two scripts only and re-exported nowhere: `createInitialCeo`, `correctInvitedAddress`, `resendInvitation`, `listCeos` and `clearSignInBlock` (UC2-15 to UC2-18, and UC2-14 for the script). Each refuses a context for which `isScriptRuntimeContext` is false. Identity never uses the literal `tenant-cli`.
 
 ### 4.11 Invariants this phase owns
 
@@ -715,7 +719,7 @@ It does not sign the user in.
 
 ### 5.8 The first CEO and the identity script
 
-**UC2-15 — CreateInitialCeo** `(uow, { name, email })`. Requires a script-runtime context. Refused with `TENANT_SUSPENDED` or `TENANT_TERMINATED` for a company that is not active, and with `CEO_EXISTS` if the company has a CEO who is not deactivated (under the guard lock). Writes as UC2-09, with role `ceo` and `created_by` `NULL`. Returns the user id. Actor `system`; audit metadata `platformAdmin` as Phase 1 §8.2.
+**UC2-15 — CreateInitialCeo** `(uow, { name, email })`. Requires `isScriptRuntimeContext(ctx)` to be true. Refused with `TENANT_SUSPENDED` or `TENANT_TERMINATED` for a company that is not active, and with `CEO_EXISTS` if the company has a CEO who is not deactivated (under the guard lock). Writes as UC2-09, with role `ceo` and `created_by` `NULL`. Returns the user id. Actor `system`; audit metadata `platformAdmin` as Phase 1 §8.2.
 
 **How personal data reaches the script.** `npm run` prints the whole command line, and the shell keeps it in history. (Checked here with fake values: npm 11 prints `--ceo-name` and `--ceo-email` values in full. It replaces a UUID with `***`, so an operator cannot rely on the echo to check `--company`.) So names and addresses are **never options**. The script reads them from standard input:
 
@@ -762,6 +766,8 @@ Output, exit codes, the `started` line, and the `USAGE_ERROR`, `STARTUP_FAILED`,
 
 The queue limits, throttle numbers, lifetimes, session cap and bcrypt cost are constants, not settings. The script reads no new variable.
 
+**Effect of a required variable.** Every existing full-mode environment stops at start-up until it is set: the Replit Secrets, local `.env` files and the test harness. P3 adds it to `.env.example`; H1 and T1 add it to the test environments. **Adding it to the Replit Secrets is a step for the owner or PM before this phase runs there.** Frontend-only mode is unaffected.
+
 ### 5.10 Upgrading a Phase 1 database
 
 A company provisioned in Phase 1 has no user. In this order:
@@ -772,7 +778,6 @@ A company provisioned in Phase 1 has no user. In this order:
 
 **What answers before this is done.** No user has a password, so no session can exist. Every authenticated route, the CEO-only routes and tenant UC-06 and UC-07 included, answers `401 UNAUTHENTICATED`, never `403`: that covers a missing token and an old or hand-made one without `sid`. Sign-in answers `401 INVALID_CREDENTIALS`. A reset request answers `202` as always.
 
-**Effect of a required variable.** Every existing full-mode environment stops at start-up until it is set: the Replit Secrets, local `.env` files and the test harness. PA2-06 adds it to `.env.example` and the harness. **Adding it to the Replit Secrets is a step for the owner or PM before this phase runs there.** Frontend-only mode is unaffected.
 
 ---
 
@@ -859,7 +864,7 @@ A PM or worker sending an invalid body to a CEO route gets `403`, never `400`.
 | 409 | `NOT_INVITED` | "This user has already set a password." | UC2-14 |
 | 429 | `TOO_MANY_ATTEMPTS` | "Too many attempts. Try again later." `Retry-After: 900` | Blocked address. First use of 429 (Phase 0 §6.3 expected it in Phase 9) |
 | 429 | `INVITATION_LIMIT` | "Too many links have been requested for this user. Try again later." `Retry-After` computed (UC2-14) | UC2-14 over the limit |
-| 503 | `SERVICE_BUSY` | Phase 0 | Password queue, or a lock wait |
+| 503 | `SERVICE_BUSY` | Phase 0 | Password queue, a lock wait, or a role that changes twice during a sign-in or a set-password (§4.5, OQ2-39) |
 
 Field sentences: "Enter a valid email address.", "Enter a password of at least 12 characters.", "This password is too long.", "This text contains characters that are not allowed.", "Choose a role."
 
@@ -1074,7 +1079,7 @@ M applies to every refusal row and is not repeated.
 | G2-110 | At a terminal, in Replit's Shell: three prompts, typing hidden, `NOT_FOUND` exit 3, `history` clean (§5.8) | PM's record | Cmd |
 | G2-111 | `APP_ORIGIN` missing, with a path, or plain `http` for another host: the API and the full-mode worker do not start and name the variable; frontend-only mode and the script start | T: a good value | P |
 | G2-112 | After the upgrade of G2-03, before `create-first-ceo`: each route of §6.1 and tenant UC-06 and UC-07 answer as §5.10 says | M | |
-| G2-113 | `createInitialCeo` refuses a CEO's context and a system context without the script brand | T: a script-runtime context; S | |
+| G2-113 | Each function of `admin.ts` refuses a CEO's context and a system context without the script brand | T: a script-runtime context; S | |
 | G2-114 | `identity/admin.ts` is imported by the two scripts only and re-exported nowhere (the extended G1-24) | T: the two scripts pass; planted fixtures are reported | |
 
 ### 9.10 Secrets and personal data (gate item 4, INV2-4, INV2-5)
@@ -1149,7 +1154,7 @@ The frontend does not change in this phase (D-13). Track F meets these.
 
 ## 11. COMMIT PLAN
 
-**Before any job starts:** Phase 1 is merged into `backend`; the Phase 1 specification amendment (§1.5) is written; and **installing `bcryptjs` is approved by the user**, because it is a download.
+**Before any job starts:** Phase 1 is merged into `backend`; the Phase 0 and Phase 1 specification amendments (§1.5) are written; and **installing `bcryptjs` is approved by the user**, because it is a download.
 
 Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch after its named merges. Implementers change no gate test. Migrations are generated after pulling `backend` and never hand-merged.
 
@@ -1176,12 +1181,13 @@ Every commit passes `npm run check`, `npm run build` and `npm test` on its own b
 | 3 | P4 `platform: cookie routes` | PA2-04 | New paths only |
 | 3 | P5 `platform: user authority check` | PA2-02, PA2-03: `sid` required, the PS-10 check, the cache reads `getStatusAndVersion` (now required). An unbound port answers `500` | H1 and T1 are merged. The real registry has no provider until step 9, and no token exists that could reach it |
 | 4 | I1 `identity: domain model` | §4 | New folder |
-| 4 | I2 `identity: schema, grants and rules migrations` | §3 except §3.10; every `company_id` has its own key to `tenant.companies` (Phase 1 G1-76). The module is **not** in the registry | New schema |
+| 4 | I2 `identity: schema, grants and rules migrations` | §3 except §3.10; every `company_id` has its own key to `tenant.companies` (Phase 1 G1-76). Those keys are written in the custom migration, by name, as PA-04 and §3.10 do, because `identity` cannot import the tenant module's tables; G2-04 checks them. The module is **not** in the registry | New schema |
 | 5 | H2 `tests: seeded users; the coming updated_by key` (after I2) | A `seedUser` fixture step; the Phase 1 token factories use the seeded user ids. `G1-04` leaves `configurations_updated_by_fkey` out of its comparison (G2-10 asserts it). Any raw write of an unknown `updated_by` in a gate file uses a seeded id | No key needs them yet |
 | 6 | T2 `tenant: updated_by key` (after H2) | The custom migration of §3.10; T's own tests seed users | H2 is merged |
-| 7 | I3–I6 `identity: repositories`, `sign-in and sessions`, `users`, `links and subscribers` | §5, each with its database tests | Module still unregistered |
-| 7 | I7 `identity: first CEO, registration object and public surface` | The registration object with its audit and event catalogues (T3 opens a script runtime with it), `admin.ts` (`createInitialCeo`), the port implementations | Not in the registry |
-| 8 | H3 `tests: the second script, and provision supplies the first CEO` (after T1) | G1-24 rules (`phase1/boundary-rules.ts`, its fixtures), strict, by name: the scripts `tenant.ts` and `identity.ts` for the script runtime, the CLI environment and script imports; `tenant/admin.ts` imported by `tenant.ts` only; `identity/admin.ts` by those two scripts only; test files may import both `admin` files. Phase 1 `provision` runs, spawned ones included, feed standard input with a distinct address each; their event and audit assertions count tenant types only; results may carry `ceoUserId` | The new names have no importer yet; the input is ignored until T3 |
+| 7 | I3 `identity: registration object, catalogues and repositories` | The registration object with its audit and event catalogues, which the unit runner checks every entry and event against, and the repositories | Not in the registry |
+| 7 | I4–I6 `identity: sign-in and sessions`, `users`, `links and subscribers` | §5, each with its database tests | Module still unregistered |
+| 7 | I7 `identity: admin and public surface` | `admin.ts` (§4.10), `index.ts`, the port implementations | Not in the registry |
+| 8 | H3 `tests: the second script, and provision supplies the first CEO` (after T1) | G1-24 rules (`phase1/boundary-rules.ts`, its fixtures), strict, by name: the scripts `tenant.ts` and `identity.ts` for the script runtime, the CLI environment and script imports; `tenant/admin.ts` imported by `tenant.ts` only; `identity/admin.ts` by those two scripts only; test files may import both `admin` files; the literal `tenant-cli` stays allowed in the tenant module and its script only. Phase 1 `provision` runs, spawned ones included, feed standard input with a distinct address each; their event and audit assertions count tenant types only; results may carry `ceoUserId` | The new names have no importer yet; the input is ignored until T3 |
 | 8 | T3 `tenant: provision creates the first CEO` (after I7, H3) | §4.8; T updates its own script tests | H3 is merged |
 | 9 | I8 `identity: API`, I9 `identity: registration`, then I10 `identity: script` | §6; routes, subscribers, capabilities and the registry line; `server/scripts/identity.ts` | The real port is now in the real registry |
 | 10 | P6 `platform: the authority port is required` (after I9) | Required in the API and the worker, listed after the status port so a missing status port is still the one named; the optional state is removed; P's own tests gain bindings | H1 and T1 gave the earlier controls their bindings; I9 provides the real one |
@@ -1220,7 +1226,7 @@ Every commit passes `npm run check`, `npm run build` and `npm test` on its own b
 | OQ2-02 | What happens to a deactivated user's address, and can the user return? | The address is freed; there is no reactivation in v1. A return is a new user. History stays with the old id | Keeping the address reserved (a leaver could never join another company); reactivation (must reclaim an address that may be taken) | **Owner** |
 | OQ2-03 | How are addresses compared? | Trimmed, lower-cased, printable ASCII only. JavaScript and PostgreSQL then agree on lower case, and look-alike addresses cannot be created | Unicode addresses with `lower()`, which depends on the database locale; case-sensitive addresses | PM |
 | OQ2-04 | How is a user found before there is a company? | A small table holding only address, company and user (§3.3), and the company id inside every secret token. One query crosses companies, and Row Level Security later exempts one small table | The address on `users` (the cross-company read and the RLS exemption would cover the whole table); a `SECURITY DEFINER` function (banned, Phase 0 §4.10) | PM |
-| OQ2-05 | How does a public route get a context and sign a token? | PA2-01: a narrow capability for the `identity` module and scripts only | Giving every module `createSystemContext` or the signing key | PM |
+| OQ2-05 | How does a public route get a context and sign a token? | PA2-01: a narrow capability for the `identity` module only; scripts need none | Giving every module `createSystemContext` or the signing key | PM |
 | OQ2-06 | How is the initial CEO created? | By the provisioning script in the provisioning transaction (§4.8). Atomic, and no personal data in an event. **This departs from the roadmap and the event document**, which name a `TenantProvisioned` subscriber | A subscriber reading details the script saved in a holding table (two homes for personal data, and a company can exist with no CEO); personal data in the event (forbidden) | PM, as a roadmap departure |
 | OQ2-07 | Who creates and sends password links, and what happens with no provider? | A worker subscriber (§4.7). With no provider, nothing is created or sent, and **nobody can sign in outside the tests**. A provider must be chosen before the frontend switches to the backend. **Risk accepted:** the worker can insert tokens (§3.11) | Creating and sending in the API request (timing shows which addresses exist; no retry); printing a link from the script (forbidden); a file or console adapter (a live secret on disk) | PM; **the choice of provider and its timing is the owner's** |
 | OQ2-08 | How are refresh tokens kept? | `sessions` and `refresh_tokens`; revocation is a column, never a delete (D-05), and old rows let reuse be detected. The Auth document's "deleted on logout" is not followed | One table with deletes | PM |
@@ -1254,3 +1260,4 @@ Every commit passes `npm run check`, `npm run build` and `npm test` on its own b
 | OQ2-36 | May a successful sign-in clear guesses counted after it began? | Yes (§4.5). The gain to a guesser is bounded and needs the owner of the address to sign in | A second column that records what each success covered (more state for little gain) | PM |
 | OQ2-37 | When is a link's token written? | After the send, in the same unit (§5.6). No platform change and no row lock during the send | Write and commit first, then send outside any unit (needs a new kind of subscriber in the platform; take this if a timeout check fails); supersede before sending (user requests time out behind it) | PM |
 | OQ2-38 | What does a CEO's resend over the limit answer? | `429 INVITATION_LIMIT` (UC2-14) | Reusing `TOO_MANY_ATTEMPTS` (its `Retry-After` and meaning are the sign-in block's) | PM |
+| OQ2-39 | The role changes while a sign-in or set-password is between its read and its lock | Run the unit once more with a context for the new role, so the audit entry records it; a second change answers `503` (§4.5) | Recording the old role; refusing the sign-in | PM |
