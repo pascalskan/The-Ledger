@@ -29,6 +29,9 @@ Only the PM edits this file.
 | phase-1-amend-3 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-3 | Merged | 9990512 |
 | phase-1-gate | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-gate | Open | — |
 | phase-1-tenant | 1 Tenant | backend-module-engineer | agent/backend-module-engineer/phase-1-tenant | Open | — |
+| phase-1-entry-points | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-entry-points | Open | — |
+| phase-0-role-check | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-role-check | Merged | 1e59503 |
+| phase-2-spec | 2 Identity | backend-architect | agent/backend-architect/phase-2-spec | Open | — |
 | phase-1-policy | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-policy | Merged | f1371ee (in job A) |
 | phase-1-stub | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-stub | Merged | f1371ee (in job A) |
 | phase-1-platform | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-platform | Merged | f1371ee |
@@ -179,6 +182,9 @@ Commits checked
 | 11 | 2cf1c53 | tenant: refuse a demo flag of the wrong type; test companies exist | Accepted | The two changes asked for after ea0d22f |
 | 12 | 07043ed | tenant: lifecycle use cases (B4b) | Accepted | With 5bf4157 and a4d861e (tests only). An upper-case or padded confirmation stays refused |
 | 13 | 1883087 | tenant: plan and configuration use cases (B4c) | Accepted | PM read the services and the G1-33 tests. a4d861e run merged with job C and phase-1-gate: check, unit 1044, db 562 + 1 skipped, gate 745 passed and 1 failed (G1-24, needs the script). An empty update is refused as `configuration`, `required` |
+| 14 | dadd985 | tenant: context queries and status lookup (B4d) | Accepted | PM read the queries against §4.5 and UC-08 to UC-12 |
+| 15 | 81176c4 | tenant: status port and public surface (B5) | Accepted | With c575af7 (merge of `backend`) and 8f88f85 (tests). One platform test fails as expected, because the worker now has its port: fixed by phase-1-entry-points. 8f88f85 run by the PM with job C, phase-1-gate and 13 held files: gate 925 passed, 5 failed (4 need the B6 route, 1 is G1-24) |
+| 16 | 2548403, 0ac2d31 | tenant: configuration API (B6), and its tests | Accepted | PM read the router and schema against §6; the API layer asks the value objects through the application layer, so no rule is written twice. 8a018ef merges phase-1-entry-points. Run by the PM with job C, phase-1-gate and the 27 held files that need no script: gate 999 passed, 1 failed (G1-24, needs the script) |
 
 ### phase-1-migrate-test — backend-platform-engineer — Merged
 
@@ -255,6 +261,48 @@ Commits checked
 | 2 | 67eebd0 | docs(backend): Phase 1 spec v0.7.3 — an empty PATCH body | Accepted | Round 2 (security and doctrine): nothing loosened beyond the two rulings on G1-71 and G1-72 |
 | 3 | bd00990 | docs(backend): Phase 1 spec v0.7.3 — message for an empty change | Accepted | Round 3 (consistency): a second fixed message for the path `body`; NUL and unpaired surrogates added to G1-47. Merged as 9990512 |
 
+### phase-1-entry-points — backend-platform-engineer — Open
+
+Phase: 1 Tenant — the entry-point tests run the real worker, now that the tenant module binds the status port
+Branch: agent/backend-platform-engineer/phase-1-entry-points   (from phase-1-tenant @ 8f88f85; merged into it before B8)
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+| 1 | 89f203a | platform: entry-point tests run the real worker | Accepted | Round 1. The real API and worker start in full mode with the tenant module; the worker stops cleanly. Run by the PM with job C and phase-1-gate: check, unit 1045, db 599, gate 827 passed and 1 failed (G1-24). Rounds 2 and 3 asked for: no secret in a failure message; waits instead of a fixed pause. The API has no clean stop yet: stays in Phase 9 |
+| 2 | a92224b | platform: entry-point tests never print a secret | Accepted | Rounds 2 and 3. Every secret in a child's environment is taken out of what a failure prints; a wait for an open connection replaces the fixed pause. Complete: the module engineer merges it into phase-1-tenant before B8 |
+
+### phase-0-role-check — backend-platform-engineer — Merged
+
+Phase: 0 Infrastructure — the runtime role self-check refuses a role that owns any application schema, relation or function, not only `audit` and `intelligence` (§3.5)
+Branch: agent/backend-platform-engineer/phase-0-role-check   (from backend)
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+| 1 | 3fd9f60 | platform: refuse a runtime role that owns any application object | Accepted | Round 1. The old check let a role own `public`, any module schema, `intelligence.event_log` or the function behind the immutability triggers. Run by the PM with phase-1-tenant (8a018ef), job C and phase-1-gate: check, unit 1099, db 673, gate 827 passed and 1 failed (G1-24). Rounds 2 and 3 asked for: types and domains, the database itself, a simpler way to carry the kind to the log. The §3.5 wording goes to the architect. **Before deploying to Replit:** run the ownership query from the agent's report there; a runtime role that owns anything would stop the process |
+| 2 | 57c77db | platform: the role check covers types and the database itself | Accepted — job complete | Rounds 2 and 3. Types and domains now count; owning the database was already refused by the membership rule, and is now tested; the kind travels on `RuntimeRoleError`. Merged as 1e59503. Run by the PM on `backend` after the merge: check clean, unit 877, db 292 (1 skipped on Windows), gate 436. Also with phase-1-tenant, job C and phase-1-gate: unit 1100, db 681, gate 827 passed and 1 failed (G1-24). The §3.5 wording is in the Phase 0 spec v0.7.3 (architect, 8fc47a9, branch agent/backend-architect/phase-0-amend-role-check, read by the PM and merged as 7c6f7ae) |
+
+### phase-2-spec — backend-architect — Open
+
+Phase: 2 Identity Module — specification, written while Phase 1 is finished (the owner asked on December 25, 2026 to keep moving)
+Branch: agent/backend-architect/phase-2-spec   (from backend)
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+| 1 | 35aa11f | docs(backend): Phase 2 spec sections 1-4 (scope, sources, data model, domain model) | Accepted, continue (with nine notes for commit 2) | PM read all of it. PM decisions: every OQ2 question marked PM as recommended, including OQ2-06 (the provisioning script creates the first CEO in the provisioning transaction, instead of a `TenantProvisioned` subscriber). For the owner with the finished specification: OQ2-01 (one address signs in to one company), OQ2-02 (no reactivation; a leaver's address is freed) and the e-mail provider. Notes: personal data on the command line; erasure; where the link's token sits; a bounded queue for password work; lock order at refresh |
+| 2 | 987bf2d | docs(backend): Phase 2 spec v0.2 - use cases, API, events, audit; PM review points 1-9 | Accepted, continue (with five notes for commit 3) | PM decisions: OQ2-28 to OQ2-35 as recommended. For the owner: the retention and erasure policy (OQ2-27). Notes: a deadlock between two CEOs revoking each other's sessions; 429 instead of a silent 202 for a repeated invitation; the e-mail sent inside an open transaction; overlapping attempts; upgrading Phase 1 companies. `bcryptjs` is still to be measured (PA2-07) |
+| 3 | 8060133, bed2cfd | docs(backend): Phase 2 spec v0.3 - gate tests, prototype differences, commit plan | Accepted — job complete, review rounds start | The five notes are answered; PM decisions: OQ2-36 to OQ2-38 as recommended. `idle_in_transaction_session_timeout` is 0 on the local mirror (checked by the PM); Replit still to check |
+
+PM to do before Phase 2 is built: the owner's approval, `bcryptjs` included (it is a download); the Phase 0 and Phase 1 specification amendments (§1.5); on Replit, the hidden-typing check (§5.8), the timeout above and the new variable `APP_ORIGIN`.
+
+Review rounds
+| Round | Focus | Findings sent | Agent answer | Result |
+|---|---|---|---|---|
+| 1 | Correctness (independent Sonnet reviewer) | 5 blockers, 6 major, a group of minors: port wiring between steps 2 and 9, a tenant test without `sid`, gate G1-24, `drizzle.config.ts`, e-mail as a port; most in the commit plan. Data model, grants and lock order found sound. PM decisions: an optional state for `userAuthority` until P6; e-mail as a `ModuleDeps` member; `lockAndConfirm` throws `ForbiddenError` | All answered in dd728a4 and b551d6f (v0.4); one disagreement, on the grant for `company_guards`, accepted | Accepted. PM decisions: OQ2-39 as recommended; G2-68 is a module test, because a gate file cannot import a module's internals |
+| 2 | Security and doctrine (independent Sonnet reviewer) | In progress | — | — |
+
 ### phase-1-gate — backend-test-engineer — Open
 
 Phase: 1 Tenant — job D2 (G1 gate tests, written from the specification in parallel with job B)
@@ -276,6 +324,7 @@ Commits checked
 | 11 | 93f03e1, 98d4dc5 | tests: columns accept what the text rule accepts; currency and demo flag are frozen (with d4f35ef and a merge of `backend`) | Accepted | The database side of G1-47, G1-51 and G1-53. The rest of G1-40 … G1-54 is held. Run by the PM against bb34779 with job C: gate 741 passed with two held files added; every provision case of G1-23 passes, 46 cases wait for later admin functions, 1 (G1-24) for the script. PM rulings: a lone surrogate and NUL are refused; the last e-mail label has at least two code points |
 | 12 | f37302e, 2e347a5, 495332b, 730a79c | tests: PM rulings in the text oracle; child processes run in an empty folder; the platform's parts of G1-55, G1-60 and G1-73 | Accepted | The rest of G1-55 … G1-63, G1-73 and G1-75 is held (41 held files in all). Run by the PM with job C, the module at 1883087 and nine held files: gate 832 passed, 11 failed (10 need `show`, 1 is G1-24, which needs the script) |
 | 13 | 0b1034c, a88c5d1, a9e178c, 0b377da | tests: the suite-wide log sweep, pagination, the bundle scan | Accepted | Round 1 complete: every G1 row has a test or a command (42 held files). Run by the PM with job C and the module at a4d861e: check, build and bundle scan clean, gate 819 passed and 1 failed (G1-24, needs the script). Round 2 asked for: compare every sentence of §9 with the test bodies. Wording of G1-70, G1-71 and G1-72 goes to phase-1-amend-3 |
+| 14 | cf5a5b9 | tests: tighten Phase 1 gate tests against what section 9 says (after 2a0df1b, a merge of `backend`) | Accepted | Round 2: every sentence of §9 compared with the test bodies; about 30 rows tightened, 21 held files changed. Run by the PM with job C, the module at 8f88f85 and the 27 held files that need no script: gate 952 passed, 48 failed (47 need the B6 routes, 1 is G1-24). Round 3 (efficiency and quality) follows once the routes and the script exist, so that every held file can run |
 
 PM rulings: `gate_test.probe_list` accepted for paging. `buildRegistries` is allowed in any platform file, because the merged API and worker use it (G1-24's sentence needs correcting in the next Phase 1 spec amendment). The `assertPlatformAdministrator` fake-context test belongs to the module engineer's unit tests (B4a), with the brand check stubbed. For the next Phase 1 spec amendment: G1-12(b) also needs job C, because the `event_log` key comes from PA-04.
 
