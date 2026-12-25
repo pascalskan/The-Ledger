@@ -13,7 +13,7 @@ interface Grant {
   readonly column: string | null;
 }
 
-export async function grantsOn(h: Harness, table: string, privilege: 'INSERT' | 'UPDATE'): Promise<Grant[]> {
+export async function grantsOn(h: Harness, table: string, privilege: 'SELECT' | 'INSERT' | 'UPDATE'): Promise<Grant[]> {
   const found = await h.ownerQuery<{ role: string; column: string | null }>(
     `SELECT r.rolname AS role, NULL::text AS "column"
        FROM pg_class c, aclexplode(c.relacl) a JOIN pg_roles r ON r.oid = a.grantee
@@ -28,7 +28,7 @@ export async function grantsOn(h: Harness, table: string, privilege: 'INSERT' | 
   return found.rows.map((r) => ({ role: r.role, column: r.column }));
 }
 
-export async function withRevoked<T>(h: Harness, table: string, privilege: 'INSERT' | 'UPDATE', fn: () => Promise<T>): Promise<T> {
+export async function withRevoked<T>(h: Harness, table: string, privilege: 'SELECT' | 'INSERT' | 'UPDATE', fn: () => Promise<T>): Promise<T> {
   if (!/^[a-z_]+\.[a-z_]+$/.test(table)) throw new Error('gate: withRevoked takes schema.table');
   const before = await grantsOn(h, table, privilege);
   if (before.length === 0) throw new Error(`gate: no runtime role holds ${privilege} on ${table}, so nothing would be revoked`);

@@ -2,7 +2,7 @@
  * The Phase 1 boundary rules (spec G1-24), added on top of the Phase 0 scanner: `analysePhase1` reports the Phase 0
  * violations and then the Phase 1 ones. A line the Phase 0 scanner already reports is not reported twice.
  *
- * One allowance wider than the spec's sentence: any `server/platform/**` file may refer to `buildRegistries` (the
+ * As spec 9.6 (v0.7.1) says: any `server/platform/**` file may refer to `buildRegistries` (the
  * API, the worker and the testing surface do; SC-18 is about non-platform files). `openScriptRuntime` and the
  * `'script'` process kind are limited, as written, to `platform/system/`, `platform/registry/` and the CLI.
  * Test files may import a module's `index.ts`, and the tenant module's `admin.ts` (G1-23); nothing else of it.
