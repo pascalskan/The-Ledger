@@ -1096,7 +1096,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-27 | Inv 13: a job with no site, another client's site, B's site | Refused (API and C) |
 | G3-28 | Inv 14: change a site's client by API and as owner | Refused |
 | G3-29 | Inv 18: second start, and an owner insert of a second `in_progress` row | `SHIFT_ALREADY_OPEN`; index |
-| G3-30 | Inv 28: on a `closed` and a `cancelled` job, each with values that would change something: completed record, hand entry, assign, remove, rate, milestone, edit, dates, PM change, the status commands. Then a repeat of the state already held | `422 JOB_NOT_OPEN` for each; S. The repeat: `200` |
+| G3-30 | Inv 28: on a `closed` and a `cancelled` job, each with values that would change something: start, completed record, hand entry, assign, remove, rate, milestone, edit, dates, PM change, the status commands. Then a repeat of the state already held | `422 JOB_NOT_OPEN` for each; S. The repeat: `200` |
 | G3-31 | Inv 31: every write on an archived site; a new job there | `SITE_ARCHIVED` / `SITE_NOT_ACTIVE` |
 | G3-32 | Archive with a job in each of the four open states | `SITE_HAS_OPEN_JOBS`; only cancelled or closed: succeeds |
 | G3-33 | Inv 21, 22: profile without classification, or `subcontractor` | Refused (API and C) |
@@ -1307,7 +1307,7 @@ Files were read on `backend` @ f52f5eb, **before Phase 2 exists**. Each job repe
 | Job | Agent | Branch `agent/<agent>/…` | Files it may change |
 |---|---|---|---|
 | P | `backend-platform-engineer` | `phase-3-platform` | `drizzle.config.ts` |
-| H, G | `backend-test-engineer` | `phase-3-harness`, `phase-3-gate-31` … `-34` | `server/tests/**` |
+| G | `backend-test-engineer` | `phase-3-gate-31` … `-34` | `server/tests/**` |
 | M1 to M4 | `backend-module-engineer` | `phase-3-operational-31` … `-34` | `server/modules/operational/**`, its migrations, one line in `server/modules/registry.ts` (M1 only) |
 
 The four module jobs run one after another: they share one folder and one migrations journal.
@@ -1330,7 +1330,6 @@ The four module jobs run one after another: they share one folder and one migrat
 
 | Step | Commit | Contents | Why it stays green |
 |---|---|---|---|
-| 0 | H1 `tests: migration list no longer pinned` | §11.2, first row, only if still needed | A narrower assertion on unchanged files |
 | 0 | P1 `platform: declare the operational schema` | `drizzle.config.ts` | A declared schema with no tables is allowed |
 | **3.1** | M1a `operational: domain, scope policy` | §4.1, §4.3 for clients, sites, profiles | New folder |
 | | M1b `operational: tables for clients, sites and profiles` | T3-1 to T3-6, grants, rules, company keys | §11.2; module not registered |
@@ -1347,7 +1346,7 @@ The four module jobs run one after another: they share one folder and one migrat
 
 Rows that list "every column", "every route" or "every type" grow with each gate job; only G4 asserts the final list, so a later part cannot turn an earlier gate red. The module's own registration test changes with each part.
 
-**Merge order:** H1, P1 → M1 → G1 → M2 → G2 → M3 → G3 → M4 → G4 → phase gate and reviews. Each step is merged before the next starts, except that a gate job may be written while the next module job runs. Nothing is pushed or merged without the PM.
+**Merge order:** P1 → M1 → G1 → M2 → G2 → M3 → G3 → M4 → G4 → phase gate and reviews. Each step is merged before the next starts, except that a gate job may be written while the next module job runs. Nothing is pushed or merged without the PM.
 
 **Part 3.3 is not for real work until Phase 4 is in:** shifts ended before then never get a timesheet.
 
