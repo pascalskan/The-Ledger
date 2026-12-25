@@ -185,6 +185,7 @@ Commits checked
 | 14 | dadd985 | tenant: context queries and status lookup (B4d) | Accepted | PM read the queries against §4.5 and UC-08 to UC-12 |
 | 15 | 81176c4 | tenant: status port and public surface (B5) | Accepted | With c575af7 (merge of `backend`) and 8f88f85 (tests). One platform test fails as expected, because the worker now has its port: fixed by phase-1-entry-points. 8f88f85 run by the PM with job C, phase-1-gate and 13 held files: gate 925 passed, 5 failed (4 need the B6 route, 1 is G1-24) |
 | 16 | 2548403, 0ac2d31 | tenant: configuration API (B6), and its tests | Accepted | PM read the router and schema against §6; the API layer asks the value objects through the application layer, so no rule is written twice. 8a018ef merges phase-1-entry-points. Run by the PM with job C, phase-1-gate and the 27 held files that need no script: gate 999 passed, 1 failed (G1-24, needs the script) |
+| 17 | 056a3de, 103086b | tenant: provisioning script (B7), and its tests | Accepted, one fix asked for | PM read the script against §5.4. Run by the PM with `backend`, job C, phase-1-gate and all 42 held files: check, unit 1106, db 732, gate 1124 passed and 2 failed (G1-58: the INFO start line names the command, which G1-70 forbids; the test is right). G1-24 passes for the first time. An independent review of the whole module follows, then B8 |
 
 ### phase-1-migrate-test — backend-platform-engineer — Merged
 
@@ -301,7 +302,7 @@ Review rounds
 | Round | Focus | Findings sent | Agent answer | Result |
 |---|---|---|---|---|
 | 1 | Correctness (independent Sonnet reviewer) | 5 blockers, 6 major, a group of minors: port wiring between steps 2 and 9, a tenant test without `sid`, gate G1-24, `drizzle.config.ts`, e-mail as a port; most in the commit plan. Data model, grants and lock order found sound. PM decisions: an optional state for `userAuthority` until P6; e-mail as a `ModuleDeps` member; `lockAndConfirm` throws `ForbiddenError` | All answered in dd728a4 and b551d6f (v0.4); one disagreement, on the grant for `company_guards`, accepted | Accepted. PM decisions: OQ2-39 as recommended; G2-68 is a module test, because a gate file cannot import a module's internals |
-| 2 | Security and doctrine (independent Sonnet reviewer) | In progress | — | — |
+| 2 | Security and doctrine (independent Sonnet reviewer) | No blocker, 5 major, 7 minor: sign-out with a rotated cookie, no operator recorded for script actions, an address in a transport error, no way to recover a CEO, addresses held by a terminated company. No cross-company read or write found. PM decisions: 14 points sent; three new owner questions (CEO recovery, address release, password re-entry for CEO changes) | Sent, in progress (v0.5) | — |
 
 ### phase-1-gate — backend-test-engineer — Open
 
