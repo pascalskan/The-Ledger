@@ -349,7 +349,7 @@ Value objects: `JobStatus`, `SiteStatus`, `SiteType`, `Classification`, `Rate` (
 | Edit title, description | CEO, PM | Not `closed` or `cancelled` | `job_updated`* | — |
 | Change dates | CEO, PM | `draft`, `scheduled`, `active`; conflict check (§4.5) | `job_schedule_updated` | — |
 | `draft → scheduled` | CEO, PM | At least one assigned worker | `job_scheduled` | — |
-| `scheduled → active` | The first shift start (automatic; the actor recorded is that worker) | — | `job_activated` | `JobActivated` |
+| `scheduled → active` | Automatic on the first shift start, completed record or hand entry on the job. The actor recorded is whoever sent it: the worker, or for a hand entry the PM or CEO | — | `job_activated` | `JobActivated` |
 | `active → pending_closure` | CEO, PM | No shift in progress (OQ3-13) | `job_pending_closure` | `JobPendingClosure` |
 | `pending_closure → active` | CEO, PM | — | `job_reopened`* | — |
 | `pending_closure → closed` | **CEO, only through the closure port** (§4.9) | No pending submission (Phase 4); no shift in progress | `job_closed`; refusal: `job_closure_blocked` | `JobClosed` |
@@ -425,12 +425,14 @@ One domain file, `domain/access-policy.ts`, answers two questions: **what may th
 
 **A completed record** (start and end in one request) obeys the same rules and is stored as `ended`. A queued shift that has already finished is sent this way, so it is accepted even while a newer shift is open.
 
-**Repeats** are recognised by `shift_id`, which the device makes before it first queues the action.
+**Repeats** are recognised by `shift_id`, which the device makes before it first queues the action. A completed record for an open shift takes the path of §4.10's "completed or hand record" (job `NKU`, worker `NKU`, shift).
 
 | Request arrives | Answer |
 |---|---|
 | Start or completed record, id known, same content | The stored shift; nothing written |
-| Same id, different content | `409 SHIFT_KEY_REUSED`; nothing changes |
+| Completed record; id known, shift `in_progress`; same worker, job and start | **Treated as the end of that shift** (the start arrived, the reply was lost or the phone went offline) |
+| Completed record; id known, shift `ended`; same worker, job and start | As the two "End" rows below |
+| Same id, different worker, job or start | `409 SHIFT_KEY_REUSED`; nothing changes |
 | Start while another shift of the worker is in progress | `409 SHIFT_ALREADY_OPEN` |
 | End, shift ended with the same end, break and notes | The stored shift |
 | End, shift already ended otherwise, or closed by a PM | `409 SHIFT_ALREADY_ENDED`; the stored shift stands |
@@ -442,7 +444,7 @@ A refused record is never dropped by the server's doing: the answer is a fixed c
 
 A deactivated worker cannot upload `[Phase 2]`. A worker who returns on a new account cannot upload the old account's records `[OQ2-02]`. Both need a hand entry.
 
-**Rate at shift end** is the rate in force at `ended_at` (§3.5), so a late upload is not priced by a later change.
+**Rate at shift end** is the rate in force at `ended_at` (§3.5), so a late upload is not priced by a later change. TIMESHEET_DOMAIN says "submission time (shift end)", which are two different moments for a late upload (OQ3-32).
 
 ### 4.7 Invariants this phase owns
 
@@ -468,9 +470,9 @@ Invariant 27 (access notes never reach the portal) is 6a's; this module gives it
 `who`, `when`, company and actor come from the writer. The source object is the client, site, job, shift or worker named; `jobId`, `siteId`, `clientId` are set where they apply. Worker ids of a scheduling entry go in the values.
 
 - **Values:** previous and new for status, dates, ids, classification and rates. **For personal data and access notes, the names of the changed fields only** (OQ3-06). This is less than "previous value, new value"; none of these fields is financial.
-- **`jobRequired`:** true for every `job_*`, `shift_*` and `scheduling_*` type and for `job_assignment_rate_changed`. A base rate and a classification belong to no job, so theirs are false, although Phase 0 asks `jobRequired` of every financially relevant type: they set a price and are no financial event.
+- **`jobRequired`:** true for every `job_*`, `shift_*` and `scheduling_*` type and for `job_assignment_rate_changed`. A base rate and a classification belong to no job, so theirs are false, although Phase 0 asks `jobRequired` of every financially relevant type: they set a price and are no financial event (OQ3-33).
 - **Domain types used:** those named in §4.2 and §4.5 without `*`.
-- **Proposed, not to be registered until OQ3-02 is approved:** `client_created`, `client_updated`, `client_status_changed`, `job_updated`, `job_reopened`, `shift_recorded_manually`, `worker_rate_changed`, `job_assignment_rate_changed`, `worker_profile_updated`, `pm_profile_updated`, `job_milestone_changed`, `job_deliverable_changed`. The first base rate is written inside `worker_created`'s transaction as `worker_rate_changed`.
+- **Proposed, not to be registered until OQ3-02 is approved:** `client_created`, `client_updated`, `client_status_changed`, `job_updated`, `job_reopened`, `shift_recorded_manually`, `worker_rate_changed`, `job_assignment_rate_changed`, `worker_profile_updated`, `pm_profile_updated`, `job_milestone_changed`, `job_deliverable_changed`. The first base rate is written in `worker_created`'s transaction as `worker_rate_changed`; if that type is refused, the rate goes into `worker_created`'s values.
 
 Events are the roadmap's list and nothing else; their payloads are ids, statuses and dates (§7). Phase 3 consumes none.
 
@@ -480,10 +482,13 @@ Events are the roadmap's list and nothing else; their payloads are ids, statuses
 
 | Contract | Implemented by | Shape |
 |---|---|---|
-| `operational.jobClosure` (`roles: ['ceo']`, so people only) | **Operational**; required by the Review Centre | `close(uow, jobId, notes)`; `recordBlocked(uow, jobId, pendingCounts)` |
+| `operational.jobClosure` (`roles: ['ceo']`, so people only) | **Operational**; required by the Review Centre | `lockForClosure(uow, jobId)` → job; `close(uow, jobId, notes)`; `recordBlocked(uow, jobId, pendingCounts)` |
 | `operational.pendingSubmissions` | Review Centre | `countForJob(uow, jobId)` |
 | `operational.shiftEnded` (`humanOnly`) | Review Centre | `onShiftEnded(uow, {shiftId, jobId, workerId, startedAt, endedAt, breakMinutes, pmClosed, rate, rateCurrency, rateSource})` → `timesheetId` |
 
+- **Closure, in one unit (D-06's order).** (1) The Review Centre calls `lockForClosure`, which locks the job `NKU`, confirms `pending_closure` and no shift in progress, and returns it. It must be the unit's first lock on the job: taking `S` first and upgrading can deadlock. (2) It counts its own pending submissions. Intake needs the job `S`, so none can arrive now. (3) It calls `close`, which checks the state again under the same lock, or `recordBlocked`. A count made before `lockForClosure` would break invariant 29.
+- **A blocked closure returns a result and commits.** It does not throw: that would roll back `job_closure_blocked`.
+- **A departure from Phase 0 §4.9**, whose example for this very case is a direct downward call to `transitionJobStatus`. The port adds the platform's people-and-CEO check and keeps the function off `index.ts`. `registry/types.ts` describes a provided port as "defined elsewhere"; the start-up checks do not require that, but it is a use the platform has not had. If the PM refuses it, the fallback is one narrow exported function with the same two checks inside it, and the same three steps (OQ3-09).
 - **No other way to `closed`.** `index.ts` exports no function that sets it, there is no route, and no general `transitionJobStatus`. A registry test pins that only `review_centre` requires `operational.jobClosure`. This narrows the public surface SERVICE_ARCHITECTURE lists (OQ3-09).
 - **Before Phase 4 exists** none of the three can be registered (§1.5). The use cases take the last two as arguments; Phase 3 passes "nothing pending" and "no timesheet", which are true while no submission exists. Phase 4 replaces them with the ports, adds the registrations, and its gate proves no placeholder remains. Shifts ended before then have no timesheet (no real use before Phase 4) (OQ3-30).
 - A failing hook fails the shift end: the shift stays in progress and the device retries. Hours are never ended without their timesheet.
@@ -548,7 +553,7 @@ A path that knows only a shift or assignment id reads it without a lock to find 
 |---|---|---|---|
 | OQ3-07 | How does a shift end reach the timesheet? (C3-02) | A port Phase 4 implements, called inside the shift-end unit (D-17 pattern). A subscriber leaves a window in which the job closes first, and `active_only` events delivered during a suspension are never replayed: hours would be lost | The subscriber, plus a closure check for ended shifts without a timesheet and a replay path |
 | OQ3-08 | Cancelling an active job (C3-03) | Operational owns the route and asks a "pending submissions" port that Phase 4 implements | A second Review Centre use case, like closure; active cancellation then waits for Phase 4 |
-| OQ3-09 | Closure path (C3-04, C3-05) | A port with `roles: ['ceo']`; Operational writes `job_closed`, `JobClosed` and `job_closure_blocked`; lock `FOR NO KEY UPDATE`. Needs a wording change to D-06 | Export a public function and rely on review |
+| OQ3-09 | Closure path (C3-04, C3-05) | A port with `roles: ['ceo']`; Operational writes `job_closed`, `JobClosed` and `job_closure_blocked`; lock `FOR NO KEY UPDATE`. Needs a wording change to D-06 | One narrow exported function with the same checks. **The D-06 wording change needs an owner decision recorded in BACKEND_OPEN_DECISIONS**, not the PM's alone |
 | OQ3-10 | `completed_at` (C3-06) | Set on `→ pending_closure`, cleared on return to `active`; the audit keeps both | Never cleared |
 | OQ3-11 | May a draft lack a date? (C3-07) | No. JOB_DOMAIN is explicit | Nullable until `scheduled` |
 | OQ3-12 | Removing the last worker from a `scheduled` job | Refused: `scheduled` means at least one worker, and no listed transition goes back to `draft`. Assign the replacement first | Allow it and show "no crew" |
@@ -571,3 +576,5 @@ A path that knows only a shift or assignment id reads it without a lock to find 
 | OQ3-29 | Names and first names from Identity (§1.5) | Add a batch name lookup to Identity's surface in part 3.1. Raise first and last name with Phase 2 before it is approved | The portal splits `display_name` |
 | OQ3-30 | Ports to Phase 4 cannot be registered before it (§1.5) | §4.9: Phase 3 defines the contracts and passes placeholders that are true while no submission exists; Phase 4 wires the ports and its gate proves no placeholder remains | A provider in a stand-in Review Centre module |
 | OQ3-31 | One phase or parts | One phase, four parts (§1.4) | Split the roadmap phase |
+| OQ3-32 | Which rate prices a shift that arrives late? (affects pay) | The rate in force at `ended_at`: the worker's pay for that day does not depend on signal. Ask the owner if the PM doubts it | The rate in force when the server receives the end, the literal reading of "submission" |
+| OQ3-33 | Base-rate and classification audit types have no job, so `jobRequired: false`, which departs from Phase 0 §4.10 | Accept: nothing financial happens to any job | Narrow Phase 0's wording to financial events |
