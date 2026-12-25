@@ -1,8 +1,10 @@
 /**
- * A fresh company written by the OWNER, for the database-rule tests (spec 9.1: a test that changes a lifecycle
- * never uses a shared company). Test set-up only: no audit entry, no event. Job D1's `seedCompany` replaces it.
+ * A fresh company for the tests that change one (spec 9.1: a test that changes a lifecycle never uses a shared
+ * company): `seedCompany`, then the transition to the asked-for state, so a suspended or terminated company has
+ * `lifecycle_version` 2 as a real one would. Test set-up only: no audit entry, no event.
  */
 import { randomUUID } from 'node:crypto';
+import { seedCompany } from '../companies.ts';
 import type { Harness } from '../harness.ts';
 
 export interface FreshCompanyOptions {
@@ -14,19 +16,17 @@ export interface FreshCompanyOptions {
 
 export async function freshCompany(h: Harness, options: FreshCompanyOptions = {}): Promise<string> {
   const id = randomUUID();
+  const name = `Gate company ${id.slice(0, 8)}`;
+  if (options.complete ?? true) await seedCompany(h, { id, name, isDemo: options.isDemo ?? false });
+  else await h.ownerQuery('INSERT INTO tenant.companies (company_id, name, is_demo) VALUES ($1, $2, $3)', [id, name, options.isDemo ?? false]);
   const status = options.status ?? 'active';
-  await h.ownerQuery(
-    `INSERT INTO tenant.companies (company_id, name, is_demo, status, terminated_at)
-     VALUES ($1, $2, $3, $4, CASE WHEN $5::boolean THEN now() END)`,
-    [id, `Gate company ${id.slice(0, 8)}`, options.isDemo ?? false, status, status === 'terminated'],
-  );
-  if (options.complete ?? true) {
-    const sub = await h.ownerQuery(
-      `INSERT INTO tenant.subscriptions (company_id, plan_id) SELECT $1::uuid, plan_id FROM tenant.plans WHERE code = 'standard'`,
-      [id],
+  if (status !== 'active') {
+    await h.ownerQuery(
+      `UPDATE tenant.companies SET status = $2, lifecycle_version = 2, status_changed_at = clock_timestamp(),
+              terminated_at = CASE WHEN $3::boolean THEN clock_timestamp() END
+        WHERE company_id = $1`,
+      [id, status, status === 'terminated'],
     );
-    if (sub.rowCount !== 1) throw new Error('gate: the seeded plan "standard" is missing');
-    await h.ownerQuery(`INSERT INTO tenant.configurations (company_id, legal_name, default_currency) VALUES ($1, 'Gate Ltd', 'GBP')`, [id]);
   }
   return id;
 }
