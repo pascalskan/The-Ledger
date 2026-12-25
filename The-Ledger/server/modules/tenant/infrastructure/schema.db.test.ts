@@ -80,15 +80,16 @@ describe("the tenant schema (G1-04)", () => {
       "r plans",
       "r subscriptions",
     ]);
-    // No functions, and no types beyond the tables' own row and array types.
+    // The four functions of §3.6, and no types beyond the tables' own row and array types.
     expect(
       await lines(
         `SELECT p.proname::text AS line FROM pg_proc p WHERE p.pronamespace = 'tenant'::regnamespace
          UNION ALL
          SELECT t.typname::text FROM pg_type t
-          WHERE t.typnamespace = 'tenant'::regnamespace AND t.typrelid = 0 AND t.typcategory <> 'A'`,
+          WHERE t.typnamespace = 'tenant'::regnamespace AND t.typrelid = 0 AND t.typcategory <> 'A'
+         ORDER BY 1`,
       ),
-    ).toEqual([]);
+    ).toEqual(["enforce_company_rules", "refuse_delete", "refuse_immutable_change", "require_company_state"]);
   });
 
   it("has the specified columns, types, nullability and defaults", async () => {
