@@ -15,6 +15,7 @@ import {
 } from '../../../platform/testing/index.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { createLogCapture } from '../../support/log-capture.ts';
+import { freshCompany } from '../../support/phase1/companies.ts';
 import { spawnCli } from '../../support/phase1/spawn-cli.ts';
 import { testUrls } from '../../support/test-env.ts';
 
@@ -26,6 +27,7 @@ const opened: ScriptRuntime[] = [];
 
 beforeAll(async () => {
   h = await createHarness();
+  await h.fixtures();
 });
 afterEach(async () => {
   await Promise.all(opened.splice(0).map((r) => r.close()));
@@ -47,8 +49,10 @@ const scriptModule: ModuleRegistration = { name: 'gate_script', auditEntryTypes:
 /** Appends one entry of `type` in a unit bound to `module`; returns what happened and how many rows are there. */
 async function append(runtime: ScriptRuntime, module: string, type: string): Promise<{ outcome: string; rows: number }> {
   const id = randomUUID();
+  // a real company: an entry for an absent one is refused by the database, for the wrong reason
+  const company = await freshCompany(h);
   const outcome = await runtime
-    .runInTransactionAs(module, runtime.createContext(randomUUID(), 'tenant-cli'), (uow) =>
+    .runInTransactionAs(module, runtime.createContext(company, 'tenant-cli'), (uow) =>
       uow.audit.append({ entryType: type, sourceObjectType: 'probe', sourceObjectId: id }),
     )
     .then(() => 'committed', (error: Error) => error.name);
@@ -63,12 +67,16 @@ describe('G1-73 (platform level) the script has its own catalogue', () => {
     expect(await append(runtime, 'gate_script', 'gate_test_probe')).toEqual({ outcome: 'AuditEntryTypeError', rows: 0 });
     // a refused append poisons the unit, even when the work swallows the error
     const good = randomUUID();
+    let caught = '';
     await expect(
-      runtime.runInTransactionAs('gate_script', runtime.createContext(randomUUID(), 'tenant-cli'), async (uow) => {
+      runtime.runInTransactionAs('gate_script', runtime.createContext(await freshCompany(h), 'tenant-cli'), async (uow) => {
         await uow.audit.append({ entryType: 'gate_script_type', sourceObjectType: 'probe', sourceObjectId: good });
-        await uow.audit.append({ entryType: 'gate_test_probe', sourceObjectType: 'probe', sourceObjectId: good }).catch(() => undefined);
+        await uow.audit
+          .append({ entryType: 'gate_test_probe', sourceObjectType: 'probe', sourceObjectId: good })
+          .catch((error: Error) => void (caught = error.name));
       }),
     ).rejects.toBeDefined();
+    expect(caught).toBe('AuditEntryTypeError');
     expect((await h.ownerQuery('SELECT 1 FROM audit.audit_entries WHERE source_object_id = $1', [good])).rows).toEqual([]);
   });
 
