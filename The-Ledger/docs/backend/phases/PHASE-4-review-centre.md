@@ -1,6 +1,6 @@
 # PHASE 4 — REVIEW CENTRE MODULE
 
-Version: DRAFT v0.6 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs
+Version: DRAFT v0.7 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows
 Status: **DRAFT.** Nothing is approved. v0.2 was accepted by the PM.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4-spec` (from `backend` @ 79c1c73)
@@ -128,6 +128,7 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 | OQ3-27 | Rates are GBP | §3.4 check changes |
 | OQ3-35 | Only the CEO cancels a job that has losses | A PM acknowledges the losses and cancels; C4-29 goes |
 | OQ4a-02 | A report line may name an item or asset that is discontinued, retired or in maintenance. It is accepted and the reviewer is warned | Refuse unless it was live at the visit: the resolve methods take the shift's end time, intake refuses the line with `422 USAGE_NOT_AVAILABLE`, and a late report can be lost. The flags stay, for what goes out of use after the visit |
+| OQ4a-01 | A PM sees unit costs and equipment rates, so a PM who approves a report gets them in `applied` (§4.7) | CEO only: a PM's `applied` has the locations, with `unitCost`, `costRate` and `currency` `null` |
 
 ---
 
@@ -515,7 +516,7 @@ The CEO is exempt from rule 5: a company with one CEO would otherwise stop, and 
 | Actor | Submissions and issues | Money |
 |---|---|---|
 | CEO | All of the company | All |
-| PM | Those on jobs they manage now, history included | Expense amounts; rate and gross value of those timesheets (OQ4-02) |
+| PM | Those on jobs they manage now, history included | Expense amounts; rate and gross value of those timesheets (OQ4-02); unit costs and rates of a report they approve, in that answer only [OQ4a-01] |
 | Worker | Own only, whether or not still assigned | The amount and billable mark they typed themselves. **Nothing else** |
 
 **By construction**, as Phase 3 §4.4:
@@ -525,6 +526,7 @@ The CEO is exempt from rule 5: a company with one CEO would otherwise stop, and 
 3. A worker sees status, the rejection reason and whether a correction is possible. Not who decided, when, any audit data or flag (REJECTION, Visibility). Not the receipt override reason.
 4. A schema test lists every column of `review` and fails on a new one that is not listed.
 5. Events and logs carry no amount and no free text.
+6. The unit costs and rates of a report's `applied` (§4.7) pass through to the approver's response. This module stores, logs and publishes none of them.
 
 ### 4.5 Intake
 
@@ -624,7 +626,7 @@ Phase 4a §4.6 gives these in words; the field names are this specification's. N
 
 | Built in Phase 4, tested with fakes | Built with Phase 4a |
 |---|---|
-| The interface and default; the resolve calls; the five flags and their token facts; the detail fields; `stockLocations` and `ApprovalRefused` (§4.7) | The provider; `review_centre.usageCatalogue` as a required port; the foreign keys on the two line tables; the real answers; the location rule and its refusal inside `priceUsage`. Phase 5 must **translate** its `LOCATION_NOT_AVAILABLE` into `ApprovalRefused`, or the caller gets `500` |
+| The interface and default; the resolve calls; the five flags and their token facts; the detail fields; `stockLocations`, `ApprovalRefused` and `applied` with its check (§4.7) | The provider; `review_centre.usageCatalogue` as a required port; the foreign keys on the two line tables; the real answers; the location rule and its refusal inside `priceUsage`. Phase 5 returns `applied` from the values it froze. Phase 5 must **translate** its `LOCATION_NOT_AVAILABLE` into `ApprovalRefused`, or the caller gets `500` |
 
 **What Phase 4 does with a line: it records it.** Item or asset id, quantity or duration, unit, note. It changes no stock level and no asset status, chooses no location and prices nothing. On approval the lines go to the effects port; Phase 5 writes one `InventoryMutation` or `EquipmentUsageRecord` per line; stock levels follow from that (4a). The unit shown to the reviewer is the one stored on the line.
 
@@ -669,15 +671,24 @@ So one item's token approves no other. Approval needs it, so nobody approves wha
 | `reportApproved` | shift id, stock lines (each with its `locationId` override, if the reviewer gave one), equipment lines |
 | `expenseApproved` | amount, currency, category, date incurred, description, billable, source issue, receipt file id or none, override reason |
 
-Each returns `{ recordType, recordId }[]`. **The approval checks the answer** before it goes on:
+`timesheetApproved` and `expenseApproved` return `{ recordType, recordId }[]`. `reportApproved` returns `{ records, applied }`: `records` is that list; `applied` is below. **The approval checks the answer** before it goes on:
 
 | Approval | The answer must hold at least |
 |---|---|
 | Timesheet | one `timesheet_entry` |
 | Expense | one `expense_entry`; if billable, one `invoice_line_item` as well (EXPENSE, Billable Expenses) |
-| Report | one `inventory_mutation` for each stock line and one `equipment_usage_record` for each equipment line; a report without lines may answer `[]` |
+| Report | one `inventory_mutation` for each stock line and one `equipment_usage_record` for each equipment line; a report without lines may answer no records, with both `applied` lists empty |
 
 Otherwise everything rolls back and the answer is `500`. The approval entry's destination is the `timesheet_entry` or `expense_entry`, all of them are in its metadata, and it is empty for a report without lines. Phase 5 makes each handler idempotent by submission id.
+
+**What was used.** The location and the price at approval may differ from what the reviewer was shown (Phase 4a §4.5), so the answer says what they were:
+
+`applied: { stockLines: [{ lineNo, locationId, locationName, unitCost, currency }], equipmentLines: [{ lineNo, costModel, costRate, currency }] }`
+
+`unitCost` and `costRate` are decimal strings, each with its `currency`; `costModel` is `per_hour` or `per_use`. The approval checks that `applied` has exactly the report's stock lines and equipment lines, each once, in this shape, and that where it passed an override, `locationId` is that location. Otherwise it is a fault: `500`, everything rolled back, as for the records. This check throws a plain error, never a `ZodError`, and its message carries no amount.
+
+- **Only the answer to the approval that did the work carries it.** A repeat answers `applied: null`: the values are in Phase 5's records, not in this module. So an approver whose first answer was lost does not see them here.
+- **Nowhere else:** no event, log, read of the detail or worker view. The `report_approved` audit entry does not repeat it, because Phase 5's records and their own audit entries hold it.
 
 **The location override** (C4-17). A report approval may carry `stockLocations: [{ lineNo, locationId }]`; `lineNo` is a **stock** line. A repeated `lineNo` is `400` at input validation; one that the report does not have is `400` after the checks of step 7. A line without an entry has no override. Stored lines are not changed; the overrides go to the port and into the `report_approved` audit entry. Phase 4 does not judge the location: that happens behind the port, where the price is found.
 
@@ -956,7 +967,7 @@ A `status=closed` filter on issues includes `resolved` issues past 7 days; `stat
 | `POST /me/issues` | `MyIssue` |
 | `POST /me/files/…/upload` | Upload (below) |
 | `POST /me/files/…/confirm` | `FileRef` |
-| `POST …/open`, `/approve`, `/reject` | The type's detail, `openRequired: false` |
+| `POST …/open`, `/approve`, `/reject` | The type's detail, `openRequired: false`. `POST /reports/…/approve` adds `applied` (§4.7), or `applied: null` on a repeat |
 | `POST /issues/…/acknowledge`, `/start`, `/resolve`, `/close` | `IssueView` |
 | `POST /jobs/…/closure` | Closure (above) |
 
@@ -1149,12 +1160,14 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-75 | **L**: between the review read and the approval, a file arrives; an overlapping shift ends; the other timesheet is approved; another expense of W1 with the same date arrives. Approve with: the earlier token; none; a made-up one; the token of another item with no files or flags, and of another viewer; last, a fresh one. Then approve one of two same-day expenses and use the other's earlier token | `409 CONTENT_CHANGED`; `400`; `409`; `409`, S each time; approved; approved |
 | G4-77 | P1 removes W1's assignment that carried P1's override; W1 is assigned again with none; P1 opens, approves and rejects the later timesheet | `403 SEPARATION_OF_DUTIES` |
 | G4-78 | A £600 expense rejected, then £400 sent afresh the same day; another day; withdrawn instead of rejected; with a counting correction | `same_day_expenses` with status and `requiresCeo`; `uncorrected_ceo_expense`; the same; gone |
-| G4-79 | The fake answers `[]`, for a timesheet, an expense, a billable expense with only an `expense_entry`, a report with two lines and one record; a report with no lines | `500`, everything rolled back, four times; approved |
+| G4-79 | The fake answers `[]`, for a timesheet, an expense, a billable expense with only an `expense_entry`, a report with two lines and one record; a report with no lines (both `applied` lists empty) | `500`, everything rolled back, four times; approved |
 | G4-80 | As app: insert a line, observation, detail or file row for a pending row made in an earlier unit, and for a decided one; lower pricing twice; a `rejected` header without a reason row and the reverse; set `decided_xact` or `created_xact` | Refused each, at the latest at commit (`INV4-05`, Inv 9, 10) |
 | G4-81 | Correct a timesheet, cutting the break from 60 to 0 with the same worked time; read a detail | `hours_differ`; both receipt times |
 | G4-82 | P1 reads a correction whose predecessor is on P2's job; read the audit of a correction onto another job | The entry left out and `chainHasHidden`; `previousJobId` |
 | G4-83 | With a fake catalogue: a report naming a discontinued item, an asset retired and unassigned, one in maintenance, one assigned elsewhere. Read the detail; change one answer; approve with the old token | The five flags with their lines; unit as stored; names, status, suggestion; `asset_elsewhere` with no job, site or holder. `409 CONTENT_CHANGED` |
 | G4-84 | Approve a report with a bound fake port: with `stockLocations`; a repeated `lineNo`; an unknown one; the fake throwing `ApprovalRefused`, another `4xx` `AppError`, a `ZodError`, a plain error; then again with another location | The override reaches `reportApproved` and the audit; `400`; `400`; `422 LOCATION_NOT_AVAILABLE`, `500`, `500`, `500`, each leaving the row pending with no audit entry, event or record; approved with the same token |
+| G4-85 | Approve a report with a fake whose `applied` holds marker amounts; repeat it; read the detail, history and worker routes; sweep events, audit and logs | The first answer carries `applied` with currencies; the repeat `applied: null`; the markers nowhere else |
+| G4-86 | The fake's `applied` misses a line, repeats one, adds one, ignores an override, or gives an amount as a number | `500` each, nothing approved, recorded or audited |
 
 ### 9.6 Closure and advisory (part 4.4)
 
@@ -1179,6 +1192,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | Drop `submissions_live_shift_key` or `_correction_key` | G4-09 (the use cases check under their locks, so only the schema row sees it) |
 | Approve when there is no provider | G4-35 |
 | Swallow the effects error and commit | G4-36 |
+| Accept `applied` unchecked; repeat it on a replay or into the audit entry | G4-86; G4-85 |
 | Make `readApprovalForEffects` ignore `decided_xact` | G4-37 |
 | Drop rule 3, rule 5 on open or reject, or the source test on `rate_set_by` | G4-40, 42, 43, 77 |
 | Read the job's manager before the lock | G4-39 |
@@ -1210,6 +1224,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | Invariants 24, 26 | 10, 30, 60; 58 |
 | `INV4-01` to `06` | 40; 14; 52; 35, 36, 79; 08, 80; 37 |
 | Phase 4a's four changes | 27, 83, 84 |
+| What a report approval shows | 85, 86 |
 | Lock pairs of §4.12 | 45 (the first three); 14, 23; 52; 64; 65; 39; 69; 74; 72 |
 | Audit, events | 61 |
 
@@ -1220,7 +1235,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | 4.0 | 01–04 | — |
 | 4.1 | 05–17, 80 | 05–10, 80 |
 | 4.2 | 18–34, 76 | 23, 30, 33 |
-| 4.3 | 35–62, 73–75, 77–79, 81–84 | 58, 59 (the advisory half lands in 4.4), 60, 61 |
+| 4.3 | 35–62, 73–75, 77–79, 81–86 | 58, 59 (the advisory half lands in 4.4), 60, 61 |
 | 4.4 | 63–72 | — |
 
 "Grow later" rows are extended as tables, routes and types arrive; only the last part asserts final lists. In a row, a half that needs a later command (approval, a management route) lands with that part. A `closed` or `cancelled` job before part 4.4 is seeded as the owner.
@@ -1298,7 +1313,7 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | | G2 | Part 4.2 | |
 | **4.3** | M3a `review: queue, open, reject, withdraw` | UC4-06, 07, 09, Q4-01 to 03, Q4-07 (management route); `describeUsage`, `suggestStockLocations`, usage flags and report detail fields | |
 | | M3b `review: corrections` | UC4-02; references in UC4-03, 04 | |
-| | M3c `review: approval and the effects port` | UC4-08, the port token, `readApprovalForEffects`, `requireApprovalEffects`, `stockLocations`, `ApprovalRefused` | The port is not required in production |
+| | M3c `review: approval and the effects port` | UC4-08, the port token, `readApprovalForEffects`, `requireApprovalEffects`, `stockLocations`, `ApprovalRefused`, `applied` and its check, with a fake; Phase 5 returns the real values from what it froze | The port is not required in production |
 | | G3 | Part 4.3 | |
 | **4.4** | M4a `review: financial closure` | UC4-16, Q4-08; requires `jobClosure`; `operationalModule` provides it (`exposeClosurePort: true`) | Atomic. Factories with fakes keep the option off |
 | | M4b `review: advisory read models` | Q4-09, 10 | |
