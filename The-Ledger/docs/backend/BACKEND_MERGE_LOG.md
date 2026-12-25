@@ -160,6 +160,7 @@ Pauses: D1 and C branch from B2c; the platform engineer's entry-points follow-up
 Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
+| 1 | e6d785e | tenant: domain model (B1) | Accepted | PM read the code against §4.1, §4.2 and the CHECKs of §3; check and unit 993/993 re-run. Accepted choices: tests sit beside domain/ (import rule 3), NUL and unpaired surrogates refused, strict snake_case plan keys. Follow-up asked: hostAccount refuses control characters. With the owner: currencies starting with X that are real money (XAF, XOF, XCD, XCG, XPF) and the non-X fund codes; the list stays as written until answered |
 
 ### phase-1-gate — backend-test-engineer — Open
 
