@@ -305,13 +305,19 @@ Commits checked
 Review rounds
 | Round | Focus | Findings sent | Agent answer | Result |
 |---|---|---|---|---|
-| 1 | Correctness (PM) | The agent reported seven gaps between the merged code and Phase 2 §11. PM decisions: the module tests that replace four gate cases land in T1, **before** H3 removes the gate copies; the `planPorts` exception names one token only; `PublicRoute` declares an `origin` rule that the platform enforces, and an `/auth` route without one is refused at start-up; the system context is `platform.userAuthority`; a `lockAndConfirm` refusal poisons the unit; the reason why no lock cycle arises is corrected (foreign keys take `FOR KEY SHARE`). The build-order corrections go into a Phase 2 v0.6.1 draft; no owner question changes | — | Open |
+| 1 | Correctness (PM) | The agent reported seven gaps between the merged code and Phase 2 §11. PM decisions: the module tests that replace four gate cases land in T1, **before** H3 removes the gate copies; the `planPorts` exception names one token only; `PublicRoute` declares an `origin` rule that the platform enforces, and an `/auth` route without one is refused at start-up; the system context is `platform.userAuthority`; a `lockAndConfirm` refusal poisons the unit; the reason why no lock cycle arises is corrected (foreign keys take `FOR KEY SHARE`). The build-order corrections go into a Phase 2 v0.6.1 draft; no owner question changes | 6593956 and a260821 (v0.6.1 draft). The agent also found that T2's key would break three gate calls before H3 removes them | Accepted |
+| 2 | Security and doctrine (independent Sonnet reviewer, on a260821) | No blocker, 4 should fix, 6 minor: I9 breaks a test that pins the module registry; `deps.auth` contexts have no end and no request id; the unit with no company lacks four of `run()`'s protections; the refusal is not tested where it is built. All ten accepted. PM adds `getDisplayNames` for Phase 3 | — | Open |
 
 ### phase-3-spec — backend-architect — In progress
 
 Phase: 3 Operational Module — specification, written while Phase 2 waits for the owner (the owner asked on December 25, 2026 to move straight on)
 Branch: agent/backend-architect/phase-3-spec   (from backend @ 2e6a508)
 Briefed December 25, 2026: sections 1 to 4 first, then review. What a project manager may see or do goes to the owner as a question (roles redesign pending). Everything that depends on an unapproved Phase 2 answer is marked.
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+| 1 | ba59264, 2c4958c, cc24d23, cbb25af | Phase 3 spec sections 1 to 4, and two fixes | Accepted, continue | PM read all of it. PM decisions: the PM questions OQ3-07 to OQ3-31 and OQ3-33 as recommended (OQ3-29 is answered in Phase 2); OQ3-32 (which rate prices a late shift) goes to the owner. D-06's technical wording recorded in BACKEND_OPEN_DECISIONS. Added: a PM may approve hours or a price they set themselves (an obligation of Phase 4); how a repeated create is recognised |
 
 ### phase-2-spec — backend-architect — Merged
 
@@ -358,7 +364,7 @@ Commits checked
 | 14 | cf5a5b9 | tests: tighten Phase 1 gate tests against what section 9 says (after 2a0df1b, a merge of `backend`) | Accepted | Round 2: every sentence of §9 compared with the test bodies; about 30 rows tightened, 21 held files changed. Run by the PM with job C, the module at 8f88f85 and the 27 held files that need no script: gate 952 passed, 48 failed (47 need the B6 routes, 1 is G1-24). Round 3 (efficiency and quality) follows once the routes and the script exist, so that every held file can run |
 | 15 | 68c00aa to 3c7d11a | tests: the 42 held files in six groups; UC-01 and UC-06 cases; shared helpers; clean-up | Accepted | Round 3 (efficiency and quality). Two tests that passed by luck and one loose check corrected; five breaks of the script each fail a named test; gate time 218 s to 196 s |
 | 16 | 86a7666 | tests: G1-79 queued configuration updates do not delay a suspension | Accepted — job complete | Fails on the old lock order, passes on the new. The PM ran 86a7666, which holds `backend`, phase-1-tenant (c74038d) and job C: check, unit 1106, db 735, gate 1133 passed and none failed, build and bundle scan ok, nothing changed under `client/`, `tests/` or `.replit` |
-| — | 1f3fc2f | **All Phase 1 jobs merged into `backend`** in the order B, D1, C, D2 | Verified | `backend` differs from the tested 86a7666 only in two documents. Playwright 979/979 in frontend-only mode on 86a7666. The handoff is written. Still to do for the phase gate: the check on Replit |
+| — | 1f3fc2f | **All Phase 1 jobs merged into `backend`** in the order B, D1, C, D2 | Verified | `backend` differs from the tested 86a7666 only in two documents. Playwright 979/979 in frontend-only mode on 86a7666. The handoff is written. Replit, December 25, on 624cdd8: check, build, unit 1106, db 735 (SIGTERM test included), gate 1133, bundle scan ok; nothing left behind. **The Phase 1 gate is closed** |
 
 PM rulings: `gate_test.probe_list` accepted for paging. `buildRegistries` is allowed in any platform file, because the merged API and worker use it (G1-24's sentence needs correcting in the next Phase 1 spec amendment). The `assertPlatformAdministrator` fake-context test belongs to the module engineer's unit tests (B4a), with the brand check stubbed. For the next Phase 1 spec amendment: G1-12(b) also needs job C, because the `event_log` key comes from PA-04.
 

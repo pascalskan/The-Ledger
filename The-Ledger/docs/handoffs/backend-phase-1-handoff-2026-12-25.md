@@ -12,7 +12,7 @@ Author: main session as Project Manager; built by the platform, test and module 
 
 # 1. SUMMARY
 
-Phase 1 adds the first business module: companies (tenants), their plan and their settings. It is merged into `backend`.
+Phase 1 adds the first business module: companies (tenants), their plan and their settings. It is merged into `backend` and has passed its gate on the laptop and on Replit.
 
 What it provides:
 
@@ -60,7 +60,7 @@ Every job ran on its own branch, every commit was checked by the PM, and every j
 | Project | End of Phase 0 | Now |
 |---|---|---|
 | Unit | 677 | 1106 |
-| Database | 216 | 736 (one is Linux-only) |
+| Database | 216 | 735 (one is Linux-only) |
 | Gate | 434 | 1133, plus 2 that are meant to fail (they prove the log check works) and 2 placeholders for commands the PM runs |
 
 # 6. VERIFICATION RESULTS
@@ -69,10 +69,10 @@ Every job ran on its own branch, every commit was checked by the PM, and every j
 |---|---|
 | `npm run check`, `npm run build` | Clean |
 | Bundle scan (G1-71) | Clean, 1472 strings searched |
-| Full suite on the laptop (PostgreSQL 16) | Unit 1106, db 735 + 1 skipped (Linux-only), gate 1133; none failed. Run on 86a7666; `backend` differs from it only in documents |
+| Full suite on the laptop (PostgreSQL 16) | Unit 1106, db 735 (the Linux-only one is skipped there), gate 1133; none failed. Run on 86a7666; `backend` differs from it only in documents |
 | The command by hand, on a development database | provision, show, suspend, reactivate, change-plan and terminate all exit 0; five audit entries for the five changes |
 | Frontend unchanged (Playwright, frontend-only mode) | 979/979, none flaky, 23 minutes, on 86a7666; `/health` answers `frontend_only` |
-| Replit gate | **Not run yet.** The browser connection to Replit was not available on December 25. The phase gate stays open until it passes |
+| Replit gate | **Passed**, December 25, on 624cdd8, in a temporary checkout against Replit's `ledger_test`: check and build clean, unit 1106/1106, db 735/735 including the worker's SIGTERM test, gate 1133, bundle scan clean. No test roles, processes or temporary files left; role passwords cleared |
 
 # 7. DOCTRINE COMPLIANCE
 
@@ -98,6 +98,7 @@ Every job ran on its own branch, every commit was checked by the PM, and every j
 ## 8.3 Before migrating an existing database
 
 - **Count the rows** in `audit.audit_entries`, `intelligence.event_outbox` and `intelligence.event_log`. On a database without the tenant tables, any existing row blocks the upgrade. Stop and report; never delete audit rows.
+- On December 25, 2026 Replit's `heliumdb` had none of the backend's tables, and no runtime role owned anything there. Its `idle_in_transaction_session_timeout` is 1 hour, above the 60 seconds Phase 2 needs.
 - **Run the ownership query** of Phase 0 specification §4.10. A runtime role that owns anything stops a production process at start-up.
 
 ## 8.4 Obligations carried to later phases

@@ -279,7 +279,7 @@ Current architecture:
 
 * Frontend: mock data driven (unchanged until Track F switches each page group)
 * Backend (on branch `backend` only, not yet on `main`): Phase 0 infrastructure foundation built and gated (December 2026) — Express/TypeScript platform in `server/platform/`, PostgreSQL 16 with four roles, Unit of Work, append-only audit and event logs, transactional outbox and worker, JWT primitives, module registries; see `docs/handoffs/backend-phase-0-handoff-2026-12-12.md`
-* First business module (also on `backend` only): Phase 1 Tenant in `server/modules/tenant/`, with the administrator command `server/scripts/tenant.ts`, merged December 2026, check on Replit outstanding; see `docs/handoffs/backend-phase-1-handoff-2026-12-25.md`. Phase 2 Identity is next
+* First business module (also on `backend` only): Phase 1 Tenant in `server/modules/tenant/`, with the administrator command `server/scripts/tenant.ts`, built and gated December 2026; see `docs/handoffs/backend-phase-1-handoff-2026-12-25.md`. Phase 2 Identity is next
 * No production authentication or deployment yet (Phase 2, Phase 9)
 
 Backend implementation is authorised (October 2026) and follows `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md`. Backend work happens only on branches from `main`. The frontend stays mock-driven until Track F switches each page group; `deploy/replit-public` stays mock-only.

@@ -130,6 +130,8 @@ The frontend engines are reference behaviour, not specification. Where an engine
 
 Submission intake takes the same job row lock, so a submission cannot slip in during closure. Operational Core consumes no submission events.
 
+**Technical wording (PM, December 25, 2026; the decision is unchanged).** The Phase 3 specification describes how this is built: the lock is `FOR NO KEY UPDATE` on the job row (intake takes `FOR SHARE`), because a plain `FOR UPDATE` conflicts with foreign-key checks; step 3 is a CEO-only port that Operational implements, not a public `transitionJobStatus`, so nothing else can close a job; and Operational writes the audit entry and `JobClosed`, because each type has one owning module. All of it stays in the one transaction.
+
 **Docs changed on approval.** BACKEND_DOMAIN_ARCHITECTURE.md (Operational Core "Consumes Events"), BACKEND_SERVICE_ARCHITECTURE.md (Review Centre public API), BACKEND_DATA_ARCHITECTURE.md (transaction boundary 7).
 
 ---
