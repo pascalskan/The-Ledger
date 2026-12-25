@@ -1,8 +1,12 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestPools, runMigrations, type TestPools } from "../testing";
+import { MIGRATIONS_FOLDER } from "./migrate";
 
 // The generated and custom migrations, applied to the test database by the global
-// setup, reviewed against spec §3.2 to §3.6.
+// setup, reviewed against spec §3.2 to §3.6. Modules add their own schemas and
+// migrations, so the checks here are about the platform's objects.
 
 let pools: TestPools;
 beforeAll(() => {
@@ -12,34 +16,62 @@ afterAll(async () => {
   await pools.end();
 });
 
+interface JournalEntry {
+  readonly tag: string;
+  readonly when: number;
+}
+
+function journalEntries(): JournalEntry[] {
+  const journal = readFileSync(path.join(MIGRATIONS_FOLDER, "meta", "_journal.json"), "utf8");
+  return (JSON.parse(journal) as { entries: JournalEntry[] }).entries;
+}
+
+/** The schemas drizzle.config.ts declares. Read as text: importing it would load the owner configuration. */
+function declaredSchemas(): string[] {
+  const config = readFileSync(path.join(MIGRATIONS_FOLDER, "..", "drizzle.config.ts"), "utf8");
+  const list = /^\s*schemaFilter:\s*\[([^\]]*)\]/m.exec(config)?.[1];
+  if (list === undefined) throw new Error("drizzle.config.ts has no schemaFilter list");
+  return [...list.matchAll(/["']([^"']+)["']/g)].map((match) => match[1]!);
+}
+
 async function rows<T = Record<string, unknown>>(sql: string, values: unknown[] = []): Promise<T[]> {
   return pools.owner.withClient(async (client) => (await client.query(sql, values)).rows as T[]);
 }
 
 describe("migrations on the test database", () => {
-  it("records the three platform migrations and applying again is a no-op", async () => {
-    const before = await rows("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations");
-    expect(before[0]).toEqual({ n: 3 });
+  it("records every journal entry, Phase 0's three first, and applying again is a no-op", async () => {
+    const journal = journalEntries();
+    expect(journal.slice(0, 3).map((entry) => entry.tag)).toEqual([
+      "0000_platform_tables",
+      "0001_platform_grants",
+      "0002_platform_immutability",
+    ]);
+    // The database records no tags, only each entry's `when`: that ties its rows to the journal.
+    const applied = async () =>
+      (await rows<{ at: string }>("SELECT created_at::text AS at FROM drizzle.__drizzle_migrations ORDER BY id")).map(
+        (row) => Number(row.at),
+      );
+    const before = await applied();
+    expect(before).toHaveLength(journal.length);
+    expect(before.slice(0, 3)).toEqual(journal.slice(0, 3).map((entry) => entry.when));
     await pools.owner.withClient((client) => runMigrations(client));
-    const after = await rows("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations");
-    expect(after[0]).toEqual({ n: 3 });
+    expect(await applied()).toEqual(before);
   });
 
-  it("creates exactly the audit and intelligence schemas (plus drizzle's journal) and nothing in public", async () => {
+  it("creates the platform schemas, no schema drizzle.config.ts does not declare, and nothing in public", async () => {
     const schemas = await rows<{ nspname: string }>(
       `SELECT nspname FROM pg_namespace
-        WHERE nspname NOT LIKE 'pg\_%' AND nspname <> 'information_schema'
+        WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema'
         ORDER BY nspname`,
     );
+    const names = schemas.map((s) => s.nspname);
+    const platformSchemas = ["audit", "drizzle", "intelligence", "public"];
+    expect(names).toEqual(expect.arrayContaining(platformSchemas));
     // Other db test files create their own throwaway schemas (test files run in no fixed
-    // order); each is named here, so any OTHER schema the platform owns is still a failure.
+    // order); each is named here, so any OTHER undeclared schema is still a failure.
     const knownTestSchemas = ["uow_probe"];
-    expect(schemas.map((s) => s.nspname).filter((name) => !knownTestSchemas.includes(name))).toEqual([
-      "audit",
-      "drizzle",
-      "intelligence",
-      "public",
-    ]);
+    const allowed = new Set([...platformSchemas, ...declaredSchemas(), ...knownTestSchemas]);
+    expect(names.filter((name) => !allowed.has(name))).toEqual([]);
     const inPublic = await rows(
       `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND c.relkind IN ('r','v','m','S','f','p')`,
@@ -252,10 +284,12 @@ describe("T-3 intelligence.event_log (spec 3.4)", () => {
 });
 
 describe("immutability triggers (3.5)", () => {
-  it("creates the four enabled triggers on T-1 and T-3 and nothing on T-2", async () => {
+  it("creates the four enabled platform triggers on T-1 and T-3 and nothing on T-2", async () => {
     const triggers = await rows<{ tgname: string; tgrelid: string; tgenabled: string }>(
-      `SELECT tgname, tgrelid::regclass::text AS tgrelid, tgenabled FROM pg_trigger
-        WHERE NOT tgisinternal ORDER BY tgname`,
+      `SELECT t.tgname, t.tgrelid::regclass::text AS tgrelid, t.tgenabled FROM pg_trigger t
+         JOIN pg_class c ON c.oid = t.tgrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE NOT t.tgisinternal AND n.nspname IN ('audit','intelligence') ORDER BY t.tgname`,
     );
     expect(triggers).toEqual([
       { tgname: "audit_entries_no_truncate", tgrelid: "audit.audit_entries", tgenabled: "O" },
