@@ -181,3 +181,215 @@ No other approved decision names stock or assets.
 | C4a-21 | STOCK: an approval that would take a level below zero raises an alert. No audit or event type is named for it | The low stock alert type, with a reason (§4.4) |
 
 ---
+
+## 3. DATA MODEL
+
+### 3.1 Conventions
+
+1. One schema, `inventory`, in `server/modules/inventory/`. Phase 3 §3.1 items 2 to 6 apply: `company_id` on every table, composite keys that include it, no id unique on its own, staff referred to by `(company_id, user_id)`, no staff name stored, the Phase 1 text rule, no hard delete.
+2. Keys to other schemas (`tenant.companies`, `identity.users`, `operational.sites`, `operational.jobs`) are added by custom SQL. So are the two keys from `review` into this schema (§3.11).
+3. Every table has `company_id`; it is not repeated below. `created_at`, `updated_at`, `recorded_at`, `set_at`, `assigned_at` and `started_at` default to `clock_timestamp()`. `seq` is `bigint` identity. **No column default is ever granted for insert.**
+4. **Money is only in the four cost tables** (T4a-2, T4a-6, T4a-8, T4a-9). No catalogue, level, movement, asset or usage row holds any.
+
+### 3.2 Stock: T4a-1 `stock_items`, T4a-2 `stock_item_costs`
+
+| `stock_items` column | Type | Null | Rules |
+|---|---|---|---|
+| `stock_item_id` | `uuid` | no | Made by the caller. PK with `company_id` |
+| `name` | `text` | no | 1–200. Not unique (own) |
+| `sku` | `text` | yes | 1–64. Not unique |
+| `category` | `text` | no | The eight codes of STOCK_DOMAIN |
+| `description` | `text` | yes | 1–500. Required when `category = 'other'` |
+| `unit` | `text` | no | 1–20. **Immutable**: a change would change what every past quantity means |
+| `reorder_threshold` | `integer` | yes | ≥ 1. Null means no low stock alert |
+| `status` | `text` | no | `active` \| `discontinued`; default `active`. One way (own) |
+| `discontinued_at`, `discontinued_by` | | yes | Together, exactly when `discontinued` |
+| `created_by`, `created_at`, `updated_at` | | no | |
+
+`stock_item_costs`, append-only: `cost_id` (PK with `company_id`), `stock_item_id`, `unit_cost numeric(12,4)` ≥ 0, `currency` = `GBP`, `set_by`, `set_at`, `seq`. An item gets its first row in the transaction that creates it. **The cost in force** is the newest row by `set_at`, then `seq`.
+
+### 3.3 T4a-3 `stock_locations`
+
+| Column | Type | Null | Rules |
+|---|---|---|---|
+| `location_id` | `uuid` | no | Made by the caller. PK with `company_id` |
+| `location_type` | `text` | no | `depot` \| `vehicle` \| `site`. Immutable |
+| `name` | `text` | no | 1–100 |
+| `site_id` | `uuid` | yes | Set exactly for `site`. Immutable |
+| `holder_worker_id` | `uuid` | yes | `vehicle` only (own, C4a-06): whose van stock it is |
+| `is_default` | `boolean` | no | `depot` and `active` only |
+| `status` | `text` | no | `active` \| `inactive`; default `active` |
+| `created_by`, `created_at`, `updated_at` | | no | |
+
+Partial unique keys: one active location per site; one active vehicle location per holder; one default per company.
+
+### 3.4 T4a-4 `stock_levels`, T4a-5 `stock_movements`, T4a-6 `stock_movement_costs`
+
+`stock_levels`: `level_id` (default `gen_random_uuid()`), `stock_item_id`, `location_id`, `quantity_available numeric(15,3)` (**may be negative**), `updated_at`. PK `(company_id, stock_item_id, location_id)`. A row appears with the first movement.
+
+`stock_movements`, append-only:
+
+| Column | Type | Null | Rules |
+|---|---|---|---|
+| `movement_id` | `uuid` | no | PK with `company_id`. Made by the caller; by the server for `usage` and for the two rows of a transfer |
+| `kind` | `text` | no | `usage` \| `replenishment` \| `transfer_out` \| `transfer_in` \| `writeoff` |
+| `stock_item_id`, `location_id` | `uuid` | no | FKs |
+| `quantity` | `numeric(12,3)` | no | Never 0. Negative for `usage`, `transfer_out`, `writeoff`; positive for the others |
+| `transfer_id` | `uuid` | yes | Made by the caller; exactly on the two transfer kinds |
+| `job_id`, `worker_id`, `submission_id`, `source_mutation_id` | `uuid` | yes | All set exactly for `usage` |
+| `note` | `text` | yes | 1–500. **Required** for `writeoff` (the reason); never on `usage` |
+| `recorded_by` | `uuid` | yes | The person. Null exactly for `usage` |
+| `recorded_at` | `timestamptz` | no | Default |
+
+Unique: `(company_id, source_mutation_id)` where not null; `(company_id, transfer_id, kind)` where not null.
+
+`stock_movement_costs`, append-only: `movement_id` (PK with `company_id`), `unit_cost numeric(12,4)` ≥ 0, `currency`. Written for a replenishment (the batch's cost) and a write-off (the cost in force then; own). Total cost is computed when read.
+
+### 3.5 Assets: T4a-7 `assets`, T4a-8 `asset_rates`, T4a-9 `asset_purchase_costs`
+
+| `assets` column | Type | Null | Rules |
+|---|---|---|---|
+| `asset_id` | `uuid` | no | Made by the caller. PK with `company_id`. One row is one physical item |
+| `name` | `text` | no | 1–200 |
+| `asset_type` | `text` | no | The seven codes of ASSET_DOMAIN |
+| `description` | `text` | yes | 1–500. Required when `asset_type = 'other'` |
+| `serial_number` | `text` | yes | 1–100. Not unique |
+| `purchase_date` | `date` | yes | |
+| `location_id` | `uuid` | yes | FK to `stock_locations`: where it is kept |
+| `status` | `text` | no | `available` \| `assigned` \| `maintenance` \| `retired`; default `available`. **`in_use` is not stored** (§4.9) |
+| `retired_at`, `retired_by` | | yes | Together, exactly when `retired` |
+| `created_by`, `created_at`, `updated_at` | | no | |
+
+`asset_rates`, append-only: `rate_id`, `asset_id`, `cost_model` (`per_hour` \| `per_use`), `cost_rate numeric(10,2)` ≥ 0, `currency`, `set_by`, `set_at`, `seq`. First row with the asset. **The rate in force** is the newest by `set_at`, then `seq`.
+
+`asset_purchase_costs`, append-only: `purchase_cost_id`, `asset_id`, `purchase_cost numeric(12,2)` ≥ 0, `currency`, `set_by`, `set_at`, `seq`. Optional.
+
+### 3.6 T4a-10 `asset_assignments`
+
+| Column | Type | Null | Rules |
+|---|---|---|---|
+| `assignment_id` | `uuid` | no | Made by the caller. PK with `company_id` |
+| `asset_id` | `uuid` | no | FK |
+| `target_type` | `text` | no | `job` \| `worker` \| `site` |
+| `job_id`, `worker_id`, `site_id` | `uuid` | yes | Exactly the one that matches `target_type` |
+| `assigned_by`, `assigned_at` | | no | |
+| `ended_at`, `ended_by`, `end_reason` | | yes | Together, set once. `returned` \| `moved` \| `job_over` \| `maintenance` |
+
+**Partial unique `(company_id, asset_id) WHERE ended_at IS NULL`**: invariant 20, and more (C4a-16).
+
+### 3.7 T4a-11 `asset_maintenance`, T4a-12 `asset_usage`
+
+`asset_maintenance`: `maintenance_id` (made by the caller), `asset_id`, `started_at`, `started_by`, `notes` (≤ 1000), `completed_at`, `completed_by`, `completion_notes` (≤ 1000). At most one open row per asset.
+
+`asset_usage`, append-only (the history EVENT_ARCHITECTURE asks for; no money): `equipment_record_id` (PK with `company_id`; Phase 5's id), `asset_id`, `job_id`, `worker_id`, `submission_id`, `duration_minutes` (> 0), `recorded_at`.
+
+### 3.8 What a level is, and why it is right
+
+`stock_levels` is a running total of `stock_movements`, kept by one trigger.
+
+1. `stock_movements_apply`, **`AFTER INSERT`** on `stock_movements`: `INSERT INTO stock_levels … ON CONFLICT (company_id, stock_item_id, location_id) DO UPDATE SET quantity_available = stock_levels.quantity_available + EXCLUDED.quantity_available, updated_at = clock_timestamp()`. It must be `AFTER`: a `BEFORE` trigger also fires for a row that `ON CONFLICT DO NOTHING` then skips, and a redelivered event would count twice.
+2. `stock_levels_from_movements_only`, `BEFORE INSERT OR UPDATE` on `stock_levels`: refuses (`42501`) unless `pg_trigger_depth() > 1`. A runtime role holds the grant the first trigger needs, but cannot use it directly. It cannot create triggers.
+3. Movements are never updated or deleted, and levels never deleted.
+
+So for every item and location, `quantity_available = sum(quantity)`. The gate proves it with that query after every stock test, races included. The same query is the operator's check.
+
+### 3.9 Grants
+
+`ledger_runtime` gets nothing in `inventory`. `ledger_app` has `SELECT` on every table. Inserts name exactly the granted columns (Phase 3 §3.10); every list below includes `company_id`.
+
+| Table | `ledger_app` `INSERT` | `ledger_app` `UPDATE` | Left to a default |
+|---|---|---|---|
+| `stock_items` | `stock_item_id, name, sku, category, description, unit, reorder_threshold, created_by` | `name, sku, category, description, reorder_threshold, status, discontinued_at, discontinued_by, updated_at` | `status`, times |
+| `stock_item_costs` | `cost_id, stock_item_id, unit_cost, currency, set_by` | none | `set_at, seq` |
+| `stock_locations` | `location_id, location_type, name, site_id, holder_worker_id, is_default, created_by` | `name, holder_worker_id, is_default, status, updated_at` | `status`, times |
+| `stock_levels` | `stock_item_id, location_id, quantity_available, updated_at` (through the trigger only) | `quantity_available, updated_at` (same) | `level_id` |
+| `stock_movements` | `movement_id, kind, stock_item_id, location_id, quantity, transfer_id, note, recorded_by` | none | `recorded_at` |
+| `stock_movement_costs` | `movement_id, unit_cost, currency` | none | — |
+| `assets` | `asset_id, name, asset_type, description, serial_number, purchase_date, location_id, created_by` | `name, asset_type, description, serial_number, purchase_date, location_id, status, retired_at, retired_by, updated_at` | `status`, times |
+| `asset_rates` | `rate_id, asset_id, cost_model, cost_rate, currency, set_by` | none | `set_at, seq` |
+| `asset_purchase_costs` | `purchase_cost_id, asset_id, purchase_cost, currency, set_by` | none | `set_at, seq` |
+| `asset_assignments` | `assignment_id, asset_id, target_type, job_id, worker_id, site_id, assigned_by` | `ended_at, ended_by, end_reason` | `assigned_at` |
+| `asset_maintenance` | `maintenance_id, asset_id, started_by, notes` | `completed_at, completed_by, completion_notes` | `started_at` |
+| `asset_usage` | none | none | — |
+
+**`ledger_worker`** (the usage subscriber, §4.7), and nothing else:
+
+| Table | `SELECT` | `INSERT` | `UPDATE` |
+|---|---|---|---|
+| `stock_items`, `stock_locations` | yes | none | none |
+| `stock_levels` | yes | as above, through the trigger | as above |
+| `stock_movements` | yes | `movement_id, kind, stock_item_id, location_id, quantity, job_id, worker_id, submission_id, source_mutation_id` | none |
+| `asset_usage` | yes | `equipment_record_id, asset_id, job_id, worker_id, submission_id, duration_minutes` | none |
+
+The two insert lists for movements make the kinds separate by grant and check together: `ledger_app` cannot write the four usage columns, so it cannot make a `usage` row; `ledger_worker` cannot write `recorded_by` or `note`, so it can make nothing else. `ledger_worker` has no grant on any cost table.
+
+### 3.10 Constraint names and triggers
+
+Every table has `<table>_pkey`, `<table>_company_id_fkey`, and `<table>_<column>_fkey` for each reference. A check breaks with `23514`, a unique key with `23505`, a foreign key with `23503`.
+
+| Table | Unique keys | Checks |
+|---|---|---|
+| `stock_items` | — | `_name_check`, `_sku_check`, `_category_check`, `_description_check`, `_unit_check`, `_threshold_check`, `_status_check`, `_discontinued_check` |
+| `stock_item_costs` | — | `_cost_check`, `_currency_check` |
+| `stock_locations` | `stock_locations_site_key`, `stock_locations_holder_key`, `stock_locations_default_key` (all partial) | `_type_check`, `_name_check`, `_site_check`, `_holder_check`, `_default_check`, `_status_check` |
+| `stock_movements` | `stock_movements_source_key`, `stock_movements_transfer_key` (partial) | `_kind_check`, `_sign_check`, `_transfer_check`, `_usage_check` (the four usage columns and a null `recorded_by` exactly for `usage`), `_note_check` |
+| `stock_movement_costs` | — | `_cost_check`, `_currency_check` |
+| `assets` | — | `_name_check`, `_type_check`, `_description_check`, `_serial_check`, `_status_check`, `_retired_check` |
+| `asset_rates`, `asset_purchase_costs` | — | `_model_check` (rates), `_rate_check` or `_cost_check`, `_currency_check` |
+| `asset_assignments` | `asset_assignments_open_key` (partial) | `_target_check`, `_ended_check`, `_reason_check` |
+| `asset_maintenance` | `asset_maintenance_open_key` (partial) | `_notes_check`, `_completed_check` |
+| `asset_usage` | — | `_duration_check` |
+
+`stock_levels` has no further check: a level may be any sign.
+
+**Triggers.** All refuse with `42501`; functions have a fixed `search_path`, are invoker's, call no `set_config`, and have `EXECUTE` revoked from `PUBLIC`.
+
+| Trigger | Refuses or does |
+|---|---|
+| `<table>_no_delete`, `<table>_no_truncate` (all) | Every delete and truncate, the owner's included |
+| `<table>_no_update` (the four cost tables, `stock_movements`, `asset_usage`) | Every update |
+| `stock_movements_apply`, `stock_levels_from_movements_only` | §3.8 |
+| `stock_items_enforce_rules` | A change of `unit` or another immutable column; any change of `status` but `active → discontinued` |
+| `stock_locations_enforce_rules` | A change of `location_type` or `site_id` |
+| `stock_locations_default_kept` (constraint trigger, deferred) | A commit that leaves a company that has a depot without exactly one default |
+| `assets_enforce_rules` | **Any update of a `retired` row** (invariant 32) |
+| `asset_assignments_insert_rule` | An insert unless the asset is `available` or `assigned` |
+| `asset_assignments_enforce_rules`, `asset_maintenance_enforce_rules` | Any change of an ended or completed row, or of an immutable column |
+| `assets_status_pairing` (constraint trigger, deferred; on `assets`, assignments and maintenance) | A commit where `assigned` does not match an open assignment, or `maintenance` an open maintenance row |
+
+### 3.11 Keys on the report lines
+
+The 4a.3 migration adds `report_stock_lines (company_id, stock_item_id)` and `report_equipment_lines (company_id, asset_id)` as foreign keys into this schema. No row exists to break them: Phase 4 refuses every line until then. Lines take a `KEY SHARE` lock, which no command here blocks.
+
+### 3.12 Indexes and sort keys
+
+No list sorts by a name. Every sort ends with an id. Discontinued, retired, inactive and ended rows are in their indexes, with a filter.
+
+| List or look-up | Sort | Index |
+|---|---|---|
+| Items; items by status | `created_at, stock_item_id` | `stock_items (company_id, created_at, stock_item_id)`; `(company_id, status, created_at, stock_item_id)` |
+| Locations | `created_at, location_id` | `stock_locations (company_id, created_at, location_id)` |
+| Levels of an item | `location_id` | the primary key |
+| Levels at a location | `stock_item_id` | `stock_levels (company_id, location_id, stock_item_id)` |
+| Negative levels | `location_id, stock_item_id` | `stock_levels (company_id, location_id, stock_item_id) WHERE quantity_available < 0` |
+| Movements: all; of an item, a location, a job | `recorded_at, movement_id`, newest first | `stock_movements (company_id, recorded_at, movement_id)` and the same with `stock_item_id`, `location_id` or `job_id` after `company_id` |
+| Cost or rate in force; history | `set_at, seq` | `(company_id, <item or asset id>, set_at, seq)` on each of the three history tables |
+| Assets; assets by status | `created_at, asset_id` | `assets (company_id, created_at, asset_id)`; `(company_id, status, created_at, asset_id)` |
+| Open assignments of a job, worker, site | `asset_id` | `asset_assignments (company_id, job_id, asset_id) WHERE ended_at IS NULL`, and the same for `worker_id` and `site_id` |
+| Assignment history of an asset | `assigned_at, assignment_id` | `(company_id, asset_id, assigned_at, assignment_id)` |
+| Maintenance and usage of an asset | `started_at, maintenance_id`; `recorded_at, equipment_record_id` | the same columns after `company_id, asset_id` |
+
+`recorded_at` is the time a movement was written, not the order two concurrent movements reached one level. No running balance is shown.
+
+### 3.13 Personal data and erasure
+
+| Columns | Note |
+|---|---|
+| `stock_movements.note`, `asset_maintenance.notes`, `completion_notes` | Free text; can name a person or a supplier's contact |
+| `stock_locations.name`, `holder_worker_id` | A van may be named after its driver |
+| `description` on items and assets | Free text |
+| Write-off reason | Also copied to the permanent audit log (as Phase 4 C4-13) |
+
+The later erasure command `[OQ2-27]` needs one narrow exception to `stock_movements_no_update` and the maintenance trigger, for those text columns only, in its own migration. Ids, quantities, money and dates are never erased.
+
+---
