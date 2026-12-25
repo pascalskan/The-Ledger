@@ -1,6 +1,9 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+  bind,
+  buildRegistries,
+  createLogger,
   createSystemContext,
   createTestPools,
   createUnitOfWorkRunner,
@@ -11,7 +14,8 @@ import {
 import type { CompanyStatus } from "./domain/company-status";
 import { TenantNotActiveError, TenantNotFoundError } from "./domain/errors";
 import { CompanyName, CurrencyCode, LegalName } from "./domain/values";
-import { assertTenantActive, getPlan, getTenantContext } from "./index";
+import { tenantStatusPort } from "../../platform";
+import { assertTenantActive, getPlan, getTenantContext, tenantModule } from "./index";
 import { tenantRepository as repository } from "./infrastructure/tenant-repository";
 
 // UC-09 to UC-11 (Phase 1 spec §9, G1-38 and G1-39), as ledger_app and as ledger_worker. The
@@ -176,6 +180,40 @@ describe("G1-38: the probe's own write", () => {
 });
 
 describe("what a unit remembers", () => {
+  it("is shared by another module's view of the same unit", async () => {
+    const { id } = await company();
+    let view: UnitOfWork | undefined;
+    // A port call hands its implementation the caller's unit as the implementing module sees it.
+    const registries = buildRegistries({
+      modules: [
+        { ...tenantModule, providesPorts: [] },
+        {
+          name: "probe",
+          providesPorts: [
+            bind(tenantStatusPort, () => ({
+              getStatus: async (uow: UnitOfWork) => (await getTenantContext((view = uow))).status,
+            })),
+          ],
+        },
+      ],
+      process: "api",
+      pool: pools.app,
+      logger: createLogger({ service: "api", level: "fatal" }),
+      nodeEnv: "test",
+    });
+    let own: UnitOfWork | undefined;
+    const sent = await tenantStatements(() =>
+      registries.runner.run("tenant", contextOf(id), async (uow) => {
+        own = uow;
+        await getTenantContext(uow);
+        await registries.platformPorts.tenantStatus().getStatus(uow);
+      }),
+    );
+    expect(view).toBeDefined();
+    expect(view).not.toBe(own);
+    expect(sent).toHaveLength(1);
+  });
+
   it("is not shared with another unit, even of the same context", async () => {
     const { id, expected } = await company();
     const next = await newPlan("Next", 9);
