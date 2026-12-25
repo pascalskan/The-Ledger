@@ -73,7 +73,7 @@ The Identity Module owns `identity.users` — the users who belong to a tenant. 
 Tenants are provisioned through the Tenant Module:
 
 ```
-1. Platform admin runs the provisioning script (`npm run tenant -- provision …`, audited, no HTTP surface in v1 — D-15), which calls TenantModule.provisionTenant(companyData)
+1. Platform admin runs the provisioning script (`npm run -s tenant -- provision …`, audited, no HTTP surface in v1 — D-15), which calls TenantModule.provisionTenant(companyData)
    → Creates tenant.companies record (status: active)
    → Creates tenant.configurations record (default configuration)
    → Publishes TenantProvisioned event

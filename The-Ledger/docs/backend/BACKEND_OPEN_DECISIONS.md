@@ -244,7 +244,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 
 **Conflict.** The summary lists `/api/v1/tenant/ (admin provisioning)`, but the multi-tenancy doc says platform administrators work outside the tenant JWT model in a separate console.
 
-**Recommendation.** v1 provisioning, suspension, reactivation and termination run through a command-line script (`npm run tenant -- provision …`), audited, with no HTTP surface. `/api/v1/tenant/` exposes only the signed-in CEO's own company configuration (read and update). An admin console is future work.
+**Recommendation.** v1 provisioning, suspension, reactivation and termination run through a command-line script (`npm run -s tenant -- provision …`), audited, with no HTTP surface. `/api/v1/tenant/` exposes only the signed-in CEO's own company configuration (read and update). An admin console is future work.
 
 **Docs changed on approval.** BACKEND_API_ARCHITECTURE.md (namespace row is already annotated), BACKEND_MULTITENANCY_ARCHITECTURE.md (provisioning step 1).
 
