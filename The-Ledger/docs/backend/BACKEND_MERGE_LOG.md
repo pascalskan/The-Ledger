@@ -320,6 +320,12 @@ Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
 | 1 | 6b95d3d, 6a0ea9b, 54daed8, d09d101 | Phase 4 spec sections 1 to 4 and the open questions | Accepted, continue | PM read all of it. PM decisions: OQ4-02 to 05, 08 to 10, 12 to 16 and 18 to 26 as recommended. For the owner: OQ4-01, 06, 07, 11, 17. Changed: a cost or an issue is accepted from anyone who was ever assigned to the job, and flagged, because a phone with a wrong clock would otherwise lose it |
+| 2 | 1b309c5, e3363db, 6d3b832, 11d7459 | Phase 4 spec v0.2: sections 5 to 12 | Job finished, review rounds start | PM decisions: OQ4-27 (`getLastRemoval`), 28 (no audit entry for a file that arrives later; the approval lists the files present) and 29 (`deps.fileStorage`) as recommended |
+
+Review rounds
+| Round | Focus | Findings sent | Agent answer | Result |
+|---|---|---|---|---|
+| 1 | Correctness (independent Sonnet reviewer, on 11d7459) | No blocker, 4 major, 15 minor. All four majors are ways to lose a worker's hours or costs without a word. Approval order, PostgreSQL behaviour, locks, money and port wiring found sound. PM decisions: cancelling warns like closing; approve carries `seenFileIds`, so nobody approves a file they were not shown | ca44e4c, 23d2740 (v0.3) | Accepted. OQ4-30: `close` also carries the acknowledged losses into `job_closed` |
 
 ### phase-3-spec — backend-architect — Merged as a draft
 
@@ -340,7 +346,7 @@ Review rounds
 | 2 | Security and doctrine (independent Sonnet reviewer, on b951a24) | 1 blocker (a PM could take over any client by adding a site to it), 6 should fix, 7 minor. Tenant isolation, the path to `closed` and worker invisibility of money found sound. PM decisions: a PM adds sites only for clients in their change scope; a PM sees no base rates; nobody acts on their own pay, a CEO included; exact insert columns | 92ce7ed, 206bf73, a967c49 (v0.4) | Accepted. Follow-up: UC3-14 joins the own-pay refusal |
 | 3 | Efficiency, wording and the effects of round 2 (independent Sonnet reviewer, on a967c49) | 9 major, 14 minor: lists by role that Identity did not export, missing indexes, no sort keys, refusal codes, an owner's table without the alternatives | 35d76f8, 0a9d0ae (v0.5) | Accepted — job complete, merged as a draft in 8fee9a3. **Waiting for the owner's eight answers and approval; no Phase 3 code before Phase 2 is built and both are approved** |
 
-After the reviews: 0c31cea and d16a7af (v0.6), merged in 115be0f. Phase 4 needs `listManagedJobIds`, `wasEverAssigned`, `getJobContexts`, a composite key on `shifts`, and a pending check when a `draft` or `scheduled` job is cancelled (JOB_DOMAIN requires it). `wasAssigned` is removed. Read and accepted by the PM.
+After the reviews: 0c31cea and d16a7af (v0.6), merged in 115be0f. Phase 4 needs `listManagedJobIds`, `wasEverAssigned`, `getJobContexts`, a composite key on `shifts`, and a pending check when a `draft` or `scheduled` job is cancelled (JOB_DOMAIN requires it). `wasAssigned` is removed. Read and accepted by the PM. Then ed292fa (`getLastRemoval`) and 425fb12 (cancelling a job warns about rejected or withdrawn work that it would lose: `lossesForJob`, `409 UNRESOLVED_LOSSES`), merged in 022bf97.
 
 ### phase-2-spec — backend-architect — Merged
 
