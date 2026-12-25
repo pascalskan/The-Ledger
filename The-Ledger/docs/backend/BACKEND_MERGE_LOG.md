@@ -186,8 +186,11 @@ Commits checked
 |---|---|---|---|---|
 | 1 | 5f2852f | tests: Phase 1 gate harness additions | Accepted | Probe list route, subscribers, faulty port, race helpers, spawned CLI, table FB, G1-24 rules; the harness app now gets API_LOCK_TIMEOUT_MS. PM re-ran everything: check, unit 873, db 270 + 1 skipped, gate 486 (436 Phase 0 unchanged) |
 | 2 | fd99604 | tests: close two gaps in the G1-24 rules and sweep tokens from logs | Accepted; follow-up asked | Follow-up: check logs after every test, not only when a harness closes; the script SQL rule misses lower case (PM finding) |
+| 3 | d661bae | tests: per-test log sweep and lower-case SQL rule | Accepted | Answers the follow-up; no change to vitest.config.ts |
+| 4 | c944bc2 | tests: G1 schema, grants and rules gate (G1-01 … G1-12, G1-76) | Accepted | Written from the spec only. Red on its own branch until B2c and job C are merged, as expected |
+| 5 | 7c07e74 | tests: exact tenant privilege matrix and CHECK behaviour | Accepted | PM ran the branch merged with B2a and B2b: 60 of the 102 waiting tests pass unchanged; the other 42 need the seeded plan, the triggers or the PA-04 keys |
 
-PM rulings: `gate_test.probe_list` accepted for paging. `buildRegistries` is allowed in any platform file, because the merged API and worker use it (G1-24's sentence needs correcting in the next Phase 1 spec amendment). The `assertPlatformAdministrator` fake-context test belongs to the module engineer's unit tests (B4a), with the brand check stubbed.
+PM rulings: `gate_test.probe_list` accepted for paging. `buildRegistries` is allowed in any platform file, because the merged API and worker use it (G1-24's sentence needs correcting in the next Phase 1 spec amendment). The `assertPlatformAdministrator` fake-context test belongs to the module engineer's unit tests (B4a), with the brand check stubbed. For the next Phase 1 spec amendment: G1-12(b) also needs job C, because the `event_log` key comes from PA-04.
 
 ### phase-0-amend-2 — backend-architect — Merged
 
