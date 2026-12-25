@@ -905,8 +905,8 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 
 | ID | Attack | Expected |
 |---|---|---|
-| G5-33 | For each of the five record types: void; adjust; adjust again; void; adjust after the void (inv 2, 3, 5) | Amounts by §3.1; statuses of §4.1; a chain of correction records; the original rows byte-identical throughout |
-| G5-34 | Zero, negative or out-of-range values; billable above worked; a value of another type; a typed total on a timesheet; no change; adjustment after a void with no quantity; void of a voided record | `400`, `422 ALREADY_VOIDED` |
+| G5-33 | For each of the five record types: void; adjust; adjust again; void; adjust after the void (inv 2, 3, 5) | The request detail shows the resulting amount before approval; amounts by §3.1; statuses of §4.1; a chain of correction records, in the record's detail; the original rows byte-identical throughout |
+| G5-34 | Zero, negative or out-of-range values; billable above worked; a value of another type; a typed total on a timesheet; no change; adjustment after a void with no quantity; void of a voided record | `400 VALIDATION_ERROR`, `422 ALREADY_VOIDED` |
 | G5-35 | P1 approves or rejects; P1 requests on J2; P1 and C1 request on a closed and a cancelled job | `403`; `404`; `422 JOB_NOT_OPEN` for P1, accepted for C1 |
 | G5-36 | C1's own timesheet, expense and report records (approved by C2): C1 requests, approves, rejects; then C2 (C5-21) | `403 OWN_RECORD` each; C2 succeeds; a PM's request on C1's record waits |
 | G5-37 | A second request while one waits; a stale `baseSequence`; approve after the invoice line was corrected since the request detail was read | `409 CORRECTION_PENDING`; `409 RECORD_CHANGED`, twice |
@@ -933,7 +933,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | G5-53 | Approve a correction with `exported: false` after the export was made | `409 RECORD_CHANGED` |
 | G5-54 | Download both classes, one with no rows; hours of 1 second and 31 days | §4.9's columns, order and formats; header only; same figures on every download |
 | G5-55 | A worker name and a job title beginning `=HYPERLINK(`, `+`, `-`, `@`, tab, carriage return, line feed; holding quotes, commas and line breaks | Each cell quoted; prefixed `'`; one record per row when parsed |
-| G5-56 | Download as PM, worker, B's CEO; twice as C1; with the audit append failing | `403`, `404`; an audit entry each time; `500` and no byte of file |
+| G5-56 | Download as PM, worker, B's CEO; twice as C1; with the audit append failing | `403`, `404`; a `payroll_export_downloaded` entry each time; `500` and no byte of file |
 | G5-57 | Headers of a download; rename the worker and the job; download again | §6.3; new names, same figures |
 | G5-58 | B's rows in the not-yet-exported list, exports, corrections list and file | Nothing of B |
 | G5-59 | Export 1,001 entries; read audit | All exported; one `payroll_exported` with §8's values |
@@ -969,7 +969,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | `INV5-01` to `06` | 19, 20; 07; 34, 05; 11, 48; 11, 40; 26 |
 | Use cases 01–03; 04; 05, 06; 07; 08 | 13–20; 33–37; 33, 35, 38; 46–48; 54–57 |
 | Every trigger by behaviour | 03, 04, 06, 07, 08, 10 |
-| Audit and events of every command | 24, 42, 56, 59 |
+| Audit and events of every command | 24, 42, 51, 56, 59 |
 | Company isolation in every list | 28, 58; G4a-78 |
 
 ### 9.9 Rows by part
@@ -979,7 +979,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | 5.1 | G5-01–12 | — |
 | 5.2 | G5-13–25 | 22 |
 | 5.3 | G5-26–32 | 26–28, 31 (correction and payroll routes) |
-| 5.4 | G5-33–45; G4a-73–78 | 42 (the exported case) |
+| 5.4 | G5-33–45; G4a-73–78 | — |
 | 5.5 | G5-46–59 | — |
 
 "Grow later" rows are extended as routes arrive.
@@ -1016,7 +1016,7 @@ The frontend does not change in this phase (D-13). Track F meets these.
 | T0, T1 | `backend-test-engineer` | `phase-5-gate-prep-0`, `-1` | Earlier phases' tests under `server/tests/**` |
 | G1 to G5 | `backend-test-engineer` | `phase-5-gate-1` … `-5` | `server/tests/**` |
 | M1, M3, M5 | `backend-module-engineer` | `phase-5-financial-1`, `-3`, `-5` | `server/modules/financial_normalization/**` and its migrations |
-| M2 | `backend-module-engineer` | `phase-5-financial-2` | The same; `server/modules/review_centre/**`; `server/modules/registry.ts`; the two keys' declarations in `server/modules/inventory/**` |
+| M2 | `backend-module-engineer` | `phase-5-financial-2` | The same; `server/modules/review_centre/**`; `server/modules/registry.ts`. The two keys into `inventory` are custom SQL in its own migration (§3.1) |
 | M4 | `backend-module-engineer` | `phase-5-financial-4` | `financial_normalization/**`; `inventory/**` and one new migration, as 4a §11.4 |
 
 The platform needs no new feature.
@@ -1041,7 +1041,7 @@ Each row is changed by the named job **before** the commit that would break it, 
 | Earlier `TRUNCATE` rows on tables `financial` references (jobs, users, submissions, items, locations, assets) | Those are referenced already, so their answers should not change | T0 confirms | T0 |
 | `entry-points.db.test.ts`, `env` tests, `.env.example` | Start-up; no new variable | M2 confirms | — |
 
-The factory option of the Review Centre changes meaning: the port is **required unless switched off** (`requireApprovalEffects: false`). T0 passes it before M2; an unused option is ignored until then, which T0 confirms on Phase 4's merged factory.
+M2 turns the default of Phase 4's option `requireApprovalEffects` to `true`. "The factory option" above means passing `false`, which is today's default, so T0's change is green before and after.
 
 ### 11.3 Order
 
@@ -1054,7 +1054,7 @@ The factory option of the Review Centre changes meaning: the port is **required 
 | | M1b `financial: tables` | T5-1 to 11, grants, triggers, company keys | Not registered |
 | | G1 | §9.2 | |
 | | T0 | §11.2 | A seeded record and the option work before and after |
-| **5.2** | M2 `financial: approval effects` | UC5-01 to 03; types; the port provided **and** required; registry line; `consumeUsage`; the two keys into `inventory` | **The one atomic wiring commit** |
+| **5.2** | M2 `financial: approval effects` | UC5-01 to 03; types; the port provided **and** required; registry line; `consumeUsage`; the two keys on `inventory` tables | **The one atomic wiring commit** |
 | | G2 | §9.3 | |
 | **5.3** | M3 `financial: records and totals` | Q5-01 to 03, the usage part of Q5-09; routes | Reads only |
 | | G3 | §9.4 | |
