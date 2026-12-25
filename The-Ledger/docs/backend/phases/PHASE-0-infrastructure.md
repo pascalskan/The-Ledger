@@ -71,7 +71,7 @@ Source of every row: the merge-log entries named above. "Code" cites the file th
 | 24 | **v0.7.1 erratum (PM): the infrastructure rule stated as the code applies it; text corrected to match the code; code unchanged.** Release without counting only if the failure is connection-class (`isInfrastructureError`) and not thrown by the subscriber's own code; every other failure, including non-connection driver errors such as `42501` and `57014`, counts | The approved v0.7 text was looser than the code; this makes the specification match what runs. | PS-18, version line | `events/outbox-worker.ts` |
 | 25 | **v0.7.2: alignment with approved Phase 1 behaviour (v0.7, PA-02, PA-03, PA-05, PA-07), as merged by job A; no new decision.** `SERVICE_BUSY`, `TENANT_SUSPENDED` and `TENANT_TERMINATED` join the platform error codes; `API_LOCK_TIMEOUT_MS` and `TENANT_STATUS_CACHE_MS` join the variable table. PS-07, §4.7, §4.4 and PS-10 are reworded to match | The platform tables list what the merged platform returns and reads. | §4.4, §4.6, §4.7, PS-07, PS-10, §6.3, version line | `errors/error-handler.ts`, `tenant-status/tenant-status-check.ts`, `config/env.ts` |
 | 26 | The runtime role self-check refuses a role that owns, itself or through a role it belongs to, any schema, relation, function, type or domain outside the system schemas, not only the `audit` and `intelligence` schemas | An owner can drop the protections on its own objects or grant itself rights on them | §3.5, §4.10, §9 (run-time estimate) | `db/client.ts` (`ROLE_CHECK_SQL`) |
-| 27 | **v0.8 DRAFT, unmerged until the owner approves Phase 2.** The platform additions of Phase 2 §1.5 (PA2-01 to PA2-06, PA2-08, PA2-09), written against the merged code: the `sid` claim; `APP_ORIGIN`; `capabilities` with `deps.auth` and `deps.email`; the unit with no company; the `platform.userAuthority` port; the status port's version; the cookie and `Origin` rules; the script additions; and the gate changes. New §4.11 holds them; §4.3, §4.6, §4.8, PS-10, PS-16, §6.2 and G0-32 point to it. Owner questions are marked OQ2-nn (Phase 2 §12). | Phase 2 §1.5 | §4.11 | — (specification only) |
+| 27 | **v0.8 DRAFT, unmerged until the owner approves Phase 2.** The platform additions of Phase 2 §1.5 (PA2-01 to PA2-06, PA2-08, PA2-09), written against the merged code: the `sid` claim; `APP_ORIGIN`; `capabilities` with `deps.auth` and `deps.email`; the unit with no company; the `platform.userAuthority` port; the status port's version; the cookie and `Origin` rules; the script additions; and the gate changes. New §4.11 holds them; §4.3, §4.6, §4.8, PS-10, PS-16, §6.2 and G0-32 point to it. Owner questions are marked OQ2-nn (Phase 2 §12). PM review round 1 applied: the declared `origin` of a public route and the platform's cookie functions; the name `platform.userAuthority` for PS-10's system context; a refusal by `lockAndConfirm` poisons the unit; a rule on row locks (§4.10). | Phase 2 §1.5 | §4.11 | — (specification only) |
 
 ---
 
@@ -1173,6 +1173,7 @@ interface PublicRoute {                           // R2-04: public routes are de
   method: Method;
   path: string;                                   // exact, e.g. '/auth/login'; inside one of the module's namespaces
   handler: (deps: ModuleDeps) => RequestHandler;
+  origin?: 'required' | 'same_if_sent';             // v0.8 draft: §4.11.4; required under /api/v1/auth
 }
 interface ModuleRegistration {
   name: string;                                   // the module's schema name, e.g. 'review_centre'
@@ -1318,6 +1319,7 @@ Some of what Phase 0 guarantees holds only if later specifications respect it. E
 | Phase 2 | Close the tenant-suspension window: a token must not stay usable for up to 15 minutes after its tenant is suspended or terminated (OQ-12) | PS-10 |
 | Phase 2 | On approval and other authority-bearing paths, re-load the actor's current role and active status from `identity`, and do not trust the token's `role` claim alone | §4.1 |
 | Phase 2 | The refresh-token cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, with its `Path` limited to the refresh route; the refresh endpoint checks `Origin` | BACKEND_AUTH_ARCHITECTURE.md, Token Storage |
+| Every phase that locks rows | **No code takes a plain `FOR UPDATE` on a row that a foreign key can reference, changes such a referenced key, or deletes such a row.** Lock with `FOR NO KEY UPDATE` or `FOR SHARE`. Every foreign-key check takes `FOR KEY SHARE` on the referenced row, which conflicts with `FOR UPDATE` (and so with a delete and a key change) and with no other row lock; while the rule holds, the foreign-key check of an insert or update never waits for a row lock and cannot close a deadlock cycle. A later maintenance job that must delete such rows says in its specification why it cannot deadlock (v0.8 draft) | Phase 1 §4.2; PostgreSQL row-level locks |
 | Phases 4a and 5 | Name a detection path for a dead-lettered event whose subscribers have effects (for example stock-level updates), so a dead letter is never a silent gap | §4.5; BACKEND_OBSERVABILITY_ARCHITECTURE.md, Principle 3 |
 | Phase 9 | TLS with full certificate verification (`sslmode=verify-full`) on every non-local database URL | §4.6 |
 | Phase 9 | **Deployment order and restart policy:** `npm run db:migrate`, then the API and the worker start. A refusal exit (the role check, a missing migration, a `ConfigError`) must not become a hot restart loop: the deployment sets a restart back-off. Alert on repeated worker releases of the same event (`OUTBOX_MAX_INFRA_RELEASES`, PS-18), which signal a permanent fault that looks like infrastructure | §3.5, PS-18 |
@@ -1357,7 +1359,17 @@ Every existing full-mode environment stops at start-up until it is set: the Repl
 
 A registration may declare `capabilities: ('auth' | 'email')[]`. The platform holds the list of module names allowed each; both lists are `identity` only. A module outside the list that declares one is a `RegistryError` at start-up. A member is set on `ModuleDeps` only for a module that declared it, and no other module sees one.
 
-`buildRegistries` today receives no keys, origin or e-mail transport, and the gate harness calls it directly. It takes them as **optional** inputs, required only when a registered module declares the capability; missing then, start-up fails with one `FATAL` line. A script runtime checks the declaration (the scripts open `identityModule`) and builds **no** member.
+`buildRegistries` today receives no keys, origin or e-mail transport, and the gate harness calls it directly. It takes them as **optional** inputs; a required one that is missing stops start-up with one `FATAL` line. A script runtime checks the declaration (the scripts open `identityModule`) and builds **no** member.
+
+**A missing input is fatal only in a process that builds what uses it.** `identityModule` is the same registration in every process.
+
+| Input of `buildRegistries` | API | Worker | Script |
+|---|---|---|---|
+| Token keys (`auth`) | required if declared | not needed | not needed |
+| Origin and transport (`email`) | required if declared | required if declared | not needed |
+| Origin for a route's `origin` | required if declared | not needed | not needed |
+
+Two checks run in all three, because they read only the registration: the allowlist, and "a public route under `/auth/` declares `origin`" (§4.11.4). An unconfigured e-mail provider is **not** a missing input: the no-provider transport satisfies it (OQ2-07).
 
 | | API | Worker | Script |
 |---|---|---|---|
@@ -1372,14 +1384,23 @@ A registration may declare `capabilities: ('auth' | 'email')[]`. The platform ho
 
 #### 4.11.4 The cookie and `Origin` rules
 
-For public routes under `/api/v1/auth` (Phase 2 §6):
+For public routes under `/api/v1/auth` (Phase 2 §6). Both rules are the platform's: `APP_ORIGIN` never reaches a module.
 
-- **One cookie is read**, `ledger_refresh`. A request carrying **more than one** cookie of that name is treated as carrying none.
-- **It is set** with `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth/refresh`, `Max-Age` to the token's expiry and **no** `Domain`. `Secure` is explicit (§6.2). Clearing it uses the same attributes.
-- **`Origin`** is compared exactly with `APP_ORIGIN`. Login, refresh and logout require it. The two password-reset routes refuse a different one and accept none. A refusal is `403 FORBIDDEN`, with nothing written or counted.
-- **Order:** body parse (already before every public route) → `Origin` → shape and length (Phase 2 §6).
+**`Origin` is declared on the route.** `PublicRoute` (§4.8) gains an optional field, `origin: 'required' | 'same_if_sent'`, which the platform enforces **before the handler runs and after the body parse** (which already precedes every public route). The value is compared exactly with `APP_ORIGIN`.
 
-`PublicRoute` (§4.8) has no field for these rules today, and `APP_ORIGIN` does not reach a module. The platform must therefore offer the check and the cookie reader and writer to `identity`'s public handlers. Phase 2 does not say through what; the platform engineer chooses, and the PM records the choice here.
+| `origin` | A request with no `Origin` | With a different one | Routes (Phase 2 §6) |
+|---|---|---|---|
+| `required` | refused | refused | login, refresh, logout |
+| `same_if_sent` | accepted | refused | the two password-reset routes |
+| not declared | no check | no check | none under `/api/v1/auth` |
+
+A refusal is `403 FORBIDDEN`; the handler never runs, so nothing is written or counted. **`buildRegistries` refuses (`RegistryError`) an `api` public route whose path is under `/auth/` and declares no `origin`.** Like the inputs of §4.11.3, the origin is an optional input of `buildRegistries`: in the API, a route that declares the field without it stops start-up with one `FATAL` line (the table of §4.11.3). After the check comes the handler's shape and length validation.
+
+**The refresh cookie is read, written and cleared by three platform functions**, exported from the platform index; the platform engineer names them. The name `ledger_refresh`, the attributes and the duplicate rule are inside them, so a module cannot vary them.
+
+- **Reading:** a request carrying **more than one** cookie of that name is treated as carrying none.
+- **Writing:** `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth/refresh`, `Max-Age` to the token's expiry, **no** `Domain`. `Secure` is explicit (§6.2).
+- **Clearing:** the same attributes.
 
 #### 4.11.5 The `platform.userAuthority` port
 
@@ -1388,13 +1409,15 @@ Defined by the platform (`registry/platform-ports.ts`, exported from the platfor
 | Method | Contract |
 |---|---|
 | `check(uow, userId, sessionId)` | **One statement** joining the user, the role and the session: status, role, whether the session is live, and the session's `tenant_lifecycle_version`. A session that does not belong to that user in the unit's company is unknown. No lock, no cache |
-| `lockAndConfirm(uow, roles)` | Inside a caller's unit: lock the **acting** user's row `FOR NO KEY UPDATE`, then confirm the user is `active` and holds one of `roles`. Otherwise it throws the platform's `ForbiddenError`. It refuses, the same way, an actor that is not a user, and a context with causation |
+| `lockAndConfirm(uow, roles)` | Inside a caller's unit: lock the **acting** user's row `FOR NO KEY UPDATE`, then confirm the user is `active` and holds one of `roles`. Otherwise it throws the platform's `ForbiddenError`. It refuses, the same way, an actor that is not a user, and a context with causation. **Every refusal poisons the unit** (below) |
 
-**PS-10 from P5.** After the token and the tenant status check, the platform opens a short unit under a **system** context for the token's company, as the status lookup does (PA-02), and calls `check` with the token's `sub` and `sid`. It builds the request's user context only after every check has passed. Phase 2 does not name that system context; the platform engineer names it. In order: a missing or deactivated user, or a session that is unknown, revoked or expired, is `401 UNAUTHENTICATED`; a session version **lower** than the company's is refused the same way (a higher one is not: the cache may be behind); a role that differs from the token's is `401 TOKEN_EXPIRED`, so the client refreshes. Each carries the `WWW-Authenticate` value of any refused token. A failed read, or no provider, is `500 INTERNAL_ERROR`: fail closed. On a refusal no user context is built and no handler runs. Portal requests get no such check (Phase 6a).
+**A refusal poisons the unit.** The port is not `humanOnly`, so it does not get that wrapper's poisoning (`registry/ports.ts`). The platform's wrapper for **this port** does it instead: when `lockAndConfirm` refuses, the unit can no longer commit. A caller that catches the `ForbiddenError` and returns normally still commits nothing, and `runInTransaction` rejects with a `ForbiddenError`, so the answer stays `403`. P5 adds a poison kind of its own, whose rejection is the `ForbiddenError`: the existing `human` kind would reject with `HumanActorRequiredError`, a `500`.
+
+**PS-10 from P5.** After the token and the tenant status check, the platform opens a short unit under a **system** context for the token's company, as the status lookup does (PA-02), and calls `check` with the token's `sub` and `sid`. It builds the request's user context only after every check has passed. That system context's component is **`platform.userAuthority`**, as the status lookup's is `platform.tenantStatus`. In order: a missing or deactivated user, or a session that is unknown, revoked or expired, is `401 UNAUTHENTICATED`; a session version **lower** than the company's is refused the same way (a higher one is not: the cache may be behind); a role that differs from the token's is `401 TOKEN_EXPIRED`, so the client refreshes. Each carries the `WWW-Authenticate` value of any refused token. A failed read, or no provider, is `500 INTERNAL_ERROR`: fail closed. On a refusal no user context is built and no handler runs. Portal requests get no such check (Phase 6a).
 
 **The company's version** comes from the status port, which gains `getStatusAndVersion(uow)`, answering `{ status, lifecycleVersion }` from one row, or `null` for no company. The API's status lookup and cache (PA-02) call it and keep both, so the check costs no further query; `CheckTenant` hands the version to PS-10. The worker's subscriber status policy keeps `getStatus`.
 
-**Stages.** `planPorts` today refuses a provided port that no module requires, and every required port must be provided. So the optional state needs an exception in that code and an accessor that can find nothing.
+**Stages.** `planPorts` today refuses a provided port that no module requires, and every required port must be provided. So the optional state needs an exception in that code **which names this one token** (there is no general "optional port" flag), and an accessor that can find nothing.
 
 | From | `platform.userAuthority` | `sid` | `getStatusAndVersion` |
 |---|---|---|---|
@@ -2166,7 +2189,7 @@ Each request in these tests carries a unique marker string (`MARK-<test>-<random
 | ID | Protects | Attack | Pass when |
 |---|---|---|---|
 | G0-31 | Tenant context from the token (S-10) | A valid platform token for company A, user U1, role `pm`, calls a probe route that returns `contextOf(req)` | The context is company A, actor `{ kind: 'user', userId: U1, role: 'pm' }`, `causation: null` |
-| G0-32 | Token verification rules (§4.3; R2-14) | On the probe route, send:<br>(a) no `Authorization` header;<br>(b) a `Basic` scheme;<br>(c) an expired token;<br>(d) a valid token with one signature byte changed;<br>(e) `alg: none`;<br>(f) an HS256 token signed with `PORTAL_JWT_SECRET` and carrying platform claims (algorithm confusion);<br>(g) an ES256 token signed by a different key pair;<br>(h) the wrong `aud`;<br>(i) the wrong `iss`;<br>(j) no `company_id`;<br>(k) `company_id: 'not-a-uuid'`;<br>(l) `role: 'client'` in a platform token;<br>(m) a valid token in the query string only;<br>(n) a token with no `exp`;<br>(o) `exp` 24 hours after `iat`;<br>(p) `iat` 10 minutes in the future;<br>(q) a non-integer `iat`;<br>(r) the scheme as `bearer` or `BEARER`, or followed by two spaces;<br>(s) an `Authorization` header of 5 000 characters;<br>(t) two tokens separated by a comma From v0.8 the baseline claims include `sid` (§4.11.7) | (c) gets `401 TOKEN_EXPIRED`. Every other case gets `401 UNAUTHENTICATED`. Every 401 carries `WWW-Authenticate`, and the probe handler never runs |
+| G0-32 | Token verification rules (§4.3; R2-14) | On the probe route, send:<br>(a) no `Authorization` header;<br>(b) a `Basic` scheme;<br>(c) an expired token;<br>(d) a valid token with one signature byte changed;<br>(e) `alg: none`;<br>(f) an HS256 token signed with `PORTAL_JWT_SECRET` and carrying platform claims (algorithm confusion);<br>(g) an ES256 token signed by a different key pair;<br>(h) the wrong `aud`;<br>(i) the wrong `iss`;<br>(j) no `company_id`;<br>(k) `company_id: 'not-a-uuid'`;<br>(l) `role: 'client'` in a platform token;<br>(m) a valid token in the query string only;<br>(n) a token with no `exp`;<br>(o) `exp` 24 hours after `iat`;<br>(p) `iat` 10 minutes in the future;<br>(q) a non-integer `iat`;<br>(r) the scheme as `bearer` or `BEARER`, or followed by two spaces;<br>(s) an `Authorization` header of 5 000 characters;<br>(t) two tokens separated by a comma. From v0.8 the baseline claims include `sid` (§4.11.7) | (c) gets `401 TOKEN_EXPIRED`. Every other case gets `401 UNAUTHENTICATED`. Every 401 carries `WWW-Authenticate`, and the probe handler never runs |
 | G0-33 | Token types cannot be swapped (roadmap Phase 6a gate) | A valid **portal** token on `/api/v1/__probe`; a valid **platform** token on `/portal/v1/__probe` | Both get `401`, and neither handler runs |
 | G0-34 | Portal middleware | A valid portal token on `/portal/v1/__probe` | The context actor is `{ kind: 'portal_user', portalAccountId, clientId, role: 'client' }`, with the token's company |
 | G0-35 | Unmatched API paths never reach the frontend | Send `GET /api/v1/nothing` with a valid token and without one; `GET /api/foo`; `GET /portal/v1/nothing` with a valid portal token | In that order: `404 NOT_FOUND` envelope, `401`, `404`, `404`. None returns HTML |
