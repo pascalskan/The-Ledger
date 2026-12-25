@@ -625,7 +625,10 @@ Events are the roadmap's list and nothing else; their payloads are ids, statuses
 - **Before Phase 4 exists** none of the three can be registered (§1.5). The use cases take the last two as arguments; Phase 3 passes "nothing pending", "no losses" (an empty list) and "no timesheet", which are true while no submission exists. Phase 4 replaces them with the ports, adds the registrations, and its gate proves no placeholder remains. Shifts ended before then have no timesheet and never get one: **part 3.3 must not be used for real work before Phase 4** (OQ3-30).
 - **The module is built by a factory**, `createOperationalModule({ pendingSubmissions?, shiftEnded?, exposeClosurePort? })`, exported from `index.ts` beside `operationalModule`, which is the factory with no argument: placeholders, and the closure port not provided. Tests pass fakes (a failing one included) and bind the closure port to a test-owned requirer (as Identity's factory does, Phase 2 §9.1).
 - **`removedAt`** is when the assignment was removed, or `null`. With an override in force at `endedAt`, `rateSetBy` is whoever set the override; without one, whoever set the base rate.
-- **`overrideRemovedBy`** names who dropped an override, and is `null` otherwise. With none in force at `endedAt`: (a) if the shift's assignment had one that was removed, whoever removed it; (b) else, if the worker's **previous** assignment on the job carried one when it was removed, whoever removed that assignment. "Previous" is the one with the latest `removed_at` before this assignment's `assigned_at`.
+- **`overrideRemovedBy`** names who dropped an override, and is `null` otherwise. With no override in force on the shift's assignment at `endedAt`, take the latest override row (by `set_at`, then `seq`, set by `endedAt`) of this worker on this job, on this assignment or an earlier one (`assigned_at`):
+  - that row is a removal: whoever removed the override;
+  - that row is a rate, on an earlier assignment: whoever removed that assignment;
+  - there is no such row: `null`.
 - A failing hook fails the shift end: the shift stays in progress and the device retries. Hours are never ended without their timesheet.
 
 **Public functions** (`index.ts`), each for the unit's company. None returns a rate, writes, or applies a scope: the caller decides who may see the answer.
@@ -1240,7 +1243,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-117 | Cancel `draft`, `scheduled` and `active` jobs with the fake reporting two losses: name none, then one; then both and an id that is no loss; with one pending as well | `409 UNRESOLVED_LOSSES` with `details.losses` holding both, each with `submissionId` and `type`, S; accepted, the audit listing the two only; `PENDING_SUBMISSIONS` comes first |
 | G3-118 | A fake intake holding the job `S` adds a correction while a cancel waits, and the reverse order (L) | Correction first: `PENDING_SUBMISSIONS`; cancel first: the intake finds the job `cancelled`. The fake's answers are read after the job lock |
 | G3-119 | As PM, cancel `draft` and `scheduled` jobs that have losses, naming all and naming none; with one pending as well; then a job with no loss. As CEO, the same job with losses named | `403 FORBIDDEN`, S, the job unchanged; `PENDING_SUBMISSIONS`; the PM succeeds; the CEO succeeds |
-| G3-120 | Set an override, remove the worker, assign them again, end a shift; then with the new assignment given its own override; then with no override on either | The port's `overrideRemovedBy` is who removed the earlier assignment; `null`; `null` |
+| G3-120 | End a shift after: (a) override set, worker removed and re-assigned; (b) the same, removed and re-assigned twice; (c) override removed, then removed and re-assigned; (d) the new assignment given its own override; (e) no override ever | `overrideRemovedBy` is (a), (b) who removed the assignment that carried it; (c) who removed the override; (d), (e) `null` |
 
 ### 9.13 Mutations that must turn a test red
 
@@ -1255,7 +1258,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | Lock an `active` job `NKU` in shift start | G3-108 |
 | Skip the losses check, or ask before the job lock | G3-117, 118 |
 | Let a PM acknowledge losses | G3-119 |
-| Look only at the shift's own assignment for a dropped override | G3-120 |
+| Look only at the shift's own, or only at the previous, assignment for a dropped override | G3-120 |
 | Take `nextCursor` from the last kept row, or use `buildPage`, in Q3-07 | G3-107 |
 | Choose the current assignment for every completed record | G3-84, 87 |
 | Skip `lockForClosure`'s lock | G3-77 |
