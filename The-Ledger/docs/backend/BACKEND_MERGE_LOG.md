@@ -24,7 +24,7 @@ Only the PM edits this file.
 | phase-1-migrate-test | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-migrate-test | Merged | 1972d42 |
 | phase-1-company-fk | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-company-fk | Open | — |
 | phase-1-fixtures | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-fixtures | Open | — |
-| phase-1-amend-1 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-1 | Open | — |
+| phase-1-amend-1 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-1 | Merged | 312267f |
 | phase-1-gate | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-gate | Open | — |
 | phase-1-tenant | 1 Tenant | backend-module-engineer | agent/backend-module-engineer/phase-1-tenant | Open | — |
 | phase-1-policy | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-policy | Merged | f1371ee (in job A) |
@@ -202,8 +202,9 @@ Branch: agent/backend-test-engineer/phase-1-fixtures   (from 7dcc512, with backe
 Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
+| 1 | 36ff683 | tests: seedCompany helper registered as a fixture step | Accepted | Round 1: PM ran it merged with job C (5691b08) and the G1 tests: check, unit 995, db 409 + 1 skipped, gate 673 passed; the one failure (G1-24) waits for the script |
 
-### phase-1-amend-1 — backend-architect — Open
+### phase-1-amend-1 — backend-architect — Merged
 
 Phase: 1 Tenant — spec v0.7.1: clarifications found by jobs B and D2, as ruled by the PM
 Branch: agent/backend-architect/phase-1-amend-1   (from backend)
@@ -213,6 +214,7 @@ Commits checked
 |---|---|---|---|---|
 | 1 | babbc41 | docs(backend): Phase 1 spec v0.7.1 — clarifications from jobs B and D2 | Changes requested | Round 1: PM read the whole diff; the rulings are correct and no approved rule changed. Accepted: `checkProvisionInput`, the fixed codes and exit codes, the order of the `started` line. Requested: name the option in usage and validation lines, let test files import `admin.ts` (G1-24), correct the Status line and the change-log row |
 | 2 | c761fed | docs(backend): Phase 1 spec v0.7.1 — round 1 changes | Accepted | Round 2: all four changes made. The architect re-read §5.4 as the engineer building the script. PM rulings for round 3: the wrapper removes the database URL from the environment before `run` starts; return values of `change-plan` and `show`; a bad stored value is an internal error, never `InvalidValueError` |
+| 3 | a620521 | docs(backend): Phase 1 spec v0.7.1 — round 2 changes | Accepted | Round 3: PM read the diff; all seven rulings are in and the cross-references agree. Merged as 312267f |
 
 ### phase-1-gate — backend-test-engineer — Open
 
