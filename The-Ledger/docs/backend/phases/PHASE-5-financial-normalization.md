@@ -360,3 +360,264 @@ A PM's lists take the job ids of `listManagedJobIds`.
 | Worker names in a CSV | not stored; read at download | A downloaded file is outside the Ledger |
 
 ---
+
+## 4. DOMAIN MODEL
+
+### 4.1 Aggregates and life cycles
+
+| Aggregate | Holds | Life |
+|---|---|---|
+| Financial record | header and its kind | Born at approval as `normalized`. Then `adjusted` or `voided` |
+| Correction request | one request | `pending → approved \| rejected` |
+| Correction record | one change | Written once |
+| Payroll export | its rows and entries | Written once |
+
+| Record status | After a void | After an adjustment |
+|---|---|---|
+| `normalized` | `voided` | `adjusted` |
+| `adjusted` | `voided` | `adjusted` |
+| `voided` | refused: it is already zero | `adjusted` (puts it back) |
+
+The status says what the latest correction did.
+
+### 4.2 Value objects
+
+`Money` (amount and currency, decimal strings at the edge); `Seconds`, `Quantity`, `Minutes`; `Period` (two dates); `WorkDate`. Sums are made in SQL, never in binary floating point.
+
+### 4.3 Who may act
+
+One file, `domain/access-policy.ts`. Every command needs a live human user with no causation, confirmed by `lockAndConfirm`.
+
+| Act | CEO | PM | Worker, client |
+|---|---|---|---|
+| Records exist | Only by the approval (Phase 4's rules decide who) | same | never |
+| Read records, job totals, corrections | All | Jobs they manage **now** `[OQ3-01]`; outside is `404` | `403` before any read |
+| Request a correction | Yes | Own jobs, job not `closed` or `cancelled` (C5-14) | no |
+| Approve or reject a correction | **Yes, only** (invariant 4) | no | no |
+| Unpaid pay, export, download, past exports | Yes | no: `403` | no |
+| Usage-not-applied check | Yes | no | no |
+
+**Nobody acts on their own money** (own, OQ5-04). A request, approval or rejection on a record whose `worker_id` is the actor is `403 OWN_RECORD`, the CEO included, as Phase 3 `OWN_PAY` and Phase 4's rule against deciding one's own submission. Another CEO must do it. **A company with one CEO cannot correct that CEO's own records** until it has a second. The export is not such an act: it changes nothing and includes everyone.
+
+A CEO may approve their own request (CORRECTION). A PM's request and the CEO's approval are two people by construction.
+
+### 4.4 Who sees what
+
+| Actor | Sees |
+|---|---|
+| CEO | All |
+| PM | On own jobs: records with rate, gross `[OQ4-02]`, unit cost and cost rate `[OQ4a-01]`; corrections; totals. **Never classification** (C5-16); never payroll |
+| Worker, client | Nothing. No route admits them, no response type exists for them, and no grant in `financial` reaches the worker process |
+
+Workers do not see corrections (CORRECTION). Their submission still reads `approved` after a void.
+
+### 4.5 What each approval makes
+
+The provider implements `review_centre.approvalEffects`. Each handler runs in the approval's unit, adopts it, and:
+
+1. calls `readApprovalForEffects`; refuses unless it answers;
+2. reads the records of the submission: if any exist, returns them and writes nothing (idempotent by submission);
+3. inserts the records; writes audit entries and events; returns `{ recordType, recordId }[]`.
+
+| Approval | Makes | Frozen here |
+|---|---|---|
+| Timesheet | one `timesheet_entry` | From the port: hours, billable time, rate, source, gross, reason, `pmClosed`. **Classification** from `getWorkerClassification` now (invariant 23). `work_date` (§4.9) |
+| Expense | one `expense_entry`; if billable, one `invoice_line_item`, same amount, currency and description, `pending_inclusion` | The expense |
+| Report | one `inventory_mutation` per stock line; one `equipment_usage_record` per equipment line; none for a report without lines | From **one** `priceUsage` call for all lines: location, unit cost, cost model and rate (invariant 7). Quantity, unit and duration from the line |
+
+A report's answer also carries `applied`, built from the values just frozen.
+
+**A report never makes labour, expense or invoice records** (REPORT). QA observations and photos make none.
+
+**What may stop an approval here.** Only `LOCATION_NOT_AVAILABLE` from `priceUsage`, which the handler turns into `ApprovalRefused` with every `lineNos` (Phase 4a §4.6): the reviewer chose the location and can choose another. Nothing else is a business refusal. No constraint here is stricter than the source it copies (own), and totals cannot overflow (§3.1). A missing classification is a fault (`500`): every shift's worker has a profile. A lock timeout stays `503`.
+
+**Job state.** Phase 4 refuses approval on a closed job, and closure and cancellation wait for pending items, so no record is born on a closed job. A cancelled job keeps the records approved before it (JOB_DOMAIN); voiding them is the CEO's act, one by one, and nothing forces it.
+
+### 4.6 The job mini-ledger
+
+One query, one statement, for one job: the **current amount** of every record (§3.5), grouped by kind and currency.
+
+| Figure | From |
+|---|---|
+| Labour, expense, materials, equipment cost | the four cost kinds |
+| Total cost | their sum |
+| Revenue | invoice lines, and nothing else (JOB_DOMAIN). No labour, material or equipment revenue is invented |
+| Of which not yet invoiced | lines `pending_inclusion`: today all of them (C5-20) |
+| Gross margin | revenue − total cost |
+| Margin % | margin ÷ revenue × 100, two places; **none** when revenue is 0 |
+
+A billable expense is a cost and, by the same amount, revenue. A voided record adds 0; an adjusted one adds its corrected value. Both stay listed. Submissions not yet approved are not counted. Totals are computed when read; nothing is stored on the job.
+
+**Currencies** (OQ4-11, OQ5-02). The figures above are **GBP only**. Each other currency is listed apart with its expense cost and revenue, never converted and never added. A response with such a list says the GBP margin leaves them out. Only expenses and their lines can be in another currency.
+
+### 4.7 Corrections
+
+**Request** (CEO, or PM): record, kind, reason, and for an adjustment the values that should have been. The server computes amounts; nobody types a total for a record that has a formula.
+
+| Record | An adjustment states | Limits |
+|---|---|---|
+| Timesheet entry | billable seconds and/or rate | 1 to 2,678,400 s (31 days); rate > 0. May exceed the recorded hours (OQ5-10) |
+| Inventory mutation | quantity and/or unit cost | quantity > 0; cost ≥ 0 |
+| Equipment usage | minutes and/or cost rate | minutes ≥ 1; rate ≥ 0 |
+| Expense entry, invoice line | amount | ≥ 0.01, as an expense |
+
+Values not stated stay. The limits are those of the source column, or own where it has none. A request that changes nothing is `400`. Zero is reached by a **void**, never by an adjustment. No amount is ever below 0; a delta may be. Wrong currency, category or date: void, and send the expense again.
+
+**Decide** (CEO). Approval, one unit: lock; check the record's correction count equals `base_sequence`, else `409 RECORD_CHANGED`; write the correction record; set the record's status; mark the request approved; audit and events. The CEO is shown the current and resulting amounts. Rejection records the note and changes nothing. A CEO's own request is approved by a second command, by the same person.
+
+**Correcting a correction** is a new request on the **original** record, stating what should be true now. The chain is the sequence; its net is the latest state. No depth limit; no "uncorrect".
+
+**Two requests at once.** The pending key lets one wait per record; the other is `409 CORRECTION_PENDING`. A PM cannot withdraw a request (no source); the CEO rejects it.
+
+**A billable expense and its line** (own, OQ5-09). Approving a correction of the expense entry also writes one for its invoice line, in the same unit, shown beforehand:
+
+| Expense correction | Line |
+|---|---|
+| Void | Voided, if not already |
+| Adjustment | Set to the new amount **if** its current amount equals the entry's amount before; otherwise left, and the answer says so |
+
+If the line has its own pending request, the approval is `409 CORRECTION_PENDING`. A line may be corrected alone (for example voided: not to be recharged after all).
+
+**Closed and cancelled jobs** accept corrections from the CEO (JOB_DOMAIN). The job's totals change.
+
+**Wrong job** (OQ5-06). A void removes the cost. To record it on the right job: for hours, a PM or CEO enters the shift by hand there (Phase 3), and it is approved like any other, at the rate in force then; the reviewer sees the overlap flag. An expense is sent again. A report follows the new shift. **If the right job is closed or the worker was never on it, there is no way in:** pay and cost are settled outside the Ledger. The voided shift cannot be sent again on the old job (Phase 4: one live timesheet per shift).
+
+**Already exported** (payroll): allowed; flagged (§4.9). **Already synced:** Phase 6 reacts to the events (C5-03).
+
+### 4.8 Stock and equipment
+
+**Usage.** For each record the handler records the event with exactly the payload of Phase 4a §4.7, the strict schema:
+
+| Event | Payload |
+|---|---|
+| `InventoryMutationCreated` | `mutationId, jobId, workerId, submissionId, stockItemId, locationId, quantity` |
+| `EquipmentUsageRecorded` | `equipmentRecordId, jobId, workerId, submissionId, assetId, durationMinutes` |
+
+Part 5.2 sets `consumeUsage` in the real registry.
+
+**What a correction does to the count** (OQ5-05). **The count follows the recorded quantity.** An adjustment from 10 to 8 puts 2 back; from 8 to 10 takes 2 more; a void puts the whole current quantity back; an adjustment after a void takes it again. A change of unit cost moves nothing. If goods really were used (wrong job) a void still puts them back, and the CEO writes them off.
+
+**Needed from Phase 4a** (not given; additions to its §3.4, §3.9, §3.10, §4.6, §4.7):
+
+| Addition | Detail |
+|---|---|
+| Movement kind `correction` | `quantity` not 0, either sign. `job_id`, `worker_id`, `submission_id` set; `recorded_by`, `note`, `source_mutation_id`, `transfer_id` null |
+| Column `source_correction_id` | Set exactly for `correction`; unique per company; key to `correction_records` (added here) |
+| Checks | `_kind_check`, `_sign_check`, `_usage_check` widened |
+| Grant | `ledger_worker` inserts the column too; `ledger_app` does not |
+| Subscriber `inventory.applyStockCorrection` | On `VoidRecordCreated` and `AdjustmentRecordCreated`; same switch and `tenantStatusPolicy: 'any'`; `ON CONFLICT DO NOTHING`, differing content throws; no business refusal |
+| `findUnappliedUsage` | Also takes `corrections` with stock, and returns their ids |
+
+Payload of the two events: `correctionId, recordId, recordType, jobId, workerId, submissionId, stock`, where `stock` is null unless a quantity changed, else `{ stockItemId, locationId, quantity }` with `quantity` the **signed change to the count**: previous minus corrected, to the original location, active or not. A quantity is not money.
+
+Events have no order: a correction applied before its usage gives the same sum.
+
+**Asset history** (`asset_usage`) is not corrected: it says what was reported and holds no money. The corrected minutes are on the correction record.
+
+**Usage never applied.** A dead letter leaves a count wrong. The CEO's query takes mutations, usage records and stock corrections older than 15 minutes, builds their payloads, and returns the ids `findUnappliedUsage` reports. It runs in the API (`ledger_app`): the worker cannot read `financial`. Nobody patches a level by hand (Phase 4a §4.7).
+
+### 4.9 Payroll
+
+**Contribution.** An approved timesheet entry is the contribution (C5-07). `PayrollRecordContributed` is recorded with it: `recordId, jobId, workerId, submissionId, workDate, classification`.
+
+**Work date** (own): the date of the shift's start in `Europe/London` (v1 assumes UK payroll, WORKER_CLASSIFICATION). A night shift belongs to the day it began.
+
+**Unpaid:** timesheet entries in no export whose status is not `voided`.
+
+**Export** (CEO): `exportId, periodStart, periodEnd`, the end not after today. In one unit it takes **every unpaid entry with `work_date ≤ periodEnd`**, those from before the period included, so hours approved late are paid in the next export and never lost (OQ5-07). It writes one `payroll_record` per worker and class and one row per entry with its current billable time and pay. Nothing to take: `409 NOTHING_TO_EXPORT`. Both classes are in it (C5-05). The unpaid list shows which entries have a correction waiting; export is not blocked by one. A wrong export cannot be undone: it is the record of what was given out.
+
+**After export,** a correction of an exported entry (void, adjustment or reinstatement) is **not** re-exported and changes no export. Its approval writes `payroll_record_correction_required`. A payroll record is `correction_pending` when any of its entries has a later correction than `correction_sequence`: worked out when read. The company settles the difference in its payroll system (CORRECTION).
+
+**Billable and worked hours.** Pay is on **billable** hours (TIMESHEET `gross_value`), so a reviewer who lowers them lowers the pay figure. The file shows both (OQ5-03). No overtime, rate tiers, tax or deductions.
+
+**The file.** One per class: UTF-8, comma, one header, one row per payroll record, no total row (own: it breaks imports).
+
+| Export ID, Period Start, Period End, Classification, Worker ID, Worker Name, Total Hours, Billable Hours, Labour Cost (GBP), Timesheet Count, Jobs, Earliest Work Date, Generated At |
+|---|
+
+Hours are seconds ÷ 3600 to two places, for reading; pay is never computed from them. **Formula injection:** every cell is quoted, quotes doubled, and a text cell beginning `=`, `+`, `-`, `@`, tab, carriage return or line feed gets a leading `'`. Names and job titles are read when the file is made, so an erased name stays erased; all figures come from the export's rows. A class with no rows gives the header alone. Each download is audited (own).
+
+### 4.10 Audit and events
+
+Written in the unit of the change; a failed write rolls it back. §7 and §8 give payloads and values.
+
+| Audit type | When | `jobRequired` |
+|---|---|---|
+| `inventory_mutation_created`, `equipment_usage_recorded` | one per usage record | yes |
+| `void_request_created`, `adjustment_request_created` | request | yes |
+| `correction_approved`, `correction_rejected` | decision; previous and new values; one per correction record | yes |
+| `payroll_record_correction_required` | correction of an exported entry | yes |
+| `payroll_exported`*, `payroll_export_downloaded`* | export; download, with class | no (C5-17) |
+
+Timesheet and expense entries and invoice lines are traced by Phase 4's approval entries, whose destination and metadata name them; no domain gives a creation type. `accounting_sync_*` are Phase 6's.
+
+| Event | When |
+|---|---|
+| `TimesheetEntryCreated`, `ExpenseEntryCreated`, `InventoryMutationCreated`, `EquipmentUsageRecorded`, `InvoiceLineItemCreated`, `PayrollRecordContributed` | at approval |
+| `CorrectionRequestCreated`; `CorrectionApproved`; `CorrectionRejected`* | request; decision |
+| `VoidRecordCreated`, `AdjustmentRecordCreated` | one per correction record |
+
+`*` own, OQ5-13. Events carry identifiers, quantities for stock, never an amount or a reason. `FinancialMutationCreated` is not registered. The module consumes no event.
+
+### 4.11 Invariants
+
+| Invariant | Enforced by |
+|---|---|
+| 1 No record without approval | `records_approved_only`, not-null approval columns, no worker grant; `readApprovalForEffects`; port `humanOnly` |
+| 2 Content immutable | Grants; `_no_update`; `records_status_only` |
+| 3 Corrections append-only | Separate tables; no update or delete |
+| 4 Only the CEO approves | Code (`access-policy`, `lockAndConfirm(['ceo'])`); the database requires an approved request, not a role |
+| 5 Net values in reporting | One current-amount view used by totals, lists and export; gate |
+| 6 Job attribution | `job_id` not null, equal to the submission's (C5-17 for payroll rows) |
+| 7 Cost frozen at approval | Stored on the record; immutable |
+| 23 Classification frozen | Stored on the entry; immutable |
+| `INV5-01` No approval without its records | Phase 4 §4.7 checks the answer, one unit |
+| `INV5-02` A record holds what was approved | `<kind>_matches_source` |
+| `INV5-03` No amount below zero | `_amount_check`; adjustment limits |
+| `INV5-04` An entry is exported once | `payroll_record_entries` primary key |
+| `INV5-05` One pending correction per record | partial unique key |
+| `INV5-06` Workers and clients get no value | §4.4 |
+
+Invariant 24: every query is tenant-scoped, every key includes `company_id`.
+
+### 4.12 Public surface and ports
+
+`index.ts` exports the module registration and factory, and nothing else: the provider is reachable only through `bind` (Phase 0), and no other module reads records yet. Phase 6 adds what it needs.
+
+Imports, all downward: `review_centre` (token, types, `ApprovalRefused`, `readApprovalForEffects`), `inventory` (`priceUsage`, `findUnappliedUsage`), `operational` (the functions of §1.5), and Identity (`getDisplayNames`). The `review_centre.approvalEffects` port becomes required; its only provider is this module.
+
+### 4.13 Lock order
+
+After Phases 3 and 4 (… job → … → 8 submission → 9 file) and before 4a's levels: **9a financial records `NKU`** (ascending `record_id`) → **9b correction request `NKU`**. Never `FOR UPDATE`; never an upgrade.
+
+| Path | Locks after the acting user |
+|---|---|
+| Approval handlers | none of their own: inserts only; classification is read without a lock (worker profile is level 5) |
+| Request | job `S`, record `NKU` |
+| Approve a correction | job `S`, record `NKU` (entry and line together, ascending), request `NKU` |
+| Reject a correction | job `S`, record `NKU`, request `NKU` |
+| Export | the entries' records `NKU`, ascending; then, in a new statement, which are still unpaid and their current values |
+
+| Pair | Outcome |
+|---|---|
+| Two requests on one record | Record lock and pending key: one waits |
+| Approve / approve, approve / reject | Record lock: the second finds it decided |
+| Request / job closure | Job lock: a PM's request is refused after closure |
+| Export / correction | Record lock: the correction is in the export, or later than it and flagged |
+| Export / export | The second waits, then finds them paid |
+| Export / approval of hours | No shared row: the new entry is in this export or the next |
+
+### 4.14 Repeats
+
+Authority, locks, read by id, **scope first**, then:
+
+| Command | Recognised by |
+|---|---|
+| Approval handler | records of the submission already there (same transaction) |
+| Correction request | `request_id`, same requester, record, kind and values: `200`; else `409 ID_IN_USE` |
+| Approve, reject | the status already asked for: `200`, the stored result |
+| Export | `export_id`, same creator and dates: the stored export. Else `409 ID_IN_USE` |
+
+Every insert under a caller's id is `ON CONFLICT DO NOTHING`, then read again.
+
+---
