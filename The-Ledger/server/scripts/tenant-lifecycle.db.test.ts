@@ -13,7 +13,8 @@ import { tenantModule } from "../modules/tenant/index";
 import { openScriptRuntime, type ScriptRuntime } from "../platform/system/index";
 import {
   createLogger,
-  createSystemContext,
+  createExecutionContext,
+  toCompanyId,
   createTestPools,
   readTestDatabaseInputs,
   type TestPools,
@@ -324,8 +325,13 @@ describe("the checks, in the order of §5.3", () => {
     const id = await company(name === "reactivate" ? "suspended" : "active");
     const before = await snapshot(id);
     logged.length = 0;
+    // The right actor, but not a context the script runtime made.
+    const unbranded = createExecutionContext({
+      companyId: toCompanyId(id),
+      actor: { kind: "system", component: "tenant-cli" },
+    });
     const { sent, error } = await statementsDuring(() =>
-      runtime.runInTransactionAs("tenant", createSystemContext(id, "tenant-cli"), (uow) =>
+      runtime.runInTransactionAs("tenant", unbranded, (uow) =>
         command(uow, name, { reason: " " }),
       ),
     );
