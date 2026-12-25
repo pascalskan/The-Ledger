@@ -113,7 +113,7 @@ So until Phase 5 the levels leave out all usage reported so far. When those old 
 | Call `priceUsage` for the location and its name, the unit cost, the rate and the currency of each line; never read `inventory` tables | §4.6 |
 | Record `InventoryMutationCreated` and `EquipmentUsageRecorded` with the payloads of §4.7, one per record, in the approval's unit; write `inventory_mutation_created` and `equipment_usage_recorded` | §4.7 |
 | Switch the subscriber on and prove it in the Phase 5 gate | §4.7 |
-| Add foreign keys from `stock_movements.source_mutation_id` and `asset_usage.equipment_record_id` to its records, in its migration; prove `ledger_worker` needs no grant in `financial` for them; seed records in this phase's usage tests | §3.10 |
+| Add foreign keys from `stock_movements.source_mutation_id` and `asset_usage.equipment_record_id` to its records, in its migration; tie each record to its approval, for a key proves only that a record exists, and an API that can also insert records is not stopped by it; prove `ledger_worker` needs no grant in `financial` for them; seed records in this phase's usage tests | §3.10 |
 | Provide the check that finds usage never applied, or differing from its record, with `findUnappliedUsage` | §4.7 |
 | Say what a void or an adjustment does to stock (C4a-20) | §12 |
 | **Inside the effects port, turn `priceUsage`'s `LOCATION_NOT_AVAILABLE` into Phase 4's `ApprovalRefused`, keeping every `lineNos`.** Any other error below 500, or a `ZodError`, thrown there becomes `500` | §4.6 |
@@ -332,7 +332,7 @@ The two insert lists for movements make the kinds separate by grant and check to
 
 ### 3.10 Constraint names and triggers
 
-Every table has `<table>_pkey`, `<table>_company_id_fkey`, and `<table>_<column>_fkey` for each reference. A check breaks with `23514`, a unique key with `23505`, a foreign key with `23503`. References to items, assets, locations, users, sites and jobs are keys, each with `company_id`. `submission_id` has none. `source_mutation_id` and `equipment_record_id` have none **yet**: their records are Phase 5's, which adds the keys, so that an event without a record dead-letters (§1.5).
+Every table has `<table>_pkey`, `<table>_company_id_fkey`, and `<table>_<column>_fkey` for each reference. A check breaks with `23514`, a unique key with `23505`, a foreign key with `23503`. References to items, assets, locations, users, sites and jobs are keys, each with `company_id`. `submission_id` has none: it is copied from Phase 5's record, and Phase 5's check compares it (§4.6). `source_mutation_id` and `equipment_record_id` have none **yet**: their records are Phase 5's, which adds the keys, so that an event without a record dead-letters (§1.5).
 
 | Table | Unique keys | Checks |
 |---|---|---|
@@ -343,7 +343,7 @@ Every table has `<table>_pkey`, `<table>_company_id_fkey`, and `<table>_<column>
 | `stock_movement_costs` | — | `_cost_check`, `_currency_check` |
 | `assets` | — | `_name_check`, `_type_check`, `_description_check`, `_serial_check`, `_status_check`, `_retired_check` |
 | `asset_rates`, `asset_purchase_costs` | — | `_model_check` (rates), `_rate_check` or `_cost_check`, `_currency_check` |
-| `asset_assignments` | `asset_assignments_open_key` (partial) | `_target_check`, `_ended_check`, `_reason_check` |
+| `asset_assignments` | `asset_assignments_open_key` (partial); `asset_assignments_asset_key` on `(company_id, asset_id, assignment_id)`, the target of `asset_maintenance_ended_assignment_id_fkey`, so that the assignment is the same asset's | `_target_check`, `_ended_check`, `_reason_check` |
 | `asset_maintenance` | `asset_maintenance_open_key` (partial) | `_notes_check`, `_completed_check`, `_restricted_check` (restricted only with an ended assignment) |
 | `asset_usage` | — | `_duration_check` |
 
@@ -365,7 +365,7 @@ Every table has `<table>_pkey`, `<table>_company_id_fkey`, and `<table>_<column>
 | `stock_movement_costs_insert_rule` | A cost row unless its movement is a `replenishment` or `writeoff` whose `created_xact` is this transaction |
 | `stock_movements_cost_present` (constraint trigger, deferred; `WHEN kind IN ('replenishment','writeoff')`) | A commit of such a movement with no cost row. The `WHEN` matters: `ledger_worker` writes `usage` and cannot read the cost table |
 | `stock_items_cost_present`, `assets_rate_present` (constraint triggers, deferred, on insert) | A commit of a new item with no unit cost, or a new asset with no rate: `priceUsage` would fail an approval |
-| `asset_assignments_enforce_rules`, `asset_maintenance_enforce_rules` | Any change of an ended or completed row, or of an immutable column |
+| `asset_assignments_enforce_rules`, `asset_maintenance_enforce_rules` | Any change of an ended or completed row, or of an immutable column (`ended_assignment_id` and `completion_restricted` included) |
 | `assets_status_pairing` (constraint trigger, deferred; on `assets`, assignments and maintenance) | A commit where `assigned` does not match an open assignment, or `maintenance` an open maintenance row |
 
 ### 3.11 Keys on the report lines
@@ -467,7 +467,7 @@ One domain file, `domain/access-policy.ts`, holds these rules. Every command nee
 | Write off | Yes | **No** (STOCK) | — |
 | Create, edit assets; set rate and purchase cost | Yes | No (OQ4a-01) | — |
 | Assign, end, move | Any | By target, below `[OQ3-01]` | — (ASSET constraint 9) |
-| Maintenance | Yes | Yes, any asset (ASSET RBAC) | — |
+| Maintenance | Yes | Start: any asset (ASSET RBAC). Complete: restricted in one case, below | — |
 | Retire | Yes | **No** (ASSET) | — |
 
 **A PM's site stores:** created or changed only for a site whose assigned PM they are `[OQ3-01]`. Depots and vans: any PM.
@@ -585,7 +585,7 @@ Stored: `available`, `assigned`, `maintenance`, `retired`. Every change of store
 | Move (`assigned → assigned`) | CEO, PM | Names the assignment it replaces; ends it (`moved`) and makes the new one in one unit | ended, then assigned | both |
 | `assigned → available` | CEO, PM | `returned` | `asset_assignment_ended` | `AssetAssignmentEnded` |
 | `available`/`assigned → maintenance` | CEO, PM | Any open assignment ends (`maintenance`), because completion leads to `available` (own) | `asset_maintenance_started` | `AssetMaintenanceStarted` |
-| `maintenance → available` | CEO, PM | Completion notes optional | `asset_maintenance_completed` | `AssetMaintenanceCompleted` |
+| `maintenance → available` | CEO, PM | Completion notes optional; restricted in one case (§4.3) | `asset_maintenance_completed` | `AssetMaintenanceCompleted` |
 | `available`/`maintenance → retired` | CEO | An open assignment: `409 ASSIGNMENT_OPEN`. An open maintenance row is completed with it. **Terminal** | `asset_retired` | `AssetRetired` |
 
 **Target open:** a job in `draft`, `scheduled` or `active`; a live `worker` account; a site that is not archived.
@@ -638,13 +638,14 @@ Nothing here blocks a job or a site, and nothing is returned or moved automatica
 
 | List | How it is read | Sort key and cursor |
 |---|---|---|
-| `negative`, `below_threshold` | One query in this schema | `location_id, stock_item_id` |
+| `negative` | One query on its partial index; no cap needed | `location_id, stock_item_id` |
+| `below_threshold` | Levels in batches of 200, joined to their items; keep those below | `location_id, stock_item_id` |
 | `job_over` | Open job assignments in batches of 200; `getJobContexts`; keep `closed` and `cancelled` | `job_id, asset_id` |
 | `holder_inactive` | Open worker assignments in batches; `getUserContexts`; keep the deactivated and non-workers | `worker_id, asset_id` |
 | `site_archived`, equipment | Open site assignments in batches; `getSiteContexts` | `site_id, asset_id` |
 | `site_archived`, stores | Site locations with a level that is not 0, in batches; `getSiteContexts` | `site_id, location_id` |
 
-The status that decides lives in another module, so SQL here cannot page it. A page reads batches until it has `limit + 1` **matching** rows, the rows end, or it has examined 1,000 rows (a factory option, for tests). A full page's cursor is the last row **returned**; at the cap it is the last row **examined**, and the page may be short or empty. **Only `nextCursor: null` means the end.** §3.12 has the indexes.
+In the other lists the status that decides lives in another module, or in no index, so one query cannot page them. A page reads batches until it has `limit + 1` **matching** rows, the rows end, or it has examined 1,000 rows (a factory option, for tests). A full page's cursor is the last row **returned**; at the cap it is the last row **examined**, and the page may be short or empty. **Only `nextCursor: null` means the end.** §3.12 has the indexes.
 
 ### 4.11 Who sees what; workers see no money
 
@@ -731,7 +732,7 @@ Anything else with a known id is `409 ID_IN_USE`. A doubled click never doubles 
 | 20 One active job per asset | Partial unique index; asset lock; §4.8 |
 | 32 Retirement is terminal | `assets_enforce_rules`; no command leaves `retired` |
 | `INV4a-01` A level is the sum of its movements | §3.8 |
-| `INV4a-02` A level changes only by a replenishment, transfer, write-off (audited) or approved usage | No grant works without a movement; §3.9's two insert lists; §4.7 |
+| `INV4a-02` A level changes only by a replenishment, transfer, write-off (audited) or approved usage (against a compromised API, only as far as §3.10's Phase 5 keys go) | No grant works without a movement; §3.9's two insert lists; §4.7 |
 | `INV4a-03` One usage mutation changes a level once | `stock_movements_source_key`, `AFTER INSERT` |
 | `INV4a-04` Cost history is only added to | No `UPDATE` grant; trigger |
 | `INV4a-05` Workers see no money | §4.11 |
@@ -753,7 +754,7 @@ One use case is one Unit of Work. A failed check writes nothing. Every command r
 4. State checks, and for a create the parent's scope and state.
 5. The write, then audit and events (§7, §8).
 
-The shape and limits of a body are checked before the unit opens (`400`). The port is a required argument of every command. No command is exported from `index.ts`. Every command also answers `403 FORBIDDEN` for a role not listed and `404` for an unknown or another company's id; those are not repeated below.
+The shape and limits of a body are checked before the unit opens (`400`); one `400` needs the level lock and comes after it (UC4a-10, a note below 0). The port is a required argument of every command. No command is exported from `index.ts`. Every command also answers `403 FORBIDDEN` for a role not listed and `404` for an unknown or another company's id; those are not repeated below.
 
 ### 5.2 Stock
 
@@ -910,7 +911,7 @@ A PM filtering by a `jobId` they do not manage gets `404`. The scheduling view o
 | `LocationView` | `locationId, type, name, siteId, holder: PersonRef\|null, isDefault, status, siteArchived` |
 | `LevelView` | `itemId, itemName, unit, locationId, locationName, quantity, negative, belowThreshold, updatedAt` |
 | `MovementView` | `movementId, kind, itemId, locationId, quantity, transferId, note, recordedBy, recordedAt, unitCost, totalCost, jobId, workerId, submissionId`. Cost only on replenishments and write-offs. The last three only on usage, and `null` for a PM on another PM's job |
-| `AssetView` | `assetId, name, type, description, serialNumber, purchaseDate, locationId, locationInactive, status` (`in_use` included), `rate: CostRow, purchaseCost: CostRow\|null, assignment\|null, openMaintenance\|null, shiftOpen` |
+| `AssetView` | `assetId, name, type, description, serialNumber, purchaseDate, locationId, locationInactive, status` (`in_use` included), `rate: CostRow, purchaseCost: CostRow\|null, assignment\|null, openMaintenance\|null` (`maintenanceId, startedAt, startedBy, notes, completionRestricted`), `shiftOpen` |
 | `assignment` | `assignmentId, targetType, jobId, jobTitle, managerId, workerId, siteId, assignedBy, assignedAt, jobOver`. On another PM's job: `jobTitle` is `null` |
 | `UsageRow` | `equipmentRecordId, recordedAt, durationMinutes, jobId, workerId, submissionId`, the last three `null` for a PM on another PM's job |
 | `CatalogueItem` (worker routes) | `itemId, name, sku, category, unit, active` |
@@ -926,7 +927,7 @@ The catalogue types are separate types with their own queries, not the views abo
 
 | Code | Status | When |
 |---|---|---|
-| `VALIDATION_ERROR` | 400 | Shape and limits of §3; a field required for the type that is missing, or one that must be absent; transfer to the same location |
+| `VALIDATION_ERROR` | 400 | Shape and limits of §3; a field required for the type that is missing, or one that must be absent; transfer to the same location; after the level lock, a missing note at a level below 0 |
 | `FORBIDDEN` | 403 | Role not listed; `lockAndConfirm` refuses |
 | `NOT_YOUR_ASSIGNMENT` | 403 | §4.3 |
 | `NOT_FOUND` | 404 | Outside scope or company, or no such row |
@@ -944,7 +945,7 @@ A database refusal of §3.10 that slips through is `500`.
 
 ### 6.5 Lists
 
-The Phase 1 pagination helper. The order and index of each list are in §3.12, the one place they are stated. The cursor holds the sort keys, a timestamp as text to the microsecond. **It never holds `seq`**, one counter for all companies: it holds the row's id, and `seq` is read by that id within the company (unknown id: `400`). No free-text search.
+The Phase 1 pagination helper. The order and index of each list are in §3.12, the one place they are stated. The cursor holds the sort keys, a timestamp as text to the microsecond. Capped lists (§4.10) call `encodeCursor` themselves: `buildPage` would give an empty page `null`, which here means the end. **It never holds `seq`**, one counter for all companies: it holds the row's id, and `seq` is read by that id within the company (unknown id: `400`). No free-text search.
 
 ---
 
@@ -1049,7 +1050,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-67 | As owner: change a location's `type` and `site_id`; commit a company with a depot and no default | Triggers, by name |
 | G4a-69 | List the functions of `inventory` | No `EXECUTE` for `PUBLIC`; invoker's rights; fixed `search_path` |
 | G4a-23 | Cost changes on two items, interleaved, as P1 and C1, with equal `set_at` seeded: the CEO's list and a PM's call (price visibility) | Newest first, stable across pages, previous value and setter right; PM `403` |
-| G4a-24 | The three stock lists over more than one batch, matches spread unevenly, page size 2; the cap set low | Every match once, in §4.10's order; short and empty pages with a cursor, then `null` |
+| G4a-24 | The three stock lists over more than one batch, matches spread unevenly, page size 2; the cap set low | Every match once, in §4.10's order; from the two capped lists, short and empty pages with a cursor, then `null` |
 | G4a-25 | Quantities `0`, `-1`, 4 decimals, `1000000000`, a number instead of a string | `400` |
 | G4a-26 | Count statements for pages of 1 and of 50 items with different setters | Equal |
 | G4a-27 | Sweep logs, events and errors after the part's commands for the markers | No cost, no free text |
@@ -1146,6 +1147,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | Every use case | 01, 02: G4a-13, 15; 03: 16; 04: 15; 05–09: 13, 14; 10: 17; 11, 12: 18; 13–16: 28; 17, 18: 29–33; 19, 20: 34; 21: 35; 22, 23: 51–56, 60 |
 | Price visibility | 23, 61 |
 | Audit and events of every command; isolation of lists | 62, 63; 65, 70 |
+| Masking; contexts; triggers; functions | 64; 66; 67, 68; 69 |
 
 ### 9.8 Rows by part
 
@@ -1290,7 +1292,7 @@ The PM accepted the recommendations for OQ4a-05 to 24.
 | OQ4a-21 | One price-change list or two | Two; purchase costs left out |
 | OQ4a-22 | `listJobIdsBySite`, unused | Phase 3 removed it (v0.7.1) |
 | OQ4a-23 | A PM moves stock at any site store, creates stores only on own sites | Yes |
-| OQ4a-24 | Maintenance ends an assignment the PM could not otherwise end | Allowed, audited |
+| OQ4a-24 | Maintenance ends an assignment the PM could not otherwise end | Allowed, audited; then completion is restricted (§4.3) |
 
 ### The owner's questions in plain words
 
