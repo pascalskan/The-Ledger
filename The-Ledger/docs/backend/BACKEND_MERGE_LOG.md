@@ -232,6 +232,7 @@ Decision (December 25, 2026): the owner left the currency question to the PM. Th
 Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
+| 1 | aa92de9 | docs(backend): Phase 1 spec v0.7.2 — real currencies only | Accepted | Round 1: PM read the diff and compared the 155 codes with ISO 4217 List One (published 2026-09-17): all are on it, and every code left out is one the rule excludes. Round 2 asked for a wording fix and for what happens when ISO retires a code |
 
 ### phase-1-gate — backend-test-engineer — Open
 
