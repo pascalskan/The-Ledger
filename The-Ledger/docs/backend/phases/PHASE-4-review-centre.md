@@ -97,6 +97,7 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 | A rejected timesheet is corrected on a new submission; the shift is unchanged | §4.2, §4.5 |
 | `lockAndConfirm(['ceo'])` before `lockForClosure`; count after it | §4.9 |
 | Wire the three ports, require them, prove no placeholder remains | §4.8; gate in §9 |
+| Answer `lossesForJob` with what cancelling or closing would lose | §4.8, §4.9 |
 | Show that a shift starts before its assignment | §4.5 flags |
 
 **Needed from Phase 3, and in its v0.6** (OQ4-26, OQ4-27):
@@ -109,6 +110,7 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 | `getJobContexts(uow, jobIds)` with title, status, `siteId`, `assignedPmId`, `completedAt` | One query per page, not one per row |
 | `UNIQUE (company_id, shift_id, job_id, worker_id)` on `shifts` | The composite foreign key of §3.2 |
 | Every cancellation asks `pendingSubmissions.countForJob` and `lossesForJob`, takes `acknowledgedLosses` and answers `409 UNRESOLVED_LOSSES` | §4.2 accepts expenses on a `scheduled` job (C4-04), and cancelling loses the same work as closing (§4.9) |
+| `close(uow, jobId, notes, acknowledgedLosses)`, and `job_closed` lists the ids (**not in v0.6**, OQ4-30) | Closure must leave the same trace as cancellation (§4.9) |
 
 ### 1.6 Open answers of earlier phases that this draft rests on
 
@@ -453,7 +455,7 @@ A submission: `(none) → pending_review → approved | rejected | withdrawn`. T
 
 - **Open** is its own command; no query writes. It counts only for a user who could decide the item, so a PM looking at a CEO-only expense blocks nobody. On a row that is opened or final it answers with the content and writes nothing.
 - **The detail query** (`GetSubmission`) returns the content, within the read scope of §4.4, to the submitter; and to a reviewer when the row is final or opened, or when they could not decide it (a PM and a CEO-only expense). To a possible decider of a pending, unopened row it returns the summary and `openRequired: true`, without content, files included: they call open.
-- A reviewer need not open before deciding.
+- A reviewer need not open before deciding, though one with arrived files gets `CONTENT_CHANGED` until they have seen them.
 - A request for the state a row already has answers with the row and writes nothing: approve on `approved`, reject on `rejected` (the stored reason stands), withdraw on `withdrawn`, open on an opened row. Approve, reject or withdraw on any other final row is `409 ALREADY_DECIDED`. Withdraw on an opened row is `409 REVIEW_STARTED`.
 
 An issue: `open → acknowledged → in_progress → resolved → closed`.
@@ -541,7 +543,7 @@ The CEO is exempt from rule 5: a company with one CEO would otherwise stop, and 
 
 | Retry later unchanged | Needs the worker to act | Cannot be recorded |
 |---|---|---|
-| `SHIFT_NOT_FOUND` (the shift end has not arrived; also another worker's shift), `SHIFT_NOT_ENDED`, `ISSUE_NOT_FOUND` (the linked issue has not arrived) | `REPORT_EXISTS`, `TIMESHEET_EXISTS`, `CORRECTION_EXISTS`, `CORRECTION_REQUIRED`, `SUBMISSION_KEY_REUSED`, `JOB_NOT_ACTIVE`, `USAGE_NOT_AVAILABLE` | `JOB_NOT_OPEN`: the app keeps the item and tells the worker to speak to their manager |
+| `SHIFT_NOT_FOUND` (the shift end has not arrived; also another worker's shift), `SHIFT_NOT_ENDED`, `ISSUE_NOT_FOUND` (the linked issue has not arrived) | `REPORT_EXISTS`, `TIMESHEET_EXISTS`, `CORRECTION_EXISTS`, `CORRECTION_REQUIRED`, `SUBMISSION_KEY_REUSED`, `JOB_NOT_ACTIVE`, `USAGE_NOT_AVAILABLE`, `CORRECTION_NOT_ALLOWED`, `FILE_ID_IN_USE`, and any other `400`, `403` or `404` | `JOB_NOT_OPEN`: the app keeps the item and tells the worker to speak to their manager |
 
 **A dependent item waits for what it depends on.** "Retry later" is never for ever.
 
@@ -551,7 +553,7 @@ The CEO is exempt from rule 5: a company with one CEO would otherwise stop, and 
 
 **What can never be recorded** (own):
 
-- a cost or a report still on a phone when the job is closed or cancelled;
+- a cost, a report or an issue still on a phone when the job is closed or cancelled, and a whole shift still there (Phase 3's rule, OQ3-04);
 - a first-time cost on the phone of someone deactivated since: they cannot sign in.
 
 **Lineage and replacement.**
@@ -595,7 +597,7 @@ The catalogue and register do not exist, so "active items only" cannot be checke
 | 4 | Scope (§4.3 rule 2). Then, if the row is already `approved`, answer with it and stop |
 | 5 | §4.3 rules 3 to 5 |
 | 6 | `rejected` or `withdrawn` is `409`; a `closed` job is `422`; no effects provider is `503 APPROVAL_UNAVAILABLE`, nothing written |
-| 7 | The reviewer's inputs. Report and expense: `seenFileIds`, the arrived files the reviewer was shown; an arrived file not among them is `409 CONTENT_CHANGED`. Timesheet: optional `billableSeconds` (1 to worked) with a reason when lower. Expense: with `receipt_missing`, `receiptOverrideReason` (`422 RECEIPT_REASON_REQUIRED`); with an arrived receipt, giving one is `400` |
+| 7 | The reviewer's inputs. Report and expense: `seenFileIds`, the arrived files the reviewer was shown; an arrived file not among them is `409 CONTENT_CHANGED`; an id that is no arrived file of this row is ignored. Timesheet: optional `billableSeconds` (1 to worked) with a reason when lower. Expense: with `receipt_missing`, `receiptOverrideReason` (`422 RECEIPT_REASON_REQUIRED`); giving one when a receipt has arrived, or none is needed (25.00 or less), is `400` |
 | 8 | Write those inputs, while the header is still `pending_review` |
 | 9 | Header → `approved`, with `decided_by` = the actor, `decided_at`, `decided_xact` |
 | 10 | Call the effects port; it returns the records it made |
@@ -641,11 +643,11 @@ The production `operationalModule` requires the first two and provides the third
    - **unreplaced withdrawals:** withdrawn timesheets and reports whose shift has no live row of that type, and **every** withdrawn expense.
 4. Pending rows: `recordBlocked`, and the unit **commits**, answering `blocked` with the list (JOB_DOMAIN asks the platform to show it).
 5. A loss not named in the request's `acknowledgedLosses`: answer `409 UNRESOLVED_LOSSES`; nothing is written (OQ4-07). These are hours, costs or stock that closing loses for good.
-6. `close(jobId, notes, acknowledged)`, where `acknowledged` is the losses present and named. Operational writes `job_closed`, listing them, and `JobClosed` (OQ4-30).
+6. `close(jobId, notes, acknowledged)`, where `acknowledged` is the losses present and named. Operational writes `job_closed`, listing them, and `JobClosed`. The third argument is a change Phase 3 must still make (OQ4-30). If it is refused, the call is `close(jobId, notes)` and the acknowledged ids leave no trace.
 
 Intake holds the job `S`, so no submission can appear between 3 and 6 (invariant 29). The correction window closes by the job's state, read at every intake; nothing is subscribed or stored (invariant 30). Open issues are counted in the preview of this screen and do not block. The preview cannot show items still on a phone, and the screen says so.
 
-**Cancellation** loses the same work. Operational runs it and asks the port (§4.8): pending items refuse it, and each loss must be acknowledged, with the same code. It audits the acknowledged ids in `job_cancelled`.
+**Cancellation** loses the same work. Operational runs it and asks the port (§4.8): pending items refuse it, and each loss must be acknowledged, with the same code. It audits the acknowledged ids in `job_cancelled`. The closure preview is the CEO's; a PM cancelling a `draft` or `scheduled` job reads the list in the job's history (Q4-02 with `jobId`).
 
 ### 4.10 Invariants
 
@@ -946,7 +948,8 @@ Every type is registered to `review_centre` with `jobRequired: true` and written
 | `submission_pending_review` | every new submission | — → status, type, `requiresCeo` | 4.1 |
 | `issue_expense_linked` | expense with a source issue; destination the expense submission | — | 4.2 |
 | `issue_submitted` | UC4-05 | — → status, issue type, severity, `costRequest`, `assignmentRemovedAt` | 4.2 |
-| `timesheet_resubmitted`, `report_resubmitted`, `expense_resubmitted`; `submission_correction_created`, `submission_resubmitted` | a correction (a reference exists) | — → `rejectedSubmissionRef` | 4.3 |
+| `timesheet_resubmitted`; `submission_correction_created`, `submission_resubmitted` | a correction (a reference exists) | — → `rejectedSubmissionRef` | 4.3 |
+| `report_resubmitted`, `expense_resubmitted` | the same | — → `rejectedSubmissionRef` and every value of `report_submitted` or `expense_submitted` | 4.3 |
 | `submission_withdrawn` | UC4-06 | status | 4.3 |
 | `timesheet_approved`, `report_approved`, `expense_approved` | UC4-08; destination the first record made | status; amounts, rate, billable seconds, gross value (by type), the flags computed now, ids of arrived files; records made in metadata | 4.3 |
 | `submission_approved` | approval of a correction | status | 4.3 |
@@ -1070,7 +1073,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-66 | An uncorrected rejection, a withdrawn timesheet and report with no live row, a withdrawn expense: close without, with part, with all of `acknowledgedLosses`; add one between preview and close | `409 UNRESOLVED_LOSSES` naming all; S; closed, `job_closed` listing them; `409` again |
 | G4-67 | After closure: correct, replace, submit, withdraw, confirm upload, change an issue (Inv 30) | Refused (`JOB_NOT_OPEN`, or `UPLOAD_CLOSED`); reads work |
 | G4-68 | Repeat the close; C1 and C2 close at once; close a `cancelled` job; an `active` one; one with a shift open | `closed`, nothing written; one `closed`, one `422 JOB_NOT_OPEN`, one `job_closed`; `JOB_NOT_OPEN`; `INVALID_TRANSITION`; `SHIFT_IN_PROGRESS` |
-| G4-69 | Cancel a job (`scheduled`, `active`) with a pending expense; then, rejected, without and with `acknowledgedLosses` | `422 PENDING_SUBMISSIONS`; `409 UNRESOLVED_LOSSES`; cancelled |
+| G4-69 | Cancel a job (`scheduled`, `active`) with a pending expense; then with a rejected expense, a withdrawn expense and, on the `active` one, a withdrawn timesheet and report with no live row: without, with part, with all of `acknowledgedLosses` | `422 PENDING_SUBMISSIONS`; `409 UNRESOLVED_LOSSES` naming each; cancelled |
 | G4-70 | A second module requiring `operational.jobClosure`; production registry: list providers and requirers | Only the Review Centre requires it; no placeholder |
 | G4-71 | Call every advisory route as worker; as PM; compare rows before and after | `403`; own jobs; nothing changed; no amount; no approve or reject word in `checks` |
 | G4-72 | A seeded stress run of intake, review, confirm, issue and closure commands | No `40P01`; invariants of §4.10 hold at the end |
@@ -1146,7 +1149,7 @@ The frontend does not change in this phase (D-13). Track F meets these.
 
 ## 11. COMMIT PLAN
 
-**Before any job starts:** Phases 2 and 3 are built, gated and merged into `backend`, Phase 3 with the changes of §1.5; this document is approved. Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch.
+**Before any job starts:** Phases 2 and 3 are built, gated and merged into `backend`, Phase 3 with the changes of §1.5; this document is approved. `close`'s third argument (OQ4-30) belongs to Phase 3 and must be in its specification before Phase 3 part 3.2 is built. Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch.
 
 Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each job repeats the search on the merged `backend` before its first commit and reports any file it must change and may not.
 
@@ -1157,7 +1160,7 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | P | `backend-platform-engineer` | `phase-4-platform` | `server/platform/**`, `drizzle.config.ts`, `.gitignore` |
 | T0 | `backend-test-engineer` | `phase-4-gate-prep` | Phase 3 tests under `server/tests/**` |
 | G0 to G4 | `backend-test-engineer` | `phase-4-gate-40` … `-44` | `server/tests/**` |
-| M1 to M4 | `backend-module-engineer` | `phase-4-review-41` … `-44` | `server/modules/review_centre/**`, its migrations; M1 also `server/modules/operational/**` and one line in `server/modules/registry.ts`; M4 also `server/modules/operational/**` (the closure port, and `close`'s third argument, OQ4-30) |
+| M1 to M4 | `backend-module-engineer` | `phase-4-review-41` … `-44` | `server/modules/review_centre/**`, its migrations; M1 also `server/modules/operational/**` and one line in `server/modules/registry.ts`; M4 also `operational/index.ts` |
 
 **Job P** adds the `FileStorage` interface, the local and refusing adapters, the `/files-local` route, `deps.fileStorage`, the `fileStorage` option of `createApiApp`, `.data/` in `.gitignore`, `review` in `schemaFilter`, and the adapter's unit tests.
 
@@ -1262,7 +1265,7 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 |---|---|---|
 | **1.** A project manager typed in a worker's hours (or ended the shift for them, or set a special pay rate). May that same manager approve the hours? (OQ4-01) | **No. You approve it.** Otherwise one person can create hours, price them and put them into payroll with nobody else looking. You can approve anything except your own work. The cost: more lands on your desk, every time for jobs where the manager set a special rate | Let the manager approve, with a warning on screen: quicker, but no second pair of eyes |
 | **2.** You take a worker off a job that is still running. Their phone then sends a cost or a problem from that job. Accept it? (OQ4-06) | **Yes.** It is shown with a warning and the time they were removed, and you or the manager decide. Phone clocks are often wrong, so we do not guess from them | Refuse it: the worker may be out of pocket for money really spent |
-| **3.** When you close or cancel a job, hours or costs that were rejected or withdrawn and never sent again are lost for good. What should happen? (OQ4-07) Also: whatever is still on a phone at that moment, or on the phone of someone since deactivated, can never be recorded, and no list can show it | **Show you the list first; you confirm** | Block until they are sent again (one silent worker holds the job open), or close without warning |
+| **3.** When you close or cancel a job, hours or costs that were rejected or withdrawn and never sent again are lost for good. What should happen? (OQ4-07) Also: whatever is still on a phone at that moment (a cost, a report, a problem, even a whole shift), or on the phone of someone since deactivated, can never be recorded, and no list can show it | **Show you the list first; you confirm** | Block until they are sent again (one silent worker holds the job open), or close without warning |
 | **4.** A worker pays for something in another currency. (OQ4-11) | **Accept it; only you can approve it.** How it adds into totals is decided when the money records are built | Refuse anything but pounds until currency conversion exists |
 | **5.** Photos from a phone can carry the place they were taken. (OQ4-17) | **Keep the photo as sent; it is evidence.** Only the sender, the job's manager and you can see it | Remove that data on upload: more work to build, and the proof of place is lost |
 
