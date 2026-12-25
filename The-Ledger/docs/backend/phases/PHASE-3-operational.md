@@ -629,13 +629,14 @@ Events are the roadmap's list and nothing else; their payloads are ids, statuses
   - that row is a removal: whoever removed the override;
   - that row is a rate, on an earlier assignment: whoever removed that assignment;
   - there is no such row: `null`.
+- **`shiftEnded` is called after the shift row is written** as `ended`, in the same unit, for a shift end, a completed record, a hand entry and a PM close: Phase 4's row has a foreign key to it.
 - A failing hook fails the shift end: the shift stays in progress and the device retries. Hours are never ended without their timesheet.
 
 **Public functions** (`index.ts`), each for the unit's company. None returns a rate, writes, or applies a scope: the caller decides who may see the answer.
 
 | Function | Answer |
 |---|---|
-| `getShiftRecord(uow, shiftId)` | The port's fields except `rate`, `rateCurrency`; `null` for an unknown id or another company's |
+| `getShiftRecord(uow, shiftId)` | The port's fields except `rate`, `rateCurrency`; `null` for an unknown id or another company's. An **open** shift is answered too: `endedAt`, `endReceivedAt`, `rateSource`, `rateSetBy` and `overrideRemovedBy` are `null`, as no rate is resolved before the end |
 | `getJobContext(uow, jobId)` | `{ jobId, title, status, siteId, assignedPmId, completedAt }`; `null` for an unknown id or another company's |
 | `getJobContexts(uow, jobIds)` | The same, for one page: at most 200 ids (more is refused, as a programming error). An unknown id, or another company's, is absent. One query, by the primary key |
 | `lockJobForSubmission(uow, jobId)` | Takes `FOR SHARE`, returns the status; `null`, locking nothing, for an unknown id or another company's |
@@ -1138,7 +1139,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-42 | Cancel `draft`, `scheduled` and `active` jobs with the fake reporting one pending of each kind in turn; cancel `active` with no reason | `PENDING_SUBMISSIONS`, S; `REASON_REQUIRED` |
 | G3-43 | Declare pending closure, cancel, `lockForClosure` or `close` with a shift open | `SHIFT_IN_PROGRESS` |
 | G3-44 | The `shiftEnded` fake throws | Shift stays `in_progress`; no audit, no event; the retry succeeds |
-| G3-45 | What the fake received | All fields of §4.9, the right rate and source, `rateSetBy`, notes, device, receipt times, who recorded and closed; `removedAt` for a late record after removal; `overrideRemovedBy` after an override was removed, else `null` |
+| G3-45 | What the fake received | For a shift end, completed record, hand entry and PM close: the `ended` row is already readable in the unit when called; all fields of §4.9, the right rate and source, `rateSetBy`, notes, device, receipt times, who recorded and closed; `removedAt` for a late record after removal; `overrideRemovedBy` after an override was removed, else `null` |
 
 ### 9.7 Assignment and schedule
 
@@ -1238,7 +1239,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-112 | PM close repeated with the same values, then another reason; read a hand entry | `200`; `409 SHIFT_ALREADY_ENDED`; `offlineQueued` is `false` |
 | G3-113 | `listManagedJobIds` for P1: jobs of P1, of P2 and of company B; one then moved to P2; with and without `statuses` | Exactly P1's present jobs; only the asked statuses; nothing of B |
 | G3-114 | `wasEverAssigned` for a current, a removed and a never-assigned worker, and B's job | `true`, `true`, `false`, `false` |
-| G3-115 | `getJobContexts` with own, unknown and B's ids, none, and 201; `getJobContext`, `lockJobForSubmission` and, from part 3.3, `getShiftRecord` with an unknown id and B's | Own only, with the fields of §4.9 and equal to `getJobContext`; empty; refused; `null` for each of the others |
+| G3-115 | `getJobContexts` with own, unknown and B's ids, none, and 201; `getJobContext`, `lockJobForSubmission` and, from part 3.3, `getShiftRecord` with an unknown id and B's, and of an open shift | Own only, with the fields of §4.9 and equal to `getJobContext`; empty; refused; `null` for each of the others; the open shift with its end and rate fields `null` |
 | G3-116 | `getLastRemoval` for a worker who is current, removed, removed and re-added, removed twice and never assigned; then for B's job | `null`; the removal time; `null`; the later removal time; `null`; `null` |
 | G3-117 | Cancel `draft`, `scheduled` and `active` jobs with the fake reporting two losses: name none, then one; then both and an id that is no loss; with one pending as well | `409 UNRESOLVED_LOSSES` with `details.losses` holding both, each with `submissionId` and `type`, S; accepted, the audit listing the two only; `PENDING_SUBMISSIONS` comes first |
 | G3-118 | A fake intake holding the job `S` adds a correction while a cancel waits, and the reverse order (L) | Correction first: `PENDING_SUBMISSIONS`; cancel first: the intake finds the job `cancelled`. The fake's answers are read after the job lock |
