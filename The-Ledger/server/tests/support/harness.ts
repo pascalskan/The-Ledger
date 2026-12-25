@@ -39,6 +39,7 @@ import {
   type TestPools,
   type UnitOfWork,
 } from '../../platform/testing/index.ts';
+import { seedSharedCompanies } from './companies.ts';
 import { gateIds, type GateIds } from './ids.ts';
 import { gateKeys, type GateKeys, type PlatformRole } from './keys.ts';
 import { countSecretLines, createLogCapture, createdCaptures, type LogCapture } from './log-capture.ts';
@@ -72,6 +73,9 @@ const fixtureSteps: FixtureStep[] = [
 export function registerFixtureStep(step: FixtureStep): void {
   fixtureSteps.push(step);
 }
+
+// Phase 1: A, B and D exist in tenant.companies for every gate file (spec 9.1, job D1).
+registerFixtureStep(seedSharedCompanies);
 
 export interface BuiltApp {
   readonly app: Express;

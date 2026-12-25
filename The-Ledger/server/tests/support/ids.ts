@@ -1,7 +1,7 @@
 /**
  * Synthetic identifiers for the Phase 0 gate (spec §9.1, "Rules").
  *
- * Two companies (A and B) and a probe human actor (`ceo` user U1) are used
+ * Two real companies (A and B), a demo company (D) and a probe human actor (`ceo` user U1) are used
  * throughout. The test database is rebuilt once per run, not per file, and
  * audit / event-log rows can never be removed (§3.5). Every gate file
  * therefore takes its own fresh set of IDs, so a count "for company A" in one
@@ -14,6 +14,8 @@ export interface GateIds {
   readonly companyA: string;
   /** Company B. */
   readonly companyB: string;
+  /** The demo company D (Phase 1). */
+  readonly companyD: string;
   /** Probe human actor U1 (role `ceo` unless a test says otherwise). */
   readonly userU1: string;
   /** A second platform user, for role cases (`pm`, `worker`). */
@@ -25,17 +27,30 @@ export interface GateIds {
   readonly jobJ: string;
 }
 
+const issued: GateIds[] = [];
+
+/**
+ * Every set handed out in this gate file so far (Vitest isolates files). The company fixtures seed them all, because
+ * some files take their own set with `gateIds()` and write rows for it.
+ */
+export function issuedGateIds(): readonly GateIds[] {
+  return issued;
+}
+
 /** Fresh synthetic IDs. Call once per gate file (or per test, where isolation needs it). */
 export function gateIds(): GateIds {
-  return Object.freeze({
+  const ids: GateIds = Object.freeze({
     companyA: randomUUID(),
     companyB: randomUUID(),
+    companyD: randomUUID(),
     userU1: randomUUID(),
     userU2: randomUUID(),
     portalAccount: randomUUID(),
     clientId: randomUUID(),
     jobJ: randomUUID(),
   });
+  issued.push(ids);
+  return ids;
 }
 
 export const uuid = (): string => randomUUID();
