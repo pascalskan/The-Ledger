@@ -7,7 +7,7 @@ Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
 
 Every choice the sources do not settle is a question in §12, numbered `OQ4a-nn`. The text describes the recommended answer. Where sources disagree, or this draft departs from one, §2.3 says so (`C4a-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
-**Depends on unapproved specifications.** Phase 2 (amendments, 15451a8), Phase 3 (draft v0.7, 06e02c8) and Phase 4 (draft v0.5) wait for the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
+**Depends on unapproved specifications.** Phase 2 (amendments, 15451a8), Phase 3 (draft v0.7, 06e02c8) and Phase 4 (draft v0.6, b23fda0) wait for the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
 
 ---
 
@@ -97,16 +97,17 @@ So until Phase 5 the levels leave out all usage reported so far. When those old 
 
 Phase 3 v0.7 also gives `listJobIdsBySite`, which this draft asked for. **It is not used:** a job's site comes from `getJobContext`, and no rule here needs a site's jobs. Its read grows with the site's history, so it is better not called.
 
-**Needed from Phase 4** (§4.6 gives the reasons):
+**Given by Phase 4 v0.6** (§4.6, §4.7; this job does not edit it):
 
-| Change to Phase 4 | Why |
+| Given | Why |
 |---|---|
-| `usageCatalogue` refuses a line only when the id is **unknown**, not when the item or asset is inactive | A late report must not be lost (OQ4a-02) |
-| Reviewer flags `item_discontinued`, `asset_retired`, `asset_in_maintenance`, `asset_not_assigned`, `asset_elsewhere`; all of them in the review token | The reviewer is the control that replaces the refusal |
-| The port gains `describeUsage` and `suggestStockLocations`, and the reviewer's view shows their answers | Names, status and the suggested location; Review cannot import Inventory |
-| Approval of a report takes `stockLocations: [{ lineNo, locationId }]` and passes it to `reportApproved` | The location override (C4-17) |
-| `reportApproved` also answers `applied`: per stock line `{ lineNo, locationId, unit, unitCost }`, per equipment line `{ lineNo, costModel, costRate }`; the approval's answer to the CEO or PM carries it | The price and location used may differ from what was shown (§4.5). Review cannot read Inventory or Financial |
-| Approval's refusals include `422 LOCATION_NOT_AVAILABLE`, thrown through the port | A bad override (§4.6) |
+| `usageCatalogue` refuses a line only when the id is **unknown** [OQ4a-02] (C4-30) | A late report must not be lost |
+| Reviewer flags `item_discontinued`, `asset_retired`, `asset_in_maintenance`, `asset_not_assigned`, `asset_elsewhere`, all in the review token | The reviewer is the control that replaces the refusal |
+| `describeUsage` and `suggestStockLocations` on the port, shown in the reviewer's detail | Names, status and the suggested location; Review cannot import Inventory |
+| `stockLocations: [{ lineNo, locationId }]` on a report approval, passed to `reportApproved` and audited | The location override (C4-17) |
+| `ApprovalRefused` (`422`, code `LOCATION_NOT_AVAILABLE`, `details.lineNos`), the one kind of error below 500 that the port may pass to the caller | A bad override (§4.6) |
+
+**Needed and not given.** Phase 4 v0.6 has no way for the approval's answer to show **what was used**. Wanted: `reportApproved` also answers `applied`, per stock line `{ lineNo, locationId, unit, unitCost }` and per equipment line `{ lineNo, costModel, costRate }`, and the approval's response to the CEO or PM carries it (OQ4a-20). Until then the reviewer sees the location on the movement, and the price on Phase 5's record.
 
 **Obligations this specification puts on Phase 5:**
 
@@ -117,9 +118,10 @@ Phase 3 v0.7 also gives `listJobIdsBySite`, which this draft asked for. **It is 
 | Switch the subscriber on and prove it in the Phase 5 gate | §4.7 |
 | Provide the check that finds usage never applied, with `findUnappliedUsage` | §4.7 |
 | Say what a void or an adjustment does to stock (C4a-20) | §12 |
+| **Inside the effects port, turn `priceUsage`'s `LOCATION_NOT_AVAILABLE` into Phase 4's `ApprovalRefused`, keeping every `lineNos`.** Any other error below 500, or a `ZodError`, thrown there becomes `500` | §4.6 |
 | Return `applied` from `reportApproved`, from the values it froze | §4.5 |
 | Hold `total_cost` wide enough for the largest quantity times the largest unit cost (`999,999,999.999 × 99,999,999.9999`), or an approval fails | §4.4 |
-| Let `priceUsage`'s refusal pass through unchanged | §4.6 |
+
 
 ### 1.6 Open answers of earlier phases that this draft rests on
 
@@ -512,7 +514,7 @@ There is always a step 4: the first depot becomes the default; no item can be cr
 
 **The first depot.** The command inserts it as default with `ON CONFLICT DO NOTHING`. Two people doing this at once: the second inserts nothing, reads by its own id (a repeat), and otherwise inserts again as not default. To move the default, clear the old one first and then set the new: the partial unique index is checked at once.
 
-Limits. The levels and the van holder are those at approval, not at the visit. **So the location used, and the unit cost and rate used, may differ from what the reviewer was shown.** Neither is a flag, so the review token does not cover them. The approval's answer shows what was used (§1.5, `applied`). A screen that wants the location fixed sends it as the override. Usage approved a moment ago may not be applied yet. The reviewer may override.
+Limits. The levels and the van holder are those at approval, not at the visit. **So the location used, and the unit cost and rate used, may differ from what the reviewer was shown.** Neither is a flag, so the review token does not cover them. The approval's answer should show what was used; Phase 4 does not yet carry it (§1.5, OQ4a-20). A screen that wants the location fixed sends it as the override. Usage approved a moment ago may not be applied yet. The reviewer may override.
 
 ### 4.6 Public surface and ports
 
@@ -524,10 +526,10 @@ Limits. The levels and the van holder are those at approval, not at the visit. *
 |---|---|
 | `resolveStock(uow, ids)` | `{ id, unit, active }` for each **known** id, discontinued ones included. An unknown id, or another company's, is absent |
 | `resolveAssets(uow, ids)` | `{ id, active }`, the same way; `active` is false for `retired` and `maintenance` |
-| `describeUsage(uow, { jobId, workerId, from, to, stockItemIds, assetIds })` | Names, unit and status; for each asset whether an assignment to this job, this worker or the job's site is open now or overlapped the shift `[from, to]`, and if not, whether it is assigned elsewhere or nowhere |
-| `suggestStockLocations(uow, { jobId, workerId, stockItemIds })` | `{ stockItemId, locationId, name }`, by §4.5 |
+| `describeUsage(uow, { jobId, workerId, from, to, stockItemIds, assetIds })` | `{ stock: [{ id, name, unit, status }], assets: [{ id, name, status, assignment }] }`, every id asked. `status` is the stored one. `assignment` is `here` (an assignment to this job, this worker or the job's site is open now or overlapped `[from, to]`), else `elsewhere` or `none` |
+| `suggestStockLocations(uow, { jobId, workerId, stockItemIds })` | `[{ stockItemId, locationId, name }]`, by §4.5 |
 
-No method returns money: intake runs as a worker.
+The names and shapes are Phase 4 §4.6's. No method returns money: intake runs as a worker.
 
 **What a line may name** (with the Phase 4 changes of §1.5):
 
@@ -537,7 +539,7 @@ No method returns money: intake runs as a worker.
 | A discontinued item; a retired asset; one in maintenance | **Accepted**, flagged (OQ4a-02) |
 | An asset not assigned to this job, worker or site | Accepted, flagged `asset_not_assigned` or `asset_elsewhere`. ASSET: assignment is not a condition of use |
 
-**`priceUsage(uow, { jobId, workerId, stock, assets })`**, for Phase 5 only. Stock lines give `lineNo`, `stockItemId` and any override; asset lines `lineNo`, `assetId`. It returns for each the location, unit and **unit cost**, or the **cost model and rate**. It answers for any status. A bad override throws the **platform's** error type with `422 LOCATION_NOT_AVAILABLE`, so it reaches the client as itself and not as `500` (the trap of Phase 2 §4.9). It is the one way this module can stop an approval, and the reviewer mends it by choosing again. It throws unless the context is a live CEO or PM with no causation. A boundary test lets only `financial_normalization` import it.
+**`priceUsage(uow, { jobId, workerId, stock, assets })`**, for Phase 5 only. Stock lines give `lineNo`, `stockItemId` and any override; asset lines `lineNo`, `assetId`. It returns for each the location, unit and **unit cost**, or the **cost model and rate**. It answers for any status. All overrides are checked, by set, before any is refused: a bad one throws `422 LOCATION_NOT_AVAILABLE` with **`details.lineNos` naming every refused line**, so the reviewer can correct them in one go. Phase 5 turns it into Phase 4's `ApprovalRefused` inside the effects port (§1.5); untranslated it would answer `500`. It is the one business refusal of this module at approval. It throws unless the context is a live CEO or PM with no causation. A boundary test lets only `financial_normalization` import it.
 
 **Which cost prices a line:** the one in force **when the report is approved** (STOCK and ASSET), not at the visit. A report approved weeks late takes the newer price. Phase 5 freezes it on its record; history here is never rewritten.
 
@@ -787,7 +789,7 @@ Each runs in the caller's unit, writes nothing and reads by set: one statement p
 | F4a-1 | `resolveStock`, `resolveAssets` | Review intake (any of the three roles) | none; company scope |
 | F4a-2 | `describeUsage` | Review detail (CEO, PM) | none of its own: the caller has decided who may see the submission |
 | F4a-3 | `suggestStockLocations` | Review detail | same |
-| F4a-4 | `priceUsage` | Financial Normalization | live CEO or PM, no causation; override (§4.6) |
+| F4a-4 | `priceUsage` | Financial Normalization | live CEO or PM, no causation; every override, all refused lines named (§4.6) |
 | F4a-5 | `findUnappliedUsage` | Phase 5's check | none; company scope; returns ids only |
 
 ### 5.6 Queries
@@ -1057,7 +1059,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-44 | Flags for an asset assigned to the job, the worker, the site; ended before the shift; ended during it; assigned elsewhere; never | §4.6 |
 | G4a-45 | Suggested location with site stock above 0, at 0, inactive; van above 0 and not; none | §4.5 in order |
 | G4a-46 | After opening a report change the unit cost and the levels, then approve; discontinue an item, then approve with the old token | Approved; `409 CONTENT_CHANGED` |
-| G4a-47 | Approve with an override naming an inactive, B's and an unknown location; then a good one; read the answer | `422 LOCATION_NOT_AVAILABLE`, not `500`; `applied` shows the location and cost used |
+| G4a-47 | The fake port calls `priceUsage` and translates its refusal as Phase 5 must. Approve with three lines overridden to an inactive, B's and an unknown location; then with good ones | `422 LOCATION_NOT_AVAILABLE` naming all three lines, the row still pending; approved, and the fake was given those locations and their costs |
 | G4a-48 | `priceUsage` as worker, system, subscriber; after a price change between visit and approval; for a retired asset; scan importers | Refused; the new price; answered; only Financial Normalization (and the gate's fake) |
 | G4a-49 | Start with `reviewCentreModule` and no inventory | Refused, naming `review_centre.usageCatalogue` |
 | G4a-50 | Each port method for 50 lines: count statements, sweep the answers | One per kind; no money |
@@ -1094,6 +1096,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | Block a command while `in_use` | G4a-37 |
 | Return a shift or job id with `shiftOpen` | G4a-38 |
 | Price at the visit date | G4a-48 |
+| Name only the first refused override | G4a-47 |
 | Narrow `quantity_available` to `numeric(15,3)` | G4a-56 |
 | Use the last examined row as an attention cursor | G4a-24 |
 | Read names per row | G4a-26 |
@@ -1122,6 +1125,98 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 
 ---
 
+## 10. PROTOTYPE DIFFERENCES
+
+The frontend does not change in this phase (D-13). Track F meets these.
+
+| Prototype (`mockData.ts` and the stock and equipment pages) | Backend | Rule that requires it |
+|---|---|---|
+| Two registers: `Equipment` with a quantity and day rate, and `Asset` | One register; one record per physical item | ASSET |
+| Asset statuses Active, In Service, Needs Service, Broken, Under Repair; Available, Rented | `available`, `assigned`, `maintenance`, `retired`, with `in_use` shown | ASSET |
+| `dayRate`, `clientDayRate`; cost as day rate ÷ 8; a billed rate and margin | Cost per hour or per use; no client price anywhere | ASSET; Financial Integrity |
+| A stock item row holds one quantity and one location | A catalogue item with a level per location | STOCK |
+| Adding an item with the same name and SKU merges into it and overwrites the cost | Items are never merged; receipts are movements; cost has a history | Audit |
+| A deduction larger than the count is dropped without a word | Applied; the level goes negative and alerts | STOCK constraint 6 |
+| Deduction at once, from the browser | From approved usage only | Approval |
+| Delete stock item, asset, equipment | Discontinue, deactivate, retire | D-05 |
+| Location types `warehouse`, `storage` | `depot`, `vehicle`, `site` | STOCK |
+| Free-text category | Eight codes | STOCK |
+| Roles decide what the screen shows; workers get records holding costs | Own worker types with no money | Invariant 26 |
+| Service dates and status reasons on assets | Maintenance records with notes | ASSET |
+
+---
+
+## 11. COMMIT PLAN
+
+**Before any job starts:** Phases 2 to 4 are built, gated and merged into `backend`, Phase 3 with v0.7 and Phase 4 with v0.6; this document is approved. Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch. The code of Phases 2 to 4 does not exist yet, so each job first repeats §11.2's search on the merged `backend` and reports any file it must change and may not.
+
+### 11.1 Jobs
+
+| Job | Agent | Branch `agent/<agent>/…` | Files it may change |
+|---|---|---|---|
+| P | `backend-platform-engineer` | `phase-4a-platform` | `drizzle.config.ts` (add `inventory`) |
+| T0 | `backend-test-engineer` | `phase-4a-gate-prep` | Phase 4 tests under `server/tests/**` |
+| G1 to G4 | `backend-test-engineer` | `phase-4a-gate-1` … `-4` | `server/tests/**` |
+| M1 to M4 | `backend-module-engineer` | `phase-4a-inventory-1` … `-4` | `server/modules/inventory/**` and its migrations; M1 one line in `server/modules/registry.ts`; M3 also `server/modules/review_centre/**` |
+
+The platform needs no new feature.
+
+### 11.2 What earlier tests pin
+
+**Phase 4's.** This phase breaks these unless T0 changes them first.
+
+| Test or list | Why it breaks | Change |
+|---|---|---|
+| Every row that stores a report line with a fake catalogue and an invented item or asset id (G4-27, 50, 79, 83, 84 and others found by search) | The new foreign keys: `23503` | **Seed real items and assets** as the owner, by the rules of §9.1. This needs this phase's tables, so T0 comes after M2 and before the foreign keys |
+| Every app that builds the Review Centre with no `usageCatalogue` option (the "default" rows) | The port becomes required: start-up refuses | Pass a fake that knows no id |
+| G4-27's default-catalogue half | The production default goes | It runs with that fake |
+| The Review Centre's registration and registry port tests | A new required port | M3 |
+| G4-09 or any exact list of constraints on the report line tables | Two new foreign keys | T0 narrows to "at least" |
+| The review column list (G4-05), grants, triggers | Unchanged | — |
+
+**Phase 3's and earlier.**
+
+| Test or list | Effect |
+|---|---|
+| Phase 3 gate | None: the functions of §1.5 are Phase 3's own, and this phase only calls them. The new keys into `operational` are on `inventory` tables |
+| Phase 2 gate | None: `getUserContexts` is Phase 2's |
+| `server/platform/db/migrate.db.test.ts` | `inventory` must be in `drizzle.config.ts` before the first migration (P) |
+| G1-76 | Each new table gets the single-column `company_id` key by custom SQL, in the commit that creates it |
+| G1-08, G1-24 | Written within: migration lint; test files import `index.ts` only |
+| `entry-points.db.test.ts` | Real processes must start: no subscriber, every required port provided. M1 and M3 confirm |
+| `server/modules/tenant/registration.db.test.ts`, G1-03 | Relaxed by Phase 2; confirm |
+| `g0-20-26-grants.test.ts` | Its lists are of `audit`, `intelligence` and `drizzle`; unaffected |
+| Any test listing every module's audit or event types | Narrow to its own module |
+| `.env.example`, environment tests | No new variable |
+
+### 11.3 Order
+
+**The wiring rule.** A required port with no provider, or a provided one with no requirer, stops start-up. So the catalogue port is switched on in **one commit** that changes both modules.
+
+| Step | Commit | Contents | Why it stays green |
+|---|---|---|---|
+| 0 | P1 `platform: declare the inventory schema` | Job P | A declared, empty schema is allowed |
+| **4a.1** | M1a `inventory: domain and access policy` | §4.3, level and location rules as pure code, unit tests | New folder |
+| | M1b `inventory: stock tables` | T4a-1 to 6, grants, triggers, company keys | Not registered |
+| | M1c `inventory: catalogue, locations and movements` | UC4a-01 to 12, Q4a-01 to 07 and 11; `/stock`; types; registry line | Requires only `userAuthority` |
+| | G1 | §9.2 | After M1c |
+| **4a.2** | M2a `inventory: asset tables` | T4a-7 to 12 | New tables |
+| | M2b `inventory: equipment` | UC4a-13 to 21, Q4a-08 to 10 and 12; `/assets` | |
+| | G2 | §9.3 | |
+| **4a.3** | T0 | §11.2 | A real seed and a fake catalogue work before and after |
+| | M3 `inventory: the usage catalogue port` | F4a-1 to 4; `review_centre.usageCatalogue` required, its default removed from production; the two foreign keys | **The one atomic wiring commit** |
+| | G3 | §9.4 | |
+| **4a.4** | M4 `inventory: approved usage` | UC4a-22, 23, F4a-5, `consumeUsage` off | Nothing is subscribed in production |
+| | G4 | §9.5 and the final column, route, type and port lists | |
+
+The factory `createReviewCentreModule({ usageCatalogue })` still switches the requirement off for a test, as it does in Phase 4.
+
+**Merge order:** P1 → M1 → G1 → M2 → G2 → T0 → M3 → G3 → M4 → G4 → phase gate and reviews. A gate job may be written while the next module job runs. Nothing is pushed or merged without the PM.
+
+**Not for real counting before Phase 5** (§1.4).
+
+---
+
 ## 12. OPEN QUESTIONS
 
 "Owner" is a business choice. "PM" is technical, or clear from the documents.
@@ -1131,15 +1226,17 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | ID | Question | Recommendation (in the text) | Other answer, and what changes |
 |---|---|---|---|
 | OQ4a-01 | Who may see and set prices, and add items and equipment? (C4a-18) | CEO and PM see all. CEO and PM add stock items and set unit costs. Only the CEO adds equipment and sets its rate and purchase cost | CEO only for every price: the PM rows of §4.3 narrow, and a PM's replenishment cannot update the catalogue cost. Or PM equal on equipment: rows widen |
-| OQ4a-02 | A report arrives naming an item since discontinued, or equipment since retired or in maintenance (C4a-09) | Accept, with a warning to the reviewer | Refuse unless it was live at the visit: the port needs the shift's time, and the line can be lost |
+| OQ4a-02 | A report arrives naming an item since discontinued, or equipment since retired or in maintenance (C4a-09) | Accept, with a warning to the reviewer | Refuse unless it was live at the visit: the resolve methods take the shift's end time (Phase 4 §12), and the report can be lost |
 | OQ4a-03 | A count is wrong. Is a separate "stock count" correction wanted? | No: a receipt with a note, or a CEO write-off with a reason | A fifth movement kind, a new use case and audit type; the roadmap gate's wording widens |
 | OQ4a-04 | The documents name no history entry for editing an item, a store or equipment, changing a price, or stationing equipment at a site (C4a-19) | Approve the seven types marked `*` | Do not build those changes |
 
-### For the PM
+### Decided by the PM
 
-| ID | Question | Recommendation |
+The PM accepted the recommendations for OQ4a-05 to 19.
+
+| ID | Question | Decided |
 |---|---|---|
-| OQ4a-05 | Dependency direction (C4a-05) | Financial Normalization imports Inventory; events by name. Amend SERVICE_ARCHITECTURE |
+| OQ4a-05 | Dependency direction (C4a-05) | Financial Normalization imports Inventory; events by name. SERVICE_ARCHITECTURE wants amending |
 | OQ4a-06 | Where do people's movements live? (C4a-01, 02) | `inventory.stock_movements` |
 | OQ4a-07 | Negative levels (C4a-04) | Allowed and shown |
 | OQ4a-08 | A transfer or write-off above the count | Refused |
@@ -1151,18 +1248,27 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | OQ4a-14 | Subscriber built but off until Phase 5 | Yes (§4.7) |
 | OQ4a-15 | May a discontinued item come back? | No. A new item |
 | OQ4a-16 | Maintenance ends the assignment | Yes |
-| OQ4a-17 | Four new functions from Phase 3 and one from Phase 2 (§1.5) | Add them |
-| OQ4a-18 | Four changes to Phase 4 (§1.5) | The port methods and the location override are needed whatever the owner says: make them now. The acceptance rule and the status flags follow OQ4a-02 |
+| OQ4a-17 | New functions from Phases 2 and 3 | Given (Phase 2 §4.10; Phase 3 v0.7) |
+| OQ4a-18 | Changes to Phase 4 | Given (Phase 4 v0.6) |
 | OQ4a-19 | Stock effect of a void or adjustment (C4a-20) | Phase 5 specifies it. It will need a movement kind, and may need the owner |
+
+### New, for the PM
+
+| ID | Question | Recommendation |
+|---|---|---|
+| OQ4a-20 | The approval's answer cannot show the price and location used (§1.5) | Phase 4 and 5 add `applied` to `reportApproved` and to the report approval's response. Without it the reviewer finds them afterwards |
+| OQ4a-21 | "Recent price and rate changes": one list or two? | Two (unit costs; rates), each with one index. Purchase costs price nothing and are left out |
+| OQ4a-22 | `listJobIdsBySite` is given and not used | Phase 3 may drop it, unless another phase wants it |
+| OQ4a-23 | A PM may move stock into and out of any site store, but creates stores only for their own sites | Yes: STOCK lets a PM transfer; the site rule is OQ3-01's |
 
 ### The owner's questions in plain words
 
-| Question | What we recommend, and why | The other choice, and what it means |
+| Question | What we recommend, and why | The other choice, and what it costs |
 |---|---|---|
-| **1.** Who may see and set what things cost? (OQ4a-01) | **You and your managers see prices. Managers may add stock items and change unit prices; only you add equipment and set its charge rate.** Your documents already let a manager update a price when stock arrives. The cost: a manager could raise a price and then approve a report on their own job. It is recorded, but nobody is asked. | Only you set prices: safer, and more work for you each time a supplier's price changes |
-| **2.** A worker's report arrives late and lists an item you have since stopped using, or equipment since retired or in repair. (OQ4a-02) | **Accept it and warn the checker.** They used it. Refusing it can lose the record of what was used. | Refuse it: a tidier list, and real usage may go unrecorded |
-| **3.** The shelf does not match the system. (OQ4a-03) | **No new feature.** Extra stock is entered as a receipt with a note. Missing stock is written off by you, with the reason. A manager cannot reduce a count. | A separate "stock count" screen: clearer history, more to build |
-| **4.** Your documents name no history entry for some changes, such as a price change. May we add them? (OQ4a-04) | **Yes.** A price change that leaves no history breaks your audit rule. | We do not build those changes |
+| **1.** Who may see and set what things cost? (OQ4a-01) | **You and your managers see prices. Managers may add stock items and change unit prices; only you add equipment and set its charge rate.** Your documents already let a manager update a price when stock arrives. The risk: a manager could raise a price and then approve a report on their own job. Nobody is asked first; you get a list of recent price changes, with who made each. | Only you set prices. The cost: every supplier price change waits for you, and reports approved meanwhile use the old price. |
+| **2.** A worker's report arrives late and lists an item you have since stopped using, or equipment since retired or in repair. (OQ4a-02) | **Accept it and warn the checker.** They used it. | Refuse it. The cost: the worker's whole report is refused until they remove the line, and what was used goes unrecorded and uncharged to the job. |
+| **3.** The shelf does not match the system. (OQ4a-03) | **No new feature.** Extra stock is entered as a receipt with a note. Missing stock is written off by you, with the reason; a manager cannot reduce a count. | A separate "stock count" screen. The cost: more to build and test, and one more way to change a count that someone has to be trusted with. |
+| **4.** Your documents name no history entry for some changes, such as a price change. May we add them? (OQ4a-04) | **Yes.** A price change that leaves no history breaks your audit rule. | No. The cost: you could not edit an item or a piece of equipment, change a price, rename a store, or keep equipment at a site. |
 
 Notes for you; nothing to decide:
 
@@ -1170,3 +1276,4 @@ Notes for you; nothing to decide:
 - Approving a report never fails because a count is wrong. The count goes below zero and you are shown it.
 - A report approved late is priced at the price on the day of approval, as your documents say.
 - Equipment on a closed job is not marked returned by itself. It is listed until someone says it is back.
+- A manager can see that someone holding equipment is on a shift, but not where, if the job is not theirs.
