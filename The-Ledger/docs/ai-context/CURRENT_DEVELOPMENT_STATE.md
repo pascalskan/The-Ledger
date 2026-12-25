@@ -1,7 +1,19 @@
 # THE LEDGER
 ## Current Development State
 
-Last Updated: December 12, 2026
+Last Updated: December 25, 2026
+
+---
+
+## BACKEND PHASE 1 — TENANT MODULE (December 2026)
+
+Status: **BUILT AND MERGED into `backend`** (December 25, 2026); the check on Replit has not been run yet
+Handoff: `docs/handoffs/backend-phase-1-handoff-2026-12-25.md`
+Specification: `docs/backend/phases/PHASE-1-tenant.md` v0.7.4
+
+- Companies, plans and settings in `server/modules/tenant/`; the administrator command in `server/scripts/tenant.ts`; a tenant status check on every signed-in request; company foreign keys on the platform tables.
+- Tests: unit 1106, database 736 (one Linux-only), gate 1133; frontend Playwright 979/979 in frontend-only mode.
+- Next: the check on Replit, and the owner's approval of the Phase 2 (Identity) specification v0.6 (`docs/backend/phases/PHASE-2-identity.md`). No Phase 2 code before that.
 
 ---
 
