@@ -659,9 +659,143 @@ Every insert under a caller's id is `ON CONFLICT DO NOTHING`, then read again.
 
 ---
 
-## 5 to 11. NOT WRITTEN
+## 5. USE CASES
 
-Use cases, API, events, audit, gate tests, prototype differences and commit plan follow the PM's review of sections 1 to 4.
+### 5.1 Common rules
+
+One use case is one Unit of Work. A failed check writes nothing. A command sent over HTTP (UC5-04 to 08) runs:
+
+1. A live human user with no causation; `lockAndConfirm` with the roles of the "Who" column. No use case catches its refusal.
+2. The locks of §4.13, in order; a row read before its lock, to find the job, is read again.
+3. **Scope first** (§4.3), then the repeat rule of §4.14 or "already in that state", which answers with the row and writes nothing.
+4. State checks, in the order given.
+5. The write, then audit and events (§7, §8).
+
+The shape and limits of a body are checked before the unit opens (`400`); a check that needs the record says so below. Every command also answers `403 FORBIDDEN` for a role not listed and `404` for an unknown or another company's id; those are not repeated. No command is exported from `index.ts`.
+
+### 5.2 Approval handlers (the effects port)
+
+No route, no second `lockAndConfirm` and no lock of their own: each runs in the approval's unit and adopts it. Records of one kind are written with **one multi-row insert**, headers first; classification, existing records and prices are read by set.
+
+| ID | Use case | Checks, in order | Writes | Statements (about) |
+|---|---|---|---|---|
+| UC5-01 | `timesheetApproved` | `readApprovalForEffects` answers; records of the submission exist: return them | header, entry; `TimesheetEntryCreated`, `PayrollRecordContributed` | 7 |
+| UC5-02 | `expenseApproved` | the same | 1 or 2 headers, their rows; `ExpenseEntryCreated`, `InvoiceLineItemCreated` | 7 |
+| UC5-03 | `reportApproved` | the same; then one `priceUsage` call; `LOCATION_NOT_AVAILABLE` → `ApprovalRefused` with its `lineNos` | headers, rows; per usage record one audit entry and one event | 5 + those of `priceUsage` + **2 per line**, at most 100 lines (OQ5-19) |
+
+Each returns `{ recordType, recordId }[]`; `reportApproved` also returns `applied` (Phase 4 §4.7), from the values just frozen. On a repeat in the same transaction, the existing records and the same `applied`, built from them.
+
+### 5.3 Commands
+
+| ID | Use case | Who | Checks, in order | Writes | Statements (about) |
+|---|---|---|---|---|---|
+| UC5-04 | RequestCorrection | CEO, PM | scope (PM: manages the job, else `404`); not the actor's own money (`403 OWN_RECORD`); repeat by `requestId` (`409 ID_IN_USE`); PM: job not `closed` or `cancelled` (`422 JOB_NOT_OPEN`); no pending request (`409 CORRECTION_PENDING`); `baseSequence` current (`409 RECORD_CHANGED`); void of a voided record (`422 ALREADY_VOIDED`); values fit the record type, within §4.7's limits, complete after a void, and change something (`400`) | request (`ON CONFLICT DO NOTHING`; nothing inserted and no row by this id: `409 CORRECTION_PENDING`) | 10 |
+| UC5-05 | ApproveCorrection | **CEO** | request exists; `approved`: answer; `rejected` (`409 ALREADY_DECIDED`); `OWN_RECORD`; sequence, `exported` and `lineSequence` as shown (`409 RECORD_CHANGED`); the invoice line has no pending request of its own (`409 CORRECTION_PENDING`) | request decided; correction record(s) in one insert; status; audit; events | 18 |
+| UC5-06 | RejectCorrection | **CEO** | request exists; `rejected`: answer; `approved` (`409 ALREADY_DECIDED`); `OWN_RECORD` | request; audit; event | 8 |
+| UC5-07 | ExportPayroll | **CEO** | end ≥ start and not after today in `Europe/London` (`400`); repeat by `exportId` (`409 ID_IN_USE`); something to take (`409 NOTHING_TO_EXPORT`) | export, its rows and entries, multi-row, in chunks of 1,000; one audit entry | 8 + 1 per further 1,000 entries |
+| UC5-08 | DownloadPayrollFile | **CEO** | export exists | one audit entry; the file is sent **after** the commit | 6 |
+
+An invoice line's record lock is taken together with its expense entry's (§4.13); the line is found before locking by `source_record_id`.
+
+### 5.4 Subscribers
+
+This module has none. The two of Inventory that it switches on are 4a §5.4 and §4.16.
+
+### 5.5 Functions for other modules
+
+**None.** `index.ts` exports the registration and the factory only (§4.12).
+
+### 5.6 Queries
+
+One unit, no lock, no write. A PM's scope is `listManagedJobIds`.
+
+| ID | Query | Who | Statements |
+|---|---|---|---|
+| Q5-01 | Records, filtered | CEO, PM | 4 |
+| Q5-02 | One record with its corrections and requests | CEO, PM | 5 |
+| Q5-03 | Totals of one job (§4.6) | CEO, PM | 2 |
+| Q5-04 | Correction requests by status | CEO, PM | 4 |
+| Q5-05 | One request, with what approval would do | CEO, PM | 5 |
+| Q5-06 | Entries not yet exported up to a date, with the count waiting on a correction | **CEO** | 4 |
+| Q5-07 | Past exports; one export with its payroll records | **CEO** | 3 |
+| Q5-08 | Corrections after export, by worker (§4.9) | **CEO** | 3 |
+| Q5-09 | Usage and stock corrections never applied (§4.8) | **CEO** | 3 + `findUnappliedUsage`'s |
+
+No statement count grows with the number of rows in a page; names and job titles are read once per page.
+
+---
+
+## 6. API
+
+One namespace, `/api/v1/financial` (API_ARCHITECTURE). Platform token and tenant check as built. No portal, public or worker route.
+
+**Rules for every route** are Phase 3 §6's: UUID path parameters, strict schemas, the role refused before any row is read, `404` outside scope, `201` and `200`, no `DELETE`, a strict output schema for the route and role (the CSV route excepted). Money and quantities are decimal strings.
+
+### 6.1 Routes (CEO, PM unless marked)
+
+| Route (under `/financial`) | Use case | Body or query |
+|---|---|---|
+| `GET /records` | Q5-01 | `jobId`, `workerId`, `type`, `status`; `payrollRecordId` (CEO; from a PM `403`) |
+| `GET /records/:recordId` | Q5-02 | |
+| `GET /jobs/:jobId/totals` | Q5-03 | |
+| `POST /records/:recordId/correction-requests` | UC5-04 | `requestId, kind, reason, baseSequence`, and for an adjustment any of `workedSeconds, billableSeconds, rate, quantity, unitCost, durationMinutes, costRate, amount`. An unknown field, or one of another type, is `400` |
+| `GET /correction-requests` | Q5-04 | `status` |
+| `GET /correction-requests/:requestId` | Q5-05 | |
+| `POST /correction-requests/:requestId/approve` (CEO) | UC5-05 | `exported`, `lineSequence` (`null` if none) |
+| `POST /correction-requests/:requestId/reject` (CEO) | UC5-06 | `decisionNote` |
+| `GET /payroll/unexported` (CEO) | Q5-06 | `periodEnd` |
+| `POST /payroll/exports` (CEO) | UC5-07 | `exportId, periodStart, periodEnd` |
+| `GET /payroll/exports`, `/payroll/exports/:exportId` (CEO) | Q5-07 | |
+| `GET /payroll/exports/:exportId/file` (CEO) | UC5-08 | `classification` = `employee` \| `contractor` |
+| `GET /payroll/corrections` (CEO) | Q5-08 | `exportId`, `workerId` |
+| `GET /attention/unapplied-usage`, `/attention/unapplied-corrections` (CEO) | Q5-09 | |
+
+A PM filtering by a job they do not manage gets `404`.
+
+### 6.2 Response shapes
+
+`PersonRef` is `{userId, displayName}`. PM types are **separate types**, not the CEO's with fields removed: they have no `classification`, no `exported` and no `payrollRecordId`.
+
+| Type | Fields |
+|---|---|
+| `RecordView` | `recordId, recordType, jobId, jobTitle, worker: PersonRef, submissionId, lineNo, currency, originalAmount, currentAmount, status, sequence, pendingRequestId, approvedBy: PersonRef, approvedAt, detail, current` (`{quantity, unitValue, workedSeconds}`, `null` where the type has none) |
+| `detail` | The columns of the record's kind table (§3.3). **CEO only:** `classification`, and beside the record `payrollRecordId` |
+| `CorrectionView` | `correctionId, requestId, sequence, kind, previousAmount, correctedAmount, delta, correctedQuantity, correctedUnitValue, correctedWorkedSeconds, reason, approvedBy: PersonRef, approvedAt, causedByCorrectionId` |
+| Record detail | `RecordView` plus `corrections[]`, `requests[]` |
+| `RequestView` | `requestId, recordId, recordType, jobId, kind, reason, values, baseSequence, requestedBy: PersonRef, requestedAt, status, decidedBy, decidedAt, decisionNote` |
+| Request detail | `RequestView` plus `record: RecordView`, `resultingAmount`, `line: {recordId, sequence, currentAmount, effect}` or `null` (`effect`: `voided`, `set`, `left`, `blocked`), `canDecide`; **CEO:** `exported` |
+| Totals | `jobId, currency: "GBP", labourCost, expenseCost, materialsCost, equipmentCost, totalCost, rechargedExpenses, notYetInvoiced, margin, marginPercent, marginUnavailableReason, otherCurrencies[{currency, expenseCost, rechargedExpenses}], pendingCorrections` |
+| Not yet exported | `entryCount, grossValue, pendingCorrections, items[{recordId, worker: PersonRef, classification, jobId, jobTitle, workDate, workedSeconds, billableSeconds, grossValue, requestWaiting}], nextCursor`. The three totals are over the whole selection |
+| `ExportView` | `exportId, periodStart, periodEnd, createdBy: PersonRef, createdAt, entryCount, grossValue, pendingCorrections` |
+| Export detail | `ExportView` plus `records[{payrollRecordId, worker: PersonRef, classification, workedSeconds, billableSeconds, grossValue, entryCount, correctionPending, requestWaiting}]`, paginated |
+| Corrections after export | `{recordId, worker: PersonRef, jobId, jobTitle, workDate, exportId, exportedGross, currentGross, difference, lastCorrectedAt}` |
+| Unapplied | `{recordId, recordType, jobId, approvedAt}`; for corrections also `correctionId` |
+
+Commands answer: request and reject `RequestView`; approve the request detail with its corrections; export `ExportView`. `pendingCorrections` is counted when answered.
+
+### 6.3 The payroll file
+
+`200`, `Content-Type: text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="payroll-<periodEnd>-<classification>.csv"` (no personal data); `no-store` and `nosniff` are already global. The body is §4.9's. The audit entry is **committed before** the first byte: if it fails, `500` and no file. Errors are the usual JSON. The router sets the headers itself, so the platform needs nothing new.
+
+### 6.4 Refusals
+
+| Code | Status | When |
+|---|---|---|
+| `VALIDATION_ERROR` | 400 | Shape and limits of §3 and §4.7; a value for another record type; a change of nothing; a period that ends before it starts or in the future |
+| `FORBIDDEN` | 403 | Role not listed; `lockAndConfirm` refuses; `payrollRecordId` from a PM |
+| `OWN_RECORD` | 403 | §4.3 |
+| `NOT_FOUND` | 404 | Outside scope or company, or no such row |
+| `ID_IN_USE` | 409 | §4.14 |
+| `CORRECTION_PENDING`, `RECORD_CHANGED`, `ALREADY_DECIDED` | 409 | UC5-04 to 06 |
+| `NOTHING_TO_EXPORT` | 409 | UC5-07 |
+| `JOB_NOT_OPEN`, `ALREADY_VOIDED` | 422 | UC5-04 |
+| `LOCATION_NOT_AVAILABLE` | 422 | UC5-03, answered by Phase 4's approve route |
+
+A database refusal of §3.9 that slips through is `500`.
+
+### 6.5 Lists
+
+The Phase 1 pagination helper; order and index in §3.10. No free-text search. Q5-09 is different: a page **examines** the next 200 candidates, older than 15 minutes, newest approval first, and returns those not applied. A page may be empty and still carry `nextCursor`; the cursor is the last row examined.
 
 ---
 
