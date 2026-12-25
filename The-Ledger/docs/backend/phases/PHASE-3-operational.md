@@ -1,6 +1,6 @@
 # PHASE 3 — OPERATIONAL MODULE
 
-Version: DRAFT v0.5 — review round 3 (efficiency and wording) applied
+Version: DRAFT v0.6 — what the Phase 4 draft needs from this phase
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-3-spec` (from `backend` @ 2e6a508)
@@ -106,7 +106,7 @@ The obligations of Phase 0 §4.10 that apply to every phase apply here; §9.14 m
 
 | Phase | Needs | Given by |
 |---|---|---|
-| 4 | Job context; the job row lock; closure; a guard for active cancellation; the shift-end hook with the resolved rate and who set it; "may this PM act on this job" | §4.5, §4.9 |
+| 4 | Job context; the job row lock; closure; a guard for cancellation; the shift-end hook with the resolved rate and who set it; "may this PM act on this job"; which jobs a PM manages; whether a worker was ever assigned; job contexts for a page; a shift key to reference | §4.5, §4.9 |
 | 4a | Sites and jobs to attach assets to; `ShiftStarted` / `ShiftEnded` for `in_use` (ASSET_DOMAIN, Lifecycle) | §7 |
 | 5 | Classification at approval time (Invariant 23); job attribution | §4.9 |
 | 6a | Sites by client, jobs by status, crew, milestones, deliverables | §3, D-08 |
@@ -167,7 +167,7 @@ Nothing here is settled silently. Each row names the recommendation's question.
 |---|---|---|
 | C3-01 | Roadmap and gate: a PM acts only on own jobs and sites. The owner: roles and permissions will be redesigned entirely, do not enforce permission keys or change PM visibility meanwhile. D-02 reads the two as compatible | 01 |
 | C3-02 | TIMESHEET_DOMAIN: the timesheet is created "in the same atomic operation as the shift end" (also DATA_ARCHITECTURE, boundary 6). Roadmap and EVENT_ARCHITECTURE: a `ShiftEnded` subscriber creates it | 07 |
-| C3-03 | JOB_DOMAIN: cancelling an active job needs every pending submission resolved. Operational Core cannot see submissions; D-06 covers closure only | 08 |
+| C3-03 | JOB_DOMAIN: cancelling a job, pre-active included, needs no pending submission. Operational Core cannot see submissions; D-06 covers closure only | 08 |
 | C3-04 | D-06 says `SELECT … FOR UPDATE`. The project uses `FOR NO KEY UPDATE`. **Settled:** technical wording under D-06 in BACKEND_OPEN_DECISIONS (f52f5eb) | 09 |
 | C3-05 | D-06 step 4: the closure use case writes the audit entry and `JobClosed`. SERVICE_ARCHITECTURE: `transitionJobStatus` writes them. The catalogue gives a type one owning module. The same applies to `job_closure_blocked`. **Settled** by the same wording | 09 |
 | C3-06 | JOB_DOMAIN: `completed_at` is set on the status `completed`, which does not exist | 10 |
@@ -266,7 +266,7 @@ No name, phone, address or status column (OQ3-22). There is no `subcontractor` v
 | `cancelled_at`, `cancelled_by` | | yes | Set together, exactly in `cancelled` |
 | `cancellation_reason` | `text` | yes | Required when cancelled from `active` |
 
-A trigger allows only the status changes of §4.2 and freezes every column of a `closed` or `cancelled` job. Indexes, each ending `scheduled_date, job_id`: `(company_id, …)`, `(company_id, assigned_pm_id, …)`, `(company_id, site_id, …)`, `(company_id, client_id, …)`, `(company_id, status, …)`.
+A trigger allows only the status changes of §4.2 and freezes every column of a `closed` or `cancelled` job. Indexes, each ending `scheduled_date, job_id`: `(company_id, …)`, `(company_id, assigned_pm_id, …)`, `(company_id, site_id, …)`, `(company_id, client_id, …)`, `(company_id, status, …)`. Also `(company_id, assigned_pm_id, status, job_id)`, for `listManagedJobIds`.
 
 No revenue, cost, estimate or margin column (Approval Doctrine).
 
@@ -293,7 +293,7 @@ No revenue, cost, estimate or margin column (Approval Doctrine).
 | `pm_closed_by`, `pm_close_reason` | | yes | Present exactly when `pm_closed` |
 | `recorded_by` | `uuid` | no | The worker, or the PM or CEO who entered it by hand |
 
-**Partial unique `(company_id, worker_id) WHERE status = 'in_progress'`** (invariant 18). An `ended` row refuses every update. Indexes `(company_id, job_id, started_at, shift_id)`, `(company_id, worker_id, started_at, shift_id)`.
+**Partial unique `(company_id, worker_id) WHERE status = 'in_progress'`** (invariant 18). An `ended` row refuses every update. `UNIQUE (company_id, shift_id, job_id, worker_id)`, so that another module's record can reference a shift together with its job and worker (added there by custom SQL, §3.1). Indexes `(company_id, job_id, started_at, shift_id)`, `(company_id, worker_id, started_at, shift_id)`.
 
 A shift under one minute is stored; the warning is Phase 4's (TIMESHEET, Minimum Shift Duration).
 
@@ -356,7 +356,7 @@ Pattern of Phase 1 §3.1.10. Every table also has `<table>_company_id_fkey` (to 
 | `assignment_rates` | `assignment_rates_pkey`, `_assignment_id_fkey` | `_rate_check`, `_rate_currency_check` |
 | `jobs` | `jobs_pkey`, `jobs_site_id_fkey` (three columns) | `jobs_title_check`, `_description_check`, `_status_check`, `_end_date_check`, `_completed_at_check`, `_closed_check`, `_closure_notes_check`, `_cancelled_check` |
 | `job_assignments` | `job_assignments_pkey`, `_current_key` (partial), `_shift_key`, `_job_id_fkey`, `_worker_id_fkey` (to the profile) | `_removed_check` (both or neither, not before `assigned_at`) |
-| `shifts` | `shifts_pkey`, `shifts_one_open_key` (partial), `shifts_assignment_id_fkey` | `shifts_status_check`, `_ended_check`, `_interval_check`, `_break_check`, `_notes_check`, `_device_id_check`, `_pm_closed_check` |
+| `shifts` | `shifts_pkey`, `shifts_one_open_key` (partial), `shifts_assignment_id_fkey`, `shifts_shift_id_job_id_worker_id_key` | `shifts_status_check`, `_ended_check`, `_interval_check`, `_break_check`, `_notes_check`, `_device_id_check`, `_pm_closed_check` |
 | `job_milestones`, `job_deliverables` | `<table>_pkey`, `_job_id_fkey` | `_title_check`, `_description_check`, `_status_check`, `_removed_check` |
 
 **Triggers**, all raising SQLSTATE `42501` (as Phase 0 and Phase 1), their functions with a fixed `search_path` and no `PUBLIC` execute:
@@ -425,7 +425,7 @@ Value objects: `JobStatus`, `SiteStatus`, `SiteType`, `Classification`, `Rate` (
 | `active → pending_closure` | CEO, PM | No shift in progress (OQ3-13) | `job_pending_closure` | `JobPendingClosure` |
 | `pending_closure → active` | CEO, PM | Conflict check (§4.5): a `pending_closure` job did not count | `job_reopened`* | — |
 | `pending_closure → closed` | **CEO, only through the closure port** (§4.9) | No pending submission (Phase 4); no shift in progress | `job_closed`; refusal: `job_closure_blocked` | `JobClosed` |
-| `draft`/`scheduled → cancelled` | CEO, PM | — | `job_cancelled` | `JobCancelled` |
+| `draft`/`scheduled → cancelled` | CEO, PM | No pending submission (Phase 4) | `job_cancelled` | `JobCancelled` |
 | `active → cancelled` | **CEO** | Reason required; no shift in progress (OQ3-14); no pending submission (OQ3-08) | `job_cancelled` | `JobCancelled` |
 | Change PM | CEO | Not `closed` or `cancelled` | `job_pm_reassigned` | — |
 
@@ -613,7 +613,7 @@ Events are the roadmap's list and nothing else; their payloads are ids, statuses
 | Contract | Implemented by | Shape |
 |---|---|---|
 | `operational.jobClosure` (`roles: ['ceo']`, so people only) | **Operational**; required by the Review Centre | `lockForClosure(uow, jobId)` → job; `close(uow, jobId, notes)`; `recordBlocked(uow, jobId, pendingCounts)` |
-| `operational.pendingSubmissions` | Review Centre | `countForJob(uow, jobId)` |
+| `operational.pendingSubmissions` | Review Centre | `countForJob(uow, jobId)` → `{ timesheet, report, expense }`, items awaiting review. Asked on **every** cancellation; any count above zero refuses it |
 | `operational.shiftEnded` (`humanOnly`) | Review Centre | `onShiftEnded(uow, {shiftId, jobId, assignmentId, assignedAt, workerId, startedAt, endedAt, breakMinutes, notes, deviceId, offlineQueued, startReceivedAt, endReceivedAt, pmClosed, pmClosedBy, pmCloseReason, recordedBy, removedAt, rate, rateCurrency, rateSource, rateSetBy, overrideRemovedBy})` → `timesheetId` |
 
 - **Closure, in one unit (D-06's order).** (1) The Review Centre confirms its user with `lockAndConfirm`, then calls `lockForClosure`, which locks the job `NKU`, confirms `pending_closure` and no shift in progress, and returns it. It must be the unit's first lock on the job: taking `S` first and upgrading can deadlock. (2) It counts its own pending submissions. Intake needs the job `S`, so none can arrive now. (3) It calls `close`, which checks the state again under the same lock, or `recordBlocked`. A count made before `lockForClosure` would break invariant 29.
@@ -625,7 +625,21 @@ Events are the roadmap's list and nothing else; their payloads are ids, statuses
 - **`removedAt`** is when the assignment was removed, or `null`. With an override in force at `endedAt`, `rateSetBy` is whoever set the override. Without one (never set, or removed) it is whoever set the base rate. **`overrideRemovedBy`** is who removed the override, where one was removed; otherwise `null`.
 - A failing hook fails the shift end: the shift stays in progress and the device retries. Hours are never ended without their timesheet.
 
-**Public functions** (`index.ts`), each for the unit's company: `getShiftRecord(uow, shiftId)` (the port's fields except `rate`, `rateCurrency`); `getJobContext(uow, jobId)` (`completedAt` included); `lockJobForSubmission(uow, jobId)` (`FOR SHARE`, returns status); `isJobManager(uow, jobId, userId)`; `wasAssigned(uow, jobId, workerId, at)`; `getWorkerClassification(uow, workerId)` (Phase 5). None returns a rate.
+**Public functions** (`index.ts`), each for the unit's company. None returns a rate, writes, or applies a scope: the caller decides who may see the answer.
+
+| Function | Answer |
+|---|---|
+| `getShiftRecord(uow, shiftId)` | The port's fields except `rate`, `rateCurrency` |
+| `getJobContext(uow, jobId)` | `{ jobId, title, status, siteId, assignedPmId, completedAt }` |
+| `getJobContexts(uow, jobIds)` | The same, for one page: at most 200 ids (more is refused, as a programming error). An unknown id, or another company's, is absent. One query, by the primary key |
+| `lockJobForSubmission(uow, jobId)` | Takes `FOR SHARE`, returns the status |
+| `isJobManager(uow, jobId, userId)` | Whether the user is the job's PM now |
+| `listManagedJobIds(uow, userId, statuses?)` | Ids of the jobs whose PM is the user **now**; with `statuses`, only those in one of them |
+| `wasEverAssigned(uow, jobId, workerId)` | Any assignment of the worker on the job, removed ones included (index `(company_id, job_id, worker_id)`) |
+| `wasAssigned(uow, jobId, workerId, at)` | Whether an assignment covered that moment |
+| `getWorkerClassification(uow, workerId)` | For Phase 5 |
+
+**`listManagedJobIds` and its bound.** Without `statuses` the list grows with the PM's whole history (index `(company_id, assigned_pm_id, scheduled_date, job_id)`). A queue of pending items passes `scheduled`, `active`, `pending_closure`: only those can hold one, since `draft` takes no submission and neither closure nor cancellation passes with one pending. That is bounded by current work (index `(company_id, assigned_pm_id, status, job_id)`). History lists need the unfiltered form.
 
 ### 4.10 Lock order
 
@@ -735,7 +749,7 @@ All take the job `NKU` unless stated. "Open" means not `closed` or `cancelled`.
 | UC3-20 | Schedule | CEO, PM | job | `draft`; at least one current assignment |
 | UC3-21 | Declare pending closure | CEO, PM | job | `active`; no shift in progress |
 | UC3-22 | Reopen (with `overrideConflicts`) | CEO, PM | job, every assigned worker NKU | `pending_closure`; conflicts (§4.5) |
-| UC3-23 | Cancel | CEO, PM (`active`: CEO) | job | §4.2. No shift in progress. From `active`: a reason, and `pendingSubmissions.countForJob` is zero (`422 PENDING_SUBMISSIONS`). The role is checked against the status read under the lock |
+| UC3-23 | Cancel | CEO, PM (`active`: CEO) | job | §4.2. No shift in progress. From `active`: a reason. From any status: every count of `pendingSubmissions.countForJob` is zero (`422 PENDING_SUBMISSIONS`). The role is checked against the status read under the lock |
 | UC3-24 | Change PM | CEO | job | Open; new PM eligible |
 | UC3-25 | Assign worker (with `overrideConflicts`) | CEO, PM | job, worker NKU, assignment | §4.5 |
 | UC3-26 | Remove worker | CEO, PM | job, worker NKU, assignment | Open; no shift in progress on this job; not the last worker of a `scheduled` job |
@@ -930,7 +944,7 @@ Platform envelope. `details` carries only what is listed. `401`, a suspended ten
 | `SITE_ARCHIVED` | 422 | A write on an archived site or its contacts |
 | `SITE_HAS_OPEN_JOBS` | 422 | Archive with a job not closed or cancelled |
 | `SHIFT_IN_PROGRESS` | 422 | Declare pending closure, cancel, remove or close with a shift open |
-| `PENDING_SUBMISSIONS` | 422 | Cancel an `active` job with one pending |
+| `PENDING_SUBMISSIONS` | 422 | Cancel a `draft`, `scheduled` or `active` job with an item pending |
 | `REASON_REQUIRED` | 422 | Cancel an `active` job without a reason |
 | `NO_ASSIGNED_WORKER` | 422 | Schedule with no assignment |
 | `LAST_WORKER` | 422 | Remove the last worker of a `scheduled` job |
@@ -1113,7 +1127,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-39 | `close` as PM, system, subscriber or script context | Port refuses; unit poisoned |
 | G3-40 | `close` on `closed` (a second call), on `active`, on an unknown job; `recordBlocked` outside `pending_closure` | `JOB_NOT_OPEN`; `INVALID_TRANSITION`; `NOT_FOUND`; as `close`; S |
 | G3-41 | A blocked closure | Commits `job_closure_blocked`; job unchanged |
-| G3-42 | Cancel `active` with the fake reporting one pending; with no reason | `PENDING_SUBMISSIONS`; `REASON_REQUIRED` |
+| G3-42 | Cancel `draft`, `scheduled` and `active` jobs with the fake reporting one pending of each kind in turn; cancel `active` with no reason | `PENDING_SUBMISSIONS`, S; `REASON_REQUIRED` |
 | G3-43 | Declare pending closure, cancel, `lockForClosure` or `close` with a shift open | `SHIFT_IN_PROGRESS` |
 | G3-44 | The `shiftEnded` fake throws | Shift stays `in_progress`; no audit, no event; the retry succeeds |
 | G3-45 | What the fake received | All fields of §4.9, the right rate and source, `rateSetBy`, notes, device, receipt times, who recorded and closed; `removedAt` for a late record after removal; `overrideRemovedBy` after an override was removed, else `null` |
@@ -1214,6 +1228,9 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-110 | A 1,096-day job that started 1,095 days before `from`, in the schedule and my jobs | Listed |
 | G3-111 | `PATCH` omitting a field, then sending `null` for an optional and for a required one; latitude alone | Unchanged; cleared; `400`; `400` |
 | G3-112 | PM close repeated with the same values, then another reason; read a hand entry | `200`; `409 SHIFT_ALREADY_ENDED`; `offlineQueued` is `false` |
+| G3-113 | `listManagedJobIds` for P1: jobs of P1, of P2 and of company B; one then moved to P2; with and without `statuses` | Exactly P1's present jobs; only the asked statuses; nothing of B |
+| G3-114 | `wasEverAssigned` for a current, a removed and a never-assigned worker, and B's job | `true`, `true`, `false`, `false` |
+| G3-115 | `getJobContexts` with own, unknown and B's ids, none, and 201 | Own only, with the fields of §4.9 and equal to `getJobContext`; empty; refused |
 
 ### 9.13 Mutations that must turn a test red
 
@@ -1266,7 +1283,7 @@ Each row lands with the first part that can run it. A row marked "grows" is exte
 | Part | Rows | Of these, growing later |
 |---|---|---|
 | 3.1 | 01–07, 09, 12, 14, 19, 22, 26, 28, 31, 33, 61–71, 82, 92, 93, 96, 101–103, 106, 107, 109, 111 | 01–07, 09, 12, 19, 22, 31, 61–71, 82, 92, 96, 101–103, 109, 111 |
-| 3.2 | 08, 10, 11, 13, 15–18, 20, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 97–99, 104, 110 | 08, 10, 11, 13, 16, 18, 30 |
+| 3.2 | 08, 10, 11, 13, 15–18, 20, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 97–99, 104, 110, 113–115 | 08, 10, 11, 13, 16, 18, 30 |
 | 3.3 | 25, 29, 34–36, 43–45, 52–60, 73, 74, 77, 78, 80, 81, 83–88, 100, 105, 108, 112 | — |
 | 3.4 | 94 | the final lists of 01, 10, 16, 66, 70 |
 
@@ -1336,9 +1353,9 @@ The four module jobs run one after another: they share one folder and one migrat
 | | M1c `operational: clients, sites, profiles` | UC3-01 to 07, 09 to 16; repositories; factory, catalogues (3.1 types), routes `/clients`, `/sites`, `/workers`; registry line | `userAuthority` has a provider (Phase 2); no port is provided |
 | | G1 | §9.15, part 3.1 | After M1c is merged |
 | **3.2** | M2a `operational: job tables` | T3-7 to T3-9 | New tables with their keys |
-| | M2b `operational: jobs, assignment, schedule` | UC3-08, 17 to 28; `pendingSubmissions` placeholder; closure port behind `exposeClosurePort`; routes `/jobs`, `/schedule`, worker job routes; job scope for sites and workers | Archiving ships here, when there are jobs to check |
+| | M2b `operational: jobs, assignment, schedule` | UC3-08, 17 to 28; `pendingSubmissions` placeholder; closure port behind `exposeClosurePort`; routes `/jobs`, `/schedule`, worker job routes; public functions of §4.9 for jobs and assignments (`listManagedJobIds`, `wasEverAssigned`, `getJobContexts` included); job scope for sites and workers | Archiving ships here, when there are jobs to check |
 | | G2 | §9.15, part 3.2. Nothing reaches `active` before part 3.3, so these tests seed `active` and `pending_closure` jobs as the owner, through allowed transitions | |
-| **3.3** | M3a `operational: shift table` | T3-10 | |
+| **3.3** | M3a `operational: shift table` | T3-10, its composite `UNIQUE` included | |
 | | M3b `operational: shifts` | UC3-29 to 33; `shiftEnded` placeholder; "no shift in progress" added to UC3-21, 23, 26 and to closure; `job_activated` | No earlier gate row creates a shift |
 | | G3 | §9.15, part 3.3 | |
 | **3.4** | M4a, M4b | T3-11, T3-12; UC3-34 to 39 | |
@@ -1374,7 +1391,7 @@ Rows that list "every column", "every route" or "every type" grow with each gate
 | ID | Question | Recommendation and reason | Alternative |
 |---|---|---|---|
 | OQ3-07 | How does a shift end reach the timesheet? (C3-02) | A port Phase 4 implements, called inside the shift-end unit (D-17 pattern). A subscriber leaves a window in which the job closes first, and `active_only` events delivered during a suspension are never replayed: hours would be lost | The subscriber, plus a closure check for ended shifts without a timesheet and a replay path |
-| OQ3-08 | Cancelling an active job (C3-03) | Operational owns the route and asks a "pending submissions" port that Phase 4 implements | A second Review Centre use case, like closure; active cancellation then waits for Phase 4 |
+| OQ3-08 | Cancelling a job (C3-03) | Operational owns the route and asks a "pending submissions" port that Phase 4 implements | A second Review Centre use case, like closure; active cancellation then waits for Phase 4 |
 | OQ3-09 | Closure path (C3-04, C3-05) | **Ruled: the port,** `roles: ['ceo']`; Operational writes `job_closed`, `JobClosed`, `job_closure_blocked`; `FOR NO KEY UPDATE`. Recorded under D-06 (f52f5eb); the decision is unchanged | — |
 | OQ3-10 | `completed_at` (C3-06) | Set on `→ pending_closure`, cleared on return to `active`; the audit keeps both | Never cleared |
 | OQ3-11 | May a draft lack a date? (C3-07) | No. JOB_DOMAIN is explicit | Nullable until `scheduled` |
