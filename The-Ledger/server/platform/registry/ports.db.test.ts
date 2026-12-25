@@ -16,6 +16,7 @@ import {
   type Registries,
   type TestPools,
   type UnitOfWork,
+  seedCompanies,
 } from "../testing";
 import { stubTenantModule } from "../testing/stub-tenant-module";
 
@@ -67,6 +68,7 @@ const company = randomUUID();
 
 beforeAll(async () => {
   pools = createTestPools();
+  await seedCompanies(pools.owner, company);
   await pools.owner.withClient(async (client) => {
     await client.query("CREATE SCHEMA IF NOT EXISTS uow_probe");
     await client.query("CREATE TABLE IF NOT EXISTS uow_probe.probe_state (id uuid PRIMARY KEY, company_id uuid NOT NULL, value text)");

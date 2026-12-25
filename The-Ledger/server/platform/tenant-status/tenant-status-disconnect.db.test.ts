@@ -12,7 +12,7 @@ import { startApi, type RunningApi } from "../process/start-api";
 import { tenantStatusPort } from "../registry/platform-ports";
 import { bind } from "../registry/ports";
 import type { ModuleRegistration } from "../registry/types";
-import { createTestPools, testDatabase, type TestPools } from "../testing";
+import { createTestPools, testDatabase, seedCompanies, type TestPools } from "../testing";
 import { testKeyEnv } from "../testing/test-env";
 
 // PA-02: a client that goes away while the tenant-status lookup is pending. The router still runs,
@@ -103,6 +103,7 @@ async function api() {
   const config = running!.config;
   if (config.mode !== "full") throw new Error("expected full mode");
   const companyId = randomUUID();
+  await seedCompanies(pools.owner, companyId);
   const token = await signPlatformToken(
     { sub: randomUUID(), company_id: companyId, role: "ceo", email: "ceo@example.test" },
     (await importAuthKeys(config)).platform,

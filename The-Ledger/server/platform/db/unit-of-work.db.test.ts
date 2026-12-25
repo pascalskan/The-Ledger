@@ -22,6 +22,7 @@ import {
   type TestPools,
   type UnitOfWork,
   type UnitOfWorkRunner,
+  seedCompanies,
 } from "../testing";
 
 // The Unit of Work, AuditWriter and OutboxWriter against the local mirror's test database
@@ -72,6 +73,7 @@ function userContext(companyId = companyA, userId = userA, extra: { requestId?: 
 
 beforeAll(async () => {
   pools = createTestPools();
+  await seedCompanies(pools.owner, companyA, companyB);
   runner = createUnitOfWorkRunner({ pool: pools.app, auditCatalogue, eventCatalogue });
   await pools.owner.withClient(async (client) => {
     await client.query("CREATE SCHEMA IF NOT EXISTS uow_probe");

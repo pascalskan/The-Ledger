@@ -50,6 +50,13 @@
       "when": 1798158102433,
       "tag": "0006_tenant_seed_plans",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798159184833,
+      "tag": "0007_platform_company_fk",
+      "breakpoints": true
     }
   ]
 }

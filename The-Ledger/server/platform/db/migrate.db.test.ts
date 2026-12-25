@@ -40,6 +40,20 @@ async function rows<T = Record<string, unknown>>(sql: string, values: unknown[] 
   return pools.owner.withClient(async (client) => (await client.query(sql, values)).rows as T[]);
 }
 
+/** Every foreign key on a table, as the catalogue describes it. */
+async function foreignKeys(table: string): Promise<{ conname: string; definition: string }[]> {
+  return rows(
+    `SELECT conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint
+      WHERE conrelid = $1::regclass AND contype = 'f' ORDER BY conname`,
+    [table],
+  );
+}
+
+/** PA-04 (Phase 1 spec 3.7): the one foreign key each platform table has. */
+const companyKey = (conname: string) => [
+  { conname, definition: "FOREIGN KEY (company_id) REFERENCES tenant.companies(company_id) ON DELETE RESTRICT" },
+];
+
 describe("migrations on the test database", () => {
   it("records every journal entry, Phase 0's three first, and applying again is a no-op", async () => {
     const journal = journalEntries();
@@ -149,15 +163,16 @@ describe("T-1 audit.audit_entries (spec 3.2)", () => {
     expect(byName.company_id!.column_default).toBeNull();
   });
 
-  it("has only the primary key as an index, no unique constraint on sequence_no, and no foreign key (3.1.7)", async () => {
+  it("has only the primary key as an index, no unique constraint on sequence_no, and the company foreign key", async () => {
     const indexes = await rows<{ indexname: string }>(
       "SELECT indexname FROM pg_indexes WHERE schemaname = 'audit' AND tablename = 'audit_entries'",
     );
     expect(indexes.map((i) => i.indexname)).toEqual(["audit_entries_pkey"]);
-    const constraints = await rows<{ contype: string }>(
-      `SELECT contype FROM pg_constraint WHERE conrelid = 'audit.audit_entries'::regclass AND contype IN ('f','u')`,
+    const uniques = await rows(
+      `SELECT 1 FROM pg_constraint WHERE conrelid = 'audit.audit_entries'::regclass AND contype = 'u'`,
     );
-    expect(constraints).toEqual([]);
+    expect(uniques).toEqual([]);
+    expect(await foreignKeys("audit.audit_entries")).toEqual(companyKey("audit_entries_company_id_fkey"));
   });
 
   it("has the seven CHECK constraints of the spec", async () => {
@@ -233,15 +248,12 @@ describe("T-2 intelligence.event_outbox (spec 3.3)", () => {
     expect(byName.event_outbox_event_id_key).toContain("UNIQUE");
   });
 
-  it("has the ten CHECK constraints of the spec and no foreign key", async () => {
+  it("has the ten CHECK constraints of the spec and the company foreign key", async () => {
     const checks = await rows(
       `SELECT conname FROM pg_constraint WHERE conrelid = 'intelligence.event_outbox'::regclass AND contype = 'c'`,
     );
     expect(checks).toHaveLength(10);
-    const fks = await rows(
-      `SELECT 1 FROM pg_constraint WHERE conrelid = 'intelligence.event_outbox'::regclass AND contype = 'f'`,
-    );
-    expect(fks).toEqual([]);
+    expect(await foreignKeys("intelligence.event_outbox")).toEqual(companyKey("event_outbox_company_id_fkey"));
   });
 });
 
@@ -252,6 +264,10 @@ describe("T-3 intelligence.event_log (spec 3.4)", () => {
     );
     expect(indexes.map((i) => i.indexname)).toEqual(["event_log_pkey"]);
     expect(indexes[0]!.indexdef).toContain("(event_id)");
+  });
+
+  it("has the company foreign key and no other", async () => {
+    expect(await foreignKeys("intelligence.event_log")).toEqual(companyKey("event_log_company_id_fkey"));
   });
 
   it("has the specified columns, nullability and defaults", async () => {
