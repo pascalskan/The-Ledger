@@ -802,6 +802,60 @@ The roadmap's fifteen and no others (EVENT_ARCHITECTURE, Operational Module Even
 
 ---
 
+## 8. AUDIT
+
+Every type is registered to `operational` with its `jobRequired` flag. Every entry is written in the unit of the change; a failed write rolls the change back. Values follow §4.8: **no name, address, phone, e-mail, access note or free text** is ever a value. `clientId`, `siteId`, `jobId` are set wherever the object has one.
+
+### 8.1 Domain types (named by a frozen domain)
+
+| Type | Source object | `jobRequired` | Values (previous → new) | Part |
+|---|---|---|---|---|
+| `site_created` | site | no | — → status, type, `assignedPmId` | 3.1 |
+| `site_updated` | site (contacts included) | no | names of changed fields | 3.1 |
+| `site_status_changed` | site | no | status | 3.1 |
+| `site_pm_reassigned` | site | no | `assignedPmId` | 3.1 |
+| `site_archived` | site | no | status | 3.1 |
+| `worker_created` | worker profile (user id) | no | — → classification | 3.1 |
+| `worker_classification_changed` | worker profile | no | classification | 3.1 |
+| `job_created` | job | yes | — → status, `assignedPmId`, dates | 3.2 |
+| `job_created_at_site` | job, `siteId` set | yes | — → `siteId` | 3.2 |
+| `job_scheduled` | job | yes | status, dates | 3.2 |
+| `job_schedule_updated` | job | yes | dates | 3.2 |
+| `job_worker_assigned`, `job_worker_removed` | job | yes | `assignmentId`, `workerId` | 3.2 |
+| `job_pending_closure` | job | yes | status, `completedAt` | 3.2 |
+| `job_cancelled` | job | yes | status | 3.2 |
+| `job_pm_reassigned` | job | yes | `assignedPmId` | 3.2 |
+| `job_closed` | job | yes | status | 3.2 |
+| `job_closure_blocked` | job | yes | — → pending counts | 3.2 |
+| `scheduling_conflict_override` | job | yes | — → `workerId`, clashing job ids | 3.2 |
+| `job_activated` | job | yes | status | 3.3 |
+| `shift_started` | shift | yes | — → `startedAt`, `offlineQueued` | 3.3 |
+| `shift_ended_timesheet_created` | shift; destination timesheet, or both destination fields `null` before Phase 4 | yes | — → `endedAt`, `breakMinutes`, `pmClosed` | 3.3 |
+| `shift_pm_closed` | shift | yes | — → `endedAt`, `breakMinutes` (the reason stays on the row) | 3.3 |
+
+`job_scheduled` is in both JOB_DOMAIN and SCHEDULING_DOMAIN ("date set"). A draft already has a date (OQ3-11), so it is written once, at `draft → scheduled`.
+
+### 8.2 Proposed types (OQ3-02: not registered until the owner approves)
+
+| Type | Source object | `jobRequired` | Values | Part |
+|---|---|---|---|---|
+| `client_created` | client | no | — → status | 3.1 |
+| `client_updated` | client | no | names of changed fields | 3.1 |
+| `client_status_changed` | client | no | status | 3.1 |
+| `worker_rate_changed` | worker profile | no (OQ3-33) | rate, currency | 3.1 |
+| `worker_profile_updated`, `pm_profile_updated` | profile | no | label | 3.1 |
+| `job_updated` | job | yes | names of changed fields | 3.2 |
+| `job_reopened` | job | yes | status | 3.2 |
+| `job_assignment_rate_changed` | job; assignment id in metadata | yes | rate, currency | 3.2 |
+| `shift_recorded_manually` | shift | yes | — → times, `breakMinutes` | 3.3 |
+| `job_milestone_changed`, `job_deliverable_changed` | job | yes | status, dates, `removed`; names of changed fields | 3.4 |
+
+Removing contacts and editing a label are covered above. **A use case whose type is refused is not built** (OQ3-02, alternative). Client creation is one, so the question must be answered before part 3.1 starts.
+
+Rates appear only in the values of `worker_rate_changed` and `job_assignment_rate_changed`. The audit log has no read route in this phase; the phase that adds one must keep these values from workers and, for base rates, apply OQ3-03 to a PM.
+
+---
+
 ## 12. OPEN QUESTIONS
 
 "Owner" is a business choice. "PM" is technical. **The PM has ruled on the PM questions** (December 25, 2026): all as recommended, with OQ3-09 and OQ3-29 as written below. The owner's questions are open; a plain-English table of them closes this section.
