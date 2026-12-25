@@ -157,7 +157,7 @@ The prototype's seeded job `dj-kitchen-extract-1`:
 | DOMAIN_MODEL_SUMMARY | Invariants 1 to 7 and 23 |
 | BACKEND_DATA, SERVICE, DOMAIN, EVENT, AUTH architecture; roadmap | Ownership, events, permissions, gate |
 | Phase 0 §3.5, §4.5, §4.9, §4.10; Phases 2, 3, 4, 4a drafts | Platform rules and interfaces |
-| `mockData.ts` (`updateReviewItem`, seeds, `getJobFinancialSummary`), `payrollExportEngine.ts` | Behaviour only. The prototype prices from the payload, invents billing rates, records `approvedBy: "System"` when nobody is signed in, and writes CSV cells that a spreadsheet would run as formulas. None of that carries over |
+| `mockData.ts` (`updateReviewItem`, seeds, `getJobFinancialSummary`), `payrollExportEngine.ts` | Behaviour only. The prototype prices from the payload, invents billing rates, records `approvedBy: "System"` when nobody is signed in, and writes CSV cells that a spreadsheet would run as formulas |
 
 ### 2.3 Where the sources disagree, and where this draft departs
 
@@ -357,7 +357,7 @@ Names as Phase 4a §3.10 (`<table>_pkey`, `_company_id_fkey`, `_<column>_fkey`, 
 | Usage not applied | `approved_at, record_id`, newest first | the records index |
 | Stock corrections not applied | `approved_at, correction_id`, newest first | `correction_records (approved_at, correction_id)` |
 
-A PM's lists take the job ids of `listManagedJobIds`. The list of entries not yet exported checks every timesheet entry up to the date against the entries' key, so its cost grows with all entries ever made: accepted for v1.
+The list of entries not yet exported checks every timesheet entry up to the date against the entries' key, so its cost grows with all entries ever made: accepted for v1.
 
 ### 3.11 Personal data and erasure
 
@@ -436,8 +436,6 @@ The provider implements `review_centre.approvalEffects`. Each handler runs in th
 | Expense | one `expense_entry`; if billable, one `invoice_line_item`, same amount, currency and description, `pending_inclusion` | The expense |
 | Report | one `inventory_mutation` per stock line; one `equipment_usage_record` per equipment line; none for a report without lines | From **one** `priceUsage` call for all lines: location, unit cost, cost model and rate (invariant 7). Quantity, unit and duration from the line |
 
-A report's answer also carries `applied`, built from the values just frozen.
-
 **A report never makes labour, expense or invoice records** (REPORT). QA observations and photos make none.
 
 **What may stop an approval here.** Only `LOCATION_NOT_AVAILABLE` from `priceUsage`, which the handler turns into `ApprovalRefused` with every `lineNos` (Phase 4a §4.6): the reviewer chose the location and can choose another. Nothing else is a business refusal. No constraint here is stricter than the source it copies (own), and totals cannot overflow (§3.1). A missing classification is a fault (`500`): every shift's worker has a profile. A lock timeout stays `503`.
@@ -490,7 +488,7 @@ Values not stated stay. **Equipment on a `per_use` rate:** the amount is the rat
 | Adjusted; the line has one, and is above the new amount | Lowered to the new amount | `lowered` |
 | Adjusted; the line has one, and is not above it | Left | `left` |
 
-So after "line to 80, expense voided, expense back to 100" the line stays 0 and the answer says `left`: the CEO sets it on purpose. No row is written where the line's amount would not change.
+So after "line to 80, expense voided, expense back to 100" the line stays 0 and the request detail, read before that last approval, says `left`: the CEO sets it on purpose. No row is written where the line's amount would not change.
 
 A line may be corrected alone (for example voided: not to be recharged after all), but **never above its entry's current amount**, so not at all upwards while the entry is voided: `422 ABOVE_EXPENSE`, at the request and again at approval. The check at approval is a second barrier: while a line's request waits its entry cannot be corrected, so no sequence of routes reaches it. G5-10 proves the rule at the database. If the line has its own pending request, the entry's approval is `409 CORRECTION_PENDING` (`effect` `blocked`).
 
@@ -509,8 +507,6 @@ A line may be corrected alone (for example voided: not to be recharged after all
 **The movement, its subscriber `inventory.applyStockCorrection`, checks and grant are specified in Phase 4a §4.16 and built in part 5.4** (its §11.4); they are not repeated here. This phase owns the two correction events' payload (§7) and `correction_records`, to which the movement's `source_correction_id` has its key. In that payload `stock` is null unless a quantity changed, else `{ stockItemId, locationId, quantity }` with `quantity` the **signed change to the count**: previous minus corrected, to the original location, active or not. A quantity is not money. When `stock` is null the subscriber does nothing. Events have no order: a correction applied before its usage gives the same sum.
 
 **Asset history** (`asset_usage`) is not corrected: it says what was reported and holds no money. The corrected minutes are on the correction record.
-
-**Alerts** for a correction are 4a §4.16's.
 
 **Usage never applied.** A dead letter leaves a count wrong. **Nothing starts this check by itself:** the worker logs `ERROR` (Phase 0), Phase 9 is to run it on a schedule (§1.5, OQ5-20), and until then somebody must open it. The CEO's query takes mutations, usage records and **every correction record, those with `stock: null` included** (4a reports one if a movement exists for it), with `approved_at < clock_timestamp() − 15 min`, builds their payloads, calls `findUnappliedUsage`, and returns the ids reported, paged as §6.5 (so never more than its 200 a call). It runs in the API (`ledger_app`): the worker cannot read `financial`. Nobody patches a level by hand (Phase 4a §4.7).
 
@@ -579,7 +575,7 @@ After Phases 3 and 4 (… job → … → 8 submission → 9 file) and before 4a
 | Request | job `S`, record `NKU`; for a request on an invoice line, the line **and its expense entry**, ascending, since `ABOVE_EXPENSE` reads the entry's amount |
 | Approve a correction | job `S`, record `NKU` (entry and line together, ascending), request `NKU` |
 | Reject a correction | job `S`, record `NKU`, request `NKU` |
-| Export | the entries' records `NKU`, ascending; then, in a new statement, **every condition again** (not exported, not `voided`, `work_date ≤ periodEnd`) with their current values; none left is `409 NOTHING_TO_EXPORT` |
+| Export | the entries' records `NKU`, ascending; then, in a new statement **over the locked ids only**, every condition again (not exported, not `voided`, `work_date ≤ periodEnd`) with their current values. The survivors are the export set; none is `409 NOTHING_TO_EXPORT` |
 
 | Pair | Outcome |
 |---|---|
@@ -618,7 +614,7 @@ Phase 2's mechanism, attempt limit and codes apply unchanged (its §4.12, §5.3)
 | `preparePasswordReentry(uow)` | Reads the acting user's address and hash, without lock (§4.12 step 1). Answers `{ compare(currentPassword?) }`, to be called **after** the unit closes: steps 2 to 4, in Identity's own units; it throws the codes above and answers an opaque proof |
 | `confirmPasswordReentry(uow, proof)` | In the use case's unit: the hash is unchanged, else `403 PASSWORD_INCORRECT` |
 
-Both refuse, `403 FORBIDDEN`, a context that is not a live human CEO: a user actor with no causation, `active`, with role `ceo`. The attempt counter and the password queue need what only Identity's factory holds (`deps.auth`), so the factory keeps what it built for §4.12 inside the module and the two functions use it; where it built none (worker, scripts) they refuse. Financial never sees a hash. It is their only importer outside Identity.
+Both refuse, `403 FORBIDDEN`, a context that is not a live human CEO: a user actor with no causation, `active`, with role `ceo`. The attempt counter and the password queue need what only Identity's factory holds (`deps.auth`), so the factory keeps what it built for §4.12 inside the module and the two functions use it; A factory without `deps.auth` never touches what is kept, and a later one with it replaces it; workers and scripts are refused by the context check, not by the gap. Financial never sees a hash. It is their only importer outside Identity.
 
 UC5-07 therefore runs a short unit (`lockAndConfirm`; a repeat of this `exportId` is answered at once, **with no password**; else `preparePasswordReentry`), then `compare` with no unit open, then the writing unit (`lockAndConfirm`, the locks, `confirmPasswordReentry`, the repeat check again, the write).
 
@@ -638,7 +634,7 @@ One use case is one Unit of Work. A failed check writes nothing. **One exception
 4. State checks, in the order given.
 5. The write, then audit and events (§7, §8).
 
-The shape and limits of a body are checked before the unit opens (`400`); a check that needs the record says so below. Every command also answers `403 FORBIDDEN` for a role not listed and `404` for an unknown or another company's id; those are not repeated. No command is exported from `index.ts`.
+The shape and limits of a body are checked before the unit opens (`400`); a check that needs the record says so below. Every command also answers `403 FORBIDDEN` for a role not listed and `404` for an unknown or another company's id; those are not repeated.
 
 ### 5.2 Approval handlers (the effects port)
 
@@ -659,7 +655,7 @@ No route, no second `lockAndConfirm` and no lock of their own: each runs in the 
 | UC5-04 | RequestCorrection | CEO, PM | scope (PM: manages the job, else `404`); not the actor's own money (`403 OWN_RECORD`); repeat by `requestId` (`409 ID_IN_USE`); PM: job not `closed` or `cancelled` (`422 JOB_NOT_OPEN`); no pending request (`409 CORRECTION_PENDING`); `baseSequence` current (`409 RECORD_CHANGED`); void of a voided record (`422 ALREADY_VOIDED`); a line's amount not above its entry's (`422 ABOVE_EXPENSE`); values fit the record type, within §4.7's limits, complete after a void, and change something (`400`) | request (`ON CONFLICT DO NOTHING`; nothing inserted and no row by this id: `409 CORRECTION_PENDING`) | 10 |
 | UC5-05 | ApproveCorrection | **CEO** | request exists; `approved`: answer; `rejected` (`409 ALREADY_DECIDED`); `OWN_RECORD`; sequence, `exported` and `lineSequence` as shown (`409 RECORD_CHANGED`); the invoice line has no pending request of its own (`409 CORRECTION_PENDING`); approving a line's request, its amount not above its entry's (`422 ABOVE_EXPENSE`) | request decided; correction record, then, in a **second insert**, the caused one; status; audit; events. Nothing relies on the order of rows within an insert | 19 |
 | UC5-06 | RejectCorrection | **CEO** | request exists; `rejected`: answer; `approved` (`409 ALREADY_DECIDED`); `OWN_RECORD` | request; audit; event | 8 |
-| UC5-07 | ExportPayroll | **CEO** | end ≥ start and not after today in `Europe/London` (`400`); repeat by `exportId` (`409 ID_IN_USE`); the password (§4.15); after the locks: something to take (`409 NOTHING_TO_EXPORT`); its count and total pay are the `entryCount` and `grossValue` sent (`409 RECORD_CHANGED`) | the export; its payroll records, then their entries, each one `INSERT … SELECT` from the records locked (by their ids, never the period's conditions again); one audit entry | about 12, whatever the number of entries, and Identity's for the password; the payroll triggers add their own reads |
+| UC5-07 | ExportPayroll | **CEO** | end ≥ start and not after today in `Europe/London` (`400`); repeat by `exportId` (`409 ID_IN_USE`); the password (§4.15); after the locks: something to take (`409 NOTHING_TO_EXPORT`); its count and total pay are the `entryCount` and `grossValue` sent (`409 RECORD_CHANGED`) | the export; its payroll records, then their entries, each one `INSERT … SELECT` from the export set of §4.13, by its ids; the count and total checked are that set's; one audit entry | about 12, whatever the number of entries, and Identity's for the password; the payroll triggers add their own reads |
 | UC5-08 | DownloadPayrollFile | **CEO** | export exists | one audit entry; the file is sent **after** the commit | 4 + 1 per 200 workers + 1 per 200 jobs, or part of 200 |
 
 An invoice line's record lock is taken together with its expense entry's (§4.13). Before locking, the line of an expense entry is found through the header's unique key: its submission, `invoice_line_item`, line 0.
@@ -760,7 +756,7 @@ Commands answer: request and reject `RequestView`; export `ExportView`; approve 
 
 ### 6.3 The payroll file
 
-`200`, `Content-Type: text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="payroll-<periodEnd>-<classification>.csv"` (no personal data); `no-store` and `nosniff` are already global. The body is §4.9's. The audit entry is **committed before** the first byte: if it fails, `500` and no file. Errors are the usual JSON. The router sets the headers itself, so the platform needs nothing new.
+`200`, `Content-Type: text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="payroll-<periodEnd>-<classification>.csv"` (no personal data); `no-store` and `nosniff` are already global. The body is §4.9's. The audit entry is **committed before** the first byte: if it fails, `500` and no file. Errors are the usual JSON.
 
 ### 6.4 Refusals
 
@@ -805,8 +801,6 @@ Owned by `financial_normalization`, recorded through `uow.events` in the writing
 
 `stock` is `null`, or `{stockItemId, locationId, quantity}` with the signed change to the count (§4.8). It is set only for an inventory mutation whose quantity changed.
 
-The usage events are registered and recorded from part 5.2, when their subscriber is switched on. The two correction events are **registered one commit before** their subscriber is added, and first recorded one commit after it (§11.3).
-
 ---
 
 ## 8. AUDIT
@@ -825,7 +819,7 @@ Every type is registered to `financial_normalization` and written in the unit of
 | `payroll_exported`* | no (C5-17) | UC5-07 | `payroll_export` → none | — → dates, entry count, payroll record count, total gross | 5.5 |
 | `payroll_export_downloaded`* | no | UC5-08, every download | `payroll_export` → none | — → `exportId`, classification, row count | 5.5 |
 
-`correction_approved` for the invoice line a cascade changes is its own entry. `payroll_record_correction_required` is written from part 5.5, when the first export can exist.
+`correction_approved` for the invoice line a cascade changes is its own entry.
 
 ---
 
@@ -850,7 +844,7 @@ Tests live in `server/tests/gate/phase-5-financial/`. `backend-test-engineer` wr
 | G5-03 | `DELETE`, `TRUNCATE` every table as app, worker, runtime and owner; the owner's `TRUNCATE … CASCADE` (D-05) | Refused; the `_no_delete` and `_no_truncate` triggers stop the owner |
 | G5-04 | `UPDATE` each content column of each table as app, then as owner; set `records.status` with no correction record; change a request's content, decide it twice (inv 2, 3); as app, a request, a decision and a correction record under the record's own worker's id (OQ5-04) | **G**; `_no_update`, `records_status_only`, `correction_requests_rules`, `correction_records_match_request` |
 | G5-05 | Every constraint and index of §3 by name or columns; break each check and key as owner | Present; **C** |
-| G5-06 | As `ledger_app`, **raw SQL, past the code**: a header and entry for a submission that is pending, rejected, unknown, or approved in an **earlier** transaction; inside an approval, another `approved_by`, `approved_at`, job or worker, and a record type that does not fit (inv 1, 6; Gate 2) | `records_approved_only` |
+| G5-06 | As `ledger_app`, **raw SQL**: a header and entry for a submission that is pending, rejected, unknown, or approved in an **earlier** transaction; inside an approval, another `approved_by`, `approved_at`, job or worker, and a record type that does not fit (inv 1, 6; Gate 2) | `records_approved_only` |
 | G5-07 | As app, in one transaction that approves the submission. **(a)** The five wrong inserts §3.9 names. **(b)** Each other column a `_matches_source` trigger compares. **(c)** The right values. **(d)** A second timesheet, expense or invoice-line header for one submission with `line_no` 1, and a report record with 0 | (a), (b) the named trigger; (c) accepted; (d) `records_line_no_check` |
 | G5-08 | A header with no row of its kind, committed | `records_child_present` |
 | G5-09 | A row in A naming B's job, submission, user, item, location, asset, record or export (inv 24) | Foreign key, by name |
@@ -891,7 +885,7 @@ Tests live in `server/tests/gate/phase-5-financial/`. `backend-test-engineer` wr
 
 ### 9.5 Part 5.4: corrections
 
-G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied here. G4a-73 and 75 to 78 need seeded correction records (§9.1), since the new key refuses an invented id. **G5-60 is the end-to-end row:** real corrections, through the real worker, to a level.
+G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied here. G4a-73 and 75 to 78 need seeded correction records (§9.1), since the new key refuses an invented id.
 
 | ID | Attack | Expected |
 |---|---|---|
@@ -901,7 +895,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | G5-36 | C1's own timesheet, expense and report records (C1 and P1 were workers when their shifts were recorded and were promoted since, Phase 2; C2 approved them): C1 requests, approves, rejects; then C2 (C5-21) | `403 OWN_RECORD` each; C2 succeeds; a PM's request on C1's record waits. P1 requesting on that timesheet of P1's on J1: `403 OWN_RECORD` |
 | G5-37 | A second request while one waits; a stale `baseSequence`; approve after the invoice line was corrected since the request detail was read | `409 CORRECTION_PENDING`; `409 RECORD_CHANGED`, twice |
 | G5-38 | Resend request, approval, rejection; the request id with another value, and with another `reason`; approve a rejected one; read a decided request | `200`, nothing written, the repeated approval with the same `corrections[]`; `line` and `resultingAmount` `null`; `409 ID_IN_USE`; `409 ALREADY_DECIDED` |
-| G5-39 | Correct a billable expense (inv `INV5-07`). **(a)** Void; adjust; void then adjust. **(b)** With the line first lowered alone to 80: the entry to 90, then to 70. **(c)** Then void, then back to 100. **(d)** A line request above the entry, and one on a voided entry. **(e)** A rejected line request, then adjust the entry. **(f)** Adjust the entry with a line request pending | §4.7's table: (a) `set`; (b) `left`, `lowered`; (c) the line 0 and `left`; (d) `422 ABOVE_EXPENSE`; (e) `set`; (f) `409 CORRECTION_PENDING`. No state has the line above the entry |
+| G5-39 | Correct a billable expense (inv `INV5-07`). **(a)** Void; adjust; void then adjust. **(b)** With the line first lowered alone to 80: the entry to 90, then to 70. **(c)** Then void, then back to 100. **(d)** A line request above the entry, and one on a voided entry. **(e)** A rejected line request, then adjust the entry. **(f)** Adjust the entry with a line request pending | `effect` as each request detail shows it before approval (§4.7): (a) `voided`, `set`, `voided`, `set`; (b) `left`, `lowered`; (c) `voided`, then `left` with the line still 0; (d) `422 ABOVE_EXPENSE`; (e) `set`; (f) `409 CORRECTION_PENDING`. No state has the line above the entry |
 | G5-40 | **L:** two requests; approve against approve and against reject; a PM's request against job closure; an entry's approval against a new request on its line | One wins, the other a §6.4 code; never `500` or a deadlock |
 | G5-41 | Make the audit append, an event write and the second correction record of a cascade fail | Nothing changed, the request still pending |
 | G5-42 | **Table of corrections:** audit and events of request, approval, rejection, for a quantity change, a cost-only change and a timesheet | §7 and §8; `stock` set only for a changed stock quantity, signed; no reason or amount in an event |
@@ -927,9 +921,9 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | G5-56 | Download as PM, as worker, as B's CEO; twice as C1; with the audit append failing | `403`, `403`, `404`; two files, each with a `payroll_export_downloaded` entry; `500` and no byte of file |
 | G5-57 | Headers of a download; rename the worker and the job; download again | §6.3; new names, same figures |
 | G5-58 | B's rows in the not-yet-exported list, exports, corrections list and file | Nothing of B |
-| G5-59 | Export 1,001 entries over 201 jobs and 201 workers; read audit; download | All exported; one `payroll_exported` with §8's values; the file holds every row and job title, no `500`; as many statements as for 2 entries |
+| G5-59 | Export 1,001 entries over 201 jobs and 201 workers; read audit; download | All exported; one `payroll_exported` with §8's values; the file holds every row and job title, no `500`. The export makes as many statements as for 2 entries; the download two more (one more chunk of names, one of titles) |
 | G5-63 | **L:** the same for export (after the password) and for download | `403`; no export; no audit entry, no byte of file |
-| G5-64 | In order, each with a new `exportId` unless it says otherwise (§4.15): (a) export with no password; (b) a wrong one, four times in all; (c) a fifth wrong one; (d) the right one while blocked; (e) after the operator's `clear-block` (Phase 2 §4.5), run in-process as Phase 2's gate does, the hash changed between the comparison and the unit; (f) the right one; (g) resend (f) with no password; (h) approve a correction and download with none. Then search logs, events, audit and rows for a marker password | (a) `403 PASSWORD_REQUIRED`; (b) `403 PASSWORD_INCORRECT`, each counted on C1's address; (c) still compared: `403 PASSWORD_INCORRECT`; (d) `429 TOO_MANY_ATTEMPTS`; (e) `403 PASSWORD_INCORRECT`; (f) `201`; (g) `200`; (h) both succeed. The marker is nowhere |
+| G5-64 | In order, each with a new `exportId` unless it says otherwise (§4.15): (a) export with no password; (b) a wrong one, four times in all; (c) a fifth wrong one; (d) the right one while blocked; (e) after `identity clear-block` (Phase 2 UC2-18, used as in its G2-57), the hash changed between the comparison and the unit; (f) the right one; (g) resend (f) with no password; (h) approve a correction and download with none. Then search logs, events, audit and rows for a marker password | (a) `403 PASSWORD_REQUIRED`; (b) `403 PASSWORD_INCORRECT`, each counted on C1's address; (c) still compared: `403 PASSWORD_INCORRECT`; (d) `429 TOO_MANY_ATTEMPTS`; (e) `403 PASSWORD_INCORRECT`; (f) `201`; (g) `200`; (h) both succeed. The marker is nowhere |
 | G5-66 | Call `preparePasswordReentry` and `confirmPasswordReentry` with the context of a PM, a worker, a system actor, a subscriber, a script, a CEO with causation and a deactivated CEO | `403` each time; no attempt counted |
 | G5-67 | Scan every importer of the two names | Outside `identity`, only `financial_normalization` |
 
@@ -1034,7 +1028,7 @@ Each row is changed by the named job **before** the commit that would break it, 
 | **Phase 4:** G4-35 (no provider: `503`), any row expecting `approvalAvailable: false`, and every app that builds the Review Centre with no provider of the effects port | The port is required by default: start-up refuses | They pass the factory option that leaves it optional | T0 |
 | Phase 4a: G4a-49 and any app with a Review Centre and **no** effects provider | The same: the refusal must still name only what the row is about | The same option | T0 |
 | Lists of every module's audit or event types (Phases 3 to 4a) | New types | Narrow to the own module | T0 |
-| Phase 2: any test that pins Identity's `index.ts` exports (found by search) | Two more | Add them | M5 |
+| Phase 2: any test that pins Identity's `index.ts` exports (found by search) | Part 5.5 adds two | "At least" | T0 |
 | **Phase 3 and earlier:** `migrate.db.test.ts` | `financial` must be declared | P, first | P |
 | G1-76 | Each new table needs the single-column `company_id` key | Custom SQL in the commit that creates it | M1 |
 | Earlier `TRUNCATE` rows on tables `financial` references (jobs, users, submissions, items, locations, assets) | Those are referenced already, so their answers should not change | T0 confirms | T0 |
