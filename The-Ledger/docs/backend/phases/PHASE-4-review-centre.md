@@ -179,6 +179,7 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 | C4-22 | API_ARCHITECTURE shows `POST /review-centre/submissions/:id/approve`; its queue note (D-04) says detail and actions use typed routes | Typed routes (§6). The queue note is the later text |
 | C4-23 | API_ARCHITECTURE offers an `Idempotency-Key` header with a stored response | The client-made id is the key (§4.5), as in Phase 3. No response store |
 | C4-24 | INFRASTRUCTURE_ARCHITECTURE lists a file name in stored file metadata | Not stored: it can name a person and nothing needs it (§3.9) |
+| C4-25 | API_ARCHITECTURE gives "job cannot close with pending submissions" as a `422`, and example codes `CEO_APPROVAL_REQUIRED`, `SUBMISSION_ALREADY_APPROVED`, `SUBMISSION_ALREADY_WITHDRAWN` | A blocked closure is `200 blocked`, because the unit commits its audit entry (§4.9). Codes are those of §6.4; a repeat answers `200` |
 
 ---
 
@@ -201,7 +202,7 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 | `submission_id` | `uuid` | no | PK `(company_id, submission_id)`. Made by the client, except an original timesheet (made by the server at shift end) |
 | `submission_type` | `text` | no | `timesheet` \| `report` \| `expense` |
 | `job_id` | `uuid` | no | FK `(company_id, job_id)` to `operational.jobs` |
-| `submitter_id` | `uuid` | no | The worker. FK to `identity.users` |
+| `submitter_id` | `uuid` | no | The sender. FK to `identity.users` |
 | `shift_id` | `uuid` | yes | Set exactly for `timesheet` and `report`. FK `(company_id, shift_id, job_id, submitter_id)` to `operational.shifts (company_id, shift_id, job_id, worker_id)` (§1.5) |
 | `status` | `text` | no | `pending_review` \| `approved` \| `rejected` \| `withdrawn`; default `pending_review` |
 | `requires_ceo` | `boolean` | no | Computed once at intake (§4.3) |
@@ -301,7 +302,7 @@ Whether a receipt arrived is not a column: it is read from `files` (§3.9).
 |---|---|---|---|
 | `issue_id` | `uuid` | no | Made by the client. PK with `company_id` |
 | `job_id`, `site_id` | `uuid` | no | The site is the job's, set by the server |
-| `reported_by` | `uuid` | no | The worker |
+| `reported_by` | `uuid` | no | The sender |
 | `issue_type` | `text` | no | The nine codes of ISSUE_DOMAIN |
 | `severity` | `text` | no | `informational`, `operational`, `safety`, `critical` |
 | `title`, `description` | `text` | no | 1–100; 1–2000 |
@@ -392,6 +393,7 @@ No list sorts by a name. Every sort ends with an id.
 | Queue, company | `submitted_at, submission_id`, oldest first | `submissions (company_id, submitted_at, submission_id) WHERE status = 'pending_review'` |
 | Queue, a PM's jobs; pending count for a job | Same | `submissions (company_id, job_id, submitted_at, submission_id) WHERE status = 'pending_review'` |
 | History of a job (all statuses) | `submitted_at, submission_id`, newest first | `submissions (company_id, job_id, submitted_at, submission_id)` |
+| History of the company (all statuses) | `submitted_at, submission_id`, newest first | `submissions (company_id, submitted_at, submission_id)` |
 | A worker's own submissions | Same | `submissions (company_id, submitter_id, submitted_at, submission_id)` |
 | By shift (latest rejected, replay) | Same | `submissions (company_id, shift_id, submission_type, submitted_at, submission_id)` |
 | Overlap (§4.5) | `started_at` | `timesheet_submissions (company_id, worker_id, started_at, submission_id)` |
@@ -439,7 +441,7 @@ A submission: `(none) → pending_review → approved | rejected | withdrawn`. T
 |---|---|---|---|---|
 | Submit a timesheet | The shift end (§4.8) | — | `timesheet_pending_review`, `submission_pending_review` | `TimesheetSubmitted` |
 | Submit a report | The worker of the shift | §4.5 | `report_submitted`, `report_pending_review`, `submission_pending_review` | `ReportSubmitted` |
-| Submit an expense | The worker | §4.5 | `expense_submitted`, `expense_pending_review`, `submission_pending_review`; with an issue, `issue_expense_linked` | `ExpenseSubmitted` |
+| Submit an expense | Anyone ever assigned | §4.5 | `expense_submitted`, `expense_pending_review`, `submission_pending_review`; with an issue, `issue_expense_linked` | `ExpenseSubmitted` |
 | Correct or replace (any type) | The original submitter, in any role | §4.5, Lineage | For a correction: `<type>_resubmitted`, `submission_correction_created`, `submission_resubmitted`, and the type's `…_pending_review`. A replacement of a withdrawn one with no rejection behind it is audited as a submission | `<Type>Resubmitted`, or `<Type>Submitted` |
 | Open | A user who could decide it (§4.3 rules 1 to 4) | `pending_review`, not yet opened | none (C4-15) | none |
 | Approve | §4.3 | `pending_review`; §4.7 | §4.7 | `<Type>Approved` |
@@ -455,7 +457,7 @@ An issue: `open → acknowledged → in_progress → resolved → closed`.
 
 | Change | Who | Condition | Audit | Event |
 |---|---|---|---|---|
-| Submit | The worker | §4.5 | `issue_submitted` | `IssueSubmitted` |
+| Submit | Anyone ever assigned | §4.5 | `issue_submitted` | `IssueSubmitted` |
 | Acknowledge | CEO; PM of the job | `open` | `issue_acknowledged` | `IssueAcknowledged` |
 | Mark in progress | Same | `acknowledged` | `issue_in_progress` | `IssueInProgress` |
 | Resolve | Same | `acknowledged` or `in_progress` | `issue_resolved` | `IssueResolved` |
@@ -509,7 +511,7 @@ The CEO is exempt from rule 5: a company with one CEO would otherwise stop, and 
 
 ### 4.5 Intake
 
-**Order inside the unit:** (1) `lockAndConfirm`, with `['worker']` for an original expense or issue, and any of the three roles for a report or timesheet of one's own shift, or a correction, which only the original submitter may make: a promotion strands no hours; (2) the job `S`; (3) has the sender a right to know the job or shift (below)? if not, `404`; (4) read the id in a new statement: if found, the replay rule, and stop; (5) job state; (6) assignment, shift and lineage rules; (7) `INSERT … ON CONFLICT DO NOTHING` on the header; (8) if nothing was inserted, read again and apply (4), else name the uniqueness rule that refused; (9) details, audit, event.
+**Order inside the unit:** (1) `lockAndConfirm` with any of the three roles: what admits a sender is their own shift, their assignment or their own predecessor, so a promotion strands no hours and no cost; (2) the job `S`; (3) has the sender a right to know the job or shift (below)? if not, `404`; (4) read the id in a new statement: if found, the replay rule, and stop; (5) job state; (6) assignment, shift and lineage rules; (7) `INSERT … ON CONFLICT DO NOTHING` on the header; (8) if nothing was inserted, read again and apply (4), else name the uniqueness rule that refused; (9) details, audit, event.
 
 **Job state** at intake:
 
@@ -546,7 +548,7 @@ The CEO is exempt from rule 5: a company with one CEO would otherwise stop, and 
 **Lineage and replacement.**
 
 - **Timesheet and report.** The new row's `rejected_submission_ref` is the **latest rejected** submission of that type for the shift, or empty if there is none. The client must send exactly that (`422 CORRECTION_REQUIRED` names it). A live row already there: `409 TIMESHEET_EXISTS` or `REPORT_EXISTS`.
-- **Timesheet.** Made again only by the correction command, from the shift's latest submission, which must be `rejected` or `withdrawn` (C4-10). The server copies every shift fact, the flags and the **whole price** (rate, currency, source, setter) from that row, and never resolves a rate again (OQ4-08). The worker states only worked time, break and notes. Worked time may differ from the shift, above it included; then `hours_differ` shows (OQ4-09). `billable_seconds` starts equal to it.
+- **Timesheet.** Made again only by the correction command, from the shift's latest submission, which must be `rejected` or `withdrawn` (C4-10). The server copies every shift fact, the flags and the **whole price** (rate, currency, source, setter) from that row, and never resolves a rate again (OQ4-08). The worker states only worked time, break and notes. Worked time may differ from the shift, above it included; then `hours_differ` shows (OQ4-09). `billable_seconds` starts equal to it. **Own:** a correction may state at most 2,678,400 seconds (31 days), or the shift's own worked time if that is more.
 - **Expense.** The reference is chosen by the worker: an own, rejected expense with no counting correction (`409 CORRECTION_EXISTS`). Every field may change, the job included; both the old and the new job must be open. A correction onto another job also needs `wasEverAssigned` for that job, and takes its flag from it.
 - **Report.** Every field may change; shift and job stay.
 - A correction may carry a file forward (§4.13). Corrections are unlimited. A deactivated worker can make none (REJECTION): for hours, a PM's hand entry makes a new shift and timesheet, flagged `overlap`.
@@ -617,7 +619,7 @@ Rejection follows steps 1 to 5 (without rule 5), writes `rejections`, sets `reje
 | `operational.pendingSubmissions` | implements | `countForJob(uow, jobId)` → `{ timesheet, report, expense }`, `pending_review` only. Takes no lock |
 | `operational.jobClosure` | requires | §4.9 |
 
-`createOperationalModule` changes to require the first two and provide the third; its placeholders go. No other module requires `jobClosure` (registry test).
+The production `operationalModule` requires the first two and provides the third; the placeholders go. In the factory, passing a fake for a port switches that requirement off, and the third is provided only with `exposeClosurePort`, so tests without the Review Centre still start. No other module requires `jobClosure` (registry test).
 
 ### 4.9 Financial closure (D-06)
 
@@ -724,8 +726,8 @@ Body shape errors (`400 VALIDATION_ERROR`) are raised before the unit opens, exc
 | UC4-01 | Timesheet at shift end (`onShiftEnded`) | Operational's caller, a confirmed person, in Operational's unit. No route, no second `lockAndConfirm` | none of its own | **None for business reasons** (§4.8). Flags stored from the record and `getJobContext` | `submissions` (server id), `timesheet_submissions`, `timesheet_pricing` |
 | UC4-02 | Correct or replace a timesheet | Any of the three roles; own shift | job `S`, predecessor `NKU` | Shift is own, else `404 SHIFT_NOT_FOUND`; replay; job open; the shift has a timesheet, else `422 CORRECTION_NOT_ALLOWED`; its latest is not pending or approved, else `409 TIMESHEET_EXISTS`; the reference is the latest rejected one, or empty if none, else `422 CORRECTION_REQUIRED`; `workedSeconds` at most the greater of 2,678,400 and the shift's own (`400`) | New header and timesheet from the predecessor, with the stated time, break and notes; pricing copied (§4.5), `billable_seconds = worked_seconds` |
 | UC4-03 | Submit a report (original, correction or replacement) | Any of the three roles; own shift | job `S`, predecessor `NKU` if referenced | Shift is own, else `404 SHIFT_NOT_FOUND`; replay; job open; shift ended, else `422 SHIFT_NOT_ENDED`; no live report, else `409 REPORT_EXISTS`; the reference rule as UC4-02 (`422 CORRECTION_REQUIRED`); lines and observations within §3.5 (`400`); lines resolve in the catalogue, else `422 USAGE_NOT_AVAILABLE`; files (below) | Header, report, lines, observations, file rows |
-| UC4-04 | Submit an expense | `worker`; with a reference, any of the three | job `S` (both jobs, ascending, if the reference is on another), predecessor `NKU` | `wasEverAssigned`, else `404`; replay; job state (§4.5); with a reference: own expense (`404`), `rejected` (`422 CORRECTION_NOT_ALLOWED`), no counting correction (`409 CORRECTION_EXISTS`), its job open; `sourceIssueId` is an own issue of this job, else `404 ISSUE_NOT_FOUND`; `dateIncurred` not after today at UTC+14 (`400`); files | Header (`requires_ceo` per §4.3), expense, receipt row |
-| UC4-05 | Submit an issue | `worker` | job `S` | `wasEverAssigned`, else `404`; replay; job state (§4.5); files | `issue_logs` (`site_id` from the job), photo rows |
+| UC4-04 | Submit an expense | Any of the three, ever assigned; with a reference, own | job `S` (both jobs, ascending, if the reference is on another), predecessor `NKU` | `wasEverAssigned`, else `404`; replay; job state (§4.5); with a reference: own expense (`404`), `rejected` (`422 CORRECTION_NOT_ALLOWED`), no counting correction (`409 CORRECTION_EXISTS`), its job open; `sourceIssueId` is an own issue of this job, else `404 ISSUE_NOT_FOUND`; `dateIncurred` not after today at UTC+14 (`400`); files | Header (`requires_ceo` per §4.3), expense, receipt row |
+| UC4-05 | Submit an issue | Any of the three, ever assigned | job `S` | `wasEverAssigned`, else `404`; replay; job state (§4.5); files | `issue_logs` (`site_id` from the job), photo rows |
 
 **Files in a submission** (UC4-03 to 05): counts and types of §4.13 (`400`). A new file id is unused (`409 FILE_ID_IN_USE`). A carried file names `copiedFromFileId`: an arrived file of the row in `rejectedSubmissionRef` (`404`), with the same purpose; type, size and key are copied from it.
 
@@ -757,9 +759,9 @@ All `ceo` or `pm`; locks job `S`, issue `NKU`; checks: scope (`404`); the stamp 
 
 | ID | Use case | Who and scope | Checks and effects |
 |---|---|---|---|
-| UC4-14 | Ask for an upload URL | Any of the three; own | The file's owner row is own, else `404`; already arrived: answers `arrived: true`, no URL; decided, withdrawn or closed owner, `422 UPLOAD_CLOSED`; storage unavailable, `503 FILES_UNAVAILABLE`. Writes nothing |
-| UC4-15 | Confirm an upload | Same | §4.13. Nothing in the incoming place, `422 UPLOAD_MISSING`; size or leading bytes differ, `422 UPLOAD_MISMATCH`; then locks (job `S`, owner `NKU`, file `NKU`), checks again, writes `storage_key`, `uploaded_at`. An arrived file answers with no write |
-| UC4-16 | Confirm financial closure | `ceo` | `lockAndConfirm`; job exists (`404`); a job already `closed` (read by `getJobContext`) answers `closed` and writes nothing, so a lost reply is safe; then §4.9 steps 2 to 6. The port's refusals pass through: `INVALID_TRANSITION` (not `pending_closure`), `SHIFT_IN_PROGRESS`, `JOB_NOT_OPEN` (cancelled) |
+| UC4-14 | Ask for an upload URL | Any of the three; own | The file's owner row is own, else `404`; already arrived: answers `arrived: true`, no URL; decided, withdrawn or closed owner, `422 UPLOAD_CLOSED`; job `closed` or `cancelled`, `422 JOB_NOT_OPEN`; storage unavailable, `503 FILES_UNAVAILABLE`. Writes nothing |
+| UC4-15 | Confirm an upload | Same | §4.13. Nothing in the incoming place, `422 UPLOAD_MISSING`; size or leading bytes differ, `422 UPLOAD_MISMATCH`; then locks (job `S`, owner `NKU`, file `NKU`), checks the owner and the job again, writes `storage_key`, `uploaded_at`. An arrived file answers with no write |
+| UC4-16 | Confirm financial closure | `ceo` | `lockAndConfirm`; job exists (`404`); a job already `closed` (read by `getJobContext`) answers `closed` and writes nothing, so a lost reply is safe. Of two closes at once, the loser gets `422 JOB_NOT_OPEN` and its resend answers `closed`. Then §4.9 steps 2 to 6. The port's refusals pass through: `INVALID_TRANSITION` (not `pending_closure`), `SHIFT_IN_PROGRESS`, `JOB_NOT_OPEN` (cancelled) |
 
 ### 5.5 Queries
 
@@ -800,7 +802,7 @@ One namespace, `/api/v1/review-centre`, owned by this module (`/jobs` and `/work
 | `GET /submissions`, `/submissions/:submissionId` | Q4-04 | `type`, `status`, `jobId` |
 | `GET /issues`, `/issues/:issueId` | Q4-06 | `status`, `jobId` |
 
-`FileDecl` is `{fileId, contentType, byteSize}`, or `{fileId, copiedFromFileId}`. `amount` and `quantity` are decimal strings. `POST /issues` by a non-worker, and `POST /expenses` without a reference by a non-worker, are `403`.
+`FileDecl` is `{fileId, contentType, byteSize}`, or `{fileId, copiedFromFileId}`. `amount` and `quantity` are decimal strings. A CEO or PM who was never on the job gets `404`, as anyone does.
 
 ### 6.2 Management routes (`ceo`, `pm`; "CEO" marks a CEO-only route)
 
@@ -818,7 +820,7 @@ One namespace, `/api/v1/review-centre`, owned by this module (`/jobs` and `/work
 | `POST /issues/:issueId/acknowledge`, `/start`, `/resolve`, `/close` | UC4-10 to 13 | `resolutionNote?` (resolve), `reason?` (close) |
 | `GET /files/:fileId` | Q4-07 | |
 | `GET /jobs/:jobId/closure` (CEO) | Q4-08 | |
-| `POST /jobs/:jobId/closure` (CEO) | UC4-16 | `notes?` (≤ the limit of Operational's closure notes), `acknowledgedLosses?: uuid[]` (≤ 500) |
+| `POST /jobs/:jobId/closure` (CEO) | UC4-16 | `notes?` (≤ the limit of Operational's closure notes), `acknowledgedLosses?: uuid[]` (no count limit of its own; the 1 MB body holds far more than one job produces) |
 | `GET /advisory/priorities`, `/advisory/analytics` | Q4-09, 10 | |
 
 There is no batch route and no route that changes a submission's content.
@@ -847,7 +849,7 @@ A `status=closed` filter on issues includes `resolved` issues past 7 days; `stat
 
 **Submitter** (own types, never the above with fields removed). `MySubmission`: `submissionId, type, jobId, shiftId, status, submittedAt, rejectedSubmissionRef, rejectionReason, canWithdraw, canCorrect`, and by type: timesheet `startedAt, endedAt, breakMinutes, workedSeconds, notes, pmClosed`; report as sent; expense as sent (amount, currency and billable mark included). Files as `FileRef`. No rate, billable time, value, flag, reviewer, decision time or override reason. `MyIssue`: the issue as sent, `status`, `resolutionNote`, photos. `canCorrect` is true when §4.5 would accept a correction or replacement now.
 
-**Closure** answers one of: `200 {outcome: "closed", closedAt}`; `200 {outcome: "blocked", pending: Summary[]}` (the blocked attempt is recorded, so it is not an error status); `409 CLOSURE_WARNING` with `details {uncorrectedRejections: uuid[], unreplacedWithdrawals: uuid[]}` and nothing written. The client resends with every one of those ids in `acknowledgedLosses`; ids that are not losses are ignored.
+**Closure** answers one of: `200 {outcome: "closed"}`; `200 {outcome: "blocked", pending: Summary[]}` (the blocked attempt is recorded, so it is not an error status); `409 CLOSURE_WARNING` with `details {uncorrectedRejections: uuid[], unreplacedWithdrawals: uuid[]}` and nothing written. The client resends with every one of those ids in `acknowledgedLosses`; ids that are not losses are ignored.
 
 **Upload** answers `{arrived: true}` or `{arrived: false, url, method: "PUT", headers, expiresAt}`. **Download** answers `{url, expiresAt}`.
 
@@ -858,7 +860,7 @@ A `status=closed` filter on issues includes `resolved` issues past 7 days; `stat
 | Code | Status | When |
 |---|---|---|
 | `VALIDATION_ERROR` | 400 | Shape, limits of §3 and §4.13, or a field that must be absent |
-| `FORBIDDEN` | 403 | Role not listed; `lockAndConfirm` refuses; PM closes an unacknowledged issue |
+| `FORBIDDEN` | 403 | Role not listed; `lockAndConfirm` refuses; PM closes an issue from `open` or `acknowledged` |
 | `OWN_SUBMISSION`, `CEO_REQUIRED`, `SEPARATION_OF_DUTIES` | 403 | §4.3 rules 3 to 5 |
 | `NOT_FOUND` | 404 | Outside scope or company, or no such row |
 | `SHIFT_NOT_FOUND`, `ISSUE_NOT_FOUND` | 404 | The named shift or source issue is not the sender's |
@@ -875,7 +877,7 @@ A `status=closed` filter on issues includes `resolved` issues past 7 days; `stat
 
 The app treats `FILES_UNAVAILABLE` as "retry later". A database refusal (§3.11) that slips through is `500`.
 
-Lists use the Phase 1 pagination helper with the orders and indexes of §3.12, the one place they are stated. No free-text search. Q4-09 pages as Q4-01; Q4-08 and Q4-10 are not paged (a preview lists at most 500 rows of each kind, oldest first, and says `truncated`).
+Lists use the Phase 1 pagination helper with the orders and indexes of §3.12, the one place they are stated. No free-text search. Q4-09 pages as Q4-01. Q4-08 and Q4-10 are not paged: a preview lists every row of the job, oldest first, because each loss must be named.
 
 ### 6.5 Storage
 
@@ -965,11 +967,11 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | ID | Attack | Expected |
 |---|---|---|
 | G4-11 | Start and end by worker, PM close, completed record, hand entry | One pending timesheet and price each, in the shift's unit; `shift_ended_timesheet_created` names it |
-| G4-12 | Shifts of 30 s, of 90.5 s, of 1 s; a break one second short of the duration | All accepted and stored; `worked_seconds` rounded up; `under_one_minute` |
+| G4-12 | Shifts of 30 s, of 90.5 s, of 1 s; a break one second short of the duration | All accepted and stored; `worked_seconds` rounded up |
 | G4-13 | Make the insert fail (owner-added constraint) during shift end (Financial Integrity) | The shift stays in progress; no row, audit or event; retry after removal succeeds once |
 | G4-14 | Repeat the end; end twice at once | One timesheet (Inv 17, `INV4-02`) |
-| G4-15 | Change the worker's rate after the end; read and approve | The frozen rate; `gross_value` to the penny, a half-penny case rounding up |
-| G4-16 | End after removal, start before assignment, end after completion; two overlapping shifts on two jobs | Each flag; accepted. P1 sees of P2's job only id, times and manager |
+| G4-15 | Change the worker's rate after the end; read the stored price | The frozen rate; `gross_value` to the penny, a half-penny case rounding up |
+| G4-16 | End after removal, start before assignment, end after completion; two overlapping shifts on two jobs | Each stored flag; all accepted |
 | G4-17 | Call the port from system and subscriber contexts; start the app with `operationalModule` and no Review Centre | Refused; start-up refuses, naming the port |
 
 ### 9.4 Intake and files (part 4.2)
@@ -979,7 +981,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-18 | A report by W2 for W1's shift; by a PM for W1's; for an unknown shift; for an open one (Inv 15, 16) | `404 SHIFT_NOT_FOUND` three times; `422 SHIFT_NOT_ENDED` |
 | G4-19 | A second report for one shift; two at once (Inv 17) | `409 REPORT_EXISTS`; one row |
 | G4-20 | Each intake on `draft`, `scheduled`, `closed`, `cancelled` | §4.5's table |
-| G4-21 | A worker never assigned: expense, issue (Job Attribution) | `404` |
+| G4-21 | A worker, PM or CEO never assigned: expense, issue (Job Attribution) | `404` |
 | G4-22 | Removed W1 sends an expense and an issue with `captured_at` before, after, years off and absent; removed, re-assigned, removed; removed and re-assigned | All accepted; removal time = latest; none when assigned now |
 | G4-23 | Resend each type with the same content, then after approval and after closure; change one field, one line, one file declaration; reuse the id as W2, as another type | `200` and no write; `409 SUBMISSION_KEY_REUSED`; S |
 | G4-24 | Resend with only `capturedAt`, `offlineQueued`, `deviceId` changed | `200` |
@@ -990,7 +992,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-29 | A file id already used; a fourth observation photo; a PDF as a photo; too large a size | `409 FILE_ID_IN_USE` (no `23505`); `400` |
 | G4-30 | W2, P2, company B's CEO ask to upload, confirm and download W1's file | `404`; P2 too on upload |
 | G4-31 | Confirm with nothing uploaded; wrong size; PNG bytes declared JPEG; then reuse a still-valid upload URL after a good confirm | `422 UPLOAD_MISSING`, `UPLOAD_MISMATCH`; the confirmed bytes and key unchanged |
-| G4-32 | Confirm after the decision; **L**: decide between the copy and the lock; two confirms at once | `422 UPLOAD_CLOSED`; the copy deleted; one stored object |
+| G4-32 | Two confirms of one file at once | One stored object; the other copy deleted |
 | G4-33 | Every command as system, subscriber, script and causation context; `lockAndConfirm` after deactivation and after a role change (Inv 8) | `403`; S |
 | G4-34 | Issue: each (status, command) pair, both roles; P2 on J1; a closed job; resolved 6 and 8 days ago | §4.2; `404`; `422 JOB_NOT_OPEN`; `resolved`, then `closed` with nothing written |
 
@@ -1020,12 +1022,14 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-54 | Correct a timesheet after a rate change, with more time than the shift | The old price copied; `hours_differ`; no rate resolved |
 | G4-55 | Correct a CEO-only expense to £10, not billable | `requiresCeo` still true |
 | G4-56 | Withdraw a timesheet, then replace it; withdraw then resubmit a report | Accepted from the same shift; one live row |
-| G4-57 | A removed, or promoted, worker corrects their rejection | Accepted |
+| G4-57 | A removed, or promoted, worker corrects their rejection; a promoted worker sends a queued cost and issue, then resends them | Accepted; `200` |
 | G4-58 | Worker responses, errors and event payloads of every submitter route, swept for the rate and value markers and for `decided`, `openedBy`, `flags` (Gate: worker invisibility) | None |
 | G4-59 | Source scan: who imports the pricing repository; what the advisory folder imports; who exports or imports a write to `status` | Only §4.4's four; no writing repository |
 | G4-60 | Page Q4-01 to 06 with `limit=1`, equal timestamps to the microsecond; P2 pages with P1's cursor | Each row once, in §3.12's order; only P2's rows; no name in a cursor |
 | G4-61 | Each new submission, decision and issue change: read audit and events (Audit Doctrine) | Exactly §8 and §7; one event per act; no free text but the named reasons |
 | G4-62 | Send `status`, `decidedBy`, `approvedBy`, `requiresCeo`, `rate` in any body | `400` |
+| G4-73 | Read a 30 s shift and overlapping shifts for review; approve after a later rate change | `under_one_minute`, `overlap`; P1 sees of P2's job only id, times and manager; the fake gets the frozen rate |
+| G4-74 | Confirm an upload after a decision or withdrawal; **L**: decide between the copy and the lock | `422 UPLOAD_CLOSED`; the copy deleted |
 
 ### 9.6 Closure and advisory (part 4.4)
 
@@ -1036,7 +1040,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-65 | Closure against the last approval, and against a shift end, both orders | §4.12's outcomes; no `40P01` |
 | G4-66 | Uncorrected rejection, unreplaced withdrawn timesheet: close without, with part, with all of `acknowledgedLosses`; add one between preview and close | `409 CLOSURE_WARNING` naming them; S; closed; `409` again |
 | G4-67 | After closure: correct, replace, submit, withdraw, confirm upload, change an issue (Inv 30) | Refused (`JOB_NOT_OPEN`, or `UPLOAD_CLOSED`); reads work |
-| G4-68 | Repeat the close; close a `cancelled` job; an `active` one; one with a shift open | `closed`, nothing written; `JOB_NOT_OPEN`; `INVALID_TRANSITION`; `SHIFT_IN_PROGRESS` |
+| G4-68 | Repeat the close; two closes at once; close a `cancelled` job; an `active` one; one with a shift open | `closed`, nothing written; one `closed`, one `422 JOB_NOT_OPEN`, one `job_closed`; `JOB_NOT_OPEN`; `INVALID_TRANSITION`; `SHIFT_IN_PROGRESS` |
 | G4-69 | Cancel a job (`scheduled`, `active`) with a pending expense | `422 PENDING_SUBMISSIONS` |
 | G4-70 | A second module requiring `operational.jobClosure`; production registry: list providers and requirers | Only the Review Centre requires it; no placeholder |
 | G4-71 | Call every advisory route as worker; as PM; compare rows before and after | `403`; own jobs; nothing changed; no amount; no approve or reject word in `checks` |
@@ -1072,7 +1076,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | Gate 2, 3, 4 | 38, 39; 44; 63, 64 |
 | Invariants 24, 26 | 10, 30, 60; 58 |
 | `INV4-01` to `06` | 40; 14; 52; 35, 36; 08; 37 |
-| Lock pairs of §4.12 | 45 (the first three); 14, 23; 52; 64; 65; 39; 69; 32; 72 |
+| Lock pairs of §4.12 | 45 (the first three); 14, 23; 52; 64; 65; 39; 69; 74; 72 |
 | Audit, events | 61 |
 
 ### 9.9 Rows by part
@@ -1082,10 +1086,10 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | 4.0 | 01–04 | — |
 | 4.1 | 05–17 | 05–10 |
 | 4.2 | 18–34 | 23, 30, 33 |
-| 4.3 | 35–62 | 58, 60, 61 |
+| 4.3 | 35–62, 73, 74 | 58, 59 (the advisory half lands in 4.4), 60, 61 |
 | 4.4 | 63–72 | — |
 
-"Grow later" rows are extended as tables, routes and types arrive; only the last part asserts final lists.
+"Grow later" rows are extended as tables, routes and types arrive; only the last part asserts final lists. In a row, a half that needs a later command (approval, a management route) lands with that part. A `closed` or `cancelled` job before part 4.4 is seeded as the owner.
 
 ---
 
@@ -1155,10 +1159,10 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | | M1c `review: timesheets from shift end` | UC4-01, `shiftEnded`, `pendingSubmissions`; catalogue types of 4.1; registry line; Operational requires both, placeholders removed | **The one atomic wiring commit** |
 | | G0, G1 | §9.9, parts 4.0, 4.1 | G0 after P1; G1 after M1c |
 | **4.2** | M2a `review: report, expense, issue and file tables` | T4-4 to 8, 10, 11 | |
-| | M2b `review: intake and files` | UC4-03 to 05, 14, 15; submitter routes and queries | |
+| | M2b `review: intake and files` | UC4-03 to 05, 14, 15; Q4-04, Q4-06, Q4-07 (submitter route) | |
 | | M2c `review: issue lifecycle` | UC4-10 to 13, Q4-05 | |
 | | G2 | Part 4.2 | |
-| **4.3** | M3a `review: queue, open, reject, withdraw` | UC4-06, 07, 09, Q4-01 to 03 | |
+| **4.3** | M3a `review: queue, open, reject, withdraw` | UC4-06, 07, 09, Q4-01 to 03, Q4-07 (management route) | |
 | | M3b `review: corrections` | UC4-02; references in UC4-03, 04 | |
 | | M3c `review: approval and the effects port` | UC4-08, the port token, `readApprovalForEffects`, `requireApprovalEffects` | The port is not required in production |
 | | G3 | Part 4.3 | |
@@ -1174,7 +1178,7 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 
 ## 12. OPEN QUESTIONS
 
-"Owner" is a business choice. "PM" is technical. **The PM has ruled on the PM questions** (December 25, 2026). Five questions are open, all for the owner.
+"Owner" is a business choice. "PM" is technical. **The PM has ruled on the PM questions** (December 25, 2026). Open: five questions for the owner, and OQ4-27 to 29 for the PM.
 
 ### For the owner
 
@@ -1206,7 +1210,7 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | OQ4-19 | What counts as "opened"? | An explicit open by a possible decider; not audited | — |
 | OQ4-20 | Mixed offline payloads (C4-19) | No mixed route | The new client queues typed items |
 | OQ4-21 | Rounding of pay | Nearest penny, halves up | — |
-| OQ4-22 | Our own small rules: cost date not after today anywhere; no batch approval; 50 lines; reasons of 10 characters | As stated | — |
+| OQ4-22 | Our own small rules: cost date not after today anywhere; no batch approval; 50 lines; reasons of 10 characters; a correction of at most 31 days unless the shift was longer | As stated | — |
 | OQ4-23 | Module `review_centre`, schema `review` (C4-18) | Yes | — |
 | OQ4-24 | CEO taking over an issue (C4-15) | No reassignment | — |
 | OQ4-25 | `FileStorage` needs delete and a read for checking | Added | — |
