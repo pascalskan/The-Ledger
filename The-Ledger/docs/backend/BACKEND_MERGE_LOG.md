@@ -211,6 +211,7 @@ Branch: agent/backend-architect/phase-1-amend-1   (from backend)
 Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
+| 1 | babbc41 | docs(backend): Phase 1 spec v0.7.1 — clarifications from jobs B and D2 | Changes requested | Round 1: PM read the whole diff; the rulings are correct and no approved rule changed. Accepted: `checkProvisionInput`, the fixed codes and exit codes, the order of the `started` line. Requested: name the option in usage and validation lines, let test files import `admin.ts` (G1-24), correct the Status line and the change-log row |
 
 ### phase-1-gate — backend-test-engineer — Open
 
