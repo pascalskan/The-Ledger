@@ -37,7 +37,7 @@ Only the PM edits this file.
 | phase-3-spec | 3 Operational | backend-architect (new instance) | agent/backend-architect/phase-3-spec | Merged | 8fee9a3 |
 | phase-4-spec | 4 Review Centre | backend-architect (new instance) | agent/backend-architect/phase-4-spec | Merged | 247676f |
 | phase-4a-spec | 4a Inventory & Asset | backend-architect (new instance) | agent/backend-architect/phase-4a-spec | Merged | 9c34f1d |
-| phase-5-spec | 5 Financial Normalization | backend-architect (new instance) | agent/backend-architect/phase-5-spec | In progress | — |
+| phase-5-spec | 5 Financial Normalization | backend-architect (new instance) | agent/backend-architect/phase-5-spec | Merged as a draft (7759216); waits for the owner's answers | 3 |
 | phase-1-policy | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-policy | Merged | f1371ee (in job A) |
 | phase-1-stub | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-stub | Merged | f1371ee (in job A) |
 | phase-1-platform | 1 Tenant | backend-platform-engineer | agent/backend-platform-engineer/phase-1-platform | Merged | f1371ee |
@@ -312,7 +312,7 @@ Review rounds
 | 2 | Security and doctrine (independent Sonnet reviewer, on a260821) | No blocker, 4 should fix, 6 minor: I9 breaks a test that pins the module registry; `deps.auth` contexts have no end and no request id; the unit with no company lacks four of `run()`'s protections; the refusal is not tested where it is built. All ten accepted. PM adds `getDisplayNames` for Phase 3 | 88a545f; the agent put PS-10's refusals in a fixed order, so that a missing user stays `401` | Accepted |
 | 3 | Efficiency, wording and the effects of round 2 (independent Sonnet reviewer, on 88a545f), and G1-03 (found by the Phase 3 architect) | 1 major (P5 breaks the platform's own tests, repaired only at P6), 16 minor; G1-03 pins the whole migration list. Cost: one more unit, four round trips, on every signed-in request; accepted | 9847e56. A search for every other pinned list found eight more test files; each now has a commit | Accepted. PM decisions: standard input through a helper in `platform/config/`; at P5 the active-company case of `entry-points.db.test.ts` is **not dropped**: it asserts that the request is refused (`500`, then `401` from I9) until P6 restores the `200`. Written in b967140, with `listActiveUsers(uow, { roles, afterUserId, limit })` for Phase 3's lists of workers and managers (gate row G2-150); the PM read it and accepts it. Then 15451a8: `getUserContexts` for Phase 4a (G2-151), read and accepted |
 
-### phase-5-spec — backend-architect — In progress
+### phase-5-spec — backend-architect — Merged as a draft
 
 Phase: 5 Financial Normalization Module — specification, written while Phases 2 to 4a wait for the owner
 Branch: agent/backend-architect/phase-5-spec   (from backend, after the Phase 4a merge)
@@ -325,13 +325,17 @@ Commits checked
 | 2 | 0e4c476 … 8b9fd1e | v0.3: sections 5 to 12 | Accepted for review | PM read sections 5 to 12. OQ5-19 and OQ5-20 decided as recommended |
 | 3 | 5984f0e … b6923a6 | v0.4: round 1 corrections | Accepted | PM read the diff |
 | 4 | … 58ba2ff | v0.5: round 2 corrections | Accepted | PM read the diff. PM decision: the password check at an export is a function Identity exports, built in part 5.5; no new platform port, and the Phase 2 specification does not change |
+| 5 | a2dc0c1 … 8a3d5d0 | v0.6: round 3 corrections | Accepted | PM read the diff |
+| 6 | e2b67f0 | v0.6.1: the password check as a port that Identity owns | Accepted | The architect showed that plain functions would need hidden module state; the PM changed the decision. Still no platform file and no change to Phase 2 |
 
 Review rounds
 | Round | Focus | Reviewer | Findings | Outcome |
 |---|---|---|---|---|
 | 1 | Correctness | Independent Sonnet agent | 1 blocker, 4 major, 17 minor: a per-use equipment record could not be cancelled; a client recharge returned to the full amount; an export could take an entry voided while it waited; more than 200 jobs in a file failed; no test took a real correction to a stock level | All accepted, corrected in v0.4 |
 | 2 | Security and doctrine | Independent Sonnet agent | 5 major, 8 minor: one approval could make two pay entries; status could disagree with the corrections; own money refused only in code; no password at an export; two protections with no test | All accepted, corrected in v0.5. New owner question OQ5-21 |
-| 3 | Efficiency and wording | Independent Sonnet agent | In progress | |
+| 3 | Efficiency and wording | Independent Sonnet agent | 8 major, 22 minor, wording: formats and cursors not stated, an index that could not exist, two confusing names, rows of the owner's table not true to the text | Accepted but one (platform file ownership), corrected in v0.6 |
+
+**Merged 7759216 on December 25, 2026 as a draft. No SQL, test or build was run: documents only.** Open for the owner: OQ5-01 to 10 and OQ5-21 (§12, last table, in plain words). No Phase 5 code before Phases 2 to 4a are built and this document is approved. In the same step the PM changed one phrase in Phase 4 §4.5 (`asset_elsewhere`: "assigned elsewhere now").
 
 ### phase-4a-spec — backend-architect — Merged as a draft
 

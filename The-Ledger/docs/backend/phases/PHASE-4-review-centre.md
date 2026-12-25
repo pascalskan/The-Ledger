@@ -600,7 +600,7 @@ The CEO is exempt from rule 5: a company with one CEO would otherwise stop, and 
 | `asset_retired` | report | an equipment line's asset is `retired` | computed, detail only |
 | `asset_in_maintenance` | report | the asset is in `maintenance` | computed, detail only |
 | `asset_not_assigned` | report | no assignment of the asset to this job, this worker or the job's site is open now or overlapped the shift, and it is assigned nowhere else | computed, detail only |
-| `asset_elsewhere` | report | the same, but it is assigned elsewhere. **No job, site or holder is shown**, so a PM learns nothing of another PM's job | computed, detail only |
+| `asset_elsewhere` | report | the same, but it is assigned elsewhere now (Phase 4a §4.6). **No job, site or holder is shown**, so a PM learns nothing of another PM's job | computed, detail only |
 
 **The last five** come from `describeUsage` (§4.6). Each states the stock or equipment lines it applies to. A status flag and an assignment flag are independent: a retired asset that nobody holds has both. **They are on the report's detail and in its token only.** The queue and the advisory read models do not carry them.
 
