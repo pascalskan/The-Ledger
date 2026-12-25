@@ -9,7 +9,7 @@ import type { UnitOfWork } from "../db/unit-of-work";
 import { definePort, bind } from "../registry/ports";
 import { RegistryError } from "../registry/registry-error";
 import type { ModuleRegistration } from "../registry/types";
-import { createTestPools, resetDefaultRunnerForTests, testDatabase, type TestPools } from "../testing";
+import { createTestPools, resetDefaultRunnerForTests, testDatabase, seedCompanies, type TestPools } from "../testing";
 import { createSystemContext, openScriptRuntime, runInTransactionAs, type ScriptRuntime } from "./index";
 
 // PA-03: G1-73 at unit level with a FAKE tenant-shaped probe module, so that the script opener is
@@ -19,12 +19,14 @@ let pools: TestPools;
 let appUrl: string;
 let workerUrl: string;
 let ownerUrl: string;
-beforeAll(() => {
+const company = randomUUID();
+beforeAll(async () => {
   testDatabase(); // loads .env for the test database, and runs the guard
   appUrl = process.env.LEDGER_APP_DATABASE_URL_TEST!;
   workerUrl = process.env.LEDGER_WORKER_DATABASE_URL_TEST!;
   ownerUrl = process.env.LEDGER_MIGRATION_DATABASE_URL_TEST!;
   pools = createTestPools();
+  await seedCompanies(pools.owner, company);
 });
 afterAll(async () => {
   await pools.end();
@@ -67,7 +69,7 @@ async function open(modules: ModuleRegistration[], url?: string): Promise<Script
   return runtime;
 }
 
-const context = () => createSystemContext(randomUUID(), "tenant-cli");
+const context = () => createSystemContext(company, "tenant-cli");
 const entry = (entryType: string) => ({ entryType, sourceObjectType: "probe", sourceObjectId: randomUUID() });
 const entriesFor = (id: string) =>
   pools.owner.withClient(async (c) => (await c.query("SELECT entry_type FROM audit.audit_entries WHERE source_object_id = $1", [id])).rows);

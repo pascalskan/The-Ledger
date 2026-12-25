@@ -20,6 +20,7 @@ import {
   type Registries,
   type TestPools,
   type UnitOfWork,
+  seedCompanies,
 } from "../testing";
 import { FAST_OUTBOX, outboxRows } from "../testing/outbox-rows";
 import { stubTenantModule } from "../testing/stub-tenant-module";
@@ -70,6 +71,7 @@ const { rowOf, makeDue } = outboxRows(() => pools);
 
 beforeAll(async () => {
   pools = createTestPools();
+  await seedCompanies(pools.owner, company);
   await pools.owner.withClient(async (client) => {
     await client.query("CREATE SCHEMA IF NOT EXISTS uow_probe");
     await client.query("CREATE TABLE IF NOT EXISTS uow_probe.probe_state (id uuid PRIMARY KEY, company_id uuid NOT NULL, value text)");
@@ -307,6 +309,7 @@ describe("delivery (PS-18)", () => {
 
   it("(G0-17) each event is handled in its own tenant's context, as a system actor", async () => {
     const companyB = randomUUID();
+    await seedCompanies(pools.owner, companyB);
     behaviour["alpha.first"] = async (event, uow) => {
       await uow.audit.append({ entryType: "alpha_entry", sourceObjectType: "probe", sourceObjectId: event.sourceObjectId });
     };
@@ -331,6 +334,7 @@ describe("delivery (PS-18)", () => {
       await uow.audit.append({ entryType: "alpha_entry", sourceObjectType: "chain", sourceObjectId: event.sourceObjectId });
     };
     const chainCompany = randomUUID();
+    await seedCompanies(pools.owner, chainCompany);
     const e1 = await commitEvent({ companyId: chainCompany });
     const worker = makeWorker();
     await worker.runOnce(); // delivers E1; S1 records E2
