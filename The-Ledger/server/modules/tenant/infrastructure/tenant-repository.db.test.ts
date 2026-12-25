@@ -249,7 +249,7 @@ describe("plans and reads", () => {
   it("finds a plan by code or id, and nothing for an unknown one", async () => {
     await inUnit(randomUUID(), async (uow) => {
       const found = await repository.findPlanByCode(uow, new PlanCode(planCode));
-      expect(found).toEqual({ planId, code: planCode, name: "Probe", isActive: true });
+      expect(found).toEqual({ planId, code: planCode, isActive: true });
       expect(await repository.findPlanById(uow, planId)).toEqual(found);
       expect(await repository.findPlanByCode(uow, new PlanCode("no_such_plan"))).toBeNull();
     });

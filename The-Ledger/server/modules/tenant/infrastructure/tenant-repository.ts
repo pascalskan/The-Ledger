@@ -22,7 +22,7 @@ const companyColumns = {
   terminatedAt: companies.terminatedAt,
 };
 
-const planColumns = { planId: plans.planId, code: plans.code, name: plans.name, isActive: plans.isActive };
+const planColumns = { planId: plans.planId, code: plans.code, isActive: plans.isActive };
 
 const configurationColumns = {
   companyId: configurations.companyId,

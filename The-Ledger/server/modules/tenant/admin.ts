@@ -1,0 +1,38 @@
+import type { Logger, UnitOfWork } from "../../platform";
+import {
+  provisionTenant,
+  readProvisionValues,
+  type ProvisionTenantInput,
+  type ProvisionTenantResult,
+  type ProvisionValuesInput,
+} from "./application/provisioning-service";
+import { tenantRepository } from "./infrastructure/tenant-repository";
+
+// The platform administrator's side of the module (Phase 1 spec §4.5). Imported only by
+// server/scripts/tenant.ts and test files, and never re-exported by index.ts (INV-11).
+
+export function createTenantAdmin({ logger }: { readonly logger: Logger }) {
+  const dependencies = { logger, repository: tenantRepository };
+  return {
+    provisionTenant: (uow: UnitOfWork, input: ProvisionTenantInput): Promise<ProvisionTenantResult> =>
+      provisionTenant(dependencies, uow, input),
+  };
+}
+
+/** The script's check of `provision` arguments before it starts: no unit, no SQL, no log line. */
+export function checkProvisionInput(input: ProvisionValuesInput): void {
+  readProvisionValues(input);
+}
+
+export type { ProvisionTenantInput, ProvisionTenantResult, ProvisionValuesInput };
+export {
+  ConfirmationMismatchError,
+  InvalidTenantTransitionError,
+  InvalidValueError,
+  NotAuthorisedError,
+  PlanNotAssignableError,
+  PlanNotFoundError,
+  SamePlanError,
+  TenantNotActiveError,
+  TenantNotFoundError,
+} from "./domain/errors";

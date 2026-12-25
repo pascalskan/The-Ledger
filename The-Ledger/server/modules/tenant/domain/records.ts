@@ -16,7 +16,6 @@ export interface Company {
 export interface Plan {
   readonly planId: string;
   readonly code: string;
-  readonly name: string;
   readonly isActive: boolean;
 }
 
