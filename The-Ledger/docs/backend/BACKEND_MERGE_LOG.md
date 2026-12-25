@@ -184,6 +184,7 @@ Commits checked
 | 13 | 1883087 | tenant: plan and configuration use cases (B4c) | Accepted | PM read the services and the G1-33 tests. a4d861e run merged with job C and phase-1-gate: check, unit 1044, db 562 + 1 skipped, gate 745 passed and 1 failed (G1-24, needs the script). An empty update is refused as `configuration`, `required` |
 | 14 | dadd985 | tenant: context queries and status lookup (B4d) | Accepted | PM read the queries against §4.5 and UC-08 to UC-12 |
 | 15 | 81176c4 | tenant: status port and public surface (B5) | Accepted | With c575af7 (merge of `backend`) and 8f88f85 (tests). One platform test fails as expected, because the worker now has its port: fixed by phase-1-entry-points. 8f88f85 run by the PM with job C, phase-1-gate and 13 held files: gate 925 passed, 5 failed (4 need the B6 route, 1 is G1-24) |
+| 16 | 2548403, 0ac2d31 | tenant: configuration API (B6), and its tests | Accepted | PM read the router and schema against §6; the API layer asks the value objects through the application layer, so no rule is written twice. 8a018ef merges phase-1-entry-points. Run by the PM with job C, phase-1-gate and the 27 held files that need no script: gate 999 passed, 1 failed (G1-24, needs the script) |
 
 ### phase-1-migrate-test — backend-platform-engineer — Merged
 
@@ -289,6 +290,7 @@ Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
 | 1 | 35aa11f | docs(backend): Phase 2 spec sections 1-4 (scope, sources, data model, domain model) | Accepted, continue (with nine notes for commit 2) | PM read all of it. PM decisions: every OQ2 question marked PM as recommended, including OQ2-06 (the provisioning script creates the first CEO in the provisioning transaction, instead of a `TenantProvisioned` subscriber). For the owner with the finished specification: OQ2-01 (one address signs in to one company), OQ2-02 (no reactivation; a leaver's address is freed) and the e-mail provider. Notes: personal data on the command line; erasure; where the link's token sits; a bounded queue for password work; lock order at refresh |
+| 2 | 987bf2d | docs(backend): Phase 2 spec v0.2 - use cases, API, events, audit; PM review points 1-9 | Accepted, continue (with five notes for commit 3) | PM decisions: OQ2-28 to OQ2-35 as recommended. For the owner: the retention and erasure policy (OQ2-27). Notes: a deadlock between two CEOs revoking each other's sessions; 429 instead of a silent 202 for a repeated invitation; the e-mail sent inside an open transaction; overlapping attempts; upgrading Phase 1 companies. `bcryptjs` is still to be measured (PA2-07) |
 
 ### phase-1-gate — backend-test-engineer — Open
 
