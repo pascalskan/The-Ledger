@@ -79,7 +79,7 @@ Phase 4 needs 3.1 to 3.3. Only Phase 6a needs 3.4.
 | **Start-up refuses a port that is required with no provider, or provided with no requirer** (`registry/build-registries.ts`) | A port to or from Phase 4 cannot be registered in Phase 3 (§4.9, OQ3-30) |
 | Pagination helper | Every list |
 
-The obligations of Phase 0 §4.10 that apply to every phase apply here; §9 will map each to a test.
+The obligations of Phase 0 §4.10 that apply to every phase apply here; §9.13 maps each to a test.
 
 **Phase 1 (tenant).**
 
@@ -1162,3 +1162,17 @@ Rows that list "every column", "every route" or "every type" grow with each gate
 | OQ3-30 | Ports to Phase 4 cannot be registered before it (§1.5) | §4.9: Phase 3 defines the contracts and passes placeholders that are true while no submission exists; Phase 4 wires the ports and its gate proves no placeholder remains | A provider in a stand-in Review Centre module |
 | OQ3-31 | One phase or parts | One phase, four parts (§1.4) | Split the roadmap phase |
 | OQ3-33 | Base-rate and classification audit types have no job, so `jobRequired: false`, which departs from Phase 0 §4.10 | Accept: nothing financial happens to any job | Narrow Phase 0's wording to financial events |
+
+### The owner's questions in plain words
+
+| No. | Question | What we recommend, and why |
+|---|---|---|
+| OQ3-01 | How much should a project manager see until roles are redesigned? | Only their own jobs and sites, as your documents say. Note that today's demo also shows them every client and every job on the map; those screens would show less. |
+| OQ3-02 | Some actions have no agreed name in the permanent record, such as adding a client or changing someone's pay rate. May we add names for them? | Yes. Without a name the action cannot be recorded, and an unrecorded action should not be built, so work cannot start until you answer. |
+| OQ3-03 | Who may set and see what a worker is paid per hour? | The CEO sets the normal rate. A project manager may set a special rate on their own jobs and sees rates only for people on those jobs. Workers never see any. |
+| OQ3-04 | A worker's phone had no signal and their hours arrive after the job was closed or cancelled. Accept them? | No. A finished job stays finished; the phone keeps the record and tells the worker to speak to their manager, who settles the pay outside the system. |
+| OQ3-05 | Who may add, change and switch off clients? | The CEO and project managers add and change them; only the CEO switches one off. A switched-off client gets no new work, and current work carries on. |
+| OQ3-06 | If a person asks to have their details removed, can we do it? | Yes. The permanent record notes that a detail changed but never copies the detail, so it can later be overwritten. |
+| OQ3-32 | A shift arrives late and the worker's rate has changed since. Which rate pays it? | The rate on the day the shift ended, so nobody's pay depends on their phone signal. |
+| OQ3-34 | Should a worker see the job's description as well as its title, address and entry instructions? | Not for now, because your documents list only those. It is easy to add, and the work may be harder to do without it. |
+
