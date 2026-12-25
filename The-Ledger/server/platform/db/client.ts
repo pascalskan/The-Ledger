@@ -41,6 +41,9 @@ export type RoleCheckFailure =
   | "unexpected database"
   | "not a test database";
 
+/** The kinds of object whose ownership the self-check refuses. */
+export type OwnedKind = "schema" | "relation" | "function" | "type";
+
 /** Thrown by `withClient` when the self-check refuses a connection. No statement of the caller's ran. */
 export class RuntimeRoleError extends Error {
   readonly condition: RoleCheckFailure;
@@ -50,12 +53,15 @@ export class RuntimeRoleError extends Error {
    * ledger_runtime, sorted. Role names are not secrets; no URL or password is ever included.
    */
   readonly unexpectedRoles: readonly string[];
+  /** For "owns platform schema": the kind of one object found. Never its name. */
+  readonly ownedKind?: OwnedKind;
 
   constructor(
     condition: RoleCheckFailure,
     role: string,
     detail?: string,
     unexpectedRoles: readonly string[] = [],
+    ownedKind?: OwnedKind,
   ) {
     const extra = unexpectedRoles.length > 0 ? ` - unexpected role${unexpectedRoles.length > 1 ? "s" : ""}: ${unexpectedRoles.join(", ")}` : "";
     super(`Database connection refused: ${condition} (role ${role})${extra}${detail ? `: ${detail}` : ""}`);
@@ -63,16 +69,35 @@ export class RuntimeRoleError extends Error {
     this.condition = condition;
     this.role = role;
     this.unexpectedRoles = [...unexpectedRoles].sort();
+    this.ownedKind = ownedKind;
   }
 }
 
-/** The one statement run as a new connection's first statement. */
+/**
+ * The one statement run as a new connection's first statement.
+ *
+ * `owned_kind` is set when the role, or a role it is a member of (ledger_runtime included), owns a
+ * schema, relation, function, type or domain outside the system schemas (`pg_*`,
+ * `information_schema`): an owner can drop the triggers that protect an object, replace a function,
+ * drop a type and with it the columns that use it, or grant itself any right. Array types and
+ * composite types are left out of the type branch: an array follows its element type, and a
+ * composite type (a table's row type included) is counted as its relation. It names only the kind.
+ * Owning the database needs no branch: that is membership of pg_database_owner, refused below. The backslash is doubled for TypeScript; the server sees `pg\_%`.
+ */
 export const ROLE_CHECK_SQL = `
 SELECT current_user::text AS current_user,
        current_database()::text AS current_database,
        r.rolsuper, r.rolbypassrls,
-       EXISTS (SELECT 1 FROM pg_namespace n
-                WHERE n.nspname IN ('audit','intelligence') AND n.nspowner = r.oid) AS owns_platform_schema,
+       (SELECT o.kind
+          FROM (SELECT 'schema' AS kind, nspowner AS owner, oid AS namespace FROM pg_namespace
+                 UNION ALL SELECT 'relation', relowner, relnamespace FROM pg_class
+                 UNION ALL SELECT 'function', proowner, pronamespace FROM pg_proc
+                 UNION ALL SELECT 'type', typowner, typnamespace FROM pg_type
+                            WHERE typtype <> 'c' AND NOT (typtype = 'b' AND typcategory = 'A')) o
+          JOIN pg_namespace n ON n.oid = o.namespace
+         WHERE o.owner IN (SELECT b.oid FROM pg_roles b WHERE pg_has_role(r.oid, b.oid, 'MEMBER'))
+           AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%'
+         LIMIT 1)                                                                AS owned_kind,
        ARRAY(SELECT b.rolname::text FROM pg_roles b
               WHERE b.oid <> r.oid AND pg_has_role(r.oid, b.oid, 'MEMBER')
               ORDER BY 1)                                                       AS member_of,
@@ -88,7 +113,7 @@ interface RoleCheckRow {
   current_database: string;
   rolsuper: boolean;
   rolbypassrls: boolean;
-  owns_platform_schema: boolean;
+  owned_kind: OwnedKind | null;
   member_of: string[];
   can_backdate_audit: boolean;
   can_change_audit: boolean;
@@ -109,12 +134,14 @@ export function evaluateRoleCheck(
   if (row.current_user !== expected.role) return "unexpected role";
   if (row.rolsuper) return "is superuser";
   if (row.rolbypassrls) return "bypasses row security";
-  if (row.owns_platform_schema) return "owns platform schema";
   // Exactly { ledger_runtime }: pg_has_role(..., 'MEMBER') follows memberships recursively, so a
   // role that is also a member of the owner, pg_write_all_data or any other role is refused.
   if (row.member_of.length !== 1 || row.member_of[0] !== "ledger_runtime") {
     return "unexpected memberships";
   }
+  // After the membership rule, so membership of an owning role is still reported with its name.
+  // The condition's wording predates the rule: it covers any application object, not only a schema.
+  if (row.owned_kind !== null) return "owns platform schema";
   if (row.can_backdate_audit) return "can backdate audit";
   if (row.can_change_audit) return "can change audit";
   if (row.can_rewrite_envelope) return "can rewrite envelope";
@@ -352,6 +379,7 @@ export function createRuntimePool(options: CreateRuntimePoolOptions): DbPool {
         row?.current_user ?? expectedRole,
         undefined,
         failure === "unexpected memberships" && row !== undefined ? unexpectedMemberships(row) : [],
+        failure === "owns platform schema" ? (row?.owned_kind ?? undefined) : undefined,
       );
     }
   }
@@ -375,7 +403,10 @@ export function createRuntimePool(options: CreateRuntimePoolOptions): DbPool {
         watch.stop();
         client.release(refusal);
         if (refusal instanceof RuntimeRoleError) {
-          const named = refusal.unexpectedRoles.length > 0 ? { unexpectedRoles: refusal.unexpectedRoles } : {};
+          const named = {
+            ...(refusal.unexpectedRoles.length > 0 ? { unexpectedRoles: refusal.unexpectedRoles } : {}),
+            ...(refusal.ownedKind !== undefined ? { ownedKind: refusal.ownedKind } : {}),
+          };
           logger.error(
             { condition: refusal.condition, role: refusal.role, ...named },
             "Database connection refused by the runtime role self-check",
