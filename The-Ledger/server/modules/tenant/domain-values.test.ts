@@ -151,10 +151,21 @@ describe("codes", () => {
     }
   });
 
-  it("holds no X-code and only three-letter codes", () => {
-    expect(CURRENCY_CODES.size).toBe(159);
-    for (const code of CURRENCY_CODES) expect(code).toMatch(/^[A-WYZ][A-Z]{2}$/);
+  it("holds 155 three-letter codes", () => {
+    expect(CURRENCY_CODES.size).toBe(155);
+    for (const code of CURRENCY_CODES) expect(code).toMatch(/^[A-Z]{3}$/);
   });
+
+  it.each(["XAF", "XOF", "XPF", "XCD", "XCG"])("accepts %s, legal tender where it is used", (code) => {
+    expect(new CurrencyCode(code).value).toBe(code);
+  });
+
+  it.each(["BOV", "CHE", "CHW", "CLF", "COU", "MXV", "USN", "UYI", "UYW", "XAU", "XDR", "XTS", "XXX"])(
+    "refuses %s, which is not money a company trades in",
+    (code) => {
+      expectRule(() => new CurrencyCode(code), "defaultCurrency", "format");
+    },
+  );
 });
 
 describe("operator identity", () => {
