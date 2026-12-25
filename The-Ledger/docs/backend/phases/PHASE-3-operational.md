@@ -1058,6 +1058,63 @@ The frontend does not change in this phase (D-13). Track F meets these.
 
 ---
 
+## 11. COMMIT PLAN
+
+**Before any job starts:** Phase 2 is approved, built, gated and merged into `backend`; this specification is approved, **including OQ3-02**, without which client creation and most of part 3.1 cannot be built (§8.2). Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch. Implementers change no gate test. Migrations are generated after pulling `backend` and are never hand-merged.
+
+Files were read on `backend` @ f52f5eb, **before Phase 2 exists**. Each job repeats the search on the merged `backend` before its first commit, and reports a file it must change and may not.
+
+### 11.1 Jobs
+
+| Job | Agent | Branch `agent/<agent>/…` | Files it may change |
+|---|---|---|---|
+| P | `backend-platform-engineer` | `phase-3-platform` | `drizzle.config.ts` |
+| H, G | `backend-test-engineer` | `phase-3-harness`, `phase-3-gate-31` … `-34` | `server/tests/**` |
+| M1 to M4 | `backend-module-engineer` | `phase-3-operational-31` … `-34` | `server/modules/operational/**`, its migrations, one line in `server/modules/registry.ts` (M1 only) |
+
+The four module jobs run one after another: they share one folder and one migrations journal.
+
+### 11.2 What the existing tests pin
+
+| Test | Pins | Who changes it, when |
+|---|---|---|
+| `server/tests/gate/phase-1-tenant/g1-01-10-schema.test.ts`, G1-03 | The **whole list** of migrations after Phase 0 | Phase 2's first migration already breaks it, and the Phase 2 plan (v0.6.1) does not name it. If still so: H, before M1, narrows it to "the five Phase 1 migrations come first, in order" |
+| `server/modules/tenant/registration.db.test.ts` | The registry is exactly `[tenantModule]` | Phase 2 T1 relaxes it |
+| `server/platform/db/migrate.db.test.ts` | Every schema is declared in `drizzle.config.ts` | P, before M1's first migration |
+| G1-76 (`g1-11-12-76-foreign-keys.test.ts`) | A single-column `company_id` key to `tenant.companies`, `ON DELETE RESTRICT`, on every table | Each migration adds it by custom SQL in the same commit as the table. A composite key does not satisfy it |
+| G1-08 | The migration lint over every file, comments included | Implementers write within it |
+| G1-24 boundary rules | Test files import a module's `index.ts` only | The gate is written to it (§9.1) |
+| Any test Phase 2 adds that lists registered modules, migrations or schemas | — | Found by the search above |
+
+`entry-points.db.test.ts` starts the real processes with the registry. Operational needs no new environment variable and provides no port, so it should stay green; M1 confirms.
+
+### 11.3 Order
+
+| Step | Commit | Contents | Why it stays green |
+|---|---|---|---|
+| 0 | H1 `tests: migration list no longer pinned` | §11.2, first row, only if still needed | A narrower assertion on unchanged files |
+| 0 | P1 `platform: declare the operational schema` | `drizzle.config.ts` | A declared schema with no tables is allowed |
+| **3.1** | M1a `operational: domain, scope policy` | §4.1, §4.3 for clients, sites, profiles | New folder |
+| | M1b `operational: tables for clients, sites and profiles` | T3-1 to T3-6, grants, rules, company keys | §11.2; module not registered |
+| | M1c `operational: clients, sites, profiles` | UC3-01 to 07, 09 to 16; repositories; factory, catalogues (3.1 types), routes `/clients`, `/sites`, `/workers`; registry line | `userAuthority` has a provider (Phase 2); no port is provided |
+| | G1 | §9 rows that need only these tables | After M1c is merged |
+| **3.2** | M2a `operational: job tables` | T3-7 to T3-9 | New tables with their keys |
+| | M2b `operational: jobs, assignment, schedule` | UC3-08, 17 to 28; `pendingSubmissions` placeholder; closure port behind `exposeClosurePort`; routes `/jobs`, `/schedule`, worker job routes; job scope for sites and workers | Archiving ships here, when there are jobs to check |
+| | G2 | Jobs, closure, assignment, schedule | |
+| **3.3** | M3a `operational: shift table` | T3-10 | |
+| | M3b `operational: shifts` | UC3-29 to 33; `shiftEnded` placeholder; "no shift in progress" added to UC3-21, 23, 26 and to closure; `job_activated` | No earlier gate row creates a shift |
+| | G3 | Shifts, late records, their races | |
+| **3.4** | M4a, M4b | T3-11, T3-12; UC3-34 to 39 | |
+| | G4 | Their rows; the full column list (G3-01) | |
+
+Rows that list "every column", "every route" or "every type" grow with each gate job; only G4 asserts the final list, so a later part cannot turn an earlier gate red. The module's own registration test changes with each part.
+
+**Merge order:** H1, P1 → M1 → G1 → M2 → G2 → M3 → G3 → M4 → G4 → phase gate and reviews. Each step is merged before the next starts, except that a gate job may be written while the next module job runs. Nothing is pushed or merged without the PM.
+
+**Part 3.3 is not for real work until Phase 4 is in:** shifts ended before then never get a timesheet.
+
+---
+
 ## 12. OPEN QUESTIONS
 
 "Owner" is a business choice. "PM" is technical. **The PM has ruled on the PM questions** (December 25, 2026): all as recommended, with OQ3-09 and OQ3-29 as written below. The owner's questions are open; a plain-English table of them closes this section.
