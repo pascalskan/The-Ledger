@@ -197,6 +197,7 @@ Commits checked
 |---|---|---|---|---|
 | 1 | 92a7002 | platform: test companies for the platform db tests | Accepted | §11.4 names one commit for job C; the PM asked for two, so that the test set-up is checked green without the keys |
 | 2 | 5691b08 | platform: company_id foreign keys on the platform tables (PA-04) | Accepted | Round 1: PM ran it merged with D1 (36ff683) and the G1 tests: check, unit 995, db 409 + 1 skipped, gate 673 passed, G1-11, G1-12 and G1-76 included; the one failure (G1-24) waits for the script. On its own branch the Phase 0 gate fails as planned until D1 |
+| — | 5691b08 | Round 2 (security and doctrine), no code change | Accepted | Reported by the engineer from one-off scripts: inserts never wait behind a lifecycle command; neither runtime role can drop, disable or defer the keys; an API client sees no row value. `ledger_dev` holds 0 rows in the three tables. **Before migrating any Replit database, count the rows in the three tables:** the migration fails cleanly and rolls back if a row names a missing company, and on a database without the tenant tables any existing row blocks it. Round 3 follows once jobs B and D1 are merged |
 
 ### phase-1-fixtures — backend-test-engineer — Open
 
