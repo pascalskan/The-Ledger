@@ -45,6 +45,28 @@ describe("the schema and the value objects", () => {
   });
 });
 
+// What is not text is refused by both, in the same words.
+describe("the schema and the value objects, for what is not text", () => {
+  const NOT_TEXT = [7, true, [], ["x"], {}, { legalName: "x" }];
+  const cases = Object.keys(VALUE_OBJECTS).flatMap((field) =>
+    // Null clears a field, except the name, which cannot be empty.
+    (field === "legalName" ? [...NOT_TEXT, null] : NOT_TEXT).map((value) => [field, value] as const),
+  );
+  it.each(cases)("%s: %j", (field, value) => {
+    const ValueObject = VALUE_OBJECTS[field as keyof typeof VALUE_OBJECTS];
+    let refusal: string | undefined;
+    try {
+      new ValueObject(value as unknown as string);
+    } catch (error) {
+      refusal = (error as InvalidValueError).message;
+    }
+    expect(refusal).toBeDefined();
+    expect(() => parseConfigurationPatch({ [field]: value })).toThrow(
+      expect.objectContaining({ details: { [field]: [refusal] } }),
+    );
+  });
+});
+
 describe("a body with nothing to change", () => {
   it.each([undefined, null, {}, [], [{ legalName: "x" }], "x", 1, true])("is refused under body: %j", (body) => {
     expect(() => parseConfigurationPatch(body)).toThrow(

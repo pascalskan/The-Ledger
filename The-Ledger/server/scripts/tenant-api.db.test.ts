@@ -121,18 +121,16 @@ const patch = async (id: string, body: object) => call("patch", await token(id))
 const raw = async (id: string, body: string, type = "application/json") =>
   call("patch", await token(id)).set("Content-Type", type).send(body);
 
-/** The statements on tenant tables sent while `work` runs. */
-async function tenantStatements(work: () => Promise<unknown>): Promise<string[]> {
+/** Every statement sent while `work` runs, those that open and close a unit included. */
+async function statementsDuring(work: () => Promise<unknown>): Promise<string[]> {
   const prototype = await pools.owner.withClient(async (client) => Object.getPrototypeOf(client) as typeof client);
   const spy = vi.spyOn(prototype, "query");
   try {
     await work();
-    return spy.mock.calls
-      .map((call_) => {
-        const [first] = call_ as unknown as [string | { text: string }];
-        return typeof first === "string" ? first : first.text;
-      })
-      .filter((text) => text.includes('"tenant".'));
+    return spy.mock.calls.map((call_) => {
+      const [first] = call_ as unknown as [string | { text: string }];
+      return typeof first === "string" ? first : first.text;
+    });
   } finally {
     spy.mockRestore();
   }
@@ -208,13 +206,13 @@ describe("G1-42 and G1-43: only the CEO, decided before the body is looked at", 
     { legalName: "a".repeat(201) },
   ];
 
-  it.each(["pm", "worker"] as const)("answers a %s 403 to anything, without touching a tenant table", async (role) => {
+  it.each(["pm", "worker"] as const)("answers a %s 403 to anything, without opening a unit", async (role) => {
     const id = await company();
     const before = await snapshot(id);
     // The token's own status lookup is made and remembered first.
     await call("get", await token(id, role));
     const bearer = await token(id, role);
-    const sent = await tenantStatements(async () => {
+    const sent = await statementsDuring(async () => {
       for (const response of [
         await call("get", bearer),
         ...(await Promise.all(BODIES.map((body) => call("patch", bearer).send(body)))),
@@ -372,51 +370,73 @@ describe("G1-25 and G1-45: strict input, and nothing echoed", () => {
 
 describe("G1-44: a CEO reaches their own company only", () => {
   const VALUES = {
-    legalName: "Bravo Build plc",
-    address: "2 Bravo Street",
-    contactEmail: "hello@bravo.example",
-    contactPhone: "0200 222222",
-    website: "https://bravo.example",
+    Alpha: {
+      legalName: "Alpha Works Ltd",
+      address: "1 Alpha Road",
+      contactEmail: "office@alpha.example",
+      contactPhone: "0100 111111",
+      website: "https://alpha.example",
+    },
+    Bravo: {
+      legalName: "Bravo Build plc",
+      address: "2 Bravo Street",
+      contactEmail: "hello@bravo.example",
+      contactPhone: "0200 222222",
+      website: "https://bravo.example",
+    },
   };
 
-  it("whatever the body, the query, the path or the headers say", async () => {
-    const a = await company({ name: "Alpha" });
-    const b = await company({ name: "Bravo", defaultCurrency: "USD", isDemo: true });
-    expect((await patch(b, VALUES)).status).toBe(200);
-    const before = await snapshot(b);
-    const bearer = await token(a);
-    const responses: request.Response[] = [];
-    const send = async (test: request.Test) => {
-      const response = await test;
-      responses.push(response);
-      return response;
-    };
-    logged.length = 0;
+  it.each([
+    ["Alpha", "Bravo"],
+    ["Bravo", "Alpha"],
+  ] as const)(
+    "%s cannot reach %s whatever the body, the query, the path or the headers say",
+    async (mine, theirs) => {
+      const companies = { Alpha: await company({ name: "Alpha" }), Bravo: await company({ name: "Bravo" }) };
+      for (const name of ["Alpha", "Bravo"] as const) {
+        expect((await patch(companies[name], VALUES[name])).status).toBe(200);
+      }
+      const own = companies[mine];
+      const other = companies[theirs];
+      const before = await snapshot(other);
+      const bearer = await token(own);
+      const responses: request.Response[] = [];
+      const send = async (test: request.Test) => {
+        const response = await test;
+        responses.push(response);
+        return response;
+      };
+      logged.length = 0;
 
-    for (const test of [
-      call("get", bearer, `${URL}?companyId=${b}&company_id=${b}`),
-      call("get", bearer).set("X-Company-Id", b).set("Company-Id", b),
-    ]) {
-      expect((await send(test)).body.data).toMatchObject({ companyId: a, legalName: "Alpha", isDemo: false });
-    }
-    expect((await send(call("patch", bearer).send({ companyId: b, legalName: "Taken" }))).status).toBe(400);
-    expect((await send(call("get", bearer, `${URL}/${b}`))).status).toBe(404);
-    expect((await send(call("patch", bearer, `${URL}/${b}`).send({ legalName: "Taken" }))).status).toBe(404);
-    const own = await send(
-      call("patch", bearer, `${URL}?companyId=${b}`)
-        .set("X-Company-Id", b)
-        .set("Idempotency-Key", b)
-        // B's own values: the same name in two companies must not join them.
-        .send({ legalName: VALUES.legalName }),
-    );
-    expect(own.body.data).toMatchObject({ companyId: a, legalName: VALUES.legalName, address: null });
+      for (const test of [
+        call("get", bearer, `${URL}?companyId=${other}&company_id=${other}`),
+        call("get", bearer).set("X-Company-Id", other).set("Company-Id", other),
+      ]) {
+        expect((await send(test)).body.data).toMatchObject({ companyId: own, ...VALUES[mine] });
+      }
+      expect((await send(call("patch", bearer).send({ companyId: other, legalName: "Taken" }))).status).toBe(400);
+      expect((await send(call("get", bearer, `${URL}/${other}`))).status).toBe(404);
+      expect((await send(call("patch", bearer, `${URL}/${other}`).send({ legalName: "Taken" }))).status).toBe(404);
+      const changed = await send(
+        call("patch", bearer, `${URL}?companyId=${other}`)
+          .set("X-Company-Id", other)
+          .set("Idempotency-Key", other)
+          // The other company's own name: the same name in two companies must not join them.
+          .send({ legalName: VALUES[theirs].legalName }),
+      );
+      expect(changed.body.data).toMatchObject({
+        companyId: own,
+        ...VALUES[mine],
+        legalName: VALUES[theirs].legalName,
+      });
 
-    expect(await snapshot(b)).toEqual(before);
-    for (const text of [...responses.map((response) => response.text), ...logged]) {
-      expect(text).not.toContain(b);
-      expect(text).not.toContain("bravo");
-    }
-  });
+      expect(await snapshot(other)).toEqual(before);
+      const { legalName: _sentByUs, ...secret } = VALUES[theirs];
+      for (const text of [...responses.map((response) => response.text), ...logged]) {
+        for (const value of [other, ...Object.values(secret)]) expect(text).not.toContain(value);
+      }
+    },
+  );
 });
 
 describe("G1-18: there is no other route", () => {
