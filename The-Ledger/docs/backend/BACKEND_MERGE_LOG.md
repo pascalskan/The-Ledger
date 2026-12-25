@@ -165,6 +165,7 @@ Commits checked
 | 2 | 58039fb | tenant: host account character rule | Accepted | The follow-up asked on B1 |
 | 3 | e2ffe76 | tenant: schema and tables migration (B2a) | Accepted | PM compared the SQL with §3.1 to §3.4 and re-ran all suites: unit 995, gate 436, db 300 passed, 2 failed. Both failures are migrate.db.test.ts assuming that only Phase 0 migrations exist; fixed in phase-1-migrate-test, to be merged before anyone branches from B2c. For the next Phase 1 spec amendment: §3.1.9 says every free-text CHECK refuses the forbidden characters, but §3.4 leaves them out for contact_email and website (the value objects refuse them) |
 | 4 | 28113b0 | tenant: grants migration (B2b) | Accepted | Matches §3.5 line by line. PM ran it merged with phase-1-migrate-test: unit 995, db 337 + 1 skipped, gate 436, all green; two extra grants added by the PM were both caught |
+| 5 | 7dcc512 | tenant: rules and seed migrations (B2c) | Accepted | PM read both migrations against §3.6 and §3.2 and ran them merged with phase-1-migrate-test and the G1 tests: unit 995, db 408 + 1 skipped, gate 603 passed; the only 7 gate failures need job C. Confirmed trigger names that §3.6 leaves open: `companies_enforce_rules`, `subscriptions_immutable_columns`, `configurations_immutable_columns` (add to the next spec amendment). The database rules alone do not order a configuration update against a suspension, so B4b and B4c must prove their row locks |
 
 ### phase-1-migrate-test — backend-platform-engineer — Open
 
