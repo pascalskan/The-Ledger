@@ -1,10 +1,10 @@
 # THE LEDGER — PHASE 0 SPECIFICATION — INFRASTRUCTURE FOUNDATION
 
-Version: 0.7.2 — **alignment with approved Phase 1 behaviour, no new decision (change-log row 25).** Previous, 0.7.1: **one rule corrected (change-log row 24): the PS-18 infrastructure rule now states what the code does; text corrected to match the code; code unchanged. The owner approved v0.7 on November 28, 2026; the owner confirmed the v0.7.1 correction on December 12, 2026.** History: v0.6 added the Replit hosting amendment (§2.5); v0.7 describes the platform as built (change log below). Where code is the authority on a detail, the file is cited.
+Version: 0.7.3 — **the role check covers every application object; text brought into line with the merged code (change-log row 26).** Previous, 0.7.2: **alignment with approved Phase 1 behaviour, no new decision (change-log row 25).** 0.7.1: **one rule corrected (change-log row 24): the PS-18 infrastructure rule now states what the code does; text corrected to match the code; code unchanged. The owner approved v0.7 on November 28, 2026; the owner confirmed the v0.7.1 correction on December 12, 2026.** History: v0.6 added the Replit hosting amendment (§2.5); v0.7 describes the platform as built (change log below). Where code is the authority on a detail, the file is cited.
 Status: **v0.7.1 CONFIRMED by the owner, December 12, 2026.** **v0.6 APPROVED by the owner, October 21, 2026. v0.7 (this amendment): as built, **APPROVED by the owner, November 28, 2026**; PM review rounds 1–3 and the PM check against the merged code applied. The platform fix job `phase-0-fix-3` is merged into `backend` (cdce25e) together with the gate update `phase-0-gate-fix-1` (12cd298); this specification describes the merged behaviour (the bound on infrastructure releases, the `VITEST` refusal in production, the labelled-role cleanup). The full suite on `backend` passes (unit 677, db 213 and 1 skipped, gate 434), and G0-01's `VITEST` step passed: both bundles exit 1 naming `VITEST`.**
 Date: October 20, 2026 (revised October 21, 2026; v0.7 revised November 28, 2026)
 Author: `backend-architect`
-Branch: `agent/backend-architect/phase-0-spec` (v0.1–v0.5, merged into `backend` @ 5768030); `agent/backend-architect/phase-0-replit` (v0.6, merged); `agent/backend-architect/phase-0-amend-1` (v0.7, from `backend` @ 9b9600d); `agent/backend-architect/phase-0-amend-2` (v0.7.2)
+Branch: `agent/backend-architect/phase-0-spec` (v0.1–v0.5, merged into `backend` @ 5768030); `agent/backend-architect/phase-0-replit` (v0.6, merged); `agent/backend-architect/phase-0-amend-1` (v0.7, from `backend` @ 9b9600d); `agent/backend-architect/phase-0-amend-2` (v0.7.2); `agent/backend-architect/phase-0-amend-role-check` (v0.7.3, from `backend` @ bad707b)
 Implements: `BACKEND_IMPLEMENTATION_ROADMAP.md` v2.2, Phase 0, under `BACKEND_OPEN_DECISIONS.md` v1.2 (D-01 … D-17)
 Implementer: `backend-platform-engineer` · Gate tests: `backend-test-engineer`
 
@@ -70,6 +70,7 @@ Source of every row: the merge-log entries named above. "Code" cites the file th
 | 23 | **PM check against the merged fix-3 (`backend` @ 12cd298):** Status line updated: fix-3 and `phase-0-gate-fix-1` are merged and the suite passes; the infrastructure classification was restated (corrected in row 24) | The amendment now matches the merged code. | PS-18, Status line | `db/client.ts`, `events/outbox-worker.ts` |
 | 24 | **v0.7.1 erratum (PM): the infrastructure rule stated as the code applies it; text corrected to match the code; code unchanged.** Release without counting only if the failure is connection-class (`isInfrastructureError`) and not thrown by the subscriber's own code; every other failure, including non-connection driver errors such as `42501` and `57014`, counts | The approved v0.7 text was looser than the code; this makes the specification match what runs. | PS-18, version line | `events/outbox-worker.ts` |
 | 25 | **v0.7.2: alignment with approved Phase 1 behaviour (v0.7, PA-02, PA-03, PA-05, PA-07), as merged by job A; no new decision.** `SERVICE_BUSY`, `TENANT_SUSPENDED` and `TENANT_TERMINATED` join the platform error codes; `API_LOCK_TIMEOUT_MS` and `TENANT_STATUS_CACHE_MS` join the variable table. PS-07, §4.7, §4.4 and PS-10 are reworded to match | The platform tables list what the merged platform returns and reads. | §4.4, §4.6, §4.7, PS-07, PS-10, §6.3, version line | `errors/error-handler.ts`, `tenant-status/tenant-status-check.ts`, `config/env.ts` |
+| 26 | The runtime role self-check refuses a role that owns, itself or through a role it belongs to, any schema, relation, function, type or domain outside the system schemas, not only the `audit` and `intelligence` schemas | An owner can drop the protections on its own objects or grant itself rights on them | §3.5, §4.10, §9 (run-time estimate) | `db/client.ts` (`ROLE_CHECK_SQL`) |
 
 ---
 
@@ -558,7 +559,7 @@ What the triggers do and do not cover:
 - A client that fails the check is released with an error (`client.release(err)`), which destroys it rather than returning it to the pool. `withClient` then throws `RuntimeRoleError`, and no statement of the caller's has run.
 - The `WeakSet` drops a client when the pool discards it, so a replacement connection is checked again.
 
-**Cost (RC3-02).** The check is **one SQL statement — one round trip — per new pooled connection**, run by `withClient` on first use and never again for that client. It is never run per query, per transaction or per request. It reads `pg_roles`, `pg_namespace` and the privilege functions — catalogue lookups that take well under a millisecond on the server — so its cost is essentially one round trip: under 1 ms on the local mirror and on `helium`, about 30 ms on a remote host. A pool reuses its connections, so a long-running process pays it at most `max` times (default 10) per pool, plus once for each connection the pool later replaces.
+**Cost (RC3-02).** The check is **one SQL statement — one round trip — per new pooled connection**, run by `withClient` on first use and never again for that client. It is never run per query, per transaction or per request. It reads `pg_roles`, `pg_namespace`, `pg_class`, `pg_proc`, `pg_type` and the privilege functions. On the local mirror it takes 1–3 ms to execute and about 5 ms as a new connection's first statement; it grows only slightly as tables are added. On a remote host the round trip dominates. A pool reuses its connections, so a long-running process pays it at most `max` times (default 10) per pool, plus once for each connection the pool later replaces.
 
 The statement:
 
@@ -566,8 +567,16 @@ The statement:
 SELECT current_user,
        current_database(),
        r.rolsuper, r.rolbypassrls,
-       EXISTS (SELECT 1 FROM pg_namespace n
-                WHERE n.nspname IN ('audit','intelligence') AND n.nspowner = r.oid) AS owns_platform_schema,
+       (SELECT o.kind
+          FROM (SELECT 'schema' AS kind, nspowner AS owner, oid AS namespace FROM pg_namespace
+                 UNION ALL SELECT 'relation', relowner, relnamespace FROM pg_class
+                 UNION ALL SELECT 'function', proowner, pronamespace FROM pg_proc
+                 UNION ALL SELECT 'type', typowner, typnamespace FROM pg_type
+                            WHERE typtype <> 'c' AND NOT (typtype = 'b' AND typcategory = 'A')) o
+          JOIN pg_namespace n ON n.oid = o.namespace
+         WHERE o.owner IN (SELECT b.oid FROM pg_roles b WHERE pg_has_role(r.oid, b.oid, 'MEMBER'))
+           AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\_%'
+         LIMIT 1)                                                                AS owned_kind,
        ARRAY(SELECT b.rolname FROM pg_roles b
               WHERE b.oid <> r.oid AND pg_has_role(r.oid, b.oid, 'MEMBER')
               ORDER BY 1)                                                       AS member_of,   -- recursive
@@ -582,14 +591,14 @@ SELECT current_user,
 The connection is accepted only if all of these hold:
 - `current_user` is the role this pool expects: `ledger_app` for the API pool, `ledger_worker` for the worker pool;
 - `rolsuper` and `rolbypassrls` are both false;
-- `owns_platform_schema` is false;
 - **`member_of` is exactly `{ledger_runtime}` (R3-12).** `pg_has_role(…, 'MEMBER')` follows memberships recursively. A role that is also a member of the owner, of `pg_write_all_data`, of a provider's admin group or of any other role is refused, even if its own attributes look harmless;
+- `owned_kind` is null: neither the role nor any role it is a member of, `ledger_runtime` included, owns a schema, relation, function, type or domain outside the system schemas (`pg_*` and `information_schema`, as in §4.6). Owning `public` is refused. An owner can drop the triggers that protect an object, replace a function, drop a type together with the columns that use it, or grant itself any right. Array types follow their element type, and composite types (table row types included) are counted as relations. The refusal's condition reads `owns platform schema`. A role that owns the database, or whose group does, is an implicit member of `pg_database_owner` and is refused by the membership rule.
 - **effective privileges match the design (R3-12):** `can_backdate_audit`, `can_change_audit` and `can_rewrite_envelope` are false, and for the API pool `can_update_outbox` is false too. This catches privilege granted by any route — directly, through `PUBLIC`, or through membership;
 - `current_database()` is the database named in the pool's URL (RP-03); under Vitest it also ends in `_test` (§4.6).
 
 The check reads the platform tables, so it needs the migrations applied. Against a database that has not been migrated, every connection is refused with "platform tables missing" (and `/health` reports 503) instead of failing later on a first write.
 
-Otherwise the connection is destroyed and an `ERROR` is logged. The log line names the failed condition and the role name — never the URL. For the membership condition it also names the **unexpected roles** (every role the connecting role is a member of other than `ledger_runtime`, sorted), by name only (`RuntimeRoleError.unexpectedRoles`, `server/platform/db/client.ts`; phase-0-fix-1). **In production the process exits 1 with a `FATAL` line on any refusal, including "platform tables missing"** (`exitOnRefusal`, set by the API and worker start-up when `NODE_ENV` is `production`). **Runbook:** run `npm run db:migrate` before starting a production build, or the first connection is refused and the process exits. In development the request or health check fails (503 or 500).
+Otherwise the connection is destroyed and an `ERROR` is logged. The log line names the failed condition and the role name — never the URL. For the membership condition it also names the **unexpected roles** (every role the connecting role is a member of other than `ledger_runtime`, sorted), by name only (`RuntimeRoleError.unexpectedRoles`, `server/platform/db/client.ts`; phase-0-fix-1). For an ownership refusal it also gives `ownedKind` (`schema`, `relation`, `function` or `type`; `RuntimeRoleError.ownedKind`): the kind of one object found, never its name. **In production the process exits 1 with a `FATAL` line on any refusal, including "platform tables missing"** (`exitOnRefusal`, set by the API and worker start-up when `NODE_ENV` is `production`). **Runbook:** run `npm run db:migrate` before starting a production build, or the first connection is refused and the process exits. In development the request or health check fails (503 or 500).
 
 The check is provider-neutral: it uses only the PostgreSQL catalogue. It runs per connection, so it costs one query per pooled connection, not one per request.
 
@@ -1309,6 +1318,7 @@ Some of what Phase 0 guarantees holds only if later specifications respect it. E
 | Phase 9 | TLS with full certificate verification (`sslmode=verify-full`) on every non-local database URL | §4.6 |
 | Phase 9 | **Deployment order and restart policy:** `npm run db:migrate`, then the API and the worker start. A refusal exit (the role check, a missing migration, a `ConfigError`) must not become a hot restart loop: the deployment sets a restart back-off. Alert on repeated worker releases of the same event (`OUTBOX_MAX_INFRA_RELEASES`, PS-18), which signal a permanent fault that looks like infrastructure | §3.5, PS-18 |
 | Phase 9 | **Deployment checklist:** `VITEST` is not set in any deployment's environment (the loaders refuse it in production, §4.6; the checklist confirms it); G0-01's `VITEST=1` step is run at the gate | §4.6 |
+| Phase 9, and before deploying to Replit | **Deployment check: no runtime role owns anything** (§3.5). Run `SELECT r.rolname, d.datname, s.classid::regclass, count(*) FROM pg_shdepend s JOIN pg_roles r ON r.oid = s.refobjid LEFT JOIN pg_database d ON d.oid = s.dbid WHERE s.refclassid = 'pg_authid'::regclass AND s.deptype = 'o' AND r.rolname IN ('ledger_app','ledger_worker','ledger_runtime') GROUP BY 1,2,3;` No rows is good | §3.5 |
 | Phase 9 | `idle_in_transaction_session_timeout` and `statement_timeout` for `ledger_worker` (and reviewed for `ledger_app`) | PS-18 |
 | Phase 9 | Row Level Security on every tenant table, with `FORCE ROW LEVEL SECURITY`, reading `app.company_id` | §4.2 |
 | Phase 9 | HSTS; a Content Security Policy for the frontend; rate limits (D-10); signing-key rotation with `kid` | §6.2, §4.3 |
@@ -2139,7 +2149,7 @@ Where no test can fail, and why that is acceptable:
 | G0-02 (command: full Playwright suite) | about 40 min | The existing suite (laptop only) |
 | **Replit gate overhead (RC3-03):** fetch, worktree, `npm ci --prefer-offline` | about 30–90 s with a warm npm cache; 2–4 min cold | Installing `node_modules` in `/tmp`; Playwright's browsers are not downloaded by `npm ci` |
 | **Replit gate run:** `npm test` (`unit`, `db`, `gate`) | about 1–2 min | `helium` is in the same container network, so round trips are close to local ones |
-| **Connections a full gate run opens (RC3-02)** | roughly 60–150, each with one self-check | About 50 test files, each building at most an app pool, a worker pool and an owner client, plus the throwaway-role and two-worker tests. That is under 0.2 s of self-check time locally |
+| **Connections a full gate run opens (RC3-02)** | roughly 60–150, each with one self-check | About 50 test files, each building at most an app pool, a worker pool and an owner client, plus the throwaway-role and two-worker tests. That is about 0.3–0.75 s of self-check time locally |
 
 The full Playwright suite runs **only at implementation commits 3 and 9** (§11) and at the gate (G0-02). All other commits run `npm run check`, `npm run build` and `npm test`.
 
