@@ -1,6 +1,9 @@
-import type { ModuleRegistration, UnitOfWork } from "../../platform";
+import { bind, tenantStatusPort, type ModuleRegistration, type UnitOfWork } from "../../platform";
 import * as configuration from "./application/configuration-service";
+import { createTenantStatus } from "./application/ports/tenant-status.impl";
+import * as queries from "./application/tenant-queries";
 import { AUDIT_TYPES, EVENT_TYPES } from "./domain/catalogue";
+import type { PlanInfo, TenantInfo } from "./domain/tenant-info";
 import { tenantRepository } from "./infrastructure/tenant-repository";
 
 // The tenant module's public surface (Phase 1 spec §4.5). `admin.ts` is deliberately not part of it.
@@ -10,8 +13,14 @@ export type {
   UpdateConfigurationInput,
   UpdateConfigurationResult,
 } from "./application/configuration-service";
+export type { PlanInfo, TenantInfo };
 
 const dependencies = { repository: tenantRepository };
+
+// For any module's unit of work. Each answers for the company of the unit's context only.
+export const getTenantContext = (uow: UnitOfWork): Promise<TenantInfo> => queries.getTenantContext(dependencies, uow);
+export const getPlan = (uow: UnitOfWork): Promise<PlanInfo> => queries.getPlan(dependencies, uow);
+export const assertTenantActive = (uow: UnitOfWork): Promise<void> => queries.assertTenantActive(dependencies, uow);
 
 /** For the CEO of the unit's own company. */
 export const updateTenantConfiguration = (uow: UnitOfWork, input: configuration.UpdateConfigurationInput) =>
@@ -25,4 +34,5 @@ export const tenantModule: ModuleRegistration = {
   name: "tenant",
   auditEntryTypes: registrations(AUDIT_TYPES),
   producesEvents: registrations(EVENT_TYPES),
+  providesPorts: [bind(tenantStatusPort, () => createTenantStatus(tenantRepository))],
 };

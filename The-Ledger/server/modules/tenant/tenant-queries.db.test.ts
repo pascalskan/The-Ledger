@@ -8,10 +8,10 @@ import {
   type UnitOfWork,
   type UnitOfWorkRunner,
 } from "../../platform/testing/index";
-import { assertTenantActive, getPlan, getTenantContext } from "./application/tenant-queries";
 import type { CompanyStatus } from "./domain/company-status";
 import { TenantNotActiveError, TenantNotFoundError } from "./domain/errors";
 import { CompanyName, CurrencyCode, LegalName } from "./domain/values";
+import { assertTenantActive, getPlan, getTenantContext } from "./index";
 import { tenantRepository as repository } from "./infrastructure/tenant-repository";
 
 // UC-09 to UC-11 (Phase 1 spec §9, G1-38 and G1-39), as ledger_app and as ledger_worker. The
@@ -37,11 +37,6 @@ async function owner<T = Record<string, unknown>>(sql: string, values: unknown[]
 const contextOf = (id: string) => createSystemContext(id, "tenant-cli");
 const inUnit = <T>(id: string, work: (uow: UnitOfWork) => Promise<T>, runner = app) =>
   runner.run("tenant", contextOf(id), work);
-
-const dependencies = { repository };
-const info = (uow: UnitOfWork) => getTenantContext(dependencies, uow);
-const plan = (uow: UnitOfWork) => getPlan(dependencies, uow);
-const assertActive = (uow: UnitOfWork) => assertTenantActive(dependencies, uow);
 
 async function newPlan(name: string, maxUsers: number) {
   const code = `p_${randomBytes(8).toString("hex")}`;
@@ -118,8 +113,8 @@ describe.each(ROLES)("the tenant queries as %s", (_role, runner) => {
         mine.id,
         async (uow) => {
           const asked = getTenantContext as (...args: unknown[]) => ReturnType<typeof getTenantContext>;
-          expect(await asked(dependencies, uow, other.id)).toStrictEqual(mine.expected);
-          expect(await plan(uow)).toStrictEqual(mine.expected.plan);
+          expect(await asked(uow, other.id)).toStrictEqual(mine.expected);
+          expect(await getPlan(uow)).toStrictEqual(mine.expected.plan);
         },
         runner(),
       );
@@ -131,17 +126,17 @@ describe.each(ROLES)("the tenant queries as %s", (_role, runner) => {
     await inUnit(
       id,
       async (uow) => {
-        if (status === "active") await expect(assertActive(uow)).resolves.toBeUndefined();
-        else await expect(assertActive(uow)).rejects.toEqual(new TenantNotActiveError(status));
+        if (status === "active") await expect(assertTenantActive(uow)).resolves.toBeUndefined();
+        else await expect(assertTenantActive(uow)).rejects.toEqual(new TenantNotActiveError(status));
         // Reports the status, and refuses nothing.
-        expect(await info(uow)).toStrictEqual(expected);
+        expect(await getTenantContext(uow)).toStrictEqual(expected);
       },
       runner(),
     );
   });
 
   it("G1-38: a company with no row is not found, by every query", async () => {
-    for (const query of [assertActive, info, plan] as ((uow: UnitOfWork) => Promise<unknown>)[]) {
+    for (const query of [assertTenantActive, getTenantContext, getPlan] as ((uow: UnitOfWork) => Promise<unknown>)[]) {
       await expect(inUnit(randomUUID(), (uow) => query(uow), runner())).rejects.toThrow(TenantNotFoundError);
     }
   });
@@ -152,9 +147,9 @@ describe.each(ROLES)("the tenant queries as %s", (_role, runner) => {
       inUnit(
         id,
         async (uow) => {
-          const [one, two] = await Promise.all([info(uow), info(uow)]);
+          const [one, two] = await Promise.all([getTenantContext(uow), getTenantContext(uow)]);
           expect(two).toBe(one);
-          expect(await plan(uow)).toBe(one.plan);
+          expect(await getPlan(uow)).toBe(one.plan);
         },
         runner(),
       ),
@@ -169,7 +164,7 @@ describe("G1-38: the probe's own write", () => {
     const { id, planId } = await company("Acme", status);
     const next = await newPlan("Next", 1);
     const probe = inUnit(id, async (uow) => {
-      await assertActive(uow);
+      await assertTenantActive(uow);
       await repository.lockForPlanChange(uow);
       await repository.saveSubscriptionPlan(uow, next.planId);
     });
@@ -185,12 +180,12 @@ describe("what a unit remembers", () => {
     const { id, expected } = await company();
     const next = await newPlan("Next", 9);
     const context = contextOf(id);
-    const before = await app.run("tenant", context, info);
+    const before = await app.run("tenant", context, getTenantContext);
     await inUnit(id, async (uow) => {
       await repository.lockForPlanChange(uow);
       await repository.saveSubscriptionPlan(uow, next.planId);
     });
-    const after = await app.run("tenant", context, info);
+    const after = await app.run("tenant", context, getTenantContext);
     expect(before).toStrictEqual(expected);
     expect(after.plan.code).toBe(next.code);
   });
@@ -199,25 +194,25 @@ describe("what a unit remembers", () => {
     const id = randomUUID();
     const { planId } = await newPlan("Late", 1);
     await inUnit(id, async (uow) => {
-      await expect(info(uow)).rejects.toThrow(TenantNotFoundError);
+      await expect(getTenantContext(uow)).rejects.toThrow(TenantNotFoundError);
       await insert(uow, "Late", planId);
-      expect((await info(uow)).configuration.legalName).toBe("Late");
+      expect((await getTenantContext(uow)).configuration.legalName).toBe("Late");
     });
   });
 
   it("does not stand in for the status check", async () => {
     const { id } = await company();
     await inUnit(id, async (uow) => {
-      await info(uow);
+      await getTenantContext(uow);
       await repository.lockCompanyForLifecycle(uow);
       await repository.saveTransition(uow, "suspended");
-      await expect(assertActive(uow)).rejects.toThrow(TenantNotActiveError);
+      await expect(assertTenantActive(uow)).rejects.toThrow(TenantNotActiveError);
     });
   });
 
   it("cannot be changed by one caller for the next", async () => {
     const { id } = await company();
-    const found = await inUnit(id, info);
+    const found = await inUnit(id, getTenantContext);
     for (const part of [found, found.plan, found.plan.featureFlags, found.plan.limits, found.configuration]) {
       expect(Object.isFrozen(part)).toBe(true);
     }

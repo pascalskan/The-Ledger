@@ -11,6 +11,8 @@ import {
   type TestPools,
   type UnitOfWork,
 } from "../../platform/testing/index";
+import { tenantStatusPort } from "../../platform";
+import { modules } from "../registry";
 import { tenantModule } from "./index";
 
 // The catalogue registration (Phase 1 spec §8.5), through the platform's own start-up checks and
@@ -71,8 +73,13 @@ describe("tenant catalogue registration", () => {
     expect(Object.fromEntries(registries.eventCatalogue)).toEqual(Object.fromEntries(EVENTS.map((type) => [type, owned])));
   });
 
-  it("registers no routers, ports or subscribers yet", () => {
-    expect(Object.keys(tenantModule).sort()).toEqual(["auditEntryTypes", "name", "producesEvents"]);
+  it("registers the status port, and no routers or subscribers yet", () => {
+    expect(Object.keys(tenantModule).sort()).toEqual(["auditEntryTypes", "name", "producesEvents", "providesPorts"]);
+    expect(tenantModule.providesPorts?.map((binding) => binding.token)).toEqual([tenantStatusPort]);
+  });
+
+  it("is the one module the processes register", () => {
+    expect(modules).toEqual([tenantModule]);
   });
 
   it("lets the tenant module write every one of its types", async () => {
