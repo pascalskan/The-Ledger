@@ -343,6 +343,26 @@ describe('Phase 1 harness: fault injection and the statement spy', () => {
     expect(rollbackProblems(spy.statements, /insert into audit/i, /insert into audit/i)).toEqual(['the failing statement was never refused']);
   });
 
+  // The statements a real unit of work and the real writers send, which the fault-injection tests depend on.
+  it('P1-HARNESS(spy): a real unit that fails on its second write shows the rollback', async () => {
+    const spy = spyOnStatements();
+    try {
+      await withRevoked(h, 'intelligence.event_outbox', 'INSERT', () =>
+        expect(
+          h.run(PROBE_MODULES.alpha, h.userContext(), async (uow) => {
+            await uow.audit.append({ entryType: 'gate_test_probe', sourceObjectType: 'probe', sourceObjectId: randomUUID() });
+            await uow.events.record({ eventType: PROBE_EVENT_TYPES.plain, sourceObjectType: 'probe', sourceObjectId: randomUUID(), payload: { n: 1 } });
+          }),
+        ).rejects.toThrow(),
+      );
+    } finally {
+      spy.restore();
+    }
+    const audit = /insert\s+into\s+"?audit"?\."?audit_entries/i;
+    const outbox = /insert\s+into\s+"?intelligence"?\."?event_outbox/i;
+    expect(rollbackProblems(spy.statements, audit, outbox)).toEqual([]);
+  });
+
   it('P1-HARNESS(spy): reports a COMMIT, a missing BEGIN and a wrong SQLSTATE', () => {
     const run = (...rows: Array<[string, boolean, string?]>): SpiedStatement[] => rows.map(([text, ok, code]) => ({ connection: 1, text, ok, code }));
     expect(rollbackProblems(run(['begin', true], ['insert into a', true], ['insert into b', false, '23505'], ['commit', true]), /into a/, /into b/)).toEqual([
