@@ -12,8 +12,11 @@ export type TextField = (typeof TEXT_FIELDS)[number];
 
 export const MAX: Readonly<Record<TextField, number>> = { legalName: 200, address: 500, contactEmail: 254, contactPhone: 40, website: 300 };
 
-/** Spec 3.1.9, plus NUL, which PostgreSQL text cannot hold. */
+/** Spec 3.1.9, plus NUL, which PostgreSQL text cannot hold (PM ruling: refused with 400). */
 const FORBIDDEN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+// An unpaired surrogate is refused too (PM ruling): the database would store a different character. With `u`, a
+// valid pair is one code point and does not match.
+const UNPAIRED_SURROGATE = /\p{Surrogate}/u;
 const PATTERN: Partial<Record<TextField, RegExp>> = {
   contactEmail: /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/, // spec 4.1 names the prototype's `isEmail`
   contactPhone: /^[0-9+()./ -]+$/,
@@ -21,24 +24,23 @@ const PATTERN: Partial<Record<TextField, RegExp>> = {
 };
 
 export interface Verdict {
-  /** 'open': the spec's sentences and the pattern it names disagree, so only agreement between the layers is asked. */
-  readonly accepted: boolean | 'open';
+  readonly accepted: boolean;
   /** What must be stored if accepted. */
   readonly stored: string;
 }
 
 export function verdict(field: TextField, input: string): Verdict {
   const value = input.trim();
-  const basic = value !== '' && [...value].length <= MAX[field] && !FORBIDDEN.test(value);
-  const accepted = basic && (PATTERN[field]?.test(value) ?? true);
-  // "the last label at least two characters" (code points): the pattern, which counts otherwise, also takes `a@b.co.`,
-  // whose last label is empty, and `a@b.𝒜`, whose last label is one character.
-  if (field === 'contactEmail' && accepted && [...value.split('.').at(-1)!].length < 2) return { accepted: 'open', stored: value };
+  const basic = value !== '' && [...value].length <= MAX[field] && !FORBIDDEN.test(value) && !UNPAIRED_SURROGATE.test(value);
+  // The sentence decides, not the pattern (PM ruling): the last label has at least two characters, counted as code
+  // points, so `a@b.co.` (empty last label) and `a@b.𝒜` (one character) are refused.
+  const lastLabel = field !== 'contactEmail' || [...value.split('.').at(-1)!].length >= 2;
+  const accepted = basic && (PATTERN[field]?.test(value) ?? true) && lastLabel;
   return { accepted, stored: value };
 }
 
 const PADS = [' ', '   ', '\t', '\n', '\r\n', '\u00a0', '\u2003', '\ufeff', '\u2028', '\u2029', '\u0085', '\u0001', '\u001f', '\u007f', '\u009f', '\u200b'];
-const INSIDE = [' ', '\t', '\n', '\u0000', '\u0001', '\u001f', '\u007f', '\u0085', '\u009f', '\u2028', '\u2029', '\u00a0', '\u200b', '\ufeff', '𝒜', "'", '\\', '%'];
+const INSIDE = [' ', '\t', '\n', '\u0000', '\u0001', '\u001f', '\u007f', '\u0085', '\u009f', '\u2028', '\u2029', '\u00a0', '\u200b', '\ufeff', '𝒜', "'", '\\', '%', '\ud800', '\udc00', '\udc00\ud800', '\ud800\udc00'];
 const ASTRAL = '𝒜';
 
 /** A value of exactly `length` characters in the field's own shape (shorter shapes are padded from the inside). */
@@ -89,6 +91,7 @@ export function edgeInputs(field: TextField, random = 40): string[] {
     ...[max - 1, max, max + 1].map((n) => shaped(field, n, ASTRAL)),
     ` ${shaped(field, max)} `, // over the limit before the trim, at it after
     ...BOUNDARIES[field],
+    base + '\ud800', '\udc00' + base,
   ];
   const prng = createPrng(EDGE_SEED + TEXT_FIELDS.indexOf(field));
   const stems = ['', base, field === 'website' ? 'http://' : '', field === 'contactEmail' ? 'a@b.co' : ''];
