@@ -67,7 +67,7 @@ The roadmap says 4a depends on Phase 3 only. Parts 4a.3 and 4a.4 also need Phase
 | 4a.3, before Phase 5 | The same | Accepted and held. **No report can be approved** (Phase 4 §4.7), so no usage is lost |
 | With Phase 5 | The same, and every approved stock line, a few seconds after its approval | Accepted |
 
-So until Phase 5 the levels leave out all usage reported so far. When those old reports are approved later, they are deducted then. So an opening count is entered only after the waiting reports are decided and applied, as *counted minus shown* (§12).
+So until Phase 5 the levels leave out all usage reported so far; the opening count is made as §12 says.
 
 ### 1.5 Inputs and obligations
 
@@ -95,29 +95,19 @@ So until Phase 5 the levels leave out all usage reported so far. When those old 
 | `getSiteContexts(uow, siteIds)` | The same fields for one page, no lock | Flags and scope on lists |
 | `listOpenShifts(uow, { jobIds, workerIds })` | `{ shiftId, jobId, workerId }[]` for shifts in progress on any of those jobs or by any of those workers; at most 200 ids each | `in_use` (§4.9), for a page in one query |
 
-**Given by Phase 4 v0.7** (§4.6, §4.7; this job does not edit it):
-
-| Given | Why |
-|---|---|
-| `usageCatalogue` refuses a line only when the id is **unknown** [OQ4a-02] (C4-30) | A late report must not be lost |
-| Reviewer flags `item_discontinued`, `asset_retired`, `asset_in_maintenance`, `asset_not_assigned`, `asset_elsewhere`, all in the review token | The reviewer is the control that replaces the refusal |
-| `describeUsage` and `suggestStockLocations` on the port, shown in the reviewer's detail | Names, status and the suggested location; Review cannot import Inventory |
-| `stockLocations: [{ lineNo, locationId }]` on a report approval, passed to `reportApproved` and audited | The location override (C4-17) |
-| `ApprovalRefused` (`422`, code `LOCATION_NOT_AVAILABLE`, `details.lineNos`), the one kind of error below 500 that the port may pass to the caller | A bad override (§4.6) |
-| `reportApproved` returns `{ records, applied }`; `applied: { stockLines: [{ lineNo, locationId, locationName, unitCost, currency }], equipmentLines: [{ lineNo, costModel, costRate, currency }] }` goes into the answer of the approval that did the work, and is checked there | What was used may differ from what was shown (§4.5) |
+**Given by Phase 4 v0.7** (§4.6, §4.7; this job does not edit it): intake refuses only an unknown id (C4-30); the five usage flags, in the review token; `describeUsage` and `suggestStockLocations`; `stockLocations` on a report approval; `ApprovalRefused`; and `reportApproved` returning `{ records, applied }`, shown in the approval's answer.
 
 **Obligations this specification puts on Phase 5:**
 
 | Obligation | Where |
 |---|---|
-| Call `priceUsage` for the location and its name, the unit cost, the rate and the currency of each line; never read `inventory` tables | §4.6 |
+| Call `priceUsage` for each line, never reading `inventory` tables; return `{ records, applied }` from the values it froze (Phase 4 §4.7) | §4.6 |
 | Record `InventoryMutationCreated` and `EquipmentUsageRecorded` with the payloads of §4.7, one per record, in the approval's unit; write `inventory_mutation_created` and `equipment_usage_recorded` | §4.7 |
 | Switch the subscriber on and prove it in the Phase 5 gate | §4.7 |
 | Add foreign keys from `stock_movements.source_mutation_id` and `asset_usage.equipment_record_id` to its records, in its migration; tie each record to its approval, for a key proves only that a record exists, and an API that can also insert records is not stopped by it; prove `ledger_worker` needs no grant in `financial` for them; seed records in this phase's usage tests | §3.10 |
 | Provide the check that finds usage never applied, or differing from its record, with `findUnappliedUsage` | §4.7 |
 | Say what a void or an adjustment does to stock (C4a-20) | §12 |
-| **Inside the effects port, turn `priceUsage`'s `LOCATION_NOT_AVAILABLE` into Phase 4's `ApprovalRefused`, keeping every `lineNos`.** Any other error below 500, or a `ZodError`, thrown there becomes `500` | §4.6 |
-| Return `{ records, applied }` from `reportApproved`, `applied` from the values it froze (Phase 4 §4.7) | §4.5 |
+| **Inside the effects port, turn `priceUsage`'s `LOCATION_NOT_AVAILABLE` into Phase 4's `ApprovalRefused`, keeping every `lineNos`** | §4.6 |
 | Hold `total_cost` wide enough for the largest quantity times the largest unit cost (`999,999,999.999 × 99,999,999.9999`), or an approval fails | §4.4 |
 
 
@@ -474,7 +464,7 @@ One domain file, `domain/access-policy.ts`, holds these rules. Every command nee
 
 **Maintenance ends any assignment** (own, OQ4a-24): broken equipment is taken out of use by whoever learns of it. **If it ended one** (`ended_assignment_id`), only the CEO, or a PM whose scope covers that assignment at completion, completes the maintenance, whoever started it (`403 NOT_YOUR_ASSIGNMENT`). One whose job is over counts as covered, since any PM may replace it. So start, complete and assign cannot take equipment from another PM.
 
-**A PM's assignments:** to a job they manage (`isJobManager`); to any live worker; to a site whose assigned PM they are. They end or move an assignment whose target is in that scope: a job they manage, any worker, a site whose assigned PM they are. **Only the scope is judged, not whether the target is still open**, so a PM can return a deactivated worker's equipment. An assignment whose job is over may be ended by the PM of that job, or replaced by any PM (§4.8). Refusal: `403 NOT_YOUR_ASSIGNMENT`.
+**A PM's assignments:** to a job they manage (`isJobManager`); to any live worker; to a site whose assigned PM they are. They end or move an assignment whose target is in that scope. **Only the scope is judged, not whether the target is still open**, so a PM can return a deactivated worker's equipment. An assignment whose job is over may be ended by the PM of that job, or replaced by any PM (§4.8). Refusal: `403 NOT_YOUR_ASSIGNMENT`.
 
 **Approval.**
 
@@ -491,7 +481,7 @@ Nothing here creates a cost, a revenue or an invoice line. No automation approve
 
 A level is the sum of its movements (§3.8). An approved usage always applies, so a level may go below zero. That means the count was wrong, not the report.
 
-**Widths.** A report line, a person's movement and an asset's duration keep Phase 4's limits: a quantity is `numeric(12,3)`, at most 999,999,999.999, and more is `400`. A level is `numeric(24,3)`: it would take more than 10¹² movements of the largest size to overflow it, so a usage event never dead-letters for size. `numeric(15,3)` would have overflowed after about a thousand.
+**Widths.** A report line, a person's movement and an asset's duration keep Phase 4's limits: a quantity is `numeric(12,3)`, at most 999,999,999.999, and more is `400`. A level is `numeric(24,3)`: it would take more than 10¹² movements of the largest size to overflow it, so a usage event never dead-letters for size.
 
 After each movement the same unit reads the level, which it now holds locked. `new` is that figure; `old` is `new − quantity`. At most one alert per movement, the first that fits:
 
@@ -519,7 +509,7 @@ There is always a step 4: the first depot becomes the default; no item can be cr
 
 **The first depot.** The command inserts it as default with `ON CONFLICT DO NOTHING`. Two people doing this at once: the second inserts nothing, reads by its own id (a repeat), and otherwise inserts again as not default. To move the default, clear the old one first and then set the new: the partial unique index is checked at once.
 
-Limits. The levels and the van holder are those at approval, not at the visit. **So the location used, and the unit cost and rate used, may differ from what the reviewer was shown.** Neither is a flag, so the review token does not cover them. The approval's answer shows what was used (`applied`, Phase 4 §4.7), only in the answer to the approval that did the work. A screen that wants the location fixed sends it as the override. Usage approved a moment ago may not be applied yet. The reviewer may override.
+Limits. The levels and the van holder are those at approval, not at the visit. **So the location used, and the unit cost and rate used, may differ from what the reviewer was shown.** Neither is a flag, so the review token does not cover them. The approval's answer shows what was used (`applied`, Phase 4 §4.7), only in the answer to the approval that did the work. A screen that wants the location fixed sends it as the override. Usage approved a moment ago may not be applied yet.
 
 ### 4.6 Public surface and ports
 
@@ -536,15 +526,9 @@ Limits. The levels and the van holder are those at approval, not at the visit. *
 
 The names and shapes are Phase 4 §4.6's. No method returns money: intake runs as a worker.
 
-**What a line may name** (with the Phase 4 changes of §1.5):
+An unknown id is refused (`422 USAGE_NOT_AVAILABLE`); with no hard delete that is a fault in the client. Anything known is accepted and flagged as Phase 4 §4.5 says: ASSET does not make assignment a condition of use.
 
-| The line names | Answer |
-|---|---|
-| An unknown id | Refused, `422 USAGE_NOT_AVAILABLE`. With no hard delete this is a fault in the client |
-| A discontinued item; a retired asset; one in maintenance | **Accepted**, flagged (OQ4a-02) |
-| An asset not assigned to this job, worker or site | Accepted, flagged `asset_not_assigned` or `asset_elsewhere`. ASSET: assignment is not a condition of use |
-
-**`priceUsage(uow, { jobId, workerId, stock, assets })`**, for Phase 5 only. Stock lines give `lineNo`, `stockItemId` and any override; asset lines `lineNo`, `assetId`. It returns for each stock line `lineNo`, `locationId`, `locationName`, `unit`, **`unitCost`** and `currency`; for each asset line `lineNo`, **`costModel`, `costRate`** and `currency`. Phase 5 builds Phase 4's `applied` from these. The sites of the locations are read with one `getSiteContexts` call. It answers for any status of item and asset. All overrides are checked, by set, before any is refused: a bad one throws `422 LOCATION_NOT_AVAILABLE` with **`details.lineNos` naming every refused line**, so the reviewer can correct them in one go. Phase 5 turns it into Phase 4's `ApprovalRefused` inside the effects port (§1.5); untranslated it would answer `500`. It is the one business refusal of this module at approval. It throws unless the context is a live CEO or PM with no causation. A boundary test lets only `financial_normalization` import it.
+**`priceUsage(uow, { jobId, workerId, stock, assets })`**, for Phase 5 only. Stock lines give `lineNo`, `stockItemId` and any override; asset lines `lineNo`, `assetId`. It returns for each stock line `lineNo`, `locationId`, `locationName`, `unit`, **`unitCost`** and `currency`; for each asset line `lineNo`, **`costModel`, `costRate`** and `currency`. Phase 5 builds Phase 4's `applied` from these. The sites of the locations are read with one `getSiteContexts` call. It answers for any status of item and asset. All overrides are checked, by set, before any is refused: a bad one throws `422 LOCATION_NOT_AVAILABLE` with **`details.lineNos` naming every refused line**, so the reviewer can correct them in one go. Phase 5 translates it (§1.5). It is the one business refusal of this module at approval. It throws unless the context is a live CEO or PM with no causation. A boundary test lets only `financial_normalization` import it.
 
 **Which cost prices a line:** the one in force **when the report is approved** (STOCK and ASSET), not at the visit. A report approved weeks late takes the newer price. Phase 5 freezes it on its record; history here is never rewritten.
 
@@ -567,7 +551,7 @@ The schema is strict: `quantity` above 0, at most 3 decimals and within `numeric
 
 So a redelivered event changes a level once, and order does not matter. **The handler refuses nothing for a business reason:** a discontinued item, an inactive location, a closed job and a negative level all apply.
 
-**Both subscribers declare `tenantStatusPolicy: 'any'`.** They finish work that a person approved while the company was active, and nothing else redelivers it: under `active_only`, usage approved just before a suspension would be marked delivered and lost. This is an exception to Phase 1's rule for later phases, whose sentence the PM is having amended.
+**Both subscribers declare `tenantStatusPolicy: 'any'`.** They finish work that a person approved while the company was active, and nothing else redelivers it: under `active_only`, usage approved just before a suspension would be marked delivered and lost. This departs from Phase 1 (C4a-22).
 
 **Off until Phase 5.** Start-up refuses a subscription to an event type that no module registers. So `createInventoryModule` takes `consumeUsage`, false in the real registry. Tests set it, with a test-owned module that registers the two types and records such events. Phase 5 sets it, and its gate proves one approval moves one level once. No event is missed: none exists before Phase 5.
 
@@ -659,21 +643,15 @@ A worker sees no level, threshold, location, movement, assignment of others, dat
 
 **A masked usage still shows its `locationId`**, hence the van's holder or the site. Accepted: a PM works with every store, and the level shows the use. The job is not named, though a site with one job implies it.
 
-**A price changed by the person who then approves.** A PM may raise a unit cost and then approve a report on their own job. It is not refused (OQ4a-01), so it is made visible:
-
-- every management view of an item or asset shows who set the price in force, and when;
-- the CEO has two lists, of recent unit cost changes and of recent rate changes, newest first, each row with the previous value (§6, indexes §3.12).
+**A price changed by the person who then approves** is not refused (OQ4a-01). It is visible instead: each management view names who set the price in force, and the CEO has the two change lists (§6).
 
 **By construction:** money is only in the four cost tables; one repository reads them, and a boundary test names its importers (cost commands, management views, `priceUsage`); worker responses have their own queries, types and strict output schemas; a schema test fails on a new column not listed; `ledger_worker` has no grant on those tables; events carry no amount.
 
 ### 4.12 Audit and events
 
-Domain types registered here: `stock_item_created`, `stock_item_discontinued`, `stock_replenishment_recorded`, `stock_transfer_recorded`, `stock_writeoff_approved`, `stock_low_alert_triggered`, `asset_created`, `asset_assigned_to_job`, `asset_assignment_ended`, `asset_assigned_to_worker`, `asset_maintenance_started`, `asset_maintenance_completed`, `asset_retired`, `asset_status_changed`. Proposed, not to be registered until OQ4a-04 is approved: the seven marked `*` in §4.2 and §4.8. `inventory_mutation_created` and `equipment_usage_recorded` are Phase 5's.
+§8 lists the audit types and §7 the events. Both are written in the unit of the change. Types marked `*` are not registered until OQ4a-04 is approved; `inventory_mutation_created` and `equipment_usage_recorded` are Phase 5's. `jobRequired` is true for `asset_assigned_to_job` only, since the rest concern no job, or only sometimes (C4a-03).
 
-- `jobRequired` is true for `asset_assigned_to_job` only. The rest concern no job, or only sometimes; the job id is set where there is one (C4a-03).
-- Values give previous and new for costs, rates, thresholds, status, quantities and levels, an item's `name` and `sku`, and an asset's `name`, `serial_number` and `purchase_date`. A write-off's reason is a value. Other free text, a location's name included (it may be a person's), is named as changed, not copied (OQ3-06 as Phase 3).
-- Events are the ten of EVENT_ARCHITECTURE's Inventory table, each `jobRequired: false`, with ids, kinds, statuses, quantities and reasons of alerts. Never a cost, a name or free text.
-- Every entry and event is written in the unit of the change.
+Values give previous and new for costs, rates, thresholds, status, quantities and levels, an item's `name` and `sku`, and an asset's `name`, `serial_number` and `purchase_date`. A write-off's reason is a value. Other free text, a location's name included (it may be a person's), is named as changed, not copied (OQ3-06 as Phase 3).
 
 ### 4.13 Lock order
 
@@ -1004,7 +982,7 @@ Every type is registered to `inventory` and written in the unit of the change; a
 
 A movement entry's source is the movement, with the item id in its values. Its levels are read after the insert, which holds each level row: before = after − quantity, also where no row existed. Not written here: `inventory_mutation_created`, `equipment_usage_recorded` (Phase 5). The audit log has no read route; the phase that adds one keeps cost values from workers.
 
-Until OQ4a-04 is answered the `*` types are not registered, so the changes they record cannot be built. Without `stock_location_created` no depot can exist, so no stock item either: the stock part cannot be built at all. An item's first cost and an asset's first rate are inside `stock_item_created` and `asset_created`.
+Until OQ4a-04 is answered the `*` types cannot be registered (§12 says what that stops). An item's first cost and an asset's first rate are inside `stock_item_created` and `asset_created`.
 
 ---
 
@@ -1259,8 +1237,6 @@ The factory `createReviewCentreModule({ usageCatalogue })` still switches the re
 
 **Merge order:** P1 → M1 → G1 → M2 → G2 → T0 → M3 → G3 → M4 → G4 → phase gate and reviews. A gate job may be written while the next module job runs. Nothing is pushed or merged without the PM.
 
-**Not for real counting before Phase 5** (§1.4).
-
 ---
 
 ## 12. OPEN QUESTIONS
@@ -1314,7 +1290,7 @@ The PM accepted the recommendations for OQ4a-05 to 24.
 
 Notes for you; nothing to decide:
 
-- Stock counts go down only when a report is approved, and approval starts with the money records (Phase 5). **Make your opening stock count after that, in this order:** approve or reject every waiting report; then, for each item and place, enter as a receipt the figure counted **minus** the figure shown (shown −5, counted 20: enter 25), with a note. Where you count less than shown, write the difference off. A report arriving later for work done before the count takes its goods off again; enter them back.
+- Stock counts go down only when a report is approved, and approval starts with the money records (Phase 5). **Make your opening stock count after that, in this order:** approve or reject every waiting report; wait until the counts have changed; then, for each item and place, enter as a receipt the figure counted **minus** the figure shown (shown −5, counted 20: enter 25), with a note. Where you count less than shown, write the difference off. A report arriving later for work done before the count takes its goods off again; enter them back.
 - Approving a report never fails because a count is wrong. The count goes below zero and you are shown it.
 - A report approved late is priced at the price on the day of approval, as your documents say.
 - Equipment on a closed job is not marked returned by itself. It is listed until someone says it is back.
