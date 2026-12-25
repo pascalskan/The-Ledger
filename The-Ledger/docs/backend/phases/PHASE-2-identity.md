@@ -86,7 +86,7 @@ The doctrines verified at this gate are tenant isolation and RBAC.
 | `server/storage.ts` was removed; users belong to this module | Phase 0 §10.2 | §3 |
 | Login and refresh refuse an inactive tenant themselves, by a lookup this phase designs | Phase 1 §4.5, §4.6, §5.6, OQ1-12 | §4.5, §4.6; PA2-01 |
 | A suspended tenant's refresh tokens stop working | Phase 1 §4.6 | §4.6 |
-| Lifecycle subscribers declare `tenantStatusPolicy: 'any'`; every other subscriber declares `active_only` | Phase 1 §4.6, §5.8 | §4.6, §4.7; §7 |
+| Each subscriber declares `tenantStatusPolicy` by the rule of Phase 1 §4.6; this phase's values are in §7 | Phase 1 §4.6, §5.8 | §4.6, §4.7; §7 |
 | Subscribers revoke or restore sessions | Phase 1 §4.6 | §4.6 (nothing is restored, OQ2-14) |
 | Subscribers must not depend on event order; `lifecycleVersion` orders lifecycle events | Phase 1 §7.3 | §4.6 |
 | The subscriber for the initial CEO keys on `companyId` | Phase 1 §7.3 | §4.8: there is no subscriber; the database allows one first CEO (OQ2-06) |
