@@ -240,7 +240,7 @@ A total of 0.00 is valid: a unit cost or rate may be 0. No check says `> 0` on a
 | `record_type` | `text` | no | `timesheet_entry` \| `expense_entry` \| `inventory_mutation` \| `equipment_usage_record` \| `invoice_line_item` |
 | `job_id` | `uuid` | no | FK to `operational.jobs` (invariant 6) |
 | `submission_id` | `uuid` | no | FK to `review.submissions` (invariant 1) |
-| `line_no` | `integer` | no | The report line; 0 for the other three |
+| `line_no` | `integer` | no | `records_line_no_check`: **0** for a timesheet entry, expense entry and invoice line; **1 or more** for an inventory mutation and equipment usage, the report line. Without it a second header under `line_no` 1 would pay one shift twice |
 | `worker_id` | `uuid` | no | The submitter. FK to `identity.users` |
 | `amount` | `numeric(30,2)` | no | ≥ 0. As first approved; never changes |
 | `currency` | `text` | no | Three capitals |
@@ -310,6 +310,8 @@ Append-only. One per approved change of one record.
 
 **The current state of a record** is its row with the highest `sequence`, else the record itself.
 
+Checks, each on one row (§4.7's limits): `_amount_check` (both amounts ≥ 0); `_values_check` (quantity, unit value and worked seconds ≥ 0; **billable ≤ worked**: `corrected_quantity ≤ corrected_worked_seconds` where the latter is set; an adjustment has quantity > 0, or, with no quantity, `corrected_amount` > 0; a timesheet adjustment has unit value > 0).
+
 ### 3.6 T5-9 to T5-11: payroll. All insert only
 
 | Table | Columns | Unique |
@@ -348,11 +350,11 @@ Names as Phase 4a §3.10 (`<table>_pkey`, `_company_id_fkey`, `_<column>_fkey`, 
 | `records_child_present` (deferred) | A commit of a record with no row of its kind |
 | `records_status_only` (before update) | Anything but `status`; a status that is not the kind of a correction record made **in this transaction** (`voided`, `adjusted`) |
 | `payroll_records_rules` (before insert) | Its export was made in **this** transaction |
-| `payroll_record_entries_rules` (before insert) | Its payroll record's export was made in this transaction; `record_id` is a timesheet entry of that row's worker and class, and is not `voided` |
+| `payroll_record_entries_rules` (before insert) | Its payroll record's export was made in this transaction; `record_id` is a timesheet entry of that row's worker and class, is not `voided`, and has `work_date ≤ period_end`; `worked_seconds`, `billable_seconds`, `gross_value` and `correction_sequence` are the entry's **current** ones (its highest-sequence correction, else the entry and 0) |
 | `payroll_records_totals` (deferred) | A commit of a row whose `worked_seconds`, `billable_seconds`, `gross_value` or `entry_count` differ from its entries' sums and count |
-| `correction_requests_rules` | A change of content; any change but `pending → approved \| rejected` |
-| `correction_records_match_request` (before insert) | Its request was approved in this transaction, by `approved_by` at `approved_at`; `record_id`, `kind`, job and currency match the request and the record; `sequence` is the next, and `base_sequence + 1` on the request's own record; `previous_amount` is the current amount; **a void:** amount, quantity and worked time are 0 and the unit value unchanged, with no formula; **an adjustment:** the corrected values are the request's, or the current ones where it states none, and `corrected_amount` is §3.1's formula of them (`per_use`: the rate, whatever the minutes). A caused row instead: its record is the invoice line whose `source_record_id` is the request's record, its cause is that request's row, and its kind and amount are that row's. A row for a line from its own request: `corrected_amount` is not above the entry's current amount |
-| `correction_requests_applied` (deferred) | A commit of an approved request with no correction record for its own record; a commit that leaves an invoice line's current amount above its expense entry's (`INV5-07`) |
+| `correction_requests_rules` (before insert or update) | A change of content; any change but `pending → approved \| rejected`; a `requested_by` or `decided_by` that is the record's `worker_id` [OQ5-04] |
+| `correction_records_match_request` (before insert) | Its request was approved in this transaction, by `approved_by` at `approved_at`; `record_id`, `kind`, job and currency match the request and the record; `sequence` is the next, and `base_sequence + 1` on the request's own record; `previous_amount` is the current amount; **a void:** amount, quantity and worked time are 0 and the unit value unchanged, with no formula; **an adjustment:** the corrected values are the request's, or the current ones where it states none, and `corrected_amount` is §3.1's formula of them (`per_use`: the rate, whatever the minutes). A caused row instead: its record is the invoice line whose `source_record_id` is the request's record, its cause is that request's row, and its kind and amount are that row's. `approved_by` is not the record's `worker_id` [OQ5-04]. A row for a line from its own request: `corrected_amount` is not above the entry's current amount |
+| `correction_requests_applied` (deferred) | A commit of an approved request with no correction record for its own record; a commit that leaves an invoice line's current amount above its expense entry's (`INV5-07`); a commit that leaves any record the request corrected with a `status` other than its **highest-sequence** correction says (`voided` or `adjusted`) |
 
 **What each source trigger catches.** Grants, keys and the header trigger accept any value inside a genuine approval. These repeat the code on purpose; each catches a real mistake that nothing else in the database would:
 
@@ -366,11 +368,13 @@ Names as Phase 4a §3.10 (`<table>_pkey`, `_company_id_fkey`, `_<column>_fkey`, 
 
 **Generated columns.** In a before trigger they are not yet set, so no trigger reads one (`record_type` of a kind table, `delta`) from `NEW`: each knows its kind from its table, and compares the two amounts.
 
+**One source of truth.** A record's state is its chain of correction records; `status` is a copy of the latest one's kind, and the database keeps it so (`records_status_only` and the deferred check). So "not `voided`" may be read from `status`, by the export and its trigger alike.
+
 **Copied in SQL.** `approved_at`, `decided_at` and shift times are copied from their row by `INSERT … SELECT`, never passed through JavaScript, whose dates drop microseconds and would fail every match.
 
-**What the database guarantees.** No record without an approval made in the same transaction by the person it names; hours, rate, pay, expense amounts and report quantities as the submission holds them; no change to a record but its status, and that only with a correction record; no correction record that differs from a request approved with it, and no approved request without one; no entry exported twice; nothing added to an earlier export; a payroll row's totals equal its entries', none of them voided or another worker's.
+**What the database guarantees.** No record without an approval made in the same transaction by the person it names; hours, rate, pay, expense amounts and report quantities as the submission holds them; no change to a record but its status, and that only with a correction record; no correction record that differs from a request approved with it, and no approved request without one; no entry exported twice; nothing added to an earlier export; a payroll row's totals equal its entries', none of them voided, after the period or another worker's, each with its current hours and pay; no correction requested, decided or approved under the record's own worker's id.
 
-**What it does not.** It cannot tell a person from a compromised API that writes a whole approval or a whole request. It does not check the role of an approver, the unit cost, cost rate and location (from `inventory`), or the classification (from `operational`). Nor that a payroll entry's hours and pay are the entry's current ones, or that an export took every entry it should. Those are code (§4.11). The other direction, no approval without its records, is Phase 4's check of the port's answer.
+**What it does not.** It cannot tell a person from a compromised API that writes a whole approval or a whole request, naming someone else. It does not check the role of an approver, the unit cost, cost rate and location (from `inventory`), or the classification (from `operational`). **No audit entry or event is required by the database.** Of §4.7's limits it does not check the 31-day ceiling on worked time (it needs the entry's first value) or that a request changes something. It does not check that an export took every entry it should. Those are code (§4.11). The other direction, no approval without its records, is Phase 4's check of the port's answer.
 
 ### 3.10 Indexes and sort keys
 
@@ -866,10 +870,10 @@ Tests live in `server/tests/gate/phase-5-financial/`. `backend-test-engineer` wr
 | G5-04 | `UPDATE` each content column of each table as app, then as owner; set `records.status` with no correction record; change a request's content, decide it twice (inv 2, 3) | **G**; `_no_update`, `records_status_only`, `correction_requests_rules` |
 | G5-05 | Every constraint and index of §3 by name or columns; break each check and key as owner | Present; **C** |
 | G5-06 | As app, **call the storage directly**: a header and entry for a submission that is pending, rejected, unknown, or approved in an **earlier** transaction; inside an approval, another `approved_by`, `approved_at`, job or worker, and a record type that does not fit (inv 1, 6; Gate 2) | `records_approved_only` |
-| G5-07 | As app, in one transaction that approves the submission, the five wrong inserts of §3.9's source table, and each other column its trigger compares | The named `_matches_source` trigger; the right values insert |
+| G5-07 | As app, in one transaction that approves the submission, the five wrong inserts of §3.9's source table, and each other column its trigger compares | The named `_matches_source` trigger; the right values insert. A second timesheet, expense or invoice-line header for one submission with `line_no` 1, and a report record with 0: `records_line_no_check` |
 | G5-08 | A header with no row of its kind, committed | `records_child_present` |
 | G5-09 | A row in A naming B's job, submission, user, item, location, asset, record or export (inv 24) | Foreign key, by name |
-| G5-10 | Inside and outside a request's approval: a correction record with no approved request, another kind, job, currency, sequence, previous amount or value, or wrong arithmetic (a void of a `per_use` record left at its rate included); a caused row for another line or amount; a line above its entry, by its own correction or by an entry corrected with no caused row; approve a request and commit with no record (inv 3, 4) | `correction_records_match_request`; `correction_requests_applied` |
+| G5-10 | Inside and outside a request's approval: a correction record with no approved request, another kind, job, currency, sequence, previous amount or value, or wrong arithmetic (a void of a `per_use` record left at its rate included); a caused row for another line or amount; a line above its entry, by its own correction or by an entry corrected with no caused row; a correction committed with the status left as it was, or set to the other kind, the caused row's record included; approve a request and commit with no record (inv 3, 4) | `correction_records_match_request`; `correction_requests_applied` |
 | G5-11 | As owner put one entry in two exports; two pending requests on one record. As app: a row or entry added to an earlier export; an entry of another worker or class, or voided; a row whose totals differ from its entries (inv `INV5-04`) | `payroll_record_entries_pkey`; the partial unique key; `payroll_records_rules`, `payroll_record_entries_rules`, `payroll_records_totals` |
 | G5-12 | List the functions of `financial` | No `EXECUTE` for `PUBLIC`; invoker's rights; fixed `search_path` |
 
