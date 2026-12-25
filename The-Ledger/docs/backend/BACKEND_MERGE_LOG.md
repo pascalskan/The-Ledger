@@ -212,6 +212,7 @@ Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
 | 1 | babbc41 | docs(backend): Phase 1 spec v0.7.1 — clarifications from jobs B and D2 | Changes requested | Round 1: PM read the whole diff; the rulings are correct and no approved rule changed. Accepted: `checkProvisionInput`, the fixed codes and exit codes, the order of the `started` line. Requested: name the option in usage and validation lines, let test files import `admin.ts` (G1-24), correct the Status line and the change-log row |
+| 2 | c761fed | docs(backend): Phase 1 spec v0.7.1 — round 1 changes | Accepted | Round 2: all four changes made. The architect re-read §5.4 as the engineer building the script. PM rulings for round 3: the wrapper removes the database URL from the environment before `run` starts; return values of `change-plan` and `show`; a bad stored value is an internal error, never `InvalidValueError` |
 
 ### phase-1-gate — backend-test-engineer — Open
 
