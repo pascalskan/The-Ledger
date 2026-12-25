@@ -856,6 +856,184 @@ Rates appear only in the values of `worker_rate_changed` and `job_assignment_rat
 
 ---
 
+## 9. GATE TESTS
+
+### 9.1 How the gate is run
+
+Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test-engineer` from this section, not from the implementation. Phase 1 §9.1 and Phase 2 §9.1 apply, with its refusal rules: **T** (a twin that differs in one fact succeeds), exact status and code, **S** (rows, audit and events unchanged), **C** (SQLSTATE and constraint name), **G** (`42501` as the named role), **L** (hold the request after the earlier check, change the fact). The gate includes every earlier phase.
+
+**Seams.** The app registers the real tenant, identity and Operational modules. Fakes for `pendingSubmissions` and `shiftEnded`, and a test-owned module that requires `operational.jobClosure` (with `lockAndConfirm` first, as Phase 4 must), are built with `createOperationalModule` (§4.9). Files import a module's `index.ts` only (G1-24). **Markers:** rates such as `7391.17`, and marker strings in names, access notes, contacts and titles, so a leak can be searched for.
+
+**Users.** Companies A and B; in A a CEO, PMs P1 and P2, workers W1 and W2.
+
+### 9.2 Schema, grants and database rules
+
+| ID | Attack | Expected |
+|---|---|---|
+| G3-01 | List every column of `operational` against the pinned list | Equal; the money columns are in the two rate tables only; no revenue, cost or margin column |
+| G3-02 | `DELETE`, `TRUNCATE` on every table as app, worker and owner | Refused; triggers stop the owner |
+| G3-03 | `UPDATE` a rate row; `UPDATE` each immutable column | Refused (grant for app, trigger for owner) |
+| G3-04 | Any read or write as `ledger_worker` | `42501` |
+| G3-05 | Insert a row in A naming B's client, site, job, assignment, user | Foreign key, by name |
+| G3-06 | Every `company_id` has the key to `tenant.companies` (Phase 1 G1-76, rerun) | Holds |
+| G3-07 | Two tenants insert the same caller-made id | Both succeed |
+| G3-08 | As app and owner: a status change not in §4.2; any update of a `closed` or `cancelled` job, an `archived` site, an `ended` shift | Trigger refuses (invariant 31, `INV3-01`) |
+| G3-09 | No function of `operational` is executable by `PUBLIC`, is `SECURITY DEFINER` or changes settings | Holds |
+
+### 9.3 Workers see no money (roadmap gate 2, invariant 26)
+
+| ID | Attack | Expected |
+|---|---|---|
+| G3-10 | Plant base and override rates. As W1, call **every** route the app registers, with good and bad input, ids of others, `?include=rate`, extra body keys | No marker rate, and no key `rate*`, `classification`, `paymentTerms*`, in any body, error or header |
+| G3-11 | The same calls: read logs, events and W1's audit-free surface | No marker anywhere outside the two rate audit entries and rate tables |
+| G3-12 | W1 calls every management route of §6.1 | `403`, nothing read (statement spy) |
+| G3-13 | Every `WorkerJob` and `WorkerShift` response | Exactly the keys of §6.3 |
+| G3-14 | Import the rate repository from anywhere but the allowed use cases (planted fixture) | Boundary rule fails |
+| G3-15 | PM reads a worker not on their jobs; any worker as PM | No rate for the first; never `classification` |
+
+### 9.4 Scope and isolation (roadmap gate 3, invariant 24)
+
+| ID | Attack | Expected |
+|---|---|---|
+| G3-16 | P2 reads and changes P1's job by **every** job route, shifts, assignments, rates and milestones included | `404`, body equal to an unknown id; S |
+| G3-17 | P2's lists, schedule and conflict details | Nothing of P1's; clash shows dates and PM only (OQ3-19) |
+| G3-18 | P1 posts under P2's job id with an `assignmentId`, `shiftId` or item id of their own job, and the reverse | `404` |
+| G3-19 | B's CEO uses every A id, path and body | `404` / `422` exactly as for unknown ids |
+| G3-20 | A PM creates a site or job naming another PM; creates a job at a site out of scope; changes PM; archives; sets a base rate or classification; cancels an `active` job | `403` or `404` per §6 |
+| G3-21 | The job's PM changes between P1's request check and write (L) | P1 refused |
+| G3-22 | P1 is demoted or deactivated mid-request (L); every write use case, by a list built from the router | All refused by `lockAndConfirm`; S |
+| G3-23 | A worker reads a job they are not on, or were removed from; a `draft`, `closed`, `cancelled` job | `404` |
+| G3-24 | A worker's job in `pending_closure` | Listed; `accessNotes` and contacts `null` |
+| G3-25 | Start or end another worker's shift; send another worker's `shiftId` | `404` / `409 SHIFT_KEY_REUSED`, which shows nothing |
+| G3-26 | Demo company data against a real company | As G3-19 |
+
+### 9.5 The other owned invariants
+
+| ID | Attack | Expected |
+|---|---|---|
+| G3-27 | Inv 13: a job with no site, another client's site, B's site | Refused (API and C) |
+| G3-28 | Inv 14: change a site's client by API and as owner | Refused |
+| G3-29 | Inv 18: second start, and an owner insert of a second `in_progress` row | `SHIFT_ALREADY_OPEN`; index |
+| G3-30 | Inv 28: on a `closed` and a `cancelled` job: start, completed record, hand entry, assign, rate, milestone, edit, dates, PM | Refused; S |
+| G3-31 | Inv 31: every write on an archived site; a new job there | `SITE_ARCHIVED` / `SITE_NOT_ACTIVE` |
+| G3-32 | Archive with a job in each of the four open states | `SITE_HAS_OPEN_JOBS`; only cancelled or closed: succeeds |
+| G3-33 | Inv 21, 22: profile without classification, or `subcontractor` | Refused (API and C) |
+| G3-34 | `INV3-02`: a shift with no covering assignment, one made or removed around `started_at` | `NOT_ASSIGNED` outside §4.6's rule |
+| G3-35 | `INV3-03`: remove a worker with an open shift | `SHIFT_IN_PROGRESS` |
+| G3-36 | `INV3-04`: change the base rate, then end a shift whose end is before the change | Old rate reaches the port |
+
+### 9.6 Job state machine and closure
+
+| ID | Attack | Expected |
+|---|---|---|
+| G3-37 | Every (status, command) pair, both roles | Only §4.2's succeed |
+| G3-38 | Look for any way to `closed`: routes, exports of `index.ts`, the production registry's ports | None |
+| G3-39 | `close` as PM, system, subscriber or script context | Port refuses; unit poisoned |
+| G3-40 | `close` or `recordBlocked` without `lockForClosure`; twice; on `active`; with a shift open | Refused; S |
+| G3-41 | A blocked closure | Commits `job_closure_blocked`; job unchanged |
+| G3-42 | Cancel `active` with the fake reporting one pending; with no reason | `PENDING_SUBMISSIONS`; `REASON_REQUIRED` |
+| G3-43 | Declare pending closure or cancel with a shift open | `SHIFT_IN_PROGRESS` |
+| G3-44 | The `shiftEnded` fake throws | Shift stays `in_progress`; no audit, no event; the retry succeeds |
+| G3-45 | What the fake received | All fields of §4.9, the right rate and source, `rateSetBy`, `recordedBy`, `pmClosedBy` |
+
+### 9.7 Assignment and schedule
+
+| ID | Attack | Expected |
+|---|---|---|
+| G3-46 | Assign a `pm`, a deactivated user, a user with no profile, B's worker | `NOT_ELIGIBLE` |
+| G3-47 | Overlap by one day, no override | `409`; S. With the clash named: written once, audit and both events |
+| G3-48 | Override naming fewer or other jobs than the present clashes | `409` again |
+| G3-49 | Move dates onto a clash | As G3-47 |
+| G3-50 | Remove the last worker of a `scheduled` job; schedule with none | `LAST_WORKER`; `NO_ASSIGNED_WORKER` |
+| G3-51 | Schedule range over 62 days; `to` before `from` | `400` |
+
+### 9.8 Shifts and late records
+
+| ID | Attack | Expected |
+|---|---|---|
+| G3-52 | A time 6 minutes ahead; end before start; break ≥ duration; a record a month old | Refused, refused, refused; accepted |
+| G3-53 | Every row of §4.6's replay table | As written; S where nothing is written |
+| G3-54 | Replay a saved start or completed record after the job was closed, the worker removed, the clock window passed | The stored shift, `200` |
+| G3-55 | A queued finished shift while a newer one is open | Accepted as `ended` |
+| G3-56 | Completed record for the open shift | Ends it once; port called once |
+| G3-57 | First start, completed record and hand entry on a `scheduled` job; on `draft` | `active`, `job_activated`, `JobActivated` once; refused |
+| G3-58 | Start on `pending_closure` with a start after, and before, `completed_at` | Refused; accepted |
+| G3-59 | For each path of §4.2's table | Exactly those entries and events; before Phase 4 both destination fields `null` |
+| G3-60 | A worker route sends `pmClosed`, `rate`, `workerId`, `recordedBy` | `400` |
+
+### 9.9 Creating twice
+
+| ID | Attack | Expected |
+|---|---|---|
+| G3-61 | Each create of §4.11 sent twice, then twice at once | One row, one audit set, one event; `201` then `200` |
+| G3-62 | Repeat after another user edited the row | `200`, current row |
+| G3-63 | Same id, other creator or other parent | `409 ID_IN_USE`, no row data |
+| G3-64 | Repeat after the creator lost scope | `404` |
+| G3-65 | The same rate, status, assignment again | Nothing written |
+
+### 9.10 Audit, personal data and logs
+
+| ID | Attack | Expected |
+|---|---|---|
+| G3-66 | Each command: actor, role, ids, job, values of §8 | Present; registered types and `jobRequired` flags equal §8's list |
+| G3-67 | Make the audit write, then the outbox write, fail on each command | Nothing changes |
+| G3-68 | Markers in names, contacts, access notes, titles, reasons; then read audit, events, logs, error bodies | None found |
+| G3-69 | Another module writes an Operational type or records its event | Refused |
+| G3-70 | Every route's params | UUIDs only (route table scan) |
+| G3-71 | No table holds a staff name or address: create, then search every text column for the users' markers | None |
+
+### 9.11 Races, both orders (latches)
+
+| ID | Pair (§4.10) | Expected |
+|---|---|---|
+| G3-72 | Two PMs assign one worker to overlapping jobs; change dates against assign | The second gets the conflict |
+| G3-73 | Two starts of one worker | One open shift; same id answers it, another `SHIFT_ALREADY_OPEN` |
+| G3-74 | Cancel against start | Never a `cancelled` job with an open shift |
+| G3-75 | Archive or inactivate against create job | One is refused |
+| G3-76 | Client status against create site and create job | No new child of an inactive client |
+| G3-77 | Closure against start and completed record; against the fake's intake (`S` lock) | No shift or submission on a closed job |
+| G3-78 | Remove worker against start | One is refused |
+| G3-79 | PM change against the old PM's write | Refused after the change |
+| G3-80 | Rate change against shift end | One rate, the one in force at `ended_at` |
+| G3-81 | All of the above under a seeded stress run | No deadlock (`40P01`) |
+
+### 9.12 Mutations that must turn a test red
+
+| Change to the implementation | Red |
+|---|---|
+| Add `rate` to a worker query and schema | G3-10, 13 |
+| Remove the scope value from one repository read | G3-16 |
+| Drop `company_id` from one foreign key or one `tenantWhere` | G3-05, 19 |
+| Drop the in-progress unique index | G3-29, 73 |
+| Skip `lockAndConfirm` in one command | G3-22 |
+| Lock the job `S` instead of `NKU` in shift start | G3-57, 81 |
+| Skip `lockForClosure`'s lock | G3-77 |
+| Resolve the rate at receipt time | G3-36, 80 |
+| Check state before the repeat rule | G3-54 |
+| Catch the port's error in shift end | G3-44 |
+| Put a changed value of a personal field in the audit | G3-68 |
+
+### 9.13 Coverage
+
+| Requirement | Tests |
+|---|---|
+| Roadmap gate 1: invariants 13, 14, 18, 28, 31 | G3-27; 28; 29, 73; 30, 77; 08, 31 |
+| Gate 2: no financial field for a worker | G3-10 to 15 |
+| Gate 3: a PM cannot read or change another PM's job | G3-16 to 18, 21 |
+| Invariants 21, 22; 24; 26 | G3-33; 19, 26; 10 |
+| `INV3-01` to `INV3-04` | G3-08, 37 to 40; 34; 35, 78; 03, 36 |
+| Lock pairs of §4.10 | G3-72 to 80 (account deactivated while assigned: accepted risk, no test) |
+| Phase 0 §4.10: narrowest grants, no owner URL | G3-02 to 04; Phase 0 gate rerun |
+| `tenantValues` / `tenantWhere`; no `*_by` from causation | G3-05, 19; 66 |
+| Catalogue with `jobRequired`; one owner; every financially relevant action audited | G3-66, 67, 69 |
+| Functions and `PUBLIC`; `process.env`; `FATAL` line | G3-09; Phase 0 boundary and start-up gates rerun |
+| Payloads without amounts; UUID paths without personal data | G3-11, 68, 70 |
+| Authority re-loaded inside the unit (Phase 2) | G3-22 |
+
+Unit tests of `access-policy.ts`, the state machine and the rate resolution belong to the module engineer and are not gate tests.
+
+---
+
 ## 12. OPEN QUESTIONS
 
 "Owner" is a business choice. "PM" is technical. **The PM has ruled on the PM questions** (December 25, 2026): all as recommended, with OQ3-09 and OQ3-29 as written below. The owner's questions are open; a plain-English table of them closes this section.
