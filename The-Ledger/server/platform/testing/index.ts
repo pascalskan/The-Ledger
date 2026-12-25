@@ -24,6 +24,7 @@ export {
 } from "../config";
 export { createOwnerPool, createRuntimePool, RuntimeRoleError, type DbPool } from "../db/client";
 export { runMigrations, MIGRATIONS_FOLDER } from "../db/migrate";
+export { seedCompanies } from "./companies";
 export {
   adoptUnit,
   createUnitOfWorkRunner,

@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -15,6 +15,7 @@ import {
   type DbPool,
   type OwnerClientLike,
   type TestPools,
+  seedCompanies,
 } from "../testing";
 import { evaluateRoleCheck, ROLE_CHECK_SQL } from "./client";
 
@@ -557,10 +558,13 @@ describe("rebuildTestDatabase (4.6 lifecycle, RP-04)", () => {
 
   it("rebuilds: drops the data (triggers do not block the drop), then re-migrates", async () => {
     const inputs = (await import("../config")).readTestDatabaseInputs();
+    const company = randomUUID();
+    await seedCompanies(pools.owner, company);
     await pools.app.withClient((client) =>
       client.query(
         `INSERT INTO audit.audit_entries (company_id, entry_type, actor_role, source_object_type, source_object_id)
-         VALUES (gen_random_uuid(), 'rebuild_probe', 'system', 'probe', gen_random_uuid())`,
+         VALUES ($1, 'rebuild_probe', 'system', 'probe', gen_random_uuid())`,
+        [company],
       ),
     );
     const result = await pools.owner.withClient((client) => rebuildTestDatabase(inputs, client));

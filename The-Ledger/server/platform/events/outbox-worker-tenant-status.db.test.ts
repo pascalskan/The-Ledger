@@ -13,6 +13,7 @@ import {
   type Registries,
   type TestPools,
   type UnitOfWork,
+  seedCompanies,
 } from "../testing";
 import type { OutboxSettings } from "../config";
 import { tenantStatusPort, type TenantStatus } from "../registry/platform-ports";
@@ -97,6 +98,7 @@ const owner = (text: string, values: unknown[] = []) => pools.owner.withClient((
 
 async function company(status: TenantStatus | null): Promise<string> {
   const id = randomUUID();
+  await seedCompanies(pools.owner, id);
   if (status !== null) await setStatus(id, status);
   return id;
 }

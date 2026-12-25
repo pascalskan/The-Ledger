@@ -1,14 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createTestPools, type DbPool, type TestPools } from "../testing";
+import { createTestPools, seedCompanies, type DbPool, type TestPools } from "../testing";
 
 // A smoke test of the grants (spec 3.5) as ledger_app, ledger_worker and the owner. The
 // full attack matrix (G0-20 to G0-26, G0-45) is the test engineer's gate suite.
 
 let pools: TestPools;
-beforeAll(() => {
+beforeAll(async () => {
   pools = createTestPools();
+  await seedCompanies(pools.owner, company);
 });
 afterAll(async () => {
   await pools.end();
