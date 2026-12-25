@@ -115,7 +115,7 @@ The port is one object, so all three handlers arrive together. **Parts 5.2 to 5.
 
 | To | Obligation |
 |---|---|
-| Phase 9 | Run the check for usage never applied (§4.8) on a schedule and alert the operator (OQ5-20). Until then only the dead letter's `ERROR` line and a CEO opening the list show it |
+| Phase 9 | Run the check for usage never applied (§4.8) on a schedule and alert the operator (OQ5-20). Q5-09 needs a live CEO and covers one company, so Phase 9 needs its own system entry point, run per company. Until then only the dead letter's `ERROR` line and a CEO opening the list show it |
 | Phase 6 | Add the record functions it needs to `index.ts` (§4.12) |
 | Phase 7 | Tell a PM that a request was rejected (CORRECTION) |
 | D-07 | An invoiced `inclusion_status`: it is what makes a margin appear (§4.6) |
@@ -640,7 +640,7 @@ After Phases 3 and 4 (… job → … → 8 submission → 9 file) and before 4a
 | Two requests on one record | Record lock and pending key: one waits |
 | Approve / approve, approve / reject | Record lock: the second finds it decided |
 | Request / job closure | Job lock: a PM's request is refused after closure |
-| Export / correction | Record lock: the correction is in the export, or later than it and flagged |
+| Export / correction | Record lock. Approval first: the export holds the corrected value. Export first: an approval sent with `exported: false` is `409 RECORD_CHANGED`; approved again with `true`, the correction is flagged |
 | Export / export | The second waits, then finds them exported |
 | Export / approval of hours | No shared row: the new entry is in this export or the next |
 
@@ -683,7 +683,7 @@ No route, no second `lockAndConfirm` and no lock of their own: each runs in the 
 | UC5-02 | `expenseApproved` | the same | 1 or 2 headers, their rows; `ExpenseEntryCreated`, `InvoiceLineItemCreated` | 7 |
 | UC5-03 | `reportApproved` | the same; then one `priceUsage` call; `LOCATION_NOT_AVAILABLE` → `ApprovalRefused` with its `lineNos` | headers, rows; per usage record one audit entry and one event | 5 + those of `priceUsage` + **2 per line**, at most 100 lines (OQ5-19) |
 
-Each returns `{ recordType, recordId }[]`; `reportApproved` also returns `applied` (Phase 4 §4.7), from the values just frozen. On a repeat in the same transaction, the existing records and the same `applied`, built from them.
+Each returns `{ recordType, recordId }[]`; `reportApproved` also returns `applied` (Phase 4 §4.7), from the values just frozen. A repeat in the same transaction answers the existing records and the same `applied`: every price from the records; `locationName`, which no record stores, from a `priceUsage` call with the stored locations as overrides, its prices ignored. Phase 4 answers a repeated request before the port, so only a module test reaches this.
 
 ### 5.3 Commands
 
@@ -873,7 +873,7 @@ Tests live in `server/tests/gate/phase-5-financial/`. `backend-test-engineer` wr
 
 | ID | Attack | Expected |
 |---|---|---|
-| G5-13 | Approve a timesheet; then change the worker's rate, classification and override (inv 7, 23) | One entry with the frozen rate, the classification at approval, gross and UK work date; unchanged by the later changes |
+| G5-13 | End a shift; change the worker's rate, override and classification; approve the timesheet; change all three again (inv 7, 23) | One entry with the rate at shift end, the classification at approval, gross and UK work date; unchanged by the later changes |
 | G5-14 | Approve with billable time lowered; with none lowered | Amount and billable seconds as approved, reason kept |
 | G5-15 | Approve expenses: billable, not billable, in EUR, over £500 | One entry; a `pending_inclusion` line only for billable, same amount and currency |
 | G5-16 | Approve a report with two stock lines and two equipment lines after a price change since the visit, with one location override; then a report with no lines (inv 7) | Records at the price at approval and the chosen place; `applied` equals them; no entry, expense or invoice line; nothing |
@@ -908,7 +908,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | G5-33 | For each of the five record types: void; adjust; adjust again; void; adjust after the void (inv 2, 3, 5) | The request detail shows the resulting amount before approval; amounts by §3.1; statuses of §4.1; a chain of correction records, in the record's detail; the original rows byte-identical throughout |
 | G5-34 | Zero, negative or out-of-range values; billable above worked; a value of another type; a typed total on a timesheet; no change; adjustment after a void with no quantity; void of a voided record | `400 VALIDATION_ERROR`, `422 ALREADY_VOIDED` |
 | G5-35 | P1 approves or rejects; P1 requests on J2; P1 and C1 request on a closed and a cancelled job | `403`; `404`; `422 JOB_NOT_OPEN` for P1, accepted for C1 |
-| G5-36 | C1's own timesheet, expense and report records (approved by C2): C1 requests, approves, rejects; then C2 (C5-21) | `403 OWN_RECORD` each; C2 succeeds; a PM's request on C1's record waits |
+| G5-36 | C1's own timesheet, expense and report records (approved by C2): C1 requests, approves, rejects; then C2 (C5-21) | `403 OWN_RECORD` each; C2 succeeds; a PM's request on C1's record waits. P1 requesting on P1's own timesheet on J1: `403 OWN_RECORD` |
 | G5-37 | A second request while one waits; a stale `baseSequence`; approve after the invoice line was corrected since the request detail was read | `409 CORRECTION_PENDING`; `409 RECORD_CHANGED`, twice |
 | G5-38 | Resend request, approval, rejection; the request id with another value; approve a rejected one | `200`, nothing written; `409 ID_IN_USE`; `409 ALREADY_DECIDED` |
 | G5-39 | Correct a billable expense: void; adjust; with the line already corrected alone; with a line request pending; void then adjust | §4.7's table; `effect` says `left` where left; `409 CORRECTION_PENDING` |
@@ -925,7 +925,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 |---|---|---|
 | G5-46 | Entries before, inside and after the period, voided, adjusted, of an employee and a contractor, and one worker with both classes; export | All up to the end date, none voided or later; a row per worker and class; values at export |
 | G5-47 | Export nothing; a period ending tomorrow or before its start; resend; the same id with other dates; as PM | `409 NOTHING_TO_EXPORT`; `400`; `200`; `409 ID_IN_USE`; `403` |
-| G5-48 | **L:** two exports at once; export against a correction approval, both orders; against an approval of hours | Every entry exported at most once; the correction is in the export or flagged after it; no `500` |
+| G5-48 | **L:** two exports at once; export against a correction approval, both orders; against an approval of hours | Every entry exported at most once; no `500`. Approval first: the export holds the corrected value. Export first: `409 RECORD_CHANGED`, and after a second approval with `exported: true` the correction is flagged |
 | G5-49 | Shifts starting at 23:30 and 00:30 UK time, in winter and summer | The UK date of the start |
 | G5-50 | Entries with a waiting request: list, export, detail | Counted before and in the answer, marked per row; exported at present values |
 | G5-51 | After an export: void, adjust, reinstate; export again (C5-18) | No export row changes; `payroll_record_correction_required`; the corrections list shows exported pay, pay now and the difference; `correctionPending`; not re-exported |
@@ -944,7 +944,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 |---|---|
 | Drop the `decided_xact` check | G5-06 |
 | Drop any one `_matches_source` trigger | G5-07 |
-| Take the current rate at approval | G5-07, 13 |
+| Take the current rate at approval | G5-13 |
 | Read classification when the entry is shown | G5-13 |
 | Round half to even, or sum in binary floating point | G5-17, 29 |
 | Omit `consumeUsage` | G5-23 |
@@ -1034,7 +1034,8 @@ Each row is changed by the named job **before** the commit that would break it, 
 | Phase 4a: the test-owned module of its §9.1 | The correction subscriber: start-up refuses an unregistered type | It registers `VoidRecordCreated` and `AdjustmentRecordCreated` | T1 |
 | **Phase 4:** G4-35 (no provider: `503`), any row expecting `approvalAvailable: false`, and every app that builds the Review Centre with no provider of the effects port | The port is required by default: start-up refuses | They pass the factory option that leaves it optional | T0 |
 | Phase 4 approval rows with the fake port | None: the fake is the provider | — | — |
-| Phase 4a: G4a-47, 49 and other apps with a Review Centre and a fake or no effects port | The same | The same option | T0 |
+| Phase 4a: G4a-49 and any app with a Review Centre and **no** effects provider | The same: the refusal must still name only what the row is about | The same option | T0 |
+| Any app that **binds a fake** effects port (G4a-47 and the seam of 4a §9.1 included) | None: it keeps `true`; passing `false` would leave a provided port with no requirer | — | — |
 | Lists of every module's audit or event types (Phases 3 to 4a) | New types | Narrow to the own module | T0 |
 | **Phase 3 and earlier:** `migrate.db.test.ts` | `financial` must be declared | P, first | P |
 | G1-76 | Each new table needs the single-column `company_id` key | Custom SQL in the commit that creates it | M1 |
@@ -1102,7 +1103,7 @@ OQ5-11 to 18 are **decided** by the PM as recommended.
 | OQ5-17 | The database does not check an approver's role (§3.9) | Leave it to code, as Phase 4 does | A trigger would read Identity's tables from another module |
 | OQ5-18 | Schema `financial`, module `financial_normalization` | As Phase 4 OQ4-23 and 4a §4.6 name it | — |
 | OQ5-19 | Phase 0 writes one audit entry and one event per call. A report of 50 + 50 lines makes about 200 statements inside the approval (§5.2) | Accept for v1 | Bounded by the line limits; a batch form is a platform change with no other caller yet |
-| OQ5-20 | Who runs the check for usage never applied? (§4.8) | Phase 9 schedules it and alerts the operator | A dead letter is an operating fault; the worker role cannot read `financial`, so the schedule runs in the API's role |
+| OQ5-20 | Who runs the check for usage never applied? (§4.8) | Phase 9 schedules it, through its own system entry point run per company, and alerts the operator | A dead letter is an operating fault; the worker role cannot read `financial`, so the schedule runs in the API's role |
 
 ### The owner's questions in plain words
 
