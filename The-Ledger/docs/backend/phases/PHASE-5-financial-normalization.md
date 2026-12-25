@@ -229,6 +229,8 @@ Other differences that the gate test must name: the prototype also counts a non-
 
 A total of 0.00 is valid: a unit cost or rate may be 0. No check says `> 0` on a total.
 
+**A void is not a formula.** It sets the amount, the quantity and the worked time to 0 **before** any rule above is applied. A `per_use` total ignores minutes, so the formula alone would leave a voided record at its rate.
+
 ### 3.2 T5-1 `financial.records`: the header of every record
 
 | Column | Type | Null | Rules |
@@ -345,8 +347,8 @@ Names as Phase 4a §3.10 (`<table>_pkey`, `_company_id_fkey`, `_<column>_fkey`, 
 | `records_child_present` (deferred) | A commit of a record with no row of its kind |
 | `records_status_only` (before update) | Anything but `status`; a status that is not the kind of a correction record made **in this transaction** (`voided`, `adjusted`) |
 | `correction_requests_rules` | A change of content; any change but `pending → approved \| rejected` |
-| `correction_records_match_request` (before insert) | Its request was approved in this transaction, by `approved_by` at `approved_at`; `record_id`, `kind`, job and currency match the request and the record; `sequence` is the next, and `base_sequence + 1` on the request's own record; `previous_amount` is the current amount; the corrected values are the request's, or the current ones where it states none (a void: all 0, unit value unchanged), and `corrected_amount` is §3.1's formula of them. A caused row instead: its record is the invoice line whose `source_record_id` is the request's record, its cause is that request's row, and its amount is that row's |
-| `correction_requests_applied` (deferred) | A commit of an approved request with no correction record for its own record |
+| `correction_records_match_request` (before insert) | Its request was approved in this transaction, by `approved_by` at `approved_at`; `record_id`, `kind`, job and currency match the request and the record; `sequence` is the next, and `base_sequence + 1` on the request's own record; `previous_amount` is the current amount; **a void:** amount, quantity and worked time are 0 and the unit value unchanged, with no formula; **an adjustment:** the corrected values are the request's, or the current ones where it states none, and `corrected_amount` is §3.1's formula of them (`per_use`: the rate, whatever the minutes). A caused row instead: its record is the invoice line whose `source_record_id` is the request's record, its cause is that request's row, and its kind and amount are that row's. A row for a line from its own request: `corrected_amount` is not above the entry's current amount |
+| `correction_requests_applied` (deferred) | A commit of an approved request with no correction record for its own record; a commit that leaves an invoice line's current amount above its expense entry's (`INV5-07`) |
 
 **What each source trigger catches.** Grants, keys and the header trigger accept any value inside a genuine approval. These repeat the code on purpose; each catches a real mistake that nothing else in the database would:
 
@@ -493,7 +495,7 @@ A billable expense is a cost and, by the same amount, a recharge. A voided recor
 | Equipment usage | minutes and/or cost rate | minutes ≥ 1; rate ≥ 0 |
 | Expense entry, invoice line | amount | ≥ 0.01, as an expense |
 
-Values not stated stay. **After a void,** an adjustment must state the quantity (for a timesheet, both times) or the amount; only unit values stay. The limits are those of the source column, or own where it has none. A request that changes nothing is `400`. Zero is reached by a **void**, never by an adjustment. No amount is ever below 0; a delta may be. Wrong currency, category or date: void, and send the expense again.
+Values not stated stay. **Equipment on a `per_use` rate:** the amount is the rate, once, whatever the minutes; the minutes say only how long the asset was used (asset history, hours). Changing them alone is a correction of 0.00. A void gives 0.00 and 0 minutes; to reinstate it, the adjustment states minutes of 1 or more, and the amount is the rate again (a new one if stated). **After a void,** an adjustment must state the quantity (for a timesheet, both times) or the amount; only unit values stay. The limits are those of the source column, or own where it has none. A request that changes nothing is `400`. Zero is reached by a **void**, never by an adjustment. No amount is ever below 0; a delta may be. Wrong currency, category or date: void, and send the expense again.
 
 **Decide** (CEO). A request's content never changes and its record cannot move while it waits. Two things shown with it can: whether the entry has been **exported** since, and the **invoice line's** correction count, which decides the cascade below. So approval names both (`exported`, `lineSequence`) and answers `409 RECORD_CHANGED` if either differs. Approval, one unit, in this order: lock; check the record's correction count equals `base_sequence` and the two shown facts, else `409 RECORD_CHANGED`; mark the request `approved` (the trigger sets `decided_xact`); insert the correction record or records; set the record's status; audit and events. The CEO is shown the current and resulting amounts. Rejection records the note and changes nothing. A CEO's own request is approved by a second command, by the same person.
 
@@ -501,14 +503,18 @@ Values not stated stay. **After a void,** an adjustment must state the quantity 
 
 **Two requests at once.** The pending key lets one wait per record; the other is `409 CORRECTION_PENDING`. A PM cannot withdraw a request (no source); the CEO rejects it.
 
-**A billable expense and its line** (own, OQ5-09). Approving a correction of the expense entry also writes one for its invoice line, in the same unit, shown beforehand:
+**A billable expense and its line** (own, OQ5-09). One invariant: **a line's current amount is never above its expense entry's current amount** (`INV5-07`). Approving a correction of the expense entry therefore also writes one for its invoice line where needed, in the same unit, shown beforehand. A line has **its own correction** once a request made on the line itself has been approved; a rejected request changed nothing and does not count.
 
-| Expense correction | Line |
-|---|---|
-| Void | Voided, if not already |
-| Adjustment | Set to the new amount **if** the line has no correction, or its latest was caused by the entry's; otherwise left (someone corrected it alone), and the answer says so |
+| Expense entry | Line | `effect` |
+|---|---|---|
+| Voided | Voided | `voided`; `left` if already voided |
+| Adjusted; the line has no correction of its own | Set to the new amount, reinstating it after a void | `set` |
+| Adjusted; the line has one, and is above the new amount | Lowered to the new amount | `lowered` |
+| Adjusted; the line has one, and is not above it | Left | `left` |
 
-If the line has its own pending request, the approval is `409 CORRECTION_PENDING`. A line may be corrected alone (for example voided: not to be recharged after all).
+So after "line to 80, expense voided, expense back to 100" the line stays 0 and the answer says `left`: the CEO sets it on purpose. No row is written where the line's amount would not change.
+
+A line may be corrected alone (for example voided: not to be recharged after all), but **never above its entry's current amount**, so not at all upwards while the entry is voided: `422 ABOVE_EXPENSE`, at the request and again at approval. If the line has its own pending request, the entry's approval is `409 CORRECTION_PENDING` (`effect` `blocked`).
 
 **Closed and cancelled jobs** accept corrections from the CEO (JOB_DOMAIN). The job's totals change.
 
@@ -614,6 +620,7 @@ Timesheet and expense entries and invoice lines are traced by Phase 4's approval
 | `INV5-04` An entry is exported once | `payroll_record_entries` primary key |
 | `INV5-05` One pending correction per record | partial unique key |
 | `INV5-06` Workers and clients get no value | §4.4 |
+| `INV5-07` A line is never above its expense entry | Code, reading the entry under the line's lock; `correction_records_match_request`, `correction_requests_applied` |
 
 Invariant 24: every query is tenant-scoped, every key includes `company_id`.
 
@@ -689,8 +696,8 @@ Each returns `{ recordType, recordId }[]`; `reportApproved` also returns `applie
 
 | ID | Use case | Who | Checks, in order | Writes | Statements (about) |
 |---|---|---|---|---|---|
-| UC5-04 | RequestCorrection | CEO, PM | scope (PM: manages the job, else `404`); not the actor's own money (`403 OWN_RECORD`); repeat by `requestId` (`409 ID_IN_USE`); PM: job not `closed` or `cancelled` (`422 JOB_NOT_OPEN`); no pending request (`409 CORRECTION_PENDING`); `baseSequence` current (`409 RECORD_CHANGED`); void of a voided record (`422 ALREADY_VOIDED`); values fit the record type, within §4.7's limits, complete after a void, and change something (`400`) | request (`ON CONFLICT DO NOTHING`; nothing inserted and no row by this id: `409 CORRECTION_PENDING`) | 10 |
-| UC5-05 | ApproveCorrection | **CEO** | request exists; `approved`: answer; `rejected` (`409 ALREADY_DECIDED`); `OWN_RECORD`; sequence, `exported` and `lineSequence` as shown (`409 RECORD_CHANGED`); the invoice line has no pending request of its own (`409 CORRECTION_PENDING`) | request decided; correction record(s) in one insert; status; audit; events | 18 |
+| UC5-04 | RequestCorrection | CEO, PM | scope (PM: manages the job, else `404`); not the actor's own money (`403 OWN_RECORD`); repeat by `requestId` (`409 ID_IN_USE`); PM: job not `closed` or `cancelled` (`422 JOB_NOT_OPEN`); no pending request (`409 CORRECTION_PENDING`); `baseSequence` current (`409 RECORD_CHANGED`); void of a voided record (`422 ALREADY_VOIDED`); a line's amount not above its entry's (`422 ABOVE_EXPENSE`); values fit the record type, within §4.7's limits, complete after a void, and change something (`400`) | request (`ON CONFLICT DO NOTHING`; nothing inserted and no row by this id: `409 CORRECTION_PENDING`) | 10 |
+| UC5-05 | ApproveCorrection | **CEO** | request exists; `approved`: answer; `rejected` (`409 ALREADY_DECIDED`); `OWN_RECORD`; sequence, `exported` and `lineSequence` as shown (`409 RECORD_CHANGED`); the invoice line has no pending request of its own (`409 CORRECTION_PENDING`); approving a line's request, its amount not above its entry's (`422 ABOVE_EXPENSE`) | request decided; correction record, then, in a **second insert**, the caused one; status; audit; events. Nothing relies on the order of rows within an insert | 19 |
 | UC5-06 | RejectCorrection | **CEO** | request exists; `rejected`: answer; `approved` (`409 ALREADY_DECIDED`); `OWN_RECORD` | request; audit; event | 8 |
 | UC5-07 | ExportPayroll | **CEO** | end ≥ start and not after today in `Europe/London` (`400`); repeat by `exportId` (`409 ID_IN_USE`); something to take (`409 NOTHING_TO_EXPORT`) | export, its rows and entries, multi-row, in chunks of 1,000; one audit entry | 8 + 1 per further 1,000 entries |
 | UC5-08 | DownloadPayrollFile | **CEO** | export exists | one audit entry; the file is sent **after** the commit | 6 |
@@ -763,7 +770,7 @@ A PM filtering by a job they do not manage gets `404`.
 | `CorrectionView` | `correctionId, requestId, sequence, kind, previousAmount, correctedAmount, delta, correctedQuantity, correctedUnitValue, correctedWorkedSeconds, reason, approvedBy: PersonRef, approvedAt, causedByCorrectionId` |
 | Record detail | `RecordView` plus `corrections[]`, `requests[]` |
 | `RequestView` | `requestId, recordId, recordType, jobId, kind, reason, values, baseSequence, requestedBy: PersonRef, requestedAt, status, decidedBy, decidedAt, decisionNote` |
-| Request detail | `RequestView` plus `record: RecordView`, `resultingAmount`, `line: {recordId, sequence, currentAmount, effect}` or `null` (`effect`: `voided`, `set`, `left`, `blocked`), `canDecide`; **CEO:** `exported` |
+| Request detail | `RequestView` plus `record: RecordView`, `resultingAmount`, `line: {recordId, sequence, currentAmount, effect}` or `null` (`effect`: `voided`, `set`, `lowered`, `left`, `blocked`), `canDecide`; **CEO:** `exported` |
 | Totals | `jobId, currency: "GBP", labourCost, expenseCost, materialsCost, equipmentCost, totalCost, rechargedExpenses, notYetInvoiced, margin, marginPercent, marginUnavailableReason, otherCurrencies[{currency, expenseCost, rechargedExpenses}], pendingCorrections` |
 | Not yet exported | `entryCount, grossValue, pendingCorrections, items[{recordId, worker: PersonRef, classification, jobId, jobTitle, workDate, workedSeconds, billableSeconds, grossValue, requestWaiting}], nextCursor`. The three totals are over the whole selection |
 | `ExportView` | `exportId, periodStart, periodEnd, createdBy: PersonRef, createdAt, entryCount, grossValue, pendingCorrections` |
@@ -789,6 +796,7 @@ Commands answer: request and reject `RequestView`; approve the request detail wi
 | `CORRECTION_PENDING`, `RECORD_CHANGED`, `ALREADY_DECIDED` | 409 | UC5-04 to 06 |
 | `NOTHING_TO_EXPORT` | 409 | UC5-07 |
 | `JOB_NOT_OPEN`, `ALREADY_VOIDED` | 422 | UC5-04 |
+| `ABOVE_EXPENSE` | 422 | UC5-04, 05 (§4.7) |
 | `LOCATION_NOT_AVAILABLE` | 422 | UC5-03, answered by Phase 4's approve route |
 
 A database refusal of §3.9 that slips through is `500`.
@@ -865,7 +873,7 @@ Tests live in `server/tests/gate/phase-5-financial/`. `backend-test-engineer` wr
 | G5-07 | As app, in one transaction that approves the submission, the five wrong inserts of §3.9's source table, and each other column its trigger compares | The named `_matches_source` trigger; the right values insert |
 | G5-08 | A header with no row of its kind, committed | `records_child_present` |
 | G5-09 | A row in A naming B's job, submission, user, item, location, asset, record or export (inv 24) | Foreign key, by name |
-| G5-10 | Inside and outside a request's approval: a correction record with no approved request, another kind, job, currency, sequence, previous amount or value, or wrong arithmetic; a caused row for another line or amount; approve a request and commit with no record (inv 3, 4) | `correction_records_match_request`; `correction_requests_applied` |
+| G5-10 | Inside and outside a request's approval: a correction record with no approved request, another kind, job, currency, sequence, previous amount or value, or wrong arithmetic (a void of a `per_use` record left at its rate included); a caused row for another line or amount; a line above its entry, by its own correction or by an entry corrected with no caused row; approve a request and commit with no record (inv 3, 4) | `correction_records_match_request`; `correction_requests_applied` |
 | G5-11 | As owner put one entry in two exports; two pending requests on one record | `payroll_record_entries_pkey`; the partial unique key |
 | G5-12 | List the functions of `financial` | No `EXECUTE` for `PUBLIC`; invoker's rights; fixed `search_path` |
 
@@ -905,13 +913,13 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 
 | ID | Attack | Expected |
 |---|---|---|
-| G5-33 | For each of the five record types: void; adjust; adjust again; void; adjust after the void (inv 2, 3, 5) | The request detail shows the resulting amount before approval; amounts by §3.1; statuses of §4.1; a chain of correction records, in the record's detail; the original rows byte-identical throughout |
+| G5-33 | For each of the five record types, equipment **on a `per_hour` rate and, separately, on a `per_use` rate**: void; adjust; adjust again; void; adjust after the void (inv 2, 3, 5). A `per_use` record voided, then reinstated by minutes alone; its minutes changed alone | The request detail shows the resulting amount before approval; amounts by §3.1; statuses of §4.1; a chain of correction records, in the record's detail; the original rows byte-identical throughout. A voided `per_use` record is 0.00 and 0 minutes; reinstated, it is the rate; a change of minutes is 0.00 |
 | G5-34 | Zero, negative or out-of-range values; billable above worked; a value of another type; a typed total on a timesheet; no change; adjustment after a void with no quantity; void of a voided record | `400 VALIDATION_ERROR`, `422 ALREADY_VOIDED` |
 | G5-35 | P1 approves or rejects; P1 requests on J2; P1 and C1 request on a closed and a cancelled job | `403`; `404`; `422 JOB_NOT_OPEN` for P1, accepted for C1 |
 | G5-36 | C1's own timesheet, expense and report records (approved by C2): C1 requests, approves, rejects; then C2 (C5-21) | `403 OWN_RECORD` each; C2 succeeds; a PM's request on C1's record waits. P1 requesting on P1's own timesheet on J1: `403 OWN_RECORD` |
 | G5-37 | A second request while one waits; a stale `baseSequence`; approve after the invoice line was corrected since the request detail was read | `409 CORRECTION_PENDING`; `409 RECORD_CHANGED`, twice |
 | G5-38 | Resend request, approval, rejection; the request id with another value; approve a rejected one | `200`, nothing written; `409 ID_IN_USE`; `409 ALREADY_DECIDED` |
-| G5-39 | Correct a billable expense: void; adjust; with the line already corrected alone; with a line request pending; void then adjust | §4.7's table; `effect` says `left` where left; `409 CORRECTION_PENDING` |
+| G5-39 | Correct a billable expense: void; adjust; void then adjust. With the line first lowered alone to 80: the entry to 90, then to 70; void then back to 100. A line request above the entry, and on a voided entry. A rejected line request, then adjust the entry. With a line request pending (inv `INV5-07`) | §4.7's table: `set`; `left`, `lowered`; the line 0 and `left`; `422 ABOVE_EXPENSE`; `set`; `409 CORRECTION_PENDING`. No state has the line above the entry |
 | G5-40 | **L:** two requests; approve against approve and against reject; a PM's request against job closure; an entry's approval against a new request on its line | One wins, the other a §6.4 code; never `500` or a deadlock |
 | G5-41 | Make the audit append, an event write and the second correction record of a cascade fail | Nothing changed, the request still pending |
 | G5-42 | **Table of corrections:** audit and events of request, approval, rejection, for a quantity change, a cost-only change and a timesheet | §7 and §8; `stock` set only for a changed stock quantity, signed; no reason or amount in an event |
@@ -954,6 +962,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | Drop the `OWN_RECORD` check | G5-36 |
 | Skip the `baseSequence` or `lineSequence` check | G5-37 |
 | Cascade always sets the line | G5-39 |
+| Apply the formula to a void | G5-33 |
 | Negate the payload's quantity | G4a-73 |
 | Export only entries inside the period | G5-46 |
 | Export without the record locks | G5-48 |
@@ -966,7 +975,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | Requirement | Rows |
 |---|---|
 | Roadmap gate 1 (invariants 1 to 7, 23); gate 2; gate 3; gate 4 | 06 (1, 6), 04 (2, 3), 35 (4), 44 (5), 16 (7), 13 (23); 02, 06; 30; 26 |
-| `INV5-01` to `06` | 19, 20; 07; 34, 05; 11, 48; 11, 40; 26 |
+| `INV5-01` to `07` | 19, 20; 07; 34, 05; 11, 48; 11, 40; 26; 10, 39 |
 | Use cases 01–03; 04; 05, 06; 07; 08 | 13–20; 33–37; 33, 35, 38; 46–48; 54–57 |
 | Every trigger by behaviour | 03, 04, 06, 07, 08, 10 |
 | Audit and events of every command | 24, 42, 51, 56, 59 |
@@ -1085,7 +1094,7 @@ M2 turns the default of Phase 4's option `requireApprovalEffects` to `true`. "Th
 | OQ5-06 | Approved on the wrong job | Void, then enter again on the right job; no "move" button | A move correction: a new correction kind and a record made without its own submission |
 | OQ5-07 | Payroll periods and hours approved late (C5-08) | The CEO chooses the dates; an export takes everything not yet exported up to the end date | Only hours dated inside the period: late hours need their old period exported again, by hand |
 | OQ5-08 | A direct money adjustment with no submission (C5-09) | Not built | A new domain definition: who, why, on which job |
-| OQ5-09 | A corrected billable expense and its client recharge | The recharge follows it | Each corrected separately: the two can disagree unnoticed |
+| OQ5-09 | A corrected billable expense and its client recharge | The recharge follows it, and is never above the expense. A recharge you corrected yourself is only ever lowered to fit | Each corrected separately: the two can disagree unnoticed |
 | OQ5-10 | May corrected worked time exceed the recorded shift? | Yes, CEO only, with a reason; billable never above worked | Cap at the recorded shift: an under-recorded shift cannot be put right here |
 
 ### For the PM
@@ -1117,7 +1126,7 @@ OQ5-11 to 18 are **decided** by the PM as recommended.
 | **6.** Hours or a cost were approved on the wrong job. (OQ5-06) | **Cancel the record, then enter it again on the right job and approve it.** If the right job is already closed, it cannot be entered; you settle pay outside the system. If the wrong one was already in a pay file, the hours will be in two files: take them off in your payroll system. | A "move to another job" button: easier, but a new kind of correction to design and test |
 | **7.** Some hours are approved after you have already run pay for that week. (OQ5-07) | **They appear in your next pay file, with the date they were worked.** No approved hours are left out by accident. You choose the dates each time you run it. | Keep each period separate: you must remember to run old periods again |
 | **8.** Do you want to add or take money on a job without any worker's submission? (OQ5-08) | **Not now.** Everything financial starts with something a person sent and another approved. | We design it: another thing only you could approve, and a way round that rule |
-| **9.** You correct an expense that is to be charged to the client. (OQ5-09) | **The client charge changes with it,** so you never charge for a cost you cancelled. | Change each by hand: they can drift apart without anyone seeing |
+| **9.** You correct an expense that is to be charged to the client. (OQ5-09) | **The client charge changes with it, and is never more than the expense,** so you never charge for a cost you cancelled. If you had changed the charge yourself, we only lower it when the expense drops below it; raising it again is your decision. | Change each by hand: they can drift apart without anyone seeing |
 | **10.** A shift was recorded too short and already approved. May you pay the extra? (OQ5-10) | **Yes, with a written reason.** | No: the pay figure stays short and you settle it outside |
 
 Notes for you; nothing to decide:
