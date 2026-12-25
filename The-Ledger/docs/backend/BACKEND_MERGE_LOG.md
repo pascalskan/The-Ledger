@@ -175,6 +175,10 @@ Commits checked
 | # | SHA | Message | PM verdict | Notes |
 |---|---|---|---|---|
 | 1 | 901cfe6 | platform: migration test allows module migrations | Accepted (round 1) | PM ran it with the real tenant migrations: green. Round 2: compare the whole journal, and name the test that catches an unexpected trigger in each schema |
+| 2 | 4023351 | platform: migration test compares the whole journal | Accepted (round 2) | Also checks that journal times only rise, because Drizzle silently skips a migration dated before the last one applied. PM ran it with the tenant migrations: db 337 + 1 skipped. Round 3: cover drizzle's own table again and explain stray objects in public |
+
+For job C and every later migration: a migration generated on a branch must have a later journal time than the ones merged before it, or an existing database skips it.
+Later platform job (changes Phase 0 §3.5): the role self-check should refuse a runtime role that owns any non-system schema; today it looks at audit and intelligence only.
 
 ### phase-1-gate — backend-test-engineer — Open
 
