@@ -236,6 +236,55 @@ describe('G1-05 the constraints hold against direct SQL by the owner', () => {
     allowed(await asOwner(h, config(id, column, value)), `${column} = ${value}`);
   });
 
+  // UPDATEs. BEFORE triggers (3.6) run before CHECKs, so an update reaches a CHECK only if the trigger lets it pass.
+  // There is no such case, and so no test, for:
+  //   companies_name_check, companies_status_check, companies_lifecycle_version_check: the trigger refuses first
+  //     (a changed name, a status that is not one of the four transitions, a version other than +1);
+  //   companies_terminated_at_check in the other direction (terminated_at set on a non-terminal state): the same;
+  //   configurations_default_currency_check: the column is immutable;
+  //   tenant.subscriptions: it has no CHECK.
+  const planUpdates: Array<[string, string, string]> = [
+    ['name', "''", 'plans_name_check'],
+    ['code', "'Standard'", 'plans_code_check'],
+    ['feature_flags', "'[]'", 'plans_feature_flags_check'],
+    ['limits', "'[]'", 'plans_limits_check'],
+  ];
+
+  it.each(planUpdates)('G1-05: UPDATE plans SET %s = %s is refused (23514)', async (column, value, constraint) => {
+    const set = (v: string): string => `UPDATE tenant.plans SET ${column} = ${v} WHERE code = 'standard'`;
+    allowed(await asOwner(h, set(column)), 'the same update leaving the value as it is (control)');
+    const outcome = await asOwner(h, set(value));
+    refused(outcome, '23514', set(value));
+    expect(outcome.constraint).toBe(constraint);
+  });
+
+  const configUpdates: Array<[string, string]> = [
+    ['legal_name', "' padded '"],
+    ['address', "''"],
+    ['contact_email', "'a@b'"],
+    ['contact_phone', "'07x'"],
+    ['website', "'ftp://x'"],
+  ];
+
+  it.each(configUpdates)('G1-05: UPDATE configurations SET %s = %s on an active company is refused (23514)', async (column, value) => {
+    const id = await freshCompany(h);
+    const set = (v: string): string => `UPDATE tenant.configurations SET ${column} = ${v} WHERE company_id = '${id}'`;
+    allowed(await asOwner(h, set(column === 'legal_name' ? "'Fine'" : 'NULL')), 'a legal update (control)');
+    const outcome = await asOwner(h, set(value));
+    refused(outcome, '23514', set(value));
+    expect(outcome.constraint).toBe(`configurations_${column}_check`);
+  });
+
+  it('G1-05: UPDATE companies terminating a company without terminated_at is refused (23514)', async () => {
+    const id = await freshCompany(h);
+    const terminate = (terminatedAt: string): string =>
+      `UPDATE tenant.companies SET status = 'terminated', lifecycle_version = lifecycle_version + 1, status_changed_at = clock_timestamp()${terminatedAt} WHERE company_id = '${id}'`;
+    allowed(await asOwner(h, terminate(', terminated_at = clock_timestamp()')), 'the legal termination (control)');
+    const outcome = await asOwner(h, terminate(''));
+    refused(outcome, '23514', 'terminate without terminated_at');
+    expect(outcome.constraint).toBe('companies_terminated_at_check');
+  });
+
   it('G1-05: a second subscription for one company is 23505, a configuration for no company is 23503', async () => {
     const id = await freshCompany(h);
     const second = await asOwner(h, `INSERT INTO tenant.subscriptions (company_id, plan_id) SELECT $1::uuid, plan_id FROM tenant.plans WHERE code = 'standard'`, [id]);
