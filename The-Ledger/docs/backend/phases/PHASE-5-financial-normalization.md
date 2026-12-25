@@ -126,7 +126,7 @@ The port is one object, so all three handlers arrive together. **Parts 5.2 to 5.
 |---|---|---|
 | OQ3-01 | A PM acts on own jobs | §4.3's PM rows follow |
 | OQ3-03, OQ4-02 | A PM sees rate and value on timesheets of own jobs | PM views of labour lose money, and the job's labour total is CEO only |
-| OQ3-27 | Rates, and so payroll, are GBP | §3 currency checks and §4.6 change |
+| OQ3-27 | Rates, and so payroll, are GBP | §3 currency checks (payroll's in §3.6), §4.6 and §4.9 change |
 | OQ4-01 | A PM who made the hours or price does not decide them | Nothing here changes: only the CEO approves a correction |
 | OQ4-11 | Other currencies are accepted, CEO only | If refused, §4.6's other-currency totals are empty |
 | OQ4a-01 | A PM sees unit costs and equipment rates | PM views of usage records lose them |
@@ -520,7 +520,7 @@ Values not stated stay. **Equipment on a `per_use` rate:** the amount is the rat
 
 So after "line to 80, expense voided, expense back to 100" the line stays 0 and the answer says `left`: the CEO sets it on purpose. No row is written where the line's amount would not change.
 
-A line may be corrected alone (for example voided: not to be recharged after all), but **never above its entry's current amount**, so not at all upwards while the entry is voided: `422 ABOVE_EXPENSE`, at the request and again at approval. If the line has its own pending request, the entry's approval is `409 CORRECTION_PENDING` (`effect` `blocked`).
+A line may be corrected alone (for example voided: not to be recharged after all), but **never above its entry's current amount**, so not at all upwards while the entry is voided: `422 ABOVE_EXPENSE`, at the request and again at approval. The check at approval is a second barrier: while a line's request waits its entry cannot be corrected, so no sequence of routes reaches it. G5-10 proves the rule at the database. If the line has its own pending request, the entry's approval is `409 CORRECTION_PENDING` (`effect` `blocked`).
 
 **Closed and cancelled jobs** accept corrections from the CEO (JOB_DOMAIN). The job's totals change.
 
@@ -541,19 +541,7 @@ Part 5.2 sets `consumeUsage` in the real registry.
 
 **What a correction does to the count** (OQ5-05). **The count follows the recorded quantity.** An adjustment from 10 to 8 puts 2 back; from 8 to 10 takes 2 more; a void puts the whole current quantity back; an adjustment after a void takes it again. A change of unit cost moves nothing. If goods really were used (wrong job) a void still puts them back, and the CEO writes them off.
 
-**Specified in Phase 4a §4.16, built in part 5.4** (its §11.4):
-
-| Addition | Detail |
-|---|---|
-| Movement kind `correction` | `quantity` not 0, either sign. `job_id`, `worker_id`, `submission_id` set; `recorded_by`, `note`, `source_mutation_id`, `transfer_id` null |
-| Column `source_correction_id` | Set exactly for `correction`; unique per company; key to `correction_records` (added here) |
-| Checks | `_kind_check`, `_sign_check`, `_usage_check` widened |
-| Grant | `ledger_worker` inserts the column too; `ledger_app` does not |
-| Subscriber `inventory.applyStockCorrection` | On `VoidRecordCreated` and `AdjustmentRecordCreated`; same switch and `tenantStatusPolicy: 'any'`; `ON CONFLICT DO NOTHING`, differing content throws; no business refusal |
-| `findUnappliedUsage` | Also takes `corrections` with stock, and returns their ids |
-| "Made by people" filter and index | `recorded_by IS NOT NULL`, not `kind <> 'usage'` |
-| PM masking (§4.11 there) | Covers correction movements as usage movements |
-| Gate 2 and `INV4a-02` | Name the fifth way (C5-22) |
+**The movement, its subscriber `inventory.applyStockCorrection`, checks and grant are specified in Phase 4a §4.16 and built in part 5.4** (its §11.4); they are not repeated here. This phase owns the two events' payload and `correction_records`, to which the movement's `source_correction_id` has its key.
 
 Payload of the two events: `correctionId, recordId, recordType, jobId, workerId, submissionId, stock`, where `stock` is null unless a quantity changed, else `{ stockItemId, locationId, quantity }` with `quantity` the **signed change to the count**: previous minus corrected, to the original location, active or not. A quantity is not money.
 
@@ -579,7 +567,7 @@ When `stock` is null the subscriber does nothing. Events have no order: a correc
 
 **Billable and worked hours.** Pay is on **billable** hours (TIMESHEET `gross_value`), so a reviewer who lowers them lowers the pay figure. The file shows both (OQ5-03). No overtime, rate tiers, tax or deductions.
 
-**Names and titles** for the file are read in chunks of 200 ids: `getJobContexts` refuses more (Phase 3 §4.9). `getDisplayNames` states no limit and is read the same way. A page of any list holds at most 200 rows, so one chunk serves it.
+**Names and titles** for the file are read in chunks of 200 ids: `getJobContexts` refuses more (Phase 3 §4.9). `getDisplayNames` states no limit and is read the same way. A page of any list holds at most 200 rows, so at most 200 jobs; it may name more than 200 people (a record row names a worker and an approver), and those are read in chunks too.
 
 **The file.** One per class: UTF-8, comma, one header, one row per payroll record, no total row (own: it breaks imports).
 
@@ -645,7 +633,7 @@ After Phases 3 and 4 (… job → … → 8 submission → 9 file) and before 4a
 | Path | Locks after the acting user |
 |---|---|
 | Approval handlers | none of their own: inserts only; classification is read without a lock (worker profile is level 5) |
-| Request | job `S`, record `NKU` |
+| Request | job `S`, record `NKU`; for a request on an invoice line, the line **and its expense entry**, ascending, since `ABOVE_EXPENSE` reads the entry's amount |
 | Approve a correction | job `S`, record `NKU` (entry and line together, ascending), request `NKU` |
 | Reject a correction | job `S`, record `NKU`, request `NKU` |
 | Export | the entries' records `NKU`, ascending; then, in a new statement, **every condition again** (not exported, not `voided`, `work_date ≤ periodEnd`) with their current values; none left is `409 NOTHING_TO_EXPORT` |
@@ -736,7 +724,7 @@ One unit, no lock, no write. A PM's scope is `listManagedJobIds`.
 | Q5-08 | Corrections after export, by worker (§4.9) | **CEO** | 3 |
 | Q5-09 | Usage and stock corrections never applied (§4.8) | **CEO** | 3 + `findUnappliedUsage`'s |
 
-No statement count grows with the number of rows in a page; names and job titles are read once per page.
+No statement count grows with the number of rows in a page; job titles are read once per page, names once per 200 distinct people.
 
 ---
 
@@ -986,7 +974,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | Roadmap gate 1 (invariants 1 to 7, 23); gate 2; gate 3; gate 4 | 06 (1, 6), 04 (2, 3), 35 (4), 44 (5), 16 (7), 13 (23); 02, 06; 30; 26 |
 | `INV5-01` to `07` | 19, 20; 07; 34, 05; 11, 48; 11, 40; 26; 10, 39 |
 | Use cases 01–03; 04; 05, 06; 07; 08 | 13–20; 33–37; 33, 35, 38; 46–48; 54–57 |
-| Every trigger by behaviour | 03, 04, 06, 07, 08, 10 |
+| Every trigger by behaviour | 03, 04, 06, 07, 08, 10, 11 |
 | Audit and events of every command | 24, 42, 51, 56, 59 |
 | Company isolation in every list | 28, 58; G4a-78 |
 
@@ -1108,7 +1096,7 @@ M2 turns the default of Phase 4's option `requireApprovalEffects` to `true`. "Th
 
 ### For the PM
 
-OQ5-11 to 18 are **decided** by the PM as recommended.
+OQ5-11 to 20 are **decided** by the PM as recommended.
 
 | ID | Question | Recommendation | Reason |
 |---|---|---|---|
