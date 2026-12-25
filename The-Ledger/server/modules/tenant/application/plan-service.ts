@@ -27,7 +27,7 @@ export interface ChangePlanResult {
   readonly planCode: string;
 }
 
-export interface PlanDependencies {
+interface PlanDependencies {
   readonly logger: Logger;
   readonly repository: TenantRepository<UnitOfWork>;
 }

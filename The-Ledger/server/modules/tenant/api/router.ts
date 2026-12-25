@@ -22,7 +22,7 @@ import { nothingToChange, parseConfigurationPatch } from "./configuration-schema
 // `/api/v1/tenant` (Phase 1 spec §6): the signed-in CEO's own company configuration and nothing
 // else. No route takes a company: it is the token's.
 
-export interface ConfigurationUseCases {
+interface ConfigurationUseCases {
   readonly get: (uow: UnitOfWork) => Promise<ConfigurationView>;
   readonly update: (uow: UnitOfWork, input: UpdateConfigurationInput) => Promise<UpdateConfigurationResult>;
 }

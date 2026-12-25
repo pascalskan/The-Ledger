@@ -228,6 +228,15 @@ describe("what a unit remembers", () => {
     expect(after.plan.code).toBe(next.code);
   });
 
+  it.each([getTenantContext, getPlan])("is not answered from once the unit has closed (%o)", async (query) => {
+    const { id } = await company();
+    const closed = await inUnit(id, async (uow) => {
+      await query(uow);
+      return uow;
+    });
+    await expect(query(closed)).rejects.toMatchObject({ name: "UnitOfWorkClosedError" });
+  });
+
   it("does not include a failed read", async () => {
     const id = randomUUID();
     const { planId } = await newPlan("Late", 1);

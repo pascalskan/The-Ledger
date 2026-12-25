@@ -36,7 +36,7 @@ export interface UpdateConfigurationResult {
   readonly configuration: ConfigurationView;
 }
 
-export interface ConfigurationDependencies {
+interface ConfigurationDependencies {
   readonly repository: TenantRepository<UnitOfWork>;
 }
 

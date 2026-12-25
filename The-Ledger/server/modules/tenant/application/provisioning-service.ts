@@ -50,7 +50,7 @@ export function readProvisionValues(input: ProvisionValuesInput, demoFlag?: unkn
   return { name, legalName: new LegalName(name.value), planCode, defaultCurrency, isDemo, operator };
 }
 
-export interface ProvisioningDependencies {
+interface ProvisioningDependencies {
   readonly logger: Logger;
   readonly repository: TenantRepository<UnitOfWork>;
 }

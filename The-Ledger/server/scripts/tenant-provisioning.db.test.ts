@@ -239,6 +239,8 @@ async function withFault<T>(write: string, work: () => Promise<T>): Promise<T> {
 }
 
 const ORDER = FAULTS.map(([name]) => name);
+/** What a unit ends with when a failed write was swallowed inside it. */
+const REFUSED_WRITE = { audit: "AuditWriteFailedError", event: "OutboxWriteFailedError" } as const;
 
 describe("G1-14: a partial tenant never exists", () => {
   it.each(ORDER)("leaves nothing when the %s insert fails", async (write) => {
@@ -264,7 +266,7 @@ describe("G1-14: a partial tenant never exists", () => {
       await admin.provisionTenant(uow, input()).catch(() => undefined);
       return "carried on";
     });
-    await expect(withFault(write, () => work)).rejects.toThrow();
+    await expect(withFault(write, () => work)).rejects.toMatchObject({ name: REFUSED_WRITE[write] });
     expect(await everything(id)).toEqual(NOTHING);
   });
 });
@@ -285,7 +287,9 @@ describe("a refused audit entry or event cannot be swallowed", () => {
       await admin.provisionTenant(uow, input()).catch(() => undefined);
       return "carried on";
     });
-    await expect(work).rejects.toThrow();
+    await expect(work).rejects.toMatchObject({
+      name: _case === "event" ? REFUSED_WRITE.event : REFUSED_WRITE.audit,
+    });
     expect(await everything(id)).toEqual(NOTHING);
   });
 });

@@ -440,12 +440,14 @@ describe("what is printed", () => {
       await cli(["change-plan", ...flags({ operator, company: id, plan: "zqx_leak_7", reason: MARK })]),
       await cli(provision({ plan: MARK })),
       await cli(provision({ currency: MARK })),
-      await cli(provision({ name: `${MARK}\n` })),
+      await cli(provision({ name: `${MARK}\n${MARK}` })),
       await cli([MARK]),
       await cli(["show", `--${MARK}`, id]),
       await cli(["show", "--company", id, MARK]),
       await cli(["show", "--company", MARK]),
     ];
+    // Each command did what it was given here to do, so its output is the one meant to be searched.
+    expect(all.map((r) => r.code)).toStrictEqual([0, 0, 3, 3, 3, 1, 1, 1, 1, 1, 1, 1]);
     for (const r of all) {
       expect((r.stdout + r.stderr).toLowerCase()).not.toMatch(/zqx[-_]leak/);
     }

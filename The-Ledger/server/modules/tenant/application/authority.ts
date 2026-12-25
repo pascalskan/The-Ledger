@@ -1,9 +1,8 @@
 import { isScriptRuntimeContext, type ExecutionContext, type Logger } from "../../../platform";
 import { NotAuthorisedError } from "../domain/errors";
+import type { ScriptCommand } from "../domain/operator-identity";
 
 // Who may do what (Phase 1 spec §4.4, §5.2). Both checks run first in a use case, before any SQL.
-
-export type AdminCommand = "provision" | "suspend" | "reactivate" | "terminate" | "change-plan" | "show";
 
 /** The operator script's own context, and nothing else: the brand is what cannot be imitated. */
 export function assertPlatformAdministrator(ctx: ExecutionContext): void {
@@ -24,7 +23,7 @@ export function assertCeoOfOwnCompany(ctx: ExecutionContext): void {
 }
 
 /** The administrator check of the six script use cases, which log each refusal once. */
-export function requirePlatformAdministrator(ctx: ExecutionContext, command: AdminCommand, logger: Logger): void {
+export function requirePlatformAdministrator(ctx: ExecutionContext, command: ScriptCommand, logger: Logger): void {
   try {
     assertPlatformAdministrator(ctx);
   } catch (error) {

@@ -26,7 +26,7 @@ export interface LifecycleResult {
   readonly status: CompanyStatus;
 }
 
-export interface LifecycleDependencies {
+interface LifecycleDependencies {
   readonly logger: Logger;
   readonly repository: TenantRepository<UnitOfWork>;
 }
