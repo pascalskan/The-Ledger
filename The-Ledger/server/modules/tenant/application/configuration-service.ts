@@ -1,10 +1,18 @@
 import type { UnitOfWork } from "../../../platform";
 import { AUDIT_TYPES, EVENT_TYPES } from "../domain/catalogue";
-import { InvalidValueError, TenantNotActiveError, TenantNotFoundError } from "../domain/errors";
+import {
+  InvalidValueError,
+  NotAuthorisedError,
+  TenantNotActiveError,
+  TenantNotFoundError,
+} from "../domain/errors";
 import type { Company, Configuration } from "../domain/records";
 import type { ConfigurationChanges, TenantRepository } from "../domain/tenant-repository";
 import { Address, ContactEmail, ContactPhone, LegalName, WebsiteUrl } from "../domain/values";
 import { assertCeoOfOwnCompany } from "./authority";
+
+// For the API layer, which maps them and may not import the domain.
+export { InvalidValueError, NotAuthorisedError, TenantNotActiveError, TenantNotFoundError };
 
 // UC-06 UpdateTenantConfiguration and UC-07 GetTenantConfiguration (Phase 1 spec §5.3, §7.1, §8.3).
 // The company is the context's: neither takes one as input.

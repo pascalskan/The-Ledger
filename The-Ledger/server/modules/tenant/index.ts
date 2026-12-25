@@ -1,4 +1,5 @@
 import { bind, tenantStatusPort, type ModuleRegistration, type UnitOfWork } from "../../platform";
+import { createTenantRouter } from "./api/router";
 import * as configuration from "./application/configuration-service";
 import { createTenantStatus } from "./application/ports/tenant-status.impl";
 import * as queries from "./application/tenant-queries";
@@ -32,6 +33,10 @@ const registrations = (types: Readonly<Record<string, string>>) =>
 
 export const tenantModule: ModuleRegistration = {
   name: "tenant",
+  apiRouters: {
+    "/tenant": (deps) =>
+      createTenantRouter(deps, { get: getTenantConfiguration, update: updateTenantConfiguration }),
+  },
   auditEntryTypes: registrations(AUDIT_TYPES),
   producesEvents: registrations(EVENT_TYPES),
   providesPorts: [bind(tenantStatusPort, () => createTenantStatus(tenantRepository))],

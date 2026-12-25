@@ -73,8 +73,9 @@ describe("tenant catalogue registration", () => {
     expect(Object.fromEntries(registries.eventCatalogue)).toEqual(Object.fromEntries(EVENTS.map((type) => [type, owned])));
   });
 
-  it("registers the status port, and no routers or subscribers yet", () => {
-    expect(Object.keys(tenantModule).sort()).toEqual(["auditEntryTypes", "name", "producesEvents", "providesPorts"]);
+  it("registers one API router and the status port, and no subscribers or other routes", () => {
+    expect(Object.keys(tenantModule).sort()).toEqual(["apiRouters", "auditEntryTypes", "name", "producesEvents", "providesPorts"]);
+    expect(Object.keys(tenantModule.apiRouters!)).toEqual(["/tenant"]);
     expect(tenantModule.providesPorts?.map((binding) => binding.token)).toEqual([tenantStatusPort]);
   });
 
