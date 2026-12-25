@@ -39,6 +39,7 @@ import {
   type TestPools,
   type UnitOfWork,
 } from '../../platform/testing/index.ts';
+import { seedSharedCompanies } from './companies.ts';
 import { gateIds, type GateIds } from './ids.ts';
 import { gateKeys, type GateKeys, type PlatformRole } from './keys.ts';
 import { countSecretLines, createLogCapture, createdCaptures, type LogCapture } from './log-capture.ts';
@@ -68,10 +69,13 @@ const fixtureSteps: FixtureStep[] = [
   (h) => h.pools.owner.withClient((client) => ensureGateFixtures(client)),
 ];
 
-/** Appends a step (for example a later phase's `seedCompanies`) to every gate file's fixtures. */
+/** Appends a step (for example a later phase's own rows) to every gate file's fixtures. */
 export function registerFixtureStep(step: FixtureStep): void {
   fixtureSteps.push(step);
 }
+
+// Phase 1: A, B and D exist in tenant.companies for every gate file (spec 9.1, job D1).
+registerFixtureStep(seedSharedCompanies);
 
 export interface BuiltApp {
   readonly app: Express;
