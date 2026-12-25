@@ -23,9 +23,12 @@ import { forbiddenBodies } from '../../support/phase1/forbidden-bodies.ts';
 import { marker } from '../../support/phase1/markers.ts';
 import { ensureProbeListTable } from '../../support/phase1/probe-list-table.ts';
 import { createListModule, createPolicyWatch, createTenantWatch, LifecycleProjection, POLICY_SUBSCRIBERS, TENANT_EVENT_TYPES, writeIfActive } from '../../support/phase1/probe-modules.ts';
+import { grantsOn, withRevoked } from '../../support/phase1/revoke.ts';
+import { rollbackProblems, spyOnStatements, type SpiedStatement } from '../../support/phase1/statement-spy.ts';
 import { createPrng, holdRowLock, seededRuns, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { SCANNER_FIXTURES } from '../../support/phase1/scanner-fixtures.ts';
 import { spawnCli } from '../../support/phase1/spawn-cli.ts';
+import { asRole } from '../../support/phase1/db-outcome.ts';
 import { scriptIo, unsweptRuns } from '../../support/phase1/sweep-coverage.ts';
 
 let h: Harness;
@@ -303,5 +306,49 @@ describe('Phase 1 harness: the G1-24 rules', () => {
     const { sources } = readBoundaryInputs();
     expect(sources.length).toBeGreaterThan(20);
     expect(analysePhase1(sources)).toEqual([]);
+  });
+});
+
+describe('Phase 1 harness: fault injection and the statement spy', () => {
+  const insertAudit = `INSERT INTO audit.audit_entries (company_id, entry_type, actor_role, source_object_type, source_object_id)
+     VALUES ($1, 'gate_test_probe', 'system', 'probe', gen_random_uuid())`;
+
+  it('P1-HARNESS(revoke): INSERT is refused inside and the grants come back exactly', async () => {
+    const before = await grantsOn(h, 'audit.audit_entries', 'INSERT');
+    const inside = await withRevoked(h, 'audit.audit_entries', 'INSERT', () => asRole(h, 'ledger_app', insertAudit, [h.ids.companyA]));
+    expect(inside.code).toBe('42501');
+    expect(await grantsOn(h, 'audit.audit_entries', 'INSERT')).toEqual(before);
+    expect(before.every((g) => g.column !== null)).toBe(true); // column grants, not widened to the table
+    expect((await asRole(h, 'ledger_app', insertAudit, [h.ids.companyA])).ok).toBe(true);
+  });
+
+  it('P1-HARNESS(revoke): refuses to revoke nothing', async () => {
+    await expect(withRevoked(h, 'audit.audit_entries', 'UPDATE', async () => undefined)).rejects.toThrow(/nothing would be revoked/);
+  });
+
+  it('P1-HARNESS(spy): sees a pool it did not wrap, with the refusal and the rollback', async () => {
+    const spy = spyOnStatements();
+    try {
+      await h.pools.app.withClient(async (client) => {
+        await client.query('BEGIN');
+        await client.query(insertAudit, [h.ids.companyA]);
+        await client.query('SELECT 1 FROM gate_test.no_such_table').catch(() => undefined);
+        await client.query('ROLLBACK');
+      });
+    } finally {
+      spy.restore();
+    }
+    expect(rollbackProblems(spy.statements, /insert into audit/i, /no_such_table/, '42P01')).toEqual([]);
+    expect(rollbackProblems(spy.statements, /insert into tenant/i, /no_such_table/, '42P01')).toEqual(['the first write did not succeed inside the transaction']);
+    expect(rollbackProblems(spy.statements, /insert into audit/i, /insert into audit/i)).toEqual(['the failing statement was never refused']);
+  });
+
+  it('P1-HARNESS(spy): reports a COMMIT, a missing BEGIN and a wrong SQLSTATE', () => {
+    const run = (...rows: Array<[string, boolean, string?]>): SpiedStatement[] => rows.map(([text, ok, code]) => ({ connection: 1, text, ok, code }));
+    expect(rollbackProblems(run(['begin', true], ['insert into a', true], ['insert into b', false, '23505'], ['commit', true]), /into a/, /into b/)).toEqual([
+      'refused with 23505, not 42501',
+      'the transaction did not end in ROLLBACK',
+    ]);
+    expect(rollbackProblems(run(['insert into a', true], ['insert into b', false, '42501']), /into a/, /into b/)).toEqual(['no BEGIN before the failing statement']);
   });
 });
