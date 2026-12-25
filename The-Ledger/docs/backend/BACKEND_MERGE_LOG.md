@@ -26,6 +26,7 @@ Only the PM edits this file.
 | phase-1-fixtures | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-fixtures | Open | — |
 | phase-1-amend-1 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-1 | Merged | 312267f |
 | phase-1-amend-2 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-2 | Merged | a3e7241 |
+| phase-1-amend-3 | 1 Tenant | backend-architect | agent/backend-architect/phase-1-amend-3 | Merged | 9990512 |
 | phase-1-gate | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-gate | Open | — |
 | phase-1-tenant | 1 Tenant | backend-module-engineer | agent/backend-module-engineer/phase-1-tenant | Open | — |
 | phase-1-policy | 1 Tenant | backend-test-engineer | agent/backend-test-engineer/phase-1-policy | Merged | f1371ee (in job A) |
@@ -172,6 +173,12 @@ Commits checked
 | 5 | 7dcc512 | tenant: rules and seed migrations (B2c) | Accepted | PM read both migrations against §3.6 and §3.2 and ran them merged with phase-1-migrate-test and the G1 tests: unit 995, db 408 + 1 skipped, gate 603 passed; the only 7 gate failures need job C. Confirmed trigger names that §3.6 leaves open: `companies_enforce_rules`, `subscriptions_immutable_columns`, `configurations_immutable_columns` (add to the next spec amendment). The database rules alone do not order a configuration update against a suspension, so B4b and B4c must prove their row locks |
 | 6 | 975d63d | tenant: repositories (B3) | Accepted | PM read the code and tests against §3.5, §4.2 and §5. Run merged with jobs C, D1 and the G1 tests: check, unit 995, db 438 + 1 skipped, gate 673 passed; the one failure (G1-24) waits for the script. On termination the two times are separate clock reads and may differ by microseconds: accepted |
 | 7 | 6026297 | Merge of `backend` (e152a81) into the module branch | Accepted | Brings in spec v0.7.1 and the migration test fix; no expected db failures remain |
+| 8 | 01d9490 | tenant: catalogue registration (B4.0) | Accepted, fix requested | Merged with job C, one of its tests fails: it writes audit and outbox rows for a company that doesn't exist (the test, not the module). Fix requested before B4b |
+| 9 | ea0d22f | tenant: authority checks and ProvisionTenant (B4a) | Accepted, change requested | PM read the code and tests. Run merged with job C and the committed G1 tests: check, unit 1035, db 477 passed + 1 skipped + the 1 failure above, gate 716 passed; the one gate failure (G1-24) waits for the script. A demo flag of the wrong type must be refused, because the flag can't be changed later |
+| 10 | bb34779 | tenant: real currencies only (after 1cd7509, a merge of `backend`) | Accepted | 155 codes, as spec v0.7.2; a stored retired code is still readable |
+| 11 | 2cf1c53 | tenant: refuse a demo flag of the wrong type; test companies exist | Accepted | The two changes asked for after ea0d22f |
+| 12 | 07043ed | tenant: lifecycle use cases (B4b) | Accepted | With 5bf4157 and a4d861e (tests only). An upper-case or padded confirmation stays refused |
+| 13 | 1883087 | tenant: plan and configuration use cases (B4c) | Accepted | PM read the services and the G1-33 tests. a4d861e run merged with job C and phase-1-gate: check, unit 1044, db 562 + 1 skipped, gate 745 passed and 1 failed (G1-24, needs the script). An empty update is refused as `configuration`, `required` |
 
 ### phase-1-migrate-test — backend-platform-engineer — Merged
 
@@ -210,6 +217,7 @@ Commits checked
 |---|---|---|---|---|
 | 1 | 36ff683 | tests: seedCompany helper registered as a fixture step | Accepted | Round 1: PM ran it merged with job C (5691b08) and the G1 tests: check, unit 995, db 409 + 1 skipped, gate 673 passed; the one failure (G1-24) waits for the script |
 | — | 36ff683 | Round 2 (security and doctrine), no code change | Accepted | Each check of `seedCompany` was broken in turn and a test failed; no gate file depends on an unseeded company; adds about 1 s to the gate |
+| 2 | 531ad16 | tests: say when gateIds must be called (with 649c075, unused exports removed) | Accepted | Round 3 (efficiency and quality). Complete; merges right after job B, whose tables it needs |
 
 ### phase-1-amend-1 — backend-architect — Merged
 
@@ -235,6 +243,18 @@ Commits checked
 | 1 | aa92de9 | docs(backend): Phase 1 spec v0.7.2 — real currencies only | Accepted | Round 1: PM read the diff and compared the 155 codes with ISO 4217 List One (published 2026-09-17): all are on it, and every code left out is one the rule excludes. Round 2 asked for a wording fix and for what happens when ISO retires a code |
 | 2 | 7e6dff7 | docs(backend): Phase 1 spec v0.7.2 — round 1 changes | Accepted | Round 2: a retired code stays stored and readable; no other backend document states a currency rule. Round 3: PM checked the final text against the repository code, which already returns the stored code as it is. Merged as a3e7241 |
 
+### phase-1-amend-3 — backend-architect — Merged
+
+Phase: 1 Tenant — spec v0.7.3: PM rulings that clarify the text; no new decision for the owner
+Branch: agent/backend-architect/phase-1-amend-3   (from backend @ 1c234d5)
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+| 1 | ff5c675 | docs(backend): Phase 1 spec v0.7.3 — text rule, log and bundle rows | Accepted | Round 1: PM read the diff; the gap found was what an empty PATCH body returns |
+| 2 | 67eebd0 | docs(backend): Phase 1 spec v0.7.3 — an empty PATCH body | Accepted | Round 2 (security and doctrine): nothing loosened beyond the two rulings on G1-71 and G1-72 |
+| 3 | bd00990 | docs(backend): Phase 1 spec v0.7.3 — message for an empty change | Accepted | Round 3 (consistency): a second fixed message for the path `body`; NUL and unpaired surrogates added to G1-47. Merged as 9990512 |
+
 ### phase-1-gate — backend-test-engineer — Open
 
 Phase: 1 Tenant — job D2 (G1 gate tests, written from the specification in parallel with job B)
@@ -253,6 +273,9 @@ Commits checked
 | 8 | 42bdbd2 | tests: the rollback check proved on a real unit | Accepted | G1-13 … G1-23 and G1-25 … G1-27 are written but held back until B4a, because their imports don't exist yet |
 | 9 | 9e50ba0 | tests: freshCompany is a thin wrapper over seedCompany | Accepted | — |
 | 10 | dd4830e | tests: status cache bounds, configuration values, lock timeout and subscriber status policy | Accepted | G1-32(a), G1-36(c)(d), G1-77(c)–(g), G1-78(b)(c). PM ran it merged with B3 and job C: gate 716 passed; the one failure (G1-24) waits for the script. The rest of G1-13 … G1-39, G1-74, G1-77(a)(b) and G1-78(a) is written but held back until the module's public files exist, and has never run. G1-77 must run again with `tenantModule` after B5 |
+| 11 | 93f03e1, 98d4dc5 | tests: columns accept what the text rule accepts; currency and demo flag are frozen (with d4f35ef and a merge of `backend`) | Accepted | The database side of G1-47, G1-51 and G1-53. The rest of G1-40 … G1-54 is held. Run by the PM against bb34779 with job C: gate 741 passed with two held files added; every provision case of G1-23 passes, 46 cases wait for later admin functions, 1 (G1-24) for the script. PM rulings: a lone surrogate and NUL are refused; the last e-mail label has at least two code points |
+| 12 | f37302e, 2e347a5, 495332b, 730a79c | tests: PM rulings in the text oracle; child processes run in an empty folder; the platform's parts of G1-55, G1-60 and G1-73 | Accepted | The rest of G1-55 … G1-63, G1-73 and G1-75 is held (41 held files in all). Run by the PM with job C, the module at 1883087 and nine held files: gate 832 passed, 11 failed (10 need `show`, 1 is G1-24, which needs the script) |
+| 13 | 0b1034c, a88c5d1, a9e178c, 0b377da | tests: the suite-wide log sweep, pagination, the bundle scan | Accepted | Round 1 complete: every G1 row has a test or a command (42 held files). Run by the PM with job C and the module at a4d861e: check, build and bundle scan clean, gate 819 passed and 1 failed (G1-24, needs the script). Round 2 asked for: compare every sentence of §9 with the test bodies. Wording of G1-70, G1-71 and G1-72 goes to phase-1-amend-3 |
 
 PM rulings: `gate_test.probe_list` accepted for paging. `buildRegistries` is allowed in any platform file, because the merged API and worker use it (G1-24's sentence needs correcting in the next Phase 1 spec amendment). The `assertPlatformAdministrator` fake-context test belongs to the module engineer's unit tests (B4a), with the brand check stubbed. For the next Phase 1 spec amendment: G1-12(b) also needs job C, because the `event_log` key comes from PA-04.
 
