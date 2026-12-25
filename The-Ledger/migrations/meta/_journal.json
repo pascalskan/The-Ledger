@@ -22,6 +22,34 @@
       "when": 1792898785774,
       "tag": "0002_platform_immutability",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798157038552,
+      "tag": "0003_tenant_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798157601480,
+      "tag": "0004_tenant_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798158100764,
+      "tag": "0005_tenant_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798158102433,
+      "tag": "0006_tenant_seed_plans",
+      "breakpoints": true
     }
   ]
 }
