@@ -1,6 +1,6 @@
 # PHASE 4a — INVENTORY & ASSET MODULE
 
-Version: DRAFT v0.5 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied
+Version: DRAFT v0.6 — v0.5 after three review rounds, plus stock corrections (§4.16), which Phase 5 builds
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
@@ -34,7 +34,7 @@ Every choice the sources do not settle is a question in §12, numbered `OQ4a-nn`
 | Not in Phase 4a | Where |
 |---|---|
 | `InventoryMutation`, `EquipmentUsageRecord`, any cost on a job, any invoice line | Phase 5 |
-| Voids and adjustments, and what they do to a stock level (C4a-20) | Phase 5 |
+| Voids and adjustments. Their stock effect is specified here (§4.16) and built in Phase 5 part 5.4 | Phase 5 |
 | Sending a notification | Phase 7 |
 | Purchase orders, suppliers, reservation, batch costing, barcodes, stock budgets | Not in v1 (STOCK_DOMAIN) |
 | Vehicle fleet records, depreciation, maintenance scheduling, client-owned or hired equipment | Not in v1 (ASSET_DOMAIN) |
@@ -44,7 +44,7 @@ Every choice the sources do not settle is a question in §12, numbered `OQ4a-nn`
 ### 1.3 Roadmap gate (proven in §9)
 
 1. Invariant 20 (an asset is on one active job at a time) and invariant 32 (retirement is terminal).
-2. A stock level changes only through an approved report's mutation, or an audited replenishment, transfer or write-off.
+2. A stock level changes only through an approved report's mutation, or an audited replenishment, transfer or write-off. From Phase 5 part 5.4 also through an approved correction (§4.16); 4a's gate does not cover it.
 
 Doctrines to verify: Approval, Audit, Job Attribution, automation never approves, worker financial invisibility, demo and company isolation.
 
@@ -172,7 +172,7 @@ So until Phase 5 the levels leave out all usage reported so far; the opening cou
 | C4a-17 | The Canonical Context lists Inventory Usage and Equipment Usage as submission types | As C4-21: they are lines of a report, and pass review with it |
 | C4a-18 | No domain says who creates items or assets, or who sets a unit cost, except a PM or CEO at replenishment | OQ4a-01 |
 | C4a-19 | No audit type is named for editing an item, a location or an asset, a cost change, or stationing at a site. No event for a transfer | Proposed types, OQ4a-04. A transfer records `StockLevelUpdated` |
-| C4a-20 | An adjustment may say 8 units were used, not 10. No source says the level gets 2 back, and Inventory is not listed as hearing of corrections | Left to Phase 5's specification |
+| C4a-20 | An adjustment may say 8 units were used, not 10. No source says the level gets 2 back, and Inventory is not listed as hearing of corrections | Settled by Phase 5 §4.8: the count follows the recorded quantity (§4.16) [OQ5-05] |
 | C4a-21 | STOCK: an approval that would take a level below zero raises an alert. No audit or event type is named for it | The low stock alert type, with a reason (§4.4) |
 | C4a-22 | Phase 1 §4.6 and §10: a subscriber declares `any` only to act on a lifecycle event or an inactive tenant. Phase 2 §1.5 repeats it | **A departure** by PM ruling: both usage subscribers declare `any` (§4.7). The sentence is to be amended |
 
@@ -375,7 +375,7 @@ No list sorts by a name. Every sort ends with an id, or with a `set_at` that a k
 | Levels at a location | `stock_item_id` | `stock_levels (company_id, location_id, stock_item_id)` |
 | Below threshold (levels joined to active items with a threshold and to active locations) | `location_id, stock_item_id` | the levels-at-a-location index and the primary keys |
 | Negative levels | `location_id, stock_item_id` | the levels-at-a-location index, filtered |
-| Movements: all; of an item, a location, a job; made by people | `recorded_at, movement_id`, newest first | `stock_movements (company_id, recorded_at, movement_id)`; the same with `stock_item_id` or `location_id` after `company_id`; with `job_id`, `WHERE job_id IS NOT NULL`; the first `WHERE kind <> 'usage'` |
+| Movements: all; of an item, a location, a job; made by people (`recorded_by` set) | `recorded_at, movement_id`, newest first | `stock_movements (company_id, recorded_at, movement_id)`; the same with `stock_item_id` or `location_id` after `company_id`; with `job_id`, `WHERE job_id IS NOT NULL`; the first `WHERE recorded_by IS NOT NULL` |
 | Cost or rate in force; history | `set_at`, newest first | the `_set_at_key` of each of the three history tables |
 | Recent unit cost changes; recent rate changes (company) | `set_at`, then `cost_id` or `rate_id`, newest first. `previous` is the next older row **of the same item or asset** | `stock_item_costs (company_id, set_at, cost_id)`; `asset_rates (company_id, set_at, rate_id)` |
 | Stores with stock at a site (archived-site list) | `site_id, location_id` | the site-stores index above and `stock_levels (company_id, location_id, stock_item_id)` |
@@ -636,7 +636,7 @@ The last four depend on another module's status, so one query cannot page them. 
 | Actor | Sees |
 |---|---|
 | CEO | All |
-| PM | The whole catalogue, register, levels and costs (company resources). On a usage movement or usage history of another PM's job: quantity and date, **not** the job or worker. On an assignment to another PM's job: the job id and its manager `[OQ3-01]`, with `jobOver` and `in_use`, never the title: availability is what a PM needs |
+| PM | The whole catalogue, register, levels and costs (company resources). On a movement that names another PM's job (usage, and a correction), or usage history of one: quantity and date, **not** the job or worker. On an assignment to another PM's job: the job id and its manager `[OQ3-01]`, with `jobOver` and `in_use`, never the title: availability is what a PM needs |
 | Worker | Items: id, name, SKU, category, unit; active ones, and by id any one, to correct an old report. Assets: id, name, type, serial number, and whether they hold it; those not in `maintenance` or `retired`, and by id any one, with `active: false` |
 
 A worker sees no level, threshold, location, movement, assignment of others, date of purchase or money.
@@ -710,13 +710,31 @@ Anything else with a known id is `409 ID_IN_USE`. A doubled click never doubles 
 | 20 One active job per asset | Partial unique index; asset lock; §4.8 |
 | 32 Retirement is terminal | `assets_enforce_rules`; no command leaves `retired` |
 | `INV4a-01` A level is the sum of its movements | §3.8 |
-| `INV4a-02` A level changes only by a replenishment, transfer, write-off (audited) or approved usage (against a compromised API, only as far as §3.10's Phase 5 keys go) | No grant works without a movement; §3.9's two insert lists; §4.7 |
+| `INV4a-02` A level changes only by a replenishment, transfer, write-off (audited) or approved usage or, from part 5.4, approved correction (against a compromised API, only as far as the Phase 5 keys go) | No grant works without a movement; §3.9's two insert lists; §4.7, §4.16 |
 | `INV4a-03` One usage mutation changes a level once | `stock_movements_source_key`, `AFTER INSERT` |
 | `INV4a-04` Cost history is only added to | No `UPDATE` grant; trigger |
 | `INV4a-05` Workers see no money | §4.11 |
 | `INV4a-06` No approved report fails on a count, a location or a status | §4.4, §4.5, §4.6. The one refusal is an override naming an unusable location, which the reviewer changes |
 
 Invariant 24 (demo data stays apart): every row and reference carries `company_id`.
+
+### 4.16 Stock corrections: specified here, built in Phase 5 part 5.4
+
+**Nothing in this section is built or tested by 4a.** 4a's kind check has five kinds and its grants are those of §3.9. Phase 5 §4.8 is the source.
+
+**The count follows the recorded quantity** [OQ5-05]. An approved void or adjustment of a material record moves the level by *previous minus corrected*, at the original location, active or not. A change of unit cost moves nothing. If OQ5-05 is answered otherwise, Phase 5 sends `stock: null` and nothing here changes.
+
+| Added to | Addition |
+|---|---|
+| `stock_movements` | Kind `correction`: `quantity` not 0, either sign; `job_id`, `worker_id`, `submission_id` set; `recorded_by`, `note`, `source_mutation_id`, `transfer_id` null. Column `source_correction_id uuid`, set exactly for `correction`, unique per company, with Phase 5's key to `correction_records` |
+| Checks | `_kind_check`, `_sign_check`, `_usage_check` widened; `stock_movements_correction_key` |
+| Grants | `ledger_worker` inserts `source_correction_id` too; `ledger_app` does not |
+
+**Subscriber `inventory.applyStockCorrection`**, on `VoidRecordCreated` and `AdjustmentRecordCreated`, under `consumeUsage`, with `tenantStatusPolicy: 'any'`. The payload is strict: `correctionId, recordId, recordType, jobId, workerId, submissionId, stock`, where `stock` is `null` or `{ stockItemId, locationId, quantity }`, `quantity` being the **signed change to the count**: not 0, at most 3 decimals, within `numeric(12,3)` either way. `null` does nothing. Otherwise the steps of §4.7, with `source_correction_id = correctionId` and the quantity **as sent**; `movement_id` is made by the server. Same content means item, location, quantity, job, worker and submission. **No business refusal.** Events have no order; a correction applied before its usage gives the same sum.
+
+**Alerts** follow §4.4, with `correction` counted as `usage` is: `negative` when a correction takes goods (`quantity < 0`) and `new < 0`; `below_threshold` when it takes the level through `T`. A correction that puts goods back never alerts, though it re-arms the threshold by rising above it. Every movement records `StockLevelUpdated`. Inventory writes no audit entry for the movement (the correction's is Phase 5's), only `stock_low_alert_triggered`.
+
+**`findUnappliedUsage`** also takes `corrections`, each the payload above with `stock` set, at most 200, and returns the ids not applied or applied differently. Asset history is not corrected.
 
 ---
 
@@ -848,7 +866,7 @@ Two namespaces, `/api/v1/stock` and `/api/v1/assets` (API_ARCHITECTURE), owned b
 | `POST /replenishments` | UC4a-10 | `movementId, itemId, locationId, quantity, unitCost, note?, updateCatalogueCost?` | — |
 | `POST /transfers` | UC4a-11 | `transferId, itemId, fromLocationId, toLocationId, quantity, note?` | — |
 | `POST /write-offs` (CEO) | UC4a-12 | `movementId, itemId, locationId, quantity, reason` | — |
-| `GET /movements` | Q4a-05 | `itemId`, `locationId`, `jobId`, `madeBy=people` (no usage) | Movements |
+| `GET /movements` | Q4a-05 | `itemId`, `locationId`, `jobId`, `madeBy=people` (`recorded_by` set) | Movements |
 | `GET /price-changes` (CEO) | Q4a-06 | | Recent unit cost changes |
 | `GET /attention/{negative\|below-threshold\|archived-site-stores}` | Q4a-07 | | §4.10 |
 | `GET /catalogue` (worker, PM, CEO) | Q4a-11 | `ids` (up to 50) | Items |
@@ -888,7 +906,7 @@ A PM filtering by a `jobId` they do not manage gets `404`. The scheduling view o
 | `PriceChange` | `CostRow` plus the item's or asset's id and name, and `previous` (the row before it for the same item or asset, or `null`) |
 | `LocationView` | `locationId, type, name, siteId, holder: PersonRef\|null, isDefault, status, siteArchived` |
 | `LevelView` | `itemId, itemName, unit, locationId, locationName, quantity, negative, belowThreshold, updatedAt` |
-| `MovementView` | `movementId, kind, itemId, locationId, quantity, transferId, note, recordedBy: PersonRef\|null, recordedAt, unitCost, totalCost, jobId, workerId, submissionId`. Cost only on replenishments and write-offs. The last three only on usage, and `null` for a PM on another PM's job |
+| `MovementView` | `movementId, kind, itemId, locationId, quantity, transferId, note, recordedBy: PersonRef\|null, recordedAt, unitCost, totalCost, jobId, workerId, submissionId`. Cost only on replenishments and write-offs. The last three only on movements that name a job, and `null` for a PM on another PM's job |
 | `AssetView` | `assetId, name, type, description, serialNumber, purchaseDate, locationId, locationInactive, status` (`in_use` included), `rate: CostRow, purchaseCost: CostRow\|null, assignment\|null, openMaintenance: MaintenanceRow\|null`, `shiftOpen` |
 | `assignment` | `assignmentId, targetType, jobId, jobTitle, managerId, workerId, siteId, assignedBy: PersonRef, assignedAt, jobOver`. On another PM's job: `jobTitle` is `null` |
 | `AssignmentRow` | `assignment` plus `endedAt, endedBy: PersonRef\|null, endReason` |
@@ -1127,7 +1145,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | Requirement | Tests |
 |---|---|
 | Gate 1: invariants 20, 32 | 29, 30, 33; 35 |
-| Gate 2: levels change only by mutation or audited movement | 07, 08, 09, 22, 51 |
+| Gate 2: levels change only by mutation or audited movement (and, in 5.4, correction) | 07, 08, 09, 22, 51; 73, 78 |
 | Invariants 24, 26 | 06, 12; 27, 41, 50 |
 | `INV4a-01` to `06` | sum check, 07; 07–09; 52; 04, 16; 27, 41; 17, 47, 54 |
 | Lock pairs of §4.13 | 18; 13, 14, 71; 20, 71; 57; 29, 34, 72; 33 |
@@ -1144,8 +1162,24 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | 4a.2 | 28–41, 61, 63, 66, 68, 72 | 37 |
 | 4a.3 | 42–50 | — |
 | 4a.4 | 51–60, 70 | — |
+| Phase 5 part 5.4, not in 4a's gate | 73–78 | — |
 
 "Grow later" rows are extended as tables and routes arrive; only the last part asserts final lists.
+
+### 9.9 Rows for Phase 5 part 5.4 (not in 4a's gate)
+
+| ID | Attack | Expected |
+|---|---|---|
+| G4a-73 | After an applied usage: adjust down, adjust up, void, adjust after the void; the real worker | The level follows each signed change and equals the sum of movements; as `ledger_worker`; `StockLevelUpdated` |
+| G4a-74 | A cost-only adjustment; a correction of a timesheet (`stock: null`) | No movement, no event |
+| G4a-75 | Redeliver; two workers at once; the same id with another quantity; an extra field, quantity 0, 4 decimals, B's location | Applied once; dead letter for each of the rest; level unchanged |
+| G4a-76 | A correction delivered before its usage; on an inactive location, a discontinued item, a suspended company | All apply; the same sum |
+| G4a-77 | Corrections that take the level through the threshold and below 0; one that puts it back above | `below_threshold`; `negative`; no alert |
+| G4a-78 | As app insert a `correction`; as worker one with an unknown correction id; P1 reads one of J2's; `madeBy=people`; `findUnappliedUsage` with unapplied and altered corrections | `_usage_check` or **G**; the foreign key; job, worker and submission null; not listed; exactly those |
+
+A mutation that negates the payload's quantity turns G4a-73 red.
+
+---
 
 ---
 
@@ -1237,6 +1271,10 @@ The factory `createReviewCentreModule({ usageCatalogue })` still switches the re
 
 **Merge order:** P1 → M1 → G1 → M2 → G2 → T0 → M3 → G3 → M4 → G4 → phase gate and reviews. A gate job may be written while the next module job runs. Nothing is pushed or merged without the PM.
 
+### 11.4 The correction movement: Phase 5 part 5.4
+
+Part 5.4's `backend-module-engineer` job builds §4.16; for this it may change `server/modules/inventory/**` and add **one new** migration, `migrations/NNNN_inventory_correction.sql` (the column also in `server/modules/inventory/infrastructure/schema.ts`). No earlier migration is edited. The column, its grant, checks and key arrive together. Its gate job also changes this phase's tests, or they fail: the pinned columns, grants and constraints (G4a-01, 02, 05); the test-owned module of §9.1, which must register the two correction events, else start-up refuses; G4a-59, once part 5.2 sets `consumeUsage`.
+
 ---
 
 ## 12. OPEN QUESTIONS
@@ -1272,7 +1310,7 @@ The PM accepted the recommendations for OQ4a-05 to 24.
 | OQ4a-16 | Maintenance ends the assignment | Yes |
 | OQ4a-17 | New functions from Phases 2 and 3 | Given (Phase 2 §4.10; Phase 3 v0.7) |
 | OQ4a-18 | Changes to Phase 4 | Given (Phase 4 v0.6, v0.7) |
-| OQ4a-19 | Stock effect of a void or adjustment (C4a-20) | Phase 5 specifies it. It will need a movement kind, and may need the owner |
+| OQ4a-19 | Stock effect of a void or adjustment (C4a-20) | Phase 5 §4.8, specified in §4.16; the owner answers OQ5-05 |
 | OQ4a-20 | Show the price and location used at approval | Yes: `applied` (Phase 4 v0.7) |
 | OQ4a-21 | One price-change list or two | Two; purchase costs left out |
 | OQ4a-22 | `listJobIdsBySite`, unused | Phase 3 removed it (v0.7.1) |
