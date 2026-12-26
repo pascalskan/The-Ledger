@@ -56,6 +56,8 @@ const platformClaimsSchema = z
     company_id: uuid,
     role: z.enum(["ceo", "pm", "worker"]),
     email: z.string().min(1).max(320),
+    // The session's id (Phase 0 §4.11.1). Optional until commit P5, then required.
+    sid: uuid.optional(),
   });
 
 const portalClaimsSchema = z
@@ -140,7 +142,12 @@ export async function signPlatformToken(
   keys: Pick<PlatformKeys, "privateKey">,
 ): Promise<string> {
   const valid = platformClaimsSchema.parse(claims);
-  return new SignJWT({ company_id: valid.company_id, role: valid.role, email: valid.email })
+  return new SignJWT({
+    company_id: valid.company_id,
+    role: valid.role,
+    email: valid.email,
+    ...(valid.sid === undefined ? {} : { sid: valid.sid }),
+  })
     .setProtectedHeader({ alg: "ES256" })
     .setSubject(valid.sub)
     .setIssuer(TOKEN_ISSUER)

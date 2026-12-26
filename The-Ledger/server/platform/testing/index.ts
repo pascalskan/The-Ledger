@@ -64,6 +64,23 @@ export {
 } from "../registry/build-registries";
 export { bind, definePort, type PortBinding, type PortToken, type Ports } from "../registry/ports";
 export { RegistryError } from "../registry/registry-error";
+export {
+  userAuthorityPort,
+  type TenantStatusAndVersion,
+  type UserAuthority,
+  type UserAuthorityPort,
+  type UserStatus,
+} from "../registry/platform-ports";
+export {
+  EmailDeliveryError,
+  type AccessTokenClaims,
+  type AuthCapability,
+  type Capability,
+  type EmailCapability,
+  type EmailMessage,
+  type SealedSecret,
+  type VerifiedUser,
+} from "../registry/capabilities";
 export type {
   Method,
   ModuleDeps,

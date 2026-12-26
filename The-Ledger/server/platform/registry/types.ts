@@ -4,6 +4,7 @@ import type { NodeEnv } from "../config";
 import type { ExecutionContext } from "../context/execution-context";
 import type { RunInTransaction, UnitOfWork } from "../db/unit-of-work";
 import type { Subscriber } from "../events/subscriber-registry";
+import type { AuthCapability, Capability, EmailCapability } from "./capabilities";
 import type { PortBinding, PortToken, Ports } from "./ports";
 
 export type { Subscriber };
@@ -45,6 +46,10 @@ export interface ModuleRegistration {
   producesEvents?: readonly TypeRegistration[];
   /** Ports this module calls (it defines them). */
   requiresPorts?: readonly PortToken<unknown>[];
+  /** Ports this module calls through `ports.find`, which may have no provider (Phase 0 §4.11.9). */
+  optionalPorts?: readonly PortToken<unknown>[];
+  /** Platform members this module asks for (Phase 0 §4.11.3). Only the modules the platform lists. */
+  capabilities?: readonly Capability[];
   /** Ports this module implements (defined elsewhere). */
   providesPorts?: readonly PortBinding<unknown>[];
 }
@@ -63,4 +68,8 @@ export interface ModuleDeps {
   readonly logger: Logger;
   readonly ports: Ports;
   readonly nodeEnv: NodeEnv;
+  /** Set only for a module that declared `auth`, in the API. Built from commit P3a. */
+  readonly auth?: AuthCapability;
+  /** Set only for a module that declared `email`, in the API and the worker. Built from commit P3b. */
+  readonly email?: EmailCapability;
 }

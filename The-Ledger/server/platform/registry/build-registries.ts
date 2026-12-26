@@ -16,7 +16,14 @@ import {
   type SubscriberRegistry,
 } from "../events/subscriber-registry";
 import { createTenantStatusLookup } from "../tenant-status/tenant-status-lookup";
-import { PLATFORM_REQUIRER, tenantStatusPort, type TenantStatusPort } from "./platform-ports";
+import { CAPABILITY_MODULES } from "./capabilities";
+import {
+  PLATFORM_REQUIRER,
+  tenantStatusPort,
+  userAuthorityPort,
+  type TenantStatusPort,
+  type UserAuthorityPort,
+} from "./platform-ports";
 import { wrapPortImplementation, type PortBinding, type PortToken, type Ports } from "./ports";
 import { RegistryError } from "./registry-error";
 import type { Method, ModuleDeps, ModuleRegistration } from "./types";
@@ -67,6 +74,11 @@ export interface PlatformPorts {
    * registries refuses an unbound port. Throws RegistryError in a script runtime, which wires none.
    */
   tenantStatus(): TenantStatusPort;
+  /**
+   * The bound `platform.userAuthority` implementation, or undefined while no module provides it
+   * (until commit P6). Throws RegistryError in a script runtime.
+   */
+  userAuthority(): UserAuthorityPort | undefined;
 }
 
 export interface Registries {
@@ -126,6 +138,20 @@ function buildCatalogues(modules: readonly ModuleRegistration[]) {
   } catch (error) {
     if (error instanceof CatalogueError) throw new RegistryError(error.message);
     throw error;
+  }
+}
+
+/** Only the listed modules may declare a capability (Phase 0 §4.11.3). */
+function checkCapabilities(modules: readonly ModuleRegistration[]): void {
+  for (const module of modules) {
+    for (const capability of module.capabilities ?? []) {
+      if (!Object.hasOwn(CAPABILITY_MODULES, capability)) {
+        throw new RegistryError(`Module "${module.name}" declares the unknown capability "${String(capability)}"`);
+      }
+      if (!CAPABILITY_MODULES[capability].includes(module.name)) {
+        throw new RegistryError(`Module "${module.name}" may not declare the capability "${capability}"`);
+      }
+    }
   }
 }
 
@@ -191,6 +217,8 @@ function checkPublicRoutes(modules: readonly ModuleRegistration[]): void {
 interface PortPlan {
   readonly required: Map<string, { token: PortToken<unknown>; modules: string[] }>;
   readonly provided: Map<string, { binding: PortBinding<unknown>; module: string }>;
+  /** Every token seen, one per name: what a module's token is compared with when no provider exists. */
+  readonly tokens: ReadonlyMap<string, PortToken<unknown>>;
 }
 
 function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolean): PortPlan {
@@ -213,6 +241,17 @@ function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolea
       required.set(token.name, entry);
     }
   }
+  const optional = new Set<string>();
+  for (const module of modules) {
+    const requiredHere = new Set((module.requiresPorts ?? []).map((token) => token.name));
+    for (const token of module.optionalPorts ?? []) {
+      remember(token);
+      if (requiredHere.has(token.name)) {
+        throw new RegistryError(`Module "${module.name}" lists the port "${token.name}" as both required and optional`);
+      }
+      optional.add(token.name);
+    }
+  }
   for (const module of modules) {
     for (const binding of module.providesPorts ?? []) {
       remember(binding.token);
@@ -231,19 +270,22 @@ function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolea
     const entry = required.get(tenantStatusPort.name) ?? { token: tenantStatusPort, modules: [] };
     entry.modules.push(PLATFORM_REQUIRER);
     required.set(tenantStatusPort.name, entry);
+    // Remembered, so that a look-alike token under the platform's name is refused.
+    remember(userAuthorityPort);
   }
-  if (!requireWiring) return { required, provided };
+  if (!requireWiring) return { required, provided, tokens };
   for (const [name, { modules: requirers }] of required) {
     if (!provided.has(name)) {
       throw new RegistryError(`The port "${name}" is required by "${requirers.join('", "')}" but no module provides it`);
     }
   }
   for (const [name, { module }] of provided) {
-    if (!required.has(name)) {
+    // platform.userAuthority is the one port that may be provided unrequired (until commit P6).
+    if (!required.has(name) && !optional.has(name) && name !== userAuthorityPort.name) {
       throw new RegistryError(`Module "${module}" provides the port "${name}", which no module requires`);
     }
   }
-  return { required, provided };
+  return { required, provided, tokens };
 }
 
 /**
@@ -257,6 +299,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
   const catalogues = buildCatalogues(modules);
   checkNamespaces(modules, isVitest(options.env));
   checkPublicRoutes(modules);
+  checkCapabilities(modules);
   const plan = planPorts(modules, options.process !== "script");
 
   const runner = createUnitOfWorkRunner({
@@ -266,6 +309,10 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
     logger,
     ...(options.defaultLockTimeoutMs === undefined ? {} : { defaultLockTimeoutMs: options.defaultLockTimeoutMs }),
   });
+
+  const noPlatformPorts = (): never => {
+    throw new RegistryError("A script runtime wires no port implementation: platform ports are not available");
+  };
 
   if (options.process === "script") {
     // No deps are built and no factory is called, so no module code holds a Ports object.
@@ -279,9 +326,8 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
       publicRoutes: Object.freeze([]),
       subscribers: createSubscriberRegistry([], catalogues.event),
       platformPorts: Object.freeze({
-        tenantStatus(): TenantStatusPort {
-          throw new RegistryError("A script runtime wires no port implementation: platform ports are not available");
-        },
+        tenantStatus: noPlatformPorts,
+        userAuthority: noPlatformPorts,
       }),
     });
   }
@@ -290,39 +336,41 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
   const implementations = new Map<string, unknown>();
 
   const depsFor = (module: ModuleRegistration): ModuleDeps => {
-    const allowed = new Set((module.requiresPorts ?? []).map((token) => token.name));
+    const required = new Set((module.requiresPorts ?? []).map((token) => token.name));
+    const findable = new Set([...required, ...(module.optionalPorts ?? []).map((token) => token.name)]);
+    const resolve = <T>(token: PortToken<T>, allowed: ReadonlySet<string>, list: string): T | undefined => {
+      if (phase === "create") {
+        throw new RegistryError(
+          `Module "${module.name}" asked for the port "${token.name}" while port implementations are being created; implementations cannot depend on other ports`,
+        );
+      }
+      if (phase === "sealed") {
+        throw new RegistryError(
+          `Module "${module.name}" asked for the port "${token.name}" after start-up; ports cannot be resolved lazily`,
+        );
+      }
+      if (!allowed.has(token.name)) {
+        throw new RegistryError(`Module "${module.name}" asked for the port "${token.name}", which is not in its ${list}`);
+      }
+      // Decide from the REGISTERED token, never from the caller's object: a look-alike with the
+      // same name but humanOnly false must not get a human-only port, and is refused outright.
+      const registered = plan.provided.get(token.name)?.binding.token ?? plan.tokens.get(token.name)!;
+      if (token !== registered) {
+        throw new RegistryError(
+          `Module "${module.name}" asked for the port "${token.name}" with a token that is not the registered one`,
+        );
+      }
+      if (options.process === "worker" && registered.humanOnly) {
+        throw new RegistryError(
+          `Module "${module.name}" asked for the human-only port "${token.name}" in the worker; subscribers cannot hold it`,
+        );
+      }
+      return implementations.get(token.name) as T | undefined;
+    };
     const ports: Ports = {
-      get<T>(token: PortToken<T>): T {
-        if (phase === "create") {
-          throw new RegistryError(
-            `Module "${module.name}" asked for the port "${token.name}" while port implementations are being created; implementations cannot depend on other ports`,
-          );
-        }
-        if (phase === "sealed") {
-          throw new RegistryError(
-            `Module "${module.name}" asked for the port "${token.name}" after start-up; ports cannot be resolved lazily`,
-          );
-        }
-        if (!allowed.has(token.name)) {
-          throw new RegistryError(
-            `Module "${module.name}" asked for the port "${token.name}", which is not in its requiresPorts`,
-          );
-        }
-        // Decide from the REGISTERED token, never from the caller's object: a look-alike with the
-        // same name but humanOnly false must not get a human-only port, and is refused outright.
-        const registered = plan.provided.get(token.name)!.binding.token;
-        if (token !== registered) {
-          throw new RegistryError(
-            `Module "${module.name}" asked for the port "${token.name}" with a token that is not the registered one`,
-          );
-        }
-        if (options.process === "worker" && registered.humanOnly) {
-          throw new RegistryError(
-            `Module "${module.name}" asked for the human-only port "${token.name}" in the worker; subscribers cannot hold it`,
-          );
-        }
-        return implementations.get(token.name) as T;
-      },
+      // A required port always has a provider here: planPorts refused the start-up otherwise.
+      get: <T>(token: PortToken<T>): T => resolve(token, required, "requiresPorts") as T,
+      find: <T>(token: PortToken<T>): T | undefined => resolve(token, findable, "optionalPorts or requiresPorts"),
     };
     return Object.freeze({
       runInTransaction: runner.forModule(module.name),
@@ -388,6 +436,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
 
   const platformPorts: PlatformPorts = Object.freeze({
     tenantStatus: () => implementations.get(tenantStatusPort.name) as TenantStatusPort,
+    userAuthority: () => implementations.get(userAuthorityPort.name) as UserAuthorityPort | undefined,
   });
   return Object.freeze({
     process: options.process,
