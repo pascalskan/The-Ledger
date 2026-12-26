@@ -382,6 +382,12 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - A worker who becomes a project manager must set up the app.
 - Someone who gets into a worker's account must not be able to flood a project with reports: Phase 4 gets sensible submission limits.
 
+**Design rulings (PM).**
+- One second step per role, decided from the role at that moment. App codes and recovery codes are refused for a worker; e-mail codes are refused for a CEO or project manager.
+- A project manager who becomes a worker uses e-mail codes from then on. Their app set-up stays stored and unused, and works again if they are promoted back; otherwise a demotion and promotion would be a way round the checks on a two-factor reset.
+- The API sends the code itself during sign-in, and only after a right password. The code is never in an event, the outbox, the audit log or a log file.
+- A code lives 10 minutes and works once. Wrong codes: 5 in 15 minutes, 30 in 30 days. Codes sent: 1 a minute, 5 an hour, 10 a day. The way out is to wait or to reset the password.
+
 **Replaces.** "Workers are not offered it in v1" in D-20's rulings.
 
 **Docs changed.** BACKEND_AUTH_ARCHITECTURE.md, BACKEND_IMPLEMENTATION_ROADMAP.md (Phases 2 and 4). The detail is in the Phase 2 and Phase 4 specifications.
