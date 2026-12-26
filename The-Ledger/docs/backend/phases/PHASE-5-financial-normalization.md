@@ -1,6 +1,6 @@
 # PHASE 5 — FINANCIAL NORMALIZATION MODULE
 
-Version: DRAFT v0.7.2 — follows the owner's D-19 and D-20 and Phase 2 v0.7.2
+Version: DRAFT v0.7.3 — follows the owner's D-19, D-20 and D-23 and Phase 2 v0.7.3
 Status: **DRAFT.** The three review rounds are done. Nothing is approved: the owner's questions (§12) are open.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-5-spec` (from `backend` @ 59cdb7e)
@@ -15,8 +15,9 @@ Every choice the sources do not settle is a question in §12, numbered `OQ5-nn`.
 | 0.7 | D-19 and D-20: an export asks for password and code (port `identity.ceoReentry`); leavers in lists and files; `hasUnexportedHours` for Phase 9; gate seams for two-step sign-in |
 | 0.7.1 | Phase 2 v0.7.2: the `reentry` count, `RECOVERY_WAIT`, `CODE_REQUIRED` for a changed enrolment |
 | 0.7.2 | `provideCeoReentry` is off by default |
+| 0.7.3 | D-23: archiving only stops sign-in. Nothing here reacts to it (§4.5, §4.9, §7); Phase 3's classification read must answer for anyone (§1.5); G5-68, G5-69 |
 
-**Depends on unapproved specifications.** Phase 2 (draft v0.7.2), Phase 3 (draft v0.8), Phase 4 (draft v0.8) and Phase 4a (draft v0.7). What rests on an open answer is marked `[OQ3-nn]`, `[OQ4-nn]` or `[OQ4a-nn]` (§1.6).
+**Depends on** Phase 2 (approved, v0.7.3; D-22's e-mail codes for workers come as v0.8) and on unapproved specifications: Phase 3 (draft v0.8.1), Phase 4 (draft v0.8.1) and Phase 4a (draft v0.7.1). What rests on an open answer is marked `[OQ3-nn]`, `[OQ4-nn]` or `[OQ4a-nn]` (§1.6).
 
 ---
 
@@ -91,7 +92,8 @@ The port is one object, so all three handlers arrive together. **Parts 5.2 to 5.
 | Name | Answer |
 |---|---|
 | Phase 4a: a `correction` movement kind, its column, grant, subscriber and check | Specified in 4a §4.16; **built in part 5.4** |
-| Phase 3 `getWorkerClassification`, `getJobContext(s)`, `isJobManager`, `listManagedJobIds`, `lockJobForSubmission` | Given (§4.9 there) |
+| Phase 3 `getJobContext(s)`, `isJobManager`, `listManagedJobIds`, `lockJobForSubmission` | Given (§4.9 there) |
+| Phase 3 `getWorkerClassification(uow, workerId)` | Listed (§4.9 there), its answer not described. **Needed (D-23):** the profile's classification, whatever the account's status or role now. A worker made a PM keeps the profile (§4.2 there). A filter on either would fail a valid approval with `500` |
 | Phase 4 `readApprovalForEffects`, `ApprovalRefused`, the port types; `SELECT` on `review` (read by the triggers of §3.9) | Given |
 | Phase 2 `userAuthority`, `getDisplayNames` | Given; names are read when shown, never stored |
 | Phase 2 §4.12's password and code check, for another module | **Added by this phase** (part 5.5): the port `identity.ceoReentry` (§4.15) |
@@ -156,6 +158,7 @@ The prototype's seeded job `dj-kitchen-extract-1`:
 | D-17 | Records are made in the approval's transaction, through a port |
 | D-19 | Leavers: archive, end of archive, "Former user" |
 | D-20 | Two-factor sign-in; password and code again |
+| D-23 | Archiving only stops sign-in; rejected work can be corrected after a return |
 
 ### 2.2 Domains, architecture and code
 
@@ -454,6 +457,14 @@ The provider implements `review_centre.approvalEffects`. Each handler runs in th
 
 **Job state.** Phase 4 refuses approval on a closed job, and closure and cancellation wait for pending items, so no record is born on a closed job. A cancelled job keeps the records approved before it (JOB_DOMAIN); voiding them is the CEO's act, one by one, and nothing forces it.
 
+**Archive and return (D-23).** Archiving only stops the person signing in. This module consumes no user event, and no handler reads the submitter's account status or role. An archive, a reactivation and a change of role write nothing in `financial`.
+
+- **Approved while they are archived:** the records are made as for anyone.
+- **Pay rate:** only from the port, never resolved again. It is the rate in force when the shift ended [OQ3-32], so one entered later does not apply, even on the same day (except a worker's first rate, Phase 3 §3.5). A correction of a rejected timesheet, made after a return, copies that price (Phase 4 §4.5) [OQ4-08]. Rates and their history are Phase 3's; this module writes none.
+- **Classification** is the profile's at approval (C5-01, invariant 23), not at the day of work. A reactivation does not change it.
+- **Not pay rates:** a report's unit cost, cost model and equipment rate are those at approval (invariant 7), corrected reports included.
+- **The reactivation prompt** (Phase 2 §4.14) shows the CEO the current base rate and any override rates, which Operational provides. It informs only and changes nothing, there or here. This module adds nothing to it, and past entries keep their own rate.
+
 ### 4.6 The job mini-ledger
 
 One query, one statement, for one job: the **current amount** of every record (§3.5), grouped by kind and currency.
@@ -531,6 +542,10 @@ A line may be corrected alone (for example voided: not to be recharged after all
 **Not yet exported:** timesheet entries in no export whose status is not `voided`. The Ledger does not know what was paid.
 
 **Export** (CEO): `exportId, periodStart, periodEnd`, the end not after today. In one unit it takes **every entry not yet exported with `work_date ≤ periodEnd`**, those from before the period included, so hours approved late are in the next export (OQ5-07). The conditions are applied again after the locks (§4.13), so an entry voided while the export waited is not taken. It writes one `payroll_record` per worker and class and one row per entry with its current worked time, billable time and pay. Nothing to take: `409 NOTHING_TO_EXPORT`. Both classes are in it (C5-05). An entry with a correction **waiting** for decision is exported at its present value: export is not blocked. The list of entries not yet exported marks each such entry and counts them; the export's answer gives the count, and the export detail marks the payroll record. **The export names what the CEO was shown:** `entryCount` and `grossValue`; if what is left after the locks differs, `409 RECORD_CHANGED` and nothing is taken. It asks for the password and a code again (§4.15). A wrong export cannot be undone: it is the record of what was given out.
+
+**Archived people (D-23).** Neither the list nor the export looks at account status, so an archived person's approved hours are listed, exported and in the file under their name (a removed name is "Former user", below). An entry is claimed once for good (§3.6), so a reactivation makes nothing payable again. Hours approved after a return go in the next export, even if their work date is in a period already exported.
+
+**Once per entry, not per hour worked.** While someone is archived a PM may enter their hours by hand as a new shift (Phase 4 §4.5). If the person then returns and corrects the rejected timesheet for the same hours, and both are approved, both are paid. The guard is Phase 4's `overlap` flag to the reviewer; this module adds none.
 
 **After export,** a correction of an exported entry (void, adjustment or reinstatement) is **not** re-exported and changes no export. **No later file carries the difference.** Its approval writes `payroll_record_correction_required`. A payroll record is flagged when any of its entries has a later correction than `correction_sequence`: worked out when read. Two CEO reads show the flag, the export detail (`correctedSinceExport`) and the list **corrections after export**; the audit entry records the event. The list is by worker: each such entry with its job, work date, export, the pay **as exported** (`payroll_record_entries`), the pay **now**, and the difference. **An entry stays listed once it has been corrected after its export, even when a later correction brings the difference back to 0.00:** the CEO may already have acted on the first figure, and the Ledger cannot know. The difference is against the pay as exported, not against anything settled since. The company settles it in its payroll system (CORRECTION). Nothing marks a difference as settled (no source): the CEO narrows the list by export.
 
@@ -802,7 +817,7 @@ A database refusal of §3.9 that slips through is `500`.
 
 ## 7. EVENTS
 
-Owned by `financial_normalization`, recorded through `uow.events` in the writing unit, all `jobRequired: true` with `jobId` on the envelope. **The module consumes none.** A repeat records nothing. Payloads are strict; never an amount, rate, cost, name or free text.
+Owned by `financial_normalization`, recorded through `uow.events` in the writing unit, all `jobRequired: true` with `jobId` on the envelope. **The module consumes none**, `UserDeactivated`, `UserReactivated` and `UserRoleChanged` included (D-23). A repeat records nothing. Payloads are strict; never an amount, rate, cost, name or free text.
 
 | Event | Source object | When | Payload |
 |---|---|---|---|
@@ -885,6 +900,7 @@ Tests live in `server/tests/gate/phase-5-financial/`. `backend-test-engineer` wr
 | G5-23 | Approve a report; run the real worker; redeliver; run again | One movement and level change per stock line, one history row per equipment line, once |
 | G5-24 | **Table of approvals:** read audit and events; sweep events, outbox and logs for the markers | §7 and §8 exactly; no amount, cost or free text in an event or log |
 | G5-25 | Count statements for reports of 1 and of 10 lines; 1 and 10 equipment lines | The difference is 2 per added line |
+| G5-68 | **D-23.** W1 has three ended shifts: two pending, one rejected. Archive W1; change the base rate; approve the first pending one. Reactivate W1 as PM (as G4-88: accept, set up the authenticator, sign in); change the rate again. Approve the second pending one; W1 corrects the rejected one; C1 approves it | Three entries, each at the rate in force when its shift ended, the profile's classification, no `500`; the first unchanged by the return; the archive and the reactivation write no `financial` row and no event or audit entry of this module |
 
 ### 9.4 Part 5.3: reads and figures
 
@@ -942,6 +958,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | G5-64 | In order, each with a new `exportId` unless it says otherwise (§4.15): (a) export with no password; (b) no code; (c) a wrong password with a good code, five times, then C1 signs in; (d) the right one while blocked; (e) after `identity clear-block` (Phase 2 UC2-18, used as in its G2-57), a recovery code, then a wrong code; (f) the owner changes the hash, and then the authenticator's `confirmed_at`, between `compare` and the unit; then, as the owner, `changes_held_until` in the future, the right password and a good code, and, once it is set in the past, the same code; (g) a stale total with a good code, then the right total with the same code; (h) a fresh code; (i) resend (h) with neither; (j) approve a correction and download with neither; (k) wrong codes until five are counted, then a good one; (l) five failed sign-ins on C2's address, then C2 exports. Then search logs, events, audit and rows for a marker password and the codes sent | (a) `403 PASSWORD_REQUIRED`; (b) `403 CODE_REQUIRED`; (c) `403 PASSWORD_INCORRECT` each, counted on C1's `reentry` count and not on `sign_in`, the code not spent; C1 signs in; (d) `429 TOO_MANY_ATTEMPTS`; (e) `403 CODE_INCORRECT`; (f) `403 PASSWORD_INCORRECT`, `403 CODE_REQUIRED`, `403 RECOVERY_WAIT`, then `201`; (g) `409 RECORD_CHANGED`, then `403 CODE_INCORRECT`; (h) `201`; (i) `200`; (j) both succeed; (k) `429 TWO_FACTOR_LOCKED`; (l) `201`. No marker or code anywhere |
 | G5-66 | From a test module that requires the port too, call `prepare` and `confirm` as a PM and as a CEO with causation; start the real worker registry | `HumanActorRequiredError`, the unit cannot commit and no attempt is counted; the worker starts |
 | G5-67 | Start with Financial and the option unset; scan importers of the token | Start-up refuses, naming `identity.ceoReentry`; outside `identity`, only `financial_normalization` |
+| G5-69 | **D-23.** W1 has an approved entry and a rejected timesheet. Archive W1; read the not-yet-exported list and J1's totals; export. Reactivate W1 as PM; read J1's totals; export again. W1 corrects the rejected one, C1 approves it; export. Download the first export before and after | The list names W1 with the entry; J1's labour cost includes it, the same after the return. The first export holds W1's entry under their name; the second is `409 NOTHING_TO_EXPORT`; the third holds only the corrected entry. The first export's rows and figures are unchanged |
 
 ### 9.7 Mutations that must turn a test red
 
@@ -961,6 +978,8 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | Apply the formula to a void | G5-33 |
 | Negate the payload's quantity | G4a-73, G5-60 |
 | Export only entries inside the period | G5-46 |
+| Look up classification only for role `worker`, or react to `UserDeactivated` | G5-68 |
+| List or export only `active` people | G5-69 |
 | Export without the record locks | G5-48 |
 | UTC work date | G5-49 |
 | Escape `=` only | G5-55 |
@@ -979,6 +998,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | Roadmap gate 1 (invariants 1 to 7, 23); gate 2; gate 3; gate 4 | 06 (1, 6), 04 (2, 3), 35 (4), 44 (5), 16 (7), 13 (23); 02, 06; 30; 26 |
 | `INV5-01` to `07` | 19, 20; 07; 34, 05; 11, 48; 11, 40; 26; 10, 39 |
 | Use cases 01–03; 04; 05, 06; 07; 08 | 13–20; 33–37; 33, 35, 38, 62; 46–48, 63, 64, 66, 67; 54–57, 63 |
+| D-23 | 13, 57, 68, 69 |
 | Every trigger by behaviour | 03, 04, 06, 07, 08, 10, 11 |
 | Audit and events of every command | 24, 42, 51, 56, 59 |
 | Company isolation in every list | 28, 58; G4a-78 |
@@ -988,10 +1008,10 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | Part | Rows | Grow later |
 |---|---|---|
 | 5.1 | G5-01–12 | — |
-| 5.2 | G5-13–25 | 22 |
+| 5.2 | G5-13–25, G5-68 | 22 |
 | 5.3 | G5-26–32, G5-61 | 26–28, 31, 61 (correction and payroll routes) |
 | 5.4 | G5-33–45, G5-60, G5-62; G4a-73–78 | — |
-| 5.5 | G5-46–52, G5-54–59, G5-63, G5-64, G5-66, G5-67 | — |
+| 5.5 | G5-46–52, G5-54–59, G5-63, G5-64, G5-66, G5-67, G5-69 | — |
 
 "Grow later" rows are extended as routes arrive.
 
