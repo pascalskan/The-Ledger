@@ -419,6 +419,7 @@ Future    Document Intelligence Module — not part of v1
 **Includes:**
 - PostgreSQL Row Level Security on every tenant table
 - Rate limiting per D-10; idempotency keys on state-changing endpoints
+- Sign-in blocks that an outsider cannot cause just by knowing someone's e-mail address (Phase 2 §4.5). Required before the first real company
 - `GET /health/detailed`, `/metrics`, exception monitoring
 - Production file storage adapter per D-11
 - Security review: injection, RBAC bypass, tenant isolation penetration tests
@@ -457,7 +458,7 @@ Future    Document Intelligence Module — not part of v1
 **Includes:**
 1. **Set up** a company: a script and a checklist, from nothing to a first CEO's invitation
 2. **Update** every company to a released version: back up, migrate, deploy, check, record the version; one company first
-3. **Back up and restore:** scheduled, encrypted, stored elsewhere, with a stated time to keep; keys kept apart from the database; finished archives and erasures applied again after a restore
+3. **Back up and restore:** scheduled, encrypted, stored elsewhere, with a stated time to keep; keys kept apart from the database; finished archives and erasures, and every act since the backup that took access away, applied again after a restore, before anyone can sign in
 4. **Close** a company
 5. The operator's list of instances and versions, kept outside The Ledger
 6. The hosting choice for many instances, with its cost per company, for the owner to decide
@@ -465,7 +466,7 @@ Future    Document Intelligence Module — not part of v1
 **Gate:**
 - Two instances set up from nothing by following the checklist only, one with real settings and one demo; neither has a setting that reaches the other
 - Both updated from one release to the next by the same script; an update made to fail is put back from its backup
-- A backup restored into an empty database, signed in to with two-factor, and shown not to bring back a removed name
+- A backup restored into an empty database, signed in to with two-factor, and shown not to bring back a removed name, or the access of someone archived after the backup
 - The same released code runs in both
 
 ---

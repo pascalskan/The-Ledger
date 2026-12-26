@@ -324,7 +324,8 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 **Design rulings (PM).**
 - Stored names stay as they are: status `deactivated`, event `UserDeactivated`, audit type `user_deactivated`. Screens and messages say "archived".
 - After a reactivation neither the old password nor the old two-factor set-up works.
-- Reactivating someone as a CEO counts as a change to who is a CEO (D-20).
+- Every reactivation needs the CEO's password and code, whatever the role. It ends the person's old two-factor set-up, and it could otherwise be used from an unlocked screen to let a dismissed person back in.
+- A changed e-mail address is kept in a history that a CEO can read, because whoever holds the address can act as that person. It is removed with the name.
 - Creating a user with an archived person's address is refused, and the answer points to the reactivation.
 - Someone who was invited and never signed up has nothing to archive. Cancelling the invitation frees the address at once.
 - Until the timer exists nothing expires: every leaver stays archived.
@@ -363,7 +364,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 **Decision (owner, December 26, 2026).**
 - The e-mail service is chosen later (OQ2-07).
 - `bcryptjs` may be installed from the official npm registry at a pinned version (OQ2-43). Version **3.0.3**, exact, with no range. It has no dependencies and ships its own type definitions, so no second package is needed. It is installed when Phase 2's code starts, not before.
-- The operator can rescue a CEO who is locked out (OQ2-40).
+- The operator can rescue a CEO who is locked out (OQ2-40). Against a hostile or taken-over CEO account, the rescue replaces that account in one step, so that it cannot undo the rescue.
 - The operator's commands to free e-mail addresses are **removed** (OQ2-41: UC2-24, UC2-25), with their tests and the terminated-company exception to the last-CEO rule. D-18 makes them unnecessary.
 - A CEO's password is asked for again for changes to who is a CEO (OQ2-42), now with a code (D-20).
 
