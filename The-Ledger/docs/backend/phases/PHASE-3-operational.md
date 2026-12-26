@@ -681,7 +681,7 @@ Each list holds at most 200 and has its own `truncated`. An unknown id answers `
 | `listManagedJobIds(uow, userId, statuses?)` | Ids of the jobs whose PM is the user **now**; with `statuses`, only those in one of them |
 | `wasEverAssigned(uow, jobId, workerId)` | Any assignment of the worker on the job, removed ones included (index `(company_id, job_id, worker_id)`) |
 | `getLastRemoval(uow, jobId, workerId)` | `removed_at` of the worker's most recent assignment on the job; `null` when one is current or there never was one (another company's job included). Same index |
-| `getWorkerClassification(uow, workerId)` | For Phase 5 |
+| `getWorkerClassification(uow, workerId)` | For Phase 5. It reads the profile only and answers **whatever the person's account status or role is now**: approved work of an archived person, or of someone back in another role, still has to be costed (D-23) |
 | `lockSiteForUse(uow, siteId)` | Takes the site `FOR SHARE`; `{ siteId, status, assignedPmId }`; `null`, locking nothing, for an unknown id or another company's. Index: the primary key |
 | `getSiteContexts(uow, siteIds)` | The same fields for one page, no lock; at most 200 ids (more is refused); unknown ids absent. Index: the primary key |
 | `listOpenShifts(uow, { jobIds, workerIds })` | `{ shiftId, jobId, workerId }[]` of shifts in progress on any of those jobs or by any of those workers; at most 200 ids each. Index: `shifts_one_open_key`, which holds only the open shifts, so both filters read at most one row per working worker |
