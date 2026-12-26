@@ -583,6 +583,15 @@ describe("optional ports", () => {
     expectRegistryError(() => kept!.find(secret), "after start-up");
   });
 
+  it("find throws while port implementations are being created", () => {
+    const early: ModuleRegistration = {
+      name: "beta",
+      optionalPorts: [ping],
+      providesPorts: [bind(ping, (deps) => (deps.ports.find(ping), { ping: async () => "x" }))],
+    };
+    expectRegistryError(() => build([early]), "implementations cannot depend on other ports");
+  });
+
   it("one module may not list a port as both required and optional, in any process", () => {
     for (const process of ["api", "worker", "script"] as const) {
       expectRegistryError(() => build([alpha({ requiresPorts: [ping], optionalPorts: [ping] }), pingProvider()], process), "both required and optional");

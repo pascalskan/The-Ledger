@@ -282,6 +282,19 @@ describe("portal token verification and token types (G0-33)", () => {
     }
   });
 
+  it("a portal token carrying sid loses it: only platform tokens name a session", async () => {
+    await authPromise;
+    const token = await new SignJWT({ company_id: company, client_id: client, role: "client", sid: randomUUID() })
+      .setProtectedHeader({ alg: "HS256" })
+      .setIssuer("the-ledger")
+      .setAudience("ledger-portal")
+      .setSubject(portalClaims.sub)
+      .setIssuedAt()
+      .setExpirationTime("600s")
+      .sign(auth.portal);
+    expect(await verifyPortalToken(token, auth.portal)).not.toHaveProperty("sid");
+  });
+
   it("a portal token signed with a different secret", async () => {
     await authPromise;
     const other = await importAuthKeys(config(keySet));
