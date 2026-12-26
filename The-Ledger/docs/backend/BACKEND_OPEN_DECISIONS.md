@@ -387,11 +387,12 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - A project manager who becomes a worker uses e-mail codes from then on. Their app set-up stays stored and unused, and works again if they are promoted back; otherwise a demotion and promotion would be a way round the checks on a two-factor reset.
 - The API sends the code itself during sign-in, and only after a right password. The code is never in an event, the outbox, the audit log or a log file.
 - **Every** change of role needs the CEO's password and code, not only one that touches a CEO. Otherwise an unlocked CEO screen could turn a project manager into a worker and so swap their app for an e-mailed code.
+- **Submission limits** (Phase 4 §4.15, Phase 3 §4.6) cover reports, expenses, issues, corrections, shift records and hours entered by hand, for every role. Per account: 100 items in 24 hours and 200 in 7 days; on one job 80 and 150; own shift records 50 and 100; hours entered for others 200 and 400. Reviewers are warned earlier. This departs from the frozen REJECTION and EXPENSE texts, which set no limit on corrections, and from TIMESHEET, because a waiting item can miss a job that closes.
 - A code lives 10 minutes and works once. Wrong codes: 5 in 15 minutes, 30 in 30 days. Codes sent: 1 a minute, 5 an hour, 10 a day. The way out is to wait or to reset the password.
 
 **Replaces.** "Workers are not offered it in v1" in D-20's rulings.
 
-**Docs changed.** BACKEND_AUTH_ARCHITECTURE.md, BACKEND_IMPLEMENTATION_ROADMAP.md (Phases 2 and 4). The detail is in the Phase 2 and Phase 4 specifications.
+**Docs changed.** BACKEND_AUTH_ARCHITECTURE.md, BACKEND_IMPLEMENTATION_ROADMAP.md (Phases 2 and 4). The detail is in the Phase 2, 3 and 4 specifications.
 
 ---
 
@@ -405,6 +406,8 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 
 **Design rulings (PM).**
 - No module reacts to `UserDeactivated` by unassigning, closing, ending or hiding work.
+- **The same hours are not paid twice without a person confirming it.** A returner can correct old hours that a manager has typed in meanwhile. Approving hours that overlap approved hours needs a named confirmation, and not from whoever typed either of them (Phase 4 §4.7, Phase 5 §4.7).
+- An open job past its end date still shows today, marked overdue. It is not finished work.
 - What counts as current work is read from the state of the job and the assignment, never only from whether the person's account is active.
 
 ---
