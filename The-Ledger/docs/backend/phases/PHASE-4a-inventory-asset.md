@@ -1,6 +1,6 @@
 # PHASE 4a — INVENTORY & ASSET MODULE
 
-Version: 0.7.1 (DRAFT): archived accounts (D-19); see the change table below
+Version: 0.7.2 (DRAFT): archived accounts (D-19); see the change table below
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
@@ -10,6 +10,7 @@ Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
 | 0.1 – 0.6.2 | Drafted, reviewed in three rounds, and stock corrections added (§4.16) |
 | 0.7 | D-19: the `identity.archivedEquipment` port (F4a-6), the list of vans whose holder is not a live worker, gate rows G4a-79 to 81 |
 | 0.7.1 | Phase 2 v0.7.2 confirms the port's entry shape; G4a-79 and 80 send the CEO's password and code |
+| 0.7.2 | D-23: archiving only stops the person signing in (§4.10); what a PM may take back; gate rows G4a-82 and 83 |
 
 Every choice the sources do not settle is a question in §12, numbered `OQ4a-nn`. The text describes the recommended answer. Where sources disagree, or this draft departs from one, §2.3 says so (`C4a-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
@@ -142,6 +143,7 @@ So until Phase 5 the levels leave out all usage reported so far; the opening cou
 | D-05 | No hard deletes: discontinue, deactivate, retire, end |
 | D-17 | Approval and financial records in one transaction; the mutation events follow asynchronously |
 | D-04 | Stock and equipment usage are parts of a report, not submissions |
+| D-23 | Archiving only stops the person signing in (§4.10) |
 
 ### 2.2 Domains, architecture and code
 
@@ -474,7 +476,7 @@ One domain file, `domain/access-policy.ts`, holds these rules. Every command nee
 
 **Maintenance ends any assignment** (own, OQ4a-24): broken equipment is taken out of use by whoever learns of it. **If it ended one** (`ended_assignment_id`), only the CEO, or a PM whose scope covers that assignment at completion, completes the maintenance, whoever started it (`403 NOT_YOUR_ASSIGNMENT`). One whose job is over counts as covered, since any PM may replace it. So start, complete and assign cannot take equipment from another PM.
 
-**A PM's assignments:** to a job they manage (`isJobManager`); to any live worker; to a site whose assigned PM they are. They end or move an assignment whose target is in that scope. **Only the scope is judged, not whether the target is still open**, so a PM can return a deactivated worker's equipment. An assignment whose job is over may be ended by the PM of that job, or replaced by any PM (§4.8). Refusal: `403 NOT_YOUR_ASSIGNMENT`.
+**A PM's assignments:** to a job they manage (`isJobManager`); to any live worker; to a site whose assigned PM they are. They end or move an assignment whose target is in that scope, and every worker assignment is in it, whatever the holder's status or role now. **Only the scope is judged, not whether the target is still open**, so a PM can return a deactivated worker's equipment. An assignment whose job is over may be ended by the PM of that job, or replaced by any PM (§4.8). Refusal: `403 NOT_YOUR_ASSIGNMENT`.
 
 **Approval.**
 
@@ -639,6 +641,13 @@ Nothing here blocks a job or a site, and nothing is returned or moved automatica
 | A worker is archived or changes role | Their equipment and van are listed as `holder_inactive`, each in its own list. Nothing is moved or cleared. Reactivated as a worker, they hold both again; in another role, both stay listed until returned or cleared. The reactivation check shows them (§4.6). Their late reports are still accepted by Phase 4 |
 | An item is discontinued, an asset retired | Waiting reports are still approved and priced |
 
+**Archiving a person only stops them signing in (D-23).**
+
+- Inventory subscribes to no user event. Archiving and reactivating write no row here: assets, assignments, van holders, levels and movements stay as they were.
+- Others carry on. The CEO or a PM returns or moves what the person holds (§4.3), and clears or changes a van's holder. Stock is transferred out of the van or into it as for any other. Other people use the job's equipment and stock as before; an asset the archived person holds may still be named on a report (§4.6).
+- What is current is read from open rows. An ended assignment stays ended after a reactivation and shows only in history. A cleared or changed holder stays so. What the person still holds is there once: one open assignment to an asset (§3.6), one active van to a holder (§3.3).
+- An archived person is refused as the target of a new assignment and as a new holder (`HOLDER_NOT_ALLOWED`). Changing a van's name, or clearing its holder, does not judge the holder it has.
+
 **"Needs attention"** is one screen made of separate lists, each paged on its own:
 
 | List | How it is read | Sort key and cursor |
@@ -703,6 +712,7 @@ After every level of Phases 3 and 4 (and Phase 5's records): **10 asset `NKU` �
 | Write off / usage | Level row: whichever is second applies to the new figure; usage may take it below zero |
 | Assign / retire or maintenance | Asset lock |
 | Assign / close the job | Job lock: refused, or the asset is then listed `job_over` |
+| Assign / archive the person | Not locked against: an assignment that slips through is listed `holder_inactive` |
 
 **Why a transfer takes the item `NKU`.** A level row that does not yet exist cannot be locked. With `S`, a transfer B→A could hold level B, a replenishment create level A, and a transfer A→B then hold A and wait for B while the first one's insert waits for A. Only a transfer touches two levels of an item in one unit; every other path, a usage event included, touches one, so no other path has this hole. A transfer still inserts its two rows in ascending location id.
 
@@ -938,7 +948,7 @@ A PM filtering by a `jobId` they do not manage gets `404`. The scheduling view o
 | `CatalogueItem` (worker routes) | `itemId, name, sku, category, unit, active` |
 | `CatalogueAsset` (worker routes) | `assetId, name, type, serialNumber, mine, active` |
 
-Attention lists answer `LevelView` (`negative`, `below-threshold`), `LocationView` (`archived-site-stores`, `holder-inactive-vans`) and `AssetView` (the three equipment lists). `mine` is true when the caller holds the asset by a worker assignment.
+Attention lists answer `LevelView` (`negative`, `below-threshold`), `LocationView` (`archived-site-stores`, `holder-inactive-vans`) and `AssetView` (the three equipment lists). `mine` is true when the caller holds the asset by an open worker assignment.
 
 The catalogue types are separate types with their own queries, not the views above with fields removed. Without `ids`, the catalogue lists active ones only.
 
@@ -1096,6 +1106,8 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-79 | C1 archives W1, who holds a van and an asset; reads the reactivation check; reactivates them as a worker, sending C1's password and a fresh code (Phase 2 §4.12) | The check lists both; both `holder_inactive` lists showed them; while still `invited` they are on neither and hold both. From 4a.3: their van is still suggested (§4.5) |
 | G4a-80 | The same, reactivated as PM, with C1's password and a fresh code | Both stay listed; C1 returns the asset and clears the holder; both lists are then empty |
 | G4a-81 | The check for an archived person who holds nothing, and for one with 201 open assignments. The port called directly for B's user, and as a PM, a worker and a system context | Both lists empty; 200 entries and `truncated`; no money in any answer. B's user: empty lists; the other three refused |
+| G4a-82 | W1 holds an asset and a van with stock. Read every `inventory` table as the owner; C1 archives W1; the real worker delivers; read; reactivate; deliver; read | The three reads are equal |
+| G4a-83 | W1 holds three assets and a van with stock. While W1 is archived: P1 returns one, C1 moves one to W2, P1 transfers stock out of the van. Reactivate W1 as a worker; W1 reads the catalogue, C1 the assignments by `workerId` and the reactivation lists | Each command succeeds. W1 is `mine` on the third asset only, listed once; the other two show ended, in history only; the van is theirs with the reduced level. From 4a.3: W2's report on J1 naming the third asset is accepted |
 | G4a-37 | Start and end shifts on a job-held and a worker-held asset; a completed record; a shift never ended; return, move, maintain, retire while `in_use`; a site-held asset during a shift | `in_use` and back; return, move and maintain succeed, `shiftOpen` true; retire `409 ASSIGNMENT_OPEN`; site asset stays `assigned` |
 | G4a-38 | W1 holds an asset (worker assignment) and works on J2; P1 lists, reads, returns it | `in_use`; no J2 id, site or shift in any answer |
 | G4a-39 | P1 reads an asset on J2 and its history and usage | `jobTitle` null; usage without job or worker |
@@ -1163,6 +1175,8 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | Drop the asset lock of assign, retire and maintenance | G4a-72 |
 | Answer `identity.archivedEquipment` with an empty list for an archived user | G4a-79 |
 | Count an `invited` account as not a live worker | G4a-79 |
+| End or clear what an archived person holds, on `UserDeactivated` | G4a-82 |
+| Count ended assignments in `mine` | G4a-83 |
 | List closed places as below threshold | G4a-24 |
 | Narrow `quantity_available` to `numeric(15,3)` | G4a-56 |
 | Use the last examined row as an attention cursor | G4a-24 |
@@ -1187,7 +1201,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | Part | Rows | Grow later |
 |---|---|---|
 | 4a.1 | 01–27, 62, 64, 65, 67, 69, 71 | 01–06 (equipment tables), 11, 12, 27, 65, 69 |
-| 4a.2 | 28–41, 61, 63, 66, 68, 72, 79–81 | 37, 79 |
+| 4a.2 | 28–41, 61, 63, 66, 68, 72, 79–83 | 37, 79, 83 |
 | 4a.3 | 42–50 | — |
 | 4a.4 | 51–60, 70 | — |
 | Phase 5 part 5.4, not in 4a's gate | 73–78 | — |
