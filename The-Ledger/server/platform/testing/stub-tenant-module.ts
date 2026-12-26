@@ -21,6 +21,6 @@ export function withoutStatusLookup(registries: Registries): Registries {
   return {
     ...registries,
     runner: { ...registries.runner, run: (_module, context, work) => work({ context } as never) },
-    platformPorts: { tenantStatus: () => ({ getStatus: async () => "active" }) },
+    platformPorts: { tenantStatus: () => ({ getStatus: async () => "active" }), userAuthority: () => undefined },
   };
 }

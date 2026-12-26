@@ -72,8 +72,27 @@ export type {
 } from "./registry/types";
 export type { PortBinding, PortToken, Ports } from "./registry/ports";
 export { bind, definePort } from "./registry/ports";
-export { tenantStatusPort } from "./registry/platform-ports";
-export type { TenantStatus, TenantStatusPort } from "./registry/platform-ports";
+export { tenantStatusPort, userAuthorityPort } from "./registry/platform-ports";
+export type {
+  TenantStatus,
+  TenantStatusAndVersion,
+  TenantStatusPort,
+  UserAuthority,
+  UserAuthorityPort,
+  UserStatus,
+} from "./registry/platform-ports";
+
+// --- capabilities (PA2-01, PA2-05) -------------------------------------------
+export { EmailDeliveryError } from "./registry/capabilities";
+export type {
+  AccessTokenClaims,
+  AuthCapability,
+  Capability,
+  EmailCapability,
+  EmailMessage,
+  SealedSecret,
+  VerifiedUser,
+} from "./registry/capabilities";
 
 // --- logging ----------------------------------------------------------------
 export type { Logger } from "pino";

@@ -200,8 +200,21 @@ describe("platform token verification (G0-32)", () => {
 
   it("accepts exp exactly 900 seconds after iat, and tolerates extra claims", async () => {
     await expect(verifyPlatformToken(await craft({ iat: now() - 5, exp: now() - 5 + 900 }), auth.platform)).resolves.toBeDefined();
-    const claims = await verifyPlatformToken(await craft({ payload: { sid: "abc" } }), auth.platform);
-    expect(claims).not.toHaveProperty("sid");
+    const claims = await verifyPlatformToken(await craft({ payload: { unknown_claim: "abc" } }), auth.platform);
+    expect(claims).not.toHaveProperty("unknown_claim");
+  });
+
+  it("sid is optional, kept when it is a UUID and refused when it is not", async () => {
+    const sid = randomUUID();
+    expect(await verifyPlatformToken(await craft({ payload: { sid } }), auth.platform)).toMatchObject({ sid });
+    expect(await verifyPlatformToken(await craft(), auth.platform)).not.toHaveProperty("sid");
+    for (const bad of ["abc", 7, null]) {
+      const token = await craft({ payload: { sid: bad } });
+      expect(await rejection(verifyPlatformToken(token, auth.platform))).toBeInstanceOf(TokenInvalidError);
+    }
+    const signed = { sub: randomUUID(), company_id: randomUUID(), role: "pm" as const, email: "pm@example.test", sid };
+    expect(await verifyPlatformToken(await signPlatformToken(signed, auth.platform), auth.platform)).toEqual(signed);
+    await expect(signPlatformToken({ ...signed, sid: "abc" }, auth.platform)).rejects.toThrow();
   });
 
   it("(m6) a 30-minute token issued 20 minutes ago is invalid, not expired: it is older than the 15-minute maximum age", async () => {

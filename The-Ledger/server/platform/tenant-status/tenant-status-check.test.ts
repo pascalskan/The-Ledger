@@ -87,6 +87,7 @@ function build(options: { cacheMs?: string; status?: () => Promise<TenantStatus 
             return state.status();
           },
         }),
+        userAuthority: () => undefined,
       },
     },
   });

@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { DbPool } from "../db/client";
 import { createLogger } from "../logging/logger";
 import { buildRegistries, type ProcessKind } from "./build-registries";
-import { tenantStatusPort } from "./platform-ports";
-import { bind, definePort, type PortToken } from "./ports";
+import { tenantStatusPort, userAuthorityPort } from "./platform-ports";
+import { bind, definePort, type PortToken, type Ports } from "./ports";
 import { RegistryError } from "./registry-error";
 import type { ModuleRegistration } from "./types";
 import { stubTenantModule } from "../testing/stub-tenant-module";
@@ -532,5 +532,113 @@ describe("platform ports", () => {
     for (const modules of [[], [tenant]]) {
       expectRegistryError(() => build(modules, "script").platformPorts.tenantStatus(), "script runtime");
     }
+  });
+});
+
+// Phase 2: optional requirements (PA2-10, Phase 0 spec 4.11.9), the optional platform.userAuthority
+// port (4.11.5) and capability declarations (4.11.3).
+describe("optional ports", () => {
+  const asking = (extra: Partial<ModuleRegistration>, use: (ports: Ports) => void): ModuleRegistration =>
+    alpha({
+      apiRouters: { "/alpha": (deps) => (use(deps.ports), Router()) },
+      ...extra,
+    });
+
+  it("find answers the implementation of an optional or a required port, and undefined with no provider", () => {
+    for (const list of ["optionalPorts", "requiresPorts"] as const) {
+      let found: PingPort | undefined;
+      build([asking({ [list]: [ping] }, (ports) => (found = ports.find(ping))), pingProvider()]);
+      expect(typeof found?.ping).toBe("function");
+    }
+    let absent: unknown = "unset";
+    build([asking({ optionalPorts: [ping] }, (ports) => (absent = ports.find(ping)))]);
+    expect(absent).toBeUndefined();
+  });
+
+  it("a required port with no provider still stops start-up", () => {
+    expectRegistryError(() => build([alpha({ requiresPorts: [ping] })]), '"alpha.ping"', "no module provides it");
+  });
+
+  it("find refuses a port the module does not list, and get refuses one that is only optional", () => {
+    expectRegistryError(() => build([asking({}, (ports) => ports.find(ping)), pingProvider(), beta({ name: "gamma", requiresPorts: [ping] })]), "optionalPorts or requiresPorts");
+    expectRegistryError(() => build([asking({ optionalPorts: [ping] }, (ports) => ports.get(ping)), pingProvider()]), "not in its requiresPorts");
+  });
+
+  it("find refuses a look-alike token, with and without a provider", () => {
+    const other = definePort<PingPort>("alpha.ping");
+    for (const providers of [[], [pingProvider()]]) {
+      expectRegistryError(
+        () => build([asking({ optionalPorts: [ping] }, (ports) => ports.find(other)), ...providers]),
+        "not the registered one",
+      );
+    }
+  });
+
+  it("find refuses a human-only port in the worker, and works only while the module is being built", () => {
+    const listening = (use: (ports: Ports) => void) =>
+      alpha({ optionalPorts: [secret], subscribers: (deps) => (use(deps.ports), []) });
+    expectRegistryError(() => build([listening((ports) => ports.find(secret))], "worker"), "human-only");
+    let kept: Ports | undefined;
+    build([listening((ports) => (kept = ports))], "worker");
+    expectRegistryError(() => kept!.find(secret), "after start-up");
+  });
+
+  it("one module may not list a port as both required and optional, in any process", () => {
+    for (const process of ["api", "worker", "script"] as const) {
+      expectRegistryError(() => build([alpha({ requiresPorts: [ping], optionalPorts: [ping] }), pingProvider()], process), "both required and optional");
+    }
+  });
+
+  it("an optional port still refuses two providers", () => {
+    expectRegistryError(() => build([alpha({ optionalPorts: [ping] }), pingProvider(), pingProvider("gamma")]), "two providers");
+  });
+});
+
+describe("platform.userAuthority is optional", () => {
+  const authority = {
+    check: async () => null,
+    lockAndConfirm: async () => undefined,
+  };
+  const identity: ModuleRegistration = { name: "identity", providesPorts: [bind(userAuthorityPort, () => authority)] };
+
+  it.each(["api", "worker"] as const)("%s: starts without a provider and with one that nothing requires", (process) => {
+    expect(build([], process).platformPorts.userAuthority()).toBeUndefined();
+    const port = build([identity], process).platformPorts.userAuthority();
+    expect(Object.keys(port!).sort()).toEqual(["check", "lockAndConfirm"]);
+  });
+
+  it("the exception names that one token: another unrequired port is still refused", () => {
+    expectRegistryError(() => build([identity, pingProvider()]), '"alpha.ping", which no module requires');
+  });
+
+  it("a module that requires it needs a provider", () => {
+    const requiring = alpha({ requiresPorts: [userAuthorityPort] });
+    expectRegistryError(() => build([requiring]), '"platform.userAuthority"', "no module provides it");
+    expect(() => build([requiring, identity])).not.toThrow();
+  });
+
+  it("a different token under its name is refused", () => {
+    const imposter = definePort<object>("platform.userAuthority");
+    expectRegistryError(() => build([alpha({ providesPorts: [bind(imposter, () => ({}))] })]), "more than one token");
+  });
+
+  it("a script runtime wires none", () => {
+    expectRegistryError(() => build([identity], "script").platformPorts.userAuthority(), "script runtime");
+  });
+});
+
+describe("capability declarations", () => {
+  it.each(["api", "worker", "script"] as const)("%s: identity may declare auth and email", (process) => {
+    expect(() => build([{ name: "identity", capabilities: ["auth", "email"] }], process)).not.toThrow();
+  });
+
+  it.each(["api", "worker", "script"] as const)("%s: another module, or an unknown capability, stops start-up", (process) => {
+    for (const capability of ["auth", "email"] as const) {
+      expectRegistryError(() => build([alpha({ capabilities: [capability] })], process), `may not declare the capability "${capability}"`);
+    }
+    expectRegistryError(
+      () => build([{ name: "identity", capabilities: ["toString" as "auth"] }], process),
+      "unknown capability",
+    );
   });
 });

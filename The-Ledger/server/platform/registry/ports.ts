@@ -40,6 +40,11 @@ export interface Ports {
    * while the module's routers or subscribers are being built; before and after, it throws.
    */
   get<T>(token: PortToken<T>): T;
+  /**
+   * The implementation of a port the calling module lists in `optionalPorts` or `requiresPorts`,
+   * or undefined when no module provides it (Phase 0 §4.11.9). It works when `get` works.
+   */
+  find<T>(token: PortToken<T>): T | undefined;
 }
 
 /** Called in the DEFINING (lower) module's application layer. */

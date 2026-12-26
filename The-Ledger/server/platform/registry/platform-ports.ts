@@ -1,3 +1,4 @@
+import type { PlatformRole } from "../context/execution-context";
 import type { UnitOfWork } from "../db/unit-of-work";
 import { definePort } from "./ports";
 
@@ -10,9 +11,50 @@ export type TenantStatus = "active" | "suspended" | "terminated";
 export interface TenantStatusPort {
   /** The status of the unit's company, or null when there is no such company (UC-08). */
   getStatus(uow: UnitOfWork): Promise<TenantStatus | null>;
+  /**
+   * The status and lifecycle version of the unit's company, from one row, or null when there is no
+   * such company (Phase 0 §4.11.5). Optional until commit P5, then required.
+   */
+  getStatusAndVersion?(uow: UnitOfWork): Promise<TenantStatusAndVersion | null>;
+}
+
+export interface TenantStatusAndVersion {
+  readonly status: TenantStatus;
+  readonly lifecycleVersion: number;
 }
 
 export const tenantStatusPort = definePort<TenantStatusPort>("platform.tenantStatus");
+
+export type UserStatus = "invited" | "active" | "deactivated";
+
+/** What `check` read, in one statement, about a user and the session a token names. */
+export interface UserAuthority {
+  readonly status: UserStatus;
+  readonly role: PlatformRole;
+  /**
+   * The named session, or null when it is unknown: no such session, or not this user's in the
+   * unit's company. `live` is false for a revoked or expired one.
+   */
+  readonly session: { readonly live: boolean; readonly tenantLifecycleVersion: number } | null;
+}
+
+/**
+ * Who a signed-in user is now (Phase 0 §4.11.5). Identity implements it. Not `humanOnly`: `check`
+ * runs for the platform, before the request is admitted.
+ */
+export interface UserAuthorityPort {
+  /** Null when the unit's company has no such user. No lock, no cache. */
+  check(uow: UnitOfWork, userId: string, sessionId: string): Promise<UserAuthority | null>;
+  /**
+   * Inside a caller's unit: locks the ACTING user's row, then confirms the user is active and
+   * holds one of `roles`. Otherwise it throws the platform's ForbiddenError, as it does for an
+   * actor that is not a user and for a context with causation.
+   */
+  lockAndConfirm(uow: UnitOfWork, roles: readonly PlatformRole[]): Promise<void>;
+}
+
+/** Optional until commit P6: a provider is allowed, and no provider is not refused. */
+export const userAuthorityPort = definePort<UserAuthorityPort>("platform.userAuthority");
 
 /** How the platform is named when it is recorded as a port's requirer. */
 export const PLATFORM_REQUIRER = "platform";
