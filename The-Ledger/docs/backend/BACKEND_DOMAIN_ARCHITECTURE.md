@@ -1,6 +1,6 @@
 # THE LEDGER — BACKEND DOMAIN ARCHITECTURE
 
-Version: 2.3
+Version: 2.4
 Status: AUTHORITATIVE
 Date: June 4, 2026
 Authority: Backend Architecture Refinement Pass
@@ -16,6 +16,7 @@ Authority: Backend Architecture Refinement Pass
 | 2.1 | October 20, 2026 | Reconciliation pass: produced-event lists aligned with the event catalogue (per-type withdrawal events, correction events, sync retry, workflow blocked, governance, scheduler, report viewed) |
 | 2.2 | October 20, 2026 | Owner-approved decisions applied (BACKEND_OPEN_DECISIONS.md, October 20, 2026): worker outcome notices (D-01), job closure via the Review Centre (D-06), portal conversations and job milestones/deliverables (D-08) |
 | 2.3 | October 20, 2026 | Financial Normalization runs inside the approval transaction instead of consuming approval events (D-17) |
+| 2.4 | December 26, 2026 | Phase 2 approved: the provisioning script creates the first CEO, not a subscriber; three Identity events added |
 
 ---
 
@@ -90,11 +91,13 @@ Company (Tenant) has a distinct lifecycle (active/suspended/terminated), subscri
 - `UserCreated`
 - `UserRoleChanged`
 - `UserDeactivated`
+- `UserReactivated`
+- `TwoFactorChanged`
+- `PasswordLinkRequested`
 - `SessionStarted`
 - `SessionRevoked`
 
 **Consumes Events:**
-- `TenantProvisioned` (from Tenant) — to initialise the first CEO user for a new tenant
 - `TenantSuspended` (from Tenant) — to revoke all active sessions for the tenant
 
 **Isolated from:** Financial data, operational data, audit records, tenant business configuration
@@ -474,11 +477,11 @@ Operational/governance/workflow analytics live here. Financial analytics (margin
 ```
 Tenant Context
   ├── authoritative source for company existence and configuration
-  └── publishes TenantProvisioned → Identity (to create initial CEO user)
+  └── the provisioning script creates the company and, through Identity, its first CEO in one transaction
 
 Identity & Access Context
   ├── provides UserContext (user_id, role, company_id) to all other contexts
-  └── consumes TenantProvisioned → creates initial CEO user
+  └── consumes TenantSuspended and TenantTerminated → revokes all sessions
 
 Operational Core Context
   ├── Client → Site → Job hierarchy (authoritative)
@@ -625,7 +628,7 @@ Operational Core
   └── reads tenant context from Tenant
 
 Identity & Access
-  └── consumes TenantProvisioned from Tenant; otherwise independent
+  └── consumes TenantSuspended and TenantTerminated from Tenant; otherwise independent
 
 Tenant
   └── authoritative source; reads nothing from other contexts

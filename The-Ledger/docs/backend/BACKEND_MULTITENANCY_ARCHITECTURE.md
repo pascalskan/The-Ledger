@@ -104,10 +104,10 @@ Tenants are provisioned through the Tenant Module:
    → Refused if the instance already holds a company, whatever its status (D-18)
    → Creates tenant.companies record (status: active)
    → Creates tenant.configurations record (default configuration)
+   → Creates the first CEO (identity.users, role = ceo) through the Identity Module, in the same transaction
    → Publishes TenantProvisioned event
-2. Identity Module consumes TenantProvisioned event
-   → Creates initial CEO user (identity.users, role = ceo)
-3. CEO receives onboarding email with credentials
+2. The worker process sends the CEO a link (no password is ever sent)
+3. CEO sets a password and an authenticator app
 4. CEO logs in (Tenant Module validates tenant is active; Identity Module issues JWT)
 5. CEO configures the company via TenantModule.updateTenantConfiguration()
 ```

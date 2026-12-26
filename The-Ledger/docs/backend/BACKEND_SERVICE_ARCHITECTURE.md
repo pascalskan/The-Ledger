@@ -1,6 +1,6 @@
 # THE LEDGER — BACKEND SERVICE ARCHITECTURE
 
-Version: 2.2
+Version: 2.3
 Status: AUTHORITATIVE
 Date: June 4, 2026
 Authority: Backend Architecture Refinement Pass
@@ -15,6 +15,7 @@ Authority: Backend Architecture Refinement Pass
 | 2.0 | June 4, 2026 | Refinement pass: Tenant Module extracted from Identity; Financial Intelligence Module added; Notification Centre formally defined as sub-module of Intelligence; total 11 modules |
 | 2.1 | October 20, 2026 | Owner-approved decisions applied (BACKEND_OPEN_DECISIONS.md, October 20, 2026): worker outcome notices (D-01), Review Centre closure use case (D-06), commercial documents pending (D-07), portal conversations, document revocation and job milestones/deliverables (D-08) |
 | 2.2 | October 20, 2026 | Approval creates financial records in the same transaction through an approval-effects port (D-17) |
+| 2.3 | December 26, 2026 | Phase 2 approved: sign-in takes no company and has a second step |
 
 ---
 
@@ -83,7 +84,7 @@ Each module corresponds to a bounded context from BACKEND_DOMAIN_ARCHITECTURE.md
 **Public API Surface:**
 - `createUser(companyId, userData)` → User
 - `assignRole(userId, role, ceoId)`
-- `authenticateUser(email, password, companyId)` → JWT access token + refresh token
+- `authenticateUser(email, password)` → a challenge for the second step, or a set-up link; the session follows the second step (D-20, D-22)
 - `refreshAccessToken(refreshToken)` → new access token
 - `revokeSession(sessionId, userId)`
 - `revokeAllSessionsForTenant(companyId)` — invoked on TenantSuspended

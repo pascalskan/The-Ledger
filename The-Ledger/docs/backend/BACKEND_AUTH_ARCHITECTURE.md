@@ -1,6 +1,6 @@
 # THE LEDGER — BACKEND AUTHENTICATION & AUTHORIZATION ARCHITECTURE
 
-Version: 2.3
+Version: 2.4
 Status: AUTHORITATIVE
 Date: December 26, 2026
 Authority: Backend Architecture Refinement Pass
@@ -16,6 +16,7 @@ Authority: Backend Architecture Refinement Pass
 | 2.1 | October 20, 2026 | Reconciliation pass: routes given their `/api/v1` and `/portal/v1` prefixes; approval example uses `POST`; worker example uses an expense submission (timesheets are created from shifts, never submitted directly) |
 | 2.2 | October 20, 2026 | Owner-approved decisions applied (BACKEND_OPEN_DECISIONS.md, October 20, 2026): doctrine roles stored as a relation; custom roles stored but not enforced (D-02) |
 | 2.3 | December 26, 2026 | Two-factor sign-in is part of Phase 2 and required for CEOs and project managers (D-20); archived accounts and reactivation (D-19) |
+| 2.4 | December 26, 2026 | Workers have a second step too: a one-time code by e-mail (D-22). The Phase 2 specification has the detail |
 
 ---
 
@@ -114,7 +115,7 @@ The Ledger has four distinct user types. Each has different authentication paths
 
 ### Two-Factor Sign-In (D-20)
 
-**Required for every CEO and project manager**, from Phase 2. Workers are not offered it in v1. Client portal users have none in v1 (CLIENT_PORTAL_DOMAIN).
+**Required for every CEO and project manager**, from Phase 2. **Workers** have a second step of their own: a one-time code sent to their e-mail (D-22). CEOs and project managers cannot use e-mail codes instead of the app. Client portal users have none in v1 (CLIENT_PORTAL_DOMAIN).
 
 - **Method:** time-based codes from a standard authenticator app (RFC 6238: SHA-1, six digits, 30 seconds), such as Microsoft Authenticator
 - **Signing in:** steps 1 to 2b of the flow above, then a code. A correct password alone gives a short-lived challenge, never an access or refresh token

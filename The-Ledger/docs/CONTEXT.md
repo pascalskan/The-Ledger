@@ -11,7 +11,8 @@ Open one file, not a folder. "Record" means it says what was true then, not now.
 | `domain/` | 14 business areas; start at `domain/DOMAIN_MODEL_SUMMARY.md` | Frozen |
 | `backend/BACKEND_ARCHITECTURE_SUMMARY.md` | Index of the backend architecture documents | Approved |
 | `backend/BACKEND_IMPLEMENTATION_ROADMAP.md` | Phases, order and gates | Live |
-| `backend/BACKEND_OPEN_DECISIONS.md` | Decisions D-01 to D-17 | All approved |
+| `backend/BACKEND_OPEN_DECISIONS.md` | Decisions D-01 to D-24 | All approved |
+| `backend/OPERATOR_IDENTITY_CHECK.md` | How an operator checks who is asking, before helping someone back in | Draft, waits for the owner |
 | `backend/BACKEND_AGENT_ROSTER.md` | The backend team's roles, process and shared rules | Live |
 | `backend/BACKEND_MERGE_LOG.md` | Job index and open jobs; closed phases in `backend/merge-log/` | Live, edited only by the PM |
 | `backend/phases/` | One specification per phase | See the state file |

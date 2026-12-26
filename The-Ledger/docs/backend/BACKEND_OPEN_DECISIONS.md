@@ -1,7 +1,7 @@
 # THE LEDGER — BACKEND OPEN DECISIONS
 
-Version: 1.3
-Status: APPROVED — D-01 … D-16 approved by the owner on October 20, 2026; D-17 decided by the PM under the owner's delegation the same day; D-18 … D-21 decided by the owner on December 26, 2026
+Version: 1.4
+Status: APPROVED — D-01 … D-16 approved by the owner on October 20, 2026; D-17 decided by the PM under the owner's delegation the same day; D-18 … D-24 decided by the owner on December 26, 2026
 Date: December 26, 2026
 Authority: Backend Documentation Reconciliation Pass
 
@@ -350,7 +350,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - **A password alone never sets up an authenticator.** Set-up also needs proof from the person's mailbox, by link. Otherwise someone with a stolen password could enrol their own phone first.
 - A password reset neither skips nor clears two-factor.
 - A reset by a CEO or the operator ends the person's sessions, and they set up again by link. A CEO resets project managers and workers only. A CEO who is locked out uses a recovery code or the operator.
-- A worker who becomes a project manager sets up two-factor before their first session in the new role. Workers are not offered it in v1.
+- A worker who becomes a project manager sets up two-factor before their first session in the new role. (Workers: replaced by D-22, a code by e-mail.)
 - Secrets are encrypted with a key that belongs to one instance, is kept outside the database and carries a key id, so that it can be replaced.
 
 **Replaces.** "Multi-Factor Authentication (Future)" in BACKEND_AUTH_ARCHITECTURE.md v2.2.
@@ -369,6 +369,42 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - A CEO's password is asked for again for changes to who is a CEO (OQ2-42), now with a code (D-20).
 
 **Design ruling (PM).** Against a hostile or taken-over CEO account, the operator's rescue replaces that account in one step, so that it cannot undo the rescue. It may archive the only active CEO, because the same step creates the new one. No route in the product can do this.
+
+---
+
+## D-22 — A second sign-in step for site workers, and limits on what one account can submit
+
+**Decision (owner, December 26, 2026).**
+- Site workers also need a second step: a **one-time code sent to their e-mail**, not an authenticator app.
+- CEOs and project managers keep the app and **cannot use e-mail codes instead**.
+- The codes have an expiry, single use, guess limits and resend limits, with tests.
+- Workers cannot sign in without the e-mail service, so this stays off outside tests until the owner chooses one.
+- A worker who becomes a project manager must set up the app.
+- Someone who gets into a worker's account must not be able to flood a project with reports: Phase 4 gets sensible submission limits.
+
+**Replaces.** "Workers are not offered it in v1" in D-20's rulings.
+
+**Docs changed.** BACKEND_AUTH_ARCHITECTURE.md, BACKEND_IMPLEMENTATION_ROADMAP.md (Phases 2 and 4). The detail is in the Phase 2 and Phase 4 specifications.
+
+---
+
+## D-23 — Archiving only stops the person signing in
+
+**Decision (owner, December 26, 2026).**
+- Archiving an account only stops that person signing in. Their jobs, assignments, rates and history stay connected, and other people can carry on and finish the jobs.
+- After a reactivation, finished work must not come back as current work, for example in the calendar.
+- Someone who is reactivated **can correct work that was rejected before they left**. REJECTION_DOMAIN's "no correction is possible because the submitter no longer has platform access" holds only while they are archived; its text is not changed.
+- Each phase that builds one of these parts tests it: Phases 3, 4, 4a and 5, and Track F for the calendar screen.
+
+**Design rulings (PM).**
+- No module reacts to `UserDeactivated` by unassigning, closing, ending or hiding work.
+- What counts as current work is read from the state of the job and the assignment, never only from whether the person's account is active.
+
+---
+
+## D-24 — Checks before an operator helps someone back in
+
+**Decision (owner, December 26, 2026).** Two-factor protects an account only once it is set up; that is accepted, because CEOs and project managers must set up their app at first sign-in, before they get in (OQ2-51). A short written procedure says how an operator checks who is asking before a rescue, a reset of a CEO's two-factor or a corrected address (OQ2-52): ring back on a number already on file, never use contact details from the request, log every case. The draft is OPERATOR_IDENTITY_CHECK.md; it takes effect when the owner agrees its text.
 
 ---
 

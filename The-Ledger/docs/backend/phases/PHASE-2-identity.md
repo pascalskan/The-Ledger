@@ -1,7 +1,7 @@
 # PHASE 2 — IDENTITY MODULE
 
-Version: 0.7.3 (DRAFT): the owner's answers D-18 to D-21, corrected after review. **The questions still open for the owner are at the top of §12; approving this specification approves the recommendations there.**
-Status: **DRAFT, not approved and unmerged.** It stays on `agent/backend-architect/phase-2-amendments` with the Phase 0 and Phase 1 amendments until the owner approves Phase 2.
+Version: 0.7.3: the owner's answers D-18 to D-21, corrected after review.
+Status: **APPROVED by the owner, December 26, 2026**, with the Phase 0 and Phase 1 amendments and the answers to OQ2-51 and OQ2-52 (D-24). The owner added e-mail codes for workers (D-22), which come as v0.8.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-2-spec` (to v0.6); `agent/backend-architect/phase-2-amendments` (from v0.6.1)
 
@@ -1673,7 +1673,7 @@ The PM makes these edits; BACKEND_AUTH_ARCHITECTURE.md is already being correcte
 |---|---|
 | BACKEND_MULTITENANCY_ARCHITECTURE.md, provisioning steps 2 and 3 | The script creates the first CEO in its own transaction, not a subscriber (OQ2-06) |
 | BACKEND_IMPLEMENTATION_ROADMAP.md, Phase 2; BACKEND_ARCHITECTURE_SUMMARY.md, event flow and Provisioning row | The same |
-| LEDGER_CANONICAL_CONTEXT.md, Architecture Decision Summary, Multi-tenancy | "One instance and one database per company (D-18), with row-level isolation inside it (`company_id` on all records + PostgreSQL Row Level Security) as a safety net" |
+| LEDGER_CANONICAL_CONTEXT.md, Architecture Decision Summary, Multi-tenancy | "One instance and one database per company, with row-level isolation inside it as a safety net" |
 | BACKEND_EVENT_ARCHITECTURE.md | Identity has no `TenantProvisioned` subscriber; new events `UserReactivated`, `TwoFactorChanged`, `PasswordLinkRequested` (OQ2-26); `TenantReactivated` has no Identity subscriber, so "restore access" goes (OQ2-14) |
 | Wherever audit entry types are listed | Those of §8, `user_reactivated` included |
 | BACKEND_SERVICE_ARCHITECTURE.md, Module 2 | `authenticateUser` takes no company (OQ2-01) |

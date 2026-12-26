@@ -1,6 +1,6 @@
 # THE LEDGER — BACKEND IMPLEMENTATION ROADMAP
 
-Version: 2.3
+Version: 2.4
 Status: AUTHORITATIVE — all decisions in BACKEND_OPEN_DECISIONS.md approved (October 20, 2026)
 Date: October 20, 2026
 Authority: Backend Documentation Reconciliation Pass
@@ -16,6 +16,7 @@ Authority: Backend Documentation Reconciliation Pass
 | 2.1 | October 20, 2026 | All 16 decisions approved by the owner; D-07 still requires COMMERCIAL_DOCUMENTS_DOMAIN.md before invoice-document work |
 | 2.2 | October 20, 2026 | Phases 4 and 5: approval creates financial records in the same transaction through an approval-effects port (D-17) |
 | 2.3 | December 26, 2026 | One instance per company (D-18): Phase 2 makes provisioning refuse a second company; Track O added. Archive and reactivation in Phase 2, archive period and erase in Phase 9 (D-19). Two-factor sign-in in Phase 2 (D-20) |
+| 2.4 | December 26, 2026 | Phase 2 approved. Workers get a code by e-mail and Phase 4 limits submissions (D-22); archiving only stops sign-in (D-23); Phase 9 and Track O items named by Phase 2 added |
 
 ---
 
@@ -162,11 +163,12 @@ Future    Document Intelligence Module — not part of v1
 
 **Includes:**
 - `identity` schema: users, user roles (per D-02), refresh tokens, password reset tokens; custom roles stored but not enforced (per D-02)
-- Subscriber: `TenantProvisioned` → create the initial CEO user; `TenantSuspended` / `TenantTerminated` → revoke all sessions
+- The provisioning script creates the first CEO in its own transaction. Subscriber: `TenantSuspended` / `TenantTerminated` → revoke all sessions
 - Login (`POST /api/v1/auth/login`) with tenant-active check, access token (15 min) and rotating refresh token (HTTP-only cookie, 7 days)
 - Refresh, logout, revoke-all-sessions, password reset
 - Password rules: minimum 12 characters, bcrypt cost 12
 - Two-factor sign-in, required for CEOs and project managers (D-20): set-up, recovery codes, lost phone, encrypted secrets, single-use codes, guess limits
+- A one-time code by e-mail as the workers' second step (D-22): expiry, single use, guess and resend limits; no e-mail service, no worker sign-in
 - Password and code for changing who is a CEO (D-20, D-21)
 - Archive and reactivation of leavers (D-19). The archive period, its timer and the erase command are Phase 9; the schema leaves room for them
 - Provisioning refuses a second company in one instance (D-18)
@@ -426,6 +428,7 @@ Future    Document Intelligence Module — not part of v1
 - Performance tests: approval pipeline, mini-ledger aggregation, audit queries
 - OpenAPI 3.1 document published at `/api/docs` in non-production environments
 - Archive period and erasure (D-19): the company's setting (60 days as standard, shorter, longer or permanent); the timer that removes name and address when it ends, waiting for open shifts, submissions in review and unexported approved hours; the operator's erase command for legal requests, across every module that holds personal data
+- Identity's retention job and the delete rule it relaxes (Phase 2 §3.13); terse database error logs (§5.2); the worker's idle-in-transaction timeout (§5.6)
 - Row Level Security keeps the second-company count and the sign-in address lookup working, by stated exemptions
 - Deployment configuration and graceful shutdown of both process types
 
@@ -460,7 +463,7 @@ Future    Document Intelligence Module — not part of v1
 2. **Update** every company to a released version: back up, migrate, deploy, check, record the version; one company first
 3. **Back up and restore:** scheduled, encrypted, stored elsewhere, with a stated time to keep; keys kept apart from the database; finished archives and erasures, and every act since the backup that took access away, applied again after a restore, before anyone can sign in
 4. **Close** a company
-5. The operator's list of instances and versions, kept outside The Ledger
+5. The operator's list of instances and versions, kept outside The Ledger, with two named contacts per company and their telephone numbers, taken at set-up, and the log of identity checks (OPERATOR_IDENTITY_CHECK.md)
 6. The hosting choice for many instances, with its cost per company, for the owner to decide
 
 **Gate:**
