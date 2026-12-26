@@ -1,12 +1,13 @@
 # PHASE 4 — REVIEW CENTRE MODULE
 
-Version: DRAFT v0.9.3 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows, then leavers (D-19), then submission limits (D-22) and archiving (D-23)
+Version: DRAFT v0.9.4 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows, then leavers (D-19), then submission limits (D-22) and archiving (D-23)
 Status: **DRAFT.** Nothing is approved. v0.2 was accepted by the PM.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4-spec` (from `backend` @ 79c1c73)
 
 | Version | What changed |
 |---|---|
+| v0.9.4 | Review round 2: rule 5 covers every confirmed overlap; weekly warnings; what a PM sees in a notice; departures recorded in C4-33; notice unique key |
 | v0.9.3 | `lockWorkerTime` and `findApprovedOverlaps` as public functions for Phase 5 (§4.7), G4-104 and G4-105 |
 | v0.9.2 | Review round 1: G4-75 meets the overlap rule; the hand-entry limit and who entered; warnings for shift-only floods; full totals; G4-96, G4-101 and G4-103 |
 | v0.9.1 | The PM's rulings on D-22: daily and weekly limits, lower; a warning notice above 50 items; the shift limit is Phase 3's (§4.6 there) |
@@ -205,7 +206,7 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 | C4-30 | REPORT constraints 4 and 5, STOCK constraint 2: only active items and assets in a report. REPORT also: a report made offline must not be lost | **A departure:** intake refuses only an unknown id; the reviewer is flagged [OQ4a-02] (§4.6) |
 | C4-31 | REJECTION: a deactivated submitter can make no correction, because access has gone | Holds only while archived. A reactivated submitter may correct work rejected before they left (**D-23**, owner) |
 | C4-32 | REJECTION: a pending submission is resolved before the account is "fully archived" | Means before the archive **ends** (D-19); the account is archived at once (PM's reading, accepted) |
-| C4-33 | REPORT, Offline Reliability, and TIMESHEET: work recorded offline is not lost. D-22: what one account can submit is limited | A limited item is refused for now and kept on the phone (§4.15). If the job closes before it gets in, it is lost like any unsent item |
+| C4-33 | REPORT, Offline Reliability, and TIMESHEET: work recorded offline is not lost. REJECTION: "no limit on the number of correction attempts". EXPENSE: "no time limit on resubmission" while the job is open. D-22: what one account can submit is limited | **A departure** (authority: D-22). Corrections count towards the limits, so one can be delayed; a limited item is kept on the phone (§4.15). If the job closes before it gets in, it is lost like any unsent item |
 
 ---
 
@@ -381,7 +382,7 @@ What a reviewer sees when an account sends an unusual number of items or hits a 
 | `limit_code` | `text` | yes | Set exactly for `limit`: `items_day`, `items_week`, `job_items_day`, `job_items_week`, `files_day`, `files_week`, `bytes_day`, `bytes_week` |
 | `first_hit_at` | `timestamptz` | no | Default `clock_timestamp()`; not inserted by the app |
 
-Unique `(company_id, account_id, job_id, notice_date, kind)`: at most one warning and one limit row, however many items or refusals follow. The reviewer sees them as one entry.
+Unique `(company_id, account_id, job_id, notice_date, kind, limit_code)`, `NULLS NOT DISTINCT`: one row for each warning kind and each limit hit, however many items or refusals follow. The reviewer sees them as one entry.
 
 ### 3.10 Grants
 
@@ -531,7 +532,7 @@ An issue: `open → acknowledged → in_progress → resolved → closed`.
 | 2 | Scope: a PM manages the submission's job **now** (`isJobManager`, under the job lock) | `404` |
 | 3 | **Never your own submission**, the CEO included | `403 OWN_SUBMISSION` |
 | 4 | `requires_ceo` and the actor is a PM | `403 CEO_REQUIRED` |
-| 5 | **Decide a timesheet, PM only (OQ4-01, C4-20):** open, approve and reject are refused if the PM entered the hours by hand (`recorded_by`), closed the shift (`pm_closed_by`), set the override rate that prices it, or removed the override (`override_removed_by`, which includes removing an earlier assignment that carried it). The item is left to the CEO entirely | `403 SEPARATION_OF_DUTIES` |
+| 5 | **Decide a timesheet, PM only (OQ4-01, C4-20):** open, approve and reject are refused if the PM entered the hours by hand (`recorded_by`), closed the shift (`pm_closed_by`), set the override rate that prices it, or removed the override (`override_removed_by`, which includes removing an earlier assignment that carried it). The item is left to the CEO entirely. **The same facts are read on every record named in `confirmedOverlaps`** (§4.7) | `403 SEPARATION_OF_DUTIES`; for a named record, `403 CEO_REQUIRED` |
 
 Rule 5 reads **the facts of the shift**, not the office held. A PM who later becomes the job's manager, and made none of those facts, may approve. `rate_set_by` counts only when `rate_source` is the override. A correction copies the facts (§4.5), so the PM who made one stays barred from every correction of that shift, whoever manages the job by then.
 
@@ -748,12 +749,13 @@ Rejection takes the locks of steps 1 to 3, then checks as UC4-09 orders: scope; 
 
 - **Rule.** A timesheet whose shift times intersect those of another **approved** timesheet of the same worker, on any job, is approved only if the request names every such record in `confirmedOverlaps`. Times intersect when each starts before the other ends, or both are identical. It applies to the CEO too.
 - **Without it:** `409 OVERLAP_NOT_CONFIRMED`, with `details.records: [{submissionId, jobId, startedAt, endedAt}]`, nothing written. A name that is not one of them is `400`. A hard refusal would be wrong: a mistaken clock-out can make two real shifts overlap.
+- **Who may confirm** (PM's ruling). Rule 5 applies to every named record too: a PM who entered or closed its hours, or set or removed the override that prices them, gets `403 CEO_REQUIRED`. Another PM in scope who did none of that, or the CEO, may confirm. It is checked after all the overlaps have been named, under the lock. Without it, a PM could type a second shift and alone approve the pair. Not CEO-only for every overlap: a ten-minute mistaken clock-out would then need the CEO.
 - **The other record's id** is shown for an approved overlap even outside a PM's scope, here and in the flag, so that it can be named. Reading it is still `404`.
 - **A voided record** (a later phase) still reads `approved` here, so it still asks for a confirmation.
 - **Under a lock.** Two overlapping timesheets can be on different jobs, approved by different people, and then share none of §4.12's row locks. So every timesheet approval takes `lockWorkerTime` (below), a transaction advisory lock keyed on the company and the worker, after the job and before the submission, and only then reads, in new statements, the token (step 7) and the approved overlaps. The second of two approvals waits, then finds the first.
 - **Audit:** `timesheet_overlap_confirmed`, with the confirmed ids, in the approval's unit.
 - **Every route.** The rule lives in the approval use case. This phase has no bulk approval; any later one must leave such an item out, say so, and never confirm for the user.
-- **Limit:** hours typed in with times that do not intersect are not caught.
+- **Limit:** hours typed in with times that do not intersect are not caught. Nor are hours claimed above the shift's own time on a correction: only `hours_differ` shows.
 
 **Two public functions** (for this approval and for Phase 5 §4.7, where reversing a void of hours asks the same question). The approval here uses the same two, so there is one lock key and one definition.
 
@@ -916,15 +918,17 @@ The daily rates of 2, 5 and 2 are this specification's assumption, not measured.
 
 **Backlog and flood.** A phone that was offline sends its week in minutes, so speed proves nothing, and `captured_at` is the sender's claim and is not used. There is therefore no short window: a day's limit holds a whole week's backlog, and the week's limit stops an account that takes the daily maximum again and again.
 
-**Warning before refusal.** The unit that adds an item inserts a warning notice, for the job of that item and the day, when any of these is true in the last 24 hours:
+**Warning before refusal.** The unit that adds an item inserts a warning notice, for the job of that item and the day, when any of these is true:
 
 | Threshold | Notice for | Counted |
 |---|---|---|
-| More than **50 items on one job** by one account | that account | items, and the timesheets made by `shiftEnded` |
-| More than **30 timesheets** of one person, on any jobs | that person | every timesheet row of theirs, shift-end ones included |
-| More than **100 timesheets entered by one manager**, on any jobs and workers | the manager (`entry_warning`) | shift-end timesheets whose `recorded_by` is the manager |
+| More than **50 items on one job** by one account in 24 hours | that account | items, and the timesheets made by `shiftEnded` |
+| More than **30 timesheets** of one person in 24 hours, or **60** in 7 days, on any jobs | that person | every timesheet row of theirs, shift-end ones included |
+| More than **100 timesheets entered by one manager** in 24 hours, or **200** in 7 days, on any jobs and workers | the manager (`entry_warning`) | shift-end timesheets whose `recorded_by` is the manager |
 
-The last two exist because 50 shift records, Phase 3's daily limit, never pass the first. A warning refuses nothing and marks no item. Its wording is neutral: "An unusual number of items from this person today. Check with them if you did not expect it." For a manager: "An unusual number of hours entered by this person today." An honest offline week may raise it. Where someone other than the worker entered any of the person's timesheets in those 24 hours, the notice **names who entered them** (`enteredBy`, read from `recorded_by`). Two units that do not share the user lock (a shift end by a PM, an intake) may each count one short; the next item then raises it.
+The 7-day figures catch a slow flood that never passes a daily one. **This module writes every notice**, the shift-end ones inside `shiftEnded`; Phase 3 writes nothing itself.
+
+The timesheet thresholds exist because 50 shift records, Phase 3's daily limit, never pass the first. A warning refuses nothing and marks no item. Its wording is neutral: "An unusual number of items from this person today. Check with them if you did not expect it." For a manager: "An unusual number of hours entered by this person today." An honest offline week may raise it. The notice **names who entered** a person's timesheets where that is not the worker: `enteredBy` is not a column; it is read as the `recorded_by` of that person's timesheets submitted in the **7 days up to `first_hit_at`**. Two units that do not share the user lock (a shift end by a PM, an intake) may each count one short; the next item then raises it.
 
 **Who.** Every account, PMs and the CEO included (own): a stolen manager's session is as useful to flood with, and no honest user comes near. The values are constants in code, the same everywhere; an instance holds one company (D-18), and a setting would let a stolen CEO account lift them. `createReviewCentreModule` takes them as an optional argument so that tests use small ones.
 
@@ -935,7 +939,7 @@ The last two exist because 50 shift records, Phase 3's daily limit, never pass t
 - Nothing of the item is stored. It stays on the phone, and the app sends it again later, oldest first (Track F).
 - **One exception to "a failed check writes nothing":** the unit inserts a `limit` notice (`ON CONFLICT DO NOTHING`), writes `submission_limit_reached` only if a row was inserted, and commits, as a blocked closure does.
 
-**What a reviewer sees.** The queue answer carries `limitNotices` of the last 7 days: one entry for each account, with the jobs in the viewer's scope, and `limitReached` when something was refused. The queue and history take `submitterId`, and the issue list `reporterId`, to see one account's items together, within the viewer's scope. No item is marked or decided by this.
+**What a reviewer sees.** The queue answer carries `limitNotices` of the last 7 days: one entry for each account, with the jobs in the viewer's scope, and `limitReached` when something was refused. **A PM sees only what is in their scope:** `enteredBy` lists only people who entered timesheets on jobs the PM manages; `limits[]` holds only the `job_items_*` codes of those jobs, never an account-wide code, and `limitReached` is true only when `limits[]` is not empty. No notice carries a count. The CEO sees all. The queue and history take `submitterId`, and the issue list `reporterId`, to see one account's items together, within the viewer's scope. No item is marked or decided by this.
 
 **What a CEO can do at once.** Archive the account (Phase 2, UC2-13): its next command is refused by `lockAndConfirm`, and its sessions end. Or end its sessions (UC2-05). Its stored items stay in the queue and are decided one at a time, so the limits also bound that work.
 
@@ -1128,7 +1132,7 @@ A `status=closed` filter on issues includes `resolved` issues past 7 days; `stat
 | `VALIDATION_ERROR` | 400 | Shape, limits of §3 and §4.13, or a field that must be absent |
 | `SUBMISSION_LIMIT_REACHED` (`Retry-After`, `details.retryAfterSeconds`) | 429 | §4.15: UC4-02 to 05 |
 | `FORBIDDEN` | 403 | Role not listed; `lockAndConfirm` refuses; PM closes an issue from `open` or `acknowledged` |
-| `OWN_SUBMISSION`, `CEO_REQUIRED`, `SEPARATION_OF_DUTIES` | 403 | §4.3 rules 3 to 5 |
+| `OWN_SUBMISSION`, `CEO_REQUIRED`, `SEPARATION_OF_DUTIES` | 403 | §4.3 rules 3 to 5; `CEO_REQUIRED` also §4.7, a named overlap |
 | `NOT_FOUND` | 404 | Outside scope or company, or no such row |
 | `SHIFT_NOT_FOUND`, `ISSUE_NOT_FOUND` | 404 | The named shift or source issue is not the sender's |
 | `SUBMISSION_KEY_REUSED`, `FILE_ID_IN_USE` | 409 | §4.5, §4.13 |
@@ -1325,17 +1329,17 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-90 | Archive the PM of a job with pending items and an open issue; another PM reads and decides; the CEO does; the CEO gives the job that PM; then the CEO closes the job, with a second job whose PM stays archived (D-23) | `404` for the other PM; the CEO decides and resolves; then the new PM does; both jobs close |
 | G4-91 | Read queue, priorities, history, My submissions and issues; archive the submitter, reactivate; read again (D-23) | The same items and statuses; nothing decided is pending or correctable again, except a rejected item on an open job |
 | G4-92 | List the module's subscriptions; compare every `review` row before and after an archive and a reactivation (D-23) | None; equal |
-| G4-101 | **Paid twice:** reject a timesheet, archive, hand entry of the same hours and approve it, reactivate, correct, approve: without names, with a wrong id, with the right one; the other record on another PM's job. **Race:** two pending overlapping timesheets on two jobs, neither naming the other: hold the first approval before its commit, send the second and **require it to be seen waiting** on the advisory lock, then release | `409 OVERLAP_NOT_CONFIRMED` naming it; `400`; approved and audited. Race: the second waits, one is approved, the second gets `409 CONTENT_CHANGED`, then `OVERLAP_NOT_CONFIRMED` |
-| G4-93 | **Flood:** new expenses, issues and reports, with test limits, to the job limit, then on a second job to the account limit; also the module built with no values | `429`, `Retry-After`, nothing stored; the second job accepts until the account limit; the defaults are §4.15's table |
+| G4-101 | **Paid twice:** reject a timesheet, archive, hand entry of the same hours and approve it, reactivate, correct, approve: without names, with a wrong id, with the right one; the other record on another PM's job. **P1 typed B:** P1 names B and approves A; then the CEO; also with a PM who did not type it. **Race:** two pending overlapping timesheets on two jobs, neither naming the other: hold the first approval before its commit, send the second and **require it to be seen waiting** on the advisory lock, then release | `409 OVERLAP_NOT_CONFIRMED` naming it; `400`; approved and audited. P1 `403 CEO_REQUIRED`, nothing written; the CEO and the other PM in scope succeed. Race: the second waits, one is approved, the second gets `409 CONTENT_CHANGED`, then `OVERLAP_NOT_CONFIRMED` |
+| G4-93 | **Flood:** new expenses, issues and reports, with test limits, to the job limit, then on a second job to the account limit, as a worker, a PM and the CEO; also the module built with no values | `429`, `Retry-After`, nothing stored, for every role; the second job accepts until the account limit; the defaults are §4.15's table |
 | G4-94 | **Race:** 20 requests at once, on several jobs, with room for 5 | Exactly 5 stored; one notice and one audit entry per job refused |
 | G4-95 | **Replay and restart:** at the limit, resend stored items many times; reuse an id with other content; restart the app and send a new item | `200`; `409`; still `429`. No replay counted |
 | G4-96 | **Honest backlog,** default values, old `capturedAt`, seconds apart. The owner seeds 30 rejected originals dated before both windows. Then 63 queued items on one job and their 30 corrections, 17 on it and 13 on another; a second account sends 93 on one job. Then, with a short test window, the refused ones again after it | All 93 accepted; 80 accepted and 13 `429`; accepted after the window |
 | G4-97 | **Loops:** send and withdraw; reject, correct, withdraw, correct again, timesheet replacements included; then a shift end and a PM close at the limit | Each new row counted, withdrawn ones too; shift-end timesheets are made and not counted |
 | G4-98 | **Store:** files and declared bytes up to and past the limits, two requests at once; carry files forward; upload more bytes than declared | `429`; carried files free; the upload is refused |
-| G4-99 | **Notice:** pass 50 items on P1's job, then hit a limit 50 times; read the queue as CEO, P1, P2; filter by `submitterId` and `reporterId` | One entry, `limitReached`; CEO and P1 see it, P2 does not; only that account's items in scope; nothing changed status |
+| G4-99 | **Notice:** pass 50 items on P1's job, hit a job limit 50 times, then an account limit; hand entries of the same person by P1 and by P2 on their own jobs; read the queue as CEO, P1, P2, P3; filter by `submitterId` and `reporterId` | One entry each. CEO: every code and everyone who entered; P1: job codes and P1 only; P3 nothing; no counts; only that account's items in scope; nothing changed status; a second kind of limit the same day is stored |
 | G4-100 | **Window:** a short test window; send after `Retry-After`; `UPDATE` and `DELETE` a notice as app and owner | Accepted again; refused |
 | G4-102 | **Warning:** 50 items on one job, then the 51st; reach the number with shift ends and PM hand entries; a second job the same day | No notice; one warning and one audit entry; shift ends never refused; a notice for each job; the item is stored |
-| G4-103 | **Shift-only floods:** 31 timesheets of one worker over several jobs; a PM hand-enters 101 across several workers; then 30 and 100 exactly, in a fresh day | A warning naming who entered them; an `entry_warning` for the PM; nothing refused; at 30 and 100, none |
+| G4-103 | **Shift-only floods:** 31 timesheets of one worker over several jobs; a PM hand-enters 101 across several workers; exactly 30 and 100 in a fresh day; then slow ones, never over a daily figure: 61 of one worker and 201 by one PM within 7 days, rows seeded as owner with chosen times | A warning naming who entered them; an `entry_warning` for the PM; nothing refused; at 30 and 100, none; both 7-day notices |
 | G4-104 | **`lockWorkerTime`:** hold it in a test unit, then approve a timesheet of that worker and **require it to be seen waiting**; approve another worker's; company B locks the same worker id; call as worker, system, subscriber and script; scan who imports it | Waits, then proceeds; the others do not wait; refused; only the two modules |
 | G4-105 | **`findApprovedOverlaps`:** approved, pending, rejected and withdrawn neighbours; times that intersect, only touch, are identical and zero length; another job, another worker; an unknown id, another company's, a report's; the same contexts; scan importers | Exactly the approved intersecting others, in order; a fault for the three ids; refused; only the two modules |
 
@@ -1560,7 +1564,7 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | **5.** Photos from a phone can carry the place they were taken. (OQ4-17) | **Keep the photo as sent; it is evidence.** Only the sender, the job's manager and you can see it, so you and the manager can see where a photo was taken, which may be someone's home. | Remove that data on upload: more work to build, and the proof of place is lost |
 | **6.** A worker fixes rejected hours. May they claim more time, or a shorter break, than the clock recorded? (OQ4-09) | **Yes, with a warning to whoever checks it.** A forgotten or wrong clock-out has to be put right somehow. If the person checking misses the warning, the worker is overpaid. | Never more than the clock recorded: a wrong time can then not be fixed |
 | **7.** A job has rejected or withdrawn hours or costs. Who may cancel it? (OQ3-35, asked with Phase 3) | **Only you,** so that a manager cannot reject a cost and then make it vanish | Managers may cancel after confirming the losses |
-| **8.** If someone gets into a worker's account, limits stop a flood. The real worker may then have to wait up to a week. Should you be able to lift the limit? (OQ4-32) | **Not yet.** Honest work stays far below the limits, and a lift is one more thing a thief with your account could use | You can lift it for one person, and it is recorded |
+| **8.** If someone gets into a worker's account, limits stop a flood. The real worker may then have to wait up to a week. Should you be able to lift the limit? This covers clocking in too: a thief can use up the 100 shifts a week. (OQ4-32) | **Not yet.** Honest work stays far below the limits, and a lift is one more thing a thief with your account could use | You can lift it for one person, and it is recorded |
 
 Notes for you; nothing to decide:
 
@@ -1574,4 +1578,5 @@ Notes for you; nothing to decide:
 - Once a checker opens an item, the worker cannot take it back.
 - Photos still uploading when an item is decided are lost.
 - Items still on a phone when a job closes are lost (a cost, a report, a problem, even a whole shift), and so is a first-time cost on the phone of a leaver who is not reactivated. No list can show them.
+- The limits count corrections too. Your documents allow any number of corrections while a job is open; a correction can now be made to wait, and if the job closes first it is lost.
 - Who may see a worker's pay rate is asked with the Phase 3 questions (OQ3-03); this document follows that answer.
