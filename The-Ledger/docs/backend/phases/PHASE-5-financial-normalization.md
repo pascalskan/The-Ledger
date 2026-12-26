@@ -1,6 +1,6 @@
 # PHASE 5 — FINANCIAL NORMALIZATION MODULE
 
-Version: DRAFT v0.7.4 — follows the owner's D-19, D-20 and D-23 and Phase 2 v0.7.3
+Version: DRAFT v0.7.5 — follows the owner's D-19, D-20 and D-23 and Phase 2 v0.7.3
 Status: **DRAFT.** The three review rounds are done. Nothing is approved: the owner's questions (§12) are open.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-5-spec` (from `backend` @ 59cdb7e)
@@ -17,8 +17,9 @@ Every choice the sources do not settle is a question in §12, numbered `OQ5-nn`.
 | 0.7.2 | `provideCeoReentry` is off by default |
 | 0.7.3 | D-23: archiving only stops sign-in. Nothing here reacts to it (§4.5, §4.9, §7); Phase 3's classification read must answer for anyone (§1.5); G5-68, G5-69 |
 | 0.7.4 | Review round 1 of D-23: reversing a void asks about overlapping hours (§4.7, `confirmedOverlaps`, G5-70); Phase 4 §4.7 followed for hand entries; two functions needed from Phase 4 (§1.5) |
+| 0.7.5 | Phase 4 v0.9.3 defines `lockWorkerTime` and `findApprovedOverlaps` (§1.5, §4.13) |
 
-**Depends on** Phase 2 (approved, v0.7.3; D-22's e-mail codes for workers come as v0.8) and on unapproved specifications: Phase 3 (draft v0.9), Phase 4 (draft v0.9.1) and Phase 4a (draft v0.7.2). What rests on an open answer is marked `[OQ3-nn]`, `[OQ4-nn]` or `[OQ4a-nn]` (§1.6).
+**Depends on** Phase 2 (approved, v0.7.3; D-22's e-mail codes for workers come as v0.8) and on unapproved specifications: Phase 3 (draft v0.9), Phase 4 (draft v0.9.3) and Phase 4a (draft v0.7.2). What rests on an open answer is marked `[OQ3-nn]`, `[OQ4-nn]` or `[OQ4a-nn]` (§1.6).
 
 ---
 
@@ -95,7 +96,7 @@ The port is one object, so all three handlers arrive together. **Parts 5.2 to 5.
 | Phase 4a: a `correction` movement kind, its column, grant, subscriber and check | Specified in 4a §4.16; **built in part 5.4** |
 | Phase 3 `getWorkerClassification`, `getJobContext(s)`, `isJobManager`, `listManagedJobIds`, `lockJobForSubmission` | Given (§4.9 there). The classification read answers whatever the person's account status or role (D-23) |
 | Phase 4 `readApprovalForEffects`, `ApprovalRefused`, the port types; `SELECT` on `review` (read by the triggers of §3.9) | Given |
-| Phase 4: two public functions for §4.7 (names proposed) | **Needed, not in Phase 4 v0.9.1; part 5.4 cannot be built without them.** `lockWorkerTime(uow, workerId)`: the advisory lock of its §4.7, same key. `findApprovedOverlaps(uow, submissionId)`: `{submissionId, jobId, startedAt, endedAt}` of the worker's other approved timesheets whose times intersect this one's, by its own definition |
+| Phase 4 `lockWorkerTime`, `findApprovedOverlaps` (for §4.7) | Given (§4.7 there): a live CEO or PM only; the list covers every job, voided records included, and throws for an unknown, foreign or non-timesheet id |
 | Phase 2 `userAuthority`, `getDisplayNames` | Given; names are read when shown, never stored |
 | Phase 2 §4.12's password and code check, for another module | **Added by this phase** (part 5.5): the port `identity.ceoReentry` (§4.15) |
 | A company time zone and pay cycle | Not given by Phase 1 and **not needed**: dates are UK dates (§4.9, own); the CEO types the period |
@@ -598,7 +599,7 @@ Invariant 24: every query is tenant-scoped, every key includes `company_id`.
 
 `index.ts` exports the module registration and factory, and nothing else: the provider is reachable only through `bind` (Phase 0), and no other module reads records yet. Phase 6 adds what it needs.
 
-Imports, all downward: `review_centre` (token, types, `ApprovalRefused`, `readApprovalForEffects`, and the two functions of §1.5), `inventory` (`priceUsage`, `findUnappliedUsage`), `operational` (the functions of §1.5), and Identity (`getDisplayNames`, and the `ceoReentry` token and its type). This module requires `identity.ceoReentry` (§4.15). The `review_centre.approvalEffects` port becomes required; its only provider is this module.
+Imports, all downward: `review_centre` (token, types, `ApprovalRefused`, `readApprovalForEffects`, `lockWorkerTime`, `findApprovedOverlaps`), `inventory` (`priceUsage`, `findUnappliedUsage`), `operational` (the functions of §1.5), and Identity (`getDisplayNames`, and the `ceoReentry` token and its type). This module requires `identity.ceoReentry` (§4.15). The `review_centre.approvalEffects` port becomes required; its only provider is this module.
 
 ### 4.13 Lock order
 
@@ -608,7 +609,7 @@ After Phases 3 and 4 (… job → … → 8 submission → 9 file) and before 4a
 |---|---|
 | Approval handlers | none of their own: inserts only; classification is read without a lock (worker profile is level 5) |
 | Request | job `S`, record `NKU`; for a request on an invoice line, the line **and its expense entry**, ascending, since `ABOVE_EXPENSE` reads the entry's amount |
-| Approve a correction | job `S`; for an adjustment of a timesheet entry, the worker's advisory lock (§4.7); record `NKU` (entry and line together, ascending), request `NKU` |
+| Approve a correction | job `S`; for an adjustment of a timesheet entry, the worker's advisory lock (§4.7); record `NKU` (entry and line together, ascending), request `NKU`. The worker's lock comes after the job and before any row lock (Phase 4 §4.7); the record's kind, worker and submission, which never change, are read first without a lock |
 | Reject a correction | job `S`, record `NKU`, request `NKU` |
 | Export | the entries' records `NKU`, ascending; then, in a new statement **over the locked ids only**, every condition again (not exported, not `voided`, `work_date ≤ periodEnd`) with their current values. The survivors are the export set; none is `409 NOTHING_TO_EXPORT` |
 
