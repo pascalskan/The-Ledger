@@ -1,17 +1,18 @@
 # PHASE 3 — OPERATIONAL MODULE
 
-Version: DRAFT v0.8 — leavers under D-19 (change log below)
+Version: DRAFT v0.8.1 — leavers under D-19 (change log below)
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-3-spec` (from `backend` @ 2e6a508)
 
 Every choice the sources do not settle is a question in §12, numbered `OQ3-nn`. The text describes the recommended answer. Where sources disagree, §2.3 lists the disagreement (`C3-nn`).
 
-**Depends on an unapproved specification.** Phase 2 is at v0.7, a draft (read for §4.10, §4.13 and §4.14 of it), not approved by the owner. Anything that rests on it is marked `[OQ2-nn]` or `[Phase 2]`.
+**Depends on an unapproved specification.** Phase 2 is at v0.7.2, a draft (read for §4.10 and §4.12 to §4.14 of it), not approved by the owner. Anything that rests on it is marked `[OQ2-nn]` or `[Phase 2]`.
 
 | Version | Change |
 |---|---|
 | 0.8 | D-19 to D-21: a leaver is archived and can return on the same user id; the reactivation prompt (§4.9); UC3-12 on an existing profile; end of an archive (§1.5); two-step sign-in in tests (§9.1); G3-125 to 129 |
+| 0.8.1 | Phase 2 v0.7.2: every reactivation needs the CEO's password and code (§9.1, G3-125 to 128) |
 
 ---
 
@@ -1096,9 +1097,9 @@ Rates appear only in the values of `worker_rate_changed` and `job_assignment_rat
 
 Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test-engineer` from this section, not from the implementation. Phase 1 §9.1 and Phase 2 §9.1 apply, with its refusal rules: **T** (a twin that differs in one fact succeeds), exact status and code, **S** (rows, audit and events unchanged), **C** (SQLSTATE and constraint name), **G** (`42501` as the named role), **L** (hold the request after the earlier check, change the fact). The gate includes every earlier phase.
 
-**Seams.** The app registers the real tenant, identity and Operational modules; from part 3.2, identity as `createIdentityModule({ requireArchivedWork: true })`, so that the port has a requirer. Fakes for `pendingSubmissions` and `shiftEnded`, and a test-owned module that requires `operational.jobClosure` (with `lockAndConfirm` first, as Phase 4 must), are built with `createOperationalModule` (§4.9). Files import a module's `index.ts` only (G1-24). **Markers:** rates such as `7391.17`, and marker strings in names, access notes, contacts and titles, so a leak can be searched for.
+**Seams.** The app registers the real tenant, identity and Operational modules. Fakes for `pendingSubmissions` and `shiftEnded`, and a test-owned module that requires `operational.jobClosure` (with `lockAndConfirm` first, as Phase 4 must), are built with `createOperationalModule` (§4.9). Files import a module's `index.ts` only (G1-24). **Markers:** rates such as `7391.17`, and marker strings in names, access notes, contacts and titles, so a leak can be searched for.
 
-**Identity** (Phase 2 §4.13, §9.1). The real module needs `TWO_FACTOR_KEYS` in the test environment, and a CEO or PM signs in in two steps: use the Phase 2 harness's `seedUser` and `signInAs`.
+**Identity** (Phase 2 §4.13, §9.1). The real module needs `TWO_FACTOR_KEYS` in the test environment, and a CEO or PM signs in in two steps: use the Phase 2 harness's `seedUser` and `signInAs`. **Every reactivation** also sends the CEO's `currentPassword` and a fresh `code` (Phase 2 §4.12); the test clock advances a step between two codes.
 
 **Users.** Companies A and B; in A a CEO, PMs P1 and P2, workers W1 and W2.
 
@@ -1279,10 +1280,10 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-121 | `lockSiteForUse` and `getSiteContexts` with own, unknown and B's site ids, none, and 201 | The three fields; `null`, or absent; empty; refused |
 | G3-122 | A test unit holds `lockSiteForUse` while the CEO archives the site, and the reverse order (L) | The archive waits; after an archive the function answers `archived` |
 | G3-124 | `listOpenShifts` by jobs, by workers, both, neither and 201, with ended shifts and B's ids among them | Exactly the open shifts of A that match either list, each once, three fields; empty; refused |
-| G3-125 | Archive and reactivate a worker with a profile, an override and assignments; then UC3-12 by the same CEO with another rate, and with another classification | Profile, rates, override and assignments are as before; `409 PROFILE_EXISTS`; S. T: the same rate and classification: `200`, nothing written |
-| G3-126 | Worker reactivated as PM, later as worker again | While PM: worker routes `403`; the rate is unchanged; own-pay refusals hold. Then the worker routes work with the same assignments |
-| G3-127 | A shift record made before the archive, sent after reactivation and a new password | Stored under the same user id |
-| G3-128 | `describe` as CEO for own, unknown and B's user, over 200 assignments, and with an open shift (part 3.3); the route as PM and worker; audit, events and logs searched for the rates | The fields of §4.9, `truncated`; empty; `403`; no rate anywhere else |
+| G3-125 | Archive and reactivate (with password and code) a worker with a profile, an override and assignments; then UC3-12 by the same CEO with another rate, and with another classification | Profile, rates, override and assignments are as before; `409 PROFILE_EXISTS`; S. T: the same rate and classification: `200`, nothing written |
+| G3-126 | Worker archived and reactivated as PM, later as worker again (password and code each time) | While PM: worker routes `403`; the rate is unchanged; own-pay refusals hold. Then the worker routes work with the same assignments |
+| G3-127 | A shift record made before the archive, sent after reactivation (with the CEO's password and code) and a new password | Stored under the same user id |
+| G3-128 | `GET /users/:userId/reactivation` (UC2-27) as CEO for an archived user, over 200 assignments, and with an open shift (part 3.3); for an unknown and B's user; as PM and worker; audit, events and logs searched for the rates | The fields of §4.9, `truncated`; `404`; `403`; no rate anywhere else |
 | G3-129 | A user inserted as the owner, archived and named `Former user`, with a past assignment and an open shift | Lists show the label; PM close and hand entry work |
 
 ### 9.13 Mutations that must turn a test red
