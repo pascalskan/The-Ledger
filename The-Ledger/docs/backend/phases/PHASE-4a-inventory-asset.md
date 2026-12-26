@@ -1,13 +1,18 @@
 # PHASE 4a — INVENTORY & ASSET MODULE
 
-Version: DRAFT v0.6.2 — v0.5 after three review rounds, plus stock corrections (§4.16), which Phase 5 builds
+Version: 0.7 (DRAFT): archived accounts (D-19); see the change table below
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
 
+| Version | What changed |
+|---|---|
+| 0.1 – 0.6.2 | Drafted, reviewed in three rounds, and stock corrections added (§4.16) |
+| 0.7 | D-19: the `identity.archivedEquipment` port (F4a-6), the list of vans whose holder is not a live worker, gate rows G4a-79 to 81 |
+
 Every choice the sources do not settle is a question in §12, numbered `OQ4a-nn`. The text describes the recommended answer. Where sources disagree, or this draft departs from one, §2.3 says so (`C4a-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
-**Depends on unapproved specifications.** Phase 2 (amendments, 15451a8), Phase 3 (draft v0.7.1) and Phase 4 (draft v0.7) wait for the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
+**Depends on unapproved specifications.** Phase 2 (draft v0.7, in review), Phase 3 (draft v0.7.1) and Phase 4 (draft v0.7) wait for the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
 
 ---
 
@@ -28,6 +33,7 @@ Every choice the sources do not settle is a question in §12, numbered `OQ4a-nn`
 | S4a-09 | Stock levels and asset history from approved usage (built here, switched on by Phase 5) |
 | S4a-10 | The `review_centre.usageCatalogue` port and the foreign keys on the report lines |
 | S4a-11 | Stock and Asset audit types and events |
+| S4a-12 | What an archived person still holds, shown to the CEO before reactivation (D-19; §4.6) |
 
 ### 1.2 Excluded
 
@@ -83,7 +89,7 @@ So until Phase 5 the levels leave out all usage reported so far; the opening cou
 | Functions: `REVOKE EXECUTE … FROM PUBLIC`; no `set_config`; no `SECURITY DEFINER` | §3.10 |
 | **Name a detection path for a dead-lettered event whose subscribers have effects** | §4.7 |
 
-**Phase 2 (identity), unapproved:** `platform.userAuthority.lockAndConfirm`, `getUserContext`, `getDisplayNames`, `identity.users` with `UNIQUE (company_id, user_id)`, and `getUserContexts(uow, userIds)` → role and status of each known id, at most 200 (Phase 2 §4.10, 15451a8).
+**Phase 2 (identity), unapproved:** `platform.userAuthority.lockAndConfirm`, `getUserContext`, `getDisplayNames`, `identity.users` with `UNIQUE (company_id, user_id)`, and `getUserContexts(uow, userIds)` → role and status of each known id, at most 200 (Phase 2 §4.10). Phase 2 §4.14 (draft v0.7, in review) also **defines** `identity.archivedEquipment`, which this phase provides (§4.6).
 
 **Phase 3 (operational), unapproved.** Used as written: `getJobContext`, `getJobContexts`, `isJobManager`, `listManagedJobIds`, `lockJobForSubmission` (taken here as the public job `S` lock, whatever its name).
 
@@ -115,7 +121,7 @@ So until Phase 5 the levels leave out all usage reported so far; the opening cou
 
 | Question | Assumed | If answered otherwise |
 |---|---|---|
-| OQ2-02 | A returning person is a new account | With reactivation a returner keeps their van and equipment. No schema change |
+| D-19 (answers OQ2-02) | A deactivated person is archived. A CEO may reactivate them on the same user id, perhaps in another role. After the archive ends, a returner is a new account | — |
 | OQ3-01 | A PM acts on own jobs and sites | §4.3's PM rows follow the new answer |
 | OQ3-02 | Missing audit types may be added with approval | OQ4a-04 follows it |
 | OQ3-27 | Money is GBP | The `currency` checks of §3 change |
@@ -379,6 +385,7 @@ No list sorts by a name. Every sort ends with an id, or with a `set_at` that a k
 | Cost or rate in force; history | `set_at`, newest first | the `_set_at_key` of each of the three history tables |
 | Recent unit cost changes; recent rate changes (company) | `set_at`, then `cost_id` or `rate_id`, newest first. `previous` is the next older row **of the same item or asset** | `stock_item_costs (company_id, set_at, cost_id)`; `asset_rates (company_id, set_at, rate_id)` |
 | Stores with stock at a site (archived-site list) | `site_id, location_id` | the site-stores index above and `stock_levels (company_id, location_id, stock_item_id)` |
+| Active vans with a holder (holder-inactive vans list) | `holder_worker_id, location_id` | `stock_locations_holder_key` |
 | Assets; assets by status | `created_at, asset_id` | `assets (company_id, created_at, asset_id)`; `(company_id, status, created_at, asset_id)` |
 | Open assignments of a job, worker, site; the asset list filtered by one of them | the target id, then `asset_id` | `asset_assignments (company_id, job_id, asset_id) WHERE ended_at IS NULL`, and the same for `worker_id` and `site_id` |
 | Assignment history of an asset | `assigned_at, assignment_id` | `(company_id, asset_id, assigned_at, assignment_id)` |
@@ -399,7 +406,9 @@ No list sorts by a name. Every sort ends with an id, or with a `set_at` that a k
 | `description` on items and assets | Free text |
 | Write-off reason; old and new item `name` and `sku`, asset `name` and `serial_number` | Also copied to the permanent audit log (as Phase 4 C4-13) |
 
-The later erasure command `[OQ2-27]` needs one narrow exception to `stock_movements_no_update` and the maintenance trigger, for those text columns, and `assets_enforce_rules` one for a retired asset's `name`, `description` and `serial_number`, in its own migration. Ids, quantities, money and dates are never erased.
+D-19's erase command (Phase 9) needs one narrow exception to `stock_movements_no_update` and the maintenance trigger, for those text columns, and `assets_enforce_rules` one for a retired asset's `name`, `description` and `serial_number`, in its own migration. Ids, quantities, money and dates are never erased.
+
+The end of an archive removes the name and e-mail in Identity only, and ids here then show the anonymous label. A van named after a person keeps that name until it is renamed or erased. Equipment or a van still held does not delay that end (Phase 2 §4.14).
 
 ---
 
@@ -528,6 +537,15 @@ The names and shapes are Phase 4 §4.6's. No method returns money: intake runs a
 
 An unknown id is refused (`422 USAGE_NOT_AVAILABLE`); with no hard delete that is a fault in the client. Anything known is accepted and flagged as Phase 4 §4.5 says: ASSET does not make assignment a condition of use.
 
+**`identity.archivedEquipment`** (defined by Identity, Phase 2 §4.14; provided here). `describe(uow, userId)` answers, with no money:
+
+| List | Holds | Entry |
+|---|---|---|
+| `assetAssignments` | Open worker assignments of that user, by `asset_id` | `assignmentId, assetId, name` |
+| `vans` | The active vehicle location they hold: at most one (§3.3) | `locationId, name` |
+
+The entry fields are **own**, as is reading `truncated` as one flag for each list: Phase 2 names the lists and the limit of 200 only, and should confirm both.
+
 **`priceUsage(uow, { jobId, workerId, stock, assets })`**, for Phase 5 only. Stock lines give `lineNo`, `stockItemId` and any override; asset lines `lineNo`, `assetId`. It returns for each stock line `lineNo`, `locationId`, `locationName`, `unit`, **`unitCost`** and `currency`; for each asset line `lineNo`, **`costModel`, `costRate`** and `currency`. Phase 5 builds Phase 4's `applied` from these. The sites of the locations are read with one `getSiteContexts` call. It answers for any status of item and asset. All overrides are checked, by set, before any is refused: a bad one throws `422 LOCATION_NOT_AVAILABLE` with **`details.lineNos` naming every refused line**, so the reviewer can correct them in one go. Phase 5 translates it (§1.5). It is the one business refusal of this module at approval. It throws unless the context is a live CEO or PM with no causation. A boundary test lets only `financial_normalization` import it.
 
 **Which cost prices a line:** the one in force **when the report is approved** (STOCK and ASSET), not at the visit. A report approved weeks late takes the newer price. Phase 5 freezes it on its record; history here is never rewritten.
@@ -572,7 +590,9 @@ Stored: `available`, `assigned`, `maintenance`, `retired`. Every change of store
 | `maintenance → available` | CEO, PM | Completion notes optional; who may: §4.3 | `asset_maintenance_completed` | `AssetMaintenanceCompleted` |
 | `available`/`maintenance → retired` | CEO | An open assignment: `409 ASSIGNMENT_OPEN`. An open maintenance row is completed with it. **Terminal** | `asset_retired` | `AssetRetired` |
 
-**Target open:** a job in `draft`, `scheduled` or `active`; a live `worker` account; a site that is not archived.
+**Target open:** a job in `draft`, `scheduled` or `active`; a live worker; a site that is not archived.
+
+**Live worker**, wherever this document says it: an account with role `worker` whose status is not `deactivated`. An `invited` account is one, whether a new starter or a returner (Phase 2 §4.14).
 
 **Exclusivity, under a race.** Lock the target job (`S`), then the asset (`NKU`), then read its open assignment in a new statement:
 
@@ -615,7 +635,7 @@ Nothing here blocks a job or a site, and nothing is returned or moved automatica
 | A site is archived | SITE_DOMAIN's condition is about jobs only. Its store takes nothing in; transfer out and write-off work. The store and its stationed assets are listed as `site_archived`. An approval still waiting does not draw on it (§4.5); usage already recorded against it applies |
 | A van leaves | Transfer its stock out, record the missing receipt or transfer for any negative level, then deactivate. Assets kept in it keep it as their place; their view shows `locationInactive` |
 | A worker changes van | Clear the old holder, set the new. Unapproved reports then draw from the new van unless overridden |
-| A worker is deactivated or changes role | Their equipment is listed as `holder_inactive`; CEO or PM returns it. Their late reports are still accepted by Phase 4 |
+| A worker is archived or changes role | Their equipment and van are listed as `holder_inactive`, each in its own list. Nothing is moved or cleared. Reactivated as a worker, they hold both again; in another role, both stay listed until returned or cleared. The reactivation check shows them (§4.6). Their late reports are still accepted by Phase 4 |
 | An item is discontinued, an asset retired | Waiting reports are still approved and priced |
 
 **"Needs attention"** is one screen made of separate lists, each paged on its own:
@@ -625,11 +645,12 @@ Nothing here blocks a job or a site, and nothing is returned or moved automatica
 | `negative` | One query, `quantity_available < 0` | `location_id, stock_item_id` |
 | `below_threshold` | The site stores' site ids, their status by `getSiteContexts` (200 a call), then one joined query leaving out archived sites' stores | `location_id, stock_item_id` |
 | `job_over` | Open job assignments in batches of 200; `getJobContexts`; keep `closed` and `cancelled` | `job_id, asset_id` |
-| `holder_inactive` | Open worker assignments in batches; `getUserContexts`; keep the deactivated and non-workers | `worker_id, asset_id` |
+| `holder_inactive`, equipment | Open worker assignments in batches; `getUserContexts`; keep holders who are not live workers | `worker_id, asset_id` |
+| `holder_inactive`, vans | Active vehicle locations with a holder, in batches; `getUserContexts`; keep the same | `holder_worker_id, location_id` |
 | `site_archived`, equipment | Open site assignments in batches; `getSiteContexts` | `site_id, asset_id` |
 | `site_archived`, stores | Site locations with a level that is not 0, in batches; `getSiteContexts` | `site_id, location_id` |
 
-The last four depend on another module's status, so one query cannot page them. A page reads batches until it has `limit + 1` **matching** rows or the rows end; the cursor is the last row **returned**. The work is bounded by the open assignments and site stores. §3.12 has the indexes.
+The last five depend on another module's status, so one query cannot page them. A page reads batches until it has `limit + 1` **matching** rows or the rows end; the cursor is the last row **returned**. The work is bounded by the open assignments, site stores and held vans. §3.12 has the indexes.
 
 ### 4.11 Who sees what; workers see no money
 
@@ -803,6 +824,7 @@ Each runs in the caller's unit, writes nothing and reads by set: one statement p
 | F4a-3 | `suggestStockLocations` | Review detail | same |
 | F4a-4 | `priceUsage` | Financial Normalization | live CEO or PM, no causation; every override, all refused lines named (§4.6) |
 | F4a-5 | `findUnappliedUsage` | Phase 5's check | company scope; at most 200 entries in each list; returns ids only |
+| F4a-6 | `identity.archivedEquipment.describe` (§4.6) | Identity's reactivation check | `humanOnly`, roles `ceo` (Phase 2 §4.14); company scope |
 
 ### 5.6 Queries
 
@@ -816,7 +838,7 @@ One unit, no lock, no write. Scope is §4.11's for the caller's role.
 | Q4a-04 | Levels of an item; levels at a location | CEO, PM |
 | Q4a-05 | Movements | CEO, PM |
 | Q4a-06 | Recent unit cost changes | **CEO** |
-| Q4a-07 | Stock lists needing attention: negative, below threshold, stores at archived sites | CEO, PM |
+| Q4a-07 | Stock lists needing attention: negative, below threshold, stores at archived sites, vans whose holder is not a live worker | CEO, PM |
 | Q4a-08 | Assets; one asset | CEO, PM |
 | Q4a-09 | An asset's assignments, maintenance, usage, rates and purchase costs | CEO, PM |
 | Q4a-10 | Equipment needing attention: job over, holder inactive, site archived | CEO, PM |
@@ -868,7 +890,7 @@ Two namespaces, `/api/v1/stock` and `/api/v1/assets` (API_ARCHITECTURE), owned b
 | `POST /write-offs` (CEO) | UC4a-12 | `movementId, itemId, locationId, quantity, reason` | — |
 | `GET /movements` | Q4a-05 | `itemId`, `locationId`, `jobId`, `madeBy=people` (`recorded_by` set) | Movements |
 | `GET /price-changes` (CEO) | Q4a-06 | | Recent unit cost changes |
-| `GET /attention/{negative\|below-threshold\|archived-site-stores}` | Q4a-07 | | §4.10 |
+| `GET /attention/{negative\|below-threshold\|archived-site-stores\|holder-inactive-vans}` | Q4a-07 | | §4.10 |
 | `GET /catalogue` (worker, PM, CEO) | Q4a-11 | `ids` (up to 50) | Items |
 
 A PM filtering movements by a job they do not manage gets `404`.
@@ -915,7 +937,7 @@ A PM filtering by a `jobId` they do not manage gets `404`. The scheduling view o
 | `CatalogueItem` (worker routes) | `itemId, name, sku, category, unit, active` |
 | `CatalogueAsset` (worker routes) | `assetId, name, type, serialNumber, mine, active` |
 
-Attention lists answer `LevelView` (`negative`, `below-threshold`), `LocationView` (`archived-site-stores`) and `AssetView` (the three equipment lists). `mine` is true when the caller holds the asset by a worker assignment.
+Attention lists answer `LevelView` (`negative`, `below-threshold`), `LocationView` (`archived-site-stores`, `holder-inactive-vans`) and `AssetView` (the three equipment lists). `mine` is true when the caller holds the asset by a worker assignment.
 
 The catalogue types are separate types with their own queries, not the views above with fields removed. Without `ids`, the catalogue lists active ones only.
 
@@ -1010,7 +1032,7 @@ Until OQ4a-04 is answered the `*` types cannot be registered (§12 says what tha
 
 Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` writes them from this document. Phase 3 §9.1 applies with its refusal words: **T** (a twin differing in one fact succeeds), exact status and code, **S** (rows, audit and events unchanged), **C** (SQLSTATE and constraint name), **G** (`42501` as the named role), **L** (hold the request after the earlier check, change the fact). Every refusal implies **S** and **T**. The gate includes every earlier phase.
 
-**Seams.** The app registers the real tenant, identity, Operational, Review Centre and Inventory modules, with Phase 4's fake effects port. For usage: `createInventoryModule({ consumeUsage: true })` and a test-owned module that registers the two event types and records them; the **real** outbox worker delivers as `ledger_worker`. Test files import a module's `index.ts` only.
+**Seams.** The app registers the real tenant, identity, Operational, Review Centre and Inventory modules, with Phase 4's fake effects port. From part 4a.2 it sets `requireArchivedEquipment` (§4.6). With the real Identity module it needs `TWO_FACTOR_KEYS`, and a CEO or PM signs in in two steps: use the harness's token helpers. For usage: `createInventoryModule({ consumeUsage: true })` and a test-owned module that registers the two event types and records them; the **real** outbox worker delivers as `ledger_worker`. Test files import a module's `index.ts` only.
 
 **Seeding as the owner.** The triggers stop the owner too. A level is seeded only through movements. An item needs its cost row, an asset its rate, a transfer both legs, a status its assignment or maintenance row, a cost row its movement, each in one transaction.
 
@@ -1051,7 +1073,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-67 | As owner: change a location's `type` and `site_id`; commit a company with a depot and no default | Triggers, by name |
 | G4a-69 | List the functions of `inventory` | No `EXECUTE` for `PUBLIC`; invoker's rights; fixed `search_path` |
 | G4a-23 | Cost changes on two items, interleaved, as P1 and C1, with equal `set_at` seeded on the two: the CEO's list and a PM's call (price visibility) | Newest first by `set_at`, then id, stable across pages, previous value and setter right; PM `403` |
-| G4a-24 | The three stock lists, page size 2, matches spread unevenly over more than one batch; a deactivated location and an archived site's store with items under threshold; transfer out of that store across a threshold | Every match once, in §4.10's order; neither closed place in `below_threshold`; flag false; no alert |
+| G4a-24 | The four stock lists, page size 2, matches spread unevenly over more than one batch; a deactivated location and an archived site's store with items under threshold; transfer out of that store across a threshold; vans held by an archived person, a worker made PM and an `invited` worker | Every match once, in §4.10's order; the vans list holds the first two vans only; neither closed place in `below_threshold`; flag false; no alert |
 | G4a-25 | Quantities `0`, `-1`, 4 decimals, `1000000000`, a number instead of a string | `400` |
 | G4a-26 | Count statements for pages of 1 and of 50 items with different setters | Equal |
 | G4a-27 | Sweep logs, events and errors after the part's commands for the markers | No cost, no free text |
@@ -1070,6 +1092,9 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-35 | Retire assigned; retire in maintenance; every new change to a retired asset; repeats on it (retire, the rate in force, the same edit); `UPDATE` it as owner (Inv 32). Deactivate a van that is an asset's place | `409 ASSIGNMENT_OPEN`; record completed; `422`; `200`, nothing written; trigger. `locationInactive` true |
 | G4a-36 | As owner: `assigned` with no open row, `available` with one, `maintenance` with no record | Refused at commit |
 | G4a-72 | (L), both orders: assign against retire; assign against starting maintenance | The second sees the first: `409 ASSIGNMENT_OPEN`, `422 ASSET_RETIRED` or `ASSET_IN_MAINTENANCE`, or maintenance ends the new assignment; never `500` |
+| G4a-79 | C1 archives W1, who holds a van and an asset; reads the reactivation check; reactivates them as a worker | The check lists both; both `holder_inactive` lists showed them; while still `invited` they are on neither and hold both. From 4a.3: their van is still suggested (§4.5) |
+| G4a-80 | The same, reactivated as PM | Both stay listed; C1 returns the asset and clears the holder; both lists are then empty |
+| G4a-81 | The check for an archived person who holds nothing, and for one with 201 open assignments. The port called directly for B's user, and as a PM, a worker and a system context | Both lists empty; 200 entries and `truncated`; no money in any answer. B's user: empty lists; the other three refused |
 | G4a-37 | Start and end shifts on a job-held and a worker-held asset; a completed record; a shift never ended; return, move, maintain, retire while `in_use`; a site-held asset during a shift | `in_use` and back; return, move and maintain succeed, `shiftOpen` true; retire `409 ASSIGNMENT_OPEN`; site asset stays `assigned` |
 | G4a-38 | W1 holds an asset (worker assignment) and works on J2; P1 lists, reads, returns it | `in_use`; no J2 id, site or shift in any answer |
 | G4a-39 | P1 reads an asset on J2 and its history and usage | `jobTitle` null; usage without job or worker |
@@ -1135,6 +1160,8 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | Let any PM complete maintenance that ended an assignment | G4a-34 |
 | Drop the location lock of deactivate | G4a-71 |
 | Drop the asset lock of assign, retire and maintenance | G4a-72 |
+| Answer `identity.archivedEquipment` with an empty list for an archived user | G4a-79 |
+| Count an `invited` account as not a live worker | G4a-79 |
 | List closed places as below threshold | G4a-24 |
 | Narrow `quantity_available` to `numeric(15,3)` | G4a-56 |
 | Use the last examined row as an attention cursor | G4a-24 |
@@ -1159,7 +1186,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | Part | Rows | Grow later |
 |---|---|---|
 | 4a.1 | 01–27, 62, 64, 65, 67, 69, 71 | 01–06 (equipment tables), 11, 12, 27, 65, 69 |
-| 4a.2 | 28–41, 61, 63, 66, 68, 72 | 37 |
+| 4a.2 | 28–41, 61, 63, 66, 68, 72, 79–81 | 37, 79 |
 | 4a.3 | 42–50 | — |
 | 4a.4 | 51–60, 70 | — |
 | Phase 5 part 5.4, not in 4a's gate | 73–78 | — |
@@ -1217,7 +1244,7 @@ The frontend does not change in this phase (D-13). Track F meets these.
 | P | `backend-platform-engineer` | `phase-4a-platform` | `drizzle.config.ts` (add `inventory`) |
 | T0 | `backend-test-engineer` | `phase-4a-gate-prep` | Phase 4 tests under `server/tests/**` |
 | G1 to G4 | `backend-test-engineer` | `phase-4a-gate-1` … `-4` | `server/tests/**` |
-| M1 to M4 | `backend-module-engineer` | `phase-4a-inventory-1` … `-4` | `server/modules/inventory/**` and its migrations; M1 one line in `server/modules/registry.ts`; M3 also `server/modules/review_centre/**` |
+| M1 to M4 | `backend-module-engineer` | `phase-4a-inventory-1` … `-4` | `server/modules/inventory/**` and its migrations; M1 one line in `server/modules/registry.ts`, M2 the `requireArchivedEquipment` flag there; M3 also `server/modules/review_centre/**` |
 
 The platform needs no new feature.
 
@@ -1239,7 +1266,7 @@ The platform needs no new feature.
 | Test or list | Effect |
 |---|---|
 | Phase 3 gate | None: the functions of §1.5 are Phase 3's own, and this phase only calls them. The new keys into `operational` are on `inventory` tables |
-| Phase 2 gate | None: `getUserContexts` is Phase 2's |
+| Phase 2 gate | None: `getUserContexts` is Phase 2's, and its apps neither register Inventory nor set `requireArchivedEquipment` |
 | `server/platform/db/migrate.db.test.ts` | `inventory` must be in `drizzle.config.ts` before the first migration (P) |
 | G1-76 | Each new table gets the single-column `company_id` key by custom SQL, in the commit that creates it |
 | G1-08, G1-24 | Written within: migration lint; test files import `index.ts` only |
@@ -1261,10 +1288,10 @@ The platform needs no new feature.
 | | M1c `inventory: catalogue, locations and movements` | UC4a-01 to 12, Q4a-01 to 07 and 11 (no asset table is read); `/stock`; types; registry line | Requires only `userAuthority` |
 | | G1 | §9.2 | After M1c |
 | **4a.2** | M2a `inventory: asset tables` | T4a-7 to 12 | New tables |
-| | M2b `inventory: equipment` | UC4a-13 to 21, Q4a-08 to 10, 12 and 13; `/assets` | |
+| | M2b `inventory: equipment` | UC4a-13 to 21, Q4a-08 to 10, 12 and 13; `/assets`; F4a-6, with `requireArchivedEquipment: true` in the real registry | Provider and requirement arrive in one commit; Inventory is registered since M1c |
 | | G2 | §9.3 | |
 | **4a.3** | T0 | §11.2 | A real seed and a fake catalogue work before and after |
-| | M3 `inventory: the usage catalogue port` | F4a-1 to 4; `review_centre.usageCatalogue` required, its default removed from production; the two foreign keys | **The one atomic wiring commit** |
+| | M3 `inventory: the usage catalogue port` | F4a-1 to 4; `review_centre.usageCatalogue` required, its default removed from production; the two foreign keys | **Atomic wiring commit** |
 | | G3 | §9.4 | |
 | **4a.4** | M4 `inventory: approved usage` | UC4a-22, 23, F4a-5, `consumeUsage` off | Nothing is subscribed in production |
 | | G4 | §9.5 and the final column, route, type and port lists | |
