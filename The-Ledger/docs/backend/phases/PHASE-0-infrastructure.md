@@ -1,6 +1,6 @@
 # THE LEDGER — PHASE 0 SPECIFICATION — INFRASTRUCTURE FOUNDATION
 
-Version: 0.9 — **`deps.email` also sends a worker's sign-in code and says whether a failed message was refused (§4.11.3; D-22; change-log row 31); password work moves to threads, `deps.auth.passwords` (row 32).** Previous, 0.8: **the Phase 2 amendment: what the platform gains for Identity (§4.11; change-log row 27).** Previous, 0.7.3: **the role check covers every application object; text brought into line with the merged code (change-log row 26).** Previous, 0.7.2: **alignment with approved Phase 1 behaviour, no new decision (change-log row 25).** 0.7.1: **one rule corrected (change-log row 24): the PS-18 infrastructure rule now states what the code does; text corrected to match the code; code unchanged. The owner approved v0.7 on November 28, 2026; the owner confirmed the v0.7.1 correction on December 12, 2026.** History: v0.6 added the Replit hosting amendment (§2.5); v0.7 describes the platform as built (change log below). Where code is the authority on a detail, the file is cited.
+Version: 0.9 — **`deps.email` also sends a worker's sign-in code and says whether a failed message was refused (§4.11.3; D-22; change-log row 31); password work moves to threads, `deps.auth.passwords` (row 32); review round 3 of that (row 33).** Previous, 0.8: **the Phase 2 amendment: what the platform gains for Identity (§4.11; change-log row 27).** Previous, 0.7.3: **the role check covers every application object; text brought into line with the merged code (change-log row 26).** Previous, 0.7.2: **alignment with approved Phase 1 behaviour, no new decision (change-log row 25).** 0.7.1: **one rule corrected (change-log row 24): the PS-18 infrastructure rule now states what the code does; text corrected to match the code; code unchanged. The owner approved v0.7 on November 28, 2026; the owner confirmed the v0.7.1 correction on December 12, 2026.** History: v0.6 added the Replit hosting amendment (§2.5); v0.7 describes the platform as built (change log below). Where code is the authority on a detail, the file is cited.
 Status: **v0.8 APPROVED by the owner, December 26, 2026**, with `PHASE-2-identity.md` v0.7.3. v0.9 carries the owner's addition D-22. Earlier versions: **v0.7.1 CONFIRMED by the owner, December 12, 2026.** **v0.6 APPROVED by the owner, October 21, 2026. v0.7 (this amendment): as built, **APPROVED by the owner, November 28, 2026**; PM review rounds 1–3 and the PM check against the merged code applied. The platform fix job `phase-0-fix-3` is merged into `backend` (cdce25e) together with the gate update `phase-0-gate-fix-1` (12cd298); this specification describes the merged behaviour (the bound on infrastructure releases, the `VITEST` refusal in production, the labelled-role cleanup). The full suite on `backend` passes (unit 677, db 213 and 1 skipped, gate 434), and G0-01's `VITEST` step passed: both bundles exit 1 naming `VITEST`.**
 Date: October 20, 2026 (revised October 21, 2026; v0.7 revised November 28, 2026)
 Author: `backend-architect`
@@ -77,6 +77,7 @@ Source of every row: the merge-log entries named above. "Code" cites the file th
 | 30 | **With Phase 2 v0.7.3.** Commit P3 is split into P3a, P3b and P3c | Phase 2 review round 3 | §4.11 | — |
 | 31 | **For D-22 (`PHASE-2-identity.md` v0.8.1 §4.15):** a fourth e-mail kind, `sign_in_code`, with a fixed text and a 10-second limit; `EmailDeliveryError` says whether the message was refused; `deps.auth` gains `runForSend`; `login/code/resend` requires `Origin`. P2 defines the types, P3a builds `runForSend`, P3b the e-mail | D-22 | §4.11.3, §4.11.4 | P2, P3a, P3b |
 | 32 | **Password work in threads (the PM's ruling on OQ2-31):** `deps.auth.passwords`, the queue in the platform, `password-worker.cjs` and its bundle entry, `PASSWORD_THREADS` | `bcryptjs` on the main thread held the whole API about 100 ms at a time, and 8 waiting could not meet 3 s | §4.11.3 | P3d |
+| 33 | `passwords.withTurn` replaces `reserve`, so a turn cannot leak; a gone client leaves the queue; no shutdown hook; places sized on 8 s; `PASSWORD_THREADS` in §5 | Phase 2 v0.8.3 review | §4.11.3, §5 | P3d |
 
 ---
 
@@ -967,6 +968,7 @@ Source: BACKEND_INFRASTRUCTURE_ARCHITECTURE.md, Application Configuration and Re
 | `OUTBOX_*` (five, §4.5), and `OUTBOX_MAX_INFRA_RELEASES` | — | optional | positive integers, defaults as listed; `OUTBOX_MAX_INFRA_RELEASES` defaults to 20 (consecutive infrastructure releases of one event before a failure counts normally, PS-18) |
 | `APP_ORIGIN` | required in full mode | required | the web application's origin. *(v0.8 draft, Phase 2: §4.11.2.)* |
 | `TWO_FACTOR_KEYS` | required in full mode | — | *(v0.8 draft, Phase 2: §4.11.8.)* |
+| `PASSWORD_THREADS` | optional | — | integer 1 to 4; the number of password threads (§4.11.3) |
 
 Used outside the two processes:
 
@@ -1332,6 +1334,7 @@ Some of what Phase 0 guarantees holds only if later specifications respect it. E
 | Phase 9 | **Deployment checklist:** `VITEST` is not set in any deployment's environment (the loaders refuse it in production, §4.6; the checklist confirms it); G0-01's `VITEST=1` step is run at the gate | §4.6 |
 | Phase 9, and before deploying to Replit | **Deployment check: no runtime role owns anything** (§3.5). Run `SELECT r.rolname, d.datname, s.classid::regclass, count(*) FROM pg_shdepend s JOIN pg_roles r ON r.oid = s.refobjid LEFT JOIN pg_database d ON d.oid = s.dbid WHERE s.refclassid = 'pg_authid'::regclass AND s.deptype = 'o' AND r.rolname IN ('ledger_app','ledger_worker','ledger_runtime') GROUP BY 1,2,3;` No rows is good | §3.5 |
 | Phase 9 | `idle_in_transaction_session_timeout` and `statement_timeout` for `ledger_worker` (and reviewed for `ledger_app`) | PS-18 |
+| Phase 9 | Graceful shutdown ends the password threads and answers waiting callers | §4.11.3 |
 | Phase 9 | Row Level Security on every tenant table, with `FORCE ROW LEVEL SECURITY`, reading `app.company_id` | §4.2 |
 | Phase 9 | HSTS; a Content Security Policy for the frontend; rate limits (D-10); signing-key rotation with `kid` | §6.2, §4.3 |
 | Phase 9 | Requeue and archival tooling that follows the §4.5 rules (OQ-10) | §4.5 (R2-17) |
@@ -1406,17 +1409,18 @@ Two checks run in all three, because they read only the registration: the allowl
 
 | Member | Contract |
 |---|---|
-| `reserve()` | Waits for a turn and answers a slot. A full queue, a wait too long, no working thread or shutdown: the platform's `503 SERVICE_BUSY`, `Retry-After: 5` |
-| `slot.compare(password, hash \| null)` | `true` only for a match. `null` compares against the platform's decoy, a cost-12 hash, and answers `false`, so an unknown account takes the same time |
-| `slot.hash(password)` | A cost-12 bcrypt hash |
-| `slot.release()` | Gives the turn back unused. `compare` and `hash` release by themselves; releasing twice does nothing |
+| `withTurn(req, work)` | Waits for a turn, calls `work(turn)`, answers what it answers, and **releases the turn in its own `finally`**: a caller cannot leak it. A full queue, a wait too long or no working thread: the platform's `503 SERVICE_BUSY`, `Retry-After: 5`, and `work` is not called |
+| `turn.compare(password, hash \| null)` | `true` only for a match. `null` compares against the platform's decoy, a cost-12 hash, and answers `false`, so an unknown account takes the same time |
+| `turn.hash(password)` | A cost-12 bcrypt hash |
+
+A turn does **one** `compare` or `hash`, and ends when that job does, or else when `work` settles or throws. **A waiter whose response has closed leaves the queue:** `work` is not called, so nothing is counted, and it is logged as no error. `req` is `undefined` only where the caller has none (Phase 2 §4.12 through its port); such a waiter is not dropped.
 
 - **Threads:** 2, or 1 when `os.availableParallelism()` is 1. `PASSWORD_THREADS`, optional, an integer from 1 to 4, overrides it; anything else is a `ConfigError` naming the variable. One job per thread at a time.
-- **Queue,** first come first served. At start-up every thread hashes once, all at once, which also makes the decoy; `t` is the slowest. **Waiting places** = the larger of 20 and 10 s × threads / `t`, rounded down. **Longest wait** = the larger of 10 s and 20 × `t` / threads. If it is over 10 s, one `WARN password_threads_slow` line; slowness never refuses start-up.
+- **Queue,** first come first served. At start-up every thread hashes once, all at once, which also makes the decoy; `t` is the slowest. **Waiting places** = the larger of 20 and 8 s × threads / `t`, rounded down. **Longest wait** = the larger of 10 s and 25 × `t` / threads. The 2 s of margin cover the database units a turn spans. If it is over 10 s, one `WARN password_threads_slow` line; slowness never refuses start-up.
 - **The thread file** is a plain CommonJS file, `password-worker.cjs`, beside the module that starts it, found by `typeof __dirname === "string" ? __dirname : dirname(fileURLToPath(import.meta.url))`; `script/build.ts` gains a second esbuild entry, `dist/password-worker.cjs`, with `bcryptjs` bundled in. It requires `node:worker_threads` and `bcryptjs` and nothing else. `npm run check` does not type-check it, so it stays tiny and has its own test, which also reads its `require`s.
 - **Threads start with `env: {}`**, so no secret is copied into them, and their output is discarded. A password goes to a thread in the message and nowhere else: never a log line or an error. A thread answers a job id and a result, or that it failed, with no text.
 - **Failure.** A job has 10 seconds. A thread that hangs, errors or exits fails its job, is ended and is replaced (at most one attempt a second while that fails); one `WARN password_thread_failed` line, with no detail. The request answers `503`. **Only the boolean `true` for that job is a match.**
-- **Start-up and shutdown.** The API starts the threads before it listens, when a registered module declares `auth`, and refuses to start (`FATAL`) if none starts or hashes. An idle thread is `unref`ed, a busy one `ref`ed. At shutdown waiting callers get the `503`, and the threads are ended. The worker process and scripts start none.
+- **Start-up.** The API starts the threads before it listens, when a registered module declares `auth`, and refuses to start (`FATAL`) if none starts or hashes. An idle thread is `unref`ed, a busy one `ref`ed. There is no shutdown hook: idle threads end with the process. Ending busy ones belongs to Phase 9's graceful shutdown. The worker process and scripts start none.
 - **Test seam.** `buildRegistries` takes an optional `passwordEngine`: `{ hash, compare, threads, hashMs }`, run in-process in place of the threads, with the same queue. The API entry point passes none. The platform engineer chooses how the pool is started; a test that gives no engine and starts nothing gets the threads at first use.
 
 #### 4.11.4 The cookie and `Origin` rules

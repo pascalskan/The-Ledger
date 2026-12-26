@@ -1,6 +1,6 @@
 # PHASE 2 — IDENTITY MODULE
 
-Version: 0.8.3: e-mail codes for site workers (D-22) and what archiving leaves connected (D-23).
+Version: 0.8.4: e-mail codes for site workers (D-22) and what archiving leaves connected (D-23).
 Status: **v0.7.3 APPROVED by the owner, December 26, 2026**, with the Phase 0 and Phase 1 amendments and the answers to OQ2-51 and OQ2-52 (D-24). **v0.8 is the owner's own addition (D-22, D-23) and needs no new approval unless it raises a new question for the owner. It raises none.**
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-2-spec` (to v0.6); `agent/backend-architect/phase-2-amendments` (from v0.6.1)
@@ -17,6 +17,7 @@ Every choice the sources do not settle is a recommendation in §12, numbered `OQ
 | 0.8.1 | Review round 1 of v0.8 (correctness): a worker's reset ends their codes and is audited; the unit after a send outlives a dropped connection (`runForSend`); ended challenges are never ended twice; race rows; the role is read again at set-up; `two-factor-keys` names the users. P2 and P3a change (§11.2) |
 | 0.8.2 | Review round 2 of v0.8 (security): **every role change needs the CEO's password and code** (the PM's ruling); refunds are capped; a worker locked out by someone with their password, and the CEO's remedy, are stated; e-mail wording; `runForSend` 30 seconds |
 | 0.8.3 | The PM's ruling on the measurement: password hashing and comparing run in `worker_threads`, owned by the platform with the queue (PA2-12, commit P3d). OQ2-31 |
+| 0.8.4 | Review round 3: `withTurn`, so a password turn cannot leak; a gone client leaves the queue; no shutdown hook; queue places sized on 8 of the 10 seconds; H3 changes |
 
 Read these first, because they are departures or gaps that change what the owner gets:
 
@@ -137,7 +138,7 @@ Modules cannot create a context, sign a token or read across companies (Phase 0 
 | PA2-09 | A prompt, exported from `platform/system`, that reads a line from a terminal with the typing hidden, or from standard input when that is not a terminal. Both scripts use it | §5.8 |
 | PA2-10 | A registration may list `optionalPorts`, and `deps.ports.find(token)` answers the implementation or nothing (Phase 0 §4.11.9) | §4.14: the reactivation prompts come from modules that do not exist yet |
 | PA2-11 | The two-factor key, `TWO_FACTOR_KEYS`, and the encrypting box in `deps.auth`; the module never sees the key (Phase 0 §4.11.8). The command line's allowlist gains `LEDGER_TEST_SECOND_COMPANY` (Phase 1 UC-01) | §4.13; D-18 |
-| PA2-12 | `deps.auth.passwords`: hashing and comparing in Node `worker_threads`, with the queue, in the platform (Phase 0 §4.11.3, commit P3d). No package | §5.3 |
+| PA2-12 | `deps.auth.passwords.withTurn`: hashing and comparing in Node `worker_threads`, with the queue, in the platform (Phase 0 §4.11.3, commit P3d). No package | §5.3 |
 
 Changes to the tenant module, built by the module engineer: the foreign key on `updated_by` (§3.10); UC-06 calls PA2-03, and `updateTenantConfiguration` leaves the public surface (§11); `provision` **requires** the first CEO's name and address (§4.8).
 
@@ -892,12 +893,12 @@ A send is recorded in the unit that makes the challenge, as that transaction's `
 | Limit | Value |
 |---|---|
 | Threads, per API process | 2 (1 on a one-processor host; `PASSWORD_THREADS` 1 to 4) |
-| Waiting | At least 20; more where the start-up timing allows 10 s (46 on the laptop's figures) |
+| Waiting | At least 20; more where the start-up timing allows 8 of the 10 s (37 on the laptop's figures) |
 | Longest wait | 10 seconds, longer only where 20 places need it, with a start-up warning |
 | Queue full, the wait too long, or a thread that fails | `503 SERVICE_BUSY`, the platform's fixed message, `Retry-After: 5` |
 
-- A sign-in request takes its turn first (`reserve`). Its attempt is counted **when the turn comes**, not when it joins, and before any password work. A `503` for a full queue or a wait too long therefore uses up none of a user's attempts; one from a failed thread comes after the count, which stays.
-- **The place is released when the comparison or hash ends**, before the second unit of sign-in or UC2-07; a request that does none (a blocked count) releases it in a `finally`.
+- A sign-in request takes its turn first (`withTurn`). Its attempt is counted **when the turn comes**, not when it joins, and before any password work. A `503` for a full queue or a wait too long therefore uses up none of a user's attempts; one from a failed thread comes after the count, which stays. **A request whose client has gone while it waited counts nothing.**
+- **Inside the turn:** the count, the read and the comparison, or the hash. The count must follow the turn, and the comparison needs what was read, so the two short units are inside; nothing else is. The second unit of sign-in and UC2-07 is outside. The platform releases the turn whatever happens, a lock timeout, a database fault or `ContextExpiredError` included.
 - Sign-in, its decoy comparison and the hashing in UC2-07 use the same queue.
 - The re-entry of §4.12, the two set-up calls (UC2-29, 30) and the replacement and regeneration calls (UC2-31, 32) use the same queue and count on the user's `reentry` count (§4.5), so none is an unthrottled way to test a password. **Checking a code or a recovery code uses no queue** (HMAC and SHA-256). Asking for a code again does no password work.
 - Raw input is capped, and the 72-byte rule applied, in the module before any work (§6.2, §4.4).
@@ -957,7 +958,7 @@ The acting user and the target are locked **in one statement**, `SELECT … FROM
 ### 5.5 Sessions and sign-in
 
 **UC2-01 — SignIn.** *Input:* address, password.
-1. Take a turn in the password queue (`reserve`, §5.3).
+1. Take a turn in the password queue (`withTurn`, §5.3); steps 2 to 4 are its `work`.
 2. In one committed unit: count the attempt and, unless blocked, look up the address (§4.5).
 3. Read status, hash and role in a short unit (or the same read for a company that does not exist).
 4. Compare, with no unit open.
@@ -1130,7 +1131,7 @@ Output, exit codes, the `started` line, and the `USAGE_ERROR`, `STARTUP_FAILED`,
 | `TWO_FACTOR_KEYS` | API, full mode | **Required** (Phase 0 §4.11.8) |
 | `PASSWORD_THREADS` | API, full mode | Optional, 1 to 4 (§5.3) |
 
-The queue limits, throttle numbers, lifetimes, session cap, code limits and bcrypt cost are constants, not settings. Scripts read neither variable.
+The queue's size comes from the start-up timing (§5.3). The throttle numbers, lifetimes, session cap, code limits and bcrypt cost are constants, not settings. Scripts read none of these variables.
 
 **Effect of a required variable.** Every existing full-mode environment stops at start-up until it is set: the Replit Secrets, local `.env` files and the test harness. P3a adds both to `.env.example`; H1 and T1 add them to the test environments. **Adding them to the Replit Secrets is a step for the owner or PM before this phase runs there**, and `TWO_FACTOR_KEYS` is backed up apart from the database. Frontend-only mode is unaffected.
 
@@ -1437,7 +1438,7 @@ M applies to every refusal row and is not repeated.
 | G2-30 | A success takes back only its own count: a correct sign-in is held on an owner lock on its user row (under 5 seconds), after its comparison; two wrong guesses are sent and counted; released, it succeeds and leaves count 2 and no block. A second case changes `window_started_at` while held: nothing is taken back. A third holds the sign-in on the **hasher latch** instead (its attempt is counted and the user row is free) and runs `clear-block`: count zero, and still zero after the sign-in succeeds | L; the row shows 3 before release | |
 | G2-31 | With 19 and 20 sessions of one user inserted as the owner: the twenty-first sign-in, the first session refreshed before it, revokes the session least recently refreshed, the second (`session_limit`), with its event and `endedSessionId`, and the first survives; two second steps in parallel at 19 leave exactly 20 | S | |
 | G2-32 | While the queue is held full (hasher latch), `GET /health` and a signed-in `GET` answer within 1 second; the next sign-in gets `503 SERVICE_BUSY`, `Retry-After: 5`, **and its attempt is not counted** | T: released, the same sign-in succeeds; row | |
-| G2-33 | With an engine of 1 thread and `hashMs` 500: 20 may wait and one more is refused at once; one that waits over 10 seconds gets `503` and is not counted | Row; hasher count | |
+| G2-33 | With an engine of 1 thread and `hashMs` 200: 40 may wait and one more is refused at once; one that waits over 10 seconds gets `503` and is not counted | Row; hasher count | |
 | G2-34 | A built, spawned API with the real threads, on the laptop and on Replit: while 20 sign-ins are in the queue, `/health` and an ordinary signed-in `GET` each answer within 250 ms, and all 20 are answered without `503`. The start-up figures (`t`, places), the total time and memory are recorded | Figures in the report | P, Cmd |
 | G2-35 | 30 reset requests at once are answered `202`; the 31st `503 SERVICE_BUSY`, `Retry-After: 5`, with no counter row for its address; after 2 seconds of the injected clock one more is accepted | S; T | |
 | G2-36 | Each line of §6.4's `WARN` table is written by its cause, without address or hash; `sign_in_blocked` once per block; a second `link_limit_reached` within a minute is suppressed | Log capture | |
@@ -1662,8 +1663,10 @@ Order is forced with an owner-held lock or a latch, then repeated as 20 seeded i
 | G2-221 | A suspended and a terminated tenant: a worker's live challenge answers `403 TENANT_SUSPENDED` or `TENANT_TERMINATED` at the code step and at asking again; no session, nothing sent | T: active; S; transport count | |
 | G2-222 | **The CEO's remedy.** With a worker's 10 sends, guess limit and 5 reset requests used up and their sign-in blocked: the CEO archives and reactivates; the invitation is sent; the link sets a new password; the worker signs in with a new code. The old password is `401` | S; captured messages | |
 | G2-223 | **Platform test beside the source** (P3d), real threads: hash then compare, right and wrong, and `null`; a thread made to throw, exit or hang fails its job with `503` within 10 seconds, is replaced, and the next job works; no failure answers `true` | T: a right password | |
-| G2-224 | **Platform tests** (P3d): no thread can start, and the API does not start; `PASSWORD_THREADS` 0, 5 and `two` are a `ConfigError` naming it, 1 and 4 start; a slow timing gives 20 places, a longer wait and the warning; the worker process and a script start no thread; shutdown answers waiting callers `503` and the process exits; the built bundle holds `password-worker.cjs` and uses it | T | P |
+| G2-224 | **Platform tests** (P3d): no thread can start, and the API does not start; `PASSWORD_THREADS` 0, 5 and `two` are a `ConfigError` naming it, 1 and 4 start; a slow timing gives 20 places, a longer wait and the warning; the worker process and a script start no thread; with idle threads the process exits by itself; the built bundle holds `password-worker.cjs` and uses it | T | P |
 | G2-225 | A marker password sent through a failing thread appears in no log line or error; a thread's environment is empty; the thread file requires `node:worker_threads` and `bcryptjs` only | Output scan; T | P |
+| G2-226 | A lock timeout on the count, a database fault at the read and a client disconnect after the turn is taken, each more times than there are threads: every turn is released and the next sign-ins work | T; S | |
+| G2-227 | A waiting sign-in whose client disconnects leaves the queue: not counted, no password work, no error line, and its place is free | Row; hasher count; log scan | |
 
 ### 9.14 Coverage
 
@@ -1676,7 +1679,7 @@ Order is forced with an owner-held lock or a latch, then repeated as 20 seeded i
 | Roadmap gate: secrets never logged | G2-120 – G2-123 |
 | D-22, INV2-11, INV2-14 | G2-157, G2-170, G2-200 – G2-212, G2-214 – G2-222 |
 | D-23 | G2-75, G2-173, G2-213 |
-| Password threads (OQ2-31) | G2-32 – G2-34, G2-223 – G2-225 |
+| Password threads (OQ2-31) | G2-32 – G2-34, G2-223 – G2-227 |
 | INV2-1 | G2-10, G2-60, G2-149, G2-150, G2-151 |
 | Capabilities and script-only surfaces | G2-13, G2-14, G2-68, G2-113, G2-114, G2-145, G2-146 |
 | Subscriber policy | G2-92, G2-93, G2-95 |
@@ -1725,7 +1728,7 @@ Every commit passes `npm run check`, `npm run build` and `npm test` on its own b
 
 Each job searches the merged `backend` for the files its changes affect before its first commit, and reports a file it must change and may not.
 
-**v0.8 to v0.8.2 (D-22) change these commits only:** P2, P3a, P3b, I1 to I8 and I10, with the gate. **v0.8.3 adds P3d**; I4a, I4b, I5 and I6 call `deps.auth.passwords` instead of owning a queue, and H3 adds the scanner rule. P1, T1, H1, P3c, P4, P5, H2, T2, H3, T3, I9, P6, T4 and I11 are as approved.
+**v0.8 to v0.8.2 (D-22) change these commits only:** P2, P3a, P3b, I1 to I8 and I10, with the gate. **v0.8.3 and v0.8.4 add P3d and change H3**; I4a, I4b, I5 and I6 call `deps.auth.passwords.withTurn` instead of owning a queue. P1, T1, H1, P3c, P4, P5, H2, T2, T3, I9, P6, T4 and I11 are as approved.
 
 ### 11.1 Jobs
 
@@ -1757,7 +1760,7 @@ Each job searches the merged `backend` for the files its changes affect before i
 | 7 | I3 `identity: registration object, catalogues and repositories` | The registration object with its audit and event catalogues, which the unit runner checks every entry and event against, and the repositories | Not in the registry |
 | 7 | I4a `identity: sign-in and sessions`, I4b `identity: two-factor sign-in`, I5 `identity: users`, I6 `identity: links and subscribers` | §5, each with its database tests. I4a: the password step (a worker's code made and sent), making a session, refresh, sign-out, revocation (live challenges included), the session cap. I4b: the second step for both methods, asking for a code again, set-up, replacement, regeneration, a CEO's reset and the limits. I5 includes archive, reactivation and the two port definitions. Each commit has its own database tests; the gate rows run once I10 is in | Module still unregistered |
 | 7 | I7 `identity: admin and public surface` | `admin.ts` (§4.10), `index.ts` (the two optional port tokens, `requireArchivedWork`, `requireArchivedEquipment`), the port implementations (`getDisplayNames`, `listActiveUsers` and `getUserContexts` included, G2-149 to G2-151) | Not in the registry |
-| 8 | H3 `tests: the second script, and provision supplies the first CEO` (after T1) | G1-24 rules (`phase1/boundary-rules.ts`, its fixtures), strict, by name: the scripts `tenant.ts` and `identity.ts` for the script runtime, the CLI environment and script imports; `tenant/admin.ts` imported by `tenant.ts` only; `identity/admin.ts` by those two scripts only; test files may import both `admin` files; the literal `tenant-cli` stays allowed in the tenant module and its script only. Phase 1 `provision` runs, spawned ones included, feed standard input with a distinct address each; their event and audit assertions count tenant types only; results may carry `ceoUserId` (`g1-13-18-provisioning.test.ts` compares the whole `provision` result, and the `ALLOWED` keys of `g1-58-output-hygiene.test.ts` gain it; both accept it before T3 sends it). The second-company setting and variable of Phase 1 §9.17. **Removes the gate's direct UC-06 calls** (`g1-40-46`, `g1-42-45-49-50`, `g1-47-equivalence`), naming for each the T1 test that replaces it, and adds G1-50's UC-06 case over HTTP (Phase 1 §9.17). A scanner rule: `password-worker.cjs` is the only JavaScript file under `server/platform/` or `server/modules/`, and it requires `node:worker_threads` and `bcryptjs` only | The new names have no importer yet; the input is ignored until T3 |
+| 8 | H3 `tests: the second script, and provision supplies the first CEO` (after T1) | G1-24 rules (`phase1/boundary-rules.ts`, its fixtures), strict, by name: the scripts `tenant.ts` and `identity.ts` for the script runtime, the CLI environment and script imports; `tenant/admin.ts` imported by `tenant.ts` only; `identity/admin.ts` by those two scripts only; test files may import both `admin` files; the literal `tenant-cli` stays allowed in the tenant module and its script only. Phase 1 `provision` runs, spawned ones included, feed standard input with a distinct address each; their event and audit assertions count tenant types only; results may carry `ceoUserId` (`g1-13-18-provisioning.test.ts` compares the whole `provision` result, and the `ALLOWED` keys of `g1-58-output-hygiene.test.ts` gain it; both accept it before T3 sends it). The second-company setting and variable of Phase 1 §9.17. **Removes the gate's direct UC-06 calls** (`g1-40-46`, `g1-42-45-49-50`, `g1-47-equivalence`), naming for each the T1 test that replaces it, and adds G1-50's UC-06 case over HTTP (Phase 1 §9.17). A scanner rule: `password-worker.cjs` is the only JavaScript file under `server/platform/` or `server/modules/`, and it requires `node:worker_threads` and `bcryptjs` only. For that the scanner's walk must include `.js` and `.cjs`: `SOURCE_FILE` in `boundary-scanner.ts` reads only TypeScript | The new names have no importer yet; the input is ignored until T3 |
 | 8 | T3 `tenant: provision creates the first CEO` (after I7, H3) | §4.8, and Phase 1 UC-01's one-company rule with its two repository methods (G2-152 to G2-155); T updates its own script tests (`tenant-cli.db.test.ts` compares the whole `provision` result, which gains `ceoUserId`) | H3 is merged |
 | 9 | I8 `identity: API`, I9 `identity: registration`, then I10 `identity: script` | §6; routes, subscribers, capabilities and the registry line; `server/scripts/identity.ts`. I9 also changes the active-company assertion in `server/platform/process/entry-points.db.test.ts` from `500 INTERNAL_ERROR` to `401 UNAUTHENTICATED` | The real port is now in the real registry |
 | 10 | P6 `platform: the authority port is required` (after I9) | Required in the API and the worker, listed after the status port so a missing status port is still the one named; the optional state is removed. In `entry-points.db.test.ts` the active-company case gets a seeded user and session and asserts `404 NOT_FOUND` again | P5 gave P's own tests their bindings, H1 and T1 the earlier controls theirs; I9 provides the real one |
@@ -1784,7 +1787,7 @@ Each job searches the merged `backend` for the files its changes affect before i
 
 ### 11.4 Documents to change
 
-The PM made the edits at approval. v0.8.2 adds one: in BACKEND_AUTH_ARCHITECTURE.md, "Changing who is a CEO ..." must say that **every change of role** needs the CEO's password and code.
+Done: the PM has made the edits, the every-change-of-role sentence of BACKEND_AUTH_ARCHITECTURE.md included. One small one since: the roadmap's Phase 9 list gains "end the password threads" (Phase 0, Phase 9 table).
 
 ---
 
@@ -1822,6 +1825,7 @@ The PM made the edits at approval. v0.8.2 adds one: in BACKEND_AUTH_ARCHITECTURE
 - A project manager made a site worker signs in with e-mailed codes. Their authenticator is kept, unused, and works again if they are promoted back.
 - **A CEO needs their password and a code from their app to change anyone's role.**
 - **Someone who knows a site worker's password can stop them signing in**, by using up their codes and tries. If a worker says they keep being told to wait, someone else may know their password. A CEO can end this without the system operator: archive the worker, then reactivate them. They get a new link and set a new password, and keep their jobs and history.
+- **Until Phase 9, someone flooding the sign-in page can make sign-in, and CEO actions that ask for a password, answer "busy" for as long as they keep it up.** People already signed in carry on working.
 - Until a later stage of the build (Phase 9, and before any real company uses the system), someone who knows a person's e-mail address can stop them signing in, by entering wrong passwords. People already signed in are not affected.
 - When a CEO restores a person at a new e-mail address, whoever reads that mailbox can act as that person. The system keeps a record of the change, which a CEO can see.
 - If a CEO account has been taken over and it was the only CEO, then after the operator replaces it nobody at the company can sign in as CEO until the new link has been used.
