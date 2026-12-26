@@ -1,7 +1,7 @@
 # PHASE 2 — IDENTITY MODULE
 
-Version: 0.8.4: e-mail codes for site workers (D-22) and what archiving leaves connected (D-23).
-Status: **v0.7.3 APPROVED by the owner, December 26, 2026**, with the Phase 0 and Phase 1 amendments and the answers to OQ2-51 and OQ2-52 (D-24). **v0.8 is the owner's own addition (D-22, D-23) and needs no new approval unless it raises a new question for the owner. It raises none.**
+Version: 0.8.5: e-mail codes for site workers (D-22) and what archiving leaves connected (D-23).
+Status: **APPROVED by the owner on December 26, 2026** (v0.7.3, with the Phase 0 and Phase 1 amendments and the answers to OQ2-51 and OQ2-52, D-24, and addition A, D-22; v0.8.x reviewed three times).
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-2-spec` (to v0.6); `agent/backend-architect/phase-2-amendments` (from v0.6.1)
 
@@ -18,6 +18,7 @@ Every choice the sources do not settle is a recommendation in §12, numbered `OQ
 | 0.8.2 | Review round 2 of v0.8 (security): **every role change needs the CEO's password and code** (the PM's ruling); refunds are capped; a worker locked out by someone with their password, and the CEO's remedy, are stated; e-mail wording; `runForSend` 30 seconds |
 | 0.8.3 | The PM's ruling on the measurement: password hashing and comparing run in `worker_threads`, owned by the platform with the queue (PA2-12, commit P3d). OQ2-31 |
 | 0.8.4 | Review round 3: `withTurn`, so a password turn cannot leak; a gone client leaves the queue; no shutdown hook; queue places sized on 8 of the 10 seconds; H3 changes |
+| 0.8.5 | The recheck's three small points: one job per turn, the dropped waiter's error, two gate rows |
 
 Read these first, because they are departures or gaps that change what the owner gets:
 
@@ -1663,9 +1664,9 @@ Order is forced with an owner-held lock or a latch, then repeated as 20 seeded i
 | G2-221 | A suspended and a terminated tenant: a worker's live challenge answers `403 TENANT_SUSPENDED` or `TENANT_TERMINATED` at the code step and at asking again; no session, nothing sent | T: active; S; transport count | |
 | G2-222 | **The CEO's remedy.** With a worker's 10 sends, guess limit and 5 reset requests used up and their sign-in blocked: the CEO archives and reactivates; the invitation is sent; the link sets a new password; the worker signs in with a new code. The old password is `401` | S; captured messages | |
 | G2-223 | **Platform test beside the source** (P3d), real threads: hash then compare, right and wrong, and `null`; a thread made to throw, exit or hang fails its job with `503` within 10 seconds, is replaced, and the next job works; no failure answers `true` | T: a right password | |
-| G2-224 | **Platform tests** (P3d): no thread can start, and the API does not start; `PASSWORD_THREADS` 0, 5 and `two` are a `ConfigError` naming it, 1 and 4 start; a slow timing gives 20 places, a longer wait and the warning; the worker process and a script start no thread; with idle threads the process exits by itself; the built bundle holds `password-worker.cjs` and uses it | T | P |
+| G2-224 | **Platform tests** (P3d): no thread can start, and the API does not start; `PASSWORD_THREADS` 0, 5 and `two` are a `ConfigError` naming it, 1 and 4 start; a slow timing gives 20 places, a longer wait and the warning; the worker process and a script start no thread; a test process that starts only the pool exits by itself; the built bundle holds `password-worker.cjs` and uses it | T | P |
 | G2-225 | A marker password sent through a failing thread appears in no log line or error; a thread's environment is empty; the thread file requires `node:worker_threads` and `bcryptjs` only | Output scan; T | P |
-| G2-226 | A lock timeout on the count, a database fault at the read and a client disconnect after the turn is taken, each more times than there are threads: every turn is released and the next sign-ins work | T; S | |
+| G2-226 | A lock timeout on the count, a database fault at the read and a client disconnect after the turn is taken, each more times than there are threads: every turn is released and the next sign-ins work. Each try uses a separate address, to stay under the five-attempt block | T; S | |
 | G2-227 | A waiting sign-in whose client disconnects leaves the queue: not counted, no password work, no error line, and its place is free | Row; hasher count; log scan | |
 
 ### 9.14 Coverage
@@ -1787,7 +1788,7 @@ Each job searches the merged `backend` for the files its changes affect before i
 
 ### 11.4 Documents to change
 
-Done: the PM has made the edits, the every-change-of-role sentence of BACKEND_AUTH_ARCHITECTURE.md included. One small one since: the roadmap's Phase 9 list gains "end the password threads" (Phase 0, Phase 9 table).
+Done.
 
 ---
 

@@ -71,7 +71,7 @@ Source of every row: the merge-log entries named above. "Code" cites the file th
 | 24 | **v0.7.1 erratum (PM): the infrastructure rule stated as the code applies it; text corrected to match the code; code unchanged.** Release without counting only if the failure is connection-class (`isInfrastructureError`) and not thrown by the subscriber's own code; every other failure, including non-connection driver errors such as `42501` and `57014`, counts | The approved v0.7 text was looser than the code; this makes the specification match what runs. | PS-18, version line | `events/outbox-worker.ts` |
 | 25 | **v0.7.2: alignment with approved Phase 1 behaviour (v0.7, PA-02, PA-03, PA-05, PA-07), as merged by job A; no new decision.** `SERVICE_BUSY`, `TENANT_SUSPENDED` and `TENANT_TERMINATED` join the platform error codes; `API_LOCK_TIMEOUT_MS` and `TENANT_STATUS_CACHE_MS` join the variable table. PS-07, §4.7, §4.4 and PS-10 are reworded to match | The platform tables list what the merged platform returns and reads. | §4.4, §4.6, §4.7, PS-07, PS-10, §6.3, version line | `errors/error-handler.ts`, `tenant-status/tenant-status-check.ts`, `config/env.ts` |
 | 26 | The runtime role self-check refuses a role that owns, itself or through a role it belongs to, any schema, relation, function, type or domain outside the system schemas, not only the `audit` and `intelligence` schemas | An owner can drop the protections on its own objects or grant itself rights on them | §3.5, §4.10, §9 (run-time estimate) | `db/client.ts` (`ROLE_CHECK_SQL`) |
-| 27 | **v0.8 DRAFT, unmerged until the owner approves Phase 2.** The platform additions of Phase 2 §1.5 (PA2-01 to PA2-06, PA2-08, PA2-09), written against the merged code: the `sid` claim; `APP_ORIGIN`; `capabilities` with `deps.auth` and `deps.email`; the unit with no company; the `platform.userAuthority` port; the status port's version; the cookie and `Origin` rules; the script additions; and the gate changes. New §4.11 holds them; §4.3, §4.6, §4.8, PS-10, PS-16, §6.2 and G0-32 point to it. Owner questions are marked OQ2-nn (Phase 2 §12). PM review round 1 applied: the declared `origin` of a public route and the platform's cookie functions; the name `platform.userAuthority` for PS-10's system context; a refusal by `lockAndConfirm` poisons the unit; a rule on row locks (§4.10). Review round 2 applied: the end of `deps.auth`'s contexts; the protections of the unit with no company; PS-10 failing closed; an unsettled `lockAndConfirm`; `/auth` itself; the exact form of `APP_ORIGIN`; clearing the cookie. | Phase 2 §1.5 | §4.11 | — (specification only) Review round 3: an unsettled `lockAndConfirm` is judged when the work settles; the helper for standard input; wording. |
+| 27 | **v0.8.** The platform additions of Phase 2 §1.5 (PA2-01 to PA2-06, PA2-08, PA2-09), written against the merged code: the `sid` claim; `APP_ORIGIN`; `capabilities` with `deps.auth` and `deps.email`; the unit with no company; the `platform.userAuthority` port; the status port's version; the cookie and `Origin` rules; the script additions; and the gate changes. New §4.11 holds them; §4.3, §4.6, §4.8, PS-10, PS-16, §6.2 and G0-32 point to it. Owner questions are marked OQ2-nn (Phase 2 §12). PM review round 1 applied: the declared `origin` of a public route and the platform's cookie functions; the name `platform.userAuthority` for PS-10's system context; a refusal by `lockAndConfirm` poisons the unit; a rule on row locks (§4.10). Review round 2 applied: the end of `deps.auth`'s contexts; the protections of the unit with no company; PS-10 failing closed; an unsettled `lockAndConfirm`; `/auth` itself; the exact form of `APP_ORIGIN`; clearing the cookie. | Phase 2 §1.5 | §4.11 | — (specification only) Review round 3: an unsettled `lockAndConfirm` is judged when the work settles; the helper for standard input; wording. |
 | 28 | **With Phase 2 v0.7.** `TWO_FACTOR_KEYS` and the encrypting box in `deps.auth` (§4.11.8); optional port requirements (§4.11.9); `LEDGER_TEST_SECOND_COMPANY` on the command line's allowlist (§4.11.6); `bcryptjs` at the version D-21 fixes | D-18, D-20, D-21; Phase 2 §1.5 | §4.6, §4.11 | — |
 | 29 | **With Phase 2 v0.7.1.** `find` serves required tokens too; a provider of an optional-only token is allowed; the handler gets the session id; `bcryptjs` ships its own types | Phase 2 review round 1 | §4.11.5, §4.11.9 | — |
 | 30 | **With Phase 2 v0.7.3.** Commit P3 is split into P3a, P3b and P3c | Phase 2 review round 3 | §4.11 | — |
@@ -782,7 +782,7 @@ Source: BACKEND_AUTH_ARCHITECTURE.md, Access Token Claims, Portal Token Claims, 
 | `email` | string | — |
 | `iat`, `exp` | set by `jose` | set by `jose` |
 
-The platform token also gains a session id claim, `sid`. *(v0.8 draft, Phase 2: §4.11.1.)*
+The platform token also gains a session id claim, `sid`. *(v0.8, Phase 2: §4.11.1.)*
 
 The algorithms follow the two sources as written: D-14 gives ES256 keys to the platform token and "a separate key" to the portal token, and the environment variable list names that key `PORTAL_JWT_SECRET`, a shared secret. The owner approved HS256 with `PORTAL_JWT_SECRET` for the portal token (OQ-02).
 
@@ -966,8 +966,8 @@ Source: BACKEND_INFRASTRUCTURE_ARCHITECTURE.md, Application Configuration and Re
 | `PORTAL_JWT_SECRET` | backend variable | — | base64 or base64url text decoding to at least 32 bytes. It is refused if it equals, or is contained in, `JWT_PRIVATE_KEY` or `JWT_PUBLIC_KEY` (a pasted key is not a secret) |
 | `LEDGER_WORKER_DATABASE_URL` | — | required | PostgreSQL URL for the `ledger_worker` role. It must be complete (RP-03) |
 | `OUTBOX_*` (five, §4.5), and `OUTBOX_MAX_INFRA_RELEASES` | — | optional | positive integers, defaults as listed; `OUTBOX_MAX_INFRA_RELEASES` defaults to 20 (consecutive infrastructure releases of one event before a failure counts normally, PS-18) |
-| `APP_ORIGIN` | required in full mode | required | the web application's origin. *(v0.8 draft, Phase 2: §4.11.2.)* |
-| `TWO_FACTOR_KEYS` | required in full mode | — | *(v0.8 draft, Phase 2: §4.11.8.)* |
+| `APP_ORIGIN` | required in full mode | required | the web application's origin. *(v0.8, Phase 2: §4.11.2.)* |
+| `TWO_FACTOR_KEYS` | required in full mode | — | *(v0.8, Phase 2: §4.11.8.)* |
 | `PASSWORD_THREADS` | optional | — | integer 1 to 4; the number of password threads (§4.11.3) |
 
 Used outside the two processes:
@@ -1181,7 +1181,7 @@ interface PublicRoute {                           // R2-04: public routes are de
   method: Method;
   path: string;                                   // exact, e.g. '/auth/login'; inside one of the module's namespaces
   handler: (deps: ModuleDeps) => RequestHandler;
-  origin?: 'required' | 'same_if_sent';             // v0.8 draft: §4.11.4; must be declared at or under /api/v1/auth
+  origin?: 'required' | 'same_if_sent';             // v0.8: §4.11.4; must be declared at or under /api/v1/auth
 }
 interface ModuleRegistration {
   name: string;                                   // the module's schema name, e.g. 'review_centre'
@@ -1216,7 +1216,7 @@ The platform mounts each router only at its own namespace. A module's router-lev
 - `ports` (`Ports.get`, PS-16);
 - `nodeEnv`.
 
-It carries **no** connection string, pool, database handle, key or secret, and no other configuration value. A later phase that needs a non-secret setting adds it here by name in its specification. Phase 2 adds two members that only a module allowed to declare them receives. *(v0.8 draft, Phase 2: §4.11.3.)*
+It carries **no** connection string, pool, database handle, key or secret, and no other configuration value. A later phase that needs a non-secret setting adds it here by name in its specification. Phase 2 adds two members that only a module allowed to declare them receives. *(v0.8, Phase 2: §4.11.3.)*
 
 `contextOf(req)` reads the execution context from a per-request store, a platform-private `WeakMap` keyed by the request object, filled by PS-10/PS-11. It throws `MissingRequestContextError` (a 500 programming error) on any request that has no authenticated context, for example inside a public route. The request's `AsyncLocalStorage` scope is entered only with `run()`, never `enterWith()`, so a context can never leak into later, unrelated async work. `contextOf` does not depend on that storage.
 
@@ -1343,9 +1343,9 @@ Some of what Phase 0 guarantees holds only if later specifications respect it. E
 | Phase 9 | If client address or protocol is needed (rate limiting), set `trust proxy` to Replit's single proxy hop, never `true` | §4.7 (RP-07) |
 | Phase 9 | The frontend CSP allows Replit's webview origin in development, or applies in production only | §6.2 (RP-07) |
 
-### 4.11 Phase 2 additions (DRAFT: not approved, unmerged until the owner approves Phase 2)
+### 4.11 Phase 2 additions
 
-Source: `PHASE-2-identity.md` (draft) §1.5, §4, §5, §6 (its additions PA2-01 to PA2-11). Phase 2 §11 gives the order of the commits (P1 to P6, H1); this section says what the platform does. Nothing here is in the merged code. Member names that neither document gives are the platform engineer's to choose. Text that depends on an owner question carries its number.
+Source: `PHASE-2-identity.md` §1.5, §4, §5, §6 (its additions PA2-01 to PA2-11). Phase 2 §11 gives the order of the commits (P1 to P6, H1); this section says what the platform does. None of it was in the merged code when it was written. Member names that neither document gives are the platform engineer's to choose. Text that depends on an owner question carries its number.
 
 #### 4.11.1 The `sid` claim
 
@@ -1413,7 +1413,7 @@ Two checks run in all three, because they read only the registration: the allowl
 | `turn.compare(password, hash \| null)` | `true` only for a match. `null` compares against the platform's decoy, a cost-12 hash, and answers `false`, so an unknown account takes the same time |
 | `turn.hash(password)` | A cost-12 bcrypt hash |
 
-A turn does **one** `compare` or `hash`, and ends when that job does, or else when `work` settles or throws. **A waiter whose response has closed leaves the queue:** `work` is not called, so nothing is counted, and it is logged as no error. `req` is `undefined` only where the caller has none (Phase 2 §4.12 through its port); such a waiter is not dropped.
+A turn does **one** `compare` or `hash`. A second call, or one after the turn ended, throws and starts no job. Once a job has started, the turn ends only when the job does; with none started, it ends when `work` settles or throws. **A waiter whose response has closed leaves the queue:** `work` is not called, so nothing is counted, and `withTurn` rejects with a platform error that the error handler does not log and does not answer. `req` is `undefined` only where the caller has none (Phase 2 §4.12 through its port); such a waiter is not dropped.
 
 - **Threads:** 2, or 1 when `os.availableParallelism()` is 1. `PASSWORD_THREADS`, optional, an integer from 1 to 4, overrides it; anything else is a `ConfigError` naming the variable. One job per thread at a time.
 - **Queue,** first come first served. At start-up every thread hashes once, all at once, which also makes the decoy; `t` is the slowest. **Waiting places** = the larger of 20 and 8 s × threads / `t`, rounded down. **Longest wait** = the larger of 10 s and 25 × `t` / threads. The 2 s of margin cover the database units a turn spans. If it is over 10 s, one `WARN password_threads_slow` line; slowness never refuses start-up.
@@ -1693,7 +1693,7 @@ The error handler tests the rows in this order; the first match wins (`server/pl
 - **Not done in Phase 0:**
   - role checks (`requireRole`, Phase 2);
   - the tenant-active check (OQ-12; added by Phase 1 PA-02, which runs it after token verification and before the context is built, Phase 1 §5.6);
-  - checking that the user still exists and is active (Phase 2). *(v0.8 draft, Phase 2: §4.11.5.)*
+  - checking that the user still exists and is active (Phase 2). *(v0.8, Phase 2: §4.11.5.)*
 - **Records written:** none. Authentication failures are logged only by PS-06 (as status 401), never with the token.
 
 ### PS-11 — Portal-token middleware
@@ -1783,7 +1783,7 @@ The registration fields are `requiresPorts` and `providesPorts` on `ModuleRegist
   - **The wrapper adopts the unit** for the implementing module (R3-10), so the implementation's audit entries and events are checked against *its* catalogue. Its actor stays the human caller.
   - **Binding obligation on Phases 4 and 5 (§4.10):** before creating anything, each handler checks inside `uow.tx` that the approval reference it receives belongs to a submission in the `approved` state within this same transaction, and that its `approved_by` equals `uow.context.actor.userId`.
 - **Wiring order at start-up** (both processes, inside the platform, from the `modules` list the entry points pass in):
-  1. Collect every binding. A required port with no binding, a port with two bindings, or a binding for a port no module requires is a start-up error that names the ports. One platform port is optional while it is being introduced. *(v0.8 draft, Phase 2: §4.11.5.)*
+  1. Collect every binding. A required port with no binding, a port with two bindings, or a binding for a port no module requires is a start-up error that names the ports. One platform port is optional while it is being introduced. *(v0.8, Phase 2: §4.11.5.)*
   2. Create every implementation with `binding.create(deps)`. In this step `deps.ports.get` throws, so implementations cannot depend on other ports and no wiring cycle is possible.
   3. Build every module's routers (API) or subscribers (worker). In this step `deps.ports.get(token)` returns the implementation only for tokens listed in that module's own `requiresPorts`, and in the worker never for a `humanOnly` token. Any other token throws.
   4. After start-up `ports.get` throws, so a port can never be resolved lazily or swapped at run time.
@@ -1930,7 +1930,7 @@ Phase 0 adds exactly one route. Everything else under the two API prefixes answe
 **Proxy and client address (R2-15).** `trust proxy` stays `false`, and no Phase 0 code reads or logs `req.ip`, `X-Forwarded-For` or any other client address. Rate limiting by client (Phase 9) decides its own proxy setting.
 
 **Behind Replit's proxy (RP-07).** Replit terminates TLS and forwards to port 5000, which `.replit` maps to external port 80. Phase 0 depends on neither the client's address nor the request protocol: it reads no `req.ip`, `req.protocol`, `req.secure` or `X-Forwarded-*`, and it sets no cookies. So `trust proxy = false` is correct on Replit, and nothing in Phase 0 changes.
-- Phase 2's refresh cookie sets `Secure` explicitly, so it does not need `req.secure`. *(v0.8 draft, Phase 2: §4.11.4.)*
+- Phase 2's refresh cookie sets `Secure` explicitly, so it does not need `req.secure`. *(v0.8, Phase 2: §4.11.4.)*
 - If a later phase needs the client address (Phase 9 rate limiting) or the original protocol, it sets `trust proxy` to exactly Replit's one proxy hop (§4.10).
 
 **Replit's preview iframe (RP-07).** The Replit webview shows the app inside an iframe. The frame-denial headers (`X-Frame-Options: DENY`, `frame-ancestors 'none'`) are set **only** on `/api`, `/portal/v1` and `/health` responses, never on the frontend, so the preview keeps working. Phase 9's frontend CSP must allow Replit's webview origin in development, or be applied in production only (§4.10).
