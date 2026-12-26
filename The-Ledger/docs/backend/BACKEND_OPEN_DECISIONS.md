@@ -364,9 +364,11 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 **Decision (owner, December 26, 2026).**
 - The e-mail service is chosen later (OQ2-07).
 - `bcryptjs` may be installed from the official npm registry at a pinned version (OQ2-43). Version **3.0.3**, exact, with no range. It has no dependencies and ships its own type definitions, so no second package is needed. It is installed when Phase 2's code starts, not before.
-- The operator can rescue a CEO who is locked out (OQ2-40). Against a hostile or taken-over CEO account, the rescue replaces that account in one step, so that it cannot undo the rescue.
+- The operator can rescue a CEO who is locked out (OQ2-40).
 - The operator's commands to free e-mail addresses are **removed** (OQ2-41: UC2-24, UC2-25), with their tests and the terminated-company exception to the last-CEO rule. D-18 makes them unnecessary.
 - A CEO's password is asked for again for changes to who is a CEO (OQ2-42), now with a code (D-20).
+
+**Design ruling (PM).** Against a hostile or taken-over CEO account, the operator's rescue replaces that account in one step, so that it cannot undo the rescue. It may archive the only active CEO, because the same step creates the new one. No route in the product can do this.
 
 ---
 

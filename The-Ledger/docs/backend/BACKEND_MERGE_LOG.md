@@ -112,7 +112,7 @@ Review rounds
 | 2 | Security and doctrine (independent Sonnet reviewer, on dff2c62) | 5 major (an unlocked CEO screen could strip a manager's second factor by archive and reactivate; an outsider could block a signed-in CEO's actions; a recovery code reached a CEO change in two steps; no record of a changed address; the rescue could lose to a hostile CEO), 4 minor. PM decisions: password and code for every reactivation; a count per user for checks inside a session; a 24-hour hold; an address history; `create-recovery-ceo --replace` | e392bef | Accepted |
 | 3 | Efficiency, wording and agreement with Phases 3, 4, 4a and 5 (independent Sonnet reviewer, on e392bef) | 4 major (a test file missed; the length of a recovery code; a test through a port that does not exist yet; the owner's text), 11 minor, 10 cuts | 289c0c3 | Accepted — reviews complete. **Waiting for the owner's approval; no code** |
 
-Later drafts brought into line and merged as drafts: Phase 3 v0.8.1 (e7a8f29), Phase 4 v0.8.1 (59e5612), Phase 4a v0.7.1 (b0419bb), Phase 5 v0.7.2 (a979f1f).
+Later drafts brought into line and merged as drafts: Phase 3 v0.8.1 (e7a8f29), Phase 4 v0.8.1 (59e5612), Phase 4a v0.7.1 (b0419bb), Phase 5 v0.7.2 (a979f1f). Each of these changes was read by the PM and covered by round 3 above. **Two more rounds are owed before each of those phases is approved.** To confirm with the owner: C4-31, a reactivated person may correct work rejected before they left (a reading of the frozen REJECTION_DOMAIN).
 
 PM to do on approval: merge the branch; the document changes of Phase 2 §11.4; the operator's identity-check procedure (OQ2-52); on Replit, the new secret `TWO_FACTOR_KEYS` beside `APP_ORIGIN`.
 
