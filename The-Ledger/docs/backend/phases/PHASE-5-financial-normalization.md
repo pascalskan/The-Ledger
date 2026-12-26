@@ -1,6 +1,6 @@
 # PHASE 5 — FINANCIAL NORMALIZATION MODULE
 
-Version: DRAFT v0.7.5 — follows the owner's D-19, D-20 and D-23 and Phase 2 v0.7.3
+Version: DRAFT v0.7.6 — follows the owner's D-19, D-20 and D-23 and Phase 2 v0.7.3
 Status: **DRAFT.** The three review rounds are done. Nothing is approved: the owner's questions (§12) are open.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-5-spec` (from `backend` @ 59cdb7e)
@@ -18,6 +18,7 @@ Every choice the sources do not settle is a question in §12, numbered `OQ5-nn`.
 | 0.7.3 | D-23: archiving only stops sign-in. Nothing here reacts to it (§4.5, §4.9, §7); Phase 3's classification read must answer for anyone (§1.5); G5-68, G5-69 |
 | 0.7.4 | Review round 1 of D-23: reversing a void asks about overlapping hours (§4.7, `confirmedOverlaps`, G5-70); Phase 4 §4.7 followed for hand entries; two functions needed from Phase 4 (§1.5) |
 | 0.7.5 | Phase 4 v0.9.3 defines `lockWorkerTime` and `findApprovedOverlaps` (§1.5, §4.13) |
+| 0.7.6 | Review round 2: G5-70's races must see the second request waiting on the worker's lock |
 
 **Depends on** Phase 2 (approved, v0.7.3; D-22's e-mail codes for workers come as v0.8) and on unapproved specifications: Phase 3 (draft v0.9), Phase 4 (draft v0.9.3) and Phase 4a (draft v0.7.2). What rests on an open answer is marked `[OQ3-nn]`, `[OQ4-nn]` or `[OQ4a-nn]` (§1.6).
 
@@ -949,7 +950,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | G5-45 | Seeded with an old `decided_at`: a dead-lettered and an altered stock correction; an applied one; a movement planted for a correction with `stock: null` | The first two and the planted one listed |
 | G5-60 | With the real modules and worker: approve a report; adjust the stock record through the routes; void it; reinstate it; run the worker after each (inv `INV4a-02`) | Each step moves the level by the signed change; the level equals the sum of movements at every step; `source_correction_id` names the correction |
 | G5-62 | **L:** for approve and for reject, hold the request after the request-level check; demote C1 to PM, and separately deactivate C1; release | `403`; nothing decided, recorded or audited |
-| G5-70 | Void entry A; enter the same hours by hand on another job (B) and approve it, naming A; request A's reinstatement. Read the request as C1 and as the PM; approve with no name, a wrong id, then B's. Also with B voided, a shift that only touches A's times, another worker's shift, and an adjustment of an entry not voided. **L:** reinstate two voided overlapping entries of one worker on different jobs at once; reinstate A against the approval of B | C1's detail lists B, the PM's has no such field; `409 OVERLAP_NOT_CONFIRMED` with B; `400`; approved, and the audit holds B's submission id. The other four: approved with no name. The second reinstatement is `409`; with B approved first, so is A's |
+| G5-70 | Void entry A; enter the same hours by hand on another job (B) and approve it, naming A; request A's reinstatement. Read the request as C1 and as the PM; approve with no name, a wrong id, then B's. Also with B voided, a shift that only touches A's times, another worker's shift, and an adjustment of an entry not voided. **Races**, each with two different acting users (one user's own lock would order them anyway) and records on two jobs: (1) two voided overlapping entries of one worker: hold C1's reinstatement of one before its commit, send C2's of the other and **require it to be seen waiting** on the worker's advisory lock, then release; (2) B pending again: hold C2's approval of it, naming A, before its commit, send C1's reinstatement of A with no name, **require it to be seen waiting** on that lock, then release | C1's detail lists B, the PM's has no such field; `409 OVERLAP_NOT_CONFIRMED` with B; `400`; approved, and the audit holds B's submission id. The other four: approved with no name. Race 1: the first is approved; the second waits, then `409 OVERLAP_NOT_CONFIRMED` naming the first. Race 2: B is approved; the reinstatement waits, then `409 OVERLAP_NOT_CONFIRMED` naming B |
 
 ### 9.6 Part 5.5: payroll
 
