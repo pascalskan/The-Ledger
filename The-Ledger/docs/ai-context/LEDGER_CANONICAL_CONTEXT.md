@@ -1387,7 +1387,7 @@ The Backend Architecture Specification and Refinement phases are complete. All a
 - **Deployment model:** Modular Monolith (single Express application, single PostgreSQL database)
 - **Event strategy:** Hybrid Event Architecture (CRUD primary state + domain events via transactional outbox)
 - **Layering:** Domain-Driven Design — 4 layers (API → Application → Domain → Infrastructure)
-- **Multi-tenancy:** Row-level isolation with `company_id` on all records + PostgreSQL Row Level Security
+- **Multi-tenancy:** One instance and one database per company, with row-level isolation inside it as a safety net
 - **Bounded contexts:** 11 contexts (up from 9 after refinement pass)
 - **Database schemas:** 13 schemas
 - **Authentication:** JWT (access + refresh) + separate portal JWT for Client Portal users

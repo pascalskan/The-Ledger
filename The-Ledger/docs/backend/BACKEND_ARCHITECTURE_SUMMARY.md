@@ -173,7 +173,6 @@ Two process types: **API Server** (handles inbound requests) and **Worker Proces
 
 ```
 Tenant flows (new):
-  TenantProvisioned → Identity Module (create initial CEO user)
   TenantSuspended   → Identity Module (revoke all active sessions)
 
 Financial Intelligence flows (new):
@@ -241,7 +240,7 @@ Tenant Context (Context 1) is the authoritative owner of company existence and l
 | Deployment | One instance and one database per company (D-18). Same code for everyone; only settings and secrets differ |
 | Lifecycle states | `active` / `suspended` / `terminated` |
 | Suspension effect | `TenantSuspended` event → Identity Module revokes all active sessions |
-| Provisioning | Admin provisioning script (no HTTP surface in v1 — D-15; refuses a second company — D-18) calls Tenant Module → publishes `TenantProvisioned` → Identity Module creates initial CEO user |
+| Provisioning | Admin provisioning script (no HTTP surface in v1 — D-15; refuses a second company — D-18) calls Tenant Module, and Identity Module for the first CEO, in one transaction → publishes `TenantProvisioned` |
 | Configuration | Per-tenant: default currency, notification preferences, feature flags |
 | Isolation strategy | The instance, with row-level isolation inside it as a safety net (`company_id` on all rows in all schemas) |
 | Enforcement layers | JWT claims → Application Layer → Repository WHERE clause → PostgreSQL Row Level Security |

@@ -1,6 +1,6 @@
 # THE LEDGER — BACKEND EVENT ARCHITECTURE
 
-Version: 2.1
+Version: 2.2
 Status: AUTHORITATIVE
 Date: June 4, 2026
 Authority: Backend Architecture Refinement Pass
@@ -14,6 +14,7 @@ Authority: Backend Architecture Refinement Pass
 | 1.0 | June 4, 2026 | Initial event architecture |
 | 2.0 | June 4, 2026 | Refinement pass: Tenant Module events added; Financial Intelligence Module events added; Notification Centre events formalised as distinct sub-section; subscriber registry updated |
 | 2.1 | October 20, 2026 | Financial Normalization no longer subscribes to approval events; it runs inside the approval transaction (D-17) |
+| 2.2 | December 26, 2026 | Phase 2 approved: `UserReactivated`, `TwoFactorChanged` and `PasswordLinkRequested` added; Identity no longer subscribes to `TenantProvisioned` or `TenantReactivated` (nothing has to be restored). No module reacts to `UserDeactivated` by changing work (D-23) |
 
 ---
 
@@ -131,9 +132,9 @@ Outbox record marked delivered
 
 | Event | Producer | Consumers |
 |---|---|---|
-| `TenantProvisioned` | Tenant Module | Identity (create initial CEO user), Intelligence (audit) |
+| `TenantProvisioned` | Tenant Module | Intelligence (audit) |
 | `TenantSuspended` | Tenant Module | Identity (revoke all sessions), Intelligence (alert) |
-| `TenantReactivated` | Tenant Module | Identity (restore access), Intelligence (audit) |
+| `TenantReactivated` | Tenant Module | Intelligence (audit) |
 | `TenantTerminated` | Tenant Module | Identity (revoke all sessions), Intelligence (audit) |
 | `TenantConfigurationUpdated` | Tenant Module | Intelligence (audit) |
 | `TenantPlanChanged` | Tenant Module | Intelligence (audit) |
@@ -147,6 +148,9 @@ Outbox record marked delivered
 | `UserCreated` | Identity Module | Intelligence & Automation (audit) |
 | `UserRoleChanged` | Identity Module | Intelligence & Automation (audit) |
 | `UserDeactivated` | Identity Module | Intelligence & Automation (audit) |
+| `UserReactivated` | Identity Module | Intelligence & Automation (audit) |
+| `TwoFactorChanged` | Identity Module | Intelligence & Automation (audit) |
+| `PasswordLinkRequested` | Identity Module | Identity (the worker process sends the link); carries a user id and a purpose only |
 | `SessionStarted` | Identity Module | Intelligence & Automation (audit) |
 | `SessionRevoked` | Identity Module | Intelligence & Automation (audit) |
 
@@ -352,8 +356,8 @@ Financial records are not created by a subscriber: the Review Centre's approval 
 
 | Subscriber | Subscribed Events | Action |
 |---|---|---|
-| Identity Module | `TenantProvisioned` | Create initial CEO user for new tenant |
-| Identity Module | `TenantSuspended` | Revoke all active sessions for tenant |
+| Identity Module | `TenantSuspended`, `TenantTerminated` | Revoke all active sessions for tenant |
+| Identity Module | `PasswordLinkRequested` | Send the set-up or reset link |
 | **Financial Intelligence** | All `*EntryCreated`, `*RecordCreated`, `VoidRecordCreated`, `AdjustmentRecordCreated` | Update margin, KPI, exposure, and forecast models |
 | **Financial Intelligence** | `JobClosed` | Finalise job-level profitability analysis |
 | Inventory & Asset | `InventoryMutationCreated`, `EquipmentUsageRecorded` | Update stock levels / asset history |
