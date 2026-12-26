@@ -101,7 +101,12 @@ describe('Phase 1 harness: lock timeout and race helpers', () => {
 describe('Phase 1 harness: faulty port, activity probe', () => {
   const tenantStandIn: ModuleRegistration = {
     name: 'gate_own_tenant',
-    providesPorts: [bind(tenantStatusPort, () => ({ getStatus: async () => 'active' as const }))],
+    providesPorts: [
+      bind(tenantStatusPort, () => ({
+        getStatus: async () => 'active' as const,
+        getStatusAndVersion: async () => ({ status: 'active' as const, lifecycleVersion: 1 }),
+      })),
+    ],
   };
 
   it('P1-HARNESS(faulty port): delegates, then holds, then throws', async () => {
@@ -123,6 +128,17 @@ describe('Phase 1 harness: faulty port, activity probe', () => {
     faulty.pass();
     await expect(ask()).resolves.toBe('active');
     expect(faulty.calls).toBe(4);
+  });
+
+  it('P1-HARNESS(faulty port): getStatusAndVersion is counted, faulted and delegated too', async () => {
+    const faulty = createFaultyPort();
+    const built = await h.buildApp({ modules: faulty.wrap([tenantStandIn]) });
+    const port = built.registries!.platformPorts.tenantStatus()!;
+    const ask = () => h.run(PROBE_MODULES.probe, h.userContext(), (uow) => port.getStatusAndVersion!(uow));
+    await expect(ask()).resolves.toEqual({ status: 'active', lifecycleVersion: 1 });
+    faulty.failWith(new Error('switched'));
+    await expect(ask()).rejects.toThrow('switched');
+    expect(faulty.calls).toBe(2);
   });
 
   it('P1-HARNESS(faulty port): wrapping a list with no provider fails', () => {

@@ -93,7 +93,7 @@ describe('G0-32 case generator - controls (section 9.9, 4.3)', () => {
       iat: ctx.now,
       exp: ctx.now + 900,
     });
-    expect(Object.keys(baseline.payload).sort()).toEqual(['aud', 'company_id', 'email', 'exp', 'iat', 'iss', 'role', 'sub']);
+    expect(Object.keys(baseline.payload).sort()).toEqual(['aud', 'company_id', 'email', 'exp', 'iat', 'iss', 'role', 'sid', 'sub']);
     expect(verifiesEs256(baselineToken, ctx.keys.publicKeyPem)).toBe(true);
     expect(g032Baseline(ctx).expect.status).toBe(200);
   });

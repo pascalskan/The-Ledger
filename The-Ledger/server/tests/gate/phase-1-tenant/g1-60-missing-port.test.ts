@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { createLogger, startApi, startWorker, type ModuleRegistration } from '../../../platform/testing/index.ts';
 import { createLogCapture } from '../../support/log-capture.ts';
+import { userAuthorityStub } from '../../support/probe-modules.ts';
 import '../../support/phase1/sweep.ts';
 import { statusBinding } from '../../support/phase1/status-binding.ts';
 import { apiEnv, workerEnv } from '../../support/test-env.ts';
@@ -34,6 +35,6 @@ describe('G1-60 the tenant status port must be bound', () => {
   });
 
   it.each(['api', 'worker'] as const)('G1-60 control: the %s starts once the port is bound', async (process) => {
-    expect(await start(process, [statusBinding])).toEqual({ started: true, exits: [], installed: 1, fatal: [] });
+    expect(await start(process, [statusBinding, userAuthorityStub])).toEqual({ started: true, exits: [], installed: 1, fatal: [] });
   });
 });
