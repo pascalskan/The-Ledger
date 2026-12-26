@@ -1,7 +1,7 @@
 # THE LEDGER — PHASE 0 SPECIFICATION — INFRASTRUCTURE FOUNDATION
 
 Version: 0.8 (DRAFT) — **the Phase 2 amendment: what the platform gains for Identity (§4.11; change-log row 27).** Previous, 0.7.3: **the role check covers every application object; text brought into line with the merged code (change-log row 26).** Previous, 0.7.2: **alignment with approved Phase 1 behaviour, no new decision (change-log row 25).** 0.7.1: **one rule corrected (change-log row 24): the PS-18 infrastructure rule now states what the code does; text corrected to match the code; code unchanged. The owner approved v0.7 on November 28, 2026; the owner confirmed the v0.7.1 correction on December 12, 2026.** History: v0.6 added the Replit hosting amendment (§2.5); v0.7 describes the platform as built (change log below). Where code is the authority on a detail, the file is cited.
-Status: **v0.8 is a DRAFT: not approved, and not to be merged or built from until the owner approves Phase 2** (`PHASE-2-identity.md` v0.6). It stays on `agent/backend-architect/phase-2-amendments` until then. Earlier versions: **v0.7.1 CONFIRMED by the owner, December 12, 2026.** **v0.6 APPROVED by the owner, October 21, 2026. v0.7 (this amendment): as built, **APPROVED by the owner, November 28, 2026**; PM review rounds 1–3 and the PM check against the merged code applied. The platform fix job `phase-0-fix-3` is merged into `backend` (cdce25e) together with the gate update `phase-0-gate-fix-1` (12cd298); this specification describes the merged behaviour (the bound on infrastructure releases, the `VITEST` refusal in production, the labelled-role cleanup). The full suite on `backend` passes (unit 677, db 213 and 1 skipped, gate 434), and G0-01's `VITEST` step passed: both bundles exit 1 naming `VITEST`.**
+Status: **v0.8 is a DRAFT: not approved, and not to be merged or built from until the owner approves Phase 2** (`PHASE-2-identity.md` v0.7). It stays on `agent/backend-architect/phase-2-amendments` until then. Earlier versions: **v0.7.1 CONFIRMED by the owner, December 12, 2026.** **v0.6 APPROVED by the owner, October 21, 2026. v0.7 (this amendment): as built, **APPROVED by the owner, November 28, 2026**; PM review rounds 1–3 and the PM check against the merged code applied. The platform fix job `phase-0-fix-3` is merged into `backend` (cdce25e) together with the gate update `phase-0-gate-fix-1` (12cd298); this specification describes the merged behaviour (the bound on infrastructure releases, the `VITEST` refusal in production, the labelled-role cleanup). The full suite on `backend` passes (unit 677, db 213 and 1 skipped, gate 434), and G0-01's `VITEST` step passed: both bundles exit 1 naming `VITEST`.**
 Date: October 20, 2026 (revised October 21, 2026; v0.7 revised November 28, 2026)
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-0-spec` (v0.1–v0.5, merged into `backend` @ 5768030); `agent/backend-architect/phase-0-replit` (v0.6, merged); `agent/backend-architect/phase-0-amend-1` (v0.7, from `backend` @ 9b9600d); `agent/backend-architect/phase-0-amend-2` (v0.7.2); `agent/backend-architect/phase-0-amend-role-check` (v0.7.3, from `backend` @ bad707b); `agent/backend-architect/phase-2-amendments` (v0.8 draft, from `backend` @ 2e6a508)
@@ -72,6 +72,7 @@ Source of every row: the merge-log entries named above. "Code" cites the file th
 | 25 | **v0.7.2: alignment with approved Phase 1 behaviour (v0.7, PA-02, PA-03, PA-05, PA-07), as merged by job A; no new decision.** `SERVICE_BUSY`, `TENANT_SUSPENDED` and `TENANT_TERMINATED` join the platform error codes; `API_LOCK_TIMEOUT_MS` and `TENANT_STATUS_CACHE_MS` join the variable table. PS-07, §4.7, §4.4 and PS-10 are reworded to match | The platform tables list what the merged platform returns and reads. | §4.4, §4.6, §4.7, PS-07, PS-10, §6.3, version line | `errors/error-handler.ts`, `tenant-status/tenant-status-check.ts`, `config/env.ts` |
 | 26 | The runtime role self-check refuses a role that owns, itself or through a role it belongs to, any schema, relation, function, type or domain outside the system schemas, not only the `audit` and `intelligence` schemas | An owner can drop the protections on its own objects or grant itself rights on them | §3.5, §4.10, §9 (run-time estimate) | `db/client.ts` (`ROLE_CHECK_SQL`) |
 | 27 | **v0.8 DRAFT, unmerged until the owner approves Phase 2.** The platform additions of Phase 2 §1.5 (PA2-01 to PA2-06, PA2-08, PA2-09), written against the merged code: the `sid` claim; `APP_ORIGIN`; `capabilities` with `deps.auth` and `deps.email`; the unit with no company; the `platform.userAuthority` port; the status port's version; the cookie and `Origin` rules; the script additions; and the gate changes. New §4.11 holds them; §4.3, §4.6, §4.8, PS-10, PS-16, §6.2 and G0-32 point to it. Owner questions are marked OQ2-nn (Phase 2 §12). PM review round 1 applied: the declared `origin` of a public route and the platform's cookie functions; the name `platform.userAuthority` for PS-10's system context; a refusal by `lockAndConfirm` poisons the unit; a rule on row locks (§4.10). Review round 2 applied: the end of `deps.auth`'s contexts; the protections of the unit with no company; PS-10 failing closed; an unsettled `lockAndConfirm`; `/auth` itself; the exact form of `APP_ORIGIN`; clearing the cookie. | Phase 2 §1.5 | §4.11 | — (specification only) Review round 3: an unsettled `lockAndConfirm` is judged when the work settles; the helper for standard input; wording. |
+| 28 | **With Phase 2 v0.7.** `TWO_FACTOR_KEYS` and the encrypting box in `deps.auth` (§4.11.8); optional port requirements (§4.11.9); `LEDGER_TEST_SECOND_COMPANY` on the command line's allowlist (§4.11.6); `bcryptjs` at the version D-21 fixes |
 
 ---
 
@@ -961,6 +962,7 @@ Source: BACKEND_INFRASTRUCTURE_ARCHITECTURE.md, Application Configuration and Re
 | `LEDGER_WORKER_DATABASE_URL` | — | required | PostgreSQL URL for the `ledger_worker` role. It must be complete (RP-03) |
 | `OUTBOX_*` (five, §4.5), and `OUTBOX_MAX_INFRA_RELEASES` | — | optional | positive integers, defaults as listed; `OUTBOX_MAX_INFRA_RELEASES` defaults to 20 (consecutive infrastructure releases of one event before a failure counts normally, PS-18) |
 | `APP_ORIGIN` | required in full mode | required | the web application's origin. *(v0.8 draft, Phase 2: §4.11.2.)* |
+| `TWO_FACTOR_KEYS` | required in full mode | — | *(v0.8 draft, Phase 2: §4.11.8.)* |
 
 Used outside the two processes:
 
@@ -982,7 +984,7 @@ All three `_TEST` URLs must also be complete (RP-03).
 
 Dependencies that read the environment — `connect-pg-simple` and `express-session` stay installed until Phase 2 — and every child process the API or worker spawns therefore cannot pick them up. The loaders themselves never delete anything, so a test process that calls them keeps its own variables. `NODE_ENV` is not touched, and the literal-expression rule (R1-04) is unchanged.
 
-**`hardenEnvironment()` (v0.7, round 2).** Straight after `scrubOwnerVariables()`, both entry points also remove the **runtime** credentials the process has already consumed, and the other role's: `LEDGER_APP_DATABASE_URL`, `JWT_PRIVATE_KEY`, `JWT_PUBLIC_KEY`, `PORTAL_JWT_SECRET`, `LEDGER_WORKER_DATABASE_URL`, and the `_TEST` URLs of the test-database guard (`server/platform/config/env.ts`). A process needs only what it has read into its configuration, so a dependency or child process finds none of them. The loaders themselves still delete nothing. Like the scrub, it narrows accidental use only; it is not a defence against code running inside the process (the original values stay in the process's initial environment block, the parent shell and Replit's Secrets store). **This is the one list** of the credentials removed after start-up; PS-02 and PS-03 point here.
+**`hardenEnvironment()` (v0.7, round 2).** Straight after `scrubOwnerVariables()`, both entry points also remove the **runtime** credentials the process has already consumed, and the other role's: `LEDGER_APP_DATABASE_URL`, `JWT_PRIVATE_KEY`, `JWT_PUBLIC_KEY`, `PORTAL_JWT_SECRET`, `LEDGER_WORKER_DATABASE_URL`, *(v0.8 draft:)* `TWO_FACTOR_KEYS`, and the `_TEST` URLs of the test-database guard (`server/platform/config/env.ts`). A process needs only what it has read into its configuration, so a dependency or child process finds none of them. The loaders themselves still delete nothing. Like the scrub, it narrows accidental use only; it is not a defence against code running inside the process (the original values stay in the process's initial environment block, the parent shell and Replit's Secrets store). **This is the one list** of the credentials removed after start-up; PS-02 and PS-03 point here.
 
 **Never read by any loader (RP-01, RP-02):** `DATABASE_URL`, `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` and the other `PG*` variables, which Replit injects for its superuser. The one exception is the test-database guard: it reads `DATABASE_URL` and `PGDATABASE` only to compare database **names**, so a test run can never rebuild the development database (below).
 
@@ -1336,7 +1338,7 @@ Some of what Phase 0 guarantees holds only if later specifications respect it. E
 
 ### 4.11 Phase 2 additions (DRAFT: not approved, unmerged until the owner approves Phase 2)
 
-Source: `PHASE-2-identity.md` v0.6.1 (draft) §1.5, §4, §5, §6 (its additions PA2-01 to PA2-09). Phase 2 §11 gives the order of the commits (P1 to P6, H1); this section says what the platform does. Nothing here is in the merged code. Member names that neither document gives are the platform engineer's to choose. Text that depends on an owner question carries its number.
+Source: `PHASE-2-identity.md` v0.7 (draft) §1.5, §4, §5, §6 (its additions PA2-01 to PA2-11). Phase 2 §11 gives the order of the commits (P1 to P6, H1); this section says what the platform does. Nothing here is in the merged code. Member names that neither document gives are the platform engineer's to choose. Text that depends on an owner question carries its number.
 
 #### 4.11.1 The `sid` claim
 
@@ -1366,6 +1368,7 @@ A registration may declare `capabilities: ('auth' | 'email')[]`. The platform ho
 | Input of `buildRegistries` | API | Worker | Script |
 |---|---|---|---|
 | Token keys (`auth`) | required if declared | not needed | not needed |
+| Two-factor keys (`auth`) | required if declared | not needed | not needed |
 | Origin and transport (`email`) | required if declared | required if declared | not needed |
 | Origin for a route's `origin` | required if declared | not needed | not needed |
 
@@ -1376,7 +1379,7 @@ Two checks run in all three, because they read only the registration: the allowl
 | `deps.auth` | built | absent | absent |
 | `deps.email` | built | built | absent |
 
-**`deps.auth`** does four things and nothing else: (a) runs a unit with no company; (b) creates a context for a company id, as a system actor; (c) creates a context for a user whose password or token the module has just verified; (d) signs a platform access token. A context from (b) or (c) is genuine but is **not** a script-runtime context (`isScriptRuntimeContext` is false), and dies as §4.1 requires.
+**`deps.auth`** does five things and nothing else: (a) runs a unit with no company; (b) creates a context for a company id, as a system actor; (c) creates a context for a user whose password or token the module has just verified; (d) signs a platform access token; (e) encrypts and decrypts two-factor secrets (§4.11.8), without ever giving the module the key. A context from (b) or (c) is genuine but is **not** a script-runtime context (`isScriptRuntimeContext` is false), and dies as §4.1 requires.
 
 **When those contexts end.** (b) and (c) take the request. They copy its `requestId`, which the audit entries of sign-in, sign-out, password set and token reuse need, and the context expires when the response finishes or closes, as PS-10's does. The system context of PS-10's `check` (§4.11.5) expires when its unit closes. A platform test beside the source proves each (P3 and P5).
 
@@ -1434,7 +1437,7 @@ Each `401` carries the `WWW-Authenticate` value of any refused token. On a refus
 
 **The company's version** comes from the status port, which gains `getStatusAndVersion(uow)`, answering `{ status, lifecycleVersion }` from one row, or `null` for no company. The API's status lookup and cache (PA-02) call it and keep both, so the check costs no further query; `CheckTenant` hands the version to PS-10. The worker's subscriber status policy keeps `getStatus`.
 
-**Stages.** `planPorts` today refuses a provided port that no module requires, and every required port must be provided. So the optional state needs an exception in that code **which names this one token** (there is no general "optional port" flag), and an accessor that can find nothing.
+**Stages.** `planPorts` today refuses a provided port that no module requires, and every required port must be provided. So the optional state needs an exception in that code **which names this one token** (there is no general "optional provider" flag; §4.11.9 is the other direction, an optional requirement), and an accessor that can find nothing.
 
 | From | `platform.userAuthority` | `sid` | `getStatusAndVersion` |
 |---|---|---|---|
@@ -1448,6 +1451,7 @@ A module that lists the port in `requiresPorts` (the tenant module from commit T
 
 - **A view of a unit for another module.** The script runtime can turn its unit into one bound to another of the modules it was opened with, as `deps.adopt` does for a module; a module it was not opened with is refused. The tenant script opens `[tenantModule, identityModule]`, and without this Identity's writes would be refused as another module's.
 - **A hidden prompt**, exported from `platform/system`, used by both scripts. At a terminal it writes the question to stderr and reads one line with the typing hidden. When standard input is not a terminal it asks nothing and reads one line per value, in order. A line is at most 1,024 characters; an end of input or an empty line is a validation error. No value is ever echoed or logged. The process's standard input comes from a helper in `server/platform/config/`, exported through `platform/system` as `forgetScriptDatabaseUrl` is, because rule 13 lets no other code name `process.stdin`, and its list of allowed members does not change; the script wrappers pass it to `run`. The prompt restores the terminal and releases standard input when it finishes, on success or failure, because the script wrapper sets `process.exitCode` and waits for the process to end by itself.
+- **One more name on the command line's allowlist:** `LEDGER_TEST_SECOND_COMPANY` (Phase 1 §5.4, UC-01). It is not a secret, and the loader does not read it: `run` reads it from `io.env`, and UC-01 honours it only against a database ending in `_test`. A script needs no two-factor key and its environment keeps none.
 - **`npm run -s`.** Without `-s`, npm prints the whole command line, option values included. Every operator instruction uses `npm run -s <script> -- …`. The shell's own history still holds the line, so personal data is never an option (Phase 2 §5.8).
 
 #### 4.11.7 Gate changes (commit H1)
@@ -1457,13 +1461,39 @@ A module that lists the port in `requiresPorts` (the tenant module from commit T
 | `server/tests/support/probe-modules.ts` | An authority stub, added separately from the status stub, each only when no module provides that port. The stub cannot see the token: the token factories use one fixed `sid` for each role; `check` answers that role, `active`, a live session and the lifecycle version `Number.MAX_SAFE_INTEGER` (an integer: `Infinity` would answer `500`); an unknown `sid` is not live; `lockAndConfirm` accepts the role in the context. No state |
 | `g0-00-harness.test.ts:203` | A module list that provides the status port alone now gets the authority stub beside it |
 | `token-cases.ts`, `keys.ts`, `companies.ts`; `g0-31-35-tokens.test.ts:96` | `sid` in the signed claims and in the baseline's claim list (G0-32) |
-| `test-env.ts`, `config-cases.ts` | `APP_ORIGIN` in every API and worker environment, refusal cases that expect an exact list of variables included (`g036worker`) |
+| `test-env.ts`, `config-cases.ts` | `APP_ORIGIN` in every API and worker environment, refusal cases that expect an exact list of variables included (`g036worker`); `TWO_FACTOR_KEYS`, a fixed test value, in every API environment |
 | `probe-modules.ts`, `phase1/status-binding.ts`, `phase1/faulty-port.ts` (faults and counts both methods), `g0-00-harness.test.ts:201`, `g1-00-harness.test.ts:104`, `g1-73-script-catalogue.test.ts:126` | `getStatusAndVersion` on every status binding |
 | The controls of `g1-60` and `g1-77(f)` | An authority binding |
 
 The assertions of `G0-41` still hold: the only port that may be provided unrequired is this one, until P6. The new behaviour is tested by Phase 2's gate (its §9), not by new Phase 0 rows.
 
-`bcryptjs` enters the dependencies at P1, if the owner approves its installation (OQ2-43).
+`bcryptjs` enters the dependencies at P1: exactly **3.0.3**, no range, with the project's own type definitions (D-21, the owner's approval).
+
+#### 4.11.8 The two-factor key (PA2-11, commit P3)
+
+| | Rule |
+|---|---|
+| Variable | `TWO_FACTOR_KEYS`: one or more `<key id>:<key>` entries, comma-separated. **The first is the current key**, used to encrypt; every entry can decrypt |
+| Form | Key id `[A-Za-z0-9_-]{1,32}`, unique in the list. Key: base64 or base64url of **exactly 32 bytes**, generated at random, different from `PORTAL_JWT_SECRET` and not contained in a JWT key |
+| Who | **Required in full mode in the API.** Like `APP_ORIGIN` it is not one of the variables that choose the mode. The worker and the scripts do not read it |
+| Failure | `ConfigError` naming the variable, never any part of its value |
+| Never | Logged, sent to a client, or given to a module. It is added to `hardenEnvironment`, to the backend variable names the `client/.env*` scan refuses, and to `.env.example` with a value that fails validation. A `VITE_` name containing it is refused by the existing `KEY` pattern |
+| Where kept | Outside the database, one per installation, backed up apart from the database backups (BACKEND_MULTITENANCY_ARCHITECTURE.md, Running an Instance). **A lost key makes every enrolment unreadable**: everyone sets two-factor sign-in up again |
+
+**The box.** `deps.auth` offers `seal(plaintext, aad) → { keyId, nonce, ciphertext }` and `open({ keyId, nonce, ciphertext }, aad) → plaintext`: AES-256-GCM with `node:crypto`, a random 12-byte nonce for every seal, the authentication tag kept with the ciphertext, and `aad` authenticated but not stored. An unknown key id, a wrong tag or a wrong `aad` throws one fixed error with no input in it. The request answers `500`; it is never treated as "not set up".
+
+**Replacing the key.** Add the new entry **first**, keep the old one, and restart the API: new secrets use the new key, and the module re-encrypts an old one at that user's next correct code. Remove the old entry only when no row names it (Phase 2 §5.11). If a key may have leaked, do not wait: add the new key and have every enrolment reset (Phase 2 §5.11).
+
+#### 4.11.9 Optional requirements (PA2-10, commit P2)
+
+Today every port a module requires must be provided, or start-up fails (PS-16). Identity asks two later modules what an archived person still holds (Phase 2 §4.14), and must start before they exist. So:
+
+- `ModuleRegistration` gains `optionalPorts?: PortToken[]`, and `Ports` gains `find(token)`, which answers the implementation or `undefined`. It works when `get` works.
+- A token in `optionalPorts` may have no provider. A provider for it is allowed and is wrapped as any port is (`humanOnly` and `roles` included). Two providers are still refused.
+- A token listed in both `requiresPorts` and `optionalPorts` is a `RegistryError`.
+- Ordering and cycle rules treat a provided optional port as any other.
+
+The module that asks decides when an optional requirement becomes required, through an option of its factory, as `requireApprovalEffects` does in Phase 4.
 
 ---
 
