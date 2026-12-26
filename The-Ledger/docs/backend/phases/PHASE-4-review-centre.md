@@ -1,13 +1,17 @@
 # PHASE 4 — REVIEW CENTRE MODULE
 
-Version: DRAFT v0.7 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows
+Version: DRAFT v0.8 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows, then leavers (D-19)
 Status: **DRAFT.** Nothing is approved. v0.2 was accepted by the PM.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4-spec` (from `backend` @ 79c1c73)
 
+| Version | What changed |
+|---|---|
+| v0.8 | Leavers under D-19 and Phase 2 v0.7 §4.14: C4-31, C4-32, the `submittersInReview` read, Phase 9 and Track F obligations, G4-87 to G4-89. Earlier versions are in the git history |
+
 Every choice the sources do not settle is a question in §12, numbered `OQ4-nn`. The text describes the recommended answer. Where sources disagree, §2.3 lists the disagreement (`C4-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
-**Depends on unapproved specifications.** Phase 3 is at draft v0.6. Phase 2 is at v0.6.1 on `agent/backend-architect/phase-2-amendments`. Neither is approved by the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4a-nn]` (§1.6). The changes for stock and equipment rest on the Phase 4a draft (`agent/backend-architect/phase-4a-spec`), also unapproved.
+**Depends on unapproved specifications.** Phase 3 is at draft v0.6. Phase 2 is at v0.7, in review, on `agent/backend-architect/phase-1-spec`. Neither is approved by the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4a-nn]` (§1.6). The changes for stock and equipment rest on the Phase 4a draft (`agent/backend-architect/phase-4a-spec`), also unapproved.
 
 ---
 
@@ -118,8 +122,8 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 
 | Question | Assumed | If answered otherwise |
 |---|---|---|
-| OQ2-02 | A returning person is a new account | With reactivation, old rejections become correctable again. No schema change |
-| OQ2-27 | Staff names are erasable in Identity; none is copied here | — |
+| OQ2-02 | **Decided (D-19):** a leaver is archived and can be reactivated on the same id (Phase 2 §4.14); a new account only after the archive ends | — |
+| OQ2-27 | **Decided (D-19):** when an archive ends, Identity replaces name and address (Phase 2 §4.14). No name is copied here. Erasure is a separate Phase 9 command | — |
 | OQ3-03 | A PM sets override rates and sees the rate on timesheets they review | OQ4-02 follows it |
 | OQ3-04 | A late shift on a closed job is refused | If accepted, the closure and timesheet rules change |
 | OQ3-07, 08 | Ports, not subscribers; active cancellation asks a port | A subscriber would replace `shiftEnded` and reopen invariant 29 |
@@ -192,6 +196,8 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 | C4-28 | REJECTION, withdrawal: blocked once a reviewer has opened it; and a new submission after a withdrawal is independent of the withdrawn one | **Departures:** only an open by someone who could decide counts (§4.2). A timesheet made after a withdrawal keeps the frozen price, and it or a report must still reference a rejection that stands behind the withdrawn one (§4.5) |
 | C4-29 | JOB and AUTH: a PM may cancel a `draft` or `scheduled` job | **A departure:** not when it has losses; the CEO does (§4.9) |
 | C4-30 | REPORT constraints 4 and 5, STOCK constraint 2: only active items and assets in a report. REPORT also: a report made offline must not be lost | **A departure:** intake refuses only an unknown id; the reviewer is flagged [OQ4a-02] (§4.6) |
+| C4-31 | REJECTION: a deactivated submitter can make no correction, because access has gone (D-19 lets a CEO give it back) | Holds while archived. A reactivated submitter may correct (PM's reading, accepted) |
+| C4-32 | REJECTION: a pending submission is resolved before the account is "fully archived" | Means before the archive **ends** (D-19); the account is archived at once (PM's reading, accepted) |
 
 ---
 
@@ -431,7 +437,7 @@ Rejection history follows `rejected_submission_ref`, oldest first; a chain is re
 | `issue_logs.title`, `description`, `resolution_note` | Free text; safety issues can name injured people |
 | Stored file objects, **and anything left at an `incoming/` key** | Photos and receipts: faces, names, card digits, location data inside the image |
 
-**Frozen history against erasure.** The triggers freeze these for every role. The later erasure command (not built here, `[OQ2-27]`) needs one narrow exception, in its own migration, for exactly the text columns above, `files.erased_at`, and the deletion of the stored object and of its `incoming/` key. Ids, amounts, dates, statuses and lineage are never erased. Audit copies stay. A rejected submission keeps its row: invariants 10 and 11 are about the record, and overwriting a person's details is a lawful exception; the owner is told of it (§12, notes).
+**Frozen history against erasure.** The triggers freeze these for every role. The later erasure command (Phase 9, D-19; it does not wait for the archive to end) needs one narrow exception, in its own migration, for exactly the text columns above, `files.erased_at`, and the deletion of the stored object and of its `incoming/` key. Ids, amounts, dates, statuses and lineage are never erased. Audit copies stay. Ending an archive changes nothing in `review`. A rejected submission keeps its row: invariants 10 and 11 are about the record, and overwriting a person's details is a lawful exception; the owner is told of it (§12, notes).
 
 ---
 
@@ -568,7 +574,9 @@ The CEO is exempt from rule 5: a company with one CEO would otherwise stop, and 
 **What can never be recorded** (own):
 
 - a cost, a report or an issue still on a phone when the job is closed or cancelled, and a whole shift still there (Phase 3's rule, OQ3-04);
-- a first-time cost on the phone of someone deactivated since: they cannot sign in.
+- a first-time cost on the phone of someone archived and not reactivated: they cannot sign in.
+
+**An ended account** (D-19). A returner then has a new account and cannot send the old one's shift items or corrections. **Track F obligation:** a report queued by an ended account is final in the app, not "retry later", although the server answers `SHIFT_NOT_FOUND`.
 
 **Lineage and replacement.**
 
@@ -576,7 +584,7 @@ The CEO is exempt from rule 5: a company with one CEO would otherwise stop, and 
 - **Timesheet.** Made again only by the correction command, from the shift's latest submission, which must be `rejected` or `withdrawn` (C4-10). The server copies every shift fact, the flags and the **whole price** (rate, currency, source, setter, `override_removed_by`) from that row, and never resolves a rate again (OQ4-08). The worker states only worked time, break and notes. Worked time may differ from the shift, above it included; then `hours_differ` shows (OQ4-09). `billable_seconds` starts equal to it. **Own:** a correction may state at most 2,678,400 seconds (31 days), or the shift's own worked time if that is more.
 - **Expense.** The reference is chosen by the worker: an own, rejected expense with no counting correction (`409 CORRECTION_EXISTS`). Every field may change, the job included; both the old and the new job must be open. A correction onto another job also needs `wasEverAssigned` for that job, and takes its flag from it.
 - **Report.** Every field may change; shift and job stay.
-- A correction may carry a file forward (§4.13). Corrections are unlimited. A deactivated worker can make none (REJECTION): for hours, a PM's hand entry makes a new shift and timesheet, flagged `overlap`.
+- A correction may carry a file forward (§4.13). Corrections are unlimited. An archived worker can make none; a reactivated one can, on the same id, in whatever role they return with (C4-31). While archived, for hours, a PM's hand entry makes a new shift and timesheet, flagged `overlap`.
 
 **Flags.** Information for the reviewer; none refuses anything.
 
@@ -719,6 +727,10 @@ Rejection takes the locks of steps 1 to 3, then checks as UC4-09 orders: scope; 
 Operational calls `shiftEnded` after the shift row is written: the composite key of §3.2 needs it.
 
 The production `operationalModule` requires the first two and provides the third; the placeholders go. In the factory, passing a fake for a port switches that requirement off, and the third is provided only with `exposeClosurePort`, so tests without the Review Centre still start. No other module requires `jobClosure` (registry test).
+
+**A public read for Phase 9** (D-19; Phase 2 §4.14). `submittersInReview(uow, userIds)` → those of the ids that have a `pending_review` submission in the unit's company, opened or not. By set; it takes no lock. Issues, decided and withdrawn rows do not count.
+
+**Phase 9 obligations:** wire it to the port through which Identity learns this; and guard the race with a PM closing that person's open shift, which makes a new pending timesheet, with a lock that the close also takes, checking again under it (Phase 2 §4.14).
 
 ### 4.9 Financial closure (D-06) and cancellation
 
@@ -1067,7 +1079,7 @@ Not written here: `shift_ended_timesheet_created`, `job_closed`, `job_closure_bl
 
 Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer` writes them from this document, not from the implementation. Phase 3 §9.1 applies with its refusal words: **T** (a twin differing in one fact succeeds), exact status and code, **S** (rows, audit, events and stored files unchanged), **C** (SQLSTATE and constraint name), **G** (`42501` as the named role), **L** (hold the request after the earlier check, change the fact). Every refusal below implies **S** and **T**. The gate includes every earlier phase. The module engineer writes unit tests of the policy, state machines, flags, rounding and content comparison, and database tests in the module folder; they are not gate tests.
 
-**Seams.** The app registers the real tenant, identity, Operational and Review Centre modules. For approval, `createReviewCentreModule({ requireApprovalEffects: true })` and a test-owned module that `bind`s a fake effects port, so the platform wrapper runs. The fake records what it receives, calls `readApprovalForEffects`, answers by default with the records §4.7 requires, can write to a test table, answer short, and throw. A `usageCatalogue` fake is a factory option. A `FileStorage` fake is the `fileStorage` option of `createApiApp` (§6.5); the local adapter has its own rows. Files import a module's `index.ts` only.
+**Seams.** The app registers the real tenant, identity, Operational and Review Centre modules. For approval, `createReviewCentreModule({ requireApprovalEffects: true })` and a test-owned module that `bind`s a fake effects port, so the platform wrapper runs. The fake records what it receives, calls `readApprovalForEffects`, answers by default with the records §4.7 requires, can write to a test table, answer short, and throw. A `usageCatalogue` fake is a factory option. A `FileStorage` fake is the `fileStorage` option of `createApiApp` (§6.5); the local adapter has its own rows. Files import a module's `index.ts` only. An app with the real Identity module needs `TWO_FACTOR_KEYS`, and a CEO or PM signs in in two steps (Phase 2 §4.13): use the harness's token helpers.
 
 **Approvals** open the item first and carry a fresh token, unless the row says otherwise. **Seeding:** a submission seeded as the owner needs its header and child rows in one transaction, because the insert triggers stop the owner too.
 
@@ -1168,6 +1180,9 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-84 | Approve a report with a bound fake port: with `stockLocations`; a repeated `lineNo`; an unknown one; the fake throwing `ApprovalRefused`, another `4xx` `AppError`, a `ZodError`, a plain error; then again with another location | The override reaches `reportApproved` and the audit; `400`; `400`; `422 LOCATION_NOT_AVAILABLE`, `500`, `500`, `500`, each leaving the row pending with no audit entry, event or record; approved with the same token |
 | G4-85 | Approve a report with a fake whose `applied` holds marker amounts; repeat it; read the detail, history and worker routes; sweep events, audit and logs | The first answer carries `applied` with currencies; the repeat `applied: null`; the markers nowhere else |
 | G4-86 | The fake's `applied` misses a line, repeats one, adds one, ignores an override, or gives an amount as a number | `500` each, nothing approved, recorded or audited |
+| G4-87 | Archive a submitter with a pending timesheet, report and expense; reviewers approve and reject them; the archived user tries to correct | Decided as anyone's; the correction is refused |
+| G4-88 | Reactivate them as PM: correct a rejected timesheet, report and expense; send a queued first-time expense; the same on a closed job | Accepted on the same id; `JOB_NOT_OPEN` on the closed job |
+| G4-89 | `submittersInReview` with users who have: a pending row, unopened and opened; only approved, rejected or withdrawn rows; only an issue; a pending row in another company | Only the first |
 
 ### 9.6 Closure and advisory (part 4.4)
 
@@ -1225,6 +1240,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | `INV4-01` to `06` | 40; 14; 52; 35, 36, 79; 08, 80; 37 |
 | Phase 4a's four changes | 27, 83, 84 |
 | What a report approval shows | 85, 86 |
+| Leavers (D-19) | 87–89 |
 | Lock pairs of §4.12 | 45 (the first three); 14, 23; 52; 64; 65; 39; 69; 74; 72 |
 | Audit, events | 61 |
 
@@ -1235,7 +1251,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | 4.0 | 01–04 | — |
 | 4.1 | 05–17, 80 | 05–10, 80 |
 | 4.2 | 18–34, 76 | 23, 30, 33 |
-| 4.3 | 35–62, 73–75, 77–79, 81–86 | 58, 59 (the advisory half lands in 4.4), 60, 61 |
+| 4.3 | 35–62, 73–75, 77–79, 81–89 | 58, 59 (the advisory half lands in 4.4), 60, 61 |
 | 4.4 | 63–72 | — |
 
 "Grow later" rows are extended as tables, routes and types arrive; only the last part asserts final lists. In a row, a half that needs a later command (approval, a management route) lands with that part. A `closed` or `cancelled` job before part 4.4 is seeded as the owner.
@@ -1259,6 +1275,7 @@ The frontend does not change in this phase (D-13). Track F meets these.
 | Priority, recommendation and impact engines with money exposure and batch suggestions | Advisory queries without amounts or actions | Review Centre protection |
 | Photos kept as data in the store | Declared, then uploaded to `FileStorage` | D-11 |
 | Review detail shows content at once | A decider opens first | TIMESHEET (withdraw before review) |
+| A queued item is retried until it is accepted | A queued report of an ended account is final (§4.5) | D-19 |
 
 ---
 
@@ -1311,7 +1328,7 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | | M2b `review: intake and files` | UC4-03 to 05, 14, 15; Q4-04, Q4-06, Q4-07 (submitter route); `usageCatalogue`, its default and the resolve calls | |
 | | M2c `review: issue lifecycle` | UC4-10 to 13, Q4-05 | |
 | | G2 | Part 4.2 | |
-| **4.3** | M3a `review: queue, open, reject, withdraw` | UC4-06, 07, 09, Q4-01 to 03, Q4-07 (management route); `describeUsage`, `suggestStockLocations`, usage flags and report detail fields | |
+| **4.3** | M3a `review: queue, open, reject, withdraw` | UC4-06, 07, 09, Q4-01 to 03, Q4-07 (management route); `submittersInReview`, `describeUsage`, `suggestStockLocations`, usage flags and report detail fields | |
 | | M3b `review: corrections` | UC4-02; references in UC4-03, 04 | |
 | | M3c `review: approval and the effects port` | UC4-08, the port token, `readApprovalForEffects`, `requireApprovalEffects`, `stockLocations`, `ApprovalRefused`, `applied` and its check, with a fake; Phase 5 returns the real values from what it froze | The port is not required in production |
 | | G3 | Part 4.3 | |
@@ -1391,5 +1408,5 @@ Notes for you; nothing to decide:
 - Managers open and approve each item one at a time. There is no "approve all".
 - Once a checker opens an item, the worker cannot take it back.
 - Photos still uploading when an item is decided are lost.
-- Items still on a phone when a job closes are lost (a cost, a report, a problem, even a whole shift), and so is a first-time cost on the phone of someone since deactivated. No list can show them.
+- Items still on a phone when a job closes are lost (a cost, a report, a problem, even a whole shift), and so is a first-time cost on the phone of a leaver who is not reactivated. No list can show them.
 - Who may see a worker's pay rate is asked with the Phase 3 questions (OQ3-03); this document follows that answer.
