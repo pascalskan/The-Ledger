@@ -1,17 +1,18 @@
 # PHASE 4 — REVIEW CENTRE MODULE
 
-Version: DRAFT v0.8 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows, then leavers (D-19)
+Version: DRAFT v0.8.1 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows, then leavers (D-19)
 Status: **DRAFT.** Nothing is approved. v0.2 was accepted by the PM.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4-spec` (from `backend` @ 79c1c73)
 
 | Version | What changed |
 |---|---|
+| v0.8.1 | Header names Phase 3 v0.8 and Phase 2 v0.7.2; G4-88 sends the CEO's password and code |
 | v0.8 | Leavers under D-19 and Phase 2 v0.7 §4.14: C4-31, C4-32, the `submittersInReview` read, Phase 9 and Track F obligations, G4-87 to G4-89. Earlier versions are in the git history |
 
 Every choice the sources do not settle is a question in §12, numbered `OQ4-nn`. The text describes the recommended answer. Where sources disagree, §2.3 lists the disagreement (`C4-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
-**Depends on unapproved specifications.** Phase 3 is at draft v0.6. Phase 2 is at v0.7, in review, on `agent/backend-architect/phase-1-spec`. Neither is approved by the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4a-nn]` (§1.6). The changes for stock and equipment rest on the Phase 4a draft (`agent/backend-architect/phase-4a-spec`), also unapproved.
+**Depends on unapproved specifications.** Phase 3 is at draft v0.8. Phase 2 is at v0.7.2 on `agent/backend-architect/phase-2-amendments`. Neither is approved by the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4a-nn]` (§1.6). The changes for stock and equipment rest on the Phase 4a draft (`agent/backend-architect/phase-4a-spec`), also unapproved.
 
 ---
 
@@ -1181,7 +1182,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-85 | Approve a report with a fake whose `applied` holds marker amounts; repeat it; read the detail, history and worker routes; sweep events, audit and logs | The first answer carries `applied` with currencies; the repeat `applied: null`; the markers nowhere else |
 | G4-86 | The fake's `applied` misses a line, repeats one, adds one, ignores an override, or gives an amount as a number | `500` each, nothing approved, recorded or audited |
 | G4-87 | Archive a submitter with a pending timesheet, report and expense; reviewers approve and reject them; the archived user tries to correct | Decided as anyone's; the correction is refused |
-| G4-88 | Reactivate them as PM: correct a rejected timesheet, report and expense; send a queued first-time expense; the same on a closed job | Accepted on the same id; `JOB_NOT_OPEN` on the closed job |
+| G4-88 | Reactivate them as PM, sending the CEO's `currentPassword` and a fresh `code` (Phase 2 §4.12, §4.14): correct a rejected timesheet, report and expense; send a queued first-time expense; the same on a closed job | Accepted on the same id; `JOB_NOT_OPEN` on the closed job |
 | G4-89 | `submittersInReview` with users who have: a pending row, unopened and opened; only approved, rejected or withdrawn rows; only an issue; a pending row in another company | Only the first |
 
 ### 9.6 Closure and advisory (part 4.4)
