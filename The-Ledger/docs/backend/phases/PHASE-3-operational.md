@@ -1,13 +1,13 @@
 # PHASE 3 — OPERATIONAL MODULE
 
-Version: DRAFT v0.9.2 — archived people and current work (D-23; change log below)
+Version: DRAFT v0.9.3 — archived people and current work (D-23; change log below)
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-3-spec` (from `backend` @ 2e6a508)
 
 Every choice the sources do not settle is a question in §12, numbered `OQ3-nn`. The text describes the recommended answer. Where sources disagree, §2.3 lists the disagreement (`C3-nn`).
 
-**Depends on Phase 2**, v0.7.3, approved by the owner on December 26, 2026; workers' e-mail codes (D-22) come in its v0.8. Anything that rests on Phase 2 is marked `[OQ2-nn]` or `[Phase 2]`.
+**Depends on Phase 2**, v0.7.3, approved by the owner on December 26, 2026; workers' e-mail codes (D-22) come in its v0.8.x. Anything that rests on Phase 2 is marked `[OQ2-nn]` or `[Phase 2]`.
 
 | Version | Change |
 |---|---|
@@ -16,6 +16,7 @@ Every choice the sources do not settle is a question in §12, numbered `OQ3-nn`.
 | 0.9 | D-23: §4.12 (archived people, current work); `archived` on people in views; a limit on workers' shift records (§4.6, D-22); G3-130 to 136; the `managerUnavailable` filter for the CEO (§5.7); Track F obligation for the calendar |
 | 0.9.1 | Review round 1: a limit on hand entries (§4.6); the `429` as in Phase 4 §4.15; `managerUnavailable` includes `invited`; G3-131, 132, 134, 136 corrected, G3-137 |
 | 0.9.2 | Review round 2: the log line for a shift-limit refusal and what a used-up limit means (§4.6, OQ3-36); C3-17; the threat narrowed to shift records |
+| 0.9.3 | Review round 3: overdue jobs are in today's work (§4.12, OQ3-37 ruled); the `WARN` line per account; §1.5 on Phase 2 |
 
 ---
 
@@ -97,7 +98,7 @@ The obligations of Phase 0 §4.10 that apply to every phase apply here; §9.14 m
 | `getTenantContext`; `tenant.*` is never read directly | Demo flag, default currency (OQ3-27) |
 | The platform's tenant-status check | Suspended and terminated companies are refused before any use case |
 
-**Phase 2 (identity) — unapproved.**
+**Phase 2 (identity)** — approved at v0.7.3; workers' e-mail codes (D-22) come in v0.8.x.
 
 | Input | Used for | If the owner answers otherwise |
 |---|---|---|
@@ -136,9 +137,9 @@ The obligations of Phase 0 §4.10 that apply to every phase apply here; §9.14 m
 | 4 | Wire the three ports, require them, and prove no placeholder remains (§4.9). **Part 3.3 is not for real work before this** |
 | 4 | Show the reviewer that a shift starts before its assignment (`startedAt` before `assignedAt`, §4.6) |
 | 4 | Submission limits (D-22) never count or refuse the timesheet made by `shiftEnded`: a refusal there would keep the shift open. Shift records are bounded here (§4.6) |
-| 4 | Warn reviewers before the shift limits of §4.6 are reached: 30 timesheets in 24 hours or 60 in 7 days of one person; 100 or 200 entered by one manager. Phase 3 only logs a refusal |
+| 4 | Warn reviewers before the shift limits of §4.6 are reached (Phase 4 §4.15 holds the figures). Phase 3 only logs a refusal |
 | 4 | A reactivated worker can correct work rejected before they left, and work already decided does not come back as theirs to do (D-23) |
-| Track F | **Calendar screen (D-23).** Build it only from `/schedule` and `/workers/me/jobs`; fetch again after every sign-in and drop cached entries the answer no longer holds; show a `pending_closure` job as completed; show an `archived` person's name, marked, and never offer them in a picker; one entry per job; give the CEO's job and site lists the `managerUnavailable` filter. Test with the data of G3-134 |
+| Track F | **Calendar screen (D-23).** Build it only from `/schedule` and `/workers/me/jobs`; fetch again after every sign-in and drop cached entries the answer no longer holds; show a `pending_closure` job as completed; show an `archived` person's name, marked, and never offer them in a picker; one entry per job; show an `overdue` job in Today, marked, on today and on its own dates, not on the days between; give the CEO's job and site lists the `managerUnavailable` filter. Test with the data of G3-134 |
 | 9 | **End of an archive** also waits for an open shift (D-19). Through a port, Operational takes the leaver's worker profile `FOR NO KEY UPDATE`, which a PM's close holds `FOR SHARE`, then reads `listOpenShifts(uow, { jobIds: [], workerIds })`. No new read is needed and none is built here |
 | 9 | At the end of an archive and on erasure, have Operational overwrite `shifts.device_id` and the person's `profile_label`s (§3.11) |
 | 4a | A `ShiftStarted` subscriber reads the shift's present state: events have no ordering guarantee (Phase 0 §4.5) |
@@ -204,7 +205,7 @@ Nothing here is settled silently. Each row names the recommendation's question.
 | C3-14 | WORKER_CLASSIFICATION_DOMAIN: classification is set by the CEO "at the time of worker account creation". Phase 2 creates accounts and knows no classification | Cannot be followed: the CEO creates the profile, with classification and rate, after the account. Until then the worker cannot be assigned, so no work is done unclassified |
 | C3-15 | SITE_DOMAIN says neither who may create a site nor that a PM's new site is assigned to them. **Both rules are this specification's own:** CEO or PM; a PM only for a client in their change scope (§4.3), and is then the assigned PM | OQ3-05 |
 | C3-16 | JOB_DOMAIN: a PM or the CEO cancels a `draft` or `scheduled` job. But a PM can reject a cost, cancel and acknowledge the loss alone. **This specification is narrower than the frozen domain:** a job with losses is cancelled by the CEO only | OQ3-35 |
-| C3-17 | TIMESHEET_DOMAIN: a shift captured offline is kept and completes on reconnection (Open Shifts; the timesheet queued with the shift end). The limit of §4.6 refuses a record for a while, and if the job closes or is cancelled first the offline shift is lost (OQ3-04). **The limit stands, on the owner's authority:** D-22 | 36 |
+| C3-17 | TIMESHEET_DOMAIN: a shift captured offline is kept and completes on reconnection (Open Shifts; the timesheet queued with the shift end). The limit of §4.6 refuses a record for a while, and if the job closes or is cancelled first the offline shift is lost (OQ3-04). **The limit stands, on the owner's authority:** D-22 | OQ3-36 |
 
 ---
 
@@ -551,7 +552,7 @@ Worker shift commands do not use the job row above (§4.6).
 
 **Nobody acts on their own pay.** A base rate change (UC3-14), a rate override, a PM close or a hand entry whose worker is the actor is refused (`403 OWN_PAY`), for a CEO too. It happens when a worker becomes a PM or CEO and keeps their profile and assignments. Someone else must do it; if nobody else is eligible for an open shift, its job cannot be closed.
 
-**Schedule:** a query over jobs in `scheduled`, `active`, `pending_closure` and their assignments. No table. It never creates a shift (SCHEDULING constraint 8). It reads jobs that overlap `[from, to]`, bounded below: `scheduled_date` from `from − 1,095 days` to `to`, and end on or after `from`. Crew (current assignments only), clashes and names come from set queries, never one per job or person.
+**Schedule:** a query over jobs in `scheduled`, `active`, `pending_closure` and their assignments. No table. It never creates a shift (SCHEDULING constraint 8). It reads jobs that overlap `[from, to]`, bounded below: `scheduled_date` from `from − 1,095 days` to `to`, and end on or after `from`; and, when today is in `[from, to]`, the overdue jobs (§4.12). Crew (current assignments only), clashes and names come from set queries, never one per job or person.
 
 **Conflict indicators** (SCHEDULING_DOMAIN, Conflict Indicators). Each schedule entry lists, for each of its crew, the other jobs that clash by the rule above. A PM sees of another PM's job only `jobId`, dates and PM (OQ3-19).
 
@@ -609,7 +610,7 @@ A deactivated worker cannot upload `[Phase 2]`; they need a hand entry. After re
 
 Windows are rolling, by `start_received_at`. A limit applies only to a **new** `shift_id`, after all other checks, in a new statement after the locks; the acting user's row lock (`lockAndConfirm`, `NKU`) makes two requests of one account run in turn. A request is over if the rows in a window plus one exceed it: `429 SHIFT_LIMIT`, nothing written, with `Retry-After` in seconds, **until enough counted rows have left every exceeded window, at least 60**, and the same number in `details.retryAfterSeconds` (as Phase 4 §4.15). The phone keeps a refused record.
 
-**A refusal writes no row.** The module logs one structured `WARN` line with the account id and the window (24 hours or 7 days), **at most one a minute in each process**; refusals in between are not logged. Reviewers are warned earlier, by Phase 4 (§4.15), before a limit is reached: 30 timesheets a day or 60 a week of one person, 100 a day or 200 a week entered by one manager. Phase 3 stores no warning.
+**A refusal writes no row.** The module logs one structured `WARN` line with the account id and the window (24 hours or 7 days), **at most one a minute for each account** in each process; refusals in between are not logged. The times last logged are held in memory, for at most 1,000 accounts, the oldest dropped first. Reviewers are warned earlier, before a limit is reached, by Phase 4 (§4.15). Phase 3 stores no warning.
 
 Repeats and **ending or closing an open shift** (an end, a completed record on an open shift, a PM close) are never limited. A week offline at four shifts a day, and that day's own work, fit (32); a crew of 20 entered by hand for a whole week is 100.
 
@@ -783,10 +784,20 @@ A double click or a lost reply must not make two of anything.
 | Term | Rule |
 |---|---|
 | Open (current) work | `removed_at` is null and the job is `scheduled` or `active` |
-| Calendar (`/schedule`, `/workers/me/jobs`) | Jobs `scheduled`, `active` or `pending_closure` (for a worker, with `removed_at` null) whose job dates overlap `[from, to]`. "Today" is `from = to =` today. One entry per job |
+| Calendar (`/schedule`, `/workers/me/jobs`) | Jobs `scheduled`, `active` or `pending_closure` (for a worker, with `removed_at` null) whose job dates overlap `[from, to]`, **and, when today is in `[from, to]`, every overdue job**. One entry per job. "Today" is `from = to =` today |
+| Overdue | `scheduled` or `active`, and `coalesce(scheduled_end_date, scheduled_date)` before today. The entry carries `overdue: true` |
+| Today | The date in `Europe/London`, as Phase 5 §4.9 takes it |
 | Finished | `pending_closure` stays in the calendar, on its own dates only, **shown as completed, not current**. `closed` and `cancelled` are not returned |
 
-So after a reactivation: jobs closed or cancelled meanwhile, removed assignments and dates outside the window are not current; open work is there, once; work completed meanwhile is there only on its dates, as completed. An `active` job past its end date is not on today's calendar (OQ3-37). *My shifts* is history, not current work; a shift still open shows as `in_progress`.
+So after a reactivation: jobs closed or cancelled meanwhile, removed assignments and dates outside the window (an overdue open job apart, below) are not current; open work is there, once; work completed meanwhile is there only on its dates, as completed.
+
+**An open job past its end date stays in today's work** until it is declared complete, its dates are moved, it is cancelled or, for a worker, their assignment is removed. It is not finished (D-23), and a worker who still has work there must see it and clock in. A `scheduled` job that never started is treated the same: it is equally open, and hiding it would let planned work vanish unnoticed. `pending_closure`, `closed` and `cancelled` are never overdue. It is added for today only, not for each date after its end. A job with no end date is a one-day job: it shows on `scheduled_date` and is overdue from the next day. Overdue changes no date, so conflicts still go by the job's dates.
+
+The two queries (Q3-13, Q3-15) add the overdue rows as one more `OR` under the same paging and order; the indexes of §3.6 and §3.7 serve it (open jobs by status, current assignments by worker), so none is added.
+
+**The calendar shows today's crew** (current assignments), not who worked on past dates: that is the shift history (Q3-12, Q3-17).
+
+*My shifts* is history, not current work; a shift still open shows as `in_progress`.
 
 **Another role on reactivation.** Nothing moves. Worker made PM: the assignments stay and they show in crews, but worker routes refuse them, so a PM or the CEO closes an open shift and removes what is no longer wanted. PM made worker: jobs and sites still name them, management routes refuse them, and the CEO names another PM; callers of `listManagedJobIds` check the role.
 
@@ -992,13 +1003,13 @@ Lists answer the Phase 1 page envelope of the view named. `PersonRef` is `{userI
 | `WorkerSelf` | `profileLabel` |
 | `Job` (CEO, PM) | `jobId, title, description, status, scheduledDate, scheduledEndDate, clientId, clientName, siteId, siteName, siteAddress, assignedPm, completedAt, closedAt, closedBy, closureNotes, cancelledAt, cancellationReason, createdAt, updatedAt` |
 | `JobIdOnly` (§4.11, the job exception) | `jobId` |
-| `ScheduleEntry` | `jobId, title, status, scheduledDate, scheduledEndDate, siteId, siteName, siteAddress, assignedPm, crew: PersonRef[], conflicts: Clash[]` |
+| `ScheduleEntry` | `jobId, title, status, scheduledDate, scheduledEndDate, overdue, siteId, siteName, siteAddress, assignedPm, crew: PersonRef[], conflicts: Clash[]` |
 | `Clash` | `workerId, jobId, scheduledDate, scheduledEndDate, assignedPm`; `title, siteName` only when the job is in the actor's scope |
 | `Assignment` | `assignmentId, jobId, worker (PersonRef), assignedAt, removedAt, overrideRate, rateCurrency` |
 | `Shift` (CEO, PM) | `shiftId, jobId, assignmentId, assignedAt, worker (PersonRef), status, startedAt, endedAt, breakMinutes, notes, deviceId, offlineQueued, startReceivedAt, endReceivedAt, pmClosed, pmClosedBy, pmCloseReason, recordedBy`. No rate |
 | `Milestone` | `milestoneId, jobId, title, description, status, targetDate, completedDate, removedAt` |
 | `Deliverable` | `deliverableId, jobId, title, description, status, issuedDate, removedAt` |
-| `WorkerJob` | `jobId, title, status, scheduledDate, scheduledEndDate, siteAddress, accessNotes, siteContacts: {kind, name, role, phone, email}[]` (removed contacts left out) |
+| `WorkerJob` | `jobId, title, status, scheduledDate, scheduledEndDate, overdue, siteAddress, accessNotes, siteContacts: {kind, name, role, phone, email}[]` (removed contacts left out) |
 | `WorkerShift` | `shiftId, jobId, status, startedAt, endedAt, breakMinutes, notes, pmClosed, offlineQueued, startReceivedAt` |
 
 | Routes | Answer |
@@ -1347,7 +1358,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-131 | With job PM P1 archived (`active` jobs seeded as §11.3 says): CEO edits, redates, assigns, removes, sets an override, declares pending closure, reopens, cancels another job (shift close and hand entry from 3.3); P2 tries first, then after being named | All succeed for the CEO; P2 `404`, then succeeds. Before P2 is named, the CEO's `managerUnavailable` job and site lists hold P1's open jobs and site, no closed one and none of an active PM; afterwards the job is gone from it; a PM asking is `403`. With P1 reactivated but still `invited`, P1's jobs and site are still listed |
 | G3-132 | Only worker archived: remove on a `scheduled` job; assign another, remove; repeat the assignment of an archived one on a job where they are still assigned; assign them to a new job; name an archived PM for a job | `LAST_WORKER`; succeeds; `200`, nothing written; `422 NOT_ELIGIBLE` twice. T: an active user |
 | G3-133 | Job, schedule, assignments, worker list and site with one archived and one active person; both pickers | Names kept; `archived` true and false; the archived one in no picker |
-| G3-134 | **Calendar.** A worker with: a `closed` job, a `cancelled` one, one closed while they were archived, a removed assignment, a removed and re-made one, an open job inside the window, an `active` one ending before it, one with dates including today declared `pending_closure` while they were archived. Seeded as §11.3 says. Archive, change, reactivate; `GET /workers/me/jobs` for today and for a window covering all dates; the CEO's `/schedule` for the same windows; `GET /workers/me/jobs/:jobId` on the excluded ones | Today: the open job inside and the re-made one, once each, and the completed one once with status `pending_closure`, not open work. Wide window: those and the earlier open one. Excluded ones `404`. On `/schedule`, `closed` and `cancelled` jobs are absent, and a still open job whose assignment was removed **is** listed, without the worker in its crew. The same before and after, but for what was changed meanwhile |
+| G3-134 | **Calendar.** A worker with: a `closed`, a `cancelled` and one closed while they were archived, all past their end; a removed assignment and a removed and re-made one; an open job inside the window; past their end, one `active`, one `scheduled` never started, one with no end date dated yesterday, and one `active` with the assignment removed; a `pending_closure` job with dates including today, declared while they were archived, and one past its end. Seeded as §11.3 says. Archive, change, reactivate; `GET /workers/me/jobs` for today, for a wide window, and for a past window after the overdue jobs' ends; the CEO's `/schedule` for the same windows; `GET /workers/me/jobs/:jobId` on the excluded ones; a clock-in on an overdue one | Today: the open job inside and the re-made one; the three overdue ones with `overdue: true`; the `pending_closure` one including today, as completed; each once. Wide window: the same ones once each, plus the `pending_closure` one past its end on its own dates. Past window: no overdue job. Closed, cancelled and removed never; their detail `404`. The clock-in succeeds. On `/schedule` a still open job whose assignment was removed **is** listed, without the worker in its crew. The same before and after reactivation, but for what was changed meanwhile |
 | G3-135 | PM reactivated as worker | Jobs and sites still name them; management routes `403`; `listManagedJobIds` unchanged; CEO names another PM |
 | G3-136 | A worker's 51st new record in 24 hours and 101st in 7 days (earlier rows inserted as owner); a replay; ending an open shift; a PM's hand entry for that worker; two completed records at once at 49; notes of 2,001 characters; two refusals within a minute, the log read; both windows full (100 rows: 50 five days old, 50 one hour old); a window that frees in a few seconds | `429 SHIFT_LIMIT`, `Retry-After`, S; `200`; succeeds; succeeds; one of the two; `400`; `Retry-After` and `details.retryAfterSeconds` are equal and about 48 hours, the later window, not 23; `60`; one `WARN` line with the account id and window. The hand entry succeeds although the worker is over the limit. T: one record fewer |
 | G3-137 | A PM, and a CEO: the 201st hand entry in 24 hours and the 401st in 7 days (earlier rows inserted as owner), spread over several workers; a repeat; a PM close and ending an open shift at the limit; two entries for two workers at once at 199; another PM's entry | `429 SHIFT_LIMIT` as G3-136, S; `200`; succeed; one of the two; succeeds. T: one row fewer |
@@ -1378,6 +1389,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | Drop the own-pay check | G3-99, 100, 106 |
 | Filter assignments by the person's status, or subscribe to `UserDeactivated` | G3-130, 132, 134 |
 | Drop the status or `removed_at` filter of *my jobs* | G3-134 |
+| Drop the overdue rows, or add them to windows without today | G3-134 |
 | Drop the shift limit | G3-136, 137 |
 | Put a changed value of a personal field in the audit | G3-68 |
 
@@ -1514,7 +1526,6 @@ Rows that list "every column", "every route" or "every type" grow with each gate
 | OQ3-32 | Which rate prices a shift that arrives late, when the rate has changed since? (affects pay) | The rate that had been set by the end time the phone or the PM gives. A rate entered later never applies, even on the same day (one exception: an end before the worker's first rate takes the first) | The rate in force when the server receives the end, the literal reading of "submission time" (TIMESHEET_DOMAIN, Rate Model) |
 | OQ3-34 | What does a worker see of a job besides its title, address and access notes? | Nothing more for now: the frozen documents list only these (and contacts, OQ3-24). Say if the task description should be shown | Add `description` and the site name to the worker's view |
 | OQ3-35 | May a PM cancel a job when doing so loses rejected or withdrawn hours or costs? (C3-16) | No: only the CEO, so the person who rejected a cost cannot also make it disappear. With no losses a PM cancels as before | As JOB_DOMAIN reads: the PM acknowledges the losses and cancels, and the audit entry is the only check |
-| OQ3-37 | A job runs past its end date and is still open. Is it in today's work? (§4.12) | No: the calendar goes by the job's dates; the CEO or PM changes the dates if work goes on | Also list it today, marked overdue (one more clause in the two calendar queries) |
 
 ### For the PM
 
@@ -1547,6 +1558,7 @@ Rows that list "every column", "every route" or "every type" grow with each gate
 | OQ3-31 | One phase or parts | One phase, four parts (§1.4) | Split the roadmap phase |
 | OQ3-33 | Base-rate and classification audit types have no job, so `jobRequired: false`, which departs from Phase 0 §4.10 | Accept: nothing financial happens to any job | Narrow Phase 0's wording to financial events |
 | OQ3-36 | What limits a worker account in this phase? (D-22) | A worker: 50 new shift records in 24 hours, 100 in 7 days. Hand entries, by whoever types them: 200 and 400 (§4.6). Honest use fits; a refused record stays on the phone. **If a thief has used up a real worker's limit,** that worker cannot clock in through the app until the window passes (up to a day, or up to a week if the 7-day limit is used up). Their manager enters the hours by hand meanwhile: the worker's limit does not block that. A closed or cancelled job still refuses it | Leave it to Phase 4, which sees them only as timesheets it must not refuse |
+| OQ3-37 | A job past its end date and still open: is it in today's work? | **Ruled: yes**, once, marked `overdue`, for `scheduled` and `active` (§4.12) | By the job's dates only |
 
 ### The owner's questions in plain words
 
@@ -1561,7 +1573,6 @@ Rows that list "every column", "every route" or "every type" grow with each gate
 | OQ3-32 | A shift arrives late and the worker's rate has changed since. Which rate pays it? | We use the rate that had been entered by the time the shift ended, so a pay rise typed in late is not backdated. A worker's first rate is the exception. | The rate in force when the phone's record reaches us. |
 | OQ3-34 | What should a worker see of a job? | Workers see the title, dates, address, entry instructions and the site contacts' names, roles, phone numbers and e-mail addresses, but not the description or the site name. | Show those two as well. |
 | OQ3-35 | May a manager cancel a job if that would permanently lose hours or costs that were rejected and not re-sent? | No, only the CEO, so that a manager cannot reject a cost and then make it vanish. Your documents let managers cancel a job that has not started; this is stricter. | Managers may cancel after confirming the losses; the history records it. |
-| OQ3-37 | A job runs past its planned end date and is not finished. Should it still show in today's work? | No. The calendar follows the job's dates, and a manager moves the end date if work goes on. The job itself stays open and hours can still be recorded on it. | Yes: it also shows today, marked overdue. |
 
 **Notes, not questions.**
 - Shifts recorded before Phase 4 never get a timesheet, so the shift feature must not be used for real work until then.
