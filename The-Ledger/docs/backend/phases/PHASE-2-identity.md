@@ -1,6 +1,6 @@
 # PHASE 2 — IDENTITY MODULE
 
-Version: 0.7.1 (DRAFT): the owner's answers D-18 to D-21, corrected after review. **The questions still open for the owner are at the top of §12; approving this specification approves the recommendations there.**
+Version: 0.7.2 (DRAFT): the owner's answers D-18 to D-21, corrected after review. **The questions still open for the owner are at the top of §12; approving this specification approves the recommendations there.**
 Status: **DRAFT, not approved and unmerged.** It stays on `agent/backend-architect/phase-2-amendments` with the Phase 0 and Phase 1 amendments until the owner approves Phase 2.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-2-spec` (to v0.6); `agent/backend-architect/phase-2-amendments` (from v0.6.1)
@@ -16,6 +16,7 @@ Every choice the sources do not settle is a recommendation in §12, numbered `OQ
 | 0.6.1 | DRAFT. Written against the merged Phase 1 code: the module tests for direct UC-06 calls come before the gate copies go (§11); `registration.db.test.ts`; a line reference; how the `Origin` and cookie rules are built (PA2-04); a refusal by `lockAndConfirm` poisons the unit (§4.9, G2-144, G2-147); the reason the lock order cannot deadlock (§5.4); `npm run -s`. Review round 2: the end of `deps.auth`'s contexts; the protections of the unit with no company; PS-10 failing closed; an unsettled `lockAndConfirm`; `/auth` itself; the form of `APP_ORIGIN`; clearing the cookie; three test-plan corrections; `getDisplayNames` (§4.10). Review round 3: the earlier tests that Phase 2 changes (§11.2); the cost of the user check (§4.9); wording. After the reviews: the entry-point test keeps its active-company case; `listActiveUsers` and `getUserContexts` (§4.10, G2-150, G2-151) |
 | 0.7 | D-18: one company per instance. D-19: deactivation archives the account and holds its address; a CEO reactivates it. D-20: two-factor sign-in for CEOs and project managers. D-21: `bcryptjs` 3.0.3. The operator's address-freeing commands (UC2-24, UC2-25) are removed |
 | 0.7.1 | Review round 1 (correctness). Link tokens: only password links are one per user; a link is used up conditionally. A set-up password no longer counts against sign-in. A session made with a recovery code may replace the authenticator. Reactivation with a changed address needs the CEO's password and code |
+| 0.7.2 | Review round 2 (security and doctrine). Every reactivation needs password and code. Password checks in a session have their own count per user. The recovery-code right lasts 15 minutes and always needs the password; a replacement made that way holds §4.12 for 24 hours. Address history. `create-recovery-ceo --replace`. Challenges no longer end each other. Phase 9 list completed |
 
 Read these first, because they are departures or gaps that change what the owner gets:
 
@@ -45,7 +46,7 @@ Read these first, because they are departures or gaps that change what the owner
 | S2-11 | E-mail delivery, with no provider behind it | §4.7 |
 | S2-12 | Removal of `passport`, `passport-local`, `express-session`, `memorystore`, `connect-pg-simple` and their `@types` packages | §1.5 (PA2-07) |
 | S2-13 | Recovering a company that has lost its CEO (owner, D-21) | Script commands (§5.8) |
-| S2-14 | The password and a two-factor code again for changes to a CEO (owner, D-20) | §4.12 |
+| S2-14 | The password and a two-factor code again for changes to a CEO (owner, D-20) and for every reactivation | §4.12 |
 | S2-15 | Archive and reactivate (D-19) | §4.14 |
 | S2-16 | Two-factor sign-in for CEOs and project managers (D-20) | §4.13 |
 | S2-17 | One company per instance (D-18) | Phase 1 UC-01 (its amendment); the address rule of §3.3 stays as a second line |
@@ -237,7 +238,7 @@ The e-mail address is **not** a column here (§3.3).
 
 ### 3.3 T2-2 `identity.sign_in_addresses`
 
-The only home of a user's e-mail address, and the only table read without a company. It holds what is needed to find the user and nothing else (OQ2-04).
+The only home of a user's **current** e-mail address (earlier ones are in T2-15), and the only table read without a company. It holds what is needed to find the user and nothing else (OQ2-04).
 
 | Column | Type | Null | Default | Rules | Changes |
 |---|---|---|---|---|---|
@@ -250,6 +251,18 @@ Unique index `sign_in_addresses_email_key` on `(email) WHERE released_at IS NULL
 
 **The cross-company read** is one query: `SELECT company_id, user_id … WHERE email = $1 AND released_at IS NULL`. Sign-in and the reset request use it. It and the counter in `sign_in_attempts` (§3.9) are the only statements in the module without `tenantWhere`. Phase 9's Row Level Security leaves these two tables out by design; every other table gets a company policy. With one company per instance (D-18) the lookup can only find that company; the lookup and the rules above stay as a second line.
 
+**T2-15 `identity.address_history`**: every change of a user's address, so that a CEO can see who has held an account's mailbox. Append only: every column is "never".
+
+| Column | Type | Null | Rules |
+|---|---|---|---|
+| `change_id` | `uuid` | no | **Primary key**, default `gen_random_uuid()` |
+| `company_id`, `user_id` | `uuid` | no | `(company_id, user_id)` references `identity.users` |
+| `previous_email`, `new_email` | `text` | no | The rules of `sign_in_addresses.email` |
+| `changed_by` | `uuid` | yes | `(company_id, changed_by)` references `identity.users`; `NULL` for the operator's script |
+| `changed_at` | `timestamptz` | no | Default `now()` |
+
+Index `(company_id, user_id, changed_at)`. Written by reactivation (UC2-26) and `correct-address` (UC2-16) when the normalised address changes, and by nothing else. Read by GetUser only. **The addresses are never put in an audit entry, an event or a log.**
+
 ### 3.4 T2-3 `identity.credentials`, and the three two-factor tables
 
 **T2-3 `identity.credentials`** is kept apart from `users` so that the worker has no privilege at all on password hashes (OQ2-17).
@@ -260,6 +273,9 @@ Unique index `sign_in_addresses_email_key` on `(email) WHERE released_at IS NULL
 | `company_id` | `uuid` | no | — | FK to `tenant.companies` | never |
 | `password_hash` | `text` | yes | — | bcrypt, cost 12: `CHECK (password_hash ~ '^\$2[aby]\$12\$[./A-Za-z0-9]{53}$')`. `NULL` after an archive: no password is usable | yes |
 | `password_set_at` | `timestamptz` | yes | — | `CHECK ((password_hash IS NULL) = (password_set_at IS NULL))` | yes |
+| `reentry_count` | `integer` | no | `0` | Password checks counted for this user (§4.5); ≥ 0 | yes |
+| `reentry_window_started_at` | `timestamptz` | no | `now()` | — | yes |
+| `reentry_blocked_until` | `timestamptz` | yes | — | — | yes |
 
 A user who has never set a password has no row. **A user with no usable password** is one with no row or a `NULL` hash, and is treated the same everywhere.
 
@@ -274,11 +290,13 @@ A user who has never set a password has no row. **A user with no usable password
 | `key_id` | `text` | yes | — | Which key of `TWO_FACTOR_KEYS` | yes |
 | `confirmed_at` | `timestamptz` | yes | — | When the confirmed secret was confirmed | yes |
 | `pending_box`, `pending_nonce`, `pending_key_id`, `pending_created_at` | as above | yes | — | A secret shown but not yet confirmed. Replaced by each new start | yes |
+| `pending_from_recovery` | `boolean` | yes | — | The pending secret was started on the strength of a recovery code (§4.13) | yes |
+| `changes_held_until` | `timestamptz` | yes | — | Until then the user cannot do the actions of §4.12. **Nothing clears it**: no reset, archive or reactivation | yes |
 | `last_used_step` | `bigint` | yes | — | The last 30-second time step a code was accepted for (§4.13) | yes |
 | `recent_failures` | `timestamptz[]` | no | `'{}'` | The times of wrong codes, at most 30, none older than 30 days | yes |
 | `updated_at` | `timestamptz` | no | `now()` | — | yes |
 
-`CHECK`s: the four `secret_*`/`confirmed_at` columns are all set or all `NULL`, and so are the four `pending_*` ones. **A user is enrolled** when `confirmed_at` is set.
+`CHECK`s: the four `secret_*`/`confirmed_at` columns are all set or all `NULL`, and so are the five `pending_*` ones. **A user is enrolled** when `confirmed_at` is set.
 
 **T2-13 `identity.recovery_codes`**
 
@@ -303,9 +321,9 @@ A user who has never set a password has no row. **A user with no usable password
 | `created_at` | `timestamptz` | no | `now()` | — | never |
 | `expires_at` | `timestamptz` | no | — | `created_at` plus 5 minutes | never |
 | `recovery_failures` | `integer` | no | `0` | Wrong recovery codes; at 5 the challenge ends | yes |
-| `ended_at` | `timestamptz` | yes | — | Used, superseded or voided | once |
+| `ended_at` | `timestamptz` | yes | — | Used or voided | once |
 
-At most one live challenge per user: unique index `(user_id) WHERE ended_at IS NULL`.
+A user may have several live challenges: **a new one ends no other**, so someone who has the password cannot keep ending the owner's. Index `(user_id) WHERE ended_at IS NULL`.
 
 ### 3.5 T2-4 `identity.user_roles`
 
@@ -332,7 +350,7 @@ A **session** is one sign-in on one device. Its refresh tokens form a chain: eac
 | `tenant_lifecycle_version` | `integer` | no | — | The company's `lifecycleVersion` at sign-in (§4.6) | never |
 | `created_at` | `timestamptz` | no | `now()` | — | never |
 | `absolute_expires_at` | `timestamptz` | no | — | Sign-in time plus 30 days | never |
-| `may_replace_authenticator` | `boolean` | no | `false` | `true` only for a session made with a recovery code (§4.13); cleared when a replacement is confirmed | `true` to `false` only |
+| `may_replace_authenticator` | `boolean` | no | `false` | `true` only for a session made with a recovery code, and of use for 15 minutes from `created_at` (§4.13); cleared when a replacement is confirmed | `true` to `false` only |
 | `revoked_at` | `timestamptz` | yes | — | — | once |
 | `revoke_reason` | `text` | yes | — | `logout`, `revoke_all`, `password_reset`, `role_changed`, `deactivated`, `reactivated`, `two_factor_changed`, `tenant_suspended`, `tenant_terminated`, `token_reuse`, `session_limit`. Set with `revoked_at` | once |
 
@@ -431,8 +449,9 @@ Written as in Phase 1 §3.5. Inserts name exactly the granted columns, so they u
 |---|---|---|---|
 | `users` | `SELECT` | `INSERT (user_id, company_id, display_name, created_by)`; `UPDATE (status, activated_at, deactivated_at, updated_at)` | — |
 | `sign_in_addresses` | `SELECT` | `INSERT (user_id, company_id, email)`; `UPDATE (email, released_at)` | — |
-| `credentials` | **nothing** | `SELECT`; `INSERT (user_id, company_id, password_hash, password_set_at)`; `UPDATE (password_hash, password_set_at)` | — |
-| `authenticators` | nothing | `SELECT`; `INSERT (user_id, company_id, pending_box, pending_nonce, pending_key_id, pending_created_at)`; `UPDATE` (every column but `user_id` and `company_id`) | — |
+| `address_history` | nothing | `SELECT`; `INSERT (company_id, user_id, previous_email, new_email, changed_by)` | — |
+| `credentials` | **nothing** | `SELECT`; `INSERT (user_id, company_id, password_hash, password_set_at)`; `UPDATE (password_hash, password_set_at, reentry_count, reentry_window_started_at, reentry_blocked_until)` | — |
+| `authenticators` | nothing | `SELECT`; `INSERT (user_id, company_id, pending_box, pending_nonce, pending_key_id, pending_created_at, pending_from_recovery)`; `UPDATE` (every column but `user_id` and `company_id`) | — |
 | `recovery_codes` | nothing | `SELECT`; `INSERT (company_id, user_id, code_hash)`; `UPDATE (used_at, revoked_at)` | — |
 | `sign_in_challenges` | nothing | `SELECT`; `INSERT (company_id, user_id, token_hash, password_set_at, enrolled_at, expires_at)`; `UPDATE (recovery_failures, ended_at)` | — |
 | `user_roles` | `SELECT` | `INSERT (company_id, user_id, role)`; `UPDATE (role, updated_at)` | — |
@@ -465,7 +484,7 @@ Triggers as in Phase 1 §3.6, `BEFORE` row triggers unless stated, not `SECURITY
 | `users_deactivated_frozen` | A `deactivated` `users` row changes in one way only: `status` to `invited` with `deactivated_at` cleared (and `updated_at`), and only if `activated_at` is set |
 | `sign_in_addresses_email_frozen` | `email` changes only while the user is `invited` |
 | `sign_in_addresses_release` | `released_at` is set only while the user is `deactivated` with `activated_at IS NULL`. Phase 9 relaxes it (§4.14) |
-| `users_last_active_ceo` | Deferred constraint trigger on `users` and `user_roles`: refuses a commit that removes the last active CEO of a company (§4.3). It reads only `identity` tables |
+| `users_last_active_ceo` | Deferred constraint trigger on `users` and `user_roles`: refuses a commit that removes the last active CEO of a company, **unless** the company has a user with role `ceo`, status `invited`, `created_by` and `activated_at` `NULL` and `created_at = transaction_timestamp()`: a CEO the script makes in this same transaction (UC2-22 with `--replace`). `created_at` is not in `ledger_app`'s `INSERT` grant. The API could meet the condition only by creating such a row itself, which no use case of its own does. It reads only `identity` tables (§4.3) |
 
 ### 3.13 What grows without limit
 
@@ -476,8 +495,9 @@ No row of these tables is deleted in this phase. The figures assume 100 staff.
 | `refresh_tokens` | Every refresh: one per 15 minutes of use | About 32 a user a working day: some 800,000 a year |
 | `sessions` | Every sign-in | One a user a working day: some 25,000 a year. At most 20 per user are live, but ended rows stay |
 | `password_tokens` | Every link sent, and every two-factor set-up | A few per user a year |
-| `sign_in_challenges` | Every correct password of an enrolled user | One a CEO or PM a working day: some thousands a year |
+| `sign_in_challenges` | Every correct password of an enrolled user | Some thousands a year. Someone who holds the password can make them as fast as the password queue allows |
 | `recovery_codes` | Ten per enrolment | Small |
+| `address_history` | Every change of an address | Small |
 | `sign_in_attempts` | Every address and purpose, unknown ones included | The exposed one. For each API process, a flood of reset requests is held to about 43,000 rows a day (UC2-06), and a flood of sign-ins only by the password queue, under 500,000 a day |
 
 **Phase 9 gets the retention job:** delete tokens and sessions that ended (revoked, or past `absolute_expires_at`) more than 90 days ago, link tokens and challenges used, superseded or expired for as long, and counter rows whose window and block ended over a day ago. A rotated token is needed to detect reuse only while its session is live, and the audit log keeps the history. It must relax `identity_no_delete` on `sessions`, `refresh_tokens`, `password_tokens` and `sign_in_challenges`, for a maintenance role that alone gets `DELETE`. D-05 bans hard-delete endpoints; this is not one.
@@ -493,7 +513,7 @@ No row of these tables is deleted in this phase. The figures assume 100 staff.
 | **User** | `users`, `user_roles`, `sign_in_addresses`, `credentials` | One role; status lifecycle; one address; only an `active` user has a usable password |
 | **Authenticator** | `authenticators`, `recovery_codes`, `sign_in_challenges` | At most one confirmed secret; a code step is used once; a recovery code once |
 | **Session** | `sessions`, `refresh_tokens` | One live token; rotation; revocation is final |
-| **PasswordToken** | `password_tokens` | Single use; one live per user; expiry |
+| **PasswordToken** | `password_tokens` | Single use; one live password link per user; expiry |
 | **CustomRole** | `custom_roles`, `user_custom_roles` | Data only |
 
 | Value object | Rule |
@@ -538,6 +558,8 @@ A change that removes an active CEO (deactivation, or a change of role) is refus
 3. **After the locks**, in new statements, it re-reads the acting user (still an active CEO, else refused), then the target, then counts the other active CEOs.
 4. It writes.
 
+**The one exception** is the operator's replacement of a CEO (UC2-22 with `--replace`, §5.8): in one transaction it creates an `invited` recovery CEO and archives the named one, even the last active one. The company then has no active CEO until the link is used. No route can do this.
+
 **The user row lock.** Deactivation, a role change, a password reset and revoke-all lock the user row before they revoke. Sign-in takes the same lock before it creates a session (§4.5). **Every lock on a user row, in this module and through the port, is `FOR NO KEY UPDATE`** (§5.4). So a session cannot slip in behind a revocation. The order of all locks, and the reason there is no deadlock, are in §5.4. The deferred trigger of §3.12 is the net under the rule.
 
 ### 4.4 Passwords
@@ -565,11 +587,13 @@ Login takes an e-mail address and a password, and no company (OQ2-01).
 
 **Throttle** (OQ2-16; the request has its turn in the queue of §5.3 first). The count goes up before the password is compared, so parallel guesses cannot all pass the check first. One statement counts and returns the window it counted in. **If `blocked_until` is in the future, it refuses without counting, however old the window is.** Otherwise a window 15 minutes old, or one whose block has ended, starts again at zero; then the count goes up, and the fifth attempt also sets the block for 15 minutes. So a block can outlast its window. **That fifth attempt is still compared**, so a correct fifth password signs in. Every later one is answered `429`, whether or not the address exists. **A correct password that is then refused** (an inactive company, or `503`) **stays counted.** So does one whose client disconnects during the comparison: the context from `deps.auth` has expired with the response, so the second unit throws `ContextExpiredError`, no session is created and a `500` is logged. The API also limits the total number of password comparisons it runs.
 
-**A success takes back only its own count** (OQ2-36). A correct password that leads to a session, a challenge or a set-up link is a success. A sign-in counts in one unit and succeeds in a later one. The success subtracts **one**, and only if the window is still the one it counted in; if the result is below five, it clears the block. Guesses counted before or after it stay. **The costs:** the user's own earlier typing mistakes stay counted until the window ends, so four mistakes, a success and one more mistake block the address; and someone who knows a CEO's address can keep it blocked. Without client addresses there is no better rule; an operator script command clears a block, and Phase 9 adds limits by address.
+**A success takes back only its own count** (OQ2-36). A correct password that leads to a session, a challenge or a set-up link is a success. A sign-in counts in one unit and succeeds in a later one. The success subtracts **one**, and only if the window is still the one it counted in; if the result is below five, it clears the block. Guesses counted before or after it stay. **The costs:** the user's own earlier typing mistakes stay counted until the window ends, so four mistakes, a success and one more mistake block the address; and someone who knows an address can keep its owner from signing in. An operator script command clears a block. **Phase 9 must close this before the first real company** (BACKEND_IMPLEMENTATION_ROADMAP.md), for example with a separate count for each known device.
 
-**Clearing.** A completed password reset clears the `sign_in` counter of that address and no other. `clear-block` clears all four: `sign_in`, `reset`, `invitation` and `two_factor`. A two-factor reset clears `two_factor`. Clearing sets the count to zero, removes the block and starts a new window, so that a success still in progress takes nothing from it. **What a reset reveals, an accepted limit:** someone who is guessing against an address and sees its allowance return early learns that the owner reset the password, and so that the address has an account.
+**Password checks inside a session have a count of their own**, `reentry`, per **user** (the columns on `credentials`, §3.4): §4.12, its port, set-up (UC2-29, 30), replacement and regeneration (UC2-31, 32). The rules are the throttle's (five in 15 minutes, a 15-minute block, a right password takes back its own count, `429 TOO_MANY_ATTEMPTS`). Sign-in failures never block these checks, and these never block sign-in. So someone with a session and no password gets five guesses here besides five at sign-in, and can keep these checks blocked until the CEO ends all their sessions or resets their password.
 
-**A block stops new sign-ins only.** Sessions that already exist keep refreshing and working. A completed password reset clears a block, but **only once an e-mail provider exists**; until then only the script command or the 15 minutes do.
+**Clearing.** Setting a password (UC2-07) clears the address's `sign_in` counter and the user's `reentry` count. `clear-block` clears those and the address's `reset`, `invitation` and `two_factor` counters. A two-factor reset clears `two_factor`; an archive and a reactivation clear `reentry`. Clearing sets the count to zero, removes the block and starts a new window, so that a success still in progress takes nothing from it. **What a reset reveals, an accepted limit:** someone who is guessing against an address and sees its allowance return early learns that the owner reset the password, and so that the address has an account.
+
+**A sign-in block stops new sign-ins only.** Sessions that already exist keep working, password checks in them included. A completed password reset clears a block, but **only once an e-mail provider exists**; until then only the script command or the 15 minutes do.
 
 ### 4.6 Sessions
 
@@ -669,7 +693,7 @@ The module also **defines** two ports for the reactivation prompts, `identity.ar
 | INV2-3 | An address belongs to at most one account whose address has not been released, archived accounts included |
 | INV2-4 | No password, token, hash, two-factor secret, code or recovery code appears in a log, an event, an audit entry, an error, a response other than the one that issues or shows it, or script output |
 | INV2-5 | No name or e-mail address appears in a log, an event, an audit entry or script output. The exceptions are the operator's own name and reason in `metadata.platformAdmin` (§5.8) |
-| INV2-6 | A company with an active CEO never loses its last one |
+| INV2-6 | A company with an active CEO never loses its last one, except by the operator's replacement, which puts an `invited` CEO in its place in the same transaction (§4.3) |
 | INV2-7 | A revoked session never issues a token again |
 | INV2-8 | A rotated, expired, used or superseded token never issues a token or sets a password. A rotated or expired refresh token can still end its own session |
 | INV2-9 | Only the CEO changes a role |
@@ -678,29 +702,29 @@ The module also **defines** two ports for the reactivation prompts, `identity.ar
 | INV2-12 | A code is accepted once per user |
 | INV2-13 | After reactivation no password, authenticator, recovery code, link, challenge or session from before it works |
 
-### 4.12 The password and a code again, for changes to a CEO (D-20)
+### 4.12 The password and a code again (D-20)
 
-A stolen access token or an unlocked screen must not be able to make a CEO account or remove protection. So a CEO gives **their own current password and a current authenticator code** again to:
+A stolen access token or an unlocked screen must not be able to make a CEO account, remove protection or let a leaver back in. So a CEO gives **their own current password and a current authenticator code** again to:
 
 | Action | Needed when something would change and |
 |---|---|
 | Create a user (UC2-09) | the new role is `ceo` |
 | Change a role (UC2-12) | the new role is `ceo`, or the target is a `ceo` |
 | Archive (UC2-13) | the target is a `ceo`, `invited` included, themselves included |
-| Reactivate (UC2-26) | the new role is `ceo`, **or the address changes** |
+| Reactivate (UC2-26) | **always**, whatever the role: it ends the old two-factor set-up and lets the person back in |
 | Reset a user's two-factor sign-in (UC2-34) | always: it weakens someone's protection |
 
 The body fields are `currentPassword` and `code`. They are ignored, and not compared, where not needed. **A recovery code is not accepted here** (§4.13). The mechanism, three functions of Identity's own that other uses can share (`prepare`, `compare`, `confirm`; Phase 5 binds a port to them):
 
-1. **`prepare(uow)`**, a short unit: confirm that the acting user is an active CEO and read the target, without locks, and the actor's address, hash and enrolment. **What needs no password answers here or in step 5 first:** an unknown target (`404`), a change that changes nothing (no write), and a change the target's status refuses.
-2. Needed and missing: `403 PASSWORD_REQUIRED`, or `403 CODE_REQUIRED` for the code.
-3. **`compare`**, with no write unit open. Join the password queue (§5.3). At the turn, count the attempt against **the acting user's own address** in the sign-in counter (§4.5); a blocked address is `429 TOO_MANY_ATTEMPTS`. Compare the password. Wrong: `403 PASSWORD_INCORRECT`; the count stays. Right: take back that count.
-4. Only after a right password: check the code in **its own unit that commits whatever the result**, so a wrong code is counted and a right one is used up (§4.13: lock the `authenticators` row, apply the limits, accept the step). Wrong: `403 CODE_INCORRECT`. Over a limit: `429 TWO_FACTOR_LOCKED`. The result is a proof naming the user, the hash and the enrolment.
+1. **`prepare(uow)`**, a short unit: confirm that the acting user is an active CEO and read the target, without locks, and the actor's hash, enrolment and `changes_held_until`. **What needs no password answers here or in step 5 first:** an unknown target (`404`), a change that changes nothing (no write), and a change the target's status refuses.
+2. Needed, and the actor is held (`changes_held_until` in the future, §4.13): `403 RECOVERY_WAIT`, whatever was sent. Needed and missing: `403 PASSWORD_REQUIRED`, or `403 CODE_REQUIRED` for the code.
+3. **`compare`**, with no write unit open. Join the password queue (§5.3). At the turn, count the attempt on **the acting user's `reentry` count** (§4.5); a blocked user is `429 TOO_MANY_ATTEMPTS`. Compare the password. Wrong: `403 PASSWORD_INCORRECT`; the count stays. Right: take back that count.
+4. Only after a right password: check the code in **its own unit that commits whatever the result**, so a wrong code is counted and a right one is used up (§4.13: lock the `authenticators` row, refuse a held actor as in step 2 before looking at the code, apply the limits, accept the step). Wrong: `403 CODE_INCORRECT`. Over a limit: `429 TWO_FACTOR_LOCKED`. The result is a proof naming the user, the hash and the enrolment.
 5. **`confirm(uow, proof)`**, in the use case's unit, under the locks of §5.4: if nothing would change now, or the target's status now refuses it, answer as in step 1. Otherwise, if the proof is needed **now** and there is none, `403 PASSWORD_REQUIRED`; if the actor's hash has changed since step 1, `403 PASSWORD_INCORRECT`; if the actor's enrolment has, `403 CODE_REQUIRED`, so the client asks for a code from the authenticator now in place.
 
 A request that fails after step 4 has used up its code: the person waits for the next one. None of these answers is `401`, so a client does not treat it as the end of its session.
 
-**What this does not stop**, with a stolen CEO session and no password, for up to 15 minutes with an access token alone, and with a stolen refresh cookie or an unlocked screen for as long as the session lives (up to 30 days, until it is signed out or revoked): creating a PM or worker account at the thief's own address, which lasts until someone notices it (it is in the user list and the audit log); archiving PMs and workers; reactivating an archived PM or worker **at their old address**, in any role but `ceo` (only the person with that mailbox can then get in); changing the role of anyone but a CEO; ending sessions; reading the users. The thief can also guess the password here, five times in 15 minutes, which blocks the CEO's next sign-in for that long. A thief with the session cannot set up or change the CEO's authenticator (§4.13). An e-mail notice of these changes waits for a provider.
+**What this does not stop**, with a stolen CEO session and no password, for up to 15 minutes with an access token alone, and with a stolen refresh cookie or an unlocked screen for as long as the session lives (up to 30 days, until it is signed out or revoked): creating a PM or worker account at the thief's own address, which lasts until someone notices it (it is in the user list and the audit log); archiving PMs and workers; changing the role of anyone but a CEO; ending sessions; reading the users. The thief can also guess the password here, which blocks these checks (not sign-in) for 15 minutes at a time. A thief with the session cannot set up or change the CEO's authenticator (§4.13). An e-mail notice of these changes waits for a provider.
 
 ### 4.13 Two-factor sign-in (D-20)
 
@@ -708,7 +732,7 @@ A request that fails after step 4 has used up its code: the person waits for the
 
 **Method.** RFC 6238 time-based codes with `node:crypto`, no package: HMAC-SHA-1, 6 digits, a 30-second step. A code is accepted for the current step and one step either side (a clock up to 30 seconds wrong). The server's clock must be kept by NTP. **Secret:** 20 random bytes, shown once at set-up as 32 base32 characters (RFC 4648, no padding) and as `otpauth://totp/The%20Ledger:<account>?secret=…&issuer=The%20Ledger&algorithm=SHA1&digits=6&period=30`, where the account label is the person's e-mail address followed by the company's name in brackets, colons removed, URL-encoded. The secret is stored only as `seal(secret, aad)` (Phase 0 §4.11.8), where `aad` is the user id in lower-case canonical form as UTF-8, and `secret_box` is the ciphertext followed by the 16-byte tag.
 
-**Signing in** is then two steps. A correct password of an enrolled user creates a **challenge** (5 minutes, single use, one live per user), never a session or a refresh token. The second step takes the challenge with a code or a recovery code. It creates the session only if, under the user's lock, the challenge is live, the user is `active`, the tenant is `active`, the hash's `password_set_at` and the authenticator's `confirmed_at` are those the challenge copied. A wrong password answers exactly as before (§4.5): nothing shows whether an account has two-factor sign-in.
+**Signing in** is then two steps. A correct password of an enrolled user creates a **challenge** (5 minutes, single use), never a session or a refresh token. The second step takes the challenge with a code or a recovery code. It creates the session only if, under the user's lock, the challenge is live, the user is `active`, the tenant is `active`, the hash's `password_set_at` and the authenticator's `confirmed_at` are those the challenge copied. A wrong password answers exactly as before (§4.5): nothing shows whether an account has two-factor sign-in.
 
 **Set-up: a password alone never enrols a device.** One rule covers every case: *a user whose role requires two-factor sign-in and who has no confirmed authenticator gets no session; they are given a `two_factor` token that reaches their mailbox, and set up with that token and their password.* The token arrives one of two ways:
 
@@ -725,11 +749,15 @@ Set-up is two calls. **Start** takes the token and the password, and stores a ne
 
 **Recovery codes.** Ten, each 80 random bits written as 16 base32 characters in groups of four; compared without spaces, hyphens or case. Stored as SHA-256 (the codes are too random to guess, so no bcrypt and no password queue). Shown once, when set up or regenerated. Each works once, at the second step of sign-in and to replace one's own authenticator, **not** for §4.12: a paper code must not authorise a CEO change. Regenerating needs the password and an authenticator code and revokes the old ones. `GET /me/two-factor` says how many are left. With none left nothing changes until the phone is lost; then a reset.
 
-**A lost phone:** a recovery code, then replace the authenticator. The session made with that recovery code may **start the replacement with the password alone** (`sessions.may_replace_authenticator`), so one remaining code is enough; once a replacement is confirmed, the right ends. Without a code: a CEO resets a project manager or worker; **the operator resets a CEO** (`identity reset-two-factor`, with the usual operator record). Nobody resets their own this way. A reset removes the secret and the pending secret, revokes the recovery codes, ends challenges and sessions, and clears the failure times. **Replacing one's own phone** while signed in needs the password and, unless the session has that right, a current code or a recovery code: a new pending secret, then a code from it. The old one works until that confirm, which also makes ten new recovery codes and ends the other sessions.
+**A lost phone:** a recovery code, then replace the authenticator. Without a code: a CEO resets a project manager or worker; **the operator resets a CEO** (`identity reset-two-factor`, with the usual operator record). Nobody resets their own this way. A reset removes the secret and the pending secret, revokes the recovery codes, ends challenges and sessions, and clears the failure times.
+
+**Replacing one's own authenticator** while signed in always needs the password, and one of: a current code; a recovery code; or the right of a session that was made with a recovery code (`sessions.may_replace_authenticator`), for **15 minutes** from that sign-in, so one remaining code is enough. The 15 minutes apply to the start; the confirm has the pending secret's hour. A new pending secret is stored, then confirmed with a code from it. The old one works until that confirm, which also makes ten new recovery codes, ends the other sessions and ends the right.
+
+**A replacement made with a recovery code, or by that right, holds the user's §4.12 actions for 24 hours** from the confirm (`changes_held_until`, the later of the two times if already held; `403 RECOVERY_WAIT`). Otherwise a password and one paper code would reach a CEO change in two steps (OQ2-47). Nothing shortens it, an operator's reset included. It covers reactivation, two-factor resets and, through the port, Phase 5's payroll export, on purpose. It does not trap a sole CEO: they sign in and work as usual, the hold lapses by itself and the operator's commands are unaffected. Replacing again and regenerating recovery codes are not held: they touch only the user's own protection and do not lift the hold.
 
 **A code is accepted once per user.** Acceptance is one conditional update, `SET last_used_step = $step WHERE … AND (last_used_step IS NULL OR last_used_step < $step)`, shared by every check against the **confirmed** secret: sign-in, §4.12 and the start of a replacement. So a code seen over someone's shoulder, or sent twice, is refused. **A refused reuse is not counted as a wrong code.** A guesser gains nothing: the answer is the same `CODE_INCORRECT`, and the only codes it spares are ones already spent, which say nothing about later steps. **Confirming a new secret** (set-up or replacement) does not compare with the old `last_used_step`, which belongs to another secret; it sets it to the step it accepted. A person who just signed in waits up to 30 seconds before a §4.12 action.
 
-**Guess limits.** A code is checked only after the password (or a session made with it) has been verified, so **someone who does not know the password cannot lock anyone out**. Under the `authenticators` row lock, a check is refused, without looking at the code, if there are **5 wrong codes in the last 15 minutes or 30 in the last 30 days**; a wrong code is added to the list; a right one removes nothing. So nothing a user, a password reset or a sign-in does restarts the count; only the reset of two-factor sign-in does. **Over the limit** a recovery code still signs in, but §4.12 and confirming a new phone need an authenticator code, so a CEO in that state waits for the old failures to age out or asks the operator to reset. One guess succeeds with probability at most 3 in 1,000,000 (three accepted steps), so **30 guesses in 30 days give at most 1 in 11,000 a month** to someone holding the password. Over the limit, a recovery code still works (they are not guessable), and so does a CEO's or operator's reset. A person whose password is known to someone else should change it; that ends the guessing, not the count. Wrong recovery codes end a challenge at five and are not counted here.
+**Guess limits.** A code is checked only after the password (or a session made with it) has been verified, so **someone who does not know the password cannot lock anyone out**. Under the `authenticators` row lock, a check is refused, without looking at the code, if there are **5 wrong codes in the last 15 minutes or 30 in the last 30 days**; a wrong code is added to the list; a right one removes nothing. So a sign-in or a password reset does not restart the count. A reset of two-factor sign-in does, and so does an archive, after which nothing works until a reactivation; a reset and a reactivation both need a CEO's password and code, or the operator. **Over the limit** a recovery code still signs in, but §4.12 and confirming a new phone need an authenticator code, so a CEO in that state waits for the old failures to age out or asks the operator to reset. One guess succeeds with probability at most 3 in 1,000,000 (three accepted steps), so **30 guesses in 30 days give at most 1 in 11,000 a month** to someone holding the password. A person whose password is known to someone else should change it; that ends the guessing, not the count. Wrong recovery codes end a challenge at five and are not counted here.
 
 **Clock.** The module takes the time from `createIdentityModule({ clock })`, default the server's clock, so tests can fix the step.
 
@@ -737,7 +765,7 @@ Set-up is two calls. **Start** takes the token and the password, and stores a ne
 
 People see **archived**; the stored names stay (`deactivated`, `UserDeactivated`, `user_deactivated`).
 
-**Archiving**, in one transaction: the status; every session revoked; the password hash set `NULL`; the authenticator's secret and pending secret removed and its recovery codes revoked; challenges ended; live tokens superseded. The address stays held, unless the account was never activated: cancelling an invitation that was never accepted frees it at once. Nothing is deleted, and nothing in another module is ended or moved.
+**Archiving**, in one transaction: the status; every session revoked; the password hash set `NULL`; the authenticator's secret and pending secret removed and its recovery codes revoked; challenges ended; live tokens superseded; the `reentry` count cleared. `changes_held_until` stays. The address stays held, unless the account was never activated: cancelling an invitation that was never accepted frees it at once. Nothing is deleted, and nothing in another module is ended or moved.
 
 **Reactivating** (UC2-26) is a CEO's act. The request states the role, confirming or changing it, and may correct the e-mail address. The account becomes `invited`, with its old id, name and history, and an invitation goes to the address; the person sets a new password and, if the role requires it, sets up two-factor sign-in again (§4.13). Until then they do not count as an active CEO and are not listed for new work. Nothing from before the archive works again: the old password (no hash), the old authenticator and recovery codes (removed, revoked), old links (superseded), old sessions (revoked) and old challenges (ended). Modules that judge "not deactivated" treat the person as present again, so assignments resume.
 
@@ -754,10 +782,14 @@ Each list holds at most 200 entries and has its own `truncated` flag. **Rates ar
 
 **Until Phase 9 builds the timer, nothing ends an archive and nothing expires.** A returner after an archive has ended gets a **new** account. Phase 9, for the end by timer and for the erase command:
 
-- replaces the display name with the anonymous label **"Former user"** and the address with `former-<user id>@erased.invalid`, sets `released_at`, and overwrites `password_tokens.address_hash` and **deletes** the `sign_in_attempts` rows for the old address;
-- must relax, and no other rules: `users_deactivated_frozen` (the name), `sign_in_addresses_email_frozen`, `sign_in_addresses_release`, the frozen `password_tokens.address_hash`, and needs `UPDATE (display_name)` and `DELETE` on `sign_in_attempts` for its role (which has no trigger);
-- **ends nothing by timer while** the person has a submission in review, approved hours no payroll export contains, or an **open shift** (closed later, it would make a timesheet for a nameless person), learned through ports of the owning modules; equipment or vans still held do not delay it. It must take a lock that a PM's close of that person's shift also takes, and check again under it. The erase command for a legal request does not wait (D-19);
-- leaves audit entries as they are (ids and roles only; OQ2-22). Restores re-apply every finished ending and erasure (Track O).
+- **What it removes.** The display name becomes **"Former user"** and the address `former-<user id>@erased.invalid`; both addresses of every `address_history` row get the same label; `password_tokens.address_hash` is overwritten; the `sign_in_attempts` rows of the current and every earlier address are deleted; `released_at` is set where it is `NULL`.
+- **Cancelled invitations too.** Their address is already released, but the name and address are still held. The timer removes them after the same period, counted from the cancellation (`deactivated_at`).
+- **The erase command** covers archived accounts and cancelled invitations, and archives first a person who is `active` or `invited`. The last-CEO rule still applies: another CEO must be active.
+- **What it must relax, and no other rules:** `users_deactivated_frozen` (the name), `sign_in_addresses_email_frozen`, `sign_in_addresses_release`, and `identity_column_frozen` for `password_tokens.address_hash` and the two addresses of `address_history`. Its role needs `UPDATE (display_name)` on `users`, `UPDATE (email, released_at)` on `sign_in_addresses`, `UPDATE (address_hash)` on `password_tokens`, `UPDATE (previous_email, new_email)` on `address_history` and `DELETE` on `sign_in_attempts` (which has no trigger).
+- **The timer ends nothing while** the person has a submission in review, approved hours no payroll export contains, or an **open shift** (closed later, it would make a timesheet for a nameless person), learned through ports of the owning modules; equipment or vans still held do not delay it. It must take a lock that a PM's close of that person's shift also takes, and check again under it. The erase command for a legal request does not wait (D-19).
+- Audit entries are left as they are (ids and roles only; OQ2-22).
+
+**After a restore**, Track O applies again, before anyone can sign in, everything done since the backup that took access away, and every finished ending and erasure (BACKEND_MULTITENANCY_ARCHITECTURE.md). Phase 2 keeps those acts in the database only; Track O must keep its record of them outside it.
 
 ## 5. USE CASES
 
@@ -785,7 +817,7 @@ Each list holds at most 200 entries and has its own `truncated` flag. **Rates ar
 | UC2-19 | SendPasswordLink | Subscriber | `PasswordLinkRequested` |
 | UC2-20 | RevokeTenantSessions | Subscriber | `TenantSuspended`, `TenantTerminated` |
 | UC2-21 | UserAuthority (port) | Platform, modules | `platform.userAuthority` |
-| UC2-22 | CreateRecoveryCeo | Script | `identity create-recovery-ceo` |
+| UC2-22 | CreateRecoveryCeo | Script | `identity create-recovery-ceo` (`--replace`) |
 | UC2-23 | DeactivateUserByOperator | Script | `identity deactivate-user` |
 | UC2-26 | ReactivateUser | CEO | `POST /api/v1/auth/users/:userId/reactivate` |
 | UC2-27 | GetReactivationCheck | CEO | `GET /api/v1/auth/users/:userId/reactivation` |
@@ -821,7 +853,7 @@ Each list holds at most 200 entries and has its own `truncated` flag. **Rates ar
 - A sign-in request joins the queue first. Its attempt is counted **when its turn comes**, not when it joins, and before any password work. A `503`, for a full queue or a wait too long, therefore uses up none of a user's attempts.
 - **The place is released when the comparison or hash ends**, before the second unit of sign-in or UC2-07.
 - Sign-in, its dummy comparison and the hashing in UC2-07 use the same queue. The dummy hash is made once at start-up.
-- The re-entry of §4.12, the two set-up calls (UC2-29, 30) and the replacement and regeneration calls (UC2-31, 32) use the same queue and count against the account's `sign_in` counter, so none is an unthrottled way to test a password. **Checking a code or a recovery code uses no queue** (HMAC and SHA-256).
+- The re-entry of §4.12, the two set-up calls (UC2-29, 30) and the replacement and regeneration calls (UC2-31, 32) use the same queue and count on the user's `reentry` count (§4.5), so none is an unthrottled way to test a password. **Checking a code or a recovery code uses no queue** (HMAC and SHA-256).
 - Raw input is capped before any work (§6.2).
 - **The basis for the numbers.** One cost-12 comparison took a median of 181 ms (171 to 188, nine runs) on this laptop, an Intel i7-12650H. That was the **native** bcrypt in Git for Windows' Perl, so it is probably a lower bound. **`bcryptjs` has not been measured**: it is not installed, and installing it was not approved. It will be slower than native bcrypt; by how much is not known. If one took 250 ms, a full queue would be about 2 seconds, and a slower host could reach the 3-second limit.
 - **PA2-07 measures first:** the time of one `bcryptjs` cost-12 comparison, and the longest time it holds the thread between yields, on the laptop and on Replit. The limits are final only then (OQ2-31).
@@ -836,7 +868,7 @@ Each list holds at most 200 entries and has its own `truncated` flag. **Rates ar
 3. **Every user row the use case needs, the acting user and the target alike, in one statement, in ascending `user_id` order, `FOR NO KEY UPDATE`.** Nothing is decided from a user row until all of them are held.
 4. The `authenticators` row of one user (never two users' in one transaction).
 5. Session rows, in ascending `session_id` order.
-6. Password token rows, challenge and recovery code rows, the address row and attempt counters (`sign_in`, then `reset`, then `invitation`, then `two_factor`).
+6. Password token rows, challenge and recovery code rows (several of one table in id order), the address row, attempt counters (`sign_in`, then `reset`, then `invitation`, then `two_factor`) and the credential row. A unit that only counts a `reentry` attempt locks the credential row and nothing else.
 
 **Every user row lock has one strength, `FOR NO KEY UPDATE`.** With share locks, a stream of one user's own requests (refreshes, say) could be granted the row one after another while a deactivation waited, and hold it off past its 5-second limit. Now they queue behind it. The cost is that one user's own locking requests run one at a time; the API's pool bounds the queue. It does not conflict with the `KEY SHARE` that foreign keys take.
 
@@ -860,10 +892,10 @@ The acting user and the target are locked **in one statement**, `SELECT … FROM
 | UC2-13 DeactivateUser | yes | actor and target | authenticator; sessions; tokens; challenges; recovery codes; address |
 | UC2-14 ResendInvitation (CEO; the script has no actor) | — | actor and target | `invitation` counter |
 | UC2-15 CreateInitialCeo | yes (creating the row) | — (new row) | inserts |
-| UC2-16 CorrectInvitedAddress | — | target | tokens; address |
+| UC2-16 CorrectInvitedAddress | — | target | tokens; address; history (insert) |
 | Sign-in counting unit; UC2-06 RequestPasswordReset | — | — | one attempt row; nothing else |
-| UC2-18 ClearSignInBlock | — | target | attempt rows: `sign_in`, `reset`, `invitation`, `two_factor` |
-| UC2-22 CreateRecoveryCeo | yes (creating the row) | — (new row) | inserts |
+| UC2-18 ClearSignInBlock | — | target | attempt rows: `sign_in`, `reset`, `invitation`, `two_factor`; credential |
+| UC2-22 CreateRecoveryCeo | yes (creating the row) | with `--replace`, the named CEO | with `--replace`, as UC2-13; then inserts |
 | UC2-23 DeactivateUserByOperator | yes | target | as UC2-13 |
 | UC2-19 SendPasswordLink (worker) | — | — (it cannot lock users) | token rows, after the send |
 | Tenant UC-06 (after its configuration row, then its company row `FOR SHARE`, Phase 1) | — | actor | — |
@@ -882,7 +914,7 @@ The acting user and the target are locked **in one statement**, `SELECT … FROM
 2. In one committed unit: count the attempt and, unless blocked, look up the address (§4.5).
 3. Read status, hash and role in a short unit (or the same read for a company that does not exist).
 4. Compare, with no unit open.
-5. On a match, the second unit: lock the user `FOR NO KEY UPDATE`, so two sign-ins cannot both pass the session count; re-read user, hash, role and enrolment; read `getTenantContext`; refuse an inactive tenant. **Enrolled:** end any live challenge, insert a new one (§3.4), take back this attempt's count, and answer `{ next: "code", challenge }`; no session, no cookie, no audit entry. **Role requires two-factor and not enrolled:** **take back this attempt's count first** (the `sign_in` row comes before the `two_factor` row, §5.4), then count the `two_factor` link limit (§5.6) and, within it, record `PasswordLinkRequested` (purpose `two_factor`); answer `{ next: "set_up_by_email" }` either way. **Otherwise**, the session, as follows. If the user already has **20 live sessions**, revoke the one least recently refreshed: the live session whose unrotated token was issued longest ago (`session_limit`, OQ2-29), with the event `SessionRevoked` (reason `session_limit`, count 1). Insert the session with the company's `lifecycleVersion`, and its token. Take back this attempt's count (§4.5). Audit `session_started`; event `SessionStarted`.
+5. On a match, the second unit: lock the user `FOR NO KEY UPDATE`, so two sign-ins cannot both pass the session count; re-read user, hash, role and enrolment; read `getTenantContext`; refuse an inactive tenant. **Enrolled:** insert a challenge (§3.4), take back this attempt's count, and answer `{ next: "code", challenge }`; no session, no cookie, no audit entry. **Role requires two-factor and not enrolled:** **take back this attempt's count first** (the `sign_in` row comes before the `two_factor` row, §5.4), then count the `two_factor` link limit (§5.6) and, within it, record `PasswordLinkRequested` (purpose `two_factor`); answer `{ next: "set_up_by_email" }` either way. **Otherwise**, the session, as follows. If the user already has **20 live sessions**, revoke the one least recently refreshed: the live session whose unrotated token was issued longest ago (`session_limit`, OQ2-29), with the event `SessionRevoked` (reason `session_limit`, count 1). Insert the session with the company's `lifecycleVersion`, and its token. Take back this attempt's count (§4.5). Audit `session_started`; event `SessionStarted`.
 6. After commit, sign the access token and set the cookie.
 
 Actor for the writes: the verified user (PA2-01(c)).
@@ -915,7 +947,7 @@ On success: mark the token rotated, insert the next, commit, sign. No audit entr
 1. Check shapes and lengths, then the password rules (§4.4).
 2. Find the token by its hash. Unknown, used, superseded or expired, or of purpose `two_factor`: `INVALID_LINK`, with no password work.
 3. Take a queue place and hash the password, with no unit open.
-4. In one unit: lock the user `FOR NO KEY UPDATE`; re-read the token; refuse if it is no longer live, the user is archived, or `address_hash` differs from the current address; refuse an inactive tenant. The token is marked used, at its place in the lock order (after sessions), `WHERE used_at IS NULL AND superseded_at IS NULL`: no row means a newer link superseded it since the read, so the use case **throws** `INVALID_LINK` and the whole unit rolls back, nothing written (INV2-8). The writes: Set an `invited` user `active`, and `activated_at` **only if it is `NULL`** (a reactivated person has one); write the credential as an insert or update (a reactivated person's row exists with a `NULL` hash); revoke all live sessions (`password_reset`); supersede live set-up tokens; clear the sign-in count and block for the address (§4.5). Audit `password_set` when the status goes from `invited` to `active`, else `password_reset_completed`; if sessions were revoked, the event `SessionRevoked`.
+4. In one unit: lock the user `FOR NO KEY UPDATE`; re-read the token; refuse if it is no longer live, the user is archived, or `address_hash` differs from the current address; refuse an inactive tenant. The token is marked used, at its place in the lock order (after sessions), `WHERE used_at IS NULL AND superseded_at IS NULL`: no row means a newer link superseded it since the read, so the use case **throws** `INVALID_LINK` and the whole unit rolls back, nothing written (INV2-8). The writes: Set an `invited` user `active`, and `activated_at` **only if it is `NULL`** (a reactivated person has one); write the credential as an insert or update (a reactivated person's row exists with a `NULL` hash); revoke all live sessions (`password_reset`); supersede live set-up tokens; clear the sign-in count and block for the address, and the user's `reentry` count (§4.5). Audit `password_set` when the status goes from `invited` to `active`, else `password_reset_completed`; if sessions were revoked, the event `SessionRevoked`.
 
 It does not sign the user in, and it changes nothing about two-factor sign-in. **If the user's role requires it and they are not enrolled**, the same unit also makes a `two_factor` token (1 hour, `address_hash` of the current address) and the answer is `200 { next: "two_factor_setup", setupToken }`; otherwise `204`. The token is shown only here and never logged.
 
@@ -947,7 +979,7 @@ It does not sign the user in, and it changes nothing about two-factor sign-in. *
 
 **UC2-09 — CreateUser.** *Input:* `displayName`, `email`, `role`. With role `ceo`, §4.12 applies. Insert the user (`invited`, `created_by` the CEO), role and address. Audit `user_created`; events `UserCreated`, `PasswordLinkRequested`. An address in use: `ADDRESS_IN_USE`, or `ADDRESS_ARCHIVED` (§5.2), nothing written. **It counts against the address's `invitation` limit** (§5.6), after the address is inserted: over it, `INVITATION_LIMIT` and nothing written, so create, cancel, create cannot flood an inbox. The cost: the same address cannot be used again, nor its link resent, for 5 minutes, and at most five times a day. Reset requests do not touch it. Script creations and `correct-address` are not counted.
 
-**UC2-10, UC2-11 — GetUser, ListUsers.** `tenantWhere` on every table. A user of another company is `404`, exactly as an unknown id. The list is ordered by `(created_at, user_id)` with the shared pagination helper (Phase 1 §5.5), archived users and cancelled invitations included.
+**UC2-10, UC2-11 — GetUser, ListUsers.** `tenantWhere` on every table. A user of another company is `404`, exactly as an unknown id. The list is ordered by `(created_at, user_id)` with the shared pagination helper (Phase 1 §5.5), archived users and cancelled invitations included. GetUser adds `addressHistory` (§3.3), newest first, at most 50.
 
 **UC2-12 — ChangeRole.** *Input:* user id, role, and `currentPassword` and `code` where §4.12 needs them. Locks as §4.3. The same role: `changed: false`, no write. An archived user: `USER_DEACTIVATED` (the role is stated when they are reactivated). The last active CEO: `LAST_ACTIVE_CEO`. Update the role; revoke all sessions (`role_changed`) and end live challenges. Enrolment is kept whatever the new role (§4.13). Audit `user_role_changed`; events `UserRoleChanged` and, if any were revoked, `SessionRevoked`.
 
@@ -955,7 +987,7 @@ It does not sign the user in, and it changes nothing about two-factor sign-in. *
 
 **UC2-27 — GetReactivationCheck.** CEO only. The target must be archived, activated and with its address held, else `404` for unknown or `409 NOT_ARCHIVED`. In one unit: the role and address, then each optional port if there is one (§4.14). Answers `{ role, email, work, equipment }`. No write, no audit entry.
 
-**UC2-26 — ReactivateUser.** *Input:* `role`, optional `email`, and `currentPassword` and `code` when §4.12 needs them: the new role is `ceo`, or `email`, normalised, differs from the address held. That is judged again under the locks. Locks as §4.3. An unknown target: `404`. Not archived, or never activated, or the address released: `409 NOT_ARCHIVED`. Then, in one transaction: status `invited`, `deactivated_at` `NULL`; the role (changed or confirmed); if a different address is given, change it (§5.2's check for an address held elsewhere); **again** clear the hash and authenticator, revoke codes, end challenges, supersede tokens and revoke sessions, so reactivation does not depend on what archiving did; count the `invitation` limit for the address (over it: `429`, nothing written). Audit `user_reactivated` (`{ role }` before and after, `metadata.addressChanged`); events `UserReactivated` and `PasswordLinkRequested` (`invitation`). Running it on a user who is already `invited` is `409 NOT_ARCHIVED`. The last-CEO guard is taken because a role row changes, though reactivation never removes a CEO.
+**UC2-26 — ReactivateUser.** *Input:* `role`, optional `email`, `currentPassword`, `code`. §4.12 applies to every reactivation; an unknown or not reactivatable target answers first, with no password work. Locks as §4.3. An unknown target: `404`. Not archived, or never activated, or the address released: `409 NOT_ARCHIVED`. Then, in one transaction: status `invited`, `deactivated_at` `NULL`; the role (changed or confirmed); if a different address is given, change it (§5.2's check for an address held elsewhere) and add the `address_history` row; **again** clear the hash, authenticator and `reentry` count, revoke codes, end challenges, supersede tokens and revoke sessions, so reactivation does not depend on what archiving did; count the `invitation` limit for the address (over it: `429`, nothing written). Audit `user_reactivated` (`{ role }` before and after, `metadata.addressChanged`); events `UserReactivated` and `PasswordLinkRequested` (`invitation`). Running it on a user who is already `invited` is `409 NOT_ARCHIVED`. The last-CEO guard is taken because a role row changes, though reactivation never removes a CEO.
 
 **UC2-14 — ResendInvitation.** In this order: an unknown user (`NOT_FOUND`); one who is not `invited` (`NOT_INVITED`); then the `invitation` limit for that address (§5.6). Over the limit: `INVITATION_LIMIT`, `429`, with `Retry-After` set to the seconds until the limit allows another (up to 5 minutes, or to the end of the day's window), and nothing is written: no count, event or audit entry. The caller is signed in and already knows the user exists, so there is nothing to hide. Creating the user through the API counted once, so a resend within 5 minutes of it is refused. Otherwise count it, record `PasswordLinkRequested` and audit `user_invitation_requested`. Reset requests are counted apart and do not affect it. A `resend-invitation` by the script counts in the same row.
 
@@ -987,12 +1019,12 @@ It does not sign the user in, and it changes nothing about two-factor sign-in. *
 | `resend-invitation` | `--company`, `--user` | — | — |
 | `list-ceos` | `--company` | — | `ceos: [{ userId, status }]`; no name, no address |
 | `clear-block` | `--company`, `--user` | — | — |
-| `create-recovery-ceo` | `--company`, `--reason` | name, address, address again | `userId` |
+| `create-recovery-ceo` | `--company`, `--reason`; optionally `--replace` | name, address, address again | `userId`; with `--replace`, `replacedUserId` |
 | `deactivate-user` | `--company`, `--user`, `--reason` | — | `changed` |
 | `reset-two-factor` | `--company`, `--user`, `--reason` | — | `changed` |
 | `two-factor-keys` | `--company` | — | `keys: [{ keyId, users }]`; no user id |
 
-UC2-16 applies only to an `invited` user: supersede live tokens, change the address, record `PasswordLinkRequested`, audit `user_address_corrected` (no address). UC2-18 refuses an archived user (`USER_DEACTIVATED`): nothing they could do is blocked by the counters. Otherwise it finds the user's address by id and deletes nothing: for all four purposes, `sign_in`, `reset`, `invitation` and `two_factor`, it sets the counts to zero, clears `blocked_until` and starts a new window.
+UC2-16 applies only to an `invited` user: if the address changes, add the `address_history` row (`changed_by` `NULL`); supersede live tokens, change the address, record `PasswordLinkRequested`, audit `user_address_corrected` (no address). UC2-18 refuses an archived user (`USER_DEACTIVATED`): nothing they could do is blocked by the counters. Otherwise it finds the user's address by id and deletes nothing: for the address's four counters, `sign_in`, `reset`, `invitation` and `two_factor`, and the user's `reentry` count, it sets the counts to zero, clears `blocked_until` and starts a new window.
 
 **Every audit entry a script writes carries `metadata.platformAdmin`**, as Phase 1 §8.2: `{ operator, hostAccount, scriptRunId, command, reason }`, where `command` names the command (`provision` included) and `reason` is present where the command takes `--reason`. It is kept out of tenant-facing audit views as Phase 1 says. **`--reason`** is required by `correct-address`, `create-recovery-ceo`, `deactivate-user` and `reset-two-factor`. It follows Phase 1's rule for a reason and also refuses `@`. It is permanent and `npm run` echoes it, so the usage text says: give a ticket reference, never a name or an address.
 
@@ -1006,14 +1038,20 @@ At a terminal, `create-recovery-ceo` asks "New CEO's name:", "New CEO's e-mail a
 |---|---|
 | The password | A reset link (UC2-06). The mailbox is still theirs |
 | The authenticator, and no recovery code | `reset-two-factor` for the CEO (UC2-35); the CEO resets anyone else |
-| The mailbox, or the CEO has left or the account is taken over | `create-recovery-ceo`, then `deactivate-user` on the old account |
+| The mailbox, or the CEO has left | `create-recovery-ceo`, then `deactivate-user` on the old account once the new one is `active` |
+| A CEO account is hostile or taken over | `create-recovery-ceo --replace <that user>` |
 
-- **UC2-22 — CreateRecoveryCeo.** As UC2-15, without the `CEO_EXISTS` refusal. The new CEO is `invited`, needs an address held by no account (an archived one included), sets a password and two-factor sign-in by the link, and so needs the e-mail provider. Sessions and old accounts are untouched.
-- **UC2-23 — DeactivateUserByOperator** `(userId)`. As UC2-13 without an acting user; any tenant status. **The last-CEO rule holds:** the old CEO goes only after the recovery CEO is `active`. The old account is archived and **keeps its address**. The new CEO can reactivate it later with a corrected address (D-19). Already archived: nothing written, `changed: false`.
+- **UC2-22 — CreateRecoveryCeo.** As UC2-15, without the `CEO_EXISTS` refusal. The new CEO is `invited`, needs an address held by no account (an archived one included), and sets a password and two-factor sign-in by the link. Sessions and old accounts are untouched.
+  **With `--replace <userId>`**, the same unit first archives that user as UC2-23 does, **even the last active CEO** (§4.3). The user must be a CEO of the company, `active` or `invited`: else `NOT_FOUND`, `NOT_A_CEO`, or `USER_DEACTIVATED` (run it without `--replace`). Anything that fails leaves both accounts as they were. Both audit entries carry `platformAdmin`, and `user_created` also `metadata.replacedUserId`.
+- **UC2-23 — DeactivateUserByOperator** `(userId)`. As UC2-13 without an acting user; any tenant status. **The last-CEO rule holds:** the only active CEO goes through this command only after another is `active`. The old account is archived and **keeps its address**. The new CEO can reactivate it later with a corrected address (D-19). Already archived: nothing written, `changed: false`.
 - **UC2-35 — ResetTwoFactorByOperator** `(userId)`. For a `ceo` target only (`NOT_A_CEO`); the effect of UC2-34. Any tenant status. Nothing to clear (no confirmed or pending secret and no failure times): `changed: false`, the link counter cleared all the same.
 - **UC2-36 — CountTwoFactorKeys.** The number of users whose secret or pending secret names each key id (§5.11).
 
-**How the identity of a requester is checked** (recovery and reset) is outside the system. Before first use the PM writes the procedure and the owner agrees it: who may ask; a check through a contact already on record, never the one the request came from; a second person's agreement where there is one; the ticket reference in `--reason`. **The hostile case:** a thief who is an active CEO, with the password **and** the second factor, can archive the `invited` recovery CEO before a password is set. Suspending the company does not help, because no link is sent while it is suspended. The operator runs `deactivate-user` on the old account as soon as the new one is `active`.
+**How the identity of a requester is checked** (recovery, reset and `correct-address`, each of which can hand an account to someone) is outside the system. Before first use the PM writes the procedure and the owner agrees it: who may ask; a check through a contact already on record, never the one the request came from; a second person's agreement where there is one; the ticket reference in `--reason`.
+
+**The hostile case:** someone controls an active CEO account, password and second factor. Without `--replace` they could archive the `invited` recovery CEO, or act first once it is active, while `deactivate-user` still answered `LAST_ACTIVE_CEO`. The operator runs `list-ceos`, `deactivate-user` on every **other** CEO account that is hostile, `invited` ones included, then `create-recovery-ceo --replace` on the last one, then `list-ceos` again, because another account may have been made just before. A hostile request that runs first is finished before the replacement; one that runs after is refused, its sender being archived. Run it again as often as needed.
+
+**The link.** `create-recovery-ceo` needs an active company and sends nothing itself: the worker does. **Before running it, confirm that e-mail is working**, which the script cannot see. If the link cannot be sent, the commit stands: with `--replace` the old account stays archived and **nobody can sign in as CEO** until a link arrives; project managers and workers carry on. The outbox retries a failed send. Then `resend-invitation` for the new CEO (the invitation limit applies), `correct-address` if the address was wrong, or `create-recovery-ceo --replace` on the new, unused account.
 
 Output, exit codes, the `started` line, and the `USAGE_ERROR`, `STARTUP_FAILED`, `SERVICE_BUSY` and `INTERNAL_ERROR` lines are as Phase 1 §5.4. New refusals:
 
@@ -1025,13 +1063,14 @@ Output, exit codes, the `started` line, and the `USAGE_ERROR`, `STARTUP_FAILED`,
 | Unknown user | `NOT_FOUND` | "The user was not found." | 3 |
 | Address held by an archived account | `ADDRESS_ARCHIVED` | "That address belongs to an archived account. Reactivate that account, or use another address. Nothing was changed." | 3 |
 | `reset-two-factor` on someone who is not a CEO | `NOT_A_CEO` | "The company's CEO resets this user. Nothing was changed." | 3 |
+| `--replace` naming someone who is not a CEO | `NOT_A_CEO` | "That user is not a CEO. Nothing was changed." | 3 |
 | User not `invited` | `NOT_INVITED` | "This user is not waiting for an invitation." | 3 |
 | `resend-invitation` over the limit | `INVITATION_LIMIT` | "Too many links have been requested for this address. Nothing was sent. Try again later." | 3 |
 | Tenant not active: `create-first-ceo`, `correct-address`, `resend-invitation`, `create-recovery-ceo`. The others work whatever the status | `TENANT_SUSPENDED` / `TENANT_TERMINATED` | as Phase 0 | 3 |
 | Bad name or address | `VALIDATION_ERROR` | the value object's fixed sentence; no `option`, no value | 1 |
 | The two addresses differ | `VALIDATION_ERROR` | "The two e-mail addresses do not match." | 1 |
 | `deactivate-user` on the last active CEO | `LAST_ACTIVE_CEO` | "A company must keep at least one active CEO. Nothing was changed." | 3 |
-| `clear-block` or `reset-two-factor` on an archived user | `USER_DEACTIVATED` | "This account is archived. Nothing was changed." | 3 |
+| `clear-block`, `reset-two-factor` or `--replace` on an archived user | `USER_DEACTIVATED` | "This account is archived. Nothing was changed." | 3 |
 | `--reason` containing `@`, or otherwise invalid | `VALIDATION_ERROR` | as Phase 1 for a reason, with `"option":"--reason"` | 1 |
 
 ### 5.9 Configuration
@@ -1062,15 +1101,15 @@ A development database that already holds two Phase 1 companies keeps both: noth
 
 All writing units take the user's lock, then the authenticator (§5.4). A wrong code commits its count. Every public call here checks `Origin` (§6.3).
 
-**UC2-29 — StartTwoFactorSetup.** *Input:* set-up token, password. Find the token (purpose `two_factor`, live, current address): else `INVALID_LINK`. Queue, count and compare against the account's `sign_in` counter; wrong: `INVALID_CREDENTIALS`, and the count stays. **A right password takes back its own count at once**, as §4.12 step 3: what follows (a key, a wrong code) does not count against sign-in. Then: the user `active`, the tenant `active`, the role requiring two-factor and no confirmed authenticator, else `INVALID_LINK`. Generate 20 bytes, store them sealed as **pending**, answer `{ secret, otpauthUri }`. The token stays live. No audit entry: nothing is enrolled yet.
+**UC2-29 — StartTwoFactorSetup.** *Input:* set-up token, password. Find the token (purpose `two_factor`, live, current address): else `INVALID_LINK`. Queue, count on the user's `reentry` count, compare; wrong: `INVALID_CREDENTIALS`, and the count stays. **A right password takes back its own count at once**, as §4.12 step 3: what follows (a key, a wrong code) is not a password guess. Then: the user `active`, the tenant `active`, the role requiring two-factor and no confirmed authenticator, else `INVALID_LINK`. Generate 20 bytes, store them sealed as **pending** (`pending_from_recovery` `false`), answer `{ secret, otpauthUri }`. The token stays live. No audit entry: nothing is enrolled yet.
 
 **UC2-30 — ConfirmTwoFactorSetup.** *Input:* token, password, code. The checks of UC2-29, the password count handled the same way, then in the writing unit: a pending secret exists and the code is right for it (§4.13), else `CODE_INCORRECT` or `TWO_FACTOR_LOCKED`. Move pending to confirmed, set `confirmed_at` and `last_used_step`, create the session (the 20-session cap revokes first), mark the token used and supersede the user's other set-up tokens, make ten recovery codes, end challenges. The mark is `WHERE used_at IS NULL AND superseded_at IS NULL`; no row **throws** `INVALID_LINK` and the whole unit rolls back (a wrong code, by contrast, commits its count: it returns before this). The session is as UC2-28's. Answers the session and `recoveryCodes`; sets the cookie. Audit `two_factor_enabled`, `session_started`; events `TwoFactorChanged`, `SessionStarted`.
 
-**UC2-31 — ReplaceAuthenticator.** *Start:* `currentPassword` and `code` or `recoveryCode` (compared as §4.12's steps 3 and 4, a recovery code allowed; **neither is needed when the request's session has `may_replace_authenticator`**, read under the user lock); store a new pending secret; answer it. *Confirm:* `code` from the new secret; it replaces the confirmed one; new recovery codes; end the other sessions (`two_factor_changed`) and challenges; set `may_replace_authenticator` `false` on the session making it. Audit `two_factor_replaced`; event `TwoFactorChanged`. A pending secret more than 1 hour old is refused.
+**UC2-31 — ReplaceAuthenticator.** *Start:* `currentPassword`, **always** (§4.12 step 3; missing: `PASSWORD_REQUIRED`), then `code` or `recoveryCode` (step 4, a recovery code allowed). With neither, the session needs `may_replace_authenticator` and to be under 15 minutes old, read under the user lock, else `CODE_REQUIRED`. Store a new pending secret, with `pending_from_recovery` `true` for a recovery code or the right and `false` for a code; answer it. *Confirm:* `code` from the new secret; it replaces the confirmed one; new recovery codes; end the other sessions (`two_factor_changed`) and challenges; set `may_replace_authenticator` `false` on the session making it; if `pending_from_recovery`, set `changes_held_until` 24 hours ahead (§4.13). Audit `two_factor_replaced`; event `TwoFactorChanged`. A pending secret more than 1 hour old is refused.
 
 **UC2-32 — RegenerateRecoveryCodes.** `currentPassword` and `code` (§4.12, no recovery code; missing: `PASSWORD_REQUIRED`, `CODE_REQUIRED`). Revoke the unused ones, make ten. Audit `recovery_codes_regenerated`; event `TwoFactorChanged`. **UC2-33** answers `{ enabled, required, recoveryCodesLeft }`.
 
-**UC2-34 — ResetUserTwoFactor.** CEO, with §4.12. The target is a `pm` or `worker`; a CEO, the actor included, is `403 OPERATOR_ONLY`; archived is `USER_DEACTIVATED`. The address's `two_factor` link counter is cleared in every case. With no confirmed secret, no pending secret and no failure times, nothing else is written and the answer is still `204`. Otherwise clear the confirmed and pending secrets and the failure times (someone locked out during set-up has only those), revoke codes, supersede set-up tokens, end challenges and sessions. Audit `two_factor_reset`; events `TwoFactorChanged`, and `SessionRevoked` if any. **No link is sent**: the person signs in, and gets one (§4.13).
+**UC2-34 — ResetUserTwoFactor.** CEO, with §4.12. The target is a `pm` or `worker`; a CEO, the actor included, is `403 OPERATOR_ONLY`; archived is `USER_DEACTIVATED`. The address's `two_factor` link counter is cleared in every case. With no confirmed secret, no pending secret and no failure times, nothing else is written and the answer is still `204`. Otherwise clear the confirmed and pending secrets and the failure times (`changes_held_until` stays) (someone locked out during set-up has only those), revoke codes, supersede set-up tokens, end challenges and sessions. Audit `two_factor_reset`; events `TwoFactorChanged`, and `SessionRevoked` if any. **No link is sent**: the person signs in, and gets one (§4.13).
 
 **Replacing the key** (Phase 0 §4.11.8). Add a new first entry to `TWO_FACTOR_KEYS` and restart the API. Each secret is sealed again under it at that user's next right code. `identity two-factor-keys` shows how many still name each id; remove an old entry only when none does. A user who never signs in again is reset by the CEO or operator. **A key that may have leaked** is replaced the same way **and** every enrolled user is reset, because re-sealing does not change the secrets someone may already hold.
 
@@ -1125,12 +1164,13 @@ Bodies are strict Zod objects. An unknown key is `400`, as Phase 1 §6.2. So are
 | `role` | `ceo`, `pm` or `worker` | — |
 | `limit`, `cursor` | Phase 1 §5.5 | cursor schema `{ createdAt, userId }` |
 
-`POST …/sessions/revoke-all`, `…/refresh`, `…/logout`, `…/sessions/revoke` and `…/invitation` take no body; a well-formed one that is sent is ignored (malformed JSON is `400` and an oversized body `413`, before every public route). `…/deactivate` takes an optional `{ "currentPassword", "code" }` (§4.12); no body and `{}` both mean none, and any other key, or a body that is not a JSON object, is `400`. `…/reactivate` requires `role` and may take `email`. On the §4.12 routes, the start of a replacement and the regeneration of recovery codes, **`currentPassword`, `code` and `recoveryCode` are optional in the schema**; where one is needed and missing the answer is `403 PASSWORD_REQUIRED` or `CODE_REQUIRED`, never `400`. On the other routes (`login/code`, the two set-up calls and the replacement confirm) a missing field is `400`. `currentPassword`, wherever it appears, is a string 1–256, then treated as a password at sign-in. `login/code` takes `challenge` and exactly one of `code` and `recoveryCode`.
+`POST …/sessions/revoke-all`, `…/refresh`, `…/logout`, `…/sessions/revoke` and `…/invitation` take no body; a well-formed one that is sent is ignored (malformed JSON is `400` and an oversized body `413`, before every public route). `…/deactivate` takes an optional `{ "currentPassword", "code" }` (§4.12); no body and `{}` both mean none, and any other key, or a body that is not a JSON object, is `400`. `…/reactivate` requires `role`, may take `email`, and takes `currentPassword` and `code`. On the §4.12 routes, the start of a replacement and the regeneration of recovery codes, **`currentPassword`, `code` and `recoveryCode` are optional in the schema**; where one is needed and missing the answer is `403 PASSWORD_REQUIRED` or `CODE_REQUIRED`, never `400`. On the other routes (`login/code`, the two set-up calls and the replacement confirm) a missing field is `400`. `currentPassword`, wherever it appears, is a string 1–256, then treated as a password at sign-in. `login/code` takes `challenge` and exactly one of `code` and `recoveryCode`.
 
 | Response | Shape |
 |---|---|
 | Session | `{ "data": { "accessToken", "expiresIn": 900, "user": { "userId", "companyId", "role", "displayName" } } }`. The refresh token is **only** in the cookie |
 | User | `{ "data": { "userId", "displayName", "email", "role", "status", "createdAt", "activatedAt", "deactivatedAt", "twoFactorEnabled", "canReactivate" } }` |
+| GetUser | User, with `"addressHistory": [{ "previousEmail", "newEmail", "changedBy", "changedAt" }]`; `changedBy` is a user id, or `null`, which a screen shows as "System operator" |
 | Next step | `{ "data": { "next": "code", "challenge" } }`, `{ "next": "set_up_by_email" }` or `{ "next": "two_factor_setup", "setupToken" }` |
 | Key | `{ "data": { "secret", "otpauthUri" } }` |
 | Recovery codes | `{ "data": { "recoveryCodes": [ten strings] } }`, with the session beside it on set-up |
@@ -1170,6 +1210,7 @@ A PM or worker sending an invalid body to a CEO route gets `403`, never `400`.
 | 403 | `FORBIDDEN` | Phase 0 | Role, authority, `Origin` |
 | 403 | `PASSWORD_REQUIRED` | "Enter your password to continue." | §4.12 |
 | 403 | `PASSWORD_INCORRECT` | "That password is not correct." | §4.12 |
+| 403 | `RECOVERY_WAIT` | "You recently replaced your authenticator using a recovery code. This action is not allowed for 24 hours." | §4.12 |
 | 401 | `INVALID_CHALLENGE` | "Sign in again." | UC2-28 |
 | 403 | `CODE_REQUIRED` | "Enter a code from your authenticator app." | §4.12 |
 | 403 | `CODE_INCORRECT` | "That code is not right. Wait for a new code and try again." | A wrong or already used code or recovery code |
@@ -1184,7 +1225,7 @@ A PM or worker sending an invalid body to a CEO route gets `403`, never `400`.
 | 409 | `LAST_ACTIVE_CEO` | "A company must keep at least one active CEO." | UC2-12, UC2-13 |
 | 409 | `USER_DEACTIVATED` | "This account is archived." | UC2-12, UC2-34 |
 | 409 | `NOT_INVITED` | "This user is not waiting for an invitation." | UC2-14 |
-| 429 | `TOO_MANY_ATTEMPTS` | "Too many attempts. Try again later." `Retry-After: 900` | Blocked address, at sign-in, set-up or §4.12. First use of 429 (Phase 0 §6.3 expected it in Phase 9) |
+| 429 | `TOO_MANY_ATTEMPTS` | "Too many attempts. Try again later." `Retry-After: 900` | A blocked address at sign-in; a blocked `reentry` count (§4.5) elsewhere. First use of 429 (Phase 0 §6.3 expected it in Phase 9) |
 | 429 | `INVITATION_LIMIT` | "Too many links have been requested for this address. Try again later." `Retry-After` computed (UC2-14) | UC2-09, UC2-14 and UC2-26 over the limit |
 | 503 | `SERVICE_BUSY` | Phase 0 | Password queue, the reset limit of the process (UC2-06), a lock wait, or a role that changes twice during a sign-in or a set-password (§4.5, OQ2-39) |
 
@@ -1197,6 +1238,7 @@ The request line names the route template. No body, cookie, token, address or na
 | Line | When | Fields |
 |---|---|---|
 | `sign_in_blocked` | The attempt that sets a block | — |
+| `reentry_blocked` | The attempt that blocks a `reentry` count | `companyId`, `userId` |
 | `refresh_token_reused` | UC2-02 revokes a session for reuse | `companyId`, `userId`, `sessionId` |
 | `link_limit_reached` | The per-address link limit refuses (UC2-06, 09, 14) | — |
 | `reset_rate_exhausted` | The process bucket is empty | — |
@@ -1243,7 +1285,7 @@ All are owned by `identity`, `jobRequired: false`. Values hold ids, roles, statu
 
 | Entry type | When | Source object | `previous_value` → `new_value` | Actor |
 |---|---|---|---|---|
-| `user_created` | UC2-09, UC2-15, UC2-22 | `User` | — → `{ role, status: "invited" }` | CEO; script |
+| `user_created` | UC2-09, UC2-15, UC2-22 | `User` | — → `{ role, status: "invited" }`; with `--replace`, `metadata.replacedUserId` | CEO; script |
 | `user_reactivated` | UC2-26 | `User` | `{ role, status: "deactivated" }` → `{ role, status: "invited" }`; `metadata: { addressChanged }` | CEO |
 | `two_factor_enabled` | UC2-30 | `User` | — | The verified user |
 | `two_factor_replaced` | UC2-31 | `User` | `metadata: { method, revokedSessions }` | The user |
@@ -1312,7 +1354,7 @@ M applies to every refusal row and is not repeated.
 | G2-06 | No runtime role has `DELETE` or `TRUNCATE` on any `identity` table | G | |
 | G2-07 | Each row of the §3.12 table, one test per name, with every "never" and "once" column in turn. Expected names follow the order of §3.12: every change to a `deactivated` `users` row, `deactivated → active` included, is `users_deactivated_frozen`; `active → invited` is `users_status_transition`; `identity_column_once` is shown on `activated_at` and the other once columns; `may_replace_authenticator` from `false` to `true` is `sessions_replacement_right`; `deactivated → invited` with `activated_at` set commits, and without it is refused | C, T | |
 | G2-08 | `users_last_active_ceo`: an owner transaction that demotes, and one that deactivates, the only active CEO fails **at commit**; with a second active CEO it commits; an `invited` CEO does not count | C, T | |
-| G2-09 | Each `CHECK` and unique index of §3 refuses a bad row: a second role for a user; an upper-case or non-ASCII address; a second unreleased use of an address; a cost-10 hash; a half-filled authenticator (secret without `confirmed_at`, and the reverse); a hash without `password_set_at`; `released_at` on an `active` user and on an archived, activated one; a `deactivated` row without `deactivated_at`; two unrotated tokens in a session; two live password links (two set-up tokens are accepted) or two live challenges for a user; a token both used and superseded; a token that lives 73 hours (72 is accepted) | C, T | |
+| G2-09 | Each `CHECK` and unique index of §3 refuses a bad row: a second role for a user; an upper-case or non-ASCII address; a second unreleased use of an address; a cost-10 hash; a half-filled authenticator (secret without `confirmed_at`, and the reverse); a hash without `password_set_at`; `released_at` on an `active` user and on an archived, activated one; a `deactivated` row without `deactivated_at`; two unrotated tokens in a session; two live password links (two set-up tokens are accepted); (two live challenges are accepted); a token both used and superseded; a token that lives 73 hours (72 is accepted) | C, T | |
 | G2-10 | A child row naming a user of another company is refused by the composite key, for each child table and for `tenant.configurations.updated_by` | C (23503), T | |
 | G2-11 | No function of the phase is `SECURITY DEFINER`, executable by `PUBLIC`, or calls `set_config` or `SET` | Catalogue and source scan | |
 | G2-12 | Custom roles and permission keys inserted by the owner for a worker change no answer of any route (INV2-10) | The same requests before and after give the same results | |
@@ -1365,8 +1407,8 @@ M applies to every refusal row and is not repeated.
 | ID | Test | Proof | Needs |
 |---|---|---|---|
 | G2-60 | **Gate item 1.** A CEO of A reads, lists, changes, archives, reactivates, reads the reactivation check of, resets two-factor for, revokes and re-invites B's user: `404`, identical to an unknown id; the list of A never holds a B user, cursors from B included | T: B's CEO succeeds; S | |
-| G2-56 | Each action of §4.12 without `currentPassword`: `403 PASSWORD_REQUIRED`; without `code`: `403 CODE_REQUIRED`; a wrong password: `403 PASSWORD_INCORRECT`, counted on the actor's address, and **no code is looked at**; a right password with a wrong code, a used code or a recovery code: `403 CODE_INCORRECT`; both right: it succeeds and takes the password count back. A PM or worker change needs neither and ignores them; so do a change to the role already held, a repeated archive and `USER_DEACTIVATED` | T; S; hasher count | |
-| G2-57 | Five wrong entries block the actor: `429` here and at sign-in | T: after `clear-block` | |
+| G2-56 | Each action of §4.12 without `currentPassword`: `403 PASSWORD_REQUIRED`; without `code`: `403 CODE_REQUIRED`; a wrong password: `403 PASSWORD_INCORRECT`, counted on the actor's `reentry` count, not on `sign_in`, and **no code is looked at**; a right password with a wrong code, a used code or a recovery code: `403 CODE_INCORRECT`; both right: it succeeds and takes the password count back. A PM or worker change needs neither and ignores them; so do a change to the role already held, a repeated archive and `USER_DEACTIVATED` | T; S; hasher count | |
+| G2-57 | **The two counts are apart.** Five wrong §4.12 passwords: the sixth such check is `429`, and the right password still signs in. Five wrong sign-ins: sign-in is `429`, and the same CEO's session still archives a CEO, replaces an authenticator and regenerates codes; set-up with a token still works. A password set by link clears both | S; T: after `clear-block` | |
 | G2-58 | A change of role and a deactivation of a non-CEO, sent without a password or code, are held on an owner lock on the company's guard row; the owner makes the target a CEO and commits: `403 PASSWORD_REQUIRED`. The same hold on a CEO change with a correct password and code, the owner replacing the actor's hash: `403 PASSWORD_INCORRECT`; replacing the actor's `confirmed_at`: `403 CODE_REQUIRED` | L; S | |
 | G2-61 | **Gate item 3 (INV2-9).** PM and worker on each CEO route of §6.1, with a valid and with an invalid body: `403`, never `400` | T: the CEO; S | |
 | G2-62 | A token whose role differs from the database (the role changed **as the owner**, so no session is revoked): `401 TOKEN_EXPIRED` on a module route and on tenant UC-07; after refresh the new role applies | T | |
@@ -1439,7 +1481,7 @@ M applies to every refusal row and is not repeated.
 | G2-104 | Every refusal row of §5.8, one test each; and for `correct-address`, `resend-invitation`, `clear-block` and `deactivate-user`, `--company A --user <B's user>`: `NOT_FOUND` | T; S | |
 | G2-105 | `create-first-ceo` twice in parallel: one `CEO_EXISTS` | S | |
 | G2-106 | `correct-address` supersedes the old link and asks for a new one; the old link then gets `INVALID_LINK` | S | |
-| G2-107 | `clear-block` lets the right password in at once, sets all four rows of the address to zero, and deletes no row; on an archived user, `USER_DEACTIVATED`, and the counters are unchanged | T: before it, `429` | |
+| G2-107 | `clear-block` lets the right password in at once, sets all four rows of the address and the user's `reentry` count to zero, and deletes no row; on an archived user, `USER_DEACTIVATED`, and the counters are unchanged | T: before it, `429` | |
 | G2-108 | No name or address option exists: `--ceo-name x` and `--ceo-email x` are `USAGE_ERROR` and the values are not echoed | M; output scan | |
 | G2-109 | Through `npm run -s` with piped input, the values reach the script and appear in neither stream | Output scan | P |
 | G2-110 | At a terminal, in Replit's Shell: three prompts, typing hidden, `NOT_FOUND` exit 3; then `tenant provision` with an unknown plan: the same prompts, refused with exit 3, `history` clean (§5.8) | PM's record | Cmd |
@@ -1448,7 +1490,7 @@ M applies to every refusal row and is not repeated.
 | G2-113 | Each function of `admin.ts` that takes a context (all but `checkFirstCeoInput`) refuses a CEO's context and a system context without the script brand; each writing function also refuses a script context with no `platformAdmin` | T: a script-runtime context; S | |
 | G2-114 | `identity/admin.ts` is imported by the two scripts only and re-exported nowhere (the extended G1-24) | T: the two scripts pass; planted fixtures are reported | |
 | G2-115 | `create-recovery-ceo` with an active CEO present: a second, `invited` CEO; the first is untouched | S | |
-| G2-116 | `deactivate-user`: the old CEO is archived and **keeps the address**; the new CEO can reactivate them with another address. On the only active CEO, with an `invited` recovery CEO, `LAST_ACTIVE_CEO` | T: once the second is `active`; S | |
+| G2-116 | `deactivate-user`: the old CEO is archived and **keeps the address**; the new CEO can reactivate them with another address. On the only active CEO, with an `invited` recovery CEO, `LAST_ACTIVE_CEO` (`--replace`: G2-196) | T: once the second is `active`; S | |
 
 ### 9.10 Secrets and personal data (gate item 4, INV2-4, INV2-5)
 
@@ -1467,6 +1509,7 @@ Order is forced with an owner-held lock or a latch, then repeated as 20 seeded i
 |---|---|---|
 | G2-130 | Refresh × revoke-all | No live session or usable token |
 | G2-131 | Refresh × deactivation | The same; the user is deactivated |
+| G2-198 | `--replace` × the hostile CEO archiving a PM, and creating a CEO | Their act first: it stands, then the replacement happens. The script first: their request is `403`. Never the recovery CEO archived, no `40P01` |
 | G2-132 | Refresh × password reset | The same; the new password signs in |
 | G2-133 | Refresh × role change | The same; the new role at next sign-in |
 | G2-134 | Refresh × tenant subscriber | No token usable after suspension |
@@ -1492,21 +1535,21 @@ Order is forced with an owner-held lock or a latch, then repeated as 20 seeded i
 | G2-157 | **Gate item 4.** A CEO and a PM with a right password get a challenge only: no session row, no cookie, no access or refresh token. A worker gets a session. A wrong password answers as for any account | T: the code makes the session; S | |
 | G2-158 | The window: codes for the previous, current and next step are accepted, two steps away refused | T; clock | |
 | G2-159 | **A code works once:** the same code again at sign-in, at a §4.12 action after sign-in and at sign-in after a §4.12 action is `CODE_INCORRECT`; two parallel uses give one success; a refused reuse adds no failure time | T: the next step; S | |
-| G2-160 | Challenge: used once; expired after 5 minutes; superseded by a newer one; dead after a password reset, a role change, an archive, a two-factor reset, a replacement; another company's id in front. A suspended tenant's live challenge answers `403 TENANT_SUSPENDED` | `INVALID_CHALLENGE`; T; S | |
+| G2-160 | Challenge: used once; expired after 5 minutes; a newer one leaves an older one usable; dead after a password reset, a role change, an archive, a two-factor reset, a replacement; another company's id in front. A suspended tenant's live challenge answers `403 TENANT_SUSPENDED` | `INVALID_CHALLENGE`; T; S | |
 | G2-161 | **A password alone enrols nothing.** For each cause (§4.13: a PM promoted, a reset, an interrupted set-up) sign-in answers `set_up_by_email`, one link, no session; no route answers a secret without a set-up token | T: with the token; S | |
 | G2-162 | A first invitation: one link sets the password, returns `setupToken`, set-up starts and confirms, session issued, ten recovery codes, `two_factor_enabled`. Start twice: the second secret replaces the first, only its code confirms. A token with a wrong password, another purpose, used or expired, and an already enrolled user: refused | T; S | |
 | G2-163 | A password reset of an enrolled user leaves the authenticator; sign-in with the new password still asks for a code | T | |
-| G2-164 | Limits: the 6th wrong code within 15 minutes is `TWO_FACTOR_LOCKED` even if right; with 30 failure times in the past 30 days (inserted) the same, though none is recent; a right code, a new challenge and a password reset change neither; older than 30 days they no longer count; a recovery code still works; only a two-factor reset clears | T; S; clock | |
+| G2-164 | Limits: the 6th wrong code within 15 minutes is `TWO_FACTOR_LOCKED` even if right; with 30 failure times in the past 30 days (inserted) the same, though none is recent; a right code, a new challenge and a password reset change neither; older than 30 days they no longer count; a recovery code still works; only a two-factor reset or an archive clears | T; S; clock | |
 | G2-165 | Twenty parallel wrong codes add at most five to the list | Row | |
 | G2-166 | Wrong passwords at sign-in, set-up and replacement **never** add a code failure | Row; T: a wrong code does | |
 | G2-167 | Recovery codes: each works once at sign-in and at replacement, is refused at §4.12, is dead after regeneration and reset; five wrong end the challenge; `recoveryCodesLeft` falls | T; S | |
-| G2-168 | Replacing: needs password and a code or recovery code; the old authenticator works until confirm; after it the old does not, the other sessions end, new recovery codes | T; S | |
+| G2-168 | Replacing: needs password and a code or recovery code (a wrong or missing password is refused and nothing is stored); the old authenticator works until confirm; after it the old does not, the other sessions end, new recovery codes | T; S | |
 | G2-169 | Reset: a CEO resets a PM (password and code required); a CEO target is `OPERATOR_ONLY`; the operator resets a CEO and refuses a PM (`NOT_A_CEO`); afterwards sessions are gone and sign-in asks for set-up | T; S | |
 | G2-170 | A PM made a worker is still asked for a code; a worker without one is not | T | |
 | G2-171 | Stored secrets: ciphertext differs for equal secrets, the box of one user does not open for another (copied by the owner: `500`, never set-up); an unknown key id is `500`; with a new first key, the next right code re-seals under it and `two-factor-keys` counts move | S; T: the right row | |
 | G2-172 | `TWO_FACTOR_KEYS` missing, malformed, short, or with a repeated id: the API does not start and names the variable only; the worker and scripts start without it | T: a good value; output scan | P |
 | G2-173 | **Gate item 5.** Reactivate an archived PM: `invited`, the same id, role as stated; then, one test each, the old password, old authenticator code, old recovery code, old access token, old refresh cookie, old set-password link and old challenge are all refused. The new link sets a new password and two-factor sign-in; `activated_at` is unchanged and the audit type is `password_set` | T: the new ones work; S | |
-| G2-174 | Reactivation can change the role and the address; to `ceo`, or with a changed address, it needs password and code; to another role at the same address neither | T; S | |
+| G2-174 | **Every** reactivation needs password and code, a PM or worker at the same address and role included: `PASSWORD_REQUIRED`, `CODE_REQUIRED`, wrong ones refused, still archived. With both, the role and the address can change. An unknown or active target answers with no password work | T; S; hasher count | |
 | G2-175 | Not reactivatable: active, `invited`, cancelled invitation, released address: `409 NOT_ARCHIVED`. A reactivated `invited` user archived again **keeps** the address | T: an archived one | |
 | G2-176 | A reactivated `invited` CEO does not count for the last-CEO rule, is not in `listActiveUsers`, and is not an active CEO until the password is set | T; S | |
 | G2-177 | Reactivation × archive, sign-in, role change, a second reactivation (both orders, held): one outcome each, no `40P01` | S | |
@@ -1515,18 +1558,22 @@ Order is forced with an owner-held lock or a latch, then repeated as 20 seeded i
 | G2-180 | Archived address at `create-recovery-ceo` and `correct-address`: `ADDRESS_ARCHIVED`, nothing written | T: another address; S | |
 | G2-181 | Audit and events of §7 and §8 for every two-factor and reactivation action, exact keys; none holds a secret, code or rate | S; scan | |
 
-| G2-182 | Set-up sign-in limits: one start and four wrong codes, then a fifth start: no `sign_in` block, the count is as before | Row; T: a wrong password stays counted | |
+| G2-182 | Set-up password count: one start and four wrong codes, then a fifth start: no block, the `reentry` count is as before, `sign_in` untouched | Row; T: a wrong password stays counted | |
 | G2-183 | The set-up link limit: a second `set_up_by_email` within 5 minutes and a sixth in a day answer the same and send nothing; the `sign_in`, `reset` rows are unaffected; `clear-block` and a two-factor reset each clear it, a reset of a user with no authenticator included | S; T: after the time | |
-| G2-184 | A session made with a recovery code, the last one: replacement starts with the password alone and confirms; afterwards the same session needs a code. A session made with a code never has the right; refresh keeps it | T; S | |
+| G2-184 | A session made with a recovery code, the last one: replacement starts with the password alone and confirms; a wrong or missing password is refused; with `created_at` set back 16 minutes (owner, trigger off), `CODE_REQUIRED`; after a confirm the session needs a code. A session made with a code never has the right; refresh keeps it | T; S | |
 | G2-185 | Replacement: the new secret's code for the step just used by the old one is accepted; a pending replacement over 1 hour old is refused | T; clock | |
 | G2-186 | UC2-32 without password, without code: `PASSWORD_REQUIRED`, `CODE_REQUIRED`, codes unchanged | T; S | |
 | G2-187 | The set-up link sent is `<APP_ORIGIN>/two-factor#token=…`, whatever the request headers say | Captured at the transport | |
 | G2-188 | Reactivation clears again: a hash, authenticator and recovery codes planted as owner on the archived user are gone afterwards | S | |
 | G2-189 | Reactivation over the `invitation` limit: `429 INVITATION_LIMIT`, still archived, nothing written | T: after the time; S | |
-| G2-190 | Reactivation with a changed address needs password and code (`PASSWORD_REQUIRED`, `CODE_REQUIRED`), with the same address in another case or with spaces and a role other than `ceo` needs neither | T; S | |
+| G2-190 | **The 24-hour hold.** After a replacement started by the right, and after one started with a recovery code: each action of §4.12, and the port's `prepare`, is `403 RECOVERY_WAIT` with the right password and code; no password counted, no code spent. A replacement started with a code sets none. The hold is still there after an operator's reset and new set-up, a password reset, and an archive and reactivation. Regenerating codes still works | T: with `changes_held_until` set in the past (owner) the action succeeds; S | |
 | G2-191 | `reset-two-factor --company A --user <B's user>`: `NOT_FOUND` | T; S | |
 | G2-192 | **Races, links** (§9.11 rules). With a `reset` send held, and with a signed-out reset request delivered, a set-up token returned by set-password still works. With a set-up send held, set-password returns its token and both commit: no `23505`, no failed delivery | L; S | |
 | G2-193 | **Races, superseded in between.** UC2-07 held between its first read and its lock while a newer password link is committed: `INVALID_LINK`, password, status and sessions unchanged, no `500`, for a worker and for a CEO. The same for UC2-30 with its token superseded by set-password: nothing confirmed | L; S | |
+| G2-194 | UC2-29 and UC2-30 with a live `two_factor` token planted for an archived user, for an address the user no longer has, and for a role that no longer needs two-factor: `INVALID_LINK`, nothing stored or confirmed | T: an eligible user; S | |
+| G2-195 | Address history: reactivation with a changed address and `correct-address` each add one row (actor, or `NULL` for the script); the same address in another case adds none; GetUser shows it, a PM gets `403`; `UPDATE` and `DELETE` are refused as app; no address is in audit, events or logs | T; S; scan | |
+| G2-196 | `create-recovery-ceo --replace` on the only active CEO: in one unit an `invited` recovery CEO and the old one archived; the link makes the new one `active`. An address in use, an unknown, non-CEO or archived target: nothing changes. An `invited` target and one among several CEOs work too. A failed send leaves the commit, and `resend-invitation` sends a link | T; S | |
+| G2-197 | `users_last_active_ceo`: with a script-made `invited` CEO **committed earlier**, a raw unit that archives or demotes the last active CEO is still refused; the same unit that also inserts a CEO with `created_by` `NULL` commits (what the database rule alone allows); with `created_by` set it is refused | C | |
 
 ### 9.13 Coverage
 
@@ -1546,13 +1593,13 @@ Order is forced with an owner-held lock or a latch, then repeated as 20 seeded i
 | §3.11 grants | G2-05, G2-06 |
 | §3.12 rules | G2-07, G2-08 |
 | §5.4 races | G2-130 – G2-143 |
-| INV2-6 | G2-08, G2-76, G2-116, G2-137, G2-176 |
+| INV2-6 | G2-08, G2-76, G2-116, G2-137, G2-176, G2-196 – G2-198 |
 | INV2-11 – INV2-13 | G2-157, G2-161; G2-159; G2-173 |
 | INV2-7 | G2-130 – G2-135 |
 | INV2-8 | G2-41 – G2-43, G2-89 |
 | INV2-9 | G2-61, G2-62, G2-65, G2-144, G2-147, G2-148 |
 | INV2-10 | G2-12 |
-| §4.12, §4.13, §4.14 | G2-56 – G2-58; G2-156 – G2-172, G2-182 – G2-191; G2-173 – G2-180 |
+| §4.12, §4.13, §4.14 | G2-56 – G2-58; G2-156 – G2-172, G2-182 – G2-187, G2-190, G2-194; G2-173 – G2-180, G2-188, G2-189, G2-195 |
 | Link tokens | G2-192, G2-193 |
 | Events and audit | G2-181, G2-103 |
 | Link limits and visibility | G2-35, G2-36, G2-78, G2-81, G2-94, G2-98 |
@@ -1572,7 +1619,7 @@ The frontend does not change in this phase (D-13). Track F meets these.
 | `deleteUser` removes the record | Archive, not delete; a CEO can reactivate; a new account only after the archive has ended (Phase 9) | Replace delete with "Archive"; show status "Archived"; a reactivation screen with the check of §4.14 |
 | `addUser` gives a usable user at once | `invited` until a password is set; needs an e-mail provider | Show the state and "resend invitation" |
 | `updateUser` changes name and address freely | No route for either in this phase (§1.2) | Remove or disable those edits |
-| Creating or changing a CEO is one click | `currentPassword` and `code` (§4.12) | A prompt on `PASSWORD_REQUIRED` / `CODE_REQUIRED` |
+| Creating or changing a CEO, or restoring a person, is one click | `currentPassword` and `code` (§4.12) | A prompt on `PASSWORD_REQUIRED` / `CODE_REQUIRED` |
 | Signing in is one step | CEO and PM: password then a code, or set-up by e-mail (§4.13) | A code screen, a `two-factor` page reading the fragment, set-up with the key (and a QR code if a library is approved), recovery codes shown once, an account page |
 | The same address may repeat | One address, one company | Show `ADDRESS_IN_USE` |
 | Worker display tags | Not authorisation; with worker profiles (Phase 3) | Nothing now |
@@ -1664,7 +1711,14 @@ Each job searches the merged `backend` for the files its changes affect before i
 | Question | Recommendation | If you reject our recommendation |
 |---|---|---|
 | **Is it acceptable that two-factor sign-in protects an account only once it has been set up?** (OQ2-51) Before that, whoever can read a person's e-mail can set their password and set up the second step themselves. The same is true just after a reset | Yes, with two habits: new starters set it up straight away, and the CEO or operator checks by phone or in person before resetting anyone's | Somebody would have to hand each person a one-time code by another route, at every first set-up and reset |
-| **Will you agree a short written procedure for how the person running the system checks who is asking, before rescuing a company or resetting a CEO's two-factor sign-in?** (OQ2-52) | Yes. The PM drafts it before first use | These two commands rest on the operator's judgement alone |
+| **Will you agree a short written procedure for how the person running the system checks who is asking, before rescuing a company, resetting a CEO's two-factor sign-in or correcting an invited person's e-mail address?** (OQ2-52) | Yes. The PM drafts it before first use | These commands rest on the operator's judgement alone |
+
+**What you should know.** No answer is needed.
+
+- Until a later stage of the build (Phase 9, and before any real company uses the system), someone who knows a person's e-mail address can stop them signing in, by entering wrong passwords. People already signed in are not affected.
+- When a CEO restores a person at a new e-mail address, whoever reads that mailbox can act as that person. The system keeps a record of the change, which a CEO can see.
+- If a CEO account has been taken over and the operator replaces it, nobody at the company can sign in as CEO until the new link has been used.
+- A CEO who replaces their phone using a backup code cannot make sensitive changes, such as payroll exports, for 24 hours.
 
 ### All questions
 
@@ -1687,7 +1741,7 @@ Each job searches the merged `backend` for the files its changes affect before i
 | OQ2-13 | Does a role change end sessions? | Yes. The person signs in again | Keeping them and changing the role at the next refresh | PM |
 | OQ2-14 | What does "restore access" on `TenantReactivated` mean? | Signing in works again. Nothing is restored and there is no subscriber | Un-revoking sessions | PM |
 | OQ2-15 | The 72-byte limit | Refuse over 72 bytes; NFC; no trimming | Hashing with SHA-256 before bcrypt (a custom scheme, outside D-14) | PM |
-| OQ2-16 | How are guesses limited? | §4.5: five failures, 15 minutes, per address, in PostgreSQL. The table grows with unknown addresses; Phase 9 trims it | In-process only (lost on restart); by client address (not available); permanent lock-out | PM |
+| OQ2-16 | How are guesses limited? | §4.5: five failures, 15 minutes, in PostgreSQL: per address at sign-in, per user for checks inside a session. Phase 9 closes the block an outsider can cause | In-process only (lost on restart); by client address (not available); permanent lock-out | PM |
 | OQ2-17 | How is the hash kept from the worker? | A separate `credentials` table. Phase 0 §3.5 puts identity tables that both processes need in `ledger_runtime`; this one only the API needs | Column grants on `users` (one mistake in a later `GRANT SELECT` exposes it) | PM |
 | OQ2-18 | One role per user, yet multi-role "without a schema migration" | A unique index that a later migration drops. No data moves | No database rule (two roles could appear by a defect) | PM |
 | OQ2-19 | Two-factor sign-in | In this phase (D-20; §4.13) | — | Answered |
@@ -1707,7 +1761,7 @@ Each job searches the merged `backend` for the files its changes affect before i
 | OQ2-33 | Where do the user routes live? | `/api/v1/auth/users`, inside Identity's one documented namespace | A new `/api/v1/users` namespace | PM |
 | OQ2-34 | The documented 10 requests a minute on auth routes | Not met as written (§6.4). Sign-in has the throttle and queue; the reset request has the per-address limit and a process bucket of 30 a minute. No per-client limit until Phase 9 | 10 a minute for the whole process (honest users would lock each other out); no limit on reset requests (a flood of rows and work) | PM |
 | OQ2-35 | Plain or keyed hash for attempt counters? | Plain (§3.9) | A new secret; reusing a signing key | PM |
-| OQ2-36 | What does a successful sign-in do to the count? | Takes back its own attempt only (§4.5). A reset clears `sign_in` only; `clear-block` clears all four | Setting it to zero (a success by the owner hands a guesser a fresh allowance) | PM |
+| OQ2-36 | What does a successful check do to the count? | Takes back its own attempt only; what clears a count is in §4.5 | Setting it to zero (a success by the owner hands a guesser a fresh allowance) | PM |
 | OQ2-37 | When is a link's token written? | After the send, in the same unit (§5.6). No platform change and no row lock during the send | Write and commit first, then send outside any unit (needs a new kind of subscriber in the platform; take this if a timeout check fails); supersede before sending (user requests time out behind it) | PM |
 | OQ2-38 | What does a CEO's resend over the limit answer? | `429 INVITATION_LIMIT` (UC2-14) | Reusing `TOO_MANY_ATTEMPTS` (its `Retry-After` and meaning are the sign-in block's) | PM |
 | OQ2-39 | The role changes while a sign-in or set-password is between its read and its lock | Run the unit once more with a context for the new role, so the audit entry records it; a second change answers `503` (§4.5) | Recording the old role; refusing the sign-in | PM |
@@ -1716,7 +1770,7 @@ Each job searches the merged `backend` for the files its changes affect before i
 | OQ2-42 | Password again for CEO changes | Yes, with a code (§4.12) | For every user creation (more prompts) | Answered |
 | OQ2-43 | Installing `bcryptjs` | Exactly 3.0.3, own type definitions (D-21) | Native `bcrypt` (a compiled dependency, outside D-14); a `@types` package (a second download) | Answered |
 | OQ2-44 | How is the one-company rule made safe against two runs, and how do tests get round it? | An advisory lock then a count (Phase 1 UC-01); an environment variable honoured only against a `_test` database | A row lock (the table may be empty); `LOCK TABLE` (no privilege); a unique index on a constant (would stop two-company tests, and needs a migration that fails on a development database holding two) | PM |
-| OQ2-45 | Code limits | 5 in 15 minutes and 30 in 30 days, per user, cleared only by a two-factor reset (§4.13) | A count that restarts on success or password reset (gives a guesser fresh allowances); five per 15 minutes alone (about 14,400 guesses, some 4% a month) | PM |
+| OQ2-45 | Code limits | 5 in 15 minutes and 30 in 30 days, per user, cleared only by a two-factor reset or an archive (§4.13) | A count that restarts on success or password reset (gives a guesser fresh allowances); five per 15 minutes alone (about 14,400 guesses, some 4% a month) | PM |
 | OQ2-46 | Replacing the two-factor key | Add first, re-seal on use, count by id; reset everyone if it may have leaked (§5.11) | A script that re-seals everything (puts the key into the script environment) | PM |
 | OQ2-47 | May a recovery code satisfy §4.12? | No | Yes (a paper code could then make a CEO account) | PM |
 | OQ2-48 | What status does a reactivated account have? | `invited` until the new password is set | `active` with no password (counts as an active CEO who cannot sign in, and is offered for new work) | PM |
