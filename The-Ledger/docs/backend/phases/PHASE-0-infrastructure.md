@@ -1,10 +1,10 @@
 # THE LEDGER — PHASE 0 SPECIFICATION — INFRASTRUCTURE FOUNDATION
 
-Version: 0.7.3 — **the role check covers every application object; text brought into line with the merged code (change-log row 26).** Previous, 0.7.2: **alignment with approved Phase 1 behaviour, no new decision (change-log row 25).** 0.7.1: **one rule corrected (change-log row 24): the PS-18 infrastructure rule now states what the code does; text corrected to match the code; code unchanged. The owner approved v0.7 on November 28, 2026; the owner confirmed the v0.7.1 correction on December 12, 2026.** History: v0.6 added the Replit hosting amendment (§2.5); v0.7 describes the platform as built (change log below). Where code is the authority on a detail, the file is cited.
-Status: **v0.7.1 CONFIRMED by the owner, December 12, 2026.** **v0.6 APPROVED by the owner, October 21, 2026. v0.7 (this amendment): as built, **APPROVED by the owner, November 28, 2026**; PM review rounds 1–3 and the PM check against the merged code applied. The platform fix job `phase-0-fix-3` is merged into `backend` (cdce25e) together with the gate update `phase-0-gate-fix-1` (12cd298); this specification describes the merged behaviour (the bound on infrastructure releases, the `VITEST` refusal in production, the labelled-role cleanup). The full suite on `backend` passes (unit 677, db 213 and 1 skipped, gate 434), and G0-01's `VITEST` step passed: both bundles exit 1 naming `VITEST`.**
+Version: 0.8 (DRAFT) — **the Phase 2 amendment: what the platform gains for Identity (§4.11; change-log row 27).** Previous, 0.7.3: **the role check covers every application object; text brought into line with the merged code (change-log row 26).** Previous, 0.7.2: **alignment with approved Phase 1 behaviour, no new decision (change-log row 25).** 0.7.1: **one rule corrected (change-log row 24): the PS-18 infrastructure rule now states what the code does; text corrected to match the code; code unchanged. The owner approved v0.7 on November 28, 2026; the owner confirmed the v0.7.1 correction on December 12, 2026.** History: v0.6 added the Replit hosting amendment (§2.5); v0.7 describes the platform as built (change log below). Where code is the authority on a detail, the file is cited.
+Status: **v0.8 is a DRAFT: not approved, and not to be merged or built from until the owner approves Phase 2** (`PHASE-2-identity.md` v0.7.3). It stays on `agent/backend-architect/phase-2-amendments` until then. Earlier versions: **v0.7.1 CONFIRMED by the owner, December 12, 2026.** **v0.6 APPROVED by the owner, October 21, 2026. v0.7 (this amendment): as built, **APPROVED by the owner, November 28, 2026**; PM review rounds 1–3 and the PM check against the merged code applied. The platform fix job `phase-0-fix-3` is merged into `backend` (cdce25e) together with the gate update `phase-0-gate-fix-1` (12cd298); this specification describes the merged behaviour (the bound on infrastructure releases, the `VITEST` refusal in production, the labelled-role cleanup). The full suite on `backend` passes (unit 677, db 213 and 1 skipped, gate 434), and G0-01's `VITEST` step passed: both bundles exit 1 naming `VITEST`.**
 Date: October 20, 2026 (revised October 21, 2026; v0.7 revised November 28, 2026)
 Author: `backend-architect`
-Branch: `agent/backend-architect/phase-0-spec` (v0.1–v0.5, merged into `backend` @ 5768030); `agent/backend-architect/phase-0-replit` (v0.6, merged); `agent/backend-architect/phase-0-amend-1` (v0.7, from `backend` @ 9b9600d); `agent/backend-architect/phase-0-amend-2` (v0.7.2); `agent/backend-architect/phase-0-amend-role-check` (v0.7.3, from `backend` @ bad707b)
+Branch: `agent/backend-architect/phase-0-spec` (v0.1–v0.5, merged into `backend` @ 5768030); `agent/backend-architect/phase-0-replit` (v0.6, merged); `agent/backend-architect/phase-0-amend-1` (v0.7, from `backend` @ 9b9600d); `agent/backend-architect/phase-0-amend-2` (v0.7.2); `agent/backend-architect/phase-0-amend-role-check` (v0.7.3, from `backend` @ bad707b); `agent/backend-architect/phase-2-amendments` (v0.8 draft, from `backend` @ 2e6a508)
 Implements: `BACKEND_IMPLEMENTATION_ROADMAP.md` v2.2, Phase 0, under `BACKEND_OPEN_DECISIONS.md` v1.2 (D-01 … D-17)
 Implementer: `backend-platform-engineer` · Gate tests: `backend-test-engineer`
 
@@ -71,6 +71,10 @@ Source of every row: the merge-log entries named above. "Code" cites the file th
 | 24 | **v0.7.1 erratum (PM): the infrastructure rule stated as the code applies it; text corrected to match the code; code unchanged.** Release without counting only if the failure is connection-class (`isInfrastructureError`) and not thrown by the subscriber's own code; every other failure, including non-connection driver errors such as `42501` and `57014`, counts | The approved v0.7 text was looser than the code; this makes the specification match what runs. | PS-18, version line | `events/outbox-worker.ts` |
 | 25 | **v0.7.2: alignment with approved Phase 1 behaviour (v0.7, PA-02, PA-03, PA-05, PA-07), as merged by job A; no new decision.** `SERVICE_BUSY`, `TENANT_SUSPENDED` and `TENANT_TERMINATED` join the platform error codes; `API_LOCK_TIMEOUT_MS` and `TENANT_STATUS_CACHE_MS` join the variable table. PS-07, §4.7, §4.4 and PS-10 are reworded to match | The platform tables list what the merged platform returns and reads. | §4.4, §4.6, §4.7, PS-07, PS-10, §6.3, version line | `errors/error-handler.ts`, `tenant-status/tenant-status-check.ts`, `config/env.ts` |
 | 26 | The runtime role self-check refuses a role that owns, itself or through a role it belongs to, any schema, relation, function, type or domain outside the system schemas, not only the `audit` and `intelligence` schemas | An owner can drop the protections on its own objects or grant itself rights on them | §3.5, §4.10, §9 (run-time estimate) | `db/client.ts` (`ROLE_CHECK_SQL`) |
+| 27 | **v0.8 DRAFT, unmerged until the owner approves Phase 2.** The platform additions of Phase 2 §1.5 (PA2-01 to PA2-06, PA2-08, PA2-09), written against the merged code: the `sid` claim; `APP_ORIGIN`; `capabilities` with `deps.auth` and `deps.email`; the unit with no company; the `platform.userAuthority` port; the status port's version; the cookie and `Origin` rules; the script additions; and the gate changes. New §4.11 holds them; §4.3, §4.6, §4.8, PS-10, PS-16, §6.2 and G0-32 point to it. Owner questions are marked OQ2-nn (Phase 2 §12). PM review round 1 applied: the declared `origin` of a public route and the platform's cookie functions; the name `platform.userAuthority` for PS-10's system context; a refusal by `lockAndConfirm` poisons the unit; a rule on row locks (§4.10). Review round 2 applied: the end of `deps.auth`'s contexts; the protections of the unit with no company; PS-10 failing closed; an unsettled `lockAndConfirm`; `/auth` itself; the exact form of `APP_ORIGIN`; clearing the cookie. | Phase 2 §1.5 | §4.11 | — (specification only) Review round 3: an unsettled `lockAndConfirm` is judged when the work settles; the helper for standard input; wording. |
+| 28 | **With Phase 2 v0.7.** `TWO_FACTOR_KEYS` and the encrypting box in `deps.auth` (§4.11.8); optional port requirements (§4.11.9); `LEDGER_TEST_SECOND_COMPANY` on the command line's allowlist (§4.11.6); `bcryptjs` at the version D-21 fixes | D-18, D-20, D-21; Phase 2 §1.5 | §4.6, §4.11 | — |
+| 29 | **With Phase 2 v0.7.1.** `find` serves required tokens too; a provider of an optional-only token is allowed; the handler gets the session id; `bcryptjs` ships its own types | Phase 2 review round 1 | §4.11.5, §4.11.9 | — |
+| 30 | **With Phase 2 v0.7.3.** Commit P3 is split into P3a, P3b and P3c | Phase 2 review round 3 | §4.11 | — |
 
 ---
 
@@ -775,6 +779,8 @@ Source: BACKEND_AUTH_ARCHITECTURE.md, Access Token Claims, Portal Token Claims, 
 | `email` | string | — |
 | `iat`, `exp` | set by `jose` | set by `jose` |
 
+The platform token also gains a session id claim, `sid`. *(v0.8 draft, Phase 2: §4.11.1.)*
+
 The algorithms follow the two sources as written: D-14 gives ES256 keys to the platform token and "a separate key" to the portal token, and the environment variable list names that key `PORTAL_JWT_SECRET`, a shared secret. The owner approved HS256 with `PORTAL_JWT_SECRET` for the portal token (OQ-02).
 
 `iss` and `aud` are not in the documented claim sets. They are added so the two token types can never be accepted in each other's place even if a key were reused (§10.3).
@@ -957,6 +963,8 @@ Source: BACKEND_INFRASTRUCTURE_ARCHITECTURE.md, Application Configuration and Re
 | `PORTAL_JWT_SECRET` | backend variable | — | base64 or base64url text decoding to at least 32 bytes. It is refused if it equals, or is contained in, `JWT_PRIVATE_KEY` or `JWT_PUBLIC_KEY` (a pasted key is not a secret) |
 | `LEDGER_WORKER_DATABASE_URL` | — | required | PostgreSQL URL for the `ledger_worker` role. It must be complete (RP-03) |
 | `OUTBOX_*` (five, §4.5), and `OUTBOX_MAX_INFRA_RELEASES` | — | optional | positive integers, defaults as listed; `OUTBOX_MAX_INFRA_RELEASES` defaults to 20 (consecutive infrastructure releases of one event before a failure counts normally, PS-18) |
+| `APP_ORIGIN` | required in full mode | required | the web application's origin. *(v0.8 draft, Phase 2: §4.11.2.)* |
+| `TWO_FACTOR_KEYS` | required in full mode | — | *(v0.8 draft, Phase 2: §4.11.8.)* |
 
 Used outside the two processes:
 
@@ -978,7 +986,7 @@ All three `_TEST` URLs must also be complete (RP-03).
 
 Dependencies that read the environment — `connect-pg-simple` and `express-session` stay installed until Phase 2 — and every child process the API or worker spawns therefore cannot pick them up. The loaders themselves never delete anything, so a test process that calls them keeps its own variables. `NODE_ENV` is not touched, and the literal-expression rule (R1-04) is unchanged.
 
-**`hardenEnvironment()` (v0.7, round 2).** Straight after `scrubOwnerVariables()`, both entry points also remove the **runtime** credentials the process has already consumed, and the other role's: `LEDGER_APP_DATABASE_URL`, `JWT_PRIVATE_KEY`, `JWT_PUBLIC_KEY`, `PORTAL_JWT_SECRET`, `LEDGER_WORKER_DATABASE_URL`, and the `_TEST` URLs of the test-database guard (`server/platform/config/env.ts`). A process needs only what it has read into its configuration, so a dependency or child process finds none of them. The loaders themselves still delete nothing. Like the scrub, it narrows accidental use only; it is not a defence against code running inside the process (the original values stay in the process's initial environment block, the parent shell and Replit's Secrets store). **This is the one list** of the credentials removed after start-up; PS-02 and PS-03 point here.
+**`hardenEnvironment()` (v0.7, round 2).** Straight after `scrubOwnerVariables()`, both entry points also remove the **runtime** credentials the process has already consumed, and the other role's: `LEDGER_APP_DATABASE_URL`, `JWT_PRIVATE_KEY`, `JWT_PUBLIC_KEY`, `PORTAL_JWT_SECRET`, `LEDGER_WORKER_DATABASE_URL`, *(v0.8 draft:)* `TWO_FACTOR_KEYS`, and the `_TEST` URLs of the test-database guard (`server/platform/config/env.ts`). A process needs only what it has read into its configuration, so a dependency or child process finds none of them. The loaders themselves still delete nothing. Like the scrub, it narrows accidental use only; it is not a defence against code running inside the process (the original values stay in the process's initial environment block, the parent shell and Replit's Secrets store). **This is the one list** of the credentials removed after start-up; PS-02 and PS-03 point here.
 
 **Never read by any loader (RP-01, RP-02):** `DATABASE_URL`, `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` and the other `PG*` variables, which Replit injects for its superuser. The one exception is the test-database guard: it reads `DATABASE_URL` and `PGDATABASE` only to compare database **names**, so a test run can never rebuild the development database (below).
 
@@ -1169,6 +1177,7 @@ interface PublicRoute {                           // R2-04: public routes are de
   method: Method;
   path: string;                                   // exact, e.g. '/auth/login'; inside one of the module's namespaces
   handler: (deps: ModuleDeps) => RequestHandler;
+  origin?: 'required' | 'same_if_sent';             // v0.8 draft: §4.11.4; must be declared at or under /api/v1/auth
 }
 interface ModuleRegistration {
   name: string;                                   // the module's schema name, e.g. 'review_centre'
@@ -1203,7 +1212,7 @@ The platform mounts each router only at its own namespace. A module's router-lev
 - `ports` (`Ports.get`, PS-16);
 - `nodeEnv`.
 
-It carries **no** connection string, pool, database handle, key or secret, and no other configuration value. A later phase that needs a non-secret setting adds it here by name in its specification.
+It carries **no** connection string, pool, database handle, key or secret, and no other configuration value. A later phase that needs a non-secret setting adds it here by name in its specification. Phase 2 adds two members that only a module allowed to declare them receives. *(v0.8 draft, Phase 2: §4.11.3.)*
 
 `contextOf(req)` reads the execution context from a per-request store, a platform-private `WeakMap` keyed by the request object, filled by PS-10/PS-11. It throws `MissingRequestContextError` (a 500 programming error) on any request that has no authenticated context, for example inside a public route. The request's `AsyncLocalStorage` scope is entered only with `run()`, never `enterWith()`, so a context can never leak into later, unrelated async work. `contextOf` does not depend on that storage.
 
@@ -1314,6 +1323,7 @@ Some of what Phase 0 guarantees holds only if later specifications respect it. E
 | Phase 2 | Close the tenant-suspension window: a token must not stay usable for up to 15 minutes after its tenant is suspended or terminated (OQ-12) | PS-10 |
 | Phase 2 | On approval and other authority-bearing paths, re-load the actor's current role and active status from `identity`, and do not trust the token's `role` claim alone | §4.1 |
 | Phase 2 | The refresh-token cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, with its `Path` limited to the refresh route; the refresh endpoint checks `Origin` | BACKEND_AUTH_ARCHITECTURE.md, Token Storage |
+| Every phase that locks rows | **No code takes a plain `FOR UPDATE` on a row that a foreign key can reference, changes such a referenced key, or deletes such a row.** Lock with `FOR NO KEY UPDATE` or `FOR SHARE`. Every foreign-key check takes `FOR KEY SHARE` on the referenced row, which conflicts with `FOR UPDATE` (and so with a delete and a key change) and with no other row lock; while the rule holds, the foreign-key check of an insert or update never waits for a row lock and cannot close a deadlock cycle. A later maintenance job that must delete such rows says in its specification why it cannot deadlock (v0.8 draft) | Phase 1 §4.2; PostgreSQL row-level locks |
 | Phases 4a and 5 | Name a detection path for a dead-lettered event whose subscribers have effects (for example stock-level updates), so a dead letter is never a silent gap | §4.5; BACKEND_OBSERVABILITY_ARCHITECTURE.md, Principle 3 |
 | Phase 9 | TLS with full certificate verification (`sslmode=verify-full`) on every non-local database URL | §4.6 |
 | Phase 9 | **Deployment order and restart policy:** `npm run db:migrate`, then the API and the worker start. A refusal exit (the role check, a missing migration, a `ConfigError`) must not become a hot restart loop: the deployment sets a restart back-off. Alert on repeated worker releases of the same event (`OUTBOX_MAX_INFRA_RELEASES`, PS-18), which signal a permanent fault that looks like infrastructure | §3.5, PS-18 |
@@ -1327,6 +1337,167 @@ Some of what Phase 0 guarantees holds only if later specifications respect it. E
 | Phase 9 | **Worker deployment on Replit (RP-06).** Replit's `autoscale` deployment serves requests and scales to zero, so it cannot host the long-running worker. Phase 9 adds a separate always-on deployment for `npm run start:worker` (a Reserved VM or background-worker deployment) that shares the production database. It also creates the four roles in the Replit **production** database, with its own Secrets (the `LEDGER_*` variables and the JWT keys); roles are per server, and the production database is not `heliumdb`. **Until both are in place, the "The-Ledger-main" project is not published** (OQ-19, PM ruling). Merging `backend` into `main` is not blocked, because the workspace run uses `npm run dev`, which falls back to frontend-only mode | §2.5, §3.5, OQ-19 |
 | Phase 9 | If client address or protocol is needed (rate limiting), set `trust proxy` to Replit's single proxy hop, never `true` | §4.7 (RP-07) |
 | Phase 9 | The frontend CSP allows Replit's webview origin in development, or applies in production only | §6.2 (RP-07) |
+
+### 4.11 Phase 2 additions (DRAFT: not approved, unmerged until the owner approves Phase 2)
+
+Source: `PHASE-2-identity.md` (draft) §1.5, §4, §5, §6 (its additions PA2-01 to PA2-11). Phase 2 §11 gives the order of the commits (P1 to P6, H1); this section says what the platform does. Nothing here is in the merged code. Member names that neither document gives are the platform engineer's to choose. Text that depends on an owner question carries its number.
+
+#### 4.11.1 The `sid` claim
+
+The platform access token carries `sid`, the session's id (a UUID). The portal token is unchanged. The claims schema of §4.3 is not strict, so today an unknown claim is **silently dropped**, and the signer writes only the claims it names: both must add `sid`. At commit P2 it is optional in the schema and the signer. From P5 it is required, and a token without it is `401 UNAUTHENTICATED`.
+
+#### 4.11.2 `APP_ORIGIN`
+
+| | Rule |
+|---|---|
+| Form | An exact origin: `https://host[:port]`, or `http://` for `localhost` and `127.0.0.1`. No path, query or trailing slash. **The value must equal its own parsed origin, `new URL(v).origin === v`**, so an upper-case host or an explicit default port (`:443`) is refused at start-up and does not refuse every login |
+| API | **Required in full mode.** It is **not** one of the backend variables that choose the mode (§4.6): set alone, the API still starts frontend-only and does not read it |
+| Worker | **Required** |
+| Script | Not read |
+| Failure | `ConfigError` naming the variable, never its value |
+| Use | Inside the platform only, by the `Origin` check (§4.11.4) and the link builder (§4.11.3). No module is given it |
+
+Every existing full-mode environment stops at start-up until it is set: the Replit Secrets (a step for the owner or PM), local `.env` files and the test harness. `.env.example` gains it.
+
+#### 4.11.3 Capabilities
+
+A registration may declare `capabilities: ('auth' | 'email')[]`. The platform holds the list of module names allowed each; both lists are `identity` only. A module outside the list that declares one is a `RegistryError` at start-up. A member is set on `ModuleDeps` only for a module that declared it, and no other module sees one.
+
+`buildRegistries` today receives no keys, origin or e-mail transport, and the gate harness calls it directly. It takes them as **optional** inputs; a required one that is missing stops start-up with one `FATAL` line. A script runtime checks the declaration (the scripts open `identityModule`) and builds **no** member.
+
+**A missing input is fatal only in a process that builds what uses it.** `identityModule` is the same registration in every process.
+
+| Input of `buildRegistries` | API | Worker | Script |
+|---|---|---|---|
+| Token keys (`auth`) | required if declared | not needed | not needed |
+| Two-factor keys (`auth`) | required if declared | not needed | not needed |
+| Origin and transport (`email`) | required if declared | required if declared | not needed |
+| Origin for a route's `origin` | required if declared | not needed | not needed |
+
+Two checks run in all three, because they read only the registration: the allowlist, and "a public route at or under `/auth` declares `origin`" (§4.11.4). An unconfigured e-mail provider is **not** a missing input: the no-provider transport satisfies it (OQ2-07).
+
+| | API | Worker | Script |
+|---|---|---|---|
+| `deps.auth` | built | absent | absent |
+| `deps.email` | built | built | absent |
+
+**`deps.auth`** does five things and nothing else: (a) runs a unit with no company; (b) creates a context for a company id, as a system actor; (c) creates a context for a user whose password or token the module has just verified; (d) signs a platform access token; (e) encrypts and decrypts two-factor secrets (§4.11.8), without ever giving the module the key. A context from (b) or (c) is genuine but is **not** a script-runtime context (`isScriptRuntimeContext` is false), and dies as §4.1 requires.
+
+**When those contexts end.** (b) and (c) take the request. They copy its `requestId`, which the audit entries of sign-in, sign-out, password set and token reuse need, and the context expires when the response finishes or closes, as PS-10's does. The system context of PS-10's `check` (§4.11.5) expires when its unit closes. A platform test beside the source proves each (P3a and P5).
+
+**The unit with no company** is its own path, not `run()`. It takes a connection that has passed the role self-check, runs `BEGIN` without setting `app.company_id`, applies the API lock timeout and the statement guard, and hands over the guarded `tx` alone: no context, audit, events or `adopt`. It cannot be opened inside a unit, and no unit can be opened inside it (`NestedUnitOfWorkError`). **It has the protections of `run()`** (`db/unit-of-work.ts`), in code shared with `run()`, not copied:
+
+- the handle refuses use once the work settles, on success and failure, before `COMMIT` or `ROLLBACK` is sent;
+- a poisoned unit cannot commit;
+- before `COMMIT`, one statement checks that it is the same transaction and the same role, and that `app.company_id` is unset (`NULL` or `''`);
+- a `COMMIT` that reports `ROLLBACK`, and the `25P02` of that check, are errors. Without this, a failed attempt count that the module catches ends in a silent rollback and a password guess goes uncounted.
+
+**`deps.email`** is `isConfigured(): boolean` and `send({ kind: 'invitation' | 'reset' | 'two_factor', to, token }): Promise<void>`. It is not a port. Inside the platform it is a link builder over a **transport**, `send({ kind, to, link })`, which the entry points and tests can inject. The link is `<APP_ORIGIN>/set-password#token=<token>`, or `<APP_ORIGIN>/two-factor#token=<token>` for `two_factor`, built from configuration and never from a request. `send` gives up after **30 seconds**. **Every failure leaves it as one fixed error, `EmailDeliveryError`, "E-mail delivery failed"**: a transport's throw, rejection or timeout, and a failure to build the link. It has no `cause` and copies no `name`, `code`, message or property, because a generic error's message reaches the log and `event_outbox.last_error`. A transport promise abandoned at the timeout has its later rejection caught. Nothing logs the address, the token or the link. **The provider and when it arrives are the owner's choice (OQ2-07).** Until then `isConfigured()` is false outside tests.
+
+#### 4.11.4 The cookie and `Origin` rules
+
+For public routes at or under `/api/v1/auth` (Phase 2 §6). Both rules are the platform's: `APP_ORIGIN` never reaches a module.
+
+**`Origin` is declared on the route.** `PublicRoute` (§4.8) gains an optional field, `origin: 'required' | 'same_if_sent'`, which the platform enforces **before the handler runs and after the body parse** (which already precedes every public route). The value is compared exactly with `APP_ORIGIN`.
+
+| `origin` | A request with no `Origin` | With a different one | Routes (Phase 2 §6) |
+|---|---|---|---|
+| `required` | refused | refused | login, `login/code`, `two-factor/setup`, `two-factor/setup/confirm`, refresh, logout |
+| `same_if_sent` | accepted | refused | the two password-reset routes |
+| not declared | no check | no check | none at or under `/api/v1/auth` |
+
+A refusal is `403 FORBIDDEN`; the handler never runs, so nothing is written or counted. **`buildRegistries` refuses (`RegistryError`) an `api` public route whose path is `/auth` or is under `/auth/` and declares no `origin`.** Like the inputs of §4.11.3, the origin is an optional input of `buildRegistries`: in the API, a route that declares the field without it stops start-up with one `FATAL` line (the table of §4.11.3). After the check comes the handler's shape and length validation.
+
+**The refresh cookie is read, written and cleared by three platform functions**, exported from the platform index; the platform engineer names them. The name `ledger_refresh`, the attributes and the duplicate rule are inside them, so a module cannot vary them.
+
+- **Reading:** a request carrying **more than one** cookie of that name is treated as carrying none.
+- **Writing:** `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth/refresh`, `Max-Age` to the token's expiry, **no** `Domain`. `Secure` is explicit (§6.2).
+- **Clearing:** an empty value with `Max-Age=0`; the other attributes are the same.
+
+#### 4.11.5 The `platform.userAuthority` port
+
+Defined by the platform (`registry/platform-ports.ts`, exported from the platform index), implemented by Identity. It is **not** `humanOnly`: that wrapper applies to every method (PS-16), and the first method runs for the platform, before the request is admitted.
+
+| Method | Contract |
+|---|---|
+| `check(uow, userId, sessionId)` | **One statement** joining the user, the role and the session: status, role, whether the session is live, and the session's `tenant_lifecycle_version`. A session that does not belong to that user in the unit's company is unknown. No lock, no cache |
+| `lockAndConfirm(uow, roles)` | Inside a caller's unit: lock the **acting** user's row `FOR NO KEY UPDATE`, then confirm the user is `active` and holds one of `roles`. Otherwise it throws the platform's `ForbiddenError`. It refuses, the same way, an actor that is not a user, and a context with causation. **Every refusal poisons the unit** (below) |
+
+**A refusal poisons the unit.** The port is not `humanOnly`, so it does not get that wrapper's poisoning (`registry/ports.ts`). The platform's wrapper for **this port** does it instead: when `lockAndConfirm` refuses, the unit can no longer commit. A caller that catches the `ForbiddenError` and returns normally still commits nothing, and `runInTransaction` rejects with a `ForbiddenError`, so the answer stays `403`. P5 adds a poison kind of its own, whose rejection is the `ForbiddenError`: the existing `human` kind would reject with `HumanActorRequiredError`, a `500`.
+
+**An unsettled call.** A `lockAndConfirm` that was not awaited could let the unit commit before its refusal is known. The unit therefore **refuses to commit while such a call is unsettled**: it rolls back and `runInTransaction` rejects with `UnitOfWorkIntegrityError`. The same wrapper does this, from P5, which tests both this and the caught refusal. **Unsettled is judged at the moment the work settles**, even if the call would have finished before `COMMIT`. The wrapper also attaches its own handler to the call's promise: without one, a later rejection reaches `crash-handlers.ts` and ends the process.
+
+**PS-10 from P5.** After the token and the tenant status check, the platform opens a short unit under a **system** context for the token's company, as the status lookup does (PA-02), and calls `check` with the token's `sub` and `sid`. It builds the request's user context only after every check has passed. That system context's component is **`platform.userAuthority`**, as the status lookup's is `platform.tenantStatus`. **The check fails closed**, in this order:
+
+1. No provider, or **any failed read**, is `500 INTERNAL_ERROR`, wrapped as `TenantStatusLookupError` wraps the status lookup, so that a `55P03` does not become `503`. The unit has a statement timeout of **2 seconds**, as the status lookup's.
+2. A user who is missing or not `active` (so an `invited` user is refused too), or a session that is unknown, revoked or expired, is `401 UNAUTHENTICATED`.
+3. Then, if the session's version or the company's is not an integer: `500`.
+4. A session version **lower** than the company's is `401 UNAUTHENTICATED` (a higher one is not: the cache may be behind).
+5. A role that differs from the token's is `401 TOKEN_EXPIRED`, so the client refreshes.
+
+Each `401` carries the `WWW-Authenticate` value of any refused token. On a refusal no user context is built and no handler runs. Portal requests get no such check (Phase 6a).
+
+**The session id.** PS-10 also makes the checked `sid` available to the route handler, beside the user context (how is the platform engineer's to choose). The execution context does not carry it, and no module reads it from the token.
+
+**The company's version** comes from the status port, which gains `getStatusAndVersion(uow)`, answering `{ status, lifecycleVersion }` from one row, or `null` for no company. The API's status lookup and cache (PA-02) call it and keep both, so the check costs no further query; `CheckTenant` hands the version to PS-10. The worker's subscriber status policy keeps `getStatus`.
+
+**Stages.** `planPorts` today refuses a provided port that no module requires, and every required port must be provided. So the optional state needs an exception in that code **which names this one token** (there is no general "optional provider" flag; §4.11.9 is the other direction, an optional requirement), and an accessor that can find nothing.
+
+| From | `platform.userAuthority` | `sid` | `getStatusAndVersion` |
+|---|---|---|---|
+| P2 | Optional platform port: a provider is allowed though nothing requires it, and no provider is not refused | optional | optional |
+| P5 | Still optional at start-up; PS-10 calls it and answers `500` with no provider | required | required |
+| P6 | **Required** by the platform in the API and the worker, listed after the status port, so a missing status port is still the one named. The optional state is removed | required | required |
+
+A module that lists the port in `requiresPorts` (the tenant module from commit T4) needs a provider from then on, whatever the stage.
+
+#### 4.11.6 Script additions
+
+- **A view of a unit for another module.** The script runtime can turn its unit into one bound to another of the modules it was opened with, as `deps.adopt` does for a module; a module it was not opened with is refused. The tenant script opens `[tenantModule, identityModule]`, and without this Identity's writes would be refused as another module's.
+- **A hidden prompt**, exported from `platform/system`, used by both scripts. At a terminal it writes the question to stderr and reads one line with the typing hidden. When standard input is not a terminal it asks nothing and reads one line per value, in order. A line is at most 1,024 characters; an end of input or an empty line is a validation error. No value is ever echoed or logged. The process's standard input comes from a helper in `server/platform/config/`, exported through `platform/system` as `forgetScriptDatabaseUrl` is, because rule 13 lets no other code name `process.stdin`, and its list of allowed members does not change; the script wrappers pass it to `run`. The prompt restores the terminal and releases standard input when it finishes, on success or failure, because the script wrapper sets `process.exitCode` and waits for the process to end by itself.
+- **One more name on the command line's allowlist:** `LEDGER_TEST_SECOND_COMPANY` (Phase 1 §5.4, UC-01). It is not a secret, and the loader does not read it: `run` reads it from `io.env`, and UC-01 honours it only against a database ending in `_test`. A script needs no two-factor key and its environment keeps none.
+- **`npm run -s`.** Without `-s`, npm prints the whole command line, option values included. Every operator instruction uses `npm run -s <script> -- …`. The shell's own history still holds the line, so personal data is never an option (Phase 2 §5.8).
+
+#### 4.11.7 Gate changes (commit H1)
+
+| Where | Change |
+|---|---|
+| `server/tests/support/probe-modules.ts` | An authority stub, added separately from the status stub, each only when no module provides that port. The stub cannot see the token: the token factories use one fixed `sid` for each role; `check` answers that role, `active`, a live session and the lifecycle version `Number.MAX_SAFE_INTEGER` (an integer: `Infinity` would answer `500`); an unknown `sid` is not live; `lockAndConfirm` accepts the role in the context. No state |
+| `g0-00-harness.test.ts:203` | A module list that provides the status port alone now gets the authority stub beside it |
+| `token-cases.ts`, `keys.ts`, `companies.ts`; `g0-31-35-tokens.test.ts:96` | `sid` in the signed claims and in the baseline's claim list (G0-32) |
+| `test-env.ts`, `config-cases.ts` | `APP_ORIGIN` in every API and worker environment, refusal cases that expect an exact list of variables included (`g036worker`); `TWO_FACTOR_KEYS`, a fixed test value, in every API environment |
+| `probe-modules.ts`, `phase1/status-binding.ts`, `phase1/faulty-port.ts` (faults and counts both methods), `g0-00-harness.test.ts:201`, `g1-00-harness.test.ts:104`, `g1-73-script-catalogue.test.ts:126` | `getStatusAndVersion` on every status binding |
+| The controls of `g1-60` and `g1-77(f)` | An authority binding |
+
+The assertions of `G0-41` still hold: the only port that may be provided unrequired is this one, until P6. The new behaviour is tested by Phase 2's gate (its §9), not by new Phase 0 rows.
+
+`bcryptjs` enters the dependencies at P1: exactly **3.0.3**, no range, which ships its own type definitions, so no `@types` package (D-21, the owner's approval).
+
+#### 4.11.8 The two-factor key (PA2-11, commit P3a)
+
+| | Rule |
+|---|---|
+| Variable | `TWO_FACTOR_KEYS`: one or more `<key id>:<key>` entries, comma-separated. **The first is the current key**, used to encrypt; every entry can decrypt |
+| Form | Key id `[A-Za-z0-9_-]{1,32}`, unique in the list. Key: base64 or base64url of **exactly 32 bytes**, generated at random, different from `PORTAL_JWT_SECRET` and not contained in a JWT key |
+| Who | **Required in full mode in the API.** Like `APP_ORIGIN` it is not one of the variables that choose the mode. The worker and the scripts do not read it |
+| Failure | `ConfigError` naming the variable, never any part of its value |
+| Never | Logged, sent to a client, or given to a module. It is added to `hardenEnvironment`, to the backend variable names the `client/.env*` scan refuses, and to `.env.example` with a value that fails validation. A `VITE_` name containing it is refused by the existing `KEY` pattern |
+| Where kept | Outside the database, one per installation, backed up apart from the database backups (BACKEND_MULTITENANCY_ARCHITECTURE.md, Running an Instance). **A lost key makes every enrolment unreadable**: everyone sets two-factor sign-in up again |
+
+**The box.** `deps.auth` offers `seal(plaintext, aad) → { keyId, nonce, ciphertext }` and `open({ keyId, nonce, ciphertext }, aad) → plaintext`: AES-256-GCM with `node:crypto`, a random 12-byte nonce for every seal, the authentication tag kept with the ciphertext, and `aad` authenticated but not stored. An unknown key id, a wrong tag or a wrong `aad` throws one fixed error with no input in it. The request answers `500`; it is never treated as "not set up".
+
+**Replacing the key.** Add the new entry **first**, keep the old one, and restart the API: new secrets use the new key, and the module re-encrypts an old one at that user's next correct code. Remove the old entry only when no row names it (Phase 2 §5.11). If a key may have leaked, do not wait: add the new key and have every enrolment reset (Phase 2 §5.11).
+
+#### 4.11.9 Optional requirements (PA2-10, commit P2)
+
+Today every port a module requires must be provided, or start-up fails (PS-16). Identity asks two later modules what an archived person still holds (Phase 2 §4.14), and must start before they exist. So:
+
+- `ModuleRegistration` gains `optionalPorts?: PortToken[]`, and `Ports` gains `find(token)`, which answers the implementation or `undefined`, for a token the module lists in `optionalPorts` **or in `requiresPorts`** (so a module that makes a port required keeps one call). It works when `get` works.
+- A token in `optionalPorts` may have no provider, and a provider of a token listed **only** in `optionalPorts` is not "provided but not required". A provider for it is allowed and is wrapped as any port is (`humanOnly` and `roles` included). Two providers are still refused.
+- A token listed in both `requiresPorts` and `optionalPorts` is a `RegistryError`.
+- Ordering and cycle rules treat a provided optional port as any other.
+
+The module that asks decides when an optional requirement becomes required, through an option of its factory, as `requireApprovalEffects` does in Phase 4.
 
 ---
 
@@ -1493,7 +1664,7 @@ The error handler tests the rows in this order; the first match wins (`server/pl
 - **Not done in Phase 0:**
   - role checks (`requireRole`, Phase 2);
   - the tenant-active check (OQ-12; added by Phase 1 PA-02, which runs it after token verification and before the context is built, Phase 1 §5.6);
-  - checking that the user still exists and is active (Phase 2).
+  - checking that the user still exists and is active (Phase 2). *(v0.8 draft, Phase 2: §4.11.5.)*
 - **Records written:** none. Authentication failures are logged only by PS-06 (as status 401), never with the token.
 
 ### PS-11 — Portal-token middleware
@@ -1583,7 +1754,7 @@ The registration fields are `requiresPorts` and `providesPorts` on `ModuleRegist
   - **The wrapper adopts the unit** for the implementing module (R3-10), so the implementation's audit entries and events are checked against *its* catalogue. Its actor stays the human caller.
   - **Binding obligation on Phases 4 and 5 (§4.10):** before creating anything, each handler checks inside `uow.tx` that the approval reference it receives belongs to a submission in the `approved` state within this same transaction, and that its `approved_by` equals `uow.context.actor.userId`.
 - **Wiring order at start-up** (both processes, inside the platform, from the `modules` list the entry points pass in):
-  1. Collect every binding. A required port with no binding, a port with two bindings, or a binding for a port no module requires is a start-up error that names the ports.
+  1. Collect every binding. A required port with no binding, a port with two bindings, or a binding for a port no module requires is a start-up error that names the ports. One platform port is optional while it is being introduced. *(v0.8 draft, Phase 2: §4.11.5.)*
   2. Create every implementation with `binding.create(deps)`. In this step `deps.ports.get` throws, so implementations cannot depend on other ports and no wiring cycle is possible.
   3. Build every module's routers (API) or subscribers (worker). In this step `deps.ports.get(token)` returns the implementation only for tokens listed in that module's own `requiresPorts`, and in the worker never for a `humanOnly` token. Any other token throws.
   4. After start-up `ports.get` throws, so a port can never be resolved lazily or swapped at run time.
@@ -1730,7 +1901,7 @@ Phase 0 adds exactly one route. Everything else under the two API prefixes answe
 **Proxy and client address (R2-15).** `trust proxy` stays `false`, and no Phase 0 code reads or logs `req.ip`, `X-Forwarded-For` or any other client address. Rate limiting by client (Phase 9) decides its own proxy setting.
 
 **Behind Replit's proxy (RP-07).** Replit terminates TLS and forwards to port 5000, which `.replit` maps to external port 80. Phase 0 depends on neither the client's address nor the request protocol: it reads no `req.ip`, `req.protocol`, `req.secure` or `X-Forwarded-*`, and it sets no cookies. So `trust proxy = false` is correct on Replit, and nothing in Phase 0 changes.
-- Phase 2's refresh cookie sets `Secure` explicitly, so it does not need `req.secure`.
+- Phase 2's refresh cookie sets `Secure` explicitly, so it does not need `req.secure`. *(v0.8 draft, Phase 2: §4.11.4.)*
 - If a later phase needs the client address (Phase 9 rate limiting) or the original protocol, it sets `trust proxy` to exactly Replit's one proxy hop (§4.10).
 
 **Replit's preview iframe (RP-07).** The Replit webview shows the app inside an iframe. The frame-denial headers (`X-Frame-Options: DENY`, `frame-ancestors 'none'`) are set **only** on `/api`, `/portal/v1` and `/health` responses, never on the frontend, so the preview keeps working. Phase 9's frontend CSP must allow Replit's webview origin in development, or be applied in production only (§4.10).
@@ -2069,7 +2240,7 @@ Each request in these tests carries a unique marker string (`MARK-<test>-<random
 | ID | Protects | Attack | Pass when |
 |---|---|---|---|
 | G0-31 | Tenant context from the token (S-10) | A valid platform token for company A, user U1, role `pm`, calls a probe route that returns `contextOf(req)` | The context is company A, actor `{ kind: 'user', userId: U1, role: 'pm' }`, `causation: null` |
-| G0-32 | Token verification rules (§4.3; R2-14) | On the probe route, send:<br>(a) no `Authorization` header;<br>(b) a `Basic` scheme;<br>(c) an expired token;<br>(d) a valid token with one signature byte changed;<br>(e) `alg: none`;<br>(f) an HS256 token signed with `PORTAL_JWT_SECRET` and carrying platform claims (algorithm confusion);<br>(g) an ES256 token signed by a different key pair;<br>(h) the wrong `aud`;<br>(i) the wrong `iss`;<br>(j) no `company_id`;<br>(k) `company_id: 'not-a-uuid'`;<br>(l) `role: 'client'` in a platform token;<br>(m) a valid token in the query string only;<br>(n) a token with no `exp`;<br>(o) `exp` 24 hours after `iat`;<br>(p) `iat` 10 minutes in the future;<br>(q) a non-integer `iat`;<br>(r) the scheme as `bearer` or `BEARER`, or followed by two spaces;<br>(s) an `Authorization` header of 5 000 characters;<br>(t) two tokens separated by a comma | (c) gets `401 TOKEN_EXPIRED`. Every other case gets `401 UNAUTHENTICATED`. Every 401 carries `WWW-Authenticate`, and the probe handler never runs |
+| G0-32 | Token verification rules (§4.3; R2-14) | On the probe route, send:<br>(a) no `Authorization` header;<br>(b) a `Basic` scheme;<br>(c) an expired token;<br>(d) a valid token with one signature byte changed;<br>(e) `alg: none`;<br>(f) an HS256 token signed with `PORTAL_JWT_SECRET` and carrying platform claims (algorithm confusion);<br>(g) an ES256 token signed by a different key pair;<br>(h) the wrong `aud`;<br>(i) the wrong `iss`;<br>(j) no `company_id`;<br>(k) `company_id: 'not-a-uuid'`;<br>(l) `role: 'client'` in a platform token;<br>(m) a valid token in the query string only;<br>(n) a token with no `exp`;<br>(o) `exp` 24 hours after `iat`;<br>(p) `iat` 10 minutes in the future;<br>(q) a non-integer `iat`;<br>(r) the scheme as `bearer` or `BEARER`, or followed by two spaces;<br>(s) an `Authorization` header of 5 000 characters;<br>(t) two tokens separated by a comma. From v0.8 the baseline claims include `sid` (§4.11.7) | (c) gets `401 TOKEN_EXPIRED`. Every other case gets `401 UNAUTHENTICATED`. Every 401 carries `WWW-Authenticate`, and the probe handler never runs |
 | G0-33 | Token types cannot be swapped (roadmap Phase 6a gate) | A valid **portal** token on `/api/v1/__probe`; a valid **platform** token on `/portal/v1/__probe` | Both get `401`, and neither handler runs |
 | G0-34 | Portal middleware | A valid portal token on `/portal/v1/__probe` | The context actor is `{ kind: 'portal_user', portalAccountId, clientId, role: 'client' }`, with the token's company |
 | G0-35 | Unmatched API paths never reach the frontend | Send `GET /api/v1/nothing` with a valid token and without one; `GET /api/foo`; `GET /portal/v1/nothing` with a valid portal token | In that order: `404 NOT_FOUND` envelope, `401`, `404`, `404`. None returns HTML |
