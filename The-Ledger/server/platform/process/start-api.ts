@@ -110,6 +110,8 @@ export async function startApi(options: StartApiOptions): Promise<RunningApi | u
         logger,
         nodeEnv: config.nodeEnv,
         defaultLockTimeoutMs: config.apiLockTimeoutMs,
+        tokenKeys: auth.platform,
+        twoFactorKeys: config.twoFactorKeys,
       });
       // The process's single runner install, carrying the registry's catalogues.
       (options.installRunner ?? installDefaultRunner)(registries.runner);

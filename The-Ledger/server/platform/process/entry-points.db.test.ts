@@ -240,7 +240,7 @@ describe("server/index.ts", { timeout: SPAWN_TEST_TIMEOUT_MS }, () => {
     expect(outcome.exitCode).toBe(1);
     const fatal = records(outcome.output).filter((l) => l.level === "FATAL");
     expect(fatal).toHaveLength(1);
-    expect(fatal[0]!.variables).toEqual(["LEDGER_APP_DATABASE_URL", "JWT_PRIVATE_KEY", "JWT_PUBLIC_KEY", "PORTAL_JWT_SECRET"]);
+    expect(fatal[0]!.variables).toEqual(["LEDGER_APP_DATABASE_URL", "JWT_PRIVATE_KEY", "JWT_PUBLIC_KEY", "PORTAL_JWT_SECRET", "APP_ORIGIN", "TWO_FACTOR_KEYS"]);
     expect(outcome.output).not.toContain('"message":"serving"');
   });
 });
@@ -251,7 +251,7 @@ describe("server/worker.ts", { timeout: SPAWN_TEST_TIMEOUT_MS }, () => {
     expect(outcome.exitCode).toBe(1);
     const fatal = records(outcome.output).filter((l) => l.level === "FATAL");
     expect(fatal).toHaveLength(1);
-    expect(fatal[0]!.variables).toEqual(["LEDGER_WORKER_DATABASE_URL"]);
+    expect(fatal[0]!.variables).toEqual(["LEDGER_WORKER_DATABASE_URL", "APP_ORIGIN"]);
   });
 
   it("starts in full mode with the registered modules, the owner's variables scrubbed, and stops on SIGTERM", async () => {
@@ -259,6 +259,7 @@ describe("server/worker.ts", { timeout: SPAWN_TEST_TIMEOUT_MS }, () => {
     const child = launch("server/worker.ts", {
       NODE_ENV: "development",
       LEDGER_WORKER_DATABASE_URL: databaseUrl("worker"),
+      APP_ORIGIN: "http://localhost:5000",
       OUTBOX_POLL_INTERVAL_MS: "100",
       // the owner's variables are present, as on Replit; the worker must never use them
       DATABASE_URL: `postgresql://${migration.user}:not-the-owners-password@${migration.host}:${migration.port}/heliumdb`,

@@ -34,13 +34,17 @@ const portalSecret = randomBytes(48).toString("base64");
 const appUrl = "postgresql://ledger_app:pw-app@127.0.0.1:55432/ledger_test";
 const workerUrl = "postgresql://ledger_worker:pw-worker@127.0.0.1:55432/ledger_test";
 
-/** A complete, valid set of the four backend variables. */
+const twoFactorKey = randomBytes(32).toString("base64");
+
+/** A complete, valid set of the four backend variables, with the two full mode also needs. */
 function backend(overrides: Record<string, string | undefined> = {}): Env {
   return {
     LEDGER_APP_DATABASE_URL: appUrl,
     JWT_PRIVATE_KEY: keys.privateKey,
     JWT_PUBLIC_KEY: keys.publicKey,
     PORTAL_JWT_SECRET: portalSecret,
+    APP_ORIGIN: "http://localhost:5000",
+    TWO_FACTOR_KEYS: `k1:${twoFactorKey}`,
     ...overrides,
   };
 }
@@ -65,6 +69,11 @@ afterEach(() => {
 });
 
 const options = () => ({ appDir });
+const workerEnv = (extra: Record<string, string | undefined> = {}): Env => ({
+  LEDGER_WORKER_DATABASE_URL: workerUrl,
+  APP_ORIGIN: "http://localhost:5000",
+  ...extra,
+});
 
 describe("API start-up modes (§4.6 mode table)", () => {
   it("production with all four variables: full mode", () => {
@@ -80,6 +89,8 @@ describe("API start-up modes (§4.6 mode table)", () => {
       "JWT_PRIVATE_KEY",
       "JWT_PUBLIC_KEY",
       "PORTAL_JWT_SECRET",
+      "APP_ORIGIN",
+      "TWO_FACTOR_KEYS",
     ]);
     const some = configError(() =>
       loadApiConfig({ NODE_ENV: "production", ...backend({ PORTAL_JWT_SECRET: undefined }) }, options()),
@@ -117,6 +128,8 @@ describe("API start-up modes (§4.6 mode table)", () => {
             LEDGER_APP_DATABASE_URL: MARKER,
             JWT_PRIVATE_KEY: MARKER,
             JWT_PUBLIC_KEY: MARKER,
+            APP_ORIGIN: "http://localhost:5000",
+            TWO_FACTOR_KEYS: `k1:${twoFactorKey}`,
           },
           options(),
         ),
@@ -152,7 +165,7 @@ describe("API start-up modes (§4.6 mode table)", () => {
     expect(config.warnings).toHaveLength(1);
     expect(config.warnings[0]).toContain("LEDGER_APP_DATABASE_URL");
     expect(config.warnings[0]).not.toContain(MARKER);
-    const worker = loadWorkerConfig({ LEDGER_WORKER_DATABASE_URL: `${workerUrl}?sslrootcert=x.pem` }, options());
+    const worker = loadWorkerConfig(workerEnv({ LEDGER_WORKER_DATABASE_URL: `${workerUrl}?sslrootcert=x.pem` }), options());
     expect(worker.warnings[0]).toContain("LEDGER_WORKER_DATABASE_URL");
     expect(loadApiConfig(backend(), options()).warnings).toEqual([]);
   });
@@ -197,6 +210,8 @@ describe("API variable rules", () => {
       "JWT_PRIVATE_KEY",
       "JWT_PUBLIC_KEY",
       "PORTAL_JWT_SECRET",
+      "APP_ORIGIN",
+      "TWO_FACTOR_KEYS",
     ]);
   });
 
@@ -270,7 +285,7 @@ describe("API variable rules", () => {
 
   it("refuses PGOPTIONS (G0-36l)", () => {
     expect(configError(() => loadApiConfig({ PGOPTIONS: "-c search_path=x" }, options())).variables).toEqual(["PGOPTIONS"]);
-    expect(configError(() => loadWorkerConfig({ LEDGER_WORKER_DATABASE_URL: workerUrl, PGOPTIONS: "x" }, options())).variables).toEqual(["PGOPTIONS"]);
+    expect(configError(() => loadWorkerConfig(workerEnv({ PGOPTIONS: "x" }), options())).variables).toEqual(["PGOPTIONS"]);
     // empty counts as absent
     expect(loadApiConfig({ PGOPTIONS: "" }, options()).mode).toBe("frontend_only");
   });
@@ -306,7 +321,7 @@ describe("API variable rules", () => {
     };
     const api = loadApiConfig({ NODE_ENV: "production", ...backend(), ...owner }, options());
     const worker = loadWorkerConfig(
-      { NODE_ENV: "production", LEDGER_WORKER_DATABASE_URL: "postgresql://ledger_worker:pw@helium/ledger_dev", ...owner },
+      { NODE_ENV: "production", LEDGER_WORKER_DATABASE_URL: "postgresql://ledger_worker:pw@helium/ledger_dev", APP_ORIGIN: "https://app.example.com", ...owner },
       options(),
     );
     for (const config of [api, worker]) {
@@ -441,7 +456,7 @@ describe("literal NODE_ENV expression (built bundles are always production)", ()
     // The env object says development and has no backend variables: development would
     // give frontend-only mode, but a built bundle is production and must fail fast.
     const error = configError(() => loadApiConfig({ NODE_ENV: "development" }, options()));
-    expect(error.variables).toHaveLength(4);
+    expect(error.variables).toHaveLength(6);
     delete process.env.NODE_ENV;
     expect(loadApiConfig({ NODE_ENV: "development" }, options()).mode).toBe("frontend_only");
   });
@@ -449,8 +464,9 @@ describe("literal NODE_ENV expression (built bundles are always production)", ()
 
 describe("worker configuration", () => {
   it("requires LEDGER_WORKER_DATABASE_URL (no frontend-only mode) and uses defaults for OUTBOX_*", () => {
-    expect(configError(() => loadWorkerConfig({}, options())).variables).toEqual(["LEDGER_WORKER_DATABASE_URL"]);
-    const config = loadWorkerConfig({ LEDGER_WORKER_DATABASE_URL: workerUrl }, options());
+    expect(configError(() => loadWorkerConfig({}, options())).variables).toEqual(["LEDGER_WORKER_DATABASE_URL", "APP_ORIGIN"]);
+    const config = loadWorkerConfig(workerEnv(), options());
+    expect(config.appOrigin).toBe("http://localhost:5000");
     expect(config.database.user).toBe("ledger_worker");
     expect(config.database.application_name).toBe("ledger-worker");
     expect(config.outbox).toEqual({
@@ -466,6 +482,7 @@ describe("worker configuration", () => {
   it("reads and validates the OUTBOX_* settings", () => {
     const env = {
       LEDGER_WORKER_DATABASE_URL: workerUrl,
+      APP_ORIGIN: "http://localhost:5000",
       OUTBOX_MAX_ATTEMPTS: "3",
       OUTBOX_BASE_BACKOFF_MS: "20",
       OUTBOX_POLL_INTERVAL_MS: "50",
@@ -489,11 +506,11 @@ describe("worker configuration", () => {
   });
 
   it("does not need the API's variables, and refuses an incomplete URL", () => {
-    expect(configError(() => loadWorkerConfig({ LEDGER_WORKER_DATABASE_URL: "postgresql://ledger_worker@h/db" }, options())).variables).toEqual(["LEDGER_WORKER_DATABASE_URL"]);
+    expect(configError(() => loadWorkerConfig(workerEnv({ LEDGER_WORKER_DATABASE_URL: "postgresql://ledger_worker@h/db" }), options())).variables).toEqual(["LEDGER_WORKER_DATABASE_URL"]);
   });
 
   it("applies TLS fail-closed in production", () => {
-    const env = { NODE_ENV: "production", LEDGER_WORKER_DATABASE_URL: "postgresql://u:p@db.example.com/db" };
+    const env = workerEnv({ NODE_ENV: "production", LEDGER_WORKER_DATABASE_URL: "postgresql://u:p@db.example.com/db" });
     expect(configError(() => loadWorkerConfig(env, options())).variables).toEqual(["LEDGER_WORKER_DATABASE_URL"]);
   });
 });
@@ -584,6 +601,7 @@ describe("hardenEnvironment (review round 2, minor 7)", () => {
     "JWT_PRIVATE_KEY",
     "JWT_PUBLIC_KEY",
     "PORTAL_JWT_SECRET",
+    "TWO_FACTOR_KEYS",
   ];
 
   it("removes the consumed and the other role's credentials and nothing else", () => {
@@ -642,7 +660,7 @@ describe("VITEST in a production process (phase-0-fix-3, item 1)", () => {
   const migration = { LEDGER_MIGRATION_DATABASE_URL: "postgresql://postgres:pw@127.0.0.1:55432/ledger_dev" };
   const loaders: Array<[string, (env: Env) => unknown, Env]> = [
     ["API", (env) => loadApiConfig(env, options()), backend()],
-    ["worker", (env) => loadWorkerConfig(env, options()), { LEDGER_WORKER_DATABASE_URL: workerUrl }],
+    ["worker", (env) => loadWorkerConfig(env, options()), { LEDGER_WORKER_DATABASE_URL: workerUrl, APP_ORIGIN: "http://localhost:5000" }],
     ["migration", (env) => loadMigrationConfig(env, options()), migration],
   ];
 
@@ -758,7 +776,7 @@ describe("script configuration (PA-03)", () => {
     });
 
     it("the API's own production-only rule is unchanged", () => {
-      expect(() => loadWorkerConfig({ NODE_ENV: "development", LEDGER_WORKER_DATABASE_URL: "postgresql://u:p@db.example.com/db" }, options())).not.toThrow();
+      expect(() => loadWorkerConfig(workerEnv({ NODE_ENV: "development", LEDGER_WORKER_DATABASE_URL: "postgresql://u:p@db.example.com/db" }), options())).not.toThrow();
     });
   });
 
@@ -795,7 +813,7 @@ describe("TENANT_STATUS_CACHE_MS (PA-05; G1-36 d)", () => {
   );
 
   it("the worker and script loaders ignore it, even when it is invalid", () => {
-    const worker = { LEDGER_WORKER_DATABASE_URL: workerUrl, NODE_ENV: "development" };
+    const worker = workerEnv({ NODE_ENV: "development" });
     const script = { LEDGER_APP_DATABASE_URL: appUrl, NODE_ENV: "development" };
     for (const value of ["abc", "-1", "60001", "123"]) {
       expect(loadWorkerConfig({ ...worker, TENANT_STATUS_CACHE_MS: value }, options())).toEqual(loadWorkerConfig(worker, options()));
@@ -829,7 +847,7 @@ describe("API_LOCK_TIMEOUT_MS (PA-07; G1-78 c)", () => {
   );
 
   it("the worker and script loaders ignore it, even when invalid", () => {
-    const worker = { LEDGER_WORKER_DATABASE_URL: workerUrl, NODE_ENV: "development" };
+    const worker = workerEnv({ NODE_ENV: "development" });
     const script = { LEDGER_APP_DATABASE_URL: appUrl, NODE_ENV: "development" };
     for (const value of ["abc", "0", "1234"]) {
       expect(loadWorkerConfig({ ...worker, API_LOCK_TIMEOUT_MS: value }, options())).toEqual(loadWorkerConfig(worker, options()));
@@ -838,3 +856,100 @@ describe("API_LOCK_TIMEOUT_MS (PA-07; G1-78 c)", () => {
   });
 });
 
+
+describe("APP_ORIGIN (PA2-06, Phase 0 §4.11.2)", () => {
+  it.each(["https://app.example.com", "https://app.example.com:8443", "http://localhost:5000", "http://127.0.0.1:5000"])(
+    "accepts %s, in the API and the worker",
+    (origin) => {
+      const api = loadApiConfig(backend({ APP_ORIGIN: origin }), options());
+      expect(api.mode === "full" && api.appOrigin).toBe(origin);
+      expect(loadWorkerConfig(workerEnv({ APP_ORIGIN: origin }), options()).appOrigin).toBe(origin);
+    },
+  );
+
+  it.each([
+    "http://app.example.com",
+    "https://app.example.com/",
+    "https://app.example.com/path",
+    "https://app.example.com?q=1",
+    "https://App.example.com",
+    "https://app.example.com:443",
+    "http://[::1]:5000",
+    "ftp://app.example.com",
+    "app.example.com",
+    "null",
+  ])("refuses %s, naming the variable and never the value", (origin) => {
+    for (const load of [() => loadApiConfig(backend({ APP_ORIGIN: origin }), options()), () => loadWorkerConfig(workerEnv({ APP_ORIGIN: origin }), options())]) {
+      const error = configError(load);
+      expect(error.variables).toEqual(["APP_ORIGIN"]);
+      if (origin !== "null") expect(error.message).not.toContain(origin);
+    }
+  });
+
+  it("is required in full mode and does not choose the mode", () => {
+    expect(configError(() => loadApiConfig(backend({ APP_ORIGIN: undefined }), options())).variables).toEqual(["APP_ORIGIN"]);
+    expect(loadApiConfig({ APP_ORIGIN: "not an origin" }, options()).mode).toBe("frontend_only");
+  });
+
+  it("is not read by the script loader", () => {
+    expect(() => loadScriptConfig({ LEDGER_APP_DATABASE_URL: appUrl, APP_ORIGIN: "nonsense" }, options())).not.toThrow();
+  });
+});
+
+describe("TWO_FACTOR_KEYS (PA2-11, Phase 0 §4.11.8)", () => {
+  const b64 = () => randomBytes(32).toString("base64");
+
+  it("reads the entries in order: the first is the current key", () => {
+    const [one, two] = [randomBytes(32), randomBytes(32)];
+    const config = loadApiConfig(backend({ TWO_FACTOR_KEYS: `new-1:${one.toString("base64url")},old_1:${two.toString("base64")}` }), options());
+    if (config.mode !== "full") throw new Error("expected full mode");
+    expect(config.twoFactorKeys.map((k) => [k.id, Buffer.from(k.key).toString("hex")])).toEqual([
+      ["new-1", one.toString("hex")],
+      ["old_1", two.toString("hex")],
+    ]);
+  });
+
+  const secret = randomBytes(32);
+  it.each([
+    ["no key id", b64()],
+    ["an empty key id", `:${b64()}`],
+    ["a key id of 33 characters", `${"a".repeat(33)}:${b64()}`],
+    ["a key id with a dot", `a.b:${b64()}`],
+    ["a repeated key id", `a:${b64()},a:${b64()}`],
+    ["31 bytes", `a:${randomBytes(31).toString("base64")}`],
+    ["33 bytes", `a:${randomBytes(33).toString("base64")}`],
+    ["not base64", "a:not base64 at all!!"],
+    ["a trailing comma", `a:${b64()},`],
+    ["a second entry that is bad", `a:${b64()},b:short`],
+  ])("refuses %s, naming the variable and nothing of the value", (_name, text) => {
+    const error = configError(() => loadApiConfig(backend({ TWO_FACTOR_KEYS: text }), options()));
+    expect(error.variables).toEqual(["TWO_FACTOR_KEYS"]);
+    for (const part of text.split(/[:,]/).filter((p) => p.length > 8)) expect(JSON.stringify([error.message, error.issues])).not.toContain(part);
+  });
+
+  it("refuses the portal secret's bytes in either encoding", () => {
+    for (const text of [secret.toString("base64"), secret.toString("base64url")]) {
+      const env = backend({ PORTAL_JWT_SECRET: secret.toString("base64"), TWO_FACTOR_KEYS: `a:${text}` });
+      expect(configError(() => loadApiConfig(env, options())).variables).toEqual(["TWO_FACTOR_KEYS"]);
+    }
+  });
+
+  it("refuses a key that is part of a JWT key", () => {
+    // 43 characters of a PEM body decode to 32 bytes
+    const part = keys.publicKey.split("\n")[1]!.slice(0, 43);
+    expect(configError(() => loadApiConfig(backend({ TWO_FACTOR_KEYS: `a:${part}` }), options())).variables).toEqual(["TWO_FACTOR_KEYS"]);
+  });
+
+  it("is required in full mode, does not choose the mode, and the worker and script do not read it", () => {
+    expect(configError(() => loadApiConfig(backend({ TWO_FACTOR_KEYS: undefined }), options())).variables).toEqual(["TWO_FACTOR_KEYS"]);
+    expect(loadApiConfig({ TWO_FACTOR_KEYS: "junk" }, options()).mode).toBe("frontend_only");
+    expect(loadWorkerConfig(workerEnv({ TWO_FACTOR_KEYS: "junk" }), options())).not.toHaveProperty("twoFactorKeys");
+    expect(() => loadScriptConfig({ LEDGER_APP_DATABASE_URL: appUrl, TWO_FACTOR_KEYS: "junk" }, options())).not.toThrow();
+  });
+
+  it("is refused in a client/.env file", () => {
+    mkdirSync(path.join(appDir, "client"), { recursive: true });
+    writeFileSync(path.join(appDir, "client", ".env"), "TWO_FACTOR_KEYS=x\n");
+    expect(scanClientEnvFiles(appDir).map((i) => i.variable)).toEqual(["TWO_FACTOR_KEYS"]);
+  });
+});

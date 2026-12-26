@@ -1,7 +1,9 @@
 import type { RequestHandler, Router } from "express";
 import type { Logger } from "pino";
 import { buildTypeCatalogue, CatalogueError, type TypeCatalogue } from "../audit/catalogue";
-import { isVitest, type Env, type NodeEnv } from "../config";
+import { createAuthCapability } from "../auth/auth-capability";
+import type { PlatformKeys } from "../auth/jwt";
+import { isVitest, type Env, type NodeEnv, type TwoFactorKey } from "../config";
 import { contextOf } from "../context/request-store";
 import type { DbPool } from "../db/client";
 import {
@@ -16,7 +18,7 @@ import {
   type SubscriberRegistry,
 } from "../events/subscriber-registry";
 import { createTenantStatusLookup } from "../tenant-status/tenant-status-lookup";
-import { CAPABILITY_MODULES } from "./capabilities";
+import { CAPABILITY_MODULES, type AuthCapability, type Capability } from "./capabilities";
 import {
   PLATFORM_REQUIRER,
   tenantStatusPort,
@@ -50,6 +52,9 @@ export interface BuildRegistriesOptions {
   readonly nodeEnv: NodeEnv;
   /** PA-07: the lock timeout every unit of the built runner carries. The API passes it; nothing else does. */
   readonly defaultLockTimeoutMs?: number;
+  /** The platform token keys and the two-factor keys: the API needs both if a module declares `auth`. */
+  readonly tokenKeys?: Pick<PlatformKeys, "privateKey">;
+  readonly twoFactorKeys?: readonly TwoFactorKey[];
   /** Default: the real process environment. Injectable so the Vitest-only rule can be tested. */
   readonly env?: Env;
 }
@@ -372,7 +377,21 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
       get: <T>(token: PortToken<T>): T => resolve(token, required, "requiresPorts") as T,
       find: <T>(token: PortToken<T>): T | undefined => resolve(token, findable, "optionalPorts or requiresPorts"),
     };
+    // Phase 0 §4.11.3: a member exists only for a module that declared it, in a process that builds it.
+    const declares = (capability: Capability) => module.capabilities?.includes(capability) === true;
+    let auth: AuthCapability | undefined;
+    if (options.process === "api" && declares("auth")) {
+      const { tokenKeys, twoFactorKeys } = options;
+      if (tokenKeys === undefined || twoFactorKeys === undefined || twoFactorKeys.length === 0) {
+        throw new RegistryError(
+          `Module "${module.name}" declares the capability "auth", which needs the token keys and the two-factor keys`,
+        );
+      }
+      auth = createAuthCapability({ pool, logger, lockTimeoutMs: options.defaultLockTimeoutMs, tokenKeys, twoFactorKeys });
+    }
+
     return Object.freeze({
+      ...(auth === undefined ? {} : { auth }),
       runInTransaction: runner.forModule(module.name),
       adopt: (uow: UnitOfWork) => adoptUnit(uow, module.name),
       contextOf,

@@ -1,11 +1,11 @@
 import type { Request, RequestHandler } from "express";
 import {
   createExecutionContext,
-  expireContext,
   toCompanyId,
   type Actor,
   type CompanyId,
 } from "../context/execution-context";
+import { expireWithResponse } from "../context/expire-with-response";
 import { setRequestContext } from "../context/request-store";
 import { runWithLogContext, type LogContext } from "../context/request-context";
 import { UnauthenticatedError } from "../errors/app-error";
@@ -97,13 +97,7 @@ function authenticator<Claims>(
       ...(log.requestId === undefined ? {} : { requestId: log.requestId }),
     });
 
-    // Request contexts die when the response finishes or closes (spec §4.1).
-    const expire = () => expireContext(context);
-    res.once("finish", expire);
-    res.once("close", expire);
-    // The client may have disconnected while the token was being verified: the response has
-    // then already finished or closed, and those events will not fire again.
-    if (res.writableFinished || res.destroyed) expire();
+    expireWithResponse(context, res);
 
     setRequestContext(req, context);
     runWithLogContext(log, () => next());

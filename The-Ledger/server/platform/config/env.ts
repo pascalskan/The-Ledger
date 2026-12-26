@@ -68,6 +68,16 @@ export interface FullApiConfig extends BaseConfig {
   readonly jwt: { readonly privateKeyPem: string; readonly publicKeyPem: string };
   /** The decoded portal-token secret (at least 32 bytes). */
   readonly portalSecret: Uint8Array;
+  /** APP_ORIGIN (Phase 0 §4.11.2). Used inside the platform only. */
+  readonly appOrigin: string;
+  /** TWO_FACTOR_KEYS (§4.11.8): the first is the current key. Never given to a module. */
+  readonly twoFactorKeys: readonly TwoFactorKey[];
+}
+
+export interface TwoFactorKey {
+  readonly id: string;
+  /** Exactly 32 bytes. */
+  readonly key: Uint8Array;
 }
 
 export interface FrontendOnlyApiConfig extends BaseConfig {
@@ -96,6 +106,8 @@ export interface WorkerConfig extends BaseConfig {
   /** Settings for the `ledger_worker` pool. */
   readonly database: PoolSettings;
   readonly outbox: OutboxSettings;
+  /** APP_ORIGIN, for the links the worker e-mails. */
+  readonly appOrigin: string;
 }
 
 /** What an operator script (PA-03) is configured from: the ledger_app URL, NODE_ENV and LOG_LEVEL. */
@@ -232,7 +244,7 @@ function variableNamesIn(file: string): string[] {
 }
 
 const BACKEND_NAME =
-  /^(LEDGER_|PG[A-Z]|OUTBOX_)|^(JWT_PRIVATE_KEY|JWT_PUBLIC_KEY|PORTAL_JWT_SECRET|DATABASE_URL)$/i;
+  /^(LEDGER_|PG[A-Z]|OUTBOX_)|^(JWT_PRIVATE_KEY|JWT_PUBLIC_KEY|PORTAL_JWT_SECRET|TWO_FACTOR_KEYS|DATABASE_URL)$/i;
 // Case-insensitive: "VITE_jwt_secret" is exposed to the browser exactly like "VITE_JWT_SECRET".
 const SECRET_LOOKING = /DATABASE|JWT|SECRET|KEY|PASSWORD|TOKEN/i;
 
@@ -397,6 +409,51 @@ function decodeBase64Text(text: string): Uint8Array | undefined {
   return new Uint8Array(Buffer.from(text, "base64"));
 }
 
+// --- the origin and the two-factor keys (Phase 0 §4.11.2, §4.11.8) -----------
+
+/** An exact origin: https, or http for localhost and 127.0.0.1, and equal to its own parsed origin. */
+function isExactOrigin(text: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return false;
+  }
+  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+  return (url.protocol === "https:" || (url.protocol === "http:" && local)) && url.origin === text;
+}
+
+/** Records a missing or malformed APP_ORIGIN; answers it when it is good. */
+function readAppOrigin(env: Env, issues: ConfigIssue[]): string {
+  const text = value(env, "APP_ORIGIN");
+  if (text === undefined) issues.push({ variable: "APP_ORIGIN", problem: "missing" });
+  else if (!isExactOrigin(text)) {
+    issues.push({ variable: "APP_ORIGIN", problem: "must be an exact https origin (http for localhost), with no path or trailing slash" });
+  }
+  return text ?? "";
+}
+
+const KEY_ID = /^[A-Za-z0-9_-]{1,32}$/;
+
+/** `<key id>:<key>` entries. Never throws and never echoes any part of the value. */
+function parseTwoFactorKeys(text: string, portalSecret: Uint8Array, jwtTexts: readonly string[]): TwoFactorKey[] | string {
+  const keys: TwoFactorKey[] = [];
+  for (const entry of text.split(",")) {
+    const match = /^([^:]*):(.*)$/.exec(entry.trim());
+    if (match === null || !KEY_ID.test(match[1]!)) return "must be <key id>:<key> entries separated by commas";
+    const [, id, encoded] = match as unknown as [string, string, string];
+    if (keys.some((known) => known.id === id)) return "must not repeat a key id";
+    const key = decodeBase64Text(encoded);
+    if (key === undefined || key.length !== 32) return "each key must be base64 or base64url text of exactly 32 bytes";
+    if (Buffer.from(key).equals(Buffer.from(portalSecret))) return "must not repeat PORTAL_JWT_SECRET";
+    if (jwtTexts.some((jwt) => jwt.includes(encoded) || jwt.replace(/\s+/g, "").includes(encoded))) {
+      return "must not be, or be part of, a JWT key";
+    }
+    keys.push(Object.freeze({ id, key }));
+  }
+  return keys;
+}
+
 // --- loaders ---------------------------------------------------------------
 
 /** Loads the API configuration (PS-01). Throws ConfigError naming variables, never values. */
@@ -459,9 +516,13 @@ export function loadApiConfig(env: Env = process.env, options: LoadOptions = {})
       warnings: Object.freeze(warnings),
     });
   }
+  // APP_ORIGIN and TWO_FACTOR_KEYS do not choose the mode, but full mode needs them.
+  const twoFactorText = value(env, "TWO_FACTOR_KEYS");
   if (missing.length > 0) {
     // Production needs all four; development and test need all or none.
     for (const name of missing) issues.push({ variable: name, problem: "missing" });
+    readAppOrigin(env, issues);
+    if (twoFactorText === undefined) issues.push({ variable: "TWO_FACTOR_KEYS", problem: "missing" });
     fail(issues);
   }
 
@@ -507,6 +568,16 @@ export function loadApiConfig(env: Env = process.env, options: LoadOptions = {})
     portalSecret = secret;
   }
 
+  const appOrigin = readAppOrigin(env, issues);
+  let twoFactorKeys: readonly TwoFactorKey[] = [];
+  if (twoFactorText === undefined) {
+    issues.push({ variable: "TWO_FACTOR_KEYS", problem: "missing" });
+  } else {
+    const parsed = parseTwoFactorKeys(twoFactorText, portalSecret, [privateText, publicText, privatePem, publicPem]);
+    if (typeof parsed === "string") issues.push({ variable: "TWO_FACTOR_KEYS", problem: parsed });
+    else twoFactorKeys = Object.freeze(parsed);
+  }
+
   if (issues.length > 0 || !databaseResult.ok) fail(issues);
 
   return Object.freeze({
@@ -520,6 +591,8 @@ export function loadApiConfig(env: Env = process.env, options: LoadOptions = {})
     database: databaseResult.settings,
     jwt: Object.freeze({ privateKeyPem: privatePem, publicKeyPem: publicPem }),
     portalSecret,
+    appOrigin,
+    twoFactorKeys,
   });
 }
 
@@ -554,6 +627,8 @@ export function loadWorkerConfig(env: Env = process.env, options: LoadOptions = 
     maxInfraReleases: parseWith(issues, "OUTBOX_MAX_INFRA_RELEASES", value(env, "OUTBOX_MAX_INFRA_RELEASES"), positiveIntSchema, problem, 20),
   };
 
+  const appOrigin = readAppOrigin(env, issues);
+
   if (issues.length > 0 || database === undefined) fail(issues);
   return Object.freeze({
     nodeEnv,
@@ -561,6 +636,7 @@ export function loadWorkerConfig(env: Env = process.env, options: LoadOptions = 
     warnings: Object.freeze(warnings),
     database,
     outbox: Object.freeze(outbox),
+    appOrigin,
   });
 }
 
@@ -630,8 +706,8 @@ export function loadMigrationConfig(
  * Every credential the API and the worker are configured from. Each process needs only what it
  * has already read into its configuration, so after the loader returns it holds none of them in
  * its environment: its own are consumed, the other role's are not its business.
- *  - the API consumes LEDGER_APP_DATABASE_URL, JWT_PRIVATE_KEY, JWT_PUBLIC_KEY, PORTAL_JWT_SECRET
- *    and has no use for LEDGER_WORKER_DATABASE_URL;
+ *  - the API consumes LEDGER_APP_DATABASE_URL, JWT_PRIVATE_KEY, JWT_PUBLIC_KEY, PORTAL_JWT_SECRET,
+ *    TWO_FACTOR_KEYS and has no use for LEDGER_WORKER_DATABASE_URL;
  *  - the worker consumes LEDGER_WORKER_DATABASE_URL and has no use for the other four.
  * The `_TEST` variants belong to the test-database guard and are credentials all the same.
  */
@@ -643,6 +719,7 @@ const RUNTIME_CREDENTIALS = [
   "JWT_PRIVATE_KEY",
   "JWT_PUBLIC_KEY",
   "PORTAL_JWT_SECRET",
+  "TWO_FACTOR_KEYS",
 ] as const;
 
 /**

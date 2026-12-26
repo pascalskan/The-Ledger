@@ -138,6 +138,7 @@ describe("both start-up sequences install them", () => {
       env: {
         NODE_ENV: "development",
         LEDGER_WORKER_DATABASE_URL: "postgresql://ledger_worker:pw-worker@127.0.0.1:55432/ledger_test",
+        APP_ORIGIN: "http://localhost:5000",
       },
       loadOptions,
       exit,

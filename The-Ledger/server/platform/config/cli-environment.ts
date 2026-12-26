@@ -6,6 +6,7 @@ import { loadScriptConfig, scrubOwnerVariables, type LoadOptions } from "./env";
 /** Everything a CLI process keeps: the script's own settings and what Node and the system need. */
 export const CLI_ENVIRONMENT_ALLOWLIST = [
   "LEDGER_APP_DATABASE_URL",
+  "LEDGER_TEST_SECOND_COMPANY",
   "NODE_ENV",
   "LOG_LEVEL",
   "PATH",

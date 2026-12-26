@@ -30,6 +30,8 @@ function config(keys = pem(), secret = randomBytes(48).toString("base64")): Full
       JWT_PRIVATE_KEY: keys.privateKey,
       JWT_PUBLIC_KEY: keys.publicKey,
       PORTAL_JWT_SECRET: secret,
+      APP_ORIGIN: "http://localhost:5000",
+      TWO_FACTOR_KEYS: `test:${Buffer.alloc(32, 9).toString("base64")}`,
     },
     { appDir: process.cwd() + "/does-not-exist" },
   );

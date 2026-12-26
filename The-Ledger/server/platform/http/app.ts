@@ -93,6 +93,8 @@ export function createApiApp({ config, logger, db, auth, modules, registries }: 
       logger,
       nodeEnv: config.nodeEnv,
       defaultLockTimeoutMs: config.apiLockTimeoutMs,
+      tokenKeys: auth.platform,
+      twoFactorKeys: config.twoFactorKeys,
     });
 
   // PA-02: one status cache per API process, shared by both surfaces.
