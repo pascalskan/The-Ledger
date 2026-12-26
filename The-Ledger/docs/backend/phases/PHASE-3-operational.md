@@ -1,6 +1,6 @@
 # PHASE 3 — OPERATIONAL MODULE
 
-Version: DRAFT v0.9.1 — archived people and current work (D-23; change log below)
+Version: DRAFT v0.9.2 — archived people and current work (D-23; change log below)
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-3-spec` (from `backend` @ 2e6a508)
@@ -15,6 +15,7 @@ Every choice the sources do not settle is a question in §12, numbered `OQ3-nn`.
 | 0.8.1 | Phase 2 v0.7.2: every reactivation needs the CEO's password and code (§9.1, G3-125 to 128) |
 | 0.9 | D-23: §4.12 (archived people, current work); `archived` on people in views; a limit on workers' shift records (§4.6, D-22); G3-130 to 136; the `managerUnavailable` filter for the CEO (§5.7); Track F obligation for the calendar |
 | 0.9.1 | Review round 1: a limit on hand entries (§4.6); the `429` as in Phase 4 §4.15; `managerUnavailable` includes `invited`; G3-131, 132, 134, 136 corrected, G3-137 |
+| 0.9.2 | Review round 2: the log line for a shift-limit refusal and what a used-up limit means (§4.6, OQ3-36); C3-17; the threat narrowed to shift records |
 
 ---
 
@@ -135,6 +136,7 @@ The obligations of Phase 0 §4.10 that apply to every phase apply here; §9.14 m
 | 4 | Wire the three ports, require them, and prove no placeholder remains (§4.9). **Part 3.3 is not for real work before this** |
 | 4 | Show the reviewer that a shift starts before its assignment (`startedAt` before `assignedAt`, §4.6) |
 | 4 | Submission limits (D-22) never count or refuse the timesheet made by `shiftEnded`: a refusal there would keep the shift open. Shift records are bounded here (§4.6) |
+| 4 | Warn reviewers before the shift limits of §4.6 are reached: 30 timesheets in 24 hours or 60 in 7 days of one person; 100 or 200 entered by one manager. Phase 3 only logs a refusal |
 | 4 | A reactivated worker can correct work rejected before they left, and work already decided does not come back as theirs to do (D-23) |
 | Track F | **Calendar screen (D-23).** Build it only from `/schedule` and `/workers/me/jobs`; fetch again after every sign-in and drop cached entries the answer no longer holds; show a `pending_closure` job as completed; show an `archived` person's name, marked, and never offer them in a picker; one entry per job; give the CEO's job and site lists the `managerUnavailable` filter. Test with the data of G3-134 |
 | 9 | **End of an archive** also waits for an open shift (D-19). Through a port, Operational takes the leaver's worker profile `FOR NO KEY UPDATE`, which a PM's close holds `FOR SHARE`, then reads `listOpenShifts(uow, { jobIds: [], workerIds })`. No new read is needed and none is built here |
@@ -202,6 +204,7 @@ Nothing here is settled silently. Each row names the recommendation's question.
 | C3-14 | WORKER_CLASSIFICATION_DOMAIN: classification is set by the CEO "at the time of worker account creation". Phase 2 creates accounts and knows no classification | Cannot be followed: the CEO creates the profile, with classification and rate, after the account. Until then the worker cannot be assigned, so no work is done unclassified |
 | C3-15 | SITE_DOMAIN says neither who may create a site nor that a PM's new site is assigned to them. **Both rules are this specification's own:** CEO or PM; a PM only for a client in their change scope (§4.3), and is then the assigned PM | OQ3-05 |
 | C3-16 | JOB_DOMAIN: a PM or the CEO cancels a `draft` or `scheduled` job. But a PM can reject a cost, cancel and acknowledge the loss alone. **This specification is narrower than the frozen domain:** a job with losses is cancelled by the CEO only | OQ3-35 |
+| C3-17 | TIMESHEET_DOMAIN: a shift captured offline is kept and completes on reconnection (Open Shifts; the timesheet queued with the shift end). The limit of §4.6 refuses a record for a while, and if the job closes or is cancelled first the offline shift is lost (OQ3-04). **The limit stands, on the owner's authority:** D-22 | 36 |
 
 ---
 
@@ -597,7 +600,7 @@ A refused record is never dropped by the server's doing: the answer is a fixed c
 
 A deactivated worker cannot upload `[Phase 2]`; they need a hand entry. After reactivation the records still queued on the phone upload under the rules above (same user id). After the archive has ended, only a hand entry.
 
-**Limits on new shift records** (D-22). A stolen session, a manager's too, must not flood a project.
+**Limits on new shift records** (D-22). A stolen session, a manager's too, must not flood a project **with shift records**. Jobs, sites and clients that a PM's session creates are not limited in this phase.
 
 | Counted | For each account | 24 hours | 7 days |
 |---|---|---|---|
@@ -605,6 +608,8 @@ A deactivated worker cannot upload `[Phase 2]`; they need a hand entry. After re
 | Hand entries (UC3-33), **every role, CEO included** | rows where they are `recorded_by` and not `worker_id` | 200 | 400 |
 
 Windows are rolling, by `start_received_at`. A limit applies only to a **new** `shift_id`, after all other checks, in a new statement after the locks; the acting user's row lock (`lockAndConfirm`, `NKU`) makes two requests of one account run in turn. A request is over if the rows in a window plus one exceed it: `429 SHIFT_LIMIT`, nothing written, with `Retry-After` in seconds, **until enough counted rows have left every exceeded window, at least 60**, and the same number in `details.retryAfterSeconds` (as Phase 4 §4.15). The phone keeps a refused record.
+
+**A refusal writes no row.** The module logs one structured `WARN` line with the account id and the window (24 hours or 7 days), **at most one a minute in each process**; refusals in between are not logged. Reviewers are warned earlier, by Phase 4 (§4.15), before a limit is reached: 30 timesheets a day or 60 a week of one person, 100 a day or 200 a week entered by one manager. Phase 3 stores no warning.
 
 Repeats and **ending or closing an open shift** (an end, a completed record on an open shift, a PM close) are never limited. A week offline at four shifts a day, and that day's own work, fit (32); a crew of 20 entered by hand for a whole week is 100.
 
@@ -1344,7 +1349,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-133 | Job, schedule, assignments, worker list and site with one archived and one active person; both pickers | Names kept; `archived` true and false; the archived one in no picker |
 | G3-134 | **Calendar.** A worker with: a `closed` job, a `cancelled` one, one closed while they were archived, a removed assignment, a removed and re-made one, an open job inside the window, an `active` one ending before it, one with dates including today declared `pending_closure` while they were archived. Seeded as §11.3 says. Archive, change, reactivate; `GET /workers/me/jobs` for today and for a window covering all dates; the CEO's `/schedule` for the same windows; `GET /workers/me/jobs/:jobId` on the excluded ones | Today: the open job inside and the re-made one, once each, and the completed one once with status `pending_closure`, not open work. Wide window: those and the earlier open one. Excluded ones `404`. On `/schedule`, `closed` and `cancelled` jobs are absent, and a still open job whose assignment was removed **is** listed, without the worker in its crew. The same before and after, but for what was changed meanwhile |
 | G3-135 | PM reactivated as worker | Jobs and sites still name them; management routes `403`; `listManagedJobIds` unchanged; CEO names another PM |
-| G3-136 | A worker's 51st new record in 24 hours and 101st in 7 days (earlier rows inserted as owner); a replay; ending an open shift; a PM's hand entry for that worker; two completed records at once at 49; notes of 2,001 characters; both windows full (100 rows: 50 five days old, 50 one hour old); a window that frees in a few seconds | `429 SHIFT_LIMIT`, `Retry-After`, S; `200`; succeeds; succeeds; one of the two; `400`; `Retry-After` and `details.retryAfterSeconds` are equal and about 48 hours, the later window, not 23; `60`. T: one record fewer |
+| G3-136 | A worker's 51st new record in 24 hours and 101st in 7 days (earlier rows inserted as owner); a replay; ending an open shift; a PM's hand entry for that worker; two completed records at once at 49; notes of 2,001 characters; two refusals within a minute, the log read; both windows full (100 rows: 50 five days old, 50 one hour old); a window that frees in a few seconds | `429 SHIFT_LIMIT`, `Retry-After`, S; `200`; succeeds; succeeds; one of the two; `400`; `Retry-After` and `details.retryAfterSeconds` are equal and about 48 hours, the later window, not 23; `60`; one `WARN` line with the account id and window. The hand entry succeeds although the worker is over the limit. T: one record fewer |
 | G3-137 | A PM, and a CEO: the 201st hand entry in 24 hours and the 401st in 7 days (earlier rows inserted as owner), spread over several workers; a repeat; a PM close and ending an open shift at the limit; two entries for two workers at once at 199; another PM's entry | `429 SHIFT_LIMIT` as G3-136, S; `200`; succeed; one of the two; succeeds. T: one row fewer |
 
 ### 9.13 Mutations that must turn a test red
@@ -1541,7 +1546,7 @@ Rows that list "every column", "every route" or "every type" grow with each gate
 | OQ3-30 | Ports to Phase 4 cannot be registered before it (§1.5) | §4.9: Phase 3 defines the contracts and passes placeholders that are true while no submission exists; Phase 4 wires the ports and its gate proves no placeholder remains | A provider in a stand-in Review Centre module |
 | OQ3-31 | One phase or parts | One phase, four parts (§1.4) | Split the roadmap phase |
 | OQ3-33 | Base-rate and classification audit types have no job, so `jobRequired: false`, which departs from Phase 0 §4.10 | Accept: nothing financial happens to any job | Narrow Phase 0's wording to financial events |
-| OQ3-36 | What limits a worker account in this phase? (D-22) | A worker: 50 new shift records in 24 hours, 100 in 7 days. Hand entries, by whoever types them: 200 and 400 (§4.6). Honest use fits; a refused record stays on the phone | Leave it to Phase 4, which sees them only as timesheets it must not refuse |
+| OQ3-36 | What limits a worker account in this phase? (D-22) | A worker: 50 new shift records in 24 hours, 100 in 7 days. Hand entries, by whoever types them: 200 and 400 (§4.6). Honest use fits; a refused record stays on the phone. **If a thief has used up a real worker's limit,** that worker cannot clock in through the app until the window passes (up to a day, or up to a week if the 7-day limit is used up). Their manager enters the hours by hand meanwhile: the worker's limit does not block that. A closed or cancelled job still refuses it | Leave it to Phase 4, which sees them only as timesheets it must not refuse |
 
 ### The owner's questions in plain words
 
