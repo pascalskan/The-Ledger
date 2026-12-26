@@ -14,6 +14,7 @@ import { createRuntimePool, type DbPool } from "../db/client";
 import { installDefaultRunner } from "../db/default-runner";
 import type { UnitOfWorkRunner } from "../db/unit-of-work";
 import { ConfigError } from "../errors/config-error";
+import { noProviderEmailTransport, type EmailTransport } from "../email/transport";
 import { createApiApp } from "../http/app";
 import { createLogger } from "../logging/logger";
 import { installCrashHandlers, type RegisterCrashHandlers } from "./crash-handlers";
@@ -37,6 +38,8 @@ import type { ModuleRegistration } from "../registry/types";
 
 export interface StartApiOptions {
   readonly modules: readonly ModuleRegistration[];
+  /** Default: no provider, so `deps.email.isConfigured()` is false. Tests inject their own. */
+  readonly emailTransport?: EmailTransport;
   /** Default: the real process environment (read inside config/). */
   readonly env?: Env;
   readonly loadOptions?: LoadOptions;
@@ -112,6 +115,8 @@ export async function startApi(options: StartApiOptions): Promise<RunningApi | u
         defaultLockTimeoutMs: config.apiLockTimeoutMs,
         tokenKeys: auth.platform,
         twoFactorKeys: config.twoFactorKeys,
+        appOrigin: config.appOrigin,
+        emailTransport: options.emailTransport ?? noProviderEmailTransport,
       });
       // The process's single runner install, carrying the registry's catalogues.
       (options.installRunner ?? installDefaultRunner)(registries.runner);

@@ -36,6 +36,8 @@ function build(given: readonly ModuleRegistration[], process: ProcessKind = "api
 const capabilityInputs = {
   tokenKeys: { privateKey: {} as CryptoKey },
   twoFactorKeys: [{ id: "k1", key: new Uint8Array(32) }],
+  appOrigin: "http://localhost:5000",
+  emailTransport: { send: async () => undefined },
 };
 
 const router = () => Router();
@@ -655,6 +657,16 @@ describe("capability declarations", () => {
     expect(() => build([identity], "script")).not.toThrow();
   });
 
+  it.each(["api", "worker"] as const)("%s: email without its origin and transport stops start-up", (process) => {
+    const identity: ModuleRegistration = { name: "identity", capabilities: ["email"] };
+    const { appOrigin, emailTransport } = capabilityInputs;
+    expectRegistryError(() => build([identity], process), 'capability "email"');
+    expectRegistryError(() => build([identity], process, { appOrigin }), 'capability "email"');
+    expectRegistryError(() => build([identity], process, { emailTransport }), 'capability "email"');
+    expect(() => build([identity], process, { appOrigin, emailTransport })).not.toThrow();
+    expect(() => build([identity], "script")).not.toThrow();
+  });
+
   it.each(["api", "worker"] as const)("%s: deps.auth exists only in the API, only for a module that declares it", (process) => {
     const seen = new Map<string, Record<string, unknown>>();
     const record = (name: string) => (deps: object) => void seen.set(name, { ...deps });
@@ -664,7 +676,9 @@ describe("capability declarations", () => {
       apiRouters: { [`/__${name}`]: (deps) => (record(name)(deps), router()) },
       subscribers: (deps) => (record(name)(deps), []),
     });
-    build([observed("identity", { capabilities: ["auth"] }), observed("beta", {})], process, capabilityInputs);
+    build([observed("identity", { capabilities: ["auth", "email"] }), observed("beta", {})], process, capabilityInputs);
+    expect("email" in seen.get("identity")!).toBe(true);
+    expect("email" in seen.get("beta")!).toBe(false);
     expect("auth" in seen.get("identity")!).toBe(process === "api");
     expect("auth" in seen.get("beta")!).toBe(false);
     if (process === "api") {

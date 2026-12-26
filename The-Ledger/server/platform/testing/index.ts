@@ -161,3 +161,6 @@ export function createTestPools(
     },
   };
 }
+
+// What a test needs to stand in for the e-mail service (Phase 0 §4.11.3).
+export { EmailRefused, noProviderEmailTransport, type EmailTransport, type OutgoingEmail } from "../email/transport";
