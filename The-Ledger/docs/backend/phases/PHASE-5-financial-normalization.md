@@ -1,6 +1,6 @@
 # PHASE 5 — FINANCIAL NORMALIZATION MODULE
 
-Version: DRAFT v0.7.1 — follows the owner's D-19 and D-20 and Phase 2 v0.7.2
+Version: DRAFT v0.7.2 — follows the owner's D-19 and D-20 and Phase 2 v0.7.2
 Status: **DRAFT.** The three review rounds are done. Nothing is approved: the owner's questions (§12) are open.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-5-spec` (from `backend` @ 59cdb7e)
@@ -14,6 +14,7 @@ Every choice the sources do not settle is a question in §12, numbered `OQ5-nn`.
 | 0.6.1 | Three review rounds applied; password re-entry as a port |
 | 0.7 | D-19 and D-20: an export asks for password and code (port `identity.ceoReentry`); leavers in lists and files; `hasUnexportedHours` for Phase 9; gate seams for two-step sign-in |
 | 0.7.1 | Phase 2 v0.7.2: the `reentry` count, `RECOVERY_WAIT`, `CODE_REQUIRED` for a changed enrolment |
+| 0.7.2 | `provideCeoReentry` is off by default |
 
 **Depends on unapproved specifications.** Phase 2 (draft v0.7.2), Phase 3 (draft v0.8), Phase 4 (draft v0.8) and Phase 4a (draft v0.7). What rests on an open answer is marked `[OQ3-nn]`, `[OQ4-nn]` or `[OQ4a-nn]` (§1.6).
 
@@ -629,7 +630,7 @@ The platform's wrapper refuses every caller but a human CEO without causation. F
 
 **Processes.** The binding is built in the API and the worker, so it must build without `deps.auth` and `TWO_FACTOR_KEYS`, which the worker has not got; its methods are never reached there, since `ports.get` refuses a human-only port in the worker and Financial asks for this one only when building its router. It satisfies the worker's start-up check of required ports. Scripts build no binding and check no wiring. The binding and Identity's router come from one `createIdentityModule` instance, so they share its one password queue and its `clock`.
 
-**Apps without Financial.** A provided port that nobody requires stops start-up. So `createIdentityModule` takes `provideCeoReentry` (default `true`), and an app that registers Identity without Financial passes `false` (§11.2).
+**The option.** `createIdentityModule` takes `provideCeoReentry`, **off by default**, as Identity's other such options are: a provided port that nobody requires stops start-up. The real registry passes `true` from part 5.5, in the commit that adds Financial's requirement.
 
 UC5-07 therefore runs a short unit (`lockAndConfirm`; a repeat of this `exportId` is answered at once, **with no password or code**; else `prepare`), then `compare` with no unit open, then the writing unit (`lockAndConfirm`, the locks, `confirm`, the repeat check again, the write).
 
@@ -844,7 +845,7 @@ Every type is registered to `financial_normalization` and written in the unit of
 
 Tests live in `server/tests/gate/phase-5-financial/`. `backend-test-engineer` writes them from this document, not from the implementation. Phase 3 §9.1 applies with its refusal words: **T** (a twin differing in one fact succeeds), exact status and code, **S** (rows, audit and events unchanged), **C** (SQLSTATE and constraint name), **G** (`42501` as the named role), **L** (hold the request after the earlier check, change the fact). Every refusal implies **S** and **T**. The gate includes every earlier phase.
 
-**Seams.** The app registers the real tenant, identity, Operational, Review Centre, Inventory and Financial modules, with `consumeUsage`; the **real** outbox worker delivers as `ledger_worker`. Test files import a module's `index.ts` only. Records are made through the real approve routes unless a row says otherwise. An export sends the current `entryCount` and `grossValue`, the CEO's right password and the code for the test clock's step, unless a row says otherwise. Every app with the real Identity module has a test `TWO_FACTOR_KEYS` and an injected `clock`, and signs in with Phase 2's helpers (`signInAs`, both steps; its §9.1). A code is accepted once, so a CEO's next code action first advances the clock a step.
+**Seams.** The app registers the real tenant, identity, Operational, Review Centre, Inventory and Financial modules, with `consumeUsage`; the **real** outbox worker delivers as `ledger_worker`. Test files import a module's `index.ts` only. Records are made through the real approve routes unless a row says otherwise. An export sends the current `entryCount` and `grossValue`, the CEO's right password and the code for the test clock's step, unless a row says otherwise. Every app with the real Identity module has a test `TWO_FACTOR_KEYS` and an injected `clock`, passes `provideCeoReentry: true`, and signs in with Phase 2's helpers (`signInAs`, both steps; its §9.1). A code is accepted once, so a CEO's next code action first advances the clock a step.
 
 **The seeding helper** (one, shared with Phase 4a's tests, §11.2). As the owner, **in one transaction**: a submission with its content rows, its approval, then header and kind rows that match it; for a correction, a request, its approval and the correction record. It takes `decided_at`, which the records' `approved_at` copy, so that rows can be old. The triggers stop the owner too, so there is no other way.
 
@@ -940,7 +941,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | G5-63 | **L:** the same for export (after `compare`) and for download | `403`; no export; no audit entry, no byte of file |
 | G5-64 | In order, each with a new `exportId` unless it says otherwise (§4.15): (a) export with no password; (b) no code; (c) a wrong password with a good code, five times, then C1 signs in; (d) the right one while blocked; (e) after `identity clear-block` (Phase 2 UC2-18, used as in its G2-57), a recovery code, then a wrong code; (f) the owner changes the hash, and then the authenticator's `confirmed_at`, between `compare` and the unit; then, as the owner, `changes_held_until` in the future, the right password and a good code, and, once it is set in the past, the same code; (g) a stale total with a good code, then the right total with the same code; (h) a fresh code; (i) resend (h) with neither; (j) approve a correction and download with neither; (k) wrong codes until five are counted, then a good one; (l) five failed sign-ins on C2's address, then C2 exports. Then search logs, events, audit and rows for a marker password and the codes sent | (a) `403 PASSWORD_REQUIRED`; (b) `403 CODE_REQUIRED`; (c) `403 PASSWORD_INCORRECT` each, counted on C1's `reentry` count and not on `sign_in`, the code not spent; C1 signs in; (d) `429 TOO_MANY_ATTEMPTS`; (e) `403 CODE_INCORRECT`; (f) `403 PASSWORD_INCORRECT`, `403 CODE_REQUIRED`, `403 RECOVERY_WAIT`, then `201`; (g) `409 RECORD_CHANGED`, then `403 CODE_INCORRECT`; (h) `201`; (i) `200`; (j) both succeed; (k) `429 TWO_FACTOR_LOCKED`; (l) `201`. No marker or code anywhere |
 | G5-66 | From a test module that requires the port too, call `prepare` and `confirm` as a PM and as a CEO with causation; start the real worker registry | `HumanActorRequiredError`, the unit cannot commit and no attempt is counted; the worker starts |
-| G5-67 | Start with Financial and `provideCeoReentry: false`; scan importers of the token | Start-up refuses, naming `identity.ceoReentry`; outside `identity`, only `financial_normalization` |
+| G5-67 | Start with Financial and the option unset; scan importers of the token | Start-up refuses, naming `identity.ceoReentry`; outside `identity`, only `financial_normalization` |
 
 ### 9.7 Mutations that must turn a test red
 
@@ -1025,7 +1026,7 @@ The frontend does not change in this phase (D-13). Track F meets these.
 | P | `backend-platform-engineer` | `phase-5-platform` | `drizzle.config.ts` (add `financial` to `schemaFilter`) |
 | T0 | `backend-test-engineer` | `phase-5-gate-prep-0` | Earlier phases' tests under `server/tests/**` |
 | G1 to G5 | `backend-test-engineer` | `phase-5-gate-1` … `-5` | `server/tests/**` |
-| M1, M3, M5 | `backend-module-engineer` | `phase-5-financial-1`, `-3`, `-5` | `server/modules/financial_normalization/**` and its migrations; M1 and M5 also `server/modules/identity/**`, for the option and the port of §4.15 |
+| M1, M3, M5 | `backend-module-engineer` | `phase-5-financial-1`, `-3`, `-5` | `server/modules/financial_normalization/**` and its migrations; M1 and M5 also `server/modules/identity/**`, for the option and the port of §4.15; M5 also `server/modules/registry.ts` |
 | M2 | `backend-module-engineer` | `phase-5-financial-2` | The same; `server/modules/review_centre/**`; `server/modules/registry.ts`. The two keys into `inventory` are custom SQL in its own migration (§3.1) |
 | M4 | `backend-module-engineer` | `phase-5-financial-4` | `financial_normalization/**`; `inventory/**` and one new migration, as 4a §11.4 |
 
@@ -1044,7 +1045,6 @@ Each row is changed by the named job **before** the commit that would break it, 
 | Phase 4a: G4a-49 and any app with a Review Centre and **no** effects provider | The same: the refusal must still name only what the row is about | The same option | T0 |
 | Lists of every module's audit or event types (Phases 3 to 4a) | New types | Narrow to the own module | T0 |
 | Phase 2: any test that pins Identity's `index.ts` exports or provided ports (found by search) | Part 5.5 adds the token and its binding | "At least" | T0 |
-| Every app that registers the real Identity module without Financial (gates of Phases 2 to 4a) | From M5 Identity provides a port nobody requires: start-up refuses | Pass `provideCeoReentry: false` | T0 |
 | **Phase 3 and earlier:** `migrate.db.test.ts` | `financial` must be declared | P, first | P |
 | G1-76 | Each new table needs the single-column `company_id` key | Custom SQL in the commit that creates it | M1 |
 | Earlier `TRUNCATE` rows on tables `financial` references (jobs, users, submissions, items, locations, assets) | Those are referenced already, so their answers should not change | T0 confirms | T0 |
@@ -1059,7 +1059,7 @@ Apps that bind a fake effects port need no change: they keep `true`. M2 turns th
 | Step | Commit | Contents | Why it stays green |
 |---|---|---|---|
 | 0 | P `platform: declare the financial schema` | Job P | A declared, empty schema is allowed |
-| **5.1** | M1a `financial: domain and access policy` | §4.1 to 4.3, 4.6, 4.7 as pure code, unit tests; `createIdentityModule` accepts `provideCeoReentry`, with no effect yet | New folder; an option nothing reads |
+| **5.1** | M1a `financial: domain and access policy` | §4.1 to 4.3, 4.6, 4.7 as pure code, unit tests; `createIdentityModule` accepts `provideCeoReentry` (off by default), with no effect yet | New folder; an option nothing reads |
 | | M1b `financial: tables` | T5-1 to 11, grants, triggers, company keys | Not registered |
 | | G1 | §9.2 | |
 | | T0 | §11.2 | A seeded record and the option work before and after |
@@ -1071,7 +1071,7 @@ Apps that bind a fake effects port need no change: they keep `true`. M2 turns th
 | | M4b `inventory: stock corrections` | 4a §4.16: migration, subscriber, `findUnappliedUsage` | Its types exist |
 | | M4c `financial: corrections` | UC5-04 to 06, Q5-04, 05, the correction part of Q5-09 | Every event has its subscriber from the first one |
 | | G4 | §9.5, with G4a-73 to 78 | |
-| **5.5** | M5 `financial: payroll` | **One commit:** the token, its binding under the option, the requirer, UC5-07, 08, Q5-06 to 08, `payroll_record_correction_required` | A provided port and its requirer arrive together |
+| **5.5** | M5 `financial: payroll` | **One commit:** the token, its binding under the option, `true` in the real registry, the requirer, UC5-07, 08, Q5-06 to 08, `payroll_record_correction_required` | A provided port and its requirer arrive together |
 | | G5 | §9.6 and the final column, route and type lists | |
 
 **Merge order:** P → M1 → G1 → T0 → M2 → G2 → M3 → G3 → M4 → G4 → M5 → G5 → phase gate and reviews. Nothing is pushed or merged without the PM. **5.2 to 5.4 should reach real use together** (§1.4).
