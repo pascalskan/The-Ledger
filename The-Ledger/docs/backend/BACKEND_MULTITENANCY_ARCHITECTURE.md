@@ -72,7 +72,7 @@ Track O of the roadmap builds these as scripts and checklists. What each one mus
 | **Set up** | Create the database and its four roles; make new secrets; set the settings; run the migrations; provision the company and its first CEO; run the start-up checks; add the instance to the operator's list; take a first backup and restore it once |
 | **Update** | Back up; migrate; deploy the released version; run the start-up checks; record the version. One company first, then the rest. A failed update stops the round, and the company is put back from the backup |
 | **Back up** | Scheduled, encrypted, kept somewhere else, and deleted after a stated time. The two-factor key and the signing keys are backed up **apart from the database**: a stolen backup must not contain the key that opens it, and a database without its key cannot check a code |
-| **Restore** | Rehearsed on a schedule, not only written down. After every restore, finished archives and erasures are applied again (D-19), and every session is ended |
+| **Restore** | Rehearsed on a schedule, not only written down. After every restore, and before anyone can sign in: every session is ended; everything done since the backup that took access away is applied again (archives, role changes, password and two-factor resets); and finished archives and erasures are applied again (D-19). So a record of those acts must exist outside the database |
 | **Close** | Terminate the company; a last backup if it is owed one; remove the database, the files and the secrets; mark the instance closed on the operator's list |
 
 The operator's list holds, per instance: company name, web address, version, last backup and last tested restore. It holds no staff details and no secrets.
@@ -104,10 +104,10 @@ Tenants are provisioned through the Tenant Module:
    → Refused if the instance already holds a company, whatever its status (D-18)
    → Creates tenant.companies record (status: active)
    → Creates tenant.configurations record (default configuration)
+   → Creates the first CEO (identity.users, role = ceo) through the Identity Module, in the same transaction
    → Publishes TenantProvisioned event
-2. Identity Module consumes TenantProvisioned event
-   → Creates initial CEO user (identity.users, role = ceo)
-3. CEO receives onboarding email with credentials
+2. The worker process sends the CEO a link (no password is ever sent)
+3. CEO sets a password and an authenticator app
 4. CEO logs in (Tenant Module validates tenant is active; Identity Module issues JWT)
 5. CEO configures the company via TenantModule.updateTenantConfiguration()
 ```
