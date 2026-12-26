@@ -1,7 +1,7 @@
 # THE LEDGER — PHASE 0 SPECIFICATION — INFRASTRUCTURE FOUNDATION
 
-Version: 0.8 — **the Phase 2 amendment: what the platform gains for Identity (§4.11; change-log row 27).** Previous, 0.7.3: **the role check covers every application object; text brought into line with the merged code (change-log row 26).** Previous, 0.7.2: **alignment with approved Phase 1 behaviour, no new decision (change-log row 25).** 0.7.1: **one rule corrected (change-log row 24): the PS-18 infrastructure rule now states what the code does; text corrected to match the code; code unchanged. The owner approved v0.7 on November 28, 2026; the owner confirmed the v0.7.1 correction on December 12, 2026.** History: v0.6 added the Replit hosting amendment (§2.5); v0.7 describes the platform as built (change log below). Where code is the authority on a detail, the file is cited.
-Status: **v0.8 APPROVED by the owner, December 26, 2026**, with `PHASE-2-identity.md` v0.7.3. Earlier versions: **v0.7.1 CONFIRMED by the owner, December 12, 2026.** **v0.6 APPROVED by the owner, October 21, 2026. v0.7 (this amendment): as built, **APPROVED by the owner, November 28, 2026**; PM review rounds 1–3 and the PM check against the merged code applied. The platform fix job `phase-0-fix-3` is merged into `backend` (cdce25e) together with the gate update `phase-0-gate-fix-1` (12cd298); this specification describes the merged behaviour (the bound on infrastructure releases, the `VITEST` refusal in production, the labelled-role cleanup). The full suite on `backend` passes (unit 677, db 213 and 1 skipped, gate 434), and G0-01's `VITEST` step passed: both bundles exit 1 naming `VITEST`.**
+Version: 0.9 — **`deps.email` also sends a worker's sign-in code and says whether a failed message was refused (§4.11.3; D-22; change-log row 31); password work moves to threads, `deps.auth.passwords` (row 32); review round 3 of that (row 33).** Previous, 0.8: **the Phase 2 amendment: what the platform gains for Identity (§4.11; change-log row 27).** Previous, 0.7.3: **the role check covers every application object; text brought into line with the merged code (change-log row 26).** Previous, 0.7.2: **alignment with approved Phase 1 behaviour, no new decision (change-log row 25).** 0.7.1: **one rule corrected (change-log row 24): the PS-18 infrastructure rule now states what the code does; text corrected to match the code; code unchanged. The owner approved v0.7 on November 28, 2026; the owner confirmed the v0.7.1 correction on December 12, 2026.** History: v0.6 added the Replit hosting amendment (§2.5); v0.7 describes the platform as built (change log below). Where code is the authority on a detail, the file is cited.
+Status: **v0.8 APPROVED by the owner, December 26, 2026**, with `PHASE-2-identity.md` v0.7.3. v0.9 carries the owner's addition D-22. Earlier versions: **v0.7.1 CONFIRMED by the owner, December 12, 2026.** **v0.6 APPROVED by the owner, October 21, 2026. v0.7 (this amendment): as built, **APPROVED by the owner, November 28, 2026**; PM review rounds 1–3 and the PM check against the merged code applied. The platform fix job `phase-0-fix-3` is merged into `backend` (cdce25e) together with the gate update `phase-0-gate-fix-1` (12cd298); this specification describes the merged behaviour (the bound on infrastructure releases, the `VITEST` refusal in production, the labelled-role cleanup). The full suite on `backend` passes (unit 677, db 213 and 1 skipped, gate 434), and G0-01's `VITEST` step passed: both bundles exit 1 naming `VITEST`.**
 Date: October 20, 2026 (revised October 21, 2026; v0.7 revised November 28, 2026)
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-0-spec` (v0.1–v0.5, merged into `backend` @ 5768030); `agent/backend-architect/phase-0-replit` (v0.6, merged); `agent/backend-architect/phase-0-amend-1` (v0.7, from `backend` @ 9b9600d); `agent/backend-architect/phase-0-amend-2` (v0.7.2); `agent/backend-architect/phase-0-amend-role-check` (v0.7.3, from `backend` @ bad707b); `agent/backend-architect/phase-2-amendments` (v0.8 draft, from `backend` @ 2e6a508)
@@ -71,10 +71,13 @@ Source of every row: the merge-log entries named above. "Code" cites the file th
 | 24 | **v0.7.1 erratum (PM): the infrastructure rule stated as the code applies it; text corrected to match the code; code unchanged.** Release without counting only if the failure is connection-class (`isInfrastructureError`) and not thrown by the subscriber's own code; every other failure, including non-connection driver errors such as `42501` and `57014`, counts | The approved v0.7 text was looser than the code; this makes the specification match what runs. | PS-18, version line | `events/outbox-worker.ts` |
 | 25 | **v0.7.2: alignment with approved Phase 1 behaviour (v0.7, PA-02, PA-03, PA-05, PA-07), as merged by job A; no new decision.** `SERVICE_BUSY`, `TENANT_SUSPENDED` and `TENANT_TERMINATED` join the platform error codes; `API_LOCK_TIMEOUT_MS` and `TENANT_STATUS_CACHE_MS` join the variable table. PS-07, §4.7, §4.4 and PS-10 are reworded to match | The platform tables list what the merged platform returns and reads. | §4.4, §4.6, §4.7, PS-07, PS-10, §6.3, version line | `errors/error-handler.ts`, `tenant-status/tenant-status-check.ts`, `config/env.ts` |
 | 26 | The runtime role self-check refuses a role that owns, itself or through a role it belongs to, any schema, relation, function, type or domain outside the system schemas, not only the `audit` and `intelligence` schemas | An owner can drop the protections on its own objects or grant itself rights on them | §3.5, §4.10, §9 (run-time estimate) | `db/client.ts` (`ROLE_CHECK_SQL`) |
-| 27 | **v0.8 DRAFT, unmerged until the owner approves Phase 2.** The platform additions of Phase 2 §1.5 (PA2-01 to PA2-06, PA2-08, PA2-09), written against the merged code: the `sid` claim; `APP_ORIGIN`; `capabilities` with `deps.auth` and `deps.email`; the unit with no company; the `platform.userAuthority` port; the status port's version; the cookie and `Origin` rules; the script additions; and the gate changes. New §4.11 holds them; §4.3, §4.6, §4.8, PS-10, PS-16, §6.2 and G0-32 point to it. Owner questions are marked OQ2-nn (Phase 2 §12). PM review round 1 applied: the declared `origin` of a public route and the platform's cookie functions; the name `platform.userAuthority` for PS-10's system context; a refusal by `lockAndConfirm` poisons the unit; a rule on row locks (§4.10). Review round 2 applied: the end of `deps.auth`'s contexts; the protections of the unit with no company; PS-10 failing closed; an unsettled `lockAndConfirm`; `/auth` itself; the exact form of `APP_ORIGIN`; clearing the cookie. | Phase 2 §1.5 | §4.11 | — (specification only) Review round 3: an unsettled `lockAndConfirm` is judged when the work settles; the helper for standard input; wording. |
+| 27 | **v0.8.** The platform additions of Phase 2 §1.5 (PA2-01 to PA2-06, PA2-08, PA2-09), written against the merged code: the `sid` claim; `APP_ORIGIN`; `capabilities` with `deps.auth` and `deps.email`; the unit with no company; the `platform.userAuthority` port; the status port's version; the cookie and `Origin` rules; the script additions; and the gate changes. New §4.11 holds them; §4.3, §4.6, §4.8, PS-10, PS-16, §6.2 and G0-32 point to it. Owner questions are marked OQ2-nn (Phase 2 §12). PM review round 1 applied: the declared `origin` of a public route and the platform's cookie functions; the name `platform.userAuthority` for PS-10's system context; a refusal by `lockAndConfirm` poisons the unit; a rule on row locks (§4.10). Review round 2 applied: the end of `deps.auth`'s contexts; the protections of the unit with no company; PS-10 failing closed; an unsettled `lockAndConfirm`; `/auth` itself; the exact form of `APP_ORIGIN`; clearing the cookie. | Phase 2 §1.5 | §4.11 | — (specification only) Review round 3: an unsettled `lockAndConfirm` is judged when the work settles; the helper for standard input; wording. |
 | 28 | **With Phase 2 v0.7.** `TWO_FACTOR_KEYS` and the encrypting box in `deps.auth` (§4.11.8); optional port requirements (§4.11.9); `LEDGER_TEST_SECOND_COMPANY` on the command line's allowlist (§4.11.6); `bcryptjs` at the version D-21 fixes | D-18, D-20, D-21; Phase 2 §1.5 | §4.6, §4.11 | — |
 | 29 | **With Phase 2 v0.7.1.** `find` serves required tokens too; a provider of an optional-only token is allowed; the handler gets the session id; `bcryptjs` ships its own types | Phase 2 review round 1 | §4.11.5, §4.11.9 | — |
 | 30 | **With Phase 2 v0.7.3.** Commit P3 is split into P3a, P3b and P3c | Phase 2 review round 3 | §4.11 | — |
+| 31 | **For D-22 (`PHASE-2-identity.md` v0.8.1 §4.15):** a fourth e-mail kind, `sign_in_code`, with a fixed text and a 10-second limit; `EmailDeliveryError` says whether the message was refused; `deps.auth` gains `runForSend`; `login/code/resend` requires `Origin`. P2 defines the types, P3a builds `runForSend`, P3b the e-mail | D-22 | §4.11.3, §4.11.4 | P2, P3a, P3b |
+| 32 | **Password work in threads (the PM's ruling on OQ2-31):** `deps.auth.passwords`, the queue in the platform, `password-worker.cjs` and its bundle entry, `PASSWORD_THREADS` | `bcryptjs` on the main thread held the whole API about 100 ms at a time, and 8 waiting could not meet 3 s | §4.11.3 | P3d |
+| 33 | `passwords.withTurn` replaces `reserve`, so a turn cannot leak; a gone client leaves the queue; no shutdown hook; places sized on 8 s; `PASSWORD_THREADS` in §5 | Phase 2 v0.8.3 review | §4.11.3, §5 | P3d |
 
 ---
 
@@ -779,7 +782,7 @@ Source: BACKEND_AUTH_ARCHITECTURE.md, Access Token Claims, Portal Token Claims, 
 | `email` | string | — |
 | `iat`, `exp` | set by `jose` | set by `jose` |
 
-The platform token also gains a session id claim, `sid`. *(v0.8 draft, Phase 2: §4.11.1.)*
+The platform token also gains a session id claim, `sid`. *(v0.8, Phase 2: §4.11.1.)*
 
 The algorithms follow the two sources as written: D-14 gives ES256 keys to the platform token and "a separate key" to the portal token, and the environment variable list names that key `PORTAL_JWT_SECRET`, a shared secret. The owner approved HS256 with `PORTAL_JWT_SECRET` for the portal token (OQ-02).
 
@@ -963,8 +966,9 @@ Source: BACKEND_INFRASTRUCTURE_ARCHITECTURE.md, Application Configuration and Re
 | `PORTAL_JWT_SECRET` | backend variable | — | base64 or base64url text decoding to at least 32 bytes. It is refused if it equals, or is contained in, `JWT_PRIVATE_KEY` or `JWT_PUBLIC_KEY` (a pasted key is not a secret) |
 | `LEDGER_WORKER_DATABASE_URL` | — | required | PostgreSQL URL for the `ledger_worker` role. It must be complete (RP-03) |
 | `OUTBOX_*` (five, §4.5), and `OUTBOX_MAX_INFRA_RELEASES` | — | optional | positive integers, defaults as listed; `OUTBOX_MAX_INFRA_RELEASES` defaults to 20 (consecutive infrastructure releases of one event before a failure counts normally, PS-18) |
-| `APP_ORIGIN` | required in full mode | required | the web application's origin. *(v0.8 draft, Phase 2: §4.11.2.)* |
-| `TWO_FACTOR_KEYS` | required in full mode | — | *(v0.8 draft, Phase 2: §4.11.8.)* |
+| `APP_ORIGIN` | required in full mode | required | the web application's origin. *(v0.8, Phase 2: §4.11.2.)* |
+| `TWO_FACTOR_KEYS` | required in full mode | — | *(v0.8, Phase 2: §4.11.8.)* |
+| `PASSWORD_THREADS` | optional | — | integer 1 to 4; the number of password threads (§4.11.3) |
 
 Used outside the two processes:
 
@@ -1177,7 +1181,7 @@ interface PublicRoute {                           // R2-04: public routes are de
   method: Method;
   path: string;                                   // exact, e.g. '/auth/login'; inside one of the module's namespaces
   handler: (deps: ModuleDeps) => RequestHandler;
-  origin?: 'required' | 'same_if_sent';             // v0.8 draft: §4.11.4; must be declared at or under /api/v1/auth
+  origin?: 'required' | 'same_if_sent';             // v0.8: §4.11.4; must be declared at or under /api/v1/auth
 }
 interface ModuleRegistration {
   name: string;                                   // the module's schema name, e.g. 'review_centre'
@@ -1212,7 +1216,7 @@ The platform mounts each router only at its own namespace. A module's router-lev
 - `ports` (`Ports.get`, PS-16);
 - `nodeEnv`.
 
-It carries **no** connection string, pool, database handle, key or secret, and no other configuration value. A later phase that needs a non-secret setting adds it here by name in its specification. Phase 2 adds two members that only a module allowed to declare them receives. *(v0.8 draft, Phase 2: §4.11.3.)*
+It carries **no** connection string, pool, database handle, key or secret, and no other configuration value. A later phase that needs a non-secret setting adds it here by name in its specification. Phase 2 adds two members that only a module allowed to declare them receives. *(v0.8, Phase 2: §4.11.3.)*
 
 `contextOf(req)` reads the execution context from a per-request store, a platform-private `WeakMap` keyed by the request object, filled by PS-10/PS-11. It throws `MissingRequestContextError` (a 500 programming error) on any request that has no authenticated context, for example inside a public route. The request's `AsyncLocalStorage` scope is entered only with `run()`, never `enterWith()`, so a context can never leak into later, unrelated async work. `contextOf` does not depend on that storage.
 
@@ -1330,6 +1334,7 @@ Some of what Phase 0 guarantees holds only if later specifications respect it. E
 | Phase 9 | **Deployment checklist:** `VITEST` is not set in any deployment's environment (the loaders refuse it in production, §4.6; the checklist confirms it); G0-01's `VITEST=1` step is run at the gate | §4.6 |
 | Phase 9, and before deploying to Replit | **Deployment check: no runtime role owns anything** (§3.5). Run `SELECT r.rolname, d.datname, s.classid::regclass, count(*) FROM pg_shdepend s JOIN pg_roles r ON r.oid = s.refobjid LEFT JOIN pg_database d ON d.oid = s.dbid WHERE s.refclassid = 'pg_authid'::regclass AND s.deptype = 'o' AND r.rolname IN ('ledger_app','ledger_worker','ledger_runtime') GROUP BY 1,2,3;` No rows is good | §3.5 |
 | Phase 9 | `idle_in_transaction_session_timeout` and `statement_timeout` for `ledger_worker` (and reviewed for `ledger_app`) | PS-18 |
+| Phase 9 | Graceful shutdown ends the password threads and answers waiting callers | §4.11.3 |
 | Phase 9 | Row Level Security on every tenant table, with `FORCE ROW LEVEL SECURITY`, reading `app.company_id` | §4.2 |
 | Phase 9 | HSTS; a Content Security Policy for the frontend; rate limits (D-10); signing-key rotation with `kid` | §6.2, §4.3 |
 | Phase 9 | Requeue and archival tooling that follows the §4.5 rules (OQ-10) | §4.5 (R2-17) |
@@ -1338,9 +1343,9 @@ Some of what Phase 0 guarantees holds only if later specifications respect it. E
 | Phase 9 | If client address or protocol is needed (rate limiting), set `trust proxy` to Replit's single proxy hop, never `true` | §4.7 (RP-07) |
 | Phase 9 | The frontend CSP allows Replit's webview origin in development, or applies in production only | §6.2 (RP-07) |
 
-### 4.11 Phase 2 additions (DRAFT: not approved, unmerged until the owner approves Phase 2)
+### 4.11 Phase 2 additions
 
-Source: `PHASE-2-identity.md` (draft) §1.5, §4, §5, §6 (its additions PA2-01 to PA2-11). Phase 2 §11 gives the order of the commits (P1 to P6, H1); this section says what the platform does. Nothing here is in the merged code. Member names that neither document gives are the platform engineer's to choose. Text that depends on an owner question carries its number.
+Source: `PHASE-2-identity.md` §1.5, §4, §5, §6 (its additions PA2-01 to PA2-11). Phase 2 §11 gives the order of the commits (P1 to P6, H1); this section says what the platform does. None of it was in the merged code when it was written. Member names that neither document gives are the platform engineer's to choose. Text that depends on an owner question carries its number.
 
 #### 4.11.1 The `sid` claim
 
@@ -1381,9 +1386,11 @@ Two checks run in all three, because they read only the registration: the allowl
 | `deps.auth` | built | absent | absent |
 | `deps.email` | built | built | absent |
 
-**`deps.auth`** does five things and nothing else: (a) runs a unit with no company; (b) creates a context for a company id, as a system actor; (c) creates a context for a user whose password or token the module has just verified; (d) signs a platform access token; (e) encrypts and decrypts two-factor secrets (§4.11.8), without ever giving the module the key. A context from (b) or (c) is genuine but is **not** a script-runtime context (`isScriptRuntimeContext` is false), and dies as §4.1 requires.
+**`deps.auth`** does seven things and nothing else: (a) runs a unit with no company; (b) creates a context for a company id, as a system actor; (c) creates a context for a user whose password or token the module has just verified; (d) signs a platform access token; (e) encrypts and decrypts two-factor secrets (§4.11.8), without ever giving the module the key; (f) `runForSend`, below; (g) `passwords`, below (commit P3d). A context from (b) or (c) is genuine but is **not** a script-runtime context (`isScriptRuntimeContext` is false), and dies as §4.1 requires.
 
 **When those contexts end.** (b) and (c) take the request. They copy its `requestId`, which the audit entries of sign-in, sign-out, password set and token reuse need, and the context expires when the response finishes or closes, as PS-10's does. The system context of PS-10's `check` (§4.11.5) expires when its unit closes. A platform test beside the source proves each (P3a and P5).
+
+**(f) `runForSend(req, user, work)`** (D-22) takes what (c) takes and a function, and calls `work(ctx)` with a context for that user which **does not end with the response**. It copies `requestId` at the call, may be called after the response has closed, and lasts until the promise `work` returned settles, **at most 30 seconds**; after that it refuses as any expired context does. It exists for one use: sending a sign-in code and writing what follows (a send of at most 10 seconds, then one unit, which may wait for a connection, then for locks, at most 5 seconds each, then run its statements). The type is defined at P2 and built at P3a, whose platform test shows that a unit works after the response has closed, and is refused after the work settles and after 30 seconds.
 
 **The unit with no company** is its own path, not `run()`. It takes a connection that has passed the role self-check, runs `BEGIN` without setting `app.company_id`, applies the API lock timeout and the statement guard, and hands over the guarded `tx` alone: no context, audit, events or `adopt`. It cannot be opened inside a unit, and no unit can be opened inside it (`NestedUnitOfWorkError`). **It has the protections of `run()`** (`db/unit-of-work.ts`), in code shared with `run()`, not copied:
 
@@ -1394,6 +1401,28 @@ Two checks run in all three, because they read only the registration: the allowl
 
 **`deps.email`** is `isConfigured(): boolean` and `send({ kind: 'invitation' | 'reset' | 'two_factor', to, token }): Promise<void>`. It is not a port. Inside the platform it is a link builder over a **transport**, `send({ kind, to, link })`, which the entry points and tests can inject. The link is `<APP_ORIGIN>/set-password#token=<token>`, or `<APP_ORIGIN>/two-factor#token=<token>` for `two_factor`, built from configuration and never from a request. `send` gives up after **30 seconds**. **Every failure leaves it as one fixed error, `EmailDeliveryError`, "E-mail delivery failed"**: a transport's throw, rejection or timeout, and a failure to build the link. It has no `cause` and copies no `name`, `code`, message or property, because a generic error's message reaches the log and `event_outbox.last_error`. A transport promise abandoned at the timeout has its later rejection caught. Nothing logs the address, the token or the link. **The provider and when it arrives are the owner's choice (OQ2-07).** Until then `isConfigured()` is false outside tests.
 
+**The sign-in code (D-22).** `send` also takes `{ kind: 'sign_in_code', to, code }`, `code` being six digits. The platform builds a fixed `subject`, without the code, and a fixed `text`: the code, that it lasts 10 minutes, "Type it only into the sign-in screen. Nobody will ever ask you to send it or read it to them.", and "If you did not try to sign in, use Forgot password on the sign-in page." No link, company or person's name. The transport receives `{ kind, to, code, subject, text }`. This kind gives up after **10 seconds**.
+
+**Refused or unknown.** `EmailDeliveryError` has one property from the platform, `refused: boolean`. It is `true` only when nothing was accepted: the transport threw the platform's exported `EmailRefused`, which it does only on the service's definite refusal or when it could not send at all, or the message could not be built. A timeout and every other failure give `false`. Nothing else crosses from the transport. The platform's test of this error covers both.
+
+**(g) `passwords`** (PA2-12, commit P3d) hashes and compares passwords in Node `worker_threads`, so that the API's main thread stays free. No package. It owns **the queue** and the threads; no other code does password work in the API.
+
+| Member | Contract |
+|---|---|
+| `withTurn(req, work)` | Waits for a turn, calls `work(turn)`, answers what it answers, and **releases the turn in its own `finally`**: a caller cannot leak it. A full queue, a wait too long or no working thread: the platform's `503 SERVICE_BUSY`, `Retry-After: 5`, and `work` is not called |
+| `turn.compare(password, hash \| null)` | `true` only for a match. `null` compares against the platform's decoy, a cost-12 hash, and answers `false`, so an unknown account takes the same time |
+| `turn.hash(password)` | A cost-12 bcrypt hash |
+
+A turn does **one** `compare` or `hash`. A second call, or one after the turn ended, throws and starts no job. Once a job has started, the turn ends only when the job does; with none started, it ends when `work` settles or throws. **A waiter whose response has closed leaves the queue:** `work` is not called, so nothing is counted, and `withTurn` rejects with a platform error that the error handler does not log and does not answer. `req` is `undefined` only where the caller has none (Phase 2 §4.12 through its port); such a waiter is not dropped.
+
+- **Threads:** 2, or 1 when `os.availableParallelism()` is 1. `PASSWORD_THREADS`, optional, an integer from 1 to 4, overrides it; anything else is a `ConfigError` naming the variable. One job per thread at a time.
+- **Queue,** first come first served. At start-up every thread hashes once, all at once, which also makes the decoy; `t` is the slowest. **Waiting places** = the larger of 20 and 8 s × threads / `t`, rounded down. **Longest wait** = the larger of 10 s and 25 × `t` / threads. The 2 s of margin cover the database units a turn spans. If it is over 10 s, one `WARN password_threads_slow` line; slowness never refuses start-up.
+- **The thread file** is a plain CommonJS file, `password-worker.cjs`, beside the module that starts it, found by `typeof __dirname === "string" ? __dirname : dirname(fileURLToPath(import.meta.url))`; `script/build.ts` gains a second esbuild entry, `dist/password-worker.cjs`, with `bcryptjs` bundled in. It requires `node:worker_threads` and `bcryptjs` and nothing else. `npm run check` does not type-check it, so it stays tiny and has its own test, which also reads its `require`s.
+- **Threads start with `env: {}`**, so no secret is copied into them, and their output is discarded. A password goes to a thread in the message and nowhere else: never a log line or an error. A thread answers a job id and a result, or that it failed, with no text.
+- **Failure.** A job has 10 seconds. A thread that hangs, errors or exits fails its job, is ended and is replaced (at most one attempt a second while that fails); one `WARN password_thread_failed` line, with no detail. The request answers `503`. **Only the boolean `true` for that job is a match.**
+- **Start-up.** The API starts the threads before it listens, when a registered module declares `auth`, and refuses to start (`FATAL`) if none starts or hashes. An idle thread is `unref`ed, a busy one `ref`ed. There is no shutdown hook: idle threads end with the process. Ending busy ones belongs to Phase 9's graceful shutdown. The worker process and scripts start none.
+- **Test seam.** `buildRegistries` takes an optional `passwordEngine`: `{ hash, compare, threads, hashMs }`, run in-process in place of the threads, with the same queue. The API entry point passes none. The platform engineer chooses how the pool is started; a test that gives no engine and starts nothing gets the threads at first use.
+
 #### 4.11.4 The cookie and `Origin` rules
 
 For public routes at or under `/api/v1/auth` (Phase 2 §6). Both rules are the platform's: `APP_ORIGIN` never reaches a module.
@@ -1402,7 +1431,7 @@ For public routes at or under `/api/v1/auth` (Phase 2 §6). Both rules are the p
 
 | `origin` | A request with no `Origin` | With a different one | Routes (Phase 2 §6) |
 |---|---|---|---|
-| `required` | refused | refused | login, `login/code`, `two-factor/setup`, `two-factor/setup/confirm`, refresh, logout |
+| `required` | refused | refused | login, `login/code`, `login/code/resend`, `two-factor/setup`, `two-factor/setup/confirm`, refresh, logout |
 | `same_if_sent` | accepted | refused | the two password-reset routes |
 | not declared | no check | no check | none at or under `/api/v1/auth` |
 
@@ -1664,7 +1693,7 @@ The error handler tests the rows in this order; the first match wins (`server/pl
 - **Not done in Phase 0:**
   - role checks (`requireRole`, Phase 2);
   - the tenant-active check (OQ-12; added by Phase 1 PA-02, which runs it after token verification and before the context is built, Phase 1 §5.6);
-  - checking that the user still exists and is active (Phase 2). *(v0.8 draft, Phase 2: §4.11.5.)*
+  - checking that the user still exists and is active (Phase 2). *(v0.8, Phase 2: §4.11.5.)*
 - **Records written:** none. Authentication failures are logged only by PS-06 (as status 401), never with the token.
 
 ### PS-11 — Portal-token middleware
@@ -1754,7 +1783,7 @@ The registration fields are `requiresPorts` and `providesPorts` on `ModuleRegist
   - **The wrapper adopts the unit** for the implementing module (R3-10), so the implementation's audit entries and events are checked against *its* catalogue. Its actor stays the human caller.
   - **Binding obligation on Phases 4 and 5 (§4.10):** before creating anything, each handler checks inside `uow.tx` that the approval reference it receives belongs to a submission in the `approved` state within this same transaction, and that its `approved_by` equals `uow.context.actor.userId`.
 - **Wiring order at start-up** (both processes, inside the platform, from the `modules` list the entry points pass in):
-  1. Collect every binding. A required port with no binding, a port with two bindings, or a binding for a port no module requires is a start-up error that names the ports. One platform port is optional while it is being introduced. *(v0.8 draft, Phase 2: §4.11.5.)*
+  1. Collect every binding. A required port with no binding, a port with two bindings, or a binding for a port no module requires is a start-up error that names the ports. One platform port is optional while it is being introduced. *(v0.8, Phase 2: §4.11.5.)*
   2. Create every implementation with `binding.create(deps)`. In this step `deps.ports.get` throws, so implementations cannot depend on other ports and no wiring cycle is possible.
   3. Build every module's routers (API) or subscribers (worker). In this step `deps.ports.get(token)` returns the implementation only for tokens listed in that module's own `requiresPorts`, and in the worker never for a `humanOnly` token. Any other token throws.
   4. After start-up `ports.get` throws, so a port can never be resolved lazily or swapped at run time.
@@ -1901,7 +1930,7 @@ Phase 0 adds exactly one route. Everything else under the two API prefixes answe
 **Proxy and client address (R2-15).** `trust proxy` stays `false`, and no Phase 0 code reads or logs `req.ip`, `X-Forwarded-For` or any other client address. Rate limiting by client (Phase 9) decides its own proxy setting.
 
 **Behind Replit's proxy (RP-07).** Replit terminates TLS and forwards to port 5000, which `.replit` maps to external port 80. Phase 0 depends on neither the client's address nor the request protocol: it reads no `req.ip`, `req.protocol`, `req.secure` or `X-Forwarded-*`, and it sets no cookies. So `trust proxy = false` is correct on Replit, and nothing in Phase 0 changes.
-- Phase 2's refresh cookie sets `Secure` explicitly, so it does not need `req.secure`. *(v0.8 draft, Phase 2: §4.11.4.)*
+- Phase 2's refresh cookie sets `Secure` explicitly, so it does not need `req.secure`. *(v0.8, Phase 2: §4.11.4.)*
 - If a later phase needs the client address (Phase 9 rate limiting) or the original protocol, it sets `trust proxy` to exactly Replit's one proxy hop (§4.10).
 
 **Replit's preview iframe (RP-07).** The Replit webview shows the app inside an iframe. The frame-denial headers (`X-Frame-Options: DENY`, `frame-ancestors 'none'`) are set **only** on `/api`, `/portal/v1` and `/health` responses, never on the frontend, so the preview keeps working. Phase 9's frontend CSP must allow Replit's webview origin in development, or be applied in production only (§4.10).
