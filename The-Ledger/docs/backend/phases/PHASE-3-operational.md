@@ -1,6 +1,6 @@
 # PHASE 3 — OPERATIONAL MODULE
 
-Version: DRAFT v0.9 — archived people and current work (D-23; change log below)
+Version: DRAFT v0.9.1 — archived people and current work (D-23; change log below)
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-3-spec` (from `backend` @ 2e6a508)
@@ -14,6 +14,7 @@ Every choice the sources do not settle is a question in §12, numbered `OQ3-nn`.
 | 0.8 | D-19 to D-21: a leaver is archived and can return on the same user id; the reactivation prompt (§4.9); UC3-12 on an existing profile; end of an archive (§1.5); two-step sign-in in tests (§9.1); G3-125 to 129 |
 | 0.8.1 | Phase 2 v0.7.2: every reactivation needs the CEO's password and code (§9.1, G3-125 to 128) |
 | 0.9 | D-23: §4.12 (archived people, current work); `archived` on people in views; a limit on workers' shift records (§4.6, D-22); G3-130 to 136; the `managerUnavailable` filter for the CEO (§5.7); Track F obligation for the calendar |
+| 0.9.1 | Review round 1: a limit on hand entries (§4.6); the `429` as in Phase 4 §4.15; `managerUnavailable` includes `invited`; G3-131, 132, 134, 136 corrected, G3-137 |
 
 ---
 
@@ -314,7 +315,7 @@ No revenue, cost, estimate or margin column (Approval Doctrine).
 | `pm_closed_by`, `pm_close_reason` | | yes | Present exactly when `pm_closed` |
 | `recorded_by` | `uuid` | no | The worker, or the PM or CEO who entered it by hand |
 
-**Partial unique `(company_id, worker_id) WHERE status = 'in_progress'`** (invariant 18). An `ended` row refuses every update. `UNIQUE (company_id, shift_id, job_id, worker_id)`, so that another module's record can reference a shift together with its job and worker (added there by custom SQL, §3.1). Indexes `(company_id, job_id, started_at, shift_id)`, `(company_id, worker_id, started_at, shift_id)`, `(company_id, worker_id, start_received_at)` (the limit of §4.6).
+**Partial unique `(company_id, worker_id) WHERE status = 'in_progress'`** (invariant 18). An `ended` row refuses every update. `UNIQUE (company_id, shift_id, job_id, worker_id)`, so that another module's record can reference a shift together with its job and worker (added there by custom SQL, §3.1). Indexes `(company_id, job_id, started_at, shift_id)`, `(company_id, worker_id, started_at, shift_id)`, `(company_id, worker_id, start_received_at)` and, partial `WHERE recorded_by <> worker_id`, `(company_id, recorded_by, start_received_at)` (the limits of §4.6).
 
 A shift under one minute is stored; the warning is Phase 4's (TIMESHEET, Minimum Shift Duration).
 
@@ -596,7 +597,16 @@ A refused record is never dropped by the server's doing: the answer is a fixed c
 
 A deactivated worker cannot upload `[Phase 2]`; they need a hand entry. After reactivation the records still queued on the phone upload under the rules above (same user id). After the archive has ended, only a hand entry.
 
-**Limit on a worker's records** (D-22). One worker account can create at most **50 shift records in any 24 hours and 100 in any 7 days**, counted by `start_received_at` over the rows where they are both `worker_id` and `recorded_by`. It applies only to a **new** `shift_id` on the worker route, after all checks above, under the worker lock: over it, `429 SHIFT_LIMIT` with `Retry-After`, nothing written, and the phone keeps the record. Repeats, ending an open shift and a PM's hand entry are never limited. A week offline at four shifts a day, and that day's own work, fit (32).
+**Limits on new shift records** (D-22). A stolen session, a manager's too, must not flood a project.
+
+| Counted | For each account | 24 hours | 7 days |
+|---|---|---|---|
+| A worker's own records (UC3-29, 31) | rows where they are both `worker_id` and `recorded_by` | 50 | 100 |
+| Hand entries (UC3-33), **every role, CEO included** | rows where they are `recorded_by` and not `worker_id` | 200 | 400 |
+
+Windows are rolling, by `start_received_at`. A limit applies only to a **new** `shift_id`, after all other checks, in a new statement after the locks; the acting user's row lock (`lockAndConfirm`, `NKU`) makes two requests of one account run in turn. A request is over if the rows in a window plus one exceed it: `429 SHIFT_LIMIT`, nothing written, with `Retry-After` in seconds, **until enough counted rows have left every exceeded window, at least 60**, and the same number in `details.retryAfterSeconds` (as Phase 4 §4.15). The phone keeps a refused record.
+
+Repeats and **ending or closing an open shift** (an end, a completed record on an open shift, a PM close) are never limited. A week offline at four shifts a day, and that day's own work, fit (32); a crew of 20 entered by hand for a whole week is 100.
 
 Nothing else in this phase lets a worker create anything: there are no notes, attachments or availability records; `notes` is one bounded field of a shift.
 
@@ -731,7 +741,7 @@ A path that knows only a shift or assignment id reads it without a lock to find 
 | PM changed while the old PM acts | Job lock; scope is checked after it |
 | Account deactivated while being assigned | Not locked (a second user row would break Phase 2's order). The assignment may land on a deactivated account, which cannot sign in; the PM removes it, or it resumes on reactivation. Accepted |
 
-**Statements per command (estimates, not measured):** a shift start about 11, plus one count for the record limit; a first activation about 14; an assignment about 11, plus one audit entry per clash.
+**Statements per command (estimates, not measured):** a shift start about 11, plus one count for the record limit (a hand entry too); a first activation about 14; an assignment about 11, plus one audit entry per clash.
 
 ### 4.11 Creating twice
 
@@ -853,7 +863,7 @@ UC3-28 is the three methods of `operational.jobClosure` (§4.9), run inside the 
 | UC3-30 | End | Worker (own) | job S, worker S, shift NKU | Calls `shiftEnded` in the same unit |
 | UC3-31 | Completed record | Worker (own) | job (§4.10), worker NKU, shift if it exists | §4.6, the record limit included; an open shift with this id is ended (UC3-30's writes) |
 | UC3-32 | PM close | CEO, PM of the job | job S, worker S, shift NKU | `ended_at` and reason; sets `pm_closed`; not the actor's own shift. A repeat is the same only if end, break and reason all match; otherwise `409 SHIFT_ALREADY_ENDED` |
-| UC3-33 | Hand entry | CEO, PM of the job | job (§4.10), worker NKU | As UC3-31, with a reason and `pm_closed`, and `offline_queued = false`; `recorded_by` is the actor. Not for the actor themselves; an archived worker is allowed. An id in use is a repeat when `recorded_by`, job, worker, `started_at`, `ended_at` and `break_minutes` match, and `409 SHIFT_KEY_REUSED` otherwise; never the end path |
+| UC3-33 | Hand entry | CEO, PM of the job | job (§4.10), worker NKU | As UC3-31, with a reason and `pm_closed`, and `offline_queued = false`; `recorded_by` is the actor. Not for the actor themselves; an archived worker is allowed; the hand-entry limit of §4.6. An id in use is a repeat when `recorded_by`, job, worker, `started_at`, `ended_at` and `break_minutes` match, and `409 SHIFT_KEY_REUSED` otherwise; never the end path |
 
 For all five: `ended_at > started_at`; `break_minutes` less than the duration; no time more than 5 minutes ahead; the rate is resolved at `ended_at` after the worker lock and goes only into the port. A thrown port error rolls the whole unit back.
 
@@ -883,7 +893,7 @@ Names come from `getDisplayNames` and `archived` from `getUserContexts`, each ca
 
 **Q3-07 and Q3-08** page over `listActiveUsers` (§1.5): roles `worker`, and `pm` with `ceo`. They ask for exactly `limit`. A full page gives a `nextCursor` holding the last user id **scanned**; a shorter one is the last. The profiles of the page are then fetched in one query. Q3-07 keeps only users with a worker profile, so **a page may hold fewer than `limit`, even none, and only `nextCursor` says whether there is more** (`hasMore` follows it; `buildPage` is not used). Q3-08 keeps everyone; the label may be `null`. Q3-08 is open to a PM because SITE_DOMAIN lets the creator name another PM. An `invited` worker can be assigned (§4.5) but is not offered by Q3-07.
 
-**Jobs and sites without an active manager** (CEO only). `managerUnavailable=true` on Q3-09 keeps jobs not `closed` or `cancelled`, and on Q3-03 sites not `archived`, whose assigned PM is deactivated or no longer has role `pm` or `ceo`. A site with no PM named is not included. The distinct PM ids of those rows are read, checked with `getUserContexts` in blocks of 200, and the list query is filtered by the ones that fail, so paging stays in the database. It combines with the other filters. No notification.
+**Jobs and sites without an active manager** (CEO only). `managerUnavailable=true` on Q3-09 keeps jobs not `closed` or `cancelled`, and on Q3-03 sites not `archived`, whose assigned PM is not `active` (deactivated, or `invited`: reactivated but with no password yet) or no longer has role `pm` or `ceo`. A site with no PM named is not included. The distinct PM ids of those rows are read, checked with `getUserContexts` in blocks of 200, and the list query is filtered by the ones that fail, so paging stays in the database. It combines with the other filters. No notification.
 
 **Management reads return removed contacts, assignments, milestones and deliverables with their `removedAt`; a worker's views leave them out.** My jobs (Q3-15) uses `from` and `to` as the schedule does, with the same 62-day limit and bounded query.
 
@@ -1031,7 +1041,7 @@ Platform envelope. `details` carries only what is listed. `401`, a suspended ten
 | `LAST_WORKER` | 422 | Remove the last worker of a `scheduled` job |
 | `TIME_IN_FUTURE` | 422 | A shift time more than 5 minutes ahead |
 | `INVALID_INTERVAL` | 422 | End not after start; break not shorter than the shift |
-| `SHIFT_LIMIT` | 429 | A worker's new shift record over the limit of §4.6; `Retry-After` |
+| `SHIFT_LIMIT` | 429 | A new shift record, the worker's own or a hand entry, over a limit of §4.6. `Retry-After`; `details`: `{ retryAfterSeconds }` |
 
 The closure port refuses with `NOT_FOUND`, `JOB_NOT_OPEN` (`closed` or `cancelled`), `INVALID_TRANSITION` or `SHIFT_IN_PROGRESS`. A database refusal (§3.12) never reaches a caller as a designed answer: the use case checks first, and one that slips through is `500`.
 
@@ -1329,12 +1339,13 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-128 | `GET /users/:userId/reactivation` (UC2-27) as CEO for an archived user, over 200 assignments, and with an open shift (part 3.3); for an unknown and B's user; as PM and worker; audit, events and logs searched for the rates | The fields of §4.9, `truncated`; `404`; `403`; no rate anywhere else |
 | G3-129 | A user inserted as the owner, archived and named `Former user`, with a past assignment and an open shift | Lists show the label; PM close and hand entry work |
 | G3-130 | Snapshot every `operational` table; archive a worker with an assignment and an open shift (part 3.3), a job's PM and a site's PM; run the outbox worker; reactivate all three (§9.1) | Rows identical at both points; no `operational` audit entry or event; no subscriber registered |
-| G3-131 | With job PM P1 archived (`active` jobs seeded as §11.3 says): CEO edits, redates, assigns, removes, sets an override, declares pending closure, reopens, cancels another job (shift close and hand entry from 3.3); P2 tries first, then after being named | All succeed for the CEO; P2 `404`, then succeeds. Before P2 is named, the CEO's `managerUnavailable` job and site lists hold P1's open jobs and site, no closed one and none of an active PM; afterwards the job is gone from it; a PM asking is `403` |
-| G3-132 | Only worker archived: remove on a `scheduled` job; assign another, remove; repeat the assignment of an archived one; assign them to a new job; name an archived PM for a job | `LAST_WORKER`; succeeds; `200`, nothing written; `422 NOT_ELIGIBLE` twice. T: an active user |
+| G3-131 | With job PM P1 archived (`active` jobs seeded as §11.3 says): CEO edits, redates, assigns, removes, sets an override, declares pending closure, reopens, cancels another job (shift close and hand entry from 3.3); P2 tries first, then after being named | All succeed for the CEO; P2 `404`, then succeeds. Before P2 is named, the CEO's `managerUnavailable` job and site lists hold P1's open jobs and site, no closed one and none of an active PM; afterwards the job is gone from it; a PM asking is `403`. With P1 reactivated but still `invited`, P1's jobs and site are still listed |
+| G3-132 | Only worker archived: remove on a `scheduled` job; assign another, remove; repeat the assignment of an archived one on a job where they are still assigned; assign them to a new job; name an archived PM for a job | `LAST_WORKER`; succeeds; `200`, nothing written; `422 NOT_ELIGIBLE` twice. T: an active user |
 | G3-133 | Job, schedule, assignments, worker list and site with one archived and one active person; both pickers | Names kept; `archived` true and false; the archived one in no picker |
-| G3-134 | **Calendar.** A worker with: a `closed` job, a `cancelled` one, one closed while they were archived, a removed assignment, a removed and re-made one, an open job inside the window, an `active` one ending before it, one with dates including today declared `pending_closure` while they were archived. Seeded as §11.3 says. Archive, change, reactivate; `GET /workers/me/jobs` for today and for a window covering all dates; the CEO's `/schedule` alike; `GET /workers/me/jobs/:jobId` on the excluded ones | Today: the open job inside and the re-made one, once each, and the completed one once with status `pending_closure`, not open work. Wide window: those and the earlier open one. Excluded ones `404`. The same before and after, but for what was changed meanwhile |
+| G3-134 | **Calendar.** A worker with: a `closed` job, a `cancelled` one, one closed while they were archived, a removed assignment, a removed and re-made one, an open job inside the window, an `active` one ending before it, one with dates including today declared `pending_closure` while they were archived. Seeded as §11.3 says. Archive, change, reactivate; `GET /workers/me/jobs` for today and for a window covering all dates; the CEO's `/schedule` for the same windows; `GET /workers/me/jobs/:jobId` on the excluded ones | Today: the open job inside and the re-made one, once each, and the completed one once with status `pending_closure`, not open work. Wide window: those and the earlier open one. Excluded ones `404`. On `/schedule`, `closed` and `cancelled` jobs are absent, and a still open job whose assignment was removed **is** listed, without the worker in its crew. The same before and after, but for what was changed meanwhile |
 | G3-135 | PM reactivated as worker | Jobs and sites still name them; management routes `403`; `listManagedJobIds` unchanged; CEO names another PM |
-| G3-136 | A worker's 51st new record in 24 hours and 101st in 7 days (earlier rows inserted as owner); a replay; ending an open shift; a PM's hand entry; two completed records at once at 49; notes of 2,001 characters | `429 SHIFT_LIMIT`, `Retry-After`, S; `200`; succeeds; succeeds; one of the two; `400`. T: one record fewer |
+| G3-136 | A worker's 51st new record in 24 hours and 101st in 7 days (earlier rows inserted as owner); a replay; ending an open shift; a PM's hand entry for that worker; two completed records at once at 49; notes of 2,001 characters; both windows full (100 rows: 50 five days old, 50 one hour old); a window that frees in a few seconds | `429 SHIFT_LIMIT`, `Retry-After`, S; `200`; succeeds; succeeds; one of the two; `400`; `Retry-After` and `details.retryAfterSeconds` are equal and about 48 hours, the later window, not 23; `60`. T: one record fewer |
+| G3-137 | A PM, and a CEO: the 201st hand entry in 24 hours and the 401st in 7 days (earlier rows inserted as owner), spread over several workers; a repeat; a PM close and ending an open shift at the limit; two entries for two workers at once at 199; another PM's entry | `429 SHIFT_LIMIT` as G3-136, S; `200`; succeed; one of the two; succeeds. T: one row fewer |
 
 ### 9.13 Mutations that must turn a test red
 
@@ -1362,7 +1373,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | Drop the own-pay check | G3-99, 100, 106 |
 | Filter assignments by the person's status, or subscribe to `UserDeactivated` | G3-130, 132, 134 |
 | Drop the status or `removed_at` filter of *my jobs* | G3-134 |
-| Drop the shift limit | G3-136 |
+| Drop the shift limit | G3-136, 137 |
 | Put a changed value of a personal field in the audit | G3-68 |
 
 ### 9.14 Coverage
@@ -1374,7 +1385,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | No PM sees a base rate or widens their own scope; nobody acts on their own pay | G3-15, 96 to 100, 106 |
 | Exact grants; `removed_at` final | G3-102, 103 |
 | Gate 3: a PM cannot read or change another PM's job | G3-16 to 18, 21, 64, 82 |
-| D-23: nothing changes on archive; current work; D-22 limit | G3-130 to 135; 136 |
+| D-23: nothing changes on archive; current work; D-22 limit | G3-130 to 135; 136, 137 |
 | Invariants 21, 22; 24; 26 | G3-33; 19, 26; 10 |
 | `INV3-01` to `INV3-04` | G3-08, 37 to 40; 34; 35, 78; 03, 36 |
 | Lock pairs of §4.10 | G3-72 to 80, 83 (account deactivated while assigned: accepted risk, no test) |
@@ -1395,7 +1406,7 @@ Each row lands with the first part that can run it. A row marked "grows" is exte
 |---|---|---|
 | 3.1 | 01–07, 09, 12, 14, 19, 22, 26, 28, 31, 33, 61–71, 82, 92, 93, 96, 101–103, 106, 107, 109, 111, 121 | 01–07, 09, 12, 19, 22, 31, 61–71, 82, 92, 96, 101–103, 109, 111 |
 | 3.2 | 08, 10, 11, 13, 15–18, 20, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 97–99, 104, 110, 113–119, 122, 125, 126, 128, 130–135 | 08, 10, 11, 13, 16, 18, 30, 115, 128, 130, 131, 133 |
-| 3.3 | 25, 29, 34–36, 43–45, 52–60, 73, 74, 77, 78, 80, 81, 83–88, 100, 105, 108, 112, 120, 124, 127, 129, 136 | — |
+| 3.3 | 25, 29, 34–36, 43–45, 52–60, 73, 74, 77, 78, 80, 81, 83–88, 100, 105, 108, 112, 120, 124, 127, 129, 136, 137 | — |
 | 3.4 | 94 | the final lists of 01, 10, 16, 66, 70 |
 
 ---
@@ -1530,7 +1541,7 @@ Rows that list "every column", "every route" or "every type" grow with each gate
 | OQ3-30 | Ports to Phase 4 cannot be registered before it (§1.5) | §4.9: Phase 3 defines the contracts and passes placeholders that are true while no submission exists; Phase 4 wires the ports and its gate proves no placeholder remains | A provider in a stand-in Review Centre module |
 | OQ3-31 | One phase or parts | One phase, four parts (§1.4) | Split the roadmap phase |
 | OQ3-33 | Base-rate and classification audit types have no job, so `jobRequired: false`, which departs from Phase 0 §4.10 | Accept: nothing financial happens to any job | Narrow Phase 0's wording to financial events |
-| OQ3-36 | What limits a worker account in this phase? (D-22) | 50 new shift records in 24 hours, 100 in 7 days (§4.6): a week offline fits; refused records stay on the phone | Leave it to Phase 4, which sees them only as timesheets it must not refuse |
+| OQ3-36 | What limits a worker account in this phase? (D-22) | A worker: 50 new shift records in 24 hours, 100 in 7 days. Hand entries, by whoever types them: 200 and 400 (§4.6). Honest use fits; a refused record stays on the phone | Leave it to Phase 4, which sees them only as timesheets it must not refuse |
 
 ### The owner's questions in plain words
 
