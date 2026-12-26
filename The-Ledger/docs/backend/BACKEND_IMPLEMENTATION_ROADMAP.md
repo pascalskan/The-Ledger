@@ -1,6 +1,6 @@
 # THE LEDGER — BACKEND IMPLEMENTATION ROADMAP
 
-Version: 2.2
+Version: 2.3
 Status: AUTHORITATIVE — all decisions in BACKEND_OPEN_DECISIONS.md approved (October 20, 2026)
 Date: October 20, 2026
 Authority: Backend Documentation Reconciliation Pass
@@ -15,6 +15,7 @@ Authority: Backend Documentation Reconciliation Pass
 | 2.0 | October 20, 2026 | Aligned with the v2.0 architecture: Tenant phase added before Identity; Financial Intelligence phase added; `notification` schema separated from `intelligence`; phase numbers now match BACKEND_ARCHITECTURE_SUMMARY.md; phase gates, decision dependencies, frontend reference engines and Track F (frontend integration) added |
 | 2.1 | October 20, 2026 | All 16 decisions approved by the owner; D-07 still requires COMMERCIAL_DOCUMENTS_DOMAIN.md before invoice-document work |
 | 2.2 | October 20, 2026 | Phases 4 and 5: approval creates financial records in the same transaction through an approval-effects port (D-17) |
+| 2.3 | December 26, 2026 | One instance per company (D-18): Phase 2 makes provisioning refuse a second company; Track O added. Archive and reactivation in Phase 2, archive period and erase in Phase 9 (D-19). Two-factor sign-in in Phase 2 (D-20) |
 
 ---
 
@@ -76,6 +77,7 @@ Phase 8   Reporting & Analytics Module
 Phase 9   Production Hardening
 
 Track F   Frontend Integration — starts after the Phase 5 gate, runs alongside Phases 6–9
+Track O   Running each company — starts after the Phase 2 gate, finished before the first real company
 Future    Document Intelligence Module — not part of v1
 ```
 
@@ -83,7 +85,7 @@ Future    Document Intelligence Module — not part of v1
 |---|---|---|---|---|
 | 0 | Infrastructure | `audit`, outbox and event log tables in `intelligence` | — | D-10, D-12, D-14, D-16 |
 | 1 | Tenant | `tenant` | 0 | D-15 |
-| 2 | Identity | `identity` | 1 | D-02 |
+| 2 | Identity | `identity` | 1 | D-02, D-18, D-19, D-20, D-21 |
 | 3 | Operational | `operational` | 2 | D-03, D-05 |
 | 4 | Review Centre | `review` | 3 | D-04, D-06, D-11 |
 | 4a | Inventory & Asset | `inventory` | 3 | D-05 |
@@ -93,8 +95,9 @@ Future    Document Intelligence Module — not part of v1
 | 6b | Financial Intelligence | `financial_intelligence` | 5 | — |
 | 7 | Intelligence & Automation | `intelligence`, `notification` | 4, 5 | D-01 |
 | 8 | Reporting & Analytics | `reporting` | 5, 6, 6b, 7 | — |
-| 9 | Production Hardening | all | 0–8 | D-10, D-11 |
+| 9 | Production Hardening | all | 0–8 | D-10, D-11, D-19 |
 | F | Frontend integration | — | Phase 5 gate | D-13 |
+| O | Running each company | — | Phase 2 gate | D-18 |
 
 ---
 
@@ -163,15 +166,23 @@ Future    Document Intelligence Module — not part of v1
 - Login (`POST /api/v1/auth/login`) with tenant-active check, access token (15 min) and rotating refresh token (HTTP-only cookie, 7 days)
 - Refresh, logout, revoke-all-sessions, password reset
 - Password rules: minimum 12 characters, bcrypt cost 12
+- Two-factor sign-in, required for CEOs and project managers (D-20): set-up, recovery codes, lost phone, encrypted secrets, single-use codes, guess limits
+- Password and code for changing who is a CEO (D-20, D-21)
+- Archive and reactivation of leavers (D-19). The archive period, its timer and the erase command are Phase 9; the schema leaves room for them
+- Provisioning refuses a second company in one instance (D-18)
+- The operator's rescue of a locked-out CEO (D-21)
 - Coarse RBAC route middleware (`requireRole`)
 - `UserContext` resolution for all modules
 - Events: `UserCreated`, `UserRoleChanged`, `UserDeactivated`, `SessionStarted`, `SessionRevoked`
-- Audit entries for role changes, deactivations and session revocations
+- Audit entries for role changes, deactivations, reactivations, two-factor changes and session revocations
 
 **Gate:**
 - A token for Company A can never read Company B's users (test, expects 404)
 - Expired, revoked and rotated-out refresh tokens are refused (test)
 - Only the CEO can change a role (test)
+- No CEO or project manager gets a session without a code; a code works once; a stolen password alone cannot enrol a device (test)
+- A reactivated person cannot use their old password, old authenticator or old sessions (test)
+- A second company is refused, two runs at once included (test)
 - Passwords and tokens never appear in logs (test)
 
 **Unlocks:** Phase 3
@@ -413,6 +424,8 @@ Future    Document Intelligence Module — not part of v1
 - Security review: injection, RBAC bypass, tenant isolation penetration tests
 - Performance tests: approval pipeline, mini-ledger aggregation, audit queries
 - OpenAPI 3.1 document published at `/api/docs` in non-production environments
+- Archive period and erasure (D-19): the company's setting (60 days as standard, shorter, longer or permanent); the timer that removes name and address when it ends, waiting for submissions in review and unexported approved hours; the operator's erase command for legal requests, across every module that holds personal data
+- Row Level Security keeps the second-company count and the sign-in address lookup working, by stated exemptions
 - Deployment configuration and graceful shutdown of both process types
 
 **Gate:** Full doctrine suite green; tenant isolation checklist (BACKEND_MULTITENANCY_ARCHITECTURE.md) satisfied for every endpoint.
@@ -437,6 +450,26 @@ Future    Document Intelligence Module — not part of v1
 
 ---
 
+## TRACK O — RUNNING EACH COMPANY
+
+**Starts:** after the Phase 2 gate. **Finished before the first real company.** **Decision:** D-18. What each process must do: BACKEND_MULTITENANCY_ARCHITECTURE.md, Running an Instance.
+
+**Includes:**
+1. **Set up** a company: a script and a checklist, from nothing to a first CEO's invitation
+2. **Update** every company to a released version: back up, migrate, deploy, check, record the version; one company first
+3. **Back up and restore:** scheduled, encrypted, stored elsewhere, with a stated time to keep; keys kept apart from the database; finished archives and erasures applied again after a restore
+4. **Close** a company
+5. The operator's list of instances and versions, kept outside The Ledger
+6. The hosting choice for many instances, with its cost per company, for the owner to decide
+
+**Gate:**
+- Two instances set up from nothing by following the checklist only, one with real settings and one demo; neither has a setting that reaches the other
+- Both updated from one release to the next by the same script; an update made to fail is put back from its backup
+- A backup restored into an empty database, signed in to with two-factor, and shown not to bring back a removed name
+- The same released code runs in both
+
+---
+
 ## FUTURE — DOCUMENT INTELLIGENCE MODULE
 
 Not part of v1. Boundaries are reserved in BACKEND_DOCUMENT_INTELLIGENCE_ARCHITECTURE.md. Phase 4 must publish `ReportSubmitted` and `ExpenseSubmitted` with file references so the module can be added later without changing the Review Centre.
@@ -449,7 +482,7 @@ Not part of v1. Boundaries are reserved in BACKEND_DOCUMENT_INTELLIGENCE_ARCHITE
 |---|---|
 | 0 | Audit immutability; transactional outbox integrity; no sensitive data in logs |
 | 1 | Tenant lifecycle; demo data isolation |
-| 2 | Tenant isolation; RBAC |
+| 2 | Tenant isolation; one company per instance; RBAC; two-factor sign-in |
 | 3 | Job attribution; structural invariants (site → client, job → site); worker financial invisibility |
 | 4 | Approval Doctrine; Rejection Doctrine; automation cannot approve; closure blocked by pending submissions |
 | 4a | Asset exclusivity; retirement terminal; stock level integrity |

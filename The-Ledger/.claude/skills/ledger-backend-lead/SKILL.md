@@ -70,7 +70,9 @@ Use the roster's Notification Map. Message every related agent that is still on 
 When every job in the phase is merged:
 - Run the full verification on `backend` once more.
 - Write `docs/handoffs/backend-phase-<n>-<module>-handoff.md` (CLAUDE.md handoff sections plus decisions used, gate results, prototype differences, review findings and resolutions).
-- Update `docs/ai-context/CURRENT_DEVELOPMENT_STATE.md`.
+- Update `docs/ai-context/CURRENT_DEVELOPMENT_STATE.md`: replace what is out of date and keep it under 60 lines. Add the handoff to its row in `docs/CONTEXT.md`.
+- Move the phase's entries, word for word, from the merge log to `docs/backend/merge-log/PHASE-<n>.md`. The job index stays in the merge log.
+- Run `node script/check-doc-map.mjs` and fix what it reports.
 - Commit on `backend`, `git push origin backend`, report to the owner, and **stop** until the owner says to start the next phase.
 
 ## Context safety

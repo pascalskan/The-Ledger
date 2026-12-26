@@ -1,6 +1,6 @@
 # THE LEDGER — BACKEND AGENT ROSTER
 
-Version: 1.3
+Version: 1.4
 Status: ACTIVE — owner direction, October 20, 2026
 Date: October 20, 2026
 Authority: Backend Programme Planning
@@ -12,6 +12,7 @@ Authority: Backend Programme Planning
 | Version | Date | Changes |
 |---|---|---|
 | 1.0 | October 20, 2026 | Draft roster, phase pipeline, folder ownership, shared rules |
+| 1.4 | December 26, 2026 | Owner direction: file structure for efficient reading. Closed phases move out of the merge log into `docs/backend/merge-log/`, and agents read the job index plus the entries the PM names. Roles, job lifecycle, review rounds and rules are unchanged |
 | 1.3 | October 25, 2026 | Owner approval of Phase 1 OQ1-18: scripts may import `server/platform/index.ts` and one named `admin.ts` per module where a specification defines it; the PM may tell an agent to merge a named sibling branch as well as `backend` |
 | 1.2 | October 24, 2026 | Owner direction: every subagent runs on Sonnet; the PM's advisor runs on Opus |
 | 1.1 | October 20, 2026 | Owner direction: the main session is the Project Manager and the "theoretical GitHub"; every agent works on its own branch and runs each commit through the PM; minimum three review rounds per job; related agents are notified after each merge; all real work lives on the GitHub branch `backend` |
@@ -193,7 +194,7 @@ A notification says: what merged (merge SHA), the public surface that changed (m
 | `server/**/*.test.ts` next to source | the implementer of that source | — |
 | `migrations/**` | whoever owns the schema being migrated | generated with `drizzle-kit generate`, never hand-edited after commit |
 | `docs/backend/phases/**` | architect | — |
-| `docs/backend/BACKEND_MERGE_LOG.md`, `docs/handoffs/**`, `docs/ai-context/CURRENT_DEVELOPMENT_STATE.md` | PM | — |
+| `docs/backend/BACKEND_MERGE_LOG.md`, `docs/backend/merge-log/**`, `docs/handoffs/**`, `docs/CONTEXT.md`, the `CONTEXT.md` files, `docs/ai-context/CURRENT_DEVELOPMENT_STATE.md` | PM | — |
 | `client/**` | integration engineer (Track F only) | — |
 | `docs/domain/**`, `docs/ai-context/LEDGER_CANONICAL_CONTEXT.md`, `docs/backend/BACKEND_*.md`, `CLAUDE.md` | owner (changed only by the PM, with owner approval) | agents read only |
 
@@ -210,7 +211,7 @@ Every agent follows these rules. Each agent definition points here.
 2. `docs/ai-context/LEDGER_CANONICAL_CONTEXT.md` — doctrine
 3. `docs/backend/BACKEND_OPEN_DECISIONS.md` — approved decisions D-01 … D-16
 4. `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md` — the phase being built
-5. `docs/backend/BACKEND_MERGE_LOG.md` — everything merged so far, and any entries the PM pointed you to
+5. `docs/backend/BACKEND_MERGE_LOG.md` — the job index (everything merged so far), the entries of open jobs you depend on, and any entries the PM pointed you to. Closed phases are in `docs/backend/merge-log/PHASE-<n>.md`; open one only for an entry the PM names
 6. The phase specification in `docs/backend/phases/` (every agent except the architect)
 7. Only the domain and architecture documents the specification cites
 
