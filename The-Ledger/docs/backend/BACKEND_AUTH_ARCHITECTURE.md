@@ -124,11 +124,11 @@ The Ledger has four distinct user types. Each has different authentication paths
 - **A password reset neither skips nor clears it**
 - **Secrets** are encrypted with a key that belongs to one instance and is not in the database. A code is accepted once. Wrong codes are counted per person across challenges
 
-**Changing who is a CEO** (adding, promoting, demoting, archiving or reactivating one) needs the acting CEO's current password and a code, even within a live session.
+**Changing who is a CEO** (adding, promoting, demoting or archiving one), **reactivating anyone, and resetting someone's two-factor sign-in** need the acting CEO's current password and a code from their app, even within a live session. A recovery code does not do.
 
 ### Archived Accounts (D-19)
 
-Deactivating a user archives the account: sessions end, sign-in stops and the e-mail address is held. A CEO can reactivate it while it is archived, after confirming the role. The person then sets a new password by link and, if the role needs it, sets up two-factor again. When the archive period ends, or on a legal request, the name and address are removed and the history stays under an anonymous label (Phase 9).
+Deactivating a user archives the account: sessions end, sign-in stops and the e-mail address is held. A CEO can reactivate it while it is archived, after confirming the role, with their password and a code. The person then sets a new password by link and, if the role needs it, sets up two-factor again. When the archive period ends, or on a legal request, the name and address are removed and the history stays under an anonymous label (Phase 9).
 
 ---
 
