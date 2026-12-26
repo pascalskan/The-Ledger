@@ -424,7 +424,7 @@ Future    Document Intelligence Module — not part of v1
 - Security review: injection, RBAC bypass, tenant isolation penetration tests
 - Performance tests: approval pipeline, mini-ledger aggregation, audit queries
 - OpenAPI 3.1 document published at `/api/docs` in non-production environments
-- Archive period and erasure (D-19): the company's setting (60 days as standard, shorter, longer or permanent); the timer that removes name and address when it ends, waiting for submissions in review and unexported approved hours; the operator's erase command for legal requests, across every module that holds personal data
+- Archive period and erasure (D-19): the company's setting (60 days as standard, shorter, longer or permanent); the timer that removes name and address when it ends, waiting for open shifts, submissions in review and unexported approved hours; the operator's erase command for legal requests, across every module that holds personal data
 - Row Level Security keeps the second-company count and the sign-in address lookup working, by stated exemptions
 - Deployment configuration and graceful shutdown of both process types
 
