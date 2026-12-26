@@ -15,6 +15,7 @@ Authority: Backend Architecture Refinement Pass
 | 2.0 | June 4, 2026 | Refinement pass: Tenant Context extracted from Identity; Financial Intelligence Context added; Notification Centre formally defined as sub-domain; AI Limitations Covenant established; total 11 bounded contexts, 13 schemas |
 | 2.1 | October 20, 2026 | Reconciliation pass: background worker count corrected to 6; implementation sequence aligned with roadmap v2.0 (Phase 4a, Track F); document index versions updated; BACKEND_OPEN_DECISIONS.md added |
 | 2.2 | October 20, 2026 | Owner-approved decisions applied (BACKEND_OPEN_DECISIONS.md, October 20, 2026): notification RBAC (D-01), provisioning surface (D-15), rate limiting, caching and file storage (D-10, D-11); index versions updated |
+| 2.3 | December 26, 2026 | One instance and one database per company (D-18); two-factor sign-in (D-20); Track O; index versions updated |
 
 ---
 
@@ -237,11 +238,12 @@ Tenant Context (Context 1) is the authoritative owner of company existence and l
 | Dimension | Decision |
 |---|---|
 | Tenancy unit | Company — owned by Tenant Context |
+| Deployment | One instance and one database per company (D-18). Same code for everyone; only settings and secrets differ |
 | Lifecycle states | `active` / `suspended` / `terminated` |
 | Suspension effect | `TenantSuspended` event → Identity Module revokes all active sessions |
-| Provisioning | Admin provisioning script (no HTTP surface in v1 — D-15) calls Tenant Module → publishes `TenantProvisioned` → Identity Module creates initial CEO user |
+| Provisioning | Admin provisioning script (no HTTP surface in v1 — D-15; refuses a second company — D-18) calls Tenant Module → publishes `TenantProvisioned` → Identity Module creates initial CEO user |
 | Configuration | Per-tenant: default currency, notification preferences, feature flags |
-| Isolation strategy | Row-level (`company_id` on all rows in all schemas) |
+| Isolation strategy | The instance, with row-level isolation inside it as a safety net (`company_id` on all rows in all schemas) |
 | Enforcement layers | JWT claims → Application Layer → Repository WHERE clause → PostgreSQL Row Level Security |
 | Cross-tenant access | Unconditionally forbidden at all layers |
 
@@ -344,6 +346,7 @@ The Review Centre is the mandatory gateway. AI is an assistant to the reviewer, 
 |---|---|
 | Primary auth mechanism | JWT (15-min access token + HTTP-only Secure refresh token) |
 | Tenant status check | Tenant Module consulted at login — suspended tenants cannot authenticate |
+| Two-factor sign-in | Required for CEO and PM, by authenticator app (D-20) |
 | Portal auth | Separate portal JWT scoped to `client_id` |
 | RBAC model | 4 roles: CEO, PM, Worker, Client (portal) |
 | Authorization levels | Coarse (route middleware) + Fine-grained (Application Layer use cases) |
@@ -437,7 +440,7 @@ Phase 0   Infrastructure Foundation       (Node, Express, PostgreSQL, Drizzle, a
   ↓
 Phase 1   Tenant Module                   (company provisioning, lifecycle, configuration)
   ↓
-Phase 2   Identity Module                 (auth, JWT, RBAC, user management)
+Phase 2   Identity Module                 (auth, two-factor, JWT, RBAC, user management)
   ↓
 Phase 3   Operational Module              (clients, sites, jobs, workers, shifts, scheduling)
   ↓
@@ -452,9 +455,10 @@ Phase 7   Intelligence & Automation Module (automation, workflows, notification 
   ↓
 Phase 8   Reporting & Analytics Module    (reports, exports, operational analytics)
   ↓
-Phase 9   Production Hardening            (RLS, security audit, performance testing, OpenAPI docs)
+Phase 9   Production Hardening            (RLS, security audit, archive timer and erase, performance, OpenAPI docs)
 
 Track F   Frontend Integration            (after the Phase 5 gate; one page group at a time)
+Track O   Running each company            (set-up, update, backup and restore; before the first real company)
 ```
 
 Open decisions that gate individual phases are listed in BACKEND_OPEN_DECISIONS.md.
@@ -467,19 +471,19 @@ Open decisions that gate individual phases are listed in BACKEND_OPEN_DECISIONS.
 
 | Document | Version | Contents |
 |---|---|---|
-| **BACKEND_ARCHITECTURE_SUMMARY.md** | **2.2** | This document — master summary |
+| **BACKEND_ARCHITECTURE_SUMMARY.md** | **2.3** | This document — master summary |
 | BACKEND_DOMAIN_ARCHITECTURE.md | 2.3 | 11 bounded contexts, context map, aggregate ownership, dependency direction |
 | BACKEND_LAYERING_ARCHITECTURE.md | 1.0 | Four-layer model, responsibilities, forbidden interactions |
 | BACKEND_SERVICE_ARCHITECTURE.md | 2.2 | Modular monolith, 11 module definitions, Notification Centre sub-module |
 | BACKEND_EVENT_ARCHITECTURE.md | 2.1 | Event strategy, full catalogue (incl. Tenant + Financial Intelligence events), subscriber registry |
 | BACKEND_DATA_ARCHITECTURE.md | 2.2 | 13 schemas, aggregate ownership, write/read models, transaction boundaries |
-| BACKEND_AUTH_ARCHITECTURE.md | 2.2 | JWT auth, tenant status check on login, RBAC, permission matrix |
-| BACKEND_MULTITENANCY_ARCHITECTURE.md | 2.1 | Tenant Context ownership, row-level isolation, tenant lifecycle |
+| BACKEND_AUTH_ARCHITECTURE.md | 2.3 | JWT auth, two-factor sign-in, tenant status check on login, RBAC, permission matrix |
+| BACKEND_MULTITENANCY_ARCHITECTURE.md | 3.0 | One instance per company, running an instance, row-level safety net, tenant lifecycle |
 | BACKEND_API_ARCHITECTURE.md | 1.2 | Domain-driven routes, versioning, validation, pagination, rate limiting |
-| BACKEND_INFRASTRUCTURE_ARCHITECTURE.md | 1.2 | Workers, queues, scheduler, integration pipeline, file processing |
+| BACKEND_INFRASTRUCTURE_ARCHITECTURE.md | 1.3 | Workers, queues, scheduler, integration pipeline, file processing |
 | **BACKEND_DOCUMENT_INTELLIGENCE_ARCHITECTURE.md** | **2.0** | AI Limitations Covenant, processing pipeline stages, security boundaries |
 | BACKEND_OBSERVABILITY_ARCHITECTURE.md | 1.0 | Audit, logging, telemetry, financial mutation monitoring |
-| BACKEND_IMPLEMENTATION_ROADMAP.md | 2.2 | Dependency-ordered implementation sequence, phase gates, Track F |
+| BACKEND_IMPLEMENTATION_ROADMAP.md | 2.3 | Dependency-ordered implementation sequence, phase gates, Tracks F and O |
 | BACKEND_OPEN_DECISIONS.md | 1.2 | Decisions D-01 … D-17 (all approved); reconciliation log |
 | BACKEND_AGENT_ROSTER.md | 1.1 | Subagent team, PM review process (theoretical GitHub), notification map, folder ownership and shared rules |
 | BACKEND_MERGE_LOG.md | — | Record of every agent job, checked commit, review round, merge and notification |

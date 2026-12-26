@@ -1,8 +1,8 @@
 # THE LEDGER — BACKEND OPEN DECISIONS
 
-Version: 1.2
-Status: APPROVED — D-01 … D-16 approved by the owner on October 20, 2026; D-17 decided by the PM under the owner's delegation the same day
-Date: October 20, 2026
+Version: 1.3
+Status: APPROVED — D-01 … D-16 approved by the owner on October 20, 2026; D-17 decided by the PM under the owner's delegation the same day; D-18 … D-21 decided by the owner on December 26, 2026
+Date: December 26, 2026
 Authority: Backend Documentation Reconciliation Pass
 
 ---
@@ -11,7 +11,7 @@ Authority: Backend Documentation Reconciliation Pass
 
 The backend documents, the frozen domain documents, the canonical context and the frontend prototype disagree in a number of places. Some disagreements are mechanical (wrong schema name, stale phase number) and have been corrected directly — see the Reconciliation Log at the end of this document. The rest need an owner decision. This document lists each one with a recommended answer.
 
-All 16 decisions were approved as written on October 20, 2026, and their "Docs changed on approval" lists have been applied. Changing an approved decision needs a new owner decision recorded here.
+D-01 to D-16 were approved as written on October 20, 2026, and their "Docs changed on approval" lists have been applied. Changing an approved decision needs a new owner decision recorded here.
 
 ---
 
@@ -49,6 +49,10 @@ The frontend engines are reference behaviour, not specification. Where an engine
 | D-15 | Tenant provisioning surface | Phase 1 | APPROVED |
 | D-16 | CLAUDE.md backend instruction | Phase 0 | APPROVED |
 | D-17 | Approval → financial record: one transaction | Phases 4 and 5 | APPROVED (PM, owner-delegated) |
+| D-18 | One instance and one database per company | Phase 2, Phase 9, Track O | APPROVED (owner, December 26, 2026) |
+| D-19 | Leavers: archive, reactivate, end of archive, erase | Phase 2 (archive and reactivate); Phase 9 (the rest) | APPROVED (owner, December 26, 2026) |
+| D-20 | Two-factor sign-in | Phase 2 | APPROVED (owner, December 26, 2026) |
+| D-21 | The other Phase 2 answers | Phase 2 | APPROVED (owner, December 26, 2026) |
 
 ---
 
@@ -281,6 +285,87 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 **Why.** It is the only option that meets the data architecture's explicit consistency requirement. A subscriber could leave a human-approved item with no financial record for as long as delivery takes, or for ever if the subscriber dead-letters, which is a silent financial gap. The approval reference and the record are created together, which keeps the Phase 5 gate simple. Dependency inversion keeps the dependency direction intact.
 
 **Docs changed.** BACKEND_EVENT_ARCHITECTURE.md (catalogue consumers, subscriber registry), BACKEND_SERVICE_ARCHITECTURE.md (Review Centre and Financial Normalization public surfaces, inter-module example), BACKEND_DOMAIN_ARCHITECTURE.md (Financial Normalization "Consumes Events"), BACKEND_IMPLEMENTATION_ROADMAP.md (Phase 4 and Phase 5).
+
+---
+
+## D-18 — One instance and one database per company
+
+**Decision (owner, December 26, 2026).**
+- Each company gets its own running copy of The Ledger (an **instance**) and its own database, set up by an operator. Several companies never share one instance. A demo company is a company: it has an instance of its own.
+- Everyone runs the same code. Only settings and secrets differ. There is no per-company branch or patch.
+- `company_id` and all four isolation layers stay, as a safety net. Phase 1 is not reworked.
+- An e-mail address is unique within an instance.
+- The `provision` command refuses a second company. Tests that need two companies keep working.
+- A repeatable process to set up, update and back up each company joins the roadmap (Track O).
+
+**Design rulings (PM).**
+- The refusal lives in the use case, not only in the command line. It counts companies **of every status**, terminated ones included, under a lock, so that two runs at once cannot both succeed.
+- It is on by default. The tests' way round it is explicit and works only against a database whose name ends in `_test` (the D-12 rule). It cannot be switched on for a real company's database.
+- Phase 9's Row Level Security must not hide the existing company from this count. The count needs a stated exemption, or the refusal would silently stop working.
+- A company that leaves has its whole instance closed: a last backup if it is owed one, then the database is removed. Nothing has to be freed inside a shared database.
+
+**Replaces.** The "all tenants share a single database instance" strategy of BACKEND_MULTITENANCY_ARCHITECTURE.md v2.1.
+
+**Docs changed.** BACKEND_MULTITENANCY_ARCHITECTURE.md, BACKEND_ARCHITECTURE_SUMMARY.md, BACKEND_INFRASTRUCTURE_ARCHITECTURE.md, BACKEND_IMPLEMENTATION_ROADMAP.md.
+
+---
+
+## D-19 — Leavers: archive, reactivate, end of archive, erase
+
+**Decision (owner, December 26, 2026).**
+
+1. **Archive.** Deactivating someone archives their account and holds their e-mail address. The word people see is "archived", never "erased".
+2. **Reactivate.** While the account is archived, a CEO can reactivate it. The CEO must confirm the role first, and is prompted to check the e-mail address, current jobs, pay rate and equipment (the last three as those phases are built). The person sets a new password by link. Old sessions stay ended.
+3. **How long.** Each company sets it: 60 days as standard, shorter, longer, or permanent. Permanent may become a paid extra later.
+4. **When it ends,** the name and e-mail address are removed. Work and audit records stay, under an anonymous label. The address is free again, and someone who returns gets a new account.
+5. **Erase.** A real erase command exists for legal requests. It does not wait for the archive to end.
+6. The setting, the timer and the erase command may be a later phase (Phase 9). Phase 2 must not block them.
+
+**Design rulings (PM).**
+- Stored names stay as they are: status `deactivated`, event `UserDeactivated`, audit type `user_deactivated`. Screens and messages say "archived".
+- After a reactivation neither the old password nor the old two-factor set-up works.
+- Reactivating someone as a CEO counts as a change to who is a CEO (D-20).
+- Creating a user with an archived person's address is refused, and the answer points to the reactivation.
+- Someone who was invited and never signed up has nothing to archive. Cancelling the invitation frees the address at once.
+- Until the timer exists nothing expires: every leaver stays archived.
+- **The end of an archive waits** while the person still has a submission in review (REJECTION_DOMAIN, Submitter No Longer Employed) or approved hours that no payroll export contains. Without this, a last pay file could name nobody. The Phase 9 job learns both through ports, because Identity cannot read those modules.
+- A backup taken before a name was removed still holds it. After any restore, finished archives and erasures are applied again (Track O).
+
+**Docs changed.** BACKEND_IMPLEMENTATION_ROADMAP.md (Phases 2 and 9). The event and audit additions (`UserReactivated`, `user_reactivated`) join their documents when the Phase 2 specification is approved.
+
+---
+
+## D-20 — Two-factor sign-in
+
+**Decision (owner, December 26, 2026).**
+- Two-factor sign-in is part of Phase 2. It is **required for every CEO and project manager**, with a standard authenticator app such as Microsoft Authenticator.
+- Changing who is a CEO needs the acting CEO's password **and** a code.
+- The design covers first-time set-up, recovery codes, a lost phone (a CEO resets staff; the operator resets a CEO), encrypted secrets, reused codes and guess limits.
+- The owner is asked before anything else is installed.
+
+**Design rulings (PM).**
+- Time-based codes as every common app expects: RFC 6238, SHA-1, six digits, 30 seconds. Built on Node's own `crypto`. **No package is installed for it.**
+- A correct password alone gives a short-lived challenge, never a session.
+- **A password alone never sets up an authenticator.** Set-up also needs proof from the person's mailbox, by link. Otherwise someone with a stolen password could enrol their own phone first.
+- A password reset neither skips nor clears two-factor.
+- A reset by a CEO or the operator ends the person's sessions, and they set up again by link. A CEO resets project managers and workers only. A CEO who is locked out uses a recovery code or the operator.
+- A worker who becomes a project manager sets up two-factor before their first session in the new role. Workers are not offered it in v1.
+- Secrets are encrypted with a key that belongs to one instance, is kept outside the database and carries a key id, so that it can be replaced.
+
+**Replaces.** "Multi-Factor Authentication (Future)" in BACKEND_AUTH_ARCHITECTURE.md v2.2.
+
+**Docs changed.** BACKEND_AUTH_ARCHITECTURE.md, BACKEND_INFRASTRUCTURE_ARCHITECTURE.md, BACKEND_IMPLEMENTATION_ROADMAP.md (Phase 2 scope and gate).
+
+---
+
+## D-21 — The other Phase 2 answers
+
+**Decision (owner, December 26, 2026).**
+- The e-mail service is chosen later (OQ2-07).
+- `bcryptjs` may be installed from the official npm registry at a pinned version (OQ2-43). Version **3.0.3**, exact, with no range. It has no dependencies and ships its own type definitions, so no second package is needed. It is installed when Phase 2's code starts, not before.
+- The operator can rescue a CEO who is locked out (OQ2-40).
+- The operator's commands to free e-mail addresses are **removed** (OQ2-41: UC2-24, UC2-25), with their tests and the terminated-company exception to the last-CEO rule. D-18 makes them unnecessary.
+- A CEO's password is asked for again for changes to who is a CEO (OQ2-42), now with a code (D-20).
 
 ---
 

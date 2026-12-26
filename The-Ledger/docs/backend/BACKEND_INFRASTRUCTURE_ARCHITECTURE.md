@@ -1,8 +1,8 @@
 # THE LEDGER — BACKEND INFRASTRUCTURE ARCHITECTURE
 
-Version: 1.2
+Version: 1.3
 Status: AUTHORITATIVE
-Date: June 4, 2026
+Date: December 26, 2026
 Authority: Backend Architecture Definition Phase
 
 ---
@@ -14,6 +14,7 @@ Authority: Backend Architecture Definition Phase
 | 1.0 | June 4, 2026 | Initial definition |
 | 1.1 | October 20, 2026 | Reconciliation pass: notification queue and records moved to the `notification` schema; sync pipeline trigger names the events Accounting Integration consumes |
 | 1.2 | October 20, 2026 | Owner-approved decisions applied (BACKEND_OPEN_DECISIONS.md, October 20, 2026): worker outcome notices (D-01), no Redis in v1 (D-10), FileStorage interface (D-11), test database (D-12), libraries and tooling (D-14) |
+| 1.3 | December 26, 2026 | One instance per company (D-18); a two-factor key (D-20) |
 
 ---
 
@@ -44,9 +45,13 @@ This document defines The Ledger's infrastructure architecture: application runt
 
 Development and test databases are a hosted PostgreSQL project with separate `dev` and `test` databases. Only synthetic seed data is stored in them.
 
+### One Instance per Company (D-18)
+
+Each company runs in its own instance: both process types below, one database, and its own settings and secrets. Every instance runs the same released code. Setting up, updating, backing up, restoring and closing an instance are defined in BACKEND_MULTITENANCY_ARCHITECTURE.md (Running an Instance) and built in Track O of the roadmap.
+
 ### Process Model
 
-In v1, The Ledger backend runs as two process types:
+In v1, each instance of The Ledger backend runs as two process types:
 
 1. **API Server Process** — Express HTTP server; handles all inbound API requests
 2. **Worker Process** — Background job processor; handles queued tasks and the event outbox
@@ -64,6 +69,7 @@ All configuration is injected via environment variables. No configuration is har
 - `PORTAL_JWT_SECRET` — Secret for portal JWT signing
 - `ACCOUNTING_*_API_KEY` — Per-provider API keys
 - `EMAIL_*` — Email service credentials
+- A two-factor key — encrypts authenticator secrets (D-20). Named and specified in PHASE-2-identity.md
 - `FILE_STORAGE_*` — File storage configuration
 - `DATABASE_URL_TEST` — test database for integration tests; tests refuse to run unless the database name ends in `_test` (D-12)
 
@@ -128,7 +134,7 @@ The Ledger uses a **database-backed queue** in v1 (PostgreSQL as the queue store
 
 - No additional infrastructure dependency (PostgreSQL already required)
 - Transactional enqueue: jobs are enqueued in the same transaction as the state change (outbox pattern)
-- Sufficient throughput for the expected operational volume of a single-tenant or small multi-tenant deployment
+- Sufficient throughput for the expected operational volume of a single company's instance
 - Observable: queue depth is a simple SQL count query
 
 ### Queue Tables

@@ -1,8 +1,8 @@
 # THE LEDGER — BACKEND MULTI-TENANCY ARCHITECTURE
 
-Version: 2.1
+Version: 3.0
 Status: AUTHORITATIVE
-Date: June 4, 2026
+Date: December 26, 2026
 Authority: Backend Architecture Refinement Pass
 
 ---
@@ -14,6 +14,7 @@ Authority: Backend Architecture Refinement Pass
 | 1.0 | June 4, 2026 | Initial multi-tenancy architecture |
 | 2.0 | June 4, 2026 | Refinement pass: Company (Tenant) moved to dedicated Tenant Context/Module; provisioning routed through Tenant Module; tenant suspension triggers Identity Module session revocation; TenantContext is the primary tenancy source-of-truth |
 | 2.1 | October 20, 2026 | Owner-approved decisions applied (BACKEND_OPEN_DECISIONS.md, October 20, 2026): v1 provisioning runs through an audited command-line script with no HTTP surface (D-15) |
+| 3.0 | December 26, 2026 | One instance and one database per company (D-18). Row-level isolation stays as a safety net. The provisioning script refuses a second company. Setting up, updating and backing up an instance added |
 
 ---
 
@@ -25,30 +26,56 @@ This document defines The Ledger's multi-tenancy model: tenant ownership, data i
 
 ## TENANCY MODEL
 
-### One Company = One Tenant
+### One Company = One Tenant = One Instance (D-18)
 
-In The Ledger, a **Company** is the unit of tenancy. Each company using The Ledger is a tenant. All data within the platform belongs to a company. No data exists without a company owner.
+In The Ledger, a **Company** is the unit of tenancy. Each company using The Ledger is a tenant, and each tenant has an **instance** of its own: its own running copy of The Ledger, its own database, its own settings and its own secrets. Several companies never share one. An operator sets each instance up. All data within the platform belongs to a company. No data exists without a company owner.
 
 The `company_id` field is present on every record in every module schema.
 
-### Tenancy Strategy: Row-Level Isolation
+### Tenancy Strategy: A Database per Company, with Row-Level Isolation Inside It
 
-The Ledger uses **row-level multi-tenancy**:
-- All tenants share a single database instance
-- All tenants share the same table schemas
+**The wall between companies is the instance.** One instance connects to one database, which holds one company. No instance has the address or the password of another's database.
+
+**Row-level isolation stays, as the safety net:**
 - Every table includes a `company_id` column
 - Every query is scoped to the authenticated company's `company_id`
+- The four layers under "Data Isolation Requirements" apply unchanged, Row Level Security included
+- The tests keep using two companies in one database, because that is how the net is proved
 
-**Why row-level over schema-per-tenant:**
-- Schema-per-tenant requires dynamic schema management and migration coordination per tenant
-- Row-level is simpler to maintain at the scale of a pre-launch SaaS product
-- Row-level supports PostgreSQL's Row Level Security (RLS) as an additional isolation layer
-- Migrations run once, apply to all tenants
+**What the instance per company buys:**
+- A mistake in one query cannot show one company another's data
+- One company can be backed up, restored, updated or closed without touching another
+- A fault or heavy use in one company does not slow the others
 
-**Why not database-per-tenant:**
-- Database-per-tenant requires connection pool management per tenant
-- Disproportionate operational overhead for current scale
-- Can be adopted later for enterprise/high-isolation tiers if required
+**What it costs:**
+- Hosting, monitoring and backups for every company, however small
+- Every update runs once per company, so the process must be scripted and must record which version each company runs
+- Nothing inside The Ledger lists all companies. The operator keeps that list outside it
+
+**Rules that keep it true:**
+- **Same code for everyone.** Every instance runs a released version of the same code. A difference between companies is a setting, never a branch or a patch
+- **The provisioning script refuses a second company**, whatever the status of the first. Tests may create two, but only in a database whose name ends in `_test`
+- **No secret is shared between instances**
+- An e-mail address is unique within an instance. The same person may have an account in two companies' instances, and the two know nothing of each other
+- A demo company has an instance of its own
+
+---
+
+## RUNNING AN INSTANCE
+
+Track O of the roadmap builds these as scripts and checklists. What each one must do is fixed here.
+
+**What differs per company:** the database and its role passwords; the platform and portal signing keys; the two-factor key; the web address (`APP_ORIGIN`); the e-mail service and file storage settings; the accounting provider's keys. The company's name, currency, plan and archive period are data inside its database.
+
+| Process | Must do |
+|---|---|
+| **Set up** | Create the database and its four roles; make new secrets; set the settings; run the migrations; provision the company and its first CEO; run the start-up checks; add the instance to the operator's list; take a first backup and restore it once |
+| **Update** | Back up; migrate; deploy the released version; run the start-up checks; record the version. One company first, then the rest. A failed update stops the round, and the company is put back from the backup |
+| **Back up** | Scheduled, encrypted, kept somewhere else, and deleted after a stated time. The two-factor key and the signing keys are backed up **apart from the database**: a stolen backup must not contain the key that opens it, and a database without its key cannot check a code |
+| **Restore** | Rehearsed on a schedule, not only written down. After every restore, finished archives and erasures are applied again (D-19), and every session is ended |
+| **Close** | Terminate the company; a last backup if it is owed one; remove the database, the files and the secrets; mark the instance closed on the operator's list |
+
+The operator's list holds, per instance: company name, web address, version, last backup and last tested restore. It holds no staff details and no secrets.
 
 ---
 
@@ -73,7 +100,8 @@ The Identity Module owns `identity.users` — the users who belong to a tenant. 
 Tenants are provisioned through the Tenant Module:
 
 ```
-1. Platform admin runs the provisioning script (`npm run -s tenant -- provision …`, audited, no HTTP surface in v1 — D-15), which calls TenantModule.provisionTenant(companyData)
+1. Platform admin runs the provisioning script in the company's new instance (`npm run -s tenant -- provision …`, audited, no HTTP surface in v1 — D-15), which calls TenantModule.provisionTenant(companyData)
+   → Refused if the instance already holds a company, whatever its status (D-18)
    → Creates tenant.companies record (status: active)
    → Creates tenant.configurations record (default configuration)
    → Publishes TenantProvisioned event
@@ -92,7 +120,7 @@ In v1, tenant provisioning is a manual or semi-automated admin operation, not se
 |---|---|
 | `active` | Fully operational |
 | `suspended` | Access blocked; data retained; TenantSuspended event triggers Identity to revoke all sessions |
-| `terminated` | Access blocked; data deletion scheduled; all sessions revoked |
+| `terminated` | Access blocked; all sessions revoked; the instance is then closed (Running an Instance) |
 
 Tenant suspension and termination are administrative operations not accessible to any in-tenant user including the CEO.
 
@@ -127,9 +155,9 @@ Row Level Security policies are defined on all tables to enforce `company_id` is
 
 ### Cross-Tenant Data Access
 
-Cross-tenant data access is unconditionally forbidden. No user, including platform administrators, may access one company's data while authenticated as another company's user.
+Cross-tenant data access is unconditionally forbidden. No user, including platform administrators, may access one company's data while authenticated as another company's user. With one company per instance there is no other company's data to reach; the rule and its tests stay.
 
-Platform administrators use a separate administrative console (not the primary platform) that operates outside the tenant JWT model.
+Platform administrators work on one instance at a time, with the audited scripts (D-15). Each run acts on the database of the instance it runs in.
 
 ---
 

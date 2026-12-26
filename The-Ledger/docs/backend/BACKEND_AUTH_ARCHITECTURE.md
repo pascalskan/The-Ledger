@@ -1,8 +1,8 @@
 # THE LEDGER — BACKEND AUTHENTICATION & AUTHORIZATION ARCHITECTURE
 
-Version: 2.2
+Version: 2.3
 Status: AUTHORITATIVE
-Date: June 4, 2026
+Date: December 26, 2026
 Authority: Backend Architecture Refinement Pass
 
 ---
@@ -15,6 +15,7 @@ Authority: Backend Architecture Refinement Pass
 | 2.0 | June 4, 2026 | Refinement pass: Company ownership moved to Tenant Context; Identity Context owns Users/Auth/Roles/Permissions only; authentication flow updated to validate tenant active status via Tenant Module before issuing tokens |
 | 2.1 | October 20, 2026 | Reconciliation pass: routes given their `/api/v1` and `/portal/v1` prefixes; approval example uses `POST`; worker example uses an expense submission (timesheets are created from shifts, never submitted directly) |
 | 2.2 | October 20, 2026 | Owner-approved decisions applied (BACKEND_OPEN_DECISIONS.md, October 20, 2026): doctrine roles stored as a relation; custom roles stored but not enforced (D-02) |
+| 2.3 | December 26, 2026 | Two-factor sign-in is part of Phase 2 and required for CEOs and project managers (D-20); archived accounts and reactivation (D-19) |
 
 ---
 
@@ -111,9 +112,23 @@ The Ledger has four distinct user types. Each has different authentication paths
 }
 ```
 
-### Multi-Factor Authentication (Future)
+### Two-Factor Sign-In (D-20)
 
-MFA is not in scope for v1. The authentication architecture should not prevent its addition. The identity model supports an `mfa_enabled` flag and a `mfa_secret` field on the user record as reserved fields for future implementation.
+**Required for every CEO and project manager**, from Phase 2. Workers are not offered it in v1. Client portal users have none in v1 (CLIENT_PORTAL_DOMAIN).
+
+- **Method:** time-based codes from a standard authenticator app (RFC 6238: SHA-1, six digits, 30 seconds), such as Microsoft Authenticator
+- **Signing in:** steps 1 to 2b of the flow above, then a code. A correct password alone gives a short-lived challenge, never an access or refresh token
+- **Set-up:** needs the password **and** a link sent to the person's mailbox. A password alone never enrols a device
+- **Recovery codes:** shown once at set-up, stored as hashes, each good for one use
+- **Lost phone:** a recovery code; else a CEO resets a project manager, and the operator resets a CEO. Every reset ends the person's sessions and is audited
+- **A password reset neither skips nor clears it**
+- **Secrets** are encrypted with a key that belongs to one instance and is not in the database. A code is accepted once. Wrong codes are counted per person across challenges
+
+**Changing who is a CEO** (adding, promoting, demoting, archiving or reactivating one) needs the acting CEO's current password and a code, even within a live session.
+
+### Archived Accounts (D-19)
+
+Deactivating a user archives the account: sessions end, sign-in stops and the e-mail address is held. A CEO can reactivate it while it is archived, after confirming the role. The person then sets a new password by link and, if the role needs it, sets up two-factor again. When the archive period ends, or on a legal request, the name and address are removed and the history stays under an anonymous label (Phase 9).
 
 ---
 
