@@ -1,6 +1,6 @@
 # PHASE 4a — INVENTORY & ASSET MODULE
 
-Version: 0.7 (DRAFT): archived accounts (D-19); see the change table below
+Version: 0.7.1 (DRAFT): archived accounts (D-19); see the change table below
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
@@ -9,10 +9,11 @@ Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
 |---|---|
 | 0.1 – 0.6.2 | Drafted, reviewed in three rounds, and stock corrections added (§4.16) |
 | 0.7 | D-19: the `identity.archivedEquipment` port (F4a-6), the list of vans whose holder is not a live worker, gate rows G4a-79 to 81 |
+| 0.7.1 | Phase 2 v0.7.2 confirms the port's entry shape; G4a-79 and 80 send the CEO's password and code |
 
 Every choice the sources do not settle is a question in §12, numbered `OQ4a-nn`. The text describes the recommended answer. Where sources disagree, or this draft departs from one, §2.3 says so (`C4a-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
-**Depends on unapproved specifications.** Phase 2 (draft v0.7, in review), Phase 3 (draft v0.7.1) and Phase 4 (draft v0.7) wait for the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
+**Depends on unapproved specifications.** Phase 2 (draft v0.7.2), Phase 3 (draft v0.8) and Phase 4 (draft v0.8) wait for the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
 
 ---
 
@@ -89,7 +90,7 @@ So until Phase 5 the levels leave out all usage reported so far; the opening cou
 | Functions: `REVOKE EXECUTE … FROM PUBLIC`; no `set_config`; no `SECURITY DEFINER` | §3.10 |
 | **Name a detection path for a dead-lettered event whose subscribers have effects** | §4.7 |
 
-**Phase 2 (identity), unapproved:** `platform.userAuthority.lockAndConfirm`, `getUserContext`, `getDisplayNames`, `identity.users` with `UNIQUE (company_id, user_id)`, and `getUserContexts(uow, userIds)` → role and status of each known id, at most 200 (Phase 2 §4.10). Phase 2 §4.14 (draft v0.7, in review) also **defines** `identity.archivedEquipment`, which this phase provides (§4.6).
+**Phase 2 (identity), unapproved:** `platform.userAuthority.lockAndConfirm`, `getUserContext`, `getDisplayNames`, `identity.users` with `UNIQUE (company_id, user_id)`, and `getUserContexts(uow, userIds)` → role and status of each known id, at most 200 (Phase 2 §4.10). Phase 2 §4.14 (draft v0.7.2) also **defines** `identity.archivedEquipment`, which this phase provides (§4.6).
 
 **Phase 3 (operational), unapproved.** Used as written: `getJobContext`, `getJobContexts`, `isJobManager`, `listManagedJobIds`, `lockJobForSubmission` (taken here as the public job `S` lock, whatever its name).
 
@@ -544,7 +545,7 @@ An unknown id is refused (`422 USAGE_NOT_AVAILABLE`); with no hard delete that i
 | `assetAssignments` | Open worker assignments of that user, by `asset_id` | `assignmentId, assetId, name` |
 | `vans` | The active vehicle location they hold: at most one (§3.3) | `locationId, name` |
 
-The entry fields are **own**, as is reading `truncated` as one flag for each list: Phase 2 names the lists and the limit of 200 only, and should confirm both.
+Phase 2 §4.14 has the same entry fields, and one `truncated` flag for each list.
 
 **`priceUsage(uow, { jobId, workerId, stock, assets })`**, for Phase 5 only. Stock lines give `lineNo`, `stockItemId` and any override; asset lines `lineNo`, `assetId`. It returns for each stock line `lineNo`, `locationId`, `locationName`, `unit`, **`unitCost`** and `currency`; for each asset line `lineNo`, **`costModel`, `costRate`** and `currency`. Phase 5 builds Phase 4's `applied` from these. The sites of the locations are read with one `getSiteContexts` call. It answers for any status of item and asset. All overrides are checked, by set, before any is refused: a bad one throws `422 LOCATION_NOT_AVAILABLE` with **`details.lineNos` naming every refused line**, so the reviewer can correct them in one go. Phase 5 translates it (§1.5). It is the one business refusal of this module at approval. It throws unless the context is a live CEO or PM with no causation. A boundary test lets only `financial_normalization` import it.
 
@@ -1092,8 +1093,8 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-35 | Retire assigned; retire in maintenance; every new change to a retired asset; repeats on it (retire, the rate in force, the same edit); `UPDATE` it as owner (Inv 32). Deactivate a van that is an asset's place | `409 ASSIGNMENT_OPEN`; record completed; `422`; `200`, nothing written; trigger. `locationInactive` true |
 | G4a-36 | As owner: `assigned` with no open row, `available` with one, `maintenance` with no record | Refused at commit |
 | G4a-72 | (L), both orders: assign against retire; assign against starting maintenance | The second sees the first: `409 ASSIGNMENT_OPEN`, `422 ASSET_RETIRED` or `ASSET_IN_MAINTENANCE`, or maintenance ends the new assignment; never `500` |
-| G4a-79 | C1 archives W1, who holds a van and an asset; reads the reactivation check; reactivates them as a worker | The check lists both; both `holder_inactive` lists showed them; while still `invited` they are on neither and hold both. From 4a.3: their van is still suggested (§4.5) |
-| G4a-80 | The same, reactivated as PM | Both stay listed; C1 returns the asset and clears the holder; both lists are then empty |
+| G4a-79 | C1 archives W1, who holds a van and an asset; reads the reactivation check; reactivates them as a worker, sending C1's password and a fresh code (Phase 2 §4.12) | The check lists both; both `holder_inactive` lists showed them; while still `invited` they are on neither and hold both. From 4a.3: their van is still suggested (§4.5) |
+| G4a-80 | The same, reactivated as PM, with C1's password and a fresh code | Both stay listed; C1 returns the asset and clears the holder; both lists are then empty |
 | G4a-81 | The check for an archived person who holds nothing, and for one with 201 open assignments. The port called directly for B's user, and as a PM, a worker and a system context | Both lists empty; 200 entries and `truncated`; no money in any answer. B's user: empty lists; the other three refused |
 | G4a-37 | Start and end shifts on a job-held and a worker-held asset; a completed record; a shift never ended; return, move, maintain, retire while `in_use`; a site-held asset during a shift | `in_use` and back; return, move and maintain succeed, `shiftOpen` true; retire `409 ASSIGNMENT_OPEN`; site asset stays `assigned` |
 | G4a-38 | W1 holds an asset (worker assignment) and works on J2; P1 lists, reads, returns it | `in_use`; no J2 id, site or shift in any answer |
@@ -1266,7 +1267,7 @@ The platform needs no new feature.
 | Test or list | Effect |
 |---|---|
 | Phase 3 gate | None: the functions of §1.5 are Phase 3's own, and this phase only calls them. The new keys into `operational` are on `inventory` tables |
-| Phase 2 gate | None: `getUserContexts` is Phase 2's, and its apps neither register Inventory nor set `requireArchivedEquipment` |
+| Phase 2 gate | None: `getUserContexts` is Phase 2's, and its apps register only Identity and Tenant (Phase 2 §9.1; G2-178 names no Inventory) and do not set `requireArchivedEquipment` |
 | `server/platform/db/migrate.db.test.ts` | `inventory` must be in `drizzle.config.ts` before the first migration (P) |
 | G1-76 | Each new table gets the single-column `company_id` key by custom SQL, in the commit that creates it |
 | G1-08, G1-24 | Written within: migration lint; test files import `index.ts` only |
