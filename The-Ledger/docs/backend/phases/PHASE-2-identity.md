@@ -172,18 +172,22 @@ The commit plan (§11) fixes the order.
 | D-14 | `jose`, `bcryptjs` cost 12, removal of `passport` |
 | D-15 | Tenant provisioning is a script |
 | D-17 | Approval effects are not subscribers |
+| D-18 | One instance and database per company; tenant isolation stays |
+| D-19 | Archive, reactivate, and the end of an archive |
+| D-20 | Two-factor sign-in |
+| D-21 | E-mail later; `bcryptjs` 3.0.3; rescue; freeing commands removed |
 
 ### 2.2 Architecture
 
 | Source | Used for |
 |---|---|
-| BACKEND_AUTH_ARCHITECTURE.md, all of it | Authentication flow, token claims and storage, roles, session security, password reset |
+| BACKEND_AUTH_ARCHITECTURE.md (v2.3), all of it | Authentication flow, token claims and storage, roles, session security, password reset, two-factor sign-in, archived accounts |
 | BACKEND_DOMAIN_ARCHITECTURE.md, Identity & Access Context | What the module owns and its events |
 | BACKEND_DATA_ARCHITECTURE.md, aggregates and sources of truth | Schema and ownership |
 | BACKEND_SERVICE_ARCHITECTURE.md, Module 2 | Public functions. `authenticateUser(email, password, companyId)` differs from the Auth document, which has no company at login (OQ2-01) |
 | BACKEND_EVENT_ARCHITECTURE.md, Identity events and Subscriber Registry | Events consumed and produced |
 | BACKEND_API_ARCHITECTURE.md, namespaces, rate limits, security standards | `/api/v1/auth/`, 10 requests a minute on auth routes, CSRF |
-| BACKEND_MULTITENANCY_ARCHITECTURE.md, provisioning and lifecycle | The initial CEO; revocation on suspension |
+| BACKEND_MULTITENANCY_ARCHITECTURE.md (v3.0) | One company per instance; per-instance secrets; the initial CEO; revocation on suspension |
 | BACKEND_OBSERVABILITY_ARCHITECTURE.md | What is never logged |
 | Phase 0 specification §3.5, §4, §5 | Database roles, contexts, ports, Unit of Work, events, pipeline |
 | Phase 1 specification §3, §4.5, §4.6, §5.6, §5.8, §7 | Tenant status, `getTenantContext`, subscriber policy, `updated_by` |
@@ -689,7 +693,7 @@ A request that fails after step 4 has used up its code: the person waits for the
 
 **Who.** A role **requires** it if it is `ceo` or `pm`. A user is **asked for a code** at sign-in if they are enrolled, whatever their role: a PM made a worker keeps their authenticator. Workers cannot enrol in v1 (nothing sends them a set-up token); the tables, sign-in and reset do not depend on the role, so a later version only changes that rule.
 
-**Method.** RFC 6238 time-based codes with `node:crypto`, no package: HMAC-SHA-1, 6 digits, a 30-second step. A code is accepted for the current step and one step either side (a clock up to 30 seconds wrong). The server's clock must be kept by NTP. **Secret:** 20 random bytes, shown once at set-up as 32 base32 characters (RFC 4648, no padding) and as `otpauth://totp/The%20Ledger:<account>?secret=…&issuer=The%20Ledger&algorithm=SHA1&digits=6&period=30`, where the account label is the person's e-mail address followed by the company's name in brackets, colons removed, URL-encoded. The secret is stored only as `seal(secret, aad = user id)` (Phase 0 §4.11.8).
+**Method.** RFC 6238 time-based codes with `node:crypto`, no package: HMAC-SHA-1, 6 digits, a 30-second step. A code is accepted for the current step and one step either side (a clock up to 30 seconds wrong). The server's clock must be kept by NTP. **Secret:** 20 random bytes, shown once at set-up as 32 base32 characters (RFC 4648, no padding) and as `otpauth://totp/The%20Ledger:<account>?secret=…&issuer=The%20Ledger&algorithm=SHA1&digits=6&period=30`, where the account label is the person's e-mail address followed by the company's name in brackets, colons removed, URL-encoded. The secret is stored only as `seal(secret, aad)` (Phase 0 §4.11.8), where `aad` is the user id in lower-case canonical form as UTF-8, and `secret_box` is the ciphertext followed by the 16-byte tag.
 
 **Signing in** is then two steps. A correct password of an enrolled user creates a **challenge** (5 minutes, single use, one live per user), never a session or a refresh token. The second step takes the challenge with a code or a recovery code. It creates the session only if, under the user's lock, the challenge is live, the user is `active`, the tenant is `active`, the hash's `password_set_at` and the authenticator's `confirmed_at` are those the challenge copied. A wrong password answers exactly as before (§4.5): nothing shows whether an account has two-factor sign-in.
 
@@ -768,8 +772,8 @@ Lists hold at most 200 entries and say `truncated`. **Rates are pay data:** this
 | UC2-19 | SendPasswordLink | Subscriber | `PasswordLinkRequested` |
 | UC2-20 | RevokeTenantSessions | Subscriber | `TenantSuspended`, `TenantTerminated` |
 | UC2-21 | UserAuthority (port) | Platform, modules | `platform.userAuthority` |
-| UC2-22 | CreateRecoveryCeo (Owner, A) | Script | `identity create-recovery-ceo` |
-| UC2-23 | DeactivateUserByOperator (Owner, A) | Script | `identity deactivate-user` |
+| UC2-22 | CreateRecoveryCeo | Script | `identity create-recovery-ceo` |
+| UC2-23 | DeactivateUserByOperator | Script | `identity deactivate-user` |
 | UC2-26 | ReactivateUser | CEO | `POST /api/v1/auth/users/:userId/reactivate` |
 | UC2-27 | GetReactivationCheck | CEO | `GET /api/v1/auth/users/:userId/reactivation` |
 | UC2-28 | SubmitSecondFactor (sign-in step 2) | Holder of a challenge | `POST /api/v1/auth/login/code` |
@@ -1273,11 +1277,11 @@ In Phase 1 many tests first passed for the wrong reason. So every row that expec
 
 M applies to every refusal row and is not repeated.
 
-**Fixtures.** `seedUser({ companyId, role, status })` inserts, as the owner, the user, role, address, guard row, a credential with a **precomputed cost-12 hash** of a fixture password (the `CHECK` refuses a cheaper one), and on request a session and token. Companies A and B, and fresh ones as Phase 1 §9.1. Past times are **inserted**, not updated (`expires_at`, `rotated_at`); the throttle's own columns are updated as the owner.
+**Fixtures.** `seedUser({ companyId, role, status })` inserts, as the owner, the user, role, address, guard row, a credential with a **precomputed cost-12 hash** of a fixture password (the `CHECK` refuses a cheaper one), for an `active` `ceo` or `pm` a **confirmed authenticator** with a fixed secret sealed under the test key, and on request a session and token. `signInAs(user)` does both steps. Companies A and B, and fresh ones as Phase 1 §9.1 (with the second-company setting of Phase 1 §9.17). Past times are **inserted**, not updated (`expires_at`, `rotated_at`, failure times); the throttle's own columns are updated as the owner.
 
-**Passwords and counters.** A request that §4.12 covers sends the fixture password. A row that creates a user and then resends, or creates again for the same address, first ages the `invitation` row as the owner; a reset request has its own row and needs none. The process limit of UC2-06 is shared by every reset request to one test app, so a row that counts on it starts a fresh app or advances the injected clock.
+**Passwords, codes and counters.** A request that §4.12 covers sends the fixture password and the code for the test clock's step. A code is accepted once, so a row with two code actions **advances the clock a step** between them. A row that creates a user and then resends, or creates again for the same address, first ages the `invitation` row as the owner; a reset request has its own row and needs none. The process limit of UC2-06 is shared by every reset request to one test app, so a row that counts on it starts a fresh app or advances the injected clock.
 
-**Test seams.** The test app registers the real `identityModule` and `tenantModule`. It passes an e-mail **transport** that captures `{ kind, to, link }` and can be told to fail or to wait on a latch. `createIdentityModule` accepts a password hasher, so a test can count comparisons and hashes, see the hash it was given and hold one; and a clock for the process limit of UC2-06. The production registry passes neither.
+**Test seams.** The test app registers the real `identityModule` and `tenantModule`. It passes an e-mail **transport** that captures `{ kind, to, link }` and can be told to fail or to wait on a latch. `createIdentityModule` accepts a password hasher, so a test can count comparisons and hashes, see the hash it was given and hold one; and `clock`, used for TOTP steps (§4.13) and the process limit of UC2-06. The production registry passes neither.
 
 **Needs:** **P** a real process (spawned); **Cmd** a command the PM runs; blank, in-process.
 
@@ -1286,14 +1290,14 @@ M applies to every refusal row and is not repeated.
 | ID | Test | Proof | Needs |
 |---|---|---|---|
 | G2-01 | `npm run check`, `npm run build`, `npm test` pass, earlier gates included | Exit codes | Cmd |
-| G2-02 | The five packages and their types are absent from `package.json` and the lock file; `bcryptjs` is present; nothing under `server/` imports them | Search | |
+| G2-02 | The five packages and their types are absent from `package.json` and the lock file; `bcryptjs` is present **at exactly `3.0.3`, with no range and no `@types` package**; nothing under `server/` imports the removed ones | Search | |
 | G2-03 | Migrations apply to an empty database and to a Phase 1 database that holds two provisioned companies; their rows are unchanged | S | |
 | G2-04 | Every table, column, default, key, index and `CHECK` of §3 exists under its name | Catalogue query | |
-| G2-05 | Each row of §3.11: every allowed statement runs as its role; every other column or statement is refused. Named cases: `ledger_app` inserting a password token; either role updating `display_name` or selecting a custom-role table; `ledger_worker` on `credentials` (`SELECT`, `INSERT`, `UPDATE`), on `refresh_tokens`, `sign_in_attempts`, `company_guards`; `password_tokens.token_hash` select by the worker; `used_at` update by the worker | G | |
+| G2-05 | Each row of §3.11: every allowed statement runs as its role; every other column or statement is refused. Named cases: either role updating `display_name` or selecting a custom-role table; `ledger_worker` on `credentials`, `authenticators`, `recovery_codes` and `sign_in_challenges` (`SELECT`, `INSERT`, `UPDATE`), on `refresh_tokens`, `sign_in_attempts`, `company_guards`; `password_tokens.token_hash` select by the worker; `used_at` update by the worker | G | |
 | G2-06 | No runtime role has `DELETE` or `TRUNCATE` on any `identity` table | G | |
-| G2-07 | Each row of the §3.12 table, one test per name, with every "never" and "once" column in turn. Expected names follow the order of §3.12: every change to a `deactivated` `users` row, `deactivated → active` included, is `users_deactivated_frozen`; `active → invited` is `users_status_transition`; `identity_column_once` is shown on `activated_at` and the other once columns, not `deactivated_at` | C, T | |
+| G2-07 | Each row of the §3.12 table, one test per name, with every "never" and "once" column in turn. Expected names follow the order of §3.12: every change to a `deactivated` `users` row, `deactivated → active` included, is `users_deactivated_frozen`; `active → invited` is `users_status_transition`; `identity_column_once` is shown on `activated_at` and the other once columns; `deactivated → invited` with `activated_at` set commits, and without it is refused | C, T | |
 | G2-08 | `users_last_active_ceo`: an owner transaction that demotes, and one that deactivates, the only active CEO fails **at commit**; with a second active CEO it commits; an `invited` CEO does not count | C, T | |
-| G2-09 | Each `CHECK` and unique index of §3 refuses a bad row: a second role for a user; an upper-case or non-ASCII address; a second unreleased use of an address; a cost-10 hash; `mfa_enabled = true`; a `deactivated` row without `deactivated_at`; two unrotated tokens in a session; two live password tokens for a user; a token that lives 73 hours (72 is accepted) | C, T | |
+| G2-09 | Each `CHECK` and unique index of §3 refuses a bad row: a second role for a user; an upper-case or non-ASCII address; a second unreleased use of an address; a cost-10 hash; a half-filled authenticator (secret without `confirmed_at`, and the reverse); a hash without `password_set_at`; `released_at` on an `active` user and on an archived, activated one; a `deactivated` row without `deactivated_at`; two unrotated tokens in a session; two live password tokens or challenges for a user; a token that lives 73 hours (72 is accepted) | C, T | |
 | G2-10 | A child row naming a user of another company is refused by the composite key, for each child table and for `tenant.configurations.updated_by` | C (23503), T | |
 | G2-11 | No function of the phase is `SECURITY DEFINER`, executable by `PUBLIC`, or calls `set_config` or `SET` | Catalogue and source scan | |
 | G2-12 | Custom roles and permission keys inserted by the owner for a worker change no answer of any route (INV2-10) | The same requests before and after give the same results | |
@@ -1305,8 +1309,8 @@ M applies to every refusal row and is not repeated.
 
 | ID | Test | Proof | Needs |
 |---|---|---|---|
-| G2-20 | A correct sign-in: the body of §6.2; the cookie's name, `HttpOnly`, `Secure`, `SameSite=Strict`, `Path`, no `Domain`, `Max-Age`; `Cache-Control: no-store`; token claims with `sid`; one session, one token, `session_started`, `SessionStarted`. The stored hash is SHA-256 of the token's random part | S | |
-| G2-21 | Unknown address, wrong password, `invited` user, deactivated user: the same `401 INVALID_CREDENTIALS`, byte for byte | T; S: no session; the hasher counted **one comparison in each of the four**, and the hash it was given for the unknown address and the invited user has cost 12 | |
+| G2-20 | A correct sign-in of a worker with no authenticator: the body of §6.2; the cookie's name, `HttpOnly`, `Secure`, `SameSite=Strict`, `Path`, no `Domain`, `Max-Age`; `Cache-Control: no-store`; token claims with `sid`; one session, one token, `session_started`, `SessionStarted`. The stored hash is SHA-256 of the token's random part | S | |
+| G2-21 | Unknown address, wrong password, `invited` user, archived user (whose hash is `NULL`): the same `401 INVALID_CREDENTIALS`, byte for byte | T; S: no session; the hasher counted **one comparison in each of the four**, and the hash it was given for the unknown address, the invited and the archived user has cost 12 | |
 | G2-22 | A suspended and a terminated tenant: the right password gets `403 TENANT_*`; a wrong one gets `401` | T; S | |
 | G2-23 | Password over 72 bytes at sign-in: `401`; a 72-byte password set by link signs in; over 256 characters is `400` and the hasher counted nothing | T; hasher count | |
 | G2-24 | Password rules when set: 11 code points refused, 12 accepted; 72 bytes accepted, 73 refused; NUL and unpaired surrogate refused; each with its field sentence; NFC and NFD forms of one password both sign in | T | |
@@ -1329,7 +1333,7 @@ M applies to every refusal row and is not repeated.
 | ID | Test | Proof | Needs |
 |---|---|---|---|
 | G2-40 | Refresh issues a new cookie and access token with the current role, marks the old token rotated, writes no audit entry or event | S | |
-| G2-41 | Refused as ended (`401 UNAUTHENTICATED`, cookie cleared), one test each: no cookie, malformed cookie, unknown token, unknown company id in the token, revoked session, expired token, session past 30 days (its token's `expires_at` seeded in the future), `invited` user, deactivated user (a live session inserted for that user, so revocation is not the reason), lower lifecycle version, **A's real token with B's company id in front**, two cookies each holding a valid token | T for each; S: nothing written | |
+| G2-41 | Refused as ended (`401 UNAUTHENTICATED`, cookie cleared), one test each: no cookie, malformed cookie, unknown token, unknown company id in the token, revoked session, expired token, session past 30 days (its token's `expires_at` seeded in the future), `invited` user, archived user (a live session inserted for that user, so revocation is not the reason), lower lifecycle version, **A's real token with B's company id in front**, two cookies each holding a valid token | T for each; S: nothing written | |
 | G2-42 | A token rotated under 10 seconds ago: `409 REFRESH_SUPERSEDED`, cookie untouched, session live, and the newer token still refreshes | S | |
 | G2-43 | A token rotated 11 seconds ago: `401`; the session is revoked `token_reuse`, **and stays so after the response** (committed); `session_token_reused` by `system`; the newer token and the access token are refused | S; T: G2-42 | |
 | G2-44 | Twenty parallel refreshes of one token: one `200`, nineteen `409`, one unrotated token | S | |
@@ -1337,7 +1341,7 @@ M applies to every refusal row and is not repeated.
 | G2-46 | Logout revokes that session only, clears the cookie, audits `session_revoked`. **With a rotated cookie after a refresh**, and with an expired one, it also revokes: the newer token is then refused, and the actor is `system`. Repeated, with no, an unknown or another company's id in front, or with two cookies, the answer is the same and nothing is written | S | |
 | G2-47 | Logout works with an expired access token and none at all | T | |
 | G2-48 | `revoke-all` and the CEO's revoke end every session of the user, one entry and one event with the count; with none, nothing | S | |
-| G2-49 | `Origin`: login, refresh and logout refuse a missing and a different one (`403 FORBIDDEN`) with nothing written or counted; the reset routes accept none and refuse a different one | T: the configured origin | |
+| G2-49 | `Origin`: login, `login/code`, both set-up routes, refresh and logout refuse a missing and a different one (`403 FORBIDDEN`) with nothing written or counted; the reset routes accept none and refuse a different one | T: the configured origin | |
 | G2-50 | Bodies and content types of §6.2 on login and the two reset routes: `400` with the fixed sentence; no hasher call, no row. Refresh and logout with any well-formed body behave as with none. Malformed JSON (`400`) and an oversized body (`413`) are refused before every public route | T; hasher count | |
 | G2-51 | Refresh while the company is suspended, and terminated, with the worker not running: `403 TENANT_SUSPENDED` / `TENANT_TERMINATED`, nothing written | T: active; S | |
 
@@ -1345,13 +1349,13 @@ M applies to every refusal row and is not repeated.
 
 | ID | Test | Proof | Needs |
 |---|---|---|---|
-| G2-60 | **Gate item 1.** A CEO of A reads, lists, changes, deactivates, revokes and re-invites B's user: `404`, identical to an unknown id; the list of A never holds a B user, cursors from B included | T: B's CEO succeeds; S | |
-| G2-56 | Each action of §4.12 without `currentPassword`: `403 PASSWORD_REQUIRED`; wrong: `403 PASSWORD_INCORRECT`, counted on the actor's address; right: it succeeds and takes the count back. A PM or worker change needs none and ignores one sent; so do a change to the role already held, a repeated deactivation and `USER_DEACTIVATED` | T; S; hasher count | |
+| G2-60 | **Gate item 1.** A CEO of A reads, lists, changes, archives, reactivates, reads the reactivation check of, resets two-factor for, revokes and re-invites B's user: `404`, identical to an unknown id; the list of A never holds a B user, cursors from B included | T: B's CEO succeeds; S | |
+| G2-56 | Each action of §4.12 without `currentPassword`: `403 PASSWORD_REQUIRED`; without `code`: `403 CODE_REQUIRED`; a wrong password: `403 PASSWORD_INCORRECT`, counted on the actor's address, and **no code is looked at**; a right password with a wrong code, a used code or a recovery code: `403 CODE_INCORRECT`; both right: it succeeds and takes the password count back. A PM or worker change needs neither and ignores them; so do a change to the role already held, a repeated archive and `USER_DEACTIVATED` | T; S; hasher count | |
 | G2-57 | Five wrong entries block the actor: `429` here and at sign-in | T: after `clear-block` | |
-| G2-58 | A change of role and a deactivation of a non-CEO, sent without a password, are held on an owner lock on the company's guard row; the owner makes the target a CEO and commits: `403 PASSWORD_REQUIRED`. The same hold on a CEO change with a correct password, the owner replacing the actor's hash: `403 PASSWORD_INCORRECT` | L; S | |
+| G2-58 | A change of role and a deactivation of a non-CEO, sent without a password or code, are held on an owner lock on the company's guard row; the owner makes the target a CEO and commits: `403 PASSWORD_REQUIRED`. The same hold on a CEO change with a correct password, the owner replacing the actor's hash: `403 PASSWORD_INCORRECT` | L; S | |
 | G2-61 | **Gate item 3 (INV2-9).** PM and worker on each CEO route of §6.1, with a valid and with an invalid body: `403`, never `400` | T: the CEO; S | |
 | G2-62 | A token whose role differs from the database (the role changed **as the owner**, so no session is revoked): `401 TOKEN_EXPIRED` on a module route and on tenant UC-07; after refresh the new role applies | T | |
-| G2-63 | A missing, `invited` or deactivated user (with a live session inserted for that user), an unknown, revoked or expired session, a token without `sid`, **a token for one user with another user's live `sid`**: `401` on `/me` and tenant routes | T for each | |
+| G2-63 | A missing, `invited` or archived user (with a live session inserted for that user), an unknown, revoked or expired session, a token without `sid`, **a token for one user with another user's live `sid`**: `401` on `/me` and tenant routes | T for each | |
 | G2-64 | A failed authority read: `500`, nothing done (the port switched to throw). Also: a `55P03`, a statement held past 2 seconds, and a version that is not an integer are each `500`, not `503` | T; S | |
 | G2-65 | **In-unit check:** a CEO demoted after PS-10 passed gets `403` from each Identity command and from tenant UC-06 | L; S: nothing written | |
 | G2-144 | A probe module appends an audit entry, calls `lockAndConfirm` for an actor demoted after PS-10 passed, catches the `ForbiddenError` and returns normally | The unit rejects with `ForbiddenError`; S: no entry, nothing written; control: a confirmed actor's unit commits | |
@@ -1359,7 +1363,7 @@ M applies to every refusal row and is not repeated.
 | G2-147 | With a stub port: a unit that catches the refusal of `lockAndConfirm` and returns normally, and one that does not await a call that has not settled, commit nothing; the unawaited call's later rejection does not end the process. **Platform test beside the source**, at P5 | `ForbiddenError` and `UnitOfWorkIntegrityError`; control: an awaited, confirmed call commits | |
 | G2-148 | Tenant UC-06 with a refusing fake, at T4: nothing written; not called for a suspended company; a request that changes nothing is still refused. **Module test**, the tenant module engineer's | Control: a confirming fake writes | |
 | G2-149 | `getDisplayNames`: own users of every status; an unknown id and another company's id are left out; no address. **Module test**, the identity module engineer's, at I7 | Control: B's context sees B's user | |
-| G2-150 | `listActiveUsers`: another company's users and `invited` and deactivated users never appear; only the asked roles; paging with a small limit returns every matching user once, in id order; a limit above `MAX_LIMIT` is capped; empty `roles` and a system context are refused. **Module test**, the identity module engineer's, at I7 | T: B's context sees B's users; an active user of a listed role appears; a user context succeeds | |
+| G2-150 | `listActiveUsers`: another company's users and `invited` (a reactivated one included) and archived users never appear; only the asked roles; paging with a small limit returns every matching user once, in id order; a limit above `MAX_LIMIT` is capped; empty `roles` and a system context are refused. **Module test**, the identity module engineer's, at I7 | T: B's context sees B's users; an active user of a listed role appears; a user context succeeds | |
 | G2-151 | `getUserContexts`: own users of every status with role and status; an unknown id and another company's id are absent; no name, no address; 201 ids are refused. **Module test**, the identity module engineer's, at I7 | T: B's context sees B's user; 200 ids succeed | |
 | G2-66 | After P6 the port is required: the API and the worker without a `platform.userAuthority` binding do not start, with one `FATAL` line naming it | T: with it, they start | P |
 | G2-67 | Suspend, then reactivate, with the subscriber held: old access tokens are refused after the cache lifetime, old refresh tokens at once; a new sign-in works | L; T: a session made after reactivation | |
@@ -1370,21 +1374,21 @@ M applies to every refusal row and is not repeated.
 | ID | Test | Proof | Needs |
 |---|---|---|---|
 | G2-70 | Create: `201`, `invited`, one role, `created_by`, `user_created`, `UserCreated` and `PasswordLinkRequested` with exactly the payload keys of §7.1 | S | |
-| G2-71 | An address in use, in the same and in another company, any letter case: `409 ADDRESS_IN_USE`, nothing written; two parallel creates give one `201` and one `409`, and the statement log shows `ON CONFLICT … DO NOTHING` and no `23505` | T: after deactivation the address is free; S | |
+| G2-71 | An address in use: `409 ADDRESS_IN_USE`, nothing written, for one in another company and for an active one in the same, any letter case; one held by an archived user of the same company: `409 ADDRESS_ARCHIVED` with that `userId`; held by an archived user of another company: `ADDRESS_IN_USE`. Two parallel creates give one `201` and one `409`; the statement log shows `ON CONFLICT … DO NOTHING` and no `23505` | T: after **cancelling a never-accepted invitation** the address is free; S | |
 | G2-72 | Invalid fields: each field sentence of §6.4, allowlisted names only; unknown keys refused; the marker string is echoed nowhere | T | |
-| G2-73 | List: order, pages and cursor as Phase 1 §5.5, deactivated users included; the repository cursor test | Phase 1 G1-64–G1-68 pattern | |
+| G2-73 | List: order, pages and cursor as Phase 1 §5.5, archived users and cancelled invitations included; the repository cursor test | Phase 1 G1-64–G1-68 pattern | |
 | G2-74 | Change role: the same role writes nothing; a change revokes all sessions, audits old and new role, emits both events | S | |
-| G2-75 | Deactivate: status, address released, live link superseded, sessions revoked, events; repeated, nothing; change role afterwards `409 USER_DEACTIVATED` | S | |
+| G2-75 | Archive an active PM: status `deactivated`, `deactivated_at`; hash `NULL`, authenticator cleared, recovery codes revoked, challenge ended, link superseded, sessions revoked, address **still held** (`released_at NULL`), events; repeated, nothing; change role afterwards `409 USER_DEACTIVATED`; nothing outside `identity` changes. Cancelling an `invited` user never activated sets `released_at` | S | |
 | G2-76 | **INV2-6.** The only active CEO cannot be demoted or deactivated, by self or with only an `invited` second CEO: `409 LAST_ACTIVE_CEO`, **from the use case, not the trigger** (the statement log shows no `UPDATE` of `users` or `user_roles`) | T: with a second active CEO it succeeds | |
 | G2-77 | Resend: `202`, event and `user_invitation_requested`; not `invited`: `409 NOT_INVITED` even when over the limit | T; S | |
 | G2-78 | Resend within 5 minutes, and the sixth in a day: `429 INVITATION_LIMIT` with the computed `Retry-After`; count, events and audit unchanged; a `resend-invitation` by the script counts in the same row | T: a second user; S | |
-| G2-79 | `/me` returns the four fields of the caller | T | |
+| G2-79 | `/me` returns the five fields of the caller | T | |
 
 ### 9.7 Links
 
 | ID | Test | Proof | Needs |
 |---|---|---|---|
-| G2-80 | Reset request: the same `202` body for an unknown address, an active, `invited` and deactivated user and a suspended tenant; an event only where UC2-06 allows | S per case | |
+| G2-80 | Reset request: the same `202` body for an unknown address, an active, `invited` and archived user and a suspended tenant; an event only where UC2-06 allows | S per case | |
 | G2-81 | Reset limit: a second request within 5 minutes and a sixth in a day write no event; the `sign_in` and `invitation` rows are unaffected | S; T: after the time | |
 | G2-82 | Send: one captured message with the right kind and address; the token stored only as hashes; a second send supersedes the first; a reset request for an `invited` user sends an `invitation` that lasts 72 hours | S | |
 | G2-83 | The link is `<APP_ORIGIN>/set-password#token=…` whatever `Host`, `Origin` and `X-Forwarded-*` say on the requests that led to it | Captured at the transport, below the link builder | |
@@ -1392,13 +1396,13 @@ M applies to every refusal row and is not repeated.
 | G2-85 | A failing or timed-out send writes nothing and keeps an earlier link; the retry sends a new one. The transport's error quotes the address and link in `message`, `name`, `code` and `cause`, and also throws a string, and rejects after the timeout: `last_error` holds only the fixed error, and there is no unhandled rejection | S | |
 | G2-86 | **While a send is held**, deactivation, a reset by an earlier link, an address correction and a role change each answer within 1 second | L; T: none returns `503` | |
 | G2-87 | The user deactivated, or the address changed, while the send is held: no token is written | L; S | |
-| G2-88 | Set password: invitation activates the user (`password_set`); reset replaces the hash, revokes sessions (`password_reset_completed`) and clears the block; neither signs in | S | |
-| G2-89 | `INVALID_LINK`, one test each: malformed, unknown, **a real token with another company's id in front**, used, superseded, expired, deactivated user, address changed since. No hasher call for the first six, one for the last two. For the last two a **live token is inserted as the owner after the change**, so supersession is not the reason | T; S; hasher count | |
+| G2-88 | Set password: invitation activates the user (`password_set`); reset replaces the hash, revokes sessions (`password_reset_completed`) and clears the block; neither signs in; for a `ceo` or `pm` without an authenticator the answer carries `setupToken`, for one with it `204` and the authenticator is unchanged | S | |
+| G2-89 | `INVALID_LINK`, one test each: malformed, unknown, **a real token with another company's id in front**, used, superseded, expired, a `two_factor` token, archived user, address changed since. No hasher call for the first seven, one for the last two. For the last two a **live token is inserted as the owner after the change**, so supersession is not the reason | T; S; hasher count | |
 | G2-90 | Two parallel uses of one link: one `204`, one `INVALID_LINK` | S | |
 | G2-91 | A suspended tenant's valid link: `403 TENANT_SUSPENDED`, the token still unused | T after reactivation | |
 | G2-92 | A `PasswordLinkRequested` for a suspended company, through the real worker: no message, no token, the event handled (`active_only`) | T: after reactivation a new request sends; S | |
 | G2-93 | A user who sets a password while an invitation send is held: no token is written | L; S | |
-| G2-94 | Create, deactivate, create for one address: the second create is `429 INVITATION_LIMIT` with nothing written | T: after the time; S | |
+| G2-94 | Create, cancel, create for one address: the second create is `429 INVITATION_LIMIT` with nothing written | T: after the time; S | |
 | G2-98 | Five reset requests from a signed-out caller for an unregistered address: a CEO then creates a user with it (`201`) and, the `invitation` row aged, resends (`202`). A sixth reset request, sent **after** the user exists, writes no event. Before every reset request, the sixth included, the owner moves only `blocked_until` of the `reset` row into the past and leaves `window_started_at`, so the daily count and not the 5-minute hold refuses the sixth. The other way round, an address whose `invitation` allowance is used up still accepts a reset request | S; T: the same request for an `invited` user with `reset` allowance left writes the event | |
 
 ### 9.8 Tenant events
@@ -1420,7 +1424,7 @@ M applies to every refusal row and is not repeated.
 | G2-104 | Every refusal row of §5.8, one test each; and for `correct-address`, `resend-invitation`, `clear-block` and `deactivate-user`, `--company A --user <B's user>`: `NOT_FOUND` | T; S | |
 | G2-105 | `create-first-ceo` twice in parallel: one `CEO_EXISTS` | S | |
 | G2-106 | `correct-address` supersedes the old link and asks for a new one; the old link then gets `INVALID_LINK` | S | |
-| G2-107 | `clear-block` lets the right password in at once, sets all three rows of the address to zero, and deletes no row; on a deactivated user, `USER_DEACTIVATED`, and the counters of the address are unchanged though another user now holds it | T: before it, `429` | |
+| G2-107 | `clear-block` lets the right password in at once, sets all three rows of the address to zero, and deletes no row; on an archived user, `USER_DEACTIVATED`, and the counters are unchanged | T: before it, `429` | |
 | G2-108 | No name or address option exists: `--ceo-name x` and `--ceo-email x` are `USAGE_ERROR` and the values are not echoed | M; output scan | |
 | G2-109 | Through `npm run -s` with piped input, the values reach the script and appear in neither stream | Output scan | P |
 | G2-110 | At a terminal, in Replit's Shell: three prompts, typing hidden, `NOT_FOUND` exit 3; then `tenant provision` with an unknown plan: the same prompts, refused with exit 3, `history` clean (§5.8) | PM's record | Cmd |
@@ -1428,19 +1432,16 @@ M applies to every refusal row and is not repeated.
 | G2-112 | After the upgrade of G2-03, before `create-first-ceo`: each route of §6.1 and tenant UC-06 and UC-07 answer as §5.10 says | M | |
 | G2-113 | Each function of `admin.ts` that takes a context (all but `checkFirstCeoInput`) refuses a CEO's context and a system context without the script brand; each writing function also refuses a script context with no `platformAdmin` | T: a script-runtime context; S | |
 | G2-114 | `identity/admin.ts` is imported by the two scripts only and re-exported nowhere (the extended G1-24) | T: the two scripts pass; planted fixtures are reported | |
-| G2-115 | (A) `create-recovery-ceo` with an active CEO present: a second, `invited` CEO; the first is untouched | S | |
-| G2-116 | (A) `deactivate-user`: sessions revoked and address freed; on the only active CEO, with an `invited` recovery CEO, `LAST_ACTIVE_CEO` | T: once the second is `active`; S | |
-| G2-117 | (B) `deactivate-terminated` deactivates all, the only CEO included, and frees the addresses; run again, nothing; active or suspended company: `NOT_TERMINATED` | T; S | |
-| G2-118 | (B) `release-address`: the invited user is deactivated and another company can create the address at once; unknown, active and released addresses give one answer; no output or log line holds the company or user id | T; S; output scan | |
-| G2-119 | (B) `users_last_active_ceo` lets an owner transaction remove the only active CEO of a **terminated** company | C; T: a suspended company is refused | |
+| G2-115 | `create-recovery-ceo` with an active CEO present: a second, `invited` CEO; the first is untouched | S | |
+| G2-116 | `deactivate-user`: the old CEO is archived and **keeps the address**; the new CEO can reactivate them with another address. On the only active CEO, with an `invited` recovery CEO, `LAST_ACTIVE_CEO` | T: once the second is `active`; S | |
 
 ### 9.10 Secrets and personal data (gate item 4, INV2-4, INV2-5)
 
 | ID | Test | Proof | Needs |
 |---|---|---|---|
-| G2-120 | Every flow runs with marker passwords, names and addresses. Logs of API, worker and script contain none, no token, no cookie and no `$2` hash, **errors included**: a refused constraint, a failed send (with the error of G2-85), a failed authority read | Capture hook; the hook is shown to work by a planted line | |
-| G2-121 | The same search over `event_log`, `event_outbox` (payload and `last_error`) and `audit_entries` | SQL search, after the failed send of G2-85; positive control: `identity` tables do hold them | |
-| G2-122 | No response holds a password, hash or refresh token; the access token appears only in login and refresh | Response scan | |
+| G2-120 | Every flow runs with marker passwords, names and addresses. Logs of API, worker and script contain none, no token, no cookie, no `$2` hash, no two-factor secret, code, recovery code or key, **errors included**: a refused constraint, a failed send (with the error of G2-85), a failed authority read | Capture hook; the hook is shown to work by a planted line | |
+| G2-121 | The same search over `event_log`, `event_outbox` (payload and `last_error`) and `audit_entries` | SQL search, after the failed send of G2-85; positive control: `identity` tables do hold the addresses and names, and `authenticators` holds no plain secret | |
+| G2-122 | No response holds a password, hash or refresh token; the access token appears only where a session is issued; a secret only in set-up and replacement, recovery codes only where made | Response scan | |
 | G2-123 | A spawned API and worker: their whole output is clean | Scan | P |
 
 ### 9.11 Races, both orders
@@ -1464,14 +1465,50 @@ Order is forced with an owner-held lock or a latch, then repeated as 20 seeded i
 | G2-142 | Sign-in × role change | The role change commits first: the new session and the `session_started` entry carry the new role. Sign-in first: its session is revoked |
 | G2-143 | A user's own requests cannot hold off their deactivation: the owner holds session A's row; a refresh on A (it holds the user row and waits), then a CEO's deactivation of that user (a PM), then a refresh on their session B are started, and each is seen waiting | On release within 4 s: the first refresh `200`, the deactivation `200`, the second refresh `401`. It never answers while the row is held |
 
-### 9.12 Coverage
+### 9.12 One company per instance, two-factor sign-in, archive and reactivation
+
+| ID | Test | Proof | Needs |
+|---|---|---|---|
+| G2-152 | `provision` on an instance that holds a company, `active`, `suspended` and `terminated` in turn: `COMPANY_EXISTS`, exit 3, nothing written | T: an empty database; S | |
+| G2-153 | Two `provision` runs at once on an empty instance (start from a rebuilt database): one succeeds, one `COMPANY_EXISTS`. With the first held before `COMMIT`, the second is **seen waiting** on the advisory lock, then counts the first's company; held past 5 s it exits 5 | L; one company | |
+| G2-154 | The second-company setting against a test database: a second company is made | T: without it, `COMPANY_EXISTS` | |
+| G2-155 | The setting against a database whose name the server reports as not ending in `_test`: `SECOND_COMPANY_NOT_ALLOWED`, with or without a company. **Module test** with a fake repository (the harness cannot connect to such a database) | T: `_test` name | |
+| G2-156 | RFC 6238 Appendix B vectors for SHA-1 (8 digits, secret `12345678901234567890`): T = 59, 1111111109, 1111111111, 1234567890, 2000000000, 20000000000 give `94287082`, `07081804`, `14050471`, `89005924`, `69279037`, `65353130`, and the 6-digit code is the last six; RFC 4648 §10 base32 vectors. **Unit tests** beside the source | Exact values | |
+| G2-157 | **Gate item 4.** A CEO and a PM with a right password get a challenge only: no session row, no cookie, no access or refresh token. A worker gets a session. A wrong password answers as for any account | T: the code makes the session; S | |
+| G2-158 | The window: codes for the previous, current and next step are accepted, two steps away refused | T; clock | |
+| G2-159 | **A code works once:** the same code again at sign-in, at a §4.12 action after sign-in and at sign-in after a §4.12 action is `CODE_INCORRECT`; two parallel uses give one success | T: the next step; S | |
+| G2-160 | Challenge: used once; expired after 5 minutes; superseded by a newer one; dead after a password reset, a role change, an archive, a two-factor reset, a replacement, tenant suspension; another company's id in front | `INVALID_CHALLENGE`; T; S | |
+| G2-161 | **A password alone enrols nothing.** For each cause (§4.13: a PM promoted, a reset, an interrupted set-up) sign-in answers `set_up_by_email`, one link, no session; no route answers a secret without a set-up token | T: with the token; S | |
+| G2-162 | A first invitation: one link sets the password, returns `setupToken`, set-up starts and confirms, session issued, ten recovery codes, `two_factor_enabled`. Start twice: the second secret replaces the first, only its code confirms. A token with a wrong password, another purpose, used or expired, and an already enrolled user: refused | T; S | |
+| G2-163 | A password reset of an enrolled user leaves the authenticator; sign-in with the new password still asks for a code | T | |
+| G2-164 | Limits: the 6th wrong code within 15 minutes is `TWO_FACTOR_LOCKED` even if right; with 30 failure times in the past 30 days (inserted) the same, though none is recent; a right code, a new challenge and a password reset change neither; older than 30 days they no longer count; a recovery code still works; only a two-factor reset clears | T; S; clock | |
+| G2-165 | Twenty parallel wrong codes add at most five to the list | Row | |
+| G2-166 | Wrong passwords at sign-in, set-up and replacement **never** add a code failure | Row; T: a wrong code does | |
+| G2-167 | Recovery codes: each works once at sign-in and at replacement, is refused at §4.12, is dead after regeneration and reset; five wrong end the challenge; `recoveryCodesLeft` falls | T; S | |
+| G2-168 | Replacing: needs password and a code or recovery code; the old authenticator works until confirm; after it the old does not, the other sessions end, new recovery codes | T; S | |
+| G2-169 | Reset: a CEO resets a PM (password and code required); a CEO target is `OPERATOR_ONLY`; the operator resets a CEO and refuses a PM (`NOT_A_CEO`); afterwards sessions are gone and sign-in asks for set-up | T; S | |
+| G2-170 | A PM made a worker is still asked for a code; a worker without one is not | T | |
+| G2-171 | Stored secrets: ciphertext differs for equal secrets, the box of one user does not open for another (copied by the owner: `500`, never set-up); an unknown key id is `500`; with a new first key, the next right code re-seals under it and `two-factor-keys` counts move | S; T: the right row | |
+| G2-172 | `TWO_FACTOR_KEYS` missing, malformed, short, or with a repeated id: the API does not start and names the variable only; the worker and scripts start without it | T: a good value; output scan | P |
+| G2-173 | **Gate item 5.** Reactivate an archived PM: `invited`, the same id, role as stated; then, one test each, the old password, old authenticator code, old recovery code, old access token, old refresh cookie, old set-password link and old challenge are all refused. The new link sets a new password and two-factor sign-in | T: the new ones work; S | |
+| G2-174 | Reactivation can change the role and the address; to `ceo` it needs password and code, to another role neither | T; S | |
+| G2-175 | Not reactivatable: active, `invited`, cancelled invitation, released address: `409 NOT_ARCHIVED`. A reactivated `invited` user archived again **keeps** the address | T: an archived one | |
+| G2-176 | A reactivated `invited` CEO does not count for the last-CEO rule, is not in `listActiveUsers`, and is not an active CEO until the password is set | T; S | |
+| G2-177 | Reactivation × archive, sign-in, role change, a second reactivation (both orders, held): one outcome each, no `40P01` | S | |
+| G2-178 | The reactivation check: with no provider `{ available: false }` for both; with fake providers, their answer; PM and worker `403`; no rate in logs, events or audit; no write | Log and row scan | |
+| G2-179 | With `requireArchivedWork` or `requireArchivedEquipment` and no provider, start-up fails; without them it starts. **Platform and module tests** | T: a provider | |
+| G2-180 | Archived address at `create-recovery-ceo` and `correct-address`: `ADDRESS_ARCHIVED`, nothing written | T: another address; S | |
+| G2-181 | Audit and events of §7 and §8 for every two-factor and reactivation action, exact keys; none holds a secret, code or rate | S; scan | |
+
+### 9.13 Coverage
 
 | Requirement | Rows |
 |---|---|
-| Roadmap gate 1 | G2-60, G2-10 |
-| Roadmap gate 2 | G2-41, G2-43, G2-63 |
-| Roadmap gate 3 | G2-61, G2-65 |
-| Roadmap gate 4 | G2-120 – G2-123 |
+| Roadmap gate: tokens never read B's users; refused refresh tokens; only the CEO changes a role | G2-60, G2-10; G2-41, G2-43, G2-63; G2-61, G2-65 |
+| Roadmap gate: second factor, one use, password cannot enrol | G2-157, G2-159, G2-161, G2-164 |
+| Roadmap gate: reactivated person keeps nothing | G2-173, G2-75 |
+| Roadmap gate: second company refused | G2-152 – G2-155 |
+| Roadmap gate: secrets never logged | G2-120 – G2-123 |
 | INV2-1 | G2-10, G2-60, G2-149, G2-150, G2-151 |
 | Capabilities and script-only surfaces | G2-13, G2-14, G2-68, G2-113, G2-114, G2-145, G2-146 |
 | Subscriber policy | G2-92, G2-93, G2-95 |
@@ -1481,14 +1518,16 @@ Order is forced with an owner-held lock or a latch, then repeated as 20 seeded i
 | §3.11 grants | G2-05, G2-06 |
 | §3.12 rules | G2-07, G2-08 |
 | §5.4 races | G2-130 – G2-143 |
-| INV2-6 | G2-08, G2-76, G2-116, G2-119, G2-137 |
+| INV2-6 | G2-08, G2-76, G2-116, G2-137, G2-176 |
+| INV2-11 – INV2-13 | G2-157, G2-161; G2-159; G2-173 |
 | INV2-7 | G2-130 – G2-135 |
 | INV2-8 | G2-41 – G2-43, G2-89 |
 | INV2-9 | G2-61, G2-62, G2-65, G2-144, G2-147, G2-148 |
 | INV2-10 | G2-12 |
-| Owner A, B, C | G2-115, G2-116; G2-117 – G2-119; G2-56 – G2-58 |
+| §4.12, §4.13, §4.14 | G2-56 – G2-58; G2-156 – G2-172; G2-173 – G2-180 |
+| Events and audit | G2-181, G2-103 |
 | Link limits and visibility | G2-35, G2-36, G2-78, G2-81, G2-94, G2-98 |
-| §6.4 and §5.8 messages | G2-21 – G2-25, G2-32, G2-41, G2-42, G2-49, G2-51, G2-60, G2-61, G2-71, G2-72, G2-75 – G2-78, G2-89, G2-101, G2-104, G2-35, G2-56 – G2-58, G2-94, G2-116 – G2-118 |
+| §6.4 and §5.8 messages | G2-21 – G2-25, G2-32, G2-41, G2-42, G2-49, G2-51, G2-60, G2-61, G2-71, G2-72, G2-75 – G2-78, G2-89, G2-101, G2-104, G2-35, G2-56 – G2-58, G2-94, G2-116, G2-152, G2-155, G2-160, G2-164, G2-175, G2-180 |
 
 ## 10. PROTOTYPE DIFFERENCES
 
@@ -1501,16 +1540,17 @@ The frontend does not change in this phase (D-13). Track F meets these.
 | `User { id, name, email, roleIds[], companyId }`; short string ids | UUIDs; `displayName`; exactly one `role` | Map the fields; no multiple roles |
 | Roles are records with names and permission keys, `Admin` among them, edited on the roles page | Three fixed staff roles (`ceo`, `pm`, `worker`); `client` is a portal role (Phase 6a); custom roles stored, never enforced (D-02) | The roles page has no API until the roles redesign |
 | Checks compare role **names** | The `role` value | Compare values |
-| `deleteUser` removes the record | Deactivation only; no reactivation | Replace delete with deactivate; show status |
+| `deleteUser` removes the record | Archive, not delete; a CEO can reactivate; a new account only after the archive has ended (Phase 9) | Replace delete with "Archive"; show status "Archived"; a reactivation screen with the check of §4.14 |
 | `addUser` gives a usable user at once | `invited` until a password is set; needs an e-mail provider | Show the state and "resend invitation" |
 | `updateUser` changes name and address freely | No route for either in this phase (§1.2) | Remove or disable those edits |
-| Creating or changing a CEO is one click | `currentPassword` for CEO changes (§4.12) | A password prompt on `PASSWORD_REQUIRED` |
+| Creating or changing a CEO is one click | `currentPassword` and `code` (§4.12) | A prompt on `PASSWORD_REQUIRED` / `CODE_REQUIRED` |
+| Signing in is one step | CEO and PM: password then a code, or set-up by e-mail (§4.13) | A code screen, a `two-factor` page reading the fragment, set-up with the key (and a QR code if a library is approved), recovery codes shown once, an account page |
 | The same address may repeat | One address, one company | Show `ADDRESS_IN_USE` |
 | Worker display tags | Not authorisation; with worker profiles (Phase 3) | Nothing now |
 
 ## 11. COMMIT PLAN
 
-**Before any job starts:** Phase 1 is merged into `backend`; the Phase 0 and Phase 1 specification amendments (§1.5) are written; and **installing `bcryptjs` is approved by the user**, because it is a download.
+**Before any job starts:** Phase 1 is merged into `backend` and the Phase 0 and Phase 1 specification amendments (§1.5) are written. `bcryptjs` 3.0.3 is installed at P1 under the owner's approval (D-21); nothing else is downloaded.
 
 Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch after its named merges. Implementers change no gate test. Migrations are generated after pulling `backend` and never hand-merged.
 
@@ -1529,22 +1569,22 @@ Each job searches the merged `backend` for the files its changes affect before i
 
 | Step | Commit | Contents and files | Why it stays green |
 |---|---|---|---|
-| 1 | P1 `platform: replace passport and session packages with bcryptjs` | PA2-07: `package.json` (the five packages and types out, `bcryptjs` in, the `identity` npm script), lock file, the bundle list in `script/build.ts`, `identity` in `drizzle.config.ts`'s `schemaFilter`; record the measurement of §5.3 | Nothing imports the removed packages; the new script and schema have no files yet |
-| 1 | P2 `platform: identity port and capability types` | The `platform.userAuthority` token as an **optional platform port**: a provider is allowed though nothing requires it, and unbound is not refused. `sid` optional in the claims schema and the signer; `getStatusAndVersion` optional on the status port; the `capabilities` field and the `auth` and `email` types on `ModuleDeps`, both optional; exports for the testing surface. The exception in `planPorts` names this one token; there is no general optional-port flag | Additive |
-| 2 | T1 `tenant: status with lifecycle version; script input; tests ready for identity` | The new method (a new repository method, if it adds one, joins the list in `tenant-repository.db.test.ts`, which pins them all); `io.stdin?` on `run`, not yet read and not yet passed by the wrapper. In `server/scripts/tenant-api.db.test.ts`: an authority binding, `sid` in its tokens, `APP_ORIGIN` in its `loadApiConfig` input, and "no statement was sent" narrowed to "no statement names the `tenant` schema" (the user check opens a unit). In `tenant-queries.db.test.ts` and `tenant-status.db.test.ts`: an authority binding, and the new method on the stub. **The replacements for the gate's direct UC-06 calls**, copied from the gate's assertions into `server/modules/tenant/configuration-use-case.db.test.ts` (Phase 1 §9.17). The narrowed assertion matches the quoted form Drizzle writes, `"tenant".`, as well as `tenant.`, with a positive control: a CEO's request is detected. In `server/modules/tenant/registration.db.test.ts`, "the registry equals `[tenantModule]`" becomes "contains `tenantModule`", or I9 cannot pass | All additive or weaker; the optional port accepts the bindings |
-| 2 | H1 `tests: identity port stub, session claim, origin` | `probe-modules.ts`: an authority stub, added separately from the status stub, each only when no module provides that port. `g0-00-harness.test.ts:203` expects it. `sid` in `token-cases.ts`, `keys.ts`, `companies.ts`, and the claim list at `g0-31-35-tokens.test.ts:96`. `APP_ORIGIN` in every API and worker environment of `test-env.ts` and `config-cases.ts`, refusal cases included: several expect an exact list of variables, `g036worker` among them, and the worker requires it. **G1-03's second test** (`g1-01-10-schema.test.ts`) no longer pins the whole list of migrations after Phase 0's three: the five Phase 1 migrations come first, in that order, and later ones may follow; its check that no Phase 0 statement is repeated still covers every later file. `getStatusAndVersion` on every status binding: `probe-modules.ts`, `phase1/status-binding.ts`, `phase1/faulty-port.ts` (faults and counts both methods), `g0-00:201`, `g1-00-harness.test.ts:104`, `g1-73:126`. An authority binding in the controls of `g1-60` and `g1-77(f)` | Unused by the platform until step 3. With G1-03 narrowed, I2's and T2's migrations keep it green |
-| 3 | P3 `platform: application origin, auth and e-mail capabilities, script module view` | PA2-06 (**required** `APP_ORIGIN`, with P's own tests; `env.test.ts`, `start.test.ts` and `entry-points.db.test.ts` pin exact lists of variables), PA2-01 (with G2-14), PA2-05 (with the fixed delivery error), PA2-08, PA2-09 (with the helper in `platform/config/` that gives the process's standard input, Phase 0 §4.11.6). P3 also exports `MAX_LIMIT` from the platform index, for `listActiveUsers` (§4.10). `index.test.ts` pins the platform's exports: P2, P3 and P4 each add theirs. The unit with no company shares its protections with `run()`; `deps.auth`'s contexts take the request (G2-146) | H1 and T1 set the variable |
+| 1 | P1 `platform: replace passport and session packages with bcryptjs` | PA2-07: `package.json` (the five packages and types out, `bcryptjs` in at exactly `3.0.3` with our own type definitions, the `identity` npm script), lock file, the bundle list in `script/build.ts`, `identity` in `drizzle.config.ts`'s `schemaFilter`; record the measurement of §5.3 | Nothing imports the removed packages; the new script and schema have no files yet |
+| 1 | P2 `platform: identity port and capability types` | The `platform.userAuthority` token as an **optional platform port**: a provider is allowed though nothing requires it, and unbound is not refused. `sid` optional in the claims schema and the signer; `getStatusAndVersion` optional on the status port; the `capabilities` field and the `auth` and `email` types on `ModuleDeps`, both optional; exports for the testing surface; **`optionalPorts` and `ports.find`** (PA2-10, G2-179). The `planPorts` exception for the authority port names that one token; there is no general optional-provider flag | Additive |
+| 2 | T1 `tenant: status with lifecycle version; script input; tests ready for identity` | The new method (a new repository method, if it adds one, joins the list in `tenant-repository.db.test.ts`, which pins them all); `io.stdin?` on `run`, not yet read and not yet passed by the wrapper; `createTenantAdmin` accepts `allowSecondCompany`, not yet read. In `server/scripts/tenant-api.db.test.ts`: an authority binding, `sid` in its tokens, `APP_ORIGIN` in its `loadApiConfig` input, and "no statement was sent" narrowed to "no statement names the `tenant` schema" (the user check opens a unit). In `tenant-queries.db.test.ts` and `tenant-status.db.test.ts`: an authority binding, and the new method on the stub. **The replacements for the gate's direct UC-06 calls**, copied from the gate's assertions into `server/modules/tenant/configuration-use-case.db.test.ts` (Phase 1 §9.17). The narrowed assertion matches the quoted form Drizzle writes, `"tenant".`, as well as `tenant.`, with a positive control: a CEO's request is detected. In `server/modules/tenant/registration.db.test.ts`, "the registry equals `[tenantModule]`" becomes "contains `tenantModule`", or I9 cannot pass | All additive or weaker; the optional port accepts the bindings |
+| 2 | H1 `tests: identity port stub, session claim, origin` | `probe-modules.ts`: an authority stub, added separately from the status stub, each only when no module provides that port. `g0-00-harness.test.ts:203` expects it. `sid` in `token-cases.ts`, `keys.ts`, `companies.ts`, and the claim list at `g0-31-35-tokens.test.ts:96`. `APP_ORIGIN` in every API and worker environment and `TWO_FACTOR_KEYS` in every API one, of `test-env.ts` and `config-cases.ts`, refusal cases included: several expect an exact list of variables, `g036worker` among them, and the worker requires it. **G1-03's second test** (`g1-01-10-schema.test.ts`) no longer pins the whole list of migrations after Phase 0's three: the five Phase 1 migrations come first, in that order, and later ones may follow; its check that no Phase 0 statement is repeated still covers every later file. `getStatusAndVersion` on every status binding: `probe-modules.ts`, `phase1/status-binding.ts`, `phase1/faulty-port.ts` (faults and counts both methods), `g0-00:201`, `g1-00-harness.test.ts:104`, `g1-73:126`. An authority binding in the controls of `g1-60` and `g1-77(f)` | Unused by the platform until step 3. With G1-03 narrowed, I2's and T2's migrations keep it green |
+| 3 | P3 `platform: application origin, auth and e-mail capabilities, script module view` | PA2-06 (**required** `APP_ORIGIN`, with P's own tests), PA2-11 (**required** `TWO_FACTOR_KEYS`, the box in `deps.auth`, the hardening and client-env lists, `LEDGER_TEST_SECOND_COMPANY` on the CLI allowlist) (`env.test.ts`, `start.test.ts` and `entry-points.db.test.ts` pin exact lists of variables), PA2-01 (with G2-14), PA2-05 (with the fixed delivery error), PA2-08, PA2-09 (with the helper in `platform/config/` that gives the process's standard input, Phase 0 §4.11.6). P3 also exports `MAX_LIMIT` from the platform index, for `listActiveUsers` (§4.10). `index.test.ts` pins the platform's exports: P2, P3 and P4 each add theirs. The unit with no company shares its protections with `run()`; `deps.auth`'s contexts take the request (G2-146) | H1 and T1 set the variable |
 | 3 | P4 `platform: cookie routes` | PA2-04, the duplicate-cookie rule included: the `origin` field and its enforcement, the `RegistryError`, and the three cookie functions (G2-145) | New paths only |
 | 3 | P5 `platform: user authority check` | PA2-02, PA2-03: `sid` required, the PS-10 check, the cache reads `getStatusAndVersion` (now required). An unbound port answers `500`. The wrapper for this port poisons the unit on a refusal by `lockAndConfirm`. PS-10 fails closed, and the unit refuses an unsettled `lockAndConfirm`; its own catch-and-return and unsettled-call tests (G2-147). `check`'s system context expires with its unit (the P5 half of G2-146). **P's own tests change in this commit:** every test that signs or sends a platform token gains an authority binding and `sid` (`stubTenantModule` and `withoutStatusLookup` included), and every status binding gains `getStatusAndVersion`. The test `what the status check sends to the server` in `tenant-status-check.db.test.ts`, which pins the exact statements (`[]` on a cache hit), is rewritten: the user check is a unit on every request. `entry-points.db.test.ts` runs the real registry, so no binding can be added: its tokens gain `sid` and its active-company case now asserts `500 INTERNAL_ERROR` (I9 makes it `401 UNAUTHENTICATED`, P6 restores the passing answer) | H1 and T1 are merged, and P's own tests change with the commit. The real registry has no provider until step 9; the one test that sends a token to it, `entry-points.db.test.ts`, changes here |
 | 4 | I1 `identity: domain model` | §4 | New folder |
 | 4 | I2 `identity: schema, grants and rules migrations` | §3 except §3.10; every `company_id` has its own key to `tenant.companies` (Phase 1 G1-76). Those keys are written in the custom migration, by name, as PA-04 and §3.10 do, because `identity` cannot import the tenant module's tables; G2-04 checks them. The module is **not** in the registry | New schema. H1 narrowed G1-03, so a later migration is allowed |
-| 5 | H2 `tests: seeded users; the coming updated_by key` (after I2) | A `seedUser` fixture step; the Phase 1 token factories use the seeded user ids. `G1-04` leaves `configurations_updated_by_fkey` out of its comparison (G2-10 asserts it). Any raw write of an unknown `updated_by` in a gate file uses a seeded id. The gate's direct UC-06 calls that are expected to write (`g1-47-equivalence`, the control in `g1-40-46`) use a seeded user of that company, because T2's key arrives before H3 removes them | No key needs them yet |
+| 5 | H2 `tests: seeded users; the coming updated_by key` (after I2) | A `seedUser` fixture step (authenticators sealed under the test key); the Phase 1 token factories use the seeded user ids. `G1-04` leaves `configurations_updated_by_fkey` out of its comparison (G2-10 asserts it). Any raw write of an unknown `updated_by` in a gate file uses a seeded id. The gate's direct UC-06 calls that are expected to write (`g1-47-equivalence`, the control in `g1-40-46`) use a seeded user of that company, because T2's key arrives before H3 removes them | No key needs them yet |
 | 6 | T2 `tenant: updated_by key` (after H2) | The custom migration of §3.10; T's own tests seed users. `server/modules/tenant/infrastructure/schema.db.test.ts` lists every constraint and every key of the `tenant` schema, so both lists gain `configurations_updated_by_fkey` | H2 is merged. H1 narrowed G1-03, so the new migration is allowed |
 | 7 | I3 `identity: registration object, catalogues and repositories` | The registration object with its audit and event catalogues, which the unit runner checks every entry and event against, and the repositories | Not in the registry |
-| 7 | I4–I6 `identity: sign-in and sessions`, `users`, `links and subscribers` | §5, each with its database tests | Module still unregistered |
-| 7 | I7 `identity: admin and public surface` | `admin.ts` (§4.10), `index.ts`, the port implementations (`getDisplayNames`, `listActiveUsers` and `getUserContexts` included, G2-149 to G2-151) | Not in the registry |
-| 8 | H3 `tests: the second script, and provision supplies the first CEO` (after T1) | G1-24 rules (`phase1/boundary-rules.ts`, its fixtures), strict, by name: the scripts `tenant.ts` and `identity.ts` for the script runtime, the CLI environment and script imports; `tenant/admin.ts` imported by `tenant.ts` only; `identity/admin.ts` by those two scripts only; test files may import both `admin` files; the literal `tenant-cli` stays allowed in the tenant module and its script only. Phase 1 `provision` runs, spawned ones included, feed standard input with a distinct address each; their event and audit assertions count tenant types only; results may carry `ceoUserId` (`g1-13-18-provisioning.test.ts` compares the whole `provision` result, and the `ALLOWED` keys of `g1-58-output-hygiene.test.ts` gain it; both accept it before T3 sends it). **Removes the gate's direct UC-06 calls** (`g1-40-46`, `g1-42-45-49-50`, `g1-47-equivalence`), naming for each the T1 test that replaces it, and adds G1-50's UC-06 case over HTTP (Phase 1 §9.17) | The new names have no importer yet; the input is ignored until T3 |
-| 8 | T3 `tenant: provision creates the first CEO` (after I7, H3) | §4.8; T updates its own script tests (`tenant-cli.db.test.ts` compares the whole `provision` result, which gains `ceoUserId`) | H3 is merged |
+| 7 | I4–I6 `identity: sign-in and sessions`, `users`, `links and subscribers` | §5, each with its database tests. I4 includes two-factor sign-in, set-up, replacement and the limits (G2-156 to G2-171 are testable from here); I5 includes archive, reactivation and the two port definitions | Module still unregistered |
+| 7 | I7 `identity: admin and public surface` | `admin.ts` (§4.10), `index.ts` (the two optional port tokens, `requireArchivedWork`, `requireArchivedEquipment`), the port implementations (`getDisplayNames`, `listActiveUsers` and `getUserContexts` included, G2-149 to G2-151) | Not in the registry |
+| 8 | H3 `tests: the second script, and provision supplies the first CEO` (after T1) | G1-24 rules (`phase1/boundary-rules.ts`, its fixtures), strict, by name: the scripts `tenant.ts` and `identity.ts` for the script runtime, the CLI environment and script imports; `tenant/admin.ts` imported by `tenant.ts` only; `identity/admin.ts` by those two scripts only; test files may import both `admin` files; the literal `tenant-cli` stays allowed in the tenant module and its script only. Phase 1 `provision` runs, spawned ones included, feed standard input with a distinct address each; their event and audit assertions count tenant types only; results may carry `ceoUserId` (`g1-13-18-provisioning.test.ts` compares the whole `provision` result, and the `ALLOWED` keys of `g1-58-output-hygiene.test.ts` gain it; both accept it before T3 sends it). The second-company setting and variable of Phase 1 §9.17. **Removes the gate's direct UC-06 calls** (`g1-40-46`, `g1-42-45-49-50`, `g1-47-equivalence`), naming for each the T1 test that replaces it, and adds G1-50's UC-06 case over HTTP (Phase 1 §9.17) | The new names have no importer yet; the input is ignored until T3 |
+| 8 | T3 `tenant: provision creates the first CEO` (after I7, H3) | §4.8, and Phase 1 UC-01's one-company rule with its two repository methods (G2-152 to G2-155); T updates its own script tests (`tenant-cli.db.test.ts` compares the whole `provision` result, which gains `ceoUserId`) | H3 is merged |
 | 9 | I8 `identity: API`, I9 `identity: registration`, then I10 `identity: script` | §6; routes, subscribers, capabilities and the registry line; `server/scripts/identity.ts`. I9 also changes the active-company assertion in `server/platform/process/entry-points.db.test.ts` from `500 INTERNAL_ERROR` to `401 UNAUTHENTICATED` | The real port is now in the real registry |
 | 10 | P6 `platform: the authority port is required` (after I9) | Required in the API and the worker, listed after the status port so a missing status port is still the one named; the optional state is removed. In `entry-points.db.test.ts` the active-company case gets a seeded user and session and asserts `404 NOT_FOUND` again | P5 gave P's own tests their bindings, H1 and T1 the earlier controls theirs; I9 provides the real one |
 | 10 | T4 `tenant: in-unit authority` (after I9) | See below. A refusing-fake module test (G2-148) | The requirement is met in the real registry and by the stubs elsewhere |
@@ -1576,18 +1616,26 @@ Each job searches the merged `backend` for the files its changes affect before i
 
 ### For the owner
 
-**Approving this specification approves each recommendation here.** The second table, "All questions", has the technical detail.
+**Answered.** These shape the specification and are not asked again.
+
+| Question | Answer |
+|---|---|
+| One company per address, and per installation (OQ2-01) | Each company has its own installation and database; an address is unique within it (D-18) |
+| Someone who has left (OQ2-02) | The account is archived and holds its address; a CEO can reactivate it (D-19) |
+| The e-mail service (OQ2-07) | Chosen later (D-21) |
+| Erasing a former member of staff (OQ2-27) | Archive period set by the company, then an anonymous label; a real erase command for legal requests. May be built in Phase 9 (D-19) |
+| `bcryptjs` (OQ2-43) | Yes, exactly 3.0.3 (D-21) |
+| Rescuing a company that lost its CEO (OQ2-40) | Yes, by the operator (D-21) |
+| Operator commands that free addresses (OQ2-41) | Removed (D-21; D-18 makes them unnecessary) |
+| Asking the CEO again for CEO changes (OQ2-42) | Yes, password (D-21) and two-factor code (D-20) |
+| Two-factor sign-in (OQ2-19) | In this phase, for CEOs and project managers (D-20) |
+
+**New.** Approving this specification approves each recommendation.
 
 | Question | Recommendation | If you reject our recommendation |
 |---|---|---|
-| **Should one e-mail address belong to only one company?** (OQ2-01) | Yes. A person who works in two companies uses two addresses | Sign-in must also ask which company, and part of the design is redone |
-| **Should someone who has left come back as a new user, not on their old account?** (OQ2-02) | Yes. When they leave, their address is freed for them to use again | We design a way to reopen old accounts, including what happens if the address has since been taken |
-| **May the choice of e-mail service wait until later?** (OQ2-07) Until there is one, nobody can set a password, so nobody can sign in outside our tests | Yes. Choose it before the screens are connected to the new system, and before the first real CEO is added. It is a new outside service, so it is your choice | It is chosen and set up now, and this phase grows |
-| **Should a former member of staff be able to have their name and e-mail address erased?** (OQ2-27) | Yes. The history stays, under an anonymous name. Agree with your adviser how long data is kept. The erasing is built in a later phase | Names and addresses are kept for ever. Check that with your adviser before real staff data is held |
-| **May we download and install one extra piece of software, `bcryptjs`, which scrambles passwords so they cannot be read?** (OQ2-43) It is the one the project's plan already names | Yes | This phase cannot start |
-| **A. Should the person who runs the system for you be able to rescue a company whose CEO has lost their account** (lost mailbox, left, or taken over)? (OQ2-40) | Yes. They can add a new CEO and switch off the old account, after checking who is asking by a written procedure. While the old account exists, the new one needs a different e-mail address. The old one can be switched off only once the new CEO has set a password, which needs the e-mail service. Someone hostile who holds the old account and its password can get in the way | Such a company can only be rescued by changing the database by hand |
-| **B. Should that person also be able to free e-mail addresses that are stuck?** (OQ2-41) | Yes. If a company invites a wrong address, it can cancel the invitation itself. The operator's commands cover what a company cannot or will not do: the addresses of a company that has closed, which are otherwise stuck for good, and an unwanted invitation that the sending company will not cancel | A closed company's addresses can never be used again. An address in an unwanted invitation stays blocked until the company that sent it cancels it |
-| **C. Should a CEO type their password again to add, promote, demote or remove a CEO?** (OQ2-42) | Yes, for changes to CEOs only. It stops someone who has got hold of a CEO's signed-in screen or session from creating a CEO account of their own. (Such a session can last for weeks if it keeps being used, until someone signs it out.) **It does not stop them** creating a manager or worker account that lasts, switching managers and workers off, signing people out, reading the staff list, or, by guessing at the password, stopping the CEO signing in for 15 minutes. You may instead ask for the password for **every** new account: that closes the first gap, with more prompts | Someone with a CEO's session can also create a CEO account that lasts |
+| **Is it acceptable that two-factor sign-in protects an account only once it has been set up?** (OQ2-51) Before that, whoever can read a person's e-mail can set their password and set up the second step themselves. The same is true just after a reset | Yes, with two habits: new starters set it up straight away, and the CEO or operator checks by phone or in person before resetting anyone's | Somebody would have to hand each person a one-time code by another route, at every first set-up and reset |
+| **Will you agree a short written procedure for how the person running the system checks who is asking, before rescuing a company or resetting a CEO's two-factor sign-in?** (OQ2-52) | Yes. The PM drafts it before first use | These two commands rest on the operator's judgement alone |
 
 ### All questions
 
@@ -1595,13 +1643,13 @@ Each job searches the merged `backend` for the files its changes affect before i
 
 | ID | Question | Recommendation and reason | Rejected | For |
 |---|---|---|---|---|
-| OQ2-01 | Is an e-mail address unique across the platform or per company? | **Across the platform**, among users who are not deactivated. Login stays e-mail and password, as the Auth document and the prototype have it. **Costs:** one person in two companies (or in a real and a demo company) needs two addresses; and a CEO who tries to create a user with an address used elsewhere learns that it is in use, not where | Per company: login would need a company name or code, or would have to try the password against several accounts. The Service document's `companyId` argument is dropped | **Owner** |
-| OQ2-02 | What happens to a deactivated user's address, and can the user return? | The address is freed; there is no reactivation in v1. A return is a new user. History stays with the old id | Keeping the address reserved (a leaver could never join another company); reactivation (must reclaim an address that may be taken) | **Owner** |
+| OQ2-01 | Is an e-mail address unique across the platform or per company? | Within one installation, which holds one company (D-18). The rule and the lookup stay across `company_id` as a second line | Per company: nothing to gain now | Answered |
+| OQ2-02 | What happens to an archived user's address, and can they return? | Held; a CEO reactivates (D-19; §4.14) | — | Answered |
 | OQ2-03 | How are addresses compared? | Trimmed, lower-cased, printable ASCII only. JavaScript and PostgreSQL then agree on lower case, and look-alike addresses cannot be created | Unicode addresses with `lower()`, which depends on the database locale; case-sensitive addresses | PM |
 | OQ2-04 | How is a user found before there is a company? | A small table holding only address, company and user (§3.3), and the company id inside every secret token. One query crosses companies, and Row Level Security later exempts one small table | The address on `users` (the cross-company read and the RLS exemption would cover the whole table); a `SECURITY DEFINER` function (banned, Phase 0 §4.10) | PM |
 | OQ2-05 | How does a public route get a context and sign a token? | PA2-01: a narrow capability for the `identity` module only; scripts need none | Giving every module `createSystemContext` or the signing key | PM |
 | OQ2-06 | How is the initial CEO created? | By the provisioning script in the provisioning transaction (§4.8). Atomic, and no personal data in an event. **This departs from the roadmap and the event document**, which name a `TenantProvisioned` subscriber | A subscriber reading details the script saved in a holding table (two homes for personal data, and a company can exist with no CEO); personal data in the event (forbidden) | PM, as a roadmap departure |
-| OQ2-07 | Who creates and sends password links, and what happens with no provider? | A worker subscriber (§4.7). With no provider, nothing is created or sent, and **nobody can sign in outside the tests**. A provider must be chosen before the frontend switches to the backend. **Risk accepted:** the worker can insert tokens (§3.11) | Creating and sending in the API request (timing shows which addresses exist; no retry); printing a link from the script (forbidden); a file or console adapter (a live secret on disk) | PM; **the choice of provider and its timing is the owner's** |
+| OQ2-07 | Who creates and sends password links, and what happens with no provider? | A worker subscriber (§4.7). With no provider, nothing is created or sent, and **nobody can sign in outside the tests**. A provider must be chosen before the frontend switches to the backend. **Risk accepted:** the worker can insert tokens (§3.11) | Creating and sending in the API request (timing shows which addresses exist; no retry); printing a link from the script (forbidden); a file or console adapter (a live secret on disk) | PM; the provider's timing is answered (D-21) |
 | OQ2-08 | How are refresh tokens kept? | `sessions` and `refresh_tokens`; revocation is a column, never a delete (D-05), and old rows let reuse be detected. The Auth document's "deleted on logout" is not followed | One table with deletes | PM |
 | OQ2-09 | A rotated-out token is used again. Two tabs? | Always refused; within 10 seconds it is not treated as theft. The gate item "rotated-out tokens are refused" holds. A client that lost the response to a refresh signs in again | A grace period that accepts the old token (breaks the gate); revoking at once (signs users out when two tabs refresh together) | PM |
 | OQ2-10 | How long can a session live? | 7 days without use, 30 days in all | No absolute limit (a stolen, regularly used session never ends) | PM |
@@ -1613,7 +1661,7 @@ Each job searches the merged `backend` for the files its changes affect before i
 | OQ2-16 | How are guesses limited? | §4.5: five failures, 15 minutes, per address, in PostgreSQL. The table grows with unknown addresses; Phase 9 trims it | In-process only (lost on restart); by client address (not available); permanent lock-out | PM |
 | OQ2-17 | How is the hash kept from the worker? | A separate `credentials` table. Phase 0 §3.5 puts identity tables that both processes need in `ledger_runtime`; this one only the API needs | Column grants on `users` (one mistake in a later `GRANT SELECT` exposes it) | PM |
 | OQ2-18 | One role per user, yet multi-role "without a schema migration" | A unique index that a later migration drops. No data moves | No database rule (two roles could appear by a defect) | PM |
-| OQ2-19 | The reserved MFA fields | Include both, locked by `CHECK` until built | Adding them later (the Auth document reserves them) | PM |
+| OQ2-19 | Two-factor sign-in | In this phase (D-20; §4.13) | — | Answered |
 | OQ2-20 | What does "custom roles stored" mean while the frontend is on mock data? | Tables only; no route or use case. Track F adds the writer | Routes now, with no caller and a redesign coming | PM |
 | OQ2-21 | The `updated_by` foreign key | Add it, on `(company_id, updated_by)` (§3.10) | No key (a wrong id would go unnoticed) | PM |
 | OQ2-22 | Do audit entries name people? | Ids and roles only. The audit log is permanent, and erasing a name later would be impossible | Names and addresses in entries | PM |
@@ -1621,7 +1669,7 @@ Each job searches the merged `backend` for the files its changes affect before i
 | OQ2-24 | How long does a link last? | Reset 1 hour (the Auth document); invitation 72 hours | One hour for invitations (a new starter would often miss it) | PM |
 | OQ2-25 | Does a revoked session's access token keep working for up to 15 minutes? | No. The token carries `sid` and every request checks it, at the cost of one more column in a read the request already makes. It changes Phase 0's claim set | Accepting the window (after a detected theft or a password reset, the thief keeps access) | PM |
 | OQ2-26 | Sending a link needs an event the documents do not list | Add `PasswordLinkRequested`: user id and purpose only | Reusing `UserCreated` (a reset creates no user) | PM |
-| OQ2-27 | A former user asks for their personal data to be erased (a UK company can be asked). Names and addresses are kept and deactivated rows are frozen | A Phase 9 operator command, for a `deactivated` user only, that sets `display_name` to "Erased user" and the address to `erased-<user id>@erased.invalid` (which passes the `CHECK`), leaving ids, roles and history. It also overwrites `password_tokens.address_hash` and **deletes** the `sign_in_attempts` rows for the old address, whose key is the address hash. **Rules it must relax, and no others:** (1) a `deactivated` `users` row cannot change; (2) `sign_in_addresses.email` changes only while `invited`; (3) `password_tokens.address_hash` never changes. The grant on `sign_in_addresses` already allows its update; the name needs `UPDATE (display_name)`, (3) needs a column grant, and the Phase 9 role needs `DELETE` on `sign_in_attempts`, which §3.12 already leaves without a trigger. Company contact details in Phase 1's audit entries cannot be erased, and may include a person's | Deleting rows (D-05); doing nothing | PM; **the retention and erasure policy is the owner's** |
+| OQ2-27 | Erasing a former user's name and address | Phase 9, both at the end of an archive and by an erase command (D-19). §4.14 lists what it must change | Deleting rows (D-05); doing nothing | Answered; how it is built is the PM's |
 | OQ2-28 | Is `Origin` required on the cookie routes? | Yes on login, refresh and logout. A native app sends it itself | Accepting a missing header (weakens the cross-site check) | PM |
 | OQ2-29 | How many live sessions may one user have? | 20; the one least recently refreshed ends at the next sign-in. It bounds revocation work | No cap | PM |
 | OQ2-30 | How often may a reset be asked for? | Once in 5 minutes and five times a day per address. Requests from signed-out people and invitations by a CEO or the script are counted apart, with the same limits, so a stranger cannot stop an invitation. **Costs:** anyone who knows an address can use up its five reset requests, which also stops the reset that would clear a sign-in block (`clear-block` remains); an address can be sent up to ten links in a day; and the `invitation` row is shared across companies (UC2-09) | No limit (an inbox can be flooded) | PM |
@@ -1634,7 +1682,16 @@ Each job searches the merged `backend` for the files its changes affect before i
 | OQ2-37 | When is a link's token written? | After the send, in the same unit (§5.6). No platform change and no row lock during the send | Write and commit first, then send outside any unit (needs a new kind of subscriber in the platform; take this if a timeout check fails); supersede before sending (user requests time out behind it) | PM |
 | OQ2-38 | What does a CEO's resend over the limit answer? | `429 INVITATION_LIMIT` (UC2-14) | Reusing `TOO_MANY_ATTEMPTS` (its `Retry-After` and meaning are the sign-in block's) | PM |
 | OQ2-39 | The role changes while a sign-in or set-password is between its read and its lock | Run the unit once more with a context for the new role, so the audit entry records it; a second change answers `503` (§4.5) | Recording the old role; refusing the sign-in | PM |
-| OQ2-40 | A CEO has lost their account | UC2-22 and UC2-23. **If no:** they, their commands, G2-115 and G2-116 go | A route for it (nobody signed in can be trusted to ask) | **Owner** |
-| OQ2-41 | Addresses held for ever | UC2-24, UC2-25 and the terminated-company exception to the last-CEO rule. **If no:** they, G2-117 to G2-119 and the exception go | Freeing addresses at termination by a subscriber (personal data changed with no operator decision); printing which company held an address (the operator has no need of it) | **Owner** |
-| OQ2-42 | Password again for CEO changes | §4.12 | For every user creation (more prompts; offer it if the owner wants PM and worker accounts covered too) | **Owner** |
-| OQ2-43 | Installing `bcryptjs` | Yes | Native `bcrypt` (a compiled dependency, outside D-14) | **Owner** |
+| OQ2-40 | A CEO has lost their account | UC2-22, UC2-23 and UC2-35 (§5.8) | A route for it (nobody signed in can be trusted to ask) | Answered |
+| OQ2-41 | Operator commands to free addresses | None: cancelling an unaccepted invitation frees its address, and an archived one is held on purpose (D-19, D-21) | — | Answered |
+| OQ2-42 | Password again for CEO changes | Yes, with a code (§4.12) | For every user creation (more prompts) | Answered |
+| OQ2-43 | Installing `bcryptjs` | Exactly 3.0.3, own type definitions (D-21) | Native `bcrypt` (a compiled dependency, outside D-14); a `@types` package (a second download) | Answered |
+| OQ2-44 | How is the one-company rule made safe against two runs, and how do tests get round it? | An advisory lock then a count (Phase 1 UC-01); an environment variable honoured only against a `_test` database | A row lock (the table may be empty); `LOCK TABLE` (no privilege); a unique index on a constant (would stop two-company tests, and needs a migration that fails on a development database holding two) | PM |
+| OQ2-45 | Code limits | 5 in 15 minutes and 30 in 30 days, per user, cleared only by a two-factor reset (§4.13) | A count that restarts on success or password reset (gives a guesser fresh allowances); five per 15 minutes alone (about 14,400 guesses, some 4% a month) | PM |
+| OQ2-46 | Replacing the two-factor key | Add first, re-seal on use, count by id; reset everyone if it may have leaked (§5.11) | A script that re-seals everything (puts the key into the script environment) | PM |
+| OQ2-47 | May a recovery code satisfy §4.12? | No | Yes (a paper code could then make a CEO account) | PM |
+| OQ2-48 | What status does a reactivated account have? | `invited` until the new password is set | `active` with no password (counts as an active CEO who cannot sign in, and is offered for new work) | PM |
+| OQ2-49 | How does Identity ask later modules what a person held? | Two optional ports, made required by a factory option (§4.14) | Importing them (a cycle); copying their data by events | PM |
+| OQ2-50 | Keep asking for a code after a PM becomes a worker? | Yes, while enrolled | Dropping it on demotion (removes protection silently) | PM |
+| OQ2-51 | Mailbox trust before set-up | Accept (see above) | A second channel for set-up | **Owner** |
+| OQ2-52 | The operator's identity check | A written procedure | None | **Owner** |
