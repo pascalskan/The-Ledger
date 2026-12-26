@@ -1,6 +1,6 @@
 # PHASE 5 — FINANCIAL NORMALIZATION MODULE
 
-Version: DRAFT v0.7 — follows the owner's D-19 and D-20 and Phase 2 v0.7
+Version: DRAFT v0.7.1 — follows the owner's D-19 and D-20 and Phase 2 v0.7.2
 Status: **DRAFT.** The three review rounds are done. Nothing is approved: the owner's questions (§12) are open.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-5-spec` (from `backend` @ 59cdb7e)
@@ -13,8 +13,9 @@ Every choice the sources do not settle is a question in §12, numbered `OQ5-nn`.
 |---|---|
 | 0.6.1 | Three review rounds applied; password re-entry as a port |
 | 0.7 | D-19 and D-20: an export asks for password and code (port `identity.ceoReentry`); leavers in lists and files; `hasUnexportedHours` for Phase 9; gate seams for two-step sign-in |
+| 0.7.1 | Phase 2 v0.7.2: the `reentry` count, `RECOVERY_WAIT`, `CODE_REQUIRED` for a changed enrolment |
 
-**Depends on unapproved specifications.** Phase 2 (draft v0.7, in review), Phase 3 (draft v0.7.1), Phase 4 (draft v0.7) and Phase 4a (draft v0.6.2). What rests on an open answer is marked `[OQ3-nn]`, `[OQ4-nn]` or `[OQ4a-nn]` (§1.6).
+**Depends on unapproved specifications.** Phase 2 (draft v0.7.2), Phase 3 (draft v0.8), Phase 4 (draft v0.8) and Phase 4a (draft v0.7). What rests on an open answer is marked `[OQ3-nn]`, `[OQ4-nn]` or `[OQ4a-nn]` (§1.6).
 
 ---
 
@@ -615,14 +616,14 @@ Every insert under a caller's id is `ON CONFLICT DO NOTHING`, then read again.
 
 An export cannot be undone and takes every waiting entry. A stolen CEO session must not be enough to do that (the reason of Phase 2 §4.12). So **making an export asks for the CEO's own current password and a current authenticator code**, in `currentPassword` and `code`. Corrections and downloads do not: a correction can be corrected, is audited and is seen, and a download shows pay the CEO's screens show already.
 
-Phase 2's mechanism, limits and codes apply unchanged (its §4.12, §4.13, §5.3). The password comes first, counted against the CEO's **own** sign-in address (five attempts in 15 minutes, which also blocks that address's next sign-in). Only after a right password is the code checked and **spent**, in its own unit; it is accepted once, and 5 wrong codes in 15 minutes or 30 in 30 days are `429 TWO_FACTOR_LOCKED`. **A recovery code is not accepted.** **A request refused after that check** (`RECORD_CHANGED`, say) has used its code: the next try waits for a fresh one. No answer is `401`. **No unit is open while the password is compared.** Neither value is stored, logged, audited or put in an event, and a repeat asks for neither.
+Phase 2's mechanism, limits and codes apply unchanged (its §4.12, §4.13, §5.3). The password comes first, counted **per user** on the `reentry` count (§4.5): five wrong in 15 minutes block these checks for 15 minutes, never sign-in, and sign-in failures never block them. Only after a right password is the code checked and **spent**, in its own unit; it is accepted once, and 5 wrong codes in 15 minutes or 30 in 30 days are `429 TWO_FACTOR_LOCKED`. **A recovery code is not accepted**, and for 24 hours after the CEO replaced their authenticator using one, the answer is `403 RECOVERY_WAIT`, whatever was sent. **A request refused after that check** (`RECORD_CHANGED`, say) has used its code: the next try waits for a fresh one. No answer is `401`. **No unit is open while the password is compared.** Neither value is stored, logged, audited or put in an event, and a repeat asks for neither.
 
 **The port `identity.ceoReentry`**, `{ humanOnly: true, roles: ['ceo'] }`. Identity defines it, exports the token and its type from `index.ts`, and binds it with its own `deps.auth`; Financial imports the token and lists it in `requiresPorts`. Token, binding and requirer arrive in part 5.5's one commit. No platform file changes.
 
 | Method | Does |
 |---|---|
-| `prepare(uow)` | Phase 2 §4.12 step 1: confirms an active CEO and reads the address, hash and enrolment. Answers `{ compare({ currentPassword?, code? }) }`, to be called **after** the unit closes: steps 2 to 4, in Identity's own units; it throws Phase 2's codes and answers an opaque proof |
-| `confirm(uow, proof)` | Step 5, in the use case's unit: a changed hash or enrolment is `403 PASSWORD_INCORRECT` |
+| `prepare(uow)` | Phase 2 §4.12 step 1: confirms an active CEO and reads the hash, enrolment and `changes_held_until`. Answers `{ compare({ currentPassword?, code? }) }`, to be called **after** the unit closes: steps 2 to 4, in Identity's own units; it throws Phase 2's codes and answers an opaque proof |
+| `confirm(uow, proof)` | Step 5, in the use case's unit: a changed hash is `403 PASSWORD_INCORRECT`, a changed enrolment `403 CODE_REQUIRED` |
 
 The platform's wrapper refuses every caller but a human CEO without causation. Financial never sees a hash or a secret.
 
@@ -783,7 +784,7 @@ Commands answer: request and reject `RequestView`; export `ExportView`; approve 
 | `ID_IN_USE` | 409 | §4.14 |
 | `CORRECTION_PENDING`, `RECORD_CHANGED`, `ALREADY_DECIDED` | 409 | UC5-04 to 06; `RECORD_CHANGED` also UC5-07 |
 | `NOTHING_TO_EXPORT` | 409 | UC5-07 |
-| `PASSWORD_REQUIRED`, `PASSWORD_INCORRECT`, `CODE_REQUIRED`, `CODE_INCORRECT` | 403 | UC5-07; Phase 2 §4.12 |
+| `PASSWORD_REQUIRED`, `PASSWORD_INCORRECT`, `CODE_REQUIRED`, `CODE_INCORRECT`, `RECOVERY_WAIT` | 403 | UC5-07; Phase 2 §4.12 |
 | `TOO_MANY_ATTEMPTS`, `TWO_FACTOR_LOCKED` | 429 | UC5-07; Phase 2 §4.5, §4.13 |
 | `SERVICE_BUSY` | 503 | Any command: a lock wait (§4.13); UC5-07 also the password queue |
 | `JOB_NOT_OPEN`, `ALREADY_VOIDED` | 422 | UC5-04 |
@@ -937,7 +938,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | G5-58 | B's rows in the not-yet-exported list, exports, corrections list and file | Nothing of B |
 | G5-59 | Export 1,001 entries over 201 jobs and 201 workers; read audit; download | All exported; one `payroll_exported` with §8's values; the file holds every row and job title, no `500`. The export makes as many statements as for 2 entries; the download two more (one more chunk of names, one of titles) |
 | G5-63 | **L:** the same for export (after `compare`) and for download | `403`; no export; no audit entry, no byte of file |
-| G5-64 | In order, each with a new `exportId` unless it says otherwise (§4.15): (a) export with no password; (b) no code; (c) a wrong password with a good code, five times; (d) the right one while blocked; (e) after `identity clear-block` (Phase 2 UC2-18, used as in its G2-57), a recovery code, then a wrong code; (f) the owner changes the hash, and then the authenticator's `confirmed_at`, between `compare` and the unit; (g) a stale total with a good code, then the right total with the same code; (h) a fresh code; (i) resend (h) with neither; (j) approve a correction and download with neither; (k) wrong codes until five are counted, then a good one. Then search logs, events, audit and rows for a marker password and the codes sent | (a) `403 PASSWORD_REQUIRED`; (b) `403 CODE_REQUIRED`; (c) `403 PASSWORD_INCORRECT` each, counted on C1's address, the code not spent; (d) `429 TOO_MANY_ATTEMPTS`; (e) `403 CODE_INCORRECT`; (f) `403 PASSWORD_INCORRECT`; (g) `409 RECORD_CHANGED`, then `403 CODE_INCORRECT`; (h) `201`; (i) `200`; (j) both succeed; (k) `429 TWO_FACTOR_LOCKED`. No marker or code anywhere |
+| G5-64 | In order, each with a new `exportId` unless it says otherwise (§4.15): (a) export with no password; (b) no code; (c) a wrong password with a good code, five times, then C1 signs in; (d) the right one while blocked; (e) after `identity clear-block` (Phase 2 UC2-18, used as in its G2-57), a recovery code, then a wrong code; (f) the owner changes the hash, and then the authenticator's `confirmed_at`, between `compare` and the unit; then, as the owner, `changes_held_until` in the future, the right password and a good code, and, once it is set in the past, the same code; (g) a stale total with a good code, then the right total with the same code; (h) a fresh code; (i) resend (h) with neither; (j) approve a correction and download with neither; (k) wrong codes until five are counted, then a good one; (l) five failed sign-ins on C2's address, then C2 exports. Then search logs, events, audit and rows for a marker password and the codes sent | (a) `403 PASSWORD_REQUIRED`; (b) `403 CODE_REQUIRED`; (c) `403 PASSWORD_INCORRECT` each, counted on C1's `reentry` count and not on `sign_in`, the code not spent; C1 signs in; (d) `429 TOO_MANY_ATTEMPTS`; (e) `403 CODE_INCORRECT`; (f) `403 PASSWORD_INCORRECT`, `403 CODE_REQUIRED`, `403 RECOVERY_WAIT`, then `201`; (g) `409 RECORD_CHANGED`, then `403 CODE_INCORRECT`; (h) `201`; (i) `200`; (j) both succeed; (k) `429 TWO_FACTOR_LOCKED`; (l) `201`. No marker or code anywhere |
 | G5-66 | From a test module that requires the port too, call `prepare` and `confirm` as a PM and as a CEO with causation; start the real worker registry | `HumanActorRequiredError`, the unit cannot commit and no attempt is counted; the worker starts |
 | G5-67 | Start with Financial and `provideCeoReentry: false`; scan importers of the token | Start-up refuses, naming `identity.ceoReentry`; outside `identity`, only `financial_normalization` |
 
@@ -1126,7 +1127,7 @@ OQ5-11 to 20 are **decided** by the PM.
 | **8.** Do you want to add or take money on a job without any worker's submission? (OQ5-08) | **Not now.** Everything financial starts with something a person sent and another approved. | We design it: another thing only you could approve, and an exception to that rule |
 | **9.** You correct an expense that is to be charged to the client. (OQ5-09) | **The client charge changes with it, and is never more than the expense,** so you never charge for a cost you cancelled. If you had changed the charge yourself, we only lower it when the expense drops below it; raising it again is your decision. | Change each by hand: they can drift apart without anyone seeing |
 | **10.** A shift was recorded too short and already approved. May you pay the extra? (OQ5-10) | **Yes, with a written reason.** If the shift is already in a pay file, the extra is in no later file: add it in your payroll system. | No: the pay figure stays short and you settle it outside |
-| **11.** Should making a pay file ask for your password and a code from your phone? (OQ5-21) | **Yes.** A pay file cannot be unmade, so someone who finds your screen open should not be able to make one. Not for corrections or downloads. A recovery code will not do. Too many wrong passwords or codes block it for a while. If the file is refused after your code was taken, wait for the next code. | No prompt: less typing, and an open screen is enough. A prompt everywhere: safer, and more typing |
+| **11.** Should making a pay file ask for your password and a code from your phone? (OQ5-21) | **Yes.** A pay file cannot be unmade, so someone who finds your screen open should not be able to make one. Not for corrections or downloads. A recovery code will not do. Five wrong passwords block it for 15 minutes, though you can still sign in; too many wrong codes block it too. If you replaced your phone using a recovery code, you cannot make a pay file for 24 hours. If the file is refused after your code was taken, wait for the next code. | No prompt: less typing, and an open screen is enough. A prompt everywhere: safer, and more typing |
 
 Notes for you; nothing to decide:
 
