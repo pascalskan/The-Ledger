@@ -1,6 +1,6 @@
 # THE LEDGER — BACKEND API ARCHITECTURE
 
-Version: 1.2
+Version: 1.3
 Status: AUTHORITATIVE
 Date: June 4, 2026
 Authority: Backend Architecture Definition Phase
@@ -14,6 +14,7 @@ Authority: Backend Architecture Definition Phase
 | 1.0 | June 4, 2026 | Initial definition |
 | 1.1 | October 20, 2026 | Reconciliation pass: `/api/v1/tenant/` and `/api/v1/financial-intelligence/` namespaces added (already listed in the architecture summary) |
 | 1.2 | October 20, 2026 | Owner-approved decisions applied (BACKEND_OPEN_DECISIONS.md, October 20, 2026): unified review queue (D-04), no hard deletes (D-05), in-process rate limiting (D-10) |
+| 1.3 | December 26, 2026 | Phase 2 approved: how auth routes are limited before Phase 9 |
 
 ---
 
@@ -306,7 +307,7 @@ Rate limiting is applied per authenticated user (by `user_id` from JWT).
 
 | Endpoint Category | Limit |
 |---|---|
-| Auth endpoints (login, refresh) | 10 requests / minute |
+| Auth endpoints (login, refresh) | 10 requests / minute, from Phase 9. Until then Phase 2 limits by account and address, because a request before sign-in has no user to count by |
 | Submission creation | 30 requests / minute |
 | General read endpoints | 200 requests / minute |
 | Report generation | 5 requests / minute |
