@@ -1,6 +1,6 @@
 # PHASE 2 — IDENTITY MODULE
 
-Version: 0.8.2: e-mail codes for site workers (D-22) and what archiving leaves connected (D-23).
+Version: 0.8.3: e-mail codes for site workers (D-22) and what archiving leaves connected (D-23).
 Status: **v0.7.3 APPROVED by the owner, December 26, 2026**, with the Phase 0 and Phase 1 amendments and the answers to OQ2-51 and OQ2-52 (D-24). **v0.8 is the owner's own addition (D-22, D-23) and needs no new approval unless it raises a new question for the owner. It raises none.**
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-2-spec` (to v0.6); `agent/backend-architect/phase-2-amendments` (from v0.6.1)
@@ -16,6 +16,7 @@ Every choice the sources do not settle is a recommendation in §12, numbered `OQ
 | 0.8 | The owner's additions: a second step for site workers by e-mailed code (D-22, §4.15), with the project manager's rulings; sign-in never gives a session from a password alone; the password queue's length comes from the measurement; rows for D-23. Commits changed: P3b, I1 to I8 (§11.2) |
 | 0.8.1 | Review round 1 of v0.8 (correctness): a worker's reset ends their codes and is audited; the unit after a send outlives a dropped connection (`runForSend`); ended challenges are never ended twice; race rows; the role is read again at set-up; `two-factor-keys` names the users. P2 and P3a change (§11.2) |
 | 0.8.2 | Review round 2 of v0.8 (security): **every role change needs the CEO's password and code** (the PM's ruling); refunds are capped; a worker locked out by someone with their password, and the CEO's remedy, are stated; e-mail wording; `runForSend` 30 seconds |
+| 0.8.3 | The PM's ruling on the measurement: password hashing and comparing run in `worker_threads`, owned by the platform with the queue (PA2-12, commit P3d). OQ2-31 |
 
 Read these first, because they are departures or gaps that change what the owner gets:
 
@@ -136,6 +137,7 @@ Modules cannot create a context, sign a token or read across companies (Phase 0 
 | PA2-09 | A prompt, exported from `platform/system`, that reads a line from a terminal with the typing hidden, or from standard input when that is not a terminal. Both scripts use it | §5.8 |
 | PA2-10 | A registration may list `optionalPorts`, and `deps.ports.find(token)` answers the implementation or nothing (Phase 0 §4.11.9) | §4.14: the reactivation prompts come from modules that do not exist yet |
 | PA2-11 | The two-factor key, `TWO_FACTOR_KEYS`, and the encrypting box in `deps.auth`; the module never sees the key (Phase 0 §4.11.8). The command line's allowlist gains `LEDGER_TEST_SECOND_COMPANY` (Phase 1 UC-01) | §4.13; D-18 |
+| PA2-12 | `deps.auth.passwords`: hashing and comparing in Node `worker_threads`, with the queue, in the platform (Phase 0 §4.11.3, commit P3d). No package | §5.3 |
 
 Changes to the tenant module, built by the module engineer: the foreign key on `updated_by` (§3.10); UC-06 calls PA2-03, and `updateTenantConfiguration` leaves the public surface (§11); `provision` **requires** the first CEO's name and address (§4.8).
 
@@ -566,7 +568,7 @@ Whatever ends a user's sessions locks the user row first, and sign-in takes the 
 - No trimming: the text rule of Phase 1 does not apply to passwords. NUL and unpaired surrogates are refused.
 - NFC normalisation and the 72-byte measure apply **at sign-in too**, before the comparison.
 - No composition rules.
-- bcrypt, cost 12, through the asynchronous functions of `bcryptjs`, with a limit on how many comparisons run at once, because each one costs processor time on the API.
+- bcrypt, cost 12, done by `bcryptjs` in the platform's password threads, behind a queue, because each comparison costs about half a second of one processor (§5.3).
 - At sign-in, a password over 72 bytes is refused with the same answer as a wrong one.
 - Setting a password never signs anyone in and never changes two-factor sign-in (§4.13).
 
@@ -577,7 +579,7 @@ Login takes an e-mail address and a password, and no company (OQ2-01).
 1. In one unit with no company: count the attempt for the address atomically (below) and, unless it is blocked, find the company and user by the address (§3.3). Commit it before anything else happens. A blocked address is refused.
 2. In a short unit for that company, read the status, the hash and the role, and close it. With no user, run the same read for a company that does not exist, so both paths do the same database work.
 3. Keep no unit open from here until the match is known.
-4. Compare the password. With no user, or no usable password (an archived or never-activated account included), compare against a fixed dummy hash of the same cost. Small timing differences can remain.
+4. Compare the password. With no user, or no usable password (an archived or never-activated account included), compare against the platform's decoy hash of the same cost (`compare(password, null)`, §5.3). Small timing differences can remain.
 5. If it matches, open a second unit: lock the user row `FOR NO KEY UPDATE`; then, in new statements, confirm that the user is `active`, the hash is unchanged and the tenant is `active`, and **read the current role and enrolment**. Then, by the role read under the lock, one of three things: a site worker gets a **challenge and a code by e-mail** (§4.15); an enrolled CEO or project manager gets a **challenge** for their app (§4.13); one who is not enrolled gets a **set-up link** by e-mail. **No session comes from this step.** A role that changed since step 2 is not a refusal: what follows is for the current role. The verified user's context, which gives the audit entry its actor role, is made before the unit; if the role read under the lock differs from it, the unit writes nothing and is run once more with a context for the current role. A second difference answers `503 SERVICE_BUSY`. UC2-07 does the same.
 
 **One answer** for an unknown address, a wrong password, an invited user and an archived user: `401`, the same code and message. A suspended or terminated tenant is named (`403`) only after the password is correct.
@@ -883,22 +885,22 @@ A send is recorded in the unit that makes the challenge, as that transaction's `
 
 ### 5.3 Password work
 
-`bcryptjs` runs on the API's one JavaScript thread. Its asynchronous functions give the thread back between slices of the work.
+**Hashing and comparing run in the platform's password threads**, `deps.auth.passwords` (Phase 0 §4.11.3, which holds the thread rules). Identity has no thread, queue or `bcryptjs` import of its own.
+
+**Measured** on the development laptop (Node 24.16.0, `bcryptjs` 3.0.3, cost 12): one comparison about 430 ms in a thread. Twenty at once took 8.3 to 8.7 s on one thread, 4.4 to 4.5 s on two, 3.2 to 3.6 s on three; the main thread's longest gap was 6 to 9 ms. On the main thread it had been about 102 ms, so every request of the API waited its turn, and anyone signed out could keep that going. Memory: 46 MiB with no thread, 64, 78 and 92 with one to three. **Replit and Node 22 are not measured**, which is why the queue is sized from a timing at start-up and `PASSWORD_THREADS` can override the count.
 
 | Limit | Value |
 |---|---|
-| Comparisons and hashes running at once, per API process | **1**. More would not finish sooner and would delay every other request |
-| Waiting | **N**, set at I4a from the measurement (below) |
-| Longest wait | **10 seconds** |
-| Queue full, or the wait too long | `503 SERVICE_BUSY`, the platform's fixed message, `Retry-After: 5` |
+| Threads, per API process | 2 (1 on a one-processor host; `PASSWORD_THREADS` 1 to 4) |
+| Waiting | At least 20; more where the start-up timing allows 10 s (46 on the laptop's figures) |
+| Longest wait | 10 seconds, longer only where 20 places need it, with a start-up warning |
+| Queue full, the wait too long, or a thread that fails | `503 SERVICE_BUSY`, the platform's fixed message, `Retry-After: 5` |
 
-- A sign-in request joins the queue first. Its attempt is counted **when its turn comes**, not when it joins, and before any password work. A `503`, for a full queue or a wait too long, therefore uses up none of a user's attempts.
-- **The place is released when the comparison or hash ends**, before the second unit of sign-in or UC2-07.
-- Sign-in, its dummy comparison and the hashing in UC2-07 use the same queue. The dummy hash is made once at start-up.
-- The re-entry of §4.12, the two set-up calls (UC2-29, 30) and the replacement and regeneration calls (UC2-31, 32) use the same queue and count on the user's `reentry` count (§4.5), so none is an unthrottled way to test a password. **Checking a code or a recovery code uses no queue** (HMAC and SHA-256).
-- Raw input is capped before any work (§6.2).
-- **The rule for N.** N = 10 seconds divided by the time of one `bcryptjs` cost-12 comparison as P1 measured it on Replit, rounded down, so that the last in a full queue waits no more than about 10 seconds (250 ms gives 40). Twenty workers signing in at once is an ordinary morning: **if N comes out under 20, I4a reports it to the PM** and does not choose another number. For scale, native bcrypt on the development laptop took a median of 181 ms; `bcryptjs` is slower. Asking for a code again uses no password work.
-- **PA2-07 measures first:** the time of one `bcryptjs` cost-12 comparison, and the longest time it holds the thread between yields, on the laptop and on Replit. N is set only then (OQ2-31).
+- A sign-in request takes its turn first (`reserve`). Its attempt is counted **when the turn comes**, not when it joins, and before any password work. A `503` for a full queue or a wait too long therefore uses up none of a user's attempts; one from a failed thread comes after the count, which stays.
+- **The place is released when the comparison or hash ends**, before the second unit of sign-in or UC2-07; a request that does none (a blocked count) releases it in a `finally`.
+- Sign-in, its decoy comparison and the hashing in UC2-07 use the same queue.
+- The re-entry of §4.12, the two set-up calls (UC2-29, 30) and the replacement and regeneration calls (UC2-31, 32) use the same queue and count on the user's `reentry` count (§4.5), so none is an unthrottled way to test a password. **Checking a code or a recovery code uses no queue** (HMAC and SHA-256). Asking for a code again does no password work.
+- Raw input is capped, and the 72-byte rule applied, in the module before any work (§6.2, §4.4).
 - **A stated limit:** without client addresses, one sender can fill the queue and others get `503` until it drains. Phase 9 adds limits by address.
 
 ### 5.4 Lock order
@@ -955,7 +957,7 @@ The acting user and the target are locked **in one statement**, `SELECT … FROM
 ### 5.5 Sessions and sign-in
 
 **UC2-01 — SignIn.** *Input:* address, password.
-1. Join the password queue and wait for the turn (§5.3).
+1. Take a turn in the password queue (`reserve`, §5.3).
 2. In one committed unit: count the attempt and, unless blocked, look up the address (§4.5).
 3. Read status, hash and role in a short unit (or the same read for a company that does not exist).
 4. Compare, with no unit open.
@@ -1126,6 +1128,7 @@ Output, exit codes, the `started` line, and the `USAGE_ERROR`, `STARTUP_FAILED`,
 |---|---|---|
 | `APP_ORIGIN` | API and worker, full mode | **Required.** An exact origin: `https://host[:port]`, or `http://` for `localhost` and `127.0.0.1`. No path, query or trailing slash, and `new URL(v).origin === v`: an upper-case host or `:443` is refused at start-up. A bad or missing value is a `ConfigError` naming the variable |
 | `TWO_FACTOR_KEYS` | API, full mode | **Required** (Phase 0 §4.11.8) |
+| `PASSWORD_THREADS` | API, full mode | Optional, 1 to 4 (§5.3) |
 
 The queue limits, throttle numbers, lifetimes, session cap, code limits and bcrypt cost are constants, not settings. Scripts read neither variable.
 
@@ -1280,7 +1283,7 @@ A PM or worker sending an invalid body to a CEO route gets `403`, never `400`.
 | 409 | `NOT_INVITED` | "This user is not waiting for an invitation." | UC2-14 |
 | 429 | `TOO_MANY_ATTEMPTS` | "Too many attempts. Try again later." `Retry-After: 900`. For the e-mail code limit: "Too many wrong codes. Try again later. If that was not you, someone else may know your password: use Forgot password on the sign-in page." `Retry-After` computed, up to 30 days | A blocked address at sign-in; a blocked `reentry` count (§4.5) elsewhere; the e-mail code guess limit (§4.15). First use of 429 (Phase 0 §6.3 expected it in Phase 9) |
 | 429 | `INVITATION_LIMIT` | "Too many links have been requested for this address. Try again later." `Retry-After` computed (UC2-14) | UC2-09, UC2-14 and UC2-26 over the limit |
-| 503 | `SERVICE_BUSY` | Phase 0 | Password queue, the reset limit of the process (UC2-06), a lock wait, or a role that changes twice during a sign-in or a set-password (§4.5, OQ2-39) |
+| 503 | `SERVICE_BUSY` | Phase 0 | Password queue or a failed password thread, the reset limit of the process (UC2-06), a lock wait, or a role that changes twice during a sign-in or a set-password (§4.5, OQ2-39) |
 
 Field sentences: "Enter a valid email address.", "Enter a password of at least 12 characters.", "This password is too long.", "This text contains characters that are not allowed.", "Choose a role."
 
@@ -1296,6 +1299,7 @@ The request line names the route template. No body, cookie, token, address or na
 | `link_limit_reached` | The per-address link limit refuses (UC2-06, 09, 14, 26, and the set-up link of UC2-01) | — |
 | `reset_rate_exhausted` | The process bucket is empty | — |
 | `password_queue_full` | The queue refuses or a wait ends | — |
+| `password_threads_slow`, `password_thread_failed` | The platform's, at start-up and on a failed thread (§5.3) | — |
 | `two_factor_limit_reached` | A code limit is first reached (§4.13) | `companyId`, `userId` |
 | `sign_in_code_not_sent` | A worker's code was not sent | `companyId`, `userId`, `reason` (`not_set_up`, `refused`, `unknown`, `limit`) |
 
@@ -1392,7 +1396,7 @@ M applies to every refusal row and is not repeated.
 
 **Passwords, codes and counters.** A request that §4.12 covers, every change of role included, sends the fixture password and the code for the test clock's step. A code is accepted once, so a row with two code actions **advances the clock a step** between them. A row that creates a user and then resends, or creates again for the same address, first ages the `invitation` row as the owner; a reset request has its own row and needs none. The process limit of UC2-06 is shared by every reset request to one test app, so a row that counts on it starts a fresh app or advances the injected clock.
 
-**Test seams.** The test app registers the real `identityModule` and `tenantModule`. It passes an e-mail **transport** that captures `{ kind, to, link }`, or `{ kind: 'sign_in_code', to, code, subject, text }`, and can be told to refuse, fail or wait on a latch, or to say it is not configured. `createIdentityModule` accepts a password hasher, so a test can count comparisons and hashes, see the hash it was given and hold one; and `clock`, used for TOTP steps (§4.13) and the process limit of UC2-06. The production registry passes neither.
+**Test seams.** The test app registers the real `identityModule` and `tenantModule`. It passes an e-mail **transport** that captures `{ kind, to, link }`, or `{ kind: 'sign_in_code', to, code, subject, text }`, and can be told to refuse, fail or wait on a latch, or to say it is not configured. `buildRegistries` takes a `passwordEngine` (Phase 0 §4.11.3) run in-process, so a test can count comparisons and hashes, see the hash it was given, hold one and set the queue through its `threads` and `hashMs`; **"the hasher" in a row means this engine**, and the queue under test is the real one. `createIdentityModule` accepts `clock`, used for TOTP steps (§4.13) and the process limit of UC2-06. The production registry passes neither. Real threads are used by the platform's tests and G2-34.
 
 **Needs:** **P** a real process (spawned); **Cmd** a command the PM runs; blank, in-process.
 
@@ -1433,8 +1437,8 @@ M applies to every refusal row and is not repeated.
 | G2-30 | A success takes back only its own count: a correct sign-in is held on an owner lock on its user row (under 5 seconds), after its comparison; two wrong guesses are sent and counted; released, it succeeds and leaves count 2 and no block. A second case changes `window_started_at` while held: nothing is taken back. A third holds the sign-in on the **hasher latch** instead (its attempt is counted and the user row is free) and runs `clear-block`: count zero, and still zero after the sign-in succeeds | L; the row shows 3 before release | |
 | G2-31 | With 19 and 20 sessions of one user inserted as the owner: the twenty-first sign-in, the first session refreshed before it, revokes the session least recently refreshed, the second (`session_limit`), with its event and `endedSessionId`, and the first survives; two second steps in parallel at 19 leave exactly 20 | S | |
 | G2-32 | While the queue is held full (hasher latch), `GET /health` and a signed-in `GET` answer within 1 second; the next sign-in gets `503 SERVICE_BUSY`, `Retry-After: 5`, **and its attempt is not counted** | T: released, the same sign-in succeeds; row | |
-| G2-33 | A queued sign-in that waits over 10 seconds gets `503` and is not counted; the number of waiting places follows §5.3's rule from the recorded measurement, and one more is refused at once | Row; hasher count | |
-| G2-34 | A measured run with the real hasher: `/health` answers within 1 second while the queue is full of real comparisons. The `bcryptjs` timing and longest hold are recorded for both environments | Figures in the report | P, Cmd |
+| G2-33 | With an engine of 1 thread and `hashMs` 500: 20 may wait and one more is refused at once; one that waits over 10 seconds gets `503` and is not counted | Row; hasher count | |
+| G2-34 | A built, spawned API with the real threads, on the laptop and on Replit: while 20 sign-ins are in the queue, `/health` and an ordinary signed-in `GET` each answer within 250 ms, and all 20 are answered without `503`. The start-up figures (`t`, places), the total time and memory are recorded | Figures in the report | P, Cmd |
 | G2-35 | 30 reset requests at once are answered `202`; the 31st `503 SERVICE_BUSY`, `Retry-After: 5`, with no counter row for its address; after 2 seconds of the injected clock one more is accepted | S; T | |
 | G2-36 | Each line of §6.4's `WARN` table is written by its cause, without address or hash; `sign_in_blocked` once per block; a second `link_limit_reached` within a minute is suppressed | Log capture | |
 | G2-37 | An address sent with capitals and with surrounding spaces raises the one counter of its plain form | Row; T: another address has its own | |
@@ -1657,6 +1661,9 @@ Order is forced with an owner-held lock or a latch, then repeated as 20 seeded i
 | G2-220 | UC2-30 held after its password check while the user is made a worker: `INVALID_LINK`; no session, nothing confirmed | L; S | |
 | G2-221 | A suspended and a terminated tenant: a worker's live challenge answers `403 TENANT_SUSPENDED` or `TENANT_TERMINATED` at the code step and at asking again; no session, nothing sent | T: active; S; transport count | |
 | G2-222 | **The CEO's remedy.** With a worker's 10 sends, guess limit and 5 reset requests used up and their sign-in blocked: the CEO archives and reactivates; the invitation is sent; the link sets a new password; the worker signs in with a new code. The old password is `401` | S; captured messages | |
+| G2-223 | **Platform test beside the source** (P3d), real threads: hash then compare, right and wrong, and `null`; a thread made to throw, exit or hang fails its job with `503` within 10 seconds, is replaced, and the next job works; no failure answers `true` | T: a right password | |
+| G2-224 | **Platform tests** (P3d): no thread can start, and the API does not start; `PASSWORD_THREADS` 0, 5 and `two` are a `ConfigError` naming it, 1 and 4 start; a slow timing gives 20 places, a longer wait and the warning; the worker process and a script start no thread; shutdown answers waiting callers `503` and the process exits; the built bundle holds `password-worker.cjs` and uses it | T | P |
+| G2-225 | A marker password sent through a failing thread appears in no log line or error; a thread's environment is empty; the thread file requires `node:worker_threads` and `bcryptjs` only | Output scan; T | P |
 
 ### 9.14 Coverage
 
@@ -1669,6 +1676,7 @@ Order is forced with an owner-held lock or a latch, then repeated as 20 seeded i
 | Roadmap gate: secrets never logged | G2-120 – G2-123 |
 | D-22, INV2-11, INV2-14 | G2-157, G2-170, G2-200 – G2-212, G2-214 – G2-222 |
 | D-23 | G2-75, G2-173, G2-213 |
+| Password threads (OQ2-31) | G2-32 – G2-34, G2-223 – G2-225 |
 | INV2-1 | G2-10, G2-60, G2-149, G2-150, G2-151 |
 | Capabilities and script-only surfaces | G2-13, G2-14, G2-68, G2-113, G2-114, G2-145, G2-146 |
 | Subscriber policy | G2-92, G2-93, G2-95 |
@@ -1717,7 +1725,7 @@ Every commit passes `npm run check`, `npm run build` and `npm test` on its own b
 
 Each job searches the merged `backend` for the files its changes affect before its first commit, and reports a file it must change and may not.
 
-**v0.8 and v0.8.1 (D-22) change these commits only:** P2, P3a, P3b, I1 to I8 and I10, with the gate. P1, T1, H1, P3c, P4, P5, H2, T2, H3, T3, I9, P6, T4 and I11 are as approved.
+**v0.8 to v0.8.2 (D-22) change these commits only:** P2, P3a, P3b, I1 to I8 and I10, with the gate. **v0.8.3 adds P3d**; I4a, I4b, I5 and I6 call `deps.auth.passwords` instead of owning a queue, and H3 adds the scanner rule. P1, T1, H1, P3c, P4, P5, H2, T2, H3, T3, I9, P6, T4 and I11 are as approved.
 
 ### 11.1 Jobs
 
@@ -1739,6 +1747,7 @@ Each job searches the merged `backend` for the files its changes affect before i
 | 3 | P3a `platform: application origin, two-factor keys and authentication capability` | PA2-06 (**required** `APP_ORIGIN`, with P's own tests), PA2-11 (**required** `TWO_FACTOR_KEYS`, the box in `deps.auth`, the hardening and client-env lists, `LEDGER_TEST_SECOND_COMPANY` on the CLI allowlist) (`env.test.ts`, `start.test.ts` and `entry-points.db.test.ts` pin exact lists of variables), PA2-01 (with G2-14), `runForSend` included, with its platform test. The unit with no company shares its protections with `run()`; `deps.auth`'s contexts take the request (G2-146). `MAX_LIMIT` exported from the platform index, for `listActiveUsers` (§4.10). `index.test.ts` pins the platform's exports: each commit that exports adds its own | H1 and T1 set the variables |
 | 3 | P3b `platform: e-mail delivery` | PA2-05, with the fixed delivery error, the `sign_in_code` message and `refused`, as P2 defines them (§4.15) | A new optional member |
 | 3 | P3c `platform: script module view and hidden prompt` | PA2-08, PA2-09 (with the helper in `platform/config/` that gives the process's standard input, Phase 0 §4.11.6) | Additive |
+| 3 | P3d `platform: password threads` (after P3a) | PA2-12: `deps.auth.passwords`, `password-worker.cjs`, its entry in `script/build.ts`, `PASSWORD_THREADS` in the loader and `.env.example`, the `passwordEngine` input, the platform tests (G2-223 to G2-225) | Adds a member nothing calls yet. Only a registry that declares `auth` starts threads |
 | 3 | P4 `platform: cookie routes` | PA2-04, the duplicate-cookie rule included: the `origin` field and its enforcement, the `RegistryError`, and the three cookie functions (G2-145) | New paths only |
 | 3 | P5 `platform: user authority check` | PA2-02, PA2-03: `sid` required, the PS-10 check, the checked `sid` made available to the route handler, the cache reads `getStatusAndVersion` (now required). An unbound port answers `500`. The wrapper for this port poisons the unit on a refusal by `lockAndConfirm`. PS-10 fails closed, and the unit refuses an unsettled `lockAndConfirm`; its own catch-and-return and unsettled-call tests (G2-147). `check`'s system context expires with its unit (the P5 half of G2-146). **P's own tests change in this commit:** every test that signs or sends a platform token gains an authority binding and `sid` (`stubTenantModule` and `withoutStatusLookup` included), and every status binding gains `getStatusAndVersion`. The test `what the status check sends to the server` in `tenant-status-check.db.test.ts`, which pins the exact statements (`[]` on a cache hit), is rewritten: the user check is a unit on every request. `entry-points.db.test.ts` runs the real registry, so no binding can be added: its tokens gain `sid` and its active-company case now asserts `500 INTERNAL_ERROR` (I9 makes it `401 UNAUTHENTICATED`, P6 restores the passing answer) | H1 and T1 are merged, and P's own tests change with the commit. The real registry has no provider until step 9; the one test that sends a token to it, `entry-points.db.test.ts`, changes here |
 | 4 | I1 `identity: domain model` | §4 | New folder |
@@ -1746,9 +1755,9 @@ Each job searches the merged `backend` for the files its changes affect before i
 | 5 | H2 `tests: seeded users; the coming updated_by key` (after I2) | A `seedUser` fixture step (authenticators sealed under the test key); the Phase 1 token factories use the seeded user ids. `G1-04` leaves `configurations_updated_by_fkey` out of its comparison (G2-10 asserts it). Any raw write of an unknown `updated_by` in a gate file uses a seeded id. The gate's direct UC-06 calls that are expected to write (`g1-47-equivalence`, the control in `g1-40-46`) use a seeded user of that company, because T2's key arrives before H3 removes them | No key needs them yet |
 | 6 | T2 `tenant: updated_by key` (after H2) | The custom migration of §3.10; T's own tests seed users. `server/modules/tenant/infrastructure/schema.db.test.ts` lists every constraint and every key of the `tenant` schema, so both lists gain `configurations_updated_by_fkey` | H2 is merged. H1 narrowed G1-03, so the new migration is allowed |
 | 7 | I3 `identity: registration object, catalogues and repositories` | The registration object with its audit and event catalogues, which the unit runner checks every entry and event against, and the repositories | Not in the registry |
-| 7 | I4a `identity: sign-in and sessions`, I4b `identity: two-factor sign-in`, I5 `identity: users`, I6 `identity: links and subscribers` | §5, each with its database tests. I4a: the password step (a worker's code made and sent), making a session, refresh, sign-out, revocation (live challenges included), the session cap, and N of §5.3. I4b: the second step for both methods, asking for a code again, set-up, replacement, regeneration, a CEO's reset and the limits. I5 includes archive, reactivation and the two port definitions. Each commit has its own database tests; the gate rows run once I10 is in | Module still unregistered |
+| 7 | I4a `identity: sign-in and sessions`, I4b `identity: two-factor sign-in`, I5 `identity: users`, I6 `identity: links and subscribers` | §5, each with its database tests. I4a: the password step (a worker's code made and sent), making a session, refresh, sign-out, revocation (live challenges included), the session cap. I4b: the second step for both methods, asking for a code again, set-up, replacement, regeneration, a CEO's reset and the limits. I5 includes archive, reactivation and the two port definitions. Each commit has its own database tests; the gate rows run once I10 is in | Module still unregistered |
 | 7 | I7 `identity: admin and public surface` | `admin.ts` (§4.10), `index.ts` (the two optional port tokens, `requireArchivedWork`, `requireArchivedEquipment`), the port implementations (`getDisplayNames`, `listActiveUsers` and `getUserContexts` included, G2-149 to G2-151) | Not in the registry |
-| 8 | H3 `tests: the second script, and provision supplies the first CEO` (after T1) | G1-24 rules (`phase1/boundary-rules.ts`, its fixtures), strict, by name: the scripts `tenant.ts` and `identity.ts` for the script runtime, the CLI environment and script imports; `tenant/admin.ts` imported by `tenant.ts` only; `identity/admin.ts` by those two scripts only; test files may import both `admin` files; the literal `tenant-cli` stays allowed in the tenant module and its script only. Phase 1 `provision` runs, spawned ones included, feed standard input with a distinct address each; their event and audit assertions count tenant types only; results may carry `ceoUserId` (`g1-13-18-provisioning.test.ts` compares the whole `provision` result, and the `ALLOWED` keys of `g1-58-output-hygiene.test.ts` gain it; both accept it before T3 sends it). The second-company setting and variable of Phase 1 §9.17. **Removes the gate's direct UC-06 calls** (`g1-40-46`, `g1-42-45-49-50`, `g1-47-equivalence`), naming for each the T1 test that replaces it, and adds G1-50's UC-06 case over HTTP (Phase 1 §9.17) | The new names have no importer yet; the input is ignored until T3 |
+| 8 | H3 `tests: the second script, and provision supplies the first CEO` (after T1) | G1-24 rules (`phase1/boundary-rules.ts`, its fixtures), strict, by name: the scripts `tenant.ts` and `identity.ts` for the script runtime, the CLI environment and script imports; `tenant/admin.ts` imported by `tenant.ts` only; `identity/admin.ts` by those two scripts only; test files may import both `admin` files; the literal `tenant-cli` stays allowed in the tenant module and its script only. Phase 1 `provision` runs, spawned ones included, feed standard input with a distinct address each; their event and audit assertions count tenant types only; results may carry `ceoUserId` (`g1-13-18-provisioning.test.ts` compares the whole `provision` result, and the `ALLOWED` keys of `g1-58-output-hygiene.test.ts` gain it; both accept it before T3 sends it). The second-company setting and variable of Phase 1 §9.17. **Removes the gate's direct UC-06 calls** (`g1-40-46`, `g1-42-45-49-50`, `g1-47-equivalence`), naming for each the T1 test that replaces it, and adds G1-50's UC-06 case over HTTP (Phase 1 §9.17). A scanner rule: `password-worker.cjs` is the only JavaScript file under `server/platform/` or `server/modules/`, and it requires `node:worker_threads` and `bcryptjs` only | The new names have no importer yet; the input is ignored until T3 |
 | 8 | T3 `tenant: provision creates the first CEO` (after I7, H3) | §4.8, and Phase 1 UC-01's one-company rule with its two repository methods (G2-152 to G2-155); T updates its own script tests (`tenant-cli.db.test.ts` compares the whole `provision` result, which gains `ceoUserId`) | H3 is merged |
 | 9 | I8 `identity: API`, I9 `identity: registration`, then I10 `identity: script` | §6; routes, subscribers, capabilities and the registry line; `server/scripts/identity.ts`. I9 also changes the active-company assertion in `server/platform/process/entry-points.db.test.ts` from `500 INTERNAL_ERROR` to `401 UNAUTHENTICATED` | The real port is now in the real registry |
 | 10 | P6 `platform: the authority port is required` (after I9) | Required in the API and the worker, listed after the status port so a missing status port is still the one named; the optional state is removed. In `entry-points.db.test.ts` the active-company case gets a seeded user and session and asserts `404 NOT_FOUND` again | P5 gave P's own tests their bindings, H1 and T1 the earlier controls theirs; I9 provides the real one |
@@ -1762,9 +1771,9 @@ Each job searches the merged `backend` for the files its changes affect before i
 
 ### 11.3 Merge order and parallel work
 
-**Merge order into `backend`:** P1, P2 → T1, H1 → P3a, P3b, P3c, P4, P5 → I1, I2 → H2 → T2 → I3, I4a, I4b, I5–I7 → H3 → T3 → I8–I10 → P6, T4 → gate → I11. Each step is merged before the next one that names it starts. Nothing is pushed or merged without the PM.
+**Merge order into `backend`:** P1, P2 → T1, H1 → P3a, P3b, P3c, P3d, P4, P5 → I1, I2 → H2 → T2 → I3, I4a, I4b, I5–I7 → H3 → T3 → I8–I10 → P6, T4 → gate → I11. Each step is merged before the next one that names it starts. Nothing is pushed or merged without the PM.
 
-**Can run at the same time**, because no file is shared: P1/P2 with I1; T1 with H1; P3a–P4 with I1–I2; I3–I7 with the gate tests and H3; T2 with I3, I4a, I4b, I5 and I6.
+**Can run at the same time**, because no file is shared: P1/P2 with I1; T1 with H1; P3a–P4 with I1–I2 (P3d after P3a; I4a after P3d); I3–I7 with the gate tests and H3; T2 with I3, I4a, I4b, I5 and I6.
 
 **Must not overlap:**
 - `package.json`, the lock file, `drizzle.config.ts`, `script/build.ts`: P only.
@@ -1850,7 +1859,7 @@ The PM made the edits at approval. v0.8.2 adds one: in BACKEND_AUTH_ARCHITECTURE
 | OQ2-28 | Is `Origin` required on the cookie routes? | Yes on login, refresh and logout. A native app sends it itself | Accepting a missing header (weakens the cross-site check) | PM |
 | OQ2-29 | How many live sessions may one user have? | 20; the one least recently refreshed ends at the next sign-in. It bounds revocation work | No cap | PM |
 | OQ2-30 | How often may a reset be asked for? | Once in 5 minutes and five times a day per address. Requests from signed-out people and invitations by a CEO or the script are counted apart, with the same limits, so a stranger cannot stop an invitation. **Costs:** anyone who knows an address can use up its five reset requests, which also stops the reset that would clear a sign-in block (`clear-block` remains); an address can be sent up to ten password links in a day, and five set-up links | No limit (an inbox can be flooded) | PM |
-| OQ2-31 | The password queue | One at a time; the number waiting from the measurement so that the last waits about 10 seconds at most (§5.3) | Several at once (same speed, slower for everyone); a worker thread (a second bundled entry point; reconsider if the measurement is bad) | PM |
+| OQ2-31 | The password queue and where the work runs | In the platform's `worker_threads`, 2 by default, queue sized from a start-up timing: at least 20 places, about 10 seconds for the last (§5.3). Decided by the PM on P1's measurement | One at a time on the main thread (holds every request about 100 ms at a time; 8 waiting could not meet 3 seconds); a native package (none is approved) | PM |
 | OQ2-32 | Do Phase 1's `--name`, `--operator` and `--reason` move to standard input too? | No. They are business data, the operator's own name, or free text the operator chooses. Note the sole-trader case | Moving all three now | PM |
 | OQ2-33 | Where do the user routes live? | `/api/v1/auth/users`, inside Identity's one documented namespace | A new `/api/v1/users` namespace | PM |
 | OQ2-34 | The documented 10 requests a minute on auth routes | Not met as written (§6.4). Sign-in has the throttle and queue; the reset request has the per-address limit and a process bucket of 30 a minute. No per-client limit until Phase 9 | 10 a minute for the whole process (honest users would lock each other out); no limit on reset requests (a flood of rows and work) | PM |
