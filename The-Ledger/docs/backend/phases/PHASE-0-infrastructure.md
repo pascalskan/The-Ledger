@@ -1390,7 +1390,7 @@ Two checks run in all three, because they read only the registration: the allowl
 - before `COMMIT`, one statement checks that it is the same transaction and the same role, and that `app.company_id` is unset (`NULL` or `''`);
 - a `COMMIT` that reports `ROLLBACK`, and the `25P02` of that check, are errors. Without this, a failed attempt count that the module catches ends in a silent rollback and a password guess goes uncounted.
 
-**`deps.email`** is `isConfigured(): boolean` and `send({ kind: 'invitation' | 'reset', to, token }): Promise<void>`. It is not a port. Inside the platform it is a link builder over a **transport**, `send({ kind, to, link })`, which the entry points and tests can inject. The link is `<APP_ORIGIN>/set-password#token=<token>`, built from configuration and never from a request. `send` gives up after **30 seconds**. **Every failure leaves it as one fixed error, `EmailDeliveryError`, "E-mail delivery failed"**: a transport's throw, rejection or timeout, and a failure to build the link. It has no `cause` and copies no `name`, `code`, message or property, because a generic error's message reaches the log and `event_outbox.last_error`. A transport promise abandoned at the timeout has its later rejection caught. Nothing logs the address, the token or the link. **The provider and when it arrives are the owner's choice (OQ2-07).** Until then `isConfigured()` is false outside tests.
+**`deps.email`** is `isConfigured(): boolean` and `send({ kind: 'invitation' | 'reset' | 'two_factor', to, token }): Promise<void>`. It is not a port. Inside the platform it is a link builder over a **transport**, `send({ kind, to, link })`, which the entry points and tests can inject. The link is `<APP_ORIGIN>/set-password#token=<token>`, or `<APP_ORIGIN>/two-factor#token=<token>` for `two_factor`, built from configuration and never from a request. `send` gives up after **30 seconds**. **Every failure leaves it as one fixed error, `EmailDeliveryError`, "E-mail delivery failed"**: a transport's throw, rejection or timeout, and a failure to build the link. It has no `cause` and copies no `name`, `code`, message or property, because a generic error's message reaches the log and `event_outbox.last_error`. A transport promise abandoned at the timeout has its later rejection caught. Nothing logs the address, the token or the link. **The provider and when it arrives are the owner's choice (OQ2-07).** Until then `isConfigured()` is false outside tests.
 
 #### 4.11.4 The cookie and `Origin` rules
 
@@ -1400,7 +1400,7 @@ For public routes at or under `/api/v1/auth` (Phase 2 §6). Both rules are the p
 
 | `origin` | A request with no `Origin` | With a different one | Routes (Phase 2 §6) |
 |---|---|---|---|
-| `required` | refused | refused | login, refresh, logout |
+| `required` | refused | refused | login, `login/code`, `two-factor/setup`, `two-factor/setup/confirm`, refresh, logout |
 | `same_if_sent` | accepted | refused | the two password-reset routes |
 | not declared | no check | no check | none at or under `/api/v1/auth` |
 
