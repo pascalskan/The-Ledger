@@ -36,7 +36,7 @@ Only the PM edits this file.
 | phase-0-role-check | 0 Infrastructure | backend-platform-engineer | agent/backend-platform-engineer/phase-0-role-check | Merged | 1e59503 |
 | phase-2-spec | 2 Identity | backend-architect | agent/backend-architect/phase-2-spec | Merged | f0e402c |
 | phase-2-amendments | 2 Identity | backend-architect | agent/backend-architect/phase-2-amendments | Reviews complete; unmerged until the owner approves Phase 2 | — |
-| phase-2-spec-v0.7 | 2 Identity | backend-architect | agent/backend-architect/phase-2-amendments | Open — the owner's eight answers of December 26, 2026 (D-18 to D-21) | — |
+| phase-2-spec-v0.7 | 2 Identity | backend-architect | agent/backend-architect/phase-2-amendments | Reviews complete; unmerged until the owner approves Phase 2 | — |
 | phase-3-spec | 3 Operational | backend-architect (new instance) | agent/backend-architect/phase-3-spec | Merged | 8fee9a3 |
 | phase-4-spec | 4 Review Centre | backend-architect (new instance) | agent/backend-architect/phase-4-spec | Merged | 247676f |
 | phase-4a-spec | 4a Inventory & Asset | backend-architect (new instance) | agent/backend-architect/phase-4a-spec | Merged | 9c34f1d |
@@ -91,6 +91,30 @@ Follow-ups: <anything deferred, with owner>
 ---
 
 ## ENTRIES
+
+### phase-2-spec-v0.7 — backend-architect — Reviews complete, waiting for the owner
+
+Phase: 2 Identity, with the Phase 0 and Phase 1 amendments. The owner answered the eight questions on December 26, 2026 (D-18 to D-21); documents only
+Branch: agent/backend-architect/phase-2-amendments   (head 289c0c3; unmerged until the owner approves Phase 2)
+
+Commits checked
+| # | SHA | Message | PM verdict | Notes |
+|---|---|---|---|---|
+| 1 | 455944e, c56de72, 09c985b, bd0afb0, ea6488e | Phase 2 v0.7: one company per instance, archive and reactivate, two-factor sign-in; UC2-24 and UC2-25 removed | Accepted, review rounds start | PM decisions OQ2-44 to OQ2-50 as recommended. The end of an archive also waits for an open shift (added to D-19) |
+| 2 | 92ad8c0, d5291f3, dff2c62 | v0.7.1, round 1 | Accepted | Set-up tokens carry no uniqueness rule (the worker holds no user lock) |
+| 3 | a1f4e9f, e392bef | v0.7.2, round 2 | Accepted | The trigger allows a replacement only with a CEO made in the same transaction |
+| 4 | 4a4879a, 2ed2df4, 289c0c3 | v0.7.3, round 3 | Accepted | |
+
+Review rounds
+| Round | Focus | Findings sent | Agent answer | Result |
+|---|---|---|---|---|
+| 1 | Correctness (independent Sonnet reviewer, on ea6488e) | 2 major (mistyped set-up codes blocked sign-in; link tokens overwrote each other), 11 minor, and 6 points from the other architects | dff2c62 | Accepted |
+| 2 | Security and doctrine (independent Sonnet reviewer, on dff2c62) | 5 major (an unlocked CEO screen could strip a manager's second factor by archive and reactivate; an outsider could block a signed-in CEO's actions; a recovery code reached a CEO change in two steps; no record of a changed address; the rescue could lose to a hostile CEO), 4 minor. PM decisions: password and code for every reactivation; a count per user for checks inside a session; a 24-hour hold; an address history; `create-recovery-ceo --replace` | e392bef | Accepted |
+| 3 | Efficiency, wording and agreement with Phases 3, 4, 4a and 5 (independent Sonnet reviewer, on e392bef) | 4 major (a test file missed; the length of a recovery code; a test through a port that does not exist yet; the owner's text), 11 minor, 10 cuts | 289c0c3 | Accepted — reviews complete. **Waiting for the owner's approval; no code** |
+
+Later drafts brought into line and merged as drafts: Phase 3 v0.8.1 (e7a8f29), Phase 4 v0.8.1 (59e5612), Phase 4a v0.7.1 (b0419bb), Phase 5 v0.7.2 (a979f1f).
+
+PM to do on approval: merge the branch; the document changes of Phase 2 §11.4; the operator's identity-check procedure (OQ2-52); on Replit, the new secret `TWO_FACTOR_KEYS` beside `APP_ORIGIN`.
 
 ### phase-2-amendments — backend-architect — Reviews complete, waiting for the owner
 
