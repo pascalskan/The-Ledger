@@ -377,7 +377,7 @@ One table for three kinds of single-use token: the first password (`invitation`)
 
 | Writes | Supersedes |
 |---|---|
-| The worker sending an `invitation` or `reset` link | Live password links only, **never** a set-up token |
+| The worker sending an `invitation` or `reset` link | Every password link not yet used or superseded, expired ones included; **never** a set-up token |
 | The worker sending a set-up link | Nothing |
 | Setting a password (UC2-07) | Live set-up tokens, before it inserts a new one |
 | Confirming set-up (UC2-30) | The user's other live set-up tokens |
@@ -546,7 +546,7 @@ A change that removes an active CEO (deactivation, or a change of role) is refus
 
 **The one exception** is the operator's replacement of a CEO (UC2-22 with `--replace`, §5.8): in one transaction it creates an `invited` recovery CEO and archives the named one, even the last active one. The company then has no active CEO until the link is used. No route can do this.
 
-The locks are those of §5.4; the deferred trigger of §3.12 is the net under this rule.
+Whatever ends a user's sessions locks the user row first, and sign-in takes the same lock before it creates one, so no session slips in behind a revocation. The order of locks is §5.4's; the deferred trigger of §3.12 is the net under this rule.
 
 ### 4.4 Passwords
 
@@ -839,7 +839,7 @@ Each list holds at most 200 entries and has its own `truncated` flag. **Rates ar
 - Sign-in, its dummy comparison and the hashing in UC2-07 use the same queue. The dummy hash is made once at start-up.
 - The re-entry of §4.12, the two set-up calls (UC2-29, 30) and the replacement and regeneration calls (UC2-31, 32) use the same queue and count on the user's `reentry` count (§4.5), so none is an unthrottled way to test a password. **Checking a code or a recovery code uses no queue** (HMAC and SHA-256).
 - Raw input is capped before any work (§6.2).
-- **The basis for the numbers.** One cost-12 comparison took a median of 181 ms (171 to 188, nine runs) on this laptop, an Intel i7-12650H. That was the **native** bcrypt in Git for Windows' Perl, so it is probably a lower bound. **`bcryptjs` has not been measured**: it is not installed, and installing it was not approved. It will be slower than native bcrypt; by how much is not known. If one took 250 ms, a full queue would be about 2 seconds, and a slower host could reach the 3-second limit.
+- **The basis for the numbers.** One cost-12 comparison took a median of 181 ms (171 to 188, nine runs) on this laptop, an Intel i7-12650H. That was the **native** bcrypt in Git for Windows' Perl, so it is probably a lower bound. **`bcryptjs` has not been measured**: it is not installed yet: it goes in at P1 (D-21). It will be slower than native bcrypt; by how much is not known. If one took 250 ms, a full queue would be about 2 seconds, and a slower host could reach the 3-second limit.
 - **PA2-07 measures first:** the time of one `bcryptjs` cost-12 comparison, and the longest time it holds the thread between yields, on the laptop and on Replit. The limits are final only then (OQ2-31).
 - **A stated limit:** without client addresses, one sender can fill the queue and others get `503` until it drains. Phase 9 adds limits by address.
 
@@ -925,7 +925,7 @@ On success: mark the token rotated, insert the next, commit, sign. No audit entr
 
 ### 5.6 Passwords
 
-**UC2-06 — RequestPasswordReset.** *Input:* address. First, **a limit for the whole process**: a token bucket in memory, holding 30 and refilled by one every 2 seconds, so 30 a minute in the long run. Empty: `503 SERVICE_BUSY`, `Retry-After: 5`, before any database work, whatever the address. It comes after the `Origin` and shape checks. The numbers are far above honest use (a company of 100 users all resetting within ten minutes needs 10 a minute) and cap a flood at about 43,000 counter rows a day. One sender can empty it and others wait; each API process has its own. Then count the request against the per-address limit: **one request per address per 5 minutes and five per day** (OQ2-30), in its own row, separate from sign-in attempts (`purpose = 'reset'`: `failure_count` counts the day's requests from `window_started_at`, and `blocked_until` holds the 5 minutes). **Invitations made by a signed-in CEO or by the script have the same limits in a row of their own** (`purpose = 'invitation'`; UC2-09, UC2-14), so a stranger's requests cannot use up a CEO's allowance. An address can therefore be sent up to five links a day by signed-out requests and five more by invitations. Over the limit, do nothing. If the address belongs to a user who is not archived and the tenant is `active`, record `PasswordLinkRequested` (purpose `reset`). Set-up links asked for at sign-in have the same limits in a row of their own (`purpose = 'two_factor'`). No audit entry. The answer is always the same. A small timing difference remains between the two paths.
+**UC2-06 — RequestPasswordReset.** *Input:* address. First, **a limit for the whole process**: a token bucket in memory, holding 30 and refilled by one every 2 seconds, so 30 a minute in the long run. Empty: `503 SERVICE_BUSY`, `Retry-After: 5`, before any database work, whatever the address. It comes after the `Origin` and shape checks. The numbers are far above honest use (a company of 100 users all resetting within ten minutes needs 10 a minute) and cap a flood at about 43,000 counter rows a day. One sender can empty it and others wait; each API process has its own. Then count the request against the per-address limit: **one request per address per 5 minutes and five per day** (OQ2-30), in its own row, separate from sign-in attempts (`purpose = 'reset'`: `failure_count` counts the day's requests from `window_started_at`, and `blocked_until` holds the 5 minutes). **Invitations made by a signed-in CEO or by the script have the same limits in a row of their own** (`purpose = 'invitation'`; UC2-09, UC2-14, UC2-26), so a stranger's requests cannot use up a CEO's allowance. An address can therefore be sent up to five links a day by signed-out requests and five more by invitations. Over the limit, do nothing. If the address belongs to a user who is not archived and the tenant is `active`, record `PasswordLinkRequested` (purpose `reset`). Set-up links asked for at sign-in have the same limits in a row of their own (`purpose = 'two_factor'`). No audit entry. The answer is always the same. A small timing difference remains between the two paths.
 
 **UC2-07 — SetPasswordByLink.** *Input:* token, new password.
 1. Check shapes and lengths, then the password rules (§4.4).
@@ -941,7 +941,7 @@ It does not sign the user in, and it changes nothing about two-factor sign-in. *
 2. Make the token, in memory.
 3. Call `deps.email.send`. **Nothing has been written, so no row lock is held.**
 4. In new statements, read the user and address again. If the user no longer qualifies, the status has changed or the address differs, write nothing: the link just sent is dead.
-5. For a password link, supersede the live password links; for a set-up link, nothing (§3.7). Insert the new token with its hashes and expiry, and commit.
+5. For a password link, supersede every password link not yet used or superseded, **expired ones included** (the unique index counts them, §3.7); for a set-up link, nothing (§3.7). Insert the new token with its hashes and expiry, and commit.
 
 **The worker cannot read enrolment** (no privilege on the two-factor tables), so it sends a set-up link whenever the event asks for one and the user is `active` with a role that requires it. The event is recorded only when the user was not enrolled, and UC2-29 refuses a user who has enrolled since.
 
@@ -1083,9 +1083,9 @@ All writing units take the user's lock, then the authenticator (§5.4). A wrong 
 
 **UC2-30 — ConfirmTwoFactorSetup.** *Input:* token, password, code. The checks of UC2-29, the password count handled the same way, then in the writing unit: a pending secret exists and the code is right for it (§4.13), else `CODE_INCORRECT` or `TWO_FACTOR_LOCKED`. Move pending to confirmed, set `confirmed_at` and `last_used_step`, create the session (the 20-session cap revokes first), mark the token used and supersede the user's other set-up tokens, make ten recovery codes, end challenges. The mark is `WHERE used_at IS NULL AND superseded_at IS NULL`; no row **throws** `INVALID_LINK` and the whole unit rolls back (a wrong code, by contrast, commits its count: it returns before this). The session is as UC2-28's. Answers the session and `recoveryCodes`; sets the cookie. Audit `two_factor_enabled`, `session_started`; events `TwoFactorChanged`, `SessionStarted`.
 
-**UC2-31 — ReplaceAuthenticator.** *Start:* `currentPassword`, **always** (§4.12 step 3; missing: `PASSWORD_REQUIRED`), then `code` or `recoveryCode` (step 4, a recovery code allowed). With neither, the session needs `may_replace_authenticator` and to be under 15 minutes old, read under the user lock, else `CODE_REQUIRED`; no code is checked then, so the password count is taken back in a short unit of its own. Store a new pending secret, with `pending_from_recovery` `true` for a recovery code or the right and `false` for a code; answer it. *Confirm:* `code` from the new secret; it replaces the confirmed one; new recovery codes; end the other sessions (`two_factor_changed`) and challenges; set `may_replace_authenticator` `false` on the session making it; if `pending_from_recovery`, set `changes_held_until` 24 hours ahead (§4.13). Audit `two_factor_replaced`; event `TwoFactorChanged`. A pending secret more than 1 hour old is refused.
+**UC2-31 — ReplaceAuthenticator.** A user with no confirmed authenticator is `403 FORBIDDEN`, before any password work. *Start:* `currentPassword`, **always** (§4.12 step 3; missing: `PASSWORD_REQUIRED`), then `code` or `recoveryCode` (step 4, a recovery code allowed). With neither, the session needs `may_replace_authenticator` and to be under 15 minutes old, read under the user lock, else `CODE_REQUIRED`; no code is checked then, so the password count is taken back in a short unit of its own. Store a new pending secret, with `pending_from_recovery` `true` for a recovery code or the right and `false` for a code; answer it. *Confirm:* `code` from the new secret; it replaces the confirmed one; new recovery codes; end the other sessions (`two_factor_changed`) and challenges; set `may_replace_authenticator` `false` on the session making it; if `pending_from_recovery`, set `changes_held_until` 24 hours ahead (§4.13). Audit `two_factor_replaced`; event `TwoFactorChanged`. With no pending secret, or one more than 1 hour old: `CODE_INCORRECT`, as for a wrong code, and not counted.
 
-**UC2-32 — RegenerateRecoveryCodes.** `currentPassword` and `code` (§4.12, no recovery code; missing: `PASSWORD_REQUIRED`, `CODE_REQUIRED`). Revoke the unused ones, make ten. Audit `recovery_codes_regenerated`; event `TwoFactorChanged`. **UC2-33** answers `{ enabled, required, recoveryCodesLeft }`.
+**UC2-32 — RegenerateRecoveryCodes.** `currentPassword` and `code` (§4.12, no recovery code; missing: `PASSWORD_REQUIRED`, `CODE_REQUIRED`). Not enrolled: `403 FORBIDDEN`, as UC2-31. Revoke the unused ones, make ten. Audit `recovery_codes_regenerated`; event `TwoFactorChanged`. **UC2-33** answers `{ enabled, required, recoveryCodesLeft }`.
 
 **UC2-34 — ResetUserTwoFactor.** CEO, with §4.12. The target is a `pm` or `worker`; a CEO, the actor included, is `403 OPERATOR_ONLY`; archived is `USER_DEACTIVATED`. The address's `two_factor` link counter is cleared in every case. With no confirmed secret, no pending secret and no failure times, nothing else is written and the answer is still `204`. Otherwise clear the confirmed and pending secrets and the failure times (someone locked out during set-up has only those), keeping `changes_held_until`; revoke codes, supersede set-up tokens, end challenges and sessions. Audit `two_factor_reset`; events `TwoFactorChanged`, and `SessionRevoked` if any. **No link is sent**: the person signs in, and gets one (§4.13).
 
@@ -1170,7 +1170,7 @@ The cookie is `ledger_refresh`, with `HttpOnly; Secure; SameSite=Strict; Path=/a
 | `password-reset` | … → process limit → per-address limit → lookup → `202` |
 | `password-reset/confirm` | … → password rules → token → queue place → hash → locked re-checks |
 | Authenticated | parse → token → tenant status → user and session (PA2-02) → **role** → body and path validation → use case, which locks and re-checks the actor |
-| The actions of §4.12 | … → use case → short read → password → code, committed → locked re-checks |
+| The actions of §4.12 | … → use case → short read (the hold) → password → code, committed → locked re-checks |
 
 A PM or worker sending an invalid body to a CEO route gets `403`, never `400`.
 
@@ -1438,6 +1438,7 @@ M applies to every refusal row and is not repeated.
 | G2-92 | A `PasswordLinkRequested` for a suspended company, through the real worker: no message, no token, the event handled (`active_only`) | T: after reactivation a new request sends; S | |
 | G2-93 | A user who sets a password while an invitation send is held: no token is written | L; S | |
 | G2-94 | Create, cancel, create for one address: the second create is `429 INVITATION_LIMIT` with nothing written | T: after the time; S | |
+| G2-199 | An invitation left unused past its expiry (inserted so), then `resend-invitation`: a new link is sent and stored, the old one is superseded, and the delivery does not fail | S | |
 | G2-98 | Five reset requests from a signed-out caller for an unregistered address: a CEO then creates a user with it (`201`) and, the `invitation` row aged, resends (`202`). A sixth reset request, sent **after** the user exists, writes no event. Before every reset request, the sixth included, the owner moves only `blocked_until` of the `reset` row into the past and leaves `window_started_at`, so the daily count and not the 5-minute hold refuses the sixth. The other way round, an address whose `invitation` allowance is used up still accepts a reset request | S; T: the same request for an `invited` user with `reset` allowance left writes the event | |
 
 ### 9.8 Tenant events
@@ -1580,7 +1581,7 @@ Order is forced with an owner-held lock or a latch, then repeated as 20 seeded i
 | §4.12, §4.13, §4.14 | G2-56 – G2-58; G2-156 – G2-172, G2-182 – G2-187, G2-190, G2-194; G2-173 – G2-180, G2-188, G2-189, G2-195 |
 | Link tokens | G2-192, G2-193 |
 | Events and audit | G2-181, G2-103 |
-| Link limits and visibility | G2-35, G2-36, G2-78, G2-81, G2-94, G2-98 |
+| Link limits and visibility | G2-35, G2-36, G2-78, G2-81, G2-94, G2-98, G2-199 |
 
 
 ## 10. PROTOTYPE DIFFERENCES
@@ -1637,7 +1638,7 @@ Each job searches the merged `backend` for the files its changes affect before i
 | 5 | H2 `tests: seeded users; the coming updated_by key` (after I2) | A `seedUser` fixture step (authenticators sealed under the test key); the Phase 1 token factories use the seeded user ids. `G1-04` leaves `configurations_updated_by_fkey` out of its comparison (G2-10 asserts it). Any raw write of an unknown `updated_by` in a gate file uses a seeded id. The gate's direct UC-06 calls that are expected to write (`g1-47-equivalence`, the control in `g1-40-46`) use a seeded user of that company, because T2's key arrives before H3 removes them | No key needs them yet |
 | 6 | T2 `tenant: updated_by key` (after H2) | The custom migration of §3.10; T's own tests seed users. `server/modules/tenant/infrastructure/schema.db.test.ts` lists every constraint and every key of the `tenant` schema, so both lists gain `configurations_updated_by_fkey` | H2 is merged. H1 narrowed G1-03, so the new migration is allowed |
 | 7 | I3 `identity: registration object, catalogues and repositories` | The registration object with its audit and event catalogues, which the unit runner checks every entry and event against, and the repositories | Not in the registry |
-| 7 | I4a `identity: sign-in and sessions`, I4b `identity: two-factor sign-in`, I5 `identity: users`, I6 `identity: links and subscribers` | §5, each with its database tests. I4a: the password step, refresh, sign-out, revocation and the session cap. I4b: the second step, set-up, replacement, regeneration, a CEO's reset and the limits. I5 includes archive, reactivation and the two port definitions. G2-156 to G2-171 are run from I7, because several need role changes, archives, links and the operator's reset | Module still unregistered |
+| 7 | I4a `identity: sign-in and sessions`, I4b `identity: two-factor sign-in`, I5 `identity: users`, I6 `identity: links and subscribers` | §5, each with its database tests. I4a: the password step, refresh, sign-out, revocation and the session cap. I4b: the second step, set-up, replacement, regeneration, a CEO's reset and the limits. I5 includes archive, reactivation and the two port definitions. Each commit has its own database tests; the gate rows run once I10 is in | Module still unregistered |
 | 7 | I7 `identity: admin and public surface` | `admin.ts` (§4.10), `index.ts` (the two optional port tokens, `requireArchivedWork`, `requireArchivedEquipment`), the port implementations (`getDisplayNames`, `listActiveUsers` and `getUserContexts` included, G2-149 to G2-151) | Not in the registry |
 | 8 | H3 `tests: the second script, and provision supplies the first CEO` (after T1) | G1-24 rules (`phase1/boundary-rules.ts`, its fixtures), strict, by name: the scripts `tenant.ts` and `identity.ts` for the script runtime, the CLI environment and script imports; `tenant/admin.ts` imported by `tenant.ts` only; `identity/admin.ts` by those two scripts only; test files may import both `admin` files; the literal `tenant-cli` stays allowed in the tenant module and its script only. Phase 1 `provision` runs, spawned ones included, feed standard input with a distinct address each; their event and audit assertions count tenant types only; results may carry `ceoUserId` (`g1-13-18-provisioning.test.ts` compares the whole `provision` result, and the `ALLOWED` keys of `g1-58-output-hygiene.test.ts` gain it; both accept it before T3 sends it). The second-company setting and variable of Phase 1 §9.17. **Removes the gate's direct UC-06 calls** (`g1-40-46`, `g1-42-45-49-50`, `g1-47-equivalence`), naming for each the T1 test that replaces it, and adds G1-50's UC-06 case over HTTP (Phase 1 §9.17) | The new names have no importer yet; the input is ignored until T3 |
 | 8 | T3 `tenant: provision creates the first CEO` (after I7, H3) | §4.8, and Phase 1 UC-01's one-company rule with its two repository methods (G2-152 to G2-155); T updates its own script tests (`tenant-cli.db.test.ts` compares the whole `provision` result, which gains `ceoUserId`) | H3 is merged |
@@ -1672,7 +1673,7 @@ The PM makes these edits; BACKEND_AUTH_ARCHITECTURE.md is already being correcte
 |---|---|
 | BACKEND_MULTITENANCY_ARCHITECTURE.md, provisioning steps 2 and 3 | The script creates the first CEO in its own transaction, not a subscriber (OQ2-06) |
 | BACKEND_IMPLEMENTATION_ROADMAP.md, Phase 2 | The same |
-| BACKEND_EVENT_ARCHITECTURE.md | Identity has no `TenantProvisioned` subscriber; new events `UserReactivated`, `TwoFactorChanged`, `PasswordLinkRequested` (OQ2-26) |
+| BACKEND_EVENT_ARCHITECTURE.md | Identity has no `TenantProvisioned` subscriber; new events `UserReactivated`, `TwoFactorChanged`, `PasswordLinkRequested` (OQ2-26); `TenantReactivated` has no Identity subscriber, so "restore access" goes (OQ2-14) |
 | Wherever audit entry types are listed | Those of §8, `user_reactivated` included |
 | BACKEND_SERVICE_ARCHITECTURE.md, Module 2 | `authenticateUser` takes no company (OQ2-01) |
 | BACKEND_API_ARCHITECTURE.md, rate limits | 10 a minute on auth routes is not met as written (OQ2-34) |
@@ -1740,7 +1741,7 @@ The PM makes these edits; BACKEND_AUTH_ARCHITECTURE.md is already being correcte
 | OQ2-22 | Do audit entries name people? | Ids and roles only. The audit log is permanent, and erasing a name later would be impossible | Names and addresses in entries | PM |
 | OQ2-23 | How is the last CEO protected? | A per-company lock row, then a count of `active` CEOs (§4.3), with a trigger as a net | Locking the CEO rows themselves (rows that stop matching while a second request waits make the count unreliable); a use-case check alone | PM |
 | OQ2-24 | How long does a link last? | Reset 1 hour (the Auth document); invitation 72 hours | One hour for invitations (a new starter would often miss it) | PM |
-| OQ2-25 | Does a revoked session's access token keep working for up to 15 minutes? | No. The token carries `sid` and every request checks it, at the cost of one more column in a read the request already makes. It changes Phase 0's claim set | Accepting the window (after a detected theft or a password reset, the thief keeps access) | PM |
+| OQ2-25 | Does a revoked session's access token keep working for up to 15 minutes? | No. The token carries `sid` and every request checks it, at the cost of one more column in the user read (that read itself is a unit of its own: §4.9). It changes Phase 0's claim set | Accepting the window (after a detected theft or a password reset, the thief keeps access) | PM |
 | OQ2-26 | Sending a link needs an event the documents do not list | Add `PasswordLinkRequested`: user id and purpose only | Reusing `UserCreated` (a reset creates no user) | PM |
 | OQ2-28 | Is `Origin` required on the cookie routes? | Yes on login, refresh and logout. A native app sends it itself | Accepting a missing header (weakens the cross-site check) | PM |
 | OQ2-29 | How many live sessions may one user have? | 20; the one least recently refreshed ends at the next sign-in. It bounds revocation work | No cap | PM |
