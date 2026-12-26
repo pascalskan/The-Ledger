@@ -73,6 +73,7 @@ Source of every row: the merge-log entries named above. "Code" cites the file th
 | 26 | The runtime role self-check refuses a role that owns, itself or through a role it belongs to, any schema, relation, function, type or domain outside the system schemas, not only the `audit` and `intelligence` schemas | An owner can drop the protections on its own objects or grant itself rights on them | §3.5, §4.10, §9 (run-time estimate) | `db/client.ts` (`ROLE_CHECK_SQL`) |
 | 27 | **v0.8 DRAFT, unmerged until the owner approves Phase 2.** The platform additions of Phase 2 §1.5 (PA2-01 to PA2-06, PA2-08, PA2-09), written against the merged code: the `sid` claim; `APP_ORIGIN`; `capabilities` with `deps.auth` and `deps.email`; the unit with no company; the `platform.userAuthority` port; the status port's version; the cookie and `Origin` rules; the script additions; and the gate changes. New §4.11 holds them; §4.3, §4.6, §4.8, PS-10, PS-16, §6.2 and G0-32 point to it. Owner questions are marked OQ2-nn (Phase 2 §12). PM review round 1 applied: the declared `origin` of a public route and the platform's cookie functions; the name `platform.userAuthority` for PS-10's system context; a refusal by `lockAndConfirm` poisons the unit; a rule on row locks (§4.10). Review round 2 applied: the end of `deps.auth`'s contexts; the protections of the unit with no company; PS-10 failing closed; an unsettled `lockAndConfirm`; `/auth` itself; the exact form of `APP_ORIGIN`; clearing the cookie. | Phase 2 §1.5 | §4.11 | — (specification only) Review round 3: an unsettled `lockAndConfirm` is judged when the work settles; the helper for standard input; wording. |
 | 28 | **With Phase 2 v0.7.** `TWO_FACTOR_KEYS` and the encrypting box in `deps.auth` (§4.11.8); optional port requirements (§4.11.9); `LEDGER_TEST_SECOND_COMPANY` on the command line's allowlist (§4.11.6); `bcryptjs` at the version D-21 fixes | D-18, D-20, D-21; Phase 2 §1.5 | §4.6, §4.11 | — |
+| 29 | **With Phase 2 v0.7.1.** `find` serves required tokens too; a provider of an optional-only token is allowed; the handler gets the session id; `bcryptjs` ships its own types | Phase 2 review round 1 | §4.11.5, §4.11.9 | — |
 
 ---
 
@@ -1435,6 +1436,8 @@ Defined by the platform (`registry/platform-ports.ts`, exported from the platfor
 
 Each `401` carries the `WWW-Authenticate` value of any refused token. On a refusal no user context is built and no handler runs. Portal requests get no such check (Phase 6a).
 
+**The session id.** PS-10 also makes the checked `sid` available to the route handler, beside the user context (how is the platform engineer's to choose). The execution context does not carry it, and no module reads it from the token.
+
 **The company's version** comes from the status port, which gains `getStatusAndVersion(uow)`, answering `{ status, lifecycleVersion }` from one row, or `null` for no company. The API's status lookup and cache (PA-02) call it and keep both, so the check costs no further query; `CheckTenant` hands the version to PS-10. The worker's subscriber status policy keeps `getStatus`.
 
 **Stages.** `planPorts` today refuses a provided port that no module requires, and every required port must be provided. So the optional state needs an exception in that code **which names this one token** (there is no general "optional provider" flag; §4.11.9 is the other direction, an optional requirement), and an accessor that can find nothing.
@@ -1467,7 +1470,7 @@ A module that lists the port in `requiresPorts` (the tenant module from commit T
 
 The assertions of `G0-41` still hold: the only port that may be provided unrequired is this one, until P6. The new behaviour is tested by Phase 2's gate (its §9), not by new Phase 0 rows.
 
-`bcryptjs` enters the dependencies at P1: exactly **3.0.3**, no range, with the project's own type definitions (D-21, the owner's approval).
+`bcryptjs` enters the dependencies at P1: exactly **3.0.3**, no range, which ships its own type definitions, so no `@types` package (D-21, the owner's approval).
 
 #### 4.11.8 The two-factor key (PA2-11, commit P3)
 
@@ -1488,8 +1491,8 @@ The assertions of `G0-41` still hold: the only port that may be provided unrequi
 
 Today every port a module requires must be provided, or start-up fails (PS-16). Identity asks two later modules what an archived person still holds (Phase 2 §4.14), and must start before they exist. So:
 
-- `ModuleRegistration` gains `optionalPorts?: PortToken[]`, and `Ports` gains `find(token)`, which answers the implementation or `undefined`. It works when `get` works.
-- A token in `optionalPorts` may have no provider. A provider for it is allowed and is wrapped as any port is (`humanOnly` and `roles` included). Two providers are still refused.
+- `ModuleRegistration` gains `optionalPorts?: PortToken[]`, and `Ports` gains `find(token)`, which answers the implementation or `undefined`, for a token the module lists in `optionalPorts` **or in `requiresPorts`** (so a module that makes a port required keeps one call). It works when `get` works.
+- A token in `optionalPorts` may have no provider, and a provider of a token listed **only** in `optionalPorts` is not "provided but not required". A provider for it is allowed and is wrapped as any port is (`humanOnly` and `roles` included). Two providers are still refused.
 - A token listed in both `requiresPorts` and `optionalPorts` is a `RegistryError`.
 - Ordering and cycle rules treat a provided optional port as any other.
 
