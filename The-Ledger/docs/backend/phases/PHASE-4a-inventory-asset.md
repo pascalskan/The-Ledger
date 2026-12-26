@@ -1,6 +1,6 @@
 # PHASE 4a — INVENTORY & ASSET MODULE
 
-Version: 0.7.2 (DRAFT): archived accounts (D-19); see the change table below
+Version: 0.7.3 (DRAFT): archived accounts (D-19); see the change table below
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
@@ -11,10 +11,11 @@ Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
 | 0.7 | D-19: the `identity.archivedEquipment` port (F4a-6), the list of vans whose holder is not a live worker, gate rows G4a-79 to 81 |
 | 0.7.1 | Phase 2 v0.7.2 confirms the port's entry shape; G4a-79 and 80 send the CEO's password and code |
 | 0.7.2 | D-23: archiving only stops the person signing in (§4.10); what a PM may take back; gate rows G4a-82 and 83 |
+| 0.7.3 | Citations of the other phases brought up to date |
 
 Every choice the sources do not settle is a question in §12, numbered `OQ4a-nn`. The text describes the recommended answer. Where sources disagree, or this draft departs from one, §2.3 says so (`C4a-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
-**Depends on unapproved specifications.** Phase 2 (draft v0.7.2), Phase 3 (draft v0.8) and Phase 4 (draft v0.8) wait for the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
+**Depends on other specifications.** The owner approved Phase 2 v0.7.3 on December 26, 2026 (e-mail codes for workers come in v0.8.x). Phase 3 (draft v0.9.3), Phase 4 (draft v0.9.5) and Phase 5 (draft v0.7.7) wait for the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
 
 ---
 
@@ -91,11 +92,11 @@ So until Phase 5 the levels leave out all usage reported so far; the opening cou
 | Functions: `REVOKE EXECUTE … FROM PUBLIC`; no `set_config`; no `SECURITY DEFINER` | §3.10 |
 | **Name a detection path for a dead-lettered event whose subscribers have effects** | §4.7 |
 
-**Phase 2 (identity), unapproved:** `platform.userAuthority.lockAndConfirm`, `getUserContext`, `getDisplayNames`, `identity.users` with `UNIQUE (company_id, user_id)`, and `getUserContexts(uow, userIds)` → role and status of each known id, at most 200 (Phase 2 §4.10). Phase 2 §4.14 (draft v0.7.2) also **defines** `identity.archivedEquipment`, which this phase provides (§4.6).
+**Phase 2 (identity), v0.7.3, approved by the owner on December 26, 2026** (e-mail codes for workers come in v0.8.x): `platform.userAuthority.lockAndConfirm`, `getUserContext`, `getDisplayNames`, `identity.users` with `UNIQUE (company_id, user_id)`, and `getUserContexts(uow, userIds)` → role and status of each known id, at most 200 (Phase 2 §4.10). Phase 2 §4.14 also **defines** `identity.archivedEquipment`, which this phase provides (§4.6).
 
-**Phase 3 (operational), unapproved.** Used as written: `getJobContext`, `getJobContexts`, `isJobManager`, `listManagedJobIds`, `lockJobForSubmission` (taken here as the public job `S` lock, whatever its name).
+**Phase 3 (operational), draft v0.9.3, unapproved.** Used as written: `getJobContext`, `getJobContexts`, `isJobManager`, `listManagedJobIds`, `lockJobForSubmission` (taken here as the public job `S` lock, whatever its name).
 
-**Given by Phase 3 v0.7.1** (§4.9; this job does not edit it). None takes more than 200 ids.
+**Given by Phase 3 v0.9.3** (§4.9; this job does not edit it). None takes more than 200 ids.
 
 | Function | Answer | Why |
 |---|---|---|
@@ -103,7 +104,7 @@ So until Phase 5 the levels leave out all usage reported so far; the opening cou
 | `getSiteContexts(uow, siteIds)` | The same fields for one page, no lock | Flags and scope on lists |
 | `listOpenShifts(uow, { jobIds, workerIds })` | `{ shiftId, jobId, workerId }[]` for shifts in progress on any of those jobs or by any of those workers; at most 200 ids each | `in_use` (§4.9), for a page in one query |
 
-**Given by Phase 4 v0.7** (§4.6, §4.7; this job does not edit it): intake refuses only an unknown id (C4-30); the five usage flags, in the review token; `describeUsage` and `suggestStockLocations`; `stockLocations` on a report approval; `ApprovalRefused`; and `reportApproved` returning `{ records, applied }`, shown in the approval's answer.
+**Given by Phase 4 v0.9.5** (§4.6, §4.7; this job does not edit it): intake refuses only an unknown id (C4-30); the five usage flags, in the review token; `describeUsage` and `suggestStockLocations`; `stockLocations` on a report approval; `ApprovalRefused`; and `reportApproved` returning `{ records, applied }`, shown in the approval's answer.
 
 **Obligations this specification puts on Phase 5:**
 
