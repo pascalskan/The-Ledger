@@ -50,3 +50,11 @@ export function loadCliEnvironment(
 export function forgetScriptDatabaseUrl(env: Record<string, string | undefined> = process.env): void {
   delete env.LEDGER_APP_DATABASE_URL;
 }
+
+/**
+ * The process's standard input, for the hidden prompt: rule 13 lets no code outside config/ name
+ * `process.stdin`. The script wrappers pass it to `run`.
+ */
+export function processStdin(): NodeJS.ReadableStream {
+  return process.stdin;
+}

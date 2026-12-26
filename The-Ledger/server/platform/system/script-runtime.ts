@@ -4,8 +4,9 @@ import { createExecutionContext, toCompanyId, type ExecutionContext } from "../c
 import { brandScriptContext } from "../context/script-brand";
 import { createRuntimePool, type DbPool } from "../db/client";
 import { installDefaultRunner } from "../db/default-runner";
-import type { RunOptions, UnitOfWork, UnitOfWorkRunner } from "../db/unit-of-work";
+import { adoptUnit, type RunOptions, type UnitOfWork, type UnitOfWorkRunner } from "../db/unit-of-work";
 import { buildRegistries } from "../registry/build-registries";
+import { RegistryError } from "../registry/registry-error";
 import type { ModuleRegistration } from "../registry/types";
 import { createScriptLogger } from "./script-logger";
 
@@ -27,6 +28,11 @@ export interface ScriptRuntime {
     work: (uow: UnitOfWork) => Promise<T>,
     options?: ScriptUnitOptions,
   ): Promise<T>;
+  /**
+   * A view of `uow` bound to `module`, as `deps.adopt` gives a module (PA2-08): same transaction,
+   * same context. Only a module this runtime was opened with; anything else is a RegistryError.
+   */
+  adopt(uow: UnitOfWork, module: string): UnitOfWork;
   /**
    * A `system` context for this script (no human, no causation), marked as a script runtime's own
    * (`isScriptRuntimeContext`). Scripts use this, not `createSystemContext`.
@@ -89,6 +95,7 @@ export async function openScriptRuntime(
     (options.installRunner ?? installDefaultRunner)(runner);
 
     const openPool = pool;
+    const opened = new Set(modules.map((module) => module.name));
     let closed: Promise<void> | undefined;
     return Object.freeze({
       runInTransactionAs: <T>(
@@ -97,6 +104,10 @@ export async function openScriptRuntime(
         work: (uow: UnitOfWork) => Promise<T>,
         unitOptions?: ScriptUnitOptions,
       ) => runner.run(module, context, work, unitOptions),
+      adopt: (uow: UnitOfWork, module: string) => {
+        if (!opened.has(module)) throw new RegistryError(`The script runtime was not opened with the module "${module}"`);
+        return adoptUnit(uow, module);
+      },
       createContext: (companyId: string, component: string) =>
         brandScriptContext(
           createExecutionContext({ companyId: toCompanyId(companyId), actor: { kind: "system", component } }),
