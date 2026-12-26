@@ -20,8 +20,11 @@ Only the PM edits this file.
 
 | Job | Phase | Agent | Branch | Status | Merge SHA |
 |---|---|---|---|---|---|
-| phase-2-platform (P) | 2 Identity | backend-platform-engineer (new instance) | agent/backend-platform-engineer/phase-2-platform | Open | — |
-| phase-2-spec-v0.8 | 2 Identity | backend-architect | agent/backend-architect/phase-2-amendments | Open — e-mail codes for workers (D-22) | — |
+| phase-2-platform (P) | 2 Identity | backend-platform-engineer (new instance) | agent/backend-platform-engineer/phase-2-platform | Open — P1, P2 merged | fc56663 |
+| phase-2-spec-v0.8 | 2 Identity | backend-architect | agent/backend-architect/phase-2-amendments | Merged — v0.8.5, under the owner's approval of Dec 26, 2026 | 60570ba |
+| phase-2-tenant (T) | 2 Identity | backend-module-engineer | agent/backend-module-engineer/phase-2-tenant | Open | — |
+| phase-2-harness (H) | 2 Identity | backend-test-engineer | agent/backend-test-engineer/phase-2-harness | Open | — |
+| phase-2-identity (I) | 2 Identity | backend-module-engineer (second instance) | agent/backend-module-engineer/phase-2-identity | Open | — |
 | phase-4-spec-v0.9 | 4 Review Centre | backend-architect | agent/backend-architect/phase-4-spec | Merged as a draft | d3590a9 |
 | phase-3, 4a and 5 specs, D-23 | 3, 4a, 5 | backend-architect | agent/backend-architect/phase-{3,4a,5}-spec | Merged as drafts | 5e6fee6, 9f2213a, 19bb8d0 |
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
@@ -108,6 +111,17 @@ Drafts: Phase 3 v0.9.3 (e292ae6), Phase 4 v0.9.5 (7d8d282), Phase 4a v0.7.3 (e57
 
 PM numbers and rulings: BACKEND_OPEN_DECISIONS.md, D-22 and D-23. These rounds cover the D-22 and D-23 changes, and round 3 of the D-18 to D-21 changes covered agreement only: **two rounds on those are still owed before each phase is approved.**
 Known limit for the owner when Phase 4 and 5 are approved: hours claimed above a shift's own length are shown to the approver, not compared with other shifts.
+
+### phase-2-spec-v0.8 — backend-architect — Merged, December 26, 2026
+
+Branch: agent/backend-architect/phase-2-amendments (head 4324f08, v0.8.5). The owner's addition A (D-22), B (D-23) and the PM's ruling on password threads (OQ2-31). Documents only.
+
+| Round | Focus (independent Sonnet reviewers) | Findings | Result |
+|---|---|---|---|
+| 1 | Correctness | 4 major, 9 minor | Corrected in v0.8.1 |
+| 2 | Security and doctrine | 1 major: a stolen CEO session and a PM's mailbox turned the PM's app into an e-mailed code. 6 minor | v0.8.2: every role change needs the CEO's password and code |
+| 3 | Efficiency, buildability, wording; first look at the password threads | 2 major: a password turn could leak; a shutdown hook that does not exist. 6 minor | v0.8.4: `withTurn` |
+| Recheck | The thread design again | 3 minor | v0.8.5 |
 
 ### phase-2-spec-v0.7 — backend-architect — Merged, approved by the owner December 26, 2026
 
