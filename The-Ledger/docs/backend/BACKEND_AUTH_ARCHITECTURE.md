@@ -125,7 +125,7 @@ The Ledger has four distinct user types. Each has different authentication paths
 - **A password reset neither skips nor clears it**
 - **Secrets** are encrypted with a key that belongs to one instance and is not in the database. A code is accepted once. Wrong codes are counted per person across challenges
 
-**Changing who is a CEO** (adding, promoting, demoting or archiving one), **reactivating anyone, and resetting someone's two-factor sign-in** need the acting CEO's current password and a code from their app, even within a live session. A recovery code does not do.
+**Adding or archiving a CEO, changing anyone's role, reactivating anyone, and resetting someone's two-factor sign-in** need the acting CEO's current password and a code from their app, even within a live session. A recovery code does not do.
 
 ### Archived Accounts (D-19)
 

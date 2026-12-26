@@ -386,6 +386,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - One second step per role, decided from the role at that moment. App codes and recovery codes are refused for a worker; e-mail codes are refused for a CEO or project manager.
 - A project manager who becomes a worker uses e-mail codes from then on. Their app set-up stays stored and unused, and works again if they are promoted back; otherwise a demotion and promotion would be a way round the checks on a two-factor reset.
 - The API sends the code itself during sign-in, and only after a right password. The code is never in an event, the outbox, the audit log or a log file.
+- **Every** change of role needs the CEO's password and code, not only one that touches a CEO. Otherwise an unlocked CEO screen could turn a project manager into a worker and so swap their app for an e-mailed code.
 - A code lives 10 minutes and works once. Wrong codes: 5 in 15 minutes, 30 in 30 days. Codes sent: 1 a minute, 5 an hour, 10 a day. The way out is to wait or to reset the password.
 
 **Replaces.** "Workers are not offered it in v1" in D-20's rulings.
