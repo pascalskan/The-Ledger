@@ -22,7 +22,7 @@ Only the PM edits this file.
 |---|---|---|---|---|---|
 | phase-2-platform (P) | 2 Identity | backend-platform-engineer (new instance) | agent/backend-platform-engineer/phase-2-platform | Merged — reviews complete | 8daabae |
 | phase-2-spec-v0.8 | 2 Identity | backend-architect | agent/backend-architect/phase-2-amendments | Merged — v0.8.5, under the owner's approval of Dec 26, 2026 | 60570ba |
-| phase-2-tenant (T) | 2 Identity | backend-module-engineer | agent/backend-module-engineer/phase-2-tenant | Open | — |
+| phase-2-tenant (T) | 2 Identity | backend-module-engineer | agent/backend-module-engineer/phase-2-tenant | Merged — reviews complete | 2b9bf11 |
 | phase-2-harness (H) | 2 Identity | backend-test-engineer | agent/backend-test-engineer/phase-2-harness | Open | — |
 | phase-2-identity (I) | 2 Identity | backend-module-engineer (second instance) | agent/backend-module-engineer/phase-2-identity | Merged — reviews complete | 4eec353 |
 | phase-4-spec-v0.9 | 4 Review Centre | backend-architect | agent/backend-architect/phase-4-spec | Merged as a draft | d3590a9 |
@@ -98,6 +98,21 @@ Follow-ups: <anything deferred, with owner>
 ---
 
 ## ENTRIES
+
+### phase-2-tenant (T) — backend-module-engineer — Reviews complete, December 27, 2026
+
+Branch: agent/backend-module-engineer/phase-2-tenant. Specification: PHASE-2-identity.md §11.2; Phase 1 §5.3, §5.4, §9.17.
+Commits checked (all read by the PM): c7b68b4 T1; 31e5047 T2; 943a3c1, 61507bd T3; 3d06919 T4; 7041e88, a65cdf8 review fixes.
+
+| Round | Focus (independent Sonnet reviewers) | Findings | Result |
+|---|---|---|---|
+| 1 | T1, T2 with H1, H2: correctness | 3 major about tests | Answered in the gate |
+| 2 | T3 with I10: security | No fault in the code; empty-statement assertions that a blind spy would pass | 7041e88 |
+| 3 | T4, the migration, then the whole job | No major. A running request may finish after its session ends: accepted (OQ2-54). Weakened assertions | a65cdf8 |
+
+Found while merging: since each pooled client has its own `query`, 37 tests failed and others passed without proving anything. Every "nothing was sent" assertion now has a control.
+Merges: 779e66c, e5c090c, b119959, 2b9bf11, and the merge of a65cdf8.
+Public surface: `provision` creates the first CEO; one company per installation; `updateTenantConfiguration` is no longer exported.
 
 ### phase-2-platform (P) — backend-platform-engineer — Reviews complete, December 27, 2026
 

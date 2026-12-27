@@ -19,6 +19,7 @@ import { InvalidValueError, NotAuthorisedError, TenantNotActiveError } from "./d
 import { tenantModule } from "./index";
 import { tenantRepository } from "./infrastructure/tenant-repository";
 import { statementsDuring } from "../../scripts/tenant-statement-spy";
+import { seededUsers } from "../../scripts/tenant-test-helpers";
 
 // UC-06 called directly (Phase 1 spec §9.17): the cases the gate cannot make over HTTP, with the
 // gate's assertions. The edge inputs and the answer the specification gives for each are copied
@@ -45,19 +46,13 @@ async function owner<T = Record<string, unknown>>(sql: string, values: unknown[]
   return pools.owner.withClient(async (client) => (await client.query(sql, values)).rows as T[]);
 }
 
-/** A user of each company made here, so that `updated_by` may name them (Phase 2 spec §3.10). */
-const users = new Map<string, string>();
-
-async function seedUser(companyId: string): Promise<void> {
+const { seedUser, userOf } = seededUsers(async (companyId) => {
   const [row] = await owner<{ user_id: string }>(
     "INSERT INTO identity.users (company_id, display_name) VALUES ($1, 'Test user') RETURNING user_id",
     [companyId],
   );
-  users.set(companyId, row!.user_id);
-}
-
-/** The company's seeded user; an unknown one for a company that has none, which can write nothing. */
-const userOf = (companyId: string): string => users.get(companyId) ?? randomUUID();
+  return row!.user_id;
+});
 
 /** Written by the owner: set-up, with no audit entry and no event. */
 async function company(status: "active" | "suspended" | "terminated" = "active"): Promise<string> {

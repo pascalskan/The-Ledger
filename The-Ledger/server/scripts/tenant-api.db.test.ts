@@ -22,6 +22,7 @@ import {
   type UserAuthorityPort,
 } from "../platform/testing/index";
 import { statementsDuring } from "./tenant-statement-spy";
+import { lockWaitersSeenBy, seededUsers, signal } from "./tenant-test-helpers";
 
 // The configuration API (Phase 1 spec §6, §9: G1-18, G1-25, G1-40 to G1-45) over HTTP, on the
 // API's own settings as ledger_app.
@@ -81,19 +82,13 @@ async function owner<T = Record<string, unknown>>(sql: string, values: unknown[]
   return pools.owner.withClient(async (client) => (await client.query(sql, values)).rows as T[]);
 }
 
-/** A user of each company made here, so that `updated_by` may name them (Phase 2 spec §3.10). */
-const users = new Map<string, string>();
-
-async function seedUser(companyId: string): Promise<void> {
+const { seedUser, userOf } = seededUsers(async (companyId) => {
   const [row] = await owner<{ user_id: string }>(
     "INSERT INTO identity.users (company_id, display_name) VALUES ($1, 'Test user') RETURNING user_id",
     [companyId],
   );
-  users.set(companyId, row!.user_id);
-}
-
-/** The company's seeded user; an unknown one for a company that has none, which can write nothing. */
-const userOf = (companyId: string): string => users.get(companyId) ?? randomUUID();
+  return row!.user_id;
+});
 
 const scriptRunId = randomUUID();
 const operator = <C extends "provision" | "suspend" | "terminate">(command: C) => ({
@@ -166,15 +161,6 @@ const namesTenantSchema = (text: string) => /"tenant"\.|\btenant\./.test(text);
 const NOTHING = { body: ["Send at least one field to change, as JSON."] };
 const NOT_ALLOWED = { body: ["The request contains a field that is not allowed."] };
 const EMPTY_FIELDS = { address: null, contactEmail: null, contactPhone: null, website: null };
-
-/** A promise the test resolves itself. */
-function signal() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 
 describe("G1-40: the CEO reads their configuration", () => {
   it("returns exactly the fields of the schema, with the platform's headers", async () => {
@@ -573,19 +559,11 @@ describe("G1-41 and G1-49: what an update stores", () => {
   });
 });
 
+const lockWaiters = lockWaitersSeenBy(() =>
+  owner("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"),
+);
+
 describe("updates queued behind one that is under way", () => {
-  /** Resolves once `count` backends of the test database are waiting for a lock. */
-  async function lockWaiters(count: number): Promise<void> {
-    await vi.waitFor(
-      async () => {
-        const waiting = await owner(
-          "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
-        );
-        expect(waiting.length).toBeGreaterThanOrEqual(count);
-      },
-      { timeout: 4_000, interval: 10 },
-    );
-  }
 
   it("do not keep a suspension waiting once that one ends", async () => {
     const id = await company();

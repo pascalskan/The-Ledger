@@ -21,6 +21,7 @@ import {
   type UnitOfWork,
 } from "../platform/testing/index";
 import { statementsDuring } from "./tenant-statement-spy";
+import { lockWaitersSeenBy, signal, textsSeenBy } from "./tenant-test-helpers";
 
 // G1-19 to G1-22, G1-26 and G1-27 for UC-02 to UC-04 (Phase 1 spec §9.6), through the real script
 // runtime as ledger_app.
@@ -109,41 +110,12 @@ const counts = async (id: string) =>
     )
   )[0];
 
-/**
- * The statements sent while `work` runs: `sent` leaves out those that open and close a unit, `all`
- * does not, so that an empty `sent` comes with proof that the spy saw the unit at all.
- */
-async function textsDuring(work: () => Promise<unknown>): Promise<{ all: string[]; sent: string[]; error: unknown }> {
-  let error: unknown;
-  const statements = await statementsDuring(pools.owner, () =>
-    work().catch((caught: unknown) => {
-      error = caught;
-    }),
-  );
-  const all = statements.map(({ text }) => text);
-  return { all, sent: all.filter((text) => !/^(BEGIN|COMMIT|ROLLBACK)/i.test(text)), error };
-}
+const textsDuring = (work: () => Promise<unknown>) =>
+  textsSeenBy((recorded) => statementsDuring(pools.owner, recorded), work);
 
-/** A promise the test resolves itself. */
-function signal() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
-/** Resolves once `count` backends of the test database are waiting for a lock. */
-async function lockWaiters(count: number): Promise<void> {
-  for (let attempt = 0; attempt < 500; attempt++) {
-    const waiting = await owner(
-      "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
-    );
-    if (waiting.length >= count) return;
-    await new Promise((done) => setTimeout(done, 10));
-  }
-  throw new Error(`fewer than ${count} backends are waiting for a lock`);
-}
+const lockWaiters = lockWaitersSeenBy(() =>
+  owner("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"),
+);
 
 /** Holds the company's row lock on the owner's connection while `work` runs. */
 async function withRowHeld<T>(id: string, work: () => Promise<T>): Promise<T> {
