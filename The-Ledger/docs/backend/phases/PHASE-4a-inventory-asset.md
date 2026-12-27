@@ -1,6 +1,6 @@
 # PHASE 4a — INVENTORY & ASSET MODULE
 
-Version: 0.7.4 (DRAFT): archived accounts (D-19); see the change table below
+Version: 0.7.5 (DRAFT): archived accounts (D-19); see the change table below
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
@@ -13,6 +13,7 @@ Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
 | 0.7.2 | D-23: archiving only stops the person signing in (§4.10); what a PM may take back; gate rows G4a-82 and 83 |
 | 0.7.3 | Citations of the other phases brought up to date |
 | 0.7.4 | Workers' two-step sign-in in the citations and seams; `PersonRef.archived`; gate row G4a-84 |
+| 0.7.5 | The assignment view names a worker holder (`worker`) |
 
 Every choice the sources do not settle is a question in §12, numbered `OQ4a-nn`. The text describes the recommended answer. Where sources disagree, or this draft departs from one, §2.3 says so (`C4a-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
@@ -943,7 +944,7 @@ A PM filtering by a `jobId` they do not manage gets `404`. The scheduling view o
 | `LevelView` | `itemId, itemName, unit, locationId, locationName, quantity, negative, belowThreshold, updatedAt` |
 | `MovementView` | `movementId, kind, itemId, locationId, quantity, transferId, note, recordedBy: PersonRef\|null, recordedAt, unitCost, totalCost, jobId, workerId, submissionId`. Cost only on replenishments and write-offs. The last three only on movements that name a job, and `null` for a PM on another PM's job |
 | `AssetView` | `assetId, name, type, description, serialNumber, purchaseDate, locationId, locationInactive, status` (`in_use` included), `rate: CostRow, purchaseCost: CostRow\|null, assignment\|null, openMaintenance: MaintenanceRow\|null`, `shiftOpen` |
-| `assignment` | `assignmentId, targetType, jobId, jobTitle, managerId, workerId, siteId, assignedBy: PersonRef, assignedAt, jobOver`. On another PM's job: `jobTitle` is `null` |
+| `assignment` | `assignmentId, targetType, jobId, jobTitle, managerId, workerId, worker: PersonRef\|null, siteId, assignedBy: PersonRef, assignedAt, jobOver`. `worker` is `null` exactly when `workerId` is. On another PM's job: `jobTitle` is `null` |
 | `AssignmentRow` | `assignment` plus `endedAt, endedBy: PersonRef\|null, endReason` |
 | `MaintenanceRow` | `maintenanceId, startedAt, startedBy: PersonRef, notes, endedAssignment: assignment\|null, completedAt, completedBy: PersonRef\|null, completionNotes` |
 | `UsageRow` | `equipmentRecordId, recordedAt, durationMinutes, jobId, workerId, submissionId`, the last three `null` for a PM on another PM's job |
@@ -1105,7 +1106,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-35 | Retire assigned; retire in maintenance; every new change to a retired asset; repeats on it (retire, the rate in force, the same edit); `UPDATE` it as owner (Inv 32). Deactivate a van that is an asset's place | `409 ASSIGNMENT_OPEN`; record completed; `422`; `200`, nothing written; trigger. `locationInactive` true |
 | G4a-36 | As owner: `assigned` with no open row, `available` with one, `maintenance` with no record | Refused at commit |
 | G4a-72 | (L), both orders: assign against retire; assign against starting maintenance | The second sees the first: `409 ASSIGNMENT_OPEN`, `422 ASSET_RETIRED` or `ASSET_IN_MAINTENANCE`, or maintenance ends the new assignment; never `500` |
-| G4a-79 | C1 archives W1, who holds a van and an asset; reads the reactivation check; reactivates them as a worker, sending C1's password and a fresh code (Phase 2 §4.12) | The check lists both; both `holder_inactive` lists showed them; while still `invited` they are on neither and hold both. From 4a.3: their van is still suggested (§4.5) |
+| G4a-79 | C1 archives W1, who holds a van and an asset; reads the reactivation check; reactivates them as a worker, sending C1's password and a fresh code (Phase 2 §4.12) | The check lists both; both `holder_inactive` lists showed them, with `archived` true; while still `invited` they are on neither and hold both. From 4a.3: their van is still suggested (§4.5) |
 | G4a-80 | The same, reactivated as PM, with C1's password and a fresh code | Both stay listed; C1 returns the asset and clears the holder; both lists are then empty |
 | G4a-81 | The check for an archived person who holds nothing, and for one with 201 open assignments. The port called directly for B's user, and as a PM, a worker and a system context | Both lists empty; 200 entries and `truncated`; no money in any answer. B's user: empty lists; the other three refused |
 | G4a-82 | W1 holds an asset and a van with stock. Read every `inventory` table as the owner; C1 archives W1; the real worker delivers; read; reactivate; deliver; read | The three reads are equal |
