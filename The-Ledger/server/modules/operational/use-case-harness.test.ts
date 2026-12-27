@@ -17,7 +17,11 @@ import {
 import { createIdentityModule } from "../identity";
 import { tenantModule } from "../tenant";
 import type { OperationalDependencies } from "./application/context";
+import { createProfileUseCases } from "./application/profile-service";
+import { createWorkerRateUseCases } from "./application/worker-rate-service";
+import { createWorkerViews } from "./application/worker-view";
 import { createSharedDependencies } from "./dependencies";
+import { rateRepository } from "./infrastructure/rate-repository";
 import { AUDIT_TYPES, EVENT_TYPES } from "./domain/catalogue";
 
 // What the use-case tests share: the module's real dependencies as the platform builds them, the
@@ -159,7 +163,14 @@ export function operationalHarness() {
       actor: { kind: "user", userId: person.userId, role: person.role },
     });
 
+  /** The use cases that hold the rate repository, over the same observed dependencies. */
+  const staff = () => {
+    const views = createWorkerViews(deps, rateRepository);
+    return { ...createWorkerRateUseCases(deps, rateRepository, views), ...createProfileUseCases(deps, views) };
+  };
+
   return {
+    staff,
     deps: () => deps,
     state,
     owner,

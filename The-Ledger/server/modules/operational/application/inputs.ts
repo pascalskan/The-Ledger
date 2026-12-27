@@ -76,6 +76,17 @@ export const updateContactBody = z.strictObject({
   email: optionalText,
 });
 
+export const createWorkerBody = z.strictObject({
+  userId: text,
+  classification: text,
+  rate: text,
+  profileLabel: optionalText,
+});
+export const classificationBody = z.strictObject({ classification: text });
+export const rateBody = z.strictObject({ rate: text });
+export const workerLabelBody = z.strictObject({ profileLabel: text.nullable().optional() });
+export const pmLabelBody = z.strictObject({ profileLabel: text.nullable() });
+
 const paging = { limit: z.unknown(), cursor: z.unknown() };
 
 export const clientListQuery = z.strictObject({ ...paging, status: text.optional() });
