@@ -199,6 +199,8 @@ export interface PreviousAddressRepository<Unit> {
 export interface WorkerProfileRepository<Unit> {
   insertWorkerProfile(unit: Unit, profile: NewWorkerProfile): Promise<boolean>;
   lockWorkerProfile(unit: Unit, userId: UserId, lock: RowLock): Promise<boolean>;
+  /** Several in one statement, taken in ascending order (§4.10). Answers how many there were to lock. */
+  lockWorkerProfiles(unit: Unit, userIds: readonly UserId[], lock: RowLock): Promise<number>;
   findWorkerProfile(unit: Unit, scope: Scope, userId: UserId): Promise<WorkerProfileRecord | null>;
   listWorkerProfiles(unit: Unit, scope: Scope, after: UserId | null, limit: number): Promise<WorkerProfileRecord[]>;
   /** The profiles among at most one page of users, in no particular order. */

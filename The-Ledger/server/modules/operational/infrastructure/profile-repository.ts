@@ -55,6 +55,17 @@ export const workerProfileRepository: WorkerProfileRepository<UnitOfWork> = {
     return locked.length === 1;
   },
 
+  async lockWorkerProfiles(uow, userIds, lock) {
+    if (userIds.length === 0) return 0;
+    const locked = await uow.tx
+      .select({ userId: workerProfiles.userId })
+      .from(workerProfiles)
+      .where(tenantWhere(workerProfiles, uow.context, anyOf(workerProfiles.userId, userIds)))
+      .orderBy(asc(workerProfiles.userId))
+      .for(LOCK_STRENGTH[lock]);
+    return locked.length;
+  },
+
   async findWorkerProfile(uow, scope, userId) {
     const [row] = await uow.tx
       .select()

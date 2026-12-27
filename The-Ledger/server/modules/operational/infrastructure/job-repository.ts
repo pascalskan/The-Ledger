@@ -325,7 +325,8 @@ export const jobRepository: JobRepository<UnitOfWork> = {
           statuses === undefined ? undefined : inArray(jobs.status, [...statuses]),
         ),
       )
-      .orderBy(asc(jobs.scheduledDate), asc(jobs.jobId));
+      // With statuses, the order of the index by manager and status: a long history is not walked.
+      .orderBy(...(statuses === undefined ? [] : [asc(jobs.status), asc(jobs.jobId)]));
     return rows.map((row) => row.jobId as JobId);
   },
 };
