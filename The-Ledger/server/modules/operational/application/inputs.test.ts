@@ -23,10 +23,10 @@ const lists = [
 ] as const;
 
 describe("a list of what was shown", () => {
-  it.each(lists)("%s holds 1,000 items and no more, counted before any is looked at", (field, body, rest, good) => {
+  it.each(lists)("%s holds 5,000 items and no more, counted before any is looked at", (field, body, rest, good) => {
     const parse = (items: unknown) => () => fieldsOf(body as z.ZodTypeAny, { ...rest, [field]: items });
-    expect(parse(times(1000, good))).not.toThrow();
-    expect(Object.keys(refused(parse(times(1001, good))))).toEqual([field]);
+    expect(parse(times(5000, good))).not.toThrow();
+    expect(Object.keys(refused(parse(times(5001, good))))).toEqual([field]);
     const bad = refused(parse(times(300_000, 1)));
     expect(Object.keys(bad)).toEqual([field]);
     expect(JSON.stringify(bad).length).toBeLessThan(200);
@@ -44,7 +44,7 @@ describe("a list of what was shown", () => {
 
   it("of loss ids is UUIDs, at most 1,000", () => {
     expect(parseLossIds(times(1000, id))).toHaveLength(1000);
-    expect(() => parseLossIds(times(1001, id))).toThrow();
+    expect(() => parseLossIds(times(5001, id))).toThrow();
     expect(() => parseLossIds(["nope"])).toThrow();
   });
 });

@@ -44,6 +44,14 @@ export const AUDIT_CATALOGUE = {
   jobCancellationApproved: { type: "job_cancellation_approved", jobRequired: true },
   jobCancellationDeclined: { type: "job_cancellation_declined", jobRequired: true },
   jobCancellationWithdrawn: { type: "job_cancellation_withdrawn", jobRequired: true },
+  jobActivated: { type: "job_activated", jobRequired: true },
+  shiftStarted: { type: "shift_started", jobRequired: true },
+  shiftEndedTimesheetCreated: { type: "shift_ended_timesheet_created", jobRequired: true },
+  shiftPmClosed: { type: "shift_pm_closed", jobRequired: true },
+  shiftRecordedManually: { type: "shift_recorded_manually", jobRequired: true },
+  lateHoursHeld: { type: "late_hours_held", jobRequired: true },
+  lateHoursAccepted: { type: "late_hours_accepted", jobRequired: true },
+  lateHoursDeclined: { type: "late_hours_declined", jobRequired: true },
 } as const satisfies Record<string, Registration>;
 
 export const EVENT_CATALOGUE = {
@@ -59,6 +67,9 @@ export const EVENT_CATALOGUE = {
   schedulingConflictOverridden: { type: "SchedulingConflictOverridden", jobRequired: true },
   jobClosed: { type: "JobClosed", jobRequired: true },
   jobCancelled: { type: "JobCancelled", jobRequired: true },
+  jobActivated: { type: "JobActivated", jobRequired: true },
+  shiftStarted: { type: "ShiftStarted", jobRequired: true },
+  shiftEnded: { type: "ShiftEnded", jobRequired: true },
 } as const satisfies Record<string, Registration>;
 
 type Names<Catalogue extends Record<string, Registration>> = {

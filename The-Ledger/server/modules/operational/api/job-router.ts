@@ -16,6 +16,9 @@ import {
   updateJob,
 } from "../application/job-service";
 import { getSchedule } from "../application/schedule-service";
+import { listJobShifts, type ShiftUseCases } from "../application/shift-service";
+import type { WorkerShiftQueries } from "../application/worker-shift-query-service";
+import type { WorkerShiftUseCases } from "../application/worker-shift-service";
 import type { WorkerJobUseCases } from "../application/worker-job-service";
 import { handle } from "./errors";
 import * as shape from "./responses";
@@ -28,9 +31,11 @@ export interface JobRoutes {
   readonly shared: OperationalDependencies;
   readonly assignments: AssignmentUseCases;
   readonly assignmentRates: AssignmentRateUseCases;
+  readonly shifts: ShiftUseCases;
 }
 
-export function createJobRouter(deps: ModuleDeps, { shared, assignments, assignmentRates }: JobRoutes): Router {
+export function createJobRouter(deps: ModuleDeps, routes: JobRoutes): Router {
+  const { shared, assignments, assignmentRates, shifts } = routes;
   const { router, managers, ceoOnly } = routerFor(deps);
   const context = (req: Request) => deps.contextOf(req);
   /** The Assignment shape the signed-in role may be sent. */
@@ -160,10 +165,35 @@ export function createJobRouter(deps: ModuleDeps, { shared, assignments, assignm
       );
     }),
   );
+  router.get(
+    "/:jobId/shifts",
+    managers,
+    handle(async (req, res) =>
+      shape.sendPage(res, shape.shift, await listJobShifts(shared, context(req), req.params.jobId, req.query)),
+    ),
+  );
+  router.post(
+    "/:jobId/shifts",
+    managers,
+    noQuery,
+    handle(async (req, res) => {
+      const { record, created } = await shifts.enterShift(context(req), req.params.jobId, req.body);
+      shape.sendOne(res, shape.shiftOrHeld, record, created ? 201 : 200);
+    }),
+  );
+  router.post(
+    "/:jobId/shifts/:shiftId/close",
+    managers,
+    noQuery,
+    handle(async (req, res) => {
+      const { jobId, shiftId } = req.params;
+      shape.sendOne(res, shape.shift, await shifts.closeShift(context(req), jobId, shiftId, req.body));
+    }),
+  );
   return router;
 }
 
-export function createScheduleRouter(deps: ModuleDeps, { shared }: JobRoutes): Router {
+export function createScheduleRouter(deps: ModuleDeps, { shared }: Pick<JobRoutes, "shared">): Router {
   const { router, managers } = routerFor(deps);
   router.get(
     "/",
@@ -197,6 +227,39 @@ export function addWorkerJobRoutes(
     noQuery,
     handle(async (req, res) =>
       shape.sendOne(res, shape.workerJob, await workerJobs.getMyJob(deps.contextOf(req), req.params.jobId)),
+    ),
+  );
+}
+
+/** Adds `/me/shifts`: the worker's own commands and *My shifts*, none given a rate (§4.4). */
+export function addWorkerShiftRoutes(
+  deps: ModuleDeps,
+  { router, workerOnly }: ReturnType<typeof routerFor>,
+  queries: WorkerShiftQueries,
+  commands: WorkerShiftUseCases,
+): void {
+  router.get(
+    "/me/shifts",
+    workerOnly,
+    handle(async (req, res) =>
+      shape.sendPage(res, shape.workerShift, await queries.listMyShifts(deps.contextOf(req), req.query)),
+    ),
+  );
+  router.post(
+    "/me/shifts",
+    workerOnly,
+    noQuery,
+    handle(async (req, res) => {
+      const { shift, created } = await commands.recordShift(deps.contextOf(req), req.body);
+      shape.sendOne(res, shape.workerShift, shift, created ? 201 : 200);
+    }),
+  );
+  router.post(
+    "/me/shifts/:shiftId/end",
+    workerOnly,
+    noQuery,
+    handle(async (req, res) =>
+      shape.sendOne(res, shape.workerShift, await commands.endShift(deps.contextOf(req), req.params.shiftId, req.body)),
     ),
   );
 }

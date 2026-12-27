@@ -102,7 +102,7 @@ export const siteListQuery = z.strictObject({
 export const pageQuery = z.strictObject(paging);
 
 /** The most items of a list of what the user was shown (§4.5). */
-export const SENT_LIST_MAX = 1000;
+export const SENT_LIST_MAX = 5000;
 /** The fields one `400` names, at most. */
 const NAMED_MAX = 50;
 
@@ -110,13 +110,16 @@ const NAMED_MAX = 50;
 export const sentList = <T extends z.ZodTypeAny>(item: T) =>
   z.array(z.unknown()).max(SENT_LIST_MAX).pipe(z.array(item));
 
-/** The loss ids a caller has acknowledged, as UUIDs, at most `SENT_LIST_MAX`. */
-export function parseLossIds(raw: readonly unknown[]): string[] {
+/** Ids a caller names as shown to them, as UUIDs, at most `SENT_LIST_MAX`. */
+export function parseSentIds(field: string, raw: readonly unknown[]): string[] {
   if (raw.length > SENT_LIST_MAX) {
-    throw new InvalidValueError("acknowledgedLosses", "too_long", `Name at most ${SENT_LIST_MAX} items.`);
+    throw new InvalidValueError(field, "too_long", `Name at most ${SENT_LIST_MAX} items.`);
   }
-  return raw.map((id) => parseUserId("acknowledgedLosses", id) as string);
+  return raw.map((id) => parseUserId(field, id) as string);
 }
+
+/** The loss ids a caller has acknowledged. */
+export const parseLossIds = (raw: readonly unknown[]): string[] => parseSentIds("acknowledgedLosses", raw);
 
 /** A copy that holds nothing else, or `400`. Only a field of the schema is named; no value is echoed. */
 export function fieldsOf<S extends z.ZodTypeAny>(schema: S, input: unknown): z.output<S> {

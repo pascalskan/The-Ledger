@@ -258,7 +258,7 @@ export async function declarePendingClosure(
   const jobId = parseJobId(id);
   return command(deps, context, MANAGERS, async (uow) => {
     const job = await lockedJob(deps, uow, actor, jobId);
-    if (!planPendingClosure(actor.role, job.status, await shiftInProgress()).changed) {
+    if (!planPendingClosure(actor.role, job.status, await shiftInProgress(deps.shifts, uow, actor.scope, jobId)).changed) {
       return jobView(deps, uow, job);
     }
     await deps.jobs.setJobStatus(uow, actor.scope, jobId, { status: "pending_closure" });

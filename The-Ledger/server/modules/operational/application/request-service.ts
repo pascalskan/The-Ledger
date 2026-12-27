@@ -82,6 +82,7 @@ export type RateRequestRead = RateRequestView & { readonly current?: CurrentRate
 export type CancellationRequestRead = CancellationRequestView & {
   readonly current?: {
     readonly jobStatus: string;
+    readonly shiftsInProgress: number;
     readonly losses: readonly { readonly submissionId: string; readonly type: string }[];
     readonly pending: { readonly timesheet: number; readonly report: number; readonly expense: number };
   };
@@ -589,12 +590,14 @@ export function createRequestUseCases(
         const view = await cancellationView(uow, actor, row);
         if (actor.role !== "ceo") return view;
         const job = await readJob(deps, uow, actor.scope, row.jobId);
+        const open = await deps.shifts.listOpenShifts(uow, actor.scope, { jobIds: [row.jobId], workerIds: [] });
         const losses = await deps.pendingSubmissions.lossesForJob(uow, row.jobId);
         const pending = await deps.pendingSubmissions.countForJob(uow, row.jobId);
         return {
           ...view,
           current: {
             jobStatus: job.status,
+            shiftsInProgress: open.length,
             losses: losses.map(({ submissionId, type }) => ({ submissionId, type })),
             pending: { timesheet: pending.timesheet, report: pending.report, expense: pending.expense },
           },

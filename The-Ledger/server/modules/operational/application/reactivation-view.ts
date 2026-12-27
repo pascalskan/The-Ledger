@@ -7,6 +7,7 @@ import { isOpenJob, JOB_STATUSES } from "../domain/job";
 import type { JobRepository } from "../domain/job-repositories";
 import type { RateRepository } from "../domain/rate-repository";
 import type { PmProfileRepository, SiteRepository, WorkerProfileRepository } from "../domain/repositories";
+import type { ShiftRepository } from "../domain/shift-repositories";
 import { latestSpecialRate, type SpecialRate } from "../domain/special-rate";
 
 // The answer to `identity.archivedWork` (§4.9): what a CEO sees before reactivating someone, one of
@@ -22,6 +23,7 @@ export interface ReactivationReads {
   readonly sites: SiteRepository<UnitOfWork>;
   readonly workers: WorkerProfileRepository<UnitOfWork>;
   readonly pmProfiles: PmProfileRepository<UnitOfWork>;
+  readonly shifts: ShiftRepository<UnitOfWork>;
 }
 
 const portList = <T>(items: readonly T[]): PortList<T> => ({
@@ -113,6 +115,7 @@ export function createArchivedWork(reads: ReactivationReads, rates: RateReposito
     const sites = portList(
       await reads.sites.listSites(uow, scope, { unavailablePmIds: [userId] }, null, ITEMS_MAX + 1),
     );
+    const open = await reads.shifts.findOpenShift(uow, scope, userId);
     return {
       profile: await profileOf(reads, rates, uow, scope, userId),
       assignments: await assignmentsOf(reads, rates, uow, scope, userId),
@@ -128,8 +131,7 @@ export function createArchivedWork(reads: ReactivationReads, rates: RateReposito
         truncated: sites.truncated,
         items: sites.items.map((site) => ({ siteId: site.siteId, name: site.name })),
       },
-      // No shift exists until part 3.3.
-      openShift: null,
+      openShift: open === null ? null : { shiftId: open.shiftId, startedAt: open.startedAt },
     };
   };
 }
