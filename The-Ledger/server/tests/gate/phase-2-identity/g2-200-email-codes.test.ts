@@ -485,7 +485,7 @@ describe('e-mailed codes', () => {
     expect((await challengesOf(h, user.userId)).every((c) => c.ended)).toBe(true);
   });
 
-  it.each(['a refused send', 'a sent resend'] as const)('G2-219: the client goes during %s: the unit after it still runs and logs no error', async (kind) => {
+  it.each(['a refused send', 'a sent resend'] as const)('G2-219: the client goes during %s: the unit after it still runs and logs no error of its own', async (kind) => {
     const built = await identityApp(h);
     let closed = 0;
     const wrapper = (req: Request, res: ExpressResponse) => {
@@ -509,7 +509,9 @@ describe('e-mailed codes', () => {
     await pollUntil(async () => (await challengesOf(h, user.userId)).some((c) => c.ended));
     if (old === undefined) await pollUntil(async () => (await emailRecords(h, user.userId)).sends === 0);
     else expectError(await submit(old.token, old.code), 'INVALID_CHALLENGE');
-    expect(h.logs.atLevel('ERROR')).toEqual([]);
+    // Only Phase 0's line for the refused send's own 503, which is written whether or not the client is still there.
+    const expected = old === undefined ? [['Request failed', 'EMAIL_UNAVAILABLE']] : [];
+    expect(h.logs.atLevel('ERROR').map((line) => [line.message, (line.err as { code?: string } | undefined)?.code])).toEqual(expected);
   });
 
   it.each([['suspended', 'TENANT_SUSPENDED'], ['terminated', 'TENANT_TERMINATED']] as const)(
