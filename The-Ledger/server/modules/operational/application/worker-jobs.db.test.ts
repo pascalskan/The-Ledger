@@ -149,5 +149,12 @@ describe("the public functions", () => {
     });
     await w.force(jobId, "scheduled", "active", "pending_closure", "closed");
     expect((await describeUser(c.worker.userId)).assignments).toEqual(none);
+    expect(await describeUser("not-an-id")).toEqual({
+      profile: null, assignments: none, managedJobs: none, managedSites: none, openShift: null,
+    });
+    // The managed jobs by date and then id, however they were written.
+    const later = await w.job(c, { scheduledDate: on(20) });
+    const sooner = [await w.job(c, { scheduledDate: on(5) }), await w.job(c, { scheduledDate: on(5) })].sort();
+    expect((await describeUser(c.pm.userId)).managedJobs.items.map((job) => job.jobId)).toEqual([...sooner, later]);
   });
 });

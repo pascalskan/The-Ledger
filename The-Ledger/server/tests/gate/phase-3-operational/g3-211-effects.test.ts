@@ -344,7 +344,9 @@ describe('G3-67 the second write of an approval fails', () => {
   ] as const)('G3-67: a %s rate approved with no INSERT on %s is 500 and the request stays pending', async (kind, table) => {
     const at = await rows.fresh();
     const { h, g, w } = at;
-    const body = newRateRequest(w, { kind, amount: '47.11' });
+    // For worker2: the world holds a pending normal rate request of PM1 for worker1 (one per requester and worker).
+    const theirs = await job(h, w, { workers: [w.worker2.userId] });
+    const body = newRateRequest(w, { kind, amount: '47.11', jobId: theirs.jobId, workerId: w.worker2.userId });
     await done(at, 'post', '/rate-requests', w.tokens.pm1, body, 201);
     const read = await done(at, 'get', `/rate-requests/${body.requestId}`, w.tokens.ceo);
     const seen = { normalRateId: read.current.normalRateId, ...(kind === 'special' ? { specialRateRowId: read.current.specialRateRowId } : {}) };

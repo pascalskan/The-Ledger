@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { rateRepository } from "../infrastructure/rate-repository";
 import { jobWorld, on } from "../jobs-fixture.test";
 import { operationalHarness, refusal, uuid } from "../use-case-harness.test";
-import { createAssignmentUseCases } from "./assignment-service";
-import { createAssignmentViews } from "./assignment-view";
 import { changeJobDates, reopenJob, scheduleJob } from "./job-service";
 
 // UC3-25 to 27 and Q3-11, with the races of §4.10, against the real database.
@@ -150,7 +147,7 @@ describe("races", () => {
         },
       },
     };
-    const assignments = createAssignmentUseCases(deps, createAssignmentViews(deps, rateRepository));
+    const assignments = w.assignments(deps);
     const before = (await w.state(c)).rows;
     expect(await refusal(assignments.assignWorker(h.as(c.pm), jobId, { workerId: late.userId }))).toBe("NOT_ELIGIBLE");
     expect((await w.state(c)).rows).toEqual(before);

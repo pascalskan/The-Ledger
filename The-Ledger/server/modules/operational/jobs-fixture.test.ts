@@ -16,7 +16,8 @@ import { operationalHarness, uuid, type Person } from "./use-case-harness.test";
 export const on = (day: number): string => new Date(Date.UTC(2031, 0, day)).toISOString().slice(0, 10);
 
 export function jobWorld(h: ReturnType<typeof operationalHarness>) {
-  const assignments = () => createAssignmentUseCases(h.deps(), createAssignmentViews(h.deps(), rateRepository));
+  const assignments = (deps = h.deps()) =>
+    createAssignmentUseCases(deps, createAssignmentViews(deps, rateRepository));
   const rates = () =>
     createAssignmentRateUseCases(h.deps(), rateRepository, createAssignmentViews(h.deps(), rateRepository));
 

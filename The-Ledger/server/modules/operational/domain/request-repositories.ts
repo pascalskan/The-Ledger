@@ -40,6 +40,8 @@ export interface CancellationRequestRepository<Unit> {
     limit: number,
   ): Promise<CancellationRequestRecord[]>;
   hasPendingRequest(unit: Unit, scope: Scope, requestedBy: UserId, jobId: JobId): Promise<boolean>;
+  /** The database's clock now, later within one unit at every call. */
+  readClock(unit: Unit): Promise<Date>;
   /** `requested_at` of this requester's rows since a moment, for the limit of §4.13. */
   listRequestTimes(unit: Unit, scope: Scope, requestedBy: UserId, since: Date): Promise<Date[]>;
   /** `decided_at` comes from the database clock. */

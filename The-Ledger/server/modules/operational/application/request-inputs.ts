@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sentList } from "./inputs";
 
 // The bodies and queries of the request routes (§6.1), under the rules at the head of `inputs.ts`.
 
@@ -22,7 +23,7 @@ export const approveRateBody = z.strictObject({
 export const cancellationRequestBody = z.strictObject({ requestId: text, jobId: text, reason: text });
 export const approveCancellationBody = z.strictObject({
   reason: optionalText,
-  acknowledgedLosses: z.array(text).optional(),
+  acknowledgedLosses: sentList(text).optional(),
   note: optionalText,
 });
 export const declineBody = z.strictObject({ note: optionalText });

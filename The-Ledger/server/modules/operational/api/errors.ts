@@ -52,6 +52,7 @@ const FIELDS: ReadonlySet<string> = new Set([
   "billingAddress",
   "classification",
   "clientId",
+  "closureNotes",
   "contactId",
   "description",
   "email",
