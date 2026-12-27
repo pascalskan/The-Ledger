@@ -105,6 +105,33 @@ describe('G3-22 the actor changes while a write of part 3.2 is under way', () =>
   });
 });
 
+describe('G3-22 a CEO is made a PM while a command both roles may use is under way', () => {
+  // The right of a CEO would still pass these, so only the changed role can refuse them (5, step 3; v1.0.2).
+  const shared = writes.filter(([, r]) => r.roles.includes('ceo') && r.roles.includes('pm'));
+
+  it.each(shared)('G3-22: %s by that CEO is 403 and writes nothing', async (_name, r) => {
+    const { h, g, w } = await rows.fresh();
+    const user = await seedUser(h, { companyId: w.companyId, role: 'ceo' });
+    const token = await tokenOf(g, user);
+    // They also manage every site and job, so that the right of a PM would pass too.
+    for (const table of ['sites', 'jobs']) {
+      await h.ownerQuery(`UPDATE operational.${table} SET assigned_pm_id = $2 WHERE company_id = $1`, [w.companyId, user.userId]);
+    }
+    const hold = await holdThenCommit(h, LOCK_GUARD_AND_USER, [user.userId]);
+    await unchanged(h, [w.companyId], async () => {
+      let answer: Promise<Response>;
+      try {
+        answer = start(send32(g, r.on(w), token));
+        await waitForLockWaiters(h, 1);
+        await hold.commit(['UPDATE identity.user_roles SET role = $2 WHERE user_id = $1', [user.userId, 'pm']]);
+      } finally {
+        await hold.release();
+      }
+      refused(await answer, 'FORBIDDEN', nameOf32(r));
+    });
+  });
+});
+
 describe('G3-21 and 79 the job\'s PM changes while the old PM writes', () => {
   it.each(['title', 'dates', 'assignment'] as const)('G3-21: P1\'s %s write, held on the job while it is passed to P2, is 403', async (what) => {
     const { h, g, w } = await rows.open();
