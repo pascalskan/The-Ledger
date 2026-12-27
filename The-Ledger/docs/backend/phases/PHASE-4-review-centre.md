@@ -1,12 +1,13 @@
 # PHASE 4 — REVIEW CENTRE MODULE
 
-Version: DRAFT v0.11.1 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows, then leavers (D-19), then submission limits (D-22) and archiving (D-23)
+Version: DRAFT v0.11.2 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows, then leavers (D-19), then submission limits (D-22) and archiving (D-23)
 Status: **DRAFT.** Nothing is approved. v0.2 was accepted by the PM.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4-spec` (from `backend` @ 79c1c73)
 
 | Version | What changed |
 |---|---|
+| v0.11.2 | `findPriceVisible` for Phase 5 v0.8.3 (§4.7, G4-118) |
 | v0.11.1 | Cross-plan rulings: `device_id` overwritten at the end of an archive; a rejected or withdrawn report is a loss at cancellation; OQ4-01 and OQ4-07; stale text |
 | v0.11 | Platform amendment: a port implementation may use ports it declares (§4.17), so a late acceptance can approve; approval refuses a `cancelled` job too |
 | v0.10.1 | A PM sees a timesheet's price only if they could check it (D-26); held hours' time and placeholder agree with Phase 3 v1.0 |
@@ -799,18 +800,20 @@ Rejection takes the locks of steps 1 to 3, then checks as UC4-09 orders: scope; 
 - **With `lateAcceptance: null` on a `closed` or `cancelled` job** the call is a fault (own): late hours never make a pending row.
 - **Only hours.** A report for that shift is still `422 JOB_NOT_OPEN`, as are costs, issues and corrections (invariants 28, 30).
 
-**Three public functions** (for this approval and for Phase 5 §4.7, where reversing a void of hours asks the same question). The approval here uses the same three, so there is one lock key and one definition.
+**Public functions.** The first three are for this approval and for Phase 5 §4.7, where reversing a void of hours asks the same question; the approval here uses the same three, so there is one lock key and one definition. The fourth is for Phase 5 §4.6, a PM's labour total.
 
 | Function | What it does |
 |---|---|
 | `lockWorkerTime(uow, workerId)` | `pg_advisory_xact_lock(hashtextextended('review.worker_time:' \|\| company_id \|\| ':' \|\| worker_id, 0))`, ids in lower case. Held to the end of the unit. A repeat in one unit is harmless |
 | `findApprovedOverlaps(uow, submissionId)` | `{ submissionId, jobId, startedAt, endedAt }[]`: the other `approved` timesheets of that timesheet's worker, on any job, that intersect it by the rule above, ordered by `startedAt, submissionId`. Takes no lock |
 | `findEnteredByActor(uow, submissionIds)` | `uuid[]`: of these timesheets, those whose hours the unit's user entered by hand (`recorded_by`) or closed (`pm_closed_by`): the facts of §4.3 rule 5. No money. Takes no lock |
+| `findPriceVisible(uow, jobId)` | `uuid[]`: the job's timesheet submissions, in any status, whose price §4.4 shows the unit's user. One read of the header and shift facts, filtered by the **same function** of `access-policy.ts` as the views. A PM who is not the job's manager (`getJobContext`), and an unknown or foreign job, get `[]`. Ids only, no money, no lock |
 
-- **Who may call.** `review_centre` and `financial_normalization` only (a boundary test). All three throw unless the unit's context is a live human user, CEO or PM, with no causation.
+- **Who may call.** `review_centre` and `financial_normalization` only, `findPriceVisible` the latter alone (a boundary test). All four throw unless the unit's context is a live human user, CEO or PM, with no causation.
 - **Tenant.** The company is the unit's, never an argument. Another company's worker id locks a key of this company and touches nothing of theirs.
 - **Scope.** The answer covers every job, whatever the caller's scope. The caller decides what to show: Phase 5 shows the list to the CEO only. It carries no money.
 - **Fails closed.** A submission id that is unknown, another company's or not a timesheet **throws** (a fault). An empty list must only ever mean "nothing overlaps" or "typed none of these". A named submission may be in any state.
+- **No bound and no page on `findPriceVisible`** (own). One job's timesheets are some tens of thousands at the very most, the ids stay on the server, and they go on as one array parameter. A page would make a total wrong unless every page were read. It fails closed: Phase 5 adds only what is listed, so a missing id is left out, never shown.
 - **Lock order, seen from Phase 5.** Acting user, then job `S`, then `lockWorkerTime`, then any record, request or submission row lock; never after one. One worker in a unit; if a later use needs several, in ascending worker id. For a decision, take the lock and then read the list in a new statement; a screen may read it without the lock.
 - **Voided records** are still `approved` here and are returned. Phase 5 leaves out those whose entry is voided.
 
@@ -1434,6 +1437,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-115 | P1 hand-enters a one-minute shift and an older one for W1, and closes W1's open shift; W1 corrects a rejected one of them; P1 reads each: detail, history, `open` and `reject` on decided rows, a repeated `approve`, the overlap details of another; CEO approves; J1 then given to P2 | `pricing: null` for P1 everywhere, the correction included, and no rate or value in any answer or refusal; C1 and P2 see it |
 | G4-116 | **The real chain:** the real tenant, identity, Operational and Review Centre modules and a fake effects provider bound by a test module; a CEO posts Operational's accept for a held record on a closed job; then with the fake throwing; then the production wiring with no provider; the worker registry build | `timesheet_approved` under `review_centre`, the fake's audit under its module, one actor; record `accepted`. Throwing: record still `held`, no shift, timesheet or entry. No provider: `503 APPROVAL_UNAVAILABLE`, the same. The worker starts |
 | G4-117 | Approve a pending item on a job the owner has set `closed`, and one set `cancelled` | `422 JOB_NOT_OPEN`; nothing written |
+| G4-118 | **`findPriceVisible`:** on J1, timesheets P1 typed, P1 closed, accepted late, P1's own from a time as a worker, and ordinary ones, one of them pending; ask as P1, C1, P2; J1 then given to P2; another company's and an unknown job; a worker, system and subscriber context; scan importers | P1: the ordinary ones; C1: all; P2 before: `[]`, after: all but late ones; `[]`; refused; Financial Normalization only. P1's detail shows a price for exactly the listed ids |
 
 ### 9.6 Closure and advisory (part 4.4)
 
@@ -1488,6 +1492,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | Skip the overlap confirmation for a late acceptance | G4-112 |
 | Show a PM the price of a late timesheet | G4-114 |
 | Show a PM the price of a timesheet rule 5 bars, in any one answer | G4-115 |
+| Give `findPriceVisible` its own copy of the rule, or drop one case | G4-118 |
 | Drop `uses` from the `shiftEnded` binding, or a port from it | G4-116 |
 | Refuse approval on `closed` only | G4-117 |
 
@@ -1518,7 +1523,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | 4.0 | 01–04 | — |
 | 4.1 | 05–17, 80 | 05–10, 80 |
 | 4.2 | 18–34, 76, 93–95, 98, 100, 107 | 23, 30, 33 |
-| 4.3 | 35–62, 73–75, 77–79, 81–92, 96, 97, 99, 101–105, 108, 110–117 | 58, 59 (the advisory half lands in 4.4), 60, 61, 90, 91 (closure and priorities land in 4.4) |
+| 4.3 | 35–62, 73–75, 77–79, 81–92, 96, 97, 99, 101–105, 108, 110–118 | 58, 59 (the advisory half lands in 4.4), 60, 61, 90, 91 (closure and priorities land in 4.4) |
 | 4.4 | 63–72, 106, 109 | — |
 
 "Grow later" rows are extended as tables, routes and types arrive; only the last part asserts final lists. In a row, a half that needs a later command (approval, a management route) lands with that part. A `closed` or `cancelled` job before part 4.4 is seeded as the owner.
@@ -1603,7 +1608,7 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | **4.3** | M3a `review: queue, open, reject, withdraw` | UC4-06, 07, 09, Q4-01 to 03, Q4-07 (management route); account filters, `limitNotices` and the warning queries; `submittersInReview`, `describeUsage`, `suggestStockLocations`, usage flags and report detail fields | |
 | | M3b `review: corrections` | UC4-02; references in UC4-03, 04; the limits of §4.15 on UC4-02 | |
 | | P2 `platform: port implementations may use ports` | Job P2 (§4.17) | Nothing declares `uses` yet |
-| | M3c `review: approval and the effects port` | UC4-08, the late-hours path of §4.7 (with `uses` on `shiftEnded` and `approvalEffects` in `optionalPorts`), the port token, `readApprovalForEffects`, `requireApprovalEffects`, the overlap lock and confirmation, `lockWorkerTime`, `findApprovedOverlaps`, `findEnteredByActor`, `stockLocations`, `ApprovalRefused`, `applied` and its check, with a fake; Phase 5 returns the real values from what it froze | The port is not required in production |
+| | M3c `review: approval and the effects port` | UC4-08, the late-hours path of §4.7 (with `uses` on `shiftEnded` and `approvalEffects` in `optionalPorts`), the port token, `readApprovalForEffects`, `requireApprovalEffects`, the overlap lock and confirmation, `lockWorkerTime`, `findApprovedOverlaps`, `findEnteredByActor`, `findPriceVisible`, `stockLocations`, `ApprovalRefused`, `applied` and its check, with a fake; Phase 5 returns the real values from what it froze | The port is not required in production |
 | | G3 | Part 4.3 | |
 | **4.4** | M4a `review: financial closure` | UC4-16, Q4-08; requires `jobClosure`; `operationalModule` provides it (`exposeClosurePort: true`) | Atomic. Factories with fakes keep the option off |
 | | M4b `review: advisory read models` | Q4-09, 10 | |
