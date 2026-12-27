@@ -41,10 +41,15 @@ export interface IdentityModuleOptions {
   readonly requireArchivedWork?: boolean;
   /** Set from Phase 4a, for `identity.archivedEquipment`. */
   readonly requireArchivedEquipment?: boolean;
+  /**
+   * Decides a code's time step and the process limit of UC2-06, and nothing else (§4.13): every
+   * expiry is the database's. The server's clock unless a test gives its own.
+   */
+  readonly clock?: () => Date;
 }
 
 export function createIdentityModule(options: IdentityModuleOptions = {}): ModuleRegistration {
-  const { requireArchivedWork = false, requireArchivedEquipment = false } = options;
+  const { requireArchivedWork = false, requireArchivedEquipment = false, clock } = options;
   const ports = [
     { token: archivedWorkPort, required: requireArchivedWork },
     { token: archivedEquipmentPort, required: requireArchivedEquipment },
@@ -53,7 +58,7 @@ export function createIdentityModule(options: IdentityModuleOptions = {}): Modul
   const built = new WeakMap<ModuleDeps, IdentityDependencies>();
   const apiDependencies = (deps: ModuleDeps): IdentityDependencies => {
     let identity = built.get(deps);
-    if (identity === undefined) built.set(deps, (identity = createIdentityDependencies(deps)));
+    if (identity === undefined) built.set(deps, (identity = createIdentityDependencies(deps, { clock })));
     return identity;
   };
   return {
