@@ -61,6 +61,13 @@ const rowsOfPhase1 = async (): Promise<string[]> =>
     UNION ALL SELECT 'configuration ' || t::text FROM tenant.configurations t
     ORDER BY 1`)).rows.map((r) => r.row);
 
+/** The audit and outbox rows, whole. A later migration may add a column, so they are compared by those held before. */
+const platformRows = async (): Promise<Array<Record<string, unknown>>> =>
+  (await h.ownerQuery<{ row: Record<string, unknown> }>(`
+    SELECT to_jsonb(t) AS row FROM audit.audit_entries t
+    UNION ALL SELECT to_jsonb(t) FROM intelligence.event_outbox t
+    ORDER BY 1`)).rows.map((r) => r.row);
+
 describe('G2-03 migrations', () => {
   let fresh: string[];
   /** The two companies of the Phase 1 database, for G2-112. */
@@ -93,13 +100,23 @@ describe('G2-03 migrations', () => {
       await h.ownerQuery('INSERT INTO tenant.companies (company_id, name) VALUES ($1, $2)', [id, name]);
       await h.ownerQuery(`INSERT INTO tenant.subscriptions (company_id, plan_id) SELECT $1::uuid, plan_id FROM tenant.plans WHERE code = 'standard'`, [id]);
       await h.ownerQuery(`INSERT INTO tenant.configurations (company_id, legal_name, default_currency) VALUES ($1, $2, 'GBP')`, [id, name]);
+      await h.ownerQuery(
+        `INSERT INTO audit.audit_entries (company_id, entry_type, actor_role, source_object_type, source_object_id, new_value)
+         VALUES ($1, 'tenant_provisioned', 'system', 'Company', $1, '{"status": "active"}')`, [id]);
+      await h.ownerQuery(
+        `INSERT INTO intelligence.event_outbox (event_id, event_type, source_module, company_id, source_object_type, source_object_id, payload)
+         VALUES ($2, 'TenantProvisioned', 'tenant', $1, 'Company', $1, '{"planCode": "standard"}')`, [id, randomUUID()]);
     }
     const before = await rowsOfPhase1();
     expect(before).toHaveLength(6);
+    const written = await platformRows();
+    expect(written).toHaveLength(4);
 
     await upgrade(h);
     expect(await applied()).toBe(entries.length);
     expect(await rowsOfPhase1()).toEqual(before);
+    const kept = (await platformRows()).map((row, i) => Object.fromEntries(Object.keys(written[i] ?? {}).map((column) => [column, row[column]])));
+    expect(kept).toEqual(written);
     expect(await shape()).toEqual(fresh);
   }, 120_000);
 

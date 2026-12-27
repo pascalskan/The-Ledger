@@ -31,7 +31,7 @@ import {
 import { LOCK_GUARD } from '../../support/phase2/races.ts';
 import { auditOf, entriesOf, eventsOf, liveSessions, newUser, seedLinkToken, writesNothing } from '../../support/phase2/seed.ts';
 import { addressHash, attemptRow, setAttemptRow } from '../../support/phase2/state.ts';
-import { aCeo, again, deliver, userRow } from '../../support/phase2/users-api.ts';
+import { aCeo, again, deliver, tokensOf, userRow } from '../../support/phase2/users-api.ts';
 import { apiEnv, frontendOnlyEnv, workerEnv } from '../../support/test-env.ts';
 import { signInAs } from '../../support/users.ts';
 
@@ -77,17 +77,20 @@ describe('the operator scripts', () => {
     for (const text of [r.stdout, r.stderr]) expect(text.includes(who.email) || text.includes(who.name)).toBe(false);
   });
 
+  const MISMATCH = 'The two e-mail addresses do not match.';
+  const BAD_ADDRESS = 'Enter a valid email address.';
+  const LONG_NAME = 'This text is too long.';
+
   it.each([
-    ['an address in use', async () => { const taken = await newUser(h, 'pm'); return [ceoLines({ name: 'Gate Refused', email: taken.email }), 'ADDRESS_IN_USE'] as const; }],
-    ['a bad name', async () => [ceoLines({ ...person(), name: 'x'.repeat(201) }), 'VALIDATION_ERROR'] as const],
-    ['a bad address', async () => [ceoLines({ name: 'Gate Refused', email: 'not an address' }), 'VALIDATION_ERROR'] as const],
-    ['two different addresses', async () => [['Gate Refused', person().email, person().email], 'VALIDATION_ERROR'] as const],
-    ['ended input', async () => [['Gate Refused'], 'VALIDATION_ERROR'] as const],
-  ])('G2-101: provision with %s says so and makes no company', async (_case, prepare) => {
+    ['an address in use', async () => { const taken = await newUser(h, 'pm'); return [ceoLines({ name: 'Gate Refused', email: taken.email }), 'ADDRESS_IN_USE'] as const; }, undefined],
+    ['a bad name', async () => [ceoLines({ ...person(), name: 'x'.repeat(201) }), 'VALIDATION_ERROR'] as const, LONG_NAME],
+    ['a bad address', async () => [ceoLines({ name: 'Gate Refused', email: 'not an address' }), 'VALIDATION_ERROR'] as const, BAD_ADDRESS],
+    ['two different addresses', async () => [['Gate Refused', person().email, person().email], 'VALIDATION_ERROR'] as const, MISMATCH],
+    ['ended input', async () => [['Gate Refused'], 'VALIDATION_ERROR'] as const, 'A value was expected and none was given.'],
+  ])('G2-101: provision with %s says so and makes no company', async (_case, prepare, message) => {
     const [lines, code] = await prepare();
     const before = await written(h);
-    refused(await tenant(provisionArgs(), lines), code, code === 'VALIDATION_ERROR' && lines[1] !== lines[2] && lines.length === 3
-      ? { message: 'The two e-mail addresses do not match.' } : {});
+    refused(await tenant(provisionArgs(), lines), code, message === undefined ? {} : { message });
     expect(await written(h)).toEqual(before);
   });
 
@@ -149,8 +152,15 @@ describe('the operator scripts', () => {
         ...(ran!.reason === undefined ? {} : { reason: ran!.reason }),
       });
     }
-    expect([...new Set(audited.map((e) => e.entry_type))].sort()).toEqual([
-      'sign_in_block_cleared', 'two_factor_reset', 'user_address_corrected', 'user_created', 'user_deactivated', 'user_invitation_requested',
+    // Each command that changes something writes its own entry (5.8, 8): one each, and none under another's name.
+    expect(audited.map((e) => `${(e.metadata as Record<string, any>).platformAdmin.command}: ${e.entry_type}`).sort()).toEqual([
+      'clear-block: sign_in_block_cleared',
+      'correct-address: user_address_corrected',
+      'create-first-ceo: user_created',
+      'create-recovery-ceo: user_created',
+      'deactivate-user: user_deactivated',
+      'resend-invitation: user_invitation_requested',
+      'reset-two-factor: two_factor_reset',
     ]);
   });
 
@@ -254,15 +264,15 @@ describe('the operator scripts', () => {
     }],
     ['a bad name', async () => {
       const companyId = await company();
-      return { run: one('create-first-ceo', { company: companyId }, ceoLines({ ...person(), name: 'x'.repeat(201) })), code: 'VALIDATION_ERROR', companies: [companyId] };
+      return { run: one('create-first-ceo', { company: companyId }, ceoLines({ ...person(), name: 'x'.repeat(201) })), code: 'VALIDATION_ERROR', extra: { message: LONG_NAME }, companies: [companyId] };
     }],
     ['a bad address', async () => {
       const companyId = await company();
-      return { run: one('create-first-ceo', { company: companyId }, ceoLines({ name: 'Gate Refused', email: 'nothing' })), code: 'VALIDATION_ERROR', companies: [companyId] };
+      return { run: one('create-first-ceo', { company: companyId }, ceoLines({ name: 'Gate Refused', email: 'nothing' })), code: 'VALIDATION_ERROR', extra: { message: BAD_ADDRESS }, companies: [companyId] };
     }],
     ['two different addresses', async () => {
       const companyId = await company();
-      return { run: one('create-first-ceo', { company: companyId }, ['Gate Refused', person().email, person().email]), code: 'VALIDATION_ERROR', extra: { message: 'The two e-mail addresses do not match.' }, companies: [companyId] };
+      return { run: one('create-first-ceo', { company: companyId }, ['Gate Refused', person().email, person().email]), code: 'VALIDATION_ERROR', extra: { message: MISMATCH }, companies: [companyId] };
     }],
     ['a company id that is no UUID', async () => ({
       run: one('list-ceos', { company: 'nothing' }), code: 'USAGE_ERROR', extra: { option: '--company' }, companies: [],
@@ -328,6 +338,8 @@ describe('the operator scripts', () => {
     const old = gate.email.linkToken(who.email);
     const next = person();
     await ok(identityArgs('correct-address', { company: companyId, user: userId, reason: 'ticket' }), addressLines(next.email));
+    // Superseded by the command itself. Once the address has changed the old link is refused for that too.
+    expect((await tokensOf(h, userId)).map((t) => t.superseded)).toEqual([true]);
     await deliver(h, worker, companyId);
     expectError(await gate.post('/password-reset/confirm', { token: old, password: 'a new pass phrase 106' }), 'INVALID_LINK');
     const res = await gate.post('/password-reset/confirm', { token: gate.email.linkToken(next.email), password: 'a new pass phrase 106' });
@@ -400,6 +412,24 @@ describe('the operator scripts', () => {
     const { userId } = JSON.parse(r.stdout.trim()) as { userId: string };
     expect(await userRow(h, userId)).toMatchObject({ display_name: who.name, email: who.email });
     for (const text of [r.stdout, r.stderr]) expect(text.includes(who.email) || text.includes(who.name)).toBe(false);
+  }, PROCESS_TEST_TIMEOUT_MS);
+
+  // ---- 66: the authority port ------------------------------------------------------------------------------------
+
+  const withoutAuthority = (role: 'api' | 'worker', binding: 'bound' | 'unbound') =>
+    spawnCli({
+      script: 'server/tests/support/phase2/without-authority.cli.ts', args: [role, binding],
+      env: role === 'api' ? apiEnv() : workerEnv(), capture: createLogCapture(),
+    });
+
+  it.each(['api', 'worker'] as const)('G2-66: the %s without platform.userAuthority does not start, with one FATAL line naming it', async (role) => {
+    const r = await withoutAuthority(role, 'unbound');
+    const fatal = r.stdout.split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line) as { level: unknown; message?: string })
+      .filter((line) => line.level === 60 || String(line.level).toLowerCase() === 'fatal');
+    expect([r.code, fatal.length]).toEqual([1, 1]);
+    expect(fatal[0]!.message).toContain('"platform.userAuthority"');
+    // the twin: the same list with the port bound starts
+    expect((await withoutAuthority(role, 'bound')).code).toBe(0);
   }, PROCESS_TEST_TIMEOUT_MS);
 
   // ---- 111: start-up --------------------------------------------------------------------------------------------

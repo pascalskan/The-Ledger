@@ -117,6 +117,14 @@ describe('reactivation', () => {
     await check(await returned());
   });
 
+  it('G2-173: the old access token and refresh cookie stay refused once the person has set up again', async () => {
+    const r = await returned();
+    await setUpAgain(r.user);
+    // the account is active again: only the sessions' own end refuses these
+    expectError(await gate.me(r.session.accessToken), 'UNAUTHENTICATED');
+    expectError(await gate.refresh(r.session.refreshToken), 'UNAUTHENTICATED');
+  });
+
   it('G2-173: the new link sets a password and two-factor sign-in; activated_at stays and the entry is password_set', async () => {
     const r = await returned();
     const secret = await setUpAgain(r.user);

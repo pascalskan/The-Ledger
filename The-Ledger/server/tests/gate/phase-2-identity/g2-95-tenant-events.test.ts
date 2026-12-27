@@ -73,9 +73,12 @@ describe('tenant events', () => {
     await lifecycle('suspend', empty.companyId);
     await deliver(h, worker, mine.companyId);
     await deliver(h, worker, empty.companyId);
-    const read = async () => [await entriesOf(h, mine.companyId, 'tenant_sessions_revoked'), await entriesOf(h, empty.companyId, 'tenant_sessions_revoked')];
+    const read = async () => [
+      await entriesOf(h, mine.companyId, 'tenant_sessions_revoked'), await entriesOf(h, empty.companyId, 'tenant_sessions_revoked'),
+      await eventsOfType(h, mine.companyId, 'SessionRevoked'), await eventsOfType(h, empty.companyId, 'SessionRevoked'),
+    ];
     const before = await read();
-    expect([before[0]!.length, before[1]!.length]).toEqual([1, 0]);
+    expect(before.map((rows) => rows.length)).toEqual([1, 0, 1, 0]);
 
     await h.ownerQuery(
       `UPDATE intelligence.event_outbox SET status = 'pending', delivered_at = NULL, delivered_subscribers = '{}', next_attempt_at = now()
