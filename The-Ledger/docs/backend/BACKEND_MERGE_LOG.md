@@ -20,11 +20,11 @@ Only the PM edits this file.
 
 | Job | Phase | Agent | Branch | Status | Merge SHA |
 |---|---|---|---|---|---|
-| phase-2-platform (P) | 2 Identity | backend-platform-engineer (new instance) | agent/backend-platform-engineer/phase-2-platform | Open — P1, P2 merged | fc56663 |
+| phase-2-platform (P) | 2 Identity | backend-platform-engineer (new instance) | agent/backend-platform-engineer/phase-2-platform | Merged — reviews complete | 8daabae |
 | phase-2-spec-v0.8 | 2 Identity | backend-architect | agent/backend-architect/phase-2-amendments | Merged — v0.8.5, under the owner's approval of Dec 26, 2026 | 60570ba |
 | phase-2-tenant (T) | 2 Identity | backend-module-engineer | agent/backend-module-engineer/phase-2-tenant | Open | — |
 | phase-2-harness (H) | 2 Identity | backend-test-engineer | agent/backend-test-engineer/phase-2-harness | Open | — |
-| phase-2-identity (I) | 2 Identity | backend-module-engineer (second instance) | agent/backend-module-engineer/phase-2-identity | Open | — |
+| phase-2-identity (I) | 2 Identity | backend-module-engineer (second instance) | agent/backend-module-engineer/phase-2-identity | Merged — reviews complete | 4eec353 |
 | phase-4-spec-v0.9 | 4 Review Centre | backend-architect | agent/backend-architect/phase-4-spec | Merged as a draft | d3590a9 |
 | phase-3, 4a and 5 specs, D-23 | 3, 4a, 5 | backend-architect | agent/backend-architect/phase-{3,4a,5}-spec | Merged as drafts | 5e6fee6, 9f2213a, 19bb8d0 |
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
@@ -98,6 +98,40 @@ Follow-ups: <anything deferred, with owner>
 ---
 
 ## ENTRIES
+
+### phase-2-platform (P) — backend-platform-engineer — Reviews complete, December 27, 2026
+
+Branch: agent/backend-platform-engineer/phase-2-platform. Specification: PHASE-2-identity.md §11.2; Phase 0 §4.11.
+Commits checked (all read by the PM): c5c4bfc P1; a4c82ae, 0347c1f P2; fcbf456, 9b499db, 70e8c1f, c656d51, 4374ec7 P3a to P3c; 8b45ae1 P3d; 11f8262 P4; 2d23a47, 6268f3a review fixes; b85616f P5; 99a874b, e7a426c review fixes; a61c5b1 P6; 83c3c6e, 2727bb2, e27706a; b177681, 638dd77 review fixes.
+
+| Round | Focus (independent Sonnet reviewers) | Findings | Result |
+|---|---|---|---|
+| 1 | P1, P2: correctness | Tests and a comment | 0347c1f |
+| 2 | P3a to P4: security | Gaps in the authentication capability and the scripts | 2d23a47 |
+| 3 | P5 and the password turn | The user check could wait for ever on a dead socket; a turn could end while its thread still worked | 99a874b, e7a426c |
+| 4 | P6 and the database client | No way past the user check. 1 major, older than Phase 2: an outbox claim whose answer was lost stayed locked until a restart. 5 minor | b177681, 638dd77; two accepted (the cookie's clock; a refresh whose COMMIT answer is lost ends the session) |
+
+Merges: fc56663, a5fd290, bed9ad3, c3cccae, fce3bb7, 8daabae.
+Public surface: deps.auth, deps.email, cookie routes, the required userAuthority port, optionalPorts, script module view and hidden prompt; variables APP_ORIGIN, TWO_FACTOR_KEYS, PASSWORD_THREADS, LEDGER_TEST_SECOND_COMPANY.
+PM ruling: a pooled client refuses a submittable and a callback inside a config object; nothing uses them.
+
+### phase-2-identity (I) — backend-module-engineer (second instance) — Reviews complete, December 27, 2026
+
+Branch: agent/backend-module-engineer/phase-2-identity. Specification: PHASE-2-identity.md.
+Commits checked (all read by the PM): 1fea486 I1; c442916, 694463b I2; 76fc856 I3; ea23201 I4a; ec71589, 411136b, 9bd729a I4b; a5ce8ab I5; 22b3f0d I6; 54bd08b, 5965298 I7; 9d4edf1 I8; aed7080, ed6853d I9; 4e44110, fb2dd03 review fixes; 6cb1942 I10; cb532b3, ad0b1aa, 877e8d1, d4123cd review fixes.
+
+| Round | Focus (independent Sonnet reviewers) | Findings | Result |
+|---|---|---|---|
+| 1 | I1, I2: domain and migrations | No major | 694463b |
+| 2 | I3, I4: sign-in, two-factor | A revoked session could still finish a replacement; a double read | 9bd729a |
+| 3 | I5 to I7: accounts, links, operator | No hole; 4 major, all rules with no test; 4 minor. PM: 200 new accounts a company a day (OQ2-53) | 4e44110, fb2dd03 |
+| 4 | I8, I9: routes | 2 major: no clock option; the new limit not built yet. 6 minor | ed6853d, 4e44110 |
+| 5 | I10 and T3: scripts | 2 major about tests, 6 minor; one untrue sentence of the script | cb532b3 |
+| 6 | The whole module: efficiency, quality, every credential after every change | 1 major: a two-factor reset left a set-up token alive for up to an hour. 7 minor; seven domain functions nothing called | ad0b1aa, 877e8d1 |
+
+Merges: 4e77f4d, 5a70b90, 0b15e2e, b8e1269, 67ecbbb, c28c9f6, 4eec353.
+Public surface: the routes of §6.1, the events of §7.1, getUserContext(s), getDisplayNames, listActiveUsers, the ports identity.archivedWork and identity.archivedEquipment, admin.ts for the scripts, `npm run -s identity`.
+Follow-up: helpers shared by the two scripts move to server/platform/system when a third script needs them.
 
 ### phases 3, 4, 4a and 5, D-22 and D-23 — backend-architect — Merged as drafts, December 26, 2026
 
