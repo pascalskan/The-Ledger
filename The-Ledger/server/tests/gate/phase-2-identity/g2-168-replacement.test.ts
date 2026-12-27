@@ -318,7 +318,9 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('replacing and resetting', () => {
     expect((await authenticatorRow(h, user.userId))!.held_seconds).toBeGreaterThan(23 * 3600);
   });
 
-  it('G2-190: the hold survives a reset, an archive and a reactivation', async () => {
+  it.todo("G2-190 (waits for I10): the hold is still there after the operator's reset and a new set-up");
+
+  it('G2-190: the hold survives an archive and a reactivation', async () => {
     const { user } = await held('recovery code');
     const actor = await ceoActor(h, user.companyId);
     const proof = () => ({ currentPassword: P, code: gate.code() });

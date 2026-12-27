@@ -201,7 +201,8 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('two-factor set-up', () => {
       "UPDATE identity.password_tokens SET superseded_at = now() WHERE user_id = $1 AND purpose = 'two_factor'", [user.userId],
     ]],
   ])('a confirm held after its password check while %s is an invalid link (%s)', async (_name, _id, change) => {
-    const user = await unset();
+    // a project manager: making the only CEO a worker would break the last-CEO rule at the held commit
+    const user = await unset('pm');
     const { token, secret } = await begin(user);
     const lock = await holdThenCommit(h, LOCK_USER, [user.userId]);
     let answer;

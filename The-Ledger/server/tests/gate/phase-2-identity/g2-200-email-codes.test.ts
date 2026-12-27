@@ -195,11 +195,15 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('e-mailed codes', () => {
     const app = await gateApp(h);
     const user = await worker();
     app.email.mode = mode;
+    h.logs.clear();
     busy(await app.login(user.email));
     expect(messagesTo(user, app)).toHaveLength(1);
     expect(await sessionsOf(h, user.userId)).toEqual([]);
     expect(await emailRecords(h, user.userId)).toMatchObject({ sends, refunds, sent_lately: true });
     expect((await challengesOf(h, user.userId)).map((c) => c.ended)).toEqual([true]);
+    // G2-36
+    const reason = mode === 'refuse' ? 'refused' : 'unknown';
+    expect(h.logs.atLevel('WARN').filter((l) => l.message === 'sign_in_code_not_sent')).toMatchObject([{ companyId: user.companyId, userId: user.userId, reason }]);
     app.email.mode = 'accept';
     expectError(await app.login(user.email), 'EMAIL_CODE_WAIT'); // the minute spacing holds
   }, 30_000);
@@ -226,7 +230,9 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('e-mailed codes', () => {
     const built = await identityApp(h, { email: { ...recordingEmail(), transport: noProviderEmailTransport } });
     const app = client(built);
     const user = await worker();
+    h.logs.clear();
     await writesNothing(h, [user.companyId], async () => expectError(await app.login(user.email), 'EMAIL_NOT_SET_UP'), { counted: true });
+    expect(h.logs.atLevel('WARN').filter((l) => l.message === 'sign_in_code_not_sent')).toMatchObject([{ userId: user.userId, reason: 'not_set_up' }]);
     expect((await attemptRow(h, user.email))?.failure_count ?? 0).toBe(0);
     expectError(await app.login(user.email, WRONG), 'INVALID_CREDENTIALS');
     expect(await challengesOf(h, user.userId)).toEqual([]);

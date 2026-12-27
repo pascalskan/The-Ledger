@@ -123,7 +123,8 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('sign-out, Origin and bodies', () => {
       for (const origin of [null, 'https://evil.gate.example.invalid', `${TEST_APP_ORIGIN}.evil.invalid`]) expectError(await send({ origin }), 'FORBIDDEN');
     });
     const twin = await send({});
-    expect(twin.status).not.toBe(403);
+    // a set-up confirm with no pending secret is itself 403 CODE_INCORRECT
+    expect(twin.body?.error?.code).not.toBe('FORBIDDEN');
   });
 
   it.each([

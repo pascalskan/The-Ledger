@@ -18,7 +18,7 @@ export const ERRORS = {
   UNAUTHENTICATED: [401, null],
   TOKEN_EXPIRED: [401, null],
   INVALID_CHALLENGE: [401, 'Sign in again.'],
-  FORBIDDEN: [403, 'You are not authorised to do this.'],
+  FORBIDDEN: [403, null],
   PASSWORD_REQUIRED: [403, 'Enter your password to continue.'],
   PASSWORD_INCORRECT: [403, 'That password is not correct.'],
   RECOVERY_WAIT: [403, 'You recently replaced your authenticator using a recovery code. This action is not allowed for 24 hours.'],

@@ -146,10 +146,13 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('the throttle and the queue', () => {
       await expect(bounded(start(app.me(session.accessToken)), 1000, 'GET /me')).resolves.toMatchObject({ status: 200 });
       const health = await bounded(start((await import('supertest')).default(app.app).get('/health')), 1000, 'GET /health');
       expect(health.status).toBe(200);
+      h.logs.clear();
       const res = await app.login(pm.email);
       expectError(res, 'SERVICE_BUSY');
       expect(res.headers['retry-after']).toBe('5');
       expect(await attemptRow(h, pm.email)).toBeUndefined();
+      // G2-36
+      expect(h.logs.atLevel('WARN').filter((l) => l.message === 'password_queue_full')).toHaveLength(1);
     } finally {
       latch.release();
     }
@@ -276,6 +279,8 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('the throttle and the queue', () => {
 
   it('G2-226: a client that goes after the turn is taken releases it each time', async () => {
     const { app, engine, seen } = await counted();
+    await app.challenge(await newUser(h, 'ceo')); // the decoy hash is made before anything is held
+    engine.clear();
     for (let i = 0; i < 2; i += 1) {
       const latch = engine.hold();
       const gone = await abandoned(app, nobody());
