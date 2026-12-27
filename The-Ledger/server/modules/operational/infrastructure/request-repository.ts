@@ -61,6 +61,14 @@ export const cancellationRequestRepository: CancellationRequestRepository<UnitOf
     return rows.length === 1;
   },
 
+  async hasRequestId(uow, requestId) {
+    const rows = await uow.tx
+      .select({ requestId: cancellationRequests.requestId })
+      .from(cancellationRequests)
+      .where(tenantWhere(cancellationRequests, uow.context, eq(cancellationRequests.requestId, requestId)));
+    return rows.length === 1;
+  },
+
   async findRequest(uow, scope, requestId) {
     const [row] = await requests(uow).where(
       tenantWhere(
@@ -108,6 +116,12 @@ export const cancellationRequestRepository: CancellationRequestRepository<UnitOf
       )
       .limit(1);
     return rows.length === 1;
+  },
+
+  async readClock(uow) {
+    // Milliseconds, so that no driver setting decides how a timestamp is read.
+    const result = await uow.tx.execute(sql`SELECT (extract(epoch FROM clock_timestamp()) * 1000)::float8 AS ms`);
+    return new Date(Number((result.rows[0] as { ms: number }).ms));
   },
 
   async listRequestTimes(uow, scope, requestedBy, since) {

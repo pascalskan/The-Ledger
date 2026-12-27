@@ -37,6 +37,10 @@ describe("the site functions", () => {
       expect(await lockSiteForUse(uow, uuid())).toBeNull();
       expect(await getSiteContexts(uow, [a.siteId, b.siteId, uuid()])).toEqual([expected]);
       expect(await getSiteContexts(uow, [])).toEqual([]);
+      expect(await lockSiteForUse(uow, "nonsense")).toBeNull();
+      expect(await getSiteContexts(uow, ["nonsense", a.siteId])).toEqual([expected]);
+      expect(await getSiteContexts(uow, ["nonsense"])).toEqual([]);
+      expect(await getWorkerClassification(uow, "nonsense")).toBeNull();
       await expect(getSiteContexts(uow, Array.from({ length: 201 }, uuid))).rejects.toThrow("at most 200");
     });
   });

@@ -2,7 +2,7 @@ import type { UnitOfWork } from "../../../platform";
 import type { Scope } from "../domain/access-policy";
 import type { HoldingRecord } from "../domain/assignment-repositories";
 import type { DateRange } from "../domain/calendar-date";
-import { JOB_AUDIT_TYPES, JOB_EVENT_TYPES } from "../domain/catalogue";
+import { AUDIT_TYPES, EVENT_TYPES } from "../domain/catalogue";
 import { checkOverride, findClashes, type ConflictPair } from "../domain/conflicts";
 import { RefusedError } from "../domain/errors";
 import type { UserId } from "../domain/ids";
@@ -78,12 +78,12 @@ export async function recordOverride(
   for (const [workerId, conflictingJobIds] of byWorker) {
     await uow.audit.append({
       ...about,
-      entryType: JOB_AUDIT_TYPES.schedulingConflictOverride,
+      entryType: AUDIT_TYPES.schedulingConflictOverride,
       newValue: { workerId, conflictingJobIds },
     });
     for (const eventType of [
-      JOB_EVENT_TYPES.schedulingConflictDetected,
-      JOB_EVENT_TYPES.schedulingConflictOverridden,
+      EVENT_TYPES.schedulingConflictDetected,
+      EVENT_TYPES.schedulingConflictOverridden,
     ]) {
       await uow.events.record({
         eventType,

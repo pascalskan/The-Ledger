@@ -10,9 +10,10 @@ import {
 } from "../../../platform";
 import { mayOpenJobAtSite } from "../domain/access-policy";
 import { parseJobDates } from "../domain/calendar-date";
-import { JOB_AUDIT_TYPES, JOB_EVENT_TYPES } from "../domain/catalogue";
+import { AUDIT_TYPES, EVENT_TYPES } from "../domain/catalogue";
 import { parseClientId, parseSiteId, parseUserId, type UserId } from "../domain/ids";
 import {
+  CancellationReason,
   isEligibleManager,
   JobDescription,
   JobTitle,
@@ -29,11 +30,12 @@ import {
 import { parseJobId, type JobId } from "../domain/job-ids";
 import type { JobChange, JobFilter, JobStatusChange } from "../domain/job-repositories";
 import type { JobViewRecord } from "../domain/job-records";
+import { cancelLockedJob } from "./cancellation";
 import { overriddenClashes, recordOverride } from "./clashes";
 import { actorWith, CEO_ONLY, command, MANAGERS, type Actor, type OperationalDependencies } from "./context";
-import { fieldsOf } from "./inputs";
+import { fieldsOf, parseLossIds } from "./inputs";
 import { crewOf, datesOf, entityOf, jobCursor, lockedJob, namedPairs, readJob } from "./job-common";
-import { createJobBody, jobDatesBody, jobListQuery, jobPmBody, reopenBody, updateJobBody } from "./job-inputs";
+import { cancelJobBody, createJobBody, jobDatesBody, jobListQuery, jobPmBody, reopenBody, updateJobBody } from "./job-inputs";
 import { jobView, jobViews, type JobView } from "./job-view";
 import { shiftInProgress } from "./open-shifts";
 import { userContexts } from "./people";
@@ -58,8 +60,8 @@ export async function createJob(
     createdBy: actor.userId,
   };
   return command(deps, context, MANAGERS, async (uow) => {
-    await deps.clients.lockClient(uow, job.clientId, "share");
-    await deps.sites.lockSite(uow, job.siteId, "share");
+    const clientHeld = await deps.clients.lockClient(uow, job.clientId, "share");
+    const siteHeld = await deps.sites.lockSite(uow, job.siteId, "share");
     const find = () => deps.jobs.findJob(uow, actor.scope, job.jobId);
     /** §4.11: the same creator, client and site is a repeat, answered with the row as it now is. */
     const repeat = async (found: JobViewRecord) => {
@@ -67,7 +69,10 @@ export async function createJob(
       return { job: await jobView(deps, uow, found), created: false };
     };
     const existing = await find();
-    if (existing !== null) return repeat(existing);
+    // An id used for something else is told first (§4.11); then a row that was not there to lock.
+    const answer = existing === null ? null : await repeat(existing);
+    if (!clientHeld || !siteHeld) throw new NotFoundError();
+    if (answer !== null) return answer;
 
     const site = await deps.sites.findSite(uow, actor.scope, job.siteId);
     const own = site !== null && site.clientId === job.clientId ? site : null;
@@ -96,7 +101,7 @@ export async function createJob(
     const about = entityOf(row);
     await uow.audit.append({
       ...about,
-      entryType: JOB_AUDIT_TYPES.jobCreated,
+      entryType: AUDIT_TYPES.jobCreated,
       newValue: {
         status: row.status,
         assignedPmId: row.assignedPmId,
@@ -104,9 +109,9 @@ export async function createJob(
         scheduledEndDate: row.scheduledEndDate,
       },
     });
-    await uow.audit.append({ ...about, entryType: JOB_AUDIT_TYPES.jobCreatedAtSite, newValue: { siteId: row.siteId } });
+    await uow.audit.append({ ...about, entryType: AUDIT_TYPES.jobCreatedAtSite, newValue: { siteId: row.siteId } });
     await uow.events.record({
-      eventType: JOB_EVENT_TYPES.jobCreated,
+      eventType: EVENT_TYPES.jobCreated,
       sourceObjectType: about.sourceObjectType,
       sourceObjectId: row.jobId,
       jobId: row.jobId,
@@ -161,7 +166,7 @@ export async function updateJob(
     await deps.jobs.updateJob(uow, actor.scope, jobId, change);
     await uow.audit.append({
       ...entityOf(job),
-      entryType: JOB_AUDIT_TYPES.jobUpdated,
+      entryType: AUDIT_TYPES.jobUpdated,
       newValue: { changedFields: Object.keys(change) },
     });
     return written(deps, uow, actor, jobId);
@@ -171,7 +176,9 @@ export async function updateJob(
 /** The crew, locked in ascending order (§4.10). Call after the job's lock. */
 async function lockedCrew(deps: OperationalDependencies, uow: UnitOfWork, actor: Actor, jobId: JobId) {
   const workerIds = await crewOf(deps, uow, actor.scope, jobId);
-  for (const workerId of workerIds) await deps.workers.lockWorkerProfile(uow, workerId, "no_key_update");
+  for (const workerId of workerIds) {
+    if (!(await deps.workers.lockWorkerProfile(uow, workerId, "no_key_update"))) throw new NotFoundError();
+  }
   return workerIds;
 }
 
@@ -194,7 +201,7 @@ export async function changeJobDates(
     await deps.jobs.updateJob(uow, actor.scope, jobId, { dates });
     await uow.audit.append({
       ...entityOf(job),
-      entryType: JOB_AUDIT_TYPES.jobScheduleUpdated,
+      entryType: AUDIT_TYPES.jobScheduleUpdated,
       previousValue: { scheduledDate: job.scheduledDate, scheduledEndDate: job.scheduledEndDate },
       newValue: { scheduledDate: dates.start, scheduledEndDate: dates.end, workerIds },
     });
@@ -233,7 +240,7 @@ export async function scheduleJob(
     const job = await lockedJob(deps, uow, actor, jobId);
     const workerIds = await crewOf(deps, uow, actor.scope, jobId);
     if (!planSchedule(actor.role, job.status, workerIds.length).changed) return jobView(deps, uow, job);
-    await moveJob(deps, uow, actor, job, { status: "scheduled" }, JOB_AUDIT_TYPES.jobScheduled, {
+    await moveJob(deps, uow, actor, job, { status: "scheduled" }, AUDIT_TYPES.jobScheduled, {
       scheduledDate: job.scheduledDate,
       scheduledEndDate: job.scheduledEndDate,
       workerIds,
@@ -259,12 +266,12 @@ export async function declarePendingClosure(
     const completedAt = after.completedAt!.toISOString();
     await uow.audit.append({
       ...entityOf(job),
-      entryType: JOB_AUDIT_TYPES.jobPendingClosure,
+      entryType: AUDIT_TYPES.jobPendingClosure,
       previousValue: { status: job.status },
       newValue: { status: after.status, completedAt },
     });
     await uow.events.record({
-      eventType: JOB_EVENT_TYPES.jobPendingClosure,
+      eventType: EVENT_TYPES.jobPendingClosure,
       sourceObjectType: "Job",
       sourceObjectId: jobId,
       jobId,
@@ -295,9 +302,27 @@ export async function reopenJob(
       workerIds,
       named,
     );
-    await moveJob(deps, uow, actor, job, { status: "active" }, JOB_AUDIT_TYPES.jobReopened);
+    await moveJob(deps, uow, actor, job, { status: "active" }, AUDIT_TYPES.jobReopened);
     await recordOverride(uow, job, clashes);
     return written(deps, uow, actor, jobId);
+  });
+}
+
+export async function cancelJob(
+  deps: OperationalDependencies,
+  context: ExecutionContext,
+  id: unknown,
+  input: unknown,
+): Promise<JobView> {
+  const actor = actorWith(context, MANAGERS);
+  const jobId = parseJobId(id);
+  const fields = fieldsOf(cancelJobBody, input ?? {});
+  const reason = fields.reason == null ? null : new CancellationReason(fields.reason);
+  const acknowledgedLosses = parseLossIds(fields.acknowledgedLosses ?? []);
+  return command(deps, context, MANAGERS, async (uow) => {
+    const job = await lockedJob(deps, uow, actor, jobId);
+    const changed = await cancelLockedJob(deps, uow, actor, job, { reason, acknowledgedLosses });
+    return changed ? written(deps, uow, actor, jobId) : jobView(deps, uow, job);
   });
 }
 
@@ -326,7 +351,7 @@ export async function changeJobPm(
     await deps.jobs.updateJob(uow, actor.scope, jobId, { assignedPmId });
     await uow.audit.append({
       ...entityOf(job),
-      entryType: JOB_AUDIT_TYPES.jobPmReassigned,
+      entryType: AUDIT_TYPES.jobPmReassigned,
       previousValue: { assignedPmId: job.assignedPmId },
       newValue: { assignedPmId },
     });

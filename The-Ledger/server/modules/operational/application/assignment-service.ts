@@ -10,7 +10,7 @@ import {
 import { z } from "zod";
 import { isAssignableWorker, parseAssignmentId, planAssignment, planRemoval, type AssignmentId } from "../domain/assignment";
 import type { AssignmentPosition } from "../domain/assignment-repositories";
-import { JOB_AUDIT_TYPES, JOB_EVENT_TYPES } from "../domain/catalogue";
+import { AUDIT_TYPES, EVENT_TYPES } from "../domain/catalogue";
 import { parseUserId } from "../domain/ids";
 import { parseJobId, type JobId } from "../domain/job-ids";
 import type { AssignmentView, AssignmentViews } from "./assignment-view";
@@ -68,14 +68,15 @@ export function createAssignmentUseCases(deps: OperationalDependencies, views: A
       const named = namedPairs(fields.overrideConflicts);
       return command(deps, context, MANAGERS, async (uow) => {
         const job = await lockedJob(deps, uow, actor, jobId);
-        await deps.workers.lockWorkerProfile(uow, workerId, "no_key_update");
+        const profiled = await deps.workers.lockWorkerProfile(uow, workerId, "no_key_update");
         const current = await deps.assignments.findCurrentAssignment(uow, actor.scope, jobId, workerId);
         if (current !== null) {
           return { assignment: await viewOf(uow, actor, jobId, current.assignmentId), created: false };
         }
         const user = await deps.users.getUserContext(uow, workerId);
         if (user === null) throw new NotFoundError();
-        const profile = await deps.workers.findWorkerProfile(uow, actor.scope, workerId);
+        // A profile that was not there to lock counts as none, though it may be readable by now.
+        const profile = profiled ? await deps.workers.findWorkerProfile(uow, actor.scope, workerId) : null;
         planAssignment(actor.role, job.status, {
           alreadyAssigned: false,
           assignable: isAssignableWorker({ hasWorkerProfile: profile !== null, role: user.role, status: user.status }),
@@ -96,11 +97,11 @@ export function createAssignmentUseCases(deps: OperationalDependencies, views: A
         const about = entityOf(job);
         await uow.audit.append({
           ...about,
-          entryType: JOB_AUDIT_TYPES.jobWorkerAssigned,
+          entryType: AUDIT_TYPES.jobWorkerAssigned,
           newValue: { assignmentId, workerId },
         });
         await uow.events.record({
-          eventType: JOB_EVENT_TYPES.workerAssignedToJob,
+          eventType: EVENT_TYPES.workerAssignedToJob,
           sourceObjectType: about.sourceObjectType,
           sourceObjectId: jobId,
           jobId,
@@ -119,7 +120,7 @@ export function createAssignmentUseCases(deps: OperationalDependencies, views: A
         const job = await lockedJob(deps, uow, actor, jobId);
         // Read without a lock for the worker, whose profile is locked before the assignment (§4.10).
         const { workerId } = await assignmentOf(deps, uow, actor, jobId, assignmentId);
-        await deps.workers.lockWorkerProfile(uow, workerId, "no_key_update");
+        if (!(await deps.workers.lockWorkerProfile(uow, workerId, "no_key_update"))) throw new NotFoundError();
         if (!(await deps.assignments.lockAssignment(uow, assignmentId))) throw new NotFoundError();
         const assignment = await assignmentOf(deps, uow, actor, jobId, assignmentId);
         const crew = await deps.assignments.listCrews(uow, actor.scope, [jobId]);
@@ -133,11 +134,11 @@ export function createAssignmentUseCases(deps: OperationalDependencies, views: A
         const about = entityOf(job);
         await uow.audit.append({
           ...about,
-          entryType: JOB_AUDIT_TYPES.jobWorkerRemoved,
+          entryType: AUDIT_TYPES.jobWorkerRemoved,
           newValue: { assignmentId, workerId },
         });
         await uow.events.record({
-          eventType: JOB_EVENT_TYPES.workerRemovedFromJob,
+          eventType: EVENT_TYPES.workerRemovedFromJob,
           sourceObjectType: about.sourceObjectType,
           sourceObjectId: jobId,
           jobId,

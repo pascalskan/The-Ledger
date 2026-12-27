@@ -41,6 +41,8 @@ const REFUSALS: Readonly<Record<RefusalCode, readonly [status: number, message: 
 /** The fields a domain value may be refused for in a request; any other is a fault of ours. */
 const FIELDS: ReadonlySet<string> = new Set([
   "accessNotes",
+  "acknowledgedLosses",
+  "amount",
   "address.city",
   "address.country",
   "address.postcode",
@@ -50,6 +52,7 @@ const FIELDS: ReadonlySet<string> = new Set([
   "billingAddress",
   "classification",
   "clientId",
+  "closureNotes",
   "contactId",
   "description",
   "email",
@@ -59,15 +62,21 @@ const FIELDS: ReadonlySet<string> = new Set([
   "latitude",
   "longitude",
   "name",
+  "normalRateId",
+  "note",
+  "notes",
   "paymentTermsDays",
   "phone",
   "profileLabel",
   "rate",
+  "reason",
+  "requestId",
   "role",
   "scheduledDate",
   "scheduledEndDate",
   "siteId",
   "siteType",
+  "specialRateRowId",
   "status",
   "title",
   "to",
@@ -88,6 +97,17 @@ export function toHttpError(error: unknown): unknown {
   return error;
 }
 
+/** A port's method, refusing as the platform's errors: its caller is another module's (§4.9). */
+export const asPort =
+  <Args extends unknown[], Result>(work: (...args: Args) => Promise<Result>) =>
+  async (...args: Args): Promise<Result> => {
+    try {
+      return await work(...args);
+    } catch (error) {
+      throw toHttpError(error);
+    }
+  };
+
 /** A route's handler, with every refusal mapped. */
 export const handle =
   (work: (req: Request, res: Response) => Promise<void>): RequestHandler =>
@@ -95,6 +115,9 @@ export const handle =
     try {
       await work(req, res);
     } catch (error) {
+      // The limits' refusals say when to try again; the platform sets the header for none of them (§4.6).
+      const wait = error instanceof RefusedError ? error.details?.retryAfterSeconds : undefined;
+      if (typeof wait === "number") res.setHeader("Retry-After", String(wait));
       next(toHttpError(error));
     }
   };

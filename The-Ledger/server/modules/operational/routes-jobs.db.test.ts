@@ -153,3 +153,67 @@ describe("the routes of jobs, the schedule and a worker's jobs", () => {
     }
   });
 });
+
+describe("the routes of cancellation and requests", () => {
+  it("answer the PM and the CEO with their own shapes", async () => {
+    const c = await w.company();
+    const jobId = await w.job(c);
+    await w.assign(c.pm, jobId, c.worker.userId);
+    await w.force(jobId, "scheduled", "active");
+    const rateRequest = { requestId: uuid(), kind: "special", jobId, workerId: c.worker.userId, amount: "8.00" };
+    const made = await call(c.pm, "post", "/rate-requests", rateRequest);
+    expect([made.status, made.body.data?.status]).toEqual([201, "pending"]);
+    expect((await call(c.pm, "post", "/rate-requests", rateRequest)).status).toBe(200);
+    const own = (await call(c.pm, "get", `/rate-requests/${rateRequest.requestId}`)).body.data;
+    expect(own).not.toHaveProperty("current");
+    const current = (await call(c.ceo, "get", `/rate-requests/${rateRequest.requestId}`)).body.data.current;
+    expect(current).toEqual({
+      normalRateId: expect.any(String), normalRate: "7391.17", specialRateRowId: null, specialRate: null,
+    });
+    await call(c.pm, "post", "/rate-requests", { ...rateRequest, requestId: uuid(), kind: "normal" });
+    const page = await call(c.pm, "get", "/rate-requests?status=pending&limit=1");
+    expect(page.body.data).toHaveLength(1);
+    const next = await call(c.pm, "get", `/rate-requests?limit=1&cursor=${page.body.pagination.nextCursor}`);
+    expect([next.status, next.body.data?.length]).toEqual([200, 1]);
+    expect((await call(c.pm, "post", `/rate-requests/${rateRequest.requestId}/approve`, {})).status).toBe(403);
+    expect((await call(c.ceo, "post", "/rate-requests", rateRequest)).status).toBe(403);
+    const approved = await call(c.ceo, "post", `/rate-requests/${rateRequest.requestId}/approve`, {
+      normalRateId: current.normalRateId, specialRateRowId: null,
+    });
+    expect([approved.status, approved.body.data?.status]).toEqual([200, "approved"]);
+
+    const cancellation = { requestId: uuid(), jobId, reason: "Client pulled out" };
+    const base = `/cancellation-requests/${cancellation.requestId}`;
+    expect((await call(c.pm, "post", "/cancellation-requests", cancellation)).status).toBe(201);
+    expect((await call(c.ceo, "get", base)).body.data.current.jobStatus).toBe("active");
+    expect((await call(c.pm, "get", "/cancellation-requests")).body.data).toHaveLength(1);
+    expect((await call(c.pm, "post", `${base}/withdraw`, { note: "x" })).status).toBe(400);
+    expect((await call(c.pm, "post", `${base}/withdraw`, {})).body.data.status).toBe("withdrawn");
+
+    const cancelled = await call(c.ceo, "post", `/jobs/${jobId}/cancel`, { reason: "Over", acknowledgedLosses: [] });
+    expect([cancelled.status, cancelled.body.data?.status]).toEqual([200, "cancelled"]);
+    const bad = await call(c.ceo, "post", `/jobs/${jobId}/cancel`, { acknowledgedLosses: ["x"] });
+    expect(bad.status).toBe(400);
+    const cursor = Buffer.from(
+      JSON.stringify({ requestedAt: "0000-01-01T00:00:00.000000Z", requestId: uuid() }),
+    ).toString("base64url");
+    expect((await call(c.ceo, "get", `/rate-requests?cursor=${cursor}`)).status).toBe(400);
+  });
+
+  it("says when to try again after the limit", async () => {
+    const c = await w.company();
+    const jobId = await w.job(c);
+    await w.assign(c.pm, jobId, c.worker.userId);
+    await w.force(jobId, "scheduled", "active");
+    await h.owner(
+      `INSERT INTO operational.cancellation_requests
+         (company_id, request_id, job_id, reason, requested_by, requested_at, status, decided_by, decided_at)
+       SELECT $1, gen_random_uuid(), $2, 'old', $3, now() - interval '1 hour', 'declined', $4, now()
+         FROM generate_series(1, 50)`,
+      [c.companyId, jobId, c.pm.userId, c.ceo.userId],
+    );
+    const res = await call(c.pm, "post", "/cancellation-requests", { requestId: uuid(), jobId, reason: "Again" });
+    expect([res.status, res.body.error?.code]).toEqual([429, "REQUEST_LIMIT"]);
+    expect(res.headers["retry-after"]).toBe(String(res.body.error.details.retryAfterSeconds));
+  });
+});

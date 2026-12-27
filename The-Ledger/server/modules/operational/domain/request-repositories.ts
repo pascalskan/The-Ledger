@@ -28,6 +28,8 @@ export interface CancellationRequestRepository<Unit> {
   insertRequest(unit: Unit, request: NewCancellationRequest): Promise<boolean>;
   /** False when no row was there to lock: the command then answers `404`. */
   lockRequest(unit: Unit, requestId: RequestId): Promise<boolean>;
+  /** Whether any row of the company has this id, whoever's it is (§4.11). */
+  hasRequestId(unit: Unit, requestId: RequestId): Promise<boolean>;
   findRequest(unit: Unit, scope: Scope, requestId: RequestId): Promise<CancellationRequestRecord | null>;
   /** A PM's lists and reads are of their own requests: the caller sends `requestedBy`. */
   listRequests(
@@ -38,6 +40,8 @@ export interface CancellationRequestRepository<Unit> {
     limit: number,
   ): Promise<CancellationRequestRecord[]>;
   hasPendingRequest(unit: Unit, scope: Scope, requestedBy: UserId, jobId: JobId): Promise<boolean>;
+  /** The database's clock now, later within one unit at every call. */
+  readClock(unit: Unit): Promise<Date>;
   /** `requested_at` of this requester's rows since a moment, for the limit of §4.13. */
   listRequestTimes(unit: Unit, scope: Scope, requestedBy: UserId, since: Date): Promise<Date[]>;
   /** `decided_at` comes from the database clock. */

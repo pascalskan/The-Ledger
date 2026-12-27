@@ -4,6 +4,7 @@ import { ForbiddenError, ValidationError, type ModuleDeps } from "../../../platf
 import { createClient, getClient, listClients, setClientStatus, updateClient } from "../application/client-service";
 import { addContact, removeContact, updateContact } from "../application/contact-service";
 import type { OperationalDependencies } from "../application/context";
+import type { OwnProfileUseCases } from "../application/own-profile-service";
 import { listClientAddresses, listSiteAddresses } from "../application/previous-address-service";
 import type { ProfileUseCases } from "../application/profile-service";
 import {
@@ -26,6 +27,7 @@ export interface OperationalRoutes {
   readonly shared: OperationalDependencies;
   readonly workerRates: WorkerRateUseCases;
   readonly profiles: ProfileUseCases;
+  readonly ownProfile: OwnProfileUseCases;
 }
 
 type Role = "ceo" | "pm" | "worker";
@@ -40,7 +42,7 @@ export function routerFor(deps: ModuleDeps) {
   const router = Router();
   // Express would answer these two by itself.
   router.use((req, _res, next) => next(req.method === "HEAD" || req.method === "OPTIONS" ? "router" : undefined));
-  return { router, managers: allow("ceo", "pm"), ceoOnly: allow("ceo"), workerOnly: allow("worker") };
+  return { router, managers: allow("ceo", "pm"), ceoOnly: allow("ceo"), pmOnly: allow("pm"), workerOnly: allow("worker") };
 }
 
 /** A route that takes nothing refuses anything sent. */
@@ -214,8 +216,12 @@ export function createSiteRouter(deps: ModuleDeps, { shared }: OperationalRoutes
   return router;
 }
 
-export function createWorkerRouter(deps: ModuleDeps, { workerRates, profiles }: OperationalRoutes): Router {
-  const { router, managers, ceoOnly, workerOnly } = routerFor(deps);
+export function createWorkerRouter(
+  deps: ModuleDeps,
+  { workerRates, profiles, ownProfile }: OperationalRoutes,
+  routes = routerFor(deps),
+): Router {
+  const { router, managers, ceoOnly, workerOnly } = routes;
   const context = (req: Request) => deps.contextOf(req);
   /** The Worker shape the signed-in role may be sent. */
   const workerShape = (req: Request) => {
@@ -242,7 +248,7 @@ export function createWorkerRouter(deps: ModuleDeps, { workerRates, profiles }: 
     "/me",
     workerOnly,
     noQuery,
-    handle(async (req, res) => shape.sendOne(res, shape.workerSelf, await profiles.getOwnProfile(context(req)))),
+    handle(async (req, res) => shape.sendOne(res, shape.workerSelf, await ownProfile.getOwnProfile(context(req)))),
   );
   router.get(
     "/assignable",

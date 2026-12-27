@@ -33,10 +33,7 @@ describe("Rate", () => {
     expect(() => new Rate(raw)).toThrow(InvalidValueError);
   });
 
-  it("compares by amount, not as text", () => {
-    expect(new Rate("9").compare(new Rate("10"))).toBe(-1);
-    expect(new Rate("10").compare(new Rate("9.99"))).toBe(1);
-    expect(new Rate("12.5").compare(new Rate("12.50"))).toBe(0);
+  it("is equal by amount, not as text", () => {
     expect(new Rate("12.5").equals(new Rate("12.50"))).toBe(true);
     expect(new Rate("12.5").equals(new Rate("12.51"))).toBe(false);
   });

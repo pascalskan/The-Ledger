@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sentList } from "./inputs";
 
 // The bodies and queries of part 3.2 (§6.1), under the rules at the head of `inputs.ts`.
 
@@ -7,7 +8,7 @@ const optionalText = text.nullish();
 const paging = { limit: z.unknown(), cursor: z.unknown() };
 
 /** What the user was shown of the clashes (§4.5). */
-const overrideConflicts = z.array(z.strictObject({ workerId: text, jobId: text })).optional();
+const overrideConflicts = sentList(z.strictObject({ workerId: text, jobId: text })).optional();
 
 export const createJobBody = z.strictObject({
   jobId: text,
@@ -29,6 +30,7 @@ export const jobDatesBody = z.strictObject({
 export const reopenBody = z.strictObject({ overrideConflicts });
 export const jobPmBody = z.strictObject({ assignedPmId: text });
 export const assignBody = z.strictObject({ workerId: text, overrideConflicts });
+export const cancelJobBody = z.strictObject({ reason: optionalText, acknowledgedLosses: sentList(text).optional() });
 export const specialRateBody = z.strictObject({ rate: text.nullable() });
 
 export const jobListQuery = z.strictObject({

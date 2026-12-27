@@ -129,7 +129,7 @@ function whereIs(path: string): Where {
 const stripExt = (p: string): string => p.replace(/\.(?:[cm]?[tj]sx?)$/, '');
 
 /** Maps a relative or aliased specifier to an app-root-relative path without extension, or undefined for packages. */
-function resolveLocal(importer: string, spec: string): string | undefined {
+export function resolveLocal(importer: string, spec: string): string | undefined {
   let target: string;
   if (spec.startsWith('.')) target = posix.normalize(posix.join(posix.dirname(importer), spec));
   else if (spec.startsWith('@shared/')) target = `shared/${spec.slice('@shared/'.length)}`;
@@ -158,7 +158,7 @@ function isBuiltin(spec: string): boolean {
 
 type ImportKind = 'import' | 'reexport' | 'require' | 'dynamic';
 
-interface ImportRef {
+export interface ImportRef {
   readonly spec: string;
   readonly kind: ImportKind;
   readonly line: number;
@@ -174,7 +174,7 @@ function scriptKind(path: string): ts.ScriptKind {
   return path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
 }
 
-function collectImports(sf: ts.SourceFile): ImportRef[] {
+export function collectImports(sf: ts.SourceFile): ImportRef[] {
   const out: ImportRef[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier)) {

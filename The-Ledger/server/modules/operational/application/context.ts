@@ -10,6 +10,7 @@ import { scopeOf, type ActorRole, type Scope } from "../domain/access-policy";
 import type { AssignmentRepository } from "../domain/assignment-repositories";
 import { parseUserId, type UserId } from "../domain/ids";
 import type { JobRepository } from "../domain/job-repositories";
+import type { CancellationRequestRepository } from "../domain/request-repositories";
 import type {
   ClientRepository,
   PmProfileRepository,
@@ -18,6 +19,7 @@ import type {
   SiteRepository,
   WorkerProfileRepository,
 } from "../domain/repositories";
+import type { PendingSubmissions } from "./ports";
 
 // What every use case of the module shares. The pay rates are not here: their repository is handed
 // only to the files of §4.4.
@@ -41,6 +43,8 @@ export interface OperationalDependencies {
   readonly pmProfiles: PmProfileRepository<UnitOfWork>;
   readonly jobs: JobRepository<UnitOfWork>;
   readonly assignments: AssignmentRepository<UnitOfWork>;
+  readonly cancellationRequests: CancellationRequestRepository<UnitOfWork>;
+  readonly pendingSubmissions: PendingSubmissions;
 }
 
 export interface Actor {

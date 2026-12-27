@@ -47,8 +47,8 @@ export interface UserAuthorityPort {
   /** Null when the unit's company has no such user. No lock, no cache. */
   check(uow: UnitOfWork, userId: string, sessionId: string): Promise<UserAuthority | null>;
   /**
-   * Inside a caller's unit: locks the ACTING user's row, then confirms the user is active and
-   * holds one of `roles`. Otherwise it throws the platform's ForbiddenError, as it does for an
+   * Inside a caller's unit: locks the ACTING user's row, then confirms the user is active,
+   * holds one of `roles` and still holds the role of the unit's context, the request's. Otherwise it throws the platform's ForbiddenError, as it does for an
    * actor that is not a user and for a context with causation.
    */
   lockAndConfirm(uow: UnitOfWork, roles: readonly PlatformRole[]): Promise<void>;

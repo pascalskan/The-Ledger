@@ -324,7 +324,8 @@ export const jobRepository: JobRepository<UnitOfWork> = {
           eq(jobs.assignedPmId, pmId),
           statuses === undefined ? undefined : inArray(jobs.status, [...statuses]),
         ),
-      );
+      )
+      .orderBy(asc(jobs.scheduledDate), asc(jobs.jobId));
     return rows.map((row) => row.jobId as JobId);
   },
 };

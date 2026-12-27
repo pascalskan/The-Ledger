@@ -15,10 +15,9 @@ import { parseUserId, type UserId } from "../domain/ids";
 import { parseClassification, ProfileLabel } from "../domain/worker";
 import { actorWith, CEO_ONLY, command, MANAGERS, type Actor, type OperationalDependencies } from "./context";
 import { classificationBody, fieldsOf, pageQuery, pmLabelBody, workerLabelBody } from "./inputs";
-import { personRefs } from "./people";
 import type { WorkerView, WorkerViews } from "./worker-view";
 
-// UC3-13, 15 and 16, and Q3-05 to 08 and 18: profiles. No rate is read here: a Worker view is made
+// UC3-13, 15 and 16, and Q3-05 to 08: profiles. No rate is read here: a Worker view is made
 // by `worker-view.ts`.
 
 /** For choosing a worker or a project manager. */
@@ -48,7 +47,7 @@ export function createProfileUseCases(deps: OperationalDependencies, views: Work
 
   /** Steps 2 and 3 of §5. */
   async function locked(uow: UnitOfWork, actor: Actor, workerId: UserId) {
-    await deps.workers.lockWorkerProfile(uow, workerId, "no_key_update");
+    if (!(await deps.workers.lockWorkerProfile(uow, workerId, "no_key_update"))) throw new NotFoundError();
     return found(uow, actor, workerId);
   }
 
@@ -122,8 +121,8 @@ export function createProfileUseCases(deps: OperationalDependencies, views: Work
           profileLabel !== null &&
           (await deps.pmProfiles.insertPmProfile(uow, { userId, profileLabel, createdBy: actor.userId }));
         if (!changed) {
-          await deps.pmProfiles.lockPmProfile(uow, userId);
-          const profile = await deps.pmProfiles.findPmProfile(uow, actor.scope, userId);
+          const held = await deps.pmProfiles.lockPmProfile(uow, userId);
+          const profile = held ? await deps.pmProfiles.findPmProfile(uow, actor.scope, userId) : null;
           if (profile === null && profileLabel !== null) throw new Error("The profile that was there cannot be read");
           changed = profile !== null && profile.profileLabel !== (profileLabel?.value ?? null);
           if (changed) await deps.pmProfiles.updatePmProfile(uow, actor.scope, userId, profileLabel);
@@ -136,8 +135,8 @@ export function createProfileUseCases(deps: OperationalDependencies, views: Work
             newValue: { changedFields: ["profileLabel"] },
           });
         }
-        const person = await personRefs(deps.users, uow, [userId]);
-        return { userId, displayName: person(userId).displayName, profileLabel: profileLabel?.value ?? null };
+        const [named] = await deps.users.getDisplayNames(uow, [userId]);
+        return { userId, displayName: named!.displayName, profileLabel: profileLabel?.value ?? null };
       });
     },
 
@@ -200,15 +199,6 @@ export function createProfileUseCases(deps: OperationalDependencies, views: Work
           profileLabel: labels.get(userId) ?? null,
         }));
         return { data, pagination };
-      });
-    },
-
-    /** Q3-18: a worker's own label and nothing else. With no profile there is no label. */
-    async getOwnProfile(context: ExecutionContext): Promise<{ readonly profileLabel: string | null }> {
-      const actor = actorWith(context, ["worker"]);
-      return deps.run(context, async (uow) => {
-        const profile = await deps.workers.findWorkerProfile(uow, actor.scope, actor.userId);
-        return { profileLabel: profile?.profileLabel ?? null };
       });
     },
   };

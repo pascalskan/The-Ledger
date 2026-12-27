@@ -24,7 +24,8 @@ function selectClients(uow: UnitOfWork, scope: Scope) {
       tenantWhere(
         sites,
         uow.context,
-        scope.userId === null ? sql`false` : eq(sites.assignedPmId, scope.userId),
+        // Only a PM's right rests on a site (D-28): for anyone else the condition is false, and nothing is read.
+        scope.role === "pm" && scope.userId !== null ? eq(sites.assignedPmId, scope.userId) : sql`false`,
         ne(sites.status, "archived"),
       ),
     )
@@ -82,11 +83,12 @@ export const clientRepository: ClientRepository<UnitOfWork> = {
   },
 
   async lockClient(uow, clientId, lock) {
-    await uow.tx
+    const locked = await uow.tx
       .select({ clientId: clients.clientId })
       .from(clients)
       .where(tenantWhere(clients, uow.context, eq(clients.clientId, clientId)))
       .for(LOCK_STRENGTH[lock]);
+    return locked.length === 1;
   },
 
   async findClient(uow, scope, clientId) {

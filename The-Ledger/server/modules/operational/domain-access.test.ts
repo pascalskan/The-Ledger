@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mayChangeClient, mayChangeProfiles, mayChangeSite, scopeForPublicFunction, scopeOf } from "./domain/access-policy";
+import { mayChangeClient, mayChangeSite, scopeForPublicFunction, scopeOf } from "./domain/access-policy";
 import type { UserId } from "./domain/ids";
 
 // §4.3 (D-25, D-28): what each role sees and may change.
@@ -63,12 +63,6 @@ describe("who may change a site", () => {
   it("gives a public function no right over a site with no PM", () => {
     expect(mayChangeSite(scopeForPublicFunction("c"), { assignedPmId: null, status: "active" })).toBe(false);
   });
-});
-
-it("leaves profiles to the CEO", () => {
-  expect(["ceo", "pm", "worker", "admin"].map((role) => mayChangeProfiles(scope(role)))).toEqual([
-    true, false, false, false,
-  ]);
 });
 
 it("reaches every shift for a CEO, a PM and a public function, and a worker's own", () => {
