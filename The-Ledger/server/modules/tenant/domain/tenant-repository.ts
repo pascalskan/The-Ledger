@@ -45,6 +45,8 @@ export interface TenantRepository<Unit> {
 
   readConfiguration(unit: Unit): Promise<{ company: Company; configuration: Configuration } | null>;
   readStatus(unit: Unit): Promise<CompanyStatus | null>;
+  /** The status and lifecycle version from one row. */
+  readStatusAndVersion(unit: Unit): Promise<{ status: CompanyStatus; lifecycleVersion: number } | null>;
   /** One statement, reading only what ledger_worker may read. */
   readTenantInfo(unit: Unit): Promise<TenantInfo | null>;
   readSummary(unit: Unit): Promise<{ company: Company; planCode: string } | null>;

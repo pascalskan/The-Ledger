@@ -6,6 +6,7 @@ import { createTenantAdmin } from "../modules/tenant/admin";
 import { tenantModule, updateTenantConfiguration } from "../modules/tenant/index";
 import { openScriptRuntime, type ScriptRuntime } from "../platform/system/index";
 import {
+  bind,
   createApiApp,
   createExecutionContext,
   createLogger,
@@ -16,9 +17,11 @@ import {
   signPlatformToken,
   signPortalToken,
   toCompanyId,
+  userAuthorityPort,
   type AuthKeys,
   type TestPools,
   type UnitOfWork,
+  type UserAuthorityPort,
 } from "../platform/testing/index";
 
 // The configuration API (Phase 1 spec §6, §9: G1-18, G1-25, G1-40 to G1-45) over HTTP, on the
@@ -32,6 +35,18 @@ const logged: string[] = [];
 const logger = createLogger({ service: "api", level: "debug", destination: { write: (line) => void logged.push(line) } });
 const admin = createTenantAdmin({ logger: createLogger({ service: "script", level: "fatal" }) });
 
+// The user check the platform will make. A stub cannot see the token, so each role has one session id.
+const SESSION_IDS = { ceo: randomUUID(), pm: randomUUID(), worker: randomUUID() };
+const authority: UserAuthorityPort = {
+  check: async (_uow, _userId, sessionId) => {
+    const role = (["ceo", "pm", "worker"] as const).find((name) => SESSION_IDS[name] === sessionId);
+    return role === undefined
+      ? null
+      : { status: "active", role, session: { live: true, tenantLifecycleVersion: Number.MAX_SAFE_INTEGER } };
+  },
+  lockAndConfirm: async () => {},
+};
+
 beforeAll(async () => {
   pools = createTestPools();
   const url = readTestDatabaseInputs().appTestUrl;
@@ -43,12 +58,15 @@ beforeAll(async () => {
       JWT_PRIVATE_KEY: pair.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
       JWT_PUBLIC_KEY: pair.publicKey.export({ type: "spki", format: "pem" }).toString(),
       PORTAL_JWT_SECRET: randomBytes(48).toString("base64"),
+      APP_ORIGIN: "http://localhost:5000",
+      TWO_FACTOR_KEYS: `test:${randomBytes(32).toString("base64")}`,
     },
     { appDir: os.tmpdir() },
   );
   if (config.mode !== "full") throw new Error("the API tests need full mode");
   keys = await importAuthKeys(config);
-  app = createApiApp({ config, logger, db: pools.app, auth: keys, modules: [tenantModule] });
+  const identity = { name: "probe", providesPorts: [bind(userAuthorityPort, () => authority)] };
+  app = createApiApp({ config, logger, db: pools.app, auth: keys, modules: [tenantModule, identity] });
   runtime = await openScriptRuntime(
     [tenantModule],
     { NODE_ENV: "test", LEDGER_APP_DATABASE_URL: url },
@@ -107,7 +125,10 @@ const snapshot = async (id: string) => ({
 
 const userId = randomUUID();
 const token = (companyId: string, role: "ceo" | "pm" | "worker" = "ceo", sub = userId) =>
-  signPlatformToken({ sub, company_id: companyId, role, email: "someone@example.test" }, keys.platform);
+  signPlatformToken(
+    { sub, company_id: companyId, role, email: "someone@example.test", sid: SESSION_IDS[role] },
+    keys.platform,
+  );
 const portalToken = (companyId: string) =>
   signPortalToken({ sub: randomUUID(), company_id: companyId, client_id: randomUUID(), role: "client" }, keys.portal);
 
@@ -135,6 +156,9 @@ async function statementsDuring(work: () => Promise<unknown>): Promise<string[]>
     spy.mockRestore();
   }
 }
+
+/** Whether a statement reaches the tenant schema, as Drizzle quotes it or written by hand. */
+const namesTenantSchema = (text: string) => /"tenant"\.|\btenant\./.test(text);
 
 const NOTHING = { body: ["Send at least one field to change, as JSON."] };
 const NOT_ALLOWED = { body: ["The request contains a field that is not allowed."] };
@@ -206,7 +230,7 @@ describe("G1-42 and G1-43: only the CEO, decided before the body is looked at", 
     { legalName: "a".repeat(201) },
   ];
 
-  it.each(["pm", "worker"] as const)("answers a %s 403 to anything, without opening a unit", async (role) => {
+  it.each(["pm", "worker"] as const)("answers a %s 403 to anything, without reaching the tenant schema", async (role) => {
     const id = await company();
     const before = await snapshot(id);
     // The token's own status lookup is made and remembered first.
@@ -222,8 +246,19 @@ describe("G1-42 and G1-43: only the CEO, decided before the body is looked at", 
         expect(response.body.error).toMatchObject({ code: "FORBIDDEN", details: {} });
       }
     });
-    expect(sent).toEqual([]);
+    expect(sent.filter(namesTenantSchema)).toEqual([]);
     expect(await snapshot(id)).toEqual(before);
+  });
+
+  it("would see a request that does reach the tenant schema", async () => {
+    const id = await company();
+    // The status lookup is made and remembered first, so only the request's own statements remain.
+    await get(id);
+    const bearer = await token(id);
+    const sent = await statementsDuring(async () => {
+      expect((await call("get", bearer)).status).toBe(200);
+    });
+    expect(sent.filter(namesTenantSchema)).not.toEqual([]);
   });
 
   it("answers the CEO 400 to the invalid ones", async () => {

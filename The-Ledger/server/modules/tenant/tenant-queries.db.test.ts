@@ -10,6 +10,7 @@ import {
   type TestPools,
   type UnitOfWork,
   type UnitOfWorkRunner,
+  userAuthorityPort,
 } from "../../platform/testing/index";
 import type { CompanyStatus } from "./domain/company-status";
 import { TenantNotActiveError, TenantNotFoundError } from "./domain/errors";
@@ -192,7 +193,9 @@ describe("what a unit remembers", () => {
           providesPorts: [
             bind(tenantStatusPort, () => ({
               getStatus: async (uow: UnitOfWork) => (await getTenantContext((view = uow))).status,
+              getStatusAndVersion: async (uow: UnitOfWork) => getTenantContext(uow),
             })),
+            bind(userAuthorityPort, () => ({ check: async () => null, lockAndConfirm: async () => {} })),
           ],
         },
       ],

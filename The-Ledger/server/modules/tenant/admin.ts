@@ -21,7 +21,13 @@ import { tenantRepository } from "./infrastructure/tenant-repository";
 // The platform administrator's side of the module (Phase 1 spec §4.5). Imported only by
 // server/scripts/tenant.ts and test files, and never re-exported by index.ts (INV-11).
 
-export function createTenantAdmin({ logger }: { readonly logger: Logger }) {
+export function createTenantAdmin({
+  logger,
+}: {
+  readonly logger: Logger;
+  /** Accepted now, read from the commit that limits an instance to one company (Phase 1 §5.3). */
+  readonly allowSecondCompany?: boolean;
+}) {
   const dependencies = { logger, repository: tenantRepository };
   return {
     provisionTenant: (uow: UnitOfWork, input: ProvisionTenantInput): Promise<ProvisionTenantResult> =>
