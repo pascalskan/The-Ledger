@@ -463,7 +463,7 @@ These rules are absolute. No implementation decision, configuration, automation 
 | Role | Jobs | Sites | Workers | Submissions (Submit) | Submissions (Approve) | Financial Records | Corrections | Classification | Portal Provision |
 |---|---|---|---|---|---|---|---|---|---|
 | CEO | Full | Full | Full | No | All | Full | Approve | Set/Change | Yes |
-| PM | Sees all; changes own | Sees all; changes assigned | Sees all, without pay rate or classification | No | Own jobs (within limits) | Own jobs | Request only | No | No |
+| PM | Sees all; changes own | Sees all; changes assigned | Sees all, without pay rates | No | Own jobs (within limits) | Own jobs | Request only | View only | No |
 | Worker | Assigned (limited) | Address + access notes only | No | Yes (own) | No | No | No | No | No |
 | Client (portal) | Own sites' jobs | Own sites (portal) | Crew names/roles only | Requests only | No | Invoice/summary only | No | No | No |
 
