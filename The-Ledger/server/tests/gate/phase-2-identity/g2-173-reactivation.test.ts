@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import * as identity from '../../../modules/identity/index.ts';
 import { bind, type ModuleRegistration, type PortToken } from '../../../platform/testing/index.ts';
 import { createHarness, type Harness, type TestWorker } from '../../support/harness.ts';
+import { bounded } from '../../support/latch.ts';
 import { drainOutbox } from '../../support/outbox-helpers.ts';
 import { asRole } from '../../support/phase1/db-outcome.ts';
 import { seededRuns, waitForLockWaiters, holdRowLock } from '../../support/phase1/race.ts';
@@ -220,27 +221,98 @@ describe('reactivation', () => {
     gate.clock.advanceSteps();
   });
 
-  // The other side answers in places without a lock (an archived target needs no write), so no order can be held.
-  const AGAINST: Array<[string, (actor: Ceo, user: SeededUser) => Test, number[]]> = [
-    ['an archive', (actor, user) => post(actor, `/users/${user.userId}/deactivate`), [200]],
-    ['a change of role', (actor, user) => post(actor, `/users/${user.userId}/role`, { role: 'worker', ...again(gate) }), [200, 409]],
-    ['a sign-in', (_actor, user) => gate.login(user.email), [401]],
+  // Against an archived target the other side answers from a read that takes no lock (nothing to write), so it cannot
+  // queue behind the reactivation. It is run while the reactivation is held, and again after it has committed.
+  interface Other {
+    send(actor: Ceo, user: SeededUser): Test;
+    /** Its answer to the archived account, and to the reactivated one; and what the second leaves. */
+    early: number;
+    late: number;
+    leaves: { status: string; role: string };
+  }
+  const AGAINST: Array<[string, Other]> = [
+    ['an archive', { send: (actor, user) => post(actor, `/users/${user.userId}/deactivate`), early: 200, late: 200, leaves: { status: 'deactivated', role: 'pm' } }],
+    ['a change of role', {
+      send: (actor, user) => post(actor, `/users/${user.userId}/role`, { role: 'worker', ...again(gate) }), early: 409, late: 200,
+      leaves: { status: 'invited', role: 'worker' },
+    }],
+    ['a sign-in', { send: (_actor, user) => gate.login(user.email), early: 401, late: 401, leaves: { status: 'invited', role: 'pm' } }],
   ];
+  const stateOf = async (userId: string) => {
+    const { status, role } = await userRow(h, userId);
+    return { status, role };
+  };
 
-  it.each(AGAINST)('G2-177: a reactivation against %s, 20 seeded interleavings: one outcome each, no deadlock', async (_name, other, allowed) => {
+  it.each(AGAINST)('G2-177: %s while the reactivation is held answers for the archived account and changes nothing', async (_name, other) => {
+    const one = await aCeo(h);
+    const two = await aCeo(h, one.companyId);
+    const user = await colleague(one, 'pm');
+    const lock = await holdRowLock(h, LOCK_GUARD, [one.companyId]);
+    let back: ReturnType<typeof start>;
+    let rest: Response;
+    try {
+      back = start(reactivation(one, user));
+      await waitForLockWaiters(h, 1);
+      rest = await start(other.send(two, user));
+    } finally {
+      await lock.release();
+    }
+    expect([(await back).status, rest.status]).toEqual([200, other.early]);
+    expect(await stateOf(user.userId)).toEqual({ status: 'invited', role: 'pm' });
+    gate.clock.advanceSteps();
+  });
+
+  it.each(AGAINST)('G2-177: %s after the reactivation has committed acts on the invited account', async (_name, other) => {
+    const one = await aCeo(h);
+    const two = await aCeo(h, one.companyId);
+    const user = await colleague(one, 'pm');
+    expect((await reactivation(one, user)).status).toBe(200);
+    expect((await other.send(two, user)).status).toBe(other.late);
+    expect(await stateOf(user.userId)).toEqual(other.leaves);
+    gate.clock.advanceSteps();
+  });
+
+  it('G2-177: a sign-in that read the archived account, the reactivation committing before it answers: 401 and no challenge', async () => {
+    const actor = await aCeo(h);
+    const user = await colleague(actor, 'pm');
+    const latch = gate.engine.hold();
+    const signIn = start(gate.login(user.email));
+    try {
+      await bounded(latch.reached);
+      gate.engine.clear(); // later jobs pass; the sign-in stays held
+      expect((await reactivation(actor, user)).status).toBe(200);
+    } finally {
+      latch.release();
+    }
+    expectError(await signIn, 'INVALID_CREDENTIALS');
+    expect((await h.ownerQuery('SELECT 1 FROM identity.sign_in_challenges WHERE user_id = $1', [user.userId])).rowCount).toBe(0);
+    expect(await stateOf(user.userId)).toEqual({ status: 'invited', role: 'pm' });
+    gate.clock.advanceSteps();
+  });
+
+  it.each(AGAINST)('G2-177: a reactivation against %s, 20 seeded interleavings: one outcome each, no deadlock', async (name, other) => {
     await seededRuns('G2-177', 20, async (prng) => {
       const one = await aCeo(h);
       const two = await aCeo(h, one.companyId);
       const user = await colleague(one, 'pm');
       const swapped = prng.next() < 0.5;
-      const sends = [() => reactivation(one, user), () => other(two, user)];
+      const sends = [() => reactivation(one, user), () => other.send(two, user)];
       if (swapped) sends.reverse();
       const answers = await Promise.all(sends.map((send) => start(send())));
       const [back, rest] = swapped ? [answers[1]!, answers[0]!] : [answers[0]!, answers[1]!];
       expect(back.status).toBe(200);
-      expect(allowed).toContain(rest.status);
-      const row = await userRow(h, user.userId);
-      expect(['invited', 'deactivated']).toContain(row.status);
+      expect([other.early, other.late]).toContain(rest.status);
+      const state = await stateOf(user.userId);
+      const done = (await auditOf(h, one.companyId)).map((e) => e.entry_type);
+      if (name === 'an archive') {
+        // both answers are 200: the entries say whether the archive found the account archived or invited
+        expect(state).toEqual({ status: done.includes('user_deactivated') ? 'deactivated' : 'invited', role: 'pm' });
+        if (done.includes('user_deactivated')) expect(done.indexOf('user_reactivated')).toBeLessThan(done.indexOf('user_deactivated'));
+      } else if (name === 'a change of role') {
+        expect(state).toEqual({ status: 'invited', role: rest.status === 200 ? 'worker' : 'pm' });
+      } else {
+        expect(state).toEqual(other.leaves);
+      }
       gate.clock.advanceSteps();
     });
   }, 120_000);

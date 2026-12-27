@@ -6,7 +6,7 @@ import { drainOutbox } from '../../support/outbox-helpers.ts';
 import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { expectError, gateApp, start, type Gate } from '../../support/phase2/http.ts';
 import { identityWorker } from '../../support/phase2/identity-app.ts';
-import { authenticatorRow, LOCK_USER, newUser, seedLinkToken, sessionsOf } from '../../support/phase2/seed.ts';
+import { authenticatorRow, holdThenCommit, LOCK_USER, newUser, seedLinkToken, sessionsOf } from '../../support/phase2/seed.ts';
 import { base32Decode } from '../../support/phase2/totp.ts';
 import { deliver, userRow } from '../../support/phase2/users-api.ts';
 import { FIXTURE_PASSWORD, type SeededUser } from '../../support/users.ts';
@@ -115,6 +115,47 @@ describe('link races', () => {
     }
     expect((await first).status).toBe(200);
     expectError(await second, 'INVALID_LINK');
+    expect((await authenticatorRow(h, user.userId))!.confirmed).toBe(false);
+    expect(await sessionsOf(h, user.userId)).toEqual([]);
+  });
+
+  // 5.4: what was read before the lock is read again. The owner archives the account and nothing else: the route would
+  // also end the link, and hide a status that is not read again.
+  const ARCHIVE = "UPDATE identity.users SET status = 'deactivated', deactivated_at = clock_timestamp() WHERE user_id = $1";
+
+  it.each(['worker', 'pm'] as const)('G2-193: a %s archived between the read and the lock of set-password is INVALID_LINK and keeps the hash', async (role) => {
+    const user = await newUser(h, role, { authenticator: false });
+    const token = await seedLinkToken(h, user, { purpose: 'reset' });
+    const before = (await userRow(h, user.userId)).password_hash;
+    const latch = gate.engine.hold();
+    const answer = start(setPassword(token));
+    try {
+      await bounded(latch.reached);
+      await h.ownerQuery(ARCHIVE, [user.userId]);
+    } finally {
+      latch.release();
+    }
+    expectError(await answer, 'INVALID_LINK');
+    expect((await userRow(h, user.userId)).password_hash).toBe(before);
+    expect(await sessionsOf(h, user.userId)).toEqual([]);
+  });
+
+  it('G2-193: a set-up confirm whose user is archived while it waits confirms nothing', async () => {
+    const user = await unset();
+    const setupToken = await seedLinkToken(h, user);
+    const begun = await setup(setupToken, FIXTURE_PASSWORD);
+    expect(begun.status).toBe(200);
+    const secret = base32Decode(begun.body.data.secret as string);
+    const lock = await holdThenCommit(h, LOCK_USER, [user.userId]);
+    let answer: ReturnType<typeof start>;
+    try {
+      answer = start(gate.post('/two-factor/setup/confirm', { setupToken, password: FIXTURE_PASSWORD, code: gate.code(secret) }));
+      await waitForLockWaiters(h, 1);
+      await lock.commit([ARCHIVE, [user.userId]]);
+    } finally {
+      await lock.release();
+    }
+    expectError(await answer, 'INVALID_LINK');
     expect((await authenticatorRow(h, user.userId))!.confirmed).toBe(false);
     expect(await sessionsOf(h, user.userId)).toEqual([]);
   });

@@ -85,15 +85,18 @@ describe('races', () => {
     noDeadlock(refresh, revoke);
     expect(revoke.status).toBeLessThan(300);
     expect(await liveSessions(h, setup.user.userId)).toEqual([]);
-    expect(await usable(setup.session.refreshToken)).toBe(false);
+    // the successor first: replaying the rotated cookie could itself end a session that had survived
     if (refresh.status === 200) expect(await usable(sessionOf(refresh).cookie)).toBe(false);
     else expectError(refresh, 'UNAUTHENTICATED');
+    expect(await usable(setup.session.refreshToken)).toBe(false);
     await setup.after();
   };
 
   it.each(REVOCATIONS)('%s: refresh first, then %s', async (_id, _name, make) => {
     const setup = await make();
     const [refresh, revoke] = await queued(h, LOCK_USER, setup.user.userId, () => gate.refresh(setup.session.refreshToken), setup.revoke);
+    // the refresh committed first, so there is a successor whose death the next lines prove
+    expect(refresh.status).toBe(200);
     await settled(setup, refresh, revoke);
   });
 
@@ -151,6 +154,33 @@ describe('races', () => {
     expect([step.status, revoke.status < 300]).toEqual([200, true]);
     expect(await liveSessions(h, race.user.userId)).toEqual([]);
     gate.clock.advanceSteps();
+
+    const late = await make();
+    const waiting = await seedChallenge(h, late.user);
+    const [revoked, refused] = await queued(
+      h, LOCK_USER, late.user.userId, late.revoke, () => gate.post('/login/code', { challenge: waiting.token, code: gate.code() }),
+    );
+    expect(revoked.status).toBeLessThan(300);
+    expectError(refused, 'INVALID_CHALLENGE');
+    expect(await liveSessions(h, late.user.userId)).toEqual([]);
+    gate.clock.advanceSteps();
+  });
+
+  it('G2-135: the account archived while a right sign-in waits on the user: 401, no session and no challenge', async () => {
+    const pm = await newUser(h, 'pm');
+    const lock = await holdThenCommit(h, LOCK_USER, [pm.userId]);
+    let answer;
+    try {
+      answer = start(gate.login(pm.email));
+      await waitForLockWaiters(h, 1);
+      // as the owner: the route would also remove the password, and hide a status that is not read again
+      await lock.commit(["UPDATE identity.users SET status = 'deactivated', deactivated_at = clock_timestamp() WHERE user_id = $1", [pm.userId]]);
+    } finally {
+      await lock.release();
+    }
+    expectError(await answer, 'INVALID_CREDENTIALS');
+    expect(await challengesOf(h, pm.userId)).toEqual([]);
+    expect(await liveSessions(h, pm.userId)).toEqual([]);
   });
 
   it.each(['the lower id first', 'the higher id first'])('G2-136: two CEOs revoke each other at the same moment, %s: both succeed', async (order) => {
@@ -211,14 +241,19 @@ describe('races', () => {
     expectError(await gate.post('/login/code', { challenge: early.token, code: gate.code() }), 'INVALID_CHALLENGE');
   });
 
-  it('G2-142: the second step first, then the role change: its session is revoked', async () => {
+  it.each(['the role change first', 'the second step first'])('G2-142: the second step against a role change, %s, both held', async (order) => {
     const actor = await aCeo(h);
-    const pm = await newUser(h, 'pm', { companyId: actor.user.companyId });
-    await gate.signIn(pm);
-    const res = await gate.post(`/users/${pm.userId}/role`, { role: 'worker', currentPassword: P, code: gate.code() }, { token: actor.token });
-    expect(res.status).toBe(200);
-    gate.clock.advanceSteps();
+    const pm = await newUser(h, 'pm', { companyId: actor.companyId });
+    const early = await seedChallenge(h, pm);
+    const step: Act = () => gate.post('/login/code', { challenge: early.token, code: gate.code() });
+    const change: Act = () => gate.post(`/users/${pm.userId}/role`, { role: 'worker', currentPassword: P, code: gate.code() }, { token: actor.token });
+    const [a, b] = await queued(h, LOCK_USER, pm.userId, ...(order === 'the role change first' ? [change, step] : [step, change]) as [Act, Act]);
+    const [stepped, changed] = order === 'the role change first' ? [b, a] : [a, b];
+    expect(changed.status).toBe(200);
+    if (order === 'the role change first') expectError(stepped, 'INVALID_CHALLENGE');
+    else expect(stepped.status).toBe(200);
     expect(await liveSessions(h, pm.userId)).toEqual([]);
+    gate.clock.advanceSteps();
   });
 
   it("G2-143: a user's own refreshes cannot hold off their deactivation", async () => {

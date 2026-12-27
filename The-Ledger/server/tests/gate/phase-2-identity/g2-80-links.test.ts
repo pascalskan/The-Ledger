@@ -7,7 +7,7 @@ import type { Response } from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createHarness, type Harness, type TestWorker } from '../../support/harness.ts';
 import { TEST_APP_ORIGIN } from '../../support/keys.ts';
-import { bounded } from '../../support/latch.ts';
+import { bounded, pollUntil } from '../../support/latch.ts';
 import { drainOutbox, waitUntilDue } from '../../support/outbox-helpers.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { lifecycle } from '../../support/phase1/tenant-script.ts';
@@ -345,7 +345,16 @@ describe('links', () => {
   it('G2-90: two uses of one link at once: one 204 and one INVALID_LINK', async () => {
     const user = await newUser(h, 'worker');
     const token = await seedLinkToken(h, user, { purpose: 'reset' });
-    const answers = await Promise.all([start(setPassword(token)), start(setPassword(token))]);
+    // Both are held at the hashing, so both have found the link unused before either writes.
+    const latch = gate.engine.hold();
+    const sent = [start(setPassword(token)), start(setPassword(token))];
+    try {
+      await pollUntil(async () => latch.waiterCount === 2, { label: 'both uses at the password engine' });
+    } finally {
+      latch.release();
+    }
+    const answers = await Promise.all(sent);
+    gate.engine.clear();
     expect(answers.map((r) => r.status).sort()).toEqual([204, 400]);
     expectError(answers.find((r) => r.status === 400)!, 'INVALID_LINK');
   });

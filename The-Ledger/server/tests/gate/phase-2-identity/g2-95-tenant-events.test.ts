@@ -138,38 +138,35 @@ describe('tenant events', () => {
   it.each(['the subscriber first', 'the refresh first'])('G2-134: refresh and the tenant subscriber, %s: no token is usable afterwards', async (order) => {
     const user = await newUser(h, 'pm');
     const session = await signInAs(h, user);
-    await lifecycle('suspend', user.companyId);
+    // In the second order the refresh is sent while the company is active, so it passes every status check before its lock.
+    if (order === 'the subscriber first') await lifecycle('suspend', user.companyId);
     const lock = await holdRowLock(h, LOCK_SESSION, [session.sessionId]);
-    const sent: Array<Promise<unknown>> = [];
+    let run: Promise<unknown> | undefined;
     let refreshed: ReturnType<typeof start> | undefined;
     try {
-      const subscribe = () => sent.push(worker.worker.runOnce());
-      const refresh = () => {
-        refreshed = start(gate.refresh(session.refreshToken));
-        sent.push(refreshed);
-      };
       if (order === 'the subscriber first') {
-        subscribe();
+        run = worker.worker.runOnce();
         await waitForLockWaiters(h, 1);
-        refresh();
+        refreshed = start(gate.refresh(session.refreshToken));
       } else {
-        refresh();
-        // a suspended tenant may be refused before the session is touched, and then only the subscriber queues
-        const queued = waitForLockWaiters(h, 1).then(() => 2, () => 1);
-        const waiters = await Promise.race([queued, refreshed!.then(() => 1)]);
-        subscribe();
-        await waitForLockWaiters(h, waiters);
+        refreshed = start(gate.refresh(session.refreshToken));
+        await waitForLockWaiters(h, 1);
+        await lifecycle('suspend', user.companyId);
+        run = worker.worker.runOnce();
+        await waitForLockWaiters(h, 2);
       }
     } finally {
       await lock.release();
     }
-    await Promise.all(sent);
+    const answer = await refreshed!;
+    await run;
     await deliver(h, worker, user.companyId);
 
-    const answer = await refreshed!;
-    const tokens = [session.refreshToken, refreshCookie(answer)?.value].filter((t): t is string => t !== undefined && t !== '');
+    // the company was suspended before the refresh read it under its lock: nothing was rotated
+    expect([401, 403]).toContain(answer.status);
+    expect(refreshCookie(answer)?.value || undefined).toBeUndefined();
     expect(await liveSessions(h, user.userId)).toEqual([]);
     await lifecycle('reactivate', user.companyId);
-    for (const token of tokens) expect((await gate.refresh(token)).status).not.toBe(200);
+    expect((await gate.refresh(session.refreshToken)).status).not.toBe(200);
   });
 });

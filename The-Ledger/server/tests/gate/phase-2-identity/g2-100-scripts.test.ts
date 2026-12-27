@@ -17,7 +17,7 @@ import { defaultAppRoot } from '../../support/boundary-scanner.ts';
 import { drainOutbox } from '../../support/outbox-helpers.ts';
 import { createHarness, type Harness, type TestWorker } from '../../support/harness.ts';
 import { createLogCapture } from '../../support/log-capture.ts';
-import { PROCESS_TEST_TIMEOUT_MS } from '../../support/latch.ts';
+import { PROCESS_START_BOUND_MS, PROCESS_TEST_TIMEOUT_MS } from '../../support/latch.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { spawnCli } from '../../support/phase1/spawn-cli.ts';
@@ -28,6 +28,7 @@ import { identityWorker } from '../../support/phase2/identity-app.ts';
 import {
   addressLines, ceoLines, identity, identityArgs, ok, outcomeLines, person, refused, resultOf, scriptEnv, tenant, OPERATOR, type ScriptRun,
 } from '../../support/phase2/identity-script.ts';
+import { LOCK_GUARD } from '../../support/phase2/races.ts';
 import { auditOf, entriesOf, eventsOf, liveSessions, newUser, seedLinkToken, writesNothing } from '../../support/phase2/seed.ts';
 import { addressHash, attemptRow, setAttemptRow } from '../../support/phase2/state.ts';
 import { aCeo, again, deliver, userRow } from '../../support/phase2/users-api.ts';
@@ -298,13 +299,24 @@ describe('the operator scripts', () => {
 
   it('G2-105: create-first-ceo twice at once: one CEO, one CEO_EXISTS', async () => {
     const companyId = await company();
-    const runs = await Promise.all([person(), person()].map((who) => spawnCli({
-      script: IDENTITY_SCRIPT, args: identityArgs('create-first-ceo', { company: companyId }), env: scriptEnv(),
-      capture: createLogCapture(), input: `${ceoLines(who).join('\n')}\n`,
-    })));
-    expect(runs.map((r) => r.code).sort()).toEqual([0, 3]);
-    const lost = runs.find((r) => r.code === 3)!;
-    refused({ code: 3, stdout: lost.stdout, stderr: lost.stderr, secretHits: lost.secretHits }, 'CEO_EXISTS');
+    // Both are seen waiting on the guard before either may count the CEOs. UC2-15 makes the row only if it is missing.
+    await h.ownerQuery('INSERT INTO identity.company_guards (company_id) VALUES ($1) ON CONFLICT DO NOTHING', [companyId]);
+    const lock = await holdRowLock(h, LOCK_GUARD, [companyId]);
+    const args = identityArgs('create-first-ceo', { company: companyId });
+    let first: ReturnType<typeof spawnCli> | undefined;
+    let second: Promise<ScriptRun> | undefined;
+    try {
+      first = spawnCli({ script: IDENTITY_SCRIPT, args, env: scriptEnv(), capture: createLogCapture(), input: `${ceoLines(person()).join('\n')}\n` });
+      await waitForLockWaiters(h, 1, { timeoutMs: PROCESS_START_BOUND_MS });
+      // in this process, so that it arrives well within the first one's lock timeout
+      second = identity(args, ceoLines(person()));
+      await waitForLockWaiters(h, 2);
+    } finally {
+      await lock.release();
+    }
+    const [a, b] = await Promise.all([first, second]);
+    expect([a!.code, b!.code]).toEqual([0, 3]);
+    refused(b!, 'CEO_EXISTS');
     expect((await h.ownerQuery('SELECT count(*)::int AS n FROM identity.users WHERE company_id = $1', [companyId])).rows[0]).toEqual({ n: 1 });
   }, PROCESS_TEST_TIMEOUT_MS);
 
