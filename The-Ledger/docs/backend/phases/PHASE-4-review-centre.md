@@ -1020,22 +1020,26 @@ Archiving stops the person signing in and nothing else. Here:
 
 ### 4.17 Platform amendment: a port implementation may use ports
 
-The built platform refuses `deps.ports.get` while implementations are created and after start-up (Phase 0 §4.8 wiring step 2, §4.9). A late acceptance needs the `shiftEnded` implementation to call `lockAndConfirm` and `approvalEffects`. This **amends Phase 0** (own; the PM's ruling): §4.8's wiring steps 2 to 4, §4.9, and the line of PS-16 that the worker cannot obtain a `humanOnly` port at all (an implementation there may now hold one that nothing can call). Job P2, before M3c.
+The built platform refuses `deps.ports.get` while implementations are created (Phase 0 PS-16). A late acceptance needs the `shiftEnded` implementation to call `lockAndConfirm` and `approvalEffects`. This **amends Phase 0** (own; the PM's ruling). Job P2, before M3c.
 
 `bind(token, create, { uses?: PortToken[] })`.
 
 | Rule | |
 |---|---|
-| In `create(deps)` | `deps.ports.get` and `find` answer for a token in this binding's `uses` with a forwarding handle; any other token is refused as today, and every token once `create` has returned, so nothing resolves lazily. Each binding gets its own `deps.ports`; the module's router and subscriber factories keep theirs |
+| Order | Implementations are created targets first, as `uses` gives it. Start-up refuses a cycle, a port using itself included, and names the ports |
+| In `create(deps)` | `deps.ports.get` and `find` return, for a token in this binding's `uses`, the target's wrapped implementation itself (human check, roles, adoption, and for `userAuthority` its guard). Any other token is refused as today, and every token once `create` has returned. Each binding gets its own `deps.ports` |
 | Declared twice | A token in `uses` must also be in the module's `requiresPorts` or `optionalPorts`, else start-up refuses. `find` gives `undefined` where nothing provides it |
-| The handle | Works only once start-up has finished; before that it throws. Each call goes through the target's own wrapper (`wrapPortImplementation`, and for `userAuthority` its guard): human check, roles, adoption of the unit for the implementing module. It returns the target's own promise |
-| Cycles | Start-up refuses a cycle in the graph of `uses`, a port using itself included, and names the ports. A missing required port is refused as today |
-| Order | Implementations are created targets first, which the absence of cycles allows. So a handle's methods are known when it is made, and no `Proxy` is needed |
-| Human-only ports | A binding whose own token is not `humanOnly` may not use a `humanOnly` one: refused at start-up in **both** processes |
-| Worker | As today for subscribers. Implementations are created there too, so a `humanOnly` binding may use a `humanOnly` port: nothing in the worker can call it |
+| Human-only ports | A binding whose own token is not `humanOnly` may not use a `humanOnly` one: refused at start-up in **both** processes. In the worker a `humanOnly` binding may, and nothing there can call it; subscribers are refused as today |
 | Script runtime | Unchanged: it creates no implementation |
 
-**Tests of the job** (`build-registries.test.ts`, `ports.db.test.ts`): a handle called inside `create` is refused; an undeclared token, a token in `uses` but in neither list, and a non-`humanOnly` binding using a `humanOnly` port (in the API and the worker), a two-port and a self cycle are refused at start-up by name; a chain of three probe ports in one unit writes audit entries checked against each implementing module's catalogue, with the actor unchanged; an error in the deepest rolls back everything; a human refusal there poisons the unit even when the middle one catches it; both process kinds start.
+**Tests of the job** (`build-registries.test.ts`, `ports.db.test.ts`): each refusal above by name (an undeclared token, a token in neither list, the `humanOnly` case in both processes, a two-port and a self cycle); a chain of three probe ports in one unit writes audit entries under each implementing module's catalogue with the actor unchanged; an error in the deepest rolls back everything, and a human refusal there poisons the unit even when caught; both process kinds start.
+
+**Phase 0 text, changed with job P2 once the owner has approved this plan** (`PHASE-0-infrastructure.md`):
+
+- PS-16, the `PortBinding` and `bind` signatures: `uses`.
+- PS-16, "Defence in depth": the worker refuses a `humanOnly` token to subscribers; a `humanOnly` implementation may hold one.
+- PS-16, "Wiring order at start-up", step 1 (the new refusals), step 2 (order and `get`; "implementations cannot depend on other ports" goes), step 3 (the worker's "never") and step 4 ("After start-up" stays true).
+- §4.9, row "Only a human approver can trigger it (R2-B2)": "The worker cannot obtain the port at all".
 
 ---
 
