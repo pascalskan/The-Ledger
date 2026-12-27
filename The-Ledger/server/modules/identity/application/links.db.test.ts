@@ -343,6 +343,18 @@ describe("an invitation once the account is active", () => {
     expect(await liveTokens(user.userId)).toHaveLength(1);
   });
 
+  it("is still what brings a reactivated person back", async () => {
+    const user = await h.user(await h.company(), "worker");
+    await h.inUnit(user.companyId, async (uow) => {
+      const deps = h.deps();
+      await deps.users.deactivateUser(uow, user.userId, await deps.users.readNow(uow));
+      await deps.users.reactivateUser(uow, user.userId);
+    });
+    await deliver(user);
+    await expect(set(lastToken(user.email))).resolves.toEqual({ next: null });
+    expect(await account(user.userId)).toMatchObject({ status: "active" });
+  });
+
   it("is what a resend delivered while the password was being set leaves behind", async () => {
     const user = await invited(await h.company());
     await deliver(user);
