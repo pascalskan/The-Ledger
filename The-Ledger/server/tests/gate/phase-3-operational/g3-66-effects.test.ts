@@ -299,6 +299,25 @@ describe('G3-61 two people send the same new id at once', () => {
     expect(got.map((r) => [r.status, r.body.error?.code]).sort()).toEqual([[201, undefined], [409, code]]);
   });
 
+  it('G3-61: one contact id under two sites, so that no lock of a parent orders them: one 201 and one 409', async () => {
+    const { gate, w } = await fresh();
+    const other = newSite(w.clientId);
+    await done(gate, 'post', '/sites', w.tokens.ceo, other, 201);
+    const second = await seedUser(h, { companyId: w.companyId, role: 'ceo' });
+    const secondToken = await tokenOf(gate, second);
+    const contact = newContact();
+    const hold = await held('site_contacts');
+    let answers: Array<ReturnType<typeof start>> = [];
+    try {
+      answers = [[w.siteId, w.tokens.ceo], [other.siteId, secondToken]].map(([siteId, token]) =>
+        start(call(gate, 'post', `/sites/${siteId}/contacts`, token!, contact)));
+      await waitForLockWaiters(h, 2);
+    } finally {
+      await hold.release();
+    }
+    expect((await Promise.all(answers)).map((r) => [r.status, r.body.error?.code]).sort()).toEqual([[201, undefined], [409, 'ID_IN_USE']]);
+  });
+
   it('G3-61: the same actor twice, held together: one 201 and one 200', async () => {
     const { gate, w } = await fresh();
     const client = newClient();
