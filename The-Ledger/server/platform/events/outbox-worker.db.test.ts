@@ -717,6 +717,54 @@ async function commitThree(): Promise<[string, string, string]> {
 const callsFor = (subscriber: string, eventId: string) =>
   calls.filter((c) => c.subscriber === subscriber && c.eventId === eventId).length;
 
+describe("a claim whose answer is lost", () => {
+  /** The worker's pool, on which the first claim that takes a row commits and its answer never arrives. */
+  function losingOneClaim() {
+    const lost: string[] = [];
+    const pool: DbPool = {
+      role: pools.worker.role,
+      end: () => pools.worker.end(),
+      withClient: (fn) =>
+        pools.worker.withClient((client) =>
+          fn({
+            query: async (text: string, values?: unknown[]) => {
+              const result = await client.query(text, values);
+              if (lost.length === 0 && text.includes("SKIP LOCKED") && result.rows.length > 0) {
+                lost.push(...result.rows.map((row) => (row as { event_id: string }).event_id));
+                throw new Error("Connection terminated unexpectedly");
+              }
+              return result;
+            },
+          } as never),
+        ),
+    };
+    return { pool, lost };
+  }
+
+  it("leaves its rows to go stale while further events keep arriving: they are taken again and delivered once", async () => {
+    const stranded = await commitEvent();
+    const { pool, lost } = losingOneClaim();
+    const worker = makeWorker({ pool, settings: { staleLockMs: 1500 } });
+    await expect(worker.runOnce()).rejects.toThrow("Connection terminated");
+    expect(lost).toEqual([stranded]);
+    expect(await rowOf(stranded)).toMatchObject({ status: "processing" });
+
+    // Each cycle has a new event to deliver, so the heartbeat runs far more often than the timeout.
+    const giveUp = performance.now() + 12_000;
+    while ((await rowOf(stranded)).status !== "delivered" && performance.now() < giveUp) {
+      const next = await commitEvent();
+      await worker.runOnce();
+      expect((await rowOf(next)).status).toBe("delivered");
+      await sleep(100);
+    }
+
+    expect(await rowOf(stranded)).toMatchObject({ status: "delivered", retry_count: 1 });
+    expect(callsFor("alpha.first", stranded)).toBe(1);
+    expect(callsFor("alpha.second", stranded)).toBe(1);
+    expect(await logRows(stranded)).toHaveLength(1);
+  });
+});
+
 describe("a failure in the middle of a batch (review M2)", () => {
   function expectHandedBack(row: Record<string, any>, deliveredSubscribers: string[]) {
     expect(["pending", "failed"]).toContain(row.status);

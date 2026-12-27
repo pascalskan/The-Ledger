@@ -81,7 +81,7 @@ export function createPasswords(options: PasswordsOptions): PasswordService {
   let queueLinesHeld = 0;
   /** The queue refused, or a wait ended: nothing about who asked. A client that leaves is neither. */
   function noteQueueFull(): void {
-    const now = Date.now();
+    const now = performance.now();
     if (queueLineAt !== undefined && now - queueLineAt < QUEUE_LINE_EVERY_MS) {
       queueLinesHeld += 1;
       return;

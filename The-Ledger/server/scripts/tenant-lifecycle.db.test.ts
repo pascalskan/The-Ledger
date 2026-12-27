@@ -109,15 +109,19 @@ const counts = async (id: string) =>
     )
   )[0];
 
-/** Every statement sent while `work` runs, apart from those that open and close a unit. */
-async function textsDuring(work: () => Promise<unknown>): Promise<{ sent: string[]; error: unknown }> {
+/**
+ * The statements sent while `work` runs: `sent` leaves out those that open and close a unit, `all`
+ * does not, so that an empty `sent` comes with proof that the spy saw the unit at all.
+ */
+async function textsDuring(work: () => Promise<unknown>): Promise<{ all: string[]; sent: string[]; error: unknown }> {
   let error: unknown;
   const statements = await statementsDuring(pools.owner, () =>
     work().catch((caught: unknown) => {
       error = caught;
     }),
   );
-  return { sent: statements.map(({ text }) => text).filter((text) => !/^(BEGIN|COMMIT|ROLLBACK)/i.test(text)), error };
+  const all = statements.map(({ text }) => text);
+  return { all, sent: all.filter((text) => !/^(BEGIN|COMMIT|ROLLBACK)/i.test(text)), error };
 }
 
 /** A promise the test resolves itself. */
@@ -289,9 +293,10 @@ describe("the checks, in the order of §5.3", () => {
     ["a wrong confirmation", ConfirmationMismatchError, { confirmCompanyId: randomUUID() }],
   ])("terminate with %s sends nothing", async (_case, expected, changes) => {
     const id = await company();
-    const { sent, error } = await textsDuring(() => run(id, "terminate", changes));
+    const { all, sent, error } = await textsDuring(() => run(id, "terminate", changes));
     expect(error).toBeInstanceOf(expected);
     expect(sent).toEqual([]);
+    expect(all.at(-1)).toMatch(/^ROLLBACK/);
     expect((await companyRow(id)).status).toBe("active");
   });
 
@@ -323,13 +328,14 @@ describe("the checks, in the order of §5.3", () => {
       companyId: toCompanyId(id),
       actor: { kind: "system", component: "tenant-cli" },
     });
-    const { sent, error } = await textsDuring(() =>
+    const { all, sent, error } = await textsDuring(() =>
       runtime.runInTransactionAs("tenant", unbranded, (uow) =>
         command(uow, name, { reason: " " }),
       ),
     );
     expect(error).toBeInstanceOf(NotAuthorisedError);
     expect(sent).toEqual([]);
+    expect(all.at(-1)).toMatch(/^ROLLBACK/);
     expect(await snapshot(id)).toEqual(before);
     expect(logged.map((line) => JSON.parse(line) as object)).toEqual([
       expect.objectContaining({ level: "WARN", command: name, companyId: id }),
@@ -481,7 +487,7 @@ describe("UC-12: show", () => {
     ))[0];
     const before = await snapshot(id);
     let shown: unknown;
-    const { sent, error } = await textsDuring(async () => (shown = await show(id)));
+    const { all, sent, error } = await textsDuring(async () => (shown = await show(id)));
     expect(error).toBeUndefined();
     expect(shown).toStrictEqual({
       companyId: id,
@@ -493,6 +499,7 @@ describe("UC-12: show", () => {
       lifecycleVersion: status === "active" ? 1 : 2,
     });
     expect(sent.filter((text) => /^(insert|update)|for (share|no key update|update)/i.test(text))).toEqual([]);
+    expect(all.at(-1)).toMatch(/^COMMIT/);
     expect(await snapshot(id)).toEqual(before);
   });
 
@@ -508,11 +515,12 @@ describe("UC-12: show", () => {
     ];
     for (const context of contexts) {
       logged.length = 0;
-      const { sent, error } = await textsDuring(() =>
+      const { all, sent, error } = await textsDuring(() =>
         runtime.runInTransactionAs("tenant", context, (uow) => admin.showTenant(uow)),
       );
       expect(error).toBeInstanceOf(NotAuthorisedError);
       expect(sent).toEqual([]);
+      expect(all.at(-1)).toMatch(/^ROLLBACK/);
       expect(logged.map((line) => JSON.parse(line) as object)).toEqual([
         expect.objectContaining({ level: "WARN", command: "show", companyId: id }),
       ]);
