@@ -4,6 +4,7 @@ import { OperatorOnlyError, UserDeactivatedError } from "../domain/errors";
 import type { SignInFacts } from "../domain/records";
 import { recordTwoFactorChange } from "./codes";
 import { actorOf, sha256, type ApiRequest, type IdentityDependencies } from "./context";
+import { fieldsOf, proofFields } from "./inputs";
 import { confirmProof, proveAgain } from "./password-again";
 
 // UC2-34, a CEO's reset of another person's two-factor sign-in, with §4.12.
@@ -71,12 +72,13 @@ export async function resetUserTwoFactor(
 ): Promise<void> {
   const actor = actorOf(context);
   if (actor.role !== "ceo") throw new ForbiddenError();
+  const input = fieldsOf(proofFields, body);
   const facts = await deps.run(context, async (uow) => {
     const own = activeCeo(await deps.users.readSignInFacts(uow, actor.userId));
     resettable(await deps.users.readSignInFacts(uow, userId));
     return own;
   });
-  const proof = await proveAgain(deps, req, context, { userId: actor.userId, facts }, body, {
+  const proof = await proveAgain(deps, req, context, { userId: actor.userId, facts }, input, {
     held: true,
     recovery: false,
   });

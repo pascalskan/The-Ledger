@@ -248,6 +248,10 @@ export async function confirmReplacement(
     // confirmSecret keeps the later of this and a hold already there.
     const holdUntil = holdAfterReplacement(null, fromRecovery, now);
     await deps.twoFactor.confirmSecret(uow, userId, { step: checked.step, holdUntil, now });
+    // Every session this writes, the request's own included, locked in id order first (§5.4).
+    const live = await deps.sessions.listLiveSessions(uow, userId, now);
+    const written = new Set([...live.map((session) => session.sessionId), sessionId.toLowerCase()]);
+    for (const id of [...written].sort()) await deps.sessions.lockSession(uow, id);
     const revoked = await deps.sessions.revokeUserSessions(uow, userId, "two_factor_changed", now, sessionId);
     await deps.sessions.withdrawReplacementRight(uow, sessionId);
     await deps.twoFactor.endUserChallenges(uow, userId, now);
@@ -283,9 +287,11 @@ export async function regenerateRecoveryCodes(
   context: ExecutionContext,
   body: unknown,
 ): Promise<{ readonly recoveryCodes: readonly string[] }> {
+  if (!usesApp(actorOf(context).role)) throw new ForbiddenError();
+  const input = fieldsOf(proofFields, body);
   const actor = await ownFacts(deps, context);
   const { userId } = actor;
-  const proof = await proveAgain(deps, req, context, actor, body, { held: false, recovery: false });
+  const proof = await proveAgain(deps, req, context, actor, input, { held: false, recovery: false });
   return deps.run(context, async (uow) => {
     const facts = await lockSelf(deps, uow, userId);
     await confirmProof(deps, uow, proof, facts, { held: false });

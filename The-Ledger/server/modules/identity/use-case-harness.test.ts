@@ -46,7 +46,9 @@ export function fakeRequest() {
 }
 export const request = () => fakeRequest().req;
 
-export function identityHarness(options: { emailService?: boolean } = {}) {
+export function identityHarness(
+  options: { emailService?: boolean; twoFactorKeys?: readonly { id: string; key: Buffer }[] } = {},
+) {
   const state = {
     sent: [] as OutgoingEmail[],
     logs: [] as string[],
@@ -94,7 +96,7 @@ export function identityHarness(options: { emailService?: boolean } = {}) {
       nodeEnv: "test",
       defaultLockTimeoutMs: 5000,
       tokenKeys: { privateKey: keys.privateKey as never },
-      twoFactorKeys: [{ id: "k1", key: randomBytes(32) }],
+      twoFactorKeys: [...(options.twoFactorKeys ?? [{ id: "k1", key: randomBytes(32) }])],
       passwordEngine: {
         threads: 1,
         hashMs: 10,
@@ -155,6 +157,10 @@ export function identityHarness(options: { emailService?: boolean } = {}) {
   async function owner<T = Record<string, unknown>>(sql: string, values: unknown[] = []): Promise<T[]> {
     return pools.owner.withClient(async (client) => (await client.query(sql, values)).rows as T[]);
   }
+
+  /** A connection of the owner's own, for a lock held across other work. */
+  const withOwner = <T>(work: (query: (sql: string, values?: unknown[]) => Promise<unknown>) => Promise<T>) =>
+    pools.owner.withClient((client) => work((sql, values) => client.query(sql, values)));
 
   const inUnit = <T>(companyId: string, work: (uow: UnitOfWork) => Promise<T>) =>
     deps.run(createSystemContext(companyId, "identity-cli"), work);
@@ -236,6 +242,7 @@ export function identityHarness(options: { emailService?: boolean } = {}) {
     ).length;
 
   return {
+    withOwner,
     idleInTransaction,
     state,
     deps: () => deps,

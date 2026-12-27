@@ -20,7 +20,10 @@ import {
 // The second step, set-up, replacement, regeneration and reset (§4.12, §4.13, §4.15, §5.5,
 // §5.11), against the real database.
 
-const h = identityHarness();
+const oldKey = { id: "old", key: randomBytes(32) };
+const h = identityHarness({ twoFactorKeys: [oldKey] });
+/** The same database after a new key has been put first (Phase 0 §4.11.8). */
+const rekeyed = identityHarness({ twoFactorKeys: [{ id: "new", key: randomBytes(32) }, oldKey] });
 type Person = Awaited<ReturnType<typeof h.user>>;
 
 beforeEach(() => {
@@ -605,6 +608,161 @@ describe("UC2-34 with §4.12", () => {
   });
 });
 
+const demote = (user: Person) =>
+  h.owner("UPDATE identity.user_roles SET role = 'worker' WHERE user_id = $1", [user.userId]);
+const suspend = (companyId: string) =>
+  h.owner(
+    "UPDATE tenant.companies SET status = 'suspended', lifecycle_version = 2, status_changed_at = now() WHERE company_id = $1",
+    [companyId],
+  );
+async function whileComparing<T>(change: () => Promise<unknown>, work: () => Promise<T>): Promise<T> {
+  h.state.duringCompare = async () => void (await change());
+  try {
+    return await work();
+  } finally {
+    h.state.duringCompare = undefined;
+  }
+}
+
+describe("the role read again under the lock (§5.11)", () => {
+  it.each(["start", "confirm"] as const)("makes no %s of a set-up for a user demoted meanwhile", async (step) => {
+    const pm = await h.user(await h.company(), "pm");
+    const token = await setupToken(pm);
+    const secret = step === "confirm" ? fromBase32((await startSetup(token)).secret) : null;
+    const answer = await whileComparing(
+      () => demote(pm),
+      () => refusal(secret === null ? startSetup(token) : confirmSetup(token, secret)),
+    );
+    expect(answer).toBe("INVALID_LINK");
+    expect(await allSessions(pm)).toBe(0);
+    expect((await authenticator(pm))?.enrolled ?? false).toBe(false);
+    expect((await authenticator(pm))?.pending ?? false).toBe(secret !== null);
+    expect(await count("SELECT 1 FROM identity.recovery_codes WHERE user_id = $1", pm)).toBe(0);
+  });
+
+  it.each(["replacement", "regeneration"] as const)("refuses a %s for a user demoted meanwhile", async (kind) => {
+    const pm = await enrolledUser("pm");
+    const current = await signedIn(pm);
+    const body = proof(pm);
+    const answer = await whileComparing(
+      () => demote(pm),
+      () =>
+        refusal(
+          kind === "replacement"
+            ? replace(pm, current, body)
+            : regenerateRecoveryCodes(h.deps(), request(), contextOf(pm), body),
+        ),
+    );
+    expect(answer).toBe("FORBIDDEN");
+    expect((await authenticator(pm)).pending).toBe(false);
+    expect(await count("SELECT 1 FROM identity.recovery_codes WHERE user_id = $1", pm)).toBe(0);
+  });
+});
+
+describe("a company suspended after the challenge was made", () => {
+  it("makes no session", async () => {
+    const pm = await enrolledUser("pm");
+    const token = await challenge(pm);
+    await suspend(pm.companyId);
+    expect(await refusal(submit(token, { code: codeFor(pm.secret) }))).toBe("TENANT_SUSPENDED");
+    expect(await allSessions(pm)).toBe(0);
+  });
+
+  it("sends no code again", async () => {
+    const worker = await h.user(await h.company(), "worker");
+    const token = await challenge(worker);
+    await aged(worker);
+    await suspend(worker.companyId);
+    const sent = h.state.sent.length;
+    expect(await refusal(resendSignInCode(h.deps(), request(), { challenge: token }))).toBe("TENANT_SUSPENDED");
+    expect(h.state.sent).toHaveLength(sent);
+  });
+});
+
+describe("limits and keys", () => {
+  it("refunds a refused resend, keeps the spacing and keeps the old code", async () => {
+    const worker = await h.user(await h.company(), "worker");
+    const token = await challenge(worker);
+    const code = h.codeSent();
+    await aged(worker);
+    h.state.send = "refused";
+    try {
+      expect(await refusal(resendSignInCode(h.deps(), request(), { challenge: token }))).toBe("EMAIL_UNAVAILABLE");
+    } finally {
+      h.state.send = "ok";
+    }
+    expect(
+      await h.owner(
+        `SELECT cardinality(email_code_sends) AS sends, cardinality(email_code_refunds) AS refunds
+           FROM identity.credentials WHERE user_id = $1`,
+        [worker.userId],
+      ),
+    ).toEqual([{ sends: 1, refunds: 1 }]);
+    expect(await refusal(resendSignInCode(h.deps(), request(), { challenge: token }))).toBe("EMAIL_CODE_WAIT");
+    await submit(token, { code });
+  });
+
+  it("names the month when the thirtieth wrong code in 30 days locks", async () => {
+    const pm = await enrolledUser("pm");
+    const token = await challenge(pm);
+    await h.owner(
+      "UPDATE identity.authenticators SET recent_failures = array_fill(now() - interval '1 hour', ARRAY[29]) WHERE user_id = $1",
+      [pm.userId],
+    );
+    expect(await refusal(submit(token, { code: wrongCode(pm.secret) }))).toBe("CODE_INCORRECT");
+    expect(await refusal(submit(token, { code: codeFor(pm.secret) }))).toBe("TWO_FACTOR_LOCKED");
+    expect(entries(pm, "two_factor_locked").map((e) => e.metadata)).toEqual([{ window: "month" }]);
+  });
+
+  it("seals a secret again under a newer key at the next right code", async () => {
+    const pm = await enrolledUser("pm");
+    const keyOf = () => h.owner("SELECT key_id FROM identity.authenticators WHERE user_id = $1", [pm.userId]);
+    expect(await keyOf()).toEqual([{ key_id: "old" }]);
+    const signInAgain = async () => {
+      tick();
+      const answer = await signIn(rekeyed.deps(), request(), { email: pm.email, password: PASSWORD });
+      if (answer.next !== "code") throw new Error("expected an app challenge");
+      rekeyed.state.now = h.state.now;
+      await submitSecondFactor(rekeyed.deps(), request(), { challenge: answer.challenge.reveal(), code: codeFor(pm.secret) });
+    };
+    await signInAgain();
+    expect(await keyOf()).toEqual([{ key_id: "new" }]);
+    await signInAgain();
+    expect(await allSessions(pm)).toBe(2);
+  });
+});
+
+describe("the order of session locks in a replacement (§5.4)", () => {
+  it("takes the lower id first, the request's own included", async () => {
+    const pm = await enrolledUser("pm");
+    const ids = [await signedIn(pm), await signedIn(pm)].sort();
+    const [current, other] = ids;
+    const shown = await replace(pm, current, proof(pm));
+    const lock = "SELECT 1 FROM identity.sessions WHERE session_id = $1 FOR UPDATE";
+    const waiting = () =>
+      h.owner("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
+
+    const done = await h.withOwner(async (holder) => {
+      await holder("BEGIN");
+      await holder(lock, [current]);
+      const confirming = finish(pm, current, shown);
+      for (let i = 0; i < 100 && (await waiting()).length === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      try {
+        expect(await waiting()).not.toHaveLength(0);
+        // The higher one is still free while it waits for the lower.
+        await h.owner(`${lock} NOWAIT`, [other]);
+      } finally {
+        await holder("ROLLBACK");
+      }
+      return confirming;
+    });
+    expect(done.recoveryCodes).toHaveLength(10);
+    expect(await liveSessions(pm)).toBe(1);
+  });
+});
+
 describe("a request that waits for a turn holds only its fields", () => {
   it.each([
     ["an unknown key", { email: "a@example.test", password: PASSWORD, more: "x".repeat(1000) }],
@@ -620,6 +778,7 @@ describe("a request that waits for a turn holds only its fields", () => {
 
   it("nor with the other routes that compare a password", async () => {
     const pm = await enrolledUser("pm");
+    const ceo = await enrolledUser("ceo", pm.companyId);
     const huge = "x".repeat(1_000_000);
     const before = h.state.turns;
     const work = [
@@ -627,11 +786,11 @@ describe("a request that waits for a turn holds only its fields", () => {
       confirmTwoFactorSetup(h.deps(), request(), { token: "t", password: huge, code: "000000" }),
       replace(pm, randomUUID(), { currentPassword: PASSWORD, code: huge }),
       regenerateRecoveryCodes(h.deps(), request(), contextOf(pm), { currentPassword: huge, code: "000000" }),
-      reset(pm, randomUUID(), { currentPassword: PASSWORD, code: "000000", extra: huge }),
+      reset(ceo, pm.userId, { currentPassword: PASSWORD, code: "000000", extra: huge }),
+      reset(ceo, randomUUID(), { currentPassword: huge }),
     ];
     const answers = await Promise.all(work.map(refusal));
-    // The reset is a CEO's: a PM is refused before anything is read.
-    expect(answers).toEqual([...Array(4).fill("VALIDATION_ERROR"), "FORBIDDEN"]);
+    expect(answers).toEqual(Array(6).fill("VALIDATION_ERROR"));
     expect(h.state.turns).toBe(before);
   });
 
