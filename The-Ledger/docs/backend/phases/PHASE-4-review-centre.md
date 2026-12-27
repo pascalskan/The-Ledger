@@ -1565,7 +1565,7 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | Test or list | Pins | Who changes it, when |
 |---|---|---|
 | `server/platform/registry/build-registries.test.ts` (about line 126) | The keys of `ModuleDeps` | P: add `fileStorage` |
-| G0-41(f) and (p): a `create` calling `ports.get`; the worker and a `humanOnly` token | The old refusals | Both stay green: an undeclared token and a subscriber are still refused. P2 confirms; it may not change `server/tests/**` |
+| G0-41(f) and (p): a `create` calling `ports.get`; the worker and a `humanOnly` token | The old refusals | Both stay green: an undeclared token and a subscriber are still refused. P2 confirms; it may not change `server/tests/**`. `build-registries.test.ts` (about lines 377 and 618) pins the message "implementations cannot depend on other ports": keep it for an undeclared token |
 | `server/platform/index.test.ts` | The platform's exports, types included | P: the `FileStorage` types |
 | `server/platform/db/migrate.db.test.ts` | Every schema is declared in `drizzle.config.ts` | P declares `review` before M1's first migration |
 | Phase 3 gate harness and G3-95 | Apps built with `operationalModule` or one fake; the production module provides `identity.archivedWork` and no other port | **T0, before M1:** every Phase 3 app passes both fakes; G3-95 asserts only the factory with fakes; any row that expects the placeholder's behaviour passes a fake that behaves so. Green before and after |
