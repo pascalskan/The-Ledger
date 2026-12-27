@@ -477,6 +477,17 @@ describe('G3-29 one shift in progress for a worker', () => {
   });
 });
 
+async function openShiftOfANewWorker(): Promise<{ shiftId: string; workerId: string }> {
+  const { userId } = await seedUser(h, { companyId: a.w.companyId, role: 'worker' });
+  await h.ownerQuery(
+    `INSERT INTO operational.worker_profiles (company_id, user_id, classification, created_by) VALUES ($1, $2, 'employee', $3)`,
+    [a.w.companyId, userId, a.w.ceo.userId],
+  );
+  const made = await job(h, a.w, { status: 'active', workers: [userId] });
+  const shiftId = await seedShift(h, { ...who(a.w, made), workerId: userId, endedAt: null });
+  return { shiftId, workerId: userId };
+}
+
 describe('G3-163 the shift triggers and the held records', () => {
   const held = () => a.ids.held;
   /** The seeded record's own values, as a shift. */
@@ -611,17 +622,17 @@ describe('G3-163 the shift triggers and the held records', () => {
     const closedBy = (by: string) => ({ pm_closed: true, pm_closed_by: by, pm_close_reason: 'gate' });
     expect(await insertShift(closedBy(a.open.workerId), a.open, 'ledger_app')).toMatchObject(check('shifts_pm_closed_check'));
     expect(await insertShift(closedBy(a.w.ceo.userId), a.open, 'ledger_app')).toEqual({ ok: true });
+    // An open shift of its own: the seeded one is ended by the rows of G3-29.
+    const open = await openShiftOfANewWorker();
     const end = (by: string) =>
       `UPDATE operational.shifts SET status = 'ended', ended_at = now(), end_received_at = now(), pm_closed = true, pm_closed_by = '${by}',
-              pm_close_reason = 'gate' WHERE shift_id = '${a.ids.inProgress}'`;
-    const own = (await h.ownerQuery<{ worker_id: string }>('SELECT worker_id FROM operational.shifts WHERE shift_id = $1', [a.ids.inProgress])).rows[0];
-    if (own !== undefined) {
-      expect(await asRole(h, 'ledger_app', end(own.worker_id))).toMatchObject(check('shifts_pm_closed_check'));
-    }
+              pm_close_reason = 'gate' WHERE shift_id = '${open.shiftId}'`;
+    expect(await asRole(h, 'ledger_app', end(open.workerId))).toMatchObject(check('shifts_pm_closed_check'));
+    expect(await asRole(h, 'ledger_app', end(a.w.ceo.userId))).toEqual({ ok: true });
   });
 
   it('G3-163: an open shift is not ended without its receipt time', async () => {
-    const shiftId = await seedShift(h, { ...a.free, endedAt: null });
+    const { shiftId } = await openShiftOfANewWorker();
     const end = (more: string) => `UPDATE operational.shifts SET status = 'ended', ended_at = now()${more} WHERE shift_id = '${shiftId}'`;
     expect(await asRole(h, 'ledger_app', end(''))).toMatchObject(check('shifts_ended_check'));
     expect(await asRole(h, 'ledger_app', end(', end_received_at = now()'))).toEqual({ ok: true });
