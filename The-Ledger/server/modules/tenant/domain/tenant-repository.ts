@@ -24,6 +24,13 @@ export interface TenantRepository<Unit> {
   findPlanByCode(unit: Unit, code: PlanCode): Promise<Plan | null>;
   findPlanById(unit: Unit, planId: string): Promise<Plan | null>;
 
+  /** Makes provisioning runs queue, to the end of the unit. */
+  lockInstanceProvisioning(unit: Unit): Promise<void>;
+  /** Every company of the instance, whatever its status: about the instance, not one company. */
+  countCompanies(unit: Unit): Promise<number>;
+  /** The name the server gives the database. */
+  currentDatabaseName(unit: Unit): Promise<string>;
+
   insertCompany(unit: Unit, company: { readonly name: CompanyName; readonly isDemo: boolean }): Promise<void>;
   insertConfiguration(
     unit: Unit,

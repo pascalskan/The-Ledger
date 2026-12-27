@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   buildRegistries,
   createExecutionContext,
@@ -16,6 +16,7 @@ import { updateTenantConfiguration, type UpdateConfigurationInput } from "./appl
 import { InvalidValueError, NotAuthorisedError, TenantNotActiveError } from "./domain/errors";
 import { tenantModule } from "./index";
 import { tenantRepository } from "./infrastructure/tenant-repository";
+import { statementsDuring } from "../../scripts/tenant-statement-spy";
 
 // UC-06 called directly (Phase 1 spec §9.17): the cases the gate cannot make over HTTP, with the
 // gate's assertions. The edge inputs and the answer the specification gives for each are copied
@@ -86,20 +87,8 @@ const snapshot = (id: string) =>
  * write statement and unchanged rows.
  */
 async function writesDuring(work: () => Promise<unknown>): Promise<string[]> {
-  // The client class is reached through a connection: module files may not import the driver.
-  const prototype = await pools.owner.withClient(async (client) => Object.getPrototypeOf(client) as typeof client);
-  const spy = vi.spyOn(prototype, "query");
-  try {
-    await work();
-    return spy.mock.calls
-      .map((sent) => {
-        const [first] = sent as unknown as [string | { text: string }];
-        return typeof first === "string" ? first : first.text;
-      })
-      .filter((text) => /\b(insert\s+into|update\s+"|delete\s+from)/i.test(text));
-  } finally {
-    spy.mockRestore();
-  }
+  const sent = await statementsDuring(pools.owner, work);
+  return sent.map(({ text }) => text).filter((text) => /\b(insert\s+into|update\s+"|delete\s+from)/i.test(text));
 }
 
 const userContext = (id: string, role: "ceo" | "pm" | "worker" = "ceo") =>

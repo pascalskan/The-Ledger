@@ -17,6 +17,7 @@ import {
 import { createTenantAdmin, NotAuthorisedError, PlanNotAssignableError, PlanNotFoundError } from "../modules/tenant/admin";
 import type { ProvisionTenantInput } from "../modules/tenant/admin";
 import { tenantModule } from "../modules/tenant/index";
+import { statementsDuring, type SentStatement } from "./tenant-statement-spy";
 
 // G1-13, G1-14 and G1-23 for UC-01 (Phase 1 spec §9), through the real script runtime as
 // ledger_app. Here and not in the module because only a script's test may reach the script
@@ -26,7 +27,7 @@ let pools: TestPools;
 let runtime: ScriptRuntime;
 const logged: string[] = [];
 const logger = createLogger({ service: "script", level: "warn", destination: { write: (line) => void logged.push(line) } });
-const admin = createTenantAdmin({ logger });
+const admin = createTenantAdmin({ logger, allowSecondCompany: true });
 
 beforeAll(async () => {
   pools = createTestPools();
@@ -87,36 +88,19 @@ const everything = async (id: string) => ({
 const NOTHING = { ...NONE, audit: 0, events: 0 };
 const PROVISIONED = { ...ALL, audit: 1, events: 1 };
 
-interface Sent {
-  readonly text: string;
-  readonly values: unknown[];
-  readonly connection: unknown;
-}
-
 /** Runs `work` and records every statement sent on any connection, whether it succeeds or not. */
-async function record(work: () => Promise<unknown>): Promise<{ sent: Sent[]; error: unknown }> {
-  // The client class is reached through a connection: module files may not import the driver.
-  const prototype = await pools.owner.withClient(async (client) => Object.getPrototypeOf(client) as typeof client);
-  const spy = vi.spyOn(prototype, "query");
-  try {
-    let error: unknown;
-    await work().catch((caught: unknown) => {
+async function record(work: () => Promise<unknown>): Promise<{ sent: SentStatement[]; error: unknown }> {
+  let error: unknown;
+  const sent = await statementsDuring(pools.owner, () =>
+    work().catch((caught: unknown) => {
       error = caught;
-    });
-    const sent = spy.mock.calls.map((call, index) => {
-      const [first, second] = call as unknown as [string | { text: string; values?: unknown[] }, unknown];
-      const text = typeof first === "string" ? first : first.text;
-      const values = Array.isArray(second) ? second : typeof first === "string" ? [] : (first.values ?? []);
-      return { text, values, connection: spy.mock.contexts[index] };
-    });
-    return { sent, error };
-  } finally {
-    spy.mockRestore();
-  }
+    }),
+  );
+  return { sent, error };
 }
 
 /** The statements between the unit's opening and closing statements. */
-const insideUnit = (sent: Sent[]) => sent.filter(({ text }) => !/^(BEGIN|COMMIT|ROLLBACK)/.test(text));
+const insideUnit = (sent: SentStatement[]) => sent.filter(({ text }) => !/^(BEGIN|COMMIT|ROLLBACK)/.test(text));
 
 const WRITES = {
   company: /insert into "tenant"\."companies"/i,
@@ -125,7 +109,7 @@ const WRITES = {
   audit: /insert into audit\./i,
   event: /insert into intelligence\./i,
 } as const;
-const writesOf = (sent: Sent[]) =>
+const writesOf = (sent: SentStatement[]) =>
   sent.flatMap(({ text }) => Object.entries(WRITES).filter(([, pattern]) => pattern.test(text)).map(([name]) => name));
 
 describe("G1-13: provisioning", () => {
@@ -139,6 +123,8 @@ describe("G1-13: provisioning", () => {
     expect(writesOf(sent)).toEqual(["company", "configuration", "subscription", "audit", "event"]);
     expect(new Set(sent.map(({ connection }) => connection)).size).toBe(1);
     expect(sent.at(-1)?.text).toMatch(/^COMMIT/);
+    // The statement spy sees what the runtime pool sends with bound values.
+    expect(sent.find(({ text }) => WRITES.company.test(text))?.values).toContain(id);
 
     expect(
       await owner(
