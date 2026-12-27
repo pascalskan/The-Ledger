@@ -18,6 +18,7 @@ import { tenantStatusPort, userAuthorityPort } from '../../../platform/index.ts'
 import { bind, type ModuleRegistration } from '../../../platform/testing/index.ts';
 import { PROBE_PATHS } from '../../support/token-cases.ts';
 import { GATE_SESSION_IDS, syntheticEmail } from '../../support/ids.ts';
+import { drainOutbox } from '../../support/outbox-helpers.ts';
 import { countSecretLines, createLogCapture, createdCaptures } from '../../support/log-capture.ts';
 import { sweepStaleTempDirs } from '../../support/temp-app.ts';
 import { assertGrantsIntact, withAuditInsertRevoked } from '../../support/unit-helpers.ts';
@@ -112,6 +113,8 @@ describe('harness smoke: unit of work, statement recorder, worker', () => {
     const ctx = h.userContext();
     const id = crypto.randomUUID();
     h.kit.reset();
+    // One cycle claims one batch, oldest first: what earlier files left undelivered would fill it.
+    await drainOutbox(h);
     const eventId = await h.run(PROBE_MODULES.alpha, ctx, (uow) =>
       uow.events.record({ eventType: PROBE_EVENT_TYPES.plain, sourceObjectType: 'probe', sourceObjectId: id, payload: { n: 2 } }),
     );

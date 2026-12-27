@@ -8,6 +8,7 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { scriptEnv } from '../../support/phase1/tenant-db.ts';
 import { resultOf, runTenant, SHOW_KEYS, spawnTenant } from '../../support/phase1/tenant-script.ts';
+import { PROCESS_TEST_TIMEOUT_MS } from '../../support/latch.ts';
 
 let h: Harness;
 let dir: string;
@@ -67,7 +68,7 @@ describe('G1-75 the CLI environment', () => {
     expect([...REMOVED, 'PATH', 'NODE_ENV', 'NODE_EXTRA_CA_CERTS'].filter((n) => !atStart.includes(n))).toEqual([]); // all were there
     expect(atExit.filter((n) => !MAY_REMAIN.includes(n))).toEqual([]);
     expect(['PATH', 'NODE_ENV', 'LOG_LEVEL', 'NODE_EXTRA_CA_CERTS'].filter((n) => !atExit.includes(n))).toEqual([]);
-  });
+  }, PROCESS_TEST_TIMEOUT_MS);
 
   it('G1-75: run with an explicit environment leaves the process environment and io.env as they were', async () => {
     const company = await freshCompany(h);

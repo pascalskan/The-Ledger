@@ -32,6 +32,7 @@ import { killChildren, spawnCli, startCli } from '../../support/phase1/spawn-cli
 import { asRole } from '../../support/phase1/db-outcome.ts';
 import { scriptIo, unsweptRuns } from '../../support/phase1/sweep-coverage.ts';
 import { ceoBearer } from '../../support/phase1/tenant-app.ts';
+import { PROCESS_TEST_TIMEOUT_MS } from '../../support/latch.ts';
 
 let h: Harness;
 const list = createListModule();
@@ -322,7 +323,7 @@ describe('Phase 1 harness: table FB, the log sweep, the spawned CLI', () => {
     const crashed = await spawnCli({ script, args: ['wait'], env, capture, forceRejection: true });
     expect(crashed.code).toBe(4);
     expect(crashed.stderr).toContain('Unhandled promise rejection');
-  });
+  }, PROCESS_TEST_TIMEOUT_MS);
 
   it('P1-HARNESS(spawnCli): runs outside the app folder, takes secrets out of the output, and kills what a test leaves', async () => {
     const script = 'server/tests/support/phase1/fixtures-smoke.cli.ts';
@@ -334,7 +335,7 @@ describe('Phase 1 harness: table FB, the log sweep, the spawned CLI', () => {
     await killChildren(); // what the after-each hook does when a test fails while its child runs
     expect((await running.done).code).not.toBe(0);
     expect(() => process.kill(running.pid!, 0)).toThrow();
-  });
+  }, PROCESS_TEST_TIMEOUT_MS);
 });
 
 describe('Phase 1 harness: the G1-24 rules', () => {
