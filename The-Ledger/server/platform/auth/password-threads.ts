@@ -23,11 +23,17 @@ export interface PasswordJob {
   readonly hash?: string;
 }
 
+export interface PasswordRun {
+  /** The thread's answer; rejects, with no detail, for every failure. */
+  readonly answer: Promise<unknown>;
+  /** Resolves once no thread is working on the job, which may be after `answer` has settled. */
+  readonly ended: Promise<void>;
+}
+
 export interface PasswordThreads {
   /** Every thread hashes once, all at once. Rejects if none can. */
   start(): Promise<{ hashMs: number; decoy: string }>;
-  /** Resolves with the thread's answer; rejects, with no detail, for every failure. */
-  run(job: PasswordJob): Promise<unknown>;
+  run(job: PasswordJob): PasswordRun;
   /** False while no thread is running or being replaced. */
   working(): boolean;
   /** For tests: the API has no shutdown hook, and idle threads end with the process. */
@@ -47,6 +53,8 @@ interface Pending {
   readonly job: PasswordJob;
   readonly resolve: (result: unknown) => void;
   readonly reject: (error: Error) => void;
+  /** No thread holds the job any longer. */
+  readonly end: () => void;
   timer?: NodeJS.Timeout;
   /** Called when a thread takes the job. */
   readonly taken?: (worker: Worker) => void;
@@ -98,6 +106,12 @@ export function createPasswordThreads(options: PasswordThreadOptions): PasswordT
     else pending.reject(failed());
   }
 
+  /** A job no thread has taken: fail it, and it is over. */
+  function drop(pending: Pending): void {
+    settle(pending, undefined, false);
+    pending.end();
+  }
+
   /** The slot's thread hangs, errored or exited: fail its job, end it and replace it. */
   function fail(slot: Slot): void {
     const worker = slot.worker;
@@ -110,14 +124,17 @@ export function createPasswordThreads(options: PasswordThreadOptions): PasswordT
     logger.warn("password_thread_failed");
     const delay = slot.failing ? Math.max(0, slot.lastAttempt + RETRY_MS - Date.now()) : 0;
     slot.failing = true;
-    if (current !== undefined) settle(current, undefined, false);
+    if (current !== undefined) {
+      settle(current, undefined, false);
+      current.end();
+    }
     if (delay === 0) {
       spawn(slot);
     } else {
       slot.retry = setTimeout(() => spawn(slot), delay);
       slot.retry.unref();
     }
-    if (!working()) for (const pending of waiting.splice(0)) settle(pending, undefined, false);
+    if (!working()) for (const pending of waiting.splice(0)) drop(pending);
     dispatch();
   }
 
@@ -144,6 +161,7 @@ export function createPasswordThreads(options: PasswordThreadOptions): PasswordT
       const ok = message.failed !== true;
       if (ok) slot.failing = false;
       settle(current, message.result, ok);
+      current.end();
       dispatch();
     });
     // The error itself is never read: its text could hold anything.
@@ -157,21 +175,28 @@ export function createPasswordThreads(options: PasswordThreadOptions): PasswordT
     dispatch();
   }
 
-  function submit(job: PasswordJob, taken?: (worker: Worker) => void): Promise<unknown> {
-    if (closed || !working()) return Promise.reject(failed());
-    return new Promise((resolve, reject) => {
-      const pending: Pending = { id: ++nextId, job, resolve, reject, ...(taken === undefined ? {} : { taken }) };
+  function submit(job: PasswordJob, taken?: (worker: Worker) => void): PasswordRun {
+    if (closed || !working()) return { answer: Promise.reject(failed()), ended: Promise.resolve() };
+    let end!: () => void;
+    const ended = new Promise<void>((resolve) => (end = resolve));
+    const answer = new Promise((resolve, reject) => {
+      const pending: Pending = { id: ++nextId, job, resolve, reject, end, ...(taken === undefined ? {} : { taken }) };
       // The job's limit covers any wait for a thread as well as the work. A thread that took it late
       // is left to finish (its answer then changes nothing) until its own limit, which starts when it
-      // takes the job: only that one ends a thread.
+      // takes the job: only that one ends a thread. The job is over (`ended`) only then.
       pending.timer = setTimeout(() => {
         const at = waiting.indexOf(pending);
-        if (at >= 0) waiting.splice(at, 1);
-        settle(pending, undefined, false);
+        if (at >= 0) {
+          waiting.splice(at, 1);
+          drop(pending);
+        } else {
+          settle(pending, undefined, false);
+        }
       }, jobLimit);
       waiting.push(pending);
       dispatch();
     });
+    return { answer, ended };
   }
 
   return Object.freeze({
@@ -191,7 +216,7 @@ export function createPasswordThreads(options: PasswordThreadOptions): PasswordT
         const hash = await submit({ password: randomBytes(32).toString("base64") }, (worker) => {
           from = performance.now();
           worker.once("online", () => (from = performance.now()));
-        });
+        }).answer;
         if (typeof hash !== "string") throw failed();
         return { hash, ms: performance.now() - from };
       });
@@ -207,12 +232,12 @@ export function createPasswordThreads(options: PasswordThreadOptions): PasswordT
     async close() {
       closed = true;
       const threads = slots;
-      for (const pending of waiting.splice(0)) settle(pending, undefined, false);
+      for (const pending of waiting.splice(0)) drop(pending);
       await Promise.all(
         threads.map(async (slot) => {
           clearTimeout(slot.retry);
           clearTimeout(slot.limit);
-          if (slot.current !== undefined) settle(slot.current, undefined, false);
+          if (slot.current !== undefined) drop(slot.current);
           slot.current = undefined;
           const worker = slot.worker;
           slot.worker = undefined;

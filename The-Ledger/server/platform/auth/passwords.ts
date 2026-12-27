@@ -3,7 +3,12 @@ import type { Request } from "express";
 import type { Logger } from "pino";
 import { ClientGoneError, ServiceBusyError } from "../errors/platform-errors";
 import type { Passwords, PasswordTurn } from "../registry/capabilities";
-import { createPasswordThreads, type PasswordJob, type PasswordThreadOptions } from "./password-threads";
+import {
+  createPasswordThreads,
+  type PasswordJob,
+  type PasswordRun,
+  type PasswordThreadOptions,
+} from "./password-threads";
 
 // PA2-12, Phase 0 §4.11.3(g): the one queue for password work, first come first served, over the
 // password threads (or a test's engine in their place).
@@ -38,6 +43,8 @@ export interface PasswordsOptions {
   readonly engine?: PasswordEngine;
   /** Tests only. */
   readonly threadOptions?: Pick<PasswordThreadOptions, "file" | "jobLimitMs">;
+  /** Tests only. */
+  readonly createThreads?: typeof createPasswordThreads;
 }
 
 export interface PasswordService {
@@ -53,7 +60,7 @@ interface Ready {
   readonly places: number;
   readonly longestWaitMs: number;
   readonly decoy: string;
-  run(job: PasswordJob): Promise<unknown>;
+  run(job: PasswordJob): PasswordRun;
   working(): boolean;
 }
 
@@ -79,12 +86,15 @@ export function createPasswords(options: PasswordsOptions): PasswordService {
       return {
         ...sized(engine.threads, engine.hashMs),
         decoy: ENGINE_DECOY,
-        run: ({ password, hash }) => (hash === undefined ? engine.hash(password) : engine.compare(password, hash)),
+        run: ({ password, hash }) => {
+          const answer: Promise<unknown> = hash === undefined ? engine.hash(password) : engine.compare(password, hash);
+          return { answer, ended: answer.then(() => undefined, () => undefined) };
+        },
         working: () => true,
       };
     }
     const size = options.threads ?? defaultPasswordThreads();
-    const pool = createPasswordThreads({ size, logger, ...options.threadOptions });
+    const pool = (options.createThreads ?? createPasswordThreads)({ size, logger, ...options.threadOptions });
     threads = pool;
     const { hashMs, decoy } = await pool.start();
     return { ...sized(size, hashMs), decoy, run: pool.run, working: pool.working };
@@ -168,12 +178,18 @@ export function createPasswords(options: PasswordsOptions): PasswordService {
     function start(input: PasswordJob): Promise<unknown> {
       if (over || job !== undefined) throw new Error("A password turn does one job, while it lasts");
       running = true;
-      const done = Promise.resolve()
-        .then(() => queue.run(input))
+      const run = Promise.resolve().then(() => queue.run(input));
+      const done = run
+        .then((taken) => taken.answer)
         .catch(() => {
           throw new ServiceBusyError();
-        })
-        .finally(() => {
+        });
+      // The turn lasts as long as a thread is working on the job (§4.11.3(g)), not only until the
+      // caller has its answer.
+      void run
+        .then((taken) => taken.ended)
+        .catch(() => undefined)
+        .then(() => {
           running = false;
           if (over) releaseOnce();
         });

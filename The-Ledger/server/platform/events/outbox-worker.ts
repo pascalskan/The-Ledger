@@ -125,7 +125,7 @@ export function summarizeError(error: unknown): string {
 const thrownBySubscriber = new WeakSet<object>();
 
 const INFRASTRUCTURE_CODES = new Set(["57P01", "57P02", "57P03", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EPIPE"]);
-const INFRASTRUCTURE_MESSAGES = /^(Connection terminated|timeout exceeded when trying to connect|Client has encountered a connection error|Cannot use a pool after calling end)/;
+const INFRASTRUCTURE_MESSAGES = /^(Connection terminated|Query read timeout|timeout exceeded when trying to connect|Client has encountered a connection error|Cannot use a pool after calling end)/;
 
 /**
  * True when a failure is the database or the network, not the subscriber: a refused role check,

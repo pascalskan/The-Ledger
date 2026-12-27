@@ -142,16 +142,49 @@ describe("a job that waited for its thread", { timeout: 60_000 }, () => {
     const pool = createPasswordThreads({ size: 1, logger: log.logger, file: faulty, jobLimitMs: 3000 });
     try {
       await pool.start();
-      const first = pool.run({ password: "slow one", hash: "h" });
+      const first = pool.run({ password: "slow one", hash: "h" }).answer;
       // Taken only when the first ends, at 2 s: its limit passes at 3 s, the thread's at 5 s.
       const second = pool.run({ password: "slow two", hash: "h" });
+      let over = false;
+      void second.ended.then(() => (over = true));
       await expect(first).resolves.toBe(true);
-      await expect(second).rejects.toThrow("Password work failed");
-      await expect(pool.run({ password: "right", hash: "h" })).resolves.toBe(true);
+      await expect(second.answer).rejects.toThrow("Password work failed");
+      await settle();
+      expect(over).toBe(false); // the caller has its answer, the thread is still on the job
+      await second.ended;
+      await expect(pool.run({ password: "right", hash: "h" }).answer).resolves.toBe(true);
       expect(log.messages()).not.toContain("password_thread_failed");
     } finally {
       await pool.close();
     }
+  });
+});
+
+describe("a turn lasts as long as a thread's work", () => {
+  it("answers the caller at the job's limit and grants the next turn only when the thread is done", async () => {
+    let end!: () => void;
+    const runs: string[] = [];
+    const createThreads: PasswordsOptions["createThreads"] = () => ({
+      start: async () => ({ hashMs: 200, decoy: "d" }),
+      run: ({ password }) => {
+        runs.push(password);
+        // The first job is refused at its limit while its thread works on.
+        return password === "late"
+          ? { answer: Promise.reject(new Error("limit")), ended: new Promise<void>((resolve) => (end = resolve)) }
+          : { answer: Promise.resolve(true), ended: Promise.resolve() };
+      },
+      working: () => true,
+      close: async () => undefined,
+    });
+    const { passwords } = service({ threads: 1, createThreads });
+    await expect(passwords.withTurn(undefined, (turn) => turn.compare("late", "h"))).rejects.toBeInstanceOf(ServiceBusyError);
+    const next = passwords.withTurn(undefined, (turn) => turn.compare("next", "h"));
+    await settle();
+    await settle();
+    expect(runs).toEqual(["late"]);
+    end();
+    await expect(next).resolves.toBe(true);
+    expect(runs).toEqual(["late", "next"]);
   });
 });
 
