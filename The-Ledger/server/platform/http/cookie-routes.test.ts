@@ -138,11 +138,11 @@ describe("the refresh cookie", () => {
     expect((await request(server).get("/clear")).headers["set-cookie"]).toEqual([`ledger_refresh=; Max-Age=0; ${tail}`]);
   });
 
-  it("refuses a value that could add an attribute, and an expiry that has passed", () => {
+  it("refuses a value that could add an attribute, and an expiry that is not a date", () => {
     const res = { append: vi.fn() } as never;
     const later = new Date(Date.now() + 60_000);
     expect(() => setRefreshCookie(res, "a; Domain=evil", later)).toThrow();
     expect(() => setRefreshCookie(res, "a\r\nX: y", later)).toThrow();
-    expect(() => setRefreshCookie(res, "a", new Date(Date.now() - 1000))).toThrow();
+    expect(() => setRefreshCookie(res, "a", new Date("never"))).toThrow();
   });
 });

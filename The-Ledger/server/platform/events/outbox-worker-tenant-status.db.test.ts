@@ -16,7 +16,8 @@ import {
   seedCompanies,
 } from "../testing";
 import type { OutboxSettings } from "../config";
-import { tenantStatusPort, type TenantStatus } from "../registry/platform-ports";
+import { tenantStatusPort, userAuthorityPort, type TenantStatus } from "../registry/platform-ports";
+import { stubUserAuthority } from "../testing/stub-tenant-module";
 import { bind } from "../registry/ports";
 import { createSystemContext } from "../system";
 import { FAST_OUTBOX, outboxRows } from "../testing/outbox-rows";
@@ -55,6 +56,7 @@ const module_: ModuleRegistration = {
     { type: "PlainProbed", jobRequired: false },
   ],
   providesPorts: [
+    bind(userAuthorityPort, () => stubUserAuthority),
     bind(tenantStatusPort, () => ({
       async getStatus(uow: UnitOfWork) {
         reads.push(uow.context.companyId);
