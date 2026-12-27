@@ -15,6 +15,7 @@ import {
   auditOf, ceoActor, challengesOf, copyChallengeBox, emailRecords, entriesOf, eventsOf, eventsOfType, holdThenCommit, liveSessions, LOCK_USER,
   newUser, seedChallenge, seedLinkToken, sessionsOf, setEmailRecords, writesNothing,
 } from '../../support/phase2/seed.ts';
+import { identityArgs, ok } from '../../support/phase2/identity-script.ts';
 import { ageEmailCodeSend, attemptRow, setAttemptRow } from '../../support/phase2/state.ts';
 import { FIXTURE_PASSWORD, signInAs, type SeededUser } from '../../support/users.ts';
 
@@ -132,6 +133,9 @@ describe('e-mailed codes', () => {
       expect(await entriesOf(h, user.companyId, 'two_factor_reset')).toHaveLength(1);
       gate.clock.advanceSteps();
     }],
+    ["the operator's clear-block", async (user: SeededUser) => {
+      await ok(identityArgs('clear-block', { company: user.companyId, user: user.userId }));
+    }],
   ])('G2-203: with 30 failures in 30 days, %s lets the worker in', async (_name, remedy) => {
     const user = await worker();
     await setEmailRecords(h, user.userId, { failures: month(30) });
@@ -139,8 +143,6 @@ describe('e-mailed codes', () => {
     await remedy(user);
     await gate.signIn(user);
   });
-
-  it.todo('G2-203 (waits for I10): clear-block lets the locked-out worker in');
 
   it('G2-203: twenty wrong codes at once add at most five', async () => {
     const user = await worker();

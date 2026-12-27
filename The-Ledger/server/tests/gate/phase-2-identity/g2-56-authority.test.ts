@@ -4,6 +4,7 @@
  * G2-68 and G2-148 are module tests (the identity and tenant engineers'), since a gate file cannot import a module's
  * internals.
  */
+import { identityArgs, ok } from '../../support/phase2/identity-script.ts';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { Router } from 'express';
@@ -14,7 +15,7 @@ import { bind, type ModuleRegistration, type UserAuthorityPort } from '../../../
 import { createHarness, recordStatements, type Harness } from '../../support/harness.ts';
 import { platformToken } from '../../support/keys.ts';
 import { waitForLockWaiters } from '../../support/phase1/race.ts';
-import { expectError, gateApp, sessionOf, start, type Gate } from '../../support/phase2/http.ts';
+import { BLOCKED_SIGN_IN, expectError, gateApp, sessionOf, start, type Gate } from '../../support/phase2/http.ts';
 import {
   auditOf, holdThenCommit, liveSessions, LOCK_GUARD_AND_USER, newUser, seedLinkToken, seedRecoveryCodes, writesNothing,
 } from '../../support/phase2/seed.ts';
@@ -182,7 +183,13 @@ describe('authority', () => {
     expect((await gate.login(actor.user.email, password)).body.data.next).toBe('code');
   });
 
-  it.todo('G2-57: the right password works again after `clear-block` (script, after I10)');
+  it('G2-57: the right password signs in again after clear-block', async () => {
+    const user = await newUser(h, 'ceo');
+    for (let i = 0; i < 5; i += 1) expectError(await gate.login(user.email, 'not the fixture password'), 'INVALID_CREDENTIALS');
+    expectError(await gate.login(user.email), 'TOO_MANY_ATTEMPTS', BLOCKED_SIGN_IN);
+    await ok(identityArgs('clear-block', { company: user.companyId, user: user.userId }));
+    expect((await gate.login(user.email)).body.data.next).toBe('code');
+  });
 
   const LOCK_GUARD = 'SELECT 1 FROM identity.company_guards WHERE company_id = $1 FOR NO KEY UPDATE';
 

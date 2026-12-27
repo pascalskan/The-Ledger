@@ -18,6 +18,7 @@ import {
   authenticatorRow, entriesOf, eventsOfType, liveSessions, newUser, seedLinkToken, sessionsOf, writesNothing,
 } from '../../support/phase2/seed.ts';
 import { attemptRow, setAttemptRow } from '../../support/phase2/state.ts';
+import { addressLines, identityArgs, ok } from '../../support/phase2/identity-script.ts';
 import { aCeo, again, deliver, resetBlockSeconds, tokensOf, userRow, type Ceo } from '../../support/phase2/users-api.ts';
 import { signInAs, type SeededUser } from '../../support/users.ts';
 
@@ -259,7 +260,18 @@ describe('links', () => {
     expect((await tokensOf(h, user.userId)).map((t) => t.used)).toEqual([true]);
   });
 
-  it.todo('G2-86: an address correction answers within 1 second while a send is held (script, after I10)');
+  it('G2-86: an address correction answers within 1 second while a send is held', async () => {
+    const user = await newUser(h, 'pm', { status: 'invited' });
+    const next = `corrected.${randomUUID()}@gate.example.invalid`;
+    await reset(user.email);
+    await whileSending(user, async () => {
+      const from = performance.now();
+      await ok(identityArgs('correct-address', { company: user.companyId, user: user.userId, reason: 'ticket' }), addressLines(next));
+      // A script opens its own pool first, so the bound is the send's: far less than the hold.
+      expect(performance.now() - from).toBeLessThan(1000);
+    });
+    expect((await userRow(h, user.userId)).email).toBe(next);
+  });
 
   it.each([['ceo', 200], ['pm', 200], ['worker', 204]] as const)('G2-88: an invitation activates a %s and signs nobody in', async (role, status) => {
     const user = await newUser(h, role, { status: 'invited' });

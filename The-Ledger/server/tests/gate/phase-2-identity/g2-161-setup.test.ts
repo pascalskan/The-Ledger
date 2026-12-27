@@ -10,6 +10,7 @@ import {
 } from '../../support/phase2/seed.ts';
 import { addressHash, attemptRow, setAttemptRow } from '../../support/phase2/state.ts';
 import { base32Decode } from '../../support/phase2/totp.ts';
+import { identityArgs, ok } from '../../support/phase2/identity-script.ts';
 import { FIXTURE_PASSWORD, signInAs, type SeededUser } from '../../support/users.ts';
 
 describe('two-factor set-up', () => {
@@ -162,7 +163,15 @@ describe('two-factor set-up', () => {
     expect(await setUpEvents(pm)).toHaveLength(2);
   });
 
-  it.todo('G2-183 (waits for I10): clear-block clears the set-up link limit');
+  it('G2-183: clear-block clears the set-up link limit', async () => {
+    const user = await unset('pm');
+    await signInAgain(user);
+    await signInAgain(user);
+    expect(await setUpEvents(user)).toHaveLength(1);
+    await ok(identityArgs('clear-block', { company: user.companyId, user: user.userId }));
+    await signInAgain(user);
+    expect(await setUpEvents(user)).toHaveLength(2);
+  });
 
   it('G2-187: the set-up link is <APP_ORIGIN>/two-factor#token=…, whatever the request headers say', async () => {
     const user = await unset();

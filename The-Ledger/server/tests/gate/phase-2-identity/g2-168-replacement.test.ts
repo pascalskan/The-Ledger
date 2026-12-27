@@ -12,6 +12,7 @@ import { expectError, gateApp, sessionOf, start, type Gate } from '../../support
 import {
   authenticatorRow, ceoActor, entriesOf, eventsOfType, holdThenCommit, liveSessions, LOCK_USER, newUser, seedLinkToken, seedRecoveryCodes, sessionsOf, writesNothing,
 } from '../../support/phase2/seed.ts';
+import { identity, identityArgs, ok, refused } from '../../support/phase2/identity-script.ts';
 import { base32Decode } from '../../support/phase2/totp.ts';
 import { apiEnv } from '../../support/test-env.ts';
 import { FIXTURE_PASSWORD, signInAs, type SeededUser } from '../../support/users.ts';
@@ -132,7 +133,30 @@ describe('replacing and resetting', () => {
     expect(await authenticatorRow(h, second.userId)).toMatchObject({ confirmed: true });
   });
 
-  it.todo("G2-169, G2-191 (wait for I10): the operator's reset of a CEO, NOT_A_CEO for a project manager, NOT_FOUND across companies");
+  // NOT_FOUND across companies is G2-191, in g2-100.
+  it("G2-169: the operator resets a CEO and refuses a project manager", async () => {
+    const ceo = await newUser(h, 'ceo');
+    const pm = await newUser(h, 'pm', { companyId: ceo.companyId });
+    await signInAs(h, ceo);
+    refused(
+      await identity(identityArgs('reset-two-factor', { company: pm.companyId, user: pm.userId, reason: 'ticket' })),
+      'NOT_A_CEO', { message: "The company's CEO resets this user. Nothing was changed." },
+    );
+    expect(await authenticatorRow(h, pm.userId)).toMatchObject({ confirmed: true });
+    expect(await ok(identityArgs('reset-two-factor', { company: ceo.companyId, user: ceo.userId, reason: 'ticket' }))).toMatchObject({ changed: true });
+    expect(await liveSessions(h, ceo.userId)).toEqual([]);
+    expect((await gate.login(ceo.email)).body.data).toEqual({ next: 'set_up_by_email' });
+  });
+
+  it('a reset supersedes the set-up token of a project manager who has a password and no app yet (UC2-34)', async () => {
+    const actor = await ceoActor(h);
+    const pm = await newUser(h, 'pm', { companyId: actor.user.companyId, authenticator: false });
+    const setupToken = await seedLinkToken(h, pm);
+    const res = await gate.post(`/users/${pm.userId}/two-factor/reset`, { currentPassword: P, code: gate.code() }, { token: actor.token });
+    expect(res.status).toBe(204);
+    gate.clock.advanceSteps();
+    expectError(await gate.post('/two-factor/setup', { setupToken, password: P }), 'INVALID_LINK');
+  });
 
   const changeRole = async (actorToken: string, userId: string, role: string) => {
     const res = await gate.post(`/users/${userId}/role`, { role, currentPassword: P, code: gate.code() }, { token: actorToken });
@@ -211,7 +235,17 @@ describe('replacing and resetting', () => {
     },
   );
 
-  it.todo('G2-170, G2-171 (wait for I10): two-factor-keys lists a worker\'s secret and its counts move');
+  it("G2-170, G2-171: two-factor-keys lists a worker's kept secret, and its counts move to a new key", async () => {
+    const worker = await newUser(h, 'worker', { authenticator: true });
+    const ceo = await newUser(h, 'ceo', { companyId: worker.companyId });
+    const keys = async () => (await ok(identityArgs('two-factor-keys', { company: worker.companyId }))).keys as Array<{ keyId: string; users: number; userIds: string[] }>;
+    const [old] = await keys();
+    expect([old!.users, [...old!.userIds].sort()]).toEqual([2, [worker.userId, ceo.userId].sort()]);
+    const env = apiEnv({ TENANT_STATUS_CACHE_MS: '0', TWO_FACTOR_KEYS: `gate2:${randomBytes(32).toString('base64url')},${TEST_TWO_FACTOR_KEYS}` });
+    await (await gateApp(h, { env })).signIn(ceo);
+    const now = await keys();
+    expect(now.map((k) => [k.keyId, k.users, k.userIds]).sort()).toEqual([['gate2', 1, [ceo.userId]], [old!.keyId, 1, [worker.userId]]].sort());
+  });
 
   it.each(['the session', 'the recovery code'] as const)(
     'G2-184: after sign-in with the last recovery code, a replacement starts with the password alone by %s, and confirms',
@@ -317,7 +351,18 @@ describe('replacing and resetting', () => {
     expect((await authenticatorRow(h, user.userId))!.held_seconds).toBeGreaterThan(23 * 3600);
   });
 
-  it.todo("G2-190 (waits for I10): the hold is still there after the operator's reset and a new set-up");
+  it("G2-190: the hold survives the operator's reset and a new set-up", async () => {
+    const { user } = await held('recovery code');
+    await ok(identityArgs('reset-two-factor', { company: user.companyId, user: user.userId, reason: 'ticket' }));
+    const setupToken = await seedLinkToken(h, user);
+    const begun = await gate.post('/two-factor/setup', { setupToken, password: P });
+    const secret = base32Decode(begun.body.data.secret as string);
+    const session = sessionOf(await gate.post('/two-factor/setup/confirm', { setupToken, password: P, code: gate.code(secret) }));
+    gate.clock.advanceSteps();
+    expect((await authenticatorRow(h, user.userId))!.held_seconds).toBeGreaterThan(23 * 3600);
+    const body = { currentPassword: P, code: gate.code(secret), email: 'held.g2.190.b@gate.example.invalid', displayName: 'Gate', role: 'ceo' };
+    expectError(await gate.post('/users', body, { token: session.accessToken }), 'RECOVERY_WAIT');
+  });
 
   it('G2-190: the hold survives an archive and a reactivation', async () => {
     const { user } = await held('recovery code');

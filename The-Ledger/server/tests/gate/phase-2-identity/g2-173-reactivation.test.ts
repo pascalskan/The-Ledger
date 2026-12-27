@@ -2,6 +2,7 @@
  * G2-173 to G2-178, G2-181, G2-188, G2-189, G2-195, G2-213: bringing back an archived person. Spec: 4.14, 5.7, 6, 7.1,
  * 8, D-23. G2-179 is a platform and module test; G2-180 needs the scripts (after I10).
  */
+import { addressLines, identity as runIdentity, identityArgs, ok, refused } from '../../support/phase2/identity-script.ts';
 import { randomUUID } from 'node:crypto';
 import type { Response, Test } from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -413,8 +414,35 @@ describe('reactivation', () => {
     for (const value of [user.email, email]) expect(written.includes(value)).toBe(false);
   });
 
-  it.todo('G2-195: `correct-address` adds one row with no actor (script, after I10)');
-  it.todo('G2-180: an archived address at `create-recovery-ceo` and `correct-address` is ADDRESS_ARCHIVED (scripts, after I10)');
+  const resetAllAttempts = async (email: string) => {
+    await h.ownerQuery('DELETE FROM identity.sign_in_attempts WHERE address_hash = sha256(convert_to($1, \'UTF8\'))', [email]);
+  };
+
+  it('G2-195: correct-address adds one row with no actor, and the same address in another case adds none', async () => {
+    const actor = await aCeo(h);
+    const user = await newUser(h, 'pm', { companyId: actor.companyId, status: 'invited' });
+    const next = address();
+    const correct = (email: string) =>
+      ok(identityArgs('correct-address', { company: actor.companyId, user: user.userId, reason: 'ticket' }), addressLines(email));
+    await correct(next);
+    const history = async () => (await get(actor, `/users/${user.userId}`)).body.data.addressHistory;
+    expect(await history()).toEqual([{ previousEmail: user.email, newEmail: next, changedBy: null, changedAt: expect.any(String) }]);
+    await resetAllAttempts(next);
+    await correct(next.toUpperCase());
+    expect(await history()).toHaveLength(1);
+  });
+
+  it('G2-180: an archived address at create-recovery-ceo and correct-address is ADDRESS_ARCHIVED, and nothing is written', async () => {
+    const actor = await aCeo(h);
+    const gone = await newUser(h, 'pm', { companyId: actor.companyId, status: 'deactivated' });
+    const invited = await newUser(h, 'pm', { companyId: actor.companyId, status: 'invited' });
+    await writesNothing(h, [actor.companyId], async () => {
+      refused(await runIdentity(identityArgs('create-recovery-ceo', { company: actor.companyId, reason: 'ticket' }), ['Gate Recovery', gone.email, gone.email]), 'ADDRESS_ARCHIVED');
+      refused(await runIdentity(identityArgs('correct-address', { company: actor.companyId, user: invited.userId, reason: 'ticket' }), addressLines(gone.email)), 'ADDRESS_ARCHIVED');
+    });
+    // twin: another address
+    await ok(identityArgs('correct-address', { company: actor.companyId, user: invited.userId, reason: 'ticket' }), addressLines(address()));
+  });
 
   // ---- 213: D-23 ------------------------------------------------------------------------------------------------
 

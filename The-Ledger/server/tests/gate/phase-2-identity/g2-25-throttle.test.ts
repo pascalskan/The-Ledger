@@ -10,6 +10,7 @@ import { bounded, pollUntil } from '../../support/latch.ts';
 import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { BLOCKED_SIGN_IN, client, expectError, gateApp, start, type Gate } from '../../support/phase2/http.ts';
 import { identityApp } from '../../support/phase2/identity-app.ts';
+import { identityArgs, ok } from '../../support/phase2/identity-script.ts';
 import { passwordEngine } from '../../support/phase2/password-engine.ts';
 import { LOCK_USER, newUser } from '../../support/phase2/seed.ts';
 import { addressHash, attemptRow, setAttemptRow } from '../../support/phase2/state.ts';
@@ -121,7 +122,26 @@ describe('the throttle and the queue', () => {
     expect(await attemptRow(h, ceo.email)).toMatchObject({ failure_count: left, blocked_until: null });
   });
 
-  it.todo('G2-30 (waits for I10): a sign-in held on the hasher while clear-block runs leaves the count at zero');
+  it('G2-30: a sign-in held on the hasher while clear-block runs leaves the count at zero', async () => {
+    const ceo = await newUser(h, 'ceo');
+    const engine = passwordEngine();
+    const app = await gateApp(h, { engine });
+    await app.challenge(await newUser(h, 'ceo'));
+    engine.clear();
+    const latch = engine.hold();
+    let answer: Promise<Response>;
+    try {
+      answer = start(app.login(ceo.email));
+      await pollUntil(async () => engine.compared.length === 1, { timeoutMs: 5000, intervalMs: 20 });
+      expect((await attemptRow(h, ceo.email))!.failure_count).toBe(1); // counted before the comparison
+      await ok(identityArgs('clear-block', { company: ceo.companyId, user: ceo.userId }));
+      expect((await attemptRow(h, ceo.email))!.failure_count).toBe(0);
+    } finally {
+      latch.release();
+    }
+    expect((await answer).body.data.next).toBe('code');
+    expect(await attemptRow(h, ceo.email)).toMatchObject({ failure_count: 0, blocked_until: null });
+  });
 
   /** An app whose queue has one thread and 40 places, with every place taken; `refused` is the one that did not fit. */
   async function full() {

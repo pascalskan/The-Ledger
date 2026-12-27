@@ -11,6 +11,7 @@ import {
   challengesOf, entriesOf, eventsOfType, liveSessions, newUser, seedChallenge, seedLinkToken, seedRecoveryCodes, sessionsOf, writesNothing,
 } from '../../support/phase2/seed.ts';
 import { attemptRow, setAttemptRow } from '../../support/phase2/state.ts';
+import { identityArgs, ok } from '../../support/phase2/identity-script.ts';
 import { aCeo, again, expectUserShape, tokensOf, userRow, type Ceo } from '../../support/phase2/users-api.ts';
 import { signInAs, type SeededUser } from '../../support/users.ts';
 
@@ -347,7 +348,13 @@ describe('users', () => {
     expectError(await post(actor, `/users/${made.body.data.userId}/invitation`), 'INVITATION_LIMIT');
   });
 
-  it.todo('G2-78: a `resend-invitation` by the script counts in the same row (after I10)');
+  it('G2-78: a resend-invitation by the script counts in the same row', async () => {
+    const actor = await aCeo(h);
+    const invited = await colleague(actor, 'pm', { status: 'invited' });
+    await ok(identityArgs('resend-invitation', { company: actor.companyId, user: invited.userId }));
+    expect((await attemptRow(h, invited.email, 'invitation'))!.failure_count).toBe(1);
+    await writesNothing(h, [actor.companyId], async () => expectError(await post(actor, `/users/${invited.userId}/invitation`), 'INVITATION_LIMIT'));
+  });
 
   it.each(['ceo', 'pm', 'worker'] as const)('G2-79: /me returns the five fields of a %s', async (role) => {
     const user = await newUser(h, role);
