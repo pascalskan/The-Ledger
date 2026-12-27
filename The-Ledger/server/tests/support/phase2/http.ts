@@ -36,6 +36,13 @@ export const ERRORS = {
   SERVICE_BUSY: [503, 'The service is busy. Please try again.'],
   EMAIL_UNAVAILABLE: [503, 'We could not send your sign-in code. Wait a minute and try again. A code that arrives from this attempt will not work.'],
   EMAIL_NOT_SET_UP: [503, 'Sign-in codes cannot be sent yet, so site workers cannot sign in.'],
+  USER_DEACTIVATED: [409, 'This account is archived.'],
+  LAST_ACTIVE_CEO: [409, 'A company must keep at least one active CEO.'],
+  ADDRESS_IN_USE: [409, 'That e-mail address cannot be used.'],
+  ADDRESS_ARCHIVED: [409, 'That address belongs to an archived account. Reactivate that account instead.'],
+  NOT_ARCHIVED: [409, 'This account is not archived.'],
+  NOT_INVITED: [409, 'This user is not waiting for an invitation.'],
+  INVITATION_LIMIT: [429, 'Too many links have been requested for this address. Try again later.'],
 } as const;
 
 export type ErrorCode = keyof typeof ERRORS;
