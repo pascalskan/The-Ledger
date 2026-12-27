@@ -1,5 +1,6 @@
 /**
- * G3-156, the database half: every text column of part 3.1 in its CHECK. Spec:
+ * G3-156, the database half: every text column of part 3.1 in its CHECK; the four e-mail and phone columns carry
+ * Phase 1's rule (length and pattern) and no more. Spec:
  * docs/backend/phases/PHASE-3-operational.md 3.1 item 5, 3.2 to 3.4, 9.12; Phase 1 3.1.9 (forbidden characters) and 3.4
  * (e-mail and phone CHECKs). Lengths are code points, so the values at the limit are made of characters outside the
  * basic plane. Every insert is as owner and is rolled back.
@@ -62,6 +63,8 @@ interface TextColumn {
   readonly max: number;
   readonly check: string;
   readonly multiline?: true;
+  /** Phase 1's `ContactEmail` or `ContactPhone` CHECK: length and pattern only (3.2). */
+  readonly pattern?: true;
   /** A value of exactly n code points that fits the column's format. */
   readonly of: (n: number) => string;
 }
@@ -78,8 +81,8 @@ const column = (row: string, name: string, max: number, check: string, more: Par
 
 const TEXT: readonly TextColumn[] = [
   column('clients', 'name', 200, 'clients_name_check'),
-  column('clients', 'email', 254, 'clients_email_check', { of: email }),
-  column('clients', 'phone', 40, 'clients_phone_check', { of: digits }),
+  column('clients', 'email', 254, 'clients_email_check', { of: email, pattern: true }),
+  column('clients', 'phone', 40, 'clients_phone_check', { of: digits, pattern: true }),
   column('clients', 'billing_address', 500, 'clients_billing_address_check'),
   column('sites', 'name', 200, 'sites_name_check'),
   column('sites', 'address_street', 200, 'sites_address_check'),
@@ -88,8 +91,8 @@ const TEXT: readonly TextColumn[] = [
   column('sites', 'access_notes', 4000, 'sites_access_notes_check', { multiline: true }),
   column('site_contacts', 'name', 200, 'site_contacts_name_check'),
   column('site_contacts', 'role', 100, 'site_contacts_role_check'),
-  column('site_contacts', 'phone', 40, 'site_contacts_phone_check', { of: digits }),
-  column('site_contacts', 'email', 254, 'site_contacts_email_check', { of: email }),
+  column('site_contacts', 'phone', 40, 'site_contacts_phone_check', { of: digits, pattern: true }),
+  column('site_contacts', 'email', 254, 'site_contacts_email_check', { of: email, pattern: true }),
   column('worker_profiles', 'profile_label', 50, 'worker_profiles_profile_label_check'),
   column('pm_profiles', 'profile_label', 50, 'pm_profiles_profile_label_check'),
   column('previous_addresses of a client', 'billing_address', 500, 'previous_addresses_address_check'),
@@ -127,37 +130,47 @@ describe.each(TEXT.map((c): [string, string, TextColumn] => [c.row, c.column, c]
     expect(await insert(text.row, { [text.column]: text.of(text.max + 1) })).toMatchObject(refused(text.check));
   });
 
-  it('G3-156: refuses an empty value, spaces alone, and a space at either end', async () => {
+  it.skipIf(text.pattern)('G3-156: refuses an empty value, spaces alone, and a space at either end', async () => {
     const value = text.of(Math.min(text.max - 2, 30));
     for (const bad of ['', '   ', ` ${value}`, `${value} `]) {
       expect([bad, await insert(text.row, { [text.column]: bad })]).toEqual([bad, expect.objectContaining(refused(text.check))]);
     }
   });
 
-  it('G3-156: refuses the forbidden characters inside a value', async () => {
+  it.skipIf(text.pattern)('G3-156: refuses the forbidden characters inside a value', async () => {
     for (const [name, character] of FORBIDDEN) {
       expect([name, await insert(text.row, { [text.column]: spliced(character) })]).toEqual([name, expect.objectContaining(refused(text.check))]);
     }
   });
 
-  it(`G3-156: a line feed inside a value is ${text.multiline ? 'accepted' : 'refused'}`, async () => {
+  it.skipIf(text.pattern)(`G3-156: a line feed inside a value is ${text.multiline ? 'accepted' : 'refused'}`, async () => {
     const outcome = await insert(text.row, { [text.column]: spliced('\n') });
     if (text.multiline) expect(outcome).toEqual({ ok: true });
     else expect(outcome).toMatchObject(refused(text.check));
   });
 });
 
-describe('G3-156: e-mail and phone formats', () => {
-  it.each([
-    ['clients', 'email', ['no-at-sign', 'a@b', 'a b@gate.example.invalid', 'a@@gate.example.invalid'], 'clients_email_check'],
-    ['site_contacts', 'email', ['no-at-sign', 'a@b', 'a b@gate.example.invalid', 'a@@gate.example.invalid'], 'site_contacts_email_check'],
-    ['clients', 'phone', ['ring me', '0117x000'], 'clients_phone_check'],
-    ['site_contacts', 'phone', ['ring me', '0117x000'], 'site_contacts_phone_check'],
-  ] as const)('G3-156: %s.%s refuses a value of the wrong format', async (row, name, bad, check) => {
-    for (const value of bad) expect([value, await insert(row, { [name]: value })]).toEqual([value, expect.objectContaining(refused(check))]);
-  });
+/** Phase 1 3.4: e-mail `^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$`, phone `^[0-9+()./ -]+$`. */
+describe('G3-156: e-mail and phone patterns', () => {
+  const EMAIL = {
+    good: ['a@b.co', 'Office.Desk@Gate.Example.INVALID', '𝒜@𝒜.𝒜'],
+    bad: ['', '   ', 'no-at-sign', 'a@b', 'a b@gate.example.invalid', 'a@@gate.example.invalid', ' a@b.co', 'a@b.co ', 'a\t@b.co', 'a\n@b.co'],
+  };
+  const PHONE = {
+    // Spaces are in the pattern, so spaces alone and at an end pass the CHECK; the API refuses them.
+    good: ['+44 (0)117 000-00/0.0', '1', '   ', ' 0117 '],
+    bad: ['', 'ring me', '0117x000', '1\t2', '1\n2', '１２'],
+  };
 
-  it.each(['clients', 'site_contacts'])('G3-156: %s takes an e-mail with capitals and every phone sign', async (row) => {
-    expect(await insert(row, { email: 'Office.Desk@Gate.Example.INVALID', phone: '+44 (0)117 000-00/0.0' })).toEqual({ ok: true });
+  it.each([
+    ['clients', 'email', EMAIL],
+    ['site_contacts', 'email', EMAIL],
+    ['clients', 'phone', PHONE],
+    ['site_contacts', 'phone', PHONE],
+  ] as const)('G3-156: %s.%s takes what the pattern takes and nothing else', async (row, name, values) => {
+    for (const value of values.good) expect([value, await insert(row, { [name]: value })]).toEqual([value, { ok: true }]);
+    for (const value of values.bad) {
+      expect([value, await insert(row, { [name]: value })]).toEqual([value, expect.objectContaining(refused(`${row}_${name}_check`))]);
+    }
   });
 });

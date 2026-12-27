@@ -131,12 +131,12 @@ describe.each(FIELDS.map((f) => [f.name, f] as const))('G3-156: %s', (_name, fie
 describe('G3-156: e-mail and phone', () => {
   const named = (name: string): Field => FIELDS.find((f) => f.name === name)!;
 
-  it.each(['client email', 'contact email'])('G3-156: a %s of the wrong format is 400', async (name) => {
-    await refuse(named(name), ['no-at-sign', 'a@b', 'a b@gate.example.invalid', 'a@@gate.example.invalid'].map((v) => [v, v]));
+  it.each(['client email', 'contact email'])('G3-156: a %s of the wrong format, or of spaces alone, is 400', async (name) => {
+    await refuse(named(name), ['   ', 'no-at-sign', 'a@b', 'a b@gate.example.invalid', 'a@@gate.example.invalid'].map((v) => [v, v]));
   });
 
-  it.each(['client phone', 'contact phone'])('G3-156: a %s of the wrong format is 400', async (name) => {
-    await refuse(named(name), ['ring me', '0117x000'].map((v) => [v, v]));
+  it.each(['client phone', 'contact phone'])('G3-156: a %s of the wrong format, or of spaces alone, is 400', async (name) => {
+    await refuse(named(name), ['   ', 'ring me', '0117x000'].map((v) => [v, v]));
   });
 
   it('G3-156: an e-mail with capitals is stored and read back as typed', async () => {

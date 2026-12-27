@@ -249,7 +249,9 @@ describe('G3-66 each command and what it records', () => {
       expect([label, res.body.error, [200, 201].includes(res.status)]).toEqual([label, undefined, true]);
       const entries = (await auditEntries(h, w.companyId)).slice(auditSeen);
       auditSeen += entries.length;
-      expect([label, entries.map((e) => e.entry_type).sort()]).toEqual([label, step.entries.map((e) => e[0]).sort()]);
+      // A type this part does not pin is ignored until G4 (11.3).
+      const pinned = entries.filter((e) => TYPES_31.includes(e.entry_type));
+      expect([label, pinned.map((e) => e.entry_type).sort()]).toEqual([label, step.entries.map((e) => e[0]).sort()]);
       for (const [type, source, clientId, siteId, held] of step.entries) {
         const entry = entries.find((e) => e.entry_type === type)!;
         expect([label, entry.actor_id, entry.actor_role, entry.source_object_id, entry.client_id, entry.site_id, entry.job_id]).toEqual([
@@ -265,8 +267,9 @@ describe('G3-66 each command and what it records', () => {
           expect([label, type, side, (held[side] ?? []).filter((v) => !text.includes(v))]).toEqual([label, type, side, []]);
         }
       }
-      const events = (await recordedEvents(h, w.companyId)).slice(eventsSeen);
-      eventsSeen += events.length;
+      const recorded = (await recordedEvents(h, w.companyId)).slice(eventsSeen);
+      eventsSeen += recorded.length;
+      const events = recorded.filter((e) => EVENTS_31.includes(e.event_type));
       expect([label, events.map((e) => [e.event_type, e.source_object_id, e.payload])]).toEqual([label, step.events ?? []]);
       for (const event of events) expect([event.source_module, event.actor_id, event.job_id]).toEqual(['operational', w.ceo.userId, null]);
     }
