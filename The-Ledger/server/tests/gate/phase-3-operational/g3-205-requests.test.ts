@@ -207,6 +207,30 @@ describe('G3-149 and 154 a change the CEO makes directly names no request', () =
   });
 });
 
+describe('G3-149 and 154 what each request entry held before (8)', () => {
+  it.each([['approve', 'approved'], ['decline', 'declined'], ['withdraw', 'withdrawn']] as const)(
+    "G3-149: after %s the decision entries of both kinds held `pending` before, and the asking entries nothing",
+    async (verb, done) => {
+      const s = await scene('active');
+      const rate = ask(s);
+      const cancel = newCancellation(s.jobId);
+      data(await askRate(s, rate), 201);
+      data(await askCancel(s, cancel), 201);
+      const token = verb === 'withdraw' ? s.pm.token : s.w.tokens.ceo;
+      const seen = verb === 'approve' ? { normalRateId: s.rateId } : {};
+      data(await decide(s.g, token, 'rate-requests', rate.requestId, verb, seen));
+      data(await decide(s.g, token, 'cancellation-requests', cancel.requestId, verb));
+      for (const [id, asked, decided] of [
+        [rate.requestId, 'rate_requested', `rate_request_${done}`],
+        [cancel.requestId, 'job_cancellation_requested', `job_cancellation_${done}`],
+      ] as const) {
+        const entries = await auditEntries(s.h, s.w.companyId, { sourceObjectId: id });
+        expect(entries.map((e) => [e.entry_type, e.previous_value])).toEqual([[asked, null], [decided, { status: 'pending' }]]);
+      }
+    },
+  );
+});
+
 describe('G3-150 what the CEO was shown', () => {
   it.each(['the normal rate changed', 'a special rate was set', 'the special rate was removed'] as const)('G3-150: %s: 409, still pending', async (what) => {
     const s = await scene();

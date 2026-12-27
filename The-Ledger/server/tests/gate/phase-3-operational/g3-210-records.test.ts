@@ -173,6 +173,33 @@ describe('G3-65 the same value again', () => {
   });
 });
 
+describe('G3-65 the lists of what the user was shown hold at most 1,000 items (4.5)', () => {
+  const pair = () => ({ workerId: randomUUID(), jobId: randomUUID() });
+  type Capped = readonly [what: string, field: string, item: () => unknown, bad: unknown, ok: number, on: (w: World32) => [string, Record<string, unknown>]];
+  const CAPPED: readonly Capped[] = [
+    ['assign', 'overrideConflicts', pair, { workerId: 'x' }, 201, (w) => [`/jobs/${w.emptyJobId}/assignments`, { workerId: w.worker2.userId }]],
+    ['dates', 'overrideConflicts', pair, { workerId: 'x' }, 200, (w) => [`/jobs/${w.jobs.draft}/dates`, { scheduledDate: day(1600), scheduledEndDate: null }]],
+    ['reopen', 'overrideConflicts', pair, { workerId: 'x' }, 200, (w) => [`/jobs/${w.jobs.pending_closure}/reopen`, {}]],
+    ['cancel', 'acknowledgedLosses', randomUUID, 'x', 200, (w) => [`/jobs/${w.jobs.scheduled}/cancel`, {}]],
+    ['approving a cancellation', 'acknowledgedLosses', randomUUID, 'x', 200, (w) => [`/cancellation-requests/${w.cancellationRequestId}/approve`, {}]],
+  ];
+
+  it.each(CAPPED)('G3-65: %s: 900 KB of bad items and 1,001 good ones are 400 naming %s alone; 1,000 are taken', async (_what, field, item, bad, ok, on) => {
+    const { h, g, w } = await rows.fresh();
+    const [path, body] = on(w);
+    const huge = Array.from({ length: Math.floor(900_000 / (JSON.stringify(bad).length + 1)) }, () => bad);
+    await unchanged(h, [w.companyId], async () => {
+      for (const list of [huge, Array.from({ length: 1001 }, item)]) {
+        const res = await call(g, 'post', path, w.tokens.ceo, { ...body, [field]: list });
+        refused(res, 'VALIDATION_ERROR', `${list.length} items`);
+        expect(Object.keys(res.body.error.details)).toEqual([field]);
+        expect(JSON.stringify(res.body).length).toBeLessThan(10_240);
+      }
+    });
+    data(await call(g, 'post', path, w.tokens.ceo, { ...body, [field]: Array.from({ length: 1000 }, item) }), ok, path);
+  });
+});
+
 describe('G3-67 a failed audit or outbox write', () => {
   it.each(ROUTES_32.filter((r) => r.method !== 'get').map((r) => [nameOf32(r), r] as const))(
     'G3-67: %s changes nothing when the audit write fails',
