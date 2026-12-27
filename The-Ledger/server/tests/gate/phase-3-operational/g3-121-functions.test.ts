@@ -60,6 +60,17 @@ describe('G3-121 lockSiteForUse and getSiteContexts', () => {
     expect(await take('FOR NO KEY UPDATE')).toBe('taken');
   });
 
+  it("G3-121: lockSiteForUse of another company's site takes no lock on it", async () => {
+    const { b, ask } = await setup();
+    const during = await ask(async (s, uow) => {
+      await s.lockSiteForUse(uow, b.siteId);
+      return h
+        .ownerQuery('SELECT 1 FROM operational.sites WHERE company_id = $1 AND site_id = $2 FOR NO KEY UPDATE NOWAIT', [b.companyId, b.siteId])
+        .then(() => 'taken', (error: { code?: string }) => error.code);
+    });
+    expect(during).toBe('taken');
+  });
+
   it('G3-121: getSiteContexts answers own sites only, none for none', async () => {
     const { a, b, ask } = await setup();
     const second = await seedSite(h, a.companyId, a.clientId, a.ceo.userId);
