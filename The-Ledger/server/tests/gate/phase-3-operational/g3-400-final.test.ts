@@ -15,13 +15,21 @@ import { operationalRunner } from '../../support/phase3/runner.ts';
 import { SCHEMA, type Table } from '../../support/phase3/schema.ts';
 import { SCHEMA_33 } from '../../support/phase3/schema-3.ts';
 import { SCHEMA_34 } from '../../support/phase3/schema-4.ts';
-import { jobFor, ROUTES_33 } from '../../support/phase3/shifts.ts';
+import { completedBody, endBody, handBody, jobFor, ROUTES_33 } from '../../support/phase3/shifts.ts';
+import { day, MARKERS_32, seedJobRate } from '../../support/phase3/part-2.ts';
 
 const rows = bench34();
 const ALL: Readonly<Record<string, Table>> = { ...SCHEMA, ...SCHEMA_33, ...SCHEMA_34 };
 const TABLES = Object.keys(ALL).sort();
 
 const h = () => rows.harness();
+
+/** Where `schema.ts` lets a key be either of two, the one of 0013 and 0019. */
+const PINNED: Readonly<Record<string, string>> = {
+  worker_rates_pkey: 'PRIMARY KEY (company_id, rate_id)',
+  job_worker_rates_pkey: 'PRIMARY KEY (company_id, job_rate_id)',
+};
+const oneOf = (name: string, def: string | readonly string[]): string => PINNED[name] ?? (typeof def === 'string' ? def : def[0]!);
 
 describe('G3-01, 92, 102 the whole schema', () => {
   it('G3-01: the tables of `operational` are exactly those of section 3, with no view, sequence of its own or type beside them', async () => {
@@ -38,6 +46,15 @@ describe('G3-01, 92, 102 the whole schema', () => {
         WHERE n.nspname = 'operational' AND s.relkind = 'S' ORDER BY 1`,
     );
     expect(sequences.rows.map((r) => r.table)).toEqual(['job_worker_rates', 'worker_rates']);
+    const every = await h().ownerQuery<{ n: number }>(
+      `SELECT count(*)::int AS n FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'operational' AND c.relkind = 'S'`,
+    );
+    expect(every.rows[0]!.n).toBe(2);
+    const types = await h().ownerQuery<{ name: string }>(
+      `SELECT t.typname AS name FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname = 'operational' AND t.typtype NOT IN ('c', 'b')`,
+    );
+    expect(types.rows).toEqual([]);
   });
 
   it.each(TABLES)('G3-01: operational.%s has its columns and no other', async (table) => {
@@ -76,20 +93,24 @@ describe('G3-01, 92, 102 the whole schema', () => {
 
   it.each(TABLES)('G3-92: operational.%s has exactly its indexes, those of its keys included', async (table) => {
     const want = ALL[table]!;
-    const found = await h().ownerQuery<{ columns: string; partial: boolean }>(
-      `SELECT x.indpred IS NOT NULL AS partial,
+    const found = await h().ownerQuery<{ columns: string; partial: boolean; unique: boolean }>(
+      `SELECT x.indpred IS NOT NULL AS partial, x.indisunique AS unique,
               (SELECT string_agg(a.attname, ', ' ORDER BY k.ord) FROM unnest(x.indkey::int2[]) WITH ORDINALITY AS k(num, ord)
                  JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.num) AS columns
          FROM pg_index x WHERE x.indrelid = to_regclass('operational.' || $1::text)`,
       [table],
     );
-    const ofKeys = Object.values(want.keys)
-      .map((def) => (typeof def === 'string' ? def : def[0]!))
+    const ofKeys = Object.entries(want.keys)
+      .map(([name, def]) => oneOf(name, def))
       .filter((def) => /^(PRIMARY KEY|UNIQUE)/.test(def))
       .map((def) => /\(([^)]*)\)/.exec(def)![1]!);
     const whole = found.rows.filter((r) => !r.partial).map((r) => r.columns);
-    expect([...new Set(whole)].sort()).toEqual([...new Set([...want.indexes, ...ofKeys])].sort());
-    expect(found.rows.filter((r) => r.partial).map((r) => r.columns).sort()).toEqual((want.partial ?? []).map((p) => p.columns).sort());
+    // No two on the same columns, and unique exactly where a key or a partial rule says so.
+    expect([...whole].sort()).toEqual([...new Set([...want.indexes, ...ofKeys])].sort());
+    expect(found.rows.filter((r) => !r.partial && r.unique).map((r) => r.columns).sort()).toEqual([...new Set(ofKeys)].sort());
+    expect(found.rows.filter((r) => r.partial).map((r) => `${r.columns} ${r.unique}`).sort()).toEqual(
+      (want.partial ?? []).map((p) => `${p.columns} ${p.unique}`).sort(),
+    );
   });
 
   it.each(TABLES)('G3-102: on operational.%s the app reads all, writes exactly the columns of 3.10, and nothing else is granted', async (table) => {
@@ -117,6 +138,48 @@ describe('G3-01, 92, 102 the whole schema', () => {
     expect(whole.rows).toEqual([]);
   });
 
+  it('G3-102: every privilege of the schema, its tables, sequences, columns and functions, to any role but the owner, is one of 3.10', async () => {
+    const found = await h().ownerQuery<{ grant: string }>(
+      `WITH acl AS (
+         SELECT 'schema' AS object, n.nspowner AS owner, a.* FROM pg_namespace n, aclexplode(n.nspacl) a WHERE n.nspname = 'operational'
+         UNION ALL
+         SELECT c.relname, c.relowner, a.* FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a
+          WHERE n.nspname = 'operational'
+         UNION ALL
+         SELECT c.relname || '.' || t.attname, c.relowner, a.* FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           JOIN pg_attribute t ON t.attrelid = c.oid, aclexplode(t.attacl) a WHERE n.nspname = 'operational'
+         UNION ALL
+         SELECT p.proname || '()', p.proowner, a.* FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace,
+                aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a WHERE n.nspname = 'operational'
+       )
+       SELECT object || ' ' || CASE WHEN grantee = 0 THEN 'public' ELSE pg_get_userbyid(grantee) END || ' ' || privilege_type
+              || CASE WHEN is_grantable THEN ' grantable' ELSE '' END AS grant
+         FROM acl WHERE grantee <> owner`,
+    );
+    const wanted = [
+      'schema ledger_app USAGE',
+      ...TABLES.flatMap((t) => [
+        `${t} ledger_app SELECT`,
+        ...ALL[t]!.insert.map((col) => `${t}.${col} ledger_app INSERT`),
+        ...ALL[t]!.update.map((col) => `${t}.${col} ledger_app UPDATE`),
+      ]),
+    ];
+    expect(found.rows.map((r) => r.grant).sort()).toEqual(wanted.sort());
+  });
+
+  it.each(BOTH)('G3-102: an insert of a %s that names a withheld column is 42501', async (_name, list) => {
+    const { h: harness, w } = await rows.fresh();
+    const { jobId } = await jobFor(harness, w);
+    for (const [column, value] of [['created_at', 'now()'], ['updated_at', 'now()'], ['removed_at', 'NULL'], ['removed_by', 'NULL']]) {
+      const done = await asRole(
+        harness, 'ledger_app',
+        `INSERT INTO operational.${list.table} (company_id, ${list.column}, job_id, title, status, created_by, ${column}) VALUES ($1, $2, $3, 'gate', $4, $5, ${value})`,
+        [w.companyId, randomUUID(), jobId, list.statuses[0], w.ceo.userId],
+      );
+      expect([column, done]).toEqual([column, expect.objectContaining({ ok: false, code: '42501' })]);
+    }
+  });
+
   it.each(Object.keys(SCHEMA_34))('G3-92: operational.%s: each key as defined, each trigger refuses its event and is on, the defaults', async (table) => {
     const want = ALL[table]!;
     const keys = await h().ownerQuery<{ name: string; def: string }>(
@@ -135,12 +198,12 @@ describe('G3-01, 92, 102 the whole schema', () => {
       const found = triggers.rows.find((t) => t.name === name)!;
       expect([name, (found.bits & BIT[event]) !== 0, ['O', 'A'].includes(found.enabled)]).toEqual([name, true, true]);
     }
-    const defaults = await h().ownerQuery<{ name: string }>(
-      `SELECT a.attname AS name FROM pg_attribute a JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+    const defaults = await h().ownerQuery<{ name: string; expression: string }>(
+      `SELECT a.attname AS name, pg_get_expr(d.adbin, d.adrelid) AS expression FROM pg_attribute a JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
         WHERE a.attrelid = to_regclass('operational.' || $1::text)`,
       [table],
     );
-    expect(defaults.rows.map((r) => r.name).sort()).toEqual(Object.keys(want.columns).filter((n) => want.columns[n]!.fallback !== undefined).sort());
+    expect(Object.fromEntries(defaults.rows.map((r) => [r.name, r.expression]))).toEqual({ created_at: 'clock_timestamp()', updated_at: 'clock_timestamp()' });
   });
 
   // The plan names no function: these are the names at the time of this gate.
@@ -204,7 +267,9 @@ describe('G3-02, 03, 103 the two item tables', () => {
       }
     }
     for (const change of ['removed_at = NULL, removed_by = NULL', 'removed_at = now()', `removed_by = '${w.pm1.userId}'`]) {
-      expect([change, await asRole(harness, 'ledger_app', set(removed, change))]).toEqual([change, expect.objectContaining({ ok: false, code: '42501' })]);
+      for (const role of ['ledger_app', 'owner'] as const) {
+        expect([change, role, await by(harness, role, set(removed, change))]).toEqual([change, role, expect.objectContaining({ ok: false, code: '42501' })]);
+      }
     }
     expect(await asRole(harness, 'ledger_app', set(kept, `removed_at = now()`))).toMatchObject(refused('23514', `${list.table}_removed_check`));
     expect(await asRole(harness, 'ledger_app', set(kept, `removed_at = now(), removed_by = '${w.ceo.userId}'`))).toEqual({ ok: true });
@@ -230,9 +295,13 @@ describe('G3-10, 22, 70 every route and its roles', () => {
     const { operationalModule } = await loadOperational();
     const anything = { ports: { get: () => ({}) } } as unknown as ModuleDeps;
     const found: string[] = [];
+    expect(operationalModule.publicRoutes ?? []).toEqual([]);
+    expect(Object.keys(operationalModule.portalRouters ?? {})).toEqual([]);
     for (const [prefix, build] of Object.entries(operationalModule.apiRouters ?? {})) {
       const stack = (build(anything) as unknown as { stack: Layer[] }).stack;
       expect(stack.filter((layer) => !layer.route && layer.name === 'router')).toEqual([]);
+      // The one handler that is no route turns HEAD and OPTIONS away; another would answer outside this list.
+      expect([prefix, stack.filter((layer) => !layer.route).length]).toEqual([prefix, 1]);
       for (const { route } of stack) {
         if (route === undefined) continue;
         for (const method of Object.keys(route.methods)) found.push(`${method.toUpperCase()} ${prefix}${route.path === '/' ? '' : route.path}`);
@@ -245,7 +314,13 @@ describe('G3-10, 22, 70 every route and its roles', () => {
   it('G3-10: a worker is shown no rate, classification or amount by any registered route', async () => {
     const { h: harness, g, w } = await rows.fresh();
     const { jobId } = await jobFor(harness, w);
+    await seedJobRate(harness, w.companyId, jobId, w.worker1.userId, w.ceo.userId, MARKERS_32.specialRate);
     const answers: string[] = [];
+    for (const path of [`/workers/me/jobs?from=${day(0)}&to=${day(30)}`, `/workers/me/jobs/${jobId}`, '/workers/me/shifts']) {
+      const res = await call(g, 'get', path, w.tokens.worker1);
+      expect([path, res.status]).toEqual([path, 200]);
+      answers.push(JSON.stringify([res.body, res.headers]));
+    }
     const look = async (method: Method, path: string, body?: unknown) => {
       const res = await call(g, method, path, w.tokens.worker1, method === 'get' ? undefined : body);
       answers.push(`${res.status} ${JSON.stringify(res.body)} ${JSON.stringify(res.headers)}`);
@@ -261,8 +336,40 @@ describe('G3-10, 22, 70 every route and its roles', () => {
       await look(r.method, path, r.kind === 'create' ? itemBody(r.list) : r.kind === 'update' ? { title: 'x' } : undefined);
       await look(r.method, `${path}?include=rate`, { rate: '1.00' });
     }
-    expect(answers.length).toBeGreaterThan(EVERY.length);
-    expect(answers.filter((a) => /7391\.17|6283\.29|"rate|"classification|"paymentTerms|"value"/.test(a))).toEqual([]);
+    expect(answers).toHaveLength(3 + 2 * EVERY.length + 2 * ROUTES_34.length);
+    expect(answers.filter((a) => /7391\.17|6283\.29|5529\.07|4471\.53|"rate|"classification|"paymentTerms|"value"/.test(a))).toEqual([]);
+  });
+
+  it('G3-70: every parameter of every route refuses `gate`, for a role the route lists and with a body it takes', async () => {
+    const { h: harness, g, w } = await rows.fresh();
+    const hand = await handBody(harness, w.worker1.userId);
+    const end = await endBody(harness);
+    const bodies = new Map<string, unknown>([
+      ...ROUTES.map((r): [string, unknown] => [nameOf(r), r.body?.(w)]),
+      ...ROUTES_32.map((r): [string, unknown] => [nameOf32(r), r.on(w).body]),
+      ['POST /jobs/:jobId/shifts', hand],
+      ['POST /jobs/:jobId/shifts/:shiftId/close', { endedAt: end.endedAt, breakMinutes: 0, reason: 'gate' }],
+      ['POST /held-hours/:shiftId/accept', { reason: 'gate' }],
+      ['POST /held-hours/:shiftId/decline', { reason: 'gate' }],
+      ['POST /workers/me/shifts', await completedBody(harness, w.jobs.active)],
+      ['POST /workers/me/shifts/:shiftId/end', end],
+      ...ROUTES_34.filter((r) => r.kind === 'create' || r.kind === 'update').map((r): [string, unknown] => [
+        `${r.method.toUpperCase()} ${r.path}`, r.kind === 'create' ? itemBody(r.list) : { title: 'x' },
+      ]),
+    ]);
+    const wrong: unknown[] = [];
+    let sent = 0;
+    for (const r of EVERY) {
+      const token = r.roles.includes('ceo') ? w.tokens.ceo : r.roles.includes('pm') ? w.tokens.pm1 : w.tokens.worker1;
+      for (const param of r.path.match(/:\w+/g) ?? []) {
+        const path = r.path.replace(/:\w+/g, (found) => (found === param ? 'gate' : randomUUID()));
+        const res = await call(g, r.method, path, token, r.method === 'get' ? undefined : bodies.get(r.name));
+        sent += 1;
+        if (res.status !== 400) wrong.push([r.name, param, res.status]);
+      }
+    }
+    expect(sent).toBeGreaterThan(40);
+    expect(wrong).toEqual([]);
   });
 
   it.each(['ceo', 'pm', 'worker'] as const)('G3-70: a %s is 403 on every route their role is not listed on, and on no other', async (role) => {

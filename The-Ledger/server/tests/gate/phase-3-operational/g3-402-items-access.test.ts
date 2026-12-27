@@ -8,6 +8,11 @@ import { describe, expect, it } from 'vitest';
 import { waitForLockWaiters } from '../../support/phase1/race.ts';
 import { start as send } from '../../support/phase2/http.ts';
 import { holdThenCommit, LOCK_GUARD_AND_USER, LOCK_USER } from '../../support/phase2/seed.ts';
+import { spyOnStatements } from '../../support/phase1/statement-spy.ts';
+import { seedClient, seedSite } from '../../support/phase3/part-1.ts';
+import { seedJob } from '../../support/phase3/part-2.ts';
+import { seedUser } from '../../support/users.ts';
+import { tokenOf } from '../../support/phase3/api.ts';
 import { call, unchanged } from '../../support/phase3/api.ts';
 import { addUser, data, refused } from '../../support/phase3/api-2.ts';
 import { bench34, BOTH, callRoute, itemBody, itemRow, items, ROUTES_34, seedItem, type ItemList } from '../../support/phase3/items.ts';
@@ -77,6 +82,35 @@ describe('G3-12, 16 who may read and write', () => {
   });
 });
 
+describe('G3-12 a worker on the job', () => {
+  it('G3-12: a worker assigned to the job is 403 on all eight routes with real ids, writes nothing, and no statement names `operational`', async () => {
+    const at = await scene();
+    const { h, g, w, jobId } = at;
+    const assigned = await h.ownerQuery('SELECT 1 FROM operational.job_assignments WHERE job_id = $1 AND worker_id = $2 AND removed_at IS NULL', [jobId, w.worker1.userId]);
+    expect(assigned.rows).toHaveLength(1);
+    const ids = new Map<string, string>();
+    for (const r of ROUTES_34) ids.set(r.path, await itemOn(at, r.list));
+    const named = /\boperational"?\s*\./i;
+    await unchanged(h, [w.companyId], async () => {
+      const spy = spyOnStatements();
+      let answers;
+      try {
+        answers = [];
+        for (const r of ROUTES_34) answers.push(await callRoute(g, w.tokens.worker1, r, jobId, ids.get(r.path)!));
+        expect(spy.statements.length).toBeGreaterThan(0);
+        expect(spy.statements.filter((s) => named.test(s.text)).map((s) => s.text)).toEqual([]);
+        // Control: the spy sees the schema named when a CEO reads.
+        data(await items.list(g, w.tokens.ceo, ROUTES_34[0]!.list, jobId));
+        expect(spy.statements.some((s) => named.test(s.text))).toBe(true);
+      } finally {
+        spy.restore();
+      }
+      expect(answers).toHaveLength(8);
+      for (const answer of answers) refused(answer, 'FORBIDDEN');
+    });
+  });
+});
+
 describe('G3-19, 26 ids that are not under this job or not in this company', () => {
   it.each(BOTH)('G3-19: a %s of another job, an unknown one, or one of the other list is 404 under this job and writes nothing', async (_name, list) => {
     const at = await scene();
@@ -117,6 +151,57 @@ describe('G3-19, 26 ids that are not under this job or not in this company', () 
       }
     });
     expect(data(await items.list(b.g, b.w.tokens.pm1, list, b.jobId)).map((r: any) => r[list.idField])).toEqual([own]);
+  });
+});
+
+describe('G3-26 the demo company and a real one', () => {
+  it.each(BOTH)('G3-26: neither reads nor writes the other’s %ss', async (_name, list) => {
+    const real = await scene();
+    const { h, g, w } = real;
+    const companyId = h.ids.companyD;
+    const ceo = await seedUser(h, { companyId, role: 'ceo' });
+    const pm = await seedUser(h, { companyId, role: 'pm' });
+    const clientId = await seedClient(h, companyId, ceo.userId);
+    const siteId = await seedSite(h, companyId, clientId, ceo.userId, { assignedPmId: pm.userId });
+    const jobId = await seedJob(h, companyId, { siteId, clientId, createdBy: ceo.userId, assignedPmId: pm.userId, status: 'active' });
+    const theirs = await seedItem(h, list, companyId, jobId, ceo.userId);
+    const demo = await tokenOf(g, ceo);
+    const ours = await itemOn(real, list);
+    await unchanged(h, [w.companyId, companyId], async () => {
+      for (const [token, job, id] of [[demo, real.jobId, ours], [w.tokens.ceo, jobId, theirs]] as const) {
+        refused(await items.list(g, token, list, job), 'NOT_FOUND');
+        refused(await items.create(g, token, list, job, itemBody(list)), 'NOT_FOUND');
+        refused(await items.update(g, token, list, job, id, { title: 'x' }), 'NOT_FOUND');
+        refused(await items.remove(g, token, list, job, id), 'NOT_FOUND');
+      }
+    });
+    expect(data(await items.list(g, demo, list, jobId)).map((r: any) => r[list.idField])).toContain(theirs);
+  });
+});
+
+describe('G3-83 an item write and the job’s lock', () => {
+  it.each(WRITES)('G3-83: %s does not wait for another holder of the job’s SHARE lock', async (_name, r) => {
+    const at = await scene();
+    const id = await itemOn(at, r.list);
+    const hold = await holdThenCommit(at.h, 'SELECT 1 FROM operational.jobs WHERE job_id = $1 FOR SHARE', [at.jobId]);
+    let status: number | undefined;
+    let waited = false;
+    let answer;
+    try {
+      answer = send(callRoute(at.g, at.w.tokens.pm1, r, at.jobId, id));
+      void answer.then((res) => { status = res.status; });
+      // Ends at the answer or at the first lock waiter, whichever comes: nothing is timed.
+      while (status === undefined && !waited) {
+        const found = await at.h.ownerQuery<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+        );
+        waited = found.rows[0]!.n > 0;
+      }
+    } finally {
+      await hold.release();
+    }
+    await answer;
+    expect([waited, status]).toEqual([false, r.kind === 'create' ? 201 : 200]);
   });
 });
 

@@ -52,6 +52,7 @@ describe('G3-94 each command, for both lists', () => {
     const id = body[list.idField] as string;
     data(await items.create(g, w.tokens.pm1, list, jobId, body), 201);
     const want: Record<string, unknown> = { [list.idField]: id, jobId, title: body.title, description: 'Gate first words', status: body.status, ...dated(list, null), removedAt: null };
+    let stamp = (await itemRow(h, list, w.companyId, id))!.updated_at;
     const change = async (sent: Record<string, unknown>) => {
       Object.assign(want, sent);
       expect(data(await items.update(g, w.tokens.pm1, list, jobId, id, sent))).toEqual(want);
@@ -59,6 +60,8 @@ describe('G3-94 each command, for both lists', () => {
       expect([row.title, row.description, row.status, ...list.dateColumns.map((d) => row[d])]).toEqual([
         want.title, want.description, want.status, ...list.dates.map((d) => want[d]),
       ]);
+      expect(row.updated_at).not.toBe(stamp);
+      stamp = row.updated_at;
     };
     await change({ title: 'Gate second title' });
     await change({ description: 'Gate second words' });
@@ -94,7 +97,9 @@ describe('G3-94 each command, for both lists', () => {
     const body = itemBody(list);
     const id = body[list.idField] as string;
     data(await items.create(g, w.tokens.pm1, list, jobId, body), 201);
+    const before = (await itemRow(h, list, w.companyId, id))!.updated_at;
     const removed = data(await items.remove(g, w.tokens.pm1, list, jobId, id));
+    expect((await itemRow(h, list, w.companyId, id))!.updated_at).not.toBe(before);
     expect(Object.keys(removed).sort()).toEqual(viewKeys(list));
     const row = (await itemRow(h, list, w.companyId, id))!;
     expect(row.removed_by).toBe(w.pm1.userId);
@@ -103,7 +108,7 @@ describe('G3-94 each command, for both lists', () => {
     await unchanged(h, [w.companyId], async () => {
       expect(data(await items.remove(g, w.tokens.ceo, list, jobId, id))).toEqual(removed);
       for (const sent of [{ title: 'Gate other' }, { status: list.statuses[1] }, { [list.dates[0]!]: DAY1 }, { description: 'Gate other' }]) {
-        refused(await items.update(g, w.tokens.pm1, list, jobId, id, sent), 'INVALID_TRANSITION');
+        for (const token of [w.tokens.pm1, w.tokens.ceo]) refused(await items.update(g, token, list, jobId, id, sent), 'INVALID_TRANSITION');
       }
       // What it already holds is a repeat, removed or not (5).
       expect(data(await items.update(g, w.tokens.pm1, list, jobId, id, { title: body.title }))).toEqual(removed);
@@ -159,7 +164,7 @@ describe('G3-94 each command, for both lists', () => {
   });
 });
 
-describe('G3-61, 63, 65 creating twice', () => {
+describe('G3-61, 63 creating twice', () => {
   it.each(BOTH)('G3-61: a %s sent again answers 200 with the current row, whatever was sent and whatever the creator may now do', async (_name, list) => {
     const { h, g, w, jobId } = await scene();
     const body = itemBody(list);
@@ -182,7 +187,7 @@ describe('G3-61, 63, 65 creating twice', () => {
     expect(await again()).toEqual(['Gate edited', list.statuses[1], null, false]);
   });
 
-  it.each(BOTH)('G3-65: a %s id used by another creator or on another job is ID_IN_USE; on the other list and in another company it is new', async (_name, list) => {
+  it.each(BOTH)('G3-63: a %s id used by another creator or on another job is ID_IN_USE; on the other list and in another company it is new', async (_name, list) => {
     const s = await scene();
     const { h, g, w, jobId } = s;
     const other = await jobFor(h, w);
@@ -204,7 +209,7 @@ describe('G3-61, 63, 65 creating twice', () => {
     expect((await itemRow(h, list, b.w.companyId, id))!.title).toBe('Gate company B');
   });
 
-  it.each(BOTH)('G3-63: the same %s twice at once: one 201, one 200, one row, one entry', async (_name, list) => {
+  it.each(BOTH)('G3-61: the same %s twice at once: one 201, one 200, one row, one entry', async (_name, list) => {
     const { h, g, w, jobId } = await scene();
     const body = itemBody(list);
     const trail = await mark(h, w.companyId);
@@ -222,7 +227,7 @@ describe('G3-61, 63, 65 creating twice', () => {
     expect((await trail.audit()).map((e) => e.entry_type)).toEqual([list.type]);
   });
 
-  it.each(BOTH)('G3-65: two people send one %s id to two jobs at once: one is stored, the other ID_IN_USE', async (_name, list) => {
+  it.each(BOTH)('G3-63: two people send one %s id to two jobs at once: one is stored, the other ID_IN_USE', async (_name, list) => {
     const { h, g, w, jobId } = await scene();
     const other = await jobFor(h, w);
     const body = itemBody(list);
@@ -240,9 +245,9 @@ describe('G3-61, 63, 65 creating twice', () => {
   });
 });
 
-describe('G3-65 an id taken by a command not yet committed', () => {
+describe('G3-63 an id taken by a command not yet committed', () => {
   // The read before the insert cannot see it: the insert itself must answer.
-  it.each(BOTH)('G3-65: a %s whose id another is still writing is ID_IN_USE once that commits, and writes nothing', async (_name, list) => {
+  it.each(BOTH)('G3-63: a %s whose id another is still writing is ID_IN_USE once that commits, and writes nothing', async (_name, list) => {
     const { h, g, w, jobId } = await scene();
     const body = itemBody(list);
     const id = body[list.idField] as string;
@@ -280,6 +285,15 @@ describe('G3-30 a finished job takes no change', () => {
           refused(await items.update(g, w.tokens.ceo, list, jobId, gone, sent), 'JOB_NOT_OPEN', 'edit of a removed one');
         }
         refused(await items.remove(g, w.tokens.pm1, list, jobId, id), 'JOB_NOT_OPEN', 'remove');
+        refused(await items.create(g, w.tokens.ceo, list, jobId, itemBody(list)), 'JOB_NOT_OPEN', 'create by the CEO');
+        refused(await items.update(g, w.tokens.ceo, list, jobId, id, { title: 'Gate by CEO' }), 'JOB_NOT_OPEN', 'edit by the CEO');
+        refused(await items.remove(g, w.tokens.ceo, list, jobId, id), 'JOB_NOT_OPEN', 'remove by the CEO');
+        // The right and the child are told before the job's state.
+        refused(await items.create(g, w.tokens.pm2, list, jobId, itemBody(list)), 'FORBIDDEN', 'create by P2');
+        refused(await items.update(g, w.tokens.pm2, list, jobId, id, { title: 'x' }), 'FORBIDDEN', 'edit by P2');
+        refused(await items.remove(g, w.tokens.pm2, list, jobId, id), 'FORBIDDEN', 'remove by P2');
+        refused(await items.update(g, w.tokens.ceo, list, jobId, randomUUID(), { title: 'x' }), 'NOT_FOUND', 'edit of no item');
+        refused(await items.remove(g, w.tokens.ceo, list, jobId, randomUUID()), 'NOT_FOUND', 'removal of no item');
         data(await items.create(g, w.tokens.pm1, list, jobId, itemBody(list, { [list.idField]: id })));
         data(await items.update(g, w.tokens.pm1, list, jobId, id, { title: 'Gate kept' }));
         data(await items.remove(g, w.tokens.pm1, list, jobId, gone));
@@ -298,6 +312,18 @@ describe('G3-109 the lists', () => {
     await seedItem(h, list, w.companyId, other.jobId, w.ceo.userId);
     expect(data(await items.list(g, w.tokens.pm2, list, jobId)).map((r: any) => r[list.idField])).toEqual([...ids].sort());
     expect((await everyRow(g, `/jobs/${jobId}/${list.path}`, w.tokens.ceo, 2)).map((r) => r[list.idField])).toEqual([...ids].sort());
+    const walked: string[] = [];
+    let query = '?limit=1';
+    for (let page = 0; page < 6; page += 1) {
+      const res = await items.list(g, w.tokens.pm1, list, jobId, query);
+      expect(res.body.data).toHaveLength(1);
+      walked.push(res.body.data[0][list.idField]);
+      const cursor = res.body.pagination.nextCursor;
+      if (cursor === null) break;
+      expect(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'))).toEqual({ [list.idField]: walked.at(-1) });
+      query = `?limit=1&cursor=${encodeURIComponent(cursor)}`;
+    }
+    expect(walked).toEqual([...ids].sort());
     const full = await items.list(g, w.tokens.pm1, list, jobId, '?limit=5');
     expect([full.body.data.length, full.body.pagination.hasMore, full.body.pagination.nextCursor]).toEqual([5, false, null]);
     for (const row of full.body.data) expect(Object.keys(row).sort()).toEqual(viewKeys(list));
@@ -341,6 +367,32 @@ describe('G3-66, 67, 68 what a command records', () => {
     expect(await written(async () => data(await items.remove(g, w.tokens.pm1, list, jobId, id)))).toEqual([
       entry(w.pm1, 'pm', null, { [list.idField]: id, removed: true }),
     ]);
+  });
+
+  it.each(BOTH)('G3-66: a %s with every date at once, its description alone, and each date alone set, changed and cleared', async (_name, list) => {
+    const { h, g, w, jobId } = await scene();
+    const body = itemBody(list, dated(list, DAY1));
+    const id = body[list.idField] as string;
+    const written = async (command: () => PromiseLike<unknown>) => {
+      const trail = await mark(h, w.companyId);
+      await command();
+      return (await trail.audit()).map((e) => [e.entry_type, e.previous_value, e.new_value]);
+    };
+    const edit = (sent: Record<string, unknown>) => async () => data(await items.update(g, w.tokens.pm1, list, jobId, id, sent));
+    expect(await written(async () => data(await items.create(g, w.tokens.pm1, list, jobId, body), 201))).toEqual([
+      [list.type, null, { [list.idField]: id, status: body.status, ...dated(list, DAY1) }],
+    ]);
+    const status = body.status;
+    expect(await written(edit({ description: 'Gate alone' }))).toEqual([
+      [list.type, { status }, { [list.idField]: id, status, changedFields: ['description'] }],
+    ]);
+    for (const field of list.dates) {
+      for (const [from, to] of [[DAY1, null], [null, DAY2], [DAY2, DAY1]] as const) {
+        expect(await written(edit({ [field]: to }))).toEqual([
+          [list.type, { status, [field]: from }, { [list.idField]: id, status, [field]: to, changedFields: [field] }],
+        ]);
+      }
+    }
   });
 
   it.each(BOTH)('G3-67: each command of a %s changes nothing when the audit write fails', async (_name, list) => {
