@@ -1,4 +1,4 @@
-import { DAY_MS, HOUR_MS, MINUTE_MS, after, within } from "./time";
+import { DAY_MS, HOUR_MS, MINUTE_MS, after, isWithin, within } from "./time";
 
 // §4.15: sends of a worker's sign-in code, resends included. 1 a minute, 5 in any hour, 10 in any
 // 24 hours. A definitely refused send is given back at most 10 times in 24 hours.
@@ -17,7 +17,9 @@ export interface SendRecord {
 /** Null if a code may be sent now, else the time from which all limits allow it. */
 export function nextSendAllowedAt(record: SendRecord, now: Date): Date | null {
   const free: number[] = [];
-  if (record.lastSendAt !== null) free.push(record.lastSendAt.getTime() + SPACING_MS);
+  if (record.lastSendAt !== null && isWithin(record.lastSendAt, now, SPACING_MS)) {
+    free.push(record.lastSendAt.getTime() + SPACING_MS);
+  }
   for (const [ms, max] of [
     [HOUR_MS, PER_HOUR],
     [DAY_MS, PER_DAY],

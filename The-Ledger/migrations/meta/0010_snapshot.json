@@ -2270,6 +2270,10 @@
         "users_deactivated_at_check": {
           "name": "users_deactivated_at_check",
           "value": "(status = 'deactivated') = (deactivated_at IS NOT NULL)"
+        },
+        "users_activated_at_check": {
+          "name": "users_activated_at_check",
+          "value": "status <> 'active' OR activated_at IS NOT NULL"
         }
       },
       "isRLSEnabled": false

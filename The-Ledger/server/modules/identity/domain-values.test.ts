@@ -46,6 +46,7 @@ describe("EmailAddress", () => {
     "ann@.com",
     "ann@example.c",
     "a@b@example.com",
+    "a@b.co@c",
     "ann lee@example.com",
     "ann\u0000@example.com",
     "änn@example.com",
@@ -73,7 +74,7 @@ describe("DisplayName", () => {
   });
 
   it("refuses forbidden characters", () => {
-    for (const bad of ["a\u0000b", "a\nb", "a\u2028b", "a\ud800b"]) {
+    for (const bad of ["a\u0000b", "a\nb", "a\u007fb", "a\u0080b", "a\u0085b", "a\u009fb", "a\u2028b", "a\ud800b"]) {
       expect(ruleOf(() => new DisplayName(bad))).toBe("forbidden_characters");
     }
   });

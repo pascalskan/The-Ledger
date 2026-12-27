@@ -165,6 +165,14 @@ describe("identity_column_frozen", () => {
 });
 
 describe("identity_column_once", () => {
+  it("reports the frozen column when one update breaks a never and a once column", async () => {
+    const { companyId } = await world();
+    const where = `WHERE company_id = '${companyId}'`;
+    expect(await outcome(pools.owner, `UPDATE identity.refresh_tokens SET rotated_at = now() ${where}`)).toBe("ok");
+    expect(await outcome(pools.owner, `UPDATE identity.refresh_tokens SET rotated_at = NULL, expires_at = now() + interval '1 day' ${where}`))
+      .toBe(refused("identity_column_frozen"));
+  });
+
   it.each([
     ["recovery_codes", "used_at"],
     ["recovery_codes", "revoked_at"],
@@ -355,5 +363,30 @@ describe("users_last_active_ceo", () => {
       expect(await outcome(pools.app, `${remove}; ${create(`'${ceo}'`)}`)).toBe(lastCeo);
     }
     expect(await outcome(pools.app, `${deactivate(ceo)}; ${create("NULL")}`)).toBe("ok");
+  });
+
+  it.each([
+    ["already activated", "'invited', now(), NULL"],
+    ["not invited", "'deactivated', NULL, now()"],
+  ])("does not take a new CEO that is %s for the replacement", async (_case, state) => {
+    const { companyId, ceo } = await lone();
+    const id = randomUUID();
+    const create = `INSERT INTO identity.users (user_id, company_id, display_name, status, activated_at, deactivated_at)
+        VALUES ('${id}', '${companyId}', 'New', ${state});
+      INSERT INTO identity.user_roles (company_id, user_id, role) VALUES ('${companyId}', '${id}', 'ceo')`;
+    expect(await outcome(pools.owner, `${deactivate(ceo)}; ${create}`)).toBe(lastCeo);
+  });
+
+  it("refuses the second of two transactions that remove different CEOs without the guard", async () => {
+    const { companyId, ceo } = await lone();
+    const second = await user(companyId, { role: "ceo" });
+    await owner("INSERT INTO identity.company_guards (company_id) VALUES ($1)", [companyId]);
+    // One query is one transaction. The rule is made to answer at the update, and the transaction is
+    // then held open, so the second is certainly checked before the first has committed.
+    const remove = (id: string, seconds: number) =>
+      outcome(pools.app, `SET CONSTRAINTS ALL IMMEDIATE; ${deactivate(id)}; SELECT pg_sleep(${seconds})`);
+    const first = remove(ceo, 1.5);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(await Promise.all([first, remove(second, 0)])).toEqual(["ok", lastCeo]);
   });
 });

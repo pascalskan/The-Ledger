@@ -274,7 +274,7 @@ describe("the identity schema (G2-04)", () => {
       user_roles: { p: ["pkey"], f: ["company_id_fkey", "user_id_fkey"], c: ["role_check"] },
       users: {
         p: ["pkey"], u: ["company_id_user_id_key"], f: ["company_id_fkey", "created_by_fkey"],
-        c: ["display_name_check", "status_check", "deactivated_at_check"],
+        c: ["display_name_check", "status_check", "deactivated_at_check", "activated_at_check"],
       },
     };
     // The two deferred constraint triggers have rows here too.
@@ -438,9 +438,15 @@ describe("the constraints refuse bad rows (G2-09)", () => {
     expect(await outcome("users", row({ status: "archived" }))).toBe("23514 users_status_check");
     expect(await outcome("users", row({ status: "deactivated" }))).toBe("23514 users_deactivated_at_check");
     expect(await outcome("users", row({ deactivated_at: new Date() }))).toBe("23514 users_deactivated_at_check");
+    expect(await outcome("users", row({ status: "active" }))).toBe("23514 users_activated_at_check");
+    await add("users", row({ status: "active", activated_at: new Date() }));
+    // The C1 controls, at both ends and in the middle.
+    for (const name of ["a\u0080b", "a\u0085b", "a\u009fb"]) {
+      expect(await outcome("users", row({ display_name: name }))).toBe("23514 users_display_name_check");
+    }
   });
 
-  it.each(["A@example.test", "\u00e9@example.test", "a b@example.test", "a@example", `${"a".repeat(250)}@b.co`])(
+  it.each(["A@example.test", "\u00e9@example.test", "a b@example.test", "a@example", "a@b.co@c", `${"a".repeat(250)}@b.co`])(
     "refuses the address %s",
     async (bad) => {
       const owner = await user();
