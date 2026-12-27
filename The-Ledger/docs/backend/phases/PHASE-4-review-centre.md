@@ -1,12 +1,13 @@
 # PHASE 4 — REVIEW CENTRE MODULE
 
-Version: DRAFT v0.9.6 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows, then leavers (D-19), then submission limits (D-22) and archiving (D-23)
+Version: DRAFT v0.9.7 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows, then leavers (D-19), then submission limits (D-22) and archiving (D-23)
 Status: **DRAFT.** Nothing is approved. v0.2 was accepted by the PM.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4-spec` (from `backend` @ 79c1c73)
 
 | Version | What changed |
 |---|---|
+| v0.9.7 | Two needs of Phase 5 v0.7.8: `findEnteredByActor`, and `confirmedOwnEntry` on a confirmed overlap (D-23) |
 | v0.9.6 | Review against the built identity module: `archived` on people; archived authors' rejected work (OQ4-33); 7-day limit row; same cost from another sender; the `429` names its limit; Phase 2 v0.8.9 |
 | v0.9.5 | Review round 3: warnings are worked out at the queue read; the notice table holds refusals only; wording, counts and citations |
 | v0.9.4 | Review round 2: rule 5 covers every confirmed overlap; weekly warnings; what a PM sees in a notice; departures recorded in C4-33; notice unique key |
@@ -19,7 +20,7 @@ Branch: `agent/backend-architect/phase-4-spec` (from `backend` @ 79c1c73)
 
 Every choice the sources do not settle is a question in §12, numbered `OQ4-nn`. The text describes the recommended answer. Where sources disagree, §2.3 lists the disagreement (`C4-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
-**Depends on unapproved specifications.** Phase 3 is at draft v0.9.3. Phase 5 is at draft v0.7.7. Phase 2 is approved by the owner and cited at v0.8.9. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4a-nn]` (§1.6). The changes for stock and equipment rest on the Phase 4a draft (`agent/backend-architect/phase-4a-spec`), also unapproved.
+**Depends on unapproved specifications.** Phase 3 is at draft v0.9.3. Phase 5 is at draft v0.7.8. Phase 2 is approved by the owner and cited at v0.8.9. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4a-nn]` (§1.6). The changes for stock and equipment rest on the Phase 4a draft (`agent/backend-architect/phase-4a-spec`), also unapproved.
 
 ---
 
@@ -758,21 +759,22 @@ Rejection takes the locks of steps 1 to 3, then checks as UC4-09 orders: scope; 
 - **The other record's id** is shown for an approved overlap even outside a PM's scope, here and in the flag, so that it can be named. Reading it is still `404`.
 - **A voided record** (a later phase) still reads `approved` here, so it still asks for a confirmation.
 - **Under a lock.** Two overlapping timesheets can be on different jobs and share none of §4.12's row locks. So every timesheet approval takes `lockWorkerTime` (below) before it reads the token (step 7) and the approved overlaps; the second of two approvals waits, then finds the first.
-- **Audit:** `timesheet_overlap_confirmed`, with the confirmed ids, in the approval's unit.
+- **Audit:** `timesheet_overlap_confirmed`, with the confirmed ids and `confirmedOwnEntry`, in the approval's unit. `confirmedOwnEntry` is `true` when the approver is a CEO who typed the approved timesheet's hours or a named one's, as `findEnteredByActor` answers (below); else `false`. A CEO may confirm their own typing, and the entry says so (D-23).
 - **Every route.** The rule lives in the approval use case. This phase has no bulk approval; any later one must leave such an item out, say so, and never confirm for the user.
 - **Limit:** hours typed in with times that do not intersect are not caught. Nor are hours claimed above the shift's own time on a correction: only `hours_differ` shows.
 
-**Two public functions** (for this approval and for Phase 5 §4.7, where reversing a void of hours asks the same question). The approval here uses the same two, so there is one lock key and one definition.
+**Three public functions** (for this approval and for Phase 5 §4.7, where reversing a void of hours asks the same question). The approval here uses the same three, so there is one lock key and one definition.
 
 | Function | What it does |
 |---|---|
 | `lockWorkerTime(uow, workerId)` | `pg_advisory_xact_lock(hashtextextended('review.worker_time:' \|\| company_id \|\| ':' \|\| worker_id, 0))`, ids in lower case. Held to the end of the unit. A repeat in one unit is harmless |
 | `findApprovedOverlaps(uow, submissionId)` | `{ submissionId, jobId, startedAt, endedAt }[]`: the other `approved` timesheets of that timesheet's worker, on any job, that intersect it by the rule above, ordered by `startedAt, submissionId`. Takes no lock |
+| `findEnteredByActor(uow, submissionIds)` | `uuid[]`: of these timesheets, those whose hours the unit's user entered by hand (`recorded_by`) or closed (`pm_closed_by`), or whose override rate they set or removed (`rate_set_by` where the override is the source, `override_removed_by`): the facts of §4.3 rule 5, read the same way. No money. Takes no lock |
 
-- **Who may call.** `review_centre` and `financial_normalization` only (a boundary test). Both functions throw unless the unit's context is a live human user, CEO or PM, with no causation.
+- **Who may call.** `review_centre` and `financial_normalization` only (a boundary test). All three throw unless the unit's context is a live human user, CEO or PM, with no causation.
 - **Tenant.** The company is the unit's, never an argument. Another company's worker id locks a key of this company and touches nothing of theirs.
 - **Scope.** The answer covers every job, whatever the caller's scope. The caller decides what to show: Phase 5 shows the list to the CEO only. It carries no money.
-- **Fails closed.** A `submissionId` that is unknown, another company's or not a timesheet **throws** (a fault). An empty list must only ever mean "nothing overlaps". The named submission may be in any state.
+- **Fails closed.** A submission id that is unknown, another company's or not a timesheet **throws** (a fault). An empty list must only ever mean "nothing overlaps" or "typed none of these". A named submission may be in any state.
 - **Lock order, seen from Phase 5.** Acting user, then job `S`, then `lockWorkerTime`, then any record, request or submission row lock; never after one. One worker in a unit; if a later use needs several, in ascending worker id. For a decision, take the lock and then read the list in a new statement; a screen may read it without the lock.
 - **Voided records** are still `approved` here and are returned. Phase 5 leaves out those whose entry is voided.
 
@@ -1215,7 +1217,7 @@ Every type is registered to `review_centre` with `jobRequired: true` and written
 | `timesheet_approved`, `report_approved`, `expense_approved` | UC4-08; destination the first record made | status; amounts, rate, billable seconds, gross value (by type), a report's `stockLocations` overrides, the flags computed now, ids of arrived files; records made in metadata | 4.3 |
 | `submission_approved` | approval of a correction | status | 4.3 |
 | `timesheet_billable_hours_adjusted` | billable lowered | billable seconds and gross value, both ways; **reason** | 4.3 |
-| `timesheet_overlap_confirmed` (own; a new type) | approval naming overlaps (§4.7) | — → the confirmed ids | 4.3 |
+| `timesheet_overlap_confirmed` (own; a new type) | approval naming overlaps (§4.7) | — → the confirmed ids and `confirmedOwnEntry` | 4.3 |
 | `expense_receipt_override` | approved without a receipt | — → **reason** | 4.3 |
 | `expense_billable_approved` | approving a billable expense | — → amount, currency | 4.3 |
 | `timesheet_rejected`, `report_rejected`, `expense_rejected`; `submission_rejected` | UC4-09 | status; **reason** | 4.3 |
@@ -1342,7 +1344,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-90 | Archive the PM of a job with pending items, one of them already opened by that PM, and an open issue; another PM reads and decides; the CEO does; the CEO gives the job that PM; then the CEO closes the job, with a second job whose PM stays archived (D-23) | `404` for the other PM; the CEO decides, the opened item included, and resolves; then the new PM does; both jobs close |
 | G4-91 | Read queue, priorities, history, My submissions and issues; archive the submitter, reactivate; read again (D-23) | The same items and statuses; nothing decided is pending or correctable again, except a rejected item on an open job |
 | G4-92 | List the module's subscriptions; compare every `review` row before and after an archive and a reactivation (D-23) | None; equal |
-| G4-101 | **Paid twice:** reject a timesheet, archive, hand entry of the same hours and approve it, reactivate, correct, approve: without names, with a wrong id, with the right one; the other record on another PM's job. **P1 typed B:** P1 names B and approves A; then the CEO; also with a PM who did not type it. **Race:** two pending overlapping timesheets on two jobs, neither naming the other: hold the first approval before its commit, send the second and **require it to be seen waiting** on the advisory lock, then release | `409 OVERLAP_NOT_CONFIRMED` naming it; `400`; approved and audited. P1 `403 CEO_REQUIRED`, nothing written; the CEO and the other PM in scope succeed. Race: the second waits, one is approved, the second gets `409 CONTENT_CHANGED`, then `OVERLAP_NOT_CONFIRMED` |
+| G4-101 | **Paid twice:** reject a timesheet, archive, hand entry of the same hours and approve it, reactivate, correct, approve: without names, with a wrong id, with the right one; the other record on another PM's job. **CEO typed one:** CEO C1 hand-enters B; C1 approves A naming B; the same with A typed by C1; twin: C2 approves. **P1 typed B:** P1 names B and approves A; then the CEO; also with a PM who did not type it. **Race:** two pending overlapping timesheets on two jobs, neither naming the other: hold the first approval before its commit, send the second and **require it to be seen waiting** on the advisory lock, then release | `409 OVERLAP_NOT_CONFIRMED` naming it; `400`; approved and audited. P1 `403 CEO_REQUIRED`, nothing written; the CEO and the other PM in scope succeed. The audit entry says `confirmedOwnEntry: true` for C1, `false` for C2 and the PM. Race: the second waits, one is approved, the second gets `409 CONTENT_CHANGED`, then `OVERLAP_NOT_CONFIRMED` |
 | G4-93 | **Flood:** new expenses, issues and reports, with test limits, to the job limit, then on a second job to the account limit, as a worker, a PM and the CEO; also the module built with no values | `429`, `Retry-After`, nothing stored, for every role; the second job accepts until the account limit; the defaults are §4.15's table |
 | G4-94 | **Race:** 20 requests at once, on several jobs, with room for 5; then one request over two limits, twice | Exactly 5 stored; one notice for each code and job refused, one audit entry per request that inserted one; the two limits: two notices, one entry, then none |
 | G4-95 | **Replay and restart:** at the limit, resend stored items many times; reuse an id with other content; restart the app and send a new item | `200`; `409`; still `429`. No replay counted |
@@ -1354,7 +1356,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-102 | **Warning:** 50 items on one job, then the 51st; shift ends and PM hand entries among them; 101 on one job spread over 7 days, rows seeded as owner with chosen times; read after 7 days | No warning, then a warning; shift ends never refused; the weekly one shows; then gone; no row or audit entry is written for any |
 | G4-103 | **Shift-only floods:** 31 timesheets of one worker over several jobs; a PM hand-enters 101 across several workers; exactly 30 and 100 in a fresh window; then slow ones, never over a daily figure: 61 of one worker and 201 by one PM within 7 days, seeded as owner | A warning naming who entered them; a warning with `handEntries` for the PM; nothing refused; at 30 and 100, none; both 7-day warnings |
 | G4-104 | **`lockWorkerTime`:** hold it in a test unit, then approve a timesheet of that worker and **require it to be seen waiting**; approve another worker's; company B locks the same worker id; call as worker, system, subscriber and script; scan who imports it | Waits, then proceeds; the others do not wait; refused; only the two modules |
-| G4-105 | **`findApprovedOverlaps`:** approved, pending, rejected and withdrawn neighbours; times that intersect, only touch, are identical and zero length; another job, another worker; an unknown id, another company's, a report's; the same contexts; scan importers | Exactly the approved intersecting others, in order; a fault for the three ids; refused; only the two modules |
+| G4-105 | **`findApprovedOverlaps`:** approved, pending, rejected and withdrawn neighbours; times that intersect, only touch, are identical and zero length; another job, another worker; an unknown id, another company's, a report's; the same contexts; scan importers ; **`findEnteredByActor`:** one timesheet for each of the four facts and one with none, asked by each actor; the same bad ids and contexts | Exactly the approved intersecting others, in order; a fault for the three ids; refused; only the two modules. `findEnteredByActor`: exactly the actor's own |
 | G4-106 | A job with an archived worker's rejected report and expense; the queue and detail; others finish the job and the CEO closes it | `archived: true` on the author; closed, both losses named in `acknowledgedLosses`; the rows stay rejected |
 | G4-107 | **Weekly limits:** default values; the owner seeds rows 2 to 6 days old, under the daily figure and at the weekly one, for items, items on a job, files and bytes; send one more of each | `429` naming the `*_week` code; `Retry-After` until the oldest leave 7 days |
 | G4-108 | W2 sends a cost; W1's rejected one with the same date and amount is corrected; other amount, other job, rejected twin | `same_cost_other_sender` on both sides, in the token; none for the other three |
@@ -1515,7 +1517,7 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | | G2 | Part 4.2 | |
 | **4.3** | M3a `review: queue, open, reject, withdraw` | UC4-06, 07, 09, Q4-01 to 03, Q4-07 (management route); account filters, `limitNotices` and the warning queries; `submittersInReview`, `describeUsage`, `suggestStockLocations`, usage flags and report detail fields | |
 | | M3b `review: corrections` | UC4-02; references in UC4-03, 04; the limits of §4.15 on UC4-02 | |
-| | M3c `review: approval and the effects port` | UC4-08, the port token, `readApprovalForEffects`, `requireApprovalEffects`, the overlap lock and confirmation, `lockWorkerTime`, `findApprovedOverlaps`, `stockLocations`, `ApprovalRefused`, `applied` and its check, with a fake; Phase 5 returns the real values from what it froze | The port is not required in production |
+| | M3c `review: approval and the effects port` | UC4-08, the port token, `readApprovalForEffects`, `requireApprovalEffects`, the overlap lock and confirmation, `lockWorkerTime`, `findApprovedOverlaps`, `findEnteredByActor`, `stockLocations`, `ApprovalRefused`, `applied` and its check, with a fake; Phase 5 returns the real values from what it froze | The port is not required in production |
 | | G3 | Part 4.3 | |
 | **4.4** | M4a `review: financial closure` | UC4-16, Q4-08; requires `jobClosure`; `operationalModule` provides it (`exposeClosurePort: true`) | Atomic. Factories with fakes keep the option off |
 | | M4b `review: advisory read models` | Q4-09, 10 | |
