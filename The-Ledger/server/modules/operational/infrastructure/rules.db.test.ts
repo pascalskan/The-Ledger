@@ -150,7 +150,7 @@ describe("the functions of the schema (G3-09)", () => {
         ).rows,
     );
     expect(functions).toEqual(
-      ["enforce_columns", "refuse_delete", "refuse_update"].map((name) => ({
+      ["enforce_columns", "enforce_held_insert", "enforce_shift_insert", "refuse_delete", "refuse_update"].map((name) => ({
         name,
         definer: false,
         config: ["search_path=pg_catalog"],
