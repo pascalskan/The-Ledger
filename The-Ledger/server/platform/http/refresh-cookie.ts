@@ -18,11 +18,16 @@ export function readRefreshCookie(req: Request): string | undefined {
   return found.length === 1 && TOKEN.test(found[0]!) ? found[0] : undefined;
 }
 
-/** `Max-Age` runs to the token's expiry, from `now` (a module's clock, if it has its own). */
+/**
+ * `Max-Age` runs to the token's expiry, from `now` (a module's clock, if it has its own), and is
+ * never under 1: by now the rotation has committed, so a session with under a second left, or an app
+ * clock ahead of the database's, must not turn the answer into a failure.
+ */
 export function setRefreshCookie(res: Response, token: string, expiresAt: Date, now: Date = new Date()): void {
   if (!TOKEN.test(token)) throw new Error("The refresh token has characters a cookie cannot carry");
-  const seconds = Math.floor((expiresAt.getTime() - now.getTime()) / 1000);
-  if (!Number.isFinite(seconds) || seconds <= 0) throw new Error("The refresh token has already expired");
+  const left = expiresAt.getTime() - now.getTime();
+  if (!Number.isFinite(left)) throw new Error("The refresh token's expiry is not a date");
+  const seconds = Math.max(1, Math.floor(left / 1000));
   res.append("Set-Cookie", `${NAME}=${token}; Max-Age=${seconds}; ${ATTRIBUTES}`);
 }
 
