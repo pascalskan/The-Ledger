@@ -190,6 +190,34 @@
       "when": 1798392641583,
       "tag": "0026_operational_shift_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1798400071583,
+      "tag": "0027_operational_milestone_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1798400077098,
+      "tag": "0028_operational_milestone_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798400083409,
+      "tag": "0029_operational_milestone_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798400091207,
+      "tag": "0030_operational_milestone_rules",
+      "breakpoints": true
     }
   ]
 }
