@@ -410,7 +410,7 @@ describe("two-factor storage", () => {
         changesHeldUntil: null, failures: [],
       });
       const heldUntil = later(DAY, now);
-      await twoFactor.confirmSecret(uow, userId, { step: 100, heldUntil, now });
+      await twoFactor.confirmSecret(uow, userId, { step: 100, holdUntil: heldUntil, now });
       expect(await twoFactor.readAuthenticator(uow, userId)).toMatchObject({
         secret: first, confirmedAt: now, pending: null, pendingCreatedAt: null, pendingFromRecovery: null,
         changesHeldUntil: heldUntil,
@@ -433,6 +433,24 @@ describe("two-factor storage", () => {
         changesHeldUntil: heldUntil, failures: [],
       });
       expect(await twoFactor.listKeyUses(uow)).toEqual([]);
+    });
+  });
+
+  it("never shortens a hold when a secret is confirmed", async () => {
+    const companyId = await company();
+    const { userId } = await newUser(companyId, "ceo");
+    await inUnit(companyId, async (uow) => {
+      const now = await users.readNow(uow);
+      const confirm = async (holdUntil: Date | null, step: number) => {
+        await twoFactor.savePendingSecret(uow, userId, sealed(), false, now);
+        await twoFactor.confirmSecret(uow, userId, { step, holdUntil, now });
+        return (await twoFactor.readAuthenticator(uow, userId))?.changesHeldUntil;
+      };
+      expect(await confirm(null, 1)).toBeNull();
+      expect(await confirm(later(DAY, now), 2)).toEqual(later(DAY, now));
+      expect(await confirm(null, 3)).toEqual(later(DAY, now));
+      expect(await confirm(later(DAY / 2, now), 4)).toEqual(later(DAY, now));
+      expect(await confirm(later(2 * DAY, now), 5)).toEqual(later(2 * DAY, now));
     });
   });
 
@@ -459,7 +477,7 @@ describe("two-factor storage", () => {
     await inUnit(companyId, async (uow) => {
       const now = await users.readNow(uow);
       await twoFactor.savePendingSecret(uow, userId, sealed(), false, now);
-      await twoFactor.confirmSecret(uow, userId, { step: 1, heldUntil: null, now });
+      await twoFactor.confirmSecret(uow, userId, { step: 1, holdUntil: null, now });
     });
     await owner("UPDATE identity.credentials SET password_set_at = '2027-01-02 03:04:05.123456+00' WHERE user_id = $1", [userId]);
     await owner("UPDATE identity.authenticators SET confirmed_at = '2027-01-02 03:04:05.654321+00' WHERE user_id = $1", [userId]);
@@ -490,7 +508,7 @@ describe("two-factor storage", () => {
     await inUnit(companyId, async (uow) => {
       const now = await users.readNow(uow);
       await twoFactor.savePendingSecret(uow, userId, sealed(), false, now);
-      await twoFactor.confirmSecret(uow, userId, { step: 1, heldUntil: null, now });
+      await twoFactor.confirmSecret(uow, userId, { step: 1, holdUntil: null, now });
       const app = { userId, method: "app" as const, passwordCheckedAt: now, code: null };
       await twoFactor.insertChallenge(uow, { ...app, challengeId, tokenHash });
       const found = await twoFactor.findChallenge(uow, tokenHash);
@@ -528,10 +546,10 @@ describe("sessions and links", () => {
     const { userId } = await newUser(companyId, "pm");
     await inUnit(companyId, async (uow) => {
       const { sessionId, tokenHash, now, createdAt } = await newSession(uow, userId, 4);
-      expect(await sessions.readSession(uow, sessionId)).toEqual({ createdAt: expect.any(Date), mayReplaceAuthenticator: true });
+      expect(await sessions.readSession(uow, userId, sessionId)).toEqual({ createdAt: expect.any(Date), mayReplaceAuthenticator: true });
       expect(createdAt).toBeInstanceOf(Date);
       await sessions.withdrawReplacementRight(uow, sessionId);
-      expect((await sessions.readSession(uow, sessionId))?.mayReplaceAuthenticator).toBe(false);
+      expect((await sessions.readSession(uow, userId, sessionId))?.mayReplaceAuthenticator).toBe(false);
       await sessions.lockSession(uow, sessionId);
       const found = await sessions.findRefreshToken(uow, tokenHash);
       expect(found).toMatchObject({ sessionId, userId, rotatedAt: null, sessionRevokedAt: null, lifecycleVersion: 4 });
@@ -643,7 +661,7 @@ describe("another company", () => {
     const sessionId = await inUnit(companyId, async (uow) => {
       const now = await users.readNow(uow);
       await twoFactor.savePendingSecret(uow, userId, sealed(), false, now);
-      await twoFactor.confirmSecret(uow, userId, { step: 1, heldUntil: null, now });
+      await twoFactor.confirmSecret(uow, userId, { step: 1, holdUntil: null, now });
       // One still pending, or the other company's confirmSecret would be refused for that alone.
       await twoFactor.savePendingSecret(uow, userId, sealed(), false, now);
       await twoFactor.insertRecoveryCodes(uow, userId, [codeHash]);
@@ -691,7 +709,7 @@ describe("another company", () => {
       expect(await twoFactor.findChallenge(uow, challengeHash)).toBeNull();
       expect(await twoFactor.endChallenge(uow, challengeId, now)).toBe(false);
       expect(await twoFactor.endUserChallenges(uow, userId, now)).toBe(0);
-      expect(await sessions.readSession(uow, sessionId)).toBeNull();
+      expect(await sessions.readSession(uow, userId, sessionId)).toBeNull();
       expect(await sessions.revokeSession(uow, sessionId, "logout", now)).toBe(false);
       expect(await sessions.revokeUserSessions(uow, userId, "logout", now)).toBe(0);
       expect(await sessions.readAuthority(uow, userId, sessionId)).toBeNull();
@@ -703,7 +721,7 @@ describe("another company", () => {
     const writes: ((uow: UnitOfWork, now: Date) => Promise<unknown>)[] = [
       (uow, now) => credentials.savePassword(uow, userId, passwordHash(), now),
       (uow, now) => twoFactor.savePendingSecret(uow, userId, sealed(), true, now),
-      (uow, now) => twoFactor.confirmSecret(uow, userId, { step: 1, heldUntil: null, now }),
+      (uow, now) => twoFactor.confirmSecret(uow, userId, { step: 1, holdUntil: null, now }),
       (uow, now) => twoFactor.addCodeFailure(uow, userId, now),
       (uow) => users.saveRole(uow, userId, "worker"),
       (uow) => users.changeAddress(uow, userId, address()),

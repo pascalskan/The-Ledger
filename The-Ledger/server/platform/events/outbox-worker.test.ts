@@ -24,6 +24,7 @@ describe("isInfrastructureError", () => {
     ["ETIMEDOUT", withCode("ETIMEDOUT")],
     ["pg connection terminated", new Error("Connection terminated unexpectedly")],
     ["pg connection timeout", new Error("Connection terminated due to connection timeout")],
+    ["pg client-side query timeout", new Error("Query read timeout")],
     ["pg pool timeout", new Error("timeout exceeded when trying to connect")],
     ["an ended pool", new Error("Cannot use a pool after calling end on the pool")],
     ["a cause two levels down", new Error("outer", { cause: new Error("outer 2", { cause: withCode("57P01") }) })],

@@ -15,6 +15,45 @@ import { TestDatabaseGuardError } from "../config/test-database";
 // (node-postgres does not await `pool.on('connect')` handlers, so a check attached
 // there could run after the caller's first query). Modules have no pool at all.
 
+/** The longest lock or statement timeout a unit may set (PA-03), and so the longest in use. */
+export const MAX_TIMEOUT_MS = 60000;
+
+/**
+ * How long a runtime pool's client waits for the server's answer to one statement before it gives the
+ * connection up as dead (a socket that fails silently otherwise waits for ever). One full wait for a
+ * lock and then one full statement's run, each at the largest timeout the platform accepts, so that
+ * the server's own timeouts always answer first.
+ */
+export const CLIENT_QUERY_TIMEOUT_MS = 2 * MAX_TIMEOUT_MS;
+
+/** What node-postgres rejects a statement with when `query_timeout` passes. */
+export const READ_TIMEOUT_MESSAGE = "Query read timeout";
+
+/**
+ * Clients given up after a read timeout. Their connection may still be busy, so they are destroyed
+ * on release, never returned to the pool.
+ */
+const timedOut = new WeakMap<pg.PoolClient, Error>();
+
+/**
+ * Closes the socket the moment a statement times out: whatever is queued behind it (a ROLLBACK, the
+ * pre-COMMIT check) then fails at once instead of waiting out a timeout of its own.
+ */
+function destroyOnReadTimeout(client: pg.PoolClient): void {
+  const original = client.query as unknown as (...args: unknown[]) => unknown;
+  (client as unknown as { query: (...args: unknown[]) => unknown }).query = function (this: unknown, ...args) {
+    const result = original.apply(client, args);
+    if (typeof (result as { then?: unknown } | null)?.then !== "function") return result;
+    return (result as Promise<unknown>).then(undefined, (error: unknown) => {
+      if (error instanceof Error && error.message === READ_TIMEOUT_MESSAGE) {
+        timedOut.set(client, error);
+        (client as unknown as { connection: { stream: { destroy(): void } } }).connection.stream.destroy();
+      }
+      throw error;
+    });
+  };
+}
+
 /**
  * An error carrying this symbol tells `withClient` to destroy the client instead of returning
  * it to the pool. The unit of work sets it when it cannot leave the connection in a known
@@ -176,11 +215,14 @@ export interface CreatePoolOptions {
 }
 
 export interface CreateRuntimePoolOptions extends CreatePoolOptions {
+  /** Tests only. Default: CLIENT_QUERY_TIMEOUT_MS. */
+  readonly queryTimeoutMs?: number;
   /** `ledger_app` for the API pool, `ledger_worker` for the worker pool. */
   readonly expectedRole: string;
 }
 
-function buildPool(settings: PoolSettings, max: number | undefined): pg.Pool {
+/** `queryTimeoutMs` marks a runtime pool; the owner's, which migrates, has no limit. */
+function buildPool(settings: PoolSettings, max: number | undefined, queryTimeoutMs?: number): pg.Pool {
   // Every field is set explicitly. Never `connectionString` (RP-03).
   return new pg.Pool({
     host: settings.host,
@@ -193,6 +235,7 @@ function buildPool(settings: PoolSettings, max: number | undefined): pg.Pool {
     max: max ?? 10,
     connectionTimeoutMillis: 5_000,
     idleTimeoutMillis: 30_000,
+    ...(queryTimeoutMs === undefined ? {} : { keepAlive: true, query_timeout: queryTimeoutMs }),
   });
 }
 
@@ -301,7 +344,7 @@ async function runOnClient<T>(
     throw error;
   } finally {
     watch.stop();
-    client.release(destroy ?? watch.failure());
+    client.release(destroy ?? watch.failure() ?? timedOut.get(client));
   }
 }
 
@@ -338,7 +381,7 @@ function attachPoolErrorLogging(pool: pg.Pool, logger: Logger, role: string): vo
 export function createRuntimePool(options: CreateRuntimePoolOptions): DbPool {
   const { settings, logger, expectedRole } = options;
   refuseNonTestDatabaseUnderVitest(settings);
-  const pool = buildPool(settings, options.max);
+  const pool = buildPool(settings, options.max, options.queryTimeoutMs ?? CLIENT_QUERY_TIMEOUT_MS);
   attachPoolErrorLogging(pool, logger, expectedRole);
 
   const verified = new WeakSet<pg.PoolClient>();
@@ -391,6 +434,7 @@ export function createRuntimePool(options: CreateRuntimePoolOptions): DbPool {
       const watch = watchClient(client, logger, expectedRole);
       let refusal: Error | undefined;
       if (!verified.has(client)) {
+        destroyOnReadTimeout(client); // once: a client is verified only until it has passed
         try {
           await verify(client);
           verified.add(client);
