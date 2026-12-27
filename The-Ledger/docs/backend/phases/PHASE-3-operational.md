@@ -29,6 +29,8 @@ Choices the sources did not settle are numbered `OQ3-nn` in §12, with the answe
 | 1.0.5 | Review 3 of part 3.2: those lists hold at most 5,000 items (§4.5), the closure port too |
 | 1.0.6 | PM reading of part 3.3: a decision on late hours records the previous status `held` (§8, audit doctrine) |
 | 1.0.7 | Reviews 1 and 2 of part 3.3: late hours of a removed worker are held whatever their start (§4.6, D-27); a port's refusal holds no amount, an acceptance always has a timesheet (§4.9); `recordedBy` on every entry of an acceptance (§4.14); the database net for accepted hours (§3.12); `confirmedOverlaps` at most 5,000 in §6.1 as in §4.5 |
+| 1.0.8 | Review 3 of part 3.3: a time with a year below 100 is `400` (§4.6) |
+| 1.0.9 | Reviews 1 and 2 of part 3.4: the item row in the lock order (§4.10); its routes in the gate rows of access, companies and history (§9.15) |
 
 ---
 
@@ -652,7 +654,7 @@ No rate of any kind, `rateCurrency` included, is in any PM type (D-26). `classif
 
 ### 4.6 Shifts and late records
 
-**Clock.** `started_at` and `ended_at` are the device's time of the action. The server stores its own receipt time beside each (OQ3-17). A time more than 5 minutes after the server's clock is refused. No record is refused for being old or long, and nothing closes a shift by itself.
+**Clock.** `started_at` and `ended_at` are the device's time of the action. The server stores its own receipt time beside each (OQ3-17). A time more than 5 minutes after the server's clock is refused. No record is refused for being old or long, and nothing closes a shift by itself. A year below 100 (in UTC) is no time a clock gives and is `400` on the field: the driver would read it back as another year.
 
 **Finding the job.** A worker's shift command does **not** pass through the job rules of §4.3, which would hide a job the worker has been removed from, or one that has closed, and so lose records. It finds the job in the company (unknown: `404`) and then checks, in this order:
 
@@ -801,7 +803,7 @@ Each list is a `PortList`: `{ items, truncated }`, at most 200. `jobStatus` and 
 
 ### 4.10 Lock order
 
-**Order, never going back:** 1 the acting user (the Phase 2 port; this module locks **no other** user row) → 2 client → 3 site → 4 job → 5 worker profiles, ascending `user_id` → 6 assignment → 7 shift, held record or request.
+**Order, never going back:** 1 the acting user (the Phase 2 port; this module locks **no other** user row) → 2 client → 3 site → 4 job → 5 worker profiles, ascending `user_id` → 6 assignment → 7 shift, held record, request, milestone or deliverable.
 
 `NKU` is `FOR NO KEY UPDATE`; `S` is `FOR SHARE`. A foreign key's own `KEY SHARE` lock does not conflict with `NKU`, so inserting a child does **not** wait for a cancel or an archive. **Every insert locks its parent explicitly.**
 
@@ -825,7 +827,7 @@ Each list is a `PortList`: `{ items, truncated }`, at most 200. `jobStatus` and 
 | Decline held hours | worker NKU, held record NKU |
 | Base rate, classification, worker label | worker NKU |
 | PM profile label | insert if absent, then the PM profile row NKU |
-| Milestone, deliverable | job S |
+| Milestone, deliverable | job S; to edit or remove, then the row NKU |
 | Phase 4 submission intake | job S |
 | Another module's use of a site (`lockSiteForUse`) | site S, before any job lock |
 
@@ -1359,7 +1361,7 @@ Every type is registered to `operational` with its `jobRequired` flag. Every ent
 | `job_reopened` | job | yes | status | 3.2 |
 | `job_assignment_rate_changed` | job; assignment id in metadata | yes | `workerId`, rate, currency (previous `null` where there was no special rate, never the base rate) | 3.2 |
 | `shift_recorded_manually` | shift | yes | — → times, `breakMinutes` | 3.3 |
-| `job_milestone_changed`, `job_deliverable_changed` | job | yes | status, dates, `removed`; names of changed fields | 3.4 |
+| `job_milestone_changed`, `job_deliverable_changed` | job | yes | the id of the item, status, dates, `removed`; names of changed fields | 3.4 |
 | `rate_requested`, `rate_request_approved`, `rate_request_declined`, `rate_request_withdrawn` | rate request; `jobId` set | yes | — → `kind`, `workerId`, amount, currency, status; a decision has the previous `status` (`pending`) | 3.2 |
 | `job_cancellation_requested`, `job_cancellation_approved`, `job_cancellation_declined`, `job_cancellation_withdrawn` | cancellation request; `jobId` set | yes | status; a decision has the previous `status` (`pending`) | 3.2 |
 | `late_hours_held`, `late_hours_accepted`, `late_hours_declined` | shift; `jobId` set | yes | held: —; accepted, declined: status `held` → `workerId`, times, `breakMinutes`, status | 3.3 |
@@ -1711,7 +1713,7 @@ Each row lands with the first part that can run it. A row marked "grows" is exte
 | 3.1 | 01–07, 09, 12, 14, 15, 17, 19, 20, 22, 26, 28, 31, 33, 61–71, 82, 92, 93, 96, 97, 101–103, 106, 107, 109, 111, 121, 140, 141, 143, 144, 145, 156, 166–170 | 01–07, 09, 12, 15, 17, 19, 20, 22, 26, 31, 61–71, 82, 92, 96, 97, 101–103, 109, 111 |
 | 3.2 | 08, 10, 11, 13, 16, 18, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 98, 99, 104, 110, 113–119, 122, 125, 126, 128, 130–135, 142, 146–155, 175, 176, 178 | 08, 10, 11, 13, 16, 18, 30, 115, 128, 130, 131, 133, 134, 175 |
 | 3.3 | 25, 29, 34–36, 43–45, 52–60, 73, 74, 77, 78, 80, 81, 83–88, 100, 105, 108, 112, 120, 124, 127, 129, 136–139, 157–165, 171–174, 177 | — |
-| 3.4 | 94 | the final lists of 01, 10, 16, 22, 66, 70, 102 |
+| 3.4 | 94 | the final lists of 01, 10, 16, 22, 66, 70, 102; the milestone and deliverable routes in 12, 19, 26, 30, 68, 69 |
 
 **What waits, in growing rows of part 3.1:**
 
@@ -1719,7 +1721,7 @@ Each row lands with the first part that can run it. A row marked "grows" is exte
 |---|---|
 | 01, 02, 03, 92 | The tables of parts 3.2, 3.3, 3.4 |
 | 05 | Job and assignment references (3.2) |
-| 12, 19, 22, 26, 70 | Job, schedule and request routes (3.2); shift and held-hours routes (3.3) |
+| 12, 19, 22, 26, 70 | Job, schedule and request routes (3.2); shift and held-hours routes (3.3); milestone and deliverable routes (3.4) |
 | 15, 17 | Job, assignment and schedule reads (3.2); shifts (3.3) |
 | 20 | Opening a job (the `201` twin included), changing its PM, archiving a site, the special rate, cancelling (3.2) |
 | 31 | A new job at an archived site (3.2) |
