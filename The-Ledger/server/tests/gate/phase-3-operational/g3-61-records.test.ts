@@ -172,6 +172,8 @@ const TYPES_31 = [
   'worker_created', 'worker_classification_changed', 'worker_rate_changed', 'worker_profile_updated', 'pm_profile_updated',
 ];
 const EVENTS_31 = ['ClientCreated', 'SiteCreated', 'SiteStatusChanged'];
+/** Registered with part 3.1, written from part 3.2 on (the archive route). */
+const REGISTERED_ONLY = { audit: ['site_archived'], events: ['SiteArchived'] };
 
 describe('G3-66 each command and what it records', () => {
   it('G3-66: the types of part 3.1 and their events are registered to the module, none with a job', async () => {
@@ -179,7 +181,7 @@ describe('G3-66 each command and what it records', () => {
     const audit = operationalModule.auditEntryTypes ?? [];
     const events = operationalModule.producesEvents ?? [];
     expect(operationalModule.name).toBe('operational');
-    for (const [registered, wanted] of [[audit, TYPES_31], [events, EVENTS_31]] as const) {
+    for (const [registered, wanted] of [[audit, [...TYPES_31, ...REGISTERED_ONLY.audit]], [events, [...EVENTS_31, ...REGISTERED_ONLY.events]]] as const) {
       expect(wanted.filter((t) => !registered.some((r) => r.type === t))).toEqual([]);
       expect(registered.filter((r) => wanted.includes(r.type) && r.jobRequired)).toEqual([]);
     }
@@ -200,6 +202,8 @@ describe('G3-66 each command and what it records', () => {
       /** Entries the step adds: [type, source object type and id, client, site, previous value, new value]. */
       readonly entries: ReadonlyArray<[string, string, string, string | null, string | null, Values, Values]>;
       readonly events?: ReadonlyArray<[string, string, Record<string, unknown>]>;
+      /** By PM1 instead of the CEO. */
+      readonly byPm?: true;
     }
     const c = client.clientId;
     const s = site.siteId;
@@ -233,6 +237,7 @@ describe('G3-66 each command and what it records', () => {
         method: 'post', path: `${at}/status`, body: status('inactive'), entries: [['site_status_changed', 'Site', s, c, s, status('active'), status('inactive')]],
         events: [['SiteStatusChanged', s, { siteId: s, clientId: c, previousStatus: 'active', newStatus: 'inactive' }]],
       },
+      { method: 'patch', path: at, body: { name: 'Gate By The PM' }, byPm: true, entries: [['site_updated', 'Site', s, c, s, null, { changedFields: ['name'] }]] },
       { method: 'post', path: `${at}/pm`, body: { assignedPmId: pm }, entries: [['site_pm_reassigned', 'Site', s, c, s, { assignedPmId: w.pm1.userId }, { assignedPmId: pm }]] },
       { method: 'post', path: `${at}/contacts`, body: contact, entries: [['site_updated', 'Site', s, c, s, null, contacted(['kind', 'name'])]] },
       { method: 'patch', path: `${at}/contacts/${contact.contactId}`, body: { role: 'Warden' }, entries: [['site_updated', 'Site', s, c, s, null, contacted(['role'])]] },
@@ -267,7 +272,8 @@ describe('G3-66 each command and what it records', () => {
     let eventsSeen = (await recordedEvents(h, w.companyId)).length;
     for (const step of steps) {
       const label = `${step.method} ${step.path.replace(/[0-9a-f-]{36}/g, ':id')}`;
-      const res = await call(gate, step.method, step.path, w.tokens.ceo, step.body);
+      const actor = step.byPm ? w.pm1 : w.ceo;
+      const res = await call(gate, step.method, step.path, step.byPm ? w.tokens.pm1 : w.tokens.ceo, step.body);
       expect([label, res.body.error, [200, 201].includes(res.status)]).toEqual([label, undefined, true]);
       const entries = (await auditEntries(h, w.companyId)).slice(auditSeen);
       auditSeen += entries.length;
@@ -277,7 +283,7 @@ describe('G3-66 each command and what it records', () => {
       for (const [type, objectType, source, clientId, siteId, previous, next] of step.entries) {
         const entry = entries.find((e) => e.entry_type === type)!;
         expect([label, entry.actor_id, entry.actor_role, entry.source_object_type, entry.source_object_id, entry.client_id, entry.site_id, entry.job_id]).toEqual([
-          label, w.ceo.userId, 'ceo', objectType, source, clientId, siteId, null,
+          label, actor.userId, step.byPm ? 'pm' : 'ceo', objectType, source, clientId, siteId, null,
         ]);
         expect([label, type, same(entry.previous_value), same(entry.new_value)]).toEqual([label, type, previous, next]);
       }
@@ -285,7 +291,7 @@ describe('G3-66 each command and what it records', () => {
       eventsSeen += recorded.length;
       const events = recorded.filter((e) => EVENTS_31.includes(e.event_type));
       expect([label, events.map((e) => [e.event_type, e.source_object_id, e.payload])]).toEqual([label, step.events ?? []]);
-      for (const event of events) expect([event.source_module, event.actor_id, event.job_id]).toEqual(['operational', w.ceo.userId, null]);
+      for (const event of events) expect([event.source_module, event.actor_id, event.job_id]).toEqual(['operational', actor.userId, null]);
     }
   });
 
@@ -325,7 +331,8 @@ describe('G3-68 personal data stays in its columns', () => {
     const phone = '+44 7700 900123';
     const markers = [
       mark('Client'), mark('Billing'), mark('Site'), mark('Street'), mark('Notes'), mark('Contact'), mark('Role'), mark('Label'),
-      mark('Second'), email, phone,
+      mark('Second'), email, phone, `zq2.${tag}@gate.example.invalid`, '+44 7700 900456', `zq3.${tag}@gate.example.invalid`, '+44 7700 900789',
+      mark('Hired'),
     ];
     const client = newClient({ name: mark('Client'), billingAddress: mark('Billing'), email, phone });
     const site = newSite(client.clientId, { name: mark('Site'), address: { ...ADDRESS, street: mark('Street') }, accessNotes: mark('Notes') });
@@ -340,6 +347,9 @@ describe('G3-68 personal data stays in its columns', () => {
       ['patch', `${at}/contacts/${contact.contactId}`, { name: mark('Second') }],
       ['patch', `/workers/${w.worker1.userId}`, { profileLabel: mark('Label') }],
       ['post', `/workers/managers/${w.pm1.userId}`, { profileLabel: mark('Label') }],
+      ['patch', `/clients/${client.clientId}`, { email: `zq2.${tag}@gate.example.invalid`, phone: '+44 7700 900456' }],
+      ['patch', `${at}/contacts/${contact.contactId}`, { email: `zq3.${tag}@gate.example.invalid`, phone: '+44 7700 900789' }],
+      ['post', '/workers', { userId: w.worker2.userId, classification: 'employee', rate: '10.00', profileLabel: mark('Hired') }],
     ];
     const bodies: string[] = [];
     for (const [method, path, body] of writes) {
@@ -393,16 +403,19 @@ describe('G3-71 no staff name or address', () => {
     const label = await call(gate, 'post', `/workers/managers/${w.pm2.userId}`, w.tokens.ceo, { profileLabel: 'Gate' });
     expect([200, 201]).toContain(label.status);
     const columns = await h.ownerQuery<{ table: string; column: string }>(
-      `SELECT table_name AS table, column_name AS column FROM information_schema.columns WHERE table_schema = 'operational' AND data_type = 'text'`,
+      `SELECT DISTINCT table_name AS table, '' AS column FROM information_schema.columns WHERE table_schema = 'operational'`,
     );
     expect(columns.rows.length).toBeGreaterThan(0);
     const staff = [w.ceo, w.pm1, w.pm2, w.worker1, w.worker2].flatMap((u) => [u.displayName, u.email]);
-    for (const { table, column } of columns.rows) {
-      const found = await h.ownerQuery<{ n: number }>(
-        `SELECT count(*)::int AS n FROM operational."${table}" WHERE company_id = $1 AND "${column}" = ANY($2::text[])`,
-        [w.companyId, staff],
-      );
-      expect([table, column, found.rows[0]!.n]).toEqual([table, column, 0]);
+    // The whole row as text: a name inside a longer value, or in a column of another type, is found too.
+    for (const { table } of columns.rows) {
+      for (const value of staff) {
+        const found = await h.ownerQuery<{ n: number }>(
+          `SELECT count(*)::int AS n FROM operational."${table}" t WHERE company_id = $1 AND position(lower($2) in lower(t::text)) > 0`,
+          [w.companyId, value],
+        );
+        expect([table, value, found.rows[0]!.n]).toEqual([table, value, 0]);
+      }
     }
   });
 });
