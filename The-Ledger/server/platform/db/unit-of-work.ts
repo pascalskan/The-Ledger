@@ -21,7 +21,7 @@ import {
 } from "../errors/platform-errors";
 import { createOutboxWriter, type OutboxWriter } from "../events/outbox-writer";
 import { isUuid } from "../context/uuid";
-import { markForClientDestruction, noteDriverError, withTransaction, type DbPool } from "./client";
+import { markForClientDestruction, MAX_TIMEOUT_MS, noteDriverError, withTransaction, type DbPool } from "./client";
 import { poisonUnit, type GuardedState, type UnitPoison, type UnitState } from "./unit-state";
 import "./drizzle-compat";
 import { assertNoTransactionControl } from "./statement-guard";
@@ -94,7 +94,7 @@ export interface RunOptions {
   readonly statementTimeoutMs?: number;
 }
 
-export const MAX_TIMEOUT_MS = 60000;
+export { MAX_TIMEOUT_MS };
 
 /** The opening statement's extra columns for the given timeouts; throws before any connection if one is invalid. */
 function timeoutColumns(options: RunOptions): string {

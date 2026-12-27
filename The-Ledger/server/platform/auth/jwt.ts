@@ -56,7 +56,7 @@ const platformClaimsSchema = z
     company_id: uuid,
     role: z.enum(["ceo", "pm", "worker"]),
     email: z.string().min(1).max(320),
-    // The session's id (Phase 0 §4.11.1). Optional until commit P5, then required.
+    // The session's id (Phase 0 §4.11.1): a platform token without one is invalid.
     sid: uuid,
   });
 
