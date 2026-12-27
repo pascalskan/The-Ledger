@@ -1,5 +1,6 @@
 import type { Scope } from "./access-policy";
 import type { CalendarDate } from "./calendar-date";
+import type { FieldName } from "./errors";
 import { parseUserId, type UserId } from "./ids";
 import type { JobId } from "./job-ids";
 import { parseCode, cleanText } from "./text-rule";
@@ -25,7 +26,7 @@ export type JobItemStatus = (typeof JOB_ITEMS)[JobItemKind]["statuses"][number];
 declare const itemIdBrand: unique symbol;
 export type JobItemId = string & { readonly [itemIdBrand]: "jobItemId" };
 
-export const parseJobItemId = (field: string, raw: unknown): JobItemId =>
+export const parseJobItemId = (field: FieldName, raw: unknown): JobItemId =>
   parseUserId(field, raw) as string as JobItemId;
 
 export const parseJobItemStatus = (kind: JobItemKind, raw: unknown): JobItemStatus =>

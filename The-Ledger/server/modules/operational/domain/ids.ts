@@ -1,4 +1,4 @@
-import { InvalidValueError } from "./errors";
+import { InvalidValueError, type FieldName } from "./errors";
 
 // Ids the caller makes (§4.11) and ids of staff. They are held in lower case, as PostgreSQL returns
 // them, so that a repeat sent in upper case still compares equal.
@@ -16,7 +16,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const isUuid = (raw: unknown): boolean => typeof raw === "string" && UUID.test(raw);
 
-function parseUuid(field: string, raw: unknown): string {
+function parseUuid(field: FieldName, raw: unknown): string {
   if (typeof raw !== "string" || !isUuid(raw)) {
     throw new InvalidValueError(field, "format", "Enter a valid id.");
   }
@@ -26,4 +26,4 @@ function parseUuid(field: string, raw: unknown): string {
 export const parseClientId = (raw: unknown): ClientId => parseUuid("clientId", raw) as ClientId;
 export const parseSiteId = (raw: unknown): SiteId => parseUuid("siteId", raw) as SiteId;
 export const parseContactId = (raw: unknown): ContactId => parseUuid("contactId", raw) as ContactId;
-export const parseUserId = (field: string, raw: unknown): UserId => parseUuid(field, raw) as UserId;
+export const parseUserId = (field: FieldName, raw: unknown): UserId => parseUuid(field, raw) as UserId;

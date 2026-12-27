@@ -134,6 +134,7 @@ describe("the routes of jobs, the schedule and a worker's jobs", () => {
     ] as const) {
       expect([path, (await call(who, method, path)).status]).toEqual([path, 403]);
     }
+    const clash = { overrideConflicts: [{ workerId: uuid(), jobId: "x" }] };
     const bad: [string, Method, string, object | undefined, string][] = [
       ["jobId", "post", "/jobs", { ...good, jobId: "x" }, "jobId"],
       ["title", "post", "/jobs", { ...good, title: "" }, "title"],
@@ -146,6 +147,10 @@ describe("the routes of jobs, the schedule and a worker's jobs", () => {
       ["assignment", "post", `/jobs/${jobId}/assignments/x/remove`, undefined, "assignmentId"],
       ["from", "get", `/schedule?from=x&to=${on(1)}`, undefined, "from"],
       ["to", "get", `/schedule?from=${on(1)}&to=x`, undefined, "to"],
+      // The three commands that take shown clashes (§4.5).
+      ["clash on assign", "post", `/jobs/${jobId}/assignments`, { workerId: uuid(), ...clash }, "overrideConflicts"],
+      ["clash on dates", "post", `/jobs/${jobId}/dates`, { scheduledDate: on(10), scheduledEndDate: null, ...clash }, "overrideConflicts"],
+      ["clash on reopen", "post", `/jobs/${jobId}/reopen`, clash, "overrideConflicts"],
     ];
     for (const [what, method, path, sent, field] of bad) {
       const res = await call(c.ceo, method, path, sent);
@@ -243,6 +248,14 @@ describe("the routes of milestones and deliverables", () => {
     expect([listed.status, listed.body.data.length, listed.body.pagination.nextCursor]).toEqual([200, 1, null]);
     const bad = await call(c.pm, "patch", `${base}/${itemId}`, { status: "done" });
     expect([bad.status, Object.keys(bad.body.error.details)]).toEqual([400, ["status"]]);
+    // Every field of these two lists is named when it is refused.
+    for (const [sent, field] of [
+      [{ ...body, [idField]: "x" }, idField],
+      ...Object.keys(dates).map((date) => [{ ...body, [idField]: uuid(), [date]: "x" }, date] as const),
+    ] as const) {
+      const res = await call(c.pm, "post", base, sent);
+      expect([res.status, Object.keys(res.body.error.details)]).toEqual([400, [field]]);
+    }
     expect((await call(c.pm, "post", `${base}/${itemId}/remove`, { extra: 1 })).status).toBe(400);
     expect((await call(c.pm, "post", `${base}/${itemId}/remove`)).body.data.removedAt).toEqual(expect.any(String));
     for (const answer of [

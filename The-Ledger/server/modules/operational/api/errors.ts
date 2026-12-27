@@ -1,6 +1,6 @@
 import type { Request, RequestHandler, Response } from "express";
 import { AppError, ValidationError } from "../../../platform";
-import { InvalidValueError, RefusedError, SiteArchivedError, type RefusalCode } from "../application/refusals";
+import { InvalidValueError, RefusedError, SiteArchivedError, type FieldName, type RefusalCode } from "../application/refusals";
 
 // The domain's refusals as the errors of §6.4, in this one place.
 
@@ -38,56 +38,62 @@ const REFUSALS: Readonly<Record<RefusalCode, readonly [status: number, message: 
   ALREADY_DECIDED: [409, "These hours have already been decided."],
 };
 
-/** The fields a domain value may be refused for in a request; any other is a fault of ours. */
-const FIELDS: ReadonlySet<string> = new Set([
-  "accessNotes",
-  "acknowledgedLosses",
-  "amount",
-  "address.city",
-  "address.country",
-  "address.postcode",
-  "address.street",
-  "assignedPmId",
-  "assignmentId",
-  "billingAddress",
-  "classification",
-  "clientId",
-  "completedDate",
-  "deliverableId",
-  "issuedDate",
-  "milestoneId",
-  "targetDate",
-  "closureNotes",
-  "contactId",
-  "description",
-  "email",
-  "from",
-  "jobId",
-  "kind",
-  "latitude",
-  "longitude",
-  "name",
-  "normalRateId",
-  "note",
-  "notes",
-  "paymentTermsDays",
-  "phone",
-  "profileLabel",
-  "rate",
-  "reason",
-  "requestId",
-  "role",
-  "scheduledDate",
-  "scheduledEndDate",
-  "siteId",
-  "siteType",
-  "specialRateRowId",
-  "status",
-  "title",
-  "to",
-  "userId",
-  "workerId",
-]);
+/** Every field a domain value may be refused for: the type makes a name left out fail to compile. */
+const FIELDS: Readonly<Record<FieldName, true>> = {
+  accessNotes: true,
+  acknowledgedLosses: true,
+  amount: true,
+  "address.city": true,
+  "address.country": true,
+  "address.postcode": true,
+  "address.street": true,
+  assignedPmId: true,
+  assignmentId: true,
+  billingAddress: true,
+  breakMinutes: true,
+  classification: true,
+  clientId: true,
+  closureNotes: true,
+  completedDate: true,
+  contactId: true,
+  cursor: true,
+  deliverableId: true,
+  description: true,
+  deviceId: true,
+  email: true,
+  from: true,
+  issuedDate: true,
+  jobId: true,
+  kind: true,
+  latitude: true,
+  longitude: true,
+  milestoneId: true,
+  name: true,
+  normalRateId: true,
+  note: true,
+  notes: true,
+  overrideConflicts: true,
+  paymentTermsDays: true,
+  phone: true,
+  profileLabel: true,
+  rate: true,
+  reason: true,
+  requestId: true,
+  role: true,
+  scheduledDate: true,
+  scheduledEndDate: true,
+  shiftId: true,
+  siteId: true,
+  siteType: true,
+  specialRateRowId: true,
+  startedAt: true,
+  status: true,
+  targetDate: true,
+  title: true,
+  to: true,
+  userId: true,
+  workerId: true,
+};
 
 /** Anything else, an `AppError` of the platform's or a port's included, passes unchanged. */
 export function toHttpError(error: unknown): unknown {
@@ -96,7 +102,7 @@ export function toHttpError(error: unknown): unknown {
     return new AppError(error.code, status, message, error.details);
   }
   if (error instanceof SiteArchivedError) return new AppError("SITE_ARCHIVED", 422, error.message);
-  if (error instanceof InvalidValueError && FIELDS.has(error.field)) {
+  if (error instanceof InvalidValueError && Object.hasOwn(FIELDS, error.field)) {
     return new ValidationError(undefined, { [error.field]: [error.message] });
   }
   return error;
