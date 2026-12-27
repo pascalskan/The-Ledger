@@ -406,7 +406,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 
 **Design rulings (PM).**
 - No module reacts to `UserDeactivated` by unassigning, closing, ending or hiding work.
-- **The same hours are not paid twice without a person confirming it.** A returner can correct old hours that a manager has typed in meanwhile. Approving hours that overlap approved hours needs a named confirmation, and not from whoever typed either of them (Phase 4 §4.7, Phase 5 §4.7).
+- **The same hours are not paid twice without a person confirming it.** A returner can correct old hours that a manager has typed in meanwhile. Approving hours that overlap approved hours needs a named confirmation, and not from a project manager who typed either of them. A CEO may confirm hours they typed themselves, since a company may have one CEO and no one else to ask; the audit entry then says that they did (Phase 4 §4.3 and §4.7, Phase 5 §4.7).
 - An open job past its end date still shows today, marked overdue. It is not finished work.
 - What counts as current work is read from the state of the job and the assignment, never only from whether the person's account is active.
 
