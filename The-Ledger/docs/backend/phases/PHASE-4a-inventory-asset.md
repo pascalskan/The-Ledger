@@ -1,6 +1,6 @@
 # PHASE 4a — INVENTORY & ASSET MODULE
 
-Version: 0.7.5 (DRAFT): archived accounts (D-19); see the change table below
+Version: 0.8 (DRAFT): the owner's Phase 3 answers (D-25 to D-31); see the change table below
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
@@ -14,10 +14,11 @@ Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
 | 0.7.3 | Citations of the other phases brought up to date |
 | 0.7.4 | Workers' two-step sign-in in the citations and seams; `PersonRef.archived`; gate row G4a-84 |
 | 0.7.5 | The assignment view names a worker holder (`worker`) |
+| 0.8 | D-25: a PM sees every job and worker and changes only their own, refused `403`; D-26 and D-27 noted; OQ3-01 answered |
 
 Every choice the sources do not settle is a question in §12, numbered `OQ4a-nn`. The text describes the recommended answer. Where sources disagree, or this draft departs from one, §2.3 says so (`C4a-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
-**Depends on other specifications.** The owner approved Phase 2 on December 26, 2026 (v0.7.3); its current text is v0.8.9, with the e-mailed codes for workers (D-22), and its code is in `backend`. Phase 3 (draft v0.9.3), Phase 4 (draft v0.9.5) and Phase 5 (draft v0.7.7) wait for the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
+**Depends on other specifications.** The owner approved Phase 2 on December 26, 2026 (v0.7.3); its current text is v0.8.9, with the e-mailed codes for workers (D-22), and its code is in `backend`. The owner approved Phase 3 on December 27, 2026 (v0.9.7, with D-25 to D-31). Phase 4 (draft v0.9.5) and Phase 5 (draft v0.7.7) wait for the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
 
 ---
 
@@ -96,9 +97,9 @@ So until Phase 5 the levels leave out all usage reported so far; the opening cou
 
 **Phase 2 (identity), v0.8.9, built** (approved by the owner on December 26, 2026 at v0.7.3; D-22 adds the worker's e-mailed code, so every role signs in in two steps, §4.15): `platform.userAuthority.lockAndConfirm`, `getUserContext`, `getDisplayNames`, `identity.users` with `UNIQUE (company_id, user_id)`, and `getUserContexts(uow, userIds)` → role and status of each known id, at most 200 (Phase 2 §4.10). Phase 2 §4.14 also **defines** `identity.archivedEquipment`, which this phase provides (§4.6).
 
-**Phase 3 (operational), draft v0.9.3, unapproved.** Used as written: `getJobContext`, `getJobContexts`, `isJobManager`, `listManagedJobIds`, `lockJobForSubmission` (taken here as the public job `S` lock, whatever its name).
+**Phase 3 (operational), approved at v0.9.7 with D-25 to D-31.** Used as written: `getJobContext`, `getJobContexts`, `isJobManager`, `listManagedJobIds`, `lockJobForSubmission` (taken here as the public job `S` lock, whatever its name).
 
-**Given by Phase 3 v0.9.3** (§4.9; this job does not edit it). None takes more than 200 ids.
+**Given by Phase 3 v0.9.7** (§4.9; this job does not edit it). None takes more than 200 ids.
 
 | Function | Answer | Why |
 |---|---|---|
@@ -127,9 +128,9 @@ So until Phase 5 the levels leave out all usage reported so far; the opening cou
 | Question | Assumed | If answered otherwise |
 |---|---|---|
 | D-19 (answers OQ2-02) | A deactivated person is archived. A CEO may reactivate them on the same user id, perhaps in another role. After the archive ends, a returner is a new account | — |
-| OQ3-01 | A PM acts on own jobs and sites | §4.3's PM rows follow the new answer |
-| OQ3-02 | Missing audit types may be added with approval | OQ4a-04 follows it |
-| OQ3-27 | Money is GBP | The `currency` checks of §3 change |
+| D-25 (answers OQ3-01) | A PM sees all of the company's sites, jobs and workers, and changes only their own | — |
+| D-31 (answers OQ3-02) | Phase 3's history entries are approved. This phase's own types are not among them: OQ4a-04 | — |
+| OQ3-27 (stands with Phase 3's approval) | Money is GBP | — |
 | OQ4-13 | Lines are refused until this phase | — |
 | OQ4-23 | A module's folder name may differ from its schema | Not needed here: both are `inventory` |
 
@@ -147,6 +148,8 @@ So until Phase 5 the levels leave out all usage reported so far; the opening cou
 | D-17 | Approval and financial records in one transaction; the mutation events follow asynchronously |
 | D-04 | Stock and equipment usage are parts of a report, not submissions |
 | D-23 | Archiving only stops the person signing in (§4.10) |
+| D-25 | A PM sees everything and changes only their own; pay rates excepted (D-26) |
+| D-27 | Late hours accepted by the CEO make a shift on a closed job, and no report or usage |
 
 ### 2.2 Domains, architecture and code
 
@@ -464,22 +467,22 @@ One domain file, `domain/access-policy.ts`, holds these rules. Every command nee
 | Act | CEO | PM | Worker |
 |---|---|---|---|
 | See the catalogue and register | All | All | Names only (§4.11) |
-| See levels, movements, assignments | All | All, narrowed as §4.11 | — |
+| See levels, movements, assignments | All | All (D-25; §4.11) | — |
 | See unit costs, rates, purchase costs | Yes | Yes (OQ4a-01) | — |
 | Create, edit, discontinue items; set unit cost | Yes | Yes (OQ4a-01) | — |
 | Create, edit locations | Yes | Yes (own) | — |
 | Replenish, transfer | Yes | Yes (STOCK) | — |
 | Write off | Yes | **No** (STOCK) | — |
 | Create, edit assets; set rate and purchase cost | Yes | No (OQ4a-01) | — |
-| Assign, end, move | Any | By target, below `[OQ3-01]` | — (ASSET constraint 9) |
+| Assign, end, move | Any | By target, below (D-25) | — (ASSET constraint 9) |
 | Maintenance | Yes | Start: any asset (ASSET RBAC). Complete: as below | — |
 | Retire | Yes | **No** (ASSET) | — |
 
-**A PM's site stores:** created or changed only for a site whose assigned PM they are `[OQ3-01]`. Depots and vans: any PM.
+**A PM's site stores:** created or changed only for a site whose assigned PM they are (D-25). Depots and vans: any PM. On another PM's store they are refused `403 FORBIDDEN`; an unknown or another company's id is `404`.
 
 **Maintenance ends any assignment** (own, OQ4a-24): broken equipment is taken out of use by whoever learns of it. **If it ended one** (`ended_assignment_id`), only the CEO, or a PM whose scope covers that assignment at completion, completes the maintenance, whoever started it (`403 NOT_YOUR_ASSIGNMENT`). One whose job is over counts as covered, since any PM may replace it. So start, complete and assign cannot take equipment from another PM.
 
-**A PM's assignments:** to a job they manage (`isJobManager`); to any live worker; to a site whose assigned PM they are. They end or move an assignment whose target is in that scope, and every worker assignment is in it, whatever the holder's status or role now. **Only the scope is judged, not whether the target is still open**, so a PM can return a deactivated worker's equipment. An assignment whose job is over may be ended by the PM of that job, or replaced by any PM (§4.8). Refusal: `403 NOT_YOUR_ASSIGNMENT`.
+**A PM's assignments:** to a job they manage (`isJobManager`); to any live worker; to a site whose assigned PM they are. They end or move an assignment whose target is in that scope, and every worker assignment is in it, whatever the holder's status or role now. **Only the scope is judged, not whether the target is still open**, so a PM can return a deactivated worker's equipment. An assignment whose job is over may be ended by the PM of that job, or replaced by any PM (§4.8). A job or site that is not theirs as a **new** target is `403 FORBIDDEN`. Ending or replacing an assignment outside their scope is `403 NOT_YOUR_ASSIGNMENT`. `404` is only for an unknown or another company's id.
 
 **Approval.**
 
@@ -625,7 +628,8 @@ An asset held by a worker is available on all that worker's jobs; an asset stati
 
 - **Shift events late, twice, out of order or never have no effect:** nothing is stored and no event is consumed (C4a-10).
 - A start still on an offline phone: the asset shows `assigned`. An end still on the phone: it shows `in_use` until the end arrives. A completed record sent at once never shows it.
-- **A PM sees `in_use`, never where.** A worker-held asset may be `in_use` because of a shift on another PM's job. No response about a worker-held asset, a list's or a command's, carries the shift's id, job or site. That the holder is working is visible; accepted, as the clash dates of OQ3-19 are.
+- **`in_use` says that, not where.** No answer about an asset, a list's or a command's, carries a shift. A PM sees jobs and the schedule through Phase 3 (D-25).
+- Hours accepted on a closed job (D-27) are a finished shift with no report: they change nothing in this module.
 - **`in_use` blocks nothing** (C4a-11): not a return, a move or maintenance. Otherwise a lost phone would lock equipment, and freeing it by closing the shift for the worker would refuse the hours the phone still holds (Phase 3, `SHIFT_ALREADY_ENDED`). The answer to such a command says that a shift is open. Retirement of an assigned asset is refused (`409 ASSIGNMENT_OPEN`) because of the assignment, whether or not it is `in_use`.
 - No audit entry records `in_use`: nobody did anything.
 
@@ -670,12 +674,12 @@ The last five depend on another module's status, so one query cannot page them. 
 | Actor | Sees |
 |---|---|
 | CEO | All |
-| PM | The whole catalogue, register, levels and costs (company resources). On a movement that names another PM's job (usage, and a correction), or usage history of one: quantity and date, **not** the job or worker. On an assignment to another PM's job: the job id and its manager `[OQ3-01]`, with `jobOver` and `in_use`, never the title: availability is what a PM needs |
+| PM | All, as the CEO sees it (D-25): the job, its title and the worker on movements, usage and assignments, whoever's job it is. **One exception:** `submissionId` is `null` on another PM's job, because submissions stay with a job's own PM (D-25) |
 | Worker | Items: id, name, SKU, category, unit; active ones, and by id any one, to correct an old report. Assets: id, name, type, serial number, and whether they hold it; those not in `maintenance` or `retired`, and by id any one, with `active: false` |
 
 A worker sees no level, threshold, location, movement, assignment of others, date of purchase or money.
 
-**A masked usage still shows its `locationId`**, hence the van's holder or the site. Accepted: a PM works with every store, and the level shows the use. The job is not named, though a site with one job implies it.
+**Pay rates** (D-26) are people's rates. An asset's cost rate is not one: who sees and sets it is OQ4a-01.
 
 **A price changed by the person who then approves** is not refused (OQ4a-01). It is visible instead: each management view names who set the price in force, and the CEO has the two change lists (§6).
 
@@ -795,8 +799,8 @@ The shape and limits of a body are checked before the unit opens (`400`); one `4
 | UC4a-02 | UpdateStockItem (name, SKU, category, description, threshold) | CEO, PM | same values: nothing; not discontinued (`422 ITEM_DISCONTINUED`); `description` when `other` (`400`) | item |
 | UC4a-03 | SetStockItemCost | CEO, PM | cost in force: nothing; not discontinued | one cost row |
 | UC4a-04 | DiscontinueStockItem | CEO, PM | already: answer | status |
-| UC4a-05 | CreateLocation | CEO, PM | a site store: the site exists (`404 SITE_NOT_FOUND`); PM scope (`404 SITE_NOT_FOUND`); repeat; site not archived (`422 SITE_ARCHIVED`); no store yet (`409 SITE_HAS_STORE`). A holder: live worker (`422 HOLDER_NOT_ALLOWED`), no van yet (`409 HOLDER_HAS_VAN`). The first depot: §4.5 | location |
-| UC4a-06 | UpdateLocation (name, holder) | CEO, PM | PM scope of a site store; same values: nothing; holder rules | location |
+| UC4a-05 | CreateLocation | CEO, PM | a site store: the site exists (`404 SITE_NOT_FOUND`); PM scope (`403 FORBIDDEN`); repeat; site not archived (`422 SITE_ARCHIVED`); no store yet (`409 SITE_HAS_STORE`). A holder: live worker (`422 HOLDER_NOT_ALLOWED`), no van yet (`409 HOLDER_HAS_VAN`). The first depot: §4.5 | location |
+| UC4a-06 | UpdateLocation (name, holder) | CEO, PM | PM scope of a site store (`403 FORBIDDEN`); same values: nothing; holder rules | location |
 | UC4a-07 | DeactivateLocation | CEO, PM | scope; already; not the default (`409 DEFAULT_LOCATION`); every level 0, read after the lock (`409 LOCATION_HOLDS_STOCK`) | status |
 | UC4a-08 | ReactivateLocation | CEO, PM | scope; already; site not archived; unique keys free (`409`); a holder no longer a live worker is cleared | status, holder |
 | UC4a-09 | MoveDefaultDepot | CEO | after the locks, the current default is read again: already it: answer; the named one an active depot (`422 NOT_A_DEPOT`) | old cleared, then new set |
@@ -814,7 +818,7 @@ A PM may move stock into or out of any site store: the PM scope of §4.3 covers 
 | UC4a-14 | UpdateAsset | CEO | same values: nothing; not retired (`422 ASSET_RETIRED`); `description` when `other` (`400`); place as above if it changes | asset |
 | UC4a-15 | SetAssetRate | CEO | the model and rate in force: nothing; not retired | rate row |
 | UC4a-16 | SetPurchaseCost | CEO | in force: nothing; not retired | purchase cost row |
-| UC4a-17 | AssignAsset, or move with `replaces` | CEO, PM | target exists and is in the actor's scope (`404 TARGET_NOT_FOUND`); with `replaces`, that row is this asset's (`404`) and the actor may end it or its job is `closed` or `cancelled` (else `403 NOT_YOUR_ASSIGNMENT`, §4.3); repeat; asset not retired or in maintenance (`422 ASSET_RETIRED`, `ASSET_IN_MAINTENANCE`); target open (`422 JOB_NOT_OPEN`, `HOLDER_NOT_ALLOWED`, `SITE_ARCHIVED`). With `replaces`: that row is still open (`409 ASSIGNMENT_CHANGED`). Without: §4.8's table | assignment (and the ended one), status |
+| UC4a-17 | AssignAsset, or move with `replaces` | CEO, PM | target exists (`404 TARGET_NOT_FOUND`); a job or site target is in the actor's scope (`403 FORBIDDEN`); with `replaces`, that row is this asset's (`404`) and the actor may end it or its job is `closed` or `cancelled` (else `403 NOT_YOUR_ASSIGNMENT`, §4.3); repeat; asset not retired or in maintenance (`422 ASSET_RETIRED`, `ASSET_IN_MAINTENANCE`); target open (`422 JOB_NOT_OPEN`, `HOLDER_NOT_ALLOWED`, `SITE_ARCHIVED`). With `replaces`: that row is still open (`409 ASSIGNMENT_CHANGED`). Without: §4.8's table | assignment (and the ended one), status |
 | UC4a-18 | EndAssignment | CEO, PM | the assignment exists; the actor may end it (`403 NOT_YOUR_ASSIGNMENT`, §4.3); already ended: answer | assignment, status `available` |
 | UC4a-19 | StartMaintenance | CEO, PM | repeat; not retired; not already in maintenance by another record (`409 ALREADY_IN_MAINTENANCE`) | maintenance with the assignment it ended, status |
 | UC4a-20 | CompleteMaintenance | CEO, PM | the record is this asset's (`404`); if it ended an assignment, the actor may complete it (`403 NOT_YOUR_ASSIGNMENT`, §4.3); completed: answer | record, status |
@@ -880,7 +884,7 @@ One unit, no lock, no write. Scope is §4.11's for the caller's role.
 
 Two namespaces, `/api/v1/stock` and `/api/v1/assets` (API_ARCHITECTURE), owned by this module. Platform token and tenant check as built. No portal route, no public route.
 
-**Rules for every route** are Phase 3 §6's: UUID parameters, strict schemas, the role refused before any row is read, `404` outside scope, `201` and `200`, no `DELETE`, a strict output schema for the route and role. Quantities and money are decimal strings. Under `/assets`, the fixed paths `/catalogue`, `/attention` and `/rate-changes` are registered before `/:assetId`.
+**Rules for every route** are Phase 3 §6's: UUID parameters, strict schemas, the role refused before any row is read, `403` for a row the caller sees and may not change and `404` only for an unknown or another company's id (D-25), `201` and `200`, no `DELETE`, a strict output schema for the route and role. Quantities and money are decimal strings. Under `/assets`, the fixed paths `/catalogue`, `/attention` and `/rate-changes` are registered before `/:assetId`.
 
 ### 6.1 Stock routes (CEO, PM unless marked)
 
@@ -907,7 +911,7 @@ Two namespaces, `/api/v1/stock` and `/api/v1/assets` (API_ARCHITECTURE), owned b
 | `GET /attention/{negative\|below-threshold\|archived-site-stores\|holder-inactive-vans}` | Q4a-07 | | §4.10 |
 | `GET /catalogue` (worker, PM, CEO) | Q4a-11 | `ids` (up to 50) | Items |
 
-A PM filtering movements by a job they do not manage gets `404`.
+Filtering movements by an unknown or another company's job is `404`.
 
 ### 6.2 Asset routes (CEO, PM unless marked)
 
@@ -929,7 +933,7 @@ A PM filtering movements by a job they do not manage gets `404`.
 | `GET /attention/{job-over\|holder-inactive\|site-archived}` | Q4a-10 | | §4.10 |
 | `GET /catalogue` (worker, PM, CEO) | Q4a-12 | `ids` (up to 50) | Assets |
 
-A PM filtering by a `jobId` they do not manage gets `404`. The scheduling view of ASSET_DOMAIN (equipment of a job, of its site, of its workers) is these three filters; the screen knows the crew from the job.
+Filtering by an unknown or another company's `jobId` is `404`. The scheduling view of ASSET_DOMAIN (equipment of a job, of its site, of its workers) is these three filters; the screen knows the crew from the job.
 
 ### 6.3 Response shapes
 
@@ -942,12 +946,12 @@ A PM filtering by a `jobId` they do not manage gets `404`. The scheduling view o
 | `PriceChange` | `CostRow` plus the item's or asset's id and name, and `previous` (the row before it for the same item or asset, or `null`) |
 | `LocationView` | `locationId, type, name, siteId, holder: PersonRef\|null, isDefault, status, siteArchived` |
 | `LevelView` | `itemId, itemName, unit, locationId, locationName, quantity, negative, belowThreshold, updatedAt` |
-| `MovementView` | `movementId, kind, itemId, locationId, quantity, transferId, note, recordedBy: PersonRef\|null, recordedAt, unitCost, totalCost, jobId, workerId, submissionId`. Cost only on replenishments and write-offs. The last three only on movements that name a job, and `null` for a PM on another PM's job |
+| `MovementView` | `movementId, kind, itemId, locationId, quantity, transferId, note, recordedBy: PersonRef\|null, recordedAt, unitCost, totalCost, jobId, workerId, submissionId`. Cost only on replenishments and write-offs. The last three only on movements that name a job; `submissionId` is `null` for a PM on another PM's job |
 | `AssetView` | `assetId, name, type, description, serialNumber, purchaseDate, locationId, locationInactive, status` (`in_use` included), `rate: CostRow, purchaseCost: CostRow\|null, assignment\|null, openMaintenance: MaintenanceRow\|null`, `shiftOpen` |
-| `assignment` | `assignmentId, targetType, jobId, jobTitle, managerId, workerId, worker: PersonRef\|null, siteId, assignedBy: PersonRef, assignedAt, jobOver`. `worker` is `null` exactly when `workerId` is. On another PM's job: `jobTitle` is `null` |
+| `assignment` | `assignmentId, targetType, jobId, jobTitle, managerId, workerId, worker: PersonRef\|null, siteId, assignedBy: PersonRef, assignedAt, jobOver`. `worker` is `null` exactly when `workerId` is |
 | `AssignmentRow` | `assignment` plus `endedAt, endedBy: PersonRef\|null, endReason` |
 | `MaintenanceRow` | `maintenanceId, startedAt, startedBy: PersonRef, notes, endedAssignment: assignment\|null, completedAt, completedBy: PersonRef\|null, completionNotes` |
-| `UsageRow` | `equipmentRecordId, recordedAt, durationMinutes, jobId, workerId, submissionId`, the last three `null` for a PM on another PM's job |
+| `UsageRow` | `equipmentRecordId, recordedAt, durationMinutes, jobId, workerId, submissionId`; `submissionId` is `null` for a PM on another PM's job |
 | `CatalogueItem` (worker routes) | `itemId, name, sku, category, unit, active` |
 | `CatalogueAsset` (worker routes) | `assetId, name, type, serialNumber, mine, active` |
 
@@ -964,10 +968,10 @@ The catalogue types are separate types with their own queries, not the views abo
 | Code | Status | When |
 |---|---|---|
 | `VALIDATION_ERROR` | 400 | Shape and limits of §3; a field required for the type that is missing, or one that must be absent; transfer to the same location; after the level lock, a missing note at a level below 0 |
-| `FORBIDDEN` | 403 | Role not listed; `lockAndConfirm` refuses |
+| `FORBIDDEN` | 403 | Role not listed; `lockAndConfirm` refuses; a PM changes another PM's store, or assigns to another PM's job or site |
 | `NOT_YOUR_ASSIGNMENT` | 403 | §4.3 |
-| `NOT_FOUND` | 404 | Outside scope or company, or no such row |
-| `SITE_NOT_FOUND`, `TARGET_NOT_FOUND` | 404 | The named site or assignment target, unknown or outside scope |
+| `NOT_FOUND` | 404 | Unknown, or another company's |
+| `SITE_NOT_FOUND`, `TARGET_NOT_FOUND` | 404 | The named site or assignment target, unknown or another company's |
 | `ID_IN_USE` | 409 | §4.14 |
 | `NO_DEPOT`, `DEFAULT_LOCATION`, `LOCATION_HOLDS_STOCK` | 409 | UC4a-01, 07 |
 | `SITE_HAS_STORE` | 409 | UC4a-05, 08 |
@@ -1071,7 +1075,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-11 | Every command of §5.2 as a worker, with a portal token, and in system and subscriber contexts; PM writes off | `403` or refused |
 | G4a-12 | Every route with B's ids, and in bodies | `404`; B's user as holder `422 HOLDER_NOT_ALLOWED`; B's location as a place or override `422 LOCATION_NOT_AVAILABLE`; each as for an unknown id |
 | G4a-13 | First item with no depot; deactivate the default; PM moves it; move it; two first depots at once; two default moves at once (L) | `409 NO_DEPOT`; `409`; `403`; one default; one of each; both answer, one default; no `500` |
-| G4a-14 | Second store on a site; second van for a holder; holder a PM or deactivated; store on an archived site; P1 creates a store on S2; deactivate with stock; reactivate over a newer store. Races (L): two vans given one holder; reactivate a site store while another is created | §6.4 codes; `404` for S2; one succeeds, the other `409 HOLDER_HAS_VAN`, `409 SITE_HAS_STORE`; never `500` |
+| G4a-14 | Second store on a site; second van for a holder; holder a PM or deactivated; store on an archived site; P1 creates a store on S2, and reads, renames, deactivates and reactivates C1's store there; deactivate with stock; reactivate over a newer store. Races (L): two vans given one holder; reactivate a site store while another is created | §6.4 codes; for P1, the read answers and the four changes are `403`; one succeeds, the other `409 HOLDER_HAS_VAN`, `409 SITE_HAS_STORE`; never `500` |
 | G4a-15 | Change `unit`; edit or re-cost a discontinued item; `other` without description; set `status` back as owner | `400`; `422`; `400`; trigger |
 | G4a-16 | Set a cost, set it again, replenish with `updateCatalogueCost` at a new and at the same cost | History grows only on change; both audit entries on change |
 | G4a-17 | Replenish a discontinued item, without and with `updateCatalogueCost`; write off by mistake and replenish it back. Replenish an inactive location and an archived store: with a level of 0, and of −5 receiving 5 and 6 | Accepted; `422 ITEM_DISCONTINUED`; accepted. `422`; admitted at 5, `422` at 6 (§4.2). Without a note at a level below 0, or at cost 0: `400`. A transfer into a level below 0 with no note: accepted |
@@ -1082,7 +1086,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-22 | Make the audit append fail for a transfer | No movement, level, cost or event |
 | G4a-71 | (L), both orders: deactivate a location against a transfer into it; discontinue against a replenishment with `updateCatalogueCost` | One waits and sees the other: no stock in an inactive location; no cost row after discontinuation; never `500` |
 | G4a-62 | **Table of every stock command:** run it, read audit and events | Type, actor, source and values (previous → new, levels) of §8; events of §7; none on a repeat |
-| G4a-64 | P1 lists all movements, filters by item, location and `jobId=J2`; `madeBy=people` | J2's usage without job, worker or submission; `404`; every person's movement with its maker, no usage |
+| G4a-64 | P1 lists all movements, filters by item, location and `jobId=J2`; `madeBy=people` | J2's usage with job and worker, `submissionId` null; the filter answers it; every person's movement with its maker, no usage |
 | G4a-65 | Seed rows in B; read A's lists, attention lists, price list with `previous`, and catalogue | Nothing of B, and no `previous` from B |
 | G4a-67 | As owner: change a location's `type` and `site_id`; commit a company with a depot and no default | Triggers, by name |
 | G4a-69 | List the functions of `inventory` | No `EXECUTE` for `PUBLIC`; invoker's rights; fixed `search_path` |
@@ -1100,7 +1104,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-29 | Assign one free asset to J1 and J2 at once, both orders; the same target twice (Inv 20) | One `201`, one `409`; `200` |
 | G4a-30 | As owner insert a second open assignment | `asset_assignments_open_key` |
 | G4a-31 | Move with `replaces`; with a `replaces` already ended; assign over a closed job's assignment; over an open job's without `replaces` | Moved; `409 ASSIGNMENT_CHANGED`; old ended `job_over`; `409` |
-| G4a-32 | P1 assigns to J2, to S2; ends or moves P2's job assignment, open or already ended; moves with a `replaces` of P2's that has ended; assigns to any worker; returns a deactivated worker's equipment; assigns over P2's finished job's, on one asset without `replaces` and on another naming it | `404`; `403`; `403`, not `409`; `201`; `200`; `201` both |
+| G4a-32 | P1 assigns to J2, to S2, to an unknown job; ends or moves P2's job assignment, open or already ended; moves with a `replaces` of P2's that has ended; assigns to any worker; returns a deactivated worker's equipment; assigns over P2's finished job's, on one asset without `replaces` and on another naming it | `403`; `403`; `404`; `403`; `403`, not `409`; `201`; `200`; `201` both |
 | G4a-33 | Assign to a draft, pending-closure, closed, cancelled job, a deactivated user, a PM, an archived site; assign against closing the job (L) | Draft accepted, the rest refused; refused, or listed `job_over` |
 | G4a-34 | Maintenance on an assigned asset, one of them P1's on P2's job; assign during it; start twice; P1, then P2, completes that one; the CEO starts on another of P2's and P1 completes it; complete twice | Assignment ended `maintenance`, P1 in the audit; `422`; `409` or `200`; `403 NOT_YOUR_ASSIGNMENT`, `200`; `403`; `200` |
 | G4a-35 | Retire assigned; retire in maintenance; every new change to a retired asset; repeats on it (retire, the rate in force, the same edit); `UPDATE` it as owner (Inv 32). Deactivate a van that is an asset's place | `409 ASSIGNMENT_OPEN`; record completed; `422`; `200`, nothing written; trigger. `locationInactive` true |
@@ -1112,8 +1116,8 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-82 | W1 holds an asset and a van with stock. Read every `inventory` table as the owner; C1 archives W1; the real worker delivers; read; reactivate; deliver; read | The three reads are equal |
 | G4a-83 | W1 holds three assets and a van with stock. While W1 is archived: P1 returns one, C1 moves one to W2, P1 transfers stock out of the van. Reactivate W1 as a worker; W1 reads the catalogue, C1 the assignments by `workerId` and the reactivation lists | Each command succeeds. W1 is `mine` on the third asset only, listed once; the other two show ended, in history only; the van is theirs with the reduced level. From 4a.3: W2's report on J1 naming the third asset is accepted |
 | G4a-37 | Start and end shifts on a job-held and a worker-held asset; a completed record; a shift never ended; return, move, maintain, retire while `in_use`; a site-held asset during a shift | `in_use` and back; return, move and maintain succeed, `shiftOpen` true; retire `409 ASSIGNMENT_OPEN`; site asset stays `assigned` |
-| G4a-38 | W1 holds an asset (worker assignment) and works on J2; P1 lists, reads, returns it | `in_use`; no J2 id, site or shift in any answer |
-| G4a-39 | P1 reads an asset on J2 and its history and usage | `jobTitle` null; usage without job or worker |
+| G4a-38 | W1 holds an asset (worker assignment) and works on J2; P1 lists, reads, returns it | `in_use`; no shift in any answer; returned |
+| G4a-39 | P1 reads an asset on J2 and its history and usage | `jobTitle`, job and worker shown; `submissionId` null |
 | G4a-40 | The three equipment lists over more than one batch, page size 2 | Every match once |
 | G4a-63 | **Table of every equipment command:** run it, read audit and events | As G4a-62 |
 | G4a-66 | Every §5.3 command and every read route in portal, system and subscriber contexts | Refused |
@@ -1170,10 +1174,12 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | Drop the clearing rule | G4a-17 |
 | Drop `asset_assignments_open_key` | G4a-05, 30 |
 | Block a command while `in_use` | G4a-37 |
-| Return a shift or job id with `shiftOpen` | G4a-38 |
+| Return a shift id with `shiftOpen` | G4a-38 |
 | Price at the visit date | G4a-48 |
 | Name only the first refused override | G4a-47 |
-| Remove the masking of another PM's job | G4a-64 |
+| Show another PM's `submissionId` to a PM | G4a-64 |
+| Hide another PM's job title from a PM | G4a-39 |
+| Answer `404` for a row a PM sees and may not change | G4a-14, 32 |
 | Let any PM complete maintenance that ended an assignment | G4a-34 |
 | Drop the location lock of deactivate | G4a-71 |
 | Drop the asset lock of assign, retire and maintenance | G4a-72 |
@@ -1224,7 +1230,7 @@ G4a-73 and 75 to 78 seed their correction records (and usage records) with the s
 | G4a-75 | Redeliver; two workers at once; the same id with another quantity; an extra field, quantity 0, 4 decimals, B's location | Applied once; dead letter for each of the rest; level unchanged |
 | G4a-76 | A correction delivered before its usage; on an inactive location, a discontinued item, a suspended company | All apply; the same sum |
 | G4a-77 | Corrections that take the level through the threshold and below 0; one that puts it back above | `below_threshold`; `negative`; no alert |
-| G4a-78 | As app insert a `correction`; as worker one with an unknown correction id; P1 reads one of J2's; `madeBy=people`; `findUnappliedUsage` with unapplied and altered corrections, and a movement seeded on a cost-only one, entered with `stock: null` | `_usage_check` or **G**; the foreign key; job, worker and submission null; not listed; exactly those |
+| G4a-78 | As app insert a `correction`; as worker one with an unknown correction id; P1 reads one of J2's; `madeBy=people`; `findUnappliedUsage` with unapplied and altered corrections, and a movement seeded on a cost-only one, entered with `stock: null` | `_usage_check` or **G**; the foreign key; job and worker shown, submission null; not listed; exactly those |
 
 A mutation that negates the payload's quantity turns G4a-73 red.
 
@@ -1381,5 +1387,4 @@ Notes for you; nothing to decide:
 - Approving a report never fails because a count is wrong. The count goes below zero and you are shown it.
 - A report approved late is priced at the price on the day of approval, as your documents say.
 - Equipment on a closed job is not marked returned by itself. It is listed until someone says it is back.
-- A manager can see that someone holding equipment is on a shift, but not where, if the job is not theirs.
-- A manager can tell that goods from a van or a site were used on a job that is not theirs; the job is not named.
+- A manager sees which job and worker used goods or equipment, on any job; they change only their own.
