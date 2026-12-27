@@ -1,6 +1,6 @@
 # PHASE 2 — IDENTITY MODULE
 
-Version: 0.8.5: e-mail codes for site workers (D-22) and what archiving leaves connected (D-23).
+Version: 0.8.6: e-mail codes for site workers (D-22) and what archiving leaves connected (D-23).
 Status: **APPROVED by the owner on December 26, 2026** (v0.7.3, with the Phase 0 and Phase 1 amendments and the answers to OQ2-51 and OQ2-52, D-24, and addition A, D-22; v0.8.x reviewed three times).
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-2-spec` (to v0.6); `agent/backend-architect/phase-2-amendments` (from v0.6.1)
@@ -19,6 +19,7 @@ Every choice the sources do not settle is a recommendation in §12, numbered `OQ
 | 0.8.3 | The PM's ruling on the measurement: password hashing and comparing run in `worker_threads`, owned by the platform with the queue (PA2-12, commit P3d). OQ2-31 |
 | 0.8.4 | Review round 3: `withTurn`, so a password turn cannot leak; a gone client leaves the queue; no shutdown hook; queue places sized on 8 of the 10 seconds; H3 changes |
 | 0.8.5 | The recheck's three small points: one job per turn, the dropped waiter's error, two gate rows |
+| 0.8.6 | From building I1 to I3, by the project manager: an active user has `activated_at`; the last-CEO trigger takes the guard lock itself; a stored time from before the clock went back no longer blocks; the exact `aad` of a code; `metadata.window` when both limits are reached |
 
 Read these first, because they are departures or gaps that change what the owner gets:
 
@@ -220,7 +221,7 @@ Phase 0 §3.1 and Phase 1 §3.1 apply: schema `identity`, explicit constraint na
 | `status` | `text` | no | `'invited'` | `CHECK (status IN ('invited','active','deactivated'))`. `deactivated` is what people see as **archived** (§4.14) | §4.2 |
 | `created_by` | `uuid` | yes | — | `NULL` when the script created the user. `(company_id, created_by)` references this table | never |
 | `created_at` | `timestamptz` | no | `now()` | — | never |
-| `activated_at` | `timestamptz` | yes | — | Set when the **first** password is set, and never again. It says whether the account was ever used | once |
+| `activated_at` | `timestamptz` | yes | — | Set when the **first** password is set, and never again. It says whether the account was ever used. `CHECK (status <> 'active' OR activated_at IS NOT NULL)` | once |
 | `deactivated_at` | `timestamptz` | yes | — | `CHECK ((status = 'deactivated') = (deactivated_at IS NOT NULL))`. The time of the current archive; cleared by reactivation, set again by the next one. History is in the audit log | with the status |
 | `updated_at` | `timestamptz` | no | `now()` | — | yes |
 
@@ -485,7 +486,7 @@ Triggers as in Phase 1 §3.6, `BEFORE` row triggers unless stated, not `SECURITY
 | `users_deactivated_frozen` | A `deactivated` `users` row changes in one way only: `status` to `invited` with `deactivated_at` cleared (and `updated_at`), and only if `activated_at` is set |
 | `sign_in_addresses_email_frozen` | `email` changes only while the user is `invited` |
 | `sign_in_addresses_release` | `released_at` is set only while the user is `deactivated` with `activated_at IS NULL`. Phase 9 relaxes it (§4.14) |
-| `users_last_active_ceo` | Deferred constraint trigger on `users` and `user_roles`: refuses a commit that removes the last active CEO of a company, **unless** the company has a user with role `ceo`, status `invited`, `created_by` and `activated_at` `NULL` and `created_at = transaction_timestamp()`: a CEO the script makes in this same transaction (UC2-22 with `--replace`). `created_at` is not in `ledger_app`'s `INSERT` grant. The API could meet the condition only by creating such a row itself, which no use case of its own does. It reads only `identity` tables (§4.3) |
+| `users_last_active_ceo` | Deferred constraint trigger on `users` and `user_roles`: refuses a commit that removes the last active CEO of a company, **unless** the company has a user with role `ceo`, status `invited`, `created_by` and `activated_at` `NULL` and `created_at = transaction_timestamp()`: a CEO the script makes in this same transaction (UC2-22 with `--replace`). `created_at` is not in `ledger_app`'s `INSERT` grant. The API could meet the condition only by creating such a row itself, which no use case of its own does. It takes the `company_guards` row lock first, which the use cases already hold, so two transactions that forgot it cannot each remove a different CEO. It reads only `identity` tables (§4.3) |
 
 ### 3.13 What grows without limit
 
@@ -586,7 +587,7 @@ Login takes an e-mail address and a password, and no company (OQ2-01).
 
 **One answer** for an unknown address, a wrong password, an invited user and an archived user: `401`, the same code and message. A suspended or terminated tenant is named (`403`) only after the password is correct.
 
-**Throttle** (OQ2-16; the request has its turn in the queue of §5.3 first). The count goes up before the password is compared, so parallel guesses cannot all pass the check first. One statement counts and returns the window it counted in. **If `blocked_until` is in the future, it refuses without counting, however old the window is.** Otherwise a window 15 minutes old, or one whose block has ended, starts again at zero; then the count goes up, and the fifth attempt also sets the block for 15 minutes. So a block can outlast its window. **That fifth attempt is still compared**, so a correct fifth password signs in. Every later one is answered `429`, whether or not the address exists. **A correct password that is then refused** (an inactive company, or `503`) **stays counted.** So does one whose client disconnects during the comparison: the context from `deps.auth` has expired with the response, so the second unit throws `ContextExpiredError`, nothing is created and a `500` is logged. **The refusals of an e-mailed code take the count back** (§4.15): the password was right. The API also limits the total number of password comparisons it runs.
+**Throttle** (OQ2-16; the request has its turn in the queue of §5.3 first). The count goes up before the password is compared, so parallel guesses cannot all pass the check first. One statement counts and returns the window it counted in. **If `blocked_until` is in the future, it refuses without counting, however old the window is.** (A block more than twice its own length ahead was written before the server's clock went back, and is ignored; so is any stored window or list entry a whole window ahead of now. This holds for every counter of §4.5, §4.13, §4.15 and §5.6, not for an expiry, the 24-hour hold or `last_used_step`.) Otherwise a window 15 minutes old, or one whose block has ended, starts again at zero; then the count goes up, and the fifth attempt also sets the block for 15 minutes. So a block can outlast its window. **That fifth attempt is still compared**, so a correct fifth password signs in. Every later one is answered `429`, whether or not the address exists. **A correct password that is then refused** (an inactive company, or `503`) **stays counted.** So does one whose client disconnects during the comparison: the context from `deps.auth` has expired with the response, so the second unit throws `ContextExpiredError`, nothing is created and a `500` is logged. **The refusals of an e-mailed code take the count back** (§4.15): the password was right. The API also limits the total number of password comparisons it runs.
 
 **A success takes back only its own count** (OQ2-36). A correct password that leads to a challenge or a set-up link, or is refused for its e-mailed code (§4.15), is a success. A sign-in counts in one unit and succeeds in a later one. The success subtracts **one**, and only if the window is still the one it counted in; if the result is below five, it clears the block. Guesses counted before or after it stay. **The costs:** the user's own earlier typing mistakes stay counted until the window ends, so four mistakes, a success and one more mistake block the address; and someone who knows an address can keep its owner from signing in. An operator script command clears a block. **Phase 9 must close this before the first real company** (BACKEND_IMPLEMENTATION_ROADMAP.md), for example with a separate count for each known device.
 
@@ -795,7 +796,7 @@ Each list holds at most 200 entries and has its own `truncated` flag. **Rates ar
 
 **Who and when.** Every user whose role, read under the lock, is `worker`. It is asked at every sign-in, has no set-up and cannot be turned off. CEOs and project managers cannot use it: no route makes an `email` challenge for them, and one that existed would be refused.
 
-**The code.** Six digits from `crypto.randomInt`, leading zeros kept. It lasts **10 minutes** and works once. It is stored only as `seal(code, aad)` (§4.13's box and key), where `aad` is `email-code:`, the challenge id and the user id as UTF-8, so a box copied to another challenge does not open. Someone who reads the database without the key sees that a code is live, for whom and until when, and cannot test a guess. An unknown key id is `500`. It is compared in constant time. It is in no log, event, audit entry, outbox row or response.
+**The code.** Six digits from `crypto.randomInt`, leading zeros kept. It lasts **10 minutes** and works once. It is stored only as `seal(code, aad)` (§4.13's box and key), where `aad` is `email-code:<challenge id>:<user id>`, both ids in lower-case canonical form, as UTF-8, so a box copied to another challenge does not open. Someone who reads the database without the key sees that a code is live, for whom and until when, and cannot test a guess. An unknown key id is `500`. It is compared in constant time. It is in no log, event, audit entry, outbox row or response.
 
 **Sending.** The API commits the challenge, then calls `deps.email.send` **inside the sign-in request, with no transaction open** (Phase 0 §4.11.3). The worker process gets neither code nor key. Sends run side by side, hold no database connection and are not retried. A send gives up after 10 seconds. **The send and the unit after it run in `deps.auth.runForSend`** (Phase 0 §4.11.3), so a client that disconnects changes nothing: a refusal is refunded, and a sent resend ends the old code although nobody receives the new token. That person signs in again.
 
@@ -1352,7 +1353,7 @@ All are owned by `identity`, `jobRequired: false`. Values hold ids, roles, statu
 | `two_factor_reset` | UC2-34, UC2-35 | `User` | `metadata.revokedSessions` | CEO; script |
 | `recovery_codes_regenerated` | UC2-32 | `User` | — | The user |
 | `recovery_code_used` | UC2-28, UC2-31 | `User` | `metadata.remaining` | The verified user |
-| `two_factor_locked` | A code limit is first reached | `User` | `metadata.window` (`short` or `month`) | The verified user |
+| `two_factor_locked` | A code limit is first reached | `User` | `metadata.window` (`short` or `month`; `month` when one code reaches both, with one entry and one event) | The verified user |
 | `user_invitation_requested` | UC2-14 | `User` | — | CEO; script |
 | `user_address_corrected` | UC2-16 | `User` | — | Script |
 | `password_set` | UC2-07, `invited` → `active` | `User` | `{ status }` → `{ status: "active" }` | The verified user |
