@@ -1,6 +1,6 @@
 # PHASE 5 — FINANCIAL NORMALIZATION MODULE
 
-Version: DRAFT v0.8.3 — follows the owner's answers to Phase 3 (D-25 to D-31)
+Version: DRAFT v0.8.4 — follows the owner's answers to Phase 3 (D-25 to D-31)
 Status: **DRAFT.** The three review rounds are done. Nothing is approved: the owner's questions (§12) are open.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-5-spec` (from `backend` @ 59cdb7e)
@@ -25,6 +25,7 @@ Every choice the sources do not settle is a question in §12, numbered `OQ5-nn`.
 | 0.8.1 | D-25 as amended: a PM sees the classification frozen on their own jobs' labour records (§4.4, C5-16, G5-27) |
 | 0.8.2 | §4.4 and §12 name the case of a PM who typed the only entry; two typos |
 | 0.8.3 | Cross-plan rulings: a PM's labour total counts only entries whose price they may see (needs Phase 4 `findPriceVisible`; OQ5-23); erasure exception for free text; no adjustment reason for a PM; held hours delay an archive's end |
+| 0.8.4 | Billable time stays in PM types (hours, not money); a PM's totals are gated in part 5.3 (G5-76); `findPriceVisible` is given by Phase 4 |
 
 **Depends on** Phase 2 (approved, v0.8.9, D-22's e-mail codes for workers included) and Phase 3 (v1.0, approved, with D-25 to D-31). Unapproved: Phase 4 (draft v0.11) and Phase 4a (draft v0.9). What rests on an open answer is marked `[OQ3-nn]`, `[OQ4-nn]` or `[OQ4a-nn]` (§1.6).
 
@@ -105,7 +106,7 @@ The port is one object, so all three handlers arrive together. **Parts 5.2 to 5.
 | Phase 4 `readApprovalForEffects`, `ApprovalRefused`, the port types; `SELECT` on `review` (read by the triggers of §3.9) | Given |
 | Phase 4 `lockWorkerTime`, `findApprovedOverlaps` (for §4.7) | Given (§4.7 there): a live CEO or PM only; the list covers every job, voided records included, and throws for an unknown, foreign or non-timesheet id |
 | Phase 4 `findEnteredByActor(uow, submissionIds)` (for §4.7) | Given (§4.7 there): those of the given timesheets whose hours the unit's actor entered by hand or closed. Not used for totals |
-| **Needed from Phase 4:** `findPriceVisible(uow, jobId)` (for §4.6) | `uuid[]`: of the job's timesheet submissions, those whose price Phase 4 §4.4 shows the unit's user. It reads the facts in one query and applies the **same function** of `access-policy.ts`, so the rule has no second copy. Ids only, no money, no lock; a live PM or CEO; called by this module only |
+| Phase 4 `findPriceVisible(uow, jobId)` (for §4.6) | `uuid[]`: of the job's timesheet submissions, those whose price Phase 4 §4.4 shows the unit's user. It reads the facts in one query and applies the **same function** of `access-policy.ts`, so the rule has no second copy. Ids only, no money, no lock; a live PM or CEO; called by this module only |
 | Phases 3 and 4, late hours (D-27) | Operational holds them; when the CEO accepts, the Review Centre creates the timesheet, approves it and calls `timesheetApproved`, in one unit. It passes what any approval passes, the price at shift end included. It is the only way a record is made on a `closed` or `cancelled` job |
 | Phase 2 `userAuthority`, `getDisplayNames`, `getUserContexts` | Given; names and statuses are read when shown, never stored |
 | Phase 2 §4.12's password and code check, for another module | **Added by this phase** (part 5.5): the port `identity.ceoReentry` (§4.15) |
@@ -456,7 +457,7 @@ A CEO may approve their own request (CORRECTION). A PM's request and the CEO's a
 
 Workers do not see corrections (CORRECTION). Their submission still reads `approved` after a void.
 
-**A PM and labour** (D-26). For a timesheet entry the PM's types leave out: `originalAmount`, `currentAmount`, `current.unitValue`, `detail.rate`, `detail.rateSource` and `detail.billableAdjustmentReason` of a record; `previousAmount`, `correctedAmount`, `delta` and `correctedUnitValue` of a correction; `values.rate` of a request, one the CEO made included; `resultingAmount` of a request detail, whose nested record is the PM's. That holds for every answer a PM gets, the one to their own request included. Expense, material and equipment figures stay.
+**A PM and labour** (D-26). Billable time without a rate or value is hours, not money, so `billableSeconds` and a timesheet's quantities stay in the PM's types for every entry. For a timesheet entry the PM's types leave out: `originalAmount`, `currentAmount`, `current.unitValue`, `detail.rate`, `detail.rateSource` and `detail.billableAdjustmentReason` of a record; `previousAmount`, `correctedAmount`, `delta` and `correctedUnitValue` of a correction; `values.rate` of a request, one the CEO made included; `resultingAmount` of a request detail, whose nested record is the PM's. That holds for every answer a PM gets, the one to their own request included. Expense, material and equipment figures stay.
 
 **A PM cannot send `rate`.** In a PM's request it is an unknown field, `400`, whatever its value and whoever the record is about: "changes nothing is `400`" would otherwise let them try rates until one matched.
 
@@ -502,7 +503,7 @@ One query, one statement, for one job (a PM's labour needs the call below first)
 | Of which not yet invoiced | lines `pending_inclusion`: today all of them (C5-20) |
 | Gross margin, margin % | `null`, with `marginUnavailableReason: 'no_invoiced_line'` |
 
-**A PM's labour** (D-26; cross-plan ruling, OQ5-23). A PM's labour total, and every total or margin that contains it, counts **only the entries whose price Phase 4 §4.4 shows that PM**; otherwise the difference before and after an approval is that entry's value. Left out are hours the PM typed or closed, late hours and the PM's own from a time as a worker. The module asks `findPriceVisible` (§1.5) once, then sums an entry only if its `submission_id` is in the answer: an allow-list, so an entry approved between the two reads is left out, never counted. `totalCost`, and any later margin, take the same labour. Beside it stands `labourLeftOut {entries, workedSeconds}`: the job's other entries that are not `voided`, with their current worked time (not billable time, which Phase 4 counts as price). So two managers can see different totals for one job. The CEO's figures are whole, and the CEO's query makes no such call.
+**A PM's labour** (D-26; cross-plan ruling, OQ5-23). A PM's labour total, and every total or margin that contains it, counts **only the entries whose price Phase 4 §4.4 shows that PM**; otherwise the difference before and after an approval is that entry's value. Left out are hours the PM typed or closed, late hours and the PM's own from a time as a worker. The module asks `findPriceVisible` (§1.5) once, then sums an entry only if its `submission_id` is in the answer: an allow-list, so an entry approved between the two reads is left out, never counted. `totalCost`, and any later margin, take the same labour. Beside it stands `labourLeftOut {entries, workedSeconds}`: the job's other entries that are not `voided`, with their current worked time. So two managers can see different totals for one job. The CEO's figures are whole, and the CEO's query makes no such call.
 
 **No margin is computed here:** JOB_DOMAIN's margin needs invoiced revenue, and only D-07 adds an `inclusion_status` other than `pending_inclusion`, and the formula with it.
 
@@ -974,6 +975,7 @@ Tests live in `server/tests/gate/phase-5-financial/`. `backend-test-engineer` wr
 | G5-30 | **Prototype comparison:** the work of `dj-kitchen-extract-1`, entered as §1.7 (Gate 3) | 896.00, 84.00, 1200.00, 185.00; total 2365.00; recharged 185.00; no margin, with the reason. Each other difference is a row of §10 |
 | G5-31 | Lists with page size 2, and with `limit=1` over rows of equal and of microsecond-different times; each filter; the request list with no `status`; counts for 1 and 50 rows | Every row once in §3.10's order and direction; `400`; equal statement counts |
 | G5-32 | Usage applied, dead-lettered, altered, younger than 15 minutes, B's, old rows seeded by `decided_at`; more candidates than `limit`, a page with none unapplied among them; P1 asks | Exactly the unapplied and altered, older, of A, by following `nextCursor`; `403` |
+| G5-76 | **D-26, a PM's totals.** J1 has two ordinary entries of different value, one P1 typed, one P1 closed and one of P1's own as a worker; P1 reads the totals before and after each approval. Late hours for J1 are accepted last, once it is closed. J1 passes to P2, who reads the totals. Unit test: a record whose submission the visible list does not name | P1's `labourCost` and `totalCost` equal exactly what the two ordinary entries give; each of the other four raises `labourLeftOut` entries and worked time and nothing else. C1 sees the whole. P2 sees the typed and closed ones counted, the late one not. The unnamed record is left out |
 | G5-61 | **Every CEO-only route as a PM.** The test holds two lists, CEO-only and CEO-or-PM, and compares them with the routes the app registers under `/financial`, so a new route fails until it is listed; then calls each CEO-only route as P1 with good input | Every route listed; `403`; no pay, classification or export id in any body |
 
 ### 9.5 Part 5.4: corrections
@@ -999,7 +1001,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | G5-62 | **L:** for approve and for reject, hold the request after the request-level check; demote C1 to PM, and separately deactivate C1; release | `403`; nothing decided, recorded or audited |
 | G5-70 | Void entry A; enter the same hours by hand on another job (B) and approve it, naming A; request A's reinstatement. Read the request as C1 and as the PM; approve with no name, a wrong id, then B's. Also with B voided, a shift that only touches A's times, another worker's shift, and an adjustment of an entry not voided. Send an adjustment with `startedAt`, then `endedAt`; then change A's worked seconds. **Races**, each with two different acting users (one user's own lock would order them anyway) and records on two jobs: (1) two voided overlapping entries of one worker: hold C1's reinstatement of one before its commit, send C2's of the other and **require it to be seen waiting** on the worker's advisory lock, then release; (2) B pending again: hold C2's approval of it, naming A, before its commit, send C1's reinstatement of A with no name, **require it to be seen waiting** on that lock, then release | C1's detail lists B, the PM's has no such field; `409 OVERLAP_NOT_CONFIRMED` with B; `400`; approved, and the audit holds B's submission id. The other four: approved with no name. `startedAt` or `endedAt`: `400`, nothing written; after the change of seconds A's start, end and overlaps are the same. Race 1: the first is approved; the second waits, then `409 OVERLAP_NOT_CONFIRMED` naming the first. Race 2: B is approved; the reinstatement waits, then `409 OVERLAP_NOT_CONFIRMED` naming B |
 | G5-72 | As G5-70, C1 entering B by hand: read the request as C1; C1 approves naming B. The same with A entered by C1. Twin: C2 reads and approves. Repeat C1's approval | C1: `confirmedOwnEntry: true` in the detail, the answer and the audit entry; C2: `false` in all three; the repeat `200`, `null` |
-| G5-75 | **D-26.** J1 has two ordinary entries of different value, one P1 typed, one P1 closed and one of P1's own as a worker; late hours for J1 are accepted last, once it is closed. P1 reads the totals before and after each approval; P1 asks to correct the hours of the ordinary one, then reads the answer, lists, request detail and record before and after C1 approves, and after C1's rate-only correction. P1 sends `rate`: the current one, then another. J1 passes to P2, who reads the totals. Unit test: a record whose submission the list does not name | P1's `labourCost` and `totalCost` equal exactly what the counted (ordinary) entries give, the corrections included; the other four raise `labourLeftOut` entries and worked time and nothing else. C1 sees the whole. No rate, value, delta or adjustment reason of one entry in any PM body other than the totals; both `rate` requests `400`, the same body, nothing written. P2 sees the typed and closed ones counted, the late one not. The unnamed record is left out |
+| G5-75 | **D-26, a PM's corrections.** J1 has an ordinary entry and one P1 typed. P1 asks to correct the hours of the ordinary one, then reads the answer, lists, request detail and record before and after C1 approves, and after C1's rate-only correction. P1 sends `rate`: the current one, then another. Then C1 corrects the typed one | No rate, value, delta or adjustment reason of an entry in any PM body outside the totals; the hours shown; both `rate` requests `400`, the same body, nothing written. In the totals (G5-76) the typed one's correction moves nothing for P1 but `labourLeftOut` |
 
 ### 9.6 Part 5.5: payroll
 
@@ -1037,8 +1039,8 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | Omit `consumeUsage` | G5-23 |
 | Void negates the original, not the current value | G5-33 |
 | Totals read `records.amount` | G5-44 |
-| Count in a PM's labour or total cost an entry whose price is hidden from them | G5-75 |
-| Leave out from a list of hidden entries instead of counting from the visible list | G5-75 |
+| Count in a PM's labour or total cost an entry whose price is hidden from them | G5-76 |
+| Leave out from a list of hidden entries instead of counting from the visible list | G5-76 |
 | Drop the `OWN_RECORD` check | G5-36 |
 | Skip the `baseSequence` or `lineSequence` check | G5-37 |
 | Cascade always sets the line | G5-39 |
@@ -1072,7 +1074,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | `INV5-01` to `07` | 19, 20; 07; 34, 05; 11, 48; 11, 40; 26; 10, 39 |
 | Use cases 01–03; 04; 05, 06; 07; 08 | 13–20; 33–37; 33, 35, 38, 62; 46–48, 63, 64, 66, 67, 73; 54–57, 63 |
 | D-23 | 13, 57, 68, 69, 70, 71, 72 |
-| D-25, D-26 | 27, 29, 35, 75 |
+| D-25, D-26 | 27, 29, 35, 75, 76 |
 | D-27 | 74 |
 | Every trigger by behaviour | 03, 04, 06, 07, 08, 10, 11 |
 | Audit and events of every command | 24, 42, 51, 56, 59 |
@@ -1084,7 +1086,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 |---|---|---|
 | 5.1 | G5-01–12 | — |
 | 5.2 | G5-13–25, G5-68, G5-71, G5-74 | 22; 74 (totals from 5.3, export from 5.5) |
-| 5.3 | G5-26–32, G5-61 | 26–28, 31, 61 (correction and payroll routes) |
+| 5.3 | G5-26–32, G5-61, G5-76 | 26–28, 31, 61 (correction and payroll routes) |
 | 5.4 | G5-33–45, G5-60, G5-62, G5-70, G5-72, G5-75; G4a-73–78 | 70 (B already exported, from 5.5) |
 | 5.5 | G5-46–52, G5-54–59, G5-63, G5-64, G5-66, G5-67, G5-69, G5-73 | — |
 
