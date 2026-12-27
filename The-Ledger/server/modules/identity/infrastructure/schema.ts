@@ -76,6 +76,7 @@ export const users = identitySchema.table(
     ),
     check("users_status_check", sql`status IN ('invited','active','deactivated')`),
     check("users_deactivated_at_check", sql`(status = 'deactivated') = (deactivated_at IS NOT NULL)`),
+    check("users_activated_at_check", sql`status <> 'active' OR activated_at IS NOT NULL`),
     index("users_company_id_created_at_user_id_idx").on(table.companyId, table.createdAt, table.userId),
   ],
 );

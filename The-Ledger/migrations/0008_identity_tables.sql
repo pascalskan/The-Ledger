@@ -220,7 +220,8 @@ CREATE TABLE "identity"."users" (
 	CONSTRAINT "users_company_id_user_id_key" UNIQUE("company_id","user_id"),
 	CONSTRAINT "users_display_name_check" CHECK (length(display_name) BETWEEN 1 AND 200 AND display_name = btrim(display_name) AND display_name !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'),
 	CONSTRAINT "users_status_check" CHECK (status IN ('invited','active','deactivated')),
-	CONSTRAINT "users_deactivated_at_check" CHECK ((status = 'deactivated') = (deactivated_at IS NOT NULL))
+	CONSTRAINT "users_deactivated_at_check" CHECK ((status = 'deactivated') = (deactivated_at IS NOT NULL)),
+	CONSTRAINT "users_activated_at_check" CHECK (status <> 'active' OR activated_at IS NOT NULL)
 );
 --> statement-breakpoint
 ALTER TABLE "identity"."address_history" ADD CONSTRAINT "address_history_user_id_fkey" FOREIGN KEY ("company_id","user_id") REFERENCES "identity"."users"("company_id","user_id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint

@@ -268,6 +268,9 @@ describe("the counts and time lists", () => {
       { count: 3, window: "15 minutes", blocked: null, after: 1 },
       { count: 5, window: "1 minute", blocked: "-1 second", after: 1 },
       { count: 5, window: "1 hour", blocked: "1 minute", after: 5 },
+      // The clock went back: neither an hour-ahead block nor such a window holds.
+      { count: 5, window: "-1 hour", blocked: "1 hour", after: 1 },
+      { count: 3, window: "-1 hour", blocked: null, after: 1 },
     ];
     for (const { count, window, blocked, after } of cases) {
       const addressHash = hash();
@@ -360,8 +363,7 @@ describe("the counts and time lists", () => {
     await inUnit(companyId, async (uow) => {
       const now = await users.readNow(uow);
       await twoFactor.insertChallenge(uow, {
-        challengeId, userId, tokenHash: hash(), method: "email", passwordSetAt: now, enrolledAt: null,
-        passwordCheckedAt: now, code: sealed(22),
+        challengeId, userId, tokenHash: hash(), method: "email", passwordCheckedAt: now, code: sealed(22),
       });
       await credentials.recordEmailSend(uow, userId, now);
       await credentials.addEmailFailure(uow, userId, now);
@@ -378,6 +380,13 @@ describe("the counts and time lists", () => {
     expect(refunded?.sends).toHaveLength(1);
     expect(refunded?.refunds).toHaveLength(1);
     expect(refunded?.lastSendAt).toEqual(after?.lastSendAt);
+
+    await owner(
+      "UPDATE identity.credentials SET email_code_failures = ARRAY[now() + interval '31 days', now() + interval '1 second'] WHERE user_id = $1",
+      [userId],
+    );
+    await inUnit(companyId, async (uow) => credentials.addEmailFailure(uow, userId, await users.readNow(uow)));
+    expect((await record())?.failures).toHaveLength(2);
 
     await inUnit(companyId, (uow) => credentials.clearEmailRecords(uow, userId));
     expect(await record()).toEqual({ sends: [], lastSendAt: null, failures: [], refunds: [] });
@@ -443,6 +452,36 @@ describe("two-factor storage", () => {
     });
   });
 
+  it("gives a challenge the user's two times to the microsecond", async () => {
+    const companyId = await company();
+    const { userId } = await newUser(companyId, "ceo");
+    const tokenHash = hash();
+    await inUnit(companyId, async (uow) => {
+      const now = await users.readNow(uow);
+      await twoFactor.savePendingSecret(uow, userId, sealed(), false, now);
+      await twoFactor.confirmSecret(uow, userId, { step: 1, heldUntil: null, now });
+    });
+    await owner("UPDATE identity.credentials SET password_set_at = '2027-01-02 03:04:05.123456+00' WHERE user_id = $1", [userId]);
+    await owner("UPDATE identity.authenticators SET confirmed_at = '2027-01-02 03:04:05.654321+00' WHERE user_id = $1", [userId]);
+    await inUnit(companyId, async (uow) => {
+      const now = await users.readNow(uow);
+      await twoFactor.insertChallenge(uow, {
+        challengeId: randomUUID(), userId, tokenHash, method: "app", passwordCheckedAt: now, code: null,
+      });
+      // And two readings through JavaScript agree, which is how §4 compares them.
+      const challenge = await twoFactor.findChallenge(uow, tokenHash);
+      const facts = await users.readSignInFacts(uow, userId);
+      expect([challenge?.passwordSetAt, challenge?.enrolledAt]).toEqual([facts?.passwordSetAt, facts?.confirmedAt]);
+    });
+    const [row] = await owner<{ password: string; enrolled: string }>(
+      `SELECT to_char(password_set_at AT TIME ZONE 'UTC', 'SS.US') AS password,
+              to_char(enrolled_at AT TIME ZONE 'UTC', 'SS.US') AS enrolled
+         FROM identity.sign_in_challenges WHERE token_hash = $1`,
+      [tokenHash],
+    );
+    expect(row).toEqual({ password: "05.123456", enrolled: "05.654321" });
+  });
+
   it("makes, finds, counts on and ends challenges", async () => {
     const companyId = await company();
     const { userId } = await newUser(companyId, "ceo");
@@ -450,7 +489,9 @@ describe("two-factor storage", () => {
     const challengeId = randomUUID();
     await inUnit(companyId, async (uow) => {
       const now = await users.readNow(uow);
-      const app = { userId, method: "app" as const, passwordSetAt: now, enrolledAt: now, passwordCheckedAt: now, code: null };
+      await twoFactor.savePendingSecret(uow, userId, sealed(), false, now);
+      await twoFactor.confirmSecret(uow, userId, { step: 1, heldUntil: null, now });
+      const app = { userId, method: "app" as const, passwordCheckedAt: now, code: null };
       await twoFactor.insertChallenge(uow, { ...app, challengeId, tokenHash });
       const found = await twoFactor.findChallenge(uow, tokenHash);
       expect(found).toMatchObject({ challengeId, userId, method: "app", enrolledAt: now, code: null, endedAt: null });
@@ -461,8 +502,8 @@ describe("two-factor storage", () => {
 
       const code = sealed(22);
       const emailHash = hash();
-      await twoFactor.insertChallenge(uow, { ...app, challengeId: randomUUID(), tokenHash: emailHash, method: "email", enrolledAt: null, code });
-      expect((await twoFactor.findChallenge(uow, emailHash))?.code).toEqual(code);
+      await twoFactor.insertChallenge(uow, { ...app, challengeId: randomUUID(), tokenHash: emailHash, method: "email", code });
+      expect(await twoFactor.findChallenge(uow, emailHash)).toMatchObject({ code, enrolledAt: null });
       await twoFactor.insertChallenge(uow, { ...app, challengeId: randomUUID(), tokenHash: hash() });
       // At 20 minutes the app challenge is dead, while the e-mail one can still be asked again.
       expect(await twoFactor.endUserChallenges(uow, userId, later(20 * 60_000, now))).toBe(1);
@@ -602,10 +643,12 @@ describe("another company", () => {
     const sessionId = await inUnit(companyId, async (uow) => {
       const now = await users.readNow(uow);
       await twoFactor.savePendingSecret(uow, userId, sealed(), false, now);
+      await twoFactor.confirmSecret(uow, userId, { step: 1, heldUntil: null, now });
+      // One still pending, or the other company's confirmSecret would be refused for that alone.
+      await twoFactor.savePendingSecret(uow, userId, sealed(), false, now);
       await twoFactor.insertRecoveryCodes(uow, userId, [codeHash]);
       await twoFactor.insertChallenge(uow, {
-        challengeId, userId, tokenHash: challengeHash, method: "app", passwordSetAt: now, enrolledAt: now,
-        passwordCheckedAt: now, code: null,
+        challengeId, userId, tokenHash: challengeHash, method: "app", passwordCheckedAt: now, code: null,
       });
       await links.insertLinkToken(uow, { userId, purpose: "reset", tokenHash: linkHash, addressHash: hash() });
       return (await sessions.insertSession(uow, {

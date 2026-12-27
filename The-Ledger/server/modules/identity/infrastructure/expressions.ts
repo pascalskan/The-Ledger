@@ -11,12 +11,12 @@ export const atOrNull = (time: Date | null): SQL => (time === null ? sql`NULL` :
 export const milliseconds = (ms: number): SQL => sql`${ms}::bigint * interval '1 millisecond'`;
 
 /**
- * The one trimming of a list of times: those younger than `windowMs` at `now`, the newest `keep`
+ * The one trimming of a list of times: those within `windowMs` of `now` (as `isWithin`), the newest `keep`
  * of them, oldest first.
  */
 export function timesWithin(column: AnyPgColumn, now: Date, windowMs: number, keep: number): SQL {
   return sql`ARRAY(SELECT kept FROM (SELECT t AS kept FROM unnest(${column}) AS t
-    WHERE t > ${at(now)} - ${milliseconds(windowMs)} ORDER BY t DESC LIMIT ${keep}) AS newest ORDER BY kept)`;
+    WHERE t > ${at(now)} - ${milliseconds(windowMs)} AND t < ${at(now)} + ${milliseconds(windowMs)} ORDER BY t DESC LIMIT ${keep}) AS newest ORDER BY kept)`;
 }
 
 /**
@@ -26,7 +26,8 @@ export function timesWithin(column: AnyPgColumn, now: Date, windowMs: number, ke
  */
 export function attemptValues(count: SQL, windowStartedAt: SQL, blockedUntil: SQL) {
   const now = sql`statement_timestamp()`;
-  const restart = sql`(${blockedUntil} IS NOT NULL OR ${now} - ${windowStartedAt} >= ${milliseconds(ATTEMPT_WINDOW_MS)})`;
+  const restart = sql`(${blockedUntil} IS NOT NULL OR ${now} - ${windowStartedAt} >= ${milliseconds(ATTEMPT_WINDOW_MS)}
+    OR ${windowStartedAt} - ${now} >= ${milliseconds(ATTEMPT_WINDOW_MS)})`;
   const next = sql`(CASE WHEN ${restart} THEN 1 ELSE ${count} + 1 END)`;
   return {
     count: next,
@@ -35,8 +36,13 @@ export function attemptValues(count: SQL, windowStartedAt: SQL, blockedUntil: SQ
   };
 }
 
+/**
+ * No block, one that has ended, or one more than twice a block ahead (the clock went back). As
+ * `countAttempt`: twice, so that a statement that started a moment before the blocking one is refused.
+ */
 export const notBlocked = (blockedUntil: SQL): SQL =>
-  sql`(${blockedUntil} IS NULL OR ${blockedUntil} <= statement_timestamp())`;
+  sql`(${blockedUntil} IS NULL OR ${blockedUntil} <= statement_timestamp()
+    OR ${blockedUntil} > statement_timestamp() + ${milliseconds(2 * ATTEMPT_BLOCK_MS)})`;
 
 /** A success takes one from the count, and unblocks below the limit. */
 export const takenBack = (count: AnyPgColumn, blockedUntil: AnyPgColumn) => ({

@@ -1,4 +1,4 @@
-import { MINUTE_MS, after } from "./time";
+import { MINUTE_MS, after, isWithin } from "./time";
 
 // §4.5: the sign-in count of an address and the `reentry` count of a user. Five attempts in 15
 // minutes; the fifth sets a 15-minute block and is still compared.
@@ -25,13 +25,16 @@ export function clearedAttempts(now: Date): AttemptState {
 
 export function countAttempt(current: AttemptState | null, now: Date): AttemptDecision {
   const time = now.getTime();
-  if (current?.blockedUntil && current.blockedUntil.getTime() > time) {
+  const until = current?.blockedUntil?.getTime();
+  // More than twice a block ahead: written before the clock went back. Twice, because a concurrent
+  // statement's reading can be a little earlier than the one the block was set from.
+  if (current && until !== undefined && until > time && until - time <= 2 * ATTEMPT_BLOCK_MS) {
     return { allowed: false, state: current };
   }
   const restart =
     current === null ||
     current.blockedUntil !== null ||
-    time - current.windowStartedAt.getTime() >= ATTEMPT_WINDOW_MS;
+    !isWithin(current.windowStartedAt, now, ATTEMPT_WINDOW_MS);
   const base = restart ? clearedAttempts(now) : current;
   const count = base.count + 1;
   const newlyBlocked = count >= ATTEMPT_LIMIT;

@@ -9,9 +9,18 @@ export function after(time: Date, ms: number): Date {
   return new Date(time.getTime() + ms);
 }
 
-/** The times that happened less than `windowMs` before `now`. */
+/**
+ * Whether `time` is less than `windowMs` from `now`. A stored time can be ahead of `now`: by a
+ * little between concurrent statements, and it still counts; by the whole window only if the clock
+ * went back, and then it must not hold anything until the old time returns.
+ */
+export function isWithin(time: Date, now: Date, windowMs: number): boolean {
+  return Math.abs(now.getTime() - time.getTime()) < windowMs;
+}
+
+/** The times that happened within `windowMs` of `now` (see `isWithin`). */
 export function within(times: readonly Date[], now: Date, windowMs: number): Date[] {
-  return times.filter((time) => now.getTime() - time.getTime() < windowMs);
+  return times.filter((time) => isWithin(time, now, windowMs));
 }
 
 /** For `Retry-After`: whole seconds, rounded up, at least 1. */

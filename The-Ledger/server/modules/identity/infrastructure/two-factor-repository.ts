@@ -5,7 +5,7 @@ import type { TwoFactorRepository } from "../domain/repositories";
 import { RESEND_WINDOW_MS, challengeExpiry, type ChallengeMethod } from "../domain/second-factor";
 import { DAY_MS } from "../domain/time";
 import { at, atOrNull, companyOf, milliseconds, onlyRow, timesWithin } from "./expressions";
-import { authenticators, recoveryCodes, signInChallenges } from "./schema";
+import { authenticators, credentials, recoveryCodes, signInChallenges } from "./schema";
 
 // authenticators, recovery_codes and sign_in_challenges: ledger_app only.
 
@@ -195,12 +195,22 @@ export const twoFactorRepository: TwoFactorRepository<UnitOfWork> = {
   async insertChallenge(uow, challenge) {
     const lifetime = challengeExpiry(challenge.method, new Date(0)).getTime();
     const { code } = challenge;
+    // Copied in SQL: through JavaScript they would lose their microseconds.
+    const passwordSetAt = uow.tx
+      .select({ passwordSetAt: credentials.passwordSetAt })
+      .from(credentials)
+      .where(tenantWhere(credentials, uow.context, eq(credentials.userId, challenge.userId)));
+    const confirmedAt = uow.tx
+      .select({ confirmedAt: authenticators.confirmedAt })
+      .from(authenticators)
+      .where(theAuthenticator(uow, challenge.userId));
+    const enrolledAt = challenge.method === "app" ? sql`${confirmedAt}` : sql`NULL`;
     await uow.tx.execute(
       sql`INSERT INTO ${signInChallenges} (challenge_id, company_id, user_id, token_hash, method, password_set_at,
             enrolled_at, password_checked_at, code_box, code_nonce, code_key_id, expires_at)
           VALUES (${challenge.challengeId}, ${companyOf(signInChallenges, uow)}, ${challenge.userId},
-            ${challenge.tokenHash}, ${challenge.method}, ${at(challenge.passwordSetAt)},
-            ${atOrNull(challenge.enrolledAt)}, ${at(challenge.passwordCheckedAt)}, ${code?.ciphertext ?? null},
+            ${challenge.tokenHash}, ${challenge.method}, ${passwordSetAt},
+            ${enrolledAt}, ${at(challenge.passwordCheckedAt)}, ${code?.ciphertext ?? null},
             ${code?.nonce ?? null}, ${code?.keyId ?? null}, now() + ${milliseconds(lifetime)})`,
     );
   },

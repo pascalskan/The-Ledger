@@ -46,6 +46,9 @@ import type { DoctrineRole } from "./user";
 // A method that writes several rows of one table locks them in id order. A unit that only counts a
 // `reentry` attempt locks the credential row and nothing else.
 //
+// A time read into JavaScript has lost its microseconds: never compare one with a column for
+// equality in SQL. Copy or compare inside SQL, or compare two such readings in JavaScript.
+//
 // `now` is the caller's one reading of the database clock (`readNow`), taken after its locks.
 
 export interface UserRepository<Unit, Tx> {
@@ -153,6 +156,11 @@ export interface TwoFactorRepository<Unit> {
   revokeRecoveryCodes(unit: Unit, userId: string, now: Date): Promise<void>;
   countRecoveryCodes(unit: Unit, userId: string): Promise<number>;
 
+  /**
+   * `password_set_at`, and for an `app` challenge `enrolled_at`, are copied from the user's rows
+   * inside the statement. The caller holds the user's lock and has seen that the password is the one
+   * it compared.
+   */
   insertChallenge(unit: Unit, challenge: NewChallenge): Promise<void>;
   /** Ended ones included: the caller judges. */
   findChallenge(unit: Unit, tokenHash: Buffer): Promise<ChallengeRecord | null>;

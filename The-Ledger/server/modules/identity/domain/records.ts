@@ -177,8 +177,6 @@ export interface NewChallenge {
   readonly userId: string;
   readonly tokenHash: Buffer;
   readonly method: ChallengeMethod;
-  readonly passwordSetAt: Date;
-  readonly enrolledAt: Date | null;
   readonly passwordCheckedAt: Date;
   readonly code: SealedValue | null;
 }

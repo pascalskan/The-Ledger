@@ -118,9 +118,13 @@ $$;
 --> statement-breakpoint
 -- Deferred to the commit. The exception is the operator's replacement: a CEO the script creates in this
 -- same transaction (created_at is the transaction's time, and ledger_app cannot write it).
+--
+-- It locks the company's guard itself: two transactions that both forgot it could each remove a
+-- different CEO and each still see the other's. The use cases already hold that lock.
 CREATE FUNCTION identity.require_active_ceo() RETURNS trigger LANGUAGE plpgsql
   SET search_path = pg_catalog AS $$
 BEGIN
+  PERFORM 1 FROM identity.company_guards WHERE company_id = OLD.company_id FOR UPDATE;
   IF EXISTS (
     SELECT 1 FROM identity.users AS u
       JOIN identity.user_roles AS r ON r.company_id = u.company_id AND r.user_id = u.user_id

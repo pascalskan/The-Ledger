@@ -240,3 +240,32 @@ it("Retry-After is whole seconds, rounded up, at least 1", () => {
   expect(secondsUntil(t(1001), T0)).toBe(2);
   expect(secondsUntil(T0, T0)).toBe(1);
 });
+
+describe("a stored time ahead of now, after the clock went back", () => {
+  it("refills the reset bucket from now", () => {
+    const empty: ResetBucket = { tokens: 0, refilledAt: t(HOUR_MS) };
+    const first = takeResetToken(empty, T0);
+    expect(first).toEqual({ allowed: false, bucket: { tokens: 0, refilledAt: T0 } });
+    expect(takeResetToken(first.bucket, t(2000)).allowed).toBe(true);
+  });
+
+  it("holds no throttle window or block that is further ahead than it is long", () => {
+    const state = { count: 5, windowStartedAt: t(HOUR_MS), blockedUntil: t(HOUR_MS) };
+    expect(countAttempt(state, T0)).toMatchObject({ allowed: true, state: { count: 1, windowStartedAt: T0 } });
+    expect(countAttempt({ ...state, blockedUntil: t(15 * MINUTE_MS + 1) }, T0).allowed).toBe(false);
+  });
+
+  it("holds no link limit, failure, send or refund that far ahead", () => {
+    const counter = { count: 5, windowStartedAt: t(2 * DAY_MS), blockedUntil: t(2 * DAY_MS) };
+    expect(countLinkRequest(counter, T0)).toMatchObject({ allowed: true, counter: { count: 1, windowStartedAt: T0 } });
+    const far = ago(10, -31 * DAY_MS);
+    expect(codeLimitState(far, T0).blocked).toBe(false);
+    expect(nextSendAllowedAt({ sends: far, lastSendAt: t(HOUR_MS) }, T0)).toBeNull();
+    expect(mayRefundSend(far, T0)).toBe(true);
+  });
+
+  it("still counts one a moment ahead", () => {
+    expect(codeLimitState(ago(5, -5), T0).blocked).toBe(true);
+    expect(nextSendAllowedAt({ sends: [], lastSendAt: t(5) }, T0)).toEqual(t(5 + MINUTE_MS));
+  });
+});
