@@ -14,6 +14,7 @@ import {
   type PendingSubmissions,
   type ShiftEnded,
 } from "./application/ports";
+import { createJobItemUseCases } from "./application/job-item-service";
 import { createLimitLog, type LimitLog } from "./application/limit-log";
 import { createOwnProfileUseCases } from "./application/own-profile-service";
 import { createProfileUseCases } from "./application/profile-service";
@@ -34,7 +35,6 @@ import { clientRepository } from "./infrastructure/client-repository";
 import { deliverableRepository, milestoneRepository } from "./infrastructure/job-item-repository";
 import { heldShiftRepository } from "./infrastructure/held-shift-repository";
 import { jobRepository } from "./infrastructure/job-repository";
-import { createJobItemUseCases } from "./application/job-item-service";
 import { previousAddressRepository } from "./infrastructure/previous-address-repository";
 import { pmProfileRepository, workerProfileRepository } from "./infrastructure/profile-repository";
 import { rateRepository } from "./infrastructure/rate-repository";

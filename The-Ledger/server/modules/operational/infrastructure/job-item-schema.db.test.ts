@@ -1,6 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createTestPools, seedCompanies, type TestPools } from "../../../platform/testing/index";
+import {
+  createSystemContext,
+  createTestPools,
+  createUnitOfWorkRunner,
+  seedCompanies,
+  type TestPools,
+  type UnitOfWork,
+} from "../../../platform/testing/index";
+import { scopeOf } from "../domain/access-policy";
+import type { UserId } from "../domain/ids";
+import { JobItemTitle, type JobItemId } from "../domain/job-items";
+import type { JobId } from "../domain/job-ids";
+import { deliverableRepository, milestoneRepository } from "./job-item-repository";
 
 // The catalogue, checks, keys and triggers of part 3.4's tables (§3.9, §3.12), and the writes
 // ledger_app needs on real rows. Rows are written as the owner unless said, whom no grant stops.
@@ -212,4 +224,54 @@ describe.each(TABLES)("operational.$table", (t) => {
     ).toBe("accepted");
     expect(await outcome(`SELECT 1 FROM operational.${t.table}`, [], pools.worker)).toBe("42501");
   });
+});
+
+describe("the repositories of a job's items, called directly (§4.3)", () => {
+  it.each([milestoneRepository, deliverableRepository as unknown as typeof milestoneRepository].map((repository, index) => [TABLES[index]!.table, repository] as const))(
+    "of %s give a worker nothing and refuse another company's scope",
+    async (_table, repository) => {
+      const w = await world();
+      const runner = createUnitOfWorkRunner({ pool: pools.app });
+      const inUnit = <T>(work: (uow: UnitOfWork) => Promise<T>) =>
+        runner.run("operational", createSystemContext(w.companyId, "operational-test"), work);
+      const scope = (role: string, companyId = w.companyId) => scopeOf({ role, userId: w.userId as UserId, companyId });
+      const [itemId, jobId] = [randomUUID() as JobItemId, w.jobId as JobId];
+      await inUnit((uow) =>
+        repository.insert(uow, {
+          itemId,
+          jobId,
+          createdBy: w.userId as UserId,
+          title: new JobItemTitle("Roof"),
+          description: null,
+          status: (_table === "job_milestones" ? "upcoming" : "pending") as never,
+          dates: (_table === "job_milestones" ? { targetDate: null, completedDate: null } : { issuedDate: null }) as never,
+        }),
+      );
+      expect(await inUnit((uow) => repository.find(uow, scope("ceo"), itemId))).not.toBeNull();
+
+      const worker = scope("worker");
+      expect(await inUnit((uow) => repository.find(uow, worker, itemId))).toBeNull();
+      expect(await inUnit((uow) => repository.lock(uow, worker, itemId))).toBeNull();
+      expect(await inUnit((uow) => repository.list(uow, worker, jobId, null, 10))).toEqual([]);
+      const writes = (of: ReturnType<typeof scope>) => [
+        () => inUnit((uow) => repository.update(uow, of, itemId, { title: new JobItemTitle("Other") })),
+        () => inUnit((uow) => repository.remove(uow, of, itemId, w.userId as UserId)),
+      ];
+      for (const write of writes(worker)) await expect(write()).rejects.toThrow("wrote 0");
+
+      const stranger = scope("ceo", randomUUID());
+      for (const call of [
+        () => inUnit((uow) => repository.find(uow, stranger, itemId)),
+        () => inUnit((uow) => repository.lock(uow, stranger, itemId)),
+        () => inUnit((uow) => repository.list(uow, stranger, jobId, null, 10)),
+        ...writes(stranger),
+      ]) {
+        await expect(call()).rejects.toThrow("another company");
+      }
+      expect(await inUnit((uow) => repository.find(uow, scope("ceo"), itemId))).toMatchObject({
+        title: "Roof",
+        removedAt: null,
+      });
+    },
+  );
 });
