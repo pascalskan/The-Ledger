@@ -208,13 +208,13 @@ describe('G3-66 each command and what it records', () => {
     const contacted = (changedFields: string[]) => ({ contactId: contact.contactId, changedFields });
     const steps: Step[] = [
       {
-        method: 'post', path: '/clients', body: client, events: [['ClientCreated', c, { clientId: c }]],
-        entries: [['client_created', 'Client', c, c, null, null, { status: 'active', paymentTermsDays: 30 }]],
+        method: 'post', path: '/clients', body: { ...client, paymentTermsDays: 20 }, events: [['ClientCreated', c, { clientId: c }]],
+        entries: [['client_created', 'Client', c, c, null, null, { status: 'active', paymentTermsDays: 20 }]],
       },
       { method: 'patch', path: `/clients/${c}`, body: { name: 'Gate Other Name' }, entries: [['client_updated', 'Client', c, c, null, null, { changedFields: ['name'] }]] },
       {
         method: 'patch', path: `/clients/${c}`, body: { paymentTermsDays: 45 },
-        entries: [['client_updated', 'Client', c, c, null, { paymentTermsDays: 30 }, { changedFields: ['paymentTermsDays'], paymentTermsDays: 45 }]],
+        entries: [['client_updated', 'Client', c, c, null, { paymentTermsDays: 20 }, { changedFields: ['paymentTermsDays'], paymentTermsDays: 45 }]],
       },
       { method: 'post', path: `/clients/${c}/status`, body: status('inactive'), entries: [['client_status_changed', 'Client', c, c, null, status('active'), status('inactive')]] },
       { method: 'post', path: `/clients/${c}/status`, body: status('active'), entries: [['client_status_changed', 'Client', c, c, null, status('inactive'), status('active')]] },
