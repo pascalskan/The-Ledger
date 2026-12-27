@@ -141,7 +141,8 @@ describe('tenant events', () => {
   it.each(['the subscriber first', 'the refresh first'])('G2-134: refresh and the tenant subscriber, %s: no token is usable afterwards', async (order) => {
     const user = await newUser(h, 'pm');
     const session = await signInAs(h, user);
-    // In the second order the refresh is sent while the company is active, so it passes every status check before its lock.
+    // In the second order the refresh is sent while the company is active and is suspended while it waits on its session:
+    // it reads the tenant only after its locks, so it must see the suspension.
     if (order === 'the subscriber first') await lifecycle('suspend', user.companyId);
     const lock = await holdRowLock(h, LOCK_SESSION, [session.sessionId]);
     let run: Promise<unknown> | undefined;
@@ -151,6 +152,7 @@ describe('tenant events', () => {
         run = worker.worker.runOnce();
         await waitForLockWaiters(h, 1);
         refreshed = start(gate.refresh(session.refreshToken));
+        await waitForLockWaiters(h, 2);
       } else {
         refreshed = start(gate.refresh(session.refreshToken));
         await waitForLockWaiters(h, 1);

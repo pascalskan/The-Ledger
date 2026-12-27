@@ -457,6 +457,8 @@ describe('authority', () => {
     ];
     const contexts: Array<[string, ExecutionContext]> = [
       ['a PM', h.userContext({ role: 'pm', companyId: actor.companyId, userId: pm.userId })],
+      // the database says CEO: only the role in the context can refuse this one
+      ['a pm role', h.userContext({ role: 'pm', companyId: actor.companyId, userId: actor.user.userId })],
       ['a system', createSystemContext(actor.companyId, 'gate')],
       ['a causation', createExecutionContext({
         companyId: toCompanyId(actor.companyId),

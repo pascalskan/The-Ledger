@@ -57,8 +57,8 @@ describe('users', () => {
     await insertAccounts(actor, 3, 60, false);
     await insertAccounts(other, 3, 60);
     await insertAccounts(actor, 3, 86_400 + 60);
-    // The oldest of those that count has 20 seconds left.
-    await insertAccounts(actor, 1, 86_400 - 20);
+    // The oldest of those that count has ten minutes left.
+    await insertAccounts(actor, 1, 86_400 - 600);
     await insertAccounts(actor, 198, 3600);
     const madeAt = Date.now();
     expect((await create(actor, fresh())).status).toBe(201);
@@ -69,10 +69,15 @@ describe('users', () => {
       wait = Number(res.headers['retry-after']);
     });
     const passed = (Date.now() - madeAt) / 1000;
-    expect(wait).toBeLessThanOrEqual(20);
-    expect(wait).toBeGreaterThanOrEqual(Math.floor(20 - passed) - 1);
-    await new Promise((r) => setTimeout(r, (wait + 1) * 1000));
-    expect((await create(actor, fresh())).status).toBe(201);
+    expect(wait).toBeLessThanOrEqual(600);
+    expect(wait).toBeGreaterThanOrEqual(Math.floor(600 - passed) - 1);
+
+    // Once the oldest has aged: a company whose oldest is a minute past its day has room for one more.
+    const later = await aCeo(h);
+    await insertAccounts(later, 1, 86_400 + 60);
+    await insertAccounts(later, 199, 3600);
+    expect((await create(later, fresh())).status).toBe(201);
+    expectError(await create(later, fresh()), 'ACCOUNT_LIMIT');
   }, 60_000);
 
   it('G2-70: creating a user makes an invited user with one role, an entry and two events of exactly those keys', async () => {

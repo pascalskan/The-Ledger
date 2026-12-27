@@ -2,7 +2,7 @@
  * G2-152 to G2-154: one company to an instance, through `provision`, on a database rebuilt from nothing. Spec: 5.8,
  * Phase 1 UC-01 (v0.8). G2-155 is the tenant module's own test.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { createLogCapture } from '../../support/log-capture.ts';
 import { PROCESS_TEST_TIMEOUT_MS, pollUntil } from '../../support/latch.ts';
@@ -24,9 +24,6 @@ describe('one company to an instance', () => {
   beforeAll(async () => {
     h = await createHarness();
   });
-  beforeEach(async () => {
-    await rebuild(h);
-  }, 120_000);
   afterAll(async () => {
     await h?.close();
   });
@@ -39,6 +36,7 @@ describe('one company to an instance', () => {
   };
 
   it('G2-152: with a company active, suspended and terminated in turn, provision is COMPANY_EXISTS and writes nothing', async () => {
+    await rebuild(h);
     expect(await companies()).toBe(0);
     const first = await provision();
     expect(first.code).toBe(0);
@@ -51,8 +49,9 @@ describe('one company to an instance', () => {
     }
   });
 
+  // On the database the row above leaves, with its one company: no rebuild of its own.
   it('G2-154: with the second-company setting a second company is made; without it, COMPANY_EXISTS', async () => {
-    expect((await provision()).code).toBe(0);
+    if ((await companies()) === 0) expect((await provision()).code).toBe(0); // run by itself
     alreadyThere(await provision());
     expect((await provision(scriptEnv())).code).toBe(0);
     expect(await companies()).toBe(2);
@@ -84,6 +83,7 @@ describe('one company to an instance', () => {
 
   /** `first` held before COMMIT and `second` seen waiting; the gate is opened at once, or after the second has ended. */
   async function two(release: 'once it waits' | 'after it ends') {
+    await rebuild(h);
     await holdCommit();
     try {
       const first = spawned();

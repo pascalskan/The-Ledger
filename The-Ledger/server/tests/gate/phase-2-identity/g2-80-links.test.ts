@@ -208,9 +208,13 @@ describe('links', () => {
   const whileSending = async (user: SeededUser, during: () => Promise<void>): Promise<void> => {
     const latch = gate.email.hold();
     const run = worker.worker.runOnce();
+    let sendOver = false;
+    void run.then(() => (sendOver = true), () => (sendOver = true));
     try {
       await bounded(latch.reached);
       await during();
+      // What `during` did was answered with the send still held, so none of it waited for the send.
+      expect(sendOver).toBe(false);
     } finally {
       latch.release();
       await run;
@@ -218,22 +222,15 @@ describe('links', () => {
     await deliver(h, worker, user.companyId);
   };
 
-  const quickly = async (send: () => PromiseLike<Response>): Promise<Response> => {
-    const from = performance.now();
-    const res = await send();
-    expect(performance.now() - from).toBeLessThan(1000);
-    return res;
-  };
-
-  it('G2-86, G2-87: while a send is held, a reset by the earlier link, a role change and an archive each answer at once', async () => {
+  it('G2-86, G2-87: while a send is held, a reset by the earlier link, a role change and an archive are each answered', async () => {
     const actor = await aCeo(h);
     const user = await newUser(h, 'pm', { companyId: actor.companyId });
     const earlier = await seedLinkToken(h, user, { purpose: 'reset' });
     await reset(user.email);
     await whileSending(user, async () => {
-      expect((await quickly(() => setPassword(earlier))).status).toBeLessThan(300);
-      expect((await quickly(() => post(actor, `/users/${user.userId}/role`, { role: 'worker', ...again(gate) }))).status).toBe(200);
-      expect((await quickly(() => post(actor, `/users/${user.userId}/deactivate`))).status).toBe(200);
+      expect((await setPassword(earlier)).status).toBeLessThan(300);
+      expect((await post(actor, `/users/${user.userId}/role`, { role: 'worker', ...again(gate) })).status).toBe(200);
+      expect((await post(actor, `/users/${user.userId}/deactivate`)).status).toBe(200);
     });
     gate.clock.advanceSteps();
     expect(messagesTo(gate.email, user.email)).toHaveLength(1);
@@ -260,15 +257,12 @@ describe('links', () => {
     expect((await tokensOf(h, user.userId)).map((t) => t.used)).toEqual([true]);
   });
 
-  it('G2-86: an address correction answers within 1 second while a send is held', async () => {
+  it('G2-86: an address correction is answered while a send is held', async () => {
     const user = await newUser(h, 'pm', { status: 'invited' });
     const next = `corrected.${randomUUID()}@gate.example.invalid`;
     await reset(user.email);
     await whileSending(user, async () => {
-      const from = performance.now();
       await ok(identityArgs('correct-address', { company: user.companyId, user: user.userId, reason: 'ticket' }), addressLines(next));
-      // A script opens its own pool first, so the bound is the send's: far less than the hold.
-      expect(performance.now() - from).toBeLessThan(1000);
     });
     expect((await userRow(h, user.userId)).email).toBe(next);
   });

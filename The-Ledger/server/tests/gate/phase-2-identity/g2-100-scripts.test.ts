@@ -20,7 +20,7 @@ import { createLogCapture } from '../../support/log-capture.ts';
 import { PROCESS_START_BOUND_MS, PROCESS_TEST_TIMEOUT_MS } from '../../support/latch.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
-import { spawnCli } from '../../support/phase1/spawn-cli.ts';
+import { killWhenPrinted, spawnCli, startCli } from '../../support/phase1/spawn-cli.ts';
 import { lifecycle, provisionArgs } from '../../support/phase1/tenant-script.ts';
 import { written } from '../../support/phase1/tenant-db.ts';
 import { expectError, gateApp, start, type Gate } from '../../support/phase2/http.ts';
@@ -260,7 +260,7 @@ describe('the operator scripts', () => {
     }],
     ['a reason with an @', async () => {
       const ceo = await made('ceo');
-      return { run: one('reset-two-factor', { company: ceo.companyId, user: ceo.userId, reason: 'ask someone@example' }), code: 'VALIDATION_ERROR', extra: { option: '--reason' }, companies: [ceo.companyId] };
+      return { run: one('reset-two-factor', { company: ceo.companyId, user: ceo.userId, reason: 'ask someone@example' }), code: 'VALIDATION_ERROR', extra: { message: 'This text contains characters that are not allowed.', option: '--reason' }, companies: [ceo.companyId] };
     }],
     ['a bad name', async () => {
       const companyId = await company();
@@ -434,8 +434,8 @@ describe('the operator scripts', () => {
 
   // ---- 111: start-up --------------------------------------------------------------------------------------------
 
-  const boot = (script: string, env: Record<string, string | undefined>, timeoutMs: number) =>
-    spawnCli({ script, env, capture: createLogCapture(), timeoutMs });
+  // the default limit (a process start under load can take most of a minute)
+  const boot = (script: string, env: Record<string, string | undefined>) => spawnCli({ script, env, capture: createLogCapture() });
   const freePort = () =>
     new Promise<string>((done) => {
       const server = createServer().listen(0, '127.0.0.1', () => {
@@ -446,20 +446,27 @@ describe('the operator scripts', () => {
   const bad = [['missing', undefined], ['with a path', 'https://ledger.example.invalid/app'], ['plain http for another host', 'http://ledger.example.invalid']] as const;
 
   it.each(bad)('G2-111: APP_ORIGIN %s: the API and the full-mode worker do not start and name it', async (_case, origin) => {
-    const api = await boot('server/index.ts', { ...apiEnv({ NODE_ENV: 'development', PORT: await freePort() }), APP_ORIGIN: origin }, 40_000);
-    const job = await boot('server/worker.ts', { ...workerEnv(), NODE_ENV: 'development', APP_ORIGIN: origin }, 40_000);
+    const api = await boot('server/index.ts', { ...apiEnv({ NODE_ENV: 'development', PORT: await freePort() }), APP_ORIGIN: origin });
+    const job = await boot('server/worker.ts', { ...workerEnv(), NODE_ENV: 'development', APP_ORIGIN: origin });
     for (const [name, r] of [['api', api], ['worker', job]] as const) {
       expect([name, r.code !== null && r.code !== 0]).toEqual([name, true]); // it stopped by itself
       expect(r.stdout + r.stderr).toContain('APP_ORIGIN');
     }
   }, PROCESS_TEST_TIMEOUT_MS);
 
-  it('G2-111: a good value starts, frontend-only mode starts without one, and so does the script', async () => {
-    for (const env of [apiEnv({ NODE_ENV: 'development', PORT: await freePort() }), frontendOnlyEnv({ PORT: await freePort() })]) {
-      const r = await boot('server/index.ts', env, 15_000);
-      expect([r.code, r.stdout.slice(-300)]).toEqual([null, expect.any(String)]); // still serving when the test killed it
-      expect(r.stdout).toContain('"message":"serving"');
-    }
+  /** The process is stopped as soon as it says it is up. */
+  const comesUp = async (script: string, env: Record<string, string | undefined>, ready: string) => {
+    const running = startCli({ script, env, capture: createLogCapture() });
+    const up = await killWhenPrinted(running, `"message":"${ready}"`);
+    const r = await running.done;
+    expect({ script, up, stderr: up ? '' : r.stderr.slice(-300) }).toEqual({ script, up: true, stderr: '' });
+  };
+
+  it('G2-111: a good value starts both, frontend-only mode starts without one, and so does the script', async () => {
+    await drainOutbox(h); // a started worker claims whatever waits
+    await comesUp('server/index.ts', apiEnv({ NODE_ENV: 'development', PORT: await freePort() }), 'serving');
+    await comesUp('server/index.ts', frontendOnlyEnv({ PORT: await freePort() }), 'serving');
+    await comesUp('server/worker.ts', { ...workerEnv(), NODE_ENV: 'development' }, 'worker started');
     const ceo = await made('ceo');
     expect((scriptEnv() as Record<string, string>).APP_ORIGIN).toBeUndefined();
     await ok(identityArgs('list-ceos', { company: ceo.companyId }));
