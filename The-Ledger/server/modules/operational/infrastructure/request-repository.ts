@@ -81,7 +81,7 @@ export const cancellationRequestRepository: CancellationRequestRepository<UnitOf
     return row === undefined ? null : toRequest(row);
   },
 
-  async listRequests(uow, scope, { status, requestedBy }, after, limit) {
+  async listRequests(uow, scope, { status }, after, limit) {
     const rows = await requests(uow)
       .where(
         tenantWhere(
@@ -89,7 +89,6 @@ export const cancellationRequestRepository: CancellationRequestRepository<UnitOf
           uow.context,
           requestsIn(uow, scope, cancellationRequests.requestedBy),
           status === undefined ? undefined : eq(cancellationRequests.status, status),
-          requestedBy === undefined ? undefined : eq(cancellationRequests.requestedBy, requestedBy),
           after === null
             ? undefined
             : sql`(${cancellationRequests.requestedAt}, ${cancellationRequests.requestId}) < (${after.requestedAt}::timestamptz, ${after.requestId}::uuid)`,

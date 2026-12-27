@@ -76,8 +76,9 @@ export const jobCursor = z
 
 /** The override pairs, ids in the module's form. */
 export function namedPairs(pairs: readonly { workerId: string; jobId: string }[] | undefined) {
+  // A bad id is refused on the list, which is what the caller sent.
   return (pairs ?? []).map((pair) => ({
-    workerId: parseUserId("workerId", pair.workerId),
-    jobId: parseJobId(pair.jobId),
+    workerId: parseUserId("overrideConflicts", pair.workerId),
+    jobId: parseUserId("overrideConflicts", pair.jobId) as string as JobId,
   }));
 }

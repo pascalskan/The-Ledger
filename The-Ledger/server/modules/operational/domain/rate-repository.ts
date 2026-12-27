@@ -3,7 +3,7 @@ import type { UserId } from "./ids";
 import type { BaseRate, Rate } from "./rate";
 import type { JobId } from "./job-ids";
 import type { RequestPosition } from "./request-repositories";
-import type { Decision, DecisionNote, RateRequestKind, RateRequestRecord, RequestId, RequestNote, RequestStatus } from "./requests";
+import type { Decision, RequestNote, RateRequestKind, RateRequestRecord, RequestId, RequestStatus } from "./requests";
 import type { NewSpecialRate, SpecialRate } from "./special-rate";
 
 // The one way to the pay rates (§4.4). Only the files that section names may import this one, type
@@ -31,7 +31,7 @@ export interface NewRateRequest {
 export interface RateRequestDecision {
   readonly status: Decision;
   readonly decidedBy: UserId;
-  readonly note: DecisionNote | null;
+  readonly note: RequestNote | null;
   /** The rate row an approval wrote or found: the one of the request's kind; else both null. */
   readonly rateId: string | null;
   readonly jobRateId: string | null;

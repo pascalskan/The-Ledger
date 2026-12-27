@@ -16,14 +16,13 @@ import { parseUserId } from "../domain/ids";
 import { CancellationReason, isOpenJob } from "../domain/job";
 import { parseJobId } from "../domain/job-ids";
 import type { JobViewRecord } from "../domain/job-records";
-import { Rate, RATE_CURRENCY } from "../domain/rate";
+import { Rate } from "../domain/rate";
 import type { RateRepository } from "../domain/rate-repository";
 import { overLimit, REQUEST_LIMITS } from "../domain/record-limit";
 import type { RequestPosition } from "../domain/request-repositories";
 import {
   checkCancellationRequest,
   checkRateRequest,
-  DecisionNote,
   parseRateRequestKind,
   parseRequestId,
   parseRequestStatus,
@@ -53,7 +52,9 @@ import {
   requestListQuery,
 } from "./request-inputs";
 import {
+  cancellationRequestBlocker,
   cancellationRequestViews,
+  rateRequestBlocker,
   rateRequestViews,
   type CancellationRequestView,
   type RateRequestView,
@@ -125,7 +126,7 @@ function amountOf(raw: string): Rate {
   }
 }
 
-const noteOf = (raw: string | null | undefined) => (raw == null ? null : new DecisionNote(raw));
+const noteOf = (raw: string | null | undefined) => (raw == null ? null : new RequestNote(raw));
 
 export function createRequestUseCases(
   deps: OperationalDependencies,
@@ -310,15 +311,15 @@ export function createRequestUseCases(
             "Send the special rate you were shown, or none, with a special request only.",
           );
         }
-        const view = await rateView(uow, actor, row);
+        const blocker = await rateRequestBlocker(deps, uow, actor.scope, row);
         const ownPay = row.workerId === actor.userId;
-        const current = pending && view.blocker === null && !ownPay ? await currentRates(uow, row) : null;
+        const current = pending && blocker === null && !ownPay ? await currentRates(uow, row) : null;
         const { changed } = planDecision(actor.role, actor.userId, "approved", {
           status: row.status,
           requestedBy: row.requestedBy,
           decidedBy: row.decidedBy,
           ownPay,
-          blocker: view.blocker,
+          blocker,
           rateChanged:
             current !== null &&
             !seenRatesAreCurrent(
@@ -327,7 +328,7 @@ export function createRequestUseCases(
               { normalRateId: current.normal.rateId, specialRateRowId: current.special?.jobRateId ?? null },
             ),
         });
-        if (!changed) return view;
+        if (!changed) return rateView(uow, actor, row);
         const { normal, special } = current!;
 
         const plan = planApprovedRate(
@@ -516,16 +517,16 @@ export function createRequestUseCases(
         if (!(await deps.cancellationRequests.lockRequest(uow, requestId))) throw new NotFoundError();
         const row = await cancellationRow(uow, actor, requestId);
         const job = await readJob(deps, uow, actor.scope, row.jobId);
-        const view = await cancellationView(uow, actor, row);
+        const blocker = await cancellationRequestBlocker(deps, uow, actor.scope, row);
         const { changed } = planDecision(actor.role, actor.userId, "approved", {
           status: row.status,
           requestedBy: row.requestedBy,
           decidedBy: row.decidedBy,
           ownPay: false,
-          blocker: view.blocker,
+          blocker,
           rateChanged: false,
         });
-        if (!changed) return view;
+        if (!changed) return cancellationView(uow, actor, row);
         await cancelLockedJob(deps, uow, actor, job, {
           reason: reason ?? new CancellationReason(row.reason),
           acknowledgedLosses,

@@ -1,11 +1,11 @@
 import { NotFoundError, type UnitOfWork } from "../../../platform";
 import { AUDIT_TYPES, EVENT_TYPES } from "../domain/catalogue";
 import { ClosureNotes, planClosure } from "../domain/job";
-import { parseJobId, type JobId } from "../domain/job-ids";
 import type { JobRepository } from "../domain/job-repositories";
 import { actorWith, CEO_ONLY, type Actor } from "./context";
 import { parseLossIds } from "./inputs";
 import { entityOf } from "./job-common";
+import { knownJobId } from "./known-ids";
 import { shiftInProgress } from "./open-shifts";
 import type { JobClosure } from "./ports";
 
@@ -17,7 +17,7 @@ export function createJobClosure(jobs: JobRepository<UnitOfWork>): JobClosure {
   async function closable(uow: UnitOfWork, id: string) {
     const actor: Actor = actorWith(uow.context, CEO_ONLY);
     const jobId = knownJobId(id);
-    if (!(await jobs.lockJob(uow, jobId, "no_key_update"))) throw new NotFoundError();
+    if (jobId === null || !(await jobs.lockJob(uow, jobId, "no_key_update"))) throw new NotFoundError();
     const job = await jobs.findJob(uow, actor.scope, jobId);
     if (job === null) throw new NotFoundError();
     planClosure(actor.role, job.status, await shiftInProgress());
@@ -69,13 +69,4 @@ export function createJobClosure(jobs: JobRepository<UnitOfWork>): JobClosure {
       });
     },
   } satisfies JobClosure);
-}
-
-/** An id that is no UUID names no job. */
-function knownJobId(raw: string): JobId {
-  try {
-    return parseJobId(raw);
-  } catch {
-    throw new NotFoundError();
-  }
 }
