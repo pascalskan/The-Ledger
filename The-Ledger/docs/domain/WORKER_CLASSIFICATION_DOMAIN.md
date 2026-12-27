@@ -2,7 +2,7 @@
 
 ## Frozen Domain Definition
 
-Version: 1.0
+Version: 1.1 — amended December 27, 2026 with the owner's approval (D-25 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -142,11 +142,11 @@ The payroll export format distinguishes employee and contractor segments. The do
 | Role | Can Set Classification | Can Change Classification | Can View Classification |
 |---|---|---|---|
 | CEO | Yes | Yes | Yes |
-| PM | No | No | No (PMs see worker names and roles, not employment classification) |
+| PM | No | No | Yes (D-25) |
 | Worker | No | No | No (workers do not see their own classification on the platform) |
 | Client | No | No | No |
 
-**Decision:** PMs are excluded from classification visibility because employment classification is a commercial and legal matter between the company and its workers. PMs manage operational assignment, not employment terms.
+**Decision:** PMs see a worker's classification and may not set or change it (owner, December 27, 2026; this replaces the earlier exclusion). Pay rates stay hidden from them, except on timesheets of jobs they manage (D-26).
 
 Workers do not see their own classification on the platform because The Ledger is not an HR system. The worker's employment terms are managed through their employment contract, not through the platform.
 
@@ -195,7 +195,7 @@ All classification-related audit entries carry: `who` (CEO user ID), `what`, `wh
 | Contractor workflow | Same as employee in v1; PayrollRecord (contractor segment); labelled for downstream differentiation |
 | Subcontractor workflow | No worker profile; no timesheet; cost submitted as expense (category: subcontractor) by engaging worker |
 | Who sets classification | CEO only |
-| PMs see classification | No |
+| PMs see classification | Yes, read only (D-25) |
 | Workers see classification | No |
 | Classification frozen on financial records | Yes — at approval time |
 | Classification change audit | Yes — full audit entry with before/after values |

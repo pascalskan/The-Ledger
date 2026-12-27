@@ -437,7 +437,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - **Opening a job is a change.** A PM may open one at a site assigned to them or where they already have a job, as before, and not at every site they can now see. The CEO opens it elsewhere.
 - A write on a row the PM can see and may not change answers `403`; `404` stays for unknown ids and other companies.
 - **Submissions and money are not in the list.** The review queue, approvals and financial records stay on a PM's own jobs.
-- **Classification (employee or contractor) stays hidden from a PM**: WORKER_CLASSIFICATION_DOMAIN forbids it as a legal matter and the question put to the owner did not mention it. Asked of the owner separately; not blocking.
+- **A PM sees a worker's classification** (employee or contractor), read only. WORKER_CLASSIFICATION_DOMAIN hid it; asked separately, the owner answered the same day that it should be available, and the document is amended. Only the CEO sets or changes it. Workers do not see it.
 
 ---
 
@@ -496,7 +496,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 
 **Decision (owner, December 27, 2026).** The Phase 3 plan v0.9.7 is approved with D-25 to D-30. The proposed history entries are approved (OQ3-02), and so are the entries that the requests and late hours need. A late shift is priced at the rate already in the system when it ended (OQ3-32). A worker sees a job's title, dates and address and, while it is current, the entry instructions and site contacts (OQ3-34). Changes that follow from these answers are reviewed as usual and need no new approval unless they raise a new question.
 
-**Docs changed for D-25 to D-31.** The canonical context (Role Model), CLAUDE.md, JOB_, SITE_, SCHEDULING_, TIMESHEET_DOMAIN, DOMAIN_MODEL_SUMMARY, BACKEND_AUTH_ and BACKEND_DOMAIN_ARCHITECTURE, the roadmap, and the Phase 3, 4, 4a and 5 specifications.
+**Docs changed for D-25 to D-31.** The canonical context (Role Model), CLAUDE.md, JOB_, SITE_, SCHEDULING_, TIMESHEET_, WORKER_CLASSIFICATION_DOMAIN, DOMAIN_MODEL_SUMMARY, BACKEND_AUTH_ and BACKEND_DOMAIN_ARCHITECTURE, the roadmap, and the Phase 3, 4, 4a and 5 specifications.
 
 ---
 
