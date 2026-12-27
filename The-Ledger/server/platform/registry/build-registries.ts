@@ -93,11 +93,8 @@ export interface PlatformPorts {
    * registries refuses an unbound port. Throws RegistryError in a script runtime, which wires none.
    */
   tenantStatus(): TenantStatusPort;
-  /**
-   * The bound `platform.userAuthority` implementation, or undefined while no module provides it
-   * (until commit P6). Throws RegistryError in a script runtime.
-   */
-  userAuthority(): UserAuthorityPort | undefined;
+  /** The bound `platform.userAuthority` implementation, on the same terms as `tenantStatus`. */
+  userAuthority(): UserAuthorityPort;
 }
 
 export interface Registries {
@@ -298,13 +295,14 @@ function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolea
     }
   }
   // The platform requires its own ports in the api and worker: unbound is refused like any other port.
+  // In this order, so that a missing status port is the one named when both are.
   if (requireWiring) {
-    remember(tenantStatusPort);
-    const entry = required.get(tenantStatusPort.name) ?? { token: tenantStatusPort, modules: [] };
-    entry.modules.push(PLATFORM_REQUIRER);
-    required.set(tenantStatusPort.name, entry);
-    // Remembered, so that a look-alike token under the platform's name is refused.
-    remember(userAuthorityPort);
+    for (const token of [tenantStatusPort, userAuthorityPort]) {
+      remember(token);
+      const entry = required.get(token.name) ?? { token, modules: [] };
+      entry.modules.push(PLATFORM_REQUIRER);
+      required.set(token.name, entry);
+    }
   }
   if (!requireWiring) return { required, provided, tokens };
   for (const [name, { modules: requirers }] of required) {
@@ -313,8 +311,7 @@ function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolea
     }
   }
   for (const [name, { module }] of provided) {
-    // platform.userAuthority is the one port that may be provided unrequired (until commit P6).
-    if (!required.has(name) && !optional.has(name) && name !== userAuthorityPort.name) {
+    if (!required.has(name) && !optional.has(name)) {
       throw new RegistryError(`Module "${module}" provides the port "${name}", which no module requires`);
     }
   }
@@ -529,7 +526,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
 
   const platformPorts: PlatformPorts = Object.freeze({
     tenantStatus: () => implementations.get(tenantStatusPort.name) as TenantStatusPort,
-    userAuthority: () => implementations.get(userAuthorityPort.name) as UserAuthorityPort | undefined,
+    userAuthority: () => implementations.get(userAuthorityPort.name) as UserAuthorityPort,
   });
   return Object.freeze({
     process: options.process,

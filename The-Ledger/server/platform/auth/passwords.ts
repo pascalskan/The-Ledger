@@ -32,6 +32,9 @@ const MIN_LONGEST_WAIT_MS = 10_000;
  */
 export const PASSWORD_TURN_LIMIT_MS = 30_000;
 
+/** Identity spec §6.4: `password_queue_full` is written at most this often, per process. */
+const QUEUE_LINE_EVERY_MS = 60_000;
+
 /** A cost-12 hash of a discarded random value, for an engine; threads make their own at start-up. */
 const ENGINE_DECOY = "$2b$12$yEJIkYQLEaUc5Mw7otZJJuBM3REnPDGhYZ8KbCwCo8IC5tRE90IpW";
 
@@ -74,6 +77,20 @@ export function createPasswords(options: PasswordsOptions): PasswordService {
   let active = 0;
   const waiting: { grant(): void }[] = [];
 
+  let queueLineAt: number | undefined;
+  let queueLinesHeld = 0;
+  /** The queue refused, or a wait ended: nothing about who asked. A client that leaves is neither. */
+  function noteQueueFull(): void {
+    const now = Date.now();
+    if (queueLineAt !== undefined && now - queueLineAt < QUEUE_LINE_EVERY_MS) {
+      queueLinesHeld += 1;
+      return;
+    }
+    logger.warn({ suppressed: queueLinesHeld }, "password_queue_full");
+    queueLineAt = now;
+    queueLinesHeld = 0;
+  }
+
   function sized(capacity: number, hashMs: number): Pick<Ready, "capacity" | "places" | "longestWaitMs"> {
     const places = Math.max(MIN_PLACES, Math.floor((PLACES_WAIT_MS * capacity) / hashMs));
     const longestWaitMs = Math.max(MIN_LONGEST_WAIT_MS, (25 * hashMs) / capacity);
@@ -114,7 +131,10 @@ export function createPasswords(options: PasswordsOptions): PasswordService {
       active += 1;
       return Promise.resolve();
     }
-    if (waiting.length >= queue.places) return Promise.reject(new ServiceBusyError());
+    if (waiting.length >= queue.places) {
+      noteQueueFull();
+      return Promise.reject(new ServiceBusyError());
+    }
     return new Promise((resolve, reject) => {
       const leave = () => {
         clearTimeout(timer);
@@ -138,7 +158,10 @@ export function createPasswords(options: PasswordsOptions): PasswordService {
         reject(error);
       };
       const dropped = () => remove(new ClientGoneError());
-      const timer = setTimeout(() => remove(new ServiceBusyError()), queue.longestWaitMs);
+      const timer = setTimeout(() => {
+        noteQueueFull();
+        remove(new ServiceBusyError());
+      }, queue.longestWaitMs);
       timer.unref();
       res?.once("close", dropped);
       waiting.push(waiter);

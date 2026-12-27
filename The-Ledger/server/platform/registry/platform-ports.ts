@@ -54,7 +54,7 @@ export interface UserAuthorityPort {
   lockAndConfirm(uow: UnitOfWork, roles: readonly PlatformRole[]): Promise<void>;
 }
 
-/** Optional until commit P6: a provider is allowed, and no provider is not refused. */
+/** Required by the platform in the api and worker. */
 export const userAuthorityPort = definePort<UserAuthorityPort>("platform.userAuthority");
 
 /** How the platform is named when it is recorded as a port's requirer. */

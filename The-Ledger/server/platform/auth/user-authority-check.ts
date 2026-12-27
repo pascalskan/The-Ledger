@@ -30,7 +30,6 @@ export function createUserAuthorityCheck(registries: Pick<Registries, "runner" |
   async function read({ companyId, userId, sessionId, requestId }: TokenSubject): Promise<UserAuthority | null> {
     try {
       const port = registries.platformPorts.userAuthority();
-      if (port === undefined) throw new Error("No module provides platform.userAuthority");
       const context = createExecutionContext({
         companyId,
         actor: { kind: "system", component: USER_AUTHORITY_COMPONENT },

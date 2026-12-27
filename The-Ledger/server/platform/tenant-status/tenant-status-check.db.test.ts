@@ -19,7 +19,7 @@ import {
 import { bind } from "../registry/ports";
 import type { ModuleRegistration } from "../registry/types";
 import { createSystemContext } from "../system";
-import { createTestPools, testDatabase, type TestPools } from "../testing";
+import { createRuntimePool, createTestPools, testDatabase, type TestPools } from "../testing";
 import { testKeyEnv } from "../testing/test-env";
 
 // PA-02 against the database: the real lookup unit fails closed on a lock timeout and on an
@@ -161,13 +161,15 @@ describe("the status check against the database", () => {
 // One query() call is one round trip to the server; the unit's opening call holds two SQL statements
 // (BEGIN and set_config), so round trips, not SQL statements, are what is counted here.
 describe("what the status check sends to the server", () => {
+  // Recorded where a statement is really sent, so that no client is missed, however its own `query`
+  // came to be and whenever it was first used.
   const sent: string[] = [];
   beforeEach(() => {
-    const original = pg.Client.prototype.query;
-    vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (this: pg.Client, ...args: unknown[]) {
-      const [query] = args;
-      sent.push(typeof query === "string" ? query : (query as { text: string }).text);
-      return Reflect.apply(original, this, args);
+    const wire = (pg as unknown as { Query: { prototype: { submit(connection: unknown): unknown } } }).Query.prototype;
+    const submit = wire.submit;
+    vi.spyOn(wire, "submit").mockImplementation(function (this: { text: string }, connection: unknown) {
+      sent.push(this.text);
+      return submit.call(this, connection);
     });
   });
   afterEach(() => {
@@ -196,6 +198,26 @@ describe("what the status check sends to the server", () => {
   // The user authority check is a unit on every request, with one query of its own.
   const lookup = unit("tenant_status");
   const userCheck = unit("user_authority");
+
+  it("control: a statement is recorded from a runtime pool's client that was used before the recording", async () => {
+    const pool = createRuntimePool({
+      settings: testDatabase().app,
+      logger: createLogger({ service: "api", level: "fatal" }),
+      expectedRole: "ledger_app",
+      max: 1,
+    });
+    try {
+      // Connected, verified and wrapped while nothing is recorded: the beforeEach spy is taken off for it.
+      vi.restoreAllMocks();
+      await pool.withClient((client) => client.query("SELECT 1"));
+      const wire = (pg as unknown as { Query: { prototype: { submit(connection: unknown): unknown } } }).Query.prototype;
+      const submit = vi.spyOn(wire, "submit");
+      await pool.withClient((client) => client.query("SELECT 'sent_on_a_used_client'"));
+      expect(submit).toHaveBeenCalledTimes(1);
+    } finally {
+      await pool.end();
+    }
+  });
 
   it("a miss is the status unit and the user unit, plus the role check on a new connection; a hit is the user unit", async () => {
     const { get } = await api(appUrl(), statusQuery, "60000");

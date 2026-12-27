@@ -3,8 +3,8 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createLogger } from "../logging/logger";
 import { buildRegistries } from "../registry/build-registries";
-import { tenantStatusPort, type TenantStatusPort } from "../registry/platform-ports";
-import { stubStatusPort } from "../testing/stub-tenant-module";
+import { tenantStatusPort, userAuthorityPort, type TenantStatusPort } from "../registry/platform-ports";
+import { stubStatusPort, stubUserAuthority } from "../testing/stub-tenant-module";
 import { bind } from "../registry/ports";
 import { createTestPools, type TestPools } from "../testing";
 import { createTenantStandingLookup, createTenantStatusLookup } from "./tenant-status-lookup";
@@ -27,7 +27,7 @@ const unused = async (): Promise<never> => {
 const lookupWith = (port: TenantStatusPort) =>
   createTenantStatusLookup(
     buildRegistries({
-      modules: [{ name: "tenant", providesPorts: [bind(tenantStatusPort, () => port)] }],
+      modules: [{ name: "tenant", providesPorts: [bind(tenantStatusPort, () => port), bind(userAuthorityPort, () => stubUserAuthority)] }],
       process: "api",
       pool: pools.app,
       logger,
@@ -77,7 +77,10 @@ describe("the API's lookup, status and version from one row", () => {
         modules: [
           {
             name: "tenant",
-            providesPorts: [bind(tenantStatusPort, () => ({ getStatus: unused, getStatusAndVersion }))],
+            providesPorts: [
+              bind(tenantStatusPort, () => ({ getStatus: unused, getStatusAndVersion })),
+              bind(userAuthorityPort, () => stubUserAuthority),
+            ],
           },
         ],
         process: "api",

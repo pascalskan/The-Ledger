@@ -265,6 +265,64 @@ function fakeRequest() {
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
+describe("the password_queue_full line", () => {
+  /** One thread, held: one turn at work and every waiting place taken. */
+  async function full() {
+    const { engine } = heldEngine();
+    const made = service({ engine });
+    await made.start();
+    vi.useFakeTimers();
+    const clients = Array.from({ length: 41 }, () => fakeRequest());
+    for (const client of clients) void made.passwords.withTurn(client.req, (turn) => turn.compare("p", "h")).catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    const refuse = () => caught(made.passwords.withTurn(undefined, async () => undefined));
+    const written = () => made.lines.map((l) => JSON.parse(l)).filter((l) => l.message === "password_queue_full");
+    return { ...made, clients, refuse, written };
+  }
+
+  it("is written when the queue refuses, with no request data", async () => {
+    const { refuse, written } = await full();
+    expect(written()).toEqual([]);
+    expect(await refuse()).toBeInstanceOf(ServiceBusyError);
+    expect(written()).toEqual([
+      expect.objectContaining({ level: "WARN", suppressed: 0 }),
+    ]);
+    expect(Object.keys(written()[0]).sort()).toEqual(["level", "message", "service", "suppressed", "timestamp"]);
+  });
+
+  it("is written when a wait ends", async () => {
+    const { written } = await full();
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(written()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(written()).toEqual([expect.objectContaining({ suppressed: 0 })]); // once, for forty waits that ended
+  });
+
+  it("is written at most once a minute, with the number held back since", async () => {
+    const { refuse, written, clients } = await full();
+    for (let i = 0; i < 3; i++) await refuse();
+    expect(written()).toHaveLength(1);
+    for (const client of clients.slice(1)) client.drop(); // the waiters leave, so no wait ends
+    await vi.advanceTimersByTimeAsync(60_000);
+    // the first turn has passed its ceiling by now: fill the queue again
+    const again = Array.from({ length: 41 }, () => refuse());
+    await vi.advanceTimersByTimeAsync(0);
+    await refuse();
+    expect(written()).toEqual([
+      expect.objectContaining({ suppressed: 0 }),
+      expect.objectContaining({ suppressed: 2 }),
+    ]);
+    void again;
+  });
+
+  it("is not written for a client that leaves the queue (G2-227)", async () => {
+    const { clients, written } = await full();
+    for (const client of clients.slice(1)) client.drop();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(written()).toEqual([]);
+  });
+});
+
 describe("the queue", () => {
   it("holds 40 waiters for one thread at 200 ms, refuses one more, and serves in order", async () => {
     const { engine, held } = heldEngine();

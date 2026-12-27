@@ -35,20 +35,60 @@ export const READ_TIMEOUT_MESSAGE = "Query read timeout";
  */
 const timedOut = new WeakMap<pg.PoolClient, Error>();
 
+type Query = (...args: unknown[]) => unknown;
+type Callback = (error: unknown, ...rest: unknown[]) => unknown;
+
+/** What the wrapper reads of a first argument that is not the statement's text. */
+interface Submitted {
+  submit?: unknown;
+  callback?: Callback;
+  emit?: (event: string, error: unknown) => unknown;
+}
+
+/** Clients whose `query` is already wrapped. */
+const wrappedClients = new WeakSet<pg.PoolClient>();
+
 /**
  * Closes the socket the moment a statement times out: whatever is queued behind it (a ROLLBACK, the
- * pre-COMMIT check) then fails at once instead of waiting out a timeout of its own.
+ * pre-COMMIT check) then fails at once instead of waiting out a timeout of its own. Installed once
+ * per client.
+ *
+ * Every form of `query` behaves as before. The method underneath is looked up at each call, not kept,
+ * so that what replaces `pg.Client.prototype.query` is still gone through. A submittable is returned
+ * as it came, and always given a callback: with `query_timeout`, pg calls the one it had when it is
+ * done, and throws out of the socket's handler (ending the process) if there was none.
  */
 function destroyOnReadTimeout(client: pg.PoolClient): void {
-  const original = client.query as unknown as (...args: unknown[]) => unknown;
-  (client as unknown as { query: (...args: unknown[]) => unknown }).query = function (this: unknown, ...args) {
-    const result = original.apply(client, args);
-    if (typeof (result as { then?: unknown } | null)?.then !== "function") return result;
-    return (result as Promise<unknown>).then(undefined, (error: unknown) => {
-      if (error instanceof Error && error.message === READ_TIMEOUT_MESSAGE) {
-        timedOut.set(client, error);
-        (client as unknown as { connection: { stream: { destroy(): void } } }).connection.stream.destroy();
-      }
+  if (wrappedClients.has(client)) return;
+  wrappedClients.add(client);
+  const own = Object.prototype.hasOwnProperty.call(client, "query") ? (client.query as unknown as Query) : undefined;
+  const noted = (error: unknown) => {
+    if (!(error instanceof Error) || error.message !== READ_TIMEOUT_MESSAGE) return;
+    timedOut.set(client, error);
+    (client as unknown as { connection: { stream: { destroy(): void } } }).connection.stream.destroy();
+  };
+  const watched = (callback: Callback): Callback =>
+    function (this: unknown, error, ...rest) {
+      noted(error);
+      return callback.call(this, error, ...rest);
+    };
+  (client as unknown as { query: Query }).query = (...args) => {
+    const first = args[0] as Submitted | null | undefined;
+    if (typeof first?.submit === "function") {
+      const trailing = typeof args[1] === "function" ? (args[1] as Callback) : undefined;
+      // Without one of its own, what a callback suppresses is put back: the 'error' event.
+      const given = first.callback ?? trailing ?? ((error: unknown) => void (error && first.emit?.("error", error)));
+      first.callback = watched(given);
+    } else if (typeof args[args.length - 1] === "function") {
+      args[args.length - 1] = watched(args[args.length - 1] as Callback);
+    } else if (typeof first?.callback === "function") {
+      args[0] = { ...first, callback: watched(first.callback) };
+    }
+    const send = own ?? (Object.getPrototypeOf(client) as { query: Query }).query;
+    const result = send.apply(client, args);
+    if (!(result instanceof Promise)) return result;
+    return result.then(undefined, (error: unknown) => {
+      noted(error);
       throw error;
     });
   };
@@ -434,7 +474,7 @@ export function createRuntimePool(options: CreateRuntimePoolOptions): DbPool {
       const watch = watchClient(client, logger, expectedRole);
       let refusal: Error | undefined;
       if (!verified.has(client)) {
-        destroyOnReadTimeout(client); // once: a client is verified only until it has passed
+        destroyOnReadTimeout(client);
         try {
           await verify(client);
           verified.add(client);

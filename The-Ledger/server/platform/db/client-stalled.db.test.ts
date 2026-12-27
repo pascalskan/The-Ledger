@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import net from "node:net";
 import { sql } from "drizzle-orm";
+import pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createSystemContext } from "../system";
 import { createLogger } from "../logging/logger";
@@ -119,6 +120,117 @@ describe("a server that stops answering", () => {
       }),
     ).rejects.toThrow();
     expect(await again()).toEqual({ one: 1 });
+  });
+});
+
+describe("a pooled client's query, behind the wrapper", () => {
+  const text = "SELECT $1::int + 1 AS n";
+  type Raw = { query(...args: unknown[]): unknown };
+  const through = <T>(work: (client: Raw) => Promise<T>) => open().withClient((client) => work(client as unknown as Raw));
+  const called = (client: Raw, ...args: unknown[]) =>
+    new Promise((resolve, reject) => {
+      const returned = client.query(...args, (error: Error | null, result: { rows: unknown[] }) =>
+        error ? reject(error) : resolve(result.rows),
+      );
+      expect(returned).toBeUndefined();
+    });
+
+  it("promise form: text and values, and a config object with its own row mode", async () => {
+    await through(async (client) => {
+      expect(await client.query(text, [1])).toMatchObject({ rows: [{ n: 2 }] });
+      expect(await client.query({ text, values: [2], rowMode: "array" })).toMatchObject({ rows: [[3]] });
+      expect(await client.query({ text, rowMode: "array" }, [3])).toMatchObject({ rows: [[4]] });
+      await expect(client.query("SELECT nothing_here")).rejects.toMatchObject({ code: "42703" });
+    });
+  });
+
+  it("callback form: after the text, after the values, and inside the config object", async () => {
+    await through(async (client) => {
+      expect(await called(client, "SELECT 1 AS n")).toEqual([{ n: 1 }]);
+      expect(await called(client, text, [1])).toEqual([{ n: 2 }]);
+      await expect(called(client, "SELECT nothing_here")).rejects.toMatchObject({ code: "42703" });
+      const rows = await new Promise((resolve) => {
+        client.query({ text: "SELECT 5 AS n", callback: (_error: unknown, result: { rows: unknown[] }) => resolve(result.rows) });
+      });
+      expect(rows).toEqual([{ n: 5 }]);
+    });
+  });
+
+  it("a submittable is returned as it came, and runs", async () => {
+    await through(async (client) => {
+      const query = new pg.Query("SELECT 7 AS n");
+      const rows: unknown[] = [];
+      query.on("row", (row) => rows.push(row));
+      const done = new Promise((resolve, reject) => query.on("end", resolve).on("error", reject));
+      expect(client.query(query)).toBe(query);
+      await done;
+      expect(rows).toEqual([{ n: 7 }]);
+    });
+  });
+
+  it("a submittable that fails still says so by its 'error' event, and one with a callback by that", async () => {
+    await through(async (client) => {
+      const silent = new pg.Query("SELECT nothing_here");
+      const failed = new Promise((resolve) => silent.on("error", resolve));
+      client.query(silent);
+      expect(await failed).toMatchObject({ code: "42703" });
+      const rows = await new Promise((resolve) => {
+        client.query(new pg.Query("SELECT 8 AS n"), (_error: unknown, result: { rows: unknown[] }) => resolve(result.rows));
+      });
+      expect(rows).toEqual([{ n: 8 }]);
+    });
+  });
+
+  it("a submittable that times out reports it once and costs the client its place", async () => {
+    proxy.stallAt("stall_marker");
+    const errors: unknown[] = [];
+    await through(async (client) => {
+      const query = new pg.Query("SELECT 'stall_marker'");
+      await new Promise<void>((resolve) => {
+        query.on("error", (error) => {
+          errors.push(error);
+          resolve();
+        });
+        client.query(query);
+      });
+    });
+    expect(errors.map((error) => (error as Error).message)).toEqual([READ_TIMEOUT_MESSAGE]);
+    expect(await again()).toEqual({ one: 1 });
+    expect(proxy.links).toHaveLength(2);
+  });
+
+  it("Drizzle's use, through a unit: execute and a query builder", async () => {
+    const runner = createUnitOfWorkRunner({ pool: open() });
+    const [executed, selected] = await runner.run("probe", createSystemContext(randomUUID(), "probe"), async (uow) => [
+      (await uow.tx.execute(sql`SELECT ${"a"}::text AS v`)).rows,
+      await uow.tx.select({ v: sql<string>`'b'` }).from(sql`(SELECT 1) AS one`),
+    ]);
+    expect(executed).toEqual([{ v: "a" }]);
+    expect(selected).toEqual([{ v: "b" }]);
+  });
+
+  it("is installed once: the same client has the same query on every checkout", async () => {
+    open();
+    const seen = () => pool.withClient(async (client) => ({ client, query: client.query }));
+    const [first, second] = [await seen(), await seen()];
+    expect(second.client).toBe(first.client);
+    expect(second.query).toBe(first.query);
+    expect(Object.prototype.hasOwnProperty.call(first.client, "query")).toBe(true);
+  });
+
+  it("still goes through what replaces pg.Client.prototype.query after the client was first used", async () => {
+    open();
+    await again();
+    const spy = vi.spyOn(pg.Client.prototype, "query");
+    expect(await again()).toEqual({ one: 1 });
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it("a callback-form statement that times out also costs the client its place", async () => {
+    proxy.stallAt("stall_marker");
+    await expect(through((client) => called(client, "SELECT 'stall_marker'"))).rejects.toThrow(READ_TIMEOUT_MESSAGE);
+    expect(await again()).toEqual({ one: 1 });
+    expect(proxy.links).toHaveLength(2);
   });
 });
 
