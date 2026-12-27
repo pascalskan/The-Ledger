@@ -12,7 +12,7 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 | 0 Infrastructure | Built, gated on the laptop and on Replit | `docs/handoffs/backend-phase-0-handoff-2026-12-12.md` |
 | 1 Tenant (companies) | Built, gated on the laptop and on Replit | `docs/handoffs/backend-phase-1-handoff-2026-12-25.md` |
 | 2 Identity (sign-in) | Built, gated on the laptop and on Replit. Nobody can sign in until an e-mail service is chosen | `docs/handoffs/backend-phase-2-handoff-2026-12-27.md` |
-| 3 Operational (clients, sites, jobs, shifts) | **In progress.** Plan approved December 27, 2026 with changes (D-25 to D-31), which are being written into the specification. Code the changes do not touch has started | `docs/backend/phases/PHASE-3-operational.md` |
+| 3 Operational (clients, sites, jobs, shifts) | **In progress.** Plan approved December 27, 2026 with changes (D-25 to D-31), now in the specification. Parts 3.1 and 3.2 (clients, sites, workers, jobs) are merged; 3.3 (shifts, late hours) and 3.4 (milestones, deliverables) are built and reviewed, and being tested | `docs/backend/phases/PHASE-3-operational.md` |
 | 4, 4a, 5 | Draft specifications, checked against the built Phase 2 on December 27, 2026. One review round on their changes for D-18 to D-21 is still owed before each is approved. Owner questions open in each §12. Nothing built | `docs/backend/phases/` |
 | 6 to 9, Track F | Not started | `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md` |
 
