@@ -1,0 +1,216 @@
+import { and, asc, eq, gte, inArray, isNull, lte, notInArray, sql, type SQL } from "drizzle-orm";
+import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
+import type { AssignmentId, AssignmentRecord } from "../domain/assignment";
+import type { AssignmentRepository } from "../domain/assignment-repositories";
+import { addDays, JOB_RANGE_MAX_DAYS, lastDay, type CalendarDate } from "../domain/calendar-date";
+import { CONFLICT_STATUSES } from "../domain/conflicts";
+import type { UserId } from "../domain/ids";
+import type { JobStatus } from "../domain/job";
+import type { JobId } from "../domain/job-ids";
+import { assignmentsIn } from "./job-scoped";
+import { jobAssignments, jobs, sites } from "./schema";
+import { anyOf, onlyRow } from "./scoped";
+
+// T3-9. The insert is a SQL template because the grants are column by column.
+
+/** Every read joins the job: a worker's scope asks its status. */
+const assignments = (uow: UnitOfWork) =>
+  uow.tx
+    .select({
+      assignmentId: jobAssignments.assignmentId,
+      jobId: jobAssignments.jobId,
+      workerId: jobAssignments.workerId,
+      assignedBy: jobAssignments.assignedBy,
+      assignedAt: jobAssignments.assignedAt,
+      removedAt: jobAssignments.removedAt,
+      removedBy: jobAssignments.removedBy,
+    })
+    .from(jobAssignments)
+    .innerJoin(jobs, and(eq(jobs.companyId, jobAssignments.companyId), eq(jobs.jobId, jobAssignments.jobId)));
+
+function toAssignment(row: Awaited<ReturnType<typeof assignments>>[number]): AssignmentRecord {
+  return {
+    ...row,
+    assignmentId: row.assignmentId as AssignmentId,
+    jobId: row.jobId as JobId,
+    workerId: row.workerId as UserId,
+    assignedBy: row.assignedBy as UserId,
+    removedBy: row.removedBy as UserId | null,
+  };
+}
+
+const current: SQL = isNull(jobAssignments.removedAt);
+const ofPair = (jobId: JobId, workerId: UserId): SQL | undefined =>
+  and(eq(jobAssignments.jobId, jobId), eq(jobAssignments.workerId, workerId));
+
+export const assignmentRepository: AssignmentRepository<UnitOfWork> = {
+  async insertAssignment(uow, assignment) {
+    const row = tenantValues(jobAssignments, uow.context, {
+      jobId: assignment.jobId,
+      workerId: assignment.workerId,
+      assignedBy: assignment.assignedBy,
+    });
+    const result = await uow.tx.execute(
+      sql`INSERT INTO ${jobAssignments} (company_id, assignment_id, job_id, worker_id, assigned_by)
+          VALUES (${row.companyId}, gen_random_uuid(), ${row.jobId}, ${row.workerId}, ${row.assignedBy})
+          RETURNING assignment_id`,
+    );
+    return result.rows[0]!.assignment_id as AssignmentId;
+  },
+
+  async lockAssignment(uow, assignmentId) {
+    await uow.tx
+      .select({ assignmentId: jobAssignments.assignmentId })
+      .from(jobAssignments)
+      .where(tenantWhere(jobAssignments, uow.context, eq(jobAssignments.assignmentId, assignmentId)))
+      .for("no key update");
+  },
+
+  async findAssignment(uow, scope, assignmentId) {
+    const [row] = await assignments(uow).where(
+      tenantWhere(
+        jobAssignments,
+        uow.context,
+        assignmentsIn(uow, scope),
+        eq(jobAssignments.assignmentId, assignmentId),
+      ),
+    );
+    return row === undefined ? null : toAssignment(row);
+  },
+
+  async findCurrentAssignment(uow, scope, jobId, workerId) {
+    const [row] = await assignments(uow).where(
+      tenantWhere(jobAssignments, uow.context, assignmentsIn(uow, scope), ofPair(jobId, workerId), current),
+    );
+    return row === undefined ? null : toAssignment(row);
+  },
+
+  async listAssignments(uow, scope, jobId, after, limit) {
+    const rows = await assignments(uow)
+      .where(
+        tenantWhere(
+          jobAssignments,
+          uow.context,
+          assignmentsIn(uow, scope),
+          eq(jobAssignments.jobId, jobId),
+          after === null
+            ? undefined
+            : sql`(${jobAssignments.workerId}, ${jobAssignments.assignmentId}) > (${after.workerId}::uuid, ${after.assignmentId}::uuid)`,
+        ),
+      )
+      .orderBy(asc(jobAssignments.workerId), asc(jobAssignments.assignmentId))
+      .limit(limit);
+    return rows.map(toAssignment);
+  },
+
+  async listCrews(uow, scope, jobIds) {
+    if (jobIds.length === 0) return [];
+    const rows = await assignments(uow)
+      .where(
+        tenantWhere(
+          jobAssignments,
+          uow.context,
+          assignmentsIn(uow, scope),
+          anyOf(jobAssignments.jobId, jobIds),
+          current,
+        ),
+      )
+      .orderBy(asc(jobAssignments.jobId), asc(jobAssignments.workerId));
+    return rows.map(toAssignment);
+  },
+
+  async listHoldings(uow, scope, workerIds, dates) {
+    if (workerIds.length === 0) return [];
+    const rows = await uow.tx
+      .select({
+        workerId: jobAssignments.workerId,
+        jobId: jobAssignments.jobId,
+        status: jobs.status,
+        start: jobs.scheduledDate,
+        end: jobs.scheduledEndDate,
+        title: jobs.title,
+        siteName: sites.name,
+        assignedPmId: jobs.assignedPmId,
+      })
+      .from(jobAssignments)
+      .innerJoin(jobs, and(eq(jobs.companyId, jobAssignments.companyId), eq(jobs.jobId, jobAssignments.jobId)))
+      .innerJoin(sites, and(eq(sites.companyId, jobs.companyId), eq(sites.siteId, jobs.siteId)))
+      .where(
+        tenantWhere(
+          jobAssignments,
+          uow.context,
+          assignmentsIn(uow, scope),
+          anyOf(jobAssignments.workerId, workerIds),
+          current,
+          inArray(jobs.status, [...CONFLICT_STATUSES]),
+          // No job is longer than 1,096 days, which bounds the start from below.
+          gte(jobs.scheduledDate, addDays(dates.start, -(JOB_RANGE_MAX_DAYS - 1))),
+          lte(jobs.scheduledDate, lastDay(dates)),
+          sql`coalesce(${jobs.scheduledEndDate}, ${jobs.scheduledDate}) >= ${dates.start}::date`,
+        ),
+      )
+      .orderBy(asc(jobAssignments.workerId), asc(jobs.scheduledDate), asc(jobs.jobId));
+    return rows.map(({ start, end, ...row }) => ({
+      ...row,
+      workerId: row.workerId as UserId,
+      jobId: row.jobId as JobId,
+      status: row.status as JobStatus,
+      assignedPmId: row.assignedPmId as UserId,
+      dates: { start: start as CalendarDate, end: end as CalendarDate | null },
+      removedAt: null,
+    }));
+  },
+
+  async removeAssignment(uow, scope, assignmentId, removedBy) {
+    // An update cannot join: only a CEO or a PM removes, whose scope needs no job.
+    if (scope.role === "worker") throw new Error("A worker removes no assignment");
+    onlyRow(
+      await uow.tx
+        .update(jobAssignments)
+        .set({ removedAt: sql`clock_timestamp()`, removedBy, updatedAt: sql`clock_timestamp()` })
+        .where(
+          tenantWhere(
+            jobAssignments,
+            uow.context,
+            assignmentsIn(uow, scope),
+            eq(jobAssignments.assignmentId, assignmentId),
+            current,
+          ),
+        )
+        .returning({ assignmentId: jobAssignments.assignmentId }),
+    );
+  },
+
+  async listOpenAssignments(uow, scope, workerId, limit) {
+    const rows = await assignments(uow)
+      .where(
+        tenantWhere(
+          jobAssignments,
+          uow.context,
+          assignmentsIn(uow, scope),
+          eq(jobAssignments.workerId, workerId),
+          current,
+          notInArray(jobs.status, ["closed", "cancelled"]),
+        ),
+      )
+      .orderBy(asc(jobs.scheduledDate), asc(jobs.jobId))
+      .limit(limit);
+    return rows.map(toAssignment);
+  },
+
+  async wasEverAssigned(uow, scope, jobId, workerId) {
+    const rows = await assignments(uow)
+      .where(tenantWhere(jobAssignments, uow.context, assignmentsIn(uow, scope), ofPair(jobId, workerId)))
+      .limit(1);
+    return rows.length === 1;
+  },
+
+  async findLastRemoval(uow, scope, jobId, workerId) {
+    // The current one, if any, sorts first and has no removal.
+    const [row] = await assignments(uow)
+      .where(tenantWhere(jobAssignments, uow.context, assignmentsIn(uow, scope), ofPair(jobId, workerId)))
+      .orderBy(sql`${jobAssignments.removedAt} DESC NULLS FIRST`)
+      .limit(1);
+    return row?.removedAt ?? null;
+  },
+};

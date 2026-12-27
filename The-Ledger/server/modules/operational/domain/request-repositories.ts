@@ -21,6 +21,10 @@ export interface RequestPosition {
 }
 
 export interface CancellationRequestRepository<Unit> {
+  /**
+   * False when a row has this id, or the requester already has one pending for the job: read by id
+   * again to tell which (§4.11).
+   */
   insertRequest(unit: Unit, request: NewCancellationRequest): Promise<boolean>;
   lockRequest(unit: Unit, requestId: RequestId): Promise<void>;
   findRequest(unit: Unit, scope: Scope, requestId: RequestId): Promise<CancellationRequestRecord | null>;

@@ -1,0 +1,225 @@
+import { asc, desc, eq, gte, sql } from "drizzle-orm";
+import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
+import type { UserId } from "../domain/ids";
+import type { JobId } from "../domain/job-ids";
+import type { JobRateRepository } from "../domain/job-rate-repository";
+import { Rate, RATE_CURRENCY } from "../domain/rate";
+import { BASE_RATE_WORKERS_MAX } from "../domain/rate-repository";
+import type { RateRequestKind, RateRequestRecord, RequestId, RequestStatus } from "../domain/requests";
+import { requestsIn } from "./job-scoped";
+import { jobWorkerRates, rateRequests } from "./schema";
+import { anyOf, onlyRow } from "./scoped";
+
+// The special rates and rate requests (§4.4): only `dependencies.ts` may import this file. Part of
+// `rate-repository.ts` once part 3.1 is merged.
+
+const columns = {
+  requestId: rateRequests.requestId,
+  kind: rateRequests.kind,
+  jobId: rateRequests.jobId,
+  workerId: rateRequests.workerId,
+  amount: rateRequests.amount,
+  currency: rateRequests.currency,
+  note: rateRequests.note,
+  requestedBy: rateRequests.requestedBy,
+  requestedAt: rateRequests.requestedAt,
+  position: sql<string>`to_char(${rateRequests.requestedAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+  status: rateRequests.status,
+  decidedBy: rateRequests.decidedBy,
+  decidedAt: rateRequests.decidedAt,
+  decisionNote: rateRequests.decisionNote,
+  rateId: rateRequests.rateId,
+  jobRateId: rateRequests.jobRateId,
+};
+
+const requests = (uow: UnitOfWork) => uow.tx.select(columns).from(rateRequests);
+
+function toRequest(row: Awaited<ReturnType<typeof requests>>[number]): RateRequestRecord {
+  return {
+    ...row,
+    requestId: row.requestId as RequestId,
+    kind: row.kind as RateRequestKind,
+    jobId: row.jobId as JobId,
+    workerId: row.workerId as UserId,
+    amount: new Rate(row.amount),
+    requestedBy: row.requestedBy as UserId,
+    status: row.status as RequestStatus,
+    decidedBy: row.decidedBy as UserId | null,
+  };
+}
+
+export const jobRateRepository: JobRateRepository<UnitOfWork> = {
+  async insertSpecialRate(uow, { jobId, workerId, rate, setBy }) {
+    const row = tenantValues(jobWorkerRates, uow.context, {
+      jobId,
+      workerId,
+      rate: rate?.value ?? null,
+      rateCurrency: RATE_CURRENCY,
+      setBy,
+    });
+    const result = await uow.tx.execute(
+      sql`INSERT INTO ${jobWorkerRates} (company_id, job_rate_id, job_id, worker_id, rate, rate_currency, set_by)
+          VALUES (${row.companyId}, gen_random_uuid(), ${row.jobId}, ${row.workerId}, ${row.rate},
+                  ${row.rateCurrency}, ${row.setBy})
+          RETURNING job_rate_id`,
+    );
+    return result.rows[0]!.job_rate_id as string;
+  },
+
+  async listSpecialRates(uow, jobId, workerIds) {
+    if (workerIds.length > BASE_RATE_WORKERS_MAX) {
+      throw new Error(`listSpecialRates takes at most ${BASE_RATE_WORKERS_MAX} workers`);
+    }
+    if (workerIds.length === 0) return [];
+    const rows = await uow.tx
+      .select({
+        jobRateId: jobWorkerRates.jobRateId,
+        jobId: jobWorkerRates.jobId,
+        workerId: jobWorkerRates.workerId,
+        rate: jobWorkerRates.rate,
+        currency: jobWorkerRates.rateCurrency,
+        setBy: jobWorkerRates.setBy,
+        // Whole microseconds, worked out as numeric (exact): a Date would drop the last three digits.
+        setAtMicros: sql<string>`(extract(epoch FROM ${jobWorkerRates.setAt}) * 1000000)::bigint::text`,
+        seq: jobWorkerRates.seq,
+      })
+      .from(jobWorkerRates)
+      .where(
+        tenantWhere(
+          jobWorkerRates,
+          uow.context,
+          eq(jobWorkerRates.jobId, jobId),
+          anyOf(jobWorkerRates.workerId, workerIds),
+        ),
+      )
+      .orderBy(asc(jobWorkerRates.workerId), asc(jobWorkerRates.setAt), asc(jobWorkerRates.seq));
+    return rows.map((row) => ({
+      ...row,
+      jobId: row.jobId as JobId,
+      workerId: row.workerId as UserId,
+      setBy: row.setBy as UserId,
+      rate: row.rate === null ? null : new Rate(row.rate),
+      setAtMicros: BigInt(row.setAtMicros),
+    }));
+  },
+
+  async insertRateRequest(uow, request) {
+    const row = tenantValues(rateRequests, uow.context, {
+      requestId: request.requestId,
+      kind: request.kind,
+      jobId: request.jobId,
+      workerId: request.workerId,
+      amount: request.amount.value,
+      currency: RATE_CURRENCY,
+      note: request.note?.value ?? null,
+      requestedBy: request.requestedBy,
+    });
+    const result = await uow.tx.execute(
+      sql`INSERT INTO ${rateRequests}
+            (company_id, request_id, kind, job_id, worker_id, amount, currency, note, requested_by)
+          VALUES (${row.companyId}, ${row.requestId}, ${row.kind}, ${row.jobId}, ${row.workerId},
+                  ${row.amount}, ${row.currency}, ${row.note}, ${row.requestedBy})
+          ON CONFLICT DO NOTHING RETURNING request_id`,
+    );
+    return result.rows.length === 1;
+  },
+
+  async lockRateRequest(uow, requestId) {
+    await uow.tx
+      .select({ requestId: rateRequests.requestId })
+      .from(rateRequests)
+      .where(tenantWhere(rateRequests, uow.context, eq(rateRequests.requestId, requestId)))
+      .for("no key update");
+  },
+
+  async findRateRequest(uow, scope, requestId) {
+    const [row] = await requests(uow).where(
+      tenantWhere(
+        rateRequests,
+        uow.context,
+        requestsIn(uow, scope, rateRequests.requestedBy),
+        eq(rateRequests.requestId, requestId),
+      ),
+    );
+    return row === undefined ? null : toRequest(row);
+  },
+
+  async listRateRequests(uow, scope, { status }, after, limit) {
+    const rows = await requests(uow)
+      .where(
+        tenantWhere(
+          rateRequests,
+          uow.context,
+          requestsIn(uow, scope, rateRequests.requestedBy),
+          status === undefined ? undefined : eq(rateRequests.status, status),
+          after === null
+            ? undefined
+            : sql`(${rateRequests.requestedAt}, ${rateRequests.requestId}) < (${after.requestedAt}::timestamptz, ${after.requestId}::uuid)`,
+        ),
+      )
+      .orderBy(desc(rateRequests.requestedAt), desc(rateRequests.requestId))
+      .limit(limit);
+    return rows.map(toRequest);
+  },
+
+  async hasPendingRateRequest(uow, scope, requestedBy, { kind, jobId, workerId }) {
+    const rows = await uow.tx
+      .select({ requestId: rateRequests.requestId })
+      .from(rateRequests)
+      .where(
+        tenantWhere(
+          rateRequests,
+          uow.context,
+          requestsIn(uow, scope, rateRequests.requestedBy),
+          eq(rateRequests.requestedBy, requestedBy),
+          eq(rateRequests.kind, kind),
+          eq(rateRequests.workerId, workerId),
+          kind === "special" ? eq(rateRequests.jobId, jobId) : undefined,
+          eq(rateRequests.status, "pending"),
+        ),
+      )
+      .limit(1);
+    return rows.length === 1;
+  },
+
+  async listRateRequestTimes(uow, scope, requestedBy, since) {
+    const rows = await uow.tx
+      .select({ requestedAt: rateRequests.requestedAt })
+      .from(rateRequests)
+      .where(
+        tenantWhere(
+          rateRequests,
+          uow.context,
+          requestsIn(uow, scope, rateRequests.requestedBy),
+          eq(rateRequests.requestedBy, requestedBy),
+          gte(rateRequests.requestedAt, since),
+        ),
+      );
+    return rows.map((row) => row.requestedAt);
+  },
+
+  async decideRateRequest(uow, scope, requestId, { status, decidedBy, note, rateId, jobRateId }) {
+    onlyRow(
+      await uow.tx
+        .update(rateRequests)
+        .set({
+          status,
+          decidedBy,
+          decidedAt: sql`clock_timestamp()`,
+          decisionNote: note?.value ?? null,
+          rateId,
+          jobRateId,
+          updatedAt: sql`clock_timestamp()`,
+        })
+        .where(
+          tenantWhere(
+            rateRequests,
+            uow.context,
+            requestsIn(uow, scope, rateRequests.requestedBy),
+            eq(rateRequests.requestId, requestId),
+          ),
+        )
+        .returning({ requestId: rateRequests.requestId }),
+    );
+  },
+};
