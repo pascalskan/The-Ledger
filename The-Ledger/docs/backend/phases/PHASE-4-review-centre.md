@@ -791,7 +791,7 @@ Rejection takes the locks of steps 1 to 3, then checks as UC4-09 orders: scope; 
 - **One unit.** Any failure, the effects port's included, rolls back the whole acceptance: no timesheet, record, audit entry or event, and Operational's decision with them. Operational catches nothing this call throws.
 - **Overlaps (D-23).** The overlap rule above applies as written. Without the names, the call throws `409 OVERLAP_NOT_CONFIRMED` with `details.records`; Operational passes it to the CEO, who sends accept again with `confirmedOverlaps` (at most 200; a wrong name is `400`). So nobody accepts an overlap without having seen it, and Operational needs no new dependency.
 - **What Operational passes** is the ordinary shift record, without `overrideRemovedBy`. It creates the shift row first (the composite key of §3.2) and takes job `S` before worker rows. No path that holds `lockWorkerTime` waits for an Operational row, so there is no cycle.
-- **Who holds what.** Operational's router gets `shiftEnded`. This module's **implementation** of it gets `platform.userAuthority` and `review_centre.approvalEffects`, declared as its `uses` (§4.17); its routers get their own as before. The approval use case is built in both places by one factory, with its ports as arguments. No module variable carries a port from one to the other.
+- **Who holds what.** Operational's router gets `shiftEnded`. This module's **implementation** of it gets `platform.userAuthority` and `review_centre.approvalEffects`, declared as its `uses` (§4.17); its routers get their own as before. The **timesheet** approval is built in both places by one factory, taking only `userAuthority` and `approvalEffects`; the usage catalogue is an argument of report approval alone, built for the routers. No module variable carries a port from one to the other.
 - **Nothing reopens.** The job stays `closed` or `cancelled`. The submission limits do not apply (Phase 3 counts the held record). It is never pending, so it is not in the queue and blocks nothing (invariant 29). It is `approved`, so no resubmission corrects it; Phase 5's corrections apply.
 - **With `lateAcceptance: null` on a `closed` or `cancelled` job** the call is a fault (own): late hours never make a pending row.
 - **Only hours.** A report for that shift is still `422 JOB_NOT_OPEN`, as are costs, issues and corrections (invariants 28, 30).
@@ -1020,21 +1020,24 @@ Archiving stops the person signing in and nothing else. Here:
 
 ### 4.17 Platform amendment: a port implementation may use ports
 
-The built platform refuses `deps.ports.get` while implementations are created and after start-up (Phase 0 §4.8 wiring step 2, §4.9). A late acceptance needs the `shiftEnded` implementation to call `lockAndConfirm` and `approvalEffects`. This **amends Phase 0 §4.8 and §4.9** (own; the PM's ruling). Job P2, before M3c.
+The built platform refuses `deps.ports.get` while implementations are created and after start-up (Phase 0 §4.8 wiring step 2, §4.9). A late acceptance needs the `shiftEnded` implementation to call `lockAndConfirm` and `approvalEffects`. This **amends Phase 0** (own; the PM's ruling): §4.8's wiring steps 2 to 4, §4.9, and the line of PS-16 that the worker cannot obtain a `humanOnly` port at all (an implementation there may now hold one that nothing can call). Job P2, before M3c.
 
 `bind(token, create, { uses?: PortToken[] })`.
 
 | Rule | |
 |---|---|
-| In `create(deps)` | `deps.ports.get` and `find` answer for a token in this binding's `uses` with a forwarding handle; any other token is refused as today. Each binding gets its own `deps.ports`; the module's router and subscriber factories keep theirs |
+| In `create(deps)` | `deps.ports.get` and `find` answer for a token in this binding's `uses` with a forwarding handle; any other token is refused as today, and every token once `create` has returned, so nothing resolves lazily. Each binding gets its own `deps.ports`; the module's router and subscriber factories keep theirs |
 | Declared twice | A token in `uses` must also be in the module's `requiresPorts` or `optionalPorts`, else start-up refuses. `find` gives `undefined` where nothing provides it |
 | The handle | Works only once start-up has finished; before that it throws. Each call goes through the target's own wrapper (`wrapPortImplementation`, and for `userAuthority` its guard): human check, roles, adoption of the unit for the implementing module. It returns the target's own promise |
 | Cycles | Start-up refuses a cycle in the graph of `uses`, a port using itself included, and names the ports. A missing required port is refused as today |
 | Order | Implementations are created targets first, which the absence of cycles allows. So a handle's methods are known when it is made, and no `Proxy` is needed |
-| Worker | As today for subscribers. Implementations are created there too, so a binding whose **own** token is `humanOnly` may use a `humanOnly` one: nothing in the worker can call it. Any other binding asking for one is refused at start-up |
+| Human-only ports | A binding whose own token is not `humanOnly` may not use a `humanOnly` one: refused at start-up in **both** processes |
+| Worker | As today for subscribers. Implementations are created there too, so a `humanOnly` binding may use a `humanOnly` port: nothing in the worker can call it |
 | Script runtime | Unchanged: it creates no implementation |
 
-**Tests of the job** (`build-registries.test.ts`, `ports.db.test.ts`): a handle called inside `create` is refused; an undeclared token, a token in `uses` but in neither list, and a two-port and a self cycle are refused at start-up by name; a chain of three probe ports in one unit writes audit entries checked against each implementing module's catalogue, with the actor unchanged; an error in the deepest rolls back everything; a human refusal there poisons the unit even when the middle one catches it; both process kinds start.
+**Tests of the job** (`build-registries.test.ts`, `ports.db.test.ts`): a handle called inside `create` is refused; an undeclared token, a token in `uses` but in neither list, and a non-`humanOnly` binding using a `humanOnly` port (in the API and the worker), a two-port and a self cycle are refused at start-up by name; a chain of three probe ports in one unit writes audit entries checked against each implementing module's catalogue, with the actor unchanged; an error in the deepest rolls back everything; a human refusal there poisons the unit even when the middle one catches it; both process kinds start.
+
+---
 
 ## 5. USE CASES
 
@@ -1562,6 +1565,7 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | Test or list | Pins | Who changes it, when |
 |---|---|---|
 | `server/platform/registry/build-registries.test.ts` (about line 126) | The keys of `ModuleDeps` | P: add `fileStorage` |
+| G0-41(f) and (p): a `create` calling `ports.get`; the worker and a `humanOnly` token | The old refusals | Both stay green: an undeclared token and a subscriber are still refused. P2 confirms; it may not change `server/tests/**` |
 | `server/platform/index.test.ts` | The platform's exports, types included | P: the `FileStorage` types |
 | `server/platform/db/migrate.db.test.ts` | Every schema is declared in `drizzle.config.ts` | P declares `review` before M1's first migration |
 | Phase 3 gate harness and G3-95 | Apps built with `operationalModule` or one fake; the production module provides `identity.archivedWork` and no other port | **T0, before M1:** every Phase 3 app passes both fakes; G3-95 asserts only the factory with fakes; any row that expects the placeholder's behaviour passes a fake that behaves so. Green before and after |
