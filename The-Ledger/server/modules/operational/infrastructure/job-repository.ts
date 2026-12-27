@@ -1,10 +1,10 @@
-import { and, asc, eq, gte, inArray, lt, lte, notInArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lt, lte, sql, type SQL } from "drizzle-orm";
 import { union } from "drizzle-orm/pg-core";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { Scope } from "../domain/access-policy";
 import type { CalendarDate } from "../domain/calendar-date";
 import type { ClientId, SiteId, UserId } from "../domain/ids";
-import type { JobStatus } from "../domain/job";
+import { isOpenJob, JOB_STATUSES, type JobStatus } from "../domain/job";
 import type { JobId } from "../domain/job-ids";
 import type { JobViewRecord } from "../domain/job-records";
 import type { JobRepository, JobStatusChange } from "../domain/job-repositories";
@@ -16,8 +16,8 @@ import { anyOf, onlyRow } from "./scoped";
 
 // T3-8. The insert is a SQL template because the grants are column by column.
 
-const FINAL_STATUSES: JobStatus[] = ["closed", "cancelled"];
-const notFinal = (): SQL => notInArray(jobs.status, FINAL_STATUSES);
+// Named one by one, not as "not closed": only so can the status index leave the history out.
+const notFinal = (): SQL => inArray(jobs.status, JOB_STATUSES.filter(isOpenJob));
 /** A job's last day. */
 const lastDayOfJob = sql`coalesce(${jobs.scheduledEndDate}, ${jobs.scheduledDate})`;
 
@@ -177,7 +177,7 @@ export const jobRepository: JobRepository<UnitOfWork> = {
             uow.context,
             jobsIn(uow, scope),
             assignedPmId === undefined ? undefined : eq(jobs.assignedPmId, assignedPmId),
-            workerId === undefined ? undefined : heldBy(uow, workerId),
+            workerId === undefined ? undefined : heldBy(workerId),
             ...conditions,
           ),
         );
@@ -194,7 +194,8 @@ export const jobRepository: JobRepository<UnitOfWork> = {
         tenantWhere(
           jobs,
           uow.context,
-          inArray(jobs.jobId, bounds.withOverdue ? union(inWindow, overdue()) : inWindow),
+          // An array, so that the jobs are read by their key: as `IN`, the whole table is scanned.
+          sql`${jobs.jobId} = ANY(ARRAY(${bounds.withOverdue ? union(inWindow, overdue()) : inWindow}))`,
           afterJob(after),
         ),
       )

@@ -1,4 +1,4 @@
-import { and, eq, exists, inArray, isNull, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { UnitOfWork } from "../../../platform";
 import type { Scope } from "../domain/access-policy";
@@ -10,27 +10,25 @@ import { accountsIn } from "./scoped";
 // instead of it. A CEO and every PM see every job (D-25), as they see the accounts; a worker sees
 // the `scheduled`, `active` and `pending_closure` jobs they hold a current assignment on.
 
-/** Whether the job of the outer row, `jobs`, is held now by this worker. */
-export const heldBy = (uow: UnitOfWork, workerId: string): SQL =>
-  exists(
-    uow.tx
-      .select({ one: sql`1` })
-      .from(jobAssignments)
-      .where(
-        and(
-          eq(jobAssignments.companyId, jobs.companyId),
-          eq(jobAssignments.jobId, jobs.jobId),
-          eq(jobAssignments.workerId, workerId),
-          isNull(jobAssignments.removedAt),
-        ),
-      ),
-  );
+/**
+ * Whether the job of the outer row, `jobs`, is held now by this worker. `OFFSET 0` keeps it a probe of
+ * `(company_id, job_id, worker_id)` for each job looked at: as a join, the planner reads every current
+ * assignment of the worker, which closed jobs keep for good.
+ */
+export const heldBy = (workerId: string): SQL =>
+  sql`EXISTS (SELECT 1 FROM ${jobAssignments}
+       WHERE ${and(
+         eq(jobAssignments.companyId, jobs.companyId),
+         eq(jobAssignments.jobId, jobs.jobId),
+         eq(jobAssignments.workerId, workerId),
+         isNull(jobAssignments.removedAt),
+       )} OFFSET 0)`;
 
 export function jobsIn(uow: UnitOfWork, scope: Scope): SQL | undefined {
   // Also the check that the scope is of the unit's company.
   const accounts = accountsIn(uow, scope);
   if (scope.role !== "worker" || scope.userId === null) return accounts;
-  return and(inArray(jobs.status, [...SCHEDULE_STATUSES]), heldBy(uow, scope.userId));
+  return and(inArray(jobs.status, [...SCHEDULE_STATUSES]), heldBy(scope.userId));
 }
 
 /**

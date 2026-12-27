@@ -299,7 +299,12 @@ describe("assignments", () => {
       expect(await assignments.wasEverAssigned(uow, w.ceoScope, jobId, w.worker)).toBe(true);
       expect(await assignments.wasEverAssigned(uow, w.ceoScope, jobId, w.ceo)).toBe(false);
       expect((await assignments.listCrews(uow, w.ceoScope, [jobId])).map((a) => a.assignmentId)).toEqual([theirs]);
-      expect((await assignments.listOpenAssignments(uow, w.ceoScope, w.mate, 5)).map((a) => a.assignmentId)).toEqual([theirs]);
+      expect(await assignments.listOpenAssignments(uow, w.ceoScope, w.mate, 5)).toEqual([
+        expect.objectContaining({
+          assignmentId: theirs, jobId, workerId: w.mate, assignedBy: w.ceo,
+          assignedAt: expect.any(Date), removedAt: null, removedBy: null,
+        }),
+      ]);
       expect(await assignments.listOpenAssignments(uow, w.ceoScope, w.worker, 5)).toEqual([]);
     });
     // Assigned again: a second row, both listed, and no last removal.

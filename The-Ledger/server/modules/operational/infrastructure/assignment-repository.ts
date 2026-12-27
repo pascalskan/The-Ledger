@@ -1,11 +1,12 @@
-import { and, asc, eq, gte, inArray, isNull, lte, notInArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lte, sql, type SQL } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { AssignmentId, AssignmentRecord } from "../domain/assignment";
 import type { AssignmentRepository } from "../domain/assignment-repositories";
 import { addDays, JOB_RANGE_MAX_DAYS, lastDay, type CalendarDate } from "../domain/calendar-date";
 import { CONFLICT_STATUSES } from "../domain/conflicts";
 import type { UserId } from "../domain/ids";
-import type { JobStatus } from "../domain/job";
+import { isOpenJob, JOB_STATUSES, type JobStatus } from "../domain/job";
 import type { JobId } from "../domain/job-ids";
 import { assignmentsIn } from "./job-scoped";
 import { jobAssignments, jobs, sites } from "./schema";
@@ -13,18 +14,20 @@ import { anyOf, onlyRow } from "./scoped";
 
 // T3-9. The insert is a SQL template because the grants are column by column.
 
+const assignmentColumns = {
+  assignmentId: jobAssignments.assignmentId,
+  jobId: jobAssignments.jobId,
+  workerId: jobAssignments.workerId,
+  assignedBy: jobAssignments.assignedBy,
+  assignedAt: jobAssignments.assignedAt,
+  removedAt: jobAssignments.removedAt,
+  removedBy: jobAssignments.removedBy,
+};
+
 /** Every read joins the job: a worker's scope asks its status. */
 const assignments = (uow: UnitOfWork) =>
   uow.tx
-    .select({
-      assignmentId: jobAssignments.assignmentId,
-      jobId: jobAssignments.jobId,
-      workerId: jobAssignments.workerId,
-      assignedBy: jobAssignments.assignedBy,
-      assignedAt: jobAssignments.assignedAt,
-      removedAt: jobAssignments.removedAt,
-      removedBy: jobAssignments.removedBy,
-    })
+    .select(assignmentColumns)
     .from(jobAssignments)
     .innerJoin(jobs, and(eq(jobs.companyId, jobAssignments.companyId), eq(jobs.jobId, jobAssignments.jobId)));
 
@@ -42,6 +45,19 @@ function toAssignment(row: Awaited<ReturnType<typeof assignments>>[number]): Ass
 const current: SQL = isNull(jobAssignments.removedAt);
 const ofPair = (jobId: JobId, workerId: UserId): SQL | undefined =>
   and(eq(jobAssignments.jobId, jobId), eq(jobAssignments.workerId, workerId));
+
+/**
+ * The assignments of the outer row's job that match, to join after `jobs`. `OFFSET 0` keeps it a probe of
+ * `(company_id, job_id, worker_id)` for each job: as a plain join, the planner starts from the workers'
+ * current assignments, which closed jobs keep for good (§4.5).
+ */
+const ofEachJob = (...conditions: (SQL | undefined)[]): SQL =>
+  sql`LATERAL (SELECT * FROM ${jobAssignments}
+       WHERE ${and(eq(jobAssignments.companyId, jobs.companyId), eq(jobAssignments.jobId, jobs.jobId), ...conditions)}
+       OFFSET 0) AS held`;
+
+/** A column of `ofEachJob`'s rows. `mapWith` keeps the column's conversion, a timestamp to a `Date`. */
+const held = <T>(column: AnyPgColumn) => sql`held.${sql.identifier(column.name)}`.mapWith(column) as SQL<T>;
 
 export const assignmentRepository: AssignmentRepository<UnitOfWork> = {
   async insertAssignment(uow, assignment) {
@@ -121,10 +137,12 @@ export const assignmentRepository: AssignmentRepository<UnitOfWork> = {
 
   async listHoldings(uow, scope, workerIds, dates) {
     if (workerIds.length === 0) return [];
+    // From the open jobs of the window (§4.5). The lateral rows go by the table's name, so that its
+    // columns name them.
     const rows = await uow.tx
       .select({
-        workerId: jobAssignments.workerId,
-        jobId: jobAssignments.jobId,
+        workerId: held<string>(jobAssignments.workerId),
+        jobId: jobs.jobId,
         status: jobs.status,
         start: jobs.scheduledDate,
         end: jobs.scheduledEndDate,
@@ -132,16 +150,16 @@ export const assignmentRepository: AssignmentRepository<UnitOfWork> = {
         siteName: sites.name,
         assignedPmId: jobs.assignedPmId,
       })
-      .from(jobAssignments)
-      .innerJoin(jobs, and(eq(jobs.companyId, jobAssignments.companyId), eq(jobs.jobId, jobAssignments.jobId)))
+      .from(jobs)
+      .innerJoin(
+        ofEachJob(assignmentsIn(uow, scope), anyOf(jobAssignments.workerId, workerIds), current),
+        sql`true`,
+      )
       .innerJoin(sites, and(eq(sites.companyId, jobs.companyId), eq(sites.siteId, jobs.siteId)))
       .where(
         tenantWhere(
-          jobAssignments,
+          jobs,
           uow.context,
-          assignmentsIn(uow, scope),
-          anyOf(jobAssignments.workerId, workerIds),
-          current,
           inArray(jobs.status, [...CONFLICT_STATUSES]),
           // No job is longer than 1,096 days, which bounds the start from below.
           gte(jobs.scheduledDate, addDays(dates.start, -(JOB_RANGE_MAX_DAYS - 1))),
@@ -149,7 +167,7 @@ export const assignmentRepository: AssignmentRepository<UnitOfWork> = {
           sql`coalesce(${jobs.scheduledEndDate}, ${jobs.scheduledDate}) >= ${dates.start}::date`,
         ),
       )
-      .orderBy(asc(jobAssignments.workerId), asc(jobs.scheduledDate), asc(jobs.jobId));
+      .orderBy(asc(held(jobAssignments.workerId)), asc(jobs.scheduledDate), asc(jobs.jobId));
     return rows.map(({ start, end, ...row }) => ({
       ...row,
       workerId: row.workerId as UserId,
@@ -182,17 +200,20 @@ export const assignmentRepository: AssignmentRepository<UnitOfWork> = {
   },
 
   async listOpenAssignments(uow, scope, workerId, limit) {
-    const rows = await assignments(uow)
-      .where(
-        tenantWhere(
-          jobAssignments,
-          uow.context,
-          assignmentsIn(uow, scope),
-          eq(jobAssignments.workerId, workerId),
-          current,
-          notInArray(jobs.status, ["closed", "cancelled"]),
-        ),
-      )
+    // From the open jobs, as `listHoldings`.
+    const rows = await uow.tx
+      .select({
+        assignmentId: held<string>(jobAssignments.assignmentId),
+        jobId: jobs.jobId,
+        workerId: held<string>(jobAssignments.workerId),
+        assignedBy: held<string>(jobAssignments.assignedBy),
+        assignedAt: held<Date>(jobAssignments.assignedAt),
+        removedAt: held<Date | null>(jobAssignments.removedAt),
+        removedBy: held<string | null>(jobAssignments.removedBy),
+      })
+      .from(jobs)
+      .innerJoin(ofEachJob(assignmentsIn(uow, scope), eq(jobAssignments.workerId, workerId), current), sql`true`)
+      .where(tenantWhere(jobs, uow.context, inArray(jobs.status, JOB_STATUSES.filter(isOpenJob))))
       .orderBy(asc(jobs.scheduledDate), asc(jobs.jobId))
       .limit(limit);
     return rows.map(toAssignment);
