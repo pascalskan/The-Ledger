@@ -705,7 +705,7 @@ Repeats and **ending or closing an open shift** (an end, a completed record on a
 
 Nothing else in this phase lets a worker create anything: there are no notes, attachments or availability records; `notes` is one bounded field of a shift.
 
-**Rate at shift end** is the rate in force at the **pricing moment**: the earlier of `ended_at` and the server's receipt time of the end (`end_received_at`; `received_at` of a held record). So a late upload is not priced by a later change, and a time up to 5 minutes ahead cannot be repriced by a rate set afterwards. TIMESHEET_DOMAIN says "submission time (shift end)", which are two different moments for a late upload (D-31: the one in the system when the shift ended).
+**Rate at shift end** is the rate, resolved after the worker lock, in force at the **pricing moment**: the earlier of `ended_at` and the server's receipt time of the end (`end_received_at`; `received_at` of a held record). So a late upload is not priced by a later change, and a time up to 5 minutes ahead cannot be repriced by a rate set afterwards. TIMESHEET_DOMAIN says "submission time (shift end)", which are two different moments for a late upload (D-31: the one in the system when the shift ended).
 
 ### 4.7 Invariants this phase owns
 
@@ -945,7 +945,7 @@ The CEO may still set a rate or cancel a job directly. A request then stays as i
 
 **Who sees it.** The worker: in *My shifts*, marked `held`, `accepted` or `declined`; for `declined` only, with the CEO's reason (`lateDecisionReason`), as a rejection comes with its reason; no reason of an acceptance and no money; an accepted record appears once, as the shift. Every PM: the record, as they see shifts, without rate, value or a decision's reason. The CEO: also what `HeldRecordDetail` adds (§6.3).
 
-**Accept or decline** (CEO only, a reason required for both, kept on the row). Not their own hours (`403 OWN_PAY`); hours they typed for another, yes. An archived or removed worker's hours are decided like any other. The same decision by the same person again answers `200`; another decision is `409 ALREADY_DECIDED`, checked before anything else about the record.
+**Accept or decline** (CEO only, a reason required for both, kept on the row). Not their own hours (`403 OWN_PAY`); hours they typed for another, yes. An archived or removed worker's hours are decided like any other. The same decision by the same person again answers `200`; another decision is `409 ALREADY_DECIDED`, checked before anything else about the record; own pay comes next.
 
 **Accept, one unit**, in this order: confirm the CEO (`lockAndConfirm(['ceo'])`); lock the job `S`, the worker profile `NKU`, the record `NKU`; read it again; take the time once from the database clock, used both as `acceptedAt` and as `decided_at`; write the `ended` shift (its key exists already); call `shiftEnded` with `lateAcceptance` (§4.9); mark the record `accepted`. Any failure, the port's included, rolls back all of it. Before Phase 4 the production placeholder answers `503 APPROVAL_UNAVAILABLE`: nothing is written and the record stays `held`. The shift has the record's values; `recorded_by` is unchanged; for a hand entry `pm_closed` with that person and `entry_reason`; both receipt times are `received_at`, copied inside SQL and never through a JavaScript `Date`. **The job row does not change** and nothing is activated; the trigger on `shifts` allows this insert and no other on such a job (§3.12).
 
@@ -955,7 +955,7 @@ Audit at acceptance, by the CEO as actor: `late_hours_accepted`, and the entries
 
 ## 5. USE CASES
 
-**Common rules.** One use case is one Unit of Work. A failed check writes nothing. Every command runs: (1) `lockAndConfirm(uow, roles)`, with the roles of the "Who" column; (2) the locks of §4.10, in order; (3) **the row**, read after the locks: unknown `404`; then **the change right** (§4.3), else `403`; then the own-pay refusal where §4.5 names one; (4) "already in that state"; (5) state checks. **For a child** (contact, assignment, shift, milestone, deliverable), step (3) is: parent unknown `404`; no change right on the parent `403`; then the child, unknown or not under it, `404`. **A create with a caller-made id (client, site, contact, job, milestone, deliverable, request) follows §4.11 instead of (3) to (5).** An assignment follows (3) to (5) on its job, so the change right comes before "already assigned"; a worker profile follows its rule in §4.11 (CEO only). (6) the write, then audit and events (§4.2, §7, §8). Phase 2's refusal from `lockAndConfirm` poisons the unit, so no use case catches it. **The worker's shift commands (UC3-29 to 31) replace steps (3) to (5) with the order of §4.6.** PM close and hand entry keep step (3).
+**Common rules.** One use case is one Unit of Work. A failed check writes nothing. Every command runs: (1) `lockAndConfirm(uow, roles)`, with the roles of the "Who" column; (2) the locks of §4.10, in order; (3) **the row**, read after the locks: unknown `404`; then **the change right** (§4.3), else `403`; then the own-pay refusal where §4.5 names one; (4) "already in that state"; (5) state checks. A decision on a request or a held record follows the order of §4.13 or §4.14 instead of (3) to (5). **For a child** (contact, assignment, shift, milestone, deliverable), step (3) is: parent unknown `404`; no change right on the parent `403`; then the child, unknown or not under it, `404`. **A create with a caller-made id (client, site, contact, job, milestone, deliverable, request) follows §4.11 instead of (3) to (5).** An assignment follows (3) to (5) on its job, so the change right comes before "already assigned"; a worker profile follows its rule in §4.11 (CEO only). (6) the write, then audit and events (§4.2, §7, §8). Phase 2's refusal from `lockAndConfirm` poisons the unit, so no use case catches it. **The worker's shift commands (UC3-29 to 31) replace steps (3) to (5) with the order of §4.6.** PM close and hand entry keep step (3).
 
 **How a use case gets the port.** Ports reach only a module's factories. `createOperationalModule` declares `requiresPorts: [userAuthorityPort]`; while the routers are built, `dependencies.ts` takes `deps.ports.get(userAuthorityPort)` and builds the use cases with it and, for the files of §4.4 only, the rate repository; the routers in `api/` receive them built. `getShiftRecord` and the reactivation view have no router (§4.4). **The port is a required argument of every command**, so no path writes without it. No command is exported on `index.ts`.
 
@@ -1521,7 +1521,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | ID | Attack | Expected |
 |---|---|---|
 | G3-89 | Reopen onto a clash, without and with the pairs | `409`; then written with the override audit |
-| G3-90 | Schedule with a worker on two jobs of one day, one of them another PM's and a `draft` job | Indicator on the entry, with the other job's title, site, dates and PM; the `draft` job is not listed |
+| G3-90 | Schedule with a worker on two jobs of one day, one of them another PM's, and a third, `draft`, job on that day | Indicator on the entry, with the other job's title, site, dates and PM; the `draft` job has no entry of its own but is among the clashes of the others |
 | G3-91 | A PM creates a job for another PM, repeats, reads it and edits it | `201` with the `Job`; `200`; `200`; `403`, S |
 | G3-92 | Every constraint and trigger of §3.12 by name, and every index of §3 by its columns | Present; each refusal carries its SQLSTATE and name |
 | G3-93 | Two rate rows with one `set_at` (inserted as owner) | The higher `seq` is in force |
@@ -1702,7 +1702,7 @@ Each row lands with the first part that can run it. A row marked "grows" is exte
 | 3.1 | 01–07, 09, 12, 14, 15, 17, 19, 20, 22, 26, 28, 31, 33, 61–71, 82, 92, 93, 96, 97, 101–103, 106, 107, 109, 111, 121, 140, 141, 143, 144, 145, 156, 166–170 | 01–07, 09, 12, 15, 17, 19, 20, 22, 26, 31, 61–71, 82, 92, 96, 97, 101–103, 109, 111 |
 | 3.2 | 08, 10, 11, 13, 16, 18, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 98, 99, 104, 110, 113–119, 122, 125, 126, 128, 130–135, 142, 146–155, 175, 176, 178 | 08, 10, 11, 13, 16, 18, 30, 115, 128, 130, 131, 133, 134, 175 |
 | 3.3 | 25, 29, 34–36, 43–45, 52–60, 73, 74, 77, 78, 80, 81, 83–88, 100, 105, 108, 112, 120, 124, 127, 129, 136–139, 157–165, 171–174, 177 | — |
-| 3.4 | 94 | the final lists of 01, 10, 16, 66, 70 |
+| 3.4 | 94 | the final lists of 01, 10, 16, 22, 66, 70, 102 |
 
 **What waits, in growing rows of part 3.1:**
 
