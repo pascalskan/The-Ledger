@@ -90,7 +90,9 @@ describe('G3-143 getWorkerClassification', () => {
     await h.ownerQuery(`UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1`, [worker.userId]);
     expect(await read(worker.userId)).toBe('contractor');
     await h.ownerQuery(`UPDATE identity.user_roles SET role = 'pm' WHERE user_id = $1`, [worker.userId]);
-    await h.ownerQuery(`UPDATE identity.users SET status = 'active', deactivated_at = NULL WHERE user_id = $1`, [worker.userId]);
+    // Back the way Identity brings a user back: invited first, then active.
+    await h.ownerQuery(`UPDATE identity.users SET status = 'invited', deactivated_at = NULL WHERE user_id = $1`, [worker.userId]);
+    await h.ownerQuery(`UPDATE identity.users SET status = 'active' WHERE user_id = $1`, [worker.userId]);
     expect(await read(worker.userId)).toBe('contractor');
     expect(await read(a.worker2.userId)).toBeNull();
     expect(await read(b.worker1.userId)).toBeNull();
