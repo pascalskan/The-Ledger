@@ -21,7 +21,7 @@ Choices the sources did not settle are numbered `OQ3-nn` in §12, with the answe
 | 0.9.5 | Last review round, batch 1: archived sites give no client right; billing fields CEO only; no access notes or contacts on `pending_closure`; C3-18 to 20; owner table; G3-140 to 142 |
 | 0.9.6 | Fit with the built code (`backend` @ 70c2ba1): rate repository layering and G3-14; `getWorkerClassification` (G3-143) and `isJobManager` placed; `worker_id` key names; sessions after a role change or reactivation in the gate rows; `seq` refusal codes; §11 rewritten, parallel work included |
 | 0.9.7 | Independent check of v0.9.6: G3-14, 115, 141, 142; billing fields confirmed as CEO in the unit; how unrouted use cases are wired; C3-21; owner table and notes |
-| 1.0 | D-25 to D-31. Commit 1: see and change are two rules, `403` for a row a PM may not change; clients as D-28; no rate in a PM view, classification read only; previous addresses (T3-13); audit types approved. Commit 2: special rate per job and worker; requests to the CEO (§4.13); late hours held (§4.14); `lateAcceptance` replaces `overrideRemovedBy`; lengths and formats of personal fields; G3-146 to 165. Commit 3: review round 1 of part 3.1; G3-166 to 170 |
+| 1.0 | D-25 to D-31. Commit 1: see and change are two rules, `403` for a row a PM may not change; clients as D-28; no rate in a PM view, classification read only; previous addresses (T3-13); audit types approved. Commit 2: special rate per job and worker; requests to the CEO (§4.13); late hours held (§4.14); `lateAcceptance` replaces `overrideRemovedBy`; lengths and formats of personal fields; G3-146 to 165. Commit 3: review round 1 of part 3.1; G3-166 to 170. Commit 4: round 2 (placeholder refuses a late acceptance, pricing moment, held detail, request limits, own classification); G3-171 to 177 |
 
 ---
 
@@ -136,15 +136,16 @@ The obligations of Phase 0 §4.10 that apply to every phase apply here; §9.14 m
 | Phase | Obligation |
 |---|---|
 | 4 | **Self-approval.** A PM can enter a shift by hand or close one, and may then approve the timesheet for it. Phase 3 records who did each (`recorded_by`, `pm_closed_by`) and hands both over (§4.9) |
-| 4 | **Nobody approves their own timesheet**, the CEO included (Phase 3 already refuses a base rate, special rate, PM close, hand entry, rate request or held record on one's own work: `OWN_PAY`) |
+| 4 | **Nobody approves their own timesheet**, the CEO included (Phase 3 already refuses a base rate, classification, special rate, PM close, hand entry, rate request or held record on one's own work: `OWN_PAY`) |
 | 4 | `shiftEnded` with `lateAcceptance` (§4.9): make the timesheet and approve it as that CEO, in the same unit, through the normal approval function; only for a `closed` or `cancelled` job; refuse an unnamed approved overlap. With `lateAcceptance` `null` such a job is a fault |
+| 4 | Refuse to approve a submission of hours for a `closed` or `cancelled` job except through `lateAcceptance`: the approval's effects port checks the job's status. Adjustments and corrections are unaffected |
 | 4 | Flag a shift that ends after the worker's removal (`endedAt` after `removedAt`, §4.9) or after the job's `completed_at` (read with `getJobContext` at intake: reopening clears it) |
 | 4 | Flag overlapping shifts of one worker across **all** jobs, whoever manages them, by comparing its own timesheet records (every shift ended from Phase 4 on reaches it through the port) |
-| 4 | A PM sees a rate only on timesheets of jobs they manage, and financial records of labour show them hours, never the rate or value of one record (D-26) |
+| 4 | A PM sees a rate only on timesheets they check: of jobs they manage, never on hours they typed or closed, on late hours or on their own; and financial records of labour show them hours, never the rate or value of one record (D-26) |
 | 4 | A rejected timesheet is corrected on a **new timesheet submission** (hours, break, notes: TIMESHEET_DOMAIN, Correction and Resubmission). The shift stays as recorded |
-| 4 | Call `lockAndConfirm(uow, ['ceo'])` before `lockForClosure` (a port implementation cannot call another port), and count pending submissions **after** it, never before |
+| 4 | Call `lockAndConfirm(uow, ['ceo'])` before `lockForClosure` (until Phase 4's platform amendment, which lets a binding declare the ports it uses, a port implementation cannot call another port), and count pending submissions **after** it, never before |
 | 4 | Answer `lossesForJob` with what cancelling or closing a job would lose for good: hours and costs rejected or withdrawn and not re-sent |
-| 4 | Wire the three ports, require them, and prove no placeholder remains (§4.9). **Part 3.3 is not for real work before this** |
+| 4 | Wire the three ports, require them, and prove no placeholder remains (§4.9). **Part 3.3 is not for real work before this**; until then held hours cannot be accepted |
 | 4 | Show the reviewer that a shift starts before its assignment (`startedAt` before `assignedAt`, §4.6) |
 | 4 | Submission limits (D-22) never count or refuse the timesheet made by `shiftEnded`: a refusal there would keep the shift open. Shift records are bounded here (§4.6) |
 | 4 | Warn reviewers before the shift limits of §4.6 are reached (Phase 4 §4.15 holds the figures). Phase 3 only logs a refusal |
@@ -152,8 +153,7 @@ The obligations of Phase 0 §4.10 that apply to every phase apply here; §9.14 m
 | Track F | **Calendar screen (D-23).** Build it only from `/schedule` and `/workers/me/jobs`; fetch again after every sign-in and drop cached entries the answer no longer holds; show a `pending_closure` job as completed; show an `archived` person's name, marked, and never offer them in a picker; one entry per job; show an `overdue` job in Today, marked, on today and on its own dates, not on the days between; give the CEO's job and site lists the `managerUnavailable` filter. Test with the data of G3-134 |
 | Track F | **By Worker view** (SCHEDULING_DOMAIN): built from `/schedule` crew lists and the worker list. A PM sees every worker and every job (D-25) |
 | Track F | **Editing controls.** A PM sees everything and may change their own (D-25, D-28): show a control only where the row is theirs (`assignedPm` on a job or site, `mayChange` on a client), and handle `403` |
-| Track F | **Requests and late hours.** A PM asks for a rate or a cancellation and sees their own requests; the CEO's lists to decide them, with the blocker, the losses and the overlaps; the worker's *held*, *accepted* and *declined* marks. A phone whose start is refused on a finished job sends the whole shift as one completed record when it ends |
-| 5 | Approving a submission of hours makes an entry for a `closed` or `cancelled` job only this way; the effects port refuses any other approval. Adjustments and corrections (Phase 4 §4.7) are unaffected |
+| Track F | **Requests and late hours.** A PM asks for a rate or a cancellation and sees their own requests; the CEO's lists to decide them, with the blocker, the losses and the overlaps; the worker's *held*, *accepted* and *declined* marks, with the reason of a decline. The CEO's screen for held hours says that the worker reads the reason of a decline; the form and the approval of a cancellation request warn that the reason of an `active` job's cancellation stays in the history for good (C3-13). A phone whose start is refused on a finished job sends the whole shift as one completed record when it ends |
 | 7 | Tell the CEO about new requests and held hours, and the requester the decision. Until then the CEO finds them in the lists |
 | 9 | **End of an archive** also waits for an open shift (D-19). Through a port, Operational takes the leaver's worker profile `FOR NO KEY UPDATE`, which a PM's close holds `FOR SHARE`, then reads `listOpenShifts(uow, { jobIds: [], workerIds })`. No new read is needed for that and none is built here. Undecided held hours delay the end too, under the same lock; that read is built then |
 | 9 | At the end of an archive and on erasure, have Operational overwrite `shifts.device_id`, `held_shifts.device_id` and the person's `profile_label`s (§3.11) |
@@ -235,7 +235,7 @@ Nothing here is settled silently. Each row names the recommendation's question.
 1. One schema, `operational`. Phase 0 §3.1 and Phase 1 §3.1 apply: `uuid` keys, `timestamptz`, explicit constraint names, no hard deletes (no runtime role has `DELETE` or `TRUNCATE`, and triggers refuse both).
 2. **Every table has `company_id uuid NOT NULL`**, with the foreign key to `tenant.companies` added by custom migration.
 3. **Every reference between tables is a composite key that includes `company_id`**, so a row can never name another company's row. Each referenced table has a primary key or `UNIQUE` on `(company_id, <id>)`. **An id a caller supplies is never unique on its own**: a single-column key would tell one company that another holds an id. Every read uses `tenantWhere`; another company's id answers exactly as an unknown id (`404`).
-4. **Staff are referred to by `(company_id, user_id)`** to `identity.users` `[Phase 2]`; like the keys to `tenant.companies`, these are added by custom SQL, because a module cannot import another's tables. The exception is `worker_id` on `worker_rates`, `job_worker_rates`, `rate_requests` and `job_assignments`, which references the worker profile only (the profile references the user), and on `shifts`, where it has no key of its own: the composite key to `job_assignments` covers it. **Every table with a caller-made id has `created_by` and `created_at`**, whether or not its table below lists them; on `shifts` and `held_shifts` the creator is `recorded_by`, on the two request tables `requested_by`, and there is no separate `created_by`. `worker_id` and `pm_id` in domain language are the user id. No table holds a staff name or address (D-19).
+4. **Staff are referred to by `(company_id, user_id)`** to `identity.users` `[Phase 2]`; like the keys to `tenant.companies`, these are added by custom SQL, because a module cannot import another's tables. The exception is `worker_id` on `worker_rates`, `job_worker_rates`, `rate_requests` and `job_assignments`, which references the worker profile only (the profile references the user), and on `shifts`, where it has no key of its own: the composite key to `job_assignments` covers it. **Every table with a caller-made id has `created_by` and `created_at`**, whether or not its table below lists them; on `shifts` and `held_shifts` the creator is `recorded_by`, on the two request tables `requested_by`, and there is no separate `created_by`. `shift_keys` has neither `created_by` nor `created_at`. `worker_id` and `pm_id` in domain language are the user id. No table holds a staff name or address (D-19).
 5. Text rule of Phase 1 §3.1.9 and §4.1: values are trimmed, and every length is counted in code points. A multi-line field (`description`, `notes`, `access_notes`, reasons) allows a line feed and no other forbidden character; every other field is single-line, `billing_address` included.
 6. "Immutable" below is enforced by the column grant and a trigger. `company_id`, primary keys, `created_at` and `created_by` are immutable in every table and are not repeated. Mutable tables carry `updated_at`.
 
@@ -441,10 +441,12 @@ Pattern of Phase 1 §3.1.10. Every table also has `<table>_company_id_fkey` (to 
 | `<table>_enforce_rules` on every table but the rate tables, `previous_addresses` and `shift_keys` | A change of an immutable column; on `site_contacts`, `job_assignments`, `job_milestones` and `job_deliverables`, **any change of `removed_at` or `removed_by` once set**, back to `NULL` included |
 | the same on `sites` | Any update of an `archived` row |
 | the same on `jobs` | A status change not in §4.2; any update of a `closed` or `cancelled` row; `active → cancelled` without a reason |
-| the same on `shifts` | Any update of an `ended` row. An insert on a `closed` or `cancelled` job, unless a `held` record with the same id has the same job, worker, assignment, start, end, break, notes and recorder; the trigger then copies `start_received_at` from the record's `received_at` |
+| the same on `shifts` | Any update of an `ended` row. An insert whose id has a held record, on any job, unless that record is `held` and has the same job, worker, assignment, start, end, break, notes and recorder; an insert on a `closed` or `cancelled` job with no such record. For a matching record the trigger copies `start_received_at` from the record's `received_at` |
 | the same on the two request tables | Any update of a row that is no longer `pending` |
-| the same on `held_shifts` | Any update of a row that is no longer `held`; `accepted` with no shift of that id; `declined` with one |
+| the same on `held_shifts` | An insert unless the job is `closed` or `cancelled` and no shift has the id. Any update of a row that is no longer `held`; `accepted` with no shift of that id; `declined` with one |
 | `worker_rates_no_update`, `job_worker_rates_no_update`, `shift_keys_no_update`, `previous_addresses_no_update` | Every update |
+
+That an approved request's rate row is of the same worker, job and amount is the use case's check, not a constraint.
 
 ### 3.13 T3-14 `rate_requests`, T3-15 `cancellation_requests`, T3-16 `shift_keys`, T3-17 `held_shifts`
 
@@ -457,7 +459,7 @@ Every key below carries `company_id` (§3.1).
 | `shift_keys` | `shift_id`; PK `(company_id, shift_id)`. One row for each shift id ever stored, so a `shifts` row and a `held_shifts` row can share an id only when the one is the acceptance of the other |
 | `held_shifts` (D-27) | `shift_id` (PK; FK to `shift_keys`); `assignment_id`, `job_id`, `worker_id` (one composite FK to `job_assignments`); `started_at`, `ended_at` (both set, end after start); `break_minutes`, `notes`, `device_id`, `offline_queued` as on `shifts`; `received_at` (server clock); `recorded_by`; `entry_reason` (set exactly for a hand entry, when `recorded_by` is not the worker); `status` `held` \| `accepted` \| `declined`; `decided_by`, `decided_at`, `decision_reason` (set together, exactly when not `held`) |
 
-Partial uniques: one `pending` normal-rate request per `(company_id, requested_by, worker_id)`; one `pending` special-rate request per `(company_id, requested_by, job_id, worker_id)`; one `pending` cancellation request per `(company_id, job_id)`. Indexes: each request table `(company_id, requested_at, request_id)` and `(company_id, requested_by, requested_at, request_id)`; `held_shifts` `(company_id, received_at, shift_id)`, `(company_id, job_id, started_at, shift_id)`, `(company_id, worker_id, started_at, shift_id)`, `(company_id, worker_id, received_at)` and, partial `WHERE recorded_by <> worker_id`, `(company_id, recorded_by, received_at)`. A rate request is money (§4.4).
+Partial uniques: one `pending` normal-rate request per `(company_id, requested_by, worker_id)`; one `pending` special-rate request per `(company_id, requested_by, job_id, worker_id)`; one `pending` cancellation request per `(company_id, requested_by, job_id)`. Indexes: each request table `(company_id, requested_at, request_id)` and `(company_id, requested_by, requested_at, request_id)`; `held_shifts` `(company_id, received_at, shift_id)`, `(company_id, job_id, started_at, shift_id)`, `(company_id, worker_id, started_at, shift_id)`, `(company_id, worker_id, received_at)` and, partial `WHERE recorded_by <> worker_id`, `(company_id, recorded_by, received_at)`. A rate request is money (§4.4).
 
 ---
 
@@ -606,14 +608,14 @@ Worker shift commands do not use the job row above (§4.6).
 | `application/worker-view.ts` | The `Worker` view. It reads base rates for a **CEO only**; a PM's path reads no rate |
 | `application/assignment-view.ts` | The `Assignment` view (special rate), for a **CEO only** |
 | `application/worker-rate-service.ts` | UC3-12, 14 |
-| `application/job-rate-service.ts` | UC3-27 (CEO) |
-| `application/rate-request-service.ts` | UC3-40 to 43 and the rate request reads (§4.13) |
+| `application/assignment-rate-service.ts` | UC3-27 (CEO) |
+| `application/request-service.ts` | UC3-40 to 43 and the request reads, both kinds (the limit of §4.13 counts both) |
 | `application/held-hours-view.ts` | The held record with its rate and value, for a **CEO only** |
 | `application/shift-end.ts` | Resolving the rate, UC3-30 to 33 and 44 |
 | `application/shift-record.ts` | `getShiftRecord` (who set the rate) |
 | `application/reactivation-view.ts` | The `identity.archivedWork` answer (CEO only) |
 
-   A rate in force is read for a response only by the view files (`held-hours-view.ts` included), `reactivation-view.ts` and the CEO's read of a rate request; commands answer through them. A request's asked amount is shown to the PM who asked, and nothing that PM is answered depends on any rate in force.
+   A rate in force is read for a response only by the view files (`held-hours-view.ts` included), `reactivation-view.ts` and the CEO's read of a rate request (`request-service.ts`); commands answer through them. A request's asked amount is shown to the PM who asked, and nothing that PM is answered depends on any rate in force.
 3. Worker responses have **their own queries and their own types**. No shared "job" shape with optional money fields that a worker's copy drops.
 4. Each worker response passes a strict output schema: an unlisted key is an error, not passed on.
 5. The resolved rate goes only into the shift-end port's argument, never into a use case's result.
@@ -635,7 +637,7 @@ No rate of any kind, `rateCurrency` included, is in any PM type (D-26). `classif
 - It is repeated with `overrideConflicts`, a list of `{workerId, jobId}` pairs: what the user was shown. It is refused again only if a **present** clash is not named; a named clash that has gone is ignored and writes no override entry or event.
 - An accepted override writes the change, `scheduling_conflict_override`, and the events `SchedulingConflictDetected` and `SchedulingConflictOverridden`. A clash never blocks for good: the user may always override it (SCHEDULING constraint 6).
 
-**Nobody acts on their own pay.** A base rate change (UC3-14), a special rate, a PM close, a hand entry, a rate request (asked, approved or declined) or held hours (accepted or declined) whose worker is the actor is refused (`403 OWN_PAY`), for a CEO too. It happens when a worker becomes a PM or CEO and keeps their profile and assignments. Someone else must do it; if nobody else is eligible for an open shift, its job cannot be closed.
+**Nobody acts on their own pay.** A base rate change (UC3-14), a classification change (UC3-13), a special rate, a PM close, a hand entry, a rate request (asked, approved or declined) or held hours (accepted or declined) whose worker is the actor is refused (`403 OWN_PAY`), for a CEO too. It happens when a worker becomes a PM or CEO and keeps their profile and assignments. Someone else must do it; if nobody else is eligible for an open shift, its job cannot be closed.
 
 **Schedule:** a query over jobs in `scheduled`, `active`, `pending_closure` and their assignments. No table. It never creates a shift (SCHEDULING constraint 8). It reads jobs that overlap `[from, to]`, bounded below: `scheduled_date` from `from − 1,095 days` to `to`, and end on or after `from`; and, when today is in `[from, to]`, the overdue jobs (§4.12). Crew (current assignments only), clashes and names come from set queries, never one per job or person.
 
@@ -703,7 +705,7 @@ Repeats and **ending or closing an open shift** (an end, a completed record on a
 
 Nothing else in this phase lets a worker create anything: there are no notes, attachments or availability records; `notes` is one bounded field of a shift.
 
-**Rate at shift end** is the rate in force at `ended_at` (§3.5), so a late upload is not priced by a later change. TIMESHEET_DOMAIN says "submission time (shift end)", which are two different moments for a late upload (D-31: the one in the system when the shift ended).
+**Rate at shift end** is the rate in force at the **pricing moment**: the earlier of `ended_at` and the server's receipt time of the end (`end_received_at`; `received_at` of a held record). So a late upload is not priced by a later change, and a time up to 5 minutes ahead cannot be repriced by a rate set afterwards. TIMESHEET_DOMAIN says "submission time (shift end)", which are two different moments for a late upload (D-31: the one in the system when the shift ended).
 
 ### 4.7 Invariants this phase owns
 
@@ -728,7 +730,7 @@ Invariant 27 (access notes never reach the portal) is 6a's; this module gives it
 
 `who`, `when`, company and actor come from the writer. The source object is the client, site, job, shift or worker named; `jobId`, `siteId`, `clientId` are set where they apply. Worker ids of a scheduling entry go in the values.
 
-- **Values:** previous and new for status, dates, ids, classification, rates, **payment terms and site type**. Old addresses are kept in §3.3, never here (D-29). A change to a contact names its `contactId`. **For personal data and access notes, the names of the changed fields only** (OQ3-06); a request's note or reason and a decision's reason stay on their rows. One exception a frozen domain requires: the reason for cancelling an active job (C3-13). This is less than "previous value, new value"; none of the fields named only is financial.
+- **Values:** previous and new for status, dates, ids, classification, rates, **payment terms and site type**. Old addresses are kept in §3.3, never here (D-29). A change to a contact names its `contactId`. **For personal data and access notes, the names of the changed fields only** (OQ3-06); a request's note or reason and a decision's reason stay on their rows. One exception a frozen domain requires: the reason for cancelling an active job (C3-13), the reason of a cancellation request or the CEO's replacement of it included; it stays for good. This is less than "previous value, new value"; none of the fields named only is financial.
 - **`jobRequired`:** true for every `job_*`, `shift_*`, `scheduling_*`, `late_hours_*`, `rate_request*` and `job_cancellation_*` type, `rate_requested` and `job_assignment_rate_changed` included. A base rate and a classification belong to no job, so theirs are false, although Phase 0 asks `jobRequired` of every financially relevant type: they set a price and are no financial event (OQ3-33).
 - **Types:** those of §8.1, named by a frozen domain, and those of §8.2, approved by the owner (D-31). The first base rate is written in `worker_created`'s transaction as `worker_rate_changed`.
 
@@ -749,10 +751,10 @@ Events are the roadmap's list and nothing else; their payloads are ids, statuses
 - **A blocked closure returns a result and commits.** It does not throw: that would roll back `job_closure_blocked`.
 - **A departure from Phase 0 §4.9**, whose example for this very case is a direct downward call to `transitionJobStatus`. The port adds the platform's people-and-CEO check and keeps the function off `index.ts` (accepted by the PM; wording recorded under D-06 in BACKEND_OPEN_DECISIONS). `registry/types.ts` describes a provided port as "defined elsewhere"; the start-up checks do not require that, but it is a use the platform has not had (OQ3-09).
 - **No other way to `closed`.** `index.ts` exports no function that sets it, there is no route, and no general `transitionJobStatus`. `exposeClosurePort` is off by default (G3-95). Phase 4's registry test pins that only `review_centre` requires `operational.jobClosure`. This narrows the public surface SERVICE_ARCHITECTURE lists (OQ3-09).
-- **Before Phase 4 exists** none of the three is registered. The platform has `optionalPorts` and `ports.find`, but no module yet requires the closure port or provides the other two, so this phase does not use them. The use cases take the last two as arguments; Phase 3 passes "nothing pending", "no losses" (an empty list) and "no timesheet", which are true while no submission exists. Phase 4 replaces them with the ports, adds the registrations, and its gate proves no placeholder remains. Shifts ended before then have no timesheet and never get one: **part 3.3 must not be used for real work before Phase 4** (OQ3-30).
+- **Before Phase 4 exists** none of the three is registered. The platform has `optionalPorts` and `ports.find`, but no module yet requires the closure port or provides the other two, so this phase does not use them. The use cases take the last two as arguments; Phase 3 passes "nothing pending", "no losses" (an empty list) and "no timesheet", which are true while no submission exists; the `shiftEnded` placeholder **refuses** a call with `lateAcceptance` (`503 APPROVAL_UNAVAILABLE`, nothing written), so held hours wait and nothing reads `accepted` without pay following. Phase 4 replaces them with the ports, adds the registrations, and its gate proves no placeholder remains. Shifts ended before then have no timesheet and never get one: **part 3.3 must not be used for real work before Phase 4** (OQ3-30).
 - **The module is built by a factory**, `createOperationalModule({ pendingSubmissions?, shiftEnded?, exposeClosurePort? })`, exported from `index.ts` beside `operationalModule`, which is the factory with no argument: placeholders, `identity.archivedWork` provided (from part 3.2), and the closure port not provided. Tests pass fakes (a failing one included) and bind the closure port to a test-owned requirer (as Identity's factory does, Phase 2 §9.1).
-- **`removedAt`** is when the assignment was removed, or `null`. `rateSetBy` is whoever set the rate used: the special rate of the job and worker if one is in force at `endedAt`, else the base rate.
-- **`lateAcceptance`** is set only when the CEO accepts held hours (§4.14); `heldShiftId` is the `shiftId`. With it, Phase 4 makes the timesheet **and approves it** as that CEO in the same unit, through its normal approval function, and the effects port makes the financial record. Operational creates no cost. The call may refuse, and Operational catches nothing: `409 OVERLAP_NOT_CONFIRMED` with `details.records: [{ submissionId, jobId, startedAt, endedAt }]` (an id of approved, overlapping hours is missing from `confirmedOverlaps`), `400` for a wrong one, `403 OWN_SUBMISSION` (a backstop: §4.14 refuses first), `503 APPROVAL_UNAVAILABLE` until Phase 5 exists. The placeholder refuses nothing, so before Phase 4 an acceptance records the shift and no timesheet.
+- **`removedAt`** is when the assignment was removed, or `null`. `rateSetBy` is whoever set the rate used: the special rate of the job and worker if one is in force at the pricing moment (§4.6), else the base rate.
+- **`lateAcceptance`** is set only when the CEO accepts held hours (§4.14); `heldShiftId` is the `shiftId`. With it, Phase 4 makes the timesheet **and approves it** as that CEO in the same unit, through its normal approval function, and the effects port makes the financial record. Operational creates no cost. The call may refuse, and Operational catches nothing: `409 OVERLAP_NOT_CONFIRMED` with `details.records: [{ submissionId, jobId, startedAt, endedAt }]` (an id of approved, overlapping hours is missing from `confirmedOverlaps`), `400` for a wrong one, `403 OWN_SUBMISSION` (a backstop: §4.14 refuses first), `503 APPROVAL_UNAVAILABLE` until Phase 5 exists, and from the production placeholder before Phase 4.
 - **`shiftEnded` is called after the shift row is written** as `ended`, in the same unit, for a shift end, a completed record, a hand entry and a PM close: Phase 4's row has a foreign key to it.
 - A failing hook fails the shift end: the shift stays in progress and the device retries; an acceptance leaves the record held. Hours are never ended without their timesheet.
 
@@ -772,7 +774,7 @@ Each list is a `PortList`: `{ items, truncated }`, at most 200. `jobStatus` and 
 
 | Function | Answer |
 |---|---|
-| `getShiftRecord(uow, shiftId)` | The port's fields except `rate`, `rateCurrency`; `lateAcceptance` is `{ heldShiftId, acceptedBy, acceptedAt }` or `null` (the confirmed ids are not stored); `null` for an unknown id or another company's. An **open** shift is answered too: `endedAt`, `endReceivedAt`, `rateSource`, `rateSetBy` and `lateAcceptance` are `null`, as no rate is resolved before the end |
+| `getShiftRecord(uow, shiftId)` | The port's fields except `rate`, `rateCurrency`; the rate's source and setter are those at the pricing moment (§4.6); `lateAcceptance` is `{ heldShiftId, acceptedBy, acceptedAt }` or `null` (the confirmed ids are not stored); `null` for an unknown id or another company's. An **open** shift is answered too: `endedAt`, `endReceivedAt`, `rateSource`, `rateSetBy` and `lateAcceptance` are `null`, as no rate is resolved before the end |
 | `getJobContext(uow, jobId)` | `{ jobId, title, status, siteId, assignedPmId, completedAt }`; `null` for an unknown id or another company's |
 | `getJobContexts(uow, jobIds)` | The same, for one page: at most 200 ids (more is refused, as a programming error). An unknown id, or another company's, is absent. One query, by the primary key |
 | `lockJobForSubmission(uow, jobId)` | Takes `FOR SHARE`, returns the status; `null`, locking nothing, for an unknown id or another company's |
@@ -909,9 +911,11 @@ A PM asks; only the CEO decides. A request changes nothing until approved, and n
 |---|---|---|
 | Asked by | A PM, for a job they may change | The same |
 | About | `kind` `normal` or `special`; a worker **currently assigned** to the job; the amount; an optional note | The job; a reason, required |
-| Refused when asked | Job `closed` or `cancelled` (`422 JOB_NOT_OPEN`); an unknown worker (`404`); no current assignment (`422 NOT_ASSIGNED`); their own pay (`403 OWN_PAY`); one already pending (`409 REQUEST_PENDING`) | `closed` or `cancelled` (`JOB_NOT_OPEN`); `pending_closure` (`422 INVALID_TRANSITION`); the PM may cancel it alone, being `draft` or `scheduled` with no present loss (`422 REQUEST_NOT_NEEDED`); one pending for the job (`REQUEST_PENDING`) |
+| Refused when asked | Job `closed` or `cancelled` (`422 JOB_NOT_OPEN`); an unknown worker (`404`); no current assignment (`422 NOT_ASSIGNED`); their own pay (`403 OWN_PAY`); one already pending (`409 REQUEST_PENDING`) | `closed` or `cancelled` (`JOB_NOT_OPEN`); `pending_closure` (`422 INVALID_TRANSITION`); the PM may cancel it alone, being `draft` or `scheduled` with no present loss (`422 REQUEST_NOT_NEEDED`); one of theirs pending for the job (`REQUEST_PENDING`) |
 
 **The amount is never compared with a rate in force** when asked, so an answer to the PM tells nothing about one. A PM reads only their own requests, which show the asked amount and the decision, never a rate.
+
+**Limits.** One account may make 50 requests in 24 hours and 100 in 7 days, both kinds together, by `requested_at`, whatever became of them. Over: `429 REQUEST_LIMIT`, with `Retry-After`, `details.retryAfterSeconds` and the `WARN` line as for `SHIFT_LIMIT` (§4.6). Checked for a new id only, after every other check, in a new statement after the locks; the acting user's row lock makes two requests of one account run in turn.
 
 **States:** `pending` → `approved` or `declined` (CEO), or `withdrawn` (the requester). A repeat of the same decision by the same person answers `200` with the row, before any other check; any other decision on a decided request is `409 REQUEST_NOT_PENDING`.
 
@@ -930,7 +934,7 @@ Approving a blocked request is `409 REQUEST_BLOCKED` (`details.blocker`); it can
 
 **Approving a rate** (one unit). The CEO sends what they saw: `normalRateId`, the normal rate row in force, and for a special request `specialRateRowId`, the latest row of the job and worker, a removal included, or `null`. If either differs now: `409 RATE_CHANGED`. Then a rate row is written with the CEO as `set_by`, **in force from that moment**, with its own audit entry (`worker_rate_changed` or `job_assignment_rate_changed`), and the request becomes `approved`, linked to the row. An amount already in force writes no rate row and links the one found; the requester sees no difference. A special request where only the normal rate equals the amount still writes a special row (§3.5). Not the CEO's own pay (`OWN_PAY`, decline too).
 
-**Approving a cancellation** (one unit) runs UC3-23 as that CEO, with the request's reason: everything is checked again under the job lock, and the CEO sends `acknowledgedLosses` for **the losses present now**. A refusal (`SHIFT_IN_PROGRESS`, `PENDING_SUBMISSIONS`, `UNRESOLVED_LOSSES`) writes nothing and the request stays pending.
+**Approving a cancellation** (one unit) runs UC3-23 as that CEO, with the CEO's `reason` if one is sent, else the request's: everything is checked again under the job lock, and the CEO sends `acknowledgedLosses` for **the losses present now**. Another PM's pending request for the job (the manager changed) stays, blocked as `job_cancelled`. A refusal (`SHIFT_IN_PROGRESS`, `PENDING_SUBMISSIONS`, `UNRESOLVED_LOSSES`) writes nothing and the request stays pending.
 
 The CEO may still set a rate or cancel a job directly. A request then stays as it is, or shows as blocked. Before Phase 7 nobody is notified.
 
@@ -938,7 +942,7 @@ The CEO may still set a rate or cancel a job directly. A request then stays as i
 
 **Held.** A completed record or hand entry for a `closed` or `cancelled` job that passes §4.6 is stored in `held_shifts`, `held`, and answered `201`. It is no shift: it is in no crew, open-shift or shift list of the job. Audit `late_hours_held`; no event; nothing is sent to Phase 4. Only hours are held: every other write on the job stays refused.
 
-**Who sees it.** The worker: in *My shifts*, marked `held`, `accepted` or `declined`, without a reason or any money; an accepted record appears once, as the shift. Every PM: the record, without rate or value. The CEO: also the reason, the rate that would apply (in force at `ended_at`) with its value by Phase 4's formula, and the overlaps, by time, with the person's other shifts and held records.
+**Who sees it.** The worker: in *My shifts*, marked `held`, `accepted` or `declined`; for `declined` only, with the CEO's reason (`lateDecisionReason`), as a rejection comes with its reason; no reason of an acceptance and no money; an accepted record appears once, as the shift. Every PM: the record, as they see shifts, without rate, value or a decision's reason. The CEO: also the reason, the job's state and dates and the assignment's, three flags, the rate that would apply (at the pricing moment) with its value, and the overlaps (§6.3).
 
 **Accept or decline** (CEO only, a reason required for both, kept on the row). Not their own hours (`403 OWN_PAY`); hours they typed for another, yes. An archived or removed worker's hours are decided like any other. The same decision by the same person again answers `200`; another decision is `409 ALREADY_DECIDED`, checked before anything else about the record.
 
@@ -950,7 +954,7 @@ Audit at acceptance, by the CEO as actor: `late_hours_accepted`, and the entries
 
 ## 5. USE CASES
 
-**Common rules.** One use case is one Unit of Work. A failed check writes nothing. Every command runs: (1) `lockAndConfirm(uow, roles)`, with the roles of the "Who" column; (2) the locks of §4.10, in order; (3) **the row**, read after the locks: unknown `404`; then **the change right** (§4.3), else `403`; then, for UC3-14, 27, 32 and 33, the own-pay refusal (§4.5); (4) "already in that state"; (5) state checks. **For a child** (contact, assignment, shift, milestone, deliverable), step (3) is: parent unknown `404`; no change right on the parent `403`; then the child, unknown or not under it, `404`. **A create with a caller-made id (client, site, contact, job, milestone, deliverable, request) follows §4.11 instead of (3) to (5).** An assignment follows (3) to (5) on its job, so the change right comes before "already assigned"; a worker profile follows its rule in §4.11 (CEO only). (6) the write, then audit and events (§4.2, §7, §8). Phase 2's refusal from `lockAndConfirm` poisons the unit, so no use case catches it. **The worker's shift commands (UC3-29 to 31) replace steps (3) to (5) with the order of §4.6.** PM close and hand entry keep step (3).
+**Common rules.** One use case is one Unit of Work. A failed check writes nothing. Every command runs: (1) `lockAndConfirm(uow, roles)`, with the roles of the "Who" column; (2) the locks of §4.10, in order; (3) **the row**, read after the locks: unknown `404`; then **the change right** (§4.3), else `403`; then, for UC3-13, 14, 27, 32 and 33, the own-pay refusal (§4.5); (4) "already in that state"; (5) state checks. **For a child** (contact, assignment, shift, milestone, deliverable), step (3) is: parent unknown `404`; no change right on the parent `403`; then the child, unknown or not under it, `404`. **A create with a caller-made id (client, site, contact, job, milestone, deliverable, request) follows §4.11 instead of (3) to (5).** An assignment follows (3) to (5) on its job, so the change right comes before "already assigned"; a worker profile follows its rule in §4.11 (CEO only). (6) the write, then audit and events (§4.2, §7, §8). Phase 2's refusal from `lockAndConfirm` poisons the unit, so no use case catches it. **The worker's shift commands (UC3-29 to 31) replace steps (3) to (5) with the order of §4.6.** PM close and hand entry keep step (3).
 
 **How a use case gets the port.** Ports reach only a module's factories. `createOperationalModule` declares `requiresPorts: [userAuthorityPort]`; while the routers are built, `dependencies.ts` takes `deps.ports.get(userAuthorityPort)` and builds the use cases with it and, for the files of §4.4 only, the rate repository; the routers in `api/` receive them built. `getShiftRecord` and the reactivation view have no router (§4.4). **The port is a required argument of every command**, so no path writes without it. No command is exported on `index.ts`.
 
@@ -979,7 +983,7 @@ UC3-05 and 09 to 11 write `site_updated`: names of changed fields, site type pre
 | ID | Use case | Who | Locks | Checks after the locks | Writes |
 |---|---|---|---|---|---|
 | UC3-12 | Create worker profile with classification and base rate | CEO | — (the insert is the arbiter) | `getUserContext`: role `worker`, not deactivated | Profile and first rate row together |
-| UC3-13 | Change classification | CEO | worker NKU | Profile exists | `worker_classification_changed` |
+| UC3-13 | Change classification | CEO | worker NKU | Profile exists; not the actor's own | `worker_classification_changed` |
 | UC3-14 | Set base rate | CEO | worker NKU | Not the actor's own; differs from the rate in force | A new `worker_rates` row |
 | UC3-15 | Edit worker label | CEO | worker NKU | — | `worker_profile_updated` |
 | UC3-16 | Set PM profile label (creates it the first time) | CEO | the PM profile: `INSERT … ON CONFLICT DO NOTHING`, then its row NKU and update | User has role `pm` or `ceo`. A plain set: the same label writes nothing | `pm_profile_updated` |
@@ -1024,7 +1028,7 @@ UC3-28 is the three methods of `operational.jobClosure` (§4.9), run inside the 
 | UC3-32 | PM close | CEO, PM of the job | job S, worker S, shift NKU | `ended_at` and reason; sets `pm_closed`; not the actor's own shift. A repeat is the same only if end, break and reason all match; otherwise `409 SHIFT_ALREADY_ENDED` |
 | UC3-33 | Hand entry | CEO, PM of the job | job (§4.10), worker NKU | As UC3-31, with a reason and `pm_closed`, and `offline_queued = false`; `recorded_by` is the actor. Not for the actor themselves; an archived worker is allowed; the hand-entry limit of §4.6; on a finished job it is held (§4.14). An id in use is a repeat when `recorded_by`, job, worker, `started_at`, `ended_at` and `break_minutes` match, and `409 SHIFT_KEY_REUSED` otherwise; never the end path |
 
-For all five: `ended_at > started_at`; `break_minutes` less than the duration; no time more than 5 minutes ahead; for a shift that ends, the rate is resolved at `ended_at` after the worker lock and goes only into the port. A thrown port error rolls the whole unit back.
+For all five: `ended_at > started_at`; `break_minutes` less than the duration; no time more than 5 minutes ahead; for a shift that ends, the rate is resolved at the pricing moment (§4.6) after the worker lock and goes only into the port. A thrown port error rolls the whole unit back.
 
 ### 5.6 Milestones and deliverables (part 3.4)
 
@@ -1138,7 +1142,7 @@ Under `/api/v1`, platform token and tenant check as built. Namespaces (Phase 0 �
 | `POST /rate-requests/:requestId/withdraw` (PM) | UC3-43 | — |
 | `GET /cancellation-requests`, `GET …/:requestId` | Q3-22 | `status` |
 | `POST /cancellation-requests` (PM) | UC3-41 | `requestId, jobId, reason` |
-| `POST /cancellation-requests/:requestId/approve` (CEO) | UC3-42 | `acknowledgedLosses?: uuid[], note?` |
+| `POST /cancellation-requests/:requestId/approve` (CEO) | UC3-42 | `reason?` (1–1,000), `acknowledgedLosses?: uuid[], note?` |
 | `POST …/:requestId/decline` (CEO), `/withdraw` (PM) | UC3-42, 43 | `note?` on decline |
 | `GET /held-hours`, `GET /held-hours/:shiftId` | Q3-23, 24 | `status`, `jobId` |
 | `POST /held-hours/:shiftId/accept` (CEO) | UC3-44 | `reason, confirmedOverlaps?: uuid[]` (at most 200) |
@@ -1179,13 +1183,15 @@ Lists answer the Phase 1 page envelope of the view named. `PersonRef` is `{userI
 | `Assignment` | CEO: `assignmentId, jobId, worker (PersonRef), assignedAt, removedAt, overrideRate, rateCurrency`; PM: the same without `overrideRate` and `rateCurrency` |
 | `Shift` (CEO, PM) | `shiftId, jobId, assignmentId, assignedAt, worker (PersonRef), status, startedAt, endedAt, breakMinutes, notes, deviceId, offlineQueued, startReceivedAt, endReceivedAt, pmClosed, pmClosedBy, pmCloseReason, recordedBy`. No rate |
 | `RateRequest` | `requestId, kind, jobId, jobTitle, worker (PersonRef), amount, currency, note, requestedBy (PersonRef), requestedAt, status, blocker, decidedBy, decidedAt, decisionNote`; the CEO's single read adds `current: { normalRateId, normalRate, specialRateRowId, specialRate }` |
-| `CancellationRequest` | `requestId, jobId, jobTitle, reason, requestedBy, requestedAt, status, blocker, decidedBy, decidedAt, decisionNote` |
+| `CancellationRequest` | `requestId, jobId, jobTitle, reason, requestedBy, requestedAt, status, blocker, decidedBy, decidedAt, decisionNote`; the CEO's single read adds `current: { jobStatus, shiftsInProgress, losses: [{ submissionId, type }], pending: { timesheet, report, expense } }`, the last two as `pendingSubmissions` gives them |
 | `HeldRecord` | `shiftId, jobId, assignmentId, worker (PersonRef), status, startedAt, endedAt, breakMinutes, notes, deviceId, offlineQueued, receivedAt, recordedBy, entryReason, decidedBy, decidedAt` |
-| `HeldRecordDetail` (CEO) | `HeldRecord` and `decisionReason, rate, rateCurrency, rateSource, value, overlaps: {shiftId, jobId, startedAt, endedAt, held}[]`. `value` is `round(rate × (duration − break, in seconds) / 3600, 2)`, rounded once, half away from zero, as Phase 5 |
+| `HeldRecordDetail` (CEO) | `HeldRecord` and `decisionReason, jobStatus, completedAt, closedAt, cancelledAt, assignedAt, removedAt, startsBeforeAssignment, endsAfterRemoval, endsAfterCompletion, rate, rateCurrency, rateSource, value, overlaps: {shiftId, jobId, startedAt, endedAt, recordedBy, status}[]` (below) |
 | `Milestone` | `milestoneId, jobId, title, description, status, targetDate, completedDate, removedAt` |
 | `Deliverable` | `deliverableId, jobId, title, description, status, issuedDate, removedAt` |
 | `WorkerJob` | `jobId, title, status, scheduledDate, scheduledEndDate, overdue, siteAddress, accessNotes, siteContacts: {kind, name, role, phone, email}[]` (removed contacts left out) |
-| `WorkerShift` | `shiftId, jobId, status, startedAt, endedAt, breakMinutes, notes, pmClosed, offlineQueued, startReceivedAt, late` (`held`, `accepted`, `declined` or `null`; a held or declined record has `status` `ended`) |
+| `WorkerShift` | `shiftId, jobId, status, startedAt, endedAt, breakMinutes, notes, pmClosed, offlineQueued, startReceivedAt, late` (`held`, `accepted`, `declined` or `null`; a held or declined record has `status` `ended`), `lateDecisionReason` (`null` unless `declined`) |
+
+**`HeldRecordDetail`.** The flags are Phase 4's: `startsBeforeAssignment` is `startedAt < assignedAt`; `endsAfterRemoval`, removed and `endedAt > removedAt`; `endsAfterCompletion`, `completedAt` set and `endedAt > completedAt`. `value` is `round(rate × billableSeconds / 3600, 2)`, rounded once, half away from zero, as Phase 5; `billableSeconds` is the duration **rounded up** to a whole second, less the break (Phase 4 §3.3). `overlaps` lists the person's shifts and `held` records whose time intersects this one (each starts before the other ends, or both are identical; an open shift counts from its start on), each once, without declined records and without this record's own shift; `status` is `in_progress`, `ended` or `held`, and `endedAt` is `null` for an open shift. The ids for `confirmedOverlaps` come from the refusal (§4.9), not from this list.
 
 | Routes | Answer |
 |---|---|
@@ -1213,7 +1219,7 @@ Platform envelope. `details` carries only what is listed. `401`, a suspended ten
 |---|---|---|
 | `VALIDATION_ERROR` | 400 | Shape, type or unknown key; a reason missing where the body requires one; `to` before `from`; schedule range over 62 days; a job's dates out of order or over 1,096 days |
 | `FORBIDDEN` | 403 | Role not listed; `lockAndConfirm` refuses; a write on a row the PM may not change, or a job at a site where they may not open one; PM cancels an `active` job, or a job with a present loss (decided after the pending count); a PM names another user as the PM of a new site |
-| `OWN_PAY` | 403 | The worker of a base rate change, special rate, PM close, hand entry, rate request or held record being decided is the actor |
+| `OWN_PAY` | 403 | The worker of a base rate or classification change, special rate, PM close, hand entry, rate request or held record being decided is the actor |
 | `NOT_FOUND` | 404 | Unknown or another company's, a user id named in a body included; an item not under its parent; a worker never assigned to the job; another worker's shift on the end route; another PM's request |
 | `ID_IN_USE` | 409 | A caller-made id already used by something that is not a repeat |
 | `PROFILE_EXISTS` | 409 | A worker profile exists and this is not its creator's repeat with the same classification and rate |
@@ -1244,7 +1250,8 @@ Platform envelope. `details` carries only what is listed. `401`, a suspended ten
 | `ALREADY_DECIDED` | 409 | Another decision on a decided held record |
 | `OVERLAP_NOT_CONFIRMED` | 409 | From the port, on accept (§4.9). `details`: `{ records }` |
 | `OWN_SUBMISSION` | 403 | From the port, on accept |
-| `APPROVAL_UNAVAILABLE` | 503 | From the port, on accept, until Phase 5 exists |
+| `APPROVAL_UNAVAILABLE` | 503 | From the port, on accept, until Phase 5 exists; from the production placeholder before Phase 4 |
+| `REQUEST_LIMIT` | 429 | A new request over a limit of §4.13. `Retry-After`; `details`: `{ retryAfterSeconds }` |
 | `SHIFT_LIMIT` | 429 | A new shift record, the worker's own or a hand entry, over a limit of §4.6. `Retry-After`; `details`: `{ retryAfterSeconds }` |
 
 The closure port refuses with `NOT_FOUND`, `JOB_NOT_OPEN` (`closed` or `cancelled`), `INVALID_TRANSITION` or `SHIFT_IN_PROGRESS`. A database refusal (§3.12) never reaches a caller as a designed answer: the use case checks first, and one that slips through is `500`.
@@ -1342,13 +1349,15 @@ Every type is registered to `operational` with its `jobRequired` flag. Every ent
 | `worker_profile_updated`, `pm_profile_updated` | profile | no | names of changed fields (a label is free text) | 3.1 |
 | `job_updated` | job | yes | names of changed fields | 3.2 |
 | `job_reopened` | job | yes | status | 3.2 |
-| `job_assignment_rate_changed` | job; assignment id in metadata | yes | rate, currency | 3.2 |
+| `job_assignment_rate_changed` | job; assignment id in metadata | yes | `workerId`, rate, currency | 3.2 |
 | `shift_recorded_manually` | shift | yes | — → times, `breakMinutes` | 3.3 |
 | `job_milestone_changed`, `job_deliverable_changed` | job | yes | status, dates, `removed`; names of changed fields | 3.4 |
 | `rate_requested`, `rate_request_approved`, `rate_request_declined`, `rate_request_withdrawn` | rate request; `jobId` set | yes | — → `kind`, `workerId`, amount, currency, status | 3.2 |
 | `job_cancellation_requested`, `job_cancellation_approved`, `job_cancellation_declined`, `job_cancellation_withdrawn` | cancellation request; `jobId` set | yes | status | 3.2 |
 | `late_hours_held`, `late_hours_accepted`, `late_hours_declined` | shift; `jobId` set | yes | — → `workerId`, times, `breakMinutes`, status | 3.3 |
 
+
+Metadata that ties an entry to what caused it: `requestId` in `worker_rate_changed`, `job_assignment_rate_changed` and `job_cancelled` when they come from a request; `rateId` or `jobRateId` in `rate_request_approved`; `recordedBy` in the three `late_hours_*` entries.
 
 Removing contacts and editing a label are covered above.
 
@@ -1378,7 +1387,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-02 | `DELETE`, `TRUNCATE` on every table as app, worker and owner | Refused; triggers stop the owner |
 | G3-03 | `UPDATE` a rate, shift-key or previous-address row; `UPDATE` each immutable column | Refused (grant for app, trigger for owner) |
 | G3-04 | Any read or write as `ledger_worker` | `42501` |
-| G3-05 | Insert a row in A naming B's client, site, job, assignment, user | Foreign key, by name |
+| G3-05 | Insert a row in A naming B's client, site, job, assignment, user | Foreign key, by name; in the catalogue every key to another table of this module or to a person has `company_id` among its columns |
 | G3-06 | Every `company_id` has the key to `tenant.companies` (Phase 1 G1-76, rerun) | Holds |
 | G3-07 | Two tenants insert the same caller-made id | Both succeed |
 | G3-08 | As app and owner: a status change not in §4.2; any update of a `closed` or `cancelled` job, an `archived` site, an `ended` shift | Trigger refuses (invariant 31, `INV3-01`) |
@@ -1436,7 +1445,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-40 | `close` with two ids, then with none (two jobs; the audit values are read); `close` on `closed` (a second call), on `active`, on an unknown job; `recordBlocked` outside `pending_closure` | `job_closed` lists exactly the ids given, or none; `JOB_NOT_OPEN`; `INVALID_TRANSITION`; `NOT_FOUND`; as `close`; S |
 | G3-41 | A blocked closure | Commits `job_closure_blocked`; job unchanged |
 | G3-42 | Cancel `draft`, `scheduled` and `active` jobs with the fake reporting one pending of each kind in turn; cancel `active` with no reason | `PENDING_SUBMISSIONS`, S; `REASON_REQUIRED` |
-| G3-43 | Declare pending closure, cancel, approve a cancellation request, `lockForClosure` or `close` with a shift open | `SHIFT_IN_PROGRESS` |
+| G3-43 | Declare pending closure, cancel, approve a cancellation request, `lockForClosure` or `close` with a shift open | `SHIFT_IN_PROGRESS`; the CEO's read of that request counts the shift |
 | G3-44 | The `shiftEnded` fake throws | Shift stays `in_progress`; no audit, no event; the retry succeeds |
 | G3-45 | What the fake received | For a shift end, completed record, hand entry and PM close: the `ended` row is already readable in the unit when called; all fields of §4.9, the right rate and source, `rateSetBy`, notes, device, receipt times, who recorded and closed; `removedAt` for a late record after removal; `lateAcceptance` `null` |
 
@@ -1482,7 +1491,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 |---|---|---|
 | G3-66 | Each command: actor, role, ids, job, values of §8 | Present; registered types and `jobRequired` flags equal §8's list |
 | G3-67 | Make the audit write, then the outbox write, fail on each command | Nothing changes |
-| G3-68 | Markers in names, labels, contacts, access notes, titles and reasons; then read audit, events, logs, error bodies | None found, but the active-cancellation reason in `job_cancelled` (C3-13) |
+| G3-68 | Markers in names, labels, contacts, access notes, titles, reasons, request `note`, `decision_note`, `entry_reason` and `decision_reason`; then read audit, events, logs, error bodies | None found, but the active-cancellation reason in `job_cancelled` (C3-13) |
 | G3-69 | Another module writes an Operational type or records its event | Refused |
 | G3-70 | Every route's params | UUIDs only (route table scan) |
 | G3-71 | No table holds a staff name or address: create, then search every text column for the users' markers | None |
@@ -1499,7 +1508,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-77 | Closure against start and completed record; against the fake's intake (`S` lock) | No shift or submission on a closed job; a record that lost the race is held |
 | G3-78 | Remove worker against a start; against a completed record | One of remove and start is refused; remove and the completed record both succeed |
 | G3-79 | PM change against the old PM's write | Refused after the change |
-| G3-80 | Rate change against shift end | One rate, the one in force at `ended_at` |
+| G3-80 | Rate change against shift end | One rate, the one in force at the pricing moment |
 | G3-81 | All of the above under a seeded stress run | No deadlock (`40P01`) |
 | G3-83 | Two workers' first starts on one `scheduled` job, both held after the unlocked status read | Both succeed; `active`, `job_activated` once; no `40P01` |
 | G3-84 | Removed while offline: a start without end; then the completed record | `NOT_ASSIGNED`; accepted on the ended assignment |
@@ -1522,14 +1531,14 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-96 | P2 opens a site for P1's client, on which P2 has no right | `403`; S. After the CEO's site naming P2, P2 changes the client and may open a site for it |
 | G3-97 | P2 runs every command of §4.3's table against P1's rows (client id reused; site edit, status, and contact add, edit and remove; job, assign, dates, reopen), sends the status P1's client and site already have, removes a contact already removed, sends `assignedPmId` on a site edit, then retries every write on P1's rows | `403`, or `409 ID_IN_USE` for the reused id; `400` for the extra key; P2 may change nothing it could not before |
 | G3-98 | A PM calls UC3-27 on their own job, to set and to remove; a CEO sets a special rate equal to the base rate, twice, then removes one that does not exist; the PM calls every read | `403 FORBIDDEN`, S; the equal override writes a row like any other; nothing; nothing. Neither rate is in any PM response |
-| G3-99 | A CEO who holds a profile and an assignment sets or removes their own special rate; a PM in the same position | `403 OWN_PAY`; `403 FORBIDDEN`; S |
+| G3-99 | A CEO who holds a profile and an assignment sets or removes their own special rate, or changes their own classification; a PM in the same position | `403 OWN_PAY`; `403 FORBIDDEN`; S |
 | G3-100 | The same actors PM-close their own shift and hand-enter one for themselves, repeats included | `403 OWN_PAY`; S |
 | G3-101 | Change payment terms, site type, an address and a contact | Audit holds previous and new for the first two and `contactId`; no address, old or new |
 | G3-102 | As app, `INSERT` naming each column §3.10 withholds (a job's `status` and closure columns, a site's `status` and archive columns, `removed_*`, `set_at`, `seq`, `assigned_at`, `start_received_at`, `replaced_at`, `created_at`); compare every grant with §3.10; insert an `ended` shift | `42501` each, except `seq`: a plain explicit value is `428C9` (identity `ALWAYS`), and with `OVERRIDING SYSTEM VALUE` `42501`, as for the platform's `sequence_no` (the implementer confirms both on the database); grants equal; the shift is accepted |
 | G3-103 | As app and owner, change a set `removed_at` or `removed_by`, to another value and to `NULL`, on all four tables | Trigger refuses |
 | G3-104 | A job of 1,097 days by create, date change and owner insert; one of 1,096 | `400`, `400`, check by name; accepted |
 | G3-105 | A hand entry resent with another end, then another break | `409 SHIFT_KEY_REUSED`; S |
-| G3-106 | A CEO who holds a worker profile (seeded as owner) sets their own base rate | `403 OWN_PAY`; S |
+| G3-106 | A CEO who holds a worker profile (seeded as owner) sets their own base rate, then their own classification | `403 OWN_PAY`; S |
 | G3-107 | Q3-07 with a small `limit` and with 200, over more active users than that, profile-less ones at page ends, invited and deactivated workers among them; a PM calls Q3-08 | Following `nextCursor` gives each active profiled worker exactly once; a short or empty page may carry a cursor; `managers` gives id, name and label only |
 | G3-108 | On an `active` job, hold one worker's start after its job lock; a second worker starts | The second completes without waiting; a cancellation or closure still waits |
 | G3-109 | Page every list of §6.5 with `limit=1`, with equal dates among the rows; decode each cursor | Each row once, in order; no name in a cursor |
@@ -1576,21 +1585,21 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-146 | CEO sets a special rate for W1 on a job; remove W1; assign them again; read assignments and the reactivation prompt at each point; a second job of W1 | The rate stays with the job and worker, shown on every assignment of W1 on that job; no rate row written by removing or assigning; none on the other job |
 | G3-147 | A PM asks for a normal and a special rate on their own job; repeats; reuses an id for another target; asks again while pending; asks on P2's job, a `closed` job, for an unassigned worker, for themselves; a worker calls every request route. Snapshot the other tables | `201`; `200`; `ID_IN_USE`; `REQUEST_PENDING`; `403`; `JOB_NOT_OPEN`; `NOT_ASSIGNED`; `OWN_PAY`; `403`. No rate row or job changes |
 | G3-148 | Ask once with an amount equal to the rate in force and once with another, normal and special; approve both; compare every PM response. P2 reads P1's request; each lists; the CEO reads one | The two differ only in ids, times and the amount asked, and no response holds a rate; `404`; own only, and all for the CEO, whose single read has `current` |
-| G3-149 | CEO approves a normal and a special request; approves an amount already in force; approves a special one equal to the normal rate | A row with the CEO as `set_by`, `set_at` after the approval began, and both audit entries; no new row and the request links the row found; a special row is written |
+| G3-149 | CEO approves a normal and a special request; approves an amount already in force; approves a special one equal to the normal rate | A row with the CEO as `set_by`, `set_at` after the approval began, and both audit entries; no new row and the request links the row found; a special row is written; `requestId` in the rate entry, `rateId` or `jobRateId` in the approval, `workerId` in the special rate's values |
 | G3-150 | CEO reads a request; the normal rate, then the special rate (a removal too), changes; approve with what was read. A CEO who is the worker approves and declines | `409 RATE_CHANGED`, S, still pending; `403 OWN_PAY` |
 | G3-151 | Approve twice, decline twice, withdraw twice; approve a declined request; a PM approves; another PM withdraws; the CEO withdraws; update a decided request as owner | `200` with nothing written the second time (before `RATE_CHANGED`); `REQUEST_NOT_PENDING`; `403`; `404`; `403`; refused by the trigger |
 | G3-152 | For each `blocker` of §4.13, on a pending request of each kind it applies to: read; approve; then decline. Snapshot after the cause and before the decision | The blocker named; `409 REQUEST_BLOCKED`, S; declined. The cause alone changes no request |
-| G3-153 | A PM asks to cancel: an `active` job; a `draft` job with losses (fake); a `draft` job with none; `pending_closure`; `closed`; P2's job; a second while one is pending; no reason | `201`, the job unchanged; `201`; `REQUEST_NOT_NEEDED`; `INVALID_TRANSITION`; `JOB_NOT_OPEN`; `403`; `REQUEST_PENDING`; `400` |
-| G3-154 | CEO approves it: with no `acknowledgedLosses`; after a new loss appeared, naming the earlier ones; with an item pending; then naming the present ones | `UNRESOLVED_LOSSES` twice, naming the present losses, and `PENDING_SUBMISSIONS`, the request pending and S; then `cancelled` by the CEO with the request's reason, the request `approved`, both audit entries |
-| G3-155 | **L**: two approvals; approve against withdraw; approve a cancellation against the CEO's own cancel; two requests for one target at once | One decision stands; one rate row at most; one pending request |
+| G3-153 | A PM asks to cancel: an `active` job; a `draft` job with losses (fake); a `draft` job with none; `pending_closure`; `closed`; P2's job; their second while one is pending; no reason; P2 reads the request and lists | `201`, the job unchanged; `201`; `REQUEST_NOT_NEEDED`; `INVALID_TRANSITION`; `JOB_NOT_OPEN`; `403`; `REQUEST_PENDING`; `400`; `404`, not listed |
+| G3-154 | CEO approves it: with no `acknowledgedLosses`; after a new loss appeared, naming the earlier ones; with an item pending; then naming the present ones; a second job's with a `reason` of the CEO's | `UNRESOLVED_LOSSES` twice, naming the present losses, and `PENDING_SUBMISSIONS`, the request pending and S; then `cancelled` by the CEO with the request's reason, the request `approved`, both audit entries, `requestId` in `job_cancelled`; the CEO's reason on the job and, for an `active` job, in the entry |
+| G3-155 | **L**: two approvals; approve against withdraw; approve a cancellation against the CEO's own cancel; two requests of one PM for one target at once; after a manager change the new PM asks and the CEO approves it | One decision stands; one rate row at most; one pending request; the old PM's request is blocked `job_cancelled` |
 | G3-156 | (part 3.1) At and over every length of §3.2 and §3.3, in code points, previous addresses included; a bad e-mail and phone; a line feed, carriage return and tab in a single-line and a multi-line field; an e-mail with capitals; over-length and badly formed values inserted as owner | At the limit accepted; over it, bad format or forbidden character `400`; a line feed only in a multi-line field; the e-mail stored as typed; each owner insert refused by its check |
 | G3-157 | On a `closed` and a `cancelled` job: a completed record, a hand entry, a start; a never-assigned worker; a future time and a bad interval | `201`, a held record, no `shifts` row, the job unchanged, `late_hours_held`, no event, the port not called; start `JOB_NOT_OPEN`; `404` or `NOT_ASSIGNED`; refused as for any record |
 | G3-158 | Send a held record again, while held, accepted and declined; with another end; with another worker, job or start; the end route with its id; **L**: two workers send one id, one to an open and one to a finished job | `200` with the record in its state; `SHIFT_ALREADY_ENDED`; `SHIFT_KEY_REUSED`; the same two rules; one is stored, the other `SHIFT_KEY_REUSED` |
-| G3-159 | The CEO accepts a worker's record and a hand entry, with `confirmedOverlaps`; then once with the production placeholder | An `ended` shift with the record's values and receipt times; the port got `lateAcceptance` with the ids, in the unit, the row readable; record `accepted`; job row unchanged; the entries and the event of §4.14, by the CEO; the placeholder leaves a shift and no timesheet |
-| G3-160 | The fake port throws `OVERLAP_NOT_CONFIRMED` with records, `400`, `OWN_SUBMISSION`, `APPROVAL_UNAVAILABLE` and a plain error | The same code and details (`500` for the last); record still `held`; no shift, audit entry or event; accepting then succeeds |
+| G3-159 | The CEO accepts a worker's record and a hand entry, with `confirmedOverlaps` (fake port) | An `ended` shift with the record's values and receipt times; the port got `lateAcceptance` with the ids, in the unit, the row readable; `acceptedAt` equals `decided_at`; record `accepted`; job row unchanged; the entries, with `recordedBy`, and the event of §4.14, by the CEO |
+| G3-160 | The fake port throws `OVERLAP_NOT_CONFIRMED` with records, `400`, `OWN_SUBMISSION`, `APPROVAL_UNAVAILABLE` and a plain error; then the production factory's placeholder | The same code and details (`500` for the plain error); `503 APPROVAL_UNAVAILABLE` from the placeholder; each time the record still `held`, no shift, audit entry or event; with the fake restored, accepting succeeds |
 | G3-161 | Decline; repeat each decision; the other decision; no reason; a PM and a worker decide; a CEO decides their own hours, and hours they typed for another; the hours of an archived and of a removed worker | `late_hours_declined`, no shift, port not called; `200`; `409 ALREADY_DECIDED`; `400`; `403`; `403 OWN_PAY`; accepted; accepted |
-| G3-162 | Change the rate after `ended_at`, then read the record as CEO, as two PMs and as the worker, with an overlapping shift | CEO: rate at `ended_at`, value by the formula, the overlap; PMs: no rate or value key; worker: `late` marked, no reason, no money |
-| G3-163 | As app and owner: a shift on a finished job with no held record; with one but another worker, start or end; a matching one. Update a decided record; `accepted` with no shift; `declined` with one; the same id twice in `shift_keys` | Refused; refused; accepted, `start_received_at` = `received_at`; refused each |
+| G3-162 | Change the rate after `ended_at`, decline one record and accept another; then read as CEO, as two PMs and as the worker | CEO: rate at the pricing moment, value by the formula; each PM's `HeldRecord` has exactly the keys of §6.3, no rate, value or decision reason; the worker: `late` marks, `lateDecisionReason` on the declined one only, the accepted one listed once, as the shift, no money; no other response holds a decision reason |
+| G3-163 | As app and owner. Shifts: on a finished job with no held record; with a held record that differs in worker, start or end, on a finished and on an open job; one matching it. Held records: inserted for an open job, and for an id that has a shift. Update a decided record; `accepted` with no shift; `declined` with one; the same id twice in `shift_keys` | Every shift refused but the matching one, which gets `start_received_at` = `received_at`; both held inserts refused; the rest refused |
 | G3-164 | **L**: accept against decline; two accepts; accept against a repeat of the same record | One decision, one shift, the port called once at most |
 | G3-165 | 50 held records, then one more; 49, one of them accepted, then one more; a PM's held hand entries at 200 | `429 SHIFT_LIMIT`; succeeds; `429` |
 | G3-166 | Eligibility: a site for an `inactive` client; a worker, and a deactivated PM, as site PM on create and on reassign; a worker profile for a PM and for a deactivated worker; a PM label for a worker. Then each with an eligible value | `422 NOT_ELIGIBLE` each, S; succeeds |
@@ -1598,6 +1607,13 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-168 | **L**: P1's edit of their site is held while the CEO reassigns it | `403`; S |
 | G3-169 | A worker, a PM and the CEO call `GET /workers/me` | The worker gets `profileLabel` only; `403` |
 | G3-170 | **L**: two first-time PM labels for one user | Both `200`; one row, holding the second label |
+| G3-171 | An end 4 minutes ahead of the server; set a new rate after it is received and before `ended_at` is reached: a shift end, then a held record read and accepted | The old rate at the port, in `getShiftRecord`'s source and setter, in the held detail and at acceptance |
+| G3-172 | A held record lasting a whole number of hours and half a second, with a break | `value` uses the duration rounded up to the second, less the break |
+| G3-173 | CEO reads held records that: start before the assignment; end after the removal; end after `completedAt`; none of these, on a `closed` and a `cancelled` job | Each flag true exactly in its case, `false` otherwise; `jobStatus`, the dates of the job and of the assignment as stored |
+| G3-174 | A held record against: an `ended` and an open shift of the worker, another `held` record, a declined one, one that only touches, another worker's; accept one overlapping pair and read again | The first three, each once, with `recordedBy` and `status`; the accepted one once, as a shift; never its own |
+| G3-175 | CEO reads a pending cancellation request with losses and pending items from the fake; a PM reads their own | `current` with the job's status, the count of shifts in progress, the losses and counts as the port gave them; no `current` for the PM |
+| G3-176 | One PM's 51st request in 24 hours and 101st in 7 days, rate and cancellation together, earlier ones declined or withdrawn (inserted as owner); a repeat; another PM's | `429 REQUEST_LIMIT`, `Retry-After`, S; `200`; succeeds |
+| G3-177 | The CEO sets a rate, approves a rate request and accepts held hours, each also with a port or audit failure; read logs, the outbox and every event | No amount or rate anywhere in them |
 
 ### 9.13 Mutations that must turn a test red
 
@@ -1642,6 +1658,9 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | Catch the port's error on accept, or mark accepted before the port | G3-160 |
 | Drop the key insert | G3-158 |
 | Leave held records out of the limits | G3-165 |
+| Price at `ended_at` alone | G3-171 |
+| Let the placeholder accept | G3-160 |
+| Keep one pending cancellation request per job | G3-155 |
 
 ### 9.14 Coverage
 
@@ -1657,6 +1676,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | D-27 late hours | G3-158, 161 to 165 |
 | Lengths and formats | G3-156 |
 | Eligibility, a worker's own profile, the latches of part 3.1 | G3-166 to 170 |
+| Pricing moment, held detail, request limits, no amount in logs or events | G3-171 to 177 |
 | Exact grants; `removed_at` final | G3-102, 103 |
 | Gate 3: a PM reads every job, cannot change another PM's, never sees a pay rate | G3-15 to 18, 21, 64, 82, 140, 142 |
 | D-23: nothing changes on archive; current work; D-22 limit | G3-130 to 135, 138, 139, 143; 136, 137 |
@@ -1679,8 +1699,8 @@ Each row lands with the first part that can run it. A row marked "grows" is exte
 | Part | Rows | Of these, growing later |
 |---|---|---|
 | 3.1 | 01–07, 09, 12, 14, 15, 17, 19, 20, 22, 26, 28, 31, 33, 61–71, 82, 92, 93, 96, 97, 101–103, 106, 107, 109, 111, 121, 140, 141, 143, 144, 145, 156, 166–170 | 01–07, 09, 12, 15, 17, 19, 20, 22, 26, 31, 61–71, 82, 92, 96, 97, 101–103, 109, 111 |
-| 3.2 | 08, 10, 11, 13, 16, 18, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 98, 99, 104, 110, 113–119, 122, 125, 126, 128, 130–135, 142, 146–155 | 08, 10, 11, 13, 16, 18, 30, 115, 128, 130, 131, 133, 134 |
-| 3.3 | 25, 29, 34–36, 43–45, 52–60, 73, 74, 77, 78, 80, 81, 83–88, 100, 105, 108, 112, 120, 124, 127, 129, 136–139, 157–165 | — |
+| 3.2 | 08, 10, 11, 13, 16, 18, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 98, 99, 104, 110, 113–119, 122, 125, 126, 128, 130–135, 142, 146–155, 175, 176 | 08, 10, 11, 13, 16, 18, 30, 115, 128, 130, 131, 133, 134 |
+| 3.3 | 25, 29, 34–36, 43–45, 52–60, 73, 74, 77, 78, 80, 81, 83–88, 100, 105, 108, 112, 120, 124, 127, 129, 136–139, 157–165, 171–174, 177 | — |
 | 3.4 | 94 | the final lists of 01, 10, 16, 66, 70 |
 
 **What waits, in growing rows of part 3.1:**
@@ -1846,10 +1866,10 @@ The owner's questions are answered. "PM" questions are technical. **The PM has r
 | OQ3-27 | Rate currency: TIMESHEET says GBP; a company has its own default currency (Phase 1) | Store the currency, locked to `GBP` in v1 | Use the company's currency |
 | OQ3-28 | Which jobs block archiving a site? (C3-10) | `draft`, `scheduled`, `active`, `pending_closure`. Cancelled is finished | Cancelled also blocks (no site with one could ever be archived) |
 | OQ3-29 | Names from Identity | **Ruled:** Phase 2 §4.10 has `getDisplayNames`, and `listActiveUsers` for the two pickers. The first name is a Phase 6a obligation (§1.5) | — |
-| OQ3-30 | Ports to Phase 4 have no other side before it (§4.9) | §4.9: Phase 3 defines the contracts and passes placeholders that are true while no submission exists; Phase 4 wires the ports and its gate proves no placeholder remains | A provider in a stand-in Review Centre module |
+| OQ3-30 | Ports to Phase 4 have no other side before it (§4.9) | §4.9: Phase 3 defines the contracts and passes placeholders that are true while no submission exists (an acceptance of held hours is refused); Phase 4 wires the ports and its gate proves no placeholder remains | A provider in a stand-in Review Centre module |
 | OQ3-31 | One phase or parts | One phase, four parts (§1.4) | Split the roadmap phase |
 | OQ3-33 | Base-rate and classification audit types have no job, so `jobRequired: false`, which departs from Phase 0 §4.10 | Accept: nothing financial happens to any job | Narrow Phase 0's wording to financial events |
-| OQ3-36 | What limits a worker account in this phase? (D-22) | A worker: 50 new shift records in 24 hours, 100 in 7 days. Hand entries, by whoever types them: 200 and 400 (§4.6). Honest use fits; a refused record stays on the phone. **If a thief has used up a real worker's limit,** that worker cannot clock in through the app until the window passes (up to a day, or up to a week if the 7-day limit is used up). Their manager enters the hours by hand meanwhile: the worker's limit does not block that. A closed or cancelled job still refuses it | Leave it to Phase 4, which sees them only as timesheets it must not refuse |
+| OQ3-36 | What limits a worker account in this phase? (D-22) | A worker: 50 new shift records in 24 hours, 100 in 7 days. Hand entries, by whoever types them: 200 and 400 (§4.6). Honest use fits; a refused record stays on the phone. **If a thief has used up a real worker's limit,** that worker cannot clock in through the app until the window passes (up to a day, or up to a week if the 7-day limit is used up). Their manager enters the hours by hand meanwhile: the worker's limit does not block that. On a closed or cancelled job the hand entry is held (§4.14) | Leave it to Phase 4, which sees them only as timesheets it must not refuse |
 | OQ3-37 | A job past its end date and still open: is it in today's work? | **Ruled: yes**, once, marked `overdue`, for `scheduled` and `active` (§4.12) | By the job's dates only |
 
 **Notes, not questions.**
