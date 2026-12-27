@@ -65,7 +65,7 @@ export type StatusPlan<Next extends JobStatus = JobStatus> =
 
 const UNCHANGED = Object.freeze({ changed: false as const });
 
-function requireManager(role: ActorRole | null): void {
+export function requireManager(role: ActorRole | null): void {
   if (role !== "ceo" && role !== "pm") throw new RefusalError("FORBIDDEN");
 }
 
@@ -73,11 +73,11 @@ function requireCeo(role: ActorRole | null): void {
   if (role !== "ceo") throw new RefusalError("FORBIDDEN");
 }
 
-function requireOpen(status: JobStatus): void {
+export function requireOpen(status: JobStatus): void {
   if (!isOpenJob(status)) throw new RefusalError("JOB_NOT_OPEN");
 }
 
-function requireStatus(status: JobStatus, ...allowed: readonly JobStatus[]): void {
+export function requireStatus(status: JobStatus, ...allowed: readonly JobStatus[]): void {
   requireOpen(status);
   if (!allowed.includes(status)) throw new RefusalError("INVALID_TRANSITION");
 }

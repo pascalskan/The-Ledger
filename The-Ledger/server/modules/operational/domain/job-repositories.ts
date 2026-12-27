@@ -5,6 +5,7 @@ import type { CancellationReason, ClosureNotes, JobDescription, JobStatus, JobTi
 import type { JobId } from "./job-ids";
 import type { JobContextRecord, JobViewRecord } from "./job-records";
 import type { RowLock } from "./repositories";
+import type { ScheduleBounds } from "./schedule";
 
 // Data access for jobs, under the rules at the head of `repositories.ts`.
 
@@ -57,6 +58,18 @@ export interface JobRepository<Unit> {
     unit: Unit,
     scope: Scope,
     filter: JobFilter,
+    after: JobPosition | null,
+    limit: number,
+  ): Promise<JobViewRecord[]>;
+  /**
+   * Jobs in the schedule (§4.5, §4.12), each once, in the order of §6.5. With `workerId`, only those
+   * of the worker's current assignments.
+   */
+  listSchedule(
+    unit: Unit,
+    scope: Scope,
+    bounds: ScheduleBounds,
+    filter: { readonly assignedPmId?: UserId; readonly workerId?: UserId },
     after: JobPosition | null,
     limit: number,
   ): Promise<JobViewRecord[]>;
