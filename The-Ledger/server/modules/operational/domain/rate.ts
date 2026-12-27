@@ -91,3 +91,12 @@ export function baseRateInForce(rows: readonly BaseRate[], atMicros: bigint): Ba
   }
   return inForce ?? first;
 }
+
+/**
+ * The row in force now, which is the newest. Every `set_at` is the database's clock at its insert,
+ * so no row is later than now; the server's own clock is not asked, which could be behind it.
+ */
+export function latestBaseRate(rows: readonly BaseRate[]): BaseRate | null {
+  const newest = rows.reduce((at, row) => (row.setAtMicros > at ? row.setAtMicros : at), 0n);
+  return baseRateInForce(rows, newest);
+}
