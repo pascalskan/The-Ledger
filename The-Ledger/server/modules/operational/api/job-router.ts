@@ -175,23 +175,28 @@ export function createScheduleRouter(deps: ModuleDeps, { shared }: JobRoutes): R
   return router;
 }
 
-/** Mounted at `/workers/me/jobs`. It is built without any use case that holds a rate. */
-export function createWorkerJobRouter(deps: ModuleDeps, workerJobs: WorkerJobUseCases): Router {
-  const { router, workerOnly } = routerFor(deps);
+/**
+ * Adds `/me/jobs` to the `/workers` router: a namespace holds no mounted router. These handlers are
+ * given no use case that holds a rate.
+ */
+export function addWorkerJobRoutes(
+  deps: ModuleDeps,
+  { router, workerOnly }: ReturnType<typeof routerFor>,
+  workerJobs: WorkerJobUseCases,
+): void {
   router.get(
-    "/",
+    "/me/jobs",
     workerOnly,
     handle(async (req, res) =>
       shape.sendPage(res, shape.workerJob, await workerJobs.listMyJobs(deps.contextOf(req), req.query)),
     ),
   );
   router.get(
-    "/:jobId",
+    "/me/jobs/:jobId",
     workerOnly,
     noQuery,
     handle(async (req, res) =>
       shape.sendOne(res, shape.workerJob, await workerJobs.getMyJob(deps.contextOf(req), req.params.jobId)),
     ),
   );
-  return router;
 }

@@ -13,6 +13,28 @@ import type { WorkerView, WorkerViews } from "./worker-view";
 // UC3-12 and 14: a worker's profile with its first rate, and later base rates. The CEO only. Rates are
 // only ever added, and appear in the audit values of `worker_rate_changed` and nowhere else.
 
+/**
+ * Adds a base rate and records it, after the profile's insert or lock: the CEO's own change, or the
+ * approval of a request (§4.13). The new row's id.
+ */
+export async function writeBaseRate(
+  rates: RateRepository<UnitOfWork>,
+  uow: UnitOfWork,
+  change: { workerId: UserId; rate: Rate; previous: Rate | null; setBy: UserId; requestId?: string },
+): Promise<string> {
+  const { workerId, rate, previous, setBy, requestId } = change;
+  const rateId = await rates.insertBaseRate(uow, { workerId, rate, setBy });
+  await uow.audit.append({
+    entryType: AUDIT_TYPES.workerRateChanged,
+    sourceObjectType: "WorkerProfile",
+    sourceObjectId: workerId,
+    ...(previous === null ? {} : { previousValue: { rate: previous.value, currency: RATE_CURRENCY } }),
+    newValue: { rate: rate.value, currency: RATE_CURRENCY },
+    ...(requestId === undefined ? {} : { metadata: { requestId } }),
+  });
+  return rateId;
+}
+
 export function createWorkerRateUseCases(
   deps: OperationalDependencies,
   rates: RateRepository<UnitOfWork>,
@@ -30,17 +52,8 @@ export function createWorkerRateUseCases(
     return (await views(uow, actor, [profile]))[0]!;
   };
 
-  /** Adds the row, after the profile's insert or lock, and records it. */
-  async function setRate(uow: UnitOfWork, actor: Actor, workerId: UserId, rate: Rate, previous: Rate | null) {
-    await rates.insertBaseRate(uow, { workerId, rate, setBy: actor.userId });
-    await uow.audit.append({
-      entryType: AUDIT_TYPES.workerRateChanged,
-      sourceObjectType: "WorkerProfile",
-      sourceObjectId: workerId,
-      ...(previous === null ? {} : { previousValue: { rate: previous.value, currency: RATE_CURRENCY } }),
-      newValue: { rate: rate.value, currency: RATE_CURRENCY },
-    });
-  }
+  const setRate = (uow: UnitOfWork, actor: Actor, workerId: UserId, rate: Rate, previous: Rate | null) =>
+    writeBaseRate(rates, uow, { workerId, rate, previous, setBy: actor.userId });
 
   return {
     async createWorkerProfile(

@@ -1,9 +1,9 @@
-import { Router } from "express";
 import { bind, userAuthorityPort, type ModuleDeps, type ModuleRegistration, type UnitOfWork } from "../../platform";
 import { archivedWorkPort } from "../identity";
-import { createJobRouter, createScheduleRouter, createWorkerJobRouter } from "./api/job-router";
+import { createCancellationRequestRouter, createRateRequestRouter } from "./api/request-router";
+import { addWorkerJobRoutes, createJobRouter, createScheduleRouter } from "./api/job-router";
 import { asPort } from "./api/errors";
-import { createClientRouter, createSiteRouter, createWorkerRouter } from "./api/router";
+import { createClientRouter, createSiteRouter, createWorkerRouter, routerFor } from "./api/router";
 import * as jobSurface from "./application/job-surface";
 import * as surface from "./application/public-surface";
 import { jobClosurePort, type JobClosure, type PendingSubmissions } from "./application/ports";
@@ -11,6 +11,7 @@ import {
   createArchivedWorkProvider,
   createJobClosureProvider,
   createOperationalUseCases,
+  createRequestLimitLog,
   createWorkerUseCases,
 } from "./dependencies";
 import { AUDIT_TYPES, EVENT_TYPES, JOB_AUDIT_TYPES, JOB_EVENT_TYPES } from "./domain/catalogue";
@@ -73,7 +74,9 @@ function jobClosureProvider(): JobClosure {
 }
 
 export function createOperationalModule(options: OperationalOptions = {}): ModuleRegistration {
-  const useCases = (deps: ModuleDeps) => createOperationalUseCases(deps, options.pendingSubmissions);
+  let requestLimitLog: ReturnType<typeof createRequestLimitLog> | undefined;
+  const useCases = (deps: ModuleDeps) =>
+    createOperationalUseCases(deps, options.pendingSubmissions, (requestLimitLog ??= createRequestLimitLog(deps)));
   const router =
     (create: typeof createClientRouter) =>
     (deps: ModuleDeps) =>
@@ -91,14 +94,15 @@ export function createOperationalModule(options: OperationalOptions = {}): Modul
       "/clients": router(createClientRouter),
       "/sites": router(createSiteRouter),
       "/workers": (deps) => {
-        const namespace = Router();
-        // A worker's jobs have routes and a factory of their own (§4.4).
-        namespace.use("/me/jobs", createWorkerJobRouter(deps, createWorkerUseCases(deps)));
-        namespace.use(createWorkerRouter(deps, useCases(deps)));
-        return namespace;
+        const routes = routerFor(deps);
+        // A worker's jobs have a factory of use cases of their own (§4.4).
+        addWorkerJobRoutes(deps, routes, createWorkerUseCases(deps));
+        return createWorkerRouter(deps, useCases(deps), routes);
       },
       "/jobs": (deps) => createJobRouter(deps, useCases(deps)),
       "/schedule": (deps) => createScheduleRouter(deps, useCases(deps)),
+      "/rate-requests": (deps) => createRateRequestRouter(deps, useCases(deps).requests),
+      "/cancellation-requests": (deps) => createCancellationRequestRouter(deps, useCases(deps).requests),
     },
   };
 }

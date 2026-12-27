@@ -62,6 +62,8 @@ export interface RateRepository<Unit> {
   insertRateRequest(unit: Unit, request: NewRateRequest): Promise<boolean>;
   /** False when no row was there to lock: the command then answers `404`. */
   lockRateRequest(unit: Unit, requestId: RequestId): Promise<boolean>;
+  /** Whether any row of the company has this id, whoever's it is (§4.11). */
+  hasRateRequestId(unit: Unit, requestId: RequestId): Promise<boolean>;
   findRateRequest(unit: Unit, scope: Scope, requestId: RequestId): Promise<RateRequestRecord | null>;
   /** Newest first. */
   listRateRequests(

@@ -114,6 +114,9 @@ export const handle =
     try {
       await work(req, res);
     } catch (error) {
+      // The limits' refusals say when to try again; the platform sets the header for none of them (§4.6).
+      const wait = error instanceof RefusedError ? error.details?.retryAfterSeconds : undefined;
+      if (typeof wait === "number") res.setHeader("Retry-After", String(wait));
       next(toHttpError(error));
     }
   };

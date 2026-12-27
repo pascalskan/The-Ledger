@@ -1,17 +1,49 @@
 import { NotFoundError, type ExecutionContext, type UnitOfWork } from "../../../platform";
 import { parseAssignmentId } from "../domain/assignment";
 import { JOB_AUDIT_TYPES } from "../domain/catalogue";
+import type { UserId } from "../domain/ids";
 import { parseJobId } from "../domain/job-ids";
 import { Rate, RATE_CURRENCY } from "../domain/rate";
 import type { RateRepository } from "../domain/rate-repository";
-import { latestSpecialRate, planSpecialRate } from "../domain/special-rate";
+import { latestSpecialRate, planSpecialRate, type SpecialRate } from "../domain/special-rate";
 import type { AssignmentView, AssignmentViews } from "./assignment-view";
 import { actorWith, CEO_ONLY, command, type OperationalDependencies } from "./context";
 import { fieldsOf } from "./inputs";
-import { entityOf, lockedJob } from "./job-common";
+import { entityOf, lockedJob, type JobRefs } from "./job-common";
 import { specialRateBody } from "./job-inputs";
 
 // UC3-27: the special rate of a job and a worker, the CEO's alone (D-26).
+
+/**
+ * Adds a special rate row, or a removal, and records it, under the job's and the worker's locks: the
+ * CEO's own change, or the approval of a request (§4.13). The new row's id.
+ */
+export async function writeSpecialRate(
+  rates: RateRepository<UnitOfWork>,
+  uow: UnitOfWork,
+  change: {
+    job: JobRefs;
+    assignmentId: string;
+    workerId: UserId;
+    latest: SpecialRate | null;
+    rate: Rate | null;
+    setBy: UserId;
+    requestId?: string;
+  },
+): Promise<string> {
+  const { job, assignmentId, workerId, latest, rate, setBy, requestId } = change;
+  const jobRateId = await rates.insertSpecialRate(uow, { jobId: job.jobId, workerId, rate, setBy });
+  const before = latest?.rate ?? null;
+  await uow.audit.append({
+    ...entityOf(job),
+    entryType: JOB_AUDIT_TYPES.jobAssignmentRateChanged,
+    // Never the base rate: with no special rate, there was none (§8.2).
+    previousValue: { rate: before?.value ?? null, currency: before === null ? null : latest!.currency },
+    newValue: { workerId, rate: rate?.value ?? null, currency: rate === null ? null : RATE_CURRENCY },
+    metadata: { assignmentId, ...(requestId === undefined ? {} : { requestId }) },
+  });
+  return jobRateId;
+}
 
 export function createAssignmentRateUseCases(
   deps: OperationalDependencies,
@@ -46,19 +78,13 @@ export function createAssignmentRateUseCases(
           requested,
         });
         if (changed) {
-          await rates.insertSpecialRate(uow, { jobId, workerId, rate: requested, setBy: actor.userId });
-          const before = latest?.rate ?? null;
-          await uow.audit.append({
-            ...entityOf(job),
-            entryType: JOB_AUDIT_TYPES.jobAssignmentRateChanged,
-            // Never the base rate: with no special rate, there was none (§8.2).
-            previousValue: { rate: before?.value ?? null, currency: before === null ? null : latest!.currency },
-            newValue: {
-              workerId,
-              rate: requested?.value ?? null,
-              currency: requested === null ? null : RATE_CURRENCY,
-            },
-            metadata: { assignmentId },
+          await writeSpecialRate(rates, uow, {
+            job,
+            assignmentId,
+            workerId,
+            latest,
+            rate: requested,
+            setBy: actor.userId,
           });
         }
         return (await views(uow, actor, jobId, [locked]))[0]!;

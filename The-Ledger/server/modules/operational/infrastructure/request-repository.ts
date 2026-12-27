@@ -61,6 +61,14 @@ export const cancellationRequestRepository: CancellationRequestRepository<UnitOf
     return rows.length === 1;
   },
 
+  async hasRequestId(uow, requestId) {
+    const rows = await uow.tx
+      .select({ requestId: cancellationRequests.requestId })
+      .from(cancellationRequests)
+      .where(tenantWhere(cancellationRequests, uow.context, eq(cancellationRequests.requestId, requestId)));
+    return rows.length === 1;
+  },
+
   async findRequest(uow, scope, requestId) {
     const [row] = await requests(uow).where(
       tenantWhere(

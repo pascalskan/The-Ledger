@@ -192,6 +192,14 @@ export const rateRepository: RateRepository<UnitOfWork> = {
     return rows.length === 1;
   },
 
+  async hasRateRequestId(uow, requestId) {
+    const rows = await uow.tx
+      .select({ requestId: rateRequests.requestId })
+      .from(rateRequests)
+      .where(tenantWhere(rateRequests, uow.context, eq(rateRequests.requestId, requestId)));
+    return rows.length === 1;
+  },
+
   async findRateRequest(uow, scope, requestId) {
     const [row] = await requests(uow).where(
       tenantWhere(

@@ -6,8 +6,10 @@ import { createAssignmentViews } from "./application/assignment-view";
 import type { OperationalDependencies } from "./application/context";
 import { createJobClosure } from "./application/job-closure";
 import { noPendingSubmissions, type JobClosure, type PendingSubmissions } from "./application/ports";
+import { createLimitLog, type LimitLog } from "./application/limit-log";
 import { createProfileUseCases } from "./application/profile-service";
 import { createArchivedWork } from "./application/reactivation-view";
+import { createRequestUseCases } from "./application/request-service";
 import { createWorkerJobUseCases } from "./application/worker-job-service";
 import { createWorkerRateUseCases } from "./application/worker-rate-service";
 import { createWorkerViews } from "./application/worker-view";
@@ -46,8 +48,16 @@ export function createSharedDependencies(
   } satisfies OperationalDependencies);
 }
 
+/** One for a process: it holds back the lines of one account (§4.13). */
+export const createRequestLimitLog = (deps: ModuleDeps): LimitLog =>
+  createLimitLog(deps.logger, "request_limit_reached");
+
 /** Everything the routers call. */
-export function createOperationalUseCases(deps: ModuleDeps, pendingSubmissions?: PendingSubmissions) {
+export function createOperationalUseCases(
+  deps: ModuleDeps,
+  pendingSubmissions?: PendingSubmissions,
+  requestLimitLog: LimitLog = createRequestLimitLog(deps),
+) {
   const shared = createSharedDependencies(deps, pendingSubmissions);
   const rates: RateRepository<UnitOfWork> = rateRepository;
   const views = createWorkerViews(shared, rates);
@@ -58,6 +68,7 @@ export function createOperationalUseCases(deps: ModuleDeps, pendingSubmissions?:
     profiles: createProfileUseCases(shared, views),
     assignments: createAssignmentUseCases(shared, assignmentViews),
     assignmentRates: createAssignmentRateUseCases(shared, rates, assignmentViews),
+    requests: createRequestUseCases(shared, rates, requestLimitLog),
   });
 }
 

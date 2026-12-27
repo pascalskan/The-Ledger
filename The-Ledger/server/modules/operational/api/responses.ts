@@ -148,6 +148,48 @@ export const workerJob = z.strictObject({
   siteContacts: z.array(z.strictObject({ kind: text, name: text, role: maybe, phone: maybe, email: maybe })),
 });
 
+const requestShape = {
+  requestId: text,
+  jobId: text,
+  jobTitle: text,
+  requestedBy: personRef,
+  requestedAt: time,
+  status: text,
+  blocker: maybe,
+  decidedBy: personRef.nullable(),
+  decidedAt: time.nullable(),
+  decisionNote: maybe,
+};
+
+/** The amount asked, never a rate in force. */
+export const rateRequest = z.strictObject({
+  ...requestShape,
+  kind: text,
+  worker: personRef,
+  amount: text,
+  currency: text,
+  note: maybe,
+});
+/** The CEO's single read. */
+export const rateRequestForCeo = rateRequest.extend({
+  current: z.strictObject({
+    normalRateId: text,
+    normalRate: text,
+    specialRateRowId: maybe,
+    specialRate: maybe,
+  }),
+});
+
+export const cancellationRequest = z.strictObject({ ...requestShape, reason: text });
+const count = z.number();
+export const cancellationRequestForCeo = cancellationRequest.extend({
+  current: z.strictObject({
+    jobStatus: text,
+    losses: z.array(z.strictObject({ submissionId: text, type: text })),
+    pending: z.strictObject({ timesheet: count, report: count, expense: count }),
+  }),
+});
+
 /**
  * A body that does not fit its schema is a fault of ours: a plain error, so a `500`. A `ZodError`
  * would be answered as the caller's mistake, naming the keys.
