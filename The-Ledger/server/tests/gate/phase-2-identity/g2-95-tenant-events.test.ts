@@ -12,6 +12,7 @@ import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { lifecycle } from '../../support/phase1/tenant-script.ts';
 import { expectError, gateApp, refreshCookie, start, type Gate } from '../../support/phase2/http.ts';
 import { identityWorker } from '../../support/phase2/identity-app.ts';
+import { LOCK_SESSION } from '../../support/phase2/races.ts';
 import { entriesOf, eventsOfType, liveSessions, newUser, sessionsOf } from '../../support/phase2/seed.ts';
 import { aCeo, deliver } from '../../support/phase2/users-api.ts';
 import { apiEnv } from '../../support/test-env.ts';
@@ -133,8 +134,6 @@ describe('tenant events', () => {
     const renewed = await cached.signIn(user);
     expect((await cached.me(renewed.accessToken)).status).toBe(200);
   });
-
-  const LOCK_SESSION = 'SELECT 1 FROM identity.sessions WHERE session_id = $1 FOR NO KEY UPDATE';
 
   it.each(['the subscriber first', 'the refresh first'])('G2-134: refresh and the tenant subscriber, %s: no token is usable afterwards', async (order) => {
     const user = await newUser(h, 'pm');

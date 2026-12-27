@@ -3,11 +3,12 @@
  * An order is forced with an owner-held row lock, as in g2-130.
  */
 import { randomUUID } from 'node:crypto';
-import request, { type Response, type Test } from 'supertest';
+import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
-import { holdRowLock, seededRuns, waitForLockWaiters } from '../../support/phase1/race.ts';
+import { seededRuns } from '../../support/phase1/race.ts';
 import { expectError, gateApp, start, type Gate } from '../../support/phase2/http.ts';
+import { LOCK_GUARD, queued, type Act } from '../../support/phase2/races.ts';
 import { LOCK_USER } from '../../support/phase2/seed.ts';
 import { aCeo, again, userRow, type Ceo } from '../../support/phase2/users-api.ts';
 
@@ -23,25 +24,6 @@ describe('authority races', () => {
   afterAll(async () => {
     await h?.close();
   });
-
-  type Act = () => Test;
-
-  /** Both queued on the row, the first first. */
-  const queued = async (lockSql: string, id: string, first: Act, second: Act): Promise<[Response, Response]> => {
-    const lock = await holdRowLock(h, lockSql, [id]);
-    const sent: Array<Promise<Response>> = [];
-    try {
-      sent.push(start(first()));
-      await waitForLockWaiters(h, 1);
-      sent.push(start(second()));
-      await waitForLockWaiters(h, 2);
-    } finally {
-      await lock.release();
-    }
-    return (await Promise.all(sent)) as [Response, Response];
-  };
-
-  const LOCK_GUARD = 'SELECT 1 FROM identity.company_guards WHERE company_id = $1 FOR NO KEY UPDATE';
 
   const pair = async (): Promise<[Ceo, Ceo]> => {
     const one = await aCeo(h);
@@ -64,7 +46,7 @@ describe('authority races', () => {
       const [one, two] = await pair();
       const both: [Act, Act] = [act(one, two), act(two, one)];
       if (order === 'the second first') both.reverse();
-      const [first, second] = await queued(LOCK_GUARD, one.companyId, ...both);
+      const [first, second] = await queued(h, LOCK_GUARD, one.companyId, ...both);
       expect(first.status).toBe(200);
       expectError(second, 'FORBIDDEN');
       expect(await activeCeos(one.companyId)).toBe(1);
@@ -105,7 +87,7 @@ describe('authority races', () => {
 
   it.each(WORK)('%s: %s locks first: it succeeds, then the demotion', async (_id, _what, work, ok, done) => {
     const [actor, second] = await pair();
-    const [worked, demoted] = await queued(LOCK_USER, actor.user.userId, work(actor), demote(second, actor));
+    const [worked, demoted] = await queued(h, LOCK_USER, actor.user.userId, work(actor), demote(second, actor));
     expect([worked.status, demoted.status]).toEqual([ok, 200]);
     expect([(await userRow(h, actor.user.userId)).role, await done(actor)]).toEqual(['pm', true]);
     gate.clock.advanceSteps();
@@ -113,7 +95,7 @@ describe('authority races', () => {
 
   it.each(WORK)('%s: the demotion commits first: %s is 403 and nothing is done', async (_id, _what, work, _ok, done) => {
     const [actor, second] = await pair();
-    const [demoted, worked] = await queued(LOCK_USER, actor.user.userId, demote(second, actor), work(actor));
+    const [demoted, worked] = await queued(h, LOCK_USER, actor.user.userId, demote(second, actor), work(actor));
     expect(demoted.status).toBe(200);
     expectError(worked, 'FORBIDDEN');
     expect([(await userRow(h, actor.user.userId)).role, await done(actor)]).toEqual(['pm', false]);
@@ -123,7 +105,7 @@ describe('authority races', () => {
   it('G2-139: the archive of the same CEO commits first: a configuration change is 403 and nothing is done', async () => {
     const [, , work, , done] = WORK[0]!;
     const [actor, second] = await pair();
-    const [archived, worked] = await queued(LOCK_USER, actor.user.userId, archive(second, actor), work(actor));
+    const [archived, worked] = await queued(h, LOCK_USER, actor.user.userId, archive(second, actor), work(actor));
     expect(archived.status).toBe(200);
     expectError(worked, 'FORBIDDEN');
     expect([(await userRow(h, actor.user.userId)).status, await done(actor)]).toEqual(['deactivated', false]);

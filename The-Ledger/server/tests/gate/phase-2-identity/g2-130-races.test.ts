@@ -9,8 +9,10 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import { holdRowLock, seededRuns, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { expectError, gateApp, sessionOf, start, type Gate } from '../../support/phase2/http.ts';
 import {
-  ceoActor, challengesOf, holdThenCommit, liveSessions, LOCK_USER, newUser, rotatedAgo, seedChallenge, seedLinkToken,
+  challengesOf, holdThenCommit, liveSessions, LOCK_USER, newUser, rotatedAgo, seedChallenge, seedLinkToken,
 } from '../../support/phase2/seed.ts';
+import { LOCK_SESSION, queued, type Act } from '../../support/phase2/races.ts';
+import { aCeo, type Ceo } from '../../support/phase2/users-api.ts';
 import { FIXTURE_PASSWORD, signInAs, type SeededUser, type SignedIn } from '../../support/users.ts';
 
 describe('races', () => {
@@ -26,23 +28,7 @@ describe('races', () => {
     await h?.close();
   });
 
-  type Act = () => PromiseLike<Response>;
   const P = FIXTURE_PASSWORD;
-
-  /** Both requests queued on the row, the first first. */
-  const queued = async (lockSql: string, id: string, first: Act, second: Act): Promise<[Response, Response]> => {
-    const lock = await holdRowLock(h, lockSql, [id]);
-    const sent: Array<Promise<Response>> = [];
-    try {
-      sent.push(start(first() as never));
-      await waitForLockWaiters(h, 1);
-      sent.push(start(second() as never));
-      await waitForLockWaiters(h, 2);
-    } finally {
-      await lock.release();
-    }
-    return (await Promise.all(sent)) as [Response, Response];
-  };
 
   /** No request answered 500, which is what a deadlock (40P01) would be. */
   const noDeadlock = (...answers: Response[]) => expect(answers.filter((r) => r.status >= 500)).toEqual([]);
@@ -57,7 +43,7 @@ describe('races', () => {
     readonly after: () => Promise<void>;
   }
   const base = async (role: 'pm' = 'pm') => {
-    const actor = await ceoActor(h);
+    const actor = await aCeo(h);
     const user = await newUser(h, role, { companyId: actor.user.companyId });
     return { actor, user, session: await signInAs(h, user) };
   };
@@ -107,13 +93,13 @@ describe('races', () => {
 
   it.each(REVOCATIONS)('%s: refresh first, then %s', async (_id, _name, make) => {
     const setup = await make();
-    const [refresh, revoke] = await queued(LOCK_USER, setup.user.userId, () => gate.refresh(setup.session.refreshToken), setup.revoke);
+    const [refresh, revoke] = await queued(h, LOCK_USER, setup.user.userId, () => gate.refresh(setup.session.refreshToken), setup.revoke);
     await settled(setup, refresh, revoke);
   });
 
   it.each(REVOCATIONS)('%s: %s first, then refresh', async (_id, _name, make) => {
     const setup = await make();
-    const [revoke, refresh] = await queued(LOCK_USER, setup.user.userId, setup.revoke, () => gate.refresh(setup.session.refreshToken));
+    const [revoke, refresh] = await queued(h, LOCK_USER, setup.user.userId, setup.revoke, () => gate.refresh(setup.session.refreshToken));
     await settled(setup, refresh, revoke);
   });
 
@@ -159,7 +145,7 @@ describe('races', () => {
     const race = await make();
     const challenge = await seedChallenge(h, race.user);
     const [step, revoke] = await queued(
-      LOCK_USER, race.user.userId, () => gate.post('/login/code', { challenge: challenge.token, code: gate.code() }), race.revoke,
+      h, LOCK_USER, race.user.userId, () => gate.post('/login/code', { challenge: challenge.token, code: gate.code() }), race.revoke,
     );
     noDeadlock(step, revoke);
     expect([step.status, revoke.status < 300]).toEqual([200, true]);
@@ -168,29 +154,27 @@ describe('races', () => {
   });
 
   it.each(['the lower id first', 'the higher id first'])('G2-136: two CEOs revoke each other at the same moment, %s: both succeed', async (order) => {
-    const one = await ceoActor(h);
-    const two = await ceoActor(h, one.user.companyId);
+    const one = await aCeo(h);
+    const two = await aCeo(h, one.companyId);
     const [low, high] = [one, two].sort((a, b) => a.user.userId.localeCompare(b.user.userId));
-    const revoke = (actor: typeof one, target: typeof one) => () => gate.post(`/users/${target.user.userId}/sessions/revoke`, undefined, { token: actor.token });
+    const revoke = (actor: Ceo, target: Ceo) => () => gate.post(`/users/${target.user.userId}/sessions/revoke`, undefined, { token: actor.token });
     const byLow = revoke(low!, high!);
     const byHigh = revoke(high!, low!);
-    const answers = await queued(LOCK_USER, low!.user.userId, ...(order === 'the lower id first' ? [byLow, byHigh] : [byHigh, byLow]) as [Act, Act]);
+    const answers = await queued(h, LOCK_USER, low!.user.userId, ...(order === 'the lower id first' ? [byLow, byHigh] : [byHigh, byLow]) as [Act, Act]);
     expect(answers.map((r) => r.status)).toEqual([204, 204]);
     expect([await liveSessions(h, low!.user.userId), await liveSessions(h, high!.user.userId)]).toEqual([[], []]);
   });
 
   it('G2-138: two self-actions of one CEO at once, both past authentication, both succeed', async () => {
-    const ceo = await ceoActor(h);
+    const ceo = await aCeo(h);
     const answers = await queued(
-      LOCK_USER, ceo.user.userId,
+      h, LOCK_USER, ceo.user.userId,
       () => gate.post('/sessions/revoke-all', undefined, { token: ceo.token }),
       () => gate.post(`/users/${ceo.user.userId}/sessions/revoke`, undefined, { token: ceo.token }),
     );
     expect(answers.map((r) => r.status)).toEqual([204, 204]);
     expect(await liveSessions(h, ceo.user.userId)).toEqual([]);
   });
-
-  const LOCK_SESSION = 'SELECT 1 FROM identity.sessions WHERE session_id = $1 FOR NO KEY UPDATE';
 
   it.each([
     ['the refresh first', 'the current cookie'],
@@ -202,7 +186,7 @@ describe('races', () => {
     const session = await rotatedAgo(h, pm, 60);
     const refresh: Act = () => gate.refresh(session.refreshToken);
     const logout: Act = () => gate.post('/refresh/logout', undefined, { cookie: which === 'the old cookie' ? session.old : session.refreshToken });
-    const [a, b] = await queued(LOCK_SESSION, session.sessionId, ...(order === 'the refresh first' ? [refresh, logout] : [logout, refresh]) as [Act, Act]);
+    const [a, b] = await queued(h, LOCK_SESSION, session.sessionId, ...(order === 'the refresh first' ? [refresh, logout] : [logout, refresh]) as [Act, Act]);
     const [refreshed, out] = order === 'the refresh first' ? [a, b] : [b, a];
     noDeadlock(refreshed, out);
     expect(out.status).toBe(204);
@@ -228,7 +212,7 @@ describe('races', () => {
   });
 
   it('G2-142: the second step first, then the role change: its session is revoked', async () => {
-    const actor = await ceoActor(h);
+    const actor = await aCeo(h);
     const pm = await newUser(h, 'pm', { companyId: actor.user.companyId });
     await gate.signIn(pm);
     const res = await gate.post(`/users/${pm.userId}/role`, { role: 'worker', currentPassword: P, code: gate.code() }, { token: actor.token });
@@ -238,7 +222,7 @@ describe('races', () => {
   });
 
   it("G2-143: a user's own refreshes cannot hold off their deactivation", async () => {
-    const actor = await ceoActor(h);
+    const actor = await aCeo(h);
     const pm = await newUser(h, 'pm', { companyId: actor.user.companyId });
     const a = await signInAs(h, pm);
     const b = await signInAs(h, pm);

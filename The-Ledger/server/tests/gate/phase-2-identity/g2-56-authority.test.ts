@@ -19,6 +19,7 @@ import { BLOCKED_SIGN_IN, expectError, gateApp, sessionOf, start, type Gate } fr
 import {
   auditOf, holdThenCommit, liveSessions, LOCK_GUARD_AND_USER, newUser, seedLinkToken, seedRecoveryCodes, writesNothing,
 } from '../../support/phase2/seed.ts';
+import { LOCK_GUARD } from '../../support/phase2/races.ts';
 import { attemptRow } from '../../support/phase2/state.ts';
 import { base32Decode } from '../../support/phase2/totp.ts';
 import { aCeo, again, userRow, type Ceo } from '../../support/phase2/users-api.ts';
@@ -190,8 +191,6 @@ describe('authority', () => {
     await ok(identityArgs('clear-block', { company: user.companyId, user: user.userId }));
     expect((await gate.login(user.email)).body.data.next).toBe('code');
   });
-
-  const LOCK_GUARD = 'SELECT 1 FROM identity.company_guards WHERE company_id = $1 FOR NO KEY UPDATE';
 
   it('G2-58: the target made a CEO while its archive waits needs the password after all', async () => {
     const actor = await aCeo(h);

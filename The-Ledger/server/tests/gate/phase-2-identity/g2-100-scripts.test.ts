@@ -28,8 +28,8 @@ import { identityWorker } from '../../support/phase2/identity-app.ts';
 import {
   addressLines, ceoLines, identity, identityArgs, ok, outcomeLines, person, refused, resultOf, scriptEnv, tenant, OPERATOR, type ScriptRun,
 } from '../../support/phase2/identity-script.ts';
-import { auditOf, entriesOf, eventsOf, liveSessions, newUser, seedLinkToken } from '../../support/phase2/seed.ts';
-import { addressHash, attemptRow, identityState, setAttemptRow } from '../../support/phase2/state.ts';
+import { auditOf, entriesOf, eventsOf, liveSessions, newUser, seedLinkToken, writesNothing } from '../../support/phase2/seed.ts';
+import { addressHash, attemptRow, setAttemptRow } from '../../support/phase2/state.ts';
 import { aCeo, again, deliver, userRow } from '../../support/phase2/users-api.ts';
 import { apiEnv, frontendOnlyEnv, workerEnv } from '../../support/test-env.ts';
 import { signInAs } from '../../support/users.ts';
@@ -53,12 +53,6 @@ describe('the operator scripts', () => {
 
   const company = () => freshCompany(h, { users: false });
   const userStatus = async (userId: string) => (await userRow(h, userId)).status;
-  /** A run that is refused changes no identity row, no audit entry and no event. */
-  async function changesNothing(companies: string[], action: () => Promise<void>): Promise<void> {
-    const before = await identityState(h, ...companies);
-    await action();
-    expect(await identityState(h, ...companies)).toEqual(before);
-  }
   const unthrottle = (email: string) => h.ownerQuery('DELETE FROM identity.sign_in_attempts WHERE address_hash = $1', [addressHash(email)]);
 
   // ---- provision -------------------------------------------------------------------------------------------------
@@ -285,7 +279,7 @@ describe('the operator scripts', () => {
 
   it.each(refusals)('G2-104: %s is refused and nothing is written', async (_case, prepare) => {
     const c = await prepare();
-    await changesNothing(c.companies, async () => refused(await c.run(), c.code, c.extra));
+    await writesNothing(h, c.companies, async () => refused(await c.run(), c.code, c.extra));
   });
 
   it('G2-104: the other commands work for a suspended company', async () => {
@@ -299,7 +293,7 @@ describe('the operator scripts', () => {
   it('G2-191: reset-two-factor with another company\'s user is NOT_FOUND', async () => {
     const [, prepare] = notAnother('reset-two-factor');
     const c = await prepare();
-    await changesNothing(c.companies, async () => refused(await c.run(), c.code, c.extra));
+    await writesNothing(h, c.companies, async () => refused(await c.run(), c.code, c.extra));
   });
 
   it('G2-105: create-first-ceo twice at once: one CEO, one CEO_EXISTS', async () => {
@@ -461,7 +455,7 @@ describe('the operator scripts', () => {
         'an unbranded system': (companyId: string) => createSystemContext(companyId, 'identity-cli'),
       };
       const inCompany = (name: string) => (name === 'createInitialCeo' ? bare : target.companyId);
-      await changesNothing([target.companyId, bare], async () => {
+      await writesNothing(h, [target.companyId, bare], async () => {
         for (const [kind, contextFor] of Object.entries(contexts)) {
           for (const [name, work] of Object.entries({ ...call({ platformAdmin }), ...reading })) {
             await expect(runtime.runInTransactionAs('identity', contextFor(inCompany(name)), work as any), `${name} for ${kind}`)
@@ -543,7 +537,7 @@ describe('the operator scripts', () => {
     const first = await made('ceo');
     const companyId = first.companyId;
     const taken = await made('pm');
-    await changesNothing([companyId], async () => {
+    await writesNothing(h, [companyId], async () => {
       refused(await replace(companyId, first.userId, { name: 'Gate Refused', email: taken.email }), 'ADDRESS_IN_USE');
       refused(await replace(companyId, randomUUID()), 'NOT_FOUND', { message: 'The user was not found.' });
     });

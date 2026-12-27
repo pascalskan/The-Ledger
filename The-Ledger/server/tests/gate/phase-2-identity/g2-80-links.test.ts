@@ -1,6 +1,6 @@
 /**
  * G2-80 to G2-94, G2-98, G2-199: asking for a link, sending it through the real worker, and using it. Spec: 4.7, 5.6,
- * 6.3, 7.1, 7.2, 8. The address correction of G2-86 is a script command and waits for I10.
+ * 6.3, 7.1, 7.2, 8.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import type { Response } from 'supertest';

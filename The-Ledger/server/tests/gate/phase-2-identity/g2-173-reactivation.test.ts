@@ -1,6 +1,6 @@
 /**
  * G2-173 to G2-178, G2-181, G2-188, G2-189, G2-195, G2-213: bringing back an archived person. Spec: 4.14, 5.7, 6, 7.1,
- * 8, D-23. G2-179 is a platform and module test; G2-180 needs the scripts (after I10).
+ * 8, D-23. G2-179 is a platform and module test.
  */
 import { addressLines, identity as runIdentity, identityArgs, ok, refused } from '../../support/phase2/identity-script.ts';
 import { randomUUID } from 'node:crypto';
@@ -18,6 +18,7 @@ import {
   auditOf, authenticatorRow, entriesOf, eventsOf, eventsOfType, newUser, seedChallenge, seedLinkToken, seedRecoveryCodes,
   setFailures, writesNothing,
 } from '../../support/phase2/seed.ts';
+import { LOCK_GUARD } from '../../support/phase2/races.ts';
 import { setAttemptRow } from '../../support/phase2/state.ts';
 import { base32Decode } from '../../support/phase2/totp.ts';
 import { aCeo, again, deliver, userRow, type Ceo } from '../../support/phase2/users-api.ts';
@@ -195,7 +196,6 @@ describe('reactivation', () => {
 
   // ---- 177: races -----------------------------------------------------------------------------------------------
 
-  const LOCK_GUARD = 'SELECT 1 FROM identity.company_guards WHERE company_id = $1 FOR NO KEY UPDATE';
   const reactivation = (actor: Ceo, user: SeededUser): Test => post(actor, `/users/${user.userId}/reactivate`, { role: 'pm', ...again(gate) });
 
   it.each(['the first first', 'the second first'])('G2-177: two reactivations, %s, held: one 200 and one NOT_ARCHIVED', async (order) => {
