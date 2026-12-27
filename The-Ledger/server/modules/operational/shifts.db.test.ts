@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { createAssignmentRateUseCases } from "./application/assignment-rate-service";
+import { createAssignmentViews } from "./application/assignment-view";
 import { createHeldHoursUseCases } from "./application/held-hours-service";
 import { createHeldDetail } from "./application/held-hours-view";
 import { createJobClosure } from "./application/job-closure";
@@ -324,6 +326,99 @@ describe("held hours", () => {
   });
 });
 
+const assignmentOf = async (jobId: string, workerId: string) =>
+  (await h.owner<{ assignment_id: string }>(
+    "SELECT assignment_id FROM operational.job_assignments WHERE job_id = $1 AND worker_id = $2",
+    [jobId, workerId],
+  ))[0]!.assignment_id;
+const databaseNow = async () =>
+  (await h.owner<{ now: Date }>("SELECT date_trunc('milliseconds', clock_timestamp()) AS now"))[0]!.now;
+const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+/** The worker, made a CEO since: the assignment and hours stay theirs. */
+async function promoted(c: Company): Promise<Person> {
+  await h.owner("UPDATE identity.user_roles SET role = 'ceo' WHERE user_id = $1", [c.worker.userId]);
+  return { ...c.worker, role: "ceo" };
+}
+
+describe("pricing, activation, overlaps and own pay", () => {
+  it("prices a late upload by the special rate in force at its end", async () => {
+    const c = await w.company();
+    const jobId = await scene(c);
+    const rates = createAssignmentRateUseCases(h.deps(), rateRepository, createAssignmentViews(h.deps(), rateRepository));
+    const assignmentId = await assignmentOf(jobId, c.worker.userId);
+    const special = (rate: string) => rates.setSpecialRate(h.as(c.ceo), jobId, assignmentId, { rate });
+    await special("9.00");
+    await pause();
+    const worked = await databaseNow();
+    await pause();
+    await special("11.00");
+    const shiftId = uuid();
+    await own().recordShift(h.as(c.worker), {
+      shiftId,
+      jobId,
+      startedAt: new Date(worked.getTime() - 3_600_000).toISOString(),
+      endedAt: worked.toISOString(),
+      offlineQueued: true,
+    });
+    const source = { rateSource: "job_assignment_override", rateSetBy: c.ceo.userId };
+    expect(port.calls[0]).toMatchObject({ rate: "9.00", ...source });
+    const record = createShiftRecordReader(h.deps(), rateRepository);
+    expect(await h.deps().run(h.as(c.ceo), (uow) => record(uow, shiftId))).toMatchObject(source);
+  });
+
+  it("activates a scheduled job from the record of a worker removed since", async () => {
+    const c = await w.company();
+    const jobId = await scene(c);
+    await w.assign(c.pm, jobId, c.worker2.userId);
+    const worked = (await databaseNow()).toISOString();
+    await w.assignments().removeWorker(h.as(c.pm), jobId, await assignmentOf(jobId, c.worker.userId));
+    await own().recordShift(h.as(c.worker), {
+      shiftId: uuid(),
+      jobId,
+      startedAt: worked,
+      endedAt: ago(-0.05),
+      offlineQueued: true,
+    });
+    expect(await statusOf(jobId)).toBe("active");
+  });
+
+  it("names who recorded each overlapping record", async () => {
+    const c = await w.company();
+    const jobId = await scene(c, "active");
+    const worked = uuid();
+    await completed(c.worker, jobId, worked, ago(30), ago(28));
+    await w.force(jobId, "pending_closure", "closed");
+    const late = uuid();
+    await completed(c.worker, jobId, late, ago(29), ago(27));
+    const detail = await held().getHeldHours(h.as(c.ceo), late);
+    expect(detail).toMatchObject({
+      overlapsTruncated: false,
+      overlaps: [{ shiftId: worked, status: "ended", recordedBy: { userId: c.worker.userId, archived: false } }],
+    });
+  });
+
+  it("refuses a close of one's own shift", async () => {
+    const c = await w.company();
+    const jobId = await scene(c);
+    const shiftId = uuid();
+    await start(c.worker, jobId, shiftId);
+    const self = await promoted(c);
+    await unchanged(c, "OWN_PAY", () => close(self, jobId, shiftId, ago(1)));
+  });
+
+  it("refuses a decision on one's own held hours", async () => {
+    const c = await w.company();
+    const jobId = await finished(c);
+    const shiftId = uuid();
+    await completed(c.worker, jobId, shiftId, ago(4), ago(2));
+    const self = await promoted(c);
+    await unchanged(c, "OWN_PAY", () => held().acceptHeldHours(h.as(self), shiftId, { reason: "Mine" }));
+    await unchanged(c, "OWN_PAY", () => held().declineHeldHours(h.as(self), shiftId, { reason: "Mine" }));
+    expect(port.calls).toEqual([]);
+  });
+});
+
 describe("the limit on new records", () => {
   it("refuses the 51st own record of a day, with the wait, and not a repeat or an end", async () => {
     const c = await w.company();
@@ -355,10 +450,15 @@ describe("the limit on new records", () => {
 });
 
 /**
- * Runs `first` and then `second` while the test holds the job's row, so that both wait there, in this
+ * Runs `first` and then `second` while the test holds a row both need, so that both wait, in this
  * order, before either goes on.
  */
-async function atTheJob(c: Company, jobId: string, first: () => Promise<unknown>, second: () => Promise<unknown>) {
+async function behind(
+  c: Company,
+  lock: (uow: Parameters<typeof jobRepository.lockJob>[0]) => Promise<boolean>,
+  first: () => Promise<unknown>,
+  second: () => Promise<unknown>,
+) {
   const waiting = async (count: number) => {
     for (let tries = 0; tries < 200; tries += 1) {
       const [row] = await h.owner<{ n: string }>(
@@ -374,7 +474,7 @@ async function atTheJob(c: Company, jobId: string, first: () => Promise<unknown>
   let held!: () => void;
   const locked = new Promise<void>((resolve) => (held = resolve));
   const holder = h.deps().run(h.as(c.ceo), async (uow) => {
-    await jobRepository.lockJob(uow, jobId as never, "no_key_update");
+    expect(await lock(uow)).toBe(true);
     held();
     await released;
   });
@@ -388,17 +488,14 @@ async function atTheJob(c: Company, jobId: string, first: () => Promise<unknown>
   return Promise.all([one, two]);
 }
 
+const atTheJob = (c: Company, jobId: string, first: () => Promise<unknown>, second: () => Promise<unknown>) =>
+  behind(c, (uow) => jobRepository.lockJob(uow, jobId as never, "no_key_update"), first, second);
+
 describe("races", () => {
   const openShifts = async (jobId: string) =>
     (await h.owner("SELECT 1 FROM operational.shifts WHERE job_id = $1 AND status = 'in_progress'", [jobId])).length;
   const cancel = (c: Company, jobId: string) =>
     jobService.cancelJob(h.deps(), h.as(c.ceo), jobId, { reason: "Pulled" });
-  const assignmentOf = async (jobId: string, workerId: string) =>
-    (await h.owner<{ assignment_id: string }>(
-      "SELECT assignment_id FROM operational.job_assignments WHERE job_id = $1 AND worker_id = $2",
-      [jobId, workerId],
-    ))[0]!.assignment_id;
-
   it.each([true, false])("a start against a cancellation (start first: %s)", async (startFirst) => {
     const c = await w.company();
     const jobId = await scene(c, "active");
@@ -421,6 +518,17 @@ describe("races", () => {
     expect(await heldRows(c)).toHaveLength(recordFirst ? 0 : 1);
   });
 
+  it.each([true, false])("a start against closure (start first: %s)", async (startFirst) => {
+    const c = await w.company();
+    const jobId = await scene(c, "active", "pending_closure");
+    const closure = createJobClosure(jobRepository, shiftRepository);
+    const a = () => start(c.worker, jobId, uuid(), ago(48));
+    const b = () => h.deps().run(h.as(c.ceo), (uow) => closure.close(uow, jobId, null, []));
+    const outcome = await atTheJob(c, jobId, startFirst ? a : b, startFirst ? b : a);
+    expect(outcome).toEqual(startFirst ? ["accepted", "SHIFT_IN_PROGRESS"] : ["accepted", "JOB_NOT_OPEN"]);
+    expect(await statusOf(jobId)).toBe(startFirst ? "pending_closure" : "closed");
+  });
+
   it.each([true, false])("a start against removal (start first: %s)", async (startFirst) => {
     const c = await w.company();
     const jobId = await scene(c, "active");
@@ -432,15 +540,13 @@ describe("races", () => {
     expect(outcome).toEqual(startFirst ? ["accepted", "SHIFT_IN_PROGRESS"] : ["accepted", "NOT_ASSIGNED"]);
   });
 
-  it("a start against a change of dates: both happen", async () => {
+  it.each([true, false])("a start against a change of dates, both happen (start first: %s)", async (startFirst) => {
     const c = await w.company();
     const jobId = await scene(c);
-    const outcome = await atTheJob(
-      c,
-      jobId,
-      () => start(c.worker, jobId),
-      () => jobService.changeJobDates(h.deps(), h.as(c.pm), jobId, { scheduledDate: on(360), scheduledEndDate: null }),
-    );
+    const a = () => start(c.worker, jobId);
+    const b = () =>
+      jobService.changeJobDates(h.deps(), h.as(c.pm), jobId, { scheduledDate: on(360), scheduledEndDate: null });
+    const outcome = await atTheJob(c, jobId, startFirst ? a : b, startFirst ? b : a);
     expect(outcome).toEqual(["accepted", "accepted"]);
     expect(await statusOf(jobId)).toBe("active");
   });
@@ -488,8 +594,15 @@ describe("races", () => {
     await completed(c.worker, jobId, shiftId, ago(4), ago(2));
     const a = () => held().acceptHeldHours(h.as(c.ceo), shiftId, { reason: "Yes" });
     const b = () => held().declineHeldHours(h.as(c.ceo), shiftId, { reason: "No" });
-    const [one, two] = await Promise.all([refusal(acceptFirst ? a() : b()), refusal(acceptFirst ? b() : a())]);
-    expect([one, two].sort()).toEqual(["ALREADY_DECIDED", "accepted"]);
-    expect(port.calls.length).toBe((await shiftRows(c)).length);
+    const outcome = await behind(
+      c,
+      (uow) => workerProfileRepository.lockWorkerProfile(uow, c.worker.userId as never, "no_key_update"),
+      acceptFirst ? a : b,
+      acceptFirst ? b : a,
+    );
+    expect(outcome).toEqual(["accepted", "ALREADY_DECIDED"]);
+    expect((await heldRows(c))[0]).toMatchObject({ status: acceptFirst ? "accepted" : "declined" });
+    expect(await shiftRows(c)).toHaveLength(acceptFirst ? 1 : 0);
+    expect(port.calls).toHaveLength(acceptFirst ? 1 : 0);
   });
 });

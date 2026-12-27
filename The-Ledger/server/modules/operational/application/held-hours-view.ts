@@ -7,6 +7,7 @@ import { pricingMoment } from "../domain/shift";
 import type { HeldDetailRecord } from "../domain/shift-records";
 import type { RateSource } from "../domain/special-rate";
 import type { OperationalDependencies } from "./context";
+import { personRefs, type PersonRef } from "./people";
 import { rateAt } from "./shift-end";
 import { heldViews, type HeldRecordView } from "./shift-view";
 
@@ -29,7 +30,7 @@ export interface HeldRecordDetailView extends HeldRecordView, HeldFlags {
     readonly jobId: string;
     readonly startedAt: Date;
     readonly endedAt: Date | null;
-    readonly recordedBy: string;
+    readonly recordedBy: PersonRef;
     readonly status: string;
   }[];
   readonly overlapsTruncated: boolean;
@@ -51,6 +52,7 @@ export function createHeldDetail(deps: OperationalDependencies, rates: RateRepos
       pricingMoment(record.endedAtMicros, record.receivedAtMicros),
     );
     const { overlaps, truncated } = await deps.heldShifts.listOverlaps(uow, scope, record.shiftId);
+    const person = await personRefs(deps.users, uow, overlaps.map((other) => other.recordedBy));
     return {
       ...base!,
       decisionReason: record.decisionReason,
@@ -71,7 +73,7 @@ export function createHeldDetail(deps: OperationalDependencies, rates: RateRepos
       rateCurrency: price.currency,
       rateSource: price.source,
       value: heldValue(price.rate, billableSeconds(record.startedAtMicros, record.endedAtMicros, record.breakMinutes)),
-      overlaps: overlaps.map((other) => ({ ...other })),
+      overlaps: overlaps.map((other) => ({ ...other, recordedBy: person(other.recordedBy) })),
       overlapsTruncated: truncated,
     };
   };
