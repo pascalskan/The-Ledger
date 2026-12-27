@@ -9,7 +9,7 @@ import type { Response } from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { seededRuns, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { start as send } from '../../support/phase2/http.ts';
-import { holdThenCommit } from '../../support/phase2/seed.ts';
+import { holdThenCommit, LOCK_GUARD_AND_USER } from '../../support/phase2/seed.ts';
 import { withAuditInsertRevoked } from '../../support/unit-helpers.ts';
 import { call, everyRow, unchanged } from '../../support/phase3/api.ts';
 import { addUser, closer, data } from '../../support/phase3/api-2.ts';
@@ -206,7 +206,7 @@ describe('G3-84 which assignment, again', () => {
     };
     const first = await assign(await msIso(h, -20_000), boundary);
     const second = await assign(current ? boundary : await msIso(h, -4000), current ? undefined : await msIso(h, -3000));
-    if (finishedJob) await h.ownerQuery(`UPDATE operational.jobs SET status = 'cancelled', cancelled_at = clock_timestamp(), cancelled_by = $2 WHERE job_id = $1`, [made.jobId, w.ceo.userId]);
+    if (finishedJob) await h.ownerQuery(`UPDATE operational.jobs SET status = 'cancelled', cancelled_at = clock_timestamp(), cancelled_by = $2, cancellation_reason = 'gate' WHERE job_id = $1`, [made.jobId, w.ceo.userId]);
     return { at, jobId: made.jobId, first, second, boundary };
   }
 
@@ -285,9 +285,10 @@ describe('G3-177 setting and approving a rate', () => {
     data(await set());
     data(await special());
     const requestId = randomUUID();
-    data(await call(g, 'post', '/rate-requests', w.tokens.pm1, { requestId, kind: 'normal', jobId, workerId: w.worker1.userId, amount: '6161.61' }), 201);
+    data(await call(g, 'post', '/rate-requests', w.tokens.pm1, { requestId, kind: 'special', jobId, workerId: w.worker1.userId, amount: '6161.61' }), 201);
     const current = (await h.ownerQuery<{ rate_id: string }>('SELECT rate_id FROM operational.worker_rates WHERE worker_id = $1 ORDER BY set_at DESC, seq DESC LIMIT 1', [w.worker1.userId])).rows[0]!.rate_id;
-    const approve = () => call(g, 'post', `/rate-requests/${requestId}/approve`, token, { normalRateId: current, specialRateRowId: null });
+    const row = (await h.ownerQuery<{ job_rate_id: string }>('SELECT job_rate_id FROM operational.job_worker_rates WHERE job_id = $1 ORDER BY set_at DESC, seq DESC LIMIT 1', [jobId])).rows[0]!.job_rate_id;
+    const approve = () => call(g, 'post', `/rate-requests/${requestId}/approve`, token, { normalRateId: current, specialRateRowId: row });
     const failed = await withAuditInsertRevoked(h, async () => approve());
     expect(failed.status).toBe(500);
     data(await approve());
@@ -315,7 +316,8 @@ describe('G3-22 a CEO made a manager while their hand entry waits', () => {
     const { h, g, w, jobId } = await scene();
     const { user, token } = await addUser(h, g, w.companyId, 'ceo');
     const body = await handBody(h, w.worker1.userId);
-    const hold = await holdThenCommit(h, 'SELECT 1 FROM operational.jobs WHERE job_id = $1 FOR NO KEY UPDATE', [jobId]);
+    // The lock a change of role takes, which the command waits for.
+    const hold = await holdThenCommit(h, LOCK_GUARD_AND_USER, [user.userId]);
     let answer: Promise<Response>;
     try {
       answer = send(hand(g, token, jobId, body));

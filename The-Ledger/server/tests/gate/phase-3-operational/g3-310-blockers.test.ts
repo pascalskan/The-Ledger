@@ -122,7 +122,8 @@ describe('G3-45, 171 what the port receives, priced at the end', () => {
     const body = await completedBody(h, w.jobs.closed, { startedAt, endedAt: new Date(instant(startedAt) + 3_600_000).toISOString() });
     data(await worker.start(g, w.tokens.worker1, body), 201);
     const got = data(await call(g, 'get', `/held-hours/${body.shiftId}`, w.tokens.ceo));
-    expect([got.rate, got.value, got.rateSource, got.rateSetBy.userId ?? got.rateSetBy]).toEqual(['1111.11', '1111.11', 'worker_profile', w.ceo.userId]);
+    // The view names no setter (6.3); the port does, below.
+    expect([got.rate, got.value, got.rateSource]).toEqual(['1111.11', '1111.11', 'worker_profile']);
     data(await decide(g, w.tokens.ceo, body.shiftId, 'accept'));
     const sent = g.ender.calls.at(-1)!.input;
     expect([Number(sent.rate), sent.rateSource, sent.rateSetBy]).toEqual([1111.11, 'worker_profile', w.ceo.userId]);
@@ -174,6 +175,13 @@ describe('G3-66 every entry and every payload, whole', () => {
     });
     return { entry, event };
   }
+  /** The entries without the platform's `requestId`, which every entry of a request carries. */
+  const entries = async (trail: { audit(): Promise<Array<{ entry_type: string; metadata: Record<string, unknown> }>> }) =>
+    (await trail.audit()).map((e) => {
+      const { requestId, ...metadata } = e.metadata;
+      expect(typeof requestId).toBe('string');
+      return { ...e, metadata };
+    });
   const sorted = <T>(list: T[], key: (item: T) => string): T[] => [...list].sort((x, y) => key(x).localeCompare(key(y)));
   const timesheet = (s: Scene) => ({ destination_object_type: 'Timesheet', destination_object_id: s.g.ender.made.at(-1)! });
 
@@ -185,7 +193,7 @@ describe('G3-66 every entry and every payload, whole', () => {
     let trail = await mark(h, w.companyId);
     data(await worker.start(g, w.tokens.worker1, body), 201);
     let { entry, event } = await expectations(s, jobId, body.shiftId, w.worker1, 'worker');
-    expect(sorted(await trail.audit(), (e) => e.entry_type)).toEqual([
+    expect(sorted(await entries(trail), (e) => e.entry_type)).toEqual([
       entry('job_activated', { status: 'active' }, { source_object_type: 'Job', source_object_id: jobId, previous_value: { status: 'scheduled' } }),
       entry('shift_started', { startedAt, offlineQueued: true }),
     ]);
@@ -197,7 +205,7 @@ describe('G3-66 every entry and every payload, whole', () => {
     trail = await mark(h, w.companyId);
     data(await worker.end(g, w.tokens.worker1, body.shiftId, end));
     ({ entry, event } = await expectations(s, jobId, body.shiftId, w.worker1, 'worker'));
-    expect(await trail.audit()).toEqual([entry('shift_ended_timesheet_created', { endedAt: end.endedAt, breakMinutes: 2, pmClosed: false }, timesheet(s))]);
+    expect(await entries(trail)).toEqual([entry('shift_ended_timesheet_created', { endedAt: end.endedAt, breakMinutes: 2, pmClosed: false }, timesheet(s))]);
     expect(await trail.events()).toEqual([
       event('ShiftEnded', { shiftId: body.shiftId, jobId, workerId: w.worker1.userId, startedAt, endedAt: end.endedAt, pmClosed: false }),
     ]);
@@ -212,7 +220,7 @@ describe('G3-66 every entry and every payload, whole', () => {
     const trail = await mark(h, w.companyId);
     data(await close(g, w.tokens.pm1, jobId, shiftId, { endedAt, breakMinutes: 5, reason: 'Gate close' }));
     const { entry, event } = await expectations(s, jobId, shiftId, w.pm1, 'pm');
-    expect(sorted(await trail.audit(), (e) => e.entry_type)).toEqual([
+    expect(sorted(await entries(trail), (e) => e.entry_type)).toEqual([
       entry('shift_ended_timesheet_created', { endedAt, breakMinutes: 5, pmClosed: true }, timesheet(s)),
       entry('shift_pm_closed', { endedAt, breakMinutes: 5 }),
     ]);
@@ -231,7 +239,7 @@ describe('G3-66 every entry and every payload, whole', () => {
     const trail = await mark(h, w.companyId);
     data(await (byHand ? hand(g, w.tokens.pm1, jobId, body) : worker.start(g, w.tokens.worker1, body)), 201);
     const { entry, event } = await expectations(s, jobId, body.shiftId, byHand ? w.pm1 : w.worker1, byHand ? 'pm' : 'worker');
-    expect(sorted(await trail.audit(), (e) => e.entry_type)).toEqual([
+    expect(sorted(await entries(trail), (e) => e.entry_type)).toEqual([
       entry('shift_ended_timesheet_created', { endedAt, breakMinutes: 4, pmClosed: byHand }, timesheet(s)),
       byHand ? entry('shift_recorded_manually', { startedAt, endedAt, breakMinutes: 4 }) : entry('shift_started', { startedAt, offlineQueued: false }),
     ]);
@@ -254,12 +262,12 @@ describe('G3-66 every entry and every payload, whole', () => {
     let trail = await mark(h, w.companyId);
     data(await (byHand ? hand(g, w.tokens.pm1, jobId, body) : worker.start(g, w.tokens.worker1, body)), 201);
     let { entry, event } = await expectations(s, jobId, body.shiftId, typist, byHand ? 'pm' : 'worker');
-    expect(await trail.audit()).toEqual([entry('late_hours_held', values('held'), { metadata })]);
+    expect(await entries(trail)).toEqual([entry('late_hours_held', values('held'), { metadata })]);
     expect(await trail.events()).toEqual([]);
     trail = await mark(h, w.companyId);
     data(await decide(g, w.tokens.ceo, body.shiftId, 'accept'));
     ({ entry, event } = await expectations(s, jobId, body.shiftId, w.ceo, 'ceo'));
-    expect(sorted(await trail.audit(), (e) => e.entry_type)).toEqual([
+    expect(sorted(await entries(trail), (e) => e.entry_type)).toEqual([
       entry('late_hours_accepted', values('accepted'), { previous_value: { status: 'held' }, metadata }),
       entry('shift_ended_timesheet_created', { endedAt, breakMinutes: 4, pmClosed: byHand }, { ...timesheet(s), metadata }),
       byHand
@@ -280,7 +288,7 @@ describe('G3-66 every entry and every payload, whole', () => {
     const trail = await mark(h, w.companyId);
     data(await decide(g, w.tokens.ceo, body.shiftId, 'decline'));
     const { entry } = await expectations(s, jobId, body.shiftId, w.ceo, 'ceo');
-    expect(await trail.audit()).toEqual([
+    expect(await entries(trail)).toEqual([
       entry('late_hours_declined', { workerId: w.worker1.userId, startedAt, endedAt, breakMinutes: 0, status: 'declined' }, {
         previous_value: { status: 'held' }, metadata: { recordedBy: w.worker1.userId },
       }),

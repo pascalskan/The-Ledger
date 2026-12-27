@@ -61,9 +61,8 @@ async function setUpByLink(h: Harness, g: Gate33, companyId: string, ceoToken: s
   const done = await g.post('/two-factor/setup/confirm', { setupToken, password: FIXTURE_PASSWORD, code: g.code(secret) });
   expect([done.status, done.body.error]).toEqual([200, undefined]);
   g.clock.advanceSteps();
-  const session = await g.signIn({ ...user, role: 'pm' }, FIXTURE_PASSWORD, secret);
-  g.clock.advanceSteps();
-  return session.accessToken;
+  // The confirmation comes with the session; a sign-in at once would be refused.
+  return done.body.data.accessToken as string;
 }
 
 describe('G3-127 a record made before the archive', () => {
@@ -193,6 +192,8 @@ describe('G3-138 a worker promoted to PM with a shift open', () => {
     before = await rowsNow();
     await changeRole(g, w.tokens.ceo, c.person.userId, 'worker');
     expect(await rowsNow()).toEqual(before);
+    // Only so many links and codes go to one address in a while, by the database's clock: as if it had passed.
+    await h.ownerQuery(`UPDATE identity.credentials SET email_code_sends = '{}', email_code_last_send_at = NULL WHERE user_id = $1`, [c.person.userId]);
     const back = (await g.signIn(c.person)).accessToken;
     await unchanged(h, [w.companyId], async () => refused33(await worker.end(g, back, open.shiftId, queuedEnd), 'SHIFT_ALREADY_ENDED'));
     data(await worker.start(g, back, queuedRecord), 201);
