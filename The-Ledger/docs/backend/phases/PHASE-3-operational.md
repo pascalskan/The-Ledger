@@ -222,7 +222,7 @@ Nothing here is settled silently. Each row names the recommendation's question.
 1. One schema, `operational`. Phase 0 §3.1 and Phase 1 §3.1 apply: `uuid` keys, `timestamptz`, explicit constraint names, no hard deletes (no runtime role has `DELETE` or `TRUNCATE`, and triggers refuse both).
 2. **Every table has `company_id uuid NOT NULL`**, with the foreign key to `tenant.companies` added by custom migration.
 3. **Every reference between tables is a composite key that includes `company_id`**, so a row can never name another company's row. Each referenced table has a primary key or `UNIQUE` on `(company_id, <id>)`. **An id a caller supplies is never unique on its own**: a single-column key would tell one company that another holds an id. Every read uses `tenantWhere`; another company's id answers exactly as an unknown id (`404`).
-4. **Staff are referred to by `(company_id, user_id)`** to `identity.users` `[Phase 2]`; like the keys to `tenant.companies`, these are added by custom SQL, because a module cannot import another's tables. The exception is `worker_id` on `worker_rates` and `job_assignments`, which references the worker profile only (the profile references the user). **Every table with a caller-made id has `created_by` and `created_at`**, whether or not its table below lists them; on `shifts` the creator is `recorded_by` and there is no separate `created_by`. `worker_id` and `pm_id` in domain language are the user id. No table holds a staff name or address (D-19).
+4. **Staff are referred to by `(company_id, user_id)`** to `identity.users` `[Phase 2]`; like the keys to `tenant.companies`, these are added by custom SQL, because a module cannot import another's tables. The exception is `worker_id` on `worker_rates` and `job_assignments`, which references the worker profile only (the profile references the user), and on `shifts`, where it has no key of its own: the composite key to `job_assignments` covers it. **Every table with a caller-made id has `created_by` and `created_at`**, whether or not its table below lists them; on `shifts` the creator is `recorded_by` and there is no separate `created_by`. `worker_id` and `pm_id` in domain language are the user id. No table holds a staff name or address (D-19).
 5. Text rule of Phase 1 §3.1.9. Multi-line fields (`description`, `notes`, `access_notes`, reasons) also allow a line feed.
 6. "Immutable" below is enforced by the column grant and a trigger. `company_id`, primary keys, `created_at` and `created_by` are immutable in every table and are not repeated. Mutable tables carry `updated_at`.
 
@@ -375,7 +375,7 @@ Free text (titles, descriptions, notes, reasons) can name anyone. It is not guar
 
 ### 3.12 Constraint names and triggers
 
-Pattern of Phase 1 §3.1.10. Every table also has `<table>_company_id_fkey` (to `tenant.companies`) and, for each user column, `<table>_<column>_fkey` (to `identity.users`), except `worker_id` on `worker_rates` and `job_assignments`, whose key of that name is to `worker_profiles` (§3.1). All names are under PostgreSQL's 63 characters.
+Pattern of Phase 1 §3.1.10. Every table also has `<table>_company_id_fkey` (to `tenant.companies`) and, for each user column, `<table>_<column>_fkey` (to `identity.users`), except `worker_id` on `worker_rates` and `job_assignments`, whose key of that name is to `worker_profiles`, and on `shifts`, where `shifts_assignment_id_fkey` covers it (§3.1). All names are under PostgreSQL's 63 characters.
 
 | Table | Keys and foreign keys | Checks |
 |---|---|---|
@@ -492,7 +492,7 @@ Any of the three that activates a `scheduled` job also writes `job_activated` an
 
 One domain file, `domain/access-policy.ts`, answers two questions: **what may this actor see** and **may this actor change this**. Every repository read, list and update takes a scope value that only this file can make. A row outside scope answers `404`, the same as an unknown id. The owner's answer to OQ3-01 changes this file and its tests, and nothing else.
 
-**Layering** (boundary rules 3 to 6), as Identity is built. Every repository's interface is in `domain/`, its implementation in `infrastructure/`, and the composition file `server/modules/operational/dependencies.ts` wires them. `application/` makes the scope value from the context with `access-policy.ts` and passes it to the repository; `infrastructure/` imports only its type from `domain/`. `api/` passes the context and never a scope: it imports neither `domain/` nor `infrastructure/`, and takes any type or code list from `application/`.
+**Layering** (boundary rules 3 to 6), as Identity is built. Every repository's interface is in `domain/`, its implementation in `infrastructure/`, and the composition file `server/modules/operational/dependencies.ts` wires them. `application/` makes the scope value from the context with `access-policy.ts`, which takes plain values (role, user id, company id) and not the platform's `ExecutionContext` (rule 3), and passes it to the repository; `infrastructure/` imports only its type from `domain/`. `api/` passes the context and never a scope: it imports neither `domain/` nor `infrastructure/`, and takes any type or code list from `application/`.
 
 | Resource | CEO | PM (recommended) | Worker |
 |---|---|---|---|
@@ -524,7 +524,7 @@ Worker shift commands do not use the job row above (§4.6).
 ### 4.4 No financial field reaches a worker, by construction
 
 1. Money exists only in the two rate tables (§3.5). A schema test lists every column of `operational` and fails on a new one that is not on the list.
-2. The rate tables have one repository. Its interface, `RateRepository`, is alone in **`domain/rate-repository.ts`** (`domain/repositories.ts` neither holds nor re-exports it); its implementation is `infrastructure/rate-repository.ts`. `application/` may not import `infrastructure/`, types included (rule 4), so `dependencies.ts` imports the implementation and hands the object over. It does **not** put it in the shared dependencies that every use case receives, built by `createSharedDependencies`: **it passes the rate repository only to the use cases of the files below, and to no worker query.** Boundary rules, on top of the scanner:
+2. The rate tables have one repository. Its interface, `RateRepository`, is alone in **`domain/rate-repository.ts`** (`domain/repositories.ts` neither holds nor re-exports it); its implementation is `infrastructure/rate-repository.ts`. `application/` may not import `infrastructure/`, types included (rule 4), so `dependencies.ts` imports the implementation and hands the object over. It does **not** put it in the shared dependencies that every use case receives, built by `createSharedDependencies`: **it passes the rate repository only to the use cases of the files below, and to no worker query.** Boundary rules, on top of the scanner, written by the test engineer with their fixtures in `server/tests/support/` (G1):
    - `domain/rate-repository.ts` is imported, `import type` included, only by the files below, by `infrastructure/rate-repository.ts` (which implements it) and by `dependencies.ts`;
    - `infrastructure/rate-repository.ts` is imported only by `dependencies.ts`;
    - `createSharedDependencies` does not refer to the rate repository. The module's own test also checks the object it returns.
@@ -824,7 +824,7 @@ The reactivation prompt (§4.9) lists what is still connected, each job with its
 
 **Common rules.** One use case is one Unit of Work. A failed check writes nothing. Every command runs: (1) `lockAndConfirm(uow, roles)`, with the roles of the "Who" column; (2) the locks of §4.10, in order; (3) **scope** (§4.3) of the row that exists, or that a repeat would return, read after the locks: outside it, `404`; then, for UC3-14, 27, 32 and 33, the own-pay refusal (§4.5); (4) the repeat rule of §4.11 or "already in that state"; (5) state checks, and for a create the parent's scope and state; (6) the write, then audit and events (§4.2, §7, §8). Phase 2's refusal from `lockAndConfirm` poisons the unit, so no use case catches it. **The worker's shift commands (UC3-29 to 31) replace steps (3) to (5) with the order of §4.6.** PM close and hand entry keep step (3).
 
-**How a use case gets the port.** Ports reach only a module's factories. `createOperationalModule` declares `requiresPorts: [userAuthorityPort]`; each router factory takes `deps.ports.get(userAuthorityPort)` and builds its use cases with it. **The port is a required argument of every command**, so no path writes without it. No command is exported on `index.ts`.
+**How a use case gets the port.** Ports reach only a module's factories. `createOperationalModule` declares `requiresPorts: [userAuthorityPort]`; while the routers are built, `dependencies.ts` takes `deps.ports.get(userAuthorityPort)` and builds the use cases with it and, for the files of §4.4 only, the rate repository; the routers in `api/` receive them built. **The port is a required argument of every command**, so no path writes without it. No command is exported on `index.ts`.
 
 Queries run in one unit, take no lock and write nothing. They rely on the request's token check (Phase 2), take a scope value from `access-policy.ts` (§4.3), and use the response type of the caller's role.
 
@@ -1495,7 +1495,7 @@ Files were read on `backend` @ 70c2ba1. Each job repeats the search before its f
 
 | Test | Pins | Effect on Phase 3 |
 |---|---|---|
-| `server/platform/db/migrate.db.test.ts` | No schema that `schemaFilter` in `drizzle.config.ts` does not declare | P1, before M1b's migration. **The one edit outside the module and the gate** |
+| `server/platform/db/migrate.db.test.ts` | No schema that `schemaFilter` in `drizzle.config.ts` does not declare | P1, before M1b's migration. The only edit an existing test forces |
 | G1-76 (`g1-11-12-76-foreign-keys.test.ts`) | Every table with `company_id`, in any schema, has a single-column key to `tenant.companies`, `ON DELETE RESTRICT` | Each migration adds it by custom SQL in the same commit as the table. A composite key does not satisfy it |
 | G1-08 | The migration lint over every migration file | Write within it |
 | G1-24, `g1-00-harness` and G2-02 | The boundary rules on the real tree (`boundary-scanner.ts`, `phase1/boundary-rules.ts`) | The module passes them; §4.3 and §4.4 |
@@ -1515,8 +1515,8 @@ Files were read on `backend` @ 70c2ba1. Each job repeats the search before its f
 | 0 | P1 `platform: declare the operational schema` | `drizzle.config.ts` | A declared schema with no tables is allowed |
 | **3.1** | M1a `operational: domain, scope policy` | §4.1, §4.3 for clients, sites, profiles; repository interfaces, `domain/rate-repository.ts` included | New folder |
 | | M1b `operational: tables for clients, sites and profiles` | T3-1 to T3-6, grants, rules, company keys | §11.2; module not registered |
-| | M1c `operational: clients, sites, profiles` | UC3-01 to 07, 09 to 16; repositories, `dependencies.ts`, the rules of §4.4; `lockSiteForUse`, `getSiteContexts`, `getWorkerClassification`; factory, catalogues (3.1 types), routes `/clients`, `/sites`, `/workers`; registry line | `userAuthority` has a provider (Phase 2); no port is provided |
-| | G1 | §9.15, part 3.1 | After M1c is merged |
+| | M1c `operational: clients, sites, profiles` | UC3-01 to 07, 09 to 16; repositories, `dependencies.ts` and the module's test of what `createSharedDependencies` returns; `lockSiteForUse`, `getSiteContexts`, `getWorkerClassification`; factory, catalogues (3.1 types), routes `/clients`, `/sites`, `/workers`; registry line | `userAuthority` has a provider (Phase 2); no port is provided |
+| | G1 | §9.15, part 3.1; the rate boundary rules of §4.4 and their fixtures | After M1c is merged |
 | **3.2** | M2a `operational: job tables` | T3-7 to T3-9 | New tables with their keys |
 | | M2b `operational: jobs, assignment, schedule` | UC3-08, 17 to 28; `pendingSubmissions` placeholder (nothing pending, no losses), `acknowledgedLosses`; closure port behind `exposeClosurePort`; routes `/jobs`, `/schedule`, worker job routes; `getJobContext`, `getJobContexts`, `lockJobForSubmission`, `isJobManager`, `listManagedJobIds`, `wasEverAssigned`, `getLastRemoval`; `identity.archivedWork` provided and required; job scope for sites and workers | Archiving ships here, when there are jobs to check |
 | | G2 | §9.15, part 3.2. Nothing reaches `active` before part 3.3, so these tests seed `active` and `pending_closure` jobs as the owner, through allowed transitions | |
