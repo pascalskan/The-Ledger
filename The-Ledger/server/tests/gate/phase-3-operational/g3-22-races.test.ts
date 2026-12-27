@@ -224,7 +224,3 @@ describe('G3-170 two first labels for one PM at once', () => {
     expect(rows.rows[0]!.profile_label).toBe(entries[1]!.actor_id === w.ceo.userId ? 'Gate First' : 'Gate Second');
   });
 });
-
-describe('G3-22 grows', () => {
-  it.todo('G3-22 (waits for 3.3): shift and held-hours routes');
-});

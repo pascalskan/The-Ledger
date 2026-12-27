@@ -78,7 +78,6 @@ describe('G3-12 a worker calls every management route', () => {
     }
   });
 
-  it.todo('G3-12 (waits for 3.3): W1 calls the shift and held-hours management routes');
 });
 
 describe('G3-70 every parameter of a route is a UUID', () => {
@@ -95,7 +94,6 @@ describe('G3-70 every parameter of a route is a UUID', () => {
     });
   });
 
-  it.todo('G3-70 (waits for 3.3): shift and held-hours routes');
 });
 
 describe('G3-19 ids of another company', () => {
@@ -159,7 +157,7 @@ describe('G3-19 ids of another company', () => {
   });
 
   // `overrideConflicts`, `acknowledgedLosses` and the rate row ids, only compared with what was shown: g3-213-review.test.ts.
-  it.todo('G3-19 (waits for 3.3): shift and held ids, and `confirmedOverlaps`');
+  // Shift and held ids, and `confirmedOverlaps`: g3-307-access.test.ts.
 });
 
 describe('G3-20 what a PM may not do', () => {
@@ -245,7 +243,6 @@ describe('G3-15 and G3-17 what a PM reads', () => {
     expectKeys(site.body.data.contacts[0], 'contact');
   });
 
-  it.todo('G3-15 (waits for 3.3): shifts');
 });
 
 describe('G3-26 the demo company and a real one', () => {
@@ -276,8 +273,4 @@ describe('G3-26 the demo company and a real one', () => {
       }
     });
   });
-});
-
-describe('G3-26 grows', () => {
-  it.todo('G3-26 (waits for 3.3): shift and held-hours routes');
 });
