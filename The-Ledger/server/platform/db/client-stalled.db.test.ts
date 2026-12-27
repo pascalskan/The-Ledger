@@ -144,59 +144,20 @@ describe("a pooled client's query, behind the wrapper", () => {
     });
   });
 
-  it("callback form: after the text, after the values, and inside the config object", async () => {
+  it("callback form: after the text and after the values", async () => {
     await through(async (client) => {
       expect(await called(client, "SELECT 1 AS n")).toEqual([{ n: 1 }]);
       expect(await called(client, text, [1])).toEqual([{ n: 2 }]);
       await expect(called(client, "SELECT nothing_here")).rejects.toMatchObject({ code: "42703" });
-      const rows = await new Promise((resolve) => {
-        client.query({ text: "SELECT 5 AS n", callback: (_error: unknown, result: { rows: unknown[] }) => resolve(result.rows) });
-      });
-      expect(rows).toEqual([{ n: 5 }]);
     });
   });
 
-  it("a submittable is returned as it came, and runs", async () => {
+  it("refuses a submittable and a callback inside the config object, and the connection stays usable", async () => {
     await through(async (client) => {
-      const query = new pg.Query("SELECT 7 AS n");
-      const rows: unknown[] = [];
-      query.on("row", (row) => rows.push(row));
-      const done = new Promise((resolve, reject) => query.on("end", resolve).on("error", reject));
-      expect(client.query(query)).toBe(query);
-      await done;
-      expect(rows).toEqual([{ n: 7 }]);
+      expect(() => client.query(new pg.Query("SELECT 1"))).toThrow("takes no submittable");
+      expect(() => client.query({ text: "SELECT 1", callback: () => undefined })).toThrow("takes no submittable");
+      expect(await client.query(text, [1])).toMatchObject({ rows: [{ n: 2 }] });
     });
-  });
-
-  it("a submittable that fails still says so by its 'error' event, and one with a callback by that", async () => {
-    await through(async (client) => {
-      const silent = new pg.Query("SELECT nothing_here");
-      const failed = new Promise((resolve) => silent.on("error", resolve));
-      client.query(silent);
-      expect(await failed).toMatchObject({ code: "42703" });
-      const rows = await new Promise((resolve) => {
-        client.query(new pg.Query("SELECT 8 AS n"), (_error: unknown, result: { rows: unknown[] }) => resolve(result.rows));
-      });
-      expect(rows).toEqual([{ n: 8 }]);
-    });
-  });
-
-  it("a submittable that times out reports it once and costs the client its place", async () => {
-    proxy.stallAt("stall_marker");
-    const errors: unknown[] = [];
-    await through(async (client) => {
-      const query = new pg.Query("SELECT 'stall_marker'");
-      await new Promise<void>((resolve) => {
-        query.on("error", (error) => {
-          errors.push(error);
-          resolve();
-        });
-        client.query(query);
-      });
-    });
-    expect(errors.map((error) => (error as Error).message)).toEqual([READ_TIMEOUT_MESSAGE]);
-    expect(await again()).toEqual({ one: 1 });
-    expect(proxy.links).toHaveLength(2);
   });
 
   it("Drizzle's use, through a unit: execute and a query builder", async () => {
@@ -226,9 +187,27 @@ describe("a pooled client's query, behind the wrapper", () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
-  it("a callback-form statement that times out also costs the client its place", async () => {
+  const forms: [string, (client: Raw) => Promise<unknown>][] = [
+    ["text", async (client) => client.query("SELECT 'stall_marker'")],
+    ["text and values", async (client) => client.query("SELECT 'stall_marker', $1::int", [1])],
+    ["config object", async (client) => client.query({ text: "SELECT 'stall_marker'", rowMode: "array" })],
+    ["callback after the text", (client) => called(client, "SELECT 'stall_marker'")],
+    ["callback after the values", (client) => called(client, "SELECT 'stall_marker', $1::int", [1])],
+  ];
+
+  it.each(forms)("%s: a timeout costs the client its place, and what is queued behind fails with it", async (_form, send) => {
     proxy.stallAt("stall_marker");
-    await expect(through((client) => called(client, "SELECT 'stall_marker'"))).rejects.toThrow(READ_TIMEOUT_MESSAGE);
+    const from = performance.now();
+    let queuedError: unknown;
+    await through(async (client) => {
+      const first = expect(send(client)).rejects.toThrow(READ_TIMEOUT_MESSAGE);
+      // Queued well after the first, so that its own timer would end it well after the first's.
+      await new Promise((resolve) => setTimeout(resolve, 0.6 * LIMIT_MS));
+      const queued = Promise.resolve(client.query("SELECT 1")).catch((error: unknown) => (queuedError = error));
+      await Promise.all([first, queued]);
+    });
+    expect((queuedError as Error).message).toMatch(/Connection terminated|not queryable/);
+    expect(performance.now() - from).toBeLessThan(1.5 * LIMIT_MS);
     expect(await again()).toEqual({ one: 1 });
     expect(proxy.links).toHaveLength(2);
   });
