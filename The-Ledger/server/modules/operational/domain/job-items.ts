@@ -20,8 +20,8 @@ export const JOB_ITEMS = Object.freeze({
   deliverable: { idField: "deliverableId", statuses: DELIVERABLE_STATUSES, dates: ["issuedDate"] },
 } as const);
 
-export type JobItemDate = (typeof JOB_ITEMS)[JobItemKind]["dates"][number];
-export type JobItemStatus = (typeof JOB_ITEMS)[JobItemKind]["statuses"][number];
+export type JobItemDate<K extends JobItemKind = JobItemKind> = (typeof JOB_ITEMS)[K]["dates"][number];
+export type JobItemStatus<K extends JobItemKind = JobItemKind> = (typeof JOB_ITEMS)[K]["statuses"][number];
 
 declare const itemIdBrand: unique symbol;
 export type JobItemId = string & { readonly [itemIdBrand]: "jobItemId" };
@@ -29,8 +29,8 @@ export type JobItemId = string & { readonly [itemIdBrand]: "jobItemId" };
 export const parseJobItemId = (field: FieldName, raw: unknown): JobItemId =>
   parseUserId(field, raw) as string as JobItemId;
 
-export const parseJobItemStatus = (kind: JobItemKind, raw: unknown): JobItemStatus =>
-  parseCode<JobItemStatus>("status", raw, JOB_ITEMS[kind].statuses);
+export const parseJobItemStatus = <K extends JobItemKind>(kind: K, raw: unknown): JobItemStatus<K> =>
+  parseCode<JobItemStatus<K>>("status", raw, JOB_ITEMS[kind].statuses as readonly JobItemStatus<K>[]);
 
 export class JobItemTitle {
   readonly value: string;
@@ -48,47 +48,51 @@ export class JobItemDescription {
   }
 }
 
-/** A date of the other list's is absent. */
-export type JobItemDates = Readonly<Partial<Record<JobItemDate, CalendarDate | null>>>;
+/** A date of the other list's is absent, and does not compile. */
+export type JobItemDates<K extends JobItemKind = JobItemKind> = Readonly<
+  Partial<Record<JobItemDate<K>, CalendarDate | null>>
+>;
 
-export interface JobItemRecord {
+export interface JobItemRecord<K extends JobItemKind = JobItemKind> {
   readonly itemId: JobItemId;
   readonly jobId: JobId;
   readonly createdBy: UserId;
   readonly title: string;
   readonly description: string | null;
-  readonly status: JobItemStatus;
-  readonly dates: JobItemDates;
+  readonly status: JobItemStatus<K>;
+  readonly dates: JobItemDates<K>;
   readonly removedAt: Date | null;
 }
 
-export interface NewJobItem {
+export interface NewJobItem<K extends JobItemKind = JobItemKind> {
   readonly itemId: JobItemId;
   readonly jobId: JobId;
   readonly createdBy: UserId;
   readonly title: JobItemTitle;
   readonly description: JobItemDescription | null;
-  readonly status: JobItemStatus;
-  readonly dates: JobItemDates;
+  readonly status: JobItemStatus<K>;
+  readonly dates: JobItemDates<K>;
 }
 
 /** A field left out is kept; `null` clears it. */
-export interface JobItemChange {
+export interface JobItemChange<K extends JobItemKind = JobItemKind> {
   readonly title?: JobItemTitle;
   readonly description?: JobItemDescription | null;
-  readonly status?: JobItemStatus;
-  readonly dates?: JobItemDates;
+  readonly status?: JobItemStatus<K>;
+  readonly dates?: JobItemDates<K>;
 }
 
 /** One list's rows. Items reach who reaches every job: a worker's scope finds none. */
-export interface JobItemRepository<Unit> {
-  find(unit: Unit, scope: Scope, itemId: JobItemId): Promise<JobItemRecord | null>;
-  /** `FOR NO KEY UPDATE`; false if there is none. Taken after the job's lock (§4.10). */
-  lock(unit: Unit, itemId: JobItemId): Promise<boolean>;
+export interface JobItemRepository<Unit, K extends JobItemKind> {
+  find(unit: Unit, scope: Scope, itemId: JobItemId): Promise<JobItemRecord<K> | null>;
+  /** The row, locked `FOR NO KEY UPDATE` after the job's lock (§4.10). */
+  lock(unit: Unit, scope: Scope, itemId: JobItemId): Promise<JobItemRecord<K> | null>;
   /** A job's items, removed ones included, in id order (§6.5). */
-  list(unit: Unit, scope: Scope, jobId: JobId, after: JobItemId | null, limit: number): Promise<JobItemRecord[]>;
+  list(unit: Unit, scope: Scope, jobId: JobId, after: JobItemId | null, limit: number): Promise<JobItemRecord<K>[]>;
   /** False when the id is taken in the company. */
-  insert(unit: Unit, item: NewJobItem): Promise<boolean>;
-  update(unit: Unit, scope: Scope, itemId: JobItemId, change: JobItemChange): Promise<void>;
-  remove(unit: Unit, scope: Scope, itemId: JobItemId, removedBy: UserId): Promise<void>;
+  insert(unit: Unit, item: NewJobItem<K>): Promise<boolean>;
+  /** The row as written. */
+  update(unit: Unit, scope: Scope, itemId: JobItemId, change: JobItemChange<K>): Promise<JobItemRecord<K>>;
+  /** The row as written. */
+  remove(unit: Unit, scope: Scope, itemId: JobItemId, removedBy: UserId): Promise<JobItemRecord<K>>;
 }

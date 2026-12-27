@@ -26,70 +26,57 @@ import {
   type JobItemId,
   type JobItemKind,
   type JobItemRecord,
+  type JobItemRepository,
   type JobItemStatus,
 } from "../domain/job-items";
 import type { JobViewRecord } from "../domain/job-records";
 import { actorWith, command, MANAGERS, type Actor, type OperationalDependencies } from "./context";
 import { fieldsOf, pageQuery } from "./inputs";
+import { JOB_ITEM_BODIES } from "./job-item-inputs";
 import { entityOf, readJob } from "./job-common";
 
 // UC3-34 to 39 and Q3-14 (§5.6): one set of use cases for milestones and for deliverables. The CEO
 // or the job's PM writes, while the job is open; every CEO and PM reads. No worker reaches them, and
 // neither holds anything about money.
 
-const text = z.string();
-const optionalText = text.nullish();
-
-const common = { title: text, description: optionalText, status: text };
-const change = { title: text.optional(), description: optionalText, status: text.optional() };
-
-const BODIES = {
-  milestone: {
-    create: z.strictObject({ milestoneId: text, ...common, targetDate: optionalText, completedDate: optionalText }),
-    update: z.strictObject({ ...change, targetDate: optionalText, completedDate: optionalText }),
-  },
-  deliverable: {
-    create: z.strictObject({ deliverableId: text, ...common, issuedDate: optionalText }),
-    update: z.strictObject({ ...change, issuedDate: optionalText }),
-  },
-} as const;
-
 type EntryValues = Record<string, string | boolean | null | string[]>;
 
-type Fields = Readonly<Record<string, string | null | undefined>>;
-
 /** §6.3: `Milestone` or `Deliverable`, by the list's own id and dates. */
-export type JobItemView = Readonly<Record<string, unknown>> & {
-  readonly jobId: string;
-  readonly title: string;
-  readonly status: JobItemStatus;
-  readonly removedAt: Date | null;
-};
+export type JobItemView<K extends JobItemKind = JobItemKind> = Readonly<
+  Record<(typeof JOB_ITEMS)[K]["idField"], string>
+> &
+  JobItemDates<K> & {
+    readonly jobId: string;
+    readonly title: string;
+    readonly description: string | null;
+    readonly status: JobItemStatus<K>;
+    readonly removedAt: Date | null;
+  };
 
-export function createJobItemUseCases(deps: OperationalDependencies, kind: JobItemKind) {
-  const { idField, dates: dateFields } = JOB_ITEMS[kind];
-  const items = () => (kind === "milestone" ? deps.milestones : deps.deliverables);
+export function createJobItemUseCases<K extends JobItemKind>(deps: OperationalDependencies, kind: K) {
+  const { idField } = JOB_ITEMS[kind];
+  const dateFields = JOB_ITEMS[kind].dates as readonly JobItemDate<K>[];
+  const repositories: { readonly [P in JobItemKind]: () => JobItemRepository<UnitOfWork, P> } = {
+    milestone: () => deps.milestones,
+    deliverable: () => deps.deliverables,
+  };
+  const items: () => JobItemRepository<UnitOfWork, K> = repositories[kind];
   const entryType = kind === "milestone" ? AUDIT_TYPES.jobMilestoneChanged : AUDIT_TYPES.jobDeliverableChanged;
 
-  const viewOf = (item: JobItemRecord): JobItemView => ({
-    [idField]: item.itemId,
-    jobId: item.jobId,
-    title: item.title,
-    description: item.description,
-    status: item.status,
-    ...item.dates,
-    removedAt: item.removedAt,
-  });
-
-  async function itemOf(uow: UnitOfWork, actor: Actor, itemId: JobItemId): Promise<JobItemRecord> {
-    const item = await items().find(uow, actor.scope, itemId);
-    if (item === null) throw new NotFoundError();
-    return item;
-  }
+  const viewOf = (item: JobItemRecord<K>) =>
+    ({
+      [idField]: item.itemId,
+      jobId: item.jobId,
+      title: item.title,
+      description: item.description,
+      status: item.status,
+      ...item.dates,
+      removedAt: item.removedAt,
+    }) as unknown as JobItemView<K>;
 
   /** The dates the caller sent, each a day or `null`. */
-  function datesIn(fields: Fields): JobItemDates {
-    const sent: Partial<Record<JobItemDate, CalendarDate | null>> = {};
+  function datesIn(fields: Readonly<Partial<Record<JobItemDate<K>, string | null | undefined>>>): JobItemDates<K> {
+    const sent: Partial<Record<JobItemDate<K>, CalendarDate | null>> = {};
     for (const field of dateFields) {
       const raw = fields[field];
       if (raw !== undefined) sent[field] = raw === null ? null : parseCalendarDate(field, raw);
@@ -119,18 +106,16 @@ export function createJobItemUseCases(deps: OperationalDependencies, kind: JobIt
   /** For a child (§5): the job `S`, the row `NKU`; then the job, the right on it, the item under it. */
   async function lockedItem(uow: UnitOfWork, actor: Actor, jobId: JobId, itemId: JobItemId) {
     const jobLocked = await deps.jobs.lockJob(uow, jobId, "share");
-    const itemLocked = await items().lock(uow, itemId);
+    const item = await items().lock(uow, actor.scope, itemId);
     if (!jobLocked) throw new NotFoundError();
     const job = await readJob(deps, uow, actor.scope, jobId);
     if (!mayChangeJob(actor.scope, job)) throw new ForbiddenError();
-    if (!itemLocked) throw new NotFoundError();
-    const item = await itemOf(uow, actor, itemId);
-    if (item.jobId !== jobId) throw new NotFoundError();
+    if (item === null || item.jobId !== jobId) throw new NotFoundError();
     return { job, item };
   }
 
   const position = z
-    .strictObject({ [idField]: text })
+    .strictObject({ [idField]: z.string() })
     .transform((cursor) => parseJobItemId("cursor", cursor[idField]));
 
   return Object.freeze({
@@ -138,7 +123,7 @@ export function createJobItemUseCases(deps: OperationalDependencies, kind: JobIt
       context: ExecutionContext,
       id: unknown,
       query: Readonly<Record<string, unknown>>,
-    ): Promise<Page<JobItemView>> {
+    ): Promise<Page<JobItemView<K>>> {
       const actor = actorWith(context, MANAGERS);
       const jobId = parseJobId(id);
       fieldsOf(pageQuery, query);
@@ -157,23 +142,23 @@ export function createJobItemUseCases(deps: OperationalDependencies, kind: JobIt
       context: ExecutionContext,
       id: unknown,
       input: unknown,
-    ): Promise<{ readonly item: JobItemView; readonly created: boolean }> {
+    ): Promise<{ readonly item: JobItemView<K>; readonly created: boolean }> {
       const actor = actorWith(context, MANAGERS);
       const jobId = parseJobId(id);
-      const fields = fieldsOf(BODIES[kind].create, input) as Fields;
+      const fields = fieldsOf(JOB_ITEM_BODIES[kind].create, input);
       const sent = {
-        itemId: parseJobItemId(idField, fields[idField]),
+        itemId: parseJobItemId(idField, fields.itemId),
         jobId,
         createdBy: actor.userId,
         title: new JobItemTitle(fields.title),
         description: fields.description == null ? null : new JobItemDescription(fields.description),
         status: parseJobItemStatus(kind, fields.status),
-        dates: datesIn(fields),
+        dates: datesIn(fields.dates),
       };
       return command(deps, context, MANAGERS, async (uow) => {
         const jobLocked = await deps.jobs.lockJob(uow, jobId, "share");
         const find = () => items().find(uow, actor.scope, sent.itemId);
-        const repeat = (found: JobItemRecord) => {
+        const repeat = (found: JobItemRecord<K>) => {
           if (found.createdBy !== actor.userId || found.jobId !== jobId) throw new RefusedError("ID_IN_USE");
           return { item: viewOf(found), created: false };
         };
@@ -187,18 +172,19 @@ export function createJobItemUseCases(deps: OperationalDependencies, kind: JobIt
         if (!mayChangeJob(actor.scope, job)) throw new ForbiddenError();
         openJob(job);
         const inserted = await items().insert(uow, sent);
-        const row = await itemOf(uow, actor, sent.itemId);
+        const row = await find();
+        if (row === null) throw new Error("The item just written cannot be read");
         if (!inserted) return repeat(row);
         await record(uow, job, null, { [idField]: row.itemId, status: row.status, ...row.dates });
         return { item: viewOf(row), created: true };
       });
     },
 
-    async update(context: ExecutionContext, id: unknown, child: unknown, input: unknown): Promise<JobItemView> {
+    async update(context: ExecutionContext, id: unknown, child: unknown, input: unknown): Promise<JobItemView<K>> {
       const actor = actorWith(context, MANAGERS);
       const jobId = parseJobId(id);
       const itemId = parseJobItemId(idField, child);
-      const fields = fieldsOf(BODIES[kind].update, input) as Fields;
+      const fields = fieldsOf(JOB_ITEM_BODIES[kind].update, input);
       const asked = {
         title: fields.title === undefined ? undefined : new JobItemTitle(fields.title),
         description:
@@ -208,7 +194,7 @@ export function createJobItemUseCases(deps: OperationalDependencies, kind: JobIt
               ? null
               : new JobItemDescription(fields.description),
         status: fields.status === undefined ? undefined : parseJobItemStatus(kind, fields.status),
-        dates: datesIn(fields),
+        dates: datesIn(fields.dates),
       };
       return command(deps, context, MANAGERS, async (uow) => {
         const { job, item } = await lockedItem(uow, actor, jobId, itemId);
@@ -231,10 +217,9 @@ export function createJobItemUseCases(deps: OperationalDependencies, kind: JobIt
         if (changedFields.length === 0) return viewOf(item);
         openJob(job);
         if (item.removedAt !== null) throw new RefusedError("INVALID_TRANSITION");
-        const dates = Object.fromEntries(changedDates.map((field) => [field, asked.dates[field]]));
-        await items().update(uow, actor.scope, itemId, { title, description, status, dates });
-        const row = await itemOf(uow, actor, itemId);
-        const statusAndDates = (of: JobItemRecord) => ({
+        const dates = Object.fromEntries(changedDates.map((field) => [field, asked.dates[field]])) as JobItemDates<K>;
+        const row = await items().update(uow, actor.scope, itemId, { title, description, status, dates });
+        const statusAndDates = (of: JobItemRecord<K>) => ({
           status: of.status,
           ...Object.fromEntries(changedDates.map((field) => [field, of.dates[field]])),
         });
@@ -248,7 +233,7 @@ export function createJobItemUseCases(deps: OperationalDependencies, kind: JobIt
     },
 
     /** Kept, and marked once; a removed item answers as it is. */
-    async remove(context: ExecutionContext, id: unknown, child: unknown): Promise<JobItemView> {
+    async remove(context: ExecutionContext, id: unknown, child: unknown): Promise<JobItemView<K>> {
       const actor = actorWith(context, MANAGERS);
       const jobId = parseJobId(id);
       const itemId = parseJobItemId(idField, child);
@@ -256,12 +241,12 @@ export function createJobItemUseCases(deps: OperationalDependencies, kind: JobIt
         const { job, item } = await lockedItem(uow, actor, jobId, itemId);
         if (item.removedAt !== null) return viewOf(item);
         openJob(job);
-        await items().remove(uow, actor.scope, itemId, actor.userId);
+        const row = await items().remove(uow, actor.scope, itemId, actor.userId);
         await record(uow, job, null, { [idField]: itemId, removed: true });
-        return viewOf(await itemOf(uow, actor, itemId));
+        return viewOf(row);
       });
     },
   });
 }
 
-export type JobItemUseCases = ReturnType<typeof createJobItemUseCases>;
+export type JobItemUseCases<K extends JobItemKind> = ReturnType<typeof createJobItemUseCases<K>>;

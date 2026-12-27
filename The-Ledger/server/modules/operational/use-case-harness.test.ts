@@ -154,6 +154,46 @@ export function operationalHarness() {
     };
   }
 
+  type Statement = readonly [sql: string, values?: unknown[]];
+
+  /**
+   * Holds `hold` as the owner and starts each work behind it, each seen to wait before the next, so
+   * that they go on in that order. `meanwhile` is written by the holder while they wait.
+   */
+  async function behind(
+    hold: Statement,
+    works: readonly (() => Promise<unknown>)[],
+    meanwhile: readonly Statement[] = [],
+  ): Promise<string[]> {
+    const waiting = async (count: number) => {
+      for (let tries = 0; tries < 200; tries += 1) {
+        const [row] = await owner<{ n: string }>(
+          "SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        );
+        if (Number(row!.n) >= count) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      throw new Error("Nothing came to wait");
+    };
+    return pools.owner.withClient(async (client) => {
+      const outcomes: Promise<string>[] = [];
+      await client.query("BEGIN");
+      try {
+        await client.query(hold[0], hold[1]);
+        for (const work of works) {
+          outcomes.push(refusal(work()));
+          await waiting(outcomes.length);
+        }
+        for (const [sql, values] of meanwhile) await client.query(sql, values);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      }
+      return Promise.all(outcomes);
+    });
+  }
+
   const as = (person: Person): ExecutionContext =>
     createExecutionContext({
       companyId: toCompanyId(person.companyId),
@@ -173,6 +213,7 @@ export function operationalHarness() {
     owner,
     user,
     company,
+    behind,
     as,
     audit: (companyId: string) => written.audit.filter((entry) => entry.companyId === companyId),
     events: (companyId: string) =>

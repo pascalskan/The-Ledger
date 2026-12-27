@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createJobItemUseCases } from "./milestone-service";
+import { createJobItemUseCases } from "./job-item-service";
+import * as jobService from "./job-service";
 import { jobWorld } from "../jobs-fixture.test";
 import { operationalHarness, refusal, uuid, type Person } from "../use-case-harness.test";
 
@@ -187,15 +188,22 @@ describe.each(LISTS)("$kind", (list) => {
 
   it("refuses a bad value and writes nothing, the audit's failure included", async () => {
     const { c, jobId, itemId } = await scene();
-    for (const sent of [{ title: "" }, { status: "done" }, { [list.idField]: "x" }, { extra: 1 }, { jobId }]) {
-      const before = await state(c);
-      expect(await refusal(create(c.pm, jobId, body(sent))), JSON.stringify(sent)).not.toBe("accepted");
-      expect(await state(c)).toEqual(before);
+    for (const [sent, refused] of [
+      [{ title: "" }, "InvalidValueError title required"],
+      [{ status: "done" }, "InvalidValueError status format"],
+      [{ [list.idField]: "x" }, `InvalidValueError ${list.idField} format`],
+      [{ extra: 1 }, "VALIDATION_ERROR"],
+      [{ jobId }, "VALIDATION_ERROR"],
+    ] as const) {
+      await unchanged(c, refused, () => create(c.pm, jobId, body(sent)));
     }
     for (const work of [() => create(c.pm, jobId, body()), () => update(c.pm, jobId, itemId, { status: list.next }), () => remove(c.pm, jobId, itemId)]) {
       h.state.failing = "audit";
-      await unchanged(c, "Error", work);
-      h.state.failing = undefined;
+      try {
+        await unchanged(c, "Error", work);
+      } finally {
+        h.state.failing = undefined;
+      }
     }
   });
 
@@ -209,7 +217,7 @@ describe.each(LISTS)("$kind", (list) => {
     const two = await all(c.pm, jobId, { limit: "1", cursor: one.pagination.nextCursor! });
     expect([...one.data, ...two.data].map((item) => item[list.idField])).toEqual(ids);
     expect(two.pagination.nextCursor).toBeNull();
-    expect(await refusal(all(c.pm, jobId, { cursor: "bad" }))).not.toBe("accepted");
+    expect(await refusal(all(c.pm, jobId, { cursor: "bad" }))).toBe("VALIDATION_ERROR");
   });
 
   it("makes one row of two creates at once, and one entry of two removals", async () => {
@@ -220,5 +228,164 @@ describe.each(LISTS)("$kind", (list) => {
     expect(made.map((result) => result.created).sort()).toEqual([false, true]);
     await Promise.all([remove(c.pm, jobId, itemId), remove(c.ceo, jobId, itemId)]);
     expect((await state(c)).audit).toBe(before + 2);
+  });
+
+  /** The item writes a manager makes, by name. */
+  const WRITES = {
+    create: (who: Person, jobId: string) => create(who, jobId, body()),
+    update: (who: Person, jobId: string, itemId: string) => update(who, jobId, itemId, { status: list.next }),
+    remove: (who: Person, jobId: string, itemId: string) => remove(who, jobId, itemId),
+  } as const;
+  const writeNames = ["create", "update", "remove"] as const;
+  const rowsOf = async (c: Company) => (await state(c)).rows;
+  const entriesOf = (c: Company) => h.audit(c.companyId).filter((e) => e.entryType === list.entry).length;
+
+  const OTHERS = {
+    cancellation: {
+      run: (c: Company, jobId: string) => jobService.cancelJob(h.deps(), h.as(c.ceo), jobId, { reason: "Pulled" }),
+      then: "JOB_NOT_OPEN",
+    },
+    "change of PM": {
+      run: (c: Company, jobId: string) =>
+        jobService.changeJobPm(h.deps(), h.as(c.ceo), jobId, { assignedPmId: c.otherPm.userId }),
+      then: "FORBIDDEN",
+    },
+  } as const;
+  const races = writeNames.flatMap((write) =>
+    (["cancellation", "change of PM"] as const).flatMap((other) =>
+      [true, false].map((writeFirst) => [write, other, writeFirst] as const),
+    ),
+  );
+
+  it.each(races)("%s against a %s (write first: %s)", async (write, other, writeFirst) => {
+    const { c, jobId, itemId } = await scene();
+    const before = { rows: await rowsOf(c), entries: entriesOf(c) };
+    const a = () => WRITES[write](c.pm, jobId, itemId);
+    const b = () => OTHERS[other].run(c, jobId);
+    const outcome = await h.behind(
+      ["SELECT 1 FROM operational.jobs WHERE job_id = $1 FOR NO KEY UPDATE", [jobId]],
+      writeFirst ? [a, b] : [b, a],
+    );
+    expect(outcome).toEqual(["accepted", writeFirst ? "accepted" : OTHERS[other].then]);
+    expect(entriesOf(c)).toBe(before.entries + (writeFirst ? 1 : 0));
+    if (!writeFirst) expect(await rowsOf(c)).toEqual(before.rows);
+  });
+
+  it.each([true, false])("an update against a removal (update first: %s)", async (updateFirst) => {
+    const { c, jobId, itemId } = await scene();
+    const a = () => WRITES.update(c.pm, jobId, itemId);
+    const b = () => WRITES.remove(c.ceo, jobId, itemId);
+    const outcome = await h.behind(
+      [`SELECT 1 FROM operational.${list.table} WHERE ${list.table === "job_milestones" ? "milestone_id" : "deliverable_id"} = $1 FOR NO KEY UPDATE`, [itemId]],
+      updateFirst ? [a, b] : [b, a],
+    );
+    expect(outcome).toEqual(["accepted", updateFirst ? "accepted" : "INVALID_TRANSITION"]);
+    expect((await all(c.pm, jobId)).data[0]!.status).toBe(updateFirst ? list.next : list.first);
+  });
+
+  it("gives one id of two creators one row, and tells the other it is in use", async () => {
+    const c = await w.company();
+    const jobId = await w.job(c);
+    const sent = body();
+    // Both have looked and found nothing before either can write: the second learns it from the insert.
+    const outcome = await h.behind(
+      [`LOCK TABLE operational.${list.table} IN SHARE MODE`],
+      [() => create(c.pm, jobId, sent), () => create(c.ceo, jobId, sent)],
+    );
+    expect(outcome.sort()).toEqual(["ID_IN_USE", "accepted"]);
+    expect(await rowsOf(c)).toHaveLength(1);
+    expect(entriesOf(c)).toBe(1);
+  });
+
+  const CHANGES = {
+    demoted: "UPDATE identity.user_roles SET role = 'worker' WHERE user_id = $1",
+    deactivated: "UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1",
+  } as const;
+
+  it.each(writeNames.flatMap((write) => (["demoted", "deactivated"] as const).map((how) => [write, how] as const)))(
+    "makes no %s for a PM %s while it waits",
+    async (write, how) => {
+      const { c, jobId, itemId } = await scene();
+      const before = await state(c);
+      const outcome = await h.behind(
+        ["SELECT 1 FROM identity.users WHERE user_id = $1 FOR UPDATE", [c.pm.userId]],
+        [() => WRITES[write](c.pm, jobId, itemId)],
+        [[CHANGES[how], [c.pm.userId]]],
+      );
+      expect(outcome).toEqual(["FORBIDDEN"]);
+      expect(await state(c)).toEqual(before);
+    },
+  );
+
+  it("lists for each job its own items alone", async () => {
+    const { c, jobId, itemId } = await scene();
+    const other = await w.job(c);
+    const sent = body();
+    await create(c.pm, other, sent);
+    const ids = async (of: string) => (await all(c.pm, of)).data.map((item) => item[list.idField]);
+    expect(await ids(jobId)).toEqual([itemId]);
+    expect(await ids(other)).toEqual([sent[list.idField]]);
+  });
+
+  it("takes another company's id as new under its own job, and reaches nothing of theirs by it", async () => {
+    const { c, itemId, sent } = await scene();
+    const theirs = await w.company();
+    const jobId = await w.job(theirs);
+    const before = await state(c);
+    await unchanged(theirs, "NOT_FOUND", () => update(theirs.pm, jobId, itemId, { status: list.next }));
+    await unchanged(theirs, "NOT_FOUND", () => remove(theirs.pm, jobId, itemId));
+    expect((await create(theirs.pm, jobId, sent)).created).toBe(true);
+    expect(await state(c)).toEqual(before);
+  });
+
+  it("writes a changed description and names it, without its text", async () => {
+    const { c, jobId, itemId } = await scene();
+    const edited = await update(c.pm, jobId, itemId, { description: "MARKER-SECOND" });
+    expect(edited.description).toBe("MARKER-SECOND");
+    expect((await all(c.pm, jobId)).data[0]!.description).toBe("MARKER-SECOND");
+    const entry = h.audit(c.companyId).at(-1)!;
+    expect(entry.newValue).toEqual({ [list.idField]: itemId, status: list.first, changedFields: ["description"] });
+    expect(JSON.stringify(entry)).not.toContain("MARKER");
+  });
+
+  it.each(Object.keys(list.dates))("sets, changes and clears %s", async (date) => {
+    const c = await w.company();
+    const jobId = await w.job(c);
+    const sent = body({ [date]: "2031-03-01" });
+    const itemId = sent[list.idField] as string;
+    const made = await create(c.pm, jobId, sent);
+    expect((made.item as Record<string, unknown>)[date]).toBe("2031-03-01");
+    expect(h.audit(c.companyId).at(-1)!.newValue).toMatchObject({ [date]: "2031-03-01" });
+    for (const [from, to] of [
+      ["2031-03-01", "2031-03-02"],
+      ["2031-03-02", null],
+    ]) {
+      const edited = await update(c.pm, jobId, itemId, { [date]: to });
+      expect((edited as Record<string, unknown>)[date]).toBe(to);
+      expect(((await all(c.pm, jobId)).data[0] as Record<string, unknown>)[date]).toBe(to);
+      const entry = h.audit(c.companyId).at(-1)!;
+      expect([entry.previousValue, entry.newValue]).toEqual([
+        { status: list.first, [date]: from },
+        { [list.idField]: itemId, status: list.first, [date]: to, changedFields: [date] },
+      ]);
+    }
+  });
+
+  it("tells another PM nothing but that they may not, whatever they ask of the job", async () => {
+    const { c, jobId, itemId } = await scene();
+    await unchanged(c, "FORBIDDEN", () => update(c.otherPm, jobId, uuid(), { status: list.next }));
+    await unchanged(c, "FORBIDDEN", () => remove(c.otherPm, jobId, uuid()));
+    await unchanged(c, "FORBIDDEN", () => update(c.otherPm, jobId, itemId, {}));
+    await remove(c.pm, jobId, itemId);
+    await unchanged(c, "FORBIDDEN", () => remove(c.otherPm, jobId, itemId));
+  });
+
+  it("moves a status back, and takes its id in the other list", async () => {
+    const { c, jobId, itemId } = await scene();
+    await update(c.pm, jobId, itemId, { status: list.next });
+    expect((await update(c.pm, jobId, itemId, { status: list.first })).status).toBe(list.first);
+    const other = LISTS.find((one) => one.kind !== list.kind)!;
+    const sent = { [other.idField]: itemId, title: "Same id", status: other.first };
+    expect((await createJobItemUseCases(h.deps(), other.kind).create(h.as(c.pm), jobId, sent)).created).toBe(true);
   });
 });

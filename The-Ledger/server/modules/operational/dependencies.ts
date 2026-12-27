@@ -34,7 +34,7 @@ import { clientRepository } from "./infrastructure/client-repository";
 import { deliverableRepository, milestoneRepository } from "./infrastructure/job-item-repository";
 import { heldShiftRepository } from "./infrastructure/held-shift-repository";
 import { jobRepository } from "./infrastructure/job-repository";
-import { createJobItemUseCases } from "./application/milestone-service";
+import { createJobItemUseCases } from "./application/job-item-service";
 import { previousAddressRepository } from "./infrastructure/previous-address-repository";
 import { pmProfileRepository, workerProfileRepository } from "./infrastructure/profile-repository";
 import { rateRepository } from "./infrastructure/rate-repository";

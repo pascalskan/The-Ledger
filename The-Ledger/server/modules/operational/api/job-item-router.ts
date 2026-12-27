@@ -1,6 +1,6 @@
 import type { Request, Router } from "express";
 import type { ModuleDeps } from "../../../platform";
-import type { JobItemUseCases } from "../application/milestone-service";
+import type { JobItemUseCases } from "../application/job-item-service";
 import { handle } from "./errors";
 import * as shape from "./responses";
 import { noBody, noQuery, routerFor } from "./router";
@@ -12,7 +12,7 @@ import { noBody, noQuery, routerFor } from "./router";
 export function addJobItemRoutes(
   deps: ModuleDeps,
   router: Router,
-  lists: { readonly milestones: JobItemUseCases; readonly deliverables: JobItemUseCases },
+  lists: { readonly milestones: JobItemUseCases<"milestone">; readonly deliverables: JobItemUseCases<"deliverable"> },
 ): Router {
   const { managers } = routerFor(deps);
   const context = (req: Request) => deps.contextOf(req);

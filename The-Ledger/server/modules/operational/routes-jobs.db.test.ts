@@ -256,6 +256,19 @@ describe("the routes of milestones and deliverables", () => {
       const res = await call(c.pm, "post", base, sent);
       expect([res.status, Object.keys(res.body.error.details)]).toEqual([400, [field]]);
     }
+    // A key not of this list is refused on the body; a field of it, by name.
+    const foreign = path === "milestones" ? "issuedDate" : "targetDate";
+    for (const [sent, field] of [
+      [{ extra: 1 }, "body"],
+      [{ jobId }, "body"],
+      [{ [idField]: itemId }, "body"],
+      [{ [foreign]: "2031-02-01" }, "body"],
+      [{ title: null }, "title"],
+      [{ status: null }, "status"],
+    ] as const) {
+      const res = await call(c.pm, "patch", `${base}/${itemId}`, sent);
+      expect([sent, res.status, Object.keys(res.body.error.details)]).toEqual([sent, 400, [field]]);
+    }
     expect((await call(c.pm, "post", `${base}/${itemId}/remove`, { extra: 1 })).status).toBe(400);
     expect((await call(c.pm, "post", `${base}/${itemId}/remove`)).body.data.removedAt).toEqual(expect.any(String));
     for (const answer of [

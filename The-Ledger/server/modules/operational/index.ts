@@ -4,7 +4,7 @@ import { createHeldHoursRouter } from "./api/held-router";
 import { createCancellationRequestRouter, createRateRequestRouter } from "./api/request-router";
 import { addWorkerJobRoutes, addWorkerShiftRoutes, createJobRouter, createScheduleRouter } from "./api/job-router";
 import { asPort } from "./api/errors";
-import { addJobItemRoutes } from "./api/milestone-router";
+import { addJobItemRoutes } from "./api/job-item-router";
 import { createClientRouter, createSiteRouter, createWorkerRouter, routerFor } from "./api/router";
 import * as jobSurface from "./application/job-surface";
 import * as surface from "./application/public-surface";

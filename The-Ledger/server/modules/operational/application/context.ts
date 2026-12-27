@@ -44,8 +44,8 @@ export interface OperationalDependencies {
   readonly workers: WorkerProfileRepository<UnitOfWork>;
   readonly pmProfiles: PmProfileRepository<UnitOfWork>;
   readonly jobs: JobRepository<UnitOfWork>;
-  readonly milestones: JobItemRepository<UnitOfWork>;
-  readonly deliverables: JobItemRepository<UnitOfWork>;
+  readonly milestones: JobItemRepository<UnitOfWork, "milestone">;
+  readonly deliverables: JobItemRepository<UnitOfWork, "deliverable">;
   readonly assignments: AssignmentRepository<UnitOfWork>;
   readonly cancellationRequests: CancellationRequestRepository<UnitOfWork>;
   readonly shifts: ShiftRepository<UnitOfWork>;

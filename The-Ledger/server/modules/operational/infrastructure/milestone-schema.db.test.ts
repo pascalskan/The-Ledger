@@ -190,6 +190,7 @@ describe.each(TABLES)("operational.$table", (t) => {
     expect(await update("removed_at = now(), removed_by = created_by")).toBe("accepted");
     expect(await update("removed_at = now() + interval '1 second'")).toBe("42501");
     expect(await update("removed_at = NULL, removed_by = NULL")).toBe("42501");
+    expect(await update("removed_by = $2", [randomUUID()])).toBe("42501");
     expect(await outcome(`DELETE FROM operational.${t.table} WHERE ${t.id} = $1`, [id])).toBe("42501");
     expect(await outcome(`TRUNCATE operational.${t.table}`)).toBe("42501");
   });
