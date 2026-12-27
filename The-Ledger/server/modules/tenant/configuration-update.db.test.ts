@@ -30,6 +30,7 @@ import { updateTenantConfiguration, type UpdateConfigurationInput } from "./appl
 import { InvalidValueError, NotAuthorisedError, TenantNotActiveError } from "./domain/errors";
 import { getTenantConfiguration, tenantModule } from "./index";
 import { tenantRepository } from "./infrastructure/tenant-repository";
+import { lockWaitersSeenBy, seededUsers, signal, textsSeenBy, whileUncommittedSeenBy } from "../../scripts/tenant-test-helpers";
 
 // UC-06 and UC-07 called directly (Phase 1 spec §9.7 to §9.9: G1-20, G1-33, G1-41, G1-46 to
 // G1-51) as ledger_app. UC-06 is not on the module's public surface, so these cases live here.
@@ -103,19 +104,13 @@ const operator = <C extends "provision" | "suspend" | "terminate">(command: C) =
 const adminUnit = <T>(id: string, work: (uow: UnitOfWork) => Promise<T>) =>
   runner.run("tenant", createSystemContext(id, "tenant-cli"), work);
 const contextOf = (id: string, actor: Actor) => createExecutionContext({ companyId: toCompanyId(id), actor });
-/** A user of each company made here, so that `updated_by` may name them (Phase 2 spec §3.10). */
-const users = new Map<string, string>();
-
-async function seedUser(companyId: string): Promise<void> {
+const { seedUser, userOf } = seededUsers(async (companyId) => {
   const [row] = await owner<{ user_id: string }>(
     "INSERT INTO identity.users (company_id, display_name) VALUES ($1, 'Test user') RETURNING user_id",
     [companyId],
   );
-  users.set(companyId, row!.user_id);
-}
-
-/** The company's seeded user; an unknown one for a company that has none, which can write nothing. */
-const userOf = (companyId: string): string => users.get(companyId) ?? randomUUID();
+  return row!.user_id;
+});
 
 const ceoOf = (id: string): Actor => ({ kind: "user", role: "ceo", userId: userOf(id) });
 const ceoUnit = <T>(id: string, work: (uow: UnitOfWork) => Promise<T>) =>
@@ -125,7 +120,7 @@ const ceoUnit = <T>(id: string, work: (uow: UnitOfWork) => Promise<T>) =>
 const change = (uow: UnitOfWork, input: UpdateConfigurationInput) =>
   updateTenantConfiguration({ repository: tenantRepository, userAuthority: authority }, recording(uow), input);
 const patch = (id: string, input: UpdateConfigurationInput) => ceoUnit(id, (uow) => change(uow, input));
-const getConfiguration = (uow: UnitOfWork) => getTenantConfiguration(uow);
+const getConfiguration = (uow: UnitOfWork) => getTenantConfiguration(recording(uow));
 const read = (id: string) => ceoUnit(id, getConfiguration);
 const suspend = (id: string) =>
   adminUnit(id, (uow) => admin.suspendTenant(uow, { reason: "late", operator: operator("suspend") }));
@@ -194,41 +189,12 @@ const snapshot = async (id: string) => ({
   events: eventsOf(id).length,
 });
 
-/**
- * The statements sent while `work` runs: `sent` leaves out those that open and close a unit, `all`
- * does not, so that an empty `sent` comes with proof that the spy saw the unit at all.
- */
-async function textsDuring(work: () => Promise<unknown>): Promise<{ all: string[]; sent: string[]; error: unknown }> {
-  let error: unknown;
-  const statements = await statementsDuring(pools.owner, () =>
-    work().catch((caught: unknown) => {
-      error = caught;
-    }),
-  );
-  const all = statements.map(({ text }) => text);
-  return { all, sent: all.filter((text) => !/^(BEGIN|COMMIT|ROLLBACK)/i.test(text)), error };
-}
+const textsDuring = (work: () => Promise<unknown>) =>
+  textsSeenBy((recorded) => statementsDuring(pools.owner, recorded), work);
 
-/** A promise the test resolves itself. */
-function signal() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
-/** Resolves once `count` backends of the test database are waiting for a lock. */
-async function lockWaiters(count: number): Promise<void> {
-  for (let attempt = 0; attempt < 500; attempt++) {
-    const waiting = await owner(
-      "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
-    );
-    if (waiting.length >= count) return;
-    await new Promise((done) => setTimeout(done, 10));
-  }
-  throw new Error(`fewer than ${count} backends are waiting for a lock`);
-}
+const lockWaiters = lockWaitersSeenBy(() =>
+  owner("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"),
+);
 
 /** A small seeded generator (mulberry32), so a failing order can be replayed. */
 function random(seed: number): () => number {
@@ -261,31 +227,7 @@ async function withRowHeld<T>(table: "companies" | "configurations", id: string,
   }
 }
 
-/**
- * Runs `first` and, while its unit is still uncommitted, starts `second`, which must be waiting
- * for a lock before `first` commits.
- */
-async function whileUncommitted(
-  first: (finish: () => Promise<void>) => Promise<unknown>,
-  second: () => Promise<unknown>,
-): Promise<PromiseSettledResult<unknown>> {
-  const ready = signal();
-  const release = signal();
-  const holding = first(async () => {
-    ready.resolve();
-    await release.promise;
-  });
-  await Promise.race([ready.promise, holding]);
-  // Started from here, not from inside the first unit, which would count as nesting.
-  const other = Promise.allSettled([second()]).then(([settled]) => settled);
-  try {
-    await lockWaiters(1);
-  } finally {
-    release.resolve();
-  }
-  await holding;
-  return other;
-}
+const whileUncommitted = whileUncommittedSeenBy(lockWaiters);
 
 const ALL_FIELDS = {
   A: {
@@ -377,7 +319,9 @@ describe("G1-46: the text rule and a request that changes nothing", () => {
     expect((await row("configurations", id)).address).toBe("1 High St");
     await patch(id, { address: null });
     expect((await row("configurations", id)).address).toBeNull();
-    expect(auditOf(id).at(-1)).toMatchObject({ previousValue: { address: "1 High St" }, newValue: { address: null } });
+    const last = auditOf(id).at(-1)!;
+    expect(last.previousValue).toStrictEqual({ address: "1 High St" });
+    expect(last.newValue).toStrictEqual({ address: null });
   });
 });
 

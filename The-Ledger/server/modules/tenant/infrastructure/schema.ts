@@ -114,6 +114,7 @@ export const configurations = tenantSchema.table(
     contactPhone: text("contact_phone"),
     website: text("website"),
     defaultCurrency: text("default_currency").notNull(),
+    // Its foreign key to identity.users, with company_id, is in migration 0012.
     updatedBy: uuid("updated_by"),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
