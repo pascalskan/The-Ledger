@@ -60,7 +60,7 @@ describe("creating a client", () => {
     expect(h.audit(c.companyId)).toEqual([
       expect.objectContaining({
         entryType: "client_created", sourceObjectType: "Client", sourceObjectId: clientId, clientId,
-        newValue: { status: "active" }, actorId: c.pm.userId,
+        newValue: { status: "active", paymentTermsDays: 30 }, actorId: c.pm.userId,
       }),
     ]);
     expect(h.events(c.companyId)).toEqual([{ eventType: "ClientCreated", payload: { clientId } }]);
@@ -272,6 +272,192 @@ describe("creating a site", () => {
   });
 });
 
+describe("a row that appears between the lock and the read", () => {
+  /** The dependencies, where the row is committed by another connection just after a lock found none. */
+  const appearing = (make: () => Promise<unknown>) => {
+    const real = h.deps();
+    const then = async (locked: Promise<boolean>) => {
+      const held = await locked;
+      if (!held) await make();
+      return held;
+    };
+    return {
+      ...real,
+      clients: { ...real.clients, lockClient: (...args: Parameters<typeof real.clients.lockClient>) => then(real.clients.lockClient(...args)) },
+      sites: { ...real.sites, lockSite: (...args: Parameters<typeof real.sites.lockSite>) => then(real.sites.lockSite(...args)) },
+      workers: {
+        ...real.workers,
+        lockWorkerProfile: (...args: Parameters<typeof real.workers.lockWorkerProfile>) =>
+          then(real.workers.lockWorkerProfile(...args)),
+      },
+    };
+  };
+  const late = (c: Company, clientId: string) => addClient(c.companyId, clientId, c.ceo.userId);
+
+  it("is 404 to an edit and to a create under it, and nothing is written", async () => {
+    const c = await h.company();
+    const edited = uuid();
+    const deps = appearing(() => late(c, edited));
+    expect(await refusal(updateClient(deps, h.as(c.ceo), edited, { name: "Taken" }))).toBe("NOT_FOUND");
+    expect(await h.owner("SELECT name FROM operational.clients WHERE client_id = $1", [edited])).toEqual([{ name: "Late" }]);
+
+    const parent = uuid();
+    const later = appearing(() => late(c, parent));
+    const site = { siteId: uuid(), clientId: parent, name: "Depot", address, siteType: "office" };
+    expect(await refusal(createSite(later, h.as(c.ceo), site))).toBe("NOT_FOUND");
+    expect(h.audit(c.companyId)).toEqual([]);
+  });
+
+  it("is 404 to an edit of a late site and to a contact on it", async () => {
+    const c = await h.company();
+    const clientId = uuid();
+    await late(c, clientId);
+    for (const change of [
+      (deps: ReturnType<typeof appearing>, id: string) => updateSite(deps, h.as(c.ceo), id, { name: "Taken" }),
+      (deps: ReturnType<typeof appearing>, id: string) =>
+        addContact(deps, h.as(c.ceo), id, { contactId: uuid(), kind: "site", name: "Sam" }),
+    ]) {
+      const siteId = uuid();
+      const deps = appearing(() => insertSiteAs(c, clientId, siteId, c.ceo.userId));
+      expect(await refusal(change(deps, siteId))).toBe("NOT_FOUND");
+      expect(await h.owner("SELECT name FROM operational.sites WHERE site_id = $1", [siteId])).toEqual([{ name: "Late" }]);
+    }
+    expect(await h.owner("SELECT 1 FROM operational.site_contacts WHERE company_id = $1", [c.companyId])).toEqual([]);
+    expect(h.audit(c.companyId)).toEqual([]);
+  });
+
+  it("is 404 to a rate for a late worker profile", async () => {
+    const c = await h.company();
+    const deps = appearing(() => insertProfileAs(c, c.worker.userId, c.ceo.userId));
+    expect(await refusal(h.staff(deps).setBaseRate(h.as(c.ceo), c.worker.userId, { rate: "2.00" }))).toBe("NOT_FOUND");
+    expect(await h.owner("SELECT rate FROM operational.worker_rates WHERE company_id = $1", [c.companyId])).toEqual([
+      { rate: "1.00" },
+    ]);
+    expect(h.audit(c.companyId)).toEqual([]);
+  });
+});
+
+/** Rows written as the owner, as another connection that got there first would. */
+const addClient = (companyId: string, clientId: string, createdBy: string) =>
+  h.owner("INSERT INTO operational.clients (company_id, client_id, name, created_by) VALUES ($1, $2, 'Late', $3)", [
+    companyId,
+    clientId,
+    createdBy,
+  ]);
+
+const insertSiteAs = (c: Company, clientId: string, siteId: string, createdBy: string) =>
+  h.owner(
+    `INSERT INTO operational.sites (company_id, site_id, client_id, name, address_street, address_city,
+       address_postcode, address_country, site_type, created_by)
+     VALUES ($1, $2, $3, 'Late', 'S', 'C', 'P', 'GB', 'other', $4)`,
+    [c.companyId, siteId, clientId, createdBy],
+  );
+
+async function insertProfileAs(c: Company, userId: string, createdBy: string) {
+  await h.owner(
+    "INSERT INTO operational.worker_profiles (company_id, user_id, classification, created_by) VALUES ($1, $2, 'employee', $3)",
+    [c.companyId, userId, createdBy],
+  );
+  await h.owner(
+    "INSERT INTO operational.worker_rates (company_id, rate_id, worker_id, rate, rate_currency, set_by) VALUES ($1, gen_random_uuid(), $2, 1, 'GBP', $3)",
+    [c.companyId, userId, createdBy],
+  );
+}
+
+describe("an insert lost to another user's", () => {
+  it("is ID_IN_USE or PROFILE_EXISTS, with no audit entry and no event", async () => {
+    const c = await h.company();
+    const other = await h.user(c.companyId, "ceo");
+    const clientId = uuid();
+    await addClient(c.companyId, clientId, c.ceo.userId);
+    const siteId = uuid();
+    await insertSiteAs(c, clientId, siteId, c.ceo.userId);
+    const real = h.deps();
+    /** `insert` finds the id taken: the other's row is committed just before it. */
+    const lost = <A extends unknown[], R>(insert: (...args: A) => Promise<R>, first: () => Promise<unknown>) =>
+      async (...args: A) => {
+        await first();
+        return insert(...args);
+      };
+    const [newClientId, newSiteId, contactId] = [uuid(), uuid(), uuid()];
+    const deps = {
+      ...real,
+      clients: {
+        ...real.clients,
+        insertClient: lost(real.clients.insertClient, () => addClient(c.companyId, newClientId, other.userId)),
+      },
+      sites: { ...real.sites, insertSite: lost(real.sites.insertSite, () => insertSiteAs(c, clientId, newSiteId, other.userId)) },
+      contacts: {
+        ...real.contacts,
+        insertContact: lost(real.contacts.insertContact, () =>
+          h.owner(
+            "INSERT INTO operational.site_contacts (company_id, contact_id, site_id, kind, name, created_by) VALUES ($1, $2, $3, 'site', 'Late', $4)",
+            [c.companyId, contactId, siteId, other.userId],
+          ),
+        ),
+      },
+      workers: {
+        ...real.workers,
+        insertWorkerProfile: lost(real.workers.insertWorkerProfile, () => insertProfileAs(c, c.worker.userId, other.userId)),
+      },
+    };
+    const site = { siteId: newSiteId, clientId, name: "Depot", address, siteType: "office" };
+    const profile = { userId: c.worker.userId, classification: "employee", rate: "1.00" };
+    expect(await refusal(createClient(deps, h.as(c.ceo), { clientId: newClientId, name: "Acme" }))).toBe("ID_IN_USE");
+    expect(await refusal(createSite(deps, h.as(c.ceo), site))).toBe("ID_IN_USE");
+    expect(await refusal(addContact(deps, h.as(c.ceo), siteId, { contactId, kind: "site", name: "Sam" }))).toBe("ID_IN_USE");
+    expect(await refusal(h.staff(deps).createWorkerProfile(h.as(c.ceo), profile))).toBe("PROFILE_EXISTS");
+    expect(h.audit(c.companyId)).toEqual([]);
+    expect(h.events(c.companyId)).toEqual([]);
+  });
+});
+
+describe("a role changed while a command waits", () => {
+  it("refuses the CEO made a PM before the user row is theirs, and writes nothing (G3-22)", async () => {
+    const c = await h.company();
+    const { client } = await newClient(c.ceo);
+    // A company keeps an active CEO, so another one stays.
+    await h.user(c.companyId, "ceo");
+    const before = await state(c);
+    // Another unit of the CEO's holds their user row, so the edit has to wait for it. The edit is
+    // started outside that unit: one unit does not open inside another.
+    let locked!: (pid: number) => void;
+    let release!: () => void;
+    const taken = new Promise<number>((resolve) => (locked = resolve));
+    const until = new Promise<void>((resolve) => (release = resolve));
+    const holder = h.deps().run(h.as(c.ceo), async (uow) => {
+      await h.deps().authority.lockAndConfirm(uow, ["ceo"]);
+      const { rows } = await uow.tx.execute<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+      locked(rows[0]!.pid);
+      await until;
+    });
+    const holderPid = await taken;
+    const edit = refusal(editClient(c.ceo, client.clientId, { name: "Taken" }));
+    try {
+      // The role changes only once the edit is seen waiting for this holder. The wait is shorter than
+      // the lock timeout, after which the edit would give up.
+      await expect
+        .poll(
+          async () => {
+            const [{ waiting }] = await h.owner<{ waiting: number }>(
+              "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))",
+              [holderPid],
+            );
+            return waiting;
+          },
+          { timeout: 3000 },
+        )
+        .toBe(1);
+      await h.owner("UPDATE identity.user_roles SET role = 'pm' WHERE user_id = $1", [c.ceo.userId]);
+    } finally {
+      release();
+      await holder;
+    }
+    expect(await edit).toBe("FORBIDDEN");
+    expect(await state(c)).toEqual(before);
+  });
+});
+
 describe("changing a site", () => {
   async function world() {
     const c = await h.company();
@@ -333,6 +519,17 @@ describe("changing a site", () => {
     expect(await state(c)).toEqual(before);
   });
 
+  it("records a position as latitude and longitude", async () => {
+    const { c, siteId } = await world();
+    const fields = async (change: Record<string, unknown>) => {
+      await editSite(c.pm, siteId, change);
+      return (h.audit(c.companyId).at(-1)!.newValue as { changedFields: string[] }).changedFields;
+    };
+    expect(await fields({ latitude: 1, longitude: 2 })).toEqual(["latitude", "longitude"]);
+    expect(await fields({ latitude: 1, longitude: 3 })).toEqual(["longitude"]);
+    expect(await fields({ latitude: null, longitude: null })).toEqual(["latitude", "longitude"]);
+  });
+
   it("gives it another PM or none, by the CEO only", async () => {
     const { c, siteId } = await world();
     await unchanged(c, "FORBIDDEN", () => sitePm(c.pm, siteId, c.otherPm.userId));
@@ -361,6 +558,16 @@ describe("changing a site", () => {
     await unchanged(c, "SiteArchivedError", () => sitePm(c.ceo, siteId, c.otherPm.userId));
     expect((await editSite(c.pm, siteId, { name: "Depot" })).status).toBe("archived");
     expect((await sitePm(c.ceo, siteId, c.pm.userId)).status).toBe("archived");
+  });
+
+  it("answers a contact already removed, on an archived site too", async () => {
+    const { c, siteId } = await world();
+    const contactId = (await newContact(c.pm, siteId)).contact.contactId;
+    const removed = await removeContact(h.deps(), h.as(c.pm), siteId, contactId);
+    await archive(c, siteId);
+    const before = await state(c);
+    expect(await removeContact(h.deps(), h.as(c.pm), siteId, contactId)).toEqual(removed);
+    expect(await state(c)).toEqual(before);
   });
 });
 
@@ -429,20 +636,24 @@ describe("listing sites", () => {
     const made = async (assignedPmId?: string) =>
       (await newSite(c.ceo, clientId, assignedPmId ? { assignedPmId } : {})).site.siteId;
     const [mine, theirs, none] = [await made(c.pm.userId), await made(gone.userId), await made()];
+    const invited = await made((await h.user(c.companyId, "pm", "invited")).userId);
+    const moved = await h.user(c.companyId, "pm");
+    const demoted = await made(moved.userId);
     await h.owner("UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1", [gone.userId]);
+    await h.owner("UPDATE identity.user_roles SET role = 'worker' WHERE user_id = $1", [moved.userId]);
     const list = async (query: Record<string, string>) =>
       (await listSites(h.deps(), h.as(c.ceo), query)).data.map((row) => row.siteId).sort();
 
-    expect(await list({})).toEqual([mine, theirs, none].sort());
-    expect(await list({ managerUnavailable: "true" })).toEqual([theirs]);
+    const all = [mine, theirs, none, invited, demoted].sort();
+    expect(await list({})).toEqual(all);
+    expect(await list({ managerUnavailable: "true" })).toEqual([theirs, invited, demoted].sort());
     expect(await list({ managerUnavailable: "true", assignedPmId: c.pm.userId })).toEqual([]);
     expect(await list({ assignedPmId: c.pm.userId, clientId })).toEqual([mine]);
-    expect((await listSites(h.deps(), h.as(c.ceo), { managerUnavailable: "true" })).data[0]!.assignedPm).toMatchObject({
-      archived: true,
-    });
+    const unavailable = (await listSites(h.deps(), h.as(c.ceo), { managerUnavailable: "true" })).data;
+    expect(unavailable.find((row) => row.siteId === theirs)!.assignedPm).toMatchObject({ archived: true });
     const first = await listSites(h.deps(), h.as(c.pm), { limit: "2" });
     const second = await listSites(h.deps(), h.as(c.pm), { limit: "2", cursor: first.pagination.nextCursor! });
-    expect([...first.data, ...second.data].map((row) => row.siteId)).toEqual([mine, theirs, none].sort());
+    expect([...first.data, ...second.data].map((row) => row.siteId)).toEqual(all.slice(0, 4));
     expect(await refusal(listSites(h.deps(), h.as(c.pm), { managerUnavailable: "false" }))).toBe("FORBIDDEN");
     expect(await refusal(listSites(h.deps(), h.as(c.worker), {}))).toBe("FORBIDDEN");
   });

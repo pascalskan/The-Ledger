@@ -90,11 +90,6 @@ export function mayChangeSite(
   return scope.role === "pm" && site.assignedPmId !== null && site.assignedPmId === scope.userId;
 }
 
-/** Worker and PM profiles, classification and labels: the CEO's alone. */
-export function mayChangeProfiles(scope: Scope): boolean {
-  return scope.role === "ceo";
-}
-
 /** A PM changes the jobs assigned to them, with what belongs to a job; the CEO any. */
 export function mayChangeJob(scope: Scope, job: { readonly assignedPmId: UserId }): boolean {
   if (scope.role === "ceo") return true;

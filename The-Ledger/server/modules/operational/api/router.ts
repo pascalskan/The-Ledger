@@ -4,6 +4,7 @@ import { ForbiddenError, ValidationError, type ModuleDeps } from "../../../platf
 import { createClient, getClient, listClients, setClientStatus, updateClient } from "../application/client-service";
 import { addContact, removeContact, updateContact } from "../application/contact-service";
 import type { OperationalDependencies } from "../application/context";
+import type { OwnProfileUseCases } from "../application/own-profile-service";
 import { listClientAddresses, listSiteAddresses } from "../application/previous-address-service";
 import type { ProfileUseCases } from "../application/profile-service";
 import {
@@ -26,6 +27,7 @@ export interface OperationalRoutes {
   readonly shared: OperationalDependencies;
   readonly workerRates: WorkerRateUseCases;
   readonly profiles: ProfileUseCases;
+  readonly ownProfile: OwnProfileUseCases;
 }
 
 type Role = "ceo" | "pm" | "worker";
@@ -216,7 +218,7 @@ export function createSiteRouter(deps: ModuleDeps, { shared }: OperationalRoutes
 
 export function createWorkerRouter(
   deps: ModuleDeps,
-  { workerRates, profiles }: OperationalRoutes,
+  { workerRates, profiles, ownProfile }: OperationalRoutes,
   routes = routerFor(deps),
 ): Router {
   const { router, managers, ceoOnly, workerOnly } = routes;
@@ -246,7 +248,7 @@ export function createWorkerRouter(
     "/me",
     workerOnly,
     noQuery,
-    handle(async (req, res) => shape.sendOne(res, shape.workerSelf, await profiles.getOwnProfile(context(req)))),
+    handle(async (req, res) => shape.sendOne(res, shape.workerSelf, await ownProfile.getOwnProfile(context(req)))),
   );
   router.get(
     "/assignable",

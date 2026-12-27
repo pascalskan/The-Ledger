@@ -1,6 +1,6 @@
 import { NotFoundError, type ExecutionContext, type UnitOfWork } from "../../../platform";
 import { parseAssignmentId } from "../domain/assignment";
-import { JOB_AUDIT_TYPES } from "../domain/catalogue";
+import { AUDIT_TYPES } from "../domain/catalogue";
 import type { UserId } from "../domain/ids";
 import { parseJobId } from "../domain/job-ids";
 import { Rate, RATE_CURRENCY } from "../domain/rate";
@@ -36,7 +36,7 @@ export async function writeSpecialRate(
   const before = latest?.rate ?? null;
   await uow.audit.append({
     ...entityOf(job),
-    entryType: JOB_AUDIT_TYPES.jobAssignmentRateChanged,
+    entryType: AUDIT_TYPES.jobAssignmentRateChanged,
     // Never the base rate: with no special rate, there was none (§8.2).
     previousValue: { rate: before?.value ?? null, currency: before === null ? null : latest!.currency },
     newValue: { workerId, rate: rate?.value ?? null, currency: rate === null ? null : RATE_CURRENCY },
@@ -67,7 +67,7 @@ export function createAssignmentRateUseCases(
         const assignment = await deps.assignments.findAssignment(uow, actor.scope, assignmentId);
         if (assignment === null || assignment.jobId !== jobId) throw new NotFoundError();
         const { workerId } = assignment;
-        await deps.workers.lockWorkerProfile(uow, workerId, "no_key_update");
+        if (!(await deps.workers.lockWorkerProfile(uow, workerId, "no_key_update"))) throw new NotFoundError();
         // Read again, in a statement after the worker's lock.
         const locked = (await deps.assignments.findAssignment(uow, actor.scope, assignmentId))!;
         const latest = latestSpecialRate(await rates.listSpecialRates(uow, jobId, [workerId]));

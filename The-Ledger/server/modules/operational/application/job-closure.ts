@@ -1,5 +1,5 @@
 import { NotFoundError, type UnitOfWork } from "../../../platform";
-import { JOB_AUDIT_TYPES, JOB_EVENT_TYPES } from "../domain/catalogue";
+import { AUDIT_TYPES, EVENT_TYPES } from "../domain/catalogue";
 import { ClosureNotes, planClosure } from "../domain/job";
 import { parseJobId, type JobId } from "../domain/job-ids";
 import type { JobRepository } from "../domain/job-repositories";
@@ -39,12 +39,12 @@ export function createJobClosure(jobs: JobRepository<UnitOfWork>): JobClosure {
       // Recorded and not checked: the Review Centre checks the losses under this lock.
       await uow.audit.append({
         ...about,
-        entryType: JOB_AUDIT_TYPES.jobClosed,
+        entryType: AUDIT_TYPES.jobClosed,
         previousValue: { status: job.status },
         newValue: { status: after.status, acknowledgedLosses: [...acknowledgedLosses] },
       });
       await uow.events.record({
-        eventType: JOB_EVENT_TYPES.jobClosed,
+        eventType: EVENT_TYPES.jobClosed,
         sourceObjectType: about.sourceObjectType,
         sourceObjectId: job.jobId,
         jobId: job.jobId,
@@ -61,7 +61,7 @@ export function createJobClosure(jobs: JobRepository<UnitOfWork>): JobClosure {
       const { job } = await closable(uow, id);
       await uow.audit.append({
         ...entityOf(job),
-        entryType: JOB_AUDIT_TYPES.jobClosureBlocked,
+        entryType: AUDIT_TYPES.jobClosureBlocked,
         newValue: { timesheet, report, expense },
       });
     },

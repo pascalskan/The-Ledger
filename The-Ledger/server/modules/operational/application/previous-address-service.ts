@@ -25,10 +25,13 @@ export type PreviousAddressView = { readonly replacedAt: Date; readonly replaced
 
 // The database's own text of the time, to the microsecond: a JavaScript Date would lose it.
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/;
-/** A real time, so that the cast in the query cannot fail: 30 February would. */
+/**
+ * A real time, so that the cast in the query cannot fail: 30 February would, and so would year 0000,
+ * which JavaScript takes and PostgreSQL does not. Every other year of four digits is within its range.
+ */
 const isTime = (text: string) => {
   const at = Date.parse(text);
-  return TIME.test(text) && !Number.isNaN(at) && new Date(at).toISOString().slice(0, 19) === text.slice(0, 19);
+  return TIME.test(text) && !text.startsWith("0000") && !Number.isNaN(at) && new Date(at).toISOString().slice(0, 19) === text.slice(0, 19);
 };
 const addressCursor = z.strictObject({ replacedAt: z.string().refine(isTime), addressId: z.string().uuid() });
 

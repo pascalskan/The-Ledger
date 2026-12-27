@@ -78,11 +78,12 @@ export const siteRepository: SiteRepository<UnitOfWork> = {
   },
 
   async lockSite(uow, siteId, lock) {
-    await uow.tx
+    const locked = await uow.tx
       .select({ siteId: sites.siteId })
       .from(sites)
       .where(tenantWhere(sites, uow.context, eq(sites.siteId, siteId)))
       .for(LOCK_STRENGTH[lock]);
+    return locked.length === 1;
   },
 
   async findSite(uow, scope, siteId) {

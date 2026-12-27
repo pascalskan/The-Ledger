@@ -135,7 +135,14 @@ describe("platform.userAuthority", () => {
       await h.authority().lockAndConfirm(uow, ["ceo"]).catch(() => undefined);
     });
     expect(await refusal(caught)).toBe("FORBIDDEN");
-    // The token's role is not asked: the row's is.
+    // A role changed since the token was made is refused, even when the list holds both.
+    for (const [now, was] of [["pm", "ceo"], ["ceo", "pm"]] as const) {
+      const moved = await h.user(companyId, now);
+      const stale = { ...moved, role: was };
+      expect(await refusal(asUser(stale, (uow) => h.authority().lockAndConfirm(uow, ["ceo", "pm"])))).toBe("FORBIDDEN");
+      await asUser(moved, (uow) => h.authority().lockAndConfirm(uow, ["ceo", "pm"]));
+    }
+    // The token's role alone is not enough: the row's is asked.
     const claimed = { ...pm, role: "ceo" as const };
     expect(await refusal(asUser(claimed, (uow) => h.authority().lockAndConfirm(uow, ["ceo"])))).toBe("FORBIDDEN");
     await h.owner("UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1", [

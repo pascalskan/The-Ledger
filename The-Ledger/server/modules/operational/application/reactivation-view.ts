@@ -5,7 +5,6 @@ import type { AssignmentRepository } from "../domain/assignment-repositories";
 import { parseUserId, type UserId } from "../domain/ids";
 import { isOpenJob, JOB_STATUSES } from "../domain/job";
 import type { JobRepository } from "../domain/job-repositories";
-import { latestBaseRate } from "../domain/rate";
 import type { RateRepository } from "../domain/rate-repository";
 import type { PmProfileRepository, SiteRepository, WorkerProfileRepository } from "../domain/repositories";
 import { latestSpecialRate, type SpecialRate } from "../domain/special-rate";
@@ -41,7 +40,7 @@ async function profileOf(
 ): Promise<ArchivedWork["profile"]> {
   const worker = await reads.workers.findWorkerProfile(uow, scope, userId);
   if (worker !== null) {
-    const rate = latestBaseRate(await rates.listBaseRates(uow, [userId]));
+    const [rate] = await rates.listCurrentBaseRates(uow, [userId]);
     return { type: "worker", classification: worker.classification, baseRate: rate?.rate.value ?? null };
   }
   const pm = await reads.pmProfiles.findPmProfile(uow, scope, userId);

@@ -10,13 +10,13 @@ import {
   type UnitOfWork,
 } from "../../../platform";
 import { mayChangeJob } from "../domain/access-policy";
-import { JOB_AUDIT_TYPES } from "../domain/catalogue";
+import { AUDIT_TYPES } from "../domain/catalogue";
 import { InvalidValueError, RefusedError } from "../domain/errors";
 import { parseUserId } from "../domain/ids";
 import { CancellationReason, isOpenJob } from "../domain/job";
 import { parseJobId } from "../domain/job-ids";
 import type { JobViewRecord } from "../domain/job-records";
-import { latestBaseRate, Rate, RATE_CURRENCY } from "../domain/rate";
+import { Rate, RATE_CURRENCY } from "../domain/rate";
 import type { RateRepository } from "../domain/rate-repository";
 import { overLimit, REQUEST_LIMITS } from "../domain/record-limit";
 import type { RequestPosition } from "../domain/request-repositories";
@@ -172,8 +172,8 @@ export function createRequestUseCases(
 
   /** The special rate is null both with no row and after a removal; the row id tells them apart. */
   async function currentRates(uow: UnitOfWork, row: RateRequestRecord) {
-    const normal = latestBaseRate(await rates.listBaseRates(uow, [row.workerId]));
-    if (normal === null) throw new Error("A worker profile has no rate");
+    const [normal] = await rates.listCurrentBaseRates(uow, [row.workerId]);
+    if (normal === undefined) throw new Error("A worker profile has no rate");
     const special = latestSpecialRate(await rates.listSpecialRates(uow, row.jobId, [row.workerId]));
     return { normal, special };
   }
@@ -235,7 +235,7 @@ export function createRequestUseCases(
       };
       return command(deps, context, PM_ONLY, async (uow) => {
         const jobLocked = await deps.jobs.lockJob(uow, sent.jobId, "share");
-        await deps.workers.lockWorkerProfile(uow, sent.workerId, "no_key_update");
+        const profiled = await deps.workers.lockWorkerProfile(uow, sent.workerId, "no_key_update");
         /** §4.11: the row of this id, if the request is a repeat of it. */
         const repeat = async () => {
           const found = await rates.findRateRequest(uow, actor.scope, sent.requestId);
@@ -252,8 +252,10 @@ export function createRequestUseCases(
 
         const job = await jobToAskAbout(uow, actor, jobLocked, sent.jobId);
         const worker = await deps.users.getUserContext(uow, sent.workerId);
-        // An assignment names a profile, so none is assigned without one.
-        const assignment = await deps.assignments.findCurrentAssignment(uow, actor.scope, sent.jobId, sent.workerId);
+        // A profile that was not there to lock counts as none, so no assignment either.
+        const assignment = profiled
+          ? await deps.assignments.findCurrentAssignment(uow, actor.scope, sent.jobId, sent.workerId)
+          : null;
         checkRateRequest(actor.role, {
           jobStatus: job.status,
           workerKnown: worker !== null,
@@ -269,7 +271,7 @@ export function createRequestUseCases(
           throw new RefusedError("REQUEST_PENDING");
         }
         const row = await rateRow(uow, actor, sent.requestId);
-        await recordRate(uow, job, row, JOB_AUDIT_TYPES.rateRequested, row.status);
+        await recordRate(uow, job, row, AUDIT_TYPES.rateRequested, row.status);
         return { request: await rateView(uow, actor, row), created: true };
       });
     },
@@ -289,8 +291,8 @@ export function createRequestUseCases(
       return command(deps, context, CEO_ONLY, async (uow) => {
         // Read without a lock to find the job and worker, which never change (§4.10).
         const peek = await rateRow(uow, actor, requestId);
-        await deps.jobs.lockJob(uow, peek.jobId, "share");
-        await deps.workers.lockWorkerProfile(uow, peek.workerId, "no_key_update");
+        if (!(await deps.jobs.lockJob(uow, peek.jobId, "share"))) throw new NotFoundError();
+        if (!(await deps.workers.lockWorkerProfile(uow, peek.workerId, "no_key_update"))) throw new NotFoundError();
         if (!(await rates.lockRateRequest(uow, requestId))) throw new NotFoundError();
         const row = await rateRow(uow, actor, requestId);
         const job = await readJob(deps, uow, actor.scope, row.jobId);
@@ -359,7 +361,7 @@ export function createRequestUseCases(
           uow,
           job,
           row,
-          JOB_AUDIT_TYPES.rateRequestApproved,
+          AUDIT_TYPES.rateRequestApproved,
           "approved",
           rateId === null ? { jobRateId: jobRateId! } : { rateId },
         );
@@ -401,7 +403,7 @@ export function createRequestUseCases(
           uow,
           await readJob(deps, uow, actor.scope, row.jobId),
           row,
-          decision === "declined" ? JOB_AUDIT_TYPES.rateRequestDeclined : JOB_AUDIT_TYPES.rateRequestWithdrawn,
+          decision === "declined" ? AUDIT_TYPES.rateRequestDeclined : AUDIT_TYPES.rateRequestWithdrawn,
           decision,
         );
         return rateView(uow, actor, await rateRow(uow, actor, requestId));
@@ -486,7 +488,7 @@ export function createRequestUseCases(
           throw new RefusedError("REQUEST_PENDING");
         }
         const row = await cancellationRow(uow, actor, sent.requestId);
-        await recordCancellation(uow, job, row.requestId, JOB_AUDIT_TYPES.jobCancellationRequested, row.status);
+        await recordCancellation(uow, job, row.requestId, AUDIT_TYPES.jobCancellationRequested, row.status);
         return { request: await cancellationView(uow, actor, row), created: true };
       });
     },
@@ -507,7 +509,7 @@ export function createRequestUseCases(
       const note = noteOf(fields.note);
       return command(deps, context, CEO_ONLY, async (uow) => {
         const peek = await cancellationRow(uow, actor, requestId);
-        await deps.jobs.lockJob(uow, peek.jobId, "no_key_update");
+        if (!(await deps.jobs.lockJob(uow, peek.jobId, "no_key_update"))) throw new NotFoundError();
         if (!(await deps.cancellationRequests.lockRequest(uow, requestId))) throw new NotFoundError();
         const row = await cancellationRow(uow, actor, requestId);
         const job = await readJob(deps, uow, actor.scope, row.jobId);
@@ -531,7 +533,7 @@ export function createRequestUseCases(
           decidedBy: actor.userId,
           note,
         });
-        await recordCancellation(uow, job, requestId, JOB_AUDIT_TYPES.jobCancellationApproved, "approved");
+        await recordCancellation(uow, job, requestId, AUDIT_TYPES.jobCancellationApproved, "approved");
         return cancellationView(uow, actor, await cancellationRow(uow, actor, requestId));
       });
     },
@@ -568,8 +570,8 @@ export function createRequestUseCases(
           await readJob(deps, uow, actor.scope, row.jobId),
           requestId,
           decision === "declined"
-            ? JOB_AUDIT_TYPES.jobCancellationDeclined
-            : JOB_AUDIT_TYPES.jobCancellationWithdrawn,
+            ? AUDIT_TYPES.jobCancellationDeclined
+            : AUDIT_TYPES.jobCancellationWithdrawn,
           decision,
         );
         return cancellationView(uow, actor, await cancellationRow(uow, actor, requestId));

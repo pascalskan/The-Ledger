@@ -11,7 +11,14 @@ import {
 import { z } from "zod";
 import { mayChangeClient, type Scope } from "../domain/access-policy";
 import { AUDIT_TYPES, EVENT_TYPES } from "../domain/catalogue";
-import { BillingAddress, ClientName, parseClientStatus, PaymentTermsDays, type ClientStatus } from "../domain/client";
+import {
+  BillingAddress,
+  ClientName,
+  parseClientStatus,
+  PaymentTermsDays,
+  planClientStatus,
+  type ClientStatus,
+} from "../domain/client";
 import { EmailAddress, PhoneNumber } from "../domain/contact-details";
 import { RefusedError } from "../domain/errors";
 import { parseClientId, type ClientId } from "../domain/ids";
@@ -90,7 +97,7 @@ export async function createClient(
       sourceObjectType: "Client",
       sourceObjectId: client.clientId,
       clientId: client.clientId,
-      newValue: { status: row.status },
+      newValue: { status: row.status, paymentTermsDays: row.paymentTermsDays },
     });
     await uow.events.record({
       eventType: EVENT_TYPES.clientCreated,
@@ -109,7 +116,7 @@ async function lockedClient(
   actor: Actor,
   clientId: ClientId,
 ): Promise<ClientRecord> {
-  await deps.clients.lockClient(uow, clientId, "no_key_update");
+  if (!(await deps.clients.lockClient(uow, clientId, "no_key_update"))) throw new NotFoundError();
   const client = await deps.clients.findClient(uow, actor.scope, clientId);
   if (client === null) throw new NotFoundError();
   if (!mayChangeClient(actor.scope, client)) throw new ForbiddenError();
@@ -181,7 +188,7 @@ export async function setClientStatus(
   const status = parseClientStatus(fieldsOf(statusBody, input).status);
   return command(deps, context, MANAGERS, async (uow) => {
     const client = await lockedClient(deps, uow, actor, clientId);
-    if (client.status === status) return view(actor.scope, client);
+    if (!planClientStatus(client.status, status).changed) return view(actor.scope, client);
     await deps.clients.updateClient(uow, actor.scope, clientId, { status });
     await uow.audit.append({
       entryType: AUDIT_TYPES.clientStatusChanged,

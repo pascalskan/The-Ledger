@@ -7,6 +7,7 @@ import type { OperationalDependencies } from "./application/context";
 import { createJobClosure } from "./application/job-closure";
 import { noPendingSubmissions, type JobClosure, type PendingSubmissions } from "./application/ports";
 import { createLimitLog, type LimitLog } from "./application/limit-log";
+import { createOwnProfileUseCases } from "./application/own-profile-service";
 import { createProfileUseCases } from "./application/profile-service";
 import { createArchivedWork } from "./application/reactivation-view";
 import { createRequestUseCases } from "./application/request-service";
@@ -69,6 +70,7 @@ export function createOperationalUseCases(
     assignments: createAssignmentUseCases(shared, assignmentViews),
     assignmentRates: createAssignmentRateUseCases(shared, rates, assignmentViews),
     requests: createRequestUseCases(shared, rates, requestLimitLog),
+    ownProfile: createOwnProfileUseCases(shared),
   });
 }
 

@@ -1,5 +1,5 @@
 import type { UnitOfWork } from "../../../platform";
-import { JOB_AUDIT_TYPES, JOB_EVENT_TYPES } from "../domain/catalogue";
+import { AUDIT_TYPES, EVENT_TYPES } from "../domain/catalogue";
 import { planCancellation, type CancellationReason } from "../domain/job";
 import type { JobViewRecord } from "../domain/job-records";
 import type { Actor, OperationalDependencies } from "./context";
@@ -46,7 +46,7 @@ export async function cancelLockedJob(
   const about = entityOf(job);
   await uow.audit.append({
     ...about,
-    entryType: JOB_AUDIT_TYPES.jobCancelled,
+    entryType: AUDIT_TYPES.jobCancelled,
     previousValue: { status: job.status },
     newValue: {
       status: "cancelled",
@@ -58,7 +58,7 @@ export async function cancelLockedJob(
     ...(requestId === undefined ? {} : { metadata: { requestId } }),
   });
   await uow.events.record({
-    eventType: JOB_EVENT_TYPES.jobCancelled,
+    eventType: EVENT_TYPES.jobCancelled,
     sourceObjectType: about.sourceObjectType,
     sourceObjectId: job.jobId,
     jobId: job.jobId,

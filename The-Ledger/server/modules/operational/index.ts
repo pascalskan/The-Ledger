@@ -14,7 +14,7 @@ import {
   createRequestLimitLog,
   createWorkerUseCases,
 } from "./dependencies";
-import { AUDIT_TYPES, EVENT_TYPES, JOB_AUDIT_TYPES, JOB_EVENT_TYPES } from "./domain/catalogue";
+import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import { assignmentRepository } from "./infrastructure/assignment-repository";
 import { jobRepository } from "./infrastructure/job-repository";
 import { siteRepository } from "./infrastructure/site-repository";
@@ -53,9 +53,6 @@ export const wasEverAssigned = (uow: UnitOfWork, jobId: string, workerId: string
 export const getLastRemoval = (uow: UnitOfWork, jobId: string, workerId: string) =>
   jobSurface.getLastRemoval(jobDependencies, uow, jobId, workerId);
 
-const registrations = (types: Readonly<Record<string, string>>, jobRequired = false) =>
-  Object.values(types).map((type) => ({ type, jobRequired }));
-
 export interface OperationalOptions {
   /** The Review Centre's answers; "nothing pending, no losses" until Phase 4. */
   readonly pendingSubmissions?: PendingSubmissions;
@@ -83,8 +80,8 @@ export function createOperationalModule(options: OperationalOptions = {}): Modul
       create(deps, useCases(deps));
   return {
     name: "operational",
-    auditEntryTypes: [...registrations(AUDIT_TYPES), ...registrations(JOB_AUDIT_TYPES, true)],
-    producesEvents: [...registrations(EVENT_TYPES), ...registrations(JOB_EVENT_TYPES, true)],
+    auditEntryTypes: Object.values(AUDIT_CATALOGUE),
+    producesEvents: Object.values(EVENT_CATALOGUE),
     requiresPorts: [userAuthorityPort],
     providesPorts: [
       bind(archivedWorkPort, createArchivedWorkProvider),

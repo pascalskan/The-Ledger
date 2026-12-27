@@ -1,63 +1,72 @@
 // The audit entry types and event types this module owns (Phase 3 spec §7, §8). The use cases name
-// them from here, so a type cannot be written that was not registered. `JOB_*` are about a job, so
-// they are registered with `jobRequired`.
+// them from here, so a type cannot be written that was not registered. A row about a job says
+// `jobRequired: true`.
 
-export const AUDIT_TYPES = {
-  siteCreated: "site_created",
-  siteUpdated: "site_updated",
-  siteStatusChanged: "site_status_changed",
-  sitePmReassigned: "site_pm_reassigned",
-  siteArchived: "site_archived",
-  workerCreated: "worker_created",
-  workerClassificationChanged: "worker_classification_changed",
-  clientCreated: "client_created",
-  clientUpdated: "client_updated",
-  clientStatusChanged: "client_status_changed",
-  workerRateChanged: "worker_rate_changed",
-  workerProfileUpdated: "worker_profile_updated",
-  pmProfileUpdated: "pm_profile_updated",
-} as const;
+interface Registration {
+  readonly type: string;
+  readonly jobRequired: boolean;
+}
 
-export const EVENT_TYPES = {
-  clientCreated: "ClientCreated",
-  siteCreated: "SiteCreated",
-  siteStatusChanged: "SiteStatusChanged",
-  siteArchived: "SiteArchived",
-} as const;
+export const AUDIT_CATALOGUE = {
+  siteCreated: { type: "site_created", jobRequired: false },
+  siteUpdated: { type: "site_updated", jobRequired: false },
+  siteStatusChanged: { type: "site_status_changed", jobRequired: false },
+  sitePmReassigned: { type: "site_pm_reassigned", jobRequired: false },
+  siteArchived: { type: "site_archived", jobRequired: false },
+  workerCreated: { type: "worker_created", jobRequired: false },
+  workerClassificationChanged: { type: "worker_classification_changed", jobRequired: false },
+  clientCreated: { type: "client_created", jobRequired: false },
+  clientUpdated: { type: "client_updated", jobRequired: false },
+  clientStatusChanged: { type: "client_status_changed", jobRequired: false },
+  workerRateChanged: { type: "worker_rate_changed", jobRequired: false },
+  workerProfileUpdated: { type: "worker_profile_updated", jobRequired: false },
+  pmProfileUpdated: { type: "pm_profile_updated", jobRequired: false },
+  jobCreated: { type: "job_created", jobRequired: true },
+  jobCreatedAtSite: { type: "job_created_at_site", jobRequired: true },
+  jobUpdated: { type: "job_updated", jobRequired: true },
+  jobScheduleUpdated: { type: "job_schedule_updated", jobRequired: true },
+  jobScheduled: { type: "job_scheduled", jobRequired: true },
+  jobPendingClosure: { type: "job_pending_closure", jobRequired: true },
+  jobReopened: { type: "job_reopened", jobRequired: true },
+  jobPmReassigned: { type: "job_pm_reassigned", jobRequired: true },
+  jobWorkerAssigned: { type: "job_worker_assigned", jobRequired: true },
+  jobWorkerRemoved: { type: "job_worker_removed", jobRequired: true },
+  jobAssignmentRateChanged: { type: "job_assignment_rate_changed", jobRequired: true },
+  schedulingConflictOverride: { type: "scheduling_conflict_override", jobRequired: true },
+  jobCancelled: { type: "job_cancelled", jobRequired: true },
+  jobClosed: { type: "job_closed", jobRequired: true },
+  jobClosureBlocked: { type: "job_closure_blocked", jobRequired: true },
+  rateRequested: { type: "rate_requested", jobRequired: true },
+  rateRequestApproved: { type: "rate_request_approved", jobRequired: true },
+  rateRequestDeclined: { type: "rate_request_declined", jobRequired: true },
+  rateRequestWithdrawn: { type: "rate_request_withdrawn", jobRequired: true },
+  jobCancellationRequested: { type: "job_cancellation_requested", jobRequired: true },
+  jobCancellationApproved: { type: "job_cancellation_approved", jobRequired: true },
+  jobCancellationDeclined: { type: "job_cancellation_declined", jobRequired: true },
+  jobCancellationWithdrawn: { type: "job_cancellation_withdrawn", jobRequired: true },
+} as const satisfies Record<string, Registration>;
 
-export const JOB_AUDIT_TYPES = {
-  jobCreated: "job_created",
-  jobCreatedAtSite: "job_created_at_site",
-  jobUpdated: "job_updated",
-  jobScheduleUpdated: "job_schedule_updated",
-  jobScheduled: "job_scheduled",
-  jobPendingClosure: "job_pending_closure",
-  jobReopened: "job_reopened",
-  jobPmReassigned: "job_pm_reassigned",
-  jobWorkerAssigned: "job_worker_assigned",
-  jobWorkerRemoved: "job_worker_removed",
-  jobAssignmentRateChanged: "job_assignment_rate_changed",
-  schedulingConflictOverride: "scheduling_conflict_override",
-  jobCancelled: "job_cancelled",
-  jobClosed: "job_closed",
-  jobClosureBlocked: "job_closure_blocked",
-  rateRequested: "rate_requested",
-  rateRequestApproved: "rate_request_approved",
-  rateRequestDeclined: "rate_request_declined",
-  rateRequestWithdrawn: "rate_request_withdrawn",
-  jobCancellationRequested: "job_cancellation_requested",
-  jobCancellationApproved: "job_cancellation_approved",
-  jobCancellationDeclined: "job_cancellation_declined",
-  jobCancellationWithdrawn: "job_cancellation_withdrawn",
-} as const;
+export const EVENT_CATALOGUE = {
+  clientCreated: { type: "ClientCreated", jobRequired: false },
+  siteCreated: { type: "SiteCreated", jobRequired: false },
+  siteStatusChanged: { type: "SiteStatusChanged", jobRequired: false },
+  siteArchived: { type: "SiteArchived", jobRequired: false },
+  jobCreated: { type: "JobCreated", jobRequired: true },
+  jobPendingClosure: { type: "JobPendingClosure", jobRequired: true },
+  workerAssignedToJob: { type: "WorkerAssignedToJob", jobRequired: true },
+  workerRemovedFromJob: { type: "WorkerRemovedFromJob", jobRequired: true },
+  schedulingConflictDetected: { type: "SchedulingConflictDetected", jobRequired: true },
+  schedulingConflictOverridden: { type: "SchedulingConflictOverridden", jobRequired: true },
+  jobClosed: { type: "JobClosed", jobRequired: true },
+  jobCancelled: { type: "JobCancelled", jobRequired: true },
+} as const satisfies Record<string, Registration>;
 
-export const JOB_EVENT_TYPES = {
-  jobCreated: "JobCreated",
-  jobPendingClosure: "JobPendingClosure",
-  workerAssignedToJob: "WorkerAssignedToJob",
-  workerRemovedFromJob: "WorkerRemovedFromJob",
-  schedulingConflictDetected: "SchedulingConflictDetected",
-  schedulingConflictOverridden: "SchedulingConflictOverridden",
-  jobClosed: "JobClosed",
-  jobCancelled: "JobCancelled",
-} as const;
+type Names<Catalogue extends Record<string, Registration>> = {
+  readonly [Key in keyof Catalogue]: Catalogue[Key]["type"];
+};
+
+const namesOf = <Catalogue extends Record<string, Registration>>(catalogue: Catalogue) =>
+  Object.fromEntries(Object.entries(catalogue).map(([key, { type }]) => [key, type])) as Names<Catalogue>;
+
+export const AUDIT_TYPES = namesOf(AUDIT_CATALOGUE);
+export const EVENT_TYPES = namesOf(EVENT_CATALOGUE);

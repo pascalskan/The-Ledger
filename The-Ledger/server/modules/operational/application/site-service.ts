@@ -90,7 +90,17 @@ export async function lockedSite(
   actor: Actor,
   siteId: SiteId,
 ): Promise<SiteRecord> {
-  await deps.sites.lockSite(uow, siteId, "no_key_update");
+  if (!(await deps.sites.lockSite(uow, siteId, "no_key_update"))) throw new NotFoundError();
+  return changeableSite(deps, uow, actor, siteId);
+}
+
+/** The row and the right to change it, for a caller that holds the site's lock. */
+export async function changeableSite(
+  deps: OperationalDependencies,
+  uow: UnitOfWork,
+  actor: Actor,
+  siteId: SiteId,
+): Promise<SiteRecord> {
   const site = await read(deps, uow, actor.scope, siteId);
   if (!mayChangeSite(actor.scope, site)) throw new ForbiddenError();
   return site;
@@ -126,7 +136,7 @@ export async function createSite(
     createdBy: actor.userId,
   };
   return command(deps, context, MANAGERS, async (uow) => {
-    await deps.clients.lockClient(uow, site.clientId, "share");
+    const held = await deps.clients.lockClient(uow, site.clientId, "share");
     const find = () => deps.sites.findSite(uow, actor.scope, site.siteId);
     /** §4.11: the same creator and client is a repeat, answered with the row as it now is. */
     const repeat = async (found: SiteRecord) => {
@@ -134,7 +144,10 @@ export async function createSite(
       return { site: await viewOf(deps, uow, found), created: false };
     };
     const existing = await find();
-    if (existing !== null) return repeat(existing);
+    // An id used for something else is told first (§4.11); then a client that was not there to lock.
+    const answer = existing === null ? null : await repeat(existing);
+    if (!held) throw new NotFoundError();
+    if (answer !== null) return answer;
 
     const client = await deps.clients.findClient(uow, actor.scope, site.clientId);
     if (client === null) throw new NotFoundError();
@@ -200,8 +213,15 @@ export async function updateSite(
         ? { coordinates }
         : {}),
     };
-    const changedFields = Object.keys(change);
-    if (changedFields.length === 0) return viewOf(deps, uow, site);
+    if (Object.keys(change).length === 0) return viewOf(deps, uow, site);
+    // A position is two fields of the request, and recorded as those that differ.
+    const changedFields = Object.keys(change).flatMap((field) =>
+      field === "coordinates"
+        ? (["latitude", "longitude"] as const).filter(
+            (part) => change.coordinates?.[part] !== site.coordinates?.[part],
+          )
+        : [field],
+    );
     if (site.status === "archived") throw new SiteArchivedError();
     if (change.address !== undefined) {
       await deps.previousAddresses.insertPreviousAddress(uow, {
