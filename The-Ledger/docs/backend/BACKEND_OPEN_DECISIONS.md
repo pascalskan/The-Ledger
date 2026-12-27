@@ -339,7 +339,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - Creating a user with an archived person's address is refused, and the answer points to the reactivation.
 - Someone who was invited and never signed up has nothing to archive. Cancelling the invitation frees the address at once.
 - Until the timer exists nothing expires: every leaver stays archived.
-- **The end of an archive waits** while the person still has a submission in review (REJECTION_DOMAIN, Submitter No Longer Employed), an open shift, or approved hours that no payroll export contains. Without this, a last pay file could name nobody. It does not wait for equipment or a van still held; those stay on the attention lists. The Phase 9 job learns all three through ports, because Identity cannot read those modules.
+- **The end of an archive waits** while the person still has a submission in review (REJECTION_DOMAIN, Submitter No Longer Employed), an open shift, late hours that no CEO has decided on (D-27), or approved hours that no payroll export contains. Without this, a last pay file could name nobody. It does not wait for equipment or a van still held; those stay on the attention lists. The Phase 9 job learns all of these through ports, because Identity cannot read those modules.
 - A backup taken before a name was removed still holds it. After any restore, finished archives and erasures are applied again (Track O).
 
 **Docs changed.** BACKEND_IMPLEMENTATION_ROADMAP.md (Phases 2 and 9). The event and audit additions (`UserReactivated`, `user_reactivated`) join their documents when the Phase 2 specification is approved.
@@ -437,7 +437,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - **Opening a job is a change.** A PM may open one at a site assigned to them or where they already have a job, as before, and not at every site they can now see. The CEO opens it elsewhere.
 - A write on a row the PM can see and may not change answers `403`; `404` stays for unknown ids and other companies.
 - **Submissions and money are not in the list.** The review queue, approvals and financial records stay on a PM's own jobs.
-- **Classification (employee or contractor) stays hidden from a PM**: WORKER_CLASSIFICATION_DOMAIN forbids it as a legal matter and the question put to the owner did not mention it. Asked of the owner separately; not blocking.
+- **A PM sees a worker's classification** (employee or contractor), read only. WORKER_CLASSIFICATION_DOMAIN hid it; asked separately, the owner answered the same day that it should be available, and the document is amended. Only the CEO sets or changes it. Workers do not see it.
 
 ---
 
@@ -450,7 +450,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - An approved rate counts from the moment of approval, never from the request.
 - **A special rate belongs to the job and the worker, not to one assignment.** Otherwise a PM could change someone's pay by removing them from a job and adding them again.
 - Nobody asks for, approves or sets their own rate.
-- "Timesheets they check" means timesheets of jobs they manage. A PM's financial records of labour show hours, not the rate or the value of a single record. The labour total of their own job stays visible: it shows no more than those timesheets do.
+- "Timesheets they check" means timesheets of jobs they manage. A PM's financial records of labour show hours, not the rate or the value of a single record. The rate stays hidden on hours the PM typed or closed for someone, and on late hours: they do not check those. The labour total of their own job counts only the entries whose rate they may see, and says how many hours it leaves out; otherwise the change in the total would give the rate away. The owner confirms this with the Phase 5 plan.
 
 ---
 
@@ -496,7 +496,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 
 **Decision (owner, December 27, 2026).** The Phase 3 plan v0.9.7 is approved with D-25 to D-30. The proposed history entries are approved (OQ3-02), and so are the entries that the requests and late hours need. A late shift is priced at the rate already in the system when it ended (OQ3-32). A worker sees a job's title, dates and address and, while it is current, the entry instructions and site contacts (OQ3-34). Changes that follow from these answers are reviewed as usual and need no new approval unless they raise a new question.
 
-**Docs changed for D-25 to D-31.** The canonical context (Role Model), CLAUDE.md, JOB_, SITE_, SCHEDULING_, TIMESHEET_DOMAIN, DOMAIN_MODEL_SUMMARY, BACKEND_AUTH_ and BACKEND_DOMAIN_ARCHITECTURE, the roadmap, and the Phase 3, 4, 4a and 5 specifications.
+**Docs changed for D-25 to D-31.** The canonical context (Role Model), CLAUDE.md, JOB_, SITE_, SCHEDULING_, TIMESHEET_, WORKER_CLASSIFICATION_DOMAIN, DOMAIN_MODEL_SUMMARY, BACKEND_AUTH_ and BACKEND_DOMAIN_ARCHITECTURE, the roadmap, and the Phase 3, 4, 4a and 5 specifications.
 
 ---
 

@@ -1,12 +1,17 @@
 # PHASE 4 — REVIEW CENTRE MODULE
 
-Version: DRAFT v0.9.7 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows, then leavers (D-19), then submission limits (D-22) and archiving (D-23)
+Version: DRAFT v0.11.2 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows, then leavers (D-19), then submission limits (D-22) and archiving (D-23)
 Status: **DRAFT.** Nothing is approved. v0.2 was accepted by the PM.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4-spec` (from `backend` @ 79c1c73)
 
 | Version | What changed |
 |---|---|
+| v0.11.2 | `findPriceVisible` for Phase 5 v0.8.3 (§4.7, G4-118) |
+| v0.11.1 | Cross-plan rulings: `device_id` overwritten at the end of an archive; a rejected or withdrawn report is a loss at cancellation; OQ4-01 and OQ4-07; stale text |
+| v0.11 | Platform amendment: a port implementation may use ports it declares (§4.17), so a late acceptance can approve; approval refuses a `cancelled` job too |
+| v0.10.1 | A PM sees a timesheet's price only if they could check it (D-26); held hours' time and placeholder agree with Phase 3 v1.0 |
+| v0.10 | The owner's Phase 3 answers, D-25 to D-31: late hours, CEO-only rates, CEO-only cancellation with losses, what a PM sees; new question OQ4-34 |
 | v0.9.7 | Two needs of Phase 5 v0.7.8: `findEnteredByActor`, and `confirmedOwnEntry` on a confirmed overlap (D-23) |
 | v0.9.6 | Review against the built identity module: `archived` on people; archived authors' rejected work (OQ4-33); 7-day limit row; same cost from another sender; the `429` names its limit; Phase 2 v0.8.9 |
 | v0.9.5 | Review round 3: warnings are worked out at the queue read; the notice table holds refusals only; wording, counts and citations |
@@ -20,7 +25,7 @@ Branch: `agent/backend-architect/phase-4-spec` (from `backend` @ 79c1c73)
 
 Every choice the sources do not settle is a question in §12, numbered `OQ4-nn`. The text describes the recommended answer. Where sources disagree, §2.3 lists the disagreement (`C4-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
-**Depends on unapproved specifications.** Phase 3 is at draft v0.9.3. Phase 5 is at draft v0.7.8. Phase 2 is approved by the owner and cited at v0.8.9. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4a-nn]` (§1.6). The changes for stock and equipment rest on the Phase 4a draft (`agent/backend-architect/phase-4a-spec`), also unapproved.
+**Depends on unapproved specifications.** Phase 3 is approved with D-25 to D-31 and cited at v1.0. Phase 5 is at draft v0.7.8. Phase 2 is approved by the owner and cited at v0.8.9. What rests on an open answer is marked `[OQ2-nn]` or `[OQ4a-nn]` (§1.6). The changes for stock and equipment rest on the Phase 4a draft (`agent/backend-architect/phase-4a-spec`), also unapproved.
 
 ---
 
@@ -79,6 +84,8 @@ Doctrines verified: Approval, Review Centre protection, Audit, Job Attribution, 
 | Phase 4 + 5 | Approval | Stock and equipment lines |
 | Phase 4 + 4a + 5 | All | — |
 
+Late hours (§4.7) cannot be accepted before Phase 5: acceptance is an approval. They wait in Operational's list.
+
 Submissions made before Phase 5 stay pending and are approved later with the rate frozen at shift end. Nothing is lost, but a job with one cannot close (OQ4-12).
 
 ### 1.5 Inputs and obligations
@@ -98,22 +105,23 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 
 **Phase 2 (identity), v0.8.9, approved:** `getUserContexts` (status, at most 200 ids a call), `platform.userAuthority.lockAndConfirm` (the acting user, `FOR NO KEY UPDATE`), `getDisplayNames`, `identity.users` with `UNIQUE (company_id, user_id)`.
 
-**Phase 3 (operational), unapproved.** Every obligation its §1.5 puts on Phase 4, mapped:
+**Phase 3 (operational), v1.0, approved.** Every obligation its §1.5 puts on Phase 4, mapped:
 
 | Obligation | Met in |
 |---|---|
-| Self-approval: the rate setter, the hand-entry author or the closer as approver (owner question) | §4.3, OQ4-01 |
+| Self-approval: the hand-entry author or the closer as approver (owner question) | §4.3, OQ4-01. Only a CEO sets rates (D-26), so the rate is no longer part of it |
 | Nobody approves their own timesheet, the CEO included | §4.3 rule 3; `submissions_self_decision_check` |
 | Flag a shift ending after removal or after `completed_at` | §4.5 flags |
 | Flag overlapping shifts of one worker across all jobs | §4.5 flags |
-| What a PM sees of rate and value | §4.4, OQ4-02 |
+| What a PM sees of rate and value (D-26) | §4.4 |
 | A rejected timesheet is corrected on a new submission; the shift is unchanged | §4.2, §4.5 |
 | `lockAndConfirm(['ceo'])` before `lockForClosure`; count after it | §4.9 |
 | Wire the three ports, require them, prove no placeholder remains | §4.8; gate in §9 |
 | Answer `lossesForJob` with what cancelling or closing would lose | §4.8, §4.9 |
 | Show that a shift starts before its assignment | §4.5 flags |
+| Late hours: `onShiftEnded` with `lateAcceptance` makes the timesheet and approves it in the accept unit (D-27) | §4.7, Late hours |
 
-**Given by Phase 3 v0.6** (this job does not edit it):
+**Given by Phase 3 v1.0** (this job does not edit it):
 
 | Need | Why |
 |---|---|
@@ -124,8 +132,7 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 | `UNIQUE (company_id, shift_id, job_id, worker_id)` on `shifts` | The composite foreign key of §3.2 |
 | Every cancellation asks `pendingSubmissions.countForJob` and `lossesForJob`, takes `acknowledgedLosses` and answers `409 UNRESOLVED_LOSSES` | §4.2 accepts expenses on a `scheduled` job (C4-04), and cancelling loses the same work as closing (§4.9) |
 | `close(uow, jobId, notes, acknowledgedLosses)`, and `job_closed` lists the ids | Closure leaves the same trace as cancellation (§4.9) |
-| Only the CEO cancels a job that has losses; a PM gets `403` [OQ3-35] | §4.9, C4-29 |
-| `overrideRemovedBy` also names whoever removed an earlier assignment that carried an override | §4.3 rule 5 |
+| Only the CEO cancels a job that has losses; a PM asks (D-30) | §4.9, C4-29 |
 
 ### 1.6 Open answers of earlier phases that this draft rests on
 
@@ -133,13 +140,8 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 |---|---|---|
 | OQ2-02 | **Decided (D-19):** a leaver is archived and can be reactivated on the same id (Phase 2 §4.14); a new account only after the archive ends | — |
 | OQ2-27 | **Decided (D-19):** when an archive ends, Identity replaces name and address (Phase 2 §4.14). No name is copied here. Erasure is a separate Phase 9 command | — |
-| OQ3-03 | A PM sets override rates and sees the rate on timesheets they review | OQ4-02 follows it |
-| OQ3-04 | A late shift on a closed job is refused | If accepted, the closure and timesheet rules change |
-| OQ3-07, 08 | Ports, not subscribers; active cancellation asks a port | A subscriber would replace `shiftEnded` and reopen invariant 29 |
-| OQ3-10, 15, 16, 17 | `completed_at`; `pm_closed` flag; hand entry; device times | Flags of §4.5 change |
-| OQ3-18 | Overlapping ended shifts are accepted | The overlap flag becomes unnecessary |
-| OQ3-27 | Rates are GBP | §3.4 check changes |
-| OQ3-35 | Only the CEO cancels a job that has losses | A PM acknowledges the losses and cancels; C4-29 goes |
+| OQ3-07, 08, 10, 15 to 18, 27 | **Approved as assumed (D-31):** ports, not subscribers; `completed_at`, `pm_closed`, hand entry, device times; overlapping ended shifts accepted; rates in GBP | — |
+| OQ3-03, 04, 35 | **Changed by the owner:** only the CEO sets rates (D-26); late hours wait for the CEO (D-27); only the CEO cancels a job with losses, a PM asks (D-30) | — |
 | OQ4a-02 | A report line may name an item or asset that is discontinued, retired or in maintenance. It is accepted and the reviewer is warned | Refuse unless it was live at the visit: the resolve methods take the shift's end time, intake refuses the line with `422 USAGE_NOT_AVAILABLE`, and a late report can be lost. The flags stay, for what goes out of use after the visit |
 | OQ4a-01 | A PM sees unit costs and equipment rates, so a PM who approves a report gets them in `applied` (§4.7) | CEO only: a PM's `applied` has the locations, with `unitCost`, `costRate` and `currency` `null` |
 
@@ -161,6 +163,7 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 | D-17 | One transaction, approval-effects port |
 | D-22 | Limits on what one account can submit (§4.15) |
 | D-23 | Archiving only stops sign-in; a reactivated person may correct earlier rejections (§4.16) |
+| D-25 to D-31 | The owner's Phase 3 answers: what a PM sees; only a CEO sets rates; late hours; a CEO cancels a job with losses |
 
 ### 2.2 Domains, architecture and code
 
@@ -196,7 +199,7 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 | C4-17 | STOCK: the PM "can override the location during review", while a submission is frozen | An input of approval, `stockLocations` (§4.7), passed to the effects port; no line is edited |
 | C4-18 | Schema `review` (DATA_ARCHITECTURE, roadmap) and module name `review_centre` (Phase 0: "the module's schema name", with that example) | Folder and module `review_centre`, schema `review` (OQ4-23) |
 | C4-19 | D-04: mixed payloads of the prototype's offline queue "are split into typed submissions at intake" | No mixed route: the client sends typed requests (OQ4-20) |
-| C4-20 | TIMESHEET: "PMs may approve all timesheets on their assigned jobs"; REJECTION: a PM rejects timesheets on own jobs, and the authority to reject is never split from the authority to approve | **A departure**, pending OQ4-01: §4.3 rule 5 takes both, and opening, from a PM who made the hours or the price. The two authorities stay together |
+| C4-20 | TIMESHEET: "PMs may approve all timesheets on their assigned jobs"; REJECTION: a PM rejects timesheets on own jobs, and the authority to reject is never split from the authority to approve | **A departure**, pending OQ4-01: §4.3 rule 5 takes both, and opening, from a PM who made the hours. The two authorities stay together |
 | C4-21 | The Canonical Context, which outranks the domains, lists Inventory Usage, Equipment Usage, Uploads and QA Records as submission types, and "Approve / Reject / Correct" | The domains make usage and QA observations parts of a report, and uploads parts of a submission; each still passes review with it. "Correct" is the submitter's new submission, not a reviewer's edit |
 | C4-22 | API_ARCHITECTURE shows `POST /review-centre/submissions/:id/approve`; its queue note (D-04) says detail and actions use typed routes | Typed routes (§6). The queue note is the later text |
 | C4-23 | API_ARCHITECTURE offers an `Idempotency-Key` header with a stored response | The client-made id is the key (§4.5), as in Phase 3. No response store |
@@ -205,11 +208,12 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 | C4-26 | AUTH_ARCHITECTURE's permission matrix: a CEO and a PM do not submit timesheets, expenses, reports or issues | **A departure:** any of the three roles may send for their own shift, a job they were ever assigned to, or their own predecessor (§4.5), so that a promotion loses nothing. Nobody decides their own |
 | C4-27 | ISSUE constraint 1: an issue must be on a job the worker is **currently** assigned to | **A departure**, as C4-09 (§4.5, OQ4-06) |
 | C4-28 | REJECTION, withdrawal: blocked once a reviewer has opened it; and a new submission after a withdrawal is independent of the withdrawn one | **Departures:** only an open by someone who could decide counts (§4.2). A timesheet made after a withdrawal keeps the frozen price, and it or a report must still reference a rejection that stands behind the withdrawn one (§4.5) |
-| C4-29 | JOB and AUTH: a PM may cancel a `draft` or `scheduled` job | **A departure:** not when it has losses; the CEO does (§4.9) |
+| C4-29 | AUTH and, before D-30, JOB: a PM may cancel a `draft` or `scheduled` job | **Decided by the owner (D-30):** not when it has losses; the CEO does, on the PM's request (§4.9) |
 | C4-30 | REPORT constraints 4 and 5, STOCK constraint 2: only active items and assets in a report. REPORT also: a report made offline must not be lost | **A departure:** intake refuses only an unknown id; the reviewer is flagged [OQ4a-02] (§4.6) |
 | C4-31 | REJECTION: a deactivated submitter can make no correction, because access has gone | Holds only while archived. A reactivated submitter may correct work rejected before they left (**D-23**, owner) |
 | C4-32 | REJECTION: a pending submission is resolved before the account is "fully archived" | Means before the archive **ends** (D-19); the account is archived at once (PM's reading, accepted) |
 | C4-33 | REPORT, Offline Reliability, and TIMESHEET: work recorded offline is not lost. REJECTION: "no limit on the number of correction attempts". EXPENSE: "no time limit on resubmission" while the job is open. D-22: what one account can submit is limited | **A departure** (authority: D-22). Corrections count towards the limits, so one can be delayed; a limited item is kept on the phone (§4.15). If the job closes before it gets in, it is lost like any unsent item |
+| C4-34 | Invariant 28: a closed job accepts no new submissions. D-27: late hours accepted by the CEO make a timesheet on it | **Amended by the owner (D-27):** only completed hours, only by the CEO's acceptance, which approves them (§4.7). Invariant 29 holds: nothing is ever left pending |
 
 ---
 
@@ -271,6 +275,7 @@ PK `(company_id, submission_id)`, FK to the header. All immutable. Also `UNIQUE 
 | `recorded_by` | `uuid` | no | From the shift |
 | `start_received_at`, `end_received_at` | `timestamptz` | no, yes | From the shift |
 | `removed_at` | `timestamptz` | yes | Assignment removal, as handed over |
+| `held_shift_id` | `uuid` | yes | Set exactly for hours accepted late (D-27): `heldShiftId`, which is the shift's own id (Phase 3 §4.9, §4.14). Equals `shift_id`. Unique `(company_id, held_shift_id)`. No foreign key to `held_shifts`: the one on `shift_id` is enough |
 | `starts_before_assignment`, `ends_after_removal`, `ends_after_completion` | `boolean` | no | Fixed at creation (§4.5) |
 
 **No rule on this table is stricter than the rule on `operational.shifts`** (own). A failing insert rolls back the shift end (Phase 3 §4.9), and the worker's hours would be stuck on the phone. So: a shift under one minute is stored; there is no maximum length; seconds, not minutes, so a 30-second shift is not zero.
@@ -283,10 +288,9 @@ PK `(company_id, submission_id)`, FK to the header. All immutable. Also `UNIQUE 
 |---|---|---|---|
 | `worked_seconds` | `integer` | no | A copy the foreign key keeps true, so that the checks below can see it. Immutable |
 | `rate` | `numeric(10,2)` | no | > 0. Frozen (TIMESHEET constraint 5) |
-| `rate_currency` | `text` | no | `GBP` `[OQ3-27]` |
+| `rate_currency` | `text` | no | `GBP` (D-31) |
 | `rate_source` | `text` | no | `worker_profile` \| `job_assignment_override` |
 | `rate_set_by` | `uuid` | no | As handed over |
-| `override_removed_by` | `uuid` | yes | As handed over |
 | `billable_seconds` | `integer` | no | 1 to `worked_seconds`; starts equal |
 | `gross_value` | `numeric(20,2)` | no | `round(rate × billable_seconds / 3600, 2)`, half away from zero (§12, notes) |
 | `billable_adjustment_reason` | `text` | yes | 1–1000. Required exactly when `billable_seconds < worked_seconds` |
@@ -394,7 +398,7 @@ Unique `(company_id, account_id, job_id, notice_date, limit_code)`: one row for 
 |---|---|---|
 | `submissions` | `submission_id, submission_type, job_id, submitter_id, shift_id, requires_ceo, rejected_submission_ref, captured_at, offline_queued, device_id` | `status, opened_at, opened_by, decided_at, decided_by, withdrawn_at` |
 | `timesheet_submissions` | every column of §3.3 | none |
-| `timesheet_pricing` | `submission_id, worked_seconds, rate, rate_currency, rate_source, rate_set_by, override_removed_by, billable_seconds, gross_value` | `billable_seconds, gross_value, billable_adjustment_reason` |
+| `timesheet_pricing` | `submission_id, worked_seconds, rate, rate_currency, rate_source, rate_set_by, billable_seconds, gross_value` | `billable_seconds, gross_value, billable_adjustment_reason` |
 | `report_submissions`, the three line tables | every column of §3.5 | none |
 | `expense_submissions` | every column of §3.6 but `receipt_override_reason` | `receipt_override_reason` |
 | `rejections` | `submission_id, reason` | none |
@@ -411,7 +415,7 @@ Every table has `<table>_pkey`, `<table>_company_id_fkey` and `<table>_<column>_
 | Table | Further keys | Checks |
 |---|---|---|
 | `submissions` | `submissions_live_shift_key`, `submissions_correction_key` (both partial); `_job_id_fkey`, `_shift_id_fkey`, `_rejected_ref_fkey` | `_type_check`, `_status_check`, `_shift_check`, `_opened_check`, `_decided_check`, `_withdrawn_check`, `_self_decision_check`, `_self_open_check`, `_self_ref_check`, `_device_id_check` |
-| `timesheet_submissions` | `_submission_id_fkey` | `_worked_key`; `_interval_check`, `_break_check` (≥ 0), `_worked_check`, `_notes_check`, `_pm_closed_check` |
+| `timesheet_submissions` | `_submission_id_fkey` | `_worked_key`, `timesheet_submissions_held_shift_key` (`(company_id, held_shift_id)`); `_interval_check`, `_break_check` (≥ 0), `_worked_check`, `_notes_check`, `_pm_closed_check` |
 | `timesheet_pricing` | `_submission_id_fkey` (three columns) | `_rate_check`, `_currency_check`, `_source_check`, `_billable_check` (1 to worked), `_gross_check` (the formula), `_reason_check` |
 | report tables | `_submission_id_fkey` | `_summary_check`, `_quantity_check`, `_duration_check`, `_notes_check`, `_type_check`, `_description_check`, `_line_no_check` |
 | `expense_submissions` | `_submission_id_fkey`, `_source_issue_id_fkey` | `_amount_check`, `_currency_check`, `_category_check`, `_description_check`, `_reason_check` |
@@ -470,6 +474,8 @@ Rejection history follows `rejected_submission_ref`, oldest first; a chain is re
 | `issue_logs.title`, `description`, `resolution_note` | Free text; safety issues can name injured people |
 | Stored file objects, **and anything left at an `incoming/` key** | Photos and receipts: faces, names, card digits, location data inside the image |
 
+**`device_id` at the end of an archive.** `device_id` of `submissions`, `timesheet_submissions` and `issue_logs` is a copy of the phone's, so it is also overwritten with `NULL` when an archive ends (Phase 2 §4.14), as Phase 3 §3.11 does for shifts, not only on erasure. **Phase 9 obligation:** its migration grants that one column and opens a narrow exception, to `NULL` only, in `submissions_enforce_rules`, `timesheet_submissions_no_update` and `issue_logs_enforce_rules`; the end of the archive calls this module beside Operational (Phase 3 §1.5). Not built now.
+
 **Frozen history against erasure.** The triggers freeze these for every role. The later erasure command (Phase 9, D-19; it does not wait for the archive to end) needs one narrow exception, in its own migration, for exactly the text columns above, `files.erased_at`, and the deletion of the stored object and of its `incoming/` key. Ids, amounts, dates, statuses and lineage are never erased. Audit copies stay. Ending an archive changes nothing in `review`. A rejected submission keeps its row: invariants 10 and 11 are about the record, and overwriting a person's details is a lawful exception; the owner is told of it (§12, notes).
 
 ---
@@ -496,18 +502,18 @@ A submission: `(none) → pending_review → approved | rejected | withdrawn`. T
 
 | Change | Who | Condition | Audit | Event |
 |---|---|---|---|---|
-| Submit a timesheet | The shift end (§4.8) | — | `timesheet_pending_review`, `submission_pending_review` | `TimesheetSubmitted` |
+| Submit a timesheet | The shift end (§4.8); a late one is approved in the same unit (§4.7) | — | `timesheet_pending_review`, `submission_pending_review` | `TimesheetSubmitted` |
 | Submit a report | The worker of the shift | §4.5 | `report_submitted`, `report_pending_review`, `submission_pending_review` | `ReportSubmitted` |
 | Submit an expense | Anyone ever assigned | §4.5 | `expense_submitted`, `expense_pending_review`, `submission_pending_review`; with an issue, `issue_expense_linked` | `ExpenseSubmitted` |
 | Correct or replace (any type) | The original submitter, in any role | §4.5, Lineage | For a correction: `<type>_resubmitted`, `submission_correction_created`, `submission_resubmitted`, `submission_pending_review`, and the type's `…_pending_review`. A replacement of a withdrawn one with no rejection behind it is audited as a submission | `<Type>Resubmitted`, or `<Type>Submitted` |
 | Open | A user who could decide it (§4.3 rules 1 to 5) | `pending_review`, not yet opened | none (C4-15) | none |
-| Approve | §4.3 | `pending_review`, opened; §4.7 | §4.7 | `<Type>Approved` |
+| Approve | §4.3 | `pending_review`, opened (not for late hours, `held_shift_id` set); §4.7 | §4.7 | `<Type>Approved` |
 | Reject | §4.3 | `pending_review`; reason | `<type>_rejected`, `submission_rejected` | `<Type>Rejected` |
 | Withdraw | The submitter, in any role | `pending_review`, not opened | `submission_withdrawn` | `<Type>Withdrawn` |
 
 - **Open** is its own command; no query writes. It counts only for a user who could decide the item, so a PM looking at a CEO-only expense blocks nobody. On a row that is opened or final it answers with the content and writes nothing.
-- **The detail query** (`GetSubmission`) returns the content, within the read scope of §4.4, to the submitter; and to a reviewer when the row is final or opened, or when they could not decide it (§4.3: a PM and a CEO-only expense, or a timesheet whose hours or price they made). To a possible decider of a pending, unopened row it returns the summary and `openRequired: true`, without content, files included: they call open.
-- Approving needs an open first (`409 OPEN_REQUIRED`, §4.7). Rejecting does not.
+- **The detail query** (`GetSubmission`) returns the content, within the read scope of §4.4, to the submitter; and to a reviewer when the row is final or opened, or when they could not decide it (§4.3: a PM and a CEO-only expense, or a timesheet whose hours they made). To a possible decider of a pending, unopened row it returns the summary and `openRequired: true`, without content, files included: they call open.
+- Approving needs an open first (`409 OPEN_REQUIRED`, §4.7). Rejecting does not. The one exception is a late acceptance (§4.7): the only approved row that was never opened is a timesheet with `held_shift_id` set.
 - A request for the state a row already has answers with the row and writes nothing: approve on `approved`, reject on `rejected` (the stored reason stands), withdraw on `withdrawn`, open on an opened row. Approve, reject or withdraw on any other final row is `409 ALREADY_DECIDED`. Withdraw on an opened row is `409 REVIEW_STARTED`.
 
 An issue: `open → acknowledged → in_progress → resolved → closed`.
@@ -536,11 +542,11 @@ An issue: `open → acknowledged → in_progress → resolved → closed`.
 | 2 | Scope: a PM manages the submission's job **now** (`isJobManager`, under the job lock) | `404` |
 | 3 | **Never your own submission**, the CEO included | `403 OWN_SUBMISSION` |
 | 4 | `requires_ceo` and the actor is a PM | `403 CEO_REQUIRED` |
-| 5 | **Decide a timesheet, PM only (OQ4-01, C4-20):** open, approve and reject are refused if the PM entered the hours by hand (`recorded_by`), closed the shift (`pm_closed_by`), set the override rate that prices it, or removed the override (`override_removed_by`, which includes removing an earlier assignment that carried it). The item is left to the CEO entirely. **The same facts are read on every record named in `confirmedOverlaps`** (§4.7) | `403 SEPARATION_OF_DUTIES`; for a named record, `403 CEO_REQUIRED` |
+| 5 | **Decide a timesheet, PM only (OQ4-01, C4-20):** open, approve and reject are refused if the PM entered the hours by hand (`recorded_by`) or closed the shift (`pm_closed_by`). The item is left to the CEO entirely. **The same facts are read on every record named in `confirmedOverlaps`** (§4.7) | `403 SEPARATION_OF_DUTIES`; for a named record, `403 CEO_REQUIRED` |
 
-Rule 5 reads **the facts of the shift**, not the office held. A PM who later becomes the job's manager, and made none of those facts, may approve. `rate_set_by` counts only when `rate_source` is the override. A correction copies the facts (§4.5), so the PM who made one stays barred from every correction of that shift, whoever manages the job by then.
+Rule 5 reads **the facts of the shift**, not the office held. A PM who later becomes the job's manager, and made none of those facts, may approve. Who set the rate does not count: only a CEO sets one (D-26). A correction copies the facts (§4.5), so the PM who made one stays barred from every correction of that shift, whoever manages the job by then.
 
-The CEO is exempt from rule 5: a company with one CEO would otherwise stop, and base rates are all set by the CEO. The CEO sees the same facts as a flag, and the approval entry records them.
+The CEO is exempt from rule 5: a company with one CEO would otherwise stop. The CEO sees the same facts as a flag, and the approval entry records them.
 
 **`requires_ceo`** is computed once, at intake, by one domain function. True for an expense that is billable, **or** over £500.00 (so £500.00 is a PM's and £500.01 is not), **or** not in GBP (OQ4-11), **or** corrects a submission that required the CEO (OQ4-10). False for timesheets and reports. It never changes: the content never changes.
 
@@ -555,12 +561,22 @@ The CEO is exempt from rule 5: a company with one CEO would otherwise stop, and 
 | Actor | Submissions and issues | Money |
 |---|---|---|
 | CEO | All of the company | All |
-| PM | Those on jobs they manage now, history included | Expense amounts; rate and gross value of those timesheets (OQ4-02); unit costs and rates of a report they approve, in that answer only [OQ4a-01] |
+| PM | Those on jobs they manage now, history included | Expense amounts; rate and gross value only of a timesheet they could check (below, D-26); unit costs and rates of a report they approve, in that answer only [OQ4a-01] |
 | Worker | Own only, whether or not still assigned | The amount and billable mark they typed themselves. **Nothing else** |
+
+**Other PMs' jobs.** A PM now sees every client, site, job and worker (D-25), but not another PM's submissions, issues or money: those stay `404`. No `403` arises here, since the PM cannot see the row.
+
+**When a PM sees a price** (D-26: a rate only on timesheets they check). A PM's timesheet has `pricing: null`, with no rate, source, value or adjustment reason, when any of these holds:
+
+- rule 5 bars them: they are `recorded_by` for another person, or `pm_closed_by`. A correction copies the facts, so it is barred too. Without this, a PM could type a one-minute shift for any worker on their job and read the rate, and with older times the rate's history;
+- the hours were accepted late (`held_shift_id` set): only the CEO checks them;
+- it is their own, from a time as a worker (rule 3; own).
+
+They still see the hours, the status, the flags and the content. One function in `access-policy.ts` decides it, from the header and shift facts alone, for every answer: detail, history, `open`, `approve` and `reject` (a repeat on a decided row included) and corrections. A PM who later manages the job and made none of these facts sees the price; so does the CEO, always. Overlap information and refusals (`SEPARATION_OF_DUTIES`, `CEO_REQUIRED`, `OVERLAP_NOT_CONFIRMED`) carry ids, job, times and status, never money. `findEnteredByActor` returns ids only; its users, this approval and Phase 5 §4.7, take no price from it.
 
 **By construction**, as Phase 3 §4.4:
 
-1. Rate, billable time, gross value and the adjustment reason exist only in `timesheet_pricing`. It has one repository. A boundary test lets only the shift-end implementation, the timesheet correction command (which copies the price; its response is the worker's type, with no money), the approval use case, the reviewer's view and the authority check import it. The authority check reads only who (`rate_source`, `rate_set_by`, `override_removed_by`), never money.
+1. Rate, billable time, gross value and the adjustment reason exist only in `timesheet_pricing`. It has one repository. A boundary test lets only the shift-end implementation, the timesheet correction command (which copies the price; its response is the worker's type, with no money), the approval use case and the reviewer's view import it. The authority check does not: rule 5 reads only the shift's facts.
 2. Worker responses have their own queries and types, never a reviewer type with fields removed, and pass a strict output schema.
 3. A worker sees status, the rejection reason and whether a correction is possible. Not who decided, when, any audit data or flag (REJECTION, Visibility). Not the receipt override reason.
 4. A schema test lists every column of `review` and fails on a new one that is not listed.
@@ -578,7 +594,7 @@ The CEO is exempt from rule 5: a company with one CEO would otherwise stop, and 
 | `draft` | `422 JOB_NOT_ACTIVE` | — | — |
 | `scheduled` | accepted (OQ4-05) | — (a shift makes a job active) | accepted |
 | `active`, `pending_closure` | accepted | accepted | accepted |
-| `closed`, `cancelled` | `422 JOB_NOT_OPEN` | same | same (invariants 28, 30) |
+| `closed`, `cancelled` | `422 JOB_NOT_OPEN` | same | same (invariants 28, 30). Late **hours** are not intake: §4.7 |
 
 **Assignment.** An original expense or issue needs one thing: the sender has been assigned to the job at some time (`wasEverAssigned`; else `404`). While the job is open it is then accepted, whatever the device says about time. Every new expense or issue row, **corrections included**, sets `assignment_removed_at` afresh (`getLastRemoval`): if the sender is not assigned now, it is stored, and the reviewer sees the flag `assignment_ended` with that time beside `captured_at` ("not given" if absent). No test uses `captured_at`: a phone with a wrong clock must not lose a real cost (C4-09, OQ4-06). A report needs no assignment test: the ended shift of the sender is the proof. A correction needs no assignment test, except onto another job.
 
@@ -600,13 +616,13 @@ The CEO is exempt from rule 5: a company with one CEO would otherwise stop, and 
 
 **A dependent item waits for what it depends on.** "Retry later" is never for ever.
 
-- **Report and its shift.** The report is sent **as soon as the server holds that `shiftId` as ended**, whoever ended it: the app's own end was accepted, it got `SHIFT_ALREADY_ENDED`, or "my shifts" shows it ended. Until then it waits, also while the server still holds the shift in progress. Only a shift that the server does not hold, and has refused for good, stops the report, which is then shown with the shift as needing action. If a PM enters that shift by hand, it has a new `shiftId`; the report was never stored, so the app may send it, with the same `submissionId`, against the new shift.
+- **Report and its shift.** The report is sent **as soon as the server holds that `shiftId` as ended**, whoever ended it: the app's own end was accepted, it got `SHIFT_ALREADY_ENDED`, or "my shifts" shows it ended. Until then it waits, also while the server still holds the shift in progress. A shift that Operational holds as late (D-27) is on a finished job, so its report cannot be recorded: the app keeps it and tells the worker, as for `JOB_NOT_OPEN`. Only a shift that the server does not hold, and has refused for good, stops the report, which is then shown with the shift as needing action. If a PM enters that shift by hand, it has a new `shiftId`; the report was never stored, so the app may send it, with the same `submissionId`, against the new shift.
 - **Expense and its issue.** The expense waits for its issue. If the issue is refused for good, the app offers to send the cost without the link. The id was never stored, so the changed content is accepted.
 - **A promoted worker's unsent shift end** is refused: the shift routes are for workers (Phase 3). Someone else closes the shift or enters it.
 
 **What can never be recorded** (own):
 
-- a cost, a report or an issue still on a phone when the job is closed or cancelled, and a whole shift still there (Phase 3's rule, OQ3-04);
+- a cost, a report or an issue still on a phone when the job is closed or cancelled [OQ4-34]. A whole shift still there is **not** lost: Operational holds it for the CEO (D-27);
 - a first-time cost on the phone of someone archived and not reactivated: they cannot sign in.
 
 **An ended account** (D-19). A returner then has a new account and cannot send the old one's shift items or corrections. **Track F obligation:** a report queued by an ended account is final in the app, not "retry later", although the server answers `SHIFT_NOT_FOUND`.
@@ -614,7 +630,7 @@ The CEO is exempt from rule 5: a company with one CEO would otherwise stop, and 
 **Lineage and replacement.**
 
 - **Timesheet and report.** The new row's `rejected_submission_ref` is the **latest rejected** submission of that type for the shift, or empty if there is none. The client must send exactly that (`422 CORRECTION_REQUIRED` names it). A live row already there: `409 TIMESHEET_EXISTS` or `REPORT_EXISTS`.
-- **Timesheet.** Made again only by the correction command, from the shift's latest submission, which must be `rejected` or `withdrawn` (C4-10). The server copies every shift fact, the flags and the **whole price** (rate, currency, source, setter, `override_removed_by`) from that row, and never resolves a rate again (OQ4-08). The worker states only worked time, break and notes. Worked time may differ from the shift, above it included; then `hours_differ` shows (OQ4-09). `billable_seconds` starts equal to it. **Own:** a correction may state at most 2,678,400 seconds (31 days), or the shift's own worked time if that is more.
+- **Timesheet.** Made again only by the correction command, from the shift's latest submission, which must be `rejected` or `withdrawn` (C4-10). The server copies every shift fact, the flags and the **whole price** (rate, currency, source, setter) from that row, and never resolves a rate again (OQ4-08). The worker states only worked time, break and notes. Worked time may differ from the shift, above it included; then `hours_differ` shows (OQ4-09). `billable_seconds` starts equal to it. **Own:** a correction may state at most 2,678,400 seconds (31 days), or the shift's own worked time if that is more.
 - **Expense.** The reference is chosen by the worker: an own, rejected expense with no counting correction (`409 CORRECTION_EXISTS`). Every field may change, the job included; both the old and the new job must be open. A correction onto another job also needs `wasEverAssigned` for that job, and takes its flag from it.
 - **Report.** Every field may change; shift and job stay.
 - A correction may carry a file forward (§4.13). There is no fixed number of corrections for an item; each one counts towards §4.15. An archived worker can make none; a reactivated one can, on the same id, in whatever role they return with (C4-31). While archived, for hours, a PM's hand entry makes a new shift and timesheet, flagged `overlap`.
@@ -630,6 +646,7 @@ The CEO is exempt from rule 5: a company with one CEO would otherwise stop, and 
 | `overlap` | timesheet | another shift of this worker, on **any** job, that has a timesheet in any state, whose times intersect | computed. Where the other shift has several timesheets, the latest by `submitted_at, submission_id` gives the status and id, here and in the review token. Inside the viewer's scope, its id too; outside, only `jobId`, times, status and manager, plus the id if it is approved (§4.7) |
 | `hours_differ` | timesheet | worked time **or break** differs from the shift's **first** timesheet, the one made at shift end; never compared with the same row | computed |
 | `manual_entry`, `pm_closed`, `offline` | timesheet and others | from the stored facts | computed |
+| `late_hours` | timesheet | `held_shift_id` is set: accepted by the CEO after the job closed or was cancelled | stored |
 | `reviewer_involved` | timesheet | rule 5 facts name the viewer | computed per viewer |
 | `receipt_missing` | expense | amount over 25.00 and no arrived receipt (25.00 needs none; any currency by number) | computed |
 | `files_missing` | report, issue | a declared file has not arrived. Once the item is decided, or the issue closed, it never will | computed |
@@ -642,11 +659,11 @@ The CEO is exempt from rule 5: a company with one CEO would otherwise stop, and 
 | `asset_retired` | report | an equipment line's asset is `retired` | computed, detail only |
 | `asset_in_maintenance` | report | the asset is in `maintenance` | computed, detail only |
 | `asset_not_assigned` | report | no assignment of the asset to this job, this worker or the job's site is open now or overlapped the shift, and it is assigned nowhere else | computed, detail only |
-| `asset_elsewhere` | report | the same, but it is assigned elsewhere now (Phase 4a §4.6). **No job, site or holder is shown**, so a PM learns nothing of another PM's job | computed, detail only |
+| `asset_elsewhere` | report | the same, but it is assigned elsewhere now (Phase 4a §4.6). **No job, site or holder is shown**: the answer carries none | computed, detail only |
 
 **The last five** come from `describeUsage` (§4.6). Each states the stock or equipment lines it applies to. A status flag and an assignment flag are independent: a retired asset that nobody holds has both. **They are on the report's detail and in its token only.** The queue and the advisory read models do not carry them.
 
-**Read by set.** For a page, each flag is one query for the whole page, never one for each row. So are `canDecide` in the queue (the managers from `getJobContexts`, the price setters in one query) and `canCorrect` in My submissions (job states, live rows and corrections).
+**Read by set.** For a page, each flag is one query for the whole page, never one for each row. So are `canDecide` in the queue (the managers from `getJobContexts`, the hours facts in one query) and `canCorrect` in My submissions (job states, live rows and corrections).
 
 ### 4.6 Stock and equipment: the usage catalogue
 
@@ -681,7 +698,7 @@ Phase 4a §4.6 gives these in words; the field names are this specification's. N
 | 3 | Lock the header `NKU`; read it again |
 | 4 | Scope (§4.3 rule 2). Then, if the row is already `approved`, answer with it and stop |
 | 5 | §4.3 rules 3 to 5 |
-| 6 | `rejected` or `withdrawn` is `409`; a `closed` job is `422`; no effects provider is `503 APPROVAL_UNAVAILABLE`, nothing written |
+| 6 | `rejected` or `withdrawn` is `409`; a `closed` or `cancelled` job is `422 JOB_NOT_OPEN`; no effects provider is `503 APPROVAL_UNAVAILABLE`, nothing written |
 | 7 | An unopened row is `409 OPEN_REQUIRED`. `reviewToken` computed again, under the locks; if it differs from the one sent, `409 CONTENT_CHANGED`. For a timesheet, then the overlap confirmation (below). For a report, the token's usage flags come from a new `describeUsage` call in this transaction. Then the inputs: for a report, `stockLocations` (below); for a timesheet, optional `billableSeconds` (1 to worked) with a reason when lower; for an expense with `receipt_missing`, `receiptOverrideReason` (`422 RECEIPT_REASON_REQUIRED`); giving one when a receipt has arrived, or none is needed (25.00 or less), is `400` |
 | 8 | Write those inputs, while the header is still `pending_review`. A report's `stockLocations` are written to no row |
 | 9 | Header → `approved`, with `decided_by` = the actor and `decided_at`; the trigger sets `decided_xact` |
@@ -755,7 +772,7 @@ Rejection takes the locks of steps 1 to 3, then checks as UC4-09 orders: scope; 
 
 - **Rule.** A timesheet whose shift times intersect those of another **approved** timesheet of the same worker, on any job, is approved only if the request names every such record in `confirmedOverlaps`. Times intersect when each starts before the other ends, or both are identical. It applies to the CEO too.
 - **Without it:** `409 OVERLAP_NOT_CONFIRMED`, with `details.records: [{submissionId, jobId, startedAt, endedAt}]`, nothing written. A name that is not one of them is `400`. A hard refusal would be wrong: a mistaken clock-out can make two real shifts overlap.
-- **Who may confirm** (PM's ruling). Rule 5 applies to every named record too: a PM who entered or closed its hours, or set or removed the override that prices them, gets `403 CEO_REQUIRED`. Another PM in scope who did none of that, or the CEO, may confirm. It is checked after all the overlaps have been named, under the lock. Without it, a PM could type a second shift and alone approve the pair. Not CEO-only for every overlap: a ten-minute mistaken clock-out would then need the CEO.
+- **Who may confirm** (PM's ruling). Rule 5 applies to every named record too: a PM who entered or closed its hours gets `403 CEO_REQUIRED`. Another PM in scope who did none of that, or the CEO, may confirm. It is checked after all the overlaps have been named, under the lock. Without it, a PM could type a second shift and alone approve the pair. Not CEO-only for every overlap: a ten-minute mistaken clock-out would then need the CEO.
 - **The other record's id** is shown for an approved overlap even outside a PM's scope, here and in the flag, so that it can be named. Reading it is still `404`.
 - **A voided record** (a later phase) still reads `approved` here, so it still asks for a confirmation.
 - **Under a lock.** Two overlapping timesheets can be on different jobs and share none of §4.12's row locks. So every timesheet approval takes `lockWorkerTime` (below) before it reads the token (step 7) and the approved overlaps; the second of two approvals waits, then finds the first.
@@ -763,18 +780,40 @@ Rejection takes the locks of steps 1 to 3, then checks as UC4-09 orders: scope; 
 - **Every route.** The rule lives in the approval use case. This phase has no bulk approval; any later one must leave such an item out, say so, and never confirm for the user.
 - **Limit:** hours typed in with times that do not intersect are not caught. Nor are hours claimed above the shift's own time on a correction: only `hours_differ` shows.
 
-**Three public functions** (for this approval and for Phase 5 §4.7, where reversing a void of hours asks the same question). The approval here uses the same three, so there is one lock key and one definition.
+**Late hours (D-27).** Hours that arrive for a `closed` or `cancelled` job are held by Operational, which gives the CEO the list, accept and decline. Nothing reaches this module until the CEO accepts. **Accepting is the approval.** Operational then calls `onShiftEnded` (§4.8) with `lateAcceptance: { heldShiftId, acceptedBy, acceptedAt, confirmedOverlaps }`; it is `null` at every other call. `confirmedOverlaps` is as in Phase 3 §4.9. In the accept unit, the module makes the timesheet as at any shift end (header, facts, price, both pending entries, `TimesheetSubmitted`) and then approves it through the same approval function as `POST …/approve`, as that CEO.
+
+| Step of the order above | For a late acceptance |
+|---|---|
+| 1 | Applies: `lockAndConfirm(['ceo'])`, a repeat of Operational's lock. The unit's actor must equal `acceptedBy`, else a fault (`500`) |
+| 2, 3 | Apply: job `S`, the worker's advisory lock, the new header |
+| 4 | A CEO's scope is the company. No "already approved": Operational decides a held record once, and `submissions_live_shift_key` stands behind it |
+| 5 | Rule 3: nobody accepts their own hours (`403 OWN_SUBMISSION`). Rules 4 and 5 concern PMs only. **A CEO may accept hours they typed** for someone else |
+| 6 | The job **must** be `closed` or `cancelled`, else a fault. No provider is `503 APPROVAL_UNAVAILABLE` |
+| 7 | **No open and no review token:** `opened_at` stays empty. What the CEO saw is Operational's detail of the held record, with its rate and value. The record does not change, and its rate is the one Phase 3 resolved for it, so only overlaps can have changed, and they are confirmed below. No billable reduction: `billable_seconds = worked_seconds`; a change afterwards is a Phase 5 adjustment |
+| 8 to 12 | Apply, unchanged: header `approved` with `decided_by` the CEO and `decided_at = acceptedAt` (Operational takes it once from the database clock, under its locks), the effects port, `timesheet_approved`, `TimesheetApproved`. The entry's metadata adds `heldShiftId`, `acceptedAt` and `acceptedOwnEntry` (the CEO typed these hours; `confirmedOwnEntry` of an overlap also counts the named ones) |
+
+- **One unit.** Any failure, the effects port's included, rolls back the whole acceptance: no timesheet, record, audit entry or event, and Operational's decision with them. Operational catches nothing this call throws.
+- **Overlaps (D-23).** The overlap rule above applies as written. Without the names, the call throws `409 OVERLAP_NOT_CONFIRMED` with `details.records`; Operational passes it to the CEO, who sends accept again with `confirmedOverlaps` (at most 200; a wrong name is `400`). So nobody accepts an overlap without having seen it, and Operational needs no new dependency.
+- **What Operational passes** is the ordinary shift record. It creates the shift row first (the composite key of §3.2) and takes job `S` before worker rows. No path that holds `lockWorkerTime` waits for an Operational row, so there is no cycle.
+- **Who holds what.** Operational's router gets `shiftEnded`. This module's **implementation** of it gets `platform.userAuthority` and `review_centre.approvalEffects`, declared as its `uses` (§4.17); its routers get their own as before. The **timesheet** approval is built in both places by one factory, taking only `userAuthority` and `approvalEffects`; the usage catalogue is an argument of report approval alone, built for the routers. No module variable carries a port from one to the other.
+- **Nothing reopens.** The job stays `closed` or `cancelled`. The submission limits do not apply (Phase 3 counts the held record). It is never pending, so it is not in the queue and blocks nothing (invariant 29). It is `approved`, so no resubmission corrects it; Phase 5's corrections apply.
+- **With `lateAcceptance: null` on a `closed` or `cancelled` job** the call is a fault (own): late hours never make a pending row.
+- **Only hours.** A report for that shift is still `422 JOB_NOT_OPEN`, as are costs, issues and corrections (invariants 28, 30).
+
+**Public functions.** The first three are for this approval and for Phase 5 §4.7, where reversing a void of hours asks the same question; the approval here uses the same three, so there is one lock key and one definition. The fourth is for Phase 5 §4.6, a PM's labour total.
 
 | Function | What it does |
 |---|---|
 | `lockWorkerTime(uow, workerId)` | `pg_advisory_xact_lock(hashtextextended('review.worker_time:' \|\| company_id \|\| ':' \|\| worker_id, 0))`, ids in lower case. Held to the end of the unit. A repeat in one unit is harmless |
 | `findApprovedOverlaps(uow, submissionId)` | `{ submissionId, jobId, startedAt, endedAt }[]`: the other `approved` timesheets of that timesheet's worker, on any job, that intersect it by the rule above, ordered by `startedAt, submissionId`. Takes no lock |
-| `findEnteredByActor(uow, submissionIds)` | `uuid[]`: of these timesheets, those whose hours the unit's user entered by hand (`recorded_by`) or closed (`pm_closed_by`), or whose override rate they set or removed (`rate_set_by` where the override is the source, `override_removed_by`): the facts of §4.3 rule 5, read the same way. No money. Takes no lock |
+| `findEnteredByActor(uow, submissionIds)` | `uuid[]`: of these timesheets, those whose hours the unit's user entered by hand (`recorded_by`) or closed (`pm_closed_by`): the facts of §4.3 rule 5. No money. Takes no lock |
+| `findPriceVisible(uow, jobId)` | `uuid[]`: the job's timesheet submissions, in any status, whose price §4.4 shows the unit's user. One read of the header and shift facts, filtered by the **same function** of `access-policy.ts` as the views. A PM who is not the job's manager (`getJobContext`), and an unknown or foreign job, get `[]`. Ids only, no money, no lock |
 
-- **Who may call.** `review_centre` and `financial_normalization` only (a boundary test). All three throw unless the unit's context is a live human user, CEO or PM, with no causation.
+- **Who may call.** `review_centre` and `financial_normalization` only, `findPriceVisible` the latter alone (a boundary test). All four throw unless the unit's context is a live human user, CEO or PM, with no causation.
 - **Tenant.** The company is the unit's, never an argument. Another company's worker id locks a key of this company and touches nothing of theirs.
 - **Scope.** The answer covers every job, whatever the caller's scope. The caller decides what to show: Phase 5 shows the list to the CEO only. It carries no money.
 - **Fails closed.** A submission id that is unknown, another company's or not a timesheet **throws** (a fault). An empty list must only ever mean "nothing overlaps" or "typed none of these". A named submission may be in any state.
+- **No bound and no page on `findPriceVisible`** (own). One job's timesheets are some tens of thousands at the very most, the ids stay on the server, and they go on as one array parameter. A page would make a total wrong unless every page were read. It fails closed: Phase 5 adds only what is listed, so a missing id is left out, never shown.
 - **Lock order, seen from Phase 5.** Acting user, then job `S`, then `lockWorkerTime`, then any record, request or submission row lock; never after one. One worker in a unit; if a later use needs several, in ascending worker id. For a decision, take the lock and then read the list in a new statement; a screen may read it without the lock.
 - **Voided records** are still `approved` here and are returned. Phase 5 leaves out those whose entry is voided.
 
@@ -782,11 +821,13 @@ Rejection takes the locks of steps 1 to 3, then checks as UC4-09 orders: scope; 
 
 | Port | This module | Rule |
 |---|---|---|
-| `operational.shiftEnded` | implements | In the shift end's own unit and under its locks: reads the job context; inserts header (server id, `requires_ceo` false), timesheet and pricing; writes its two audit entries and `TimesheetSubmitted`; returns the id. Operational writes `shift_ended_timesheet_created`. **It refuses nothing for a business reason**: hours are never ended without a timesheet, and never held back by one |
+| `operational.shiftEnded` | implements | In the shift end's own unit and under its locks: reads the job context; inserts header (server id, `requires_ceo` false), timesheet and pricing; writes its two audit entries and `TimesheetSubmitted`; returns the id. Operational writes `shift_ended_timesheet_created`. **With `lateAcceptance: null` it refuses nothing for a business reason**: hours are never ended without a timesheet, and never held back by one. With it set, it also approves and can refuse (§4.7, Late hours) |
 | `operational.pendingSubmissions` | implements | `countForJob(uow, jobId)` → `{ timesheet, report, expense }`, `pending_review` only. `lossesForJob(uow, jobId)` → `{ submissionId, type }[]`, the losses of §4.9 step 3, **from the same function**. Neither takes a lock |
 | `operational.jobClosure` | requires | §4.9 |
 
 Operational calls `shiftEnded` after the shift row is written: the composite key of §3.2 needs it.
+
+**Who holds what.** `shiftEnded` is bound with `uses: [platform.userAuthority, review_centre.approvalEffects]` (§4.17), from part 4.3; only the late path calls them. The module lists `userAuthority` in `requiresPorts` and, until Phase 5, `approvalEffects` in `optionalPorts`, so `find` gives nothing and approval answers `503`. The test option and Phase 5 move it to `requiresPorts`. The other two ports use none.
 
 The production `operationalModule` requires the first two and provides the third; the placeholders go. In the factory, passing a fake for a port switches that requirement off, and the third is provided only with `exposeClosurePort`, so tests without the Review Centre still start. No other module requires `jobClosure` (registry test).
 
@@ -809,7 +850,9 @@ The production `operationalModule` requires the first two and provides the third
 
 Intake holds the job `S`, so no submission can appear between 3 and 6 (invariant 29). The correction window closes by the job's state, read at every intake; nothing is subscribed or stored (invariant 30). Open issues are counted in the preview of this screen and do not block. The preview cannot show items still on a phone, and the screen says so.
 
-**Cancellation** loses the same work. Operational runs it and asks the port (§4.8): pending items refuse it, and each loss must be acknowledged, with the same code. It audits the acknowledged ids in `job_cancelled`. **Only the CEO may cancel a job that has losses**: a PM gets `403` (Phase 3, C4-29).
+**Cancellation** loses the same work. A rejected or withdrawn **report** is a loss there as at closure, because the materials and equipment it records are costs (PM's ruling under D-30, which names hours and costs). Operational runs it and asks the port (§4.8): pending items refuse it, and each loss must be acknowledged, with the same code. It audits the acknowledged ids in `job_cancelled`. **Only the CEO may cancel a job that has losses**: a PM gets `403` and may ask (D-30; Phase 3 builds the request, and approving it runs this same command, so the losses are those present then).
+
+Hours that reach the server after closing or cancelling are not in any list here: they wait for the CEO in Operational's (D-27).
 
 ### 4.10 Invariants
 
@@ -830,6 +873,7 @@ Intake holds the job `S`, so no submission can appear between 3 and 6 (invariant
 | `INV4-04` No approval without records | §4.7, one unit; no provider, no approval |
 | `INV4-05` Content is written once and does not grow | §3.10, §3.11 triggers |
 | `INV4-06` A withdrawn or rejected row has no financial record | State machine; `readApprovalForEffects` |
+| `INV4-07` A late acceptance leaves an approved timesheet with its records, or nothing | §4.7, one unit |
 
 Invariants 24 and 26: tenant scope on every query; §4.4.
 
@@ -850,6 +894,7 @@ Phase 3's order, extended: acting user `NKU` → … → job → (worker profile
 | Issue change | job `S`, issue `NKU` |
 | Upload confirmed | job `S`, submission or issue `NKU`, file `NKU` |
 | Timesheet at shift end | only Operational's locks |
+| Late acceptance (§4.7) | Operational's (job `S` before its own rows), then the worker's advisory lock, then the new submission |
 | Closure | job `NKU` |
 
 | Pair | Outcome |
@@ -979,6 +1024,29 @@ Archiving stops the person signing in and nothing else. Here:
 - The records at approval are `work_of`'s, an expense's repayment included. It is the rejection's one counting correction: a returned author gets `409 CORRECTION_EXISTS`. If it is rejected in turn, the author or a manager may correct it.
 - It needs a column `work_of`, the shift key and the self-decision check reading it, and a flag `entered_for`.
 
+### 4.17 Platform amendment: a port implementation may use ports
+
+The built platform refuses `deps.ports.get` while implementations are created (Phase 0 PS-16). A late acceptance needs the `shiftEnded` implementation to call `lockAndConfirm` and `approvalEffects`. This **amends Phase 0** (own; the PM's ruling). Job P2, before M3c.
+
+`bind(token, create, { uses?: PortToken[] })`.
+
+| Rule | |
+|---|---|
+| Order | Implementations are created targets first, as `uses` gives it. Start-up refuses a cycle, a port using itself included, and names the ports |
+| In `create(deps)` | `deps.ports.get` and `find` return, for a token in this binding's `uses`, the target's wrapped implementation itself (human check, roles, adoption, and for `userAuthority` its guard). Any other token is refused as today, and every token once `create` has returned. Each binding gets its own `deps.ports` |
+| Declared twice | A token in `uses` must also be in the module's `requiresPorts` or `optionalPorts`, else start-up refuses. `find` gives `undefined` where nothing provides it |
+| Human-only ports | A binding whose own token is not `humanOnly` may not use a `humanOnly` one: refused at start-up in **both** processes. In the worker a `humanOnly` binding may, and nothing there can call it; subscribers are refused as today |
+| Script runtime | Unchanged: it creates no implementation |
+
+**Tests of the job** (`build-registries.test.ts`, `ports.db.test.ts`): each refusal above by name (an undeclared token, a token in neither list, the `humanOnly` case in both processes, a two-port and a self cycle); a chain of three probe ports in one unit writes audit entries under each implementing module's catalogue with the actor unchanged; an error in the deepest rolls back everything, and a human refusal there poisons the unit even when caught; both process kinds start.
+
+**Phase 0 text, changed with job P2 once the owner has approved this plan** (`PHASE-0-infrastructure.md`):
+
+- PS-16, the `PortBinding` and `bind` signatures: `uses`.
+- PS-16, "Defence in depth": the worker refuses a `humanOnly` token to subscribers; a `humanOnly` implementation may hold one.
+- PS-16, "Wiring order at start-up", step 1 (the new refusals), step 2 (order and `get`; "implementations cannot depend on other ports" goes), step 3 (the worker's "never") and step 4 ("After start-up" stays true).
+- §4.9, row "Only a human approver can trigger it (R2-B2)": "The worker cannot obtain the port at all".
+
 ---
 
 ## 5. USE CASES
@@ -993,7 +1061,7 @@ Body shape errors (`400 VALIDATION_ERROR`) are raised before the unit opens, exc
 
 | ID | Use case | Who and scope | Locks after the user | Checks, in order | Writes |
 |---|---|---|---|---|---|
-| UC4-01 | Timesheet at shift end (`onShiftEnded`) | Operational's caller, a confirmed person, in Operational's unit. No route, no second `lockAndConfirm` | none of its own | **None for business reasons** (§4.8). Flags stored from the record and `getJobContext` | `submissions` (server id), `timesheet_submissions`, `timesheet_pricing` |
+| UC4-01 | Timesheet at shift end (`onShiftEnded`) | Operational's caller, a confirmed person, in Operational's unit. No route; no second `lockAndConfirm` except for a late acceptance | none of its own; late: §4.12 | **None for business reasons** (§4.8); with `lateAcceptance`, those of §4.7. Flags stored from the record and `getJobContext` | `submissions` (server id), `timesheet_submissions`, `timesheet_pricing` |
 | UC4-02 | Correct or replace a timesheet | Any of the three roles; own shift | job `S`, predecessor `NKU` | Shift is own, else `404 SHIFT_NOT_FOUND`; replay; job open; the shift has a timesheet, else `422 CORRECTION_NOT_ALLOWED`; its latest is not pending or approved, else `409 TIMESHEET_EXISTS`; the reference is the latest rejected one, or empty if none, else `422 CORRECTION_REQUIRED`; `workedSeconds` at most the greater of 2,678,400 and the shift's own (`400`) | New header and timesheet from the predecessor, with the stated time, break and notes; pricing copied (§4.5), `billable_seconds = worked_seconds` |
 | UC4-03 | Submit a report (original, correction or replacement) | Any of the three roles; own shift | job `S`, predecessor `NKU` if referenced | Shift is own, else `404 SHIFT_NOT_FOUND`; replay; job open; shift ended, else `422 SHIFT_NOT_ENDED`; no live report, else `409 REPORT_EXISTS`; the reference rule as UC4-02 (`422 CORRECTION_REQUIRED`); lines and observations within §3.5 (`400`); every line's id is known to the catalogue, in use or not, else `422 USAGE_NOT_AVAILABLE`; files (below) | Header, report, lines, observations, file rows |
 | UC4-04 | Submit an expense | Any of the three, ever assigned; with a reference, own | job `S` (both jobs, ascending, if the reference is on another), predecessor `NKU` | `wasEverAssigned`, else `404`; replay; job state (§4.5); with a reference: own expense (`404`), `rejected` (`422 CORRECTION_NOT_ALLOWED`), no counting correction (`409 CORRECTION_EXISTS`), its job open; `sourceIssueId` is an own issue of this job, else `404 ISSUE_NOT_FOUND`; `dateIncurred` not after today at UTC+14 (`400`); files | Header (`requires_ceo` per §4.3), expense, receipt row |
@@ -1076,7 +1144,7 @@ One namespace, `/api/v1/review-centre`, owned by this module (`/jobs` and `/work
 | `GET /submissions`, `/submissions/:submissionId` | Q4-04 | `type`, `status`, `jobId` |
 | `GET /issues`, `/issues/:issueId` | Q4-06 | `status`, `jobId` |
 
-`FileDecl` is `{fileId, contentType, byteSize}`, or `{fileId, copiedFromFileId}`. `amount` and `quantity` are decimal strings. A CEO or PM who was never on the job gets `404`, as anyone does.
+`FileDecl` is `{fileId, contentType, byteSize}`, or `{fileId, copiedFromFileId}`. `amount` and `quantity` are decimal strings. A CEO or PM who was never on the job gets `404`, as anyone does. This is deliberate: these are the worker's own routes, and D-25's wider sight does not reach them.
 
 ### 6.2 Management routes (`ceo`, `pm`; "CEO" marks a CEO-only route)
 
@@ -1113,7 +1181,7 @@ A `status=closed` filter on issues includes `resolved` issues past 7 days; `stat
 | `Summary` (history) | `QueueItem` without `canDecide`, plus `decidedAt, decidedBy: PersonRef\|null` |
 | Detail, not yet opened | `Summary` fields, `openRequired: true`, `canDecide: true`. Nothing else |
 | Detail, common | `Summary` fields, `openRequired: false`, `canDecide, canApprove, reviewToken, openedBy, capturedAt, offlineQueued, flags[], rejectionReason, chain[{submissionId, status, submittedAt}], chainHasHidden`. The chain leaves out entries on jobs outside the viewer's scope, and `chainHasHidden` says there are some |
-| + timesheet | `shiftId, startedAt, endedAt, breakMinutes, workedSeconds, notes, pmClosed, pmClosedBy, pmCloseReason, recordedBy, startReceivedAt, endReceivedAt, pricing{rate, rateCurrency, rateSource, rateSetBy, overrideRemovedBy, billableSeconds, grossValue, billableAdjustmentReason}` |
+| + timesheet | `shiftId, startedAt, endedAt, breakMinutes, workedSeconds, notes, pmClosed, pmClosedBy, pmCloseReason, recordedBy, startReceivedAt, endReceivedAt, pricing{rate, rateCurrency, rateSource, rateSetBy, billableSeconds, grossValue, billableAdjustmentReason}` (`pricing` is `null` for a PM who could not check this timesheet, §4.4), `heldShiftId` |
 | + report | `shiftId, shiftStartedAt, shiftEndedAt, workSummary, stockLines[{lineNo, stockItemId, name, unit, status, quantity, notes, suggestedLocation: {locationId, name}\|null}], equipmentLines[{lineNo, assetId, name, status, durationMinutes, notes}], observations[{observationNo, type, description, photos: FileRef[]}], photos: FileRef[]` |
 | + expense | `amount, currency, category, dateIncurred, description, billableToClient, sourceIssueId, assignmentRemovedAt, receipt: FileRef\|null, receiptOverrideReason` |
 | `IssueView` | `issueId, job, siteId, reporter, issueType, severity, title, description, costRequest, status, createdAt, capturedAt, offlineQueued, assignmentRemovedAt, stamps (who and when), resolutionNote, closeReason, photos: FileRef[], expenseSubmissionIds[], flags[]` |
@@ -1214,7 +1282,7 @@ Every type is registered to `review_centre` with `jobRequired: true` and written
 | `timesheet_resubmitted`; `submission_correction_created`, `submission_resubmitted` | a correction (a reference exists) | — → `rejectedSubmissionRef` | 4.3 |
 | `report_resubmitted`, `expense_resubmitted` | the same | — → `rejectedSubmissionRef`, every value of `report_submitted` or `expense_submitted`, and `previousJobId` when the correction moves to another job | 4.3 |
 | `submission_withdrawn` | UC4-06 | status | 4.3 |
-| `timesheet_approved`, `report_approved`, `expense_approved` | UC4-08; destination the first record made | status; amounts, rate, billable seconds, gross value (by type), a report's `stockLocations` overrides, the flags computed now, ids of arrived files; records made in metadata | 4.3 |
+| `timesheet_approved`, `report_approved`, `expense_approved` | UC4-08; destination the first record made | status; amounts, rate, billable seconds, gross value (by type), a report's `stockLocations` overrides, the flags computed now, ids of arrived files; records made in metadata; for late hours also `heldShiftId`, `acceptedAt`, `acceptedOwnEntry` | 4.3 |
 | `submission_approved` | approval of a correction | status | 4.3 |
 | `timesheet_billable_hours_adjusted` | billable lowered | billable seconds and gross value, both ways; **reason** | 4.3 |
 | `timesheet_overlap_confirmed` (own; a new type) | approval naming overlaps (§4.7) | — → the confirmed ids and `confirmedOwnEntry` | 4.3 |
@@ -1304,8 +1372,8 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-39 | P2 opens, approves, rejects, reads J1's items; **L**: change J1's manager from P1 to P2 during P1's approval (Gate 2) | `404`; refused after the change |
 | G4-40 | W1 made CEO, then PM, decides their own item; owner `UPDATE` of `decided_by` = submitter (`INV4-01`) | `403 OWN_SUBMISSION`; `_self_decision_check` |
 | G4-41 | P1 approves a CEO-only expense; rejects it | `403 CEO_REQUIRED` |
-| G4-42 | A separate timesheet for each step. P1 opens, approves and rejects one that P1 hand-entered, closed, priced by override, or whose override P1 removed; C1 approves such a one; a new manager P2 with no part approves another; P1, still managing J1, approves a correction of a hand-entered one and of an override-removed one | `403 SEPARATION_OF_DUTIES` each, the row not opened and the worker still able to withdraw; succeeds; succeeds; refused both |
-| G4-43 | C1 sets W1's base rate, is then made PM and manages J1; W1's shift on J1 is priced at that rate | C1, now a PM, approves |
+| G4-42 | A separate timesheet for each step. P1 opens, approves and rejects one that P1 hand-entered or closed; C1 approves such a one; a new manager P2 with no part approves another; P1, still managing J1, approves a correction of a hand-entered one | `403 SEPARATION_OF_DUTIES` each, the row not opened and the worker still able to withdraw; succeeds; succeeds; refused |
+| G4-43 | C1 sets W1's base rate and a job rate, is then made PM and manages J1; C2 sets rates and P1 reviews; W1's shifts are priced at them | C1, now a PM, and P1 approve: who set a rate bars nobody |
 | G4-44 | Approve twice; twice at once; with other inputs the second time; a PM barred by rule 5 repeats an approval C1 gave (Gate 3) | One fake call; `200`, the stored row |
 | G4-45 | Approve against reject; withdraw against open; withdraw against reject; both orders | One wins; `409 ALREADY_DECIDED` or `REVIEW_STARTED`; open after withdrawal writes nothing |
 | G4-46 | Reject with no reason, 9 characters, spaces (Inv 9) | `400`; `_reason_check` |
@@ -1321,14 +1389,14 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-56 | Withdraw a timesheet, then replace it; withdraw then resubmit a report | Accepted from the same shift; one live row |
 | G4-57 | A removed, or promoted, worker corrects their rejection; a promoted worker sends a queued cost and issue, then resends them | Accepted; `200` |
 | G4-58 | Worker responses, errors and event payloads of every submitter route, swept for the rate and value markers and for `decided`, `openedBy`, `flags` (Gate: worker invisibility) | None |
-| G4-59 | Source scan: who imports the pricing repository; what the advisory folder imports; who exports or imports a write to `status` | Only §4.4's five, and the authority check selects no money column; no writing repository |
+| G4-59 | Source scan: who imports the pricing repository; what the advisory folder imports; who exports or imports a write to `status` | Only §4.4's four; the authority check does not import it; no writing repository |
 | G4-60 | Page Q4-01 to 06 with `limit=1`, equal timestamps to the microsecond; P2 pages with P1's cursor | Each row once, in §3.12's order; only P2's rows; no name in a cursor |
 | G4-61 | Each new submission, decision and issue change: read audit and events (Audit Doctrine) | Exactly §8 and §7; one event per act; no free text but the named reasons |
 | G4-62 | Send `status`, `decidedBy`, `approvedBy`, `requiresCeo`, `rate` in any body | `400` |
 | G4-73 | Read for review a 30 s shift, overlapping shifts and a report with a declared photo not arrived; approve after a later rate change | `under_one_minute`, `overlap`, `files_missing`; P1 sees of P2's job only `jobId`, times, status and manager, and no `submissionId`; the fake gets the frozen rate |
 | G4-74 | Confirm an upload after a decision or withdrawal; **L**: decide between the copy and the lock | `422 UPLOAD_CLOSED`; the copy deleted |
 | G4-75 | **L**: between the review read and the approval, a file arrives; an overlapping shift ends; the other timesheet is approved; another expense of W1 with the same date arrives. Approve with: the earlier token; none; a made-up one; the token of another item with no files or flags, and of another viewer; then a fresh one, without and then with `confirmedOverlaps`. Then approve one of two same-day expenses and use the other's earlier token | `409 CONTENT_CHANGED`; `400`; `409`; `409`, S each time; `409 OVERLAP_NOT_CONFIRMED`, then approved; approved |
-| G4-77 | P1 removes W1's assignment that carried P1's override; W1 is assigned again with none; P1 opens, approves and rejects the later timesheet | `403 SEPARATION_OF_DUTIES` |
+| G4-77 | The CEO's job rate for W1 on J1; P1 removes W1 and assigns them again; P1 opens and approves the later timesheet | Priced at the job rate; approved |
 | G4-78 | A £600 expense rejected, then £400 sent afresh the same day; another day; withdrawn instead of rejected; with a counting correction | `same_day_expenses` with status and `requiresCeo`; `uncorrected_ceo_expense`; the same; gone |
 | G4-79 | The fake answers `[]`, for a timesheet, an expense, a billable expense with only an `expense_entry`, a report with two lines and one record; a report with no lines (both `applied` lists empty) | `500`, everything rolled back, four times; approved |
 | G4-80 | As app: insert a line, observation, detail or file row for a pending row made in an earlier unit, and for a decided one; lower pricing twice; a `rejected` header without a reason row and the reverse; set `decided_xact` or `created_xact` | Refused each, at the latest at commit (`INV4-05`, Inv 9, 10) |
@@ -1356,11 +1424,20 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-102 | **Warning:** 50 items on one job, then the 51st; shift ends and PM hand entries among them; 101 on one job spread over 7 days, rows seeded as owner with chosen times; read after 7 days | No warning, then a warning; shift ends never refused; the weekly one shows; then gone; no row or audit entry is written for any |
 | G4-103 | **Shift-only floods:** 31 timesheets of one worker over several jobs; a PM hand-enters 101 across several workers; exactly 30 and 100 in a fresh window; then slow ones, never over a daily figure: 61 of one worker and 201 by one PM within 7 days, seeded as owner | A warning naming who entered them; a warning with `handEntries` for the PM; nothing refused; at 30 and 100, none; both 7-day warnings |
 | G4-104 | **`lockWorkerTime`:** hold it in a test unit, then approve a timesheet of that worker and **require it to be seen waiting**; approve another worker's; company B locks the same worker id; call as worker, system, subscriber and script; scan who imports it | Waits, then proceeds; the others do not wait; refused; only the two modules |
-| G4-105 | **`findApprovedOverlaps`:** approved, pending, rejected and withdrawn neighbours; times that intersect, only touch, are identical and zero length; another job, another worker; an unknown id, another company's, a report's; the same contexts; scan importers ; **`findEnteredByActor`:** one timesheet for each of the four facts and one with none, asked by each actor; the same bad ids and contexts | Exactly the approved intersecting others, in order; a fault for the three ids; refused; only the two modules. `findEnteredByActor`: exactly the actor's own |
+| G4-105 | **`findApprovedOverlaps`:** approved, pending, rejected and withdrawn neighbours; times that intersect, only touch, are identical and zero length; another job, another worker; an unknown id, another company's, a report's; the same contexts; scan importers ; **`findEnteredByActor`:** one timesheet for each of the two facts and one with none, asked by each actor; the same bad ids and contexts | Exactly the approved intersecting others, in order; a fault for the three ids; refused; only the two modules. `findEnteredByActor`: exactly the actor's own |
 | G4-106 | A job with an archived worker's rejected report and expense; the queue and detail; others finish the job and the CEO closes it | `archived: true` on the author; closed, both losses named in `acknowledgedLosses`; the rows stay rejected |
 | G4-107 | **Weekly limits:** default values; the owner seeds rows 2 to 6 days old, under the daily figure and at the weekly one, for items, items on a job, files and bytes; send one more of each | `429` naming the `*_week` code; `Retry-After` until the oldest leave 7 days |
 | G4-108 | W2 sends a cost; W1's rejected one with the same date and amount is corrected; other amount, other job, rejected twin | `same_cost_other_sender` on both sides, in the token; none for the other three |
 | G4-109 | **[OQ4-33, only if yes]** PM enters an archived worker's rejected report and expense again; approves their own; the person in `work_of`, returned as PM, tries to approve; the CEO approves; the returned worker corrects the original | `403` for the enterer and for `work_of`; approved, records in the worker's name, no loss at closure; `409 CORRECTION_EXISTS` |
+| G4-110 | **Late hours:** held hours on a `closed` and on a `cancelled` job, accepted through the port in a test unit that also writes a row of its own; typed by C1 and accepted by C1; typed by C2; W1 at the item limit; fake effects port | Approved by the acceptor, `opened_at` empty, `late_hours`; both pending entries, `timesheet_approved` with `heldShiftId`, `acceptedAt`, `acceptedOwnEntry` `true` then `false`; `TimesheetSubmitted` then `TimesheetApproved`; the job unchanged; not in the queue; no limit |
+| G4-111 | As G4-110, refused: a PM's unit; `acceptedBy` another CEO; an `active` job; the CEO's own hours; no provider; the port throws; answers short; `lateAcceptance: null` on the closed job | `403`; `500`; `500`; `403 OWN_SUBMISSION`; `503`; rethrown; `500`; `500`. Each leaves no timesheet, record, audit or event, and the test unit's own row is gone |
+| G4-112 | A late acceptance overlapping an approved timesheet: without names, with a wrong one, with the right one. **Race:** hold an ordinary approval of an overlapping one before commit, accept, **require it to be seen waiting**, release | `409 OVERLAP_NOT_CONFIRMED` naming it, nothing left; `400`; approved, `timesheet_overlap_confirmed`. The acceptance waits, then `409 OVERLAP_NOT_CONFIRMED` |
+| G4-113 | After an acceptance: correct the timesheet; a report for the shift; an expense on the job; approve again; close-preview and `lossesForJob` | `422 JOB_NOT_OPEN` three times; `200`, the stored row; not a loss |
+| G4-114 | P1 reads a late timesheet and an ordinary one on J1: detail, history, open, repeated approve; C1 reads both; P2 reads; J1 then given to P2 | Late: `pricing: null` for P1 and for P2 as new manager, all of it for C1; ordinary: rate shown; `404` for the other PM |
+| G4-115 | P1 hand-enters a one-minute shift and an older one for W1, and closes W1's open shift; W1 corrects a rejected one of them; P1 reads each: detail, history, `open` and `reject` on decided rows, a repeated `approve`, the overlap details of another; CEO approves; J1 then given to P2 | `pricing: null` for P1 everywhere, the correction included, and no rate or value in any answer or refusal; C1 and P2 see it |
+| G4-116 | **The real chain:** the real tenant, identity, Operational and Review Centre modules and a fake effects provider bound by a test module; a CEO posts Operational's accept for a held record on a closed job; then with the fake throwing; then the production wiring with no provider; the worker registry build | `timesheet_approved` under `review_centre`, the fake's audit under its module, one actor; record `accepted`. Throwing: record still `held`, no shift, timesheet or entry. No provider: `503 APPROVAL_UNAVAILABLE`, the same. The worker starts |
+| G4-117 | Approve a pending item on a job the owner has set `closed`, and one set `cancelled` | `422 JOB_NOT_OPEN`; nothing written |
+| G4-118 | **`findPriceVisible`:** on J1, timesheets P1 typed, P1 closed, accepted late, P1's own from a time as a worker, and ordinary ones, one of them pending; ask as P1, C1, P2; J1 then given to P2; another company's and an unknown job; a worker, system and subscriber context; scan importers | P1: the ordinary ones; C1: all; P2 before: `[]`, after: all but late ones; `[]`; refused; Financial Normalization only. P1's detail shows a price for exactly the listed ids |
 
 ### 9.6 Closure and advisory (part 4.4)
 
@@ -1375,7 +1452,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-69 | Cancel a job (`scheduled`, `active`) with a pending expense; then with a rejected expense, a withdrawn expense and, on the `active` one, a withdrawn timesheet and report with no live row: without, with part, with all of `acknowledgedLosses` | `422 PENDING_SUBMISSIONS`; `409 UNRESOLVED_LOSSES` naming each, for the CEO; `403` for a PM on a job with losses, named or not; cancelled by the CEO |
 | G4-70 | A second module requiring `operational.jobClosure`; production registry: list providers and requirers | Only the Review Centre requires it; no placeholder |
 | G4-71 | Call every advisory route as worker; as PM; compare rows before and after | `403`; own jobs; nothing changed; no amount; no approve or reject word in `checks` |
-| G4-72 | A seeded stress run of intake, review, confirm, issue and closure commands | No `40P01`; invariants of §4.10 hold at the end |
+| G4-72 | A seeded stress run of intake, review, confirm, issue, closure and late-acceptance commands | No `40P01`; invariants of §4.10 hold at the end |
 
 ### 9.7 Mutations that must turn a test red
 
@@ -1393,7 +1470,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | Subscribe to `UserDeactivated` | G4-92 |
 | Accept `applied` unchecked; repeat it on a replay or into the audit entry | G4-86; G4-85 |
 | Make `readApprovalForEffects` ignore `decided_xact` | G4-37 |
-| Drop rule 3, rule 5 on open or reject, or the source test on `rate_set_by` | G4-40, 42, 43, 77 |
+| Drop rule 3, or rule 5 on open or reject; bar a PM for a rate | G4-40, 42; G4-43, 77 |
 | Read the job's manager before the lock | G4-39 |
 | Add a length or minute rule at shift end | G4-12 |
 | Resolve the rate again on correction | G4-54 |
@@ -1411,6 +1488,13 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | Leave the usage facts out of the review token | G4-83 |
 | Drop `stockLocations` before the port call; let any `AppError` from the port through | G4-84 |
 | Put `lossesForJob` on a second query that omits withdrawn expenses | G4-69 |
+| Keep the timesheet when the late approval fails; skip the CEO or `acceptedBy` check | G4-111 |
+| Skip the overlap confirmation for a late acceptance | G4-112 |
+| Show a PM the price of a late timesheet | G4-114 |
+| Show a PM the price of a timesheet rule 5 bars, in any one answer | G4-115 |
+| Give `findPriceVisible` its own copy of the rule, or drop one case | G4-118 |
+| Drop `uses` from the `shiftEnded` binding, or a port from it | G4-116 |
+| Refuse approval on `closed` only | G4-117 |
 
 ### 9.8 Coverage
 
@@ -1426,6 +1510,8 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | What a report approval shows | 85, 86 |
 | D-22 limits | 93–100, 102, 103, 107 |
 | D-23 | 87, 88, 90–92, 101, 106, 108, 109 |
+| D-26, D-27 | 42, 43, 77, 110–116 |
+| D-30 | 69 |
 | Leavers (D-19) | 87–89 |
 | Lock pairs of §4.12 | 45 (the first three); 14, 23; 52; 64; 65; 39; 69; 74; 72 |
 | Audit, events | 61 |
@@ -1437,7 +1523,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | 4.0 | 01–04 | — |
 | 4.1 | 05–17, 80 | 05–10, 80 |
 | 4.2 | 18–34, 76, 93–95, 98, 100, 107 | 23, 30, 33 |
-| 4.3 | 35–62, 73–75, 77–79, 81–92, 96, 97, 99, 101–105, 108 | 58, 59 (the advisory half lands in 4.4), 60, 61, 90, 91 (closure and priorities land in 4.4) |
+| 4.3 | 35–62, 73–75, 77–79, 81–92, 96, 97, 99, 101–105, 108, 110–118 | 58, 59 (the advisory half lands in 4.4), 60, 61, 90, 91 (closure and priorities land in 4.4) |
 | 4.4 | 63–72, 106, 109 | — |
 
 "Grow later" rows are extended as tables, routes and types arrive; only the last part asserts final lists. In a row, a half that needs a later command (approval, a management route) lands with that part. A `closed` or `cancelled` job before part 4.4 is seeded as the owner.
@@ -1477,17 +1563,21 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | Job | Agent | Branch `agent/<agent>/…` | Files it may change |
 |---|---|---|---|
 | P | `backend-platform-engineer` | `phase-4-platform` | `server/platform/**`, `drizzle.config.ts`, `.gitignore` |
+| P2 | `backend-platform-engineer` | `phase-4-ports` | `server/platform/registry/**`, `server/platform/index.test.ts` |
 | T0 | `backend-test-engineer` | `phase-4-gate-prep` | Phase 3 tests under `server/tests/**` |
 | G0 to G4 | `backend-test-engineer` | `phase-4-gate-40` … `-44` | `server/tests/**` |
 | M1 to M4 | `backend-module-engineer` | `phase-4-review-41` … `-44` | `server/modules/review_centre/**`, its migrations; M1 also `server/modules/operational/**` and one line in `server/modules/registry.ts`; M4 also `operational/index.ts` |
 
 **Job P** adds the `FileStorage` interface, the local and refusing adapters, the `/files-local` route, `deps.fileStorage`, the `fileStorage` option of `createApiApp`, upload URLs bound to the declared size, `.data/` in `.gitignore`, `review` in `schemaFilter`, and the adapter's unit tests.
 
+**Job P2** is the amendment of §4.17 with its tests. It changes no module.
+
 ### 11.2 What earlier tests pin
 
 | Test or list | Pins | Who changes it, when |
 |---|---|---|
 | `server/platform/registry/build-registries.test.ts` (about line 126) | The keys of `ModuleDeps` | P: add `fileStorage` |
+| G0-41(f) and (p): a `create` calling `ports.get`; the worker and a `humanOnly` token | The old refusals | Both stay green: an undeclared token and a subscriber are still refused. P2 confirms; it may not change `server/tests/**`. `build-registries.test.ts` (about lines 377 and 618) pins the message "implementations cannot depend on other ports": keep it for an undeclared token |
 | `server/platform/index.test.ts` | The platform's exports, types included | P: the `FileStorage` types |
 | `server/platform/db/migrate.db.test.ts` | Every schema is declared in `drizzle.config.ts` | P declares `review` before M1's first migration |
 | Phase 3 gate harness and G3-95 | Apps built with `operationalModule` or one fake; the production module provides `identity.archivedWork` and no other port | **T0, before M1:** every Phase 3 app passes both fakes; G3-95 asserts only the factory with fakes; any row that expects the placeholder's behaviour passes a fake that behaves so. Green before and after |
@@ -1508,8 +1598,8 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | 0 | P1 `platform: file storage and the review schema` | Job P | A declared, empty schema is allowed |
 | | T0 | §11.2 | Fakes work before and after |
 | **4.1** | M1a `review: domain and approval policy` | §4.1 to 4.3 as pure code, unit tests | New folder |
-| | M1b `review: header, timesheet and pricing tables` | T4-1 to 3, rejections, grants, triggers, company keys | Not registered |
-| | M1c `review: timesheets from shift end` | UC4-01, `shiftEnded`, `pendingSubmissions` (both methods); catalogue types of 4.1; registry line; Operational requires both, placeholders removed | **The one atomic wiring commit** |
+| | M1b `review: header, timesheet and pricing tables` | T4-1 to 3 (with `held_shift_id`), rejections, grants, triggers, company keys | Not registered |
+| | M1c `review: timesheets from shift end` | UC4-01 (a call with `lateAcceptance` answers `503 APPROVAL_UNAVAILABLE` until M3c, as Phase 3's placeholder does, so nothing changes for an acceptance), `shiftEnded`, `pendingSubmissions` (both methods); catalogue types of 4.1; registry line; Operational requires both, placeholders removed | **The one atomic wiring commit** |
 | | G0, G1 | §9.9, parts 4.0, 4.1 | G0 after P1; G1 after M1c |
 | **4.2** | M2a `review: report, expense, issue and file tables` | T4-4 to 8, 10, 11, 12 | |
 | | M2b `review: intake and files` | UC4-03 to 05, 14, 15; Q4-04, Q4-06, Q4-07 (submitter route); `usageCatalogue`, its default and the resolve calls; submission limits and their notices (§4.15) | |
@@ -1517,13 +1607,14 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | | G2 | Part 4.2 | |
 | **4.3** | M3a `review: queue, open, reject, withdraw` | UC4-06, 07, 09, Q4-01 to 03, Q4-07 (management route); account filters, `limitNotices` and the warning queries; `submittersInReview`, `describeUsage`, `suggestStockLocations`, usage flags and report detail fields | |
 | | M3b `review: corrections` | UC4-02; references in UC4-03, 04; the limits of §4.15 on UC4-02 | |
-| | M3c `review: approval and the effects port` | UC4-08, the port token, `readApprovalForEffects`, `requireApprovalEffects`, the overlap lock and confirmation, `lockWorkerTime`, `findApprovedOverlaps`, `findEnteredByActor`, `stockLocations`, `ApprovalRefused`, `applied` and its check, with a fake; Phase 5 returns the real values from what it froze | The port is not required in production |
+| | P2 `platform: port implementations may use ports` | Job P2 (§4.17) | Nothing declares `uses` yet |
+| | M3c `review: approval and the effects port` | UC4-08, the late-hours path of §4.7 (with `uses` on `shiftEnded` and `approvalEffects` in `optionalPorts`), the port token, `readApprovalForEffects`, `requireApprovalEffects`, the overlap lock and confirmation, `lockWorkerTime`, `findApprovedOverlaps`, `findEnteredByActor`, `findPriceVisible`, `stockLocations`, `ApprovalRefused`, `applied` and its check, with a fake; Phase 5 returns the real values from what it froze | The port is not required in production |
 | | G3 | Part 4.3 | |
 | **4.4** | M4a `review: financial closure` | UC4-16, Q4-08; requires `jobClosure`; `operationalModule` provides it (`exposeClosurePort: true`) | Atomic. Factories with fakes keep the option off |
 | | M4b `review: advisory read models` | Q4-09, 10 | |
 | | G4 | Part 4.4; the final column, route, type and port lists | |
 
-**Merge order:** P1 → T0 → M1 → G0, G1 → M2 → G2 → M3 → G3 → M4 → G4 → phase gate and reviews. Each is merged before the next, except that a gate job may be written while the next module job runs. Nothing is pushed or merged without the PM.
+**Merge order:** P1 → T0 → M1 → G0, G1 → M2 → G2 → M3 (P2 before M3c) → G3 → M4 → G4 → phase gate and reviews. Each is merged before the next, except that a gate job may be written while the next module job runs. Nothing is pushed or merged without the PM.
 
 **Not for real work before Phase 5:** approvals answer `503`, and a job with a pending submission cannot close (§1.4).
 
@@ -1531,26 +1622,27 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 
 ## 12. OPEN QUESTIONS
 
-"Owner" is a business choice. "PM" is technical. **The PM has ruled on the PM questions** (December 25, 2026). Open: eight questions of this phase for the owner. The plain-words table adds one that Phase 3 asks (OQ3-35).
+"Owner" is a business choice. "PM" is technical. **The PM has ruled on the PM questions** (December 25, 2026). Open: nine questions of this phase for the owner.
 
 ### For the owner
 
 | ID | Question | Recommendation (in the text) | Other answer, and what changes |
 |---|---|---|---|
-| OQ4-01 | A PM can type in a shift, close one, or set a special rate. May the same PM then decide on that timesheet? | No: they cannot open, approve or reject it; the CEO does. The CEO may decide anything but their own (§4.3 rule 5, C4-20) | Allow and flag only: rule 5 goes. Or bar the CEO too: rule 5 loses the CEO's exemption |
+| OQ4-01 | A PM can type in a shift or close one. May the same PM then decide on that timesheet? | No: they cannot open, approve or reject it; the CEO does. The CEO may decide anything but their own (§4.3 rule 5, C4-20) | Allow and flag only: rule 5 goes. Or bar the CEO too: rule 5 loses the CEO's exemption. If a manager may decide on hours they typed, the hidden price of §4.4 and Phase 3 §1.5 change with it |
 | OQ4-06 | A worker is taken off a job while it is open. May they still send a cost or a problem? (C4-09) | Yes. The reviewer sees the flag, the time on the phone and the time of removal | Refuse unless assigned when captured: `wasAssigned` returns and a wrong phone clock can lose a real cost |
-| OQ4-07 | Closing or cancelling a job ends the chance to correct rejected hours and costs, and to replace a withdrawn timesheet, report or expense | Show the list first; the person confirms | Block until corrected, or no warning |
+| OQ4-07 | Closing a job ends the chance to correct rejected hours and costs, and to replace a withdrawn timesheet, report or expense (cancellation is settled by D-30) | Show the list first; the person confirms | Block until corrected, or no warning |
 | OQ4-09 | A worker corrects a rejected timesheet. May they claim more time, or a shorter break, than the shift recorded? (C4-06) | Yes, flagged; the reviewer decides | Cap at the shift: `400` above it, and a wrong end time can never be put right |
 | OQ4-11 | Expenses in other currencies (C4-08) | Accept; CEO only. Phase 5 must say how they add up | Refuse all but GBP: `_currency_check` narrows |
 | OQ4-17 | Photos can hold the place where they were taken. Keep it? Who sees files? | Keep the file as sent; only the sender, the job's PM and the CEO see it | Strip on upload: needs an image library |
 | OQ4-32 | A thief can use up a worker's limit, and the worker then waits up to a week. May the CEO lift it? (§4.15) | No in this version: there is no override | An audited CEO command that lets one account start a new window |
 | OQ4-33 | An archived person's rejected report or expense can be corrected by nobody else. May the job's PM or the CEO enter it again? (§4.16) | **Yes**, in their own name, naming whose work it was, approved by another | No: it is lost unless the person is reactivated; the loss is acknowledged at closure |
+| OQ4-34 | A cost that reaches the server after its job is closed or cancelled is refused. Should it wait for the CEO, as late hours do (D-27)? | **Yes, costs only:** it is money the worker may be owed, and there is no other way to record it. Reports and problems stay refused. Not built until answered; the phone keeps the item | No: it cannot be recorded; the worker speaks to their manager |
 
 ### Decided by the PM
 
 | ID | Question | Decided | Reason |
 |---|---|---|---|
-| OQ4-02 | Does a PM see rate and value on timesheets? | Follows OQ3-03 | Already with the owner there |
+| OQ4-02 | Does a PM see rate and value on timesheets? | **Decided by the owner (D-26):** only on timesheets they check: not ones they typed or closed, late ones, or their own (§4.4) | — |
 | OQ4-03 | Are issues in the queue? (C4-01) | No | ISSUE_DOMAIN is explicit |
 | OQ4-04 | Who closes a resolved issue after 7 days? (C4-02) | Nobody writes it; it reads as closed | "Automation may not close" |
 | OQ4-05 | A cost or problem before the first shift? (C4-04) | Yes, on a `scheduled` job | JOB and EXPENSE together |
@@ -1568,8 +1660,8 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | OQ4-23 | Module `review_centre`, schema `review` (C4-18) | Yes | — |
 | OQ4-24 | CEO taking over an issue (C4-15) | No reassignment | — |
 | OQ4-25 | `FileStorage` needs delete and a read for checking | Added | — |
-| OQ4-26 | What this phase needs from Phase 3 (§1.5) | Phase 3 v0.6 gives it all | — |
-| OQ4-27 | Where does the removal time come from? | `getLastRemoval` | In Phase 3 v0.6 |
+| OQ4-26 | What this phase needs from Phase 3 (§1.5) | Phase 3 v1.0 gives it all | — |
+| OQ4-27 | Where does the removal time come from? | `getLastRemoval` | In Phase 3 v1.0 |
 | OQ4-28 | A file arriving after its submission | No audit entry; the approval entry lists the files | — |
 | OQ4-29 | How does the module get `FileStorage`? | `deps.fileStorage` | — |
 | OQ4-30 | Closure audits the acknowledged losses | `close` takes them | Phase 3 has it |
@@ -1579,15 +1671,15 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 
 | Question | What we recommend, and why | The other choice, and what it means |
 |---|---|---|
-| **1.** A project manager typed in a worker's hours (or ended the shift for them, or set a special pay rate). May that same manager decide on the hours? (OQ4-01) | **No. They can neither approve nor reject them; you do.** Otherwise one person can create hours, price them and put them into payroll with nobody else looking. You can decide anything except your own work. The cost: more lands on your desk, every time for jobs where the manager set a special rate. This also applies if the manager removed a special rate, including by taking the worker off the job. While you are away, these hours wait. | Let the manager decide, with a warning on screen: quicker, but no second pair of eyes |
+| **1.** A project manager typed in a worker's hours, or ended the shift for them. May that same manager decide on the hours? (OQ4-01) | **No. They can neither approve nor reject them, or see the pay on them; you do.** Otherwise one person can create hours and put them into payroll with nobody else looking. You can decide anything except your own work. The cost: more lands on your desk, and these hours wait while you are away. | Let the manager decide, with a warning on screen: quicker, but no second pair of eyes. They would then also see the pay on those hours |
 | **2.** You take a worker off a job that is still running. Their phone then sends a cost or a problem from that job. Accept it? (OQ4-06) | **Yes.** It is shown with a warning and the time they were removed, and you or the manager decide. Phone clocks are often wrong, so we do not guess from them. Anyone who was ever on the job can go on sending costs until it closes. | Refuse it: the worker may be out of pocket for money really spent |
-| **3.** When you close or cancel a job, hours or costs that were rejected or withdrawn and never sent again are lost for good. What should happen? (OQ4-07) | **Show you the list first and you confirm,** so nothing is lost without your knowing, and one silent worker cannot hold the job open. | Block until they are sent again (one silent worker holds the job open), or close without warning |
+| **3.** When you close a job, hours or costs that were rejected or withdrawn and never sent again are lost for good. What should happen? (OQ4-07) | **Show you the list first and you confirm,** so nothing is lost without your knowing, and one silent worker cannot hold the job open. | Block until they are sent again (one silent worker holds the job open), or close without warning |
 | **4.** A worker pays for something in another currency. (OQ4-11) | **Accept it; only you can approve it.** How it adds into totals is decided when the money records are built. Your £500 limit is in pounds, so another currency cannot be tested against it. | Refuse anything but pounds until currency conversion exists |
 | **5.** Photos from a phone can carry the place they were taken. (OQ4-17) | **Keep the photo as sent; it is evidence.** Only the sender, the job's manager and you can see it, so you and the manager can see where a photo was taken, which may be someone's home. | Remove that data on upload: more work to build, and the proof of place is lost |
 | **6.** A worker fixes rejected hours. May they claim more time, or a shorter break, than the clock recorded? (OQ4-09) | **Yes, with a warning to whoever checks it.** A forgotten or wrong clock-out has to be put right somehow. If the person checking misses the warning, the worker is overpaid. | Never more than the clock recorded: a wrong time can then not be fixed |
-| **7.** A job has rejected or withdrawn hours or costs. Who may cancel it? (OQ3-35, asked with Phase 3) | **Only you,** so that a manager cannot reject a cost and then make it vanish | Managers may cancel after confirming the losses |
-| **8.** If someone gets into a worker's account, limits stop a flood. The real worker may then have to wait up to a week. Should you be able to lift the limit? This covers clocking in too: a thief can use up the 100 shifts a week. (OQ4-32) | **Not yet.** An ordinary week fits; a very busy week sent all at once may have some items wait a day. A manager can type in a blocked worker's hours. A lift is one more thing a thief with your account could use | You can lift it for one person, and it is recorded |
-| **9.** A worker's rejected report or cost is waiting when you archive them. May the job's manager, or you, enter it again for them? (OQ4-33) | **Yes, in your own name, saying whose work it was, and somebody else approves it.** Otherwise the cost or the materials are never recorded | No: it is lost unless you bring the person back |
+| **7.** If someone gets into a worker's account, limits stop a flood. The real worker may then have to wait up to a week. Should you be able to lift the limit? This covers clocking in too: a thief can use up the 100 shifts a week. (OQ4-32) | **Not yet.** An ordinary week fits; a very busy week sent all at once may have some items wait a day. A manager can type in a blocked worker's hours. A lift is one more thing a thief with your account could use | You can lift it for one person, and it is recorded |
+| **8.** A worker's rejected report or cost is waiting when you archive them. May the job's manager, or you, enter it again for them? (OQ4-33) | **Yes, in your own name, saying whose work it was, and somebody else approves it.** Otherwise the cost or the materials are never recorded | No: it is lost unless you bring the person back |
+| **9.** A worker's cost arrives after the job is closed, because the phone had no signal. Late hours now wait for you. Should a late cost wait too? (OQ4-34) | **Yes, costs only.** The worker may be out of pocket. You accept or decline each, with the receipt. It is more to build, and a billable one can add an invoice line to a closed job | No: it is refused and cannot be recorded |
 
 Notes for you; nothing to decide:
 
@@ -1600,6 +1692,5 @@ Notes for you; nothing to decide:
 - Managers open and approve each item one at a time. There is no "approve all".
 - Once a checker opens an item, the worker cannot take it back.
 - Photos still uploading when an item is decided are lost.
-- Items still on a phone when a job closes are lost (a cost, a report, a problem, even a whole shift), and so is a first-time cost on the phone of a leaver who is not reactivated. No list can show them.
+- Items still on a phone when a job closes are lost (a cost, a report, a problem; hours are not, they wait for you), and so is a first-time cost on the phone of a leaver who is not reactivated. No list can show them.
 - The limits count corrections too. Your documents allow any number of corrections while a job is open; a correction can now be made to wait, and if the job closes first it is lost.
-- Who may see a worker's pay rate is asked with the Phase 3 questions (OQ3-03); this document follows that answer.
