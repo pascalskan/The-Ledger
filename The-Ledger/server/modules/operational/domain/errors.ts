@@ -9,10 +9,64 @@ export type InvalidValueRule =
   | "format"
   | "out_of_range";
 
+/**
+ * Every field a domain value may be refused for. The API maps each one (`api/errors.ts` does not
+ * compile without), so a refused value is never answered as a fault of ours.
+ */
+export type FieldName =
+  | "accessNotes"
+  | "acknowledgedLosses"
+  | "amount"
+  | "address.city"
+  | "address.country"
+  | "address.postcode"
+  | "address.street"
+  | "assignedPmId"
+  | "assignmentId"
+  | "billingAddress"
+  | "breakMinutes"
+  | "classification"
+  | "clientId"
+  | "closureNotes"
+  | "contactId"
+  | "cursor"
+  | "description"
+  | "deviceId"
+  | "email"
+  | "from"
+  | "jobId"
+  | "kind"
+  | "latitude"
+  | "longitude"
+  | "name"
+  | "normalRateId"
+  | "note"
+  | "notes"
+  | "overrideConflicts"
+  | "paymentTermsDays"
+  | "phone"
+  | "profileLabel"
+  | "rate"
+  | "reason"
+  | "requestId"
+  | "role"
+  | "scheduledDate"
+  | "scheduledEndDate"
+  | "shiftId"
+  | "siteId"
+  | "siteType"
+  | "specialRateRowId"
+  | "startedAt"
+  | "status"
+  | "title"
+  | "to"
+  | "userId"
+  | "workerId";
+
 export class InvalidValueError extends Error {
   override readonly name = "InvalidValueError";
   constructor(
-    readonly field: string,
+    readonly field: FieldName,
     readonly rule: InvalidValueRule,
     message: string,
   ) {
