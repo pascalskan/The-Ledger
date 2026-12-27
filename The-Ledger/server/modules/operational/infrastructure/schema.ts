@@ -1,6 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import {
   bigint,
+  boolean,
   check,
   date,
   doublePrecision,
@@ -583,5 +584,173 @@ export const cancellationRequests = operationalSchema.table(
     index("cancellation_requests_pending_queue_idx")
       .on(table.companyId, table.requestedAt, table.requestId)
       .where(sql`status = 'pending'`),
+  ],
+);
+
+// The rules a shift and a held record share (§3.8, §3.13). A check on a null value passes.
+const breakRule = sql`break_minutes >= 0 AND (ended_at IS NULL OR ended_at <= started_at OR break_minutes < extract(epoch FROM ended_at - started_at) / 60)`;
+const shiftNotesRule = textRule(sql`notes`, sql`2000`, forbiddenInLines);
+const deviceIdRule = textRule(sql`device_id`, sql`100`);
+
+/** T3-16. One row for each shift id ever stored, whether it names a shift or a held record. */
+export const shiftKeys = operationalSchema.table(
+  "shift_keys",
+  { companyId: companyId(), shiftId: uuid("shift_id").notNull() },
+  (table) => [primaryKey({ name: "shift_keys_pkey", columns: [table.companyId, table.shiftId] })],
+);
+
+/** T3-10. The worker has no key of its own: the one to the assignment covers it (§3.1). */
+export const shifts = operationalSchema.table(
+  "shifts",
+  {
+    shiftId: uuid("shift_id").notNull(),
+    companyId: companyId(),
+    assignmentId: uuid("assignment_id").notNull(),
+    jobId: uuid("job_id").notNull(),
+    workerId: uuid("worker_id").notNull(),
+    status: text("status").notNull(),
+    startedAt: at("started_at").notNull(),
+    endedAt: at("ended_at"),
+    breakMinutes: integer("break_minutes").notNull().default(0),
+    notes: text("notes"),
+    deviceId: text("device_id"),
+    offlineQueued: boolean("offline_queued").notNull(),
+    startReceivedAt: stamped("start_received_at"),
+    endReceivedAt: at("end_received_at"),
+    pmClosed: boolean("pm_closed").notNull().default(false),
+    pmClosedBy: uuid("pm_closed_by"),
+    pmCloseReason: text("pm_close_reason"),
+    recordedBy: uuid("recorded_by").notNull(),
+    createdAt: stamped("created_at"),
+    updatedAt: stamped("updated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "shifts_pkey", columns: [table.companyId, table.shiftId] }),
+    foreignKey({
+      name: "shifts_shift_id_fkey",
+      columns: [table.companyId, table.shiftId],
+      foreignColumns: [shiftKeys.companyId, shiftKeys.shiftId],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "shifts_assignment_id_fkey",
+      columns: [table.companyId, table.assignmentId, table.jobId, table.workerId],
+      foreignColumns: [
+        jobAssignments.companyId,
+        jobAssignments.assignmentId,
+        jobAssignments.jobId,
+        jobAssignments.workerId,
+      ],
+    }).onDelete("restrict"),
+    // For another module's reference to a shift with its job and worker.
+    unique("shifts_shift_id_job_id_worker_id_key").on(table.companyId, table.shiftId, table.jobId, table.workerId),
+    // One open shift for a worker (invariant 18).
+    uniqueIndex("shifts_one_open_key")
+      .on(table.companyId, table.workerId)
+      .where(sql`status = 'in_progress'`),
+    check("shifts_status_check", sql`status IN ('in_progress','ended')`),
+    check("shifts_ended_check", sql`(status = 'in_progress') = (ended_at IS NULL)`),
+    check("shifts_interval_check", sql`ended_at > started_at`),
+    check("shifts_break_check", breakRule),
+    check("shifts_notes_check", shiftNotesRule),
+    check("shifts_device_id_check", deviceIdRule),
+    check(
+      "shifts_pm_closed_check",
+      sql`pm_closed = (pm_closed_by IS NOT NULL) AND pm_closed = (pm_close_reason IS NOT NULL) AND ${textRule(sql`pm_close_reason`, sql`1000`, forbiddenInLines)}`,
+    ),
+    index("shifts_company_id_job_id_started_at_idx").on(table.companyId, table.jobId, table.startedAt, table.shiftId),
+    index("shifts_company_id_worker_id_started_at_idx").on(
+      table.companyId,
+      table.workerId,
+      table.startedAt,
+      table.shiftId,
+    ),
+    // The limits of §4.6: a worker's own records, and the hand entries of one account.
+    index("shifts_company_id_worker_id_start_received_at_idx").on(
+      table.companyId,
+      table.workerId,
+      table.startReceivedAt,
+    ),
+    index("shifts_company_id_recorded_by_start_received_at_idx")
+      .on(table.companyId, table.recordedBy, table.startReceivedAt)
+      .where(sql`recorded_by <> worker_id`),
+  ],
+);
+
+/** T3-17. Hours that arrived for a closed or cancelled job (§4.14). */
+export const heldShifts = operationalSchema.table(
+  "held_shifts",
+  {
+    shiftId: uuid("shift_id").notNull(),
+    companyId: companyId(),
+    assignmentId: uuid("assignment_id").notNull(),
+    jobId: uuid("job_id").notNull(),
+    workerId: uuid("worker_id").notNull(),
+    startedAt: at("started_at").notNull(),
+    endedAt: at("ended_at").notNull(),
+    breakMinutes: integer("break_minutes").notNull().default(0),
+    notes: text("notes"),
+    deviceId: text("device_id"),
+    offlineQueued: boolean("offline_queued").notNull(),
+    receivedAt: stamped("received_at"),
+    recordedBy: uuid("recorded_by").notNull(),
+    entryReason: text("entry_reason"),
+    status: text("status").notNull().default("held"),
+    decidedBy: uuid("decided_by"),
+    decidedAt: at("decided_at"),
+    decisionReason: text("decision_reason"),
+    createdAt: stamped("created_at"),
+    updatedAt: stamped("updated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "held_shifts_pkey", columns: [table.companyId, table.shiftId] }),
+    foreignKey({
+      name: "held_shifts_shift_id_fkey",
+      columns: [table.companyId, table.shiftId],
+      foreignColumns: [shiftKeys.companyId, shiftKeys.shiftId],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "held_shifts_assignment_id_fkey",
+      columns: [table.companyId, table.assignmentId, table.jobId, table.workerId],
+      foreignColumns: [
+        jobAssignments.companyId,
+        jobAssignments.assignmentId,
+        jobAssignments.jobId,
+        jobAssignments.workerId,
+      ],
+    }).onDelete("restrict"),
+    check("held_shifts_interval_check", sql`ended_at > started_at`),
+    check("held_shifts_break_check", breakRule),
+    check("held_shifts_notes_check", shiftNotesRule),
+    check("held_shifts_device_id_check", deviceIdRule),
+    // Set exactly for a hand entry.
+    check(
+      "held_shifts_entry_reason_check",
+      sql`(entry_reason IS NOT NULL) = (recorded_by <> worker_id) AND ${textRule(sql`entry_reason`, sql`1000`, forbiddenInLines)}`,
+    ),
+    check("held_shifts_status_check", sql`status IN ('held','accepted','declined')`),
+    check(
+      "held_shifts_decision_check",
+      sql`(status = 'held') = (decided_at IS NULL) AND (decided_at IS NULL) = (decided_by IS NULL) AND (decided_at IS NULL) = (decision_reason IS NULL) AND ${textRule(sql`decision_reason`, sql`1000`, forbiddenInLines)}`,
+    ),
+    index("held_shifts_company_id_received_at_shift_id_idx").on(table.companyId, table.receivedAt, table.shiftId),
+    index("held_shifts_company_id_job_id_received_at_idx").on(
+      table.companyId,
+      table.jobId,
+      table.receivedAt,
+      table.shiftId,
+    ),
+    index("held_shifts_company_id_worker_id_started_at_idx").on(
+      table.companyId,
+      table.workerId,
+      table.startedAt,
+      table.shiftId,
+    ),
+    index("held_shifts_company_id_worker_id_received_at_idx").on(table.companyId, table.workerId, table.receivedAt),
+    index("held_shifts_company_id_recorded_by_received_at_idx")
+      .on(table.companyId, table.recordedBy, table.receivedAt)
+      .where(sql`recorded_by <> worker_id`),
+    index("held_shifts_queue_idx")
+      .on(table.companyId, table.receivedAt, table.shiftId)
+      .where(sql`status = 'held'`),
   ],
 );

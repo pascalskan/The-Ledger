@@ -162,6 +162,34 @@
       "when": 1798384271140,
       "tag": "0022_operational_job_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798392634020,
+      "tag": "0023_operational_shift_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798392636689,
+      "tag": "0024_operational_shift_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798392639123,
+      "tag": "0025_operational_shift_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798392641583,
+      "tag": "0026_operational_shift_rules",
+      "breakpoints": true
     }
   ]
 }

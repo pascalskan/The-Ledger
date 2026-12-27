@@ -153,8 +153,9 @@ describe("the catalogue of part 3.2", () => {
           WHERE c.relnamespace = 'operational'::regnamespace AND c.relkind NOT IN ('S','i') ORDER BY c.relname COLLATE "C"`,
       ),
     ).toEqual([
-      "cancellation_requests", "clients", "job_assignments", "job_worker_rates", "jobs", "pm_profiles",
-      "previous_addresses", "rate_requests", "site_contacts", "sites", "worker_profiles", "worker_rates",
+      "cancellation_requests", "clients", "held_shifts", "job_assignments", "job_worker_rates", "jobs", "pm_profiles",
+      "previous_addresses", "rate_requests", "shift_keys", "shifts", "site_contacts", "sites", "worker_profiles",
+      "worker_rates",
     ]);
   });
 
