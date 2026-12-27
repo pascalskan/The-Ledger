@@ -81,8 +81,8 @@ export function boxAad(userId: string, challengeId?: string): Buffer {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** A user id as a caller sent it: anything that is not one is an unknown user. */
-export function userIdOf(raw: unknown): string {
-  if (typeof raw !== "string" || !UUID.test(raw)) throw new NotFoundError();
+export function userIdOf(raw: unknown, message?: string): string {
+  if (typeof raw !== "string" || !UUID.test(raw)) throw new NotFoundError(message);
   return raw.toLowerCase();
 }
 

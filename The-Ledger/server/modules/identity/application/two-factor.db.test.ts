@@ -338,9 +338,9 @@ async function setupToken(user: Person): Promise<string> {
   return token.reveal();
 }
 const startSetup = (token: string, password = PASSWORD) =>
-  startTwoFactorSetup(h.deps(), request(), { token, password });
+  startTwoFactorSetup(h.deps(), request(), { setupToken: token, password });
 const confirmSetup = (token: string, secret: Uint8Array) =>
-  confirmTwoFactorSetup(h.deps(), request(), { token, password: PASSWORD, code: codeFor(secret) });
+  confirmTwoFactorSetup(h.deps(), request(), { setupToken: token, password: PASSWORD, code: codeFor(secret) });
 
 describe("UC2-29 and UC2-30, set-up", () => {
   it("enrols the device and signs the person in", async () => {
@@ -368,7 +368,7 @@ describe("UC2-29 and UC2-30, set-up", () => {
     expect((await credential(pm)).reentry).toBe(1);
     const secret = fromBase32((await startSetup(token)).secret);
     expect((await credential(pm)).reentry).toBe(1);
-    const bad = { token, password: PASSWORD, code: wrongCode(secret) };
+    const bad = { setupToken: token, password: PASSWORD, code: wrongCode(secret) };
     expect(await refusal(confirmTwoFactorSetup(h.deps(), request(), bad))).toBe("CODE_INCORRECT");
     expect(await authenticator(pm)).toMatchObject({ enrolled: false, failures: 1 });
     expect((await credential(pm)).reentry).toBe(1);
@@ -782,8 +782,8 @@ describe("a request that waits for a turn holds only its fields", () => {
     const huge = "x".repeat(1_000_000);
     const before = h.state.turns;
     const work = [
-      startTwoFactorSetup(h.deps(), request(), { token: huge, password: PASSWORD }),
-      confirmTwoFactorSetup(h.deps(), request(), { token: "t", password: huge, code: "000000" }),
+      startTwoFactorSetup(h.deps(), request(), { setupToken: huge, password: PASSWORD }),
+      confirmTwoFactorSetup(h.deps(), request(), { setupToken: "t", password: huge, code: "000000" }),
       replace(pm, randomUUID(), { currentPassword: PASSWORD, code: huge }),
       regenerateRecoveryCodes(h.deps(), request(), contextOf(pm), { currentPassword: huge, code: "000000" }),
       reset(ceo, pm.userId, { currentPassword: PASSWORD, code: "000000", extra: huge }),
@@ -820,7 +820,7 @@ describe("what is written down (INV2-4, INV2-5)", () => {
     const thrown: unknown[] = [];
     const wrong = wrongCode(secret);
     for (let i = 0; i < 6; i += 1) {
-      const bad = { token, password: PASSWORD, code: wrong };
+      const bad = { setupToken: token, password: PASSWORD, code: wrong };
       await confirmTwoFactorSetup(h.deps(), request(), bad).catch((e) => thrown.push(e));
     }
     await h.owner("UPDATE identity.authenticators SET recent_failures = '{}' WHERE user_id = $1", [pm.userId]);
@@ -1038,7 +1038,7 @@ describe("rules of §4.12, §4.13 and §4.15 under change", () => {
       );
     };
     expect(
-      await refusal(startTwoFactorSetup(h.deps(), request(), { token: token.reveal(), password: PASSWORD })),
+      await refusal(startTwoFactorSetup(h.deps(), request(), { setupToken: token.reveal(), password: PASSWORD })),
     ).toBe("INVALID_LINK");
   });
 
@@ -1054,7 +1054,7 @@ describe("rules of §4.12, §4.13 and §4.15 under change", () => {
         addressHash: sha256(pm.email),
       }),
     );
-    const input = { token: token.reveal(), password: PASSWORD };
+    const input = { setupToken: token.reveal(), password: PASSWORD };
     const next = await startTwoFactorSetup(h.deps(), request(), input);
     const deps = { ...h.deps(), links: { ...h.deps().links, markLinkUsed: async () => false } };
     expect(

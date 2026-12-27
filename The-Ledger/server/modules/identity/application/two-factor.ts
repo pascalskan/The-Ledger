@@ -72,9 +72,9 @@ async function findSetupToken(deps: IdentityDependencies, uow: UnitOfWork, token
 async function proveSetup(
   deps: IdentityDependencies,
   req: ApiRequest,
-  input: { readonly token: string; readonly password: string },
+  input: { readonly setupToken: string; readonly password: string },
 ): Promise<{ user: VerifiedUser; tokenHash: Buffer; hash: string }> {
-  const token = SecretToken.parse(input.token);
+  const token = SecretToken.parse(input.setupToken);
   if (token === null) throw badLink();
   const { companyId } = token;
   const tokenHash = sha256(token.randomBytes());

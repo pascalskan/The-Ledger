@@ -1,0 +1,365 @@
+import { createHmac, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import os from "node:os";
+import supertest from "supertest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  buildRegistries,
+  createApiApp,
+  createLogger,
+  createTestPools,
+  importAuthKeys,
+  loadApiConfig,
+  readTestDatabaseInputs,
+  type OutgoingEmail,
+  type TestPools,
+} from "../../platform/testing/index";
+import { tenantModule } from "../tenant";
+import { totpCode, totpStep } from "./domain/totp";
+import { createIdentityModule } from "./index";
+import { fakeHash, identityHarness, PASSWORD } from "./use-case-harness.test";
+
+// The routes of §6 over HTTP, on the registration the API builds and as ledger_app.
+
+const ORIGIN = "http://localhost:5000";
+const key = randomBytes(32);
+const h = identityHarness({ twoFactorKeys: [{ id: "k1", key }] });
+
+let pools: TestPools;
+let app: ReturnType<typeof createApiApp>;
+const sent: OutgoingEmail[] = [];
+
+beforeAll(async () => {
+  pools = createTestPools();
+  const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const config = loadApiConfig(
+    {
+      NODE_ENV: "test",
+      LEDGER_APP_DATABASE_URL: readTestDatabaseInputs().appTestUrl,
+      JWT_PRIVATE_KEY: pair.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+      JWT_PUBLIC_KEY: pair.publicKey.export({ type: "spki", format: "pem" }).toString(),
+      PORTAL_JWT_SECRET: randomBytes(48).toString("base64"),
+      APP_ORIGIN: ORIGIN,
+      TWO_FACTOR_KEYS: `k1:${key.toString("base64")}`,
+    },
+    { appDir: os.tmpdir() },
+  );
+  if (config.mode !== "full") throw new Error("the API tests need full mode");
+  const auth = await importAuthKeys(config);
+  const logger = createLogger({ service: "api", level: "fatal" });
+  const registries = buildRegistries({
+    modules: [createIdentityModule(), tenantModule],
+    process: "api",
+    pool: pools.app,
+    logger,
+    nodeEnv: "test",
+    defaultLockTimeoutMs: 5000,
+    tokenKeys: auth.platform,
+    twoFactorKeys: config.twoFactorKeys,
+    passwordEngine: {
+      threads: 1,
+      hashMs: 10,
+      hash: async (password) => fakeHash(password),
+      compare: async (password, hash) => fakeHash(password) === hash,
+    },
+    appOrigin: ORIGIN,
+    emailTransport: { send: async (message) => void sent.push(message) },
+  });
+  app = createApiApp({ config, logger, db: pools.app, auth, registries });
+});
+afterAll(async () => {
+  await pools.end();
+});
+
+type Person = Awaited<ReturnType<typeof h.user>>;
+
+const post = (path: string, body?: object, origin: string | null = ORIGIN) => {
+  const call = supertest(app).post(`/api/v1/auth${path}`);
+  if (origin !== null) call.set("Origin", origin);
+  return body === undefined ? call : call.send(body);
+};
+/** `later` asks for the next code: one that signed the person in is not accepted again. */
+const appCode = (person: Person, later = 0) =>
+  totpCode(person.secret, totpStep(new Date()) + later, (secret, data) =>
+    createHmac("sha1", secret).update(data).digest(),
+  );
+const cookies = (response: { headers: Record<string, unknown> }) =>
+  (response.headers["set-cookie"] as string[] | undefined) ?? [];
+const cookieOf = (response: { headers: Record<string, unknown> }) => cookies(response)[0]!.split(";")[0]!;
+const CLEARED = "ledger_refresh=; Max-Age=0; Path=/api/v1/auth/refresh; HttpOnly; Secure; SameSite=Strict";
+
+/** Signs a person in as they would: by an e-mailed code for a worker, the app for the others. */
+async function signIn(person: Person) {
+  const first = await post("/login", { email: person.email, password: PASSWORD }).expect(200);
+  const last = sent.at(-1);
+  const code = person.role === "worker" && last?.kind === "sign_in_code" ? last.code : appCode(person);
+  const second = await post("/login/code", { challenge: first.body.data.challenge, code }).expect(200);
+  return { token: second.body.data.accessToken as string, cookie: cookieOf(second), answer: second };
+}
+
+const as = (token: string) => ({
+  get: (path: string) => supertest(app).get(`/api/v1/auth${path}`).set("Authorization", `Bearer ${token}`),
+  post: (path: string, body?: object) => {
+    const call = supertest(app).post(`/api/v1/auth${path}`).set("Authorization", `Bearer ${token}`);
+    return body === undefined ? call : call.send(body);
+  },
+});
+
+const enrolled = async (companyId: string, role: "ceo" | "pm") => h.user(companyId, role, { enrolled: true });
+
+/** A company with a CEO who is signed in. */
+async function signedInCeo() {
+  const companyId = await h.company();
+  const ceo = await enrolled(companyId, "ceo");
+  return { companyId, ceo, ...(await signIn(ceo)) };
+}
+
+const CEO_ONLY: readonly (readonly ["get" | "post", string])[] = [
+  ["get", "/users"],
+  ["post", "/users"],
+  ["get", "/users/:id"],
+  ["post", "/users/:id/role"],
+  ["post", "/users/:id/deactivate"],
+  ["get", "/users/:id/reactivation"],
+  ["post", "/users/:id/reactivate"],
+  ["post", "/users/:id/two-factor/reset"],
+  ["post", "/users/:id/sessions/revoke"],
+  ["post", "/users/:id/invitation"],
+];
+const APP_ONLY = ["/me/two-factor/replace", "/me/two-factor/replace/confirm", "/me/two-factor/recovery-codes"];
+const PUBLIC_REQUIRED = [
+  "/login",
+  "/login/code",
+  "/login/code/resend",
+  "/two-factor/setup",
+  "/two-factor/setup/confirm",
+  "/refresh",
+  "/refresh/logout",
+];
+
+describe("the role of a signed-in route (§6.3)", () => {
+  it("refuses the wrong role before it looks at the path or the body", async () => {
+    const companyId = await h.company();
+    const pm = await signIn(await enrolled(companyId, "pm"));
+    const worker = await signIn(await h.user(companyId, "worker"));
+    for (const [method, path] of CEO_ONLY) {
+      for (const person of [pm, worker]) {
+        const call = as(person.token)[method](path.replace(":id", "not-a-uuid"), { nonsense: true });
+        expect([path, (await call).status]).toEqual([path, 403]);
+      }
+    }
+    for (const path of APP_ONLY) {
+      expect([path, (await as(worker.token).post(path, { nonsense: true })).status]).toEqual([path, 403]);
+    }
+  });
+
+  it("needs a token, and answers HEAD and an unknown path as not found", async () => {
+    await supertest(app).get("/api/v1/auth/me").expect(401);
+    const { token } = await signedInCeo();
+    await supertest(app).head("/api/v1/auth/me").set("Authorization", `Bearer ${token}`).expect(404);
+    await as(token).get("/nothing").expect(404);
+  });
+
+  it("answers a user id that is none as not found, for a CEO", async () => {
+    const { token } = await signedInCeo();
+    for (const [method, path] of CEO_ONLY.filter(([, path]) => path.includes(":id"))) {
+      const call = as(token)[method](path.replace(":id", "not-a-uuid"), { role: "pm" });
+      expect([path, (await call).status]).toEqual([path, 404]);
+    }
+  });
+});
+
+describe("the public routes", () => {
+  it("require the application's origin, and the reset routes refuse only another", async () => {
+    for (const path of PUBLIC_REQUIRED) {
+      expect([path, (await post(path, {}, null)).status]).toEqual([path, 403]);
+      expect([path, (await post(path, {}, "https://elsewhere.test")).status]).toEqual([path, 403]);
+    }
+    for (const path of ["/password-reset", "/password-reset/confirm"]) {
+      expect([path, (await post(path, {}, "https://elsewhere.test")).status]).toEqual([path, 403]);
+      expect([path, (await post(path, {}, null)).status]).toEqual([path, 400]);
+    }
+  });
+
+  it("answer a body of the wrong shape with fixed sentences and no value", async () => {
+    const sentence = "Send the request details as JSON.";
+    for (const call of [post("/login"), post("/login", {}), post("/login/code", {})]) {
+      expect((await call.expect(400)).body.error.details).toEqual({ body: [sentence] });
+    }
+    const unknown = await post("/login", { email: "a@b.test", password: PASSWORD, extra: "value-1" }).expect(400);
+    expect(unknown.body.error.details).toEqual({ body: ["The request contains a field that is not allowed."] });
+    const long = await post("/login", { email: "a@b.test", password: "p".repeat(257) }).expect(400);
+    expect(long.body.error.details).toEqual({ password: ["This password is too long."] });
+    const bad = await post("/login", { email: "value-2", password: PASSWORD }).expect(400);
+    expect(bad.body.error.details).toEqual({ email: ["Enter a valid email address."] });
+    for (const body of [{ challenge: "c" }, { challenge: "c", code: "1", recoveryCode: "2" }]) {
+      expect((await post("/login/code", body).expect(400)).body.error.code).toBe("VALIDATION_ERROR");
+    }
+  });
+
+  it("answer a reset request the same for an address with no account", async () => {
+    const response = await post("/password-reset", { email: `${randomUUID()}@example.test` }, null).expect(202);
+    expect(response.body).toEqual({ data: { message: "If the address has an account, a link will be sent." } });
+  });
+
+  it("sign in by the two steps, the refresh token only ever in the cookie", async () => {
+    const { answer, ceo, companyId } = await signedInCeo();
+    expect(answer.body).toEqual({
+      data: {
+        accessToken: expect.any(String),
+        expiresIn: 900,
+        user: { userId: ceo.userId, companyId, role: "ceo", displayName: "Ada" },
+      },
+    });
+    expect(answer.headers["cache-control"]).toBe("no-store");
+    expect(cookies(answer)).toEqual([
+      expect.stringMatching(
+        /^ledger_refresh=[^;]+; Max-Age=\d+; Path=\/api\/v1\/auth\/refresh; HttpOnly; Secure; SameSite=Strict$/,
+      ),
+    ]);
+  });
+
+  it("refresh, and clear the cookie only when the session has ended", async () => {
+    const { cookie } = await signedInCeo();
+    const next = await post("/refresh").set("Cookie", cookie).expect(200);
+    expect(next.body.data).not.toHaveProperty("refresh");
+    expect(cookieOf(next)).not.toBe(cookie);
+    const superseded = await post("/refresh").set("Cookie", cookie).expect(409);
+    expect(superseded.body.error.code).toBe("REFRESH_SUPERSEDED");
+    expect(cookies(superseded)).toEqual([]);
+
+    const out = await post("/refresh/logout").set("Cookie", cookieOf(next)).expect(204);
+    expect(cookies(out)).toEqual([CLEARED]);
+    const ended = await post("/refresh").set("Cookie", cookieOf(next)).expect(401);
+    expect(ended.body.error).toMatchObject({
+      code: "UNAUTHENTICATED",
+      message: "Your session has ended. Sign in again.",
+    });
+    expect(cookies(ended)).toEqual([CLEARED]);
+    expect(cookies(await post("/refresh/logout").expect(204))).toEqual([CLEARED]);
+  });
+
+  it("say when to try again, where the specification does", async () => {
+    const companyId = await h.company();
+    const worker = await h.user(companyId, "worker");
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await post("/login", { email: worker.email, password: "wrong password here" }).expect(401);
+    }
+    const blocked = await post("/login", { email: worker.email, password: PASSWORD }).expect(429);
+    expect(blocked.body.error.code).toBe("TOO_MANY_ATTEMPTS");
+    expect(blocked.headers["retry-after"]).toBe("900");
+  });
+});
+
+describe("the CEO's routes", () => {
+  it("make, show, change, archive and reactivate a user", async () => {
+    const { token, ceo } = await signedInCeo();
+    const address = `${randomUUID()}@example.test`;
+    const made = await as(token).post("/users", { displayName: "Bo", email: address, role: "worker" }).expect(201);
+    const { userId } = made.body.data;
+    expect(made.body.data).toEqual({
+      userId,
+      displayName: "Bo",
+      email: address,
+      role: "worker",
+      status: "invited",
+      createdAt: expect.any(String),
+      activatedAt: null,
+      deactivatedAt: null,
+      twoFactorEnabled: false,
+      canReactivate: false,
+    });
+    const shown = await as(token).get(`/users/${userId}`).expect(200);
+    expect(shown.body.data).toEqual({ ...made.body.data, addressHistory: [] });
+    const list = await as(token).get("/users?limit=10").expect(200);
+    expect(list.body.data.map((user: { userId: string }) => user.userId).sort()).toEqual([ceo.userId, userId].sort());
+    expect(list.body.pagination).toBeDefined();
+    const again = await as(token).post(`/users/${userId}/invitation`).expect(429);
+    expect(again.body.error.code).toBe("INVITATION_LIMIT");
+    expect(Number(again.headers["retry-after"])).toBeGreaterThan(0);
+
+    const changed = await as(token)
+      .post(`/users/${userId}/role`, { role: "pm", currentPassword: PASSWORD, code: appCode(ceo, 1) })
+      .expect(200);
+    expect(changed.body.data).toMatchObject({ userId, role: "pm" });
+    await as(token).post(`/users/${userId}/sessions/revoke`).expect(204);
+    const cancelled = await as(token).post(`/users/${userId}/deactivate`).expect(200);
+    expect(cancelled.body.data).toMatchObject({ userId, status: "deactivated", canReactivate: false });
+  });
+
+  it("archive a user who had signed in, show the check and reactivate them", async () => {
+    const { token, ceo, companyId } = await signedInCeo();
+    const { userId } = await h.user(companyId, "pm");
+    const archived = await as(token).post(`/users/${userId}/deactivate`).expect(200);
+    expect(archived.body.data).toMatchObject({ userId, status: "deactivated", canReactivate: true });
+    const check = await as(token).get(`/users/${userId}/reactivation`).expect(200);
+    expect(check.body.data).toMatchObject({ role: "pm", work: { available: false } });
+    const back = await as(token)
+      .post(`/users/${userId}/reactivate`, { role: "worker", currentPassword: PASSWORD, code: appCode(ceo, 1) })
+      .expect(200);
+    expect(back.body.data).toMatchObject({ userId, role: "worker", status: "invited" });
+  });
+
+  it("answer the refusals of §6.4", async () => {
+    const { token, ceo } = await signedInCeo();
+    const own = await as(token).post("/users", { displayName: "Bo", email: ceo.email, role: "pm" }).expect(409);
+    expect(own.body.error.code).toBe("ADDRESS_IN_USE");
+    const needed = await as(token).post(`/users/${ceo.userId}/two-factor/reset`, {}).expect(403);
+    expect(needed.body.error.code).toBe("OPERATOR_ONLY");
+    const last = await as(token).post(`/users/${ceo.userId}/deactivate`, {}).expect(409);
+    expect(last.body.error.code).toBe("LAST_ACTIVE_CEO");
+    await as(token).get(`/users/${randomUUID()}`).expect(404);
+  });
+
+  it("refuses a body of another type at deactivate, which would read as none", async () => {
+    const { token, companyId } = await signedInCeo();
+    const worker = await h.user(companyId, "worker");
+    await as(token).post(`/users/${worker.userId}/deactivate`).set("Content-Type", "text/plain").send("x").expect(400);
+  });
+
+  it.each(["role", "deactivate"] as const)("answers a CEO's own %s with the account as they left it", async (change) => {
+    const { token, ceo, companyId } = await signedInCeo();
+    await enrolled(companyId, "ceo");
+    const proof = { currentPassword: PASSWORD, code: appCode(ceo, 1) };
+    const body = change === "role" ? { role: "pm", ...proof } : proof;
+    const response = await as(token).post(`/users/${ceo.userId}/${change}`, body).expect(200);
+    expect(response.body.data).toMatchObject(
+      change === "role" ? { userId: ceo.userId, role: "pm" } : { userId: ceo.userId, status: "deactivated" },
+    );
+  });
+});
+
+describe("a signed-in person's own routes", () => {
+  it("show who they are and end their sessions", async () => {
+    const companyId = await h.company();
+    const worker = await h.user(companyId, "worker");
+    const { token, cookie } = await signIn(worker);
+    const me = await as(token).get("/me").expect(200);
+    expect(me.body.data).toEqual({
+      userId: worker.userId,
+      companyId,
+      role: "worker",
+      displayName: "Ada",
+      twoFactorEnabled: false,
+    });
+    const two = await as(token).get("/me/two-factor").expect(200);
+    expect(two.body.data).toEqual({ enabled: false, required: false, recoveryCodesLeft: 0 });
+    const revoked = await as(token).post("/sessions/revoke-all").expect(204);
+    expect(cookies(revoked)).toEqual([CLEARED]);
+    await as(token).get("/me").expect(401);
+    await post("/refresh").set("Cookie", cookie).expect(401);
+  });
+
+  it("need the password for new recovery codes, and replace the authenticator", async () => {
+    const { token, ceo } = await signedInCeo();
+    const missing = await as(token).post("/me/two-factor/recovery-codes", {}).expect(403);
+    expect(missing.body.error.code).toBe("PASSWORD_REQUIRED");
+    await as(token).post("/me/two-factor/recovery-codes").expect(400);
+    const wrong = await as(token)
+      .post("/me/two-factor/replace", { currentPassword: "wrong password here", code: appCode(ceo, 1) })
+      .expect(403);
+    expect(wrong.body.error.code).toBe("PASSWORD_INCORRECT");
+    const none = await as(token).post("/me/two-factor/replace", { currentPassword: PASSWORD }).expect(403);
+    expect(none.body.error.code).toBe("CODE_REQUIRED");
+    await as(token).post("/me/two-factor/replace/confirm", {}).expect(400);
+  });
+});

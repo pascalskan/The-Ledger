@@ -1,14 +1,17 @@
-import { bind, userAuthorityPort, type ModuleRegistration, type UnitOfWork } from "../../platform";
+import { bind, userAuthorityPort, type ModuleDeps, type ModuleRegistration, type UnitOfWork } from "../../platform";
+import { identityPublicRoutes } from "./api/public-routes";
+import { createAuthRouter } from "./api/router";
+import type { IdentityDependencies } from "./application/context";
 import * as directory from "./application/directory";
 import { archivedEquipmentPort, archivedWorkPort } from "./application/ports";
 import { identitySubscribers } from "./application/subscribers";
 import { createUserAuthority } from "./application/user-authority";
-import { createCoreDependencies, createWorkerDependencies } from "./dependencies";
+import { createCoreDependencies, createIdentityDependencies, createWorkerDependencies } from "./dependencies";
 import { AUDIT_TYPES, EVENT_TYPES } from "./domain/catalogue";
 import { userRepository } from "./infrastructure/user-repository";
 
 // The identity module's public surface (Phase 2 spec §4.10). `admin.ts` is deliberately not part
-// of it. Not in the registry yet.
+// of it.
 
 export { archivedEquipmentPort, archivedWorkPort };
 export type { ArchivedEquipment, ArchivedEquipmentPort, ArchivedWork, ArchivedWorkPort, PortList } from "./application/ports";
@@ -46,6 +49,13 @@ export function createIdentityModule(options: IdentityModuleOptions = {}): Modul
     { token: archivedWorkPort, required: requireArchivedWork },
     { token: archivedEquipmentPort, required: requireArchivedEquipment },
   ];
+  // One per process, shared by the router and the public routes: one reset limit, one log limit.
+  const built = new WeakMap<ModuleDeps, IdentityDependencies>();
+  const apiDependencies = (deps: ModuleDeps): IdentityDependencies => {
+    let identity = built.get(deps);
+    if (identity === undefined) built.set(deps, (identity = createIdentityDependencies(deps)));
+    return identity;
+  };
   return {
     name: "identity",
     auditEntryTypes: registrations(AUDIT_TYPES),
@@ -56,6 +66,8 @@ export function createIdentityModule(options: IdentityModuleOptions = {}): Modul
     providesPorts: [
       bind(userAuthorityPort, (deps) => createUserAuthority(createCoreDependencies(deps.logger))),
     ],
+    apiRouters: { "/auth": (deps) => createAuthRouter(deps, apiDependencies(deps)) },
+    publicRoutes: identityPublicRoutes(apiDependencies),
     subscribers: (deps) => identitySubscribers(createWorkerDependencies(deps)),
   };
 }

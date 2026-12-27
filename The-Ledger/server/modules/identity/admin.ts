@@ -26,7 +26,13 @@ export function createIdentityAdmin({ logger }: { readonly logger: Logger }) {
   };
 }
 
-export { checkFirstCeoInput, type NewCeoInput, type OperatorTarget, type PlatformAdminRecord } from "./application/operator";
+export {
+  checkFirstCeoInput,
+  CompanyNotFoundError,
+  type NewCeoInput,
+  type OperatorTarget,
+  type PlatformAdminRecord,
+} from "./application/operator";
 export {
   InvalidValueError,
   LastActiveCeoError,
