@@ -14,6 +14,7 @@ import { tenantModule } from '../../../modules/tenant/index.ts';
 import { createScriptLogger, openScriptRuntime } from '../../../platform/system/index.ts';
 import { createSystemContext } from '../../../platform/testing/index.ts';
 import { defaultAppRoot } from '../../support/boundary-scanner.ts';
+import { drainOutbox } from '../../support/outbox-helpers.ts';
 import { createHarness, type Harness, type TestWorker } from '../../support/harness.ts';
 import { createLogCapture } from '../../support/log-capture.ts';
 import { PROCESS_TEST_TIMEOUT_MS } from '../../support/latch.ts';
@@ -437,6 +438,8 @@ describe('the operator scripts', () => {
       const admin = createIdentityAdmin({ logger });
       const target = await made('ceo', { status: 'invited' });
       const platformAdmin = { operator: OPERATOR, hostAccount: 'gate', scriptRunId: randomUUID(), command: 'gate', reason: 'ticket' };
+      // A company with no CEO, so that createInitialCeo is refused for the reason asked about and no other.
+      const bare = await company();
       const call = (given: Record<string, unknown>) => {
         const who = { userId: target.userId, ...given };
         const ceoInput = { ...person(), ...given };
@@ -454,23 +457,26 @@ describe('the operator scripts', () => {
       // The list is every function of the object: a new one must be added here.
       expect(Object.keys({ ...call({ platformAdmin }), ...reading }).sort()).toEqual(Object.keys(admin).sort());
       const contexts = {
-        'a CEO': h.userContext({ role: 'ceo', companyId: target.companyId, userId: target.userId }),
-        'an unbranded system': createSystemContext(target.companyId, 'identity-cli'),
+        'a CEO': (companyId: string) => h.userContext({ role: 'ceo', companyId, userId: target.userId }),
+        'an unbranded system': (companyId: string) => createSystemContext(companyId, 'identity-cli'),
       };
-      await changesNothing([target.companyId], async () => {
-        for (const [kind, context] of Object.entries(contexts)) {
+      const inCompany = (name: string) => (name === 'createInitialCeo' ? bare : target.companyId);
+      await changesNothing([target.companyId, bare], async () => {
+        for (const [kind, contextFor] of Object.entries(contexts)) {
           for (const [name, work] of Object.entries({ ...call({ platformAdmin }), ...reading })) {
-            await expect(h.run('identity', context, work as any), `${name} for ${kind}`).rejects.toThrow();
+            await expect(runtime.runInTransactionAs('identity', contextFor(inCompany(name)), work as any), `${name} for ${kind}`)
+              .rejects.toMatchObject({ name: 'ForbiddenError' });
           }
         }
-        const scripted = runtime.createContext(target.companyId, 'identity-cli');
         for (const [name, work] of Object.entries(call({}))) {
-          await expect(runtime.runInTransactionAs('identity', scripted, work as any), `${name} with no platformAdmin`).rejects.toThrow();
+          await expect(runtime.runInTransactionAs('identity', runtime.createContext(inCompany(name), 'identity-cli'), work as any), `${name} with no platformAdmin`)
+            .rejects.toMatchObject({ name: 'InvalidValueError', field: 'platformAdmin' });
         }
       });
-      // Control: the script's context with its record is let in.
-      const scripted = runtime.createContext(target.companyId, 'identity-cli');
-      await expect(runtime.runInTransactionAs('identity', scripted, reading.listCeos)).resolves.toHaveLength(1);
+      // Control: the same runtime lets the script's context with its record through.
+      await expect(runtime.runInTransactionAs('identity', runtime.createContext(target.companyId, 'identity-cli'), reading.listCeos)).resolves.toHaveLength(1);
+      await expect(runtime.runInTransactionAs('identity', runtime.createContext(bare, 'identity-cli'), call({ platformAdmin }).createInitialCeo as any))
+        .resolves.toMatchObject({ userId: expect.any(String) });
       expect(typeof checkFirstCeoInput).toBe('function');
     } finally {
       await runtime.close();
@@ -563,24 +569,31 @@ describe('the operator scripts', () => {
   it('G2-196: a failed send leaves the commit, and resend-invitation sends a link', async () => {
     const old = await made('ceo');
     const who = person();
+    await drainOutbox(h);
     const result = await replaced(old.companyId, old.userId, who);
+    const failed = async () => (await h.ownerQuery(
+      `SELECT 1 FROM intelligence.event_outbox WHERE company_id = $1 AND status = 'failed' AND last_error IS NOT NULL`, [old.companyId])).rowCount;
     gate.email.mode = 'fail';
     try {
-      await worker.worker.runOnce();
+      for (let i = 0; i < 20 && (await failed()) === 0; i += 1) await worker.worker.runOnce();
     } finally {
       gate.email.mode = 'accept';
     }
+    expect(await failed()).toBe(1);
     expect([await userStatus(old.userId), await userStatus(result.userId)]).toEqual(['deactivated', 'invited']);
-    await unthrottle(who.email);
+    // The retry is let through first, so that the link after it is the resend's own.
     await h.ownerQuery(`UPDATE intelligence.event_outbox SET next_attempt_at = now() WHERE company_id = $1 AND status = 'failed'`, [old.companyId]);
+    await deliver(h, worker, old.companyId);
+    const retried = gate.email.linkToken(who.email);
+    await unthrottle(who.email);
     await ok(identityArgs('resend-invitation', { company: old.companyId, user: result.userId }));
     await deliver(h, worker, old.companyId);
-    expect(gate.email.linkToken(who.email)).toMatch(/\S/);
+    expect(gate.email.linkToken(who.email)).not.toBe(retried);
   });
 
   // ---- 198: the replacement against the hostile CEO --------------------------------------------------------------
 
-  // Both lock the hostile CEO's user row; a creation takes no company guard, so the row is what holds both.
+  // Both lock the hostile CEO's user row. By 4.3's table a creation (UC2-09) takes no company guard, so the row is what holds both.
   const LOCK_ACTOR = 'SELECT 1 FROM identity.users WHERE user_id = $1 FOR UPDATE';
   const hostileActs = [
     ['archiving a PM', async (companyId: string) => {

@@ -121,9 +121,10 @@ describe('G2-03 migrations', () => {
     ];
     const tokens: Array<[string, string | undefined]> = [
       ['no token', undefined],
-      ['a token without sid', platformToken(who)],
+      ['a token without sid', platformToken(who, { omit: ['sid'] })],
       ['a hand-made sid', platformToken(who, { set: { sid: randomUUID() } })],
     ];
+    expect(JSON.parse(Buffer.from(tokens[1]![1]!.split('.')[1]!, 'base64url').toString())).not.toHaveProperty('sid');
     const problems: string[] = [];
     for (const [kind, token] of tokens) {
       for (const [method, path] of routes) {

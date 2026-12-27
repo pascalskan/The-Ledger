@@ -294,7 +294,7 @@ describe('G2-12 custom roles change no answer', () => {
         for (const [method, path] of routes) {
           const call = request(gate.app)[method](path).set('Authorization', `Bearer ${accessToken}`);
           const res = await (method === 'get' ? call : call.send({}));
-          all.push(`${method} ${path} ${res.status} ${res.body?.error?.code ?? ''}`);
+          all.push(`${method} ${path} ${res.status} ${JSON.stringify(res.body, (key, value) => (key === 'requestId' ? undefined : value))}`);
         }
         return all;
       };
