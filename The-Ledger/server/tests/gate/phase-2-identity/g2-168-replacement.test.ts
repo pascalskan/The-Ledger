@@ -4,17 +4,21 @@
  * re-sealing.
  */
 import { randomBytes } from 'node:crypto';
+import { createServer, type AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
+import { PROCESS_TEST_TIMEOUT_MS } from '../../support/latch.ts';
+import { createLogCapture } from '../../support/log-capture.ts';
+import { spawnCli } from '../../support/phase1/spawn-cli.ts';
 import { TEST_TWO_FACTOR_KEYS } from '../../support/keys.ts';
 import { waitForLockWaiters } from '../../support/phase1/race.ts';
 import { expectError, gateApp, sessionOf, start, type Gate } from '../../support/phase2/http.ts';
 import {
   authenticatorRow, ceoActor, entriesOf, eventsOfType, holdThenCommit, liveSessions, LOCK_USER, newUser, seedLinkToken, seedRecoveryCodes, sessionsOf, writesNothing,
 } from '../../support/phase2/seed.ts';
-import { identity, identityArgs, ok, refused } from '../../support/phase2/identity-script.ts';
+import { identity, identityArgs, ok, refused, scriptEnv } from '../../support/phase2/identity-script.ts';
 import { base32Decode } from '../../support/phase2/totp.ts';
-import { apiEnv } from '../../support/test-env.ts';
+import { apiEnv, workerEnv } from '../../support/test-env.ts';
 import { FIXTURE_PASSWORD, signInAs, type SeededUser } from '../../support/users.ts';
 
 describe('replacing and resetting', () => {
@@ -60,6 +64,20 @@ describe('replacing and resetting', () => {
     expectError(await replace(accessToken, body()), code);
     expect((await authenticatorRow(h, user.userId))!.pending).toBe(false);
     expect((await replace(accessToken, { currentPassword: P, code: gate.code() })).status).toBe(200);
+  });
+
+  it('G2-168: a wrong app code at the start and at the confirm is refused, and the old authenticator stays', async () => {
+    const { user, accessToken } = await signedIn();
+    const stored = await authenticatorRow(h, user.userId);
+    expectError(await replace(accessToken, { currentPassword: P, code: gate.wrong() }), 'CODE_INCORRECT');
+    expect((await authenticatorRow(h, user.userId))!.pending).toBe(false);
+    const begun = await replace(accessToken, { currentPassword: P, code: gate.code() });
+    const secret = base32Decode(begun.body.data.secret as string);
+    expectError(await confirm(accessToken, gate.wrong(secret)), 'CODE_INCORRECT');
+    const after = await authenticatorRow(h, user.userId);
+    expect(after).toMatchObject({ confirmed: true, pending: true });
+    expect(after!.secret_box!.equals(stored!.secret_box!)).toBe(true);
+    expect(await entriesOf(h, user.companyId, 'two_factor_replaced')).toEqual([]);
   });
 
   it('G2-168: the old authenticator works until the confirm; then not, the other sessions end and new codes come', async () => {
@@ -196,6 +214,18 @@ describe('replacing and resetting', () => {
     gate.clock.advanceSteps();
     await changeRole(actor.token, user.userId, 'pm');
     expect((await gate.login(user.email)).body.data).toEqual({ next: 'set_up_by_email' });
+  });
+
+  it('G2-171: two boxes the product sealed for equal secrets differ', async () => {
+    const env = apiEnv({ TENANT_STATUS_CACHE_MS: '0', TWO_FACTOR_KEYS: `gate2:${randomBytes(32).toString('base64url')},${TEST_TWO_FACTOR_KEYS}` });
+    const rotated = await gateApp(h, { env });
+    const [one, two] = [await newUser(h, 'ceo'), await newUser(h, 'ceo')];
+    await rotated.signIn(one);
+    await rotated.signIn(two);
+    const [a, b] = [await authenticatorRow(h, one.userId), await authenticatorRow(h, two.userId)];
+    expect([a!.key_id, b!.key_id]).toEqual(['gate2', 'gate2']); // sealed by the product just now
+    expect(a!.secret_box!.equals(b!.secret_box!)).toBe(false);
+    expect(a!.secret_nonce!.equals(b!.secret_nonce!)).toBe(false);
   });
 
   it('G2-171: equal secrets are stored differently, and the box of one user does not open for another', async () => {
@@ -374,4 +404,43 @@ describe('replacing and resetting', () => {
     gate.clock.advanceSteps();
     expect((await authenticatorRow(h, user.userId))!.held_seconds).toBeGreaterThan(23 * 3600);
   });
+
+  const freePort = () =>
+    new Promise<string>((done) => {
+      const server = createServer().listen(0, '127.0.0.1', () => {
+        const { port } = server.address() as AddressInfo;
+        server.close(() => done(String(port)));
+      });
+    });
+  const boot = (script: string, env: Record<string, string | undefined>, timeoutMs: number) =>
+    spawnCli({ script, env, capture: createLogCapture(), timeoutMs });
+
+  const good = () => randomBytes(32).toString('base64url');
+  it.each([
+    ['missing', () => [undefined, []]],
+    ['malformed', () => { const key = good(); return [key, [key]]; }],
+    ['short', () => { const key = randomBytes(16).toString('base64url'); return [`gate1:${key}`, [key]]; }],
+    ['with a repeated id', () => { const keys = [good(), good()]; return [`gate1:${keys[0]},gate1:${keys[1]}`, keys]; }],
+  ] as Array<[string, () => [string | undefined, string[]]]>)('G2-172: with TWO_FACTOR_KEYS %s the API does not start, names the variable and prints no key', async (_case, make) => {
+    const [value, keys] = make();
+    const r = await boot('server/index.ts', apiEnv({ NODE_ENV: 'development', PORT: await freePort(), TWO_FACTOR_KEYS: value }), 40_000);
+    expect(r.code !== null && r.code !== 0).toBe(true); // it stopped by itself
+    const output = r.stdout + r.stderr;
+    expect(output).toContain('TWO_FACTOR_KEYS');
+    expect(output).not.toContain('"message":"serving"');
+    expect(r.secretHits).toBe(0);
+    expect(keys.filter((key) => output.includes(key)).length).toBe(0);
+  }, PROCESS_TEST_TIMEOUT_MS);
+
+  it('G2-172: with a good value the API starts, and the worker and the scripts start without one', async () => {
+    const env = workerEnv();
+    expect(env.TWO_FACTOR_KEYS).toBeUndefined();
+    expect((scriptEnv() as Record<string, string | undefined>).TWO_FACTOR_KEYS).toBeUndefined();
+    const api = await boot('server/index.ts', apiEnv({ NODE_ENV: 'development', PORT: await freePort() }), 15_000);
+    expect([api.code, api.stdout.includes('"message":"serving"')]).toEqual([null, true]); // still serving when killed
+    const job = await boot('server/worker.ts', { ...env, NODE_ENV: 'development' }, 15_000);
+    expect(job.code).toBeNull(); // still running when killed
+    const ceo = await newUser(h, 'ceo');
+    await ok(identityArgs('list-ceos', { company: ceo.companyId }));
+  }, PROCESS_TEST_TIMEOUT_MS);
 });

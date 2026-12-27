@@ -3,8 +3,9 @@ import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
-import { COOKIE, expectCleared, expectError, gateApp, refreshCookie, sessionOf, type Gate, type Sent } from '../../support/phase2/http.ts';
-import { entriesOf, eventsOfType, newUser, rotatedAgo, secretToken, sessionsOf, writesNothing } from '../../support/phase2/seed.ts';
+import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
+import { COOKIE, expectCleared, expectError, gateApp, refreshCookie, sessionOf, start, type Gate, type Sent } from '../../support/phase2/http.ts';
+import { entriesOf, eventsOfType, LOCK_USER, newUser, rotatedAgo, secretToken, sessionsOf, writesNothing } from '../../support/phase2/seed.ts';
 import { identityState } from '../../support/phase2/state.ts';
 import { signInAs, type SeededUser, type SessionOptions, type SignedIn } from '../../support/users.ts';
 
@@ -137,7 +138,15 @@ describe('refresh', () => {
   it('G2-44: twenty refreshes of one token at once give one 200, nineteen 409 and one unrotated token', async () => {
     const pm = await newUser(h, 'pm');
     const session = await signInAs(h, pm);
-    const answers = await Promise.all(Array.from({ length: 20 }, () => gate.refresh(session.refreshToken)));
+    const lock = await holdRowLock(h, LOCK_USER, [pm.userId]);
+    let sent;
+    try {
+      sent = Array.from({ length: 20 }, () => start(gate.refresh(session.refreshToken)));
+      await waitForLockWaiters(h, 2); // at least two are inside at once; the pool bounds the rest
+    } finally {
+      await lock.release();
+    }
+    const answers = await Promise.all(sent);
     expect(answers.map((r) => r.status).sort()).toEqual([200, ...Array(19).fill(409)]);
     expect((await sessionsOf(h, pm.userId))[0]).toMatchObject({ revoked: false, tokens: 2, unrotated: 1 });
   });

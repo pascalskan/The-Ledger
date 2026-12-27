@@ -60,8 +60,10 @@ describe('sign-out, Origin and bodies', () => {
     const pm = await newUser(h, 'pm');
     const one = await signInAs(h, pm);
     const two = await signInAs(h, pm);
-    const foreign = `00000000-0000-4000-8000-000000000000.${one.refreshToken.split('.')[1]}`;
-    await writesNothing(h, [pm.companyId], async () => {
+    // A company that exists, with this session's secret behind its id.
+    const other = await newUser(h, 'pm');
+    const foreign = `${other.companyId}.${one.refreshToken.split('.')[1]}`;
+    await writesNothing(h, [pm.companyId, other.companyId], async () => {
       await logout({});
       await logout({ cookie: secretToken(pm.companyId).token });
       await logout({ cookie: foreign });
@@ -79,51 +81,51 @@ describe('sign-out, Origin and bodies', () => {
   });
 
   /** Every public route that requires `Origin`, with a request that would otherwise succeed or write. */
-  const REQUIRED: Array<[string, () => Promise<{ companyId: string; send: (sent: Sent) => ReturnType<Gate['post']> }>]> = [
-    ['/login', async () => {
+  const REQUIRED: Array<[string, [number, string | undefined], () => Promise<{ companyId: string; send: (sent: Sent) => ReturnType<Gate['post']> }>]> = [
+    ['/login', [200, undefined], async () => {
       const user = await newUser(h, 'ceo');
       return { companyId: user.companyId, send: (s) => gate.post('/login', { email: user.email, password: FIXTURE_PASSWORD }, s) };
     }],
-    ['/login/code', async () => {
+    ['/login/code', [200, undefined], async () => {
       const user = await newUser(h, 'worker');
       const c = await seedChallenge(h, user);
       return { companyId: user.companyId, send: (s) => gate.post('/login/code', { challenge: c.token, code: c.code }, s) };
     }],
-    ['/login/code/resend', async () => {
+    ['/login/code/resend', [200, undefined], async () => {
       const user = await newUser(h, 'worker');
       const c = await seedChallenge(h, user);
       return { companyId: user.companyId, send: (s) => gate.post('/login/code/resend', { challenge: c.token }, s) };
     }],
-    ['/two-factor/setup', async () => {
+    ['/two-factor/setup', [200, undefined], async () => {
       const user = await newUser(h, 'ceo', { authenticator: false });
       const token = await seedLinkToken(h, user);
       return { companyId: user.companyId, send: (s) => gate.post('/two-factor/setup', { setupToken: token, password: FIXTURE_PASSWORD }, s) };
     }],
-    ['/two-factor/setup/confirm', async () => {
+    ['/two-factor/setup/confirm', [403, 'CODE_INCORRECT'], async () => {
       const user = await newUser(h, 'ceo', { authenticator: false });
       const token = await seedLinkToken(h, user);
       return { companyId: user.companyId, send: (s) => gate.post('/two-factor/setup/confirm', { setupToken: token, password: FIXTURE_PASSWORD, code: '000000' }, s) };
     }],
-    ['/refresh', async () => {
+    ['/refresh', [200, undefined], async () => {
       const user = await newUser(h, 'pm');
       const { refreshToken } = await signInAs(h, user);
       return { companyId: user.companyId, send: (s) => gate.post('/refresh', undefined, { cookie: refreshToken, ...s }) };
     }],
-    ['/refresh/logout', async () => {
+    ['/refresh/logout', [204, undefined], async () => {
       const user = await newUser(h, 'pm');
       const { refreshToken } = await signInAs(h, user);
       return { companyId: user.companyId, send: (s) => gate.post('/refresh/logout', undefined, { cookie: refreshToken, ...s }) };
     }],
   ];
 
-  it.each(REQUIRED)('G2-49: %s refuses a missing and a different Origin with nothing written or counted', async (_path, make) => {
+  it.each(REQUIRED)('G2-49: %s refuses a missing and a different Origin with nothing written or counted', async (_path, want, make) => {
     const { companyId, send } = await make();
     await writesNothing(h, [companyId], async () => {
       for (const origin of [null, 'https://evil.gate.example.invalid', `${TEST_APP_ORIGIN}.evil.invalid`]) expectError(await send({ origin }), 'FORBIDDEN');
     });
     const twin = await send({});
-    // a set-up confirm with no pending secret is itself 403 CODE_INCORRECT
-    expect(twin.body?.error?.code).not.toBe('FORBIDDEN');
+    // (a set-up confirm with no pending secret is itself 403 CODE_INCORRECT)
+    expect([twin.status, twin.body?.error?.code]).toEqual(want);
   });
 
   it.each([

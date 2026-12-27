@@ -1,4 +1,5 @@
 /** G2-161, G2-162, G2-182, G2-183, G2-187, G2-193 (set-up half), G2-194, G2-220: set-up. Spec: 4.5, 4.13, 5.11. */
+import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { TEST_APP_ORIGIN } from '../../support/keys.ts';
@@ -7,7 +8,7 @@ import { drainOutbox } from '../../support/outbox-helpers.ts';
 import { expectError, gateApp, sessionOf, start, type Gate } from '../../support/phase2/http.ts';
 import { identityWorker } from '../../support/phase2/identity-app.ts';
 import {
-  authenticatorRow, ceoActor, entriesOf, eventsOfType, holdThenCommit, LOCK_USER, newUser, seedLinkToken, sessionsOf, writesNothing,
+  authenticatorRow, ceoActor, entriesOf, eventsOfType, holdThenCommit, LOCK_USER, newUser, seedChallenge, seedLinkToken, sessionsOf, writesNothing,
 } from '../../support/phase2/seed.ts';
 import { addressHash, attemptRow, setAttemptRow } from '../../support/phase2/state.ts';
 import { base32Decode } from '../../support/phase2/totp.ts';
@@ -84,7 +85,45 @@ describe('two-factor set-up', () => {
     expect((await entriesOf(h, ceo.companyId, 'session_started'))[0]!.metadata).toMatchObject({ method: 'setup' });
     expect((await eventsOfType(h, ceo.companyId, 'TwoFactorChanged')).map((e) => e.payload)).toEqual([{ userId: ceo.userId, change: 'enabled' }]);
     gate.clock.advanceSteps();
+    expect((await h.ownerQuery(`SELECT used_at IS NOT NULL AS used FROM identity.password_tokens WHERE user_id = $1 AND purpose = 'two_factor'`, [ceo.userId])).rows)
+      .toEqual([{ used: true }]);
     expectError(await setup(token), 'INVALID_LINK'); // used
+  });
+
+  it('G2-162: a wrong password at the confirm is refused, and nothing is enrolled', async () => {
+    const user = await unset();
+    const { token, secret } = await begin(user);
+    expectError(await confirm(token, gate.code(secret), WRONG), 'INVALID_CREDENTIALS');
+    expect(await authenticatorRow(h, user.userId)).toMatchObject({ confirmed: false, pending: true });
+    expect(await sessionsOf(h, user.userId)).toEqual([]);
+    sessionOf(await confirm(token, gate.code(secret))); // twin
+    gate.clock.advanceSteps();
+  });
+
+  it('G2-161: without a set-up token no route answers a secret', async () => {
+    const user = await unset();
+    const challenge = await seedChallenge(h, await newUser(h, 'ceo'));
+    for (const setupToken of [undefined, `${user.companyId}.${randomBytes(32).toString('base64url')}`, challenge.token]) {
+      const res = await gate.post('/two-factor/setup', { setupToken, password: FIXTURE_PASSWORD });
+      expect([res.status >= 400 && res.status < 500, res.body.data]).toEqual([true, undefined]);
+      expect(JSON.stringify(res.body)).not.toMatch(/otpauth|"secret"/);
+    }
+    expect((await authenticatorRow(h, user.userId))?.pending ?? false).toBe(false);
+  });
+
+  it.each(['a promotion', 'a reset'] as const)('G2-161: after %s through its route, sign-in sends one link and gives no session', async (cause) => {
+    const actor = await ceoActor(h);
+    const companyId = actor.user.companyId;
+    const user = await newUser(h, cause === 'a promotion' ? 'worker' : 'pm', { companyId, ...(cause === 'a promotion' ? { authenticator: false } : {}) });
+    const proof = { currentPassword: FIXTURE_PASSWORD, code: gate.code() };
+    const res = cause === 'a promotion'
+      ? await gate.post(`/users/${user.userId}/role`, { role: 'pm', ...proof }, { token: actor.token })
+      : await gate.post(`/users/${user.userId}/two-factor/reset`, proof, { token: actor.token });
+    expect(res.status).toBeLessThan(300);
+    gate.clock.advanceSteps();
+    await signInAgain(user);
+    expect(await setUpEvents(user)).toHaveLength(1);
+    expect(await sessionsOf(h, user.userId)).toEqual([]);
   });
 
   it('G2-162: a wrong password, another purpose, an expired token and an enrolled user are refused', async () => {

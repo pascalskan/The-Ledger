@@ -1,11 +1,12 @@
 /** G2-157 to G2-160, G2-163 to G2-167: the second step, its limits and recovery codes. Spec: 4.13, 9.12. */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
-import { APP_CODE_WRONG, expectError, gateApp, refreshCookie, sessionOf, type Gate } from '../../support/phase2/http.ts';
+import { APP_CODE_WRONG, expectError, start, gateApp, refreshCookie, sessionOf, type Gate } from '../../support/phase2/http.ts';
 import {
-  auditOf, authenticatorRow, ceoActor, entriesOf, newUser, seedChallenge, seedLinkToken, seedRecoveryCodes, sessionsOf, setFailures, writesNothing,
+  auditOf, authenticatorRow, ceoActor, entriesOf, LOCK_USER, newUser, seedChallenge, seedLinkToken, seedRecoveryCodes, sessionsOf, setFailures, writesNothing,
 } from '../../support/phase2/seed.ts';
 import { base32Decode, totpCode, totpStep } from '../../support/phase2/totp.ts';
+import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { FIXTURE_PASSWORD, fixtureTotpSecret, signInAs, type SeededUser } from '../../support/users.ts';
 
 describe('the second step', () => {
@@ -72,14 +73,31 @@ describe('the second step', () => {
     const ceo = await newUser(h, 'ceo');
     const challenges = [await seedChallenge(h, ceo), await seedChallenge(h, ceo)];
     const code = gate.code();
-    const answers = await Promise.all(challenges.map((c) => submit(c.token, code)));
+    const lock = await holdRowLock(h, LOCK_USER, [ceo.userId]);
+    let sent;
+    try {
+      sent = challenges.map((c) => start(submit(c.token, code)));
+      await waitForLockWaiters(h, 2);
+    } finally {
+      await lock.release();
+    }
+    const answers = await Promise.all(sent);
     expect(answers.map((r) => r.status).sort()).toEqual([200, 403]);
+    expect(answers.find((r) => r.status === 403)!.body.error.code).toBe('CODE_INCORRECT');
     expect(await sessionsOf(h, ceo.userId)).toHaveLength(1);
     expect((await authenticatorRow(h, ceo.userId))!.failures).toBe(0);
     gate.clock.advanceSteps();
   });
 
   const refused = async (token: string) => expectError(await submit(token, gate.code()), 'INVALID_CHALLENGE');
+
+  it('G2-160: the challenge of a real sign-in lasts 5 minutes', async () => {
+    const ceo = await newUser(h, 'ceo');
+    await gate.challenge(ceo);
+    const made = await h.ownerQuery<{ seconds: number }>(
+      'SELECT extract(epoch FROM expires_at - created_at)::float8 AS seconds FROM identity.sign_in_challenges WHERE user_id = $1', [ceo.userId]);
+    expect(made.rows).toEqual([{ seconds: 300 }]);
+  });
 
   it('G2-160: a challenge is used once, and a newer one leaves an older one usable', async () => {
     const ceo = await newUser(h, 'ceo');
@@ -169,6 +187,14 @@ describe('the second step', () => {
     await locked('another fixture password');
   });
 
+  it('G2-164: a right code under the limit keeps the failures', async () => {
+    const ceo = await newUser(h, 'ceo');
+    await wrongCode(ceo);
+    await wrongCode(ceo);
+    await gate.signIn(ceo);
+    expect((await authenticatorRow(h, ceo.userId))!.failures).toBe(2);
+  });
+
   it('G2-164: failures older than 30 days no longer count', async () => {
     const ceo = await newUser(h, 'ceo');
     await setFailures(h, ceo.userId, failures(30, 31 * DAY));
@@ -193,9 +219,10 @@ describe('the second step', () => {
     const challenges = [];
     for (let i = 0; i < 20; i += 1) challenges.push(await seedChallenge(h, ceo));
     const answers = await Promise.all(challenges.map((c) => submit(c.token, gate.wrong())));
-    expect(answers.filter((r) => ![403, 429, 503].includes(r.status))).toEqual([]);
-    expect((await authenticatorRow(h, ceo.userId))!.failures).toBeLessThanOrEqual(5);
-    expect((await entriesOf(h, ceo.companyId, 'two_factor_locked')).length).toBeLessThanOrEqual(1);
+    const tally = answers.map((r) => `${r.status} ${r.body.error?.code}`).sort();
+    expect(tally).toEqual([...Array(5).fill('403 CODE_INCORRECT'), ...Array(15).fill('429 TWO_FACTOR_LOCKED')]);
+    expect((await authenticatorRow(h, ceo.userId))!.failures).toBe(5);
+    expect(await entriesOf(h, ceo.companyId, 'two_factor_locked')).toHaveLength(1);
   });
 
   it('G2-166: wrong passwords at sign-in, set-up and replacement add no code failure; a wrong code does', async () => {
@@ -205,8 +232,13 @@ describe('the second step', () => {
     expectError(await gate.post('/me/two-factor/replace', { currentPassword: 'not the fixture password', code: gate.code() }, { token: accessToken }), 'PASSWORD_INCORRECT');
     const unset = await newUser(h, 'ceo', { authenticator: false });
     const setupToken = await seedLinkToken(h, unset);
+    // begun with the right password, so that there is a record a failure could be written to
+    const begun = await gate.post('/two-factor/setup', { setupToken, password: FIXTURE_PASSWORD });
+    const code = gate.code(base32Decode(begun.body.data.secret as string));
     expectError(await gate.post('/two-factor/setup', { setupToken, password: 'not the fixture password' }), 'INVALID_CREDENTIALS');
+    expectError(await gate.post('/two-factor/setup/confirm', { setupToken, password: 'not the fixture password', code }), 'INVALID_CREDENTIALS');
     expect((await authenticatorRow(h, ceo.userId))!.failures).toBe(0);
+    expect((await authenticatorRow(h, unset.userId))!.failures).toBe(0); // the one who tried the set-up
     await wrongCode(ceo);
     expect((await authenticatorRow(h, ceo.userId))!.failures).toBe(1);
   });
@@ -246,8 +278,19 @@ describe('the second step', () => {
         : await gate.post(`/users/${pm.userId}/two-factor/reset`, proof, { token: actor.token });
     expect(res.status).toBe(cause === 'regeneration' ? 200 : 204);
     gate.clock.advanceSteps();
-    if (cause === 'regeneration') expectError(await recover(await gate.challenge(pm), code!), 'CODE_INCORRECT');
-    else expect((await gate.login(pm.email)).body.data).toEqual({ next: 'set_up_by_email' });
+    if (cause === 'regeneration') {
+      expectError(await recover(await gate.challenge(pm), code!), 'CODE_INCORRECT');
+      return;
+    }
+    expect((await h.ownerQuery('SELECT revoked_at IS NOT NULL AS revoked FROM identity.recovery_codes WHERE user_id = $1', [pm.userId])).rows).toEqual([{ revoked: true }]);
+    expect((await gate.login(pm.email)).body.data).toEqual({ next: 'set_up_by_email' });
+    // Set up again, so that sign-in asks for a code once more: the old recovery code is not one.
+    const setupToken = await seedLinkToken(h, pm);
+    const begun = await gate.post('/two-factor/setup', { setupToken, password: FIXTURE_PASSWORD });
+    const secret = base32Decode(begun.body.data.secret as string);
+    sessionOf(await gate.post('/two-factor/setup/confirm', { setupToken, password: FIXTURE_PASSWORD, code: gate.code(secret) }));
+    gate.clock.advanceSteps();
+    expectError(await recover(await gate.challenge(pm), code!), 'CODE_INCORRECT');
   });
 
   it('G2-167: the fifth wrong recovery code ends the challenge, and none is a code failure', async () => {

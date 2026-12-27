@@ -1,8 +1,9 @@
 /** G2-31, G2-48: the session cap and revoking sessions. Spec: 4.6, 5.5, 7.1, 8, 9.3, 9.4. */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
-import { expectCleared, expectError, gateApp, sessionOf, type Gate } from '../../support/phase2/http.ts';
-import { entriesOf, eventsOfType, liveSessions, newUser, seedChallenge, sessionsOf, writesNothing } from '../../support/phase2/seed.ts';
+import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
+import { expectCleared, expectError, gateApp, sessionOf, start, type Gate } from '../../support/phase2/http.ts';
+import { entriesOf, eventsOfType, liveSessions, LOCK_USER, newUser, seedChallenge, sessionsOf, writesNothing } from '../../support/phase2/seed.ts';
 import { signInAs, type SeededUser, type SignedIn } from '../../support/users.ts';
 
 describe('sessions', () => {
@@ -52,7 +53,16 @@ describe('sessions', () => {
     const worker = await newUser(h, 'worker');
     await sessions(worker, 19);
     const challenges = [await seedChallenge(h, worker, { code: '111111' }), await seedChallenge(h, worker, { code: '222222' })];
-    const answers = await Promise.all(challenges.map((c) => gate.post('/login/code', { challenge: c.token, code: c.code })));
+    // Both held on the user's row and seen waiting there: run one after the other they would prove nothing.
+    const lock = await holdRowLock(h, LOCK_USER, [worker.userId]);
+    let sent;
+    try {
+      sent = challenges.map((c) => start(gate.post('/login/code', { challenge: c.token, code: c.code })));
+      await waitForLockWaiters(h, 2);
+    } finally {
+      await lock.release();
+    }
+    const answers = await Promise.all(sent);
     expect(answers.map((r) => r.status)).toEqual([200, 200]);
     expect(await liveSessions(h, worker.userId)).toHaveLength(20);
   });

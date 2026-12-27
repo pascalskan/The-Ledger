@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { AUTH, expectError, gateApp, refreshCookie, sessionOf, type Gate } from '../../support/phase2/http.ts';
+import { passwordEngine } from '../../support/phase2/password-engine.ts';
 import { entriesOf, eventsOfType, newUser, seedLinkToken, sessionsOf, writesNothing } from '../../support/phase2/seed.ts';
 import { FIXTURE_PASSWORD, signInAs } from '../../support/users.ts';
 
@@ -100,6 +101,19 @@ describe('signing in', () => {
     const token = await seedLinkToken(h, user, { purpose: 'reset' });
     return { user, res: await gate.post('/password-reset/confirm', { token, password }) };
   };
+
+  it('G2-23: a right 72-byte password with one byte more is refused, though bcrypt would not see the byte', async () => {
+    const engine = passwordEngine();
+    // As bcrypt does: only the first 72 bytes are compared.
+    const cutting = { ...engine, compare: (password: string, hash: string) => engine.compare(Buffer.from(password).subarray(0, 72).toString(), hash) };
+    const app = await gateApp(h, { engine: cutting });
+    const user = await newUser(h, 'ceo');
+    const long = 'é'.repeat(36); // 72 bytes
+    const token = await seedLinkToken(h, user, { purpose: 'reset' });
+    expect((await app.post('/password-reset/confirm', { token, password: long })).status).toBeLessThan(300);
+    expectError(await app.login(user.email, `${long}x`), 'INVALID_CREDENTIALS');
+    await app.challenge(user, long); // twin
+  });
 
   it('G2-23: over 72 bytes is refused at sign-in as a wrong password; 72 bytes set by link signs in; over 256 characters is 400', async () => {
     const ceo = await newUser(h, 'ceo');
