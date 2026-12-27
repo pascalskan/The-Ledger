@@ -219,6 +219,65 @@ describe("the operator's use cases", () => {
     expect(counter).toBeDefined();
   });
 
+  it("make one first CEO when two runs are started at once", async () => {
+    const companyId = await h.company();
+    await h.owner("INSERT INTO identity.company_guards (company_id) VALUES ($1)", [companyId]);
+    let runs: Promise<string>[] = [];
+    await h.withOwner(async (query) => {
+      await query("BEGIN");
+      try {
+        await query("SELECT 1 FROM identity.company_guards WHERE company_id = $1 FOR UPDATE", [companyId]);
+        runs = [address(), address()].map((email) =>
+          refusal(h.inUnit(companyId, (uow) => createInitialCeo(h.deps(), uow, { name: "Di", email, platformAdmin }))),
+        );
+        await vi.waitFor(
+          async () => {
+            const waiting = await h.owner(
+              "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            );
+            expect(waiting).toHaveLength(2);
+          },
+          { timeout: 4_000, interval: 25 },
+        );
+      } finally {
+        await query("ROLLBACK");
+      }
+    });
+    expect((await Promise.all(runs)).sort()).toEqual(["CEO_EXISTS", "ok"]);
+    const ceos = await h.inUnit(companyId, (uow) => listCeos(h.deps(), uow));
+    expect(ceos).toHaveLength(1);
+  });
+
+  it("keep a used address with the account it is being replaced on, and free an unused one", async () => {
+    const companyId = await h.company();
+    const used = await h.user(companyId, "ceo");
+    const invited = await h.user(companyId, "ceo", { active: false });
+    const replace = (userId: string, email: string) =>
+      h.inUnit(companyId, (uow) =>
+        createRecoveryCeo(h.deps(), uow, { name: "Di", email, replaceUserId: userId, platformAdmin }),
+      );
+    expect(await refusal(replace(used.userId, used.email.toUpperCase()))).toBe("ADDRESS_IN_USE");
+    expect(await status(used.userId)).toMatchObject({ status: "active" });
+    await expect(replace(invited.userId, invited.email)).resolves.toMatchObject({ replacedUserId: invited.userId });
+  });
+
+  it("take the operator's name and the host account by Phase 1's rule", async () => {
+    const companyId = await h.company();
+    const worker = await h.user(companyId, "worker");
+    for (const [change, field] of [
+      [{ operator: "Op <1>" }, "operator"],
+      [{ operator: "o".repeat(101) }, "operator"],
+      [{ hostAccount: "h".repeat(101) }, "hostAccount"],
+      [{ hostAccount: "a\u0000b" }, "hostAccount"],
+    ] as const) {
+      const run = h.inUnit(companyId, (uow) =>
+        clearSignInBlock(h.deps(), uow, { userId: worker.userId, platformAdmin: { ...platformAdmin, ...change } }),
+      );
+      await expect(run).rejects.toMatchObject({ field });
+    }
+    expect(h.audit(companyId)).toEqual([]);
+  });
+
   it.each(["suspended", "terminated"] as const)("write nothing that needs an active company to a %s one", async (state) => {
     const companyId = await h.company();
     const old = await h.user(companyId, "ceo");

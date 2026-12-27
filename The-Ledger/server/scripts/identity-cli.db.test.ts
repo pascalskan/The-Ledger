@@ -8,6 +8,7 @@ import { Readable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestPools, readTestDatabaseInputs, seedCompanies, type TestPools } from "../platform/testing/index";
+import { statementsDuring, type SendingStatement } from "./tenant-statement-spy";
 
 // The command line of the identity script (Phase 2 spec §5.8): what it reads, what it answers and
 // what it never prints. The use cases' own rules are tested in the module.
@@ -236,6 +237,78 @@ describe("each command", () => {
       3,
       refusal("LAST_ACTIVE_CEO", "A company must keep at least one active CEO. Nothing was changed."),
     ]);
+  });
+});
+
+// `cli` and `result` already refuse any output holding a typed name or address.
+describe("a fault", () => {
+  const INTERNAL = { outcome: "failed", code: "INTERNAL_ERROR", message: "An unexpected error occurred." };
+
+  it("is exit 4 when the connection is lost during the transaction", async () => {
+    const companyId = await company();
+    const invited = await account(companyId, "ceo", "invited");
+    const next = address();
+    await pools.owner.withClient(async (client) => {
+      await client.query("BEGIN");
+      try {
+        await client.query("SELECT 1 FROM identity.users WHERE user_id = $1 FOR UPDATE", [invited.userId]);
+        const running = cli(command("correct-address", companyId, "--user", invited.userId, ...reason), `${next}\n${next}\n`);
+        await vi.waitFor(
+          async () => {
+            const killed = await owner(
+              `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+                WHERE application_name = 'ledger-script' AND datname = current_database() AND wait_event_type = 'Lock'`,
+            );
+            expect(killed).toHaveLength(1);
+          },
+          { timeout: 4_000, interval: 50 },
+        );
+        const lost = await running;
+        expect([lost.code, lost.out, lost.lines.at(-1)]).toEqual([4, undefined, INTERNAL]);
+      } finally {
+        await client.query("ROLLBACK");
+      }
+    });
+    expect(await audit(companyId)).toEqual([]);
+  }, 30_000);
+
+  /** Makes a first CEO while `atCommit` stands in for the sending of COMMIT; returns what was stored. */
+  async function createLosing(atCommit: (commit: SendingStatement) => void) {
+    const companyId = await company();
+    let commits = 0;
+    let lost: Awaited<ReturnType<typeof cli>> | undefined;
+    await statementsDuring(
+      pools.owner,
+      async () => {
+        lost = await cli(command("create-first-ceo", companyId), ceoLines(address()));
+      },
+      (statement) => {
+        if (!/^\s*commit\b/i.test(statement.text)) return false;
+        commits += 1;
+        atCommit(statement);
+        return true;
+      },
+    );
+    expect(commits).toBe(1);
+    expect([lost!.code, lost!.out, lost!.lines.at(-1)]).toEqual([4, undefined, INTERNAL]);
+    return owner("SELECT 1 FROM identity.users WHERE company_id = $1", [companyId]);
+  }
+
+  it("is exit 4 when the connection is lost before COMMIT arrives, with nothing stored", async () => {
+    const stored = await createLosing((commit) => {
+      void owner(
+        `SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
+          WHERE datname = current_database() AND usename = 'ledger_app' AND state = 'idle in transaction'`,
+      ).then(commit.send);
+    });
+    expect(stored).toHaveLength(0);
+  });
+
+  it("is exit 4 when the reply to COMMIT is lost, with the account stored", async () => {
+    const stored = await createLosing((commit) => {
+      commit.loseReply(Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET" }));
+    });
+    expect(stored).toHaveLength(1);
   });
 });
 

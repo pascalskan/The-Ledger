@@ -3,7 +3,7 @@ import { AUDIT_TYPES } from "../domain/catalogue";
 import { DisplayName } from "../domain/display-name";
 import { EmailAddress } from "../domain/email-address";
 import { InvalidValueError, RefusedError } from "../domain/errors";
-import { operatorName, operatorReason } from "../domain/operator-text";
+import { hostAccountName, operatorName, operatorReason } from "../domain/operator-text";
 import type { UserRecord } from "../domain/records";
 import {
   assertAwaitingInvitation,
@@ -48,7 +48,7 @@ function operatorMetadata(uow: UnitOfWork, record: PlatformAdminRecord) {
   return {
     platformAdmin: {
       operator,
-      hostAccount: needed(record.hostAccount),
+      hostAccount: hostAccountName(record.hostAccount),
       scriptRunId: needed(record.scriptRunId),
       command: needed(record.command),
       ...(reason === undefined ? {} : { reason }),
@@ -145,6 +145,9 @@ export async function createRecoveryCeo(
   if (replaced !== null) {
     const target = await lockedUser(deps, uow, replaced);
     const { releaseAddress } = planReplacement(target);
+    // The address stays with an account that was used. Left to the insert, the refusal would be
+    // "reactivate that account", of an account this unit only archived and now rolls back.
+    if (!releaseAddress && values.email.value === target.email) throw new RefusedError("ADDRESS_IN_USE");
     await archiveAccount(deps, uow, target, releaseAddress, await deps.users.readNow(uow), metadata);
   }
   const userId = await insertInvitedUser(deps, uow, { ...values, role: "ceo", createdBy: null }, {
