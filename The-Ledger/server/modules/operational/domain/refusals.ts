@@ -1,5 +1,5 @@
-// The refusals of §6.4 that the domain raises for jobs, assignment, the schedule, special rates and
-// requests (`errors.ts` holds the value and site refusals). The API layer maps the code to its
+// The refusals of §6.4 that the domain raises for jobs, assignment, the schedule, special rates,
+// requests and shifts (`errors.ts` holds the value and site refusals). The API layer maps the code to its
 // status. Messages are fixed British English and never hold a refused value or an amount.
 
 const MESSAGES = {
@@ -26,6 +26,12 @@ const MESSAGES = {
   REQUEST_NOT_NEEDED: "You can cancel this job yourself.",
   REQUEST_LIMIT: "Too many requests. Try again later.",
   SHIFT_LIMIT: "Too many shift records. Try again later.",
+  SHIFT_KEY_REUSED: "This shift id is already used by another record.",
+  SHIFT_ALREADY_OPEN: "A shift is already in progress.",
+  SHIFT_ALREADY_ENDED: "This shift has already ended.",
+  TIME_IN_FUTURE: "The time is in the future. Check the clock on the device.",
+  INVALID_INTERVAL: "The end must be after the start, and the break shorter than the shift.",
+  ALREADY_DECIDED: "These hours have already been decided.",
 } as const;
 
 export type RefusalCode = keyof typeof MESSAGES;
