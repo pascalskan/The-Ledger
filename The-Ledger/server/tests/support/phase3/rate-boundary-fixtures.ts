@@ -111,6 +111,8 @@ export const RATE_FIXTURES: readonly RateFixture[] = [
   f('d: through a namespace', REPO, 'R14d', `import * as s from '${schemaFrom}';`, 'export const t = s.workerRates;'),
   f('d: the namespace handed on whole', REPO, 'R14d', `import * as s from '${schemaFrom}';`, 'export const all = { ...s };'),
   f('d: the schema re-exported', `${MODULE}/infrastructure/index.ts`, 'R14d', "export * from './schema';"),
+  f('d: a rate table re-exported by name', `${MODULE}/infrastructure/index.ts`, 'R14d', "export { workerRates as pay } from './schema';"),
+  f('d: control, another table re-exported by name', `${MODULE}/infrastructure/index.ts`, undefined, "export { jobs } from './schema';"),
   f('d: SQL in a string', OTHER, 'R14d', "export const q = 'SELECT 1 FROM operational.worker_rates';"),
   f('d: SQL in a template', OTHER, 'R14d', 'export const q = (c: string) => `select ${c} from operational.assignment_rates r`;'),
   f('d: quoted SQL', OTHER, 'R14d', `export const q = 'SELECT 1 FROM "operational"."worker_rates"';`),

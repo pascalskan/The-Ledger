@@ -9,7 +9,7 @@ import { asOwner, asRole, type Outcome } from '../../support/phase1/db-outcome.t
 import {
   seedClient, seedContact, seedOperational, seedSite, seedWorkerProfile, seedWorkerRate, type OperationalSeed,
 } from '../../support/phase3/part-1.ts';
-import { SCHEMA, TABLE_NAMES } from '../../support/phase3/schema.ts';
+import { MONEY_TABLES, SCHEMA, TABLE_NAMES } from '../../support/phase3/schema.ts';
 import { seedUser } from '../../support/users.ts';
 
 let h: Harness;
@@ -190,8 +190,11 @@ describe('G3-07 the same caller-made id in two companies', () => {
     const found = await h.ownerQuery<{ table: string; name: string }>(`
       SELECT t.relname AS table, i.relname AS name FROM pg_index x
         JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class t ON t.oid = x.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace
-       WHERE n.nspname = 'operational' AND x.indisunique AND i.relname <> 'worker_rates_pkey'
-         AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = t.oid AND a.attname = 'company_id' AND a.attnum = ANY(x.indkey::int2[]))`);
+       WHERE n.nspname = 'operational' AND x.indisunique AND i.relname <> ALL($1::text[])
+         AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = t.oid AND a.attname = 'company_id' AND a.attnum = ANY(x.indkey::int2[]))`,
+      // 3.5: the server makes a rate's id, in both rate tables.
+      [MONEY_TABLES.map((t) => `${t}_pkey`)],
+    );
     expect(found.rows).toEqual([]);
     const tables = await h.ownerQuery(`SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'operational' AND c.relkind = 'r'`);
     expect(tables.rows.length).toBeGreaterThan(0);
@@ -202,12 +205,21 @@ const check = (constraint: string) => ({ ok: false, code: '23514', constraint })
 const archivedValues = (): Values => ({ status: 'archived', archived_at: new Date(), archived_by: a.ceo.userId });
 const removedValues = (): Values => ({ removed_at: new Date(), removed_by: a.ceo.userId });
 const long = (n: number): string => 'a'.repeat(n);
+const SEPARATOR = 'a\u2028b';
 
 /** [table, what is wrong, the change to a good row, constraint]. Only rules section 3 states. */
 const BAD: Array<[string, string, () => Values, string]> = [
   ['clients', 'an empty name', () => ({ name: '' }), 'clients_name_check'],
   ['clients', 'a name of 201 characters', () => ({ name: long(201) }), 'clients_name_check'],
   ['clients', 'a name with a line separator', () => ({ name: 'a\u2028b' }), 'clients_name_check'],
+  // 3.1 item 5: the text rule, on the name and address columns (Phase 1 3.1.9 names those for the CHECK).
+  ['clients', 'a billing address with a line separator', () => ({ billing_address: SEPARATOR }), 'clients_billing_address_check'],
+  ...['name', 'address_street', 'address_city', 'address_postcode'].map(
+    (column): [string, string, () => Values, string] => [
+      'sites', `${column} with a line separator`, () => ({ [column]: SEPARATOR }), column === 'name' ? 'sites_name_check' : 'sites_address_check',
+    ],
+  ),
+  ['site_contacts', 'a name with a line separator', () => ({ name: SEPARATOR }), 'site_contacts_name_check'],
   ['clients', 'an unknown status', () => ({ status: 'archived' }), 'clients_status_check'],
   ['clients', 'payment terms of -1 days', () => ({ payment_terms_days: -1 }), 'clients_payment_terms_days_check'],
   ['clients', 'payment terms of 366 days', () => ({ payment_terms_days: 366 }), 'clients_payment_terms_days_check'],
@@ -244,6 +256,7 @@ const ACCEPTED: Array<[string, string, () => Values]> = [
   ['clients', 'a name of 200 characters and no optional value', () => ({ name: long(200) })],
   ['clients', 'status inactive and payment terms of 0', () => ({ status: 'inactive', payment_terms_days: 0 })],
   ['clients', 'payment terms of 365', () => ({ payment_terms_days: 365 })],
+  ['clients', 'an ordinary address, phone and e-mail', () => ({ billing_address: '1 Gate Street, Gateford GA1 1TE', phone: '+44 0000 000333', email: 'c@gate.example.invalid' })],
   ['sites', 'access notes of 4000 characters', () => ({ access_notes: long(4000) })],
   ['sites', 'access notes of two lines', () => ({ access_notes: 'gate\ncode' })],
   ['sites', 'coordinates at one corner', () => ({ latitude: 90, longitude: 180 })],

@@ -16,6 +16,7 @@
  */
 import ts from 'typescript';
 import { collectImports, isTestFile, resolveLocal, type SourceInput } from '../boundary-scanner.ts';
+import { MONEY_TABLES } from './schema.ts';
 
 const MODULE = 'server/modules/operational';
 
@@ -37,9 +38,8 @@ export const RATE_FILES = {
   dependencies: `${MODULE}/dependencies.ts`,
 } as const;
 
-export const RATE_TABLES: readonly string[] = ['worker_rates', 'assignment_rates'];
 const SHARED_BUILDER = 'createSharedDependencies';
-const SQL_NAME = new RegExp(String.raw`(?<![\w])"?operational"?\s*\.\s*"?(?:${RATE_TABLES.join('|')})(?![\w])`, 'i');
+const SQL_NAME = new RegExp(String.raw`(?<![\w])"?operational"?\s*\.\s*"?(?:${MONEY_TABLES.join('|')})(?![\w])`, 'i');
 const REPOSITORY_NAME = /rate_?repositor/i;
 
 export type RateRule = 'R14a' | 'R14b' | 'R14c' | 'R14d';
@@ -68,7 +68,7 @@ export function rateTableObjects(sources: readonly SourceInput[]): string[] {
     let declares = false;
     walk(node.initializer, (inner) => {
       if (ts.isCallExpression(inner) && inner.arguments[0] && ts.isStringLiteralLike(inner.arguments[0])) {
-        declares ||= RATE_TABLES.includes(inner.arguments[0].text);
+        declares ||= MONEY_TABLES.includes(inner.arguments[0].text);
       }
     });
     if (declares) names.push(node.name.text);
@@ -140,9 +140,15 @@ function violationsOf(source: SourceInput, tables: readonly string[]): RateViola
   if (path === RATE_FILES.schema || path === RATE_FILES.infrastructure) return out;
   const schema = bare(RATE_FILES.schema);
   const fromSchema = bindingsFrom(path, sf, schema);
+  // `export * from './schema'`, or a rate table by name, hands the tables on; another table's re-export does not.
+  for (const statement of sf.statements) {
+    if (!ts.isExportDeclaration(statement) || !statement.moduleSpecifier || !ts.isStringLiteralLike(statement.moduleSpecifier)) continue;
+    if (resolveLocal(path, statement.moduleSpecifier.text) !== schema) continue;
+    const clause = statement.exportClause;
+    if (clause === undefined || !ts.isNamedExports(clause)) at('R14d', statement);
+    else if (clause.elements.some((el) => tables.includes((el.propertyName ?? el.name).text))) at('R14d', statement);
+  }
   for (const imported of collectImports(sf)) {
-    // `export * from './schema'` hands the tables on.
-    if (imported.kind === 'reexport' && resolveLocal(path, imported.spec) === schema) add('R14d', imported.line);
     if ((imported.kind === 'dynamic' || imported.kind === 'require') && resolveLocal(path, imported.spec) === schema) add('R14d', imported.line);
   }
   walk(sf, (node) => {
@@ -164,7 +170,7 @@ function violationsOf(source: SourceInput, tables: readonly string[]): RateViola
     // A second definition of the same table: `.table('worker_rates', ...)`.
     if (
       ts.isCallExpression(node) && /(^|\.)(table|pgTable)$/.test(node.expression.getText(sf)) &&
-      node.arguments[0] && ts.isStringLiteralLike(node.arguments[0]) && RATE_TABLES.includes(node.arguments[0].text)
+      node.arguments[0] && ts.isStringLiteralLike(node.arguments[0]) && MONEY_TABLES.includes(node.arguments[0].text)
     ) at('R14d', node);
   });
   return out;
