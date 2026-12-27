@@ -4,8 +4,12 @@
  * re-sealing.
  */
 import { randomBytes } from 'node:crypto';
+import { createServer, type AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
+import { PROCESS_TEST_TIMEOUT_MS } from '../../support/latch.ts';
+import { createLogCapture } from '../../support/log-capture.ts';
+import { spawnCli } from '../../support/phase1/spawn-cli.ts';
 import { TEST_TWO_FACTOR_KEYS } from '../../support/keys.ts';
 import { waitForLockWaiters } from '../../support/phase1/race.ts';
 import { expectError, gateApp, sessionOf, start, type Gate } from '../../support/phase2/http.ts';
@@ -14,7 +18,7 @@ import {
 } from '../../support/phase2/seed.ts';
 import { identity, identityArgs, ok, refused } from '../../support/phase2/identity-script.ts';
 import { base32Decode } from '../../support/phase2/totp.ts';
-import { apiEnv } from '../../support/test-env.ts';
+import { apiEnv, workerEnv } from '../../support/test-env.ts';
 import { FIXTURE_PASSWORD, signInAs, type SeededUser } from '../../support/users.ts';
 
 describe('replacing and resetting', () => {
@@ -400,4 +404,42 @@ describe('replacing and resetting', () => {
     gate.clock.advanceSteps();
     expect((await authenticatorRow(h, user.userId))!.held_seconds).toBeGreaterThan(23 * 3600);
   });
+
+  const freePort = () =>
+    new Promise<string>((done) => {
+      const server = createServer().listen(0, '127.0.0.1', () => {
+        const { port } = server.address() as AddressInfo;
+        server.close(() => done(String(port)));
+      });
+    });
+  const boot = (script: string, env: Record<string, string | undefined>, timeoutMs: number) =>
+    spawnCli({ script, env, capture: createLogCapture(), timeoutMs });
+
+  const good = () => randomBytes(32).toString('base64url');
+  it.each([
+    ['missing', () => [undefined, []]],
+    ['malformed', () => { const key = good(); return [key, [key]]; }],
+    ['short', () => { const key = randomBytes(16).toString('base64url'); return [`gate1:${key}`, [key]]; }],
+    ['with a repeated id', () => { const keys = [good(), good()]; return [`gate1:${keys[0]},gate1:${keys[1]}`, keys]; }],
+  ] as Array<[string, () => [string | undefined, string[]]]>)('G2-172: with TWO_FACTOR_KEYS %s the API does not start, names the variable and prints no key', async (_case, make) => {
+    const [value, keys] = make();
+    const r = await boot('server/index.ts', apiEnv({ NODE_ENV: 'development', PORT: await freePort(), TWO_FACTOR_KEYS: value }), 40_000);
+    expect(r.code !== null && r.code !== 0).toBe(true); // it stopped by itself
+    const output = r.stdout + r.stderr;
+    expect(output).toContain('TWO_FACTOR_KEYS');
+    expect(output).not.toContain('"message":"serving"');
+    expect(r.secretHits).toBe(0);
+    expect(keys.filter((key) => output.includes(key)).length).toBe(0);
+  }, PROCESS_TEST_TIMEOUT_MS);
+
+  it('G2-172: with a good value the API starts, and the worker and the scripts start without one', async () => {
+    const env = workerEnv();
+    expect(env.TWO_FACTOR_KEYS).toBeUndefined();
+    const api = await boot('server/index.ts', apiEnv({ NODE_ENV: 'development', PORT: await freePort() }), 15_000);
+    expect([api.code, api.stdout.includes('"message":"serving"')]).toEqual([null, true]); // still serving when killed
+    const job = await boot('server/worker.ts', { ...env, NODE_ENV: 'development' }, 15_000);
+    expect(job.code).toBeNull(); // still running when killed
+    const ceo = await newUser(h, 'ceo');
+    await ok(identityArgs('list-ceos', { company: ceo.companyId }));
+  }, PROCESS_TEST_TIMEOUT_MS);
 });
