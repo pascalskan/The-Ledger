@@ -1,0 +1,73 @@
+import {
+  ForbiddenError,
+  type ExecutionContext,
+  type RunInTransaction,
+  type UnitOfWork,
+  type UserAuthorityPort,
+} from "../../../platform";
+import type { getDisplayNames, getUserContext, getUserContexts, listActiveUsers } from "../../identity";
+import { scopeOf, type ActorRole, type Scope } from "../domain/access-policy";
+import { parseUserId, type UserId } from "../domain/ids";
+import type {
+  ClientRepository,
+  PmProfileRepository,
+  PreviousAddressRepository,
+  SiteContactRepository,
+  SiteRepository,
+  WorkerProfileRepository,
+} from "../domain/repositories";
+
+// What every use case of the module shares. The pay rates are not here: their repository is handed
+// only to the files of §4.4.
+
+export interface Directory {
+  readonly getUserContext: typeof getUserContext;
+  readonly getUserContexts: typeof getUserContexts;
+  readonly getDisplayNames: typeof getDisplayNames;
+  readonly listActiveUsers: typeof listActiveUsers;
+}
+
+export interface OperationalDependencies {
+  readonly run: RunInTransaction;
+  readonly authority: UserAuthorityPort;
+  readonly users: Directory;
+  readonly clients: ClientRepository<UnitOfWork>;
+  readonly sites: SiteRepository<UnitOfWork>;
+  readonly contacts: SiteContactRepository<UnitOfWork>;
+  readonly previousAddresses: PreviousAddressRepository<UnitOfWork>;
+  readonly workers: WorkerProfileRepository<UnitOfWork>;
+  readonly pmProfiles: PmProfileRepository<UnitOfWork>;
+}
+
+export interface Actor {
+  readonly userId: UserId;
+  readonly role: ActorRole;
+  readonly scope: Scope;
+}
+
+/** The signed-in person, or 403 if their role is not listed: decided before any row is read. */
+export function actorWith(context: ExecutionContext, roles: readonly ActorRole[]): Actor {
+  const { actor, causation, companyId } = context;
+  if (actor.kind !== "user" || causation !== null || !(roles as readonly string[]).includes(actor.role)) {
+    throw new ForbiddenError();
+  }
+  const userId = parseUserId("userId", actor.userId);
+  const role = actor.role as ActorRole;
+  return { userId, role, scope: scopeOf({ role, userId, companyId }) };
+}
+
+export const MANAGERS = ["ceo", "pm"] as const;
+export const CEO_ONLY = ["ceo"] as const;
+
+/** One command, one unit, its user confirmed first (§4, §5). */
+export function command<T>(
+  deps: OperationalDependencies,
+  context: ExecutionContext,
+  roles: readonly ActorRole[],
+  work: (uow: UnitOfWork) => Promise<T>,
+): Promise<T> {
+  return deps.run(context, async (uow) => {
+    await deps.authority.lockAndConfirm(uow, roles);
+    return work(uow);
+  });
+}

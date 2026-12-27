@@ -100,6 +100,31 @@ describe('G3-22 the actor changes while a write is under way', () => {
   });
 });
 
+describe('G3-22 a CEO is made a PM while a command both roles may use is under way', () => {
+  // The right of a CEO would still pass these, so only the changed role can refuse them (5, step 3; v1.0.2).
+  const SHARED = WRITES.filter((r) => r.roles.includes('ceo') && r.roles.includes('pm'));
+
+  it.each(SHARED.map((r) => [nameOf(r), r] as const))('G3-22: %s by that CEO is 403 and writes nothing', async (_name, r) => {
+    const { gate, w } = await fresh();
+    const user = await seedUser(h, { companyId: w.companyId, role: 'ceo' });
+    const token = await tokenOf(gate, user);
+    // They also manage the site, so that the right of a PM would pass too.
+    await h.ownerQuery('UPDATE operational.sites SET assigned_pm_id = $2 WHERE site_id = $1', [w.siteId, user.userId]);
+    const hold = await holdThenCommit(h, LOCK_GUARD_AND_USER, [user.userId]);
+    await unchanged(h, [w.companyId], async () => {
+      let answer: Promise<Response>;
+      try {
+        answer = start(send(gate, r, w, token));
+        await waitForLockWaiters(h, 1);
+        await hold.commit(['UPDATE identity.user_roles SET role = $2 WHERE user_id = $1', [user.userId, 'pm']]);
+      } finally {
+        await hold.release();
+      }
+      expectRefused(await answer, 'FORBIDDEN', nameOf(r));
+    });
+  });
+});
+
 describe('G3-141 and G3-168 the right is taken away while the write is under way', () => {
   it('G3-141: P1 editing a client, held while the CEO reassigns the only site that gave the right, is 403', async () => {
     const { gate, w } = await fresh();
