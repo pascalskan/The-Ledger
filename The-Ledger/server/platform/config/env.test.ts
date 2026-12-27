@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { createPrivateKey, generateKeyPairSync, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import os from "node:os";
@@ -957,6 +957,17 @@ describe("TWO_FACTOR_KEYS (PA2-11, Phase 0 §4.11.8)", () => {
     }
   });
 
+  it("refuses the private scalar and the public coordinates of the JWT pair", () => {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const pair = attempt === 0 ? keys : keyPair();
+      const jwk = createPrivateKey(pair.privateKey).export({ format: "jwk" });
+      for (const part of [jwk.d!, jwk.x!, jwk.y!]) {
+        const env = backend({ JWT_PRIVATE_KEY: pair.privateKey, JWT_PUBLIC_KEY: pair.publicKey, TWO_FACTOR_KEYS: `a:${part}` });
+        expect(configError(() => loadApiConfig(env, options())).variables).toEqual(["TWO_FACTOR_KEYS"]);
+      }
+    }
+  });
+
   it("is required in full mode, does not choose the mode, and the worker and script do not read it", () => {
     expect(configError(() => loadApiConfig(backend({ TWO_FACTOR_KEYS: undefined }), options())).variables).toEqual(["TWO_FACTOR_KEYS"]);
     expect(loadApiConfig({ TWO_FACTOR_KEYS: "junk" }, options()).mode).toBe("frontend_only");
@@ -968,5 +979,25 @@ describe("TWO_FACTOR_KEYS (PA2-11, Phase 0 §4.11.8)", () => {
     mkdirSync(path.join(appDir, "client"), { recursive: true });
     writeFileSync(path.join(appDir, "client", ".env"), "TWO_FACTOR_KEYS=x\n");
     expect(scanClientEnvFiles(appDir).map((i) => i.variable)).toEqual(["TWO_FACTOR_KEYS"]);
+  });
+});
+
+describe("PASSWORD_THREADS (PA2-12; G2-224)", () => {
+  it.each(["1", "4"])("accepts %s", (text) => {
+    const config = loadApiConfig(backend({ PASSWORD_THREADS: text }), options());
+    expect(config.mode === "full" && config.passwordThreads).toBe(Number(text));
+  });
+
+  it("is optional", () => {
+    expect(loadApiConfig(backend(), options())).not.toHaveProperty("passwordThreads");
+  });
+
+  it.each(["0", "5", "two", "1.5", "-1"])("refuses %s, naming the variable", (text) => {
+    expect(configError(() => loadApiConfig(backend({ PASSWORD_THREADS: text }), options())).variables).toEqual(["PASSWORD_THREADS"]);
+  });
+
+  it("is not read in frontend-only mode or by the worker", () => {
+    expect(loadApiConfig({ PASSWORD_THREADS: "9" }, options()).mode).toBe("frontend_only");
+    expect(() => loadWorkerConfig(workerEnv({ PASSWORD_THREADS: "9" }), options())).not.toThrow();
   });
 });

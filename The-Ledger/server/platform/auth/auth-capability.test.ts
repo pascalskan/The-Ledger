@@ -13,6 +13,7 @@ const capability = createAuthCapability({
   lockTimeoutMs: undefined,
   tokenKeys: { privateKey: {} as CryptoKey },
   twoFactorKeys: [{ id: "k1", key: randomBytes(32) }],
+  passwords: { withTurn: async () => undefined as never },
 });
 
 const companyId = randomUUID();

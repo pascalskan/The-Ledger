@@ -59,6 +59,7 @@ beforeAll(async () => {
     pool: pools.app,
     logger: createLogger({ service: "api", level: "fatal" }),
     nodeEnv: "test",
+    defaultLockTimeoutMs: 1234,
     tokenKeys: keys.platform,
     twoFactorKeys: [{ id: "k1", key: randomBytes(32) }],
   });
@@ -163,6 +164,17 @@ describe("contexts from deps.auth, used for units (G2-146)", () => {
       await expect(readOnly(held)).rejects.toThrow();
       finish();
       await running;
+    });
+  });
+});
+
+describe("units from deps.auth", () => {
+  it("carry the API's lock timeout, with and without a company", async () => {
+    const read = (tx: { execute: (query: ReturnType<typeof sql>) => Promise<{ rows: unknown[] }> }) =>
+      tx.execute(sql`SELECT current_setting('lock_timeout') AS lock`).then((result) => result.rows[0]);
+    await expect(auth.runWithoutCompany(read)).resolves.toEqual({ lock: "1234ms" });
+    await inRequest(async (req) => {
+      await expect(run(auth.systemContext(req, companyId), (uow) => read(uow.tx))).resolves.toEqual({ lock: "1234ms" });
     });
   });
 });

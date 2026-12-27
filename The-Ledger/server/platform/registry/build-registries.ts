@@ -2,8 +2,10 @@ import type { RequestHandler, Router } from "express";
 import type { Logger } from "pino";
 import { buildTypeCatalogue, CatalogueError, type TypeCatalogue } from "../audit/catalogue";
 import { createAuthCapability } from "../auth/auth-capability";
+import { createPasswords, type PasswordEngine, type PasswordsOptions, type PasswordService } from "../auth/passwords";
 import type { PlatformKeys } from "../auth/jwt";
 import { isVitest, type Env, type NodeEnv, type TwoFactorKey } from "../config";
+import { withOriginCheck } from "../http/origin-check";
 import { createEmailCapability } from "../email/email-capability";
 import type { EmailTransport } from "../email/transport";
 import { contextOf } from "../context/request-store";
@@ -57,6 +59,12 @@ export interface BuildRegistriesOptions {
   /** The platform token keys and the two-factor keys: the API needs both if a module declares `auth`. */
   readonly tokenKeys?: Pick<PlatformKeys, "privateKey">;
   readonly twoFactorKeys?: readonly TwoFactorKey[];
+  /** PASSWORD_THREADS. Default: 2, or 1 on a one-processor host. */
+  readonly passwordThreads?: number;
+  /** Tests only: runs in-process in place of the password threads, behind the same queue. */
+  readonly passwordEngine?: PasswordEngine;
+  /** Tests only. */
+  readonly passwordThreadOptions?: PasswordsOptions["threadOptions"];
   /** APP_ORIGIN and what sends: both needed, in the API and the worker, if a module declares `email`. */
   readonly appOrigin?: string;
   readonly emailTransport?: EmailTransport;
@@ -105,6 +113,11 @@ export interface Registries {
   readonly subscribers: SubscriberRegistry;
   /** Platform-only: the implementations of the ports the platform itself requires. */
   readonly platformPorts: PlatformPorts;
+  /**
+   * Starts the password threads if this process built `deps.auth` (the API, for a module that
+   * declares it); otherwise does nothing. Rejects if no thread can start and hash.
+   */
+  startPasswords(): Promise<void>;
 }
 
 const MODULE_NAME = /^[a-z][a-z_]{1,49}$/;
@@ -204,6 +217,15 @@ function checkPublicRoutes(modules: readonly ModuleRegistration[]): void {
       }
       if (typeof route.path !== "string" || !PUBLIC_PATH.test(route.path)) {
         throw new RegistryError(`Module "${module.name}" declares a public route whose path "${String(route.path)}" is not an exact path`);
+      }
+      if (route.origin !== undefined && route.origin !== "required" && route.origin !== "same_if_sent") {
+        throw new RegistryError(`Module "${module.name}" declares the public route ${label} with an unknown origin rule`);
+      }
+      // case aside, as the router matches it
+      if (route.surface === "api" && route.origin === undefined && /^\/auth(\/|$)/i.test(route.path)) {
+        throw new RegistryError(
+          `Module "${module.name}" declares the public route ${label}, which is under /auth and declares no origin`,
+        );
       }
       const routers = route.surface === "api" ? module.apiRouters : module.portalRouters;
       const inside = Object.keys(routers ?? {}).some(
@@ -339,8 +361,19 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
         tenantStatus: noPlatformPorts,
         userAuthority: noPlatformPorts,
       }),
+      startPasswords: async () => undefined,
     });
   }
+
+  // One queue and one set of threads per process, made only if some module gets deps.auth.
+  let passwordService: PasswordService | undefined;
+  const passwords = () =>
+    (passwordService ??= createPasswords({
+      logger,
+      ...(options.passwordThreads === undefined ? {} : { threads: options.passwordThreads }),
+      ...(options.passwordEngine === undefined ? {} : { engine: options.passwordEngine }),
+      ...(options.passwordThreadOptions === undefined ? {} : { threadOptions: options.passwordThreadOptions }),
+    }));
 
   let phase: Phase = "create";
   const implementations = new Map<string, unknown>();
@@ -392,7 +425,14 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
           `Module "${module.name}" declares the capability "auth", which needs the token keys and the two-factor keys`,
         );
       }
-      auth = createAuthCapability({ pool, logger, lockTimeoutMs: options.defaultLockTimeoutMs, tokenKeys, twoFactorKeys });
+      auth = createAuthCapability({
+        pool,
+        logger,
+        lockTimeoutMs: options.defaultLockTimeoutMs,
+        tokenKeys,
+        twoFactorKeys,
+        passwords: passwords().passwords,
+      });
     }
 
     let email: EmailCapability | undefined;
@@ -451,12 +491,23 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
           }
         }
         for (const route of module.publicRoutes ?? []) {
+          let guard = (handler: RequestHandler) => handler;
+          if (route.origin !== undefined) {
+            const { appOrigin } = options;
+            if (appOrigin === undefined) {
+              throw new RegistryError(
+                `Module "${module.name}" declares an origin rule on ${route.method} ${route.path}, which needs the application origin`,
+              );
+            }
+            const rule = route.origin;
+            guard = (handler) => withOriginCheck(appOrigin, rule, handler);
+          }
           publicRoutes.push({
             module: module.name,
             surface: route.surface,
             method: route.method,
             path: route.path,
-            handler: route.handler(deps),
+            handler: guard(route.handler(deps)),
           });
         }
       } else if (module.subscribers !== undefined) {
@@ -484,5 +535,6 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
     publicRoutes: Object.freeze(publicRoutes),
     subscribers: createSubscriberRegistry(subscribers, catalogues.event, createTenantStatusLookup({ runner, platformPorts })),
     platformPorts,
+    startPasswords: async () => passwordService?.start(),
   });
 }

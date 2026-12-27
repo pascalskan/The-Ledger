@@ -16,6 +16,10 @@ const ALLOWED_VALUES = [
   "EmailDeliveryError",
   "ForbiddenError",
   "MAX_LIMIT",
+  "ServiceBusyError",
+  "clearRefreshCookie",
+  "readRefreshCookie",
+  "setRefreshCookie",
   "NotFoundError",
   "UnauthenticatedError",
   "ValidationError",
@@ -36,6 +40,8 @@ const ALLOWED_VALUES = [
 ];
 
 const ALLOWED_TYPES = [
+  "Passwords",
+  "PasswordTurn",
   "AccessTokenClaims",
   "Actor",
   "AuditEntryInput",
@@ -141,8 +147,8 @@ describe("the platform's public surface", () => {
     const source = readFileSync(path.join(__dirname, "index.ts"), "utf8");
     const sources = [...source.matchAll(/from "([^"]+)"/g)].map((m) => m[1]!);
     for (const from of sources) {
-      // PA-01: the pagination helper is the one module of http/ that is part of the surface.
-      if (from === "./http/pagination") continue;
+      // The modules of http/ that are part of the surface: pagination (PA-01), the refresh cookie (PA2-04).
+      if (from === "./http/pagination" || from === "./http/refresh-cookie") continue;
       for (const banned of ["/testing", "/system", "/process", "db/client", "db/default-runner", "db/migrate", "config", "auth/", "http/", "registry/build-registries"]) {
         expect(from, `${from} must not be re-exported`).not.toContain(banned);
       }

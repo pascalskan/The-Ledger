@@ -1,7 +1,7 @@
 import type { ServerResponse } from "node:http";
 import { expireContext, type ExecutionContext } from "./execution-context";
 
-/** A request's context dies when its response finishes or closes (Phase 0 ง4.1). */
+/** A request's context dies when its response finishes or closes (Phase 0 ยง4.1). */
 export function expireWithResponse(context: ExecutionContext, res: ServerResponse): void {
   const expire = () => expireContext(context);
   res.once("finish", expire);

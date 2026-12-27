@@ -69,6 +69,17 @@ async function buildAll() {
       logLevel: "info",
     });
   }
+
+  // The password thread is its own file beside the bundles, with bcryptjs inside (Phase 0 §4.11.3).
+  await esbuild({
+    entryPoints: ["server/platform/auth/password-worker.cjs"],
+    platform: "node",
+    bundle: true,
+    format: "cjs",
+    outfile: "dist/password-worker.cjs",
+    minify: true,
+    logLevel: "info",
+  });
 }
 
 buildAll().catch((err) => {

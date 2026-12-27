@@ -48,6 +48,25 @@ export interface AuthCapability {
    * response. It lasts until the work settles, and no longer than the specification's limit.
    */
   runForSend<T>(req: Request, user: VerifiedUser, work: (context: ExecutionContext) => Promise<T>): Promise<T>;
+  /** Password hashing and comparing, in the platform's threads behind its queue. */
+  readonly passwords: Passwords;
+}
+
+export interface PasswordTurn {
+  /** True only for a match. A null hash compares against a decoy, takes as long, and answers false. */
+  compare(password: string, hash: string | null): Promise<boolean>;
+  /** A cost-12 bcrypt hash. */
+  hash(password: string): Promise<string>;
+}
+
+export interface Passwords {
+  /**
+   * Waits for a turn, calls `work` and releases the turn whatever happens. A turn does ONE compare
+   * or hash. SERVICE_BUSY without calling `work` for a full queue, a wait too long or no working
+   * thread; a waiter whose response has closed leaves the queue. `req` is undefined only where the
+   * caller has none.
+   */
+  withTurn<T>(req: Request | undefined, work: (turn: PasswordTurn) => Promise<T>): Promise<T>;
 }
 
 export type EmailMessage =

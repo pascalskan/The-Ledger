@@ -93,6 +93,30 @@ describe("a terminal", () => {
     expect(input.isPaused() || input.readableEnded).toBe(true);
   });
 
+  it("clears the line on Ctrl-U, and drops only a recognised escape sequence", async () => {
+    const { input, output } = streams(true);
+    const result = readHidden(["Name:", "Again:", "Third:"], { input, output });
+    input.write("wrong\x15Ann\x1b\rB\x1bob\r\x1bOAC\x1b[1;5Dd\r");
+    await expect(result).resolves.toEqual(["Ann", "Bob", "Cd"]);
+  });
+
+  it("refuses an over-long line and restores the terminal", async () => {
+    const { input, output, modes } = streams(true);
+    const result = readHidden(["Name:"], { input, output });
+    input.write("a".repeat(MAX_PROMPT_LINE + 1));
+    await expect(result).rejects.toThrow("at most");
+    expect(modes).toEqual([true, false]);
+  });
+
+  it("restores the terminal when the input fails", async () => {
+    const { input, output, modes } = streams(true);
+    const result = readHidden(["Name:"], { input, output });
+    input.emit("error", new Error("EIO"));
+    await expect(result).rejects.toMatchObject({ name: "ValidationError" });
+    expect(modes).toEqual([true, false]);
+    expect(input.listenerCount("data")).toBe(0);
+  });
+
   it.each([
     ["Ctrl-C", "secret\x03"],
     ["Ctrl-D on an empty line", "\x04"],

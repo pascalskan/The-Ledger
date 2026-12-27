@@ -12,11 +12,11 @@ import {
 import type { DbPool } from "../db/client";
 import { runUnitWithoutCompany, type DbTransaction } from "../db/unit-of-work";
 import { logContextOf } from "../http/request-id";
-import type { AccessTokenClaims, AuthCapability, VerifiedUser } from "../registry/capabilities";
+import type { AccessTokenClaims, AuthCapability, Passwords, VerifiedUser } from "../registry/capabilities";
 import { signPlatformToken, type PlatformKeys } from "./jwt";
 import { createSecretBox } from "./secret-box";
 
-// PA2-01, Phase 0 ง4.11.3: what `deps.auth` is. Built in the API only, for the modules the platform
+// PA2-01, Phase 0 ยง4.11.3: what `deps.auth` is. Built in the API only, for the modules the platform
 // lists. The module never holds the signing key, a two-factor key or a way to build any context but
 // these.
 
@@ -32,6 +32,7 @@ export interface AuthCapabilityInput {
   readonly lockTimeoutMs: number | undefined;
   readonly tokenKeys: Pick<PlatformKeys, "privateKey">;
   readonly twoFactorKeys: readonly TwoFactorKey[];
+  readonly passwords: Passwords;
 }
 
 function contextFor(req: Request, companyId: string, actor: Actor): ExecutionContext {
@@ -72,6 +73,7 @@ export function createAuthCapability(input: AuthCapabilityInput): AuthCapability
     },
     seal: box.seal,
     open: box.open,
+    passwords: input.passwords,
     async runForSend<T>(req: Request, user: VerifiedUser, work: (context: ExecutionContext) => Promise<T>) {
       // Not tied to the response: it lasts until the work settles, within the limit.
       const context = contextFor(req, user.companyId, userActor(user));

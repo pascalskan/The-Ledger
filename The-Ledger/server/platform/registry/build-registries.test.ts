@@ -1,3 +1,4 @@
+import path from "node:path";
 import { Router } from "express";
 import { describe, expect, it, vi } from "vitest";
 import type { DbPool } from "../db/client";
@@ -657,6 +658,16 @@ describe("capability declarations", () => {
     expect(() => build([identity], "script")).not.toThrow();
   });
 
+  it("only an API with deps.auth starts password threads", async () => {
+    const identity: ModuleRegistration = { name: "identity", capabilities: ["auth"] };
+    // a thread file that cannot run: starting anything at all would reject
+    const broken = { ...capabilityInputs, passwordThreadOptions: { file: path.resolve("no-such-thread.cjs") } };
+    await expect(build([identity], "api", broken).startPasswords()).rejects.toThrow("No password thread");
+    await expect(build([identity], "worker", broken).startPasswords()).resolves.toBeUndefined();
+    await expect(build([identity], "script", broken).startPasswords()).resolves.toBeUndefined();
+    await expect(build([alpha()], "api", broken).startPasswords()).resolves.toBeUndefined();
+  });
+
   it.each(["api", "worker"] as const)("%s: email without its origin and transport stops start-up", (process) => {
     const identity: ModuleRegistration = { name: "identity", capabilities: ["email"] };
     const { appOrigin, emailTransport } = capabilityInputs;
@@ -683,7 +694,7 @@ describe("capability declarations", () => {
     expect("auth" in seen.get("beta")!).toBe(false);
     if (process === "api") {
       expect(Object.keys(seen.get("identity")!.auth as object).sort()).toEqual(
-        ["open", "runForSend", "runWithoutCompany", "seal", "signAccessToken", "systemContext", "userContext"],
+        ["open", "passwords", "runForSend", "runWithoutCompany", "seal", "signAccessToken", "systemContext", "userContext"],
       );
     }
   });
