@@ -71,11 +71,12 @@ export class Latch {
 /**
  * The bound of a wait that includes starting a `tsx` process. One start of the tenant CLI took about 3 s on an idle
  * laptop and 23 to 25 s with as many busy processes added as it has threads (16), so `AWAIT_BOUND_MS` is too short for it.
+ * A whole run under load passed 40 s, so it is far above what one start needs: a test waits for the event, not the time.
  */
-export const PROCESS_START_BOUND_MS = 60_000;
+export const PROCESS_START_BOUND_MS = 90_000;
 
 /** The timeout of a test that starts such processes: two of them at their bound, and the rest of the test. */
-export const PROCESS_TEST_TIMEOUT_MS = 150_000;
+export const PROCESS_TEST_TIMEOUT_MS = 240_000;
 
 /** Rejects if `promise` has not settled within `ms`. */
 export async function bounded<T>(promise: Promise<T>, ms: number = AWAIT_BOUND_MS, label = 'await'): Promise<T> {

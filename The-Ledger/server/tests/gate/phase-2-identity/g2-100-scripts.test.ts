@@ -470,7 +470,7 @@ describe('the operator scripts', () => {
     const ceo = await made('ceo');
     expect((scriptEnv() as Record<string, string>).APP_ORIGIN).toBeUndefined();
     await ok(identityArgs('list-ceos', { company: ceo.companyId }));
-  }, PROCESS_TEST_TIMEOUT_MS);
+  }, PROCESS_TEST_TIMEOUT_MS + 2 * PROCESS_START_BOUND_MS);
 
   // ---- 113 -------------------------------------------------------------------------------------------------------
 
