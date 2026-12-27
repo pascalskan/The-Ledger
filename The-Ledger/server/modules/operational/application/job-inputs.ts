@@ -29,6 +29,7 @@ export const jobDatesBody = z.strictObject({
 export const reopenBody = z.strictObject({ overrideConflicts });
 export const jobPmBody = z.strictObject({ assignedPmId: text });
 export const assignBody = z.strictObject({ workerId: text, overrideConflicts });
+export const cancelJobBody = z.strictObject({ reason: optionalText, acknowledgedLosses: z.array(text).optional() });
 export const specialRateBody = z.strictObject({ rate: text.nullable() });
 
 export const jobListQuery = z.strictObject({

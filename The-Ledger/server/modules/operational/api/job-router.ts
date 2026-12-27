@@ -9,6 +9,7 @@ import {
   createJob,
   declarePendingClosure,
   getJob,
+  cancelJob,
   listJobs,
   reopenJob,
   scheduleJob,
@@ -98,6 +99,14 @@ export function createJobRouter(deps: ModuleDeps, { shared, assignments, assignm
     noQuery,
     handle(async (req, res) =>
       shape.sendOne(res, shape.job, await reopenJob(shared, context(req), req.params.jobId, req.body)),
+    ),
+  );
+  router.post(
+    "/:jobId/cancel",
+    managers,
+    noQuery,
+    handle(async (req, res) =>
+      shape.sendOne(res, shape.job, await cancelJob(shared, context(req), req.params.jobId, req.body)),
     ),
   );
   router.post(

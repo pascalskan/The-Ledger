@@ -2,10 +2,17 @@ import { Router } from "express";
 import { bind, userAuthorityPort, type ModuleDeps, type ModuleRegistration, type UnitOfWork } from "../../platform";
 import { archivedWorkPort } from "../identity";
 import { createJobRouter, createScheduleRouter, createWorkerJobRouter } from "./api/job-router";
+import { asPort } from "./api/errors";
 import { createClientRouter, createSiteRouter, createWorkerRouter } from "./api/router";
 import * as jobSurface from "./application/job-surface";
 import * as surface from "./application/public-surface";
-import { createArchivedWorkProvider, createOperationalUseCases, createWorkerUseCases } from "./dependencies";
+import { jobClosurePort, type JobClosure, type PendingSubmissions } from "./application/ports";
+import {
+  createArchivedWorkProvider,
+  createJobClosureProvider,
+  createOperationalUseCases,
+  createWorkerUseCases,
+} from "./dependencies";
 import { AUDIT_TYPES, EVENT_TYPES, JOB_AUDIT_TYPES, JOB_EVENT_TYPES } from "./domain/catalogue";
 import { assignmentRepository } from "./infrastructure/assignment-repository";
 import { jobRepository } from "./infrastructure/job-repository";
@@ -15,7 +22,8 @@ import { workerProfileRepository } from "./infrastructure/profile-repository";
 // The operational module's public surface (Phase 3 spec §4.9). No command is exported here, and no
 // function returns a rate.
 
-export type { JobStatus } from "./domain/job";
+export { jobClosurePort, type JobClosure, type PendingSubmissions };
+export type { JobStatus, Loss, PendingCounts } from "./domain/job";
 export type { JobContextRecord } from "./domain/job-records";
 export type { SiteContextRecord } from "./domain/records";
 export type { SiteStatus } from "./domain/site";
@@ -47,17 +55,38 @@ export const getLastRemoval = (uow: UnitOfWork, jobId: string, workerId: string)
 const registrations = (types: Readonly<Record<string, string>>, jobRequired = false) =>
   Object.values(types).map((type) => ({ type, jobRequired }));
 
-export function createOperationalModule(): ModuleRegistration {
+export interface OperationalOptions {
+  /** The Review Centre's answers; "nothing pending, no losses" until Phase 4. */
+  readonly pendingSubmissions?: PendingSubmissions;
+  /** Provides `operational.jobClosure`. Off until the Review Centre requires it (§4.9). */
+  readonly exposeClosurePort?: boolean;
+}
+
+/** The port, its refusals as the platform's errors. */
+function jobClosureProvider(): JobClosure {
+  const port = createJobClosureProvider();
+  return Object.freeze({
+    lockForClosure: asPort(port.lockForClosure),
+    close: asPort(port.close),
+    recordBlocked: asPort(port.recordBlocked),
+  });
+}
+
+export function createOperationalModule(options: OperationalOptions = {}): ModuleRegistration {
+  const useCases = (deps: ModuleDeps) => createOperationalUseCases(deps, options.pendingSubmissions);
   const router =
     (create: typeof createClientRouter) =>
     (deps: ModuleDeps) =>
-      create(deps, createOperationalUseCases(deps));
+      create(deps, useCases(deps));
   return {
     name: "operational",
     auditEntryTypes: [...registrations(AUDIT_TYPES), ...registrations(JOB_AUDIT_TYPES, true)],
     producesEvents: [...registrations(EVENT_TYPES), ...registrations(JOB_EVENT_TYPES, true)],
     requiresPorts: [userAuthorityPort],
-    providesPorts: [bind(archivedWorkPort, createArchivedWorkProvider)],
+    providesPorts: [
+      bind(archivedWorkPort, createArchivedWorkProvider),
+      ...(options.exposeClosurePort === true ? [bind(jobClosurePort, jobClosureProvider)] : []),
+    ],
     apiRouters: {
       "/clients": router(createClientRouter),
       "/sites": router(createSiteRouter),
@@ -65,11 +94,11 @@ export function createOperationalModule(): ModuleRegistration {
         const namespace = Router();
         // A worker's jobs have routes and a factory of their own (§4.4).
         namespace.use("/me/jobs", createWorkerJobRouter(deps, createWorkerUseCases(deps)));
-        namespace.use(createWorkerRouter(deps, createOperationalUseCases(deps)));
+        namespace.use(createWorkerRouter(deps, useCases(deps)));
         return namespace;
       },
-      "/jobs": (deps) => createJobRouter(deps, createOperationalUseCases(deps)),
-      "/schedule": (deps) => createScheduleRouter(deps, createOperationalUseCases(deps)),
+      "/jobs": (deps) => createJobRouter(deps, useCases(deps)),
+      "/schedule": (deps) => createScheduleRouter(deps, useCases(deps)),
     },
   };
 }

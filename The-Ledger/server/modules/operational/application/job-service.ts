@@ -13,6 +13,7 @@ import { parseJobDates } from "../domain/calendar-date";
 import { JOB_AUDIT_TYPES, JOB_EVENT_TYPES } from "../domain/catalogue";
 import { parseClientId, parseSiteId, parseUserId, type UserId } from "../domain/ids";
 import {
+  CancellationReason,
   isEligibleManager,
   JobDescription,
   JobTitle,
@@ -29,11 +30,12 @@ import {
 import { parseJobId, type JobId } from "../domain/job-ids";
 import type { JobChange, JobFilter, JobStatusChange } from "../domain/job-repositories";
 import type { JobViewRecord } from "../domain/job-records";
+import { cancelLockedJob } from "./cancellation";
 import { overriddenClashes, recordOverride } from "./clashes";
 import { actorWith, CEO_ONLY, command, MANAGERS, type Actor, type OperationalDependencies } from "./context";
 import { fieldsOf } from "./inputs";
 import { crewOf, datesOf, entityOf, jobCursor, lockedJob, namedPairs, readJob } from "./job-common";
-import { createJobBody, jobDatesBody, jobListQuery, jobPmBody, reopenBody, updateJobBody } from "./job-inputs";
+import { cancelJobBody, createJobBody, jobDatesBody, jobListQuery, jobPmBody, reopenBody, updateJobBody } from "./job-inputs";
 import { jobView, jobViews, type JobView } from "./job-view";
 import { shiftInProgress } from "./open-shifts";
 import { userContexts } from "./people";
@@ -298,6 +300,26 @@ export async function reopenJob(
     await moveJob(deps, uow, actor, job, { status: "active" }, JOB_AUDIT_TYPES.jobReopened);
     await recordOverride(uow, job, clashes);
     return written(deps, uow, actor, jobId);
+  });
+}
+
+export async function cancelJob(
+  deps: OperationalDependencies,
+  context: ExecutionContext,
+  id: unknown,
+  input: unknown,
+): Promise<JobView> {
+  const actor = actorWith(context, MANAGERS);
+  const jobId = parseJobId(id);
+  const fields = fieldsOf(cancelJobBody, input ?? {});
+  const reason = fields.reason == null ? null : new CancellationReason(fields.reason);
+  const acknowledgedLosses = (fields.acknowledgedLosses ?? []).map(
+    (raw) => parseUserId("acknowledgedLosses", raw) as string,
+  );
+  return command(deps, context, MANAGERS, async (uow) => {
+    const job = await lockedJob(deps, uow, actor, jobId);
+    const changed = await cancelLockedJob(deps, uow, actor, job, { reason, acknowledgedLosses });
+    return changed ? written(deps, uow, actor, jobId) : jobView(deps, uow, job);
   });
 }
 

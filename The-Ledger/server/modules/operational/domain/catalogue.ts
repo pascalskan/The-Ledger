@@ -38,6 +38,17 @@ export const JOB_AUDIT_TYPES = {
   jobWorkerRemoved: "job_worker_removed",
   jobAssignmentRateChanged: "job_assignment_rate_changed",
   schedulingConflictOverride: "scheduling_conflict_override",
+  jobCancelled: "job_cancelled",
+  jobClosed: "job_closed",
+  jobClosureBlocked: "job_closure_blocked",
+  rateRequested: "rate_requested",
+  rateRequestApproved: "rate_request_approved",
+  rateRequestDeclined: "rate_request_declined",
+  rateRequestWithdrawn: "rate_request_withdrawn",
+  jobCancellationRequested: "job_cancellation_requested",
+  jobCancellationApproved: "job_cancellation_approved",
+  jobCancellationDeclined: "job_cancellation_declined",
+  jobCancellationWithdrawn: "job_cancellation_withdrawn",
 } as const;
 
 export const JOB_EVENT_TYPES = {
@@ -47,4 +58,6 @@ export const JOB_EVENT_TYPES = {
   workerRemovedFromJob: "WorkerRemovedFromJob",
   schedulingConflictDetected: "SchedulingConflictDetected",
   schedulingConflictOverridden: "SchedulingConflictOverridden",
+  jobClosed: "JobClosed",
+  jobCancelled: "JobCancelled",
 } as const;

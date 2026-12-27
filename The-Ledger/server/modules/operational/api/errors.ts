@@ -41,6 +41,8 @@ const REFUSALS: Readonly<Record<RefusalCode, readonly [status: number, message: 
 /** The fields a domain value may be refused for in a request; any other is a fault of ours. */
 const FIELDS: ReadonlySet<string> = new Set([
   "accessNotes",
+  "acknowledgedLosses",
+  "amount",
   "address.city",
   "address.country",
   "address.postcode",
@@ -59,15 +61,21 @@ const FIELDS: ReadonlySet<string> = new Set([
   "latitude",
   "longitude",
   "name",
+  "normalRateId",
+  "note",
+  "notes",
   "paymentTermsDays",
   "phone",
   "profileLabel",
   "rate",
+  "reason",
+  "requestId",
   "role",
   "scheduledDate",
   "scheduledEndDate",
   "siteId",
   "siteType",
+  "specialRateRowId",
   "status",
   "title",
   "to",
@@ -87,6 +95,17 @@ export function toHttpError(error: unknown): unknown {
   }
   return error;
 }
+
+/** A port's method, refusing as the platform's errors: its caller is another module's (§4.9). */
+export const asPort =
+  <Args extends unknown[], Result>(work: (...args: Args) => Promise<Result>) =>
+  async (...args: Args): Promise<Result> => {
+    try {
+      return await work(...args);
+    } catch (error) {
+      throw toHttpError(error);
+    }
+  };
 
 /** A route's handler, with every refusal mapped. */
 export const handle =
