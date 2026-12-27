@@ -16,12 +16,14 @@ export function activeCeo(facts: SignInFacts | null): SignInFacts {
   return facts;
 }
 
-/** §6.4's line for a refused invitation, written once the unit has rolled back. */
+/** §6.4's line for a refused invitation or account, written once the unit has rolled back. */
 export async function noteInvitationLimit<T>(deps: IdentityDependencies, work: Promise<T>): Promise<T> {
   try {
     return await work;
   } catch (error) {
-    if (error instanceof RefusedError && error.code === "INVITATION_LIMIT") deps.limitedLog("link_limit_reached");
+    if (error instanceof RefusedError && (error.code === "INVITATION_LIMIT" || error.code === "ACCOUNT_LIMIT")) {
+      deps.limitedLog("link_limit_reached");
+    }
     throw error;
   }
 }

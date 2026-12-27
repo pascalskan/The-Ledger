@@ -6,8 +6,9 @@ import type { ApiRequest } from "./context";
 // waiting in the queue holds only these: a body of another shape or size never joins it.
 
 const password = z.string().min(1).max(256);
-const token = z.string().max(128);
-const code = z.string().max(32);
+/** A link, a challenge or a set-up token, and a code: the routes' own schemas take these two too. */
+export const token = z.string().max(128);
+export const code = z.string().max(32);
 
 export const signInFields = z.strictObject({ email: z.string().max(254), password });
 export const setupFields = z.strictObject({ setupToken: token, password });
@@ -47,7 +48,7 @@ function detailsOf(issues: readonly z.ZodIssue[]): Record<string, string[]> {
 }
 
 /** A copy that holds nothing else, or `400`. */
-export function fieldsOf<T>(schema: z.ZodType<T>, input: unknown): T {
+export function fieldsOf<S extends z.ZodTypeAny>(schema: S, input: unknown): z.output<S> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) throw notJson();
   const parsed = schema.safeParse(input);
   if (parsed.success) return parsed.data;
@@ -63,13 +64,15 @@ export function dropBody(req: ApiRequest): void {
 
 // The users' routes. The domain's value objects judge what each field holds; these only bound it.
 const role = z.string().max(16);
-const email = z.string().max(320);
+const email = z.string().max(254);
 const again = { currentPassword: password.optional(), code: code.optional() };
 
-export const createUserFields = z.strictObject({ displayName: z.string().max(1000), email, role, ...again });
+export const createUserFields = z.strictObject({ displayName: z.string().max(200), email, role, ...again });
 export const changeRoleFields = z.strictObject({ role, ...again });
 export const reactivateFields = z.strictObject({ role, email: email.optional(), ...again });
 
 // The two password-reset routes. The token and password rules are the domain's.
 export const resetRequestFields = z.strictObject({ email });
-export const setPasswordFields = z.strictObject({ token, password });
+// Whatever is no text reaches the domain as none, which answers with the rule's own sentence.
+const newPassword = z.preprocess((value) => (typeof value === "string" ? value : ""), z.string().max(256));
+export const setPasswordFields = z.strictObject({ token, password: newPassword });

@@ -1,9 +1,7 @@
 import { z } from "zod";
+import { code, token as challenge } from "../application/inputs";
 
 // The bodies the routes read themselves (§6.2); the other use cases check their own.
-
-const challenge = z.string().max(128);
-const code = z.string().max(32);
 
 /** Exactly one of a code and a recovery code. */
 export const secondFactorBody = z

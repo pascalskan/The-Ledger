@@ -46,6 +46,7 @@ const REFUSALS: Readonly<Record<Exclude<RefusalCode, "CEO_EXISTS">, readonly [st
   ADDRESS_IN_USE: [409, "That e-mail address cannot be used."],
   ADDRESS_ARCHIVED: [409, "That address belongs to an archived account. Reactivate that account instead."],
   INVITATION_LIMIT: [429, "Too many links have been requested for this address. Try again later."],
+  ACCOUNT_LIMIT: [429, "Too many accounts have been created today. Try again later."],
 };
 
 /** The sentences for a code that was e-mailed (§6.4). */
@@ -68,7 +69,7 @@ const CONFLICTS = [
 ] as const;
 
 /** Sets `Retry-After` on the answers that carry one. Anything unknown passes unchanged. */
-function toHttpError(error: unknown, res: Response): unknown {
+export function toHttpError(error: unknown, res: Pick<Response, "setHeader">): unknown {
   if (error instanceof RefusedError) {
     if (error.code === "CEO_EXISTS") return error;
     const [status, message] = REFUSALS[error.code];

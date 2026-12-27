@@ -4,6 +4,7 @@ import type { UnitOfWork } from "../../../platform";
 import { identityHarness, refusal } from "../use-case-harness.test";
 import {
   clearSignInBlock,
+  CompanyNotFoundError,
   correctInvitedAddress,
   countTwoFactorKeys,
   createInitialCeo,
@@ -90,7 +91,14 @@ describe("the operator's use cases", () => {
   it("answer every command for an unknown company that the company was not found", async () => {
     for (const userId of [randomUUID(), "not-a-uuid"]) {
       for (const [name, command] of Object.entries(commands(userId))) {
-        expect([name, await message(h.inUnit(randomUUID(), command))]).toEqual([name, "The company was not found."]);
+        const error = await h.inUnit(randomUUID(), command).catch((thrown: unknown) => thrown);
+        // The class, not the sentence: the tenant module's error says the same, and passed through
+        // unrecognised (were it renamed) it would read as a fault in the script.
+        expect([name, error instanceof CompanyNotFoundError, (error as Error).message]).toEqual([
+          name,
+          true,
+          "The company was not found.",
+        ]);
       }
     }
   });
@@ -209,5 +217,70 @@ describe("the operator's use cases", () => {
       createHash("sha256").update(invited.email).digest(),
     ]);
     expect(counter).toBeDefined();
+  });
+
+  it.each(["suspended", "terminated"] as const)("write nothing that needs an active company to a %s one", async (state) => {
+    const companyId = await h.company();
+    const old = await h.user(companyId, "ceo");
+    const invited = await h.user(companyId, "worker", { active: false });
+    await h.owner(
+      `UPDATE tenant.companies SET status = $2::text, status_changed_at = now(), lifecycle_version = lifecycle_version + 1,
+        terminated_at = CASE WHEN $2::text = 'terminated' THEN now() END
+        WHERE company_id = $1`,
+      [companyId, state],
+    );
+    const code = `TENANT_${state.toUpperCase()}`;
+    const target = { userId: invited.userId, platformAdmin };
+    const before = await status(invited.userId);
+    const commands: ((uow: UnitOfWork) => Promise<unknown>)[] = [
+      (uow: UnitOfWork) =>
+        createRecoveryCeo(h.deps(), uow, { name: "Di", email: address(), replaceUserId: old.userId, platformAdmin }),
+      (uow: UnitOfWork) => correctInvitedAddress(h.deps(), uow, { ...target, email: address() }),
+      (uow: UnitOfWork) => resendInvitationByOperator(h.deps(), uow, target),
+    ];
+    for (const work of commands) {
+      expect(await refusal(h.inUnit(companyId, work))).toBe(code);
+    }
+    expect(await status(invited.userId)).toEqual(before);
+    expect(await status(old.userId)).toMatchObject({ status: "active" });
+    expect(h.audit(companyId)).toEqual([]);
+    expect(h.events(companyId)).toEqual([]);
+  });
+
+  it("clear every counter of an address, the password count and the e-mailed codes' records", async () => {
+    const companyId = await h.company();
+    const worker = await h.user(companyId, "worker");
+    const hash = createHash("sha256").update(worker.email).digest();
+    for (const purpose of ["sign_in", "reset", "invitation", "two_factor"]) {
+      await h.owner(
+        `INSERT INTO identity.sign_in_attempts (address_hash, purpose, failure_count, window_started_at, blocked_until)
+         VALUES ($1, $2, 5, now(), now() + interval '1 hour')`,
+        [hash, purpose],
+      );
+    }
+    await h.owner(
+      `UPDATE identity.credentials SET reentry_count = 5, reentry_blocked_until = now() + interval '1 hour',
+         email_code_sends = ARRAY[now()], email_code_failures = ARRAY[now()], email_code_refunds = ARRAY[now()],
+         email_code_last_send_at = now()
+       WHERE user_id = $1`,
+      [worker.userId],
+    );
+    await h.inUnit(companyId, (uow) => clearSignInBlock(h.deps(), uow, { userId: worker.userId, platformAdmin }));
+    expect(
+      await h.owner(
+        `SELECT purpose FROM identity.sign_in_attempts
+          WHERE address_hash = $1 AND failure_count = 0 AND blocked_until IS NULL ORDER BY purpose`,
+        [hash],
+      ),
+    ).toEqual(["invitation", "reset", "sign_in", "two_factor"].map((purpose) => ({ purpose })));
+    await h.inUnit(companyId, async (uow) => {
+      const record = await h.deps().credentials.lockCredential(uow, worker.userId);
+      expect(record).toMatchObject({ sends: [], failures: [], refunds: [], lastSendAt: null });
+    });
+    const [reentry] = await h.owner(
+      "SELECT reentry_count AS count, reentry_blocked_until AS until FROM identity.credentials WHERE user_id = $1",
+      [worker.userId],
+    );
+    expect(reentry).toEqual({ count: 0, until: null });
   });
 });

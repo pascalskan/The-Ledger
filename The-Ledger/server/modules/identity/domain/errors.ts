@@ -85,6 +85,7 @@ export type RefusalCode =
   | "ADDRESS_IN_USE"
   | "ADDRESS_ARCHIVED"
   | "INVITATION_LIMIT"
+  | "ACCOUNT_LIMIT"
   | "CEO_EXISTS";
 
 export class RefusedError extends Error {

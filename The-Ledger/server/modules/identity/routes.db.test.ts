@@ -1,4 +1,4 @@
-import { createHmac, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import os from "node:os";
 import supertest from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -15,6 +15,7 @@ import {
   type TestPools,
 } from "../../platform/testing/index";
 import { tenantModule } from "../tenant";
+import { newToken } from "./application/context";
 import { totpCode, totpStep } from "./domain/totp";
 import { createIdentityModule } from "./index";
 import { fakeHash, identityHarness, PASSWORD } from "./use-case-harness.test";
@@ -29,6 +30,9 @@ let pools: TestPools;
 let app: ReturnType<typeof createApiApp>;
 /** The same app, on a clock five minutes on. */
 let later: ReturnType<typeof createApiApp>;
+/** An app whose WARN lines are kept. */
+let listened: ReturnType<typeof createApiApp>;
+const warned: string[] = [];
 const LATER_MS = 5 * 60_000;
 const sent: OutgoingEmail[] = [];
 
@@ -49,8 +53,8 @@ beforeAll(async () => {
   );
   if (config.mode !== "full") throw new Error("the API tests need full mode");
   const auth = await importAuthKeys(config);
-  const logger = createLogger({ service: "api", level: "fatal" });
-  const build = (identity: ModuleRegistration) => buildRegistries({
+  const quiet = createLogger({ service: "api", level: "fatal" });
+  const build = (identity: ModuleRegistration, logger = quiet) => buildRegistries({
     modules: [identity, tenantModule],
     process: "api",
     pool: pools.app,
@@ -68,10 +72,14 @@ beforeAll(async () => {
     appOrigin: ORIGIN,
     emailTransport: { send: async (message) => void sent.push(message) },
   });
-  const appOn = (identity: ModuleRegistration) =>
-    createApiApp({ config, logger, db: pools.app, auth, registries: build(identity) });
+  const appOn = (identity: ModuleRegistration, logger = quiet) =>
+    createApiApp({ config, logger, db: pools.app, auth, registries: build(identity, logger) });
   app = appOn(createIdentityModule());
   later = appOn(createIdentityModule({ clock: () => new Date(Date.now() + LATER_MS) }));
+  listened = appOn(
+    createIdentityModule(),
+    createLogger({ service: "api", level: "warn", destination: { write: (line) => void warned.push(line) } }),
+  );
 });
 afterAll(async () => {
   await pools.end();
@@ -272,6 +280,121 @@ describe("the module's clock (§4.13)", () => {
         .send({ challenge: first.body.data.challenge, code });
     await submit(appCode(ceo)).expect(403);
     await submit(appCode(ceo, LATER_MS / 30_000)).expect(200);
+  });
+});
+
+const newSecret = (base32: string) => {
+  const bits = [...base32].map((c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0"));
+  return Buffer.from(bits.join("").match(/.{8}/g)!.map((byte) => parseInt(byte, 2)));
+};
+
+async function linkToken(person: Person, purpose: "reset" | "two_factor"): Promise<string> {
+  const { token, hash } = newToken(person.companyId);
+  await h.inUnit(person.companyId, (uow) =>
+    h.deps().links.insertLinkToken(uow, {
+      userId: person.userId,
+      purpose,
+      tokenHash: hash,
+      addressHash: createHash("sha256").update(person.email).digest(),
+    }),
+  );
+  return token.reveal();
+}
+
+describe("the success answers not shown above (§6.2)", () => {
+  it("send a site worker another code", async () => {
+    const worker = await h.user(await h.company(), "worker");
+    const first = await post("/login", { email: worker.email, password: PASSWORD }).expect(200);
+    await h.owner(
+      "UPDATE identity.credentials SET email_code_last_send_at = now() - interval '2 minutes' WHERE user_id = $1",
+      [worker.userId],
+    );
+    const again = await post("/login/code/resend", { challenge: first.body.data.challenge }).expect(200);
+    expect(again.body).toEqual({ data: { next: "email_code", challenge: expect.any(String) } });
+    expect(again.body.data.challenge).not.toBe(first.body.data.challenge);
+  });
+
+  it("set up an authenticator, sign in and give the ten codes once", async () => {
+    const ceo = await h.user(await h.company(), "ceo");
+    const setupToken = await linkToken(ceo, "two_factor");
+    const shown = await post("/two-factor/setup", { setupToken, password: PASSWORD }).expect(200);
+    expect(shown.body).toEqual({ data: { secret: expect.any(String), otpauthUri: expect.any(String) } });
+    const code = appCode({ ...ceo, secret: newSecret(shown.body.data.secret) });
+    const done = await post("/two-factor/setup/confirm", { setupToken, password: PASSWORD, code }).expect(200);
+    expect(Object.keys(done.body.data).sort()).toEqual(["accessToken", "expiresIn", "recoveryCodes", "user"]);
+    expect(done.body.data.recoveryCodes).toHaveLength(10);
+    expect(cookies(done)).toHaveLength(1);
+    expect(JSON.stringify(done.body)).not.toContain(cookieOf(done).split("=")[1]);
+  });
+
+  it("set a password by a link: 204, or the next step for a role with no authenticator yet", async () => {
+    const companyId = await h.company();
+    const worker = await h.user(companyId, "worker");
+    const done = await post("/password-reset/confirm", {
+      token: await linkToken(worker, "reset"),
+      password: "a brand new password",
+    }).expect(204);
+    expect(cookies(done)).toEqual([]);
+    const pm = await h.user(companyId, "pm");
+    const next = await post("/password-reset/confirm", {
+      token: await linkToken(pm, "reset"),
+      password: "a brand new password",
+    }).expect(200);
+    expect(next.body).toEqual({ data: { next: "two_factor_setup", setupToken: expect.any(String) } });
+  });
+
+  it.each([{}, { password: "" }, { password: 7 }])("answer %o at a set password with the rule's sentence", async (given) => {
+    const response = await post("/password-reset/confirm", { token: "t", ...given }).expect(400);
+    expect(response.body.error.details).toEqual({ password: ["Enter a password of at least 12 characters."] });
+  });
+
+  it("replace an authenticator, then make new recovery codes", async () => {
+    const { token, ceo } = await signedInCeo();
+    const shown = await as(token)
+      .post("/me/two-factor/replace", { currentPassword: PASSWORD, code: appCode(ceo, 1) })
+      .expect(200);
+    expect(shown.body).toEqual({ data: { secret: expect.any(String), otpauthUri: expect.any(String) } });
+    const replaced = { ...ceo, secret: newSecret(shown.body.data.secret) };
+    const done = await as(token).post("/me/two-factor/replace/confirm", { code: appCode(replaced) }).expect(200);
+    expect(Object.keys(done.body.data)).toEqual(["recoveryCodes"]);
+    expect(done.body.data.recoveryCodes).toHaveLength(10);
+    const fresh = await as(token)
+      .post("/me/two-factor/recovery-codes", { currentPassword: PASSWORD, code: appCode(replaced, 1) })
+      .expect(200);
+    expect(fresh.body.data.recoveryCodes).toHaveLength(10);
+    expect(fresh.body.data.recoveryCodes).not.toEqual(done.body.data.recoveryCodes);
+  });
+
+  it("reset a project manager's two-factor sign-in", async () => {
+    const { token, ceo, companyId } = await signedInCeo();
+    const pm = await enrolled(companyId, "pm");
+    await as(token)
+      .post(`/users/${pm.userId}/two-factor/reset`, { currentPassword: PASSWORD, code: appCode(ceo, 1) })
+      .expect(204);
+  });
+});
+
+describe("the public routes and the router", () => {
+  it("are built on one set of dependencies: one log limit between them", async () => {
+    const companyId = await h.company();
+    const ceo = await enrolled(companyId, "ceo");
+    const call = (path: string) => supertest(listened).post(`/api/v1/auth${path}`).set("Origin", ORIGIN);
+    // The public route writes the line once.
+    const address = `${randomUUID()}@example.test`;
+    await call("/password-reset").send({ email: address }).expect(202);
+    await call("/password-reset").send({ email: address }).expect(202);
+    // The router's refusal of the same kind, inside the minute, is then counted and not written.
+    const first = await call("/login").send({ email: ceo.email, password: PASSWORD }).expect(200);
+    const signedIn = await call("/login/code")
+      .send({ challenge: first.body.data.challenge, code: appCode(ceo) })
+      .expect(200);
+    const bearer = `Bearer ${signedIn.body.data.accessToken as string}`;
+    const made = await call("/users")
+      .set("Authorization", bearer)
+      .send({ displayName: "Bo", email: `${randomUUID()}@example.test`, role: "worker" })
+      .expect(201);
+    await call(`/users/${made.body.data.userId}/invitation`).set("Authorization", bearer).expect(429);
+    expect(warned.filter((line) => line.includes("link_limit_reached"))).toHaveLength(1);
   });
 });
 
