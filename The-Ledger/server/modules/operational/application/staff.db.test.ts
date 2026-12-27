@@ -159,7 +159,12 @@ describe("a project manager's label", () => {
     await pmLabel(c.ceo, c.pm.userId, "South");
     expect(await state(c)).toEqual(before);
     expect(h.audit(c.companyId).map((entry) => entry.entryType)).toEqual(["pm_profile_updated", "pm_profile_updated"]);
+    // No label for someone with no profile changes nothing.
+    const still = await state(c);
     expect((await pmLabel(c.ceo, c.ceo.userId, null)).profileLabel).toBeNull();
+    expect(await state(c)).toEqual(still);
+    expect((await pmLabel(c.ceo, c.pm.userId, null)).profileLabel).toBeNull();
+    expect(h.audit(c.companyId)).toHaveLength(3);
     await unchanged(c, "NOT_ELIGIBLE", () => pmLabel(c.ceo, c.worker.userId, "x"));
     await unchanged(c, "NOT_FOUND", () => pmLabel(c.ceo, uuid(), "x"));
     await unchanged(c, "FORBIDDEN", () => pmLabel(c.pm, c.pm.userId, "x"));

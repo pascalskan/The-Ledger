@@ -14,8 +14,8 @@ export interface NewBaseRate {
 }
 
 export interface RateRepository<Unit> {
-  /** The caller holds the worker's lock, or has just inserted the profile (§3.5). */
-  insertBaseRate(unit: Unit, rate: NewBaseRate): Promise<void>;
+  /** The new row's id. The caller holds the worker's lock, or has just inserted the profile (§3.5). */
+  insertBaseRate(unit: Unit, rate: NewBaseRate): Promise<string>;
   /**
    * Every row of the given workers, at most `BASE_RATE_WORKERS_MAX` of them, in one read. Rows of
    * one worker are together, oldest first; a worker with no row has none. `baseRateInForce` takes

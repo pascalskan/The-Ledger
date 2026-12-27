@@ -117,12 +117,15 @@ export function createProfileUseCases(deps: OperationalDependencies, views: Work
         const user = await deps.users.getUserContext(uow, userId);
         if (user === null) throw new NotFoundError();
         if (user.role !== "pm" && user.role !== "ceo") throw new RefusedError("NOT_ELIGIBLE");
-        let changed = await deps.pmProfiles.insertPmProfile(uow, { userId, profileLabel, createdBy: actor.userId });
+        // With no profile, no label is what there already is: nothing is made for it.
+        let changed =
+          profileLabel !== null &&
+          (await deps.pmProfiles.insertPmProfile(uow, { userId, profileLabel, createdBy: actor.userId }));
         if (!changed) {
           await deps.pmProfiles.lockPmProfile(uow, userId);
           const profile = await deps.pmProfiles.findPmProfile(uow, actor.scope, userId);
-          if (profile === null) throw new Error("The profile that was there cannot be read");
-          changed = profile.profileLabel !== (profileLabel?.value ?? null);
+          if (profile === null && profileLabel !== null) throw new Error("The profile that was there cannot be read");
+          changed = profile !== null && profile.profileLabel !== (profileLabel?.value ?? null);
           if (changed) await deps.pmProfiles.updatePmProfile(uow, actor.scope, userId, profileLabel);
         }
         if (changed) {

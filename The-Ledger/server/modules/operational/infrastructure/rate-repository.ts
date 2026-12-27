@@ -4,6 +4,7 @@ import type { UserId } from "../domain/ids";
 import { Rate, RATE_CURRENCY } from "../domain/rate";
 import { BASE_RATE_WORKERS_MAX, type RateRepository } from "../domain/rate-repository";
 import { workerRates } from "./schema";
+import { onlyRow } from "./scoped";
 
 // The pay rates (§4.4): only `dependencies.ts` may import this file.
 
@@ -15,11 +16,14 @@ export const rateRepository: RateRepository<UnitOfWork> = {
       rateCurrency: RATE_CURRENCY,
       setBy,
     });
-    await uow.tx.execute(
+    const inserted = await uow.tx.execute<{ rate_id: string }>(
       sql`INSERT INTO ${workerRates} (company_id, rate_id, worker_id, rate, rate_currency, set_by)
           VALUES (${row.companyId}, gen_random_uuid(), ${row.workerId}, ${row.rate}, ${row.rateCurrency},
-                  ${row.setBy})`,
+                  ${row.setBy})
+          RETURNING rate_id`,
     );
+    onlyRow(inserted.rows);
+    return inserted.rows[0]!.rate_id;
   },
 
   async listBaseRates(uow, workerIds) {

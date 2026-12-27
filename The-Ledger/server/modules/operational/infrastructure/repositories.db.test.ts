@@ -284,9 +284,9 @@ describe("base rates (§3.5)", () => {
 
   it("reads back what was added, oldest first, with set_at to the microsecond", async () => {
     const { companyId, userId } = await world();
-    await add(companyId, userId, userId, "12.5");
-    await add(companyId, userId, userId, "99999999.99");
+    const made = [await add(companyId, userId, userId, "12.5"), await add(companyId, userId, userId, "99999999.99")];
     const found = await list(companyId, [userId]);
+    expect(found.map((row) => row.rateId)).toEqual(made);
     expect(found.map((row) => [row.workerId, row.rate.value, row.currency, row.setBy])).toEqual([
       [userId, "12.50", "GBP", userId],
       [userId, "99999999.99", "GBP", userId],
