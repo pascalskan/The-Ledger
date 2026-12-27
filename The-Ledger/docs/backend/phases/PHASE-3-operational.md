@@ -29,6 +29,7 @@ Choices the sources did not settle are numbered `OQ3-nn` in §12, with the answe
 | 1.0.5 | Review 3 of part 3.2: those lists hold at most 5,000 items (§4.5), the closure port too |
 | 1.0.6 | PM reading of part 3.3: a decision on late hours records the previous status `held` (§8, audit doctrine) |
 | 1.0.7 | Reviews 1 and 2 of part 3.3: late hours of a removed worker are held whatever their start (§4.6, D-27); a port's refusal holds no amount, an acceptance always has a timesheet (§4.9); `recordedBy` on every entry of an acceptance (§4.14); the database net for accepted hours (§3.12); `confirmedOverlaps` at most 5,000 in §6.1 as in §4.5 |
+| 1.0.8 | Review 3 of part 3.3: a time with a year below 100 is `400` (§4.6) |
 
 ---
 
@@ -652,7 +653,7 @@ No rate of any kind, `rateCurrency` included, is in any PM type (D-26). `classif
 
 ### 4.6 Shifts and late records
 
-**Clock.** `started_at` and `ended_at` are the device's time of the action. The server stores its own receipt time beside each (OQ3-17). A time more than 5 minutes after the server's clock is refused. No record is refused for being old or long, and nothing closes a shift by itself.
+**Clock.** `started_at` and `ended_at` are the device's time of the action. The server stores its own receipt time beside each (OQ3-17). A time more than 5 minutes after the server's clock is refused. No record is refused for being old or long, and nothing closes a shift by itself. A year below 100 (in UTC) is no time a clock gives and is `400` on the field: the driver would read it back as another year.
 
 **Finding the job.** A worker's shift command does **not** pass through the job rules of §4.3, which would hide a job the worker has been removed from, or one that has closed, and so lose records. It finds the job in the company (unknown: `404`) and then checks, in this order:
 
