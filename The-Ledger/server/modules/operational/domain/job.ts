@@ -1,7 +1,9 @@
 import type { ActorRole } from "./access-policy";
 import { lastDay, type CalendarDate, type DateRange } from "./calendar-date";
-import type { UserId } from "./ids";
+import type { ClientStatus } from "./client";
+import type { ClientId, SiteId, UserId } from "./ids";
 import { RefusalError } from "./refusals";
+import type { SiteStatus } from "./site";
 import { cleanText, parseCode } from "./text-rule";
 
 // The Job aggregate's values and state machine (§3.6, §4.2, §5.3, §5.4, JOB_DOMAIN).
@@ -80,6 +82,49 @@ export function requireOpen(status: JobStatus): void {
 export function requireStatus(status: JobStatus, ...allowed: readonly JobStatus[]): void {
   requireOpen(status);
   if (!allowed.includes(status)) throw new RefusalError("INVALID_TRANSITION");
+}
+
+/** A job's PM (§4.2): an account with role `pm` or `ceo` that is not deactivated. Invited counts. */
+export function isEligibleManager(person: {
+  readonly role: string;
+  readonly status: "invited" | "active" | "deactivated";
+}): boolean {
+  return (person.role === "pm" || person.role === "ceo") && person.status !== "deactivated";
+}
+
+/**
+ * For a job id already stored (§4.11): the same creator, client and site is a repeat and gets the
+ * job as it is now; anything else is `ID_IN_USE`. Asked before `planCreation`.
+ */
+export function requireJobRepeat(
+  stored: { readonly createdBy: UserId; readonly clientId: ClientId; readonly siteId: SiteId },
+  sent: { readonly createdBy: UserId; readonly clientId: ClientId; readonly siteId: SiteId },
+): void {
+  if (stored.createdBy !== sent.createdBy || stored.clientId !== sent.clientId || stored.siteId !== sent.siteId) {
+    throw new RefusalError("ID_IN_USE");
+  }
+}
+
+/**
+ * `→ draft` (UC3-17), for a new id, in that order. `site` is null when there is no such site of the
+ * client named. `mayOpenHere` is the access policy's answer (§4.3).
+ */
+export function planCreation(
+  role: ActorRole | null,
+  facts: {
+    readonly site: { readonly status: SiteStatus } | null;
+    readonly mayOpenHere: boolean;
+    readonly clientStatus: ClientStatus;
+    readonly managerEligible: boolean;
+  },
+): { readonly changed: true; readonly status: "draft" } {
+  requireManager(role);
+  if (facts.site === null) throw new RefusalError("NOT_FOUND");
+  if (!facts.mayOpenHere) throw new RefusalError("FORBIDDEN");
+  if (facts.site.status !== "active") throw new RefusalError("SITE_NOT_ACTIVE");
+  if (facts.clientStatus !== "active") throw new RefusalError("NOT_ELIGIBLE");
+  if (!facts.managerEligible) throw new RefusalError("NOT_ELIGIBLE");
+  return { changed: true, status: "draft" };
 }
 
 /** `draft → scheduled`, with at least one current assignment. */
@@ -225,15 +270,17 @@ export function planDetailsChange(
   return { changed: true };
 }
 
-/** UC3-24, the CEO's alone. That the new PM is eligible is the caller's check. */
+/** UC3-24, the CEO's alone. `nextPmEligible` is `isEligibleManager`; a PM already named is not asked. */
 export function planManagerChange(
   role: ActorRole | null,
   status: JobStatus,
   currentPmId: UserId,
   nextPmId: UserId,
+  nextPmEligible: boolean,
 ): { readonly changed: boolean } {
   requireCeo(role);
   if (currentPmId === nextPmId) return UNCHANGED;
   requireOpen(status);
+  if (!nextPmEligible) throw new RefusalError("NOT_ELIGIBLE");
   return { changed: true };
 }

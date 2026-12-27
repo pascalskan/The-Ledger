@@ -9,10 +9,11 @@ import {
   type CalendarDate,
 } from "./domain/calendar-date";
 import { InvalidValueError } from "./domain/errors";
-import type { UserId } from "./domain/ids";
+import type { ClientId, SiteId, UserId } from "./domain/ids";
 import {
   CancellationReason,
   ClosureNotes,
+  isEligibleManager,
   isOpenJob,
   isOverdue,
   JOB_STATUSES,
@@ -22,12 +23,14 @@ import {
   planActivation,
   planCancellation,
   planClosure,
+  planCreation,
   planDateChange,
   planDetailsChange,
   planManagerChange,
   planPendingClosure,
   planReopen,
   planSchedule,
+  requireJobRepeat,
   type CancellationFacts,
   type JobStatus,
 } from "./domain/job";
@@ -173,9 +176,9 @@ describe("the state machine (G3-37)", () => {
     ["same dates", (s) => outcome(() => planDateChange("pm", s, range, { ...range })), Array(6).fill("same")],
     ["new title", (s) => outcome(() => planDetailsChange("pm", s, { title: "a", description: null }, { title: "b" })), ["changed", "changed", "changed", "changed", DONE, DONE]],
     ["same details", (s) => outcome(() => planDetailsChange("ceo", s, { title: "a", description: null }, { title: "a", description: null })), Array(6).fill("same")],
-    ["new PM, ceo", (s) => outcome(() => planManagerChange("ceo", s, pm, other)), ["changed", "changed", "changed", "changed", DONE, DONE]],
-    ["same PM, ceo", (s) => outcome(() => planManagerChange("ceo", s, pm, pm)), Array(6).fill("same")],
-    ["new PM, pm", (s) => outcome(() => planManagerChange("pm", s, pm, other)), Array(6).fill("FORBIDDEN")],
+    ["new PM, ceo", (s) => outcome(() => planManagerChange("ceo", s, pm, other, true)), ["changed", "changed", "changed", "changed", DONE, DONE]],
+    ["same PM, ceo", (s) => outcome(() => planManagerChange("ceo", s, pm, pm, false)), Array(6).fill("same")],
+    ["new PM, pm", (s) => outcome(() => planManagerChange("pm", s, pm, other, true)), Array(6).fill("FORBIDDEN")],
   ])("%s", (_name, run, expected) => {
     expect(JOB_STATUSES.map(run)).toEqual(expected);
   });
@@ -190,7 +193,7 @@ describe("the state machine (G3-37)", () => {
         () => planClosure(role, status, false),
         () => planDateChange(role, status, range, moved),
         () => planDetailsChange(role, status, { title: "a", description: null }, {}),
-        () => planManagerChange(role, status, pm, other),
+        () => planManagerChange(role, status, pm, other, true),
       ]) {
         expect(outcome(run)).toBe("FORBIDDEN");
       }
@@ -274,5 +277,64 @@ describe("cancelling (UC3-23)", () => {
       details = (error as RefusalError).details;
     }
     expect(details).toEqual({ losses: [loss, { submissionId: "s2", type: "expense" }] });
+  });
+});
+
+describe("creating a job (UC3-17)", () => {
+  const good = {
+    site: { status: "active" },
+    mayOpenHere: true,
+    clientStatus: "active",
+    managerEligible: true,
+  } as const;
+  const create = (role: "ceo" | "pm" | "worker" | null, change: Partial<Parameters<typeof planCreation>[1]> = {}) =>
+    outcome(() => planCreation(role, { ...good, ...change }));
+
+  it("makes a draft for the CEO or a PM", () => {
+    expect(create("ceo")).toBe("draft");
+    expect(create("pm")).toBe("draft");
+    expect(create("worker")).toBe("FORBIDDEN");
+    expect(create(null)).toBe("FORBIDDEN");
+  });
+
+  it("checks in order: role, site, right, site status, client, PM", () => {
+    const bad = { site: { status: "inactive" }, mayOpenHere: false, clientStatus: "inactive", managerEligible: false } as const;
+    expect(create("worker", { ...bad, site: null })).toBe("FORBIDDEN");
+    expect(create("pm", { ...bad, site: null })).toBe("NOT_FOUND");
+    expect(create("pm", bad)).toBe("FORBIDDEN");
+    expect(create("pm", { ...bad, mayOpenHere: true })).toBe("SITE_NOT_ACTIVE");
+    expect(create("pm", { clientStatus: "inactive", managerEligible: false })).toBe("NOT_ELIGIBLE");
+    expect(create("pm", { site: { status: "archived" } })).toBe("SITE_NOT_ACTIVE");
+    expect(create("pm", { clientStatus: "inactive" })).toBe("NOT_ELIGIBLE");
+    expect(create("pm", { managerEligible: false })).toBe("NOT_ELIGIBLE");
+  });
+
+  it.each([
+    ["pm", "active", true],
+    ["pm", "invited", true],
+    ["ceo", "active", true],
+    ["ceo", "invited", true],
+    ["pm", "deactivated", false],
+    ["ceo", "deactivated", false],
+    ["worker", "active", false],
+    ["client", "active", false],
+  ] as const)("takes a %s who is %s as PM: %s", (role, status, expected) => {
+    expect(isEligibleManager({ role, status })).toBe(expected);
+  });
+
+  it("refuses an ineligible new PM, after the job's status", () => {
+    const pm = "p1" as UserId;
+    const next = "p2" as UserId;
+    expect(outcome(() => planManagerChange("ceo", "active", pm, next, false))).toBe("NOT_ELIGIBLE");
+    expect(outcome(() => planManagerChange("ceo", "closed", pm, next, false))).toBe("JOB_NOT_OPEN");
+    expect(outcome(() => planManagerChange("ceo", "active", pm, pm, false))).toBe("same");
+  });
+
+  it("repeats a job id only for the same creator, client and site", () => {
+    const stored = { createdBy: "u1" as UserId, clientId: "c1" as ClientId, siteId: "s1" as SiteId };
+    expect(() => requireJobRepeat(stored, { ...stored })).not.toThrow();
+    for (const change of [{ createdBy: "u2" as UserId }, { clientId: "c2" as ClientId }, { siteId: "s2" as SiteId }]) {
+      expect(() => requireJobRepeat(stored, { ...stored, ...change })).toThrow(expect.objectContaining({ code: "ID_IN_USE" }));
+    }
   });
 });
