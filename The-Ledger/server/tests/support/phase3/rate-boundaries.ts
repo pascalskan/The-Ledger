@@ -20,13 +20,13 @@ import { MONEY_TABLES } from './schema.ts';
 
 const MODULE = 'server/modules/operational';
 
-/** 4.4, the table of application files (plan v1.0). */
+/** 4.4, the table of application files (plan v1.0, f8b9084). */
 export const RATE_REPOSITORY_IMPORTERS: readonly string[] = [
   'application/worker-view.ts',
   'application/assignment-view.ts',
   'application/worker-rate-service.ts',
-  'application/job-rate-service.ts',
-  'application/rate-request-service.ts',
+  'application/assignment-rate-service.ts',
+  'application/request-service.ts',
   'application/held-hours-view.ts',
   'application/shift-end.ts',
   'application/shift-record.ts',

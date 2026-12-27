@@ -66,6 +66,21 @@ describe('G3-01 the columns of operational', () => {
   });
 });
 
+describe('G3-05 keys that name another row', () => {
+  it('G3-05: every key to a table of this module or to a person has company_id among its columns', async () => {
+    const found = await h.ownerQuery<{ name: string; company: boolean }>(`
+      SELECT k.conname AS name,
+             EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = k.conrelid AND a.attnum = ANY(k.conkey) AND a.attname = 'company_id') AS company
+        FROM pg_constraint k
+        JOIN pg_class t ON t.oid = k.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace
+        JOIN pg_class r ON r.oid = k.confrelid JOIN pg_namespace rn ON rn.oid = r.relnamespace
+       WHERE k.contype = 'f' AND n.nspname = 'operational'
+         AND (rn.nspname = 'operational' OR (rn.nspname = 'identity' AND r.relname = 'users'))`);
+    expect(found.rows.length).toBeGreaterThan(0);
+    expect(found.rows.filter((key) => !key.company).map((key) => key.name)).toEqual([]);
+  });
+});
+
 describe('G3-06 the company key', () => {
   it('G3-06: every table has one single-column key on company_id to tenant.companies, ON DELETE RESTRICT, and company_id NOT NULL', async () => {
     const tables = await allTables();
