@@ -18,7 +18,7 @@
  */
 import { parseEnv } from 'node:util';
 import { marker } from './ids.ts';
-import { generateEcKeyPair, type EcKeyPair } from './keys.ts';
+import { generateEcKeyPair, TEST_APP_ORIGIN, TEST_TWO_FACTOR_KEY, TEST_TWO_FACTOR_KEYS, type EcKeyPair } from './keys.ts';
 
 export const BACKEND_VARIABLES = ['LEDGER_APP_DATABASE_URL', 'JWT_PRIVATE_KEY', 'JWT_PUBLIC_KEY', 'PORTAL_JWT_SECRET'] as const;
 
@@ -80,7 +80,8 @@ interface Material {
 }
 
 /**
- * Four valid backend variables. Where the format allows, the value carries a marker: the URL password, and
+ * Four valid backend variables, with `APP_ORIGIN` and `TWO_FACTOR_KEYS`, which a full-mode API also needs but which
+ * do not choose the mode (Phase 0 §4.11.2, §4.11.8). Where the format allows, the value carries a marker: the URL password, and
  * the portal secret. (The two keys are real PEMs; their lines are the key material to look for.)
  */
 function backend(label: string, nodeEnv = 'test', pair: EcKeyPair = PAIR_A): Material {
@@ -93,6 +94,8 @@ function backend(label: string, nodeEnv = 'test', pair: EcKeyPair = PAIR_A): Mat
       JWT_PRIVATE_KEY: pair.privateKeyPem,
       JWT_PUBLIC_KEY: pair.publicKeyPem,
       PORTAL_JWT_SECRET: secret.text,
+      APP_ORIGIN: TEST_APP_ORIGIN,
+      TWO_FACTOR_KEYS: TEST_TWO_FACTOR_KEYS,
     },
     markers: [pw, secret.marker, ...pemBody(pair.privateKeyPem), ...pemBody(pair.publicKeyPem)],
   };
@@ -108,7 +111,9 @@ function made(
   c: Omit<ConfigCase, 'forbidden' | 'loader'> & { loader?: 'api' | 'worker'; extraForbidden?: readonly string[]; baseMarkers?: readonly string[] },
 ): ConfigCase {
   const { extraForbidden = [], baseMarkers = [], loader = 'api', ...rest } = c;
-  return { ...rest, loader, forbidden: presentIn(c.env, [...baseMarkers, ...extraForbidden]) };
+  // A refusal must not quote the two-factor key either. Not asked of a returned configuration, which holds the key.
+  const twoFactor = 'throws' in c.expect ? [TEST_TWO_FACTOR_KEY.text] : [];
+  return { ...rest, loader, forbidden: presentIn(c.env, [...baseMarkers, ...extraForbidden, ...twoFactor]) };
 }
 
 const without = (env: Env, ...names: string[]): Env => {
@@ -144,7 +149,7 @@ function g036b(): ConfigCase {
     id: 'G0-36(b)',
     description: 'NODE_ENV=production and none of the four backend variables',
     spec: '9.10; 4.6 mode table',
-    env: { NODE_ENV: 'production', UNRELATED_VARIABLE: unrelated },
+    env: { NODE_ENV: 'production', UNRELATED_VARIABLE: unrelated, APP_ORIGIN: TEST_APP_ORIGIN, TWO_FACTOR_KEYS: TEST_TWO_FACTOR_KEYS },
     expect: { throws: { exact: [...BACKEND_VARIABLES] } },
     extraForbidden: [unrelated],
   });
@@ -309,7 +314,7 @@ function g036worker(): ConfigCase {
     description: 'loadWorkerConfig with no LEDGER_WORKER_DATABASE_URL',
     spec: '9.10; 4.6 "The worker never has a frontend-only mode"',
     loader: 'worker',
-    env: { NODE_ENV: 'test', UNRELATED_VARIABLE: unrelated },
+    env: { NODE_ENV: 'test', UNRELATED_VARIABLE: unrelated, APP_ORIGIN: TEST_APP_ORIGIN },
     expect: { throws: { exact: ['LEDGER_WORKER_DATABASE_URL'] } },
     extraForbidden: [unrelated],
   });
@@ -362,6 +367,7 @@ function g036j(): ConfigCase[] {
       env: {
         NODE_ENV: 'production',
         LEDGER_WORKER_DATABASE_URL: `postgresql://ledger_worker:${workerPw}@${CONFIG_HOST}:5432/ledger_dev?sslmode=require`,
+        APP_ORIGIN: TEST_APP_ORIGIN,
         ...owner,
       },
       expect: { succeeds: true },

@@ -13,11 +13,11 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, recordStatements, type Harness } from '../../support/harness.ts';
 import { platformToken } from '../../support/keys.ts';
-import { PROBE_AUDIT_TYPES, PROBE_EVENT_TYPES, PROBE_MODULES, PROBE_SUBSCRIBERS, withPlatformStubs } from '../../support/probe-modules.ts';
-import { tenantStatusPort } from '../../../platform/index.ts';
+import { PROBE_AUDIT_TYPES, PROBE_EVENT_TYPES, PROBE_MODULES, PROBE_SUBSCRIBERS, userAuthorityStub, withPlatformStubs } from '../../support/probe-modules.ts';
+import { tenantStatusPort, userAuthorityPort } from '../../../platform/index.ts';
 import { bind, type ModuleRegistration } from '../../../platform/testing/index.ts';
 import { PROBE_PATHS } from '../../support/token-cases.ts';
-import { syntheticEmail } from '../../support/ids.ts';
+import { GATE_SESSION_IDS, syntheticEmail } from '../../support/ids.ts';
 import { countSecretLines, createLogCapture, createdCaptures } from '../../support/log-capture.ts';
 import { sweepStaleTempDirs } from '../../support/temp-app.ts';
 import { assertGrantsIntact, withAuditInsertRevoked } from '../../support/unit-helpers.ts';
@@ -198,11 +198,55 @@ describe('harness smoke: the platform.tenantStatus stub', () => {
   it('HARNESS(tenant-status): a module list that provides the port gets no stub', async () => {
     const own: ModuleRegistration = {
       name: 'gate_own_tenant',
-      providesPorts: [bind(tenantStatusPort, () => ({ getStatus: async () => 'suspended' as const }))],
+      providesPorts: [
+        bind(tenantStatusPort, () => ({
+          getStatus: async () => 'suspended' as const,
+          getStatusAndVersion: async () => ({ status: 'suspended' as const, lifecycleVersion: 1 }),
+        })),
+      ],
     };
-    expect(withPlatformStubs([own])).toEqual([own]);
+    // No status stub beside its own binding; the authority stub is still added.
+    expect(withPlatformStubs([own])).toEqual([own, userAuthorityStub]);
     const built = await h.buildApp({ modules: [own] });
     const port = built.registries!.platformPorts.tenantStatus()!;
     await expect(h.run(PROBE_MODULES.probe, h.userContext(), (uow) => port.getStatus(uow))).resolves.toBe('suspended');
+  });
+});
+
+describe('harness smoke: the platform.userAuthority stub', () => {
+  const ownAuthority: ModuleRegistration = {
+    name: 'gate_own_identity',
+    providesPorts: [bind(userAuthorityPort, () => ({ check: async () => null, lockAndConfirm: async () => undefined }))],
+  };
+
+  it('HARNESS(user-authority): each stub is added only when its own port has no provider', () => {
+    const statusStubOnly = withPlatformStubs([ownAuthority]);
+    expect(statusStubOnly).toHaveLength(2);
+    expect(statusStubOnly[1]!.providesPorts!.map((b) => b.token.name)).toEqual([tenantStatusPort.name]);
+    const both = [...statusStubOnly];
+    expect(withPlatformStubs(both)).toEqual(both);
+  });
+
+  it('HARNESS(user-authority): the role comes from the fixed session id; an unknown one has no session', async () => {
+    const port = h.api.registries!.platformPorts.userAuthority()!;
+    const check = (sessionId: string) =>
+      h.run(PROBE_MODULES.probe, h.userContext(), (uow) => port.check(uow, h.ids.userU1, sessionId));
+    for (const role of ['ceo', 'pm', 'worker'] as const) {
+      await expect(check(GATE_SESSION_IDS[role])).resolves.toEqual({
+        status: 'active',
+        role,
+        session: { live: true, tenantLifecycleVersion: Number.MAX_SAFE_INTEGER },
+      });
+    }
+    await expect(check(h.ids.userU1)).resolves.toMatchObject({ session: null });
+  });
+
+  it('HARNESS(user-authority): lockAndConfirm accepts the role in the context and refuses any other', async () => {
+    const port = h.api.registries!.platformPorts.userAuthority()!;
+    const confirm = () => h.run(PROBE_MODULES.probe, h.userContext({ role: 'pm' }), (uow) => port.lockAndConfirm(uow, ['pm']));
+    await expect(confirm()).resolves.toBeUndefined();
+    await expect(
+      h.run(PROBE_MODULES.probe, h.userContext({ role: 'worker' }), (uow) => port.lockAndConfirm(uow, ['ceo', 'pm'])),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 });
