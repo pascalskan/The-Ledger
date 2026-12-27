@@ -34,11 +34,18 @@ export function lifecycle(h: Harness, g: Gate32, companyId: string, ceoToken: st
       emailTransport: g.email.transport,
     });
   };
-  const runOutbox = async (): Promise<void> =>
-    deliver(h, await (outbox ??= build()), companyId).catch(async (error) => {
+  const runOutbox = async (): Promise<void> => {
+    // The whole run shares one outbox, claimed oldest first: this company's rows are made the oldest, or the backlog of
+    // every row before would use up the worker's cycles.
+    await h.ownerQuery(
+      `UPDATE intelligence.event_outbox SET next_attempt_at = now() - interval '1 day' WHERE company_id = $1 AND status = 'pending'`,
+      [companyId],
+    );
+    await deliver(h, await (outbox ??= build()), companyId).catch(async (error) => {
       const left = await h.ownerQuery(`SELECT * FROM intelligence.event_outbox WHERE company_id = $1 AND status <> 'delivered'`, [companyId]);
       throw new Error(`${String(error)}: ${JSON.stringify(left.rows).slice(0, 1500)}`);
     });
+  };
   return {
     runOutbox,
     async archive(userId, proof) {

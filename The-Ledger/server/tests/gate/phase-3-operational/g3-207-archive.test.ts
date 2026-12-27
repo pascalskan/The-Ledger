@@ -3,7 +3,7 @@
  * 142. Spec: docs/backend/phases/PHASE-3-operational.md 4.9, 4.12, 5.7, 9.1, 9.12.
  */
 import { randomUUID } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { call, unchanged } from '../../support/phase3/api.ts';
 import { addUser, addWorker, bench, data, job, refused, type Gate32 } from '../../support/phase3/api-2.ts';
 import { lifecycle } from '../../support/phase3/lifecycle.ts';
@@ -240,6 +240,12 @@ describe('G3-133 an archived person keeps their name', () => {
 });
 
 describe('G3-134, 142 the calendar', () => {
+  // One instant for the test and the product, so that midnight cannot pass between a job's date and "today".
+  const oneDay = () => vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   /** A worker's jobs of every kind the row names, seeded as the owner. */
   async function calendar({ h, g, w }: Awaited<ReturnType<typeof rows.fresh>>, pmId?: string) {
     const worker = await addWorker(h, w);
@@ -268,8 +274,23 @@ describe('G3-134, 142 the calendar', () => {
   }
 
   it('G3-134: today, a wide window and a past one, before and after the worker returns', async () => {
+    oneDay();
     const c = await calendar(await rows.fresh());
     const { h, g, w, worker, id } = c;
+    type Name = keyof typeof c.jobs;
+    const these = Object.keys(c.jobs).map((n) => id(n as Name));
+    /** The CEO's schedule for the three windows, as far as it holds these jobs. */
+    const scheduled = async () => {
+      const found: string[][] = [];
+      for (const [from, to] of [[0, 0], [-41, 20], [-21, -20]] as const) {
+        const entries = await listed(g, w.tokens.ceo, `/schedule?from=${day(from)}&to=${day(to)}`);
+        found.push(entries.map((e) => e.jobId as string).filter((j) => these.includes(j)).sort());
+      }
+      return found;
+    };
+    const exactly = (...names: Name[]) => names.map(id).sort();
+    const atZero: Name[] = ['overdueActive', 'overdueNever', 'overdueOneDay', 'overdueRemoved', 'removed', 'remade', 'inside', 'doneToday'];
+    expect(await scheduled()).toEqual([exactly(...atZero), exactly(...atZero, 'closedWhileAway', 'donePast'), exactly('donePast')]);
     const life = lifecycle(h, g, w.companyId, w.tokens.ceo);
     await life.archive(worker.userId);
     await moveJob(h, w.companyId, id('closedWhileAway'), 'closed', w.ceo.userId);
@@ -294,9 +315,12 @@ describe('G3-134, 142 the calendar', () => {
     const schedule = await listed(g, w.tokens.ceo, `/schedule?from=${day(0)}&to=${day(0)}`);
     const kept = schedule.find((e) => e.jobId === id('overdueRemoved'));
     expect([kept.overdue, kept.crew.map((p: any) => p.userId)]).toEqual([true, []]);
+    // The same as before, but for the job closed meanwhile.
+    expect(await scheduled()).toEqual([exactly(...atZero), exactly(...atZero, 'donePast'), exactly('donePast')]);
   });
 
   it('G3-142: overdue jobs reach every CEO and PM when today is asked, a worker their own, and no other company', async () => {
+    oneDay();
     const scene = await rows.fresh();
     const { h, g, w } = scene;
     const pm = await addUser(h, g, w.companyId, 'pm');
@@ -323,15 +347,16 @@ describe('G3-134, 142 the calendar', () => {
       expect(now).toEqual(expect.arrayContaining(all));
       for (const hidden of [...gone, ...finished, theirs, future]) expect(now).not.toContain(hidden);
       const past = await window(token, '/schedule', -40, -3);
-      expect(past).not.toContain(theirs);
-      expect(past).toContain(other);
-      expect(past).not.toContain(c.id('overdueOneDay'));
-      expect(past).toEqual(expect.arrayContaining(finished));
-      for (const hidden of gone) expect(past).not.toContain(hidden);
+      expect([...past].sort()).toEqual(
+        [...finished, c.id('overdueActive'), c.id('overdueNever'), c.id('overdueRemoved'), other].sort(),
+      );
     }
     const workerToken = (await g.signIn(c.worker)).accessToken;
     const now = await window(workerToken, '/workers/me/jobs', 0, 0);
     expect(now).toEqual(expect.arrayContaining(own));
     for (const hidden of [other, theirs, c.id('overdueRemoved'), ...gone, ...finished]) expect(now).not.toContain(hidden);
+    expect((await window(workerToken, '/workers/me/jobs', -40, -3)).sort()).toEqual(
+      [...finished, c.id('overdueActive'), c.id('overdueNever')].sort(),
+    );
   });
 });

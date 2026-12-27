@@ -241,7 +241,9 @@ describe('G3-66 the exact entries and events of a command', () => {
       entries: (await entries()).slice(before).map((e) => [
         e.entry_type, e.actor_id, e.actor_role, e.source_object_type, e.source_object_id, e.site_id, e.client_id, e.previous_value, e.new_value,
       ]),
-      events: (await events()).slice(sent).map((e) => [e.event_type, e.actor_id, e.job_id, e.payload]),
+      // Two events of one command have no order of their own: by name.
+      events: (await events()).slice(sent).map((e) => [e.event_type, e.actor_id, e.job_id, e.payload])
+        .sort((x, y) => String(x[0]).localeCompare(String(y[0]))),
     };
   }
   const entry = (w: World32, jobId: string, type: string, by: 'pm' | 'ceo', previous: unknown, next: unknown) => [
