@@ -170,14 +170,13 @@ export interface Gate32 extends Gate {
   readonly reviewer: Reviewer;
 }
 
-/** The real modules, the fake reviewer, and `identity.archivedWork` required (11.3). */
+/** The real modules and the fake reviewer. `identity.archivedWork` is required when the module provides it (part-1.ts). */
 export async function gate32(
   h: Harness,
   options: Omit<OperationalAppOptions, 'operational'> & { operational?: OperationalFactoryOptions } = {},
 ): Promise<Gate32> {
   const reviewer = fakeReviewer();
   const gate = await operationalGate(h, {
-    requireArchivedWork: true,
     ...options,
     operational: { pendingSubmissions: reviewer.port, ...options.operational },
   });

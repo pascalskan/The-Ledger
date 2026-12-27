@@ -65,7 +65,7 @@ describe('G3-47 and 48 a clash is shown, and overridden by name', () => {
     const { first, second } = await clash(h, w, worker.userId);
     let shown: any[] = [];
     await unchanged(h, [w.companyId], async () => {
-      shown = refused(await assign(g, w.tokens.pm1, second, worker.userId), 'SCHEDULING_CONFLICT');
+      shown = refused(await assign(g, w.tokens.pm1, second, worker.userId), 'SCHEDULING_CONFLICT').clashes;
     });
     expect(pairs(shown)).toEqual(pairs([{ workerId: worker.userId, jobId: first }]));
     keys(shown[0], 'clash');
@@ -90,7 +90,7 @@ describe('G3-47 and 48 a clash is shown, and overridden by name', () => {
     const target = await job(h, w, { from: day(from + 2) });
     await unchanged(h, [w.companyId], async () => {
       const named = [{ workerId: worker.userId, jobId: one.jobId }, { workerId: other.userId, jobId: two.jobId }];
-      const shown = refused(await assign(g, w.tokens.pm1, target.jobId, worker.userId, named), 'SCHEDULING_CONFLICT');
+      const shown = refused(await assign(g, w.tokens.pm1, target.jobId, worker.userId, named), 'SCHEDULING_CONFLICT').clashes;
       expect(pairs(shown)).toContain(`${worker.userId} ${two.jobId}`);
     });
     await removeAssignment(h, w.companyId, one.assignments[0]!, w.ceo.userId);
@@ -112,7 +112,7 @@ describe('G3-49 and 89 moving dates and reopening onto a clash', () => {
     const move = (overrideConflicts?: unknown) =>
       call(g, 'post', `/jobs/${moving.jobId}/dates`, w.tokens.pm1, { scheduledDate: day(from), scheduledEndDate: null, ...(overrideConflicts ? { overrideConflicts } : {}) });
     await unchanged(h, [w.companyId], async () => {
-      expect(pairs(refused(await move(), 'SCHEDULING_CONFLICT'))).toEqual(pairs([{ workerId: worker.userId, jobId: fixed.jobId }]));
+      expect(pairs(refused(await move(), 'SCHEDULING_CONFLICT').clashes)).toEqual(pairs([{ workerId: worker.userId, jobId: fixed.jobId }]));
     });
     expect(data(await move([{ workerId: worker.userId, jobId: fixed.jobId }])).scheduledDate).toBe(day(from));
     const after = await overrides(h, w, moving.jobId);
@@ -127,7 +127,7 @@ describe('G3-49 and 89 moving dates and reopening onto a clash', () => {
     const open = await job(h, w, { from: day(from), status: 'scheduled', workers: [worker.userId] });
     const reopen = (body: unknown) => call(g, 'post', `/jobs/${done.jobId}/reopen`, w.tokens.pm1, body);
     await unchanged(h, [w.companyId], async () => {
-      expect(pairs(refused(await reopen({}), 'SCHEDULING_CONFLICT'))).toEqual(pairs([{ workerId: worker.userId, jobId: open.jobId }]));
+      expect(pairs(refused(await reopen({}), 'SCHEDULING_CONFLICT').clashes)).toEqual(pairs([{ workerId: worker.userId, jobId: open.jobId }]));
     });
     expect(data(await reopen({ overrideConflicts: [{ workerId: worker.userId, jobId: open.jobId }] })).status).toBe('active');
     expect((await overrides(h, w, done.jobId)).entries.length).toBe(1);
