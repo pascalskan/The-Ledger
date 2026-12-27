@@ -27,7 +27,9 @@ export function createIdentityAdmin({ logger }: { readonly logger: Logger }) {
 }
 
 export {
+  checkAddress,
   checkFirstCeoInput,
+  checkOperatorInput,
   CompanyNotFoundError,
   type NewCeoInput,
   type OperatorTarget,
