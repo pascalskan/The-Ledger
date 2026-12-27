@@ -71,11 +71,13 @@ export interface OutboxSteps {
   /** PS-17. */
   claim(): Promise<OutboxRow[]>;
   /**
-   * PS-18 step 0 and the heartbeat after each subscriber: refreshes the lock of every row this
-   * worker holds and returns their outbox IDs, so the first call also answers "do I still hold
-   * this row?" (review round 3, minor 5: one statement where there were two).
+   * PS-18 step 0 and the heartbeat after each subscriber: refreshes the lock of those rows of the
+   * batch in hand that this worker still holds and returns their outbox IDs, so the first call also
+   * answers "do I still hold this row?" (review round 3, minor 5: one statement where there were
+   * two). Never every row under this worker's name: one it holds without knowing it (a claim whose
+   * answer was lost) must go stale and be recovered.
    */
-  refreshHeld(): Promise<readonly string[]>;
+  refreshHeld(batch: readonly string[]): Promise<readonly string[]>;
   /** PS-18 step 2: one subscriber, in its own unit of work. Throws LockLostError if the claim was lost. */
   runSubscriber(row: OutboxRow, entry: RegisteredSubscriber, runId: string): Promise<void>;
   /**
@@ -242,11 +244,11 @@ export function createOutboxSteps(deps: OutboxWorkerDeps): OutboxSteps {
       );
     },
 
-    async refreshHeld() {
+    async refreshHeld(batch) {
       const result = await pool.withClient((client) =>
         client.query<{ outbox_id: string }>(
-          "UPDATE intelligence.event_outbox SET locked_at = now() WHERE status = 'processing' AND locked_by = $1 RETURNING outbox_id",
-          [instanceId],
+          "UPDATE intelligence.event_outbox SET locked_at = now() WHERE status = 'processing' AND locked_by = $1 AND outbox_id = ANY($2::uuid[]) RETURNING outbox_id",
+          [instanceId, batch],
         ),
       );
       return result.rows.map((held) => held.outbox_id);
@@ -431,9 +433,14 @@ export function createOutboxWorkerFromSteps(
   }
 
   /** `statuses` is the batch's memo of successful status reads, by company ID. */
-  async function deliver(row: OutboxRow, runId: string, statuses: Map<string, TenantStatus | null>): Promise<void> {
+  async function deliver(
+    row: OutboxRow,
+    batch: readonly string[],
+    runId: string,
+    statuses: Map<string, TenantStatus | null>,
+  ): Promise<void> {
     // 0. Refresh the whole batch's locks; the answer says whether this row is still ours.
-    const held = await steps.refreshHeld();
+    const held = await steps.refreshHeld(batch);
     if (!held.includes(row.outbox_id)) {
       logger.warn({ eventId: row.event_id, eventType: row.event_type }, "Claim lost before the event was handled; skipping it");
       return;
@@ -495,7 +502,7 @@ export function createOutboxWorkerFromSteps(
       // This row's own lock is refreshed by the subscriber's unit (it marks the subscriber done
       // and sets locked_at) and by finish, so with no other row held, and nothing after the last
       // subscriber but finish, the heartbeat has nobody to protect.
-      if (held.length > 1 || index < pending.length - 1) await steps.refreshHeld();
+      if (held.length > 1 || index < pending.length - 1) await steps.refreshHeld(batch);
     }
 
     // 3. Finish, or 4. record the failed attempt.
@@ -522,6 +529,7 @@ export function createOutboxWorkerFromSteps(
       const rows = await steps.claim();
       let index = 0;
       const statuses = new Map<string, TenantStatus | null>();
+      const batch = rows.map((row) => row.outbox_id);
       try {
         for (; index < rows.length; index++) {
           if (stopRequested) {
@@ -531,11 +539,10 @@ export function createOutboxWorkerFromSteps(
           }
           const row = rows[index]!;
           const runId = randomUUID();
-          await runWithLogContext({ runId, companyId: row.company_id }, () => deliver(row, runId, statuses));
+          await runWithLogContext({ runId, companyId: row.company_id }, () => deliver(row, batch, runId, statuses));
         }
       } catch (error) {
-        // Whatever went wrong, the claimed rows must not stay locked (the heartbeat would keep them
-        // locked for ever): hand back the row in hand and the rest, unchanged and without counting an
+        // Whatever went wrong, the claimed rows must not stay locked until the lock timeout: hand back the row in hand and the rest, unchanged and without counting an
         // attempt, then let the loop log the failure and wait.
         await steps.release(rows.slice(index)).catch((releaseError: unknown) => {
           logger.error({ err: releaseError }, "Could not hand claimed rows back after a failure; the stale-lock recovery will");
