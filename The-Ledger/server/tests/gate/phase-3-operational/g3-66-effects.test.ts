@@ -274,17 +274,20 @@ describe('G3-67 the second write of a command fails', () => {
 });
 
 describe('G3-61 two people send the same new id at once', () => {
-  it.each<[string, (w: World) => [string, unknown], string]>([
-    ['a client', () => ['/clients', newClient()], 'ID_IN_USE'],
-    ['a site', (w) => ['/sites', newSite(w.clientId)], 'ID_IN_USE'],
-    ['a contact', (w) => [`/sites/${w.siteId}/contacts`, newContact()], 'ID_IN_USE'],
-    ['a worker profile', (w) => ['/workers', { userId: w.worker2.userId, classification: 'employee', rate: '10.00' }], 'PROFILE_EXISTS'],
-  ])('G3-61: %s by two CEOs held together: one 201 and one 409, never 500', async (_what, make, code) => {
+  // The written table is held, so that both have found nothing and both are inside their insert when it is let go.
+  const held = (table: string) => holdThenCommit(h, `LOCK TABLE operational.${table} IN EXCLUSIVE MODE`, []);
+
+  it.each<[string, string, (w: World) => [string, unknown], string]>([
+    ['a client', 'clients', () => ['/clients', newClient()], 'ID_IN_USE'],
+    ['a site', 'sites', (w) => ['/sites', newSite(w.clientId)], 'ID_IN_USE'],
+    ['a contact', 'site_contacts', (w) => [`/sites/${w.siteId}/contacts`, newContact()], 'ID_IN_USE'],
+    ['a worker profile', 'worker_profiles', (w) => ['/workers', { userId: w.worker2.userId, classification: 'employee', rate: '10.00' }], 'PROFILE_EXISTS'],
+  ])('G3-61: %s by two CEOs held together: one 201 and one 409, never 500', async (_what, table, make, code) => {
     const { gate, w } = await fresh();
     const second = await seedUser(h, { companyId: w.companyId, role: 'ceo' });
     const secondToken = await tokenOf(gate, second);
     const [path, body] = make(w);
-    const hold = await holdThenCommit(h, 'SELECT 1 FROM identity.users WHERE user_id = ANY($1::uuid[]) FOR NO KEY UPDATE', [[w.ceo.userId, second.userId]]);
+    const hold = await held(table);
     let answers: Array<ReturnType<typeof start>> = [];
     try {
       answers = [w.tokens.ceo, secondToken].map((token) => start(call(gate, 'post', path, token, body)));
@@ -299,7 +302,7 @@ describe('G3-61 two people send the same new id at once', () => {
   it('G3-61: the same actor twice, held together: one 201 and one 200', async () => {
     const { gate, w } = await fresh();
     const client = newClient();
-    const hold = await holdThenCommit(h, 'SELECT 1 FROM identity.users WHERE user_id = $1 FOR NO KEY UPDATE', [w.ceo.userId]);
+    const hold = await held('clients');
     let answers: Array<ReturnType<typeof start>> = [];
     try {
       answers = [0, 1].map(() => start(call(gate, 'post', '/clients', w.tokens.ceo, client)));
