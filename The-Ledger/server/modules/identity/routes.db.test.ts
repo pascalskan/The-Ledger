@@ -10,6 +10,7 @@ import {
   importAuthKeys,
   loadApiConfig,
   readTestDatabaseInputs,
+  type ModuleRegistration,
   type OutgoingEmail,
   type TestPools,
 } from "../../platform/testing/index";
@@ -26,6 +27,9 @@ const h = identityHarness({ twoFactorKeys: [{ id: "k1", key }] });
 
 let pools: TestPools;
 let app: ReturnType<typeof createApiApp>;
+/** The same app, on a clock five minutes on. */
+let later: ReturnType<typeof createApiApp>;
+const LATER_MS = 5 * 60_000;
 const sent: OutgoingEmail[] = [];
 
 beforeAll(async () => {
@@ -46,8 +50,8 @@ beforeAll(async () => {
   if (config.mode !== "full") throw new Error("the API tests need full mode");
   const auth = await importAuthKeys(config);
   const logger = createLogger({ service: "api", level: "fatal" });
-  const registries = buildRegistries({
-    modules: [createIdentityModule(), tenantModule],
+  const build = (identity: ModuleRegistration) => buildRegistries({
+    modules: [identity, tenantModule],
     process: "api",
     pool: pools.app,
     logger,
@@ -64,7 +68,10 @@ beforeAll(async () => {
     appOrigin: ORIGIN,
     emailTransport: { send: async (message) => void sent.push(message) },
   });
-  app = createApiApp({ config, logger, db: pools.app, auth, registries });
+  const appOn = (identity: ModuleRegistration) =>
+    createApiApp({ config, logger, db: pools.app, auth, registries: build(identity) });
+  app = appOn(createIdentityModule());
+  later = appOn(createIdentityModule({ clock: () => new Date(Date.now() + LATER_MS) }));
 });
 afterAll(async () => {
   await pools.end();
@@ -247,6 +254,24 @@ describe("the public routes", () => {
     const blocked = await post("/login", { email: worker.email, password: PASSWORD }).expect(429);
     expect(blocked.body.error.code).toBe("TOO_MANY_ATTEMPTS");
     expect(blocked.headers["retry-after"]).toBe("900");
+  });
+});
+
+describe("the module's clock (§4.13)", () => {
+  it("decides which code is the current one", async () => {
+    const ceo = await enrolled(await h.company(), "ceo");
+    const first = await supertest(later)
+      .post("/api/v1/auth/login")
+      .set("Origin", ORIGIN)
+      .send({ email: ceo.email, password: PASSWORD })
+      .expect(200);
+    const submit = (code: string) =>
+      supertest(later)
+        .post("/api/v1/auth/login/code")
+        .set("Origin", ORIGIN)
+        .send({ challenge: first.body.data.challenge, code });
+    await submit(appCode(ceo)).expect(403);
+    await submit(appCode(ceo, LATER_MS / 30_000)).expect(200);
   });
 });
 
