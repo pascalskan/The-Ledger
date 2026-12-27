@@ -262,6 +262,24 @@ describe('G3-164 decisions that overlap', () => {
   });
 });
 
+describe('G3-73 a shift end against a PM close', () => {
+  const LOCK_SHIFT = 'SELECT 1 FROM operational.shifts WHERE shift_id = $1 FOR NO KEY UPDATE';
+
+  it.each(['the end', 'the close'] as const)('G3-73: %s first: the shift is ended once, the other is SHIFT_ALREADY_ENDED, one port call', async (first) => {
+    const { h, g, w, jobId } = await scene();
+    const body = await startBody(h, jobId, { startedAt: await msIso(h, -3600) });
+    data(await worker.start(g, w.tokens.worker1, body), 201);
+    const end = await endBody(h);
+    const finish = () => worker.end(g, w.tokens.worker1, body.shiftId, end);
+    const closing = () => close(g, w.tokens.pm1, jobId, body.shiftId, { endedAt: end.endedAt, breakMinutes: 0, reason: 'gate' });
+    // Both hold the worker's profile `S`, so both wait for the shift itself.
+    const got = await inTurn(LOCK_SHIFT, body.shiftId, first === 'the end' ? [finish, closing] : [closing, finish]);
+    expect(got.map(outcome)).toEqual([[200, undefined], [409, 'SHIFT_ALREADY_ENDED']]);
+    expect((await stored(h, 'shifts', w.companyId, body.shiftId))!.pm_closed).toBe(first === 'the close');
+    expect(g.ender.calls.filter((c) => c.input.shiftId === body.shiftId).length).toBe(1);
+  });
+});
+
 describe('G3-81 a stress run', () => {
   it('G3-81: a mix of starts, ends, closes, hand entries, removals and a cancellation never deadlocks', async () => {
     await seededRuns('G3-81', 3, async (prng) => {

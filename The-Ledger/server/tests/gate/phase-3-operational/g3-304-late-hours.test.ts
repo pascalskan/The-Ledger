@@ -89,7 +89,7 @@ describe('G3-157 hours for a finished job are held', () => {
 });
 
 describe('G3-157 a time before the year 1', () => {
-  it.each(['0000-06-01T09:00:00Z', '0001-01-01T00:30:00+01:00'])('G3-157: a time of %s is 400 on every route that takes one, and writes nothing', async (when) => {
+  it.each(['0000-06-01T09:00:00Z', '0001-01-01T00:30:00+01:00', '0001-06-01T00:00:00Z', '0099-06-01T09:00:00Z'])('G3-157: a time of %s is 400 on every route that takes one, and writes nothing', async (when) => {
     const { h, g, w } = await rows.fresh();
     const later = '2026-03-02T10:00:00Z';
     await unchanged(h, [w.companyId], async () => {
@@ -142,6 +142,7 @@ describe('G3-159 the CEO accepts', () => {
     expect(got.input).toMatchObject({ shiftId: sent.shiftId, recordedBy: recorder, pmClosed: kind === 'hand entry', rateSource: 'worker_profile' });
     const late = got.input.lateAcceptance;
     expect(Object.keys(late).sort()).toEqual(['acceptedAt', 'acceptedBy', 'confirmedOverlaps', 'heldShiftId']);
+    expect([got.input.pmClosedBy, got.input.pmCloseReason]).toEqual(kind === 'hand entry' ? [w.pm1.userId, 'Gate hand reason'] : [null, null]);
     expect([late.heldShiftId, late.acceptedBy, [...late.confirmedOverlaps]]).toEqual([sent.shiftId, w.ceo.userId, overlaps]);
     expect(instant(late.acceptedAt)).toBe(instant(held.decided_at));
 

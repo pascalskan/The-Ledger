@@ -3,10 +3,13 @@
  * docs/backend/phases/PHASE-3-operational.md 4.6, 4.11, 4.12, 9.1, 9.12, 11.3.
  */
 import { describe, expect, it } from 'vitest';
+import type { Harness } from '../../support/harness.ts';
+import { FIXTURE_PASSWORD, type SeededUser } from '../../support/users.ts';
+import { base32Decode } from '../../support/phase2/totp.ts';
 import { again } from '../../support/phase2/users-api.ts';
 import { call, unchanged } from '../../support/phase3/api.ts';
 import { addUser, addWorker, data } from '../../support/phase3/api-2.ts';
-import { lifecycle, NEW_PASSWORD } from '../../support/phase3/lifecycle.ts';
+import { lifecycle } from '../../support/phase3/lifecycle.ts';
 import { operationalState, seedSite } from '../../support/phase3/part-1.ts';
 import { day, moveJob } from '../../support/phase3/part-2.ts';
 import {
@@ -41,6 +44,23 @@ async function changeRole(g: Gate33, ceoToken: string, userId: string, role: 'pm
   const res = await call(g, 'post', `/auth/users/${userId}/role`, ceoToken, { role, ...again(g) });
   expect([res.status, res.body.error]).toEqual([200, undefined]);
   g.clock.advanceSteps();
+}
+
+/** A promoted worker's sign-in sends a link for the second factor; with it the factor is set up and a session made. */
+async function setUpByLink(h: Harness, g: Gate33, companyId: string, ceoToken: string, user: SeededUser): Promise<string> {
+  const first = await g.login(user.email);
+  expect([first.status, first.body.data?.next]).toEqual([200, 'set_up_by_email']);
+  await lifecycle(h, g, companyId, ceoToken).runOutbox();
+  const setupToken = g.email.linkToken(user.email);
+  const begun = await g.post('/two-factor/setup', { setupToken, password: FIXTURE_PASSWORD });
+  expect([begun.status, begun.body.error]).toEqual([200, undefined]);
+  const secret = base32Decode(begun.body.data.secret as string);
+  const done = await g.post('/two-factor/setup/confirm', { setupToken, password: FIXTURE_PASSWORD, code: g.code(secret) });
+  expect([done.status, done.body.error]).toEqual([200, undefined]);
+  g.clock.advanceSteps();
+  const session = await g.signIn({ ...user, role: 'pm' }, FIXTURE_PASSWORD, secret);
+  g.clock.advanceSteps();
+  return session.accessToken;
 }
 
 describe('G3-127 a record made before the archive', () => {
@@ -85,7 +105,7 @@ describe('G3-129 a former user with a past assignment and an open shift', () => 
     const shiftId = await seedShift(h, { companyId: w.companyId, jobId: c.jobId, workerId: c.person.userId, assignmentId: c.assignmentId, endedAt: null });
     await h.ownerQuery(`UPDATE identity.users SET status = 'deactivated', deactivated_at = now(), display_name = 'Former user' WHERE user_id = $1`, [c.person.userId]);
     const shifts = async () => data(await call(g, 'get', `/jobs/${c.jobId}/shifts`, w.tokens.pm1)) as any[];
-    expect((await shifts())[0].worker).toMatchObject({ userId: c.person.userId, name: 'Former user', archived: true });
+    expect((await shifts())[0].worker).toMatchObject({ userId: c.person.userId, displayName: 'Former user', archived: true });
     const view = data(await close(g, w.tokens.pm1, c.jobId, shiftId, { endedAt: (await endBody(h)).endedAt, breakMinutes: 0, reason: 'gate' }));
     expect([view.status, view.pmClosed]).toEqual(['ended', true]);
     data(await hand(g, w.tokens.pm1, c.jobId, await handBody(h, c.person.userId)), 201);
@@ -164,14 +184,13 @@ describe('G3-138 a worker promoted to PM with a shift open', () => {
     await changeRole(g, w.tokens.ceo, c.person.userId, 'pm');
     expect(await rowsNow()).toEqual(before);
     await unchanged(h, [w.companyId], async () => expect((await worker.end(g, c.token, open.shiftId, queuedEnd)).status).toBe(401));
-    // Identity sends a promoted worker a link; the second factor is set up after the new password.
-    const asPm = await lifecycle(h, g, w.companyId, w.tokens.ceo).comeBack(c.person, 'pm');
+    const asPm = await setUpByLink(h, g, w.companyId, w.tokens.ceo, c.person);
     await unchanged(h, [w.companyId], async () => refused33(await worker.end(g, asPm, open.shiftId, queuedEnd), 'FORBIDDEN'));
     data(await close(g, w.tokens.ceo, c.jobId, open.shiftId, { endedAt: (await endBody(h)).endedAt, breakMinutes: 0, reason: 'gate' }));
     before = await rowsNow();
     await changeRole(g, w.tokens.ceo, c.person.userId, 'worker');
     expect(await rowsNow()).toEqual(before);
-    const back = (await g.signIn(c.person, NEW_PASSWORD)).accessToken;
+    const back = (await g.signIn(c.person)).accessToken;
     await unchanged(h, [w.companyId], async () => refused33(await worker.end(g, back, open.shiftId, queuedEnd), 'SHIFT_ALREADY_ENDED'));
     data(await worker.start(g, back, queuedRecord), 201);
   });

@@ -298,7 +298,7 @@ describe('G3-109 paging shifts and held records', () => {
 describe('G3-115 and 124 the public functions of part 3.3', () => {
   it('G3-115: getShiftRecord answers the open shift with no end and no rate, the ended one as the port got it, and null for the rest', async () => {
     const { h, g, w, jobId } = await scene();
-    const start = await startBody(h, jobId);
+    const start = await startBody(h, jobId, { startedAt: await msIso(h, -3600) });
     data(await worker.start(g, w.tokens.worker1, start), 201);
     const runner = await operationalRunner(h);
     const read = (id: string) => runner.unit('identity', w.ceo, (uow) => (runner.index as any).getShiftRecord(uow, id) as Promise<any>);
