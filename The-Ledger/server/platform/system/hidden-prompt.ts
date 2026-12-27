@@ -93,6 +93,8 @@ export async function readHidden(questions: readonly string[], streams: HiddenPr
         escape = char === "[" || char === "O" ? "body" : "none";
         if (escape === "body") continue;
       }
+      // a control character ends an unfinished sequence, so Enter and Ctrl-C still act
+      if (escape === "body" && char < " ") escape = "none";
       if (escape === "body") {
         if (/[\x40-\x7e]/.test(char)) escape = "none";
         continue;

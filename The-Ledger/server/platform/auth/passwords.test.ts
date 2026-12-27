@@ -208,6 +208,24 @@ describe("the queue", () => {
     await expect(passwords.withTurn(undefined, async () => undefined)).rejects.toBeInstanceOf(ServiceBusyError);
   });
 
+  it("on a slow host a waiter is still queued at 10 seconds and refused at 25", async () => {
+    const { engine, held } = heldEngine(1, 1000);
+    const { passwords, start } = service({ engine });
+    await start();
+    vi.useFakeTimers();
+    const first = passwords.withTurn(undefined, (turn) => turn.compare("p", "h"));
+    await vi.advanceTimersByTimeAsync(0);
+    let outcome: unknown = "queued";
+    const second = passwords.withTurn(undefined, async () => "ran").catch((error: unknown) => (outcome = error));
+    await vi.advanceTimersByTimeAsync(24_999);
+    expect(outcome).toBe("queued");
+    await vi.advanceTimersByTimeAsync(1);
+    await second;
+    expect(outcome).toBeInstanceOf(ServiceBusyError);
+    held[0]!(true);
+    await first;
+  });
+
   it("a turn does one job; a second call, or a call after it ended, starts none", async () => {
     const compare = vi.fn(async () => true);
     const { passwords } = service({ engine: { threads: 1, hashMs: 200, hash: async () => "x", compare } });
