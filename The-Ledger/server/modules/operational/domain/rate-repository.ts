@@ -22,4 +22,9 @@ export interface RateRepository<Unit> {
    * one worker's rows.
    */
   listBaseRates(unit: Unit, workerIds: readonly UserId[]): Promise<BaseRate[]>;
+  /**
+   * The row in force now of each of those workers, the newest by `set_at` and then `seq`; a worker with
+   * no row has none. The same bound.
+   */
+  listCurrentBaseRates(unit: Unit, workerIds: readonly UserId[]): Promise<BaseRate[]>;
 }

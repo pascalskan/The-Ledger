@@ -35,17 +35,6 @@ export class Rate {
     Object.freeze(this);
   }
 
-  private get pence(): bigint {
-    return BigInt(this.value.replace(".", ""));
-  }
-
-  /** Negative, zero or positive, as `this` is below, equal to or above `other`. */
-  compare(other: Rate): number {
-    const difference = this.pence - other.pence;
-    if (difference === BigInt(0)) return 0;
-    return difference < BigInt(0) ? -1 : 1;
-  }
-
   equals(other: Rate): boolean {
     return this.value === other.value;
   }

@@ -1,5 +1,5 @@
 import type { UnitOfWork } from "../../../platform";
-import { latestBaseRate, type BaseRate } from "../domain/rate";
+import type { BaseRate } from "../domain/rate";
 import type { RateRepository } from "../domain/rate-repository";
 import type { WorkerProfileRecord } from "../domain/records";
 import type { Classification } from "../domain/worker";
@@ -20,30 +20,35 @@ export interface WorkerView {
   readonly rateCurrency?: string;
 }
 
+/** What a view shows of the rate in force. */
+export type RateNow = Pick<BaseRate, "rate" | "currency">;
+
 async function baseRates(
   rates: RateRepository<UnitOfWork>,
   uow: UnitOfWork,
   profiles: readonly WorkerProfileRecord[],
-): Promise<(userId: string) => BaseRate> {
-  const byWorker = new Map<string, BaseRate[]>();
-  for (const row of await rates.listBaseRates(uow, profiles.map((profile) => profile.userId))) {
-    const rows = byWorker.get(row.workerId);
-    if (rows === undefined) byWorker.set(row.workerId, [row]);
-    else rows.push(row);
-  }
+): Promise<(userId: string) => RateNow> {
+  const found = await rates.listCurrentBaseRates(uow, profiles.map((profile) => profile.userId));
+  const byWorker = new Map<string, RateNow>(found.map((rate) => [rate.workerId, rate]));
   return (userId) => {
-    const rate = latestBaseRate(byWorker.get(userId) ?? []);
+    const rate = byWorker.get(userId);
     // A profile is created with its first rate, in one unit (§3.5).
-    if (rate === null) throw new Error("A worker profile has no rate");
+    if (rate === undefined) throw new Error("A worker profile has no rate");
     return rate;
   };
 }
 
-/** For at most one page of profiles. */
+/** For at most one page of profiles. A command that already holds a profile's rate passes it. */
 export function createWorkerViews(deps: OperationalDependencies, rates: RateRepository<UnitOfWork>) {
-  return async (uow: UnitOfWork, actor: Actor, profiles: readonly WorkerProfileRecord[]): Promise<WorkerView[]> => {
+  return async (
+    uow: UnitOfWork,
+    actor: Actor,
+    profiles: readonly WorkerProfileRecord[],
+    known?: RateNow,
+  ): Promise<WorkerView[]> => {
     const person = await personRefs(deps.users, uow, profiles.map((profile) => profile.userId));
-    const rateOf = actor.role === "ceo" ? await baseRates(rates, uow, profiles) : null;
+    const rateOf =
+      actor.role !== "ceo" ? null : known === undefined ? await baseRates(rates, uow, profiles) : () => known;
     return profiles.map((profile) => {
       const view = {
         ...person(profile.userId),

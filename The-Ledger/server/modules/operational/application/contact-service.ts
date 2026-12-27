@@ -9,7 +9,7 @@ import { ContactName, ContactRole, parseContactKind, type ContactKind } from "..
 import { contactView, type SiteContactView } from "./contact-view";
 import { actorWith, command, MANAGERS, type Actor, type OperationalDependencies } from "./context";
 import { createContactBody, fieldsOf, updateContactBody } from "./inputs";
-import { lockedSite } from "./site-service";
+import { changeableSite, lockedSite } from "./site-service";
 
 // UC3-09 to 11: a site's contacts. The right and the lock are the site's.
 
@@ -70,7 +70,7 @@ export async function addContact(
     if (answer !== null) return answer;
 
     // The site is locked above; this reads it and asks the right.
-    const parent = await lockedSite(deps, uow, actor, siteId);
+    const parent = await changeableSite(deps, uow, actor, siteId);
     if (parent.status === "archived") throw new SiteArchivedError();
 
     const inserted = await deps.contacts.insertContact(uow, contact);

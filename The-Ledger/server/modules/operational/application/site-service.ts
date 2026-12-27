@@ -91,6 +91,16 @@ export async function lockedSite(
   siteId: SiteId,
 ): Promise<SiteRecord> {
   if (!(await deps.sites.lockSite(uow, siteId, "no_key_update"))) throw new NotFoundError();
+  return changeableSite(deps, uow, actor, siteId);
+}
+
+/** The row and the right to change it, for a caller that holds the site's lock. */
+export async function changeableSite(
+  deps: OperationalDependencies,
+  uow: UnitOfWork,
+  actor: Actor,
+  siteId: SiteId,
+): Promise<SiteRecord> {
   const site = await read(deps, uow, actor.scope, siteId);
   if (!mayChangeSite(actor.scope, site)) throw new ForbiddenError();
   return site;

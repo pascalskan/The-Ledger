@@ -161,9 +161,9 @@ export function operationalHarness() {
     });
 
   /** The use cases that hold the rate repository, over the same observed dependencies. */
-  const staff = () => {
-    const views = createWorkerViews(deps, rateRepository);
-    return { ...createWorkerRateUseCases(deps, rateRepository, views), ...createProfileUseCases(deps, views) };
+  const staff = (over: OperationalDependencies = deps) => {
+    const views = createWorkerViews(over, rateRepository);
+    return { ...createWorkerRateUseCases(over, rateRepository, views), ...createProfileUseCases(over, views) };
   };
 
   return {

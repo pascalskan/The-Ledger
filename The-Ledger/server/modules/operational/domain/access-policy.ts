@@ -76,10 +76,5 @@ export function mayChangeSite(
   return scope.role === "pm" && site.assignedPmId !== null && site.assignedPmId === scope.userId;
 }
 
-/** Worker and PM profiles, classification and labels: the CEO's alone. */
-export function mayChangeProfiles(scope: Scope): boolean {
-  return scope.role === "ceo";
-}
-
 // The third question of §4.3, whether the actor may open a job at a site, needs the jobs table
 // (part 3.2) and goes here.

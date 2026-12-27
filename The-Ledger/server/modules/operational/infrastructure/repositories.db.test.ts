@@ -291,6 +291,25 @@ describe("base rates (§3.5)", () => {
   const list = (companyId: string, workerIds: UserId[]) =>
     inUnit(companyId, (uow) => rates.listBaseRates(uow, workerIds));
 
+  it("reads the one row in force of each worker, the newest by set_at and then seq", async () => {
+    const [a, b] = [await world(), await world()];
+    await add(a.companyId, a.userId, a.userId, "1.00");
+    await add(a.companyId, a.userId, a.userId, "2.00");
+    // Two rows of one moment: the later `seq` is in force.
+    const at = "2020-01-01T00:00:00Z";
+    for (const amount of [3, 4]) {
+      await owner(
+        "INSERT INTO operational.worker_rates (company_id, rate_id, worker_id, rate, rate_currency, set_by, set_at) VALUES ($1, gen_random_uuid(), $2, $3, 'GBP', $2, $4)",
+        [b.companyId, b.userId, amount, at],
+      );
+    }
+    const current = (companyId: string, workerIds: UserId[]) =>
+      inUnit(companyId, (uow) => rates.listCurrentBaseRates(uow, workerIds));
+    expect((await current(a.companyId, [a.userId, b.userId])).map((row) => row.rate.value)).toEqual(["2.00"]);
+    expect((await current(b.companyId, [b.userId])).map((row) => row.rate.value)).toEqual(["4.00"]);
+    expect(await current(a.companyId, [])).toEqual([]);
+  });
+
   it("reads back what was added, oldest first, with set_at to the microsecond", async () => {
     const { companyId, userId } = await world();
     const made = [await add(companyId, userId, userId, "12.5"), await add(companyId, userId, userId, "99999999.99")];

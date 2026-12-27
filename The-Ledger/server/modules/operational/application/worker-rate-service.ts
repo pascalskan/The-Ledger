@@ -2,7 +2,7 @@ import { NotFoundError, type ExecutionContext, type UnitOfWork } from "../../../
 import { AUDIT_TYPES } from "../domain/catalogue";
 import { RefusedError } from "../domain/errors";
 import { parseUserId, type UserId } from "../domain/ids";
-import { latestBaseRate, Rate, RATE_CURRENCY } from "../domain/rate";
+import { Rate, RATE_CURRENCY } from "../domain/rate";
 import type { RateRepository } from "../domain/rate-repository";
 import type { WorkerProfileRecord } from "../domain/records";
 import { parseClassification, ProfileLabel } from "../domain/worker";
@@ -19,15 +19,16 @@ export function createWorkerRateUseCases(
   views: WorkerViews,
 ) {
   const rateInForce = async (uow: UnitOfWork, workerId: UserId) => {
-    const rate = latestBaseRate(await rates.listBaseRates(uow, [workerId]));
-    if (rate === null) throw new Error("A worker profile has no rate");
-    return rate.rate;
+    const [current] = await rates.listCurrentBaseRates(uow, [workerId]);
+    if (current === undefined) throw new Error("A worker profile has no rate");
+    return current.rate;
   };
 
-  const viewOf = async (uow: UnitOfWork, actor: Actor, workerId: UserId): Promise<WorkerView> => {
+  /** `rate` is the one now in force, which every command here has just read or written. */
+  const viewOf = async (uow: UnitOfWork, actor: Actor, workerId: UserId, rate: Rate): Promise<WorkerView> => {
     const profile = await deps.workers.findWorkerProfile(uow, actor.scope, workerId);
     if (profile === null) throw new Error("The profile just written cannot be read");
-    return (await views(uow, actor, [profile]))[0]!;
+    return (await views(uow, actor, [profile], { rate, currency: RATE_CURRENCY }))[0]!;
   };
 
   /** Adds the row, after the profile's insert or lock, and records it. */
@@ -65,7 +66,7 @@ export function createWorkerRateUseCases(
             found.classification === profile.classification &&
             (await rateInForce(uow, found.userId)).equals(rate);
           if (!same) throw new RefusedError("PROFILE_EXISTS");
-          return { worker: await viewOf(uow, actor, found.userId), created: false };
+          return { worker: await viewOf(uow, actor, found.userId, rate), created: false };
         };
         const existing = await find();
         if (existing !== null) return repeat(existing);
@@ -87,7 +88,7 @@ export function createWorkerRateUseCases(
           newValue: { classification: profile.classification },
         });
         await setRate(uow, actor, profile.userId, rate, null);
-        return { worker: await viewOf(uow, actor, profile.userId), created: true };
+        return { worker: await viewOf(uow, actor, profile.userId, rate), created: true };
       });
     },
 
@@ -103,7 +104,7 @@ export function createWorkerRateUseCases(
         if (workerId === actor.userId) throw new RefusedError("OWN_PAY");
         const previous = await rateInForce(uow, workerId);
         if (!previous.equals(rate)) await setRate(uow, actor, workerId, rate, previous);
-        return viewOf(uow, actor, workerId);
+        return viewOf(uow, actor, workerId, rate);
       });
     },
   };
