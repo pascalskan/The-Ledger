@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { buildPage, decodeCursor, NotFoundError, parsePageQuery, type ExecutionContext, type Page, type UnitOfWork } from "../../../platform";
+import { ACCOUNT_WINDOW_MS, ACCOUNTS_A_WINDOW } from "../domain/account-limit";
 import { AUDIT_TYPES } from "../domain/catalogue";
 import { DisplayName } from "../domain/display-name";
 import { EmailAddress } from "../domain/email-address";
 import { RefusedError } from "../domain/errors";
 import type { UserPosition, UserRecord } from "../domain/records";
 import { isTwoFactorEnabled, needsPasswordAndCode } from "../domain/second-factor";
+import { secondsUntil } from "../domain/time";
 import { assertAwaitingInvitation, canReactivate, parseRole, type DoctrineRole, type UserStatus } from "../domain/user";
 import { countInvitation, insertInvitedUser, requestInvitation } from "./addresses";
 import { activeCeo, ceoOf, noteInvitationLimit } from "./ceo";
@@ -123,6 +125,16 @@ export async function getOwnContext(deps: IdentityDependencies, context: Executi
   });
 }
 
+/** Two CEOs at the same moment may pass it by one or two, which §5.7 accepts: no lock is taken. */
+async function assertAccountLimit(deps: IdentityDependencies, uow: UnitOfWork): Promise<void> {
+  const now = await deps.users.readNow(uow);
+  const since = new Date(now.getTime() - ACCOUNT_WINDOW_MS);
+  const oldest = await deps.users.readNthNewestCreation(uow, since, ACCOUNTS_A_WINDOW);
+  if (oldest === null) return;
+  const retryAt = new Date(oldest.getTime() + ACCOUNT_WINDOW_MS);
+  throw new RefusedError("ACCOUNT_LIMIT", { retryAfterSeconds: secondsUntil(retryAt, now) });
+}
+
 /** UC2-09. A new CEO needs the acting CEO's password and code (§4.12). */
 export async function createUser(
   deps: IdentityDependencies,
@@ -155,6 +167,7 @@ export async function createUser(
       await deps.users.lockUsers(uow, [actor.userId]);
       const own = activeCeo(await deps.users.readSignInFacts(uow, actor.userId));
       if (proof !== null) await confirmProof(deps, uow, proof, own, { held: true });
+      await assertAccountLimit(deps, uow);
       const userId = await insertInvitedUser(deps, uow, user, { counted: true });
       const made = await deps.users.findUser(uow, userId);
       if (made === null) throw new Error("A user just made cannot be read");
