@@ -33,6 +33,8 @@ export interface IdentityAppOptions {
   readonly email?: RecordingEmail;
   readonly engine?: GatePasswordEngine;
   readonly clock?: GateClock;
+  /** Changes the module list: a wrapped binding, a probe or a fake provider. */
+  readonly modules?: (modules: ModuleRegistration[]) => ModuleRegistration[];
 }
 
 export async function identityApp(h: Harness, options: IdentityAppOptions = {}): Promise<IdentityApp> {
@@ -42,7 +44,7 @@ export async function identityApp(h: Harness, options: IdentityAppOptions = {}):
   const built = await h.buildApp({
     env: options.env ?? apiEnv({ TENANT_STATUS_CACHE_MS: '0' }),
     ...(options.db === undefined ? {} : { db: options.db }),
-    modules: identityModules(clock),
+    modules: (options.modules ?? ((m) => m))(identityModules(clock)),
     emailTransport: email.transport,
     passwordEngine: engine,
   });

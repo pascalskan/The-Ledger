@@ -99,7 +99,7 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('replacing and resetting', () => {
     } finally {
       await lock.release();
     }
-    expectError(await answer, 'UNAUTHENTICATED');
+    expectError(await answer, 'UNAUTHENTICATED', 'Authentication is required.');
     expect(await authenticatorRow(h, user.userId)).toEqual(before);
     expect(await entriesOf(h, user.companyId, 'two_factor_replaced')).toEqual([]);
   });

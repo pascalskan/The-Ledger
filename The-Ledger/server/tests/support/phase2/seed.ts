@@ -197,15 +197,31 @@ export async function holdThenCommit(h: Harness, lockSql: string, values: unknow
 }
 
 export const LOCK_USER = 'SELECT 1 FROM identity.users WHERE user_id = $1 FOR NO KEY UPDATE';
+/**
+ * The company guard and a user row together: for a hold under which the owner demotes a CEO. The routes that take the
+ * guard would otherwise hold it while they wait for the user, and the owner's commit (`users_last_active_ceo` wants
+ * the guard) would deadlock.
+ */
+export const LOCK_GUARD_AND_USER =
+  'SELECT 1 FROM identity.company_guards g JOIN identity.users u USING (company_id) WHERE u.user_id = $1 FOR NO KEY UPDATE OF g, u';
 
 /**
  * The "S" rule of 9.1: `work` writes nothing in these companies, and no audit, outbox or event row anywhere. With
  * `counted`, for a refusal that stays counted (4.5) or whose count is taken back, the address counters are left out.
  */
-export async function writesNothing(h: Harness, companyIds: string[], work: () => Promise<void>, options: { counted?: boolean } = {}): Promise<void> {
+export async function writesNothing(
+  h: Harness,
+  companyIds: string[],
+  work: () => Promise<void>,
+  options: { counted?: boolean; actor?: string } = {},
+): Promise<void> {
   const read = async () => {
     const state = await identityState(h, ...companyIds);
     if (options.counted) delete state.rows.sign_in_attempts;
+    // 4.12: a password or code check may change the acting user's own counts and last step, and nothing else.
+    for (const table of options.actor === undefined ? [] : ['credentials', 'authenticators']) {
+      state.rows[table] = state.rows[table]!.filter((row) => !row.includes(options.actor!));
+    }
     return state;
   };
   const before = await read();
