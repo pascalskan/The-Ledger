@@ -22,6 +22,7 @@ import type { FullApiConfig } from '../../../platform/config/index.ts';
 import { defaultAppRoot } from '../../support/boundary-scanner.ts';
 import { HARDENED_API, HARDENED_WORKER, SCRUB_KEPT_API, SCRUB_KEPT_WORKER, SCRUB_NAMES, dotEnvCase, envExampleCase, g036Cases, type ConfigCase, type VariablesExpectation } from '../../support/config-cases.ts';
 import { deepContains, runScrubSequence } from '../../support/config-runner.ts';
+import { PROCESS_TEST_TIMEOUT_MS } from '../../support/latch.ts';
 import { createLogCapture } from '../../support/log-capture.ts';
 import { withPlatformStubs } from '../../support/probe-modules.ts';
 import { withTempAppDir } from '../../support/temp-app.ts';
@@ -228,6 +229,6 @@ describe('G0-36(o) the entry points scrub the owner variables after loading (RB2
         expect(report.kept.process[n], `${n} missing from the process`).toBe(true);
         expect(report.kept.grandchild[n], `${n} missing from the grandchild`).toBe(true);
       }
-    });
+    }, PROCESS_TEST_TIMEOUT_MS);
   }
 });

@@ -22,6 +22,7 @@ import { spawnCli } from '../../support/phase1/spawn-cli.ts';
 import { statusBinding } from '../../support/phase1/status-binding.ts';
 import { apiEnv, testUrls } from '../../support/test-env.ts';
 import { randomUUID } from 'node:crypto';
+import { PROCESS_TEST_TIMEOUT_MS } from '../../support/latch.ts';
 
 let h: Harness;
 beforeAll(async () => {
@@ -60,7 +61,7 @@ describe('G1-70 the sweep fails when one marker is logged', () => {
     const planted = marker('child');
     await spawnCli({ script: 'server/tests/support/phase1/fixtures-smoke.cli.ts', args: ['echo', planted], env: {}, capture: createLogCapture() });
     expect(takeForbiddenLines()).toBeGreaterThan(0);
-  });
+  }, PROCESS_TEST_TIMEOUT_MS);
 
   it.each([
     ['a database URL', () => testUrls().app],

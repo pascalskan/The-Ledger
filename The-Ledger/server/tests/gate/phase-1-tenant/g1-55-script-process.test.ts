@@ -9,6 +9,7 @@ import { openSentinel, type Sentinel } from '../../support/phase1/sentinel.ts';
 import { testUrls } from '../../support/test-env.ts';
 import { scriptEnv, written } from '../../support/phase1/tenant-db.ts';
 import { assertRefused, outcomeLines, provisionArgs, resultOf, runTenant, spawnTenant, type ScriptRun } from '../../support/phase1/tenant-script.ts';
+import { PROCESS_TEST_TIMEOUT_MS } from '../../support/latch.ts';
 
 let h: Harness;
 /** Stands where the owner's database would be. */
@@ -50,11 +51,11 @@ describe('G1-55 the script connects as ledger_app or not at all', () => {
     // control: a connection to the sentinel is counted
     await sentinel.knock();
     expect(sentinel.knocks).toBe(1);
-  });
+  }, PROCESS_TEST_TIMEOUT_MS);
 
   it.each(['worker', 'owner'] as const)('G1-55(b): with the %s URL as the application URL it exits 2', async (role) => {
     await refusedToStart(() => spawnTenant(provisionArgs(), { ...scriptEnv(), LEDGER_APP_DATABASE_URL: testUrls()[role] }));
-  });
+  }, PROCESS_TEST_TIMEOUT_MS);
 
   it('G1-55(c): a correct environment: the start log shows ledger_app, stdout is one JSON line, no URL or password anywhere', async () => {
     const r = await spawnTenant(provisionArgs());
@@ -63,7 +64,7 @@ describe('G1-55 the script connects as ledger_app or not at all', () => {
     expect(/"dbRole":"ledger_app"/.test(r.stderr)).toBe(true);
     expect(/postgres(ql)?:\/\//.test(r.stdout + r.stderr)).toBe(false);
     expect(outcomeLines(r).map((l) => l.outcome)).toEqual(['started']);
-  });
+  }, PROCESS_TEST_TIMEOUT_MS);
 
   it.each(['development', 'test', 'production'])('G1-55(e): %s, a host that is not local without require or verify-full exits 2', async (nodeEnv) => {
     for (const query of ['', '?sslmode=prefer']) {

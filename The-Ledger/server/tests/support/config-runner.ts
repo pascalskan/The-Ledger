@@ -8,6 +8,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { defaultAppRoot } from './boundary-scanner.ts';
+import { PROCESS_START_BOUND_MS } from './latch.ts';
 import { processEnvSnapshot } from './test-env.ts';
 import { withTempAppDir } from './temp-app.ts';
 
@@ -43,8 +44,8 @@ export function deepContains(value: unknown, needles: readonly string[]): string
   return [...found];
 }
 
-/** A spawned child must finish within this; below the 30 s test timeout. */
-export const CHILD_TIMEOUT_MS = 25_000;
+/** A spawned child must finish within this; its test takes `PROCESS_TEST_TIMEOUT_MS`, so a hung child is named here. */
+export const CHILD_TIMEOUT_MS = PROCESS_START_BOUND_MS;
 
 export interface ScrubSnapshot {
   readonly process: Record<string, boolean>;
@@ -104,7 +105,7 @@ process.stdout.write('REPORT:' + JSON.stringify({ before, after, kept: after, ex
       if (value === undefined) delete childEnv[name];
       else childEnv[name] = value;
     }
-    // Below the 30 s test timeout, so a hung child fails here with its own label.
+    // Below the test's timeout, so a hung child fails here with its own label.
     const { stdout: out } = await promisify(execFile)(process.execPath, ['--import', 'tsx', file, JSON.stringify([mode, names, kept])], {
       cwd: root,
       env: childEnv,
