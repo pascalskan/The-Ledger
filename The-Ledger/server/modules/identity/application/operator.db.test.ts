@@ -1,14 +1,17 @@
 import { createHash, randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { UnitOfWork } from "../../../platform";
 import { identityHarness, refusal } from "../use-case-harness.test";
 import {
   clearSignInBlock,
   correctInvitedAddress,
+  countTwoFactorKeys,
   createInitialCeo,
   createRecoveryCeo,
   deactivateUserByOperator,
   listCeos,
   resendInvitationByOperator,
+  resetTwoFactorByOperator,
   type PlatformAdminRecord,
 } from "./operator";
 
@@ -60,6 +63,54 @@ describe("the operator's use cases", () => {
         ),
       ),
     ).toBe("InvalidValueError");
+  });
+
+  const commands = (userId: string): Record<string, (uow: UnitOfWork) => Promise<unknown>> => {
+    const target = { userId, platformAdmin };
+    const named = { name: "Cy", email: address(), platformAdmin };
+    return {
+      "create-first-ceo": (uow: UnitOfWork) => createInitialCeo(h.deps(), uow, named),
+      "create-recovery-ceo": (uow: UnitOfWork) =>
+        createRecoveryCeo(h.deps(), uow, { ...named, replaceUserId: userId }),
+      "correct-address": (uow: UnitOfWork) => correctInvitedAddress(h.deps(), uow, { ...target, email: address() }),
+      "resend-invitation": (uow: UnitOfWork) => resendInvitationByOperator(h.deps(), uow, target),
+      "list-ceos": (uow: UnitOfWork) => listCeos(h.deps(), uow),
+      "clear-block": (uow: UnitOfWork) => clearSignInBlock(h.deps(), uow, target),
+      "deactivate-user": (uow: UnitOfWork) => deactivateUserByOperator(h.deps(), uow, target),
+      "reset-two-factor": (uow: UnitOfWork) => resetTwoFactorByOperator(h.deps(), uow, target),
+      "two-factor-keys": (uow: UnitOfWork) => countTwoFactorKeys(h.deps(), uow),
+    };
+  };
+  const message = (work: Promise<unknown>) =>
+    work.then(
+      () => "ok",
+      (error: Error) => error.message,
+    );
+
+  it("answer every command for an unknown company that the company was not found", async () => {
+    for (const userId of [randomUUID(), "not-a-uuid"]) {
+      for (const [name, command] of Object.entries(commands(userId))) {
+        expect([name, await message(h.inUnit(randomUUID(), command))]).toEqual([name, "The company was not found."]);
+      }
+    }
+  });
+
+  it("answer an unknown user of a known company that the user was not found", async () => {
+    const companyId = await h.company();
+    const all = commands(randomUUID());
+    for (const name of [
+      "create-recovery-ceo",
+      "correct-address",
+      "resend-invitation",
+      "clear-block",
+      "deactivate-user",
+      "reset-two-factor",
+    ] as const) {
+      expect([name, await message(h.inUnit(companyId, all[name]!))]).toEqual([
+        name,
+        "The user was not found.",
+      ]);
+    }
   });
 
   it("make the first CEO once, with the operator in the audit entry only", async () => {

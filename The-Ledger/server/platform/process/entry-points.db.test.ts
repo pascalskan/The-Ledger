@@ -223,9 +223,9 @@ describe("server/index.ts", { timeout: SPAWN_TEST_TIMEOUT_MS }, () => {
       );
       return id;
     };
-    // an active company passes the status check and reaches the user authority check, which no
-    // module of the real registry provides yet; the others are stopped by the status check
-    expect(await answerFor(await company("active"))).toEqual([500, "INTERNAL_ERROR"]);
+    // an active company passes the status check and reaches the user authority check, which finds
+    // no such user; the others are stopped by the status check
+    expect(await answerFor(await company("active"))).toEqual([401, "UNAUTHENTICATED"]);
     expect(await answerFor(await company("suspended"))).toEqual([403, "TENANT_SUSPENDED"]);
     expect(await answerFor(randomUUID())).toEqual([401, "UNAUTHENTICATED"]);
 

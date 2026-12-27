@@ -1,6 +1,6 @@
 # PHASE 2 — IDENTITY MODULE
 
-Version: 0.8.8: e-mail codes for site workers (D-22) and what archiving leaves connected (D-23).
+Version: 0.8.9: e-mail codes for site workers (D-22) and what archiving leaves connected (D-23).
 Status: **APPROVED by the owner on December 26, 2026** (v0.7.3, with the Phase 0 and Phase 1 amendments and the answers to OQ2-51 and OQ2-52, D-24, and addition A, D-22; v0.8.x reviewed three times).
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-2-spec` (to v0.6); `agent/backend-architect/phase-2-amendments` (from v0.6.1)
@@ -22,6 +22,7 @@ Every choice the sources do not settle is a recommendation in §12, numbered `OQ
 | 0.8.6 | From building I1 to I3, by the project manager: an active user has `activated_at`; the last-CEO trigger takes the guard lock itself; a stored time from before the clock went back no longer blocks; the exact `aad` of a code; `metadata.window` when both limits are reached |
 | 0.8.7 | From building and reviewing I3 and I4, by the project manager: a replacement needs its own session to be live under the lock, and records `SessionRevoked`; the one-hour pending secret at set-up; `Retry-After` of a blocked password check is the seconds left; what `method` and `endedSessionId` say; how unnamed checks are pinned |
 | 0.8.8 | From writing the sign-in gate tests, by the project manager: a set-up link for a user with no password; `sessionId` when sessions end as a group; what a recovery code's hash is taken over |
+| 0.8.9 | From reviewing I5 to I7, by the project manager: at most 200 new accounts a company in 24 hours (OQ2-53); a caller archived before UC2-08 reads them; the script's unknown company |
 
 Read these first, because they are departures or gaps that change what the owner gets:
 
@@ -1033,6 +1034,8 @@ It does not sign the user in, and it changes nothing about an authenticator. A s
 
 **UC2-09 — CreateUser.** *Input:* `displayName`, `email`, `role`. With role `ceo`, §4.12 applies. Insert the user (`invited`, `created_by` the CEO), role and address. Audit `user_created`; events `UserCreated`, `PasswordLinkRequested`. An address in use: `ADDRESS_IN_USE`, or `ADDRESS_ARCHIVED` (§5.2), nothing written. **It counts against the address's `invitation` limit** (§5.6), after the address is inserted: over it, `INVITATION_LIMIT` and nothing written, so create, cancel, create cannot flood an inbox. The cost: the same address cannot be used again, nor its link resent, for 5 minutes, and at most five times a day. Reset requests do not touch it. Script creations and `correct-address` are not counted.
 
+**A company may create at most 200 accounts through the API in any 24 hours** (OQ2-53): over it, `429 ACCOUNT_LIMIT` and nothing written. Without it, a stolen CEO session could invite endless addresses, each with an e-mail and rows that are never deleted. Counted from `identity.users` (`created_at` within 24 hours, `created_by` not `NULL`) in the creating unit, before the insert; the index of §3.2 serves it. Two CEOs at the same moment may pass it by one or two.
+
 **UC2-10, UC2-11 — GetUser, ListUsers.** `tenantWhere` on every table. A user of another company is `404`, exactly as an unknown id. The list is ordered by `(created_at, user_id)` with the shared pagination helper (Phase 1 §5.5), archived users and cancelled invitations included. GetUser adds `addressHistory` (§3.3), newest first, at most 50.
 
 **UC2-12 — ChangeRole.** *Input:* user id, role, `currentPassword` and `code`. §4.12 applies to every change of role; a change to the role already held needs neither. Locks as §4.3. The same role: `changed: false`, no write. An archived user: `USER_DEACTIVATED` (the role is stated when they are reactivated). The last active CEO: `LAST_ACTIVE_CEO`. Update the role; revoke all sessions (`role_changed`) and end live challenges. Enrolment is kept whatever the new role (§4.13). Audit `user_role_changed`; events `UserRoleChanged` and, if any were revoked, `SessionRevoked`.
@@ -1045,7 +1048,7 @@ It does not sign the user in, and it changes nothing about an authenticator. A s
 
 **UC2-14 — ResendInvitation.** In this order: an unknown user (`NOT_FOUND`); one who is not `invited` (`NOT_INVITED`); then the `invitation` limit for that address (§5.6). Over the limit: `INVITATION_LIMIT`, `429`, with `Retry-After` set to the seconds until the limit allows another (up to 5 minutes, or to the end of the day's window), and nothing is written: no count, event or audit entry. The caller is signed in and already knows the user exists, so there is nothing to hide. Creating the user through the API counted once, so a resend within 5 minutes of it is refused. Otherwise count it, record `PasswordLinkRequested` and audit `user_invitation_requested`. Reset requests are counted apart and do not affect it. A `resend-invitation` by the script counts in the same row.
 
-**UC2-08 — GetOwnContext:** `userId`, `companyId`, `role`, `displayName` of the caller, and `twoFactorEnabled`. **UC2-21** is the port of §4.9: `check(uow, userId, sessionId)` returns status, role, whether the session is live, and the session's `tenant_lifecycle_version`; `lockAndConfirm(uow, roles)` locks the acting user `FOR NO KEY UPDATE` and throws `ForbiddenError` unless `active` with one of the roles, poisoning the unit (§4.9).
+**UC2-08 — GetOwnContext:** `userId`, `companyId`, `role`, `displayName` of the caller, and `twoFactorEnabled`; `UNAUTHENTICATED` if the caller was archived since the platform's check. **UC2-21** is the port of §4.9: `check(uow, userId, sessionId)` returns status, role, whether the session is live, and the session's `tenant_lifecycle_version`; `lockAndConfirm(uow, roles)` locks the acting user `FOR NO KEY UPDATE` and throws `ForbiddenError` unless `active` with one of the roles, poisoning the unit (§4.9).
 
 **UC2-20 — RevokeTenantSessions** (`identity.revokeTenantSessions`, `any`). One set-based update: every session of the company that is not revoked, not expired, and has a `tenant_lifecycle_version` **lower** than the event's, locked in `session_id` order. One audit entry `tenant_sessions_revoked` and one `SessionRevoked` with the count; with none, neither. Running it twice changes nothing. **Bound:** at most 20 live sessions per user (UC2-01), in one statement. Its size affects only record-keeping: the version checks already refuse those sessions.
 
@@ -1288,6 +1291,7 @@ A PM or worker sending an invalid body to a CEO route gets `403`, never `400`.
 | 409 | `NOT_INVITED` | "This user is not waiting for an invitation." | UC2-14 |
 | 429 | `TOO_MANY_ATTEMPTS` | "Too many attempts. Try again later." `Retry-After: 900` at sign-in; for a blocked `reentry` count, the seconds left. For the e-mail code limit: "Too many wrong codes. Try again later. If that was not you, someone else may know your password: use Forgot password on the sign-in page." `Retry-After` computed, up to 30 days | A blocked address at sign-in; a blocked `reentry` count (§4.5) elsewhere; the e-mail code guess limit (§4.15). First use of 429 (Phase 0 §6.3 expected it in Phase 9) |
 | 429 | `INVITATION_LIMIT` | "Too many links have been requested for this address. Try again later." `Retry-After` computed (UC2-14) | UC2-09, UC2-14 and UC2-26 over the limit |
+| 429 | `ACCOUNT_LIMIT` | "Too many accounts have been created today. Try again later." `Retry-After`: until the oldest of the 200 is 24 hours old | UC2-09 over the company's limit |
 | 503 | `SERVICE_BUSY` | Phase 0 | Password queue or a failed password thread, the reset limit of the process (UC2-06), a lock wait, or a role that changes twice during a sign-in or a set-password (§4.5, OQ2-39) |
 
 Field sentences: "Enter a valid email address.", "Enter a password of at least 12 characters.", "This password is too long.", "This text contains characters that are not allowed.", "Choose a role."
@@ -1301,7 +1305,7 @@ The request line names the route template. No body, cookie, token, address or na
 | `sign_in_blocked` | The attempt that sets a block | — |
 | `reentry_blocked` | The attempt that blocks a `reentry` count | `companyId`, `userId` |
 | `refresh_token_reused` | UC2-02 revokes a session for reuse | `companyId`, `userId`, `sessionId` |
-| `link_limit_reached` | The per-address link limit refuses (UC2-06, 09, 14, 26, and the set-up link of UC2-01) | — |
+| `link_limit_reached` | The per-address link limit refuses (UC2-06, 09, 14, 26, and the set-up link of UC2-01), or the company's account limit (UC2-09) | — |
 | `reset_rate_exhausted` | The process bucket is empty | — |
 | `password_queue_full` | The queue refuses or a wait ends | — |
 | `password_threads_slow`, `password_thread_failed` | The platform's, at start-up and on a failed thread (§5.3) | — |
@@ -1671,6 +1675,7 @@ Order is forced with an owner-held lock or a latch, then repeated as 20 seeded i
 | G2-225 | A marker password sent through a failing thread appears in no log line or error; a thread's environment is empty; the thread file requires `node:worker_threads` and `bcryptjs` only | Output scan; T | P |
 | G2-226 | A lock timeout on the count, a database fault at the read and a client disconnect after the turn is taken, each more times than there are threads: every turn is released and the next sign-ins work. Each try uses a separate address, to stay under the five-attempt block | T; S | |
 | G2-227 | A waiting sign-in whose client disconnects leaves the queue: not counted, no password work, no error line, and its place is free | Row; hasher count; log scan | |
+| G2-228 | With 199 accounts of a company created through the API in the last 24 hours (inserted so): one more is `201`, the next `429 ACCOUNT_LIMIT` with the computed `Retry-After`; accounts made by the script, by another company or longer ago do not count | T: after the oldest has aged; S: nothing written | |
 
 ### 9.14 Coverage
 
@@ -1885,3 +1890,4 @@ Done.
 | OQ2-50 | A PM made a worker: which second step? | By role: the e-mailed code. The authenticator stays stored and unused (the PM's ruling under D-22) | Keep asking for the app (the owner's rule is by role); remove it on demotion (opens a way round the reset's password and code) | PM |
 | OQ2-51 | Mailbox trust before set-up | Accept (see above) | A second channel for set-up | **Owner** |
 | OQ2-52 | The operator's identity check | A written procedure | None | **Owner** |
+| OQ2-53 | How many accounts may one company create in a day? | 200 in any 24 hours, through the API | No limit (a stolen CEO session could flood inboxes and tables); a smaller number (a large company moving in would wait days) | PM |

@@ -75,20 +75,40 @@ async function newUser(companyId: string, role: DoctrineRole = "worker", active 
   return { userId, email };
 }
 
-/** Every statement sent on any connection while `work` runs. */
+/**
+ * Every statement sent on any connection while `work` runs, seen at the wire: a runtime pool's
+ * clients have a `query` of their own, which a spy on the prototype would not see.
+ */
 async function statementsDuring(work: () => Promise<unknown>): Promise<{ text: string; values: unknown[] }[]> {
-  const prototype = await pools.owner.withClient(async (client) => Object.getPrototypeOf(client) as typeof client);
-  const spy = vi.spyOn(prototype, "query");
+  interface Wire {
+    query(text: string): void;
+    parse(statement: { text: string }): void;
+    bind(portal: { values?: unknown[] }): void;
+  }
+  const wire = await pools.owner.withClient(async (client) =>
+    Object.getPrototypeOf((client as unknown as { connection: Wire }).connection) as Wire,
+  );
+  const { query, parse, bind } = wire;
+  const sent: { text: string; values: unknown[] }[] = [];
+  const spies = [
+    vi.spyOn(wire, "query").mockImplementation(function (this: Wire, text) {
+      sent.push({ text, values: [] });
+      query.call(this, text);
+    }),
+    vi.spyOn(wire, "parse").mockImplementation(function (this: Wire, statement) {
+      sent.push({ text: statement.text, values: [] });
+      parse.call(this, statement);
+    }),
+    vi.spyOn(wire, "bind").mockImplementation(function (this: Wire, portal) {
+      sent[sent.length - 1]!.values = portal.values ?? [];
+      bind.call(this, portal);
+    }),
+  ];
   try {
     await work();
-    return spy.mock.calls.map((call) => {
-      const [first, second] = call as unknown as [string | { text: string; values?: unknown[] }, unknown];
-      const text = typeof first === "string" ? first : first.text;
-      const values = Array.isArray(second) ? second : typeof first === "string" ? [] : (first.values ?? []);
-      return { text, values };
-    });
+    return sent;
   } finally {
-    spy.mockRestore();
+    for (const spy of spies) spy.mockRestore();
   }
 }
 

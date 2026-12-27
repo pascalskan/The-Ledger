@@ -54,8 +54,26 @@ function operatorMetadata(uow: UnitOfWork, record: PlatformAdminRecord) {
   };
 }
 
+export class CompanyNotFoundError extends NotFoundError {
+  constructor() {
+    super("The company was not found.");
+  }
+}
+
+const USER_NOT_FOUND = "The user was not found.";
+
+/** The tenant module does not export its error, so it is known by its name. */
+async function findCompany(deps: CoreDependencies, uow: UnitOfWork) {
+  try {
+    return await deps.tenant(uow);
+  } catch (error) {
+    if (error instanceof Error && error.name === "TenantNotFoundError") throw new CompanyNotFoundError();
+    throw error;
+  }
+}
+
 async function assertActiveCompany(deps: CoreDependencies, uow: UnitOfWork): Promise<void> {
-  const { status } = await deps.tenant(uow);
+  const { status } = await findCompany(deps, uow);
   if (status === "suspended") throw new RefusedError("TENANT_SUSPENDED");
   if (status === "terminated") throw new RefusedError("TENANT_TERMINATED");
 }
@@ -63,7 +81,7 @@ async function assertActiveCompany(deps: CoreDependencies, uow: UnitOfWork): Pro
 async function lockedUser(deps: CoreDependencies, uow: UnitOfWork, userId: string): Promise<UserRecord> {
   await deps.users.lockUsers(uow, [userId]);
   const user = await deps.users.findUser(uow, userId);
-  if (user === null) throw new NotFoundError();
+  if (user === null) throw new NotFoundError(USER_NOT_FOUND);
   return user;
 }
 
@@ -106,8 +124,8 @@ export async function createRecoveryCeo(
 ): Promise<{ readonly userId: string }> {
   const metadata = operatorMetadata(uow, input.platformAdmin);
   const values = checkFirstCeoInput(input);
-  const replaced = input.replaceUserId === undefined ? null : userIdOf(input.replaceUserId);
   await assertActiveCompany(deps, uow);
+  const replaced = input.replaceUserId === undefined ? null : userIdOf(input.replaceUserId, USER_NOT_FOUND);
   await deps.users.lockGuard(uow);
   if (replaced !== null) {
     const target = await lockedUser(deps, uow, replaced);
@@ -133,9 +151,10 @@ export async function deactivateUserByOperator(
   input: OperatorTarget,
 ): Promise<{ readonly changed: boolean }> {
   const metadata = operatorMetadata(uow, input.platformAdmin);
-  const id = userIdOf(input.userId);
-  // Read first: the guard's row is made on first use, and an unknown company has none to make.
-  if ((await deps.users.findUser(uow, id)) === null) throw new NotFoundError();
+  await findCompany(deps, uow);
+  const id = userIdOf(input.userId, USER_NOT_FOUND);
+  // Read first: the guard's row is made on first use.
+  if ((await deps.users.findUser(uow, id)) === null) throw new NotFoundError(USER_NOT_FOUND);
   await deps.users.lockGuard(uow);
   const target = await lockedUser(deps, uow, id);
   const plan = planArchive(target, await deps.users.countOtherActiveCeos(uow, id));
@@ -151,9 +170,9 @@ export async function correctInvitedAddress(
   input: OperatorTarget & { readonly email: string },
 ): Promise<void> {
   const metadata = operatorMetadata(uow, input.platformAdmin);
-  const id = userIdOf(input.userId);
   const email = new EmailAddress(input.email);
   await assertActiveCompany(deps, uow);
+  const id = userIdOf(input.userId, USER_NOT_FOUND);
   const target = await lockedUser(deps, uow, id);
   assertAwaitingInvitation(target);
   await deps.links.supersedeLinks(uow, id, "all", await deps.users.readNow(uow));
@@ -176,8 +195,8 @@ export async function resendInvitationByOperator(
   input: OperatorTarget,
 ): Promise<void> {
   const metadata = operatorMetadata(uow, input.platformAdmin);
-  const id = userIdOf(input.userId);
   await assertActiveCompany(deps, uow);
+  const id = userIdOf(input.userId, USER_NOT_FOUND);
   const target = await lockedUser(deps, uow, id);
   assertAwaitingInvitation(target);
   await countInvitation(deps, uow, target.email);
@@ -191,15 +210,17 @@ export async function resendInvitationByOperator(
 }
 
 /** UC2-17. */
-export function listCeos(deps: CoreDependencies, uow: UnitOfWork) {
+export async function listCeos(deps: CoreDependencies, uow: UnitOfWork) {
   assertOperatorContext(uow);
+  await findCompany(deps, uow);
   return deps.users.listCeos(uow);
 }
 
 /** UC2-18. */
 export async function clearSignInBlock(deps: CoreDependencies, uow: UnitOfWork, input: OperatorTarget): Promise<void> {
   const metadata = operatorMetadata(uow, input.platformAdmin);
-  const id = userIdOf(input.userId);
+  await findCompany(deps, uow);
+  const id = userIdOf(input.userId, USER_NOT_FOUND);
   const target = await lockedUser(deps, uow, id);
   assertNotDeactivated(target);
   const now = await deps.users.readNow(uow);
@@ -218,7 +239,8 @@ export async function resetTwoFactorByOperator(
   input: OperatorTarget,
 ): Promise<{ readonly changed: boolean }> {
   const metadata = operatorMetadata(uow, input.platformAdmin);
-  const id = userIdOf(input.userId);
+  await findCompany(deps, uow);
+  const id = userIdOf(input.userId, USER_NOT_FOUND);
   const target = await lockedUser(deps, uow, id);
   assertUnarchivedCeo(target);
   return { changed: await clearTwoFactor(deps, uow, id, false, metadata) };
@@ -227,6 +249,7 @@ export async function resetTwoFactorByOperator(
 /** UC2-36. Ids only, for replacing the key (§5.11). */
 export async function countTwoFactorKeys(deps: CoreDependencies, uow: UnitOfWork) {
   assertOperatorContext(uow);
+  await findCompany(deps, uow);
   const users = new Map<string, Set<string>>();
   for (const { userId, keyId } of await deps.twoFactor.listKeyUses(uow)) {
     users.set(keyId, (users.get(keyId) ?? new Set()).add(userId));

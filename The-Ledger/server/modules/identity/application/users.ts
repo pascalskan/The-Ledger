@@ -3,6 +3,7 @@ import { buildPage, decodeCursor, NotFoundError, parsePageQuery, type ExecutionC
 import { AUDIT_TYPES } from "../domain/catalogue";
 import { DisplayName } from "../domain/display-name";
 import { EmailAddress } from "../domain/email-address";
+import { RefusedError } from "../domain/errors";
 import type { UserPosition, UserRecord } from "../domain/records";
 import { isTwoFactorEnabled, needsPasswordAndCode } from "../domain/second-factor";
 import { assertAwaitingInvitation, canReactivate, parseRole, type DoctrineRole, type UserStatus } from "../domain/user";
@@ -27,7 +28,7 @@ export interface UserView {
   readonly canReactivate: boolean;
 }
 
-const view = (user: UserRecord): UserView => ({
+export const view = (user: UserRecord): UserView => ({
   userId: user.userId,
   displayName: user.displayName,
   email: user.email,
@@ -110,7 +111,8 @@ export async function getOwnContext(deps: IdentityDependencies, context: Executi
   const actor = actorOf(context);
   return deps.run(context, async (uow) => {
     const user = await deps.users.findUser(uow, actor.userId);
-    if (user === null || user.status !== "active") throw new NotFoundError();
+    // Archived between the platform's check and this read.
+    if (user === null || user.status !== "active") throw new RefusedError("UNAUTHENTICATED");
     return {
       userId: user.userId,
       companyId: context.companyId as string,
@@ -127,7 +129,7 @@ export async function createUser(
   req: ApiRequest,
   context: ExecutionContext,
   body: unknown,
-): Promise<{ readonly userId: string }> {
+): Promise<UserView> {
   const actor = ceoOf(context);
   const input = fieldsOf(createUserFields, body);
   const user = {
@@ -153,7 +155,10 @@ export async function createUser(
       await deps.users.lockUsers(uow, [actor.userId]);
       const own = activeCeo(await deps.users.readSignInFacts(uow, actor.userId));
       if (proof !== null) await confirmProof(deps, uow, proof, own, { held: true });
-      return { userId: await insertInvitedUser(deps, uow, user, { counted: true }) };
+      const userId = await insertInvitedUser(deps, uow, user, { counted: true });
+      const made = await deps.users.findUser(uow, userId);
+      if (made === null) throw new Error("A user just made cannot be read");
+      return view(made);
     }),
   );
 }

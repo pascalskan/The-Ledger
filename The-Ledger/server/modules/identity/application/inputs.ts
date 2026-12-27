@@ -10,8 +10,8 @@ const token = z.string().max(128);
 const code = z.string().max(32);
 
 export const signInFields = z.strictObject({ email: z.string().max(254), password });
-export const setupFields = z.strictObject({ token, password });
-export const setupConfirmFields = z.strictObject({ token, password, code });
+export const setupFields = z.strictObject({ setupToken: token, password });
+export const setupConfirmFields = z.strictObject({ setupToken: token, password, code });
 /** §4.12: each may be absent, and is then answered as required. */
 export const proofFields = z.strictObject({
   currentPassword: password.optional(),
@@ -20,11 +20,40 @@ export const proofFields = z.strictObject({
 });
 export type ProofFields = z.infer<typeof proofFields>;
 
-/** A copy that holds nothing else, or `400`. Zod's messages never leave. */
+export const notJson = (): ValidationError =>
+  new ValidationError(undefined, { body: [SEND_JSON] });
+
+const SEND_JSON = "Send the request details as JSON.";
+
+/** The sentence for a field of the wrong shape; the rules of a value are the domain's. */
+function sentenceOf(field: string, tooLong: boolean): string {
+  if (field === "email") return "Enter a valid email address.";
+  if (field === "role") return "Choose a role.";
+  if (tooLong) return field.toLowerCase().endsWith("password") ? "This password is too long." : "This text is too long.";
+  return "Enter text.";
+}
+
+/** Zod's own messages and paths never leave this function. Only a field of the schema is named. */
+function detailsOf(issues: readonly z.ZodIssue[]): Record<string, string[]> {
+  const details: Record<string, string[]> = {};
+  for (const issue of issues) {
+    const [name] = issue.path;
+    if (typeof name === "string") details[name] = [sentenceOf(name, issue.code === z.ZodIssueCode.too_big)];
+    else if (issue.code === z.ZodIssueCode.unrecognized_keys) {
+      details.body = ["The request contains a field that is not allowed."];
+    } else details.body = [SEND_JSON];
+  }
+  return details;
+}
+
+/** A copy that holds nothing else, or `400`. */
 export function fieldsOf<T>(schema: z.ZodType<T>, input: unknown): T {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) throw notJson();
   const parsed = schema.safeParse(input);
-  if (!parsed.success) throw new ValidationError(undefined, { body: ["Send the request details as JSON."] });
-  return parsed.data;
+  if (parsed.success) return parsed.data;
+  // `{}` where a field is needed is answered as no body at all (§6.2).
+  if (Object.keys(input).length === 0) throw notJson();
+  throw new ValidationError(undefined, detailsOf(parsed.error.issues));
 }
 
 /** Called before a turn is joined, so that a waiting request holds no parsed body. */

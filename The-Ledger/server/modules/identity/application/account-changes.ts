@@ -12,7 +12,10 @@ import { userIdOf, type ApiRequest, type IdentityDependencies } from "./context"
 import { changeRoleFields, fieldsOf, proofFields, reactivateFields, type ProofFields } from "./inputs";
 import { confirmProof, proveAgain, type Proof } from "./password-again";
 import type { ArchivedEquipment, ArchivedWork, PortList } from "./ports";
+import { view, type UserView } from "./users";
 
+// Each change answers with the user as it left them, read in the same unit: a CEO may change their
+// own account, after which they could not read it.
 // UC2-12, UC2-13, UC2-26 and UC2-27: what a CEO changes about an existing account. None of them
 // touches anyone's jobs, assignments or rates: archiving ends sign-in only (§4.14).
 
@@ -61,6 +64,8 @@ function locked<T>(
   });
 }
 
+type Changed = { readonly changed: boolean; readonly user: UserView };
+
 /** UC2-12. */
 export async function changeRole(
   deps: IdentityDependencies,
@@ -68,7 +73,7 @@ export async function changeRole(
   context: ExecutionContext,
   userId: unknown,
   body: unknown,
-): Promise<{ readonly changed: boolean }> {
+): Promise<Changed> {
   ceoOf(context);
   const id = userIdOf(userId);
   const input = fieldsOf(changeRoleFields, body);
@@ -76,14 +81,17 @@ export async function changeRole(
   const planned = async (uow: UnitOfWork, target: UserRecord) =>
     planRoleChange(target, role, await deps.users.countOtherActiveCeos(uow, id));
 
-  const before = await prepare(deps, context, id, planned);
-  if (!before.value.changed) return { changed: false };
+  const before = await prepare(deps, context, id, async (uow, target) => ({
+    plan: await planned(uow, target),
+    user: view(target),
+  }));
+  if (!before.value.plan.changed) return { changed: false, user: before.value.user };
   const proof = await prove(deps, req, context, before.facts, {
     currentPassword: input.currentPassword,
     code: input.code,
   });
   return locked(deps, context, id, async (uow, own, target) => {
-    if (!(await planned(uow, target)).changed) return { changed: false };
+    if (!(await planned(uow, target)).changed) return { changed: false, user: view(target) };
     await confirmProof(deps, uow, proof, own, { held: true });
     await deps.users.saveRole(uow, id, role);
     const now = await deps.users.readNow(uow);
@@ -105,7 +113,7 @@ export async function changeRole(
       payload: { userId: id, previousRole: target.role, newRole: role },
     });
     await recordSessionsRevoked(uow, id, "role_changed", revokedSessions);
-    return { changed: true };
+    return { changed: true, user: view(await theTarget(deps, uow, id)) };
   });
 }
 
@@ -116,7 +124,7 @@ export async function deactivateUser(
   context: ExecutionContext,
   userId: unknown,
   body: unknown,
-): Promise<{ readonly changed: boolean }> {
+): Promise<Changed> {
   ceoOf(context);
   const id = userIdOf(userId);
   const input = fieldsOf(proofFields.omit({ recoveryCode: true }), body ?? {});
@@ -125,19 +133,22 @@ export async function deactivateUser(
     needsProof: needsPasswordAndCode({ kind: "archive", targetRole: target.role }),
   });
 
-  const before = await prepare(deps, context, id, planned);
-  if (!before.value.changed) return { changed: false };
-  const proof: Proof | null = before.value.needsProof
+  const before = await prepare(deps, context, id, async (uow, target) => ({
+    plan: await planned(uow, target),
+    user: view(target),
+  }));
+  if (!before.value.plan.changed) return { changed: false, user: before.value.user };
+  const proof: Proof | null = before.value.plan.needsProof
     ? await prove(deps, req, context, before.facts, input)
     : null;
   return locked(deps, context, id, async (uow, own, target) => {
     const plan = await planned(uow, target);
-    if (!plan.changed) return { changed: false };
+    if (!plan.changed) return { changed: false, user: view(target) };
     // The target may have become a CEO since step 1: then nothing is done without the proof.
     if (proof !== null) await confirmProof(deps, uow, proof, own, { held: true });
     else if (plan.needsProof) throw new RefusedError("PASSWORD_REQUIRED");
     await archiveAccount(deps, uow, target, plan.releaseAddress, await deps.users.readNow(uow));
-    return { changed: true };
+    return { changed: true, user: view(await theTarget(deps, uow, id)) };
   });
 }
 
@@ -148,7 +159,7 @@ export async function reactivateUser(
   context: ExecutionContext,
   userId: unknown,
   body: unknown,
-): Promise<void> {
+): Promise<UserView> {
   const actor = ceoOf(context);
   const id = userIdOf(userId);
   const input = fieldsOf(reactivateFields, body);
@@ -188,8 +199,9 @@ export async function reactivateUser(
       payload: { userId: id, role },
     });
     await requestInvitation(uow, id);
+    return view(await theTarget(deps, uow, id));
   });
-  await noteInvitationLimit(deps, reactivated);
+  return noteInvitationLimit(deps, reactivated);
 }
 
 const PORT_LIST_MAX = 200;

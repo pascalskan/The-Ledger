@@ -270,7 +270,7 @@ describe("setPasswordByLink", () => {
     const answer = await set(lastToken(user.email));
     if (answer.next === null) throw new Error("expected a set-up token");
     await expect(
-      startTwoFactorSetup(h.deps(), request(), { token: answer.setupToken.reveal(), password: NEW_PASSWORD }),
+      startTwoFactorSetup(h.deps(), request(), { setupToken: answer.setupToken.reveal(), password: NEW_PASSWORD }),
     ).resolves.toHaveProperty("secret");
 
     const enrolled = await h.user(await h.company(), "ceo", { enrolled: true });
