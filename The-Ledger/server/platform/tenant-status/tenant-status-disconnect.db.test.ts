@@ -9,10 +9,11 @@ import { signPlatformToken } from "../auth/jwt";
 import { importAuthKeys } from "../auth/keys";
 import { createLogger } from "../logging/logger";
 import { startApi, type RunningApi } from "../process/start-api";
-import { tenantStatusPort } from "../registry/platform-ports";
+import { tenantStatusPort, userAuthorityPort } from "../registry/platform-ports";
 import { bind } from "../registry/ports";
 import type { ModuleRegistration } from "../registry/types";
 import { createTestPools, testDatabase, seedCompanies, type TestPools } from "../testing";
+import { stubStatusPort, stubUserAuthority, TEST_SESSION_IDS } from "../testing/stub-tenant-module";
 import { testKeyEnv } from "../testing/test-env";
 
 // PA-02: a client that goes away while the tenant-status lookup is pending. The router still runs,
@@ -80,13 +81,14 @@ async function api() {
   const tenant: ModuleRegistration = {
     name: "tenant",
     providesPorts: [
-      bind(tenantStatusPort, () => ({
-        async getStatus() {
+      bind(tenantStatusPort, () =>
+        stubStatusPort(async () => {
           lookupStarted.resolve();
           await release.promise;
-          return "active" as const;
-        },
-      })),
+          return "active";
+        }),
+      ),
+      bind(userAuthorityPort, () => stubUserAuthority),
     ],
   };
   running = await startApi({
@@ -105,7 +107,7 @@ async function api() {
   const companyId = randomUUID();
   await seedCompanies(pools.owner, companyId);
   const token = await signPlatformToken(
-    { sub: randomUUID(), company_id: companyId, role: "ceo", email: "ceo@example.test" },
+    { sub: randomUUID(), company_id: companyId, role: "ceo", email: "ceo@example.test", sid: TEST_SESSION_IDS.ceo },
     (await importAuthKeys(config)).platform,
   );
   const send = () => {

@@ -2,7 +2,7 @@ import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import os from "node:os";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
-import { stubTenantModule, withoutStatusLookup } from "./stub-tenant-module";
+import { stubTenantModule, TEST_SESSION_IDS, withoutStatusLookup } from "./stub-tenant-module";
 import {
   buildRegistries,
   createApiApp,
@@ -41,7 +41,7 @@ describe("the testing surface builds a full-mode app by itself", () => {
     );
     const app = createApiApp({ config, logger, db, auth, registries });
 
-    const claims = { sub: randomUUID(), company_id: randomUUID(), role: "ceo" as const, email: "ceo@example.test" };
+    const claims = { sub: randomUUID(), company_id: randomUUID(), role: "ceo" as const, email: "ceo@example.test", sid: TEST_SESSION_IDS.ceo };
     const token = await signPlatformToken(claims, auth.platform);
     expect(await verifyPlatformToken(token, auth.platform)).toEqual(claims);
     const portal = await signPortalToken(

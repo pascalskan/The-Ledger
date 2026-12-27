@@ -18,6 +18,8 @@ import {
   type PlatformTokenClaims,
   type PortalTokenClaims,
 } from "./jwt";
+import { EXPIRED, NOT_AUTHENTICATED } from "./refusals";
+import type { CheckUser } from "./user-authority-check";
 
 // PS-10 and PS-11, Phase 0 spec §4.3: the token middleware that builds the tenant context.
 //
@@ -25,14 +27,14 @@ import {
 // scheme in that case, one space, at most 4 096 characters. Anything else is a 401 before
 // any parsing (R2-14). Tokens are never read from a cookie or a query parameter, and never
 // logged. After verification and before any context exists, the tenant's status is checked
-// (PA-02, Phase 1 section 5.6); a token that fails verification causes no lookup. Not done yet:
-// role checks and checking the user still exists (Phase 2).
+// (PA-02, Phase 1 section 5.6); a token that fails verification causes no lookup. A platform token
+// then has its user and session checked (PA2-02, Phase 0 §4.11.5); a portal token has no such check
+// (Phase 6a). No context exists until every check has passed. Role checks belong to the routes.
 
 const BEARER = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/;
 const MAX_HEADER_LENGTH = 4096;
 
-export const NOT_AUTHENTICATED = "Authentication is required.";
-const EXPIRED = "Your session has expired.";
+export { NOT_AUTHENTICATED };
 
 /** Extracts the token, or undefined if the header is missing, too long, or not exactly `Bearer <jwt>`. */
 function bearerToken(req: Request): string | undefined {
@@ -41,13 +43,31 @@ function bearerToken(req: Request): string | undefined {
   return BEARER.exec(header)?.[1];
 }
 
-/** Resolves for an active tenant; rejects with the error that refuses the request. */
-export type CheckTenant = (companyId: CompanyId) => Promise<void>;
+/**
+ * Resolves for an active tenant, with its lifecycle version; rejects with the error that refuses the
+ * request.
+ */
+export type CheckTenant = (companyId: CompanyId) => Promise<number>;
+
+interface Built {
+  readonly companyId: string;
+  readonly userId: string;
+  readonly actor: Actor;
+}
+
+/** What follows the tenant check: resolves with the session id the handler may read, if any. */
+type Admit<Claims> = (
+  claims: Claims,
+  companyId: CompanyId,
+  companyLifecycleVersion: number,
+  requestId: string | undefined,
+) => Promise<string | undefined>;
 
 function authenticator<Claims>(
   checkTenant: CheckTenant,
   verify: (token: string) => Promise<Claims>,
-  toContext: (claims: Claims) => { companyId: string; actor: Actor; userId: string },
+  toContext: (claims: Claims) => Built,
+  admit: Admit<Claims> = async () => undefined,
 ): RequestHandler {
   return async (req, res, next) => {
     const token = bearerToken(req);
@@ -71,7 +91,7 @@ function authenticator<Claims>(
     // The claims have been through the Zod schema, so this cannot fail on shape; it still
     // goes through the factory, which is the only way to a genuine context.
     const log: LogContext = logContextOf(req) ?? {};
-    let built: ReturnType<typeof toContext>;
+    let built: Built;
     let companyId: CompanyId;
     try {
       built = toContext(claims);
@@ -85,8 +105,10 @@ function authenticator<Claims>(
     log.companyId = companyId;
     log.userId = built.userId;
 
+    let sessionId: string | undefined;
     try {
-      await checkTenant(companyId);
+      const version = await checkTenant(companyId);
+      sessionId = await admit(claims, companyId, version, log.requestId);
     } catch (error) {
       next(error);
       return;
@@ -99,13 +121,17 @@ function authenticator<Claims>(
 
     expireWithResponse(context, res);
 
-    setRequestContext(req, context);
+    setRequestContext(req, context, sessionId);
     runWithLogContext(log, () => next());
   };
 }
 
 /** PS-10: platform access tokens on `/api/v1`. */
-export function createPlatformAuth(keys: Pick<AuthKeys, "platform">, checkTenant: CheckTenant): RequestHandler {
+export function createPlatformAuth(
+  keys: Pick<AuthKeys, "platform">,
+  checkTenant: CheckTenant,
+  checkUser: CheckUser,
+): RequestHandler {
   return authenticator<PlatformTokenClaims>(
     checkTenant,
     (token) => verifyPlatformToken(token, keys.platform),
@@ -114,6 +140,19 @@ export function createPlatformAuth(keys: Pick<AuthKeys, "platform">, checkTenant
       userId: claims.sub,
       actor: { kind: "user", userId: claims.sub, role: claims.role },
     }),
+    async (claims, companyId, version, requestId) => {
+      await checkUser(
+        {
+          companyId,
+          userId: claims.sub,
+          sessionId: claims.sid,
+          role: claims.role,
+          ...(requestId === undefined ? {} : { requestId }),
+        },
+        version,
+      );
+      return claims.sid;
+    },
   );
 }
 

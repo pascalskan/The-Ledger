@@ -20,6 +20,12 @@ const MIN_PLACES = 20;
 /** The waiting places assume this much of a wait; the rest of the longest wait covers the database units. */
 const PLACES_WAIT_MS = 8000;
 const MIN_LONGEST_WAIT_MS = 10_000;
+/**
+ * The longest a turn is held, from its grant: a `work` that never settles (a database socket that
+ * died silently) must not keep it for ever. The longest honest turn is about 20 s: two units at the
+ * lock timeout and one job at its limit.
+ */
+export const PASSWORD_TURN_LIMIT_MS = 30_000;
 
 /** A cost-12 hash of a discarded random value, for an engine; threads make their own at start-up. */
 const ENGINE_DECOY = "$2b$12$yEJIkYQLEaUc5Mw7otZJJuBM3REnPDGhYZ8KbCwCo8IC5tRE90IpW";
@@ -150,6 +156,12 @@ export function createPasswords(options: PasswordsOptions): PasswordService {
     await acquire(queue, res);
 
     let over = false;
+    let released = false;
+    const releaseOnce = () => {
+      if (released) return;
+      released = true;
+      release(queue.capacity);
+    };
     let job: Promise<unknown> | undefined;
     let running = false;
     /** The one job of a turn. Every failure is SERVICE_BUSY, carrying nothing. */
@@ -163,7 +175,7 @@ export function createPasswords(options: PasswordsOptions): PasswordService {
         })
         .finally(() => {
           running = false;
-          if (over) release(queue.capacity);
+          if (over) releaseOnce();
         });
       done.catch(() => undefined); // handled even if `work` never awaits it
       job = done;
@@ -182,12 +194,23 @@ export function createPasswords(options: PasswordsOptions): PasswordService {
       },
     });
 
+    let ceiling: NodeJS.Timeout | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      ceiling = setTimeout(() => {
+        over = true; // no job can start from now on
+        logger.warn("password_turn_expired");
+        reject(new ServiceBusyError());
+      }, PASSWORD_TURN_LIMIT_MS);
+      ceiling.unref();
+    });
     try {
-      return await work(turn);
+      // `race` keeps a handler on `work`, so a rejection that comes after the ceiling is handled.
+      return await Promise.race([(async () => work(turn))(), expired]);
     } finally {
+      clearTimeout(ceiling);
       over = true;
       // A job that is still running keeps the turn until it ends.
-      if (!running) release(queue.capacity);
+      if (!running) releaseOnce();
     }
   }
 

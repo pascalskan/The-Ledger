@@ -39,6 +39,20 @@ async function owner<T = Record<string, unknown>>(sql: string, values: unknown[]
   return pools.owner.withClient(async (client) => (await client.query(sql, values)).rows as T[]);
 }
 
+/** A user of each company made here, so that `updated_by` may name them (Phase 2 spec §3.10). */
+const users = new Map<string, string>();
+
+async function seedUser(companyId: string): Promise<void> {
+  const [row] = await owner<{ user_id: string }>(
+    "INSERT INTO identity.users (company_id, display_name) VALUES ($1, 'Test user') RETURNING user_id",
+    [companyId],
+  );
+  users.set(companyId, row!.user_id);
+}
+
+/** The company's seeded user; an unknown one for a company that has none, which can write nothing. */
+const userOf = (companyId: string): string => users.get(companyId) ?? randomUUID();
+
 async function newPlan(): Promise<{ planId: string; code: string }> {
   const code = `p_${randomBytes(8).toString("hex")}`;
   const [row] = await owner<{ plan_id: string }>(
@@ -63,6 +77,7 @@ async function newCompany(name = "Acme"): Promise<string> {
     });
     await repository.insertSubscription(uow, { planId });
   });
+  await seedUser(id);
   return id;
 }
 
@@ -159,7 +174,7 @@ describe("one company never reaches another", () => {
     await inUnit(a, async (uow) => {
       const intruding = { companyId: b };
       await repository.lockForConfigurationUpdate(uow);
-      await repository.saveConfiguration(uow, { ...intruding, legalName: new LegalName("Alpha 2") }, randomUUID());
+      await repository.saveConfiguration(uow, { ...intruding, legalName: new LegalName("Alpha 2") }, userOf(a));
       await repository.lockForPlanChange(uow);
       await repository.saveSubscriptionPlan(uow, otherPlanId);
       await repository.lockCompanyForLifecycle(uow);
@@ -219,7 +234,11 @@ describe("one company never reaches another", () => {
       readTenantInfo: (uow) => repository.readTenantInfo(uow),
       readSummary: (uow) => repository.readSummary(uow),
       lockForConfigurationUpdate: (uow) => repository.lockForConfigurationUpdate(uow),
-      saveConfiguration: (uow) => repository.saveConfiguration(uow, { address: new Address("1 High St") }, randomUUID()),
+      saveConfiguration: async (uow) => {
+        // The company exists by now: an earlier call of this list inserted it.
+        await seedUser(id);
+        return repository.saveConfiguration(uow, { address: new Address("1 High St") }, userOf(id));
+      },
       lockForPlanChange: (uow) => repository.lockForPlanChange(uow),
       saveSubscriptionPlan: (uow) => repository.saveSubscriptionPlan(uow, otherPlanId),
       lockCompanyForLifecycle: (uow) => repository.lockCompanyForLifecycle(uow),
@@ -351,7 +370,7 @@ describe("saves", () => {
 
   it("changes the named configuration fields, clears on null and leaves the rest", async () => {
     const id = await newCompany();
-    const user = randomUUID();
+    const user = userOf(id);
     const save = (changes: Parameters<typeof repository.saveConfiguration>[1]) =>
       inUnit(id, async (uow) => {
         await repository.lockForConfigurationUpdate(uow);
@@ -519,8 +538,8 @@ describe("times are taken after the lock", () => {
       table: configurations,
       column: configurations.updatedAt,
       lock: (uow: UnitOfWork) => repository.lockForConfigurationUpdate(uow),
-      first: (uow: UnitOfWork) => repository.saveConfiguration(uow, { address: new Address("1") }, randomUUID()),
-      second: (uow: UnitOfWork) => repository.saveConfiguration(uow, { address: new Address("2") }, randomUUID()),
+      first: (uow: UnitOfWork) => repository.saveConfiguration(uow, { address: new Address("1") }, userOf(uow.context.companyId)),
+      second: (uow: UnitOfWork) => repository.saveConfiguration(uow, { address: new Address("2") }, userOf(uow.context.companyId)),
     },
   ];
 

@@ -66,10 +66,23 @@ const operator = <C extends "provision" | "suspend" | "terminate" | "change-plan
 const adminUnit = <T>(id: string, work: (uow: UnitOfWork) => Promise<T>) =>
   runtime.runInTransactionAs("tenant", runtime.createContext(id, "tenant-cli"), work);
 const contextOf = (id: string, actor: Actor) => createExecutionContext({ companyId: toCompanyId(id), actor });
-const ceoId = randomUUID();
-const CEO: Actor = { kind: "user", role: "ceo", userId: ceoId };
+/** A user of each company made here, so that `updated_by` may name them (Phase 2 spec §3.10). */
+const users = new Map<string, string>();
+
+async function seedUser(companyId: string): Promise<void> {
+  const [row] = await owner<{ user_id: string }>(
+    "INSERT INTO identity.users (company_id, display_name) VALUES ($1, 'Test user') RETURNING user_id",
+    [companyId],
+  );
+  users.set(companyId, row!.user_id);
+}
+
+/** The company's seeded user; an unknown one for a company that has none, which can write nothing. */
+const userOf = (companyId: string): string => users.get(companyId) ?? randomUUID();
+
+const ceoOf = (id: string): Actor => ({ kind: "user", role: "ceo", userId: userOf(id) });
 const ceoUnit = <T>(id: string, work: (uow: UnitOfWork) => Promise<T>) =>
-  runtime.runInTransactionAs("tenant", contextOf(id, CEO), work);
+  runtime.runInTransactionAs("tenant", contextOf(id, ceoOf(id)), work);
 
 const patch = (id: string, input: UpdateConfigurationInput) =>
   ceoUnit(id, (uow) => updateTenantConfiguration(uow, input));
@@ -94,6 +107,7 @@ async function company(changes: { name?: string; defaultCurrency?: string; isDem
       ...changes,
     }),
   );
+  await seedUser(id);
   return id;
 }
 
@@ -265,13 +279,13 @@ describe("G1-41: a CEO updates the configuration", () => {
       isDemo: false,
     });
     const after = await row("configurations", id);
-    expect(after.updated_by).toBe(ceoId);
+    expect(after.updated_by).toBe(userOf(id));
     expect(Date.parse(after.updated_at as string)).toBeGreaterThan(Date.parse(before.updated_at as string));
 
     const [audit, ...more] = await auditRows(id, "tenant_configuration_updated");
     expect(more).toEqual([]);
     expect(audit).toMatchObject({
-      actor_id: ceoId,
+      actor_id: userOf(id),
       actor_role: "ceo",
       source_object_type: "TenantConfiguration",
       source_object_id: id,
@@ -283,7 +297,7 @@ describe("G1-41: a CEO updates the configuration", () => {
 
     const [event, ...others] = await eventRows(id, "TenantConfigurationUpdated");
     expect(others).toEqual([]);
-    expect(event).toMatchObject({ actor_id: ceoId, source_object_type: "TenantConfiguration", source_object_id: id });
+    expect(event).toMatchObject({ actor_id: userOf(id), source_object_type: "TenantConfiguration", source_object_id: id });
     expect(event.payload).toStrictEqual({ companyId: id, changedFields: ["address", "website"] });
     expect(JSON.stringify(event)).not.toContain("ZQX-leak-7");
   });
@@ -400,7 +414,7 @@ describe("G1-48: two updates at once", () => {
     const before = await snapshot(id);
     const runner = createUnitOfWorkRunner({ pool: pools.app });
     await withRowHeld("configurations", id, async () => {
-      const work = runner.run("tenant", contextOf(id, CEO), (uow) => updateTenantConfiguration(uow, { address: "x" }), {
+      const work = runner.run("tenant", contextOf(id, ceoOf(id)), (uow) => updateTenantConfiguration(uow, { address: "x" }), {
         lockTimeoutMs: 300,
       });
       await expect(work).rejects.toMatchObject({ code: "55P03" });
