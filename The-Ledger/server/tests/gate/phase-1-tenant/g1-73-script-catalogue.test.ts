@@ -123,7 +123,7 @@ describe('G1-73 (platform level) the script has its own catalogue', () => {
 
   // A script runtime hands out no `ports` accessor to anyone, so the platform's own is the one there is to ask.
   it('G1-73(g): a script build wires no port implementation, even with a provider', () => {
-    const provider: ModuleRegistration = { name: 'gate_script', providesPorts: [bind(tenantStatusPort, () => ({ getStatus: async () => null }))] };
+    const provider: ModuleRegistration = { name: 'gate_script', providesPorts: [bind(tenantStatusPort, () => ({ getStatus: async () => null, getStatusAndVersion: async () => null }))] };
     for (const modules of [[], [provider]]) {
       const registries = buildRegistries({ modules, process: 'script', pool: h.pools.app, logger, nodeEnv: 'test' });
       expect(() => registries.platformPorts.tenantStatus()).toThrow(expect.objectContaining({ name: 'RegistryError' }));

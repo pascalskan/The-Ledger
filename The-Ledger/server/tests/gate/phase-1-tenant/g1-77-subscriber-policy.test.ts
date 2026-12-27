@@ -11,7 +11,7 @@ import { createHarness, type Harness, type TestWorker } from '../../support/harn
 import { pollUntil } from '../../support/latch.ts';
 import { createLogCapture } from '../../support/log-capture.ts';
 import { drainOutbox, outboxRow } from '../../support/outbox-helpers.ts';
-import { PROBE_EVENT_TYPES, PROBE_MODULES, PROBE_SUBSCRIBERS } from '../../support/probe-modules.ts';
+import { PROBE_EVENT_TYPES, PROBE_MODULES, PROBE_SUBSCRIBERS, userAuthorityStub } from '../../support/probe-modules.ts';
 import { workerEnv } from '../../support/test-env.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { createPolicyWatch, POLICY_SUBSCRIBERS, type PolicyWatch } from '../../support/phase1/probe-modules.ts';
@@ -40,7 +40,7 @@ afterAll(async () => {
   await h?.close();
 });
 
-const modules = (): ModuleRegistration[] => [...h.kit.modules, statusBinding, policy.module];
+const modules = (): ModuleRegistration[] => [...h.kit.modules, statusBinding, userAuthorityStub, policy.module];
 const ANY_SUBSCRIBERS = [PROBE_SUBSCRIBERS.one, PROBE_SUBSCRIBERS.two, POLICY_SUBSCRIBERS.any].sort();
 const EVERY_SUBSCRIBER = [...ANY_SUBSCRIBERS, POLICY_SUBSCRIBERS.activeOnly].sort();
 
@@ -115,7 +115,7 @@ describe('G1-77(c), (e), (f): the policy is required, and so is the port', () =>
     expect(without.fatal.length).toBe(1);
     expect(JSON.stringify(without.fatal[0])).toContain('platform.tenantStatus');
 
-    const bound = await start([...h.kit.modules, statusBinding]); // control
+    const bound = await start([...h.kit.modules, statusBinding, userAuthorityStub]); // control
     expect(bound.exits).toEqual([]);
     await bound.running!.stop();
   });

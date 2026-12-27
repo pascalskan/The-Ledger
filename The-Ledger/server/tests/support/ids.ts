@@ -9,6 +9,17 @@
  */
 import { randomBytes, randomUUID } from 'node:crypto';
 
+/**
+ * One fixed session id for each role (Phase 2 §11.2): the token factories put it in `sid`, and the authority stub,
+ * which cannot see the token, knows the role from it. Here because this file imports nothing from Vitest: the stub
+ * is also loaded by the spawned process of G0-36(o).
+ */
+export const GATE_SESSION_IDS = Object.freeze({
+  ceo: '5e550000-0000-4000-8000-00000000000c',
+  pm: '5e550000-0000-4000-8000-00000000000a',
+  worker: '5e550000-0000-4000-8000-00000000000b',
+});
+
 export interface GateIds {
   /** Company A. */
   readonly companyA: string;

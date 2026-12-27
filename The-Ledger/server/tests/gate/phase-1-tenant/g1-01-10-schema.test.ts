@@ -59,8 +59,8 @@ describe('G1-03 migrations', () => {
 
   it('G1-03: the Phase 1 migrations follow in the order of 3.8 and repeat no Phase 0 statement', () => {
     const after = journalTags().slice(3).map((tag) => tag.replace(/^\d+_/, ''));
-    // the four of the module, then job C's
-    expect(after).toEqual([...PHASE_1_NAMES, 'platform_company_fk']);
+    // the four of the module, then job C's; later phases' migrations may follow
+    expect(after.slice(0, PHASE_1_NAMES.length + 1)).toEqual([...PHASE_1_NAMES, 'platform_company_fk']);
     const statements = (text: string): string[] => text.split('--> statement-breakpoint').map((s) => s.replace(/\s+/g, ' ').trim()).filter((s) => s !== '');
     const phase0 = new Set(Object.keys(PHASE_0_MIGRATIONS).flatMap((tag) => statements(migrationText(tag))));
     for (const tag of journalTags().slice(3)) expect(statements(migrationText(tag)).filter((s) => phase0.has(s)), tag).toEqual([]);
