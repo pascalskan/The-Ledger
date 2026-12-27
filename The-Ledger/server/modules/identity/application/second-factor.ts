@@ -116,7 +116,7 @@ export async function submitSecondFactor(
     const found = await deps.twoFactor.findChallenge(uow, tokenHash);
     const challenge = found === null ? null : await deps.twoFactor.lockChallenge(uow, found.challengeId);
     if (challenge === null || facts === null) return invalid();
-    const { status } = await deps.tenant(uow);
+    const { status, lifecycleVersion } = await deps.tenant(uow);
     const now = await deps.users.readNow(uow);
     const verdict = judgeChallenge(factsOf(challenge, facts, status), now);
     if (verdict !== "live") return refusalOf(verdict);
@@ -141,11 +141,6 @@ export async function submitSecondFactor(
       if (authenticator?.secret == null) return invalid();
       const checked = await checkAppCode(deps, uow, userId, authenticator, "confirmed", input.code, now);
       if ("refused" in checked) return checked;
-      // Sealed again if the current key is a newer one.
-      const current = deps.auth.seal(deps.auth.open(authenticator.secret, boxAad(userId)), boxAad(userId));
-      if (current.keyId !== authenticator.secret.keyId) {
-        await deps.twoFactor.resealSecret(uow, userId, current, now);
-      }
       signedInBy = "code";
     }
     // Nothing else can end it while the user is locked; if something did, no session survives.
@@ -155,6 +150,7 @@ export async function submitSecondFactor(
       method: signedInBy,
       mayReplaceAuthenticator: signedInBy === "recovery_code",
       endedSessionId,
+      lifecycleVersion,
     });
     return { made };
   });

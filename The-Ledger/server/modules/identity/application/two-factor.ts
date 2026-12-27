@@ -35,6 +35,13 @@ export interface NewSecret {
 
 const badLink = () => new RefusedError("INVALID_LINK");
 
+/** Asked after the session's lock: one revoked while the request waited changes nothing. */
+async function assertSessionLive(deps: IdentityDependencies, uow: UnitOfWork, userId: string, sessionId: string) {
+  if ((await deps.sessions.readAuthority(uow, userId, sessionId))?.sessionLive !== true) {
+    throw new RefusedError("UNAUTHENTICATED");
+  }
+}
+
 async function newPendingSecret(
   deps: IdentityDependencies,
   uow: UnitOfWork,
@@ -94,11 +101,11 @@ async function lockForSetup(
   const { userId } = proven.user;
   const authenticator = await deps.twoFactor.lockAuthenticator(uow, userId);
   const link = await findSetupToken(deps, uow, proven.tokenHash);
-  const { status } = await deps.tenant(uow);
+  const { status, lifecycleVersion } = await deps.tenant(uow);
   if (link === null || facts === null || facts.status !== "active" || status !== "active") return null;
   if (!usesApp(facts.role) || facts.confirmedAt !== null) return null;
   if (facts.passwordHash?.reveal() !== proven.hash) return null;
-  return { link, authenticator };
+  return { link, authenticator, lifecycleVersion };
 }
 
 /** UC2-29. */
@@ -148,6 +155,7 @@ export async function confirmTwoFactorSetup(
       method: "setup",
       mayReplaceAuthenticator: false,
       endedSessionId,
+      lifecycleVersion: held.lifecycleVersion,
     });
     // Superseded by a newer link since the read: everything above rolls back.
     if (!(await deps.links.markLinkUsed(uow, held.link.tokenId, now))) throw badLink();
@@ -217,6 +225,8 @@ export async function startReplacement(
     const facts = await lockSelf(deps, uow, userId);
     await confirmProof(deps, uow, proof, facts, { held: false });
     await deps.twoFactor.lockAuthenticator(uow, userId);
+    await deps.sessions.lockSession(uow, sessionId);
+    await assertSessionLive(deps, uow, userId, sessionId);
     if (byCode === null) {
       const session = await deps.sessions.readSession(uow, userId, sessionId);
       if (session === null || !hasReplacementRight(session, await deps.users.readNow(uow))) {
@@ -239,6 +249,11 @@ export async function confirmReplacement(
     await lockSelf(deps, uow, userId);
     const authenticator = await deps.twoFactor.lockAuthenticator(uow, userId);
     const now = await deps.users.readNow(uow);
+    // Every session this writes, the request's own included, locked in id order first (§5.4).
+    const live = await deps.sessions.listLiveSessions(uow, userId, now);
+    const written = new Set([...live.map((session) => session.sessionId), sessionId.toLowerCase()]);
+    for (const id of [...written].sort()) await deps.sessions.lockSession(uow, id);
+    await assertSessionLive(deps, uow, userId, sessionId);
     const pending = usablePending(authenticator, now);
     if (pending === null) return incorrectCode();
     const checked = await checkAppCode(deps, uow, userId, pending, "pending", input.code, now);
@@ -248,10 +263,6 @@ export async function confirmReplacement(
     // confirmSecret keeps the later of this and a hold already there.
     const holdUntil = holdAfterReplacement(null, fromRecovery, now);
     await deps.twoFactor.confirmSecret(uow, userId, { step: checked.step, holdUntil, now });
-    // Every session this writes, the request's own included, locked in id order first (§5.4).
-    const live = await deps.sessions.listLiveSessions(uow, userId, now);
-    const written = new Set([...live.map((session) => session.sessionId), sessionId.toLowerCase()]);
-    for (const id of [...written].sort()) await deps.sessions.lockSession(uow, id);
     const revoked = await deps.sessions.revokeUserSessions(uow, userId, "two_factor_changed", now, sessionId);
     await deps.sessions.withdrawReplacementRight(uow, sessionId);
     await deps.twoFactor.endUserChallenges(uow, userId, now);

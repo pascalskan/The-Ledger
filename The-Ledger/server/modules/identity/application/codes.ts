@@ -97,6 +97,11 @@ export async function checkAppCode(
     const { newlyReached } = recordCodeFailure(authenticator.failures, now);
     return incorrectCode(await recordLimitReached(uow, userId, newlyReached));
   }
-  if (against === "confirmed" && !(await deps.twoFactor.acceptStep(uow, userId, result.step))) return incorrectCode();
+  if (against === "confirmed") {
+    if (!(await deps.twoFactor.acceptStep(uow, userId, result.step))) return incorrectCode();
+    // Sealed again if the current key is a newer one (§5.11).
+    const current = deps.auth.seal(deps.auth.open(sealed, boxAad(userId)), boxAad(userId));
+    if (current.keyId !== sealed.keyId) await deps.twoFactor.resealSecret(uow, userId, current, now);
+  }
   return { step: result.step };
 }

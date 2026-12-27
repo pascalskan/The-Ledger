@@ -97,9 +97,11 @@ export async function makeSession(
     readonly method: SignInMethod;
     readonly mayReplaceAuthenticator: boolean;
     readonly endedSessionId: string | null;
+    /** From the reading that judged the company active. */
+    readonly lifecycleVersion: number;
   },
 ): Promise<SessionMade> {
-  const { userId, method, endedSessionId } = input;
+  const { userId, method, endedSessionId, lifecycleVersion } = input;
   const now = await deps.users.readNow(uow);
   // A sign-out, which takes no user lock, may have ended it first.
   const capEnded =
@@ -107,7 +109,6 @@ export async function makeSession(
   if (capEnded) {
     await recordRevoked(uow, { userId, sessionId: endedSessionId, reason: "session_limit", count: 1 });
   }
-  const { lifecycleVersion } = await deps.tenant(uow);
   const absoluteExpiresAt = sessionExpiry(now);
   const { sessionId } = await deps.sessions.insertSession(uow, {
     userId,

@@ -19,6 +19,7 @@ async function session(user: { companyId: string; userId: string }) {
     return makeSession(h.deps(), uow, {
       userId: user.userId,
       method: "email_code",
+      lifecycleVersion: 1,
       mayReplaceAuthenticator: false,
       endedSessionId,
     });
@@ -343,6 +344,7 @@ describe("a session the cap chose that a sign-out ended first", () => {
       await makeSession(h.deps(), uow, {
         userId: worker.userId,
         method: "email_code",
+        lifecycleVersion: 1,
         mayReplaceAuthenticator: false,
         endedSessionId: old.sessionId,
       });

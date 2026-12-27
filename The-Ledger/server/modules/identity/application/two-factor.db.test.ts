@@ -853,3 +853,216 @@ describe("what is written down (INV2-4, INV2-5)", () => {
     for (const value of secrets) expect(written.includes(value), value.slice(0, 4)).toBe(false);
   });
 });
+
+/** Holds the user's row as a revocation would, lets `work` queue behind it, then writes and commits. */
+async function behindTheUserLock<T>(userId: string, work: () => Promise<T>, meanwhile: string): Promise<T> {
+  return h.withOwner(async (holder) => {
+    await holder("BEGIN");
+    await holder("SELECT 1 FROM identity.users WHERE user_id = $1 FOR NO KEY UPDATE", [userId]);
+    const pending = work();
+    pending.catch(() => undefined);
+    await expect
+      .poll(async () => (await h.owner("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).length)
+      .toBeGreaterThan(0);
+    await holder(meanwhile, [userId]);
+    await holder("COMMIT");
+    return pending;
+  });
+}
+const revokeAllSessions =
+  "UPDATE identity.sessions SET revoked_at = now(), revoke_reason = 'revoke_all' WHERE user_id = $1 AND revoked_at IS NULL";
+
+/** Runs `after` once, when a unit answers as the code check of §4.12 does. */
+function afterCodeCheck(after: () => Promise<unknown>) {
+  const { run } = h.deps();
+  let done = false;
+  return {
+    ...h.deps(),
+    run: (async (context, work) => {
+      const result = await run(context, work);
+      if (!done && typeof result === "object" && result !== null && "enrolment" in result) {
+        done = true;
+        await after();
+      }
+      return result;
+    }) as typeof run,
+  };
+}
+const secretOf = async (userId: string) =>
+  (await h.owner<{ box: string; step: string }>(
+    "SELECT encode(secret_box, 'hex') AS box, last_used_step::text AS step FROM identity.authenticators WHERE user_id = $1",
+    [userId],
+  ))[0];
+
+describe("a session revoked while a replacement waits (UC2-31)", () => {
+  it("installs nothing at the confirm", async () => {
+    const pm = await h.user(await h.company(), "pm", { enrolled: true });
+    const sessionId = await signedIn(pm);
+    tick();
+    const next = await startReplacement(h.deps(), request(), contextOf(pm), sessionId, {
+      currentPassword: PASSWORD,
+      code: codeFor(pm.secret),
+    });
+    const before = await secretOf(pm.userId);
+    const answer = await behindTheUserLock(
+      pm.userId,
+      () =>
+        refusal(confirmReplacement(h.deps(), contextOf(pm), sessionId, { code: codeFor(fromBase32(next.secret)) })),
+      revokeAllSessions,
+    );
+    expect(answer).toBe("UNAUTHENTICATED");
+    expect(await secretOf(pm.userId)).toEqual(before);
+    expect(await h.owner("SELECT 1 FROM identity.recovery_codes WHERE user_id = $1", [pm.userId])).toHaveLength(0);
+  });
+
+  it("starts nothing, by a code or by the session's right", async () => {
+    const pm = await h.user(await h.company(), "pm", { enrolled: true });
+    const [code] = await recoveryCodes(pm);
+    await submit(await challenge(pm), { recoveryCode: code });
+    const [{ session_id: sessionId }] = await h.owner<{ session_id: string }>(
+      "SELECT session_id FROM identity.sessions WHERE user_id = $1",
+      [pm.userId],
+    );
+    const answer = await behindTheUserLock(
+      pm.userId,
+      () =>
+        refusal(
+          startReplacement(h.deps(), request(), contextOf(pm), sessionId, { currentPassword: PASSWORD }),
+        ),
+      revokeAllSessions,
+    );
+    expect(answer).toBe("UNAUTHENTICATED");
+    tick();
+    expect(
+      await refusal(
+        startReplacement(h.deps(), request(), contextOf(pm), sessionId, {
+          currentPassword: PASSWORD,
+          code: codeFor(pm.secret),
+        }),
+      ),
+    ).toBe("UNAUTHENTICATED");
+    expect(
+      await h.owner("SELECT 1 FROM identity.authenticators WHERE user_id = $1 AND pending_box IS NOT NULL", [pm.userId]),
+    ).toHaveLength(0);
+  });
+});
+
+describe("rules of §4.12, §4.13 and §4.15 under change", () => {
+  const sessionsOf = async (userId: string) =>
+    (await h.owner("SELECT 1 FROM identity.sessions WHERE user_id = $1", [userId])).length;
+
+  it("opens a sealed code for its own challenge and user only", async () => {
+    const companyId = await h.company();
+    const worker = await h.user(companyId, "worker");
+    const other = await h.user(companyId, "worker");
+    await challenge(worker);
+    const code = h.codeSent();
+    for (const target of [worker, other]) {
+      const { token, hash } = newToken(companyId);
+      await h.owner(
+        `INSERT INTO identity.sign_in_challenges (company_id, user_id, token_hash, method, password_set_at,
+           password_checked_at, code_box, code_nonce, code_key_id, expires_at)
+         SELECT c.company_id, $2, $3, c.method, p.password_set_at, c.password_checked_at, c.code_box, c.code_nonce,
+           c.code_key_id, c.expires_at
+           FROM identity.sign_in_challenges c, identity.credentials p
+          WHERE c.user_id = $1 AND p.user_id = $2 LIMIT 1`,
+        [worker.userId, target.userId, hash],
+      );
+      await expect(submit(token.reveal(), { code })).rejects.toThrow();
+      expect(await sessionsOf(target.userId)).toBe(0);
+    }
+  });
+
+  async function ceoAndWorker() {
+    const companyId = await h.company();
+    const ceo = await h.user(companyId, "ceo", { enrolled: true });
+    const worker = await h.user(companyId, "worker");
+    return { ceo, worker };
+  }
+  const reset = (deps: ReturnType<typeof h.deps>, ceo: Person, worker: Person) => {
+    tick();
+    return refusal(
+      resetUserTwoFactor(deps, request(), contextOf(ceo), worker.userId, {
+        currentPassword: PASSWORD,
+        code: codeFor(ceo.secret),
+      }),
+    );
+  };
+  const hold = (userId: string) =>
+    h.owner("UPDATE identity.authenticators SET changes_held_until = now() + interval '1 day' WHERE user_id = $1", [
+      userId,
+    ]);
+
+  it("refuses a proof whose authenticator has changed since", async () => {
+    const { ceo, worker } = await ceoAndWorker();
+    const deps = afterCodeCheck(() =>
+      h.owner("UPDATE identity.authenticators SET confirmed_at = now() + interval '1 second' WHERE user_id = $1", [
+        ceo.userId,
+      ]),
+    );
+    expect(await reset(deps, ceo, worker)).toBe("CODE_REQUIRED");
+  });
+
+  it("uses up no code for an actor held since the first check", async () => {
+    const { ceo, worker } = await ceoAndWorker();
+    const before = await secretOf(ceo.userId);
+    h.state.duringCompare = async () => {
+      h.state.duringCompare = undefined;
+      await hold(ceo.userId);
+    };
+    expect(await reset(h.deps(), ceo, worker)).toBe("RECOVERY_WAIT");
+    expect((await secretOf(ceo.userId)).step).toBe(before.step);
+  });
+
+  it("refuses an actor held after the code was checked", async () => {
+    const { ceo, worker } = await ceoAndWorker();
+    expect(await reset(afterCodeCheck(() => hold(ceo.userId)), ceo, worker)).toBe("RECOVERY_WAIT");
+  });
+
+  it("starts no set-up if the password changes while it is compared", async () => {
+    const pm = await h.user(await h.company(), "pm");
+    const { token, hash } = newToken(pm.companyId);
+    await h.inUnit(pm.companyId, (uow) =>
+      h.deps().links.insertLinkToken(uow, {
+        userId: pm.userId,
+        purpose: "two_factor",
+        tokenHash: hash,
+        addressHash: sha256(pm.email),
+      }),
+    );
+    h.state.duringCompare = async () => {
+      h.state.duringCompare = undefined;
+      await h.owner(
+        "UPDATE identity.credentials SET password_hash = '$2b$12$' || repeat('a', 53), password_set_at = now() WHERE user_id = $1",
+        [pm.userId],
+      );
+    };
+    expect(
+      await refusal(startTwoFactorSetup(h.deps(), request(), { token: token.reveal(), password: PASSWORD })),
+    ).toBe("INVALID_LINK");
+  });
+
+  // Every supersede of a set-up link holds the user's lock, so this cannot happen today: forced.
+  it("keeps nothing of a set-up whose link could not be marked used", async () => {
+    const pm = await h.user(await h.company(), "pm");
+    const { token, hash } = newToken(pm.companyId);
+    await h.inUnit(pm.companyId, (uow) =>
+      h.deps().links.insertLinkToken(uow, {
+        userId: pm.userId,
+        purpose: "two_factor",
+        tokenHash: hash,
+        addressHash: sha256(pm.email),
+      }),
+    );
+    const input = { token: token.reveal(), password: PASSWORD };
+    const next = await startTwoFactorSetup(h.deps(), request(), input);
+    const deps = { ...h.deps(), links: { ...h.deps().links, markLinkUsed: async () => false } };
+    expect(
+      await refusal(confirmTwoFactorSetup(deps, request(), { ...input, code: codeFor(fromBase32(next.secret)) })),
+    ).toBe("INVALID_LINK");
+    expect(await sessionsOf(pm.userId)).toBe(0);
+    expect(
+      await h.owner("SELECT 1 FROM identity.authenticators WHERE user_id = $1 AND confirmed_at IS NOT NULL", [pm.userId]),
+    ).toHaveLength(0);
+  });
+});
