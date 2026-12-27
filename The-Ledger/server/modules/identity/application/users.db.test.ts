@@ -13,11 +13,11 @@ import { startTwoFactorSetup } from "./two-factor";
 // UC2-08 to UC2-14, UC2-26 and UC2-27 against the real database.
 
 const h = identityHarness();
-const item = (n: number) => ({ assignmentId: `a${n}`, jobId: `j${n}`, jobName: `Job ${n}`, overrideRate: "12.50" });
+const item = (n: number) => ({ assignmentId: `a${n}`, jobId: `j${n}`, jobName: `Job ${n}`, jobStatus: "completed", overrideRate: "12.50" });
 const work: ArchivedWork = {
   profile: { type: "worker", classification: "Electrician", baseRate: "20.00" },
   assignments: { items: Array.from({ length: 201 }, (_, n) => ({ ...item(n), secret: "no" })), truncated: false },
-  managedJobs: { items: [], truncated: false },
+  managedJobs: { items: [{ jobId: "m1", name: "Managed", status: "pending_closure" }], truncated: false },
   managedSites: { items: [], truncated: true },
   openShift: null,
 };
@@ -510,7 +510,8 @@ describe("getReactivationCheck", () => {
     expect(answer.work.assignments.items).toHaveLength(200);
     expect(answer.work.assignments.truncated).toBe(true);
     expect(answer.work.managedSites.truncated).toBe(true);
-    expect(Object.keys(answer.work.assignments.items[0])).toEqual(["assignmentId", "jobId", "jobName", "overrideRate"]);
+    expect(answer.work.assignments.items[0]).toEqual({ ...item(0) });
+    expect(answer.work.managedJobs.items).toEqual([{ jobId: "m1", name: "Managed", status: "pending_closure" }]);
     expect(answer.equipment.vans.items).toEqual([{ locationId: "v1", name: "Van 1" }]);
     expect(sent.filter((statement) => /^\s*(insert|update)\b/i.test(statement))).toEqual([]);
     expect(sent.length).toBeGreaterThan(0);

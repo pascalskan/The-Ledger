@@ -323,6 +323,71 @@ describe("setPasswordByLink", () => {
   });
 });
 
+describe("an invitation once the account is active", () => {
+  const written = async (user: Person) => ({
+    account: await account(user.userId),
+    audit: h.audit(user.companyId).length,
+    events: h.events(user.companyId).length,
+  });
+
+  it("answers as a bad link and writes nothing", async () => {
+    const user = await h.user(await h.company(), "worker");
+    const { token, hash } = newToken(user.companyId);
+    await h.inUnit(user.companyId, (uow) =>
+      h.deps().links.insertLinkToken(uow, { userId: user.userId, purpose: "invitation", tokenHash: hash, addressHash: sha256(user.email) }),
+    );
+    await session(user);
+    const before = await written(user);
+    expect(await refusal(set(token.reveal()))).toBe("INVALID_LINK");
+    expect(await written(user)).toEqual(before);
+    expect(await liveTokens(user.userId)).toHaveLength(1);
+  });
+
+  it("is still what brings a reactivated person back", async () => {
+    const user = await h.user(await h.company(), "worker");
+    await h.inUnit(user.companyId, async (uow) => {
+      const deps = h.deps();
+      await deps.users.deactivateUser(uow, user.userId, await deps.users.readNow(uow));
+      await deps.users.reactivateUser(uow, user.userId);
+    });
+    await deliver(user);
+    await expect(set(lastToken(user.email))).resolves.toEqual({ next: null });
+    expect(await account(user.userId)).toMatchObject({ status: "active" });
+  });
+
+  it("is what a resend delivered while the password was being set leaves behind", async () => {
+    const user = await invited(await h.company());
+    await deliver(user);
+    const first = lastToken(user.email);
+    await h.owner(
+      `INSERT INTO identity.sign_in_attempts (address_hash, purpose, failure_count, window_started_at)
+       VALUES ($1, 'sign_in', 1, now())`,
+      [sha256(user.email)],
+    );
+    const waiting = async () =>
+      (await h.owner("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"))
+        .length;
+    const { setting, delivering } = await h.withOwner(async (holder) => {
+      await holder("BEGIN");
+      // The password's unit stops here, its link already marked used and not yet committed.
+      await holder("SELECT 1 FROM identity.sign_in_attempts WHERE address_hash = $1 FOR UPDATE", [sha256(user.email)]);
+      const setting = set(first);
+      await expect.poll(waiting).toBe(1);
+      // Reads `invited`, then waits for the used link's row before writing its own.
+      const delivering = deliver(user);
+      await expect.poll(waiting).toBe(2);
+      await holder("COMMIT");
+      return { setting, delivering };
+    });
+    await setting;
+    await delivering;
+    expect(await liveTokens(user.userId)).toEqual([{ purpose: "invitation", live: true, used: false }]);
+    const before = await written(user);
+    expect(await refusal(set(lastToken(user.email), "a third long password"))).toBe("INVALID_LINK");
+    expect(await written(user)).toEqual(before);
+  });
+});
+
 describe("the challenges open when a password is set (§4.12)", () => {
   it("are ended, not only left to fail on the new password", async () => {
     const user = await h.user(await h.company(), "worker");
