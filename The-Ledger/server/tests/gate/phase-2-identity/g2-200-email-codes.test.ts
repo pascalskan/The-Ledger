@@ -11,15 +11,15 @@ import {
   BLOCKED_EMAIL_CODE, client, EMAIL_CODE_WRONG, expectError, gateApp, sessionOf, start, type Gate,
 } from '../../support/phase2/http.ts';
 import { identityApp, identityWorker } from '../../support/phase2/identity-app.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
 import {
   auditOf, ceoActor, challengesOf, copyChallengeBox, emailRecords, entriesOf, eventsOf, eventsOfType, holdThenCommit, liveSessions, LOCK_USER,
   newUser, seedChallenge, seedLinkToken, sessionsOf, setEmailRecords, writesNothing,
 } from '../../support/phase2/seed.ts';
+import { identityArgs, ok } from '../../support/phase2/identity-script.ts';
 import { ageEmailCodeSend, attemptRow, setAttemptRow } from '../../support/phase2/state.ts';
 import { FIXTURE_PASSWORD, signInAs, type SeededUser } from '../../support/users.ts';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('e-mailed codes', () => {
+describe('e-mailed codes', () => {
   let h: Harness;
   let gate: Gate;
 
@@ -133,6 +133,9 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('e-mailed codes', () => {
       expect(await entriesOf(h, user.companyId, 'two_factor_reset')).toHaveLength(1);
       gate.clock.advanceSteps();
     }],
+    ["the operator's clear-block", async (user: SeededUser) => {
+      await ok(identityArgs('clear-block', { company: user.companyId, user: user.userId }));
+    }],
   ])('G2-203: with 30 failures in 30 days, %s lets the worker in', async (_name, remedy) => {
     const user = await worker();
     await setEmailRecords(h, user.userId, { failures: month(30) });
@@ -140,8 +143,6 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('e-mailed codes', () => {
     await remedy(user);
     await gate.signIn(user);
   });
-
-  it.todo('G2-203 (waits for I10): clear-block lets the locked-out worker in');
 
   it('G2-203: twenty wrong codes at once add at most five', async () => {
     const user = await worker();
@@ -486,7 +487,7 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('e-mailed codes', () => {
     expect((await challengesOf(h, user.userId)).every((c) => c.ended)).toBe(true);
   });
 
-  it.each(['a refused send', 'a sent resend'] as const)('G2-219: the client goes during %s: the unit after it still runs and logs no error', async (kind) => {
+  it.each(['a refused send', 'a sent resend'] as const)('G2-219: the client goes during %s: the unit after it still runs and logs no error of its own', async (kind) => {
     const built = await identityApp(h);
     let closed = 0;
     const wrapper = (req: Request, res: ExpressResponse) => {
@@ -510,7 +511,9 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('e-mailed codes', () => {
     await pollUntil(async () => (await challengesOf(h, user.userId)).some((c) => c.ended));
     if (old === undefined) await pollUntil(async () => (await emailRecords(h, user.userId)).sends === 0);
     else expectError(await submit(old.token, old.code), 'INVALID_CHALLENGE');
-    expect(h.logs.atLevel('ERROR')).toEqual([]);
+    // Only Phase 0's line for the refused send's own 503, which is written whether or not the client is still there.
+    const expected = old === undefined ? [['Request failed', 'EMAIL_UNAVAILABLE']] : [];
+    expect(h.logs.atLevel('ERROR').map((line) => [line.message, (line.err as { code?: string } | undefined)?.code])).toEqual(expected);
   });
 
   it.each([['suspended', 'TENANT_SUSPENDED'], ['terminated', 'TENANT_TERMINATED']] as const)(

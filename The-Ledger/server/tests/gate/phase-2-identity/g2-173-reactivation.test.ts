@@ -1,23 +1,25 @@
 /**
  * G2-173 to G2-178, G2-181, G2-188, G2-189, G2-195, G2-213: bringing back an archived person. Spec: 4.14, 5.7, 6, 7.1,
- * 8, D-23. G2-179 is a platform and module test; G2-180 needs the scripts (after I10).
+ * 8, D-23. G2-179 is a platform and module test.
  */
+import { addressLines, identity as runIdentity, identityArgs, ok, refused } from '../../support/phase2/identity-script.ts';
 import { randomUUID } from 'node:crypto';
 import type { Response, Test } from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import * as identity from '../../../modules/identity/index.ts';
 import { bind, type ModuleRegistration, type PortToken } from '../../../platform/testing/index.ts';
 import { createHarness, type Harness, type TestWorker } from '../../support/harness.ts';
+import { bounded } from '../../support/latch.ts';
 import { drainOutbox } from '../../support/outbox-helpers.ts';
 import { asRole } from '../../support/phase1/db-outcome.ts';
 import { seededRuns, waitForLockWaiters, holdRowLock } from '../../support/phase1/race.ts';
 import { expectError, gateApp, start, type Gate } from '../../support/phase2/http.ts';
 import { identityWorker } from '../../support/phase2/identity-app.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
 import {
   auditOf, authenticatorRow, entriesOf, eventsOf, eventsOfType, newUser, seedChallenge, seedLinkToken, seedRecoveryCodes,
   setFailures, writesNothing,
 } from '../../support/phase2/seed.ts';
+import { LOCK_GUARD } from '../../support/phase2/races.ts';
 import { setAttemptRow } from '../../support/phase2/state.ts';
 import { base32Decode } from '../../support/phase2/totp.ts';
 import { aCeo, again, deliver, userRow, type Ceo } from '../../support/phase2/users-api.ts';
@@ -26,7 +28,7 @@ import { FIXTURE_PASSWORD, signInAs, type SeededUser } from '../../support/users
 const P = FIXTURE_PASSWORD;
 const NEW_PASSWORD = 'a password chosen after the return';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('reactivation', () => {
+describe('reactivation', () => {
   let h: Harness;
   let gate: Gate;
   let worker: TestWorker;
@@ -115,6 +117,14 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('reactivation', () => {
     await check(await returned());
   });
 
+  it('G2-173: the old access token and refresh cookie stay refused once the person has set up again', async () => {
+    const r = await returned();
+    await setUpAgain(r.user);
+    // the account is active again: only the sessions' own end refuses these
+    expectError(await gate.me(r.session.accessToken), 'UNAUTHENTICATED');
+    expectError(await gate.refresh(r.session.refreshToken), 'UNAUTHENTICATED');
+  });
+
   it('G2-173: the new link sets a password and two-factor sign-in; activated_at stays and the entry is password_set', async () => {
     const r = await returned();
     const secret = await setUpAgain(r.user);
@@ -195,7 +205,6 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('reactivation', () => {
 
   // ---- 177: races -----------------------------------------------------------------------------------------------
 
-  const LOCK_GUARD = 'SELECT 1 FROM identity.company_guards WHERE company_id = $1 FOR NO KEY UPDATE';
   const reactivation = (actor: Ceo, user: SeededUser): Test => post(actor, `/users/${user.userId}/reactivate`, { role: 'pm', ...again(gate) });
 
   it.each(['the first first', 'the second first'])('G2-177: two reactivations, %s, held: one 200 and one NOT_ARCHIVED', async (order) => {
@@ -220,27 +229,98 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('reactivation', () => {
     gate.clock.advanceSteps();
   });
 
-  // The other side answers in places without a lock (an archived target needs no write), so no order can be held.
-  const AGAINST: Array<[string, (actor: Ceo, user: SeededUser) => Test, number[]]> = [
-    ['an archive', (actor, user) => post(actor, `/users/${user.userId}/deactivate`), [200]],
-    ['a change of role', (actor, user) => post(actor, `/users/${user.userId}/role`, { role: 'worker', ...again(gate) }), [200, 409]],
-    ['a sign-in', (_actor, user) => gate.login(user.email), [401]],
+  // Against an archived target the other side answers from a read that takes no lock (nothing to write), so it cannot
+  // queue behind the reactivation. It is run while the reactivation is held, and again after it has committed.
+  interface Other {
+    send(actor: Ceo, user: SeededUser): Test;
+    /** Its answer to the archived account, and to the reactivated one; and what the second leaves. */
+    early: number;
+    late: number;
+    leaves: { status: string; role: string };
+  }
+  const AGAINST: Array<[string, Other]> = [
+    ['an archive', { send: (actor, user) => post(actor, `/users/${user.userId}/deactivate`), early: 200, late: 200, leaves: { status: 'deactivated', role: 'pm' } }],
+    ['a change of role', {
+      send: (actor, user) => post(actor, `/users/${user.userId}/role`, { role: 'worker', ...again(gate) }), early: 409, late: 200,
+      leaves: { status: 'invited', role: 'worker' },
+    }],
+    ['a sign-in', { send: (_actor, user) => gate.login(user.email), early: 401, late: 401, leaves: { status: 'invited', role: 'pm' } }],
   ];
+  const stateOf = async (userId: string) => {
+    const { status, role } = await userRow(h, userId);
+    return { status, role };
+  };
 
-  it.each(AGAINST)('G2-177: a reactivation against %s, 20 seeded interleavings: one outcome each, no deadlock', async (_name, other, allowed) => {
+  it.each(AGAINST)('G2-177: %s while the reactivation is held answers for the archived account and changes nothing', async (_name, other) => {
+    const one = await aCeo(h);
+    const two = await aCeo(h, one.companyId);
+    const user = await colleague(one, 'pm');
+    const lock = await holdRowLock(h, LOCK_GUARD, [one.companyId]);
+    let back: ReturnType<typeof start>;
+    let rest: Response;
+    try {
+      back = start(reactivation(one, user));
+      await waitForLockWaiters(h, 1);
+      rest = await start(other.send(two, user));
+    } finally {
+      await lock.release();
+    }
+    expect([(await back).status, rest.status]).toEqual([200, other.early]);
+    expect(await stateOf(user.userId)).toEqual({ status: 'invited', role: 'pm' });
+    gate.clock.advanceSteps();
+  });
+
+  it.each(AGAINST)('G2-177: %s after the reactivation has committed acts on the invited account', async (_name, other) => {
+    const one = await aCeo(h);
+    const two = await aCeo(h, one.companyId);
+    const user = await colleague(one, 'pm');
+    expect((await reactivation(one, user)).status).toBe(200);
+    expect((await other.send(two, user)).status).toBe(other.late);
+    expect(await stateOf(user.userId)).toEqual(other.leaves);
+    gate.clock.advanceSteps();
+  });
+
+  it('G2-177: a sign-in that read the archived account, the reactivation committing before it answers: 401 and no challenge', async () => {
+    const actor = await aCeo(h);
+    const user = await colleague(actor, 'pm');
+    const latch = gate.engine.hold();
+    const signIn = start(gate.login(user.email));
+    try {
+      await bounded(latch.reached);
+      gate.engine.clear(); // later jobs pass; the sign-in stays held
+      expect((await reactivation(actor, user)).status).toBe(200);
+    } finally {
+      latch.release();
+    }
+    expectError(await signIn, 'INVALID_CREDENTIALS');
+    expect((await h.ownerQuery('SELECT 1 FROM identity.sign_in_challenges WHERE user_id = $1', [user.userId])).rowCount).toBe(0);
+    expect(await stateOf(user.userId)).toEqual({ status: 'invited', role: 'pm' });
+    gate.clock.advanceSteps();
+  });
+
+  it.each(AGAINST)('G2-177: a reactivation against %s, 20 seeded interleavings: one outcome each, no deadlock', async (name, other) => {
     await seededRuns('G2-177', 20, async (prng) => {
       const one = await aCeo(h);
       const two = await aCeo(h, one.companyId);
       const user = await colleague(one, 'pm');
       const swapped = prng.next() < 0.5;
-      const sends = [() => reactivation(one, user), () => other(two, user)];
+      const sends = [() => reactivation(one, user), () => other.send(two, user)];
       if (swapped) sends.reverse();
       const answers = await Promise.all(sends.map((send) => start(send())));
       const [back, rest] = swapped ? [answers[1]!, answers[0]!] : [answers[0]!, answers[1]!];
       expect(back.status).toBe(200);
-      expect(allowed).toContain(rest.status);
-      const row = await userRow(h, user.userId);
-      expect(['invited', 'deactivated']).toContain(row.status);
+      expect([other.early, other.late]).toContain(rest.status);
+      const state = await stateOf(user.userId);
+      const done = (await auditOf(h, one.companyId)).map((e) => e.entry_type);
+      if (name === 'an archive') {
+        // both answers are 200: the entries say whether the archive found the account archived or invited
+        expect(state).toEqual({ status: done.includes('user_deactivated') ? 'deactivated' : 'invited', role: 'pm' });
+        if (done.includes('user_deactivated')) expect(done.indexOf('user_reactivated')).toBeLessThan(done.indexOf('user_deactivated'));
+      } else if (name === 'a change of role') {
+        expect(state).toEqual({ status: 'invited', role: rest.status === 200 ? 'worker' : 'pm' });
+      } else {
+        expect(state).toEqual(other.leaves);
+      }
       gate.clock.advanceSteps();
     });
   }, 120_000);
@@ -267,8 +347,8 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('reactivation', () => {
     const list = <T>(items: T[]) => ({ items, truncated: false });
     const work = {
       profile: { type: 'worker', classification: 'Gate class', baseRate: RATE },
-      assignments: list([{ assignmentId: randomUUID(), jobId: randomUUID(), jobName: 'Gate job', overrideRate: RATE }]),
-      managedJobs: list([]),
+      assignments: list([{ assignmentId: randomUUID(), jobId: randomUUID(), jobName: 'Gate job', jobStatus: 'Gate finished', overrideRate: RATE }]),
+      managedJobs: list([{ jobId: randomUUID(), name: 'Gate managed job', status: 'Gate on hold' }]),
       managedSites: list([]),
       openShift: null,
     };
@@ -359,18 +439,22 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('reactivation', () => {
     expect((await post(actor, `/users/${id}/deactivate`)).status).toBe(200);
     expect((await reactivate(actor, id, 'worker')).status).toBe(200);
 
-    const metadata = async (type: string) => (await entriesOf(h, actor.companyId, type)).map((e) => Object.keys(e.metadata).sort());
+    // `requestId` is the writer's own (Phase 0), on every entry made for a request: not one of the row's keys.
+    const keysOf = (of: object) => Object.keys(of).filter((key) => key !== 'requestId').sort();
+    const metadata = async (type: string) => (await entriesOf(h, actor.companyId, type)).map((e) => keysOf(e.metadata as object));
     expect(await metadata('two_factor_enabled')).toEqual([[]]);
     expect(await metadata('recovery_codes_regenerated')).toEqual([[]]);
     expect(await metadata('recovery_code_used')).toEqual([['remaining']]);
-    expect((await entriesOf(h, actor.companyId, 'recovery_code_used'))[0]!.metadata).toEqual({ remaining: 9 });
+    expect((await entriesOf(h, actor.companyId, 'recovery_code_used'))[0]!.metadata).toMatchObject({ remaining: 9 });
     expect(await metadata('two_factor_replaced')).toEqual([['method', 'revokedSessions']]);
     expect(await metadata('two_factor_locked')).toEqual([['window']]);
     expect(await metadata('two_factor_reset')).toEqual([['revokedSessions']]);
     expect((await entriesOf(h, actor.companyId, 'user_reactivated'))[0]).toMatchObject({
       actor_id: actor.user.userId, source_object_id: id,
-      previous_value: { role: 'pm', status: 'deactivated' }, new_value: { role: 'worker', status: 'invited' }, metadata: { addressChanged: false },
+      previous_value: { role: 'pm', status: 'deactivated' }, new_value: { role: 'worker', status: 'invited' },
     });
+    expect(await metadata('user_reactivated')).toEqual([['addressChanged']]);
+    expect((await entriesOf(h, actor.companyId, 'user_reactivated'))[0]!.metadata).toMatchObject({ addressChanged: false });
 
     const changes = await eventsOfType(h, actor.companyId, 'TwoFactorChanged');
     expect(changes.every((e) => Object.keys(e.payload).sort().join() === 'change,userId')).toBe(true);
@@ -410,8 +494,35 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('reactivation', () => {
     for (const value of [user.email, email]) expect(written.includes(value)).toBe(false);
   });
 
-  it.todo('G2-195: `correct-address` adds one row with no actor (script, after I10)');
-  it.todo('G2-180: an archived address at `create-recovery-ceo` and `correct-address` is ADDRESS_ARCHIVED (scripts, after I10)');
+  const resetAllAttempts = async (email: string) => {
+    await h.ownerQuery('DELETE FROM identity.sign_in_attempts WHERE address_hash = sha256(convert_to($1, \'UTF8\'))', [email]);
+  };
+
+  it('G2-195: correct-address adds one row with no actor, and the same address in another case adds none', async () => {
+    const actor = await aCeo(h);
+    const user = await newUser(h, 'pm', { companyId: actor.companyId, status: 'invited' });
+    const next = address();
+    const correct = (email: string) =>
+      ok(identityArgs('correct-address', { company: actor.companyId, user: user.userId, reason: 'ticket' }), addressLines(email));
+    await correct(next);
+    const history = async () => (await get(actor, `/users/${user.userId}`)).body.data.addressHistory;
+    expect(await history()).toEqual([{ previousEmail: user.email, newEmail: next, changedBy: null, changedAt: expect.any(String) }]);
+    await resetAllAttempts(next);
+    await correct(next.toUpperCase());
+    expect(await history()).toHaveLength(1);
+  });
+
+  it('G2-180: an archived address at create-recovery-ceo and correct-address is ADDRESS_ARCHIVED, and nothing is written', async () => {
+    const actor = await aCeo(h);
+    const gone = await newUser(h, 'pm', { companyId: actor.companyId, status: 'deactivated' });
+    const invited = await newUser(h, 'pm', { companyId: actor.companyId, status: 'invited' });
+    await writesNothing(h, [actor.companyId], async () => {
+      refused(await runIdentity(identityArgs('create-recovery-ceo', { company: actor.companyId, reason: 'ticket' }), ['Gate Recovery', gone.email, gone.email]), 'ADDRESS_ARCHIVED');
+      refused(await runIdentity(identityArgs('correct-address', { company: actor.companyId, user: invited.userId, reason: 'ticket' }), addressLines(gone.email)), 'ADDRESS_ARCHIVED');
+    });
+    // twin: another address
+    await ok(identityArgs('correct-address', { company: actor.companyId, user: invited.userId, reason: 'ticket' }), addressLines(address()));
+  });
 
   // ---- 213: D-23 ------------------------------------------------------------------------------------------------
 

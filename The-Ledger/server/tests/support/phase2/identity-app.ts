@@ -12,11 +12,8 @@ import { gateClock, type GateClock } from './clock.ts';
 import { recordingEmail, type RecordingEmail } from './email.ts';
 import { passwordEngine, type GatePasswordEngine } from './password-engine.ts';
 
-// `createIdentityModule` takes `clock` from commit I4a; until then the argument is ignored.
-const create = createIdentityModule as (options?: { clock?: () => Date }) => ModuleRegistration;
-
 export const identityModules = (clock?: GateClock): ModuleRegistration[] => [
-  create(clock === undefined ? {} : { clock: clock.now }),
+  createIdentityModule(clock === undefined ? {} : { clock: clock.now }),
   tenantModule,
 ];
 

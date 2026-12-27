@@ -53,7 +53,8 @@ describe('G1-18 there is no HTTP surface for the lifecycle', () => {
     expect(tenantModule.publicRoutes ?? []).toEqual([]);
     expect(tenantModule.portalRouters ?? {}).toEqual({});
     expect(tenantModule.subscribers).toBeUndefined();
-    const router = tenantModule.apiRouters!['/tenant']!({} as ModuleDeps) as unknown as { stack: Array<{ route?: { path: string; methods: Record<string, boolean> } }> };
+    // The factory fetches the authority port; no route is called here.
+    const router = tenantModule.apiRouters!['/tenant']!({ ports: { get: () => ({}) } } as unknown as ModuleDeps) as unknown as { stack: Array<{ route?: { path: string; methods: Record<string, boolean> } }> };
     const routes = router.stack.flatMap((layer) => (layer.route ? Object.keys(layer.route.methods).map((m) => `${m.toUpperCase()} ${layer.route!.path}`) : []));
     expect(routes.sort()).toEqual(['GET /configuration', 'PATCH /configuration']);
     // A mounted sub-router would hide routes from the list above.

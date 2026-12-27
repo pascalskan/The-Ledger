@@ -2,21 +2,23 @@
  * G2-67, G2-95 to G2-97, G2-134: sessions after a suspension or termination, through the real worker. Spec: 4.6, 5.4,
  * 5.7 (UC2-20), 7, 8.
  */
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { tenantModule } from '../../../modules/tenant/index.ts';
 import { createHarness, type Harness, type TestWorker } from '../../support/harness.ts';
 import { pollUntil } from '../../support/latch.ts';
-import { drainOutbox } from '../../support/outbox-helpers.ts';
+import { drainOutbox, runUntilIdle } from '../../support/outbox-helpers.ts';
 import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { lifecycle } from '../../support/phase1/tenant-script.ts';
 import { expectError, gateApp, refreshCookie, start, type Gate } from '../../support/phase2/http.ts';
 import { identityWorker } from '../../support/phase2/identity-app.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
+import { LOCK_SESSION } from '../../support/phase2/races.ts';
 import { entriesOf, eventsOfType, liveSessions, newUser, sessionsOf } from '../../support/phase2/seed.ts';
-import { deliver } from '../../support/phase2/users-api.ts';
+import { aCeo, deliver } from '../../support/phase2/users-api.ts';
 import { apiEnv } from '../../support/test-env.ts';
 import { signInAs } from '../../support/users.ts';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('tenant events', () => {
+describe('tenant events', () => {
   let h: Harness;
   let gate: Gate;
   let worker: TestWorker;
@@ -71,9 +73,12 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('tenant events', () => {
     await lifecycle('suspend', empty.companyId);
     await deliver(h, worker, mine.companyId);
     await deliver(h, worker, empty.companyId);
-    const read = async () => [await entriesOf(h, mine.companyId, 'tenant_sessions_revoked'), await entriesOf(h, empty.companyId, 'tenant_sessions_revoked')];
+    const read = async () => [
+      await entriesOf(h, mine.companyId, 'tenant_sessions_revoked'), await entriesOf(h, empty.companyId, 'tenant_sessions_revoked'),
+      await eventsOfType(h, mine.companyId, 'SessionRevoked'), await eventsOfType(h, empty.companyId, 'SessionRevoked'),
+    ];
     const before = await read();
-    expect([before[0]!.length, before[1]!.length]).toEqual([1, 0]);
+    expect(before.map((rows) => rows.length)).toEqual([1, 0, 1, 0]);
 
     await h.ownerQuery(
       `UPDATE intelligence.event_outbox SET status = 'pending', delivered_at = NULL, delivered_subscribers = '{}', next_attempt_at = now()
@@ -95,6 +100,30 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('tenant events', () => {
     expect((await sessionsOf(h, user.userId)).find((s) => s.session_id === older.sessionId)!.revoke_reason).toBe('tenant_suspended');
   });
 
+  // Not a row of 9: a worker of an earlier build, with the tenant module only, on a database Identity has written to.
+  it('a worker with only the tenant module delivers Identity\'s events and logs no error', async () => {
+    const actor = await aCeo(h);
+    const email = `only.tenant.${randomUUID()}@gate.example.invalid`;
+    expect((await gate.post('/users', { displayName: 'Gate Only Tenant', email, role: 'worker' }, { token: actor.token })).status).toBe(201);
+    const identityEvents = async () =>
+      (await h.ownerQuery<{ event_id: string; status: string; last_error: string | null }>(
+        `SELECT event_id, status, last_error FROM intelligence.event_outbox WHERE company_id = $1 AND source_module = 'identity'`,
+        [actor.companyId],
+      )).rows;
+    const before = await identityEvents();
+    expect(before.length).toBeGreaterThanOrEqual(2);
+    h.logs.clear();
+    const only = await h.createTestWorker({ modules: [tenantModule] });
+    try {
+      await runUntilIdle([only], h, before.map((e) => e.event_id));
+    } finally {
+      await only.stop();
+    }
+    const after = await identityEvents();
+    expect(after.map((e) => [e.status, e.last_error])).toEqual(before.map(() => ['delivered', null]));
+    expect(h.logs.atLevel('ERROR')).toEqual([]);
+  });
+
   it('G2-67: with the subscriber held, old access tokens are refused after the cache lifetime and old refresh tokens at once', async () => {
     const cached = await gateApp(h, { env: apiEnv({ TENANT_STATUS_CACHE_MS: '1000' }) });
     const user = await newUser(h, 'pm');
@@ -109,43 +138,40 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('tenant events', () => {
     expect((await cached.me(renewed.accessToken)).status).toBe(200);
   });
 
-  const LOCK_SESSION = 'SELECT 1 FROM identity.sessions WHERE session_id = $1 FOR NO KEY UPDATE';
-
   it.each(['the subscriber first', 'the refresh first'])('G2-134: refresh and the tenant subscriber, %s: no token is usable afterwards', async (order) => {
     const user = await newUser(h, 'pm');
     const session = await signInAs(h, user);
-    await lifecycle('suspend', user.companyId);
+    // In the second order the refresh is sent while the company is active and is suspended while it waits on its session:
+    // it reads the tenant only after its locks, so it must see the suspension.
+    if (order === 'the subscriber first') await lifecycle('suspend', user.companyId);
     const lock = await holdRowLock(h, LOCK_SESSION, [session.sessionId]);
-    const sent: Array<Promise<unknown>> = [];
+    let run: Promise<unknown> | undefined;
     let refreshed: ReturnType<typeof start> | undefined;
     try {
-      const subscribe = () => sent.push(worker.worker.runOnce());
-      const refresh = () => {
-        refreshed = start(gate.refresh(session.refreshToken));
-        sent.push(refreshed);
-      };
       if (order === 'the subscriber first') {
-        subscribe();
+        run = worker.worker.runOnce();
         await waitForLockWaiters(h, 1);
-        refresh();
+        refreshed = start(gate.refresh(session.refreshToken));
+        await waitForLockWaiters(h, 2);
       } else {
-        refresh();
-        // a suspended tenant may be refused before the session is touched, and then only the subscriber queues
-        const queued = waitForLockWaiters(h, 1).then(() => 2, () => 1);
-        const waiters = await Promise.race([queued, refreshed!.then(() => 1)]);
-        subscribe();
-        await waitForLockWaiters(h, waiters);
+        refreshed = start(gate.refresh(session.refreshToken));
+        await waitForLockWaiters(h, 1);
+        await lifecycle('suspend', user.companyId);
+        run = worker.worker.runOnce();
+        await waitForLockWaiters(h, 2);
       }
     } finally {
       await lock.release();
     }
-    await Promise.all(sent);
+    const answer = await refreshed!;
+    await run;
     await deliver(h, worker, user.companyId);
 
-    const answer = await refreshed!;
-    const tokens = [session.refreshToken, refreshCookie(answer)?.value].filter((t): t is string => t !== undefined && t !== '');
+    // the company was suspended before the refresh read it under its lock: nothing was rotated
+    expect([401, 403]).toContain(answer.status);
+    expect(refreshCookie(answer)?.value || undefined).toBeUndefined();
     expect(await liveSessions(h, user.userId)).toEqual([]);
     await lifecycle('reactivate', user.companyId);
-    for (const token of tokens) expect((await gate.refresh(token)).status).not.toBe(200);
+    expect((await gate.refresh(session.refreshToken)).status).not.toBe(200);
   });
 });

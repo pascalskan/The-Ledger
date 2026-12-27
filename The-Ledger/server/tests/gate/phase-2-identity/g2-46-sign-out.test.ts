@@ -4,11 +4,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { nowSeconds, platformToken, TEST_APP_ORIGIN } from '../../support/keys.ts';
 import { AUTH, COOKIE, expectCleared, expectError, gateApp, sessionOf, type Gate, type Sent } from '../../support/phase2/http.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
 import { entriesOf, eventsOfType, newUser, rotatedAgo, secretToken, seedChallenge, seedLinkToken, sessionsOf, writesNothing } from '../../support/phase2/seed.ts';
 import { FIXTURE_PASSWORD, signInAs } from '../../support/users.ts';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('sign-out, Origin and bodies', () => {
+describe('sign-out, Origin and bodies', () => {
   let h: Harness;
   let gate: Gate;
 

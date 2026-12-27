@@ -126,3 +126,23 @@ export function startCli(options: SpawnCliOptions): RunningCli {
 }
 
 export const spawnCli = (options: SpawnCliOptions): Promise<SpawnCliResult> => startCli(options).done;
+
+/**
+ * Kills a child started by `startCli` as soon as its standard output holds `text`. `true` if it did; `false` if the
+ * child ended by itself, or was killed by its time limit, without saying it.
+ */
+export function killWhenPrinted(running: RunningCli, text: string): Promise<boolean> {
+  const child = [...live.keys()].find((c) => c.pid === running.pid);
+  if (child === undefined) return Promise.resolve(false);
+  return new Promise((done) => {
+    let seen = '';
+    child.stdout!.on('data', (chunk: string) => {
+      seen += chunk;
+      if (seen.includes(text)) {
+        done(true);
+        child.kill('SIGKILL');
+      }
+    });
+    child.on('close', () => done(false));
+  });
+}

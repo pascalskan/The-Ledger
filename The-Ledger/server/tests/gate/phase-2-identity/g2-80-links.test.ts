@@ -1,31 +1,31 @@
 /**
  * G2-80 to G2-94, G2-98, G2-199: asking for a link, sending it through the real worker, and using it. Spec: 4.7, 5.6,
- * 6.3, 7.1, 7.2, 8. The address correction of G2-86 is a script command and waits for I10.
+ * 6.3, 7.1, 7.2, 8.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import type { Response } from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createHarness, type Harness, type TestWorker } from '../../support/harness.ts';
 import { TEST_APP_ORIGIN } from '../../support/keys.ts';
-import { bounded } from '../../support/latch.ts';
+import { bounded, pollUntil } from '../../support/latch.ts';
 import { drainOutbox, waitUntilDue } from '../../support/outbox-helpers.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { lifecycle } from '../../support/phase1/tenant-script.ts';
 import type { RecordingEmail } from '../../support/phase2/email.ts';
 import { expectError, gateApp, refreshCookie, start, type Gate } from '../../support/phase2/http.ts';
 import { identityModules, identityWorker } from '../../support/phase2/identity-app.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
 import {
   authenticatorRow, entriesOf, eventsOfType, liveSessions, newUser, seedLinkToken, sessionsOf, writesNothing,
 } from '../../support/phase2/seed.ts';
 import { attemptRow, setAttemptRow } from '../../support/phase2/state.ts';
+import { addressLines, identityArgs, ok } from '../../support/phase2/identity-script.ts';
 import { aCeo, again, deliver, resetBlockSeconds, tokensOf, userRow, type Ceo } from '../../support/phase2/users-api.ts';
 import { signInAs, type SeededUser } from '../../support/users.ts';
 
 const ACCEPTED = { message: 'If the address has an account, a link will be sent.' };
 const NEW_PASSWORD = 'a password chosen by the link';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('links', () => {
+describe('links', () => {
   let h: Harness;
   let gate: Gate;
   let worker: TestWorker;
@@ -208,9 +208,13 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('links', () => {
   const whileSending = async (user: SeededUser, during: () => Promise<void>): Promise<void> => {
     const latch = gate.email.hold();
     const run = worker.worker.runOnce();
+    let sendOver = false;
+    void run.then(() => (sendOver = true), () => (sendOver = true));
     try {
       await bounded(latch.reached);
       await during();
+      // What `during` did was answered with the send still held, so none of it waited for the send.
+      expect(sendOver).toBe(false);
     } finally {
       latch.release();
       await run;
@@ -218,22 +222,15 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('links', () => {
     await deliver(h, worker, user.companyId);
   };
 
-  const quickly = async (send: () => PromiseLike<Response>): Promise<Response> => {
-    const from = performance.now();
-    const res = await send();
-    expect(performance.now() - from).toBeLessThan(1000);
-    return res;
-  };
-
-  it('G2-86, G2-87: while a send is held, a reset by the earlier link, a role change and an archive each answer at once', async () => {
+  it('G2-86, G2-87: while a send is held, a reset by the earlier link, a role change and an archive are each answered', async () => {
     const actor = await aCeo(h);
     const user = await newUser(h, 'pm', { companyId: actor.companyId });
     const earlier = await seedLinkToken(h, user, { purpose: 'reset' });
     await reset(user.email);
     await whileSending(user, async () => {
-      expect((await quickly(() => setPassword(earlier))).status).toBeLessThan(300);
-      expect((await quickly(() => post(actor, `/users/${user.userId}/role`, { role: 'worker', ...again(gate) }))).status).toBe(200);
-      expect((await quickly(() => post(actor, `/users/${user.userId}/deactivate`))).status).toBe(200);
+      expect((await setPassword(earlier)).status).toBeLessThan(300);
+      expect((await post(actor, `/users/${user.userId}/role`, { role: 'worker', ...again(gate) })).status).toBe(200);
+      expect((await post(actor, `/users/${user.userId}/deactivate`)).status).toBe(200);
     });
     gate.clock.advanceSteps();
     expect(messagesTo(gate.email, user.email)).toHaveLength(1);
@@ -260,7 +257,15 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('links', () => {
     expect((await tokensOf(h, user.userId)).map((t) => t.used)).toEqual([true]);
   });
 
-  it.todo('G2-86: an address correction answers within 1 second while a send is held (script, after I10)');
+  it('G2-86: an address correction is answered while a send is held', async () => {
+    const user = await newUser(h, 'pm', { status: 'invited' });
+    const next = `corrected.${randomUUID()}@gate.example.invalid`;
+    await reset(user.email);
+    await whileSending(user, async () => {
+      await ok(identityArgs('correct-address', { company: user.companyId, user: user.userId, reason: 'ticket' }), addressLines(next));
+    });
+    expect((await userRow(h, user.userId)).email).toBe(next);
+  });
 
   it.each([['ceo', 200], ['pm', 200], ['worker', 204]] as const)('G2-88: an invitation activates a %s and signs nobody in', async (role, status) => {
     const user = await newUser(h, role, { status: 'invited' });
@@ -334,7 +339,16 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('links', () => {
   it('G2-90: two uses of one link at once: one 204 and one INVALID_LINK', async () => {
     const user = await newUser(h, 'worker');
     const token = await seedLinkToken(h, user, { purpose: 'reset' });
-    const answers = await Promise.all([start(setPassword(token)), start(setPassword(token))]);
+    // Both are held at the hashing, so both have found the link unused before either writes.
+    const latch = gate.engine.hold();
+    const sent = [start(setPassword(token)), start(setPassword(token))];
+    try {
+      await pollUntil(async () => latch.waiterCount === 2, { label: 'both uses at the password engine' });
+    } finally {
+      latch.release();
+    }
+    const answers = await Promise.all(sent);
+    gate.engine.clear();
     expect(answers.map((r) => r.status).sort()).toEqual([204, 400]);
     expectError(answers.find((r) => r.status === 400)!, 'INVALID_LINK');
   });

@@ -10,13 +10,13 @@ import { bounded, pollUntil } from '../../support/latch.ts';
 import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { BLOCKED_SIGN_IN, client, expectError, gateApp, start, type Gate } from '../../support/phase2/http.ts';
 import { identityApp } from '../../support/phase2/identity-app.ts';
+import { identityArgs, ok } from '../../support/phase2/identity-script.ts';
 import { passwordEngine } from '../../support/phase2/password-engine.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
 import { LOCK_USER, newUser } from '../../support/phase2/seed.ts';
 import { addressHash, attemptRow, setAttemptRow } from '../../support/phase2/state.ts';
 import { signInAs } from '../../support/users.ts';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('the throttle and the queue', () => {
+describe('the throttle and the queue', () => {
   let h: Harness;
   let gate: Gate;
 
@@ -122,7 +122,26 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('the throttle and the queue', () => {
     expect(await attemptRow(h, ceo.email)).toMatchObject({ failure_count: left, blocked_until: null });
   });
 
-  it.todo('G2-30 (waits for I10): a sign-in held on the hasher while clear-block runs leaves the count at zero');
+  it('G2-30: a sign-in held on the hasher while clear-block runs leaves the count at zero', async () => {
+    const ceo = await newUser(h, 'ceo');
+    const engine = passwordEngine();
+    const app = await gateApp(h, { engine });
+    await app.challenge(await newUser(h, 'ceo'));
+    engine.clear();
+    const latch = engine.hold();
+    let answer: Promise<Response>;
+    try {
+      answer = start(app.login(ceo.email));
+      await pollUntil(async () => engine.compared.length === 1, { timeoutMs: 5000, intervalMs: 20 });
+      expect((await attemptRow(h, ceo.email))!.failure_count).toBe(1); // counted before the comparison
+      await ok(identityArgs('clear-block', { company: ceo.companyId, user: ceo.userId }));
+      expect((await attemptRow(h, ceo.email))!.failure_count).toBe(0);
+    } finally {
+      latch.release();
+    }
+    expect((await answer).body.data.next).toBe('code');
+    expect(await attemptRow(h, ceo.email)).toMatchObject({ failure_count: 0, blocked_until: null });
+  });
 
   /** An app whose queue has one thread and 40 places, with every place taken; `refused` is the one that did not fit. */
   async function full() {
@@ -141,12 +160,13 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('the throttle and the queue', () => {
   it('G2-32: while the queue is full, health and a signed-in GET answer, and a sign-in is refused and not counted', async () => {
     const pm = await newUser(h, 'pm');
     const session = await signInAs(h, pm);
+    // The line is written at most once a minute, and `full()` already causes a refusal: counted over the whole row.
+    h.logs.clear();
     const { app, latch, requests } = await full();
     try {
       await expect(bounded(start(app.me(session.accessToken)), 1000, 'GET /me')).resolves.toMatchObject({ status: 200 });
       const health = await bounded(start((await import('supertest')).default(app.app).get('/health')), 1000, 'GET /health');
       expect(health.status).toBe(200);
-      h.logs.clear();
       const res = await app.login(pm.email);
       expectError(res, 'SERVICE_BUSY');
       expect(res.headers['retry-after']).toBe('5');
@@ -161,11 +181,25 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('the throttle and the queue', () => {
   }, 60_000);
 
   it('G2-33: one more than the queue holds is refused at once', async () => {
+    const began = Date.now();
     const { latch, requests, refused } = await full();
-    expectError(refused.res, 'SERVICE_BUSY');
-    latch.release();
+    const statuses: number[] = [];
+    for (const request of requests) void request.then((res) => statuses.push(res.status), () => undefined);
+    try {
+      expectError(refused.res, 'SERVICE_BUSY');
+      // at once: before any waiter can have reached the queue's 10 s
+      expect(Date.now() - began).toBeLessThan(9000);
+      // one place too many and no more: nothing else is answered while the turn is held
+      const then = Date.now();
+      await pollUntil(async () => Date.now() - then >= 500, { timeoutMs: 5000, intervalMs: 50 });
+      expect(statuses).toEqual([503]);
+    } finally {
+      latch.release();
+    }
+    // The waiters take their turns one at a time, database work and all: on a slow machine the last of them reaches
+    // the 10 s wait and is refused too (the row below), so no count of 503 is asked for here.
     const answers = await bounded(Promise.all(requests), 20_000);
-    expect(answers.filter((r) => r.status === 503)).toHaveLength(1);
+    expect(answers.filter((r) => r.status !== 401 && r.status !== 503)).toEqual([]);
   }, 60_000);
 
   it('G2-33: one that waits over 10 seconds is refused and not counted', async () => {

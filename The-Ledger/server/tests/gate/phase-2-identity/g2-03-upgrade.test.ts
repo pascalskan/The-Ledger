@@ -7,8 +7,11 @@
  */
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
+import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
+import { platformToken } from '../../support/keys.ts';
+import { expectError, gateApp } from '../../support/phase2/http.ts';
 import { journal, migrationsUpTo, rebuild, upgrade } from '../../support/phase2/migrations.ts';
 
 let h: Harness;
@@ -58,8 +61,17 @@ const rowsOfPhase1 = async (): Promise<string[]> =>
     UNION ALL SELECT 'configuration ' || t::text FROM tenant.configurations t
     ORDER BY 1`)).rows.map((r) => r.row);
 
+/** The audit and outbox rows, whole. A later migration may add a column, so they are compared by those held before. */
+const platformRows = async (): Promise<Array<Record<string, unknown>>> =>
+  (await h.ownerQuery<{ row: Record<string, unknown> }>(`
+    SELECT to_jsonb(t) AS row FROM audit.audit_entries t
+    UNION ALL SELECT to_jsonb(t) FROM intelligence.event_outbox t
+    ORDER BY 1`)).rows.map((r) => r.row);
+
 describe('G2-03 migrations', () => {
   let fresh: string[];
+  /** The two companies of the Phase 1 database, for G2-112. */
+  const upgraded: string[] = [];
 
   // The run's global setup built this database from empty; no rebuild is needed to see it.
   it('G2-03: the migrations apply to an empty database', async () => {
@@ -84,21 +96,64 @@ describe('G2-03 migrations', () => {
     // As `provision` left them, written by SQL: a later build's script writes identity rows too.
     for (const name of ['Gate Upgrade One', 'Gate Upgrade Two']) {
       const id = randomUUID();
+      upgraded.push(id);
       await h.ownerQuery('INSERT INTO tenant.companies (company_id, name) VALUES ($1, $2)', [id, name]);
       await h.ownerQuery(`INSERT INTO tenant.subscriptions (company_id, plan_id) SELECT $1::uuid, plan_id FROM tenant.plans WHERE code = 'standard'`, [id]);
       await h.ownerQuery(`INSERT INTO tenant.configurations (company_id, legal_name, default_currency) VALUES ($1, $2, 'GBP')`, [id, name]);
+      await h.ownerQuery(
+        `INSERT INTO audit.audit_entries (company_id, entry_type, actor_role, source_object_type, source_object_id, new_value)
+         VALUES ($1, 'tenant_provisioned', 'system', 'Company', $1, '{"status": "active"}')`, [id]);
+      await h.ownerQuery(
+        `INSERT INTO intelligence.event_outbox (event_id, event_type, source_module, company_id, source_object_type, source_object_id, payload)
+         VALUES ($2, 'TenantProvisioned', 'tenant', $1, 'Company', $1, '{"planCode": "standard"}')`, [id, randomUUID()]);
     }
     const before = await rowsOfPhase1();
     expect(before).toHaveLength(6);
+    const written = await platformRows();
+    expect(written).toHaveLength(4);
 
     await upgrade(h);
     expect(await applied()).toBe(entries.length);
     expect(await rowsOfPhase1()).toEqual(before);
+    const kept = (await platformRows()).map((row, i) => Object.fromEntries(Object.keys(written[i] ?? {}).map((column) => [column, row[column]])));
+    expect(kept).toEqual(written);
     expect(await shape()).toEqual(fresh);
   }, 120_000);
-});
 
-describe('G2-112 and G2-154', () => {
-  it.todo('G2-112 (waits for I8, I9): after the upgrade and before create-first-ceo, the routes of 6.1 and UC-06 and UC-07 answer as 5.10 says');
-  it.todo('G2-154 (waits for T3): with the second-company setting a second company is made; without it, COMPANY_EXISTS');
+  // Runs on the database the row above left: upgraded, and `create-first-ceo` not run.
+  it('G2-112: before create-first-ceo every authenticated route is 401, sign-in is refused and a reset is accepted', async () => {
+    expect(upgraded).toHaveLength(2);
+    const gate = await gateApp(h);
+    const companyId = upgraded[0]!;
+    const who = { userId: randomUUID(), companyId, role: 'ceo' as const, email: 'nobody.g2.112@gate.example.invalid' };
+    const target = randomUUID();
+    const auth = (path: string) => `/api/v1/auth${path}`;
+    const routes: Array<['get' | 'post' | 'patch', string]> = [
+      ['get', auth('/me/two-factor')], ['post', auth('/me/two-factor/replace')], ['post', auth('/me/two-factor/replace/confirm')],
+      ['post', auth('/me/two-factor/recovery-codes')], ['get', auth('/me')], ['post', auth('/sessions/revoke-all')],
+      ['get', auth('/users')], ['post', auth('/users')], ['get', auth(`/users/${target}`)], ['post', auth(`/users/${target}/role`)],
+      ['post', auth(`/users/${target}/deactivate`)], ['get', auth(`/users/${target}/reactivation`)], ['post', auth(`/users/${target}/reactivate`)],
+      ['post', auth(`/users/${target}/two-factor/reset`)], ['post', auth(`/users/${target}/sessions/revoke`)], ['post', auth(`/users/${target}/invitation`)],
+      ['get', '/api/v1/tenant/configuration'], ['patch', '/api/v1/tenant/configuration'],
+    ];
+    const tokens: Array<[string, string | undefined]> = [
+      ['no token', undefined],
+      ['a token without sid', platformToken(who, { omit: ['sid'] })],
+      ['a hand-made sid', platformToken(who, { set: { sid: randomUUID() } })],
+    ];
+    expect(JSON.parse(Buffer.from(tokens[1]![1]!.split('.')[1]!, 'base64url').toString())).not.toHaveProperty('sid');
+    const problems: string[] = [];
+    for (const [kind, token] of tokens) {
+      for (const [method, path] of routes) {
+        const call = request(gate.app)[method](path);
+        if (token !== undefined) call.set('Authorization', `Bearer ${token}`);
+        const res = await (method === 'get' ? call : call.send({ contactPhone: '0117 000 0000' }));
+        if (res.status !== 401 || res.body?.error?.code !== 'UNAUTHENTICATED') problems.push(`${kind}: ${method} ${path} is ${res.status}`);
+      }
+    }
+    expect(problems).toEqual([]);
+    expectError(await gate.login(who.email), 'INVALID_CREDENTIALS');
+    expect((await gate.post('/password-reset', { email: who.email })).status).toBe(202);
+    expect((await h.ownerQuery('SELECT count(*)::int AS n FROM identity.users')).rows[0]).toEqual({ n: 0 });
+  }, 60_000);
 });

@@ -1,11 +1,14 @@
 /** G2-09, G2-10. Spec: docs/backend/phases/PHASE-2-identity.md 3.2 to 3.9. Each bad row has a good twin. */
 import { randomBytes, randomUUID } from 'node:crypto';
+import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { asOwner } from '../../support/phase1/db-outcome.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { bareUser, identityRows, type IdentityRows } from '../../support/phase2/rows.ts';
-import { FIXTURE_PASSWORD_HASH } from '../../support/users.ts';
+import { gateApp } from '../../support/phase2/http.ts';
+import { newUser } from '../../support/phase2/seed.ts';
+import { FIXTURE_PASSWORD_HASH, signInAs } from '../../support/users.ts';
 
 let h: Harness;
 let rows: IdentityRows;
@@ -270,5 +273,35 @@ describe('G2-10 a child row names no user of another company', () => {
 });
 
 describe('G2-12 custom roles change no answer', () => {
-  it.todo('G2-12 (waits for I8, I9): custom roles and permission keys inserted for a worker change no answer of any route');
+  it('G2-12: custom roles and permission keys inserted for a worker change no answer of any route', async () => {
+    const gate = await gateApp(h);
+    const worker = await newUser(h, 'worker');
+    const { accessToken } = await signInAs(h, worker);
+    const other = randomUUID();
+    const auth = (path: string) => `/api/v1/auth${path}`;
+    const routes: Array<['get' | 'post' | 'patch', string]> = [
+      ['get', auth('/me')], ['get', auth('/me/two-factor')], ['post', auth('/me/two-factor/replace')], ['post', auth('/me/two-factor/recovery-codes')],
+      ['get', auth('/users')], ['post', auth('/users')], ['get', auth(`/users/${other}`)], ['post', auth(`/users/${other}/role`)],
+      ['post', auth(`/users/${other}/deactivate`)], ['get', auth(`/users/${other}/reactivation`)], ['post', auth(`/users/${other}/reactivate`)],
+      ['post', auth(`/users/${other}/two-factor/reset`)], ['post', auth(`/users/${other}/sessions/revoke`)], ['post', auth(`/users/${other}/invitation`)],
+      ['get', '/api/v1/tenant/configuration'], ['patch', '/api/v1/tenant/configuration'],
+    ];
+    const answers = async () => {
+      const all: string[] = [];
+      for (const [method, path] of routes) {
+        const call = request(gate.app)[method](path).set('Authorization', `Bearer ${accessToken}`);
+        const res = await (method === 'get' ? call : call.send({}));
+        all.push(`${method} ${path} ${res.status} ${JSON.stringify(res.body, (key, value) => (key === 'requestId' ? undefined : value))}`);
+      }
+      return all;
+    };
+    const before = await answers();
+    const role = randomUUID();
+    await h.ownerQuery(
+      `INSERT INTO identity.custom_roles (custom_role_id, company_id, name, permission_keys)
+       VALUES ($1, $2, 'Gate everything', '{ceo,users_manage,users_view,configuration_update,configuration_view,sessions_revoke}')`,
+      [role, worker.companyId]);
+    await h.ownerQuery('INSERT INTO identity.user_custom_roles (company_id, user_id, custom_role_id) VALUES ($1, $2, $3)', [worker.companyId, worker.userId, role]);
+    expect(await answers()).toEqual(before);
+  });
 });

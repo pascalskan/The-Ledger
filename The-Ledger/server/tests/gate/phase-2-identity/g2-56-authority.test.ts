@@ -1,24 +1,28 @@
 /**
  * G2-56 to G2-58 and G2-61 to G2-65, G2-144: the password and code again, roles, and authority read from the database.
  * Spec: 4.5, 4.9, 4.12, 6.1, 6.3, 6.4; Phase 0 §4.11.5.
- * G2-68 and G2-148 are module tests (the identity and tenant engineers'), since a gate file cannot import a module's
- * internals.
+ * G2-148 is a module test (the tenant engineer's). G2-68 cannot import a module's internals either: it hands the
+ * use cases their context through Identity's own router.
  */
+import { identityArgs, ok } from '../../support/phase2/identity-script.ts';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { Router } from 'express';
 import request, { type Response, type Test } from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { userAuthorityPort } from '../../../platform/index.ts';
-import { bind, type ModuleRegistration, type UserAuthorityPort } from '../../../platform/testing/index.ts';
+import {
+  bind, createExecutionContext, createSystemContext, type ExecutionContext, type ModuleRegistration, type UserAuthorityPort,
+} from '../../../platform/testing/index.ts';
+import { toCompanyId } from '../../../platform/system/index.ts';
 import { createHarness, recordStatements, type Harness } from '../../support/harness.ts';
 import { platformToken } from '../../support/keys.ts';
 import { waitForLockWaiters } from '../../support/phase1/race.ts';
-import { expectError, gateApp, sessionOf, start, type Gate } from '../../support/phase2/http.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
+import { BLOCKED_SIGN_IN, expectError, gateApp, sessionOf, start, type Gate } from '../../support/phase2/http.ts';
 import {
   auditOf, holdThenCommit, liveSessions, LOCK_GUARD_AND_USER, newUser, seedLinkToken, seedRecoveryCodes, writesNothing,
 } from '../../support/phase2/seed.ts';
+import { LOCK_GUARD } from '../../support/phase2/races.ts';
 import { attemptRow } from '../../support/phase2/state.ts';
 import { base32Decode } from '../../support/phase2/totp.ts';
 import { aCeo, again, userRow, type Ceo } from '../../support/phase2/users-api.ts';
@@ -29,7 +33,7 @@ const WRONG = 'not the fixture password';
 const CONFIGURATION = '/api/v1/tenant/configuration';
 const NOT_SIGNED_IN = 'Authentication is required.';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('authority', () => {
+describe('authority', () => {
   let h: Harness;
   let gate: Gate;
 
@@ -138,6 +142,35 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('authority', () => {
     expect((await credential(actor.user.userId)).reentry_count).toBe(0);
   });
 
+  it.each([
+    ['an invited CEO', async (actor: Ceo) => (await colleague(actor, 'ceo', 'invited')).userId],
+    ['oneself', async (actor: Ceo) => {
+      await colleague(actor, 'ceo'); // so that the company keeps an active CEO
+      return actor.user.userId;
+    }],
+  ])('G2-56: archiving %s asks for the password and the code', async (_who, make) => {
+    const actor = await aCeo(h);
+    const target = await make(actor);
+    const archive = (body: Body) => post(actor, `/users/${target}/deactivate`, body);
+    await writesNothing(h, [actor.companyId], async () => {
+      expectError(await archive({}), 'PASSWORD_REQUIRED');
+      expectError(await archive({ currentPassword: P }), 'CODE_REQUIRED');
+    });
+    expect((await archive(again(gate))).status).toBe(200);
+    expect((await userRow(h, target)).status).toBe('deactivated');
+    gate.clock.advanceSteps();
+  });
+
+  it('G2-56: archiving an archived CEO again needs neither and writes nothing', async () => {
+    const actor = await aCeo(h);
+    const gone = await colleague(actor, 'ceo', 'deactivated');
+    gate.engine.clear();
+    await writesNothing(h, [actor.companyId], async () => {
+      expect((await post(actor, `/users/${gone.userId}/deactivate`)).status).toBe(200);
+    });
+    expect(gate.engine.compared).toHaveLength(0);
+  });
+
   it('G2-57: five wrong passwords at an action block those checks, not sign-in', async () => {
     const actor = await aCeo(h);
     const target = await colleague(actor, 'pm');
@@ -183,9 +216,13 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('authority', () => {
     expect((await gate.login(actor.user.email, password)).body.data.next).toBe('code');
   });
 
-  it.todo('G2-57: the right password works again after `clear-block` (script, after I10)');
-
-  const LOCK_GUARD = 'SELECT 1 FROM identity.company_guards WHERE company_id = $1 FOR NO KEY UPDATE';
+  it('G2-57: the right password signs in again after clear-block', async () => {
+    const user = await newUser(h, 'ceo');
+    for (let i = 0; i < 5; i += 1) expectError(await gate.login(user.email, 'not the fixture password'), 'INVALID_CREDENTIALS');
+    expectError(await gate.login(user.email), 'TOO_MANY_ATTEMPTS', BLOCKED_SIGN_IN);
+    await ok(identityArgs('clear-block', { company: user.companyId, user: user.userId }));
+    expect((await gate.login(user.email)).body.data.next).toBe('code');
+  });
 
   it('G2-58: the target made a CEO while its archive waits needs the password after all', async () => {
     const actor = await aCeo(h);
@@ -264,6 +301,12 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('authority', () => {
         });
       }
     }
+    // The CEO sends the same bodies and is told they are invalid, so the 403 above came before the body was judged.
+    for (const [method, path, , invalid] of CEO_ROUTES) {
+      if (invalid === undefined) continue;
+      const route = path(target.userId);
+      expect([method, route, (await gate.post(route, invalid, { token: actor.token })).status]).toEqual([method, route, 400]);
+    }
     // The twin: the CEO is refused by none of them for the role.
     for (const [method, path, valid] of CEO_ROUTES) {
       const route = path(target.userId);
@@ -297,7 +340,7 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('authority', () => {
     ['an unknown session', async (ceo: SeededUser) => token(ceo, randomUUID())],
     ['a revoked session', async (ceo: SeededUser) => {
       const session = await signInAs(h, ceo);
-      await h.ownerQuery(`UPDATE identity.sessions SET revoked_at = now(), revoke_reason = 'sign_out' WHERE session_id = $1`, [session.sessionId]);
+      await h.ownerQuery(`UPDATE identity.sessions SET revoked_at = now(), revoke_reason = 'logout' WHERE session_id = $1`, [session.sessionId]);
       return session.accessToken;
     }],
     ['an expired session', async (ceo: SeededUser) => (await signInAs(h, ceo, { ageSeconds: 3600, sessionExpiresInSeconds: -60 })).accessToken],
@@ -360,6 +403,88 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('authority', () => {
     expect(await liveSessions(h, actor.user.userId)).toEqual([actor.sessionId]);
   });
 
+  // ---- 68: the context a use case is given ------------------------------------------------------------------------
+
+  interface Given {
+    /** What the use case gets instead of the request's context; the route's own role check still sees the real one. */
+    context?: ExecutionContext;
+  }
+  /** Identity's router with a second reading of the context, which is the use case's, answered from `given`. */
+  const handedAnother = (given: Given) => (modules: ModuleRegistration[]): ModuleRegistration[] =>
+    modules.map((m) => {
+      const router = m.apiRouters?.['/auth'];
+      if (m.name !== 'identity' || router === undefined) return m;
+      return {
+        ...m,
+        apiRouters: {
+          '/auth': (deps) => {
+            const read = new WeakSet<object>();
+            return router({
+              ...deps,
+              contextOf: (req) => {
+                const real = deps.contextOf(req);
+                if (!read.has(req)) {
+                  read.add(req);
+                  return real;
+                }
+                return given.context ?? real;
+              },
+            });
+          },
+        },
+      };
+    });
+
+  it('G2-68: each CEO use case given a PM context, a system context or one with a causation refuses and writes nothing', async () => {
+    const given: Given = {};
+    const wrapped = await gateApp(h, { modules: handedAnother(given) });
+    const actor = await aCeo(h);
+    const pm = await colleague(actor, 'pm');
+    const other = await colleague(actor, 'pm');
+    const archived = await colleague(actor, 'pm', 'deactivated');
+    const invited = await colleague(actor, 'pm', 'invited');
+    const calls: Array<[string, () => Test]> = [
+      ['list', () => wrapped.get('/users', { token: actor.token })],
+      ['get', () => wrapped.get(`/users/${pm.userId}`, { token: actor.token })],
+      ['create', () => wrapped.post('/users', { displayName: 'Gate Made', email: `made.${randomUUID()}@gate.example.invalid`, role: 'worker' }, { token: actor.token })],
+      ['change role', () => wrapped.post(`/users/${pm.userId}/role`, { role: 'worker', ...again(wrapped) }, { token: actor.token })],
+      ['revoke sessions', () => wrapped.post(`/users/${other.userId}/sessions/revoke`, undefined, { token: actor.token })],
+      ['reset two-factor', () => wrapped.post(`/users/${other.userId}/two-factor/reset`, again(wrapped), { token: actor.token })],
+      ['archive', () => wrapped.post(`/users/${other.userId}/deactivate`, undefined, { token: actor.token })],
+      ['check reactivation', () => wrapped.get(`/users/${archived.userId}/reactivation`, { token: actor.token })],
+      ['reactivate', () => wrapped.post(`/users/${archived.userId}/reactivate`, { role: 'pm', ...again(wrapped) }, { token: actor.token })],
+      ['resend invitation', () => wrapped.post(`/users/${invited.userId}/invitation`, undefined, { token: actor.token })],
+    ];
+    const contexts: Array<[string, ExecutionContext]> = [
+      ['a PM', h.userContext({ role: 'pm', companyId: actor.companyId, userId: pm.userId })],
+      // the database says CEO: only the role in the context can refuse this one
+      ['a pm role', h.userContext({ role: 'pm', companyId: actor.companyId, userId: actor.user.userId })],
+      ['a system', createSystemContext(actor.companyId, 'gate')],
+      ['a causation', createExecutionContext({
+        companyId: toCompanyId(actor.companyId),
+        // only a system actor can carry one (the platform refuses a user's)
+        actor: { kind: 'system', component: 'gate' },
+        causation: { eventId: randomUUID(), humanActorId: actor.user.userId },
+      })],
+    ];
+    for (const [kind, context] of contexts) {
+      given.context = context;
+      await writesNothing(h, [actor.companyId], async () => {
+        for (const [name, call] of calls) {
+          const res = await call();
+          expect([kind, name, res.status, res.body?.error?.code]).toEqual([kind, name, 403, 'FORBIDDEN']);
+        }
+      });
+    }
+    // The twin: given its own context, each of the same calls succeeds.
+    given.context = undefined;
+    for (const [name, call] of calls) {
+      const res = await call();
+      expect([name, res.status < 300, res.body?.error?.code]).toEqual([name, true, undefined]);
+      wrapped.clock.advanceSteps();
+    }
+  });
+
   // ---- 65, 144: authority inside the unit -----------------------------------------------------------------------
 
   /** A second active CEO demotes nothing by being there: the company keeps one when the actor is demoted. */
@@ -416,6 +541,9 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('authority', () => {
       sessions: (await h.ownerQuery('SELECT t::text AS row FROM identity.sessions t WHERE company_id = $1 ORDER BY 1', [actor.companyId])).rows,
       tokens: (await h.ownerQuery('SELECT t::text AS row FROM identity.password_tokens t WHERE company_id = $1 ORDER BY 1', [actor.companyId])).rows,
       configuration: (await h.ownerQuery('SELECT t::text AS row FROM tenant.configurations t WHERE company_id = $1', [actor.companyId])).rows,
+      // not the actor's own: the code check of 4.12 uses up its code in a unit of its own
+      authenticators: (await h.ownerQuery('SELECT t::text AS row FROM identity.authenticators t WHERE company_id = $1 AND user_id <> $2 ORDER BY 1', [actor.companyId, actor.user.userId])).rows,
+      outbox: (await h.ownerQuery('SELECT t::text AS row FROM intelligence.event_outbox t WHERE company_id = $1 ORDER BY 1', [actor.companyId])).rows,
       audit: (await auditOf(h, actor.companyId)).length,
     });
     const before = await snapshot();

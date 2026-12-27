@@ -140,7 +140,8 @@ export interface SessionOptions {
 
 /**
  * A live session with its first refresh token, and an access token whose `sid` names it (9.1: a row about sessions
- * inserts one; no route gives a session from a password alone). The company's lifecycle version is copied.
+ * inserts one; no route gives a session from a password alone). The company's lifecycle version is copied. The times
+ * are whole milliseconds, as the sessions the module makes are.
  */
 export async function signInAs(h: Harness, user: SeededUser, options: SessionOptions = {}): Promise<SignedIn> {
   const age = options.ageSeconds ?? 0;
@@ -154,8 +155,8 @@ export async function signInAs(h: Harness, user: SeededUser, options: SessionOpt
     try {
       const session = await client.query(
         `INSERT INTO identity.sessions (session_id, company_id, user_id, tenant_lifecycle_version, created_at, absolute_expires_at, may_replace_authenticator)
-         SELECT $1::uuid, c.company_id, $3::uuid, coalesce($4::int, c.lifecycle_version), now() - make_interval(secs => $5),
-                now() + make_interval(secs => $6), $7::boolean FROM tenant.companies c WHERE c.company_id = $2::uuid`,
+         SELECT $1::uuid, c.company_id, $3::uuid, coalesce($4::int, c.lifecycle_version), date_trunc('milliseconds', now()) - make_interval(secs => $5),
+                date_trunc('milliseconds', now()) + make_interval(secs => $6), $7::boolean FROM tenant.companies c WHERE c.company_id = $2::uuid`,
         [sessionId, user.companyId, user.userId, options.lifecycleVersion ?? null, age, sessionLeft, options.mayReplaceAuthenticator ?? false],
       );
       if (session.rowCount !== 1) throw new Error(`gate: signInAs found no company ${user.companyId}`);
