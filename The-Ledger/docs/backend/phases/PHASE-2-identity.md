@@ -1,6 +1,6 @@
 # PHASE 2 — IDENTITY MODULE
 
-Version: 0.8.7: e-mail codes for site workers (D-22) and what archiving leaves connected (D-23).
+Version: 0.8.8: e-mail codes for site workers (D-22) and what archiving leaves connected (D-23).
 Status: **APPROVED by the owner on December 26, 2026** (v0.7.3, with the Phase 0 and Phase 1 amendments and the answers to OQ2-51 and OQ2-52, D-24, and addition A, D-22; v0.8.x reviewed three times).
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-2-spec` (to v0.6); `agent/backend-architect/phase-2-amendments` (from v0.6.1)
@@ -21,6 +21,7 @@ Every choice the sources do not settle is a recommendation in §12, numbered `OQ
 | 0.8.5 | The recheck's three small points: one job per turn, the dropped waiter's error, two gate rows |
 | 0.8.6 | From building I1 to I3, by the project manager: an active user has `activated_at`; the last-CEO trigger takes the guard lock itself; a stored time from before the clock went back no longer blocks; the exact `aad` of a code; `metadata.window` when both limits are reached |
 | 0.8.7 | From building and reviewing I3 and I4, by the project manager: a replacement needs its own session to be live under the lock, and records `SessionRevoked`; the one-hour pending secret at set-up; `Retry-After` of a blocked password check is the seconds left; what `method` and `endedSessionId` say; how unnamed checks are pinned |
+| 0.8.8 | From writing the sign-in gate tests, by the project manager: a set-up link for a user with no password; `sessionId` when sessions end as a group; what a recovery code's hash is taken over |
 
 Read these first, because they are departures or gaps that change what the owner gets:
 
@@ -749,7 +750,7 @@ Set-up is two calls (UC2-29, 30). The first shows a pending secret, replacing an
 
 **Accepted risk, stated.** For a user with **no** authenticator, the mailbox is the root of trust: whoever holds it can reset the password and then set up their own. This includes the time after a reset. So before resetting someone's two-factor sign-in, the CEO or operator confirms by another route (a phone call, in person) that the request is theirs.
 
-**Recovery codes.** Ten, each 80 random bits written as 16 base32 characters in groups of four; compared without spaces, hyphens or case. Stored as SHA-256 (the codes are too random to guess, so no bcrypt and no password queue). Shown once, when set up or regenerated. Each works once, at the second step of sign-in and to replace one's own authenticator, **not** for §4.12: a paper code must not authorise a CEO change. Regenerating needs the password and an authenticator code and revokes the old ones. `GET /me/two-factor` says how many are left. With none left nothing changes until the phone is lost; then a reset.
+**Recovery codes.** Ten, each 80 random bits written as 16 base32 characters in groups of four; compared without spaces, hyphens or case. Stored as SHA-256 of the 16 characters in upper case (the codes are too random to guess, so no bcrypt and no password queue). Shown once, when set up or regenerated. Each works once, at the second step of sign-in and to replace one's own authenticator, **not** for §4.12: a paper code must not authorise a CEO change. Regenerating needs the password and an authenticator code and revokes the old ones. `GET /me/two-factor` says how many are left. With none left nothing changes until the phone is lost; then a reset.
 
 **A lost phone:** a recovery code, then replace the authenticator. Without a code: a CEO resets a project manager or worker; **the operator resets a CEO** (`identity reset-two-factor`, with the usual operator record). Nobody resets their own this way. A reset removes the secret and the pending secret, revokes the recovery codes, ends challenges and sessions, and clears the failure times.
 
@@ -1155,7 +1156,7 @@ A development database that already holds two Phase 1 companies keeps both: noth
 
 All writing units take the user's lock, then the authenticator (§5.4), and **each of UC2-29 to 32 reads the role again under that lock**: one that no longer uses the app is `INVALID_LINK` at set-up and `403 FORBIDDEN` otherwise, with nothing written, so a demotion in between makes no app-made session. A wrong code commits its count. Every public call here checks `Origin` (§6.3).
 
-**UC2-29 — StartTwoFactorSetup.** *Input:* set-up token, password. Find the token (purpose `two_factor`, live, current address): else `INVALID_LINK`. Queue, count on the user's `reentry` count, compare; wrong: `INVALID_CREDENTIALS`, and the count stays. **A right password takes back its own count at once**, in a short unit of its own: what follows (a key, a wrong code) is not a password guess. Then: the user `active`, the tenant `active`, the role requiring two-factor and no confirmed authenticator, else `INVALID_LINK`. Generate 20 bytes, store them sealed as **pending** (`pending_from_recovery` `false`), answer `{ secret, otpauthUri }`. The token stays live. No audit entry: nothing is enrolled yet.
+**UC2-29 — StartTwoFactorSetup.** *Input:* set-up token, password. Find the token (purpose `two_factor`, live, current address) and a user who has a password: else `INVALID_LINK`, not counted. Queue, count on the user's `reentry` count, compare; wrong: `INVALID_CREDENTIALS`, and the count stays. **A right password takes back its own count at once**, in a short unit of its own: what follows (a key, a wrong code) is not a password guess. Then: the user `active`, the tenant `active`, the role requiring two-factor and no confirmed authenticator, else `INVALID_LINK`. Generate 20 bytes, store them sealed as **pending** (`pending_from_recovery` `false`), answer `{ secret, otpauthUri }`. The token stays live. No audit entry: nothing is enrolled yet.
 
 **UC2-30 — ConfirmTwoFactorSetup.** *Input:* token, password, code. The checks of UC2-29, the password count handled the same way, then in the writing unit: a pending secret no more than 1 hour old exists and the code is right for it (§4.13), else `CODE_INCORRECT` or `TWO_FACTOR_LOCKED`. Move pending to confirmed, set `confirmed_at` and `last_used_step`, create the session (the 20-session cap revokes first), mark the token used and supersede the user's other set-up tokens, make ten recovery codes, end challenges. The mark is `WHERE used_at IS NULL AND superseded_at IS NULL`; no row **throws** `INVALID_LINK` and the whole unit rolls back (a wrong code, by contrast, commits its count: it returns before this). The session is as UC2-28's. Answers the session and `recoveryCodes`; sets the cookie. Audit `two_factor_enabled`, `session_started`; events `TwoFactorChanged`, `SessionStarted`.
 
@@ -1325,7 +1326,7 @@ All are owned by `identity`, `jobRequired: false`, written in the same transacti
 | `UserReactivated` | `User` / user id | `userId`, `role` |
 | `TwoFactorChanged` | `User` / user id | `userId`, `change` (`enabled`, `replaced`, `reset`, `recovery_codes_regenerated`, `recovery_code_used`, `locked`) |
 | `SessionStarted` | `Session` / session id | `userId`, `sessionId` |
-| `SessionRevoked` | `User` / user id, or `Company` / company id for a tenant event | `userId` (`null` for a tenant), `sessionId` (`null` unless one), `reason`, `count` |
+| `SessionRevoked` | `User` / user id, or `Company` / company id for a tenant event | `userId` (`null` for a tenant), `sessionId` (the id of one particular session: sign-out, the cap, a token used twice; `null` whenever sessions end as a group, even a group of one), `reason`, `count` |
 | `PasswordLinkRequested` | `User` / user id | `userId`, `purpose` (`invitation`, `reset`, `two_factor`) |
 
 `companyId` and `actorId` are on the envelope. `SessionRevoked` is recorded once per action, not once per session.
