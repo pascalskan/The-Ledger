@@ -1,7 +1,8 @@
 import { NotFoundError, type ExecutionContext, type UnitOfWork } from "../../../platform";
-import { AUDIT_TYPES, EVENT_TYPES } from "../domain/catalogue";
-import { OperatorOnlyError, UserDeactivatedError } from "../domain/errors";
+import { AUDIT_TYPES } from "../domain/catalogue";
 import type { SignInFacts } from "../domain/records";
+import { assertCeoMayResetTwoFactor } from "../domain/user";
+import { recordSessionsRevoked } from "./account-access";
 import { recordTwoFactorChange } from "./codes";
 import { activeCeo, ceoOf } from "./ceo";
 import type { AuditMetadata } from "./addresses";
@@ -14,8 +15,7 @@ import { confirmProof, proveAgain } from "./password-again";
 /** The answers that need no password. */
 function resettable(facts: SignInFacts | null): SignInFacts {
   if (facts === null) throw new NotFoundError();
-  if (facts.role === "ceo") throw new OperatorOnlyError();
-  if (facts.status === "deactivated") throw new UserDeactivatedError();
+  assertCeoMayResetTwoFactor(facts);
   return facts;
 }
 
@@ -40,7 +40,8 @@ export async function clearTwoFactor(
   // A worker's sessions and challenges end every time; the others' only with something to clear.
   const ending = worker || enrolment;
   const sessions = ending ? await deps.sessions.revokeUserSessions(uow, userId, "two_factor_changed", now) : 0;
-  if (ending) await deps.links.supersedeLinks(uow, userId, "two_factor", now);
+  // Every time (UC2-34): a set-up token left from before a secret was stored would still enrol an app.
+  await deps.links.supersedeLinks(uow, userId, "two_factor", now);
   const challenges = ending ? await deps.twoFactor.endUserChallenges(uow, userId, now) : 0;
   if (ending) await deps.twoFactor.revokeRecoveryCodes(uow, userId, now);
   await deps.attempts.clearCounters(uow.tx, sha256(recipient.email), ["two_factor"], now);
@@ -59,14 +60,7 @@ export async function clearTwoFactor(
     metadata: { ...metadata, revokedSessions: sessions },
   });
   await recordTwoFactorChange(uow, userId, "reset");
-  if (sessions > 0) {
-    await uow.events.record({
-      eventType: EVENT_TYPES.sessionRevoked,
-      sourceObjectType: "User",
-      sourceObjectId: userId,
-      payload: { userId, sessionId: null, reason: "two_factor_changed", count: sessions },
-    });
-  }
+  await recordSessionsRevoked(uow, userId, "two_factor_changed", sessions);
   return true;
 }
 

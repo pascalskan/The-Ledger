@@ -5,12 +5,12 @@ import { AUDIT_TYPES } from "../domain/catalogue";
 import { DisplayName } from "../domain/display-name";
 import { EmailAddress } from "../domain/email-address";
 import { RefusedError } from "../domain/errors";
-import type { UserPosition, UserRecord } from "../domain/records";
+import type { SignInFacts, UserPosition, UserRecord } from "../domain/records";
 import { isTwoFactorEnabled, needsPasswordAndCode } from "../domain/second-factor";
 import { secondsUntil } from "../domain/time";
-import { assertAwaitingInvitation, canReactivate, parseRole, type DoctrineRole, type UserStatus } from "../domain/user";
-import { countInvitation, insertInvitedUser, requestInvitation } from "./addresses";
-import { activeCeo, ceoOf, noteInvitationLimit } from "./ceo";
+import { assertAwaitingInvitation, canReactivate, isUuid, parseRole, type DoctrineRole, type UserStatus } from "../domain/user";
+import { countInvitation, insertInvitedUser, noteInvitationLimit, requestInvitation } from "./addresses";
+import { activeCeo, ceoOf } from "./ceo";
 import { actorOf, userIdOf, type ApiRequest, type IdentityDependencies } from "./context";
 import { createUserFields, fieldsOf } from "./inputs";
 import { confirmProof, proveAgain, type Proof } from "./password-again";
@@ -47,13 +47,12 @@ export const view = (user: UserRecord): UserView => ({
 function asCeo<T>(
   deps: IdentityDependencies,
   context: ExecutionContext,
-  work: (uow: UnitOfWork) => Promise<T>,
+  work: (uow: UnitOfWork, facts: SignInFacts) => Promise<T>,
 ): Promise<T> {
   const actor = ceoOf(context);
-  return deps.run(context, async (uow) => {
-    activeCeo(await deps.users.readSignInFacts(uow, actor.userId));
-    return work(uow);
-  });
+  return deps.run(context, async (uow) =>
+    work(uow, activeCeo(await deps.users.readSignInFacts(uow, actor.userId))),
+  );
 }
 
 export async function getUser(deps: IdentityDependencies, context: ExecutionContext, userId: unknown) {
@@ -89,7 +88,7 @@ function isDatabaseTime(value: string): boolean {
 
 const cursorSchema = z.strictObject({
   createdAt: z.string().max(40).refine(isDatabaseTime),
-  userId: z.string().uuid(),
+  userId: z.string().refine(isUuid),
 });
 
 export async function listUsers(
@@ -152,9 +151,7 @@ export async function createUser(
   };
   let proof: Proof | null = null;
   if (needsPasswordAndCode({ kind: "create_user", role: user.role })) {
-    const facts = await asCeo(deps, context, async (uow) =>
-      activeCeo(await deps.users.readSignInFacts(uow, actor.userId)),
-    );
+    const facts = await asCeo(deps, context, async (_uow, own) => own);
     const given = { currentPassword: input.currentPassword, code: input.code };
     proof = await proveAgain(deps, req, context, { userId: actor.userId, facts }, given, {
       held: true,

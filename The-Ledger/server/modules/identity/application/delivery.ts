@@ -1,12 +1,13 @@
 import { z } from "zod";
 import type { EventEnvelope, UnitOfWork } from "../../../platform";
 import { LINK_PURPOSES, linkToSend, type LinkPurpose } from "../domain/password-link";
+import { isUuid } from "../domain/user";
 import { newToken, sha256, type WorkerDependencies } from "./context";
 
 // UC2-19: the worker sends a link and only then writes its token (§5.6), so that no row is locked
 // while the e-mail service is slow. A send that fails leaves the event to be retried.
 
-const payload = z.object({ userId: z.string().uuid(), purpose: z.enum(LINK_PURPOSES) });
+const payload = z.object({ userId: z.string().refine(isUuid), purpose: z.enum(LINK_PURPOSES) });
 
 export async function sendPasswordLink(deps: WorkerDependencies, event: EventEnvelope, uow: UnitOfWork): Promise<void> {
   const { userId, purpose: requested } = payload.parse(event.payload);

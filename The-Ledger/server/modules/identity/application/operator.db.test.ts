@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { UnitOfWork } from "../../../platform";
 import { identityHarness, refusal } from "../use-case-harness.test";
@@ -219,14 +219,37 @@ describe("the operator's use cases", () => {
     expect(counter).toBeDefined();
   });
 
+  it("supersede a CEO's set-up token when nothing is stored yet", async () => {
+    const companyId = await h.company();
+    const ceo = await h.user(companyId, "ceo");
+    await h.inUnit(companyId, (uow) =>
+      h.deps().links.insertLinkToken(uow, {
+        userId: ceo.userId,
+        purpose: "two_factor",
+        tokenHash: randomBytes(32),
+        addressHash: createHash("sha256").update(ceo.email).digest(),
+      }),
+    );
+    await expect(
+      h.inUnit(companyId, (uow) => resetTwoFactorByOperator(h.deps(), uow, { userId: ceo.userId, platformAdmin })),
+    ).resolves.toEqual({ changed: false });
+    const [token] = await h.owner(
+      "SELECT superseded_at IS NOT NULL AS superseded FROM identity.password_tokens WHERE user_id = $1",
+      [ceo.userId],
+    );
+    expect(token).toEqual({ superseded: true });
+    expect(h.audit(companyId)).toEqual([]);
+    expect(h.events(companyId)).toEqual([]);
+  });
+
   it("make one first CEO when two runs are started at once", async () => {
     const companyId = await h.company();
     await h.owner("INSERT INTO identity.company_guards (company_id) VALUES ($1)", [companyId]);
     let runs: Promise<string>[] = [];
-    await h.withOwner(async (query) => {
-      await query("BEGIN");
+    await h.withOwner(async (holder) => {
+      await holder("BEGIN");
       try {
-        await query("SELECT 1 FROM identity.company_guards WHERE company_id = $1 FOR UPDATE", [companyId]);
+        await holder("SELECT 1 FROM identity.company_guards WHERE company_id = $1 FOR UPDATE", [companyId]);
         runs = [address(), address()].map((email) =>
           refusal(h.inUnit(companyId, (uow) => createInitialCeo(h.deps(), uow, { name: "Di", email, platformAdmin }))),
         );
@@ -240,7 +263,7 @@ describe("the operator's use cases", () => {
           { timeout: 4_000, interval: 25 },
         );
       } finally {
-        await query("ROLLBACK");
+        await holder("ROLLBACK");
       }
     });
     expect((await Promise.all(runs)).sort()).toEqual(["CEO_EXISTS", "ok"]);

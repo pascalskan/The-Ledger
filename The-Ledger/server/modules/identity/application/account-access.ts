@@ -38,13 +38,15 @@ export async function recordSessionsRevoked(
   userId: string,
   reason: RevocationReason,
   count: number,
+  /** The one session that ended, where it was one in particular. */
+  sessionId: string | null = null,
 ): Promise<void> {
   if (count === 0) return;
   await uow.events.record({
     eventType: EVENT_TYPES.sessionRevoked,
     sourceObjectType: "User",
     sourceObjectId: userId,
-    payload: { userId, sessionId: null, reason, count },
+    payload: { userId, sessionId, reason, count },
   });
 }
 

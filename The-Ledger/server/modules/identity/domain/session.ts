@@ -33,14 +33,6 @@ export function refreshTokenExpiry(issuedAt: Date, sessionExpiresAt: Date): Date
   return idle.getTime() < sessionExpiresAt.getTime() ? idle : sessionExpiresAt;
 }
 
-/** Not revoked and before its absolute expiry. Idle expiry is not considered. */
-export function isSessionLive(
-  session: { readonly revokedAt: Date | null; readonly absoluteExpiresAt: Date },
-  now: Date,
-): boolean {
-  return session.revokedAt === null && now.getTime() < session.absoluteExpiresAt.getTime();
-}
-
 export interface RefreshFacts {
   readonly sessionRevokedAt: Date | null;
   readonly sessionExpiresAt: Date;

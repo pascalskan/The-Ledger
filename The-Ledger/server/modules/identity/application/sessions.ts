@@ -7,10 +7,11 @@ import {
   refreshTokenExpiry,
   sessionEndedByCap,
   sessionExpiry,
-  type RevocationReason,
 } from "../domain/session";
 import type { DoctrineRole } from "../domain/user";
-import { actorOf, newToken, sha256, type ApiRequest, type IdentityDependencies } from "./context";
+import { recordSessionsRevoked } from "./account-access";
+import { activeCeo, ceoOf } from "./ceo";
+import { actorOf, newToken, sha256, userIdOf, type ApiRequest, type IdentityDependencies } from "./context";
 
 // Sessions (§4.6): made after a second step, rotated by refresh, ended by sign-out, revocation and
 // the cap. Making a session, and UC2-02 to UC2-05.
@@ -74,18 +75,6 @@ export async function lockSessionTheCapEnds(
   return ended;
 }
 
-async function recordRevoked(
-  uow: UnitOfWork,
-  change: { userId: string; sessionId: string | null; reason: RevocationReason; count: number },
-): Promise<void> {
-  await uow.events.record({
-    eventType: EVENT_TYPES.sessionRevoked,
-    sourceObjectType: "User",
-    sourceObjectId: change.userId,
-    payload: change,
-  });
-}
-
 export type SignInMethod = "code" | "recovery_code" | "setup" | "email_code";
 
 /** "Making a session" (§5.5), under the user's lock. */
@@ -107,7 +96,7 @@ export async function makeSession(
   const capEnded =
     endedSessionId !== null && (await deps.sessions.revokeSession(uow, endedSessionId, "session_limit", now));
   if (capEnded) {
-    await recordRevoked(uow, { userId, sessionId: endedSessionId, reason: "session_limit", count: 1 });
+    await recordSessionsRevoked(uow, userId, "session_limit", 1, endedSessionId);
   }
   const absoluteExpiresAt = sessionExpiry(now);
   const { sessionId } = await deps.sessions.insertSession(uow, {
@@ -188,7 +177,7 @@ export async function refreshSession(
           sourceObjectId: sessionId,
           metadata: { userId },
         });
-        await recordRevoked(uow, { userId, sessionId, reason: "token_reuse", count: 1 });
+        await recordSessionsRevoked(uow, userId, "token_reuse", 1, sessionId);
         return { reused: { companyId: token.companyId, userId, sessionId } };
       }
       case "rotate": {
@@ -256,7 +245,7 @@ export async function signOut(deps: IdentityDependencies, req: ApiRequest, cooki
         sourceObjectId: sessionId,
         metadata: { reason: "logout", count: 1, ...(asUser ? {} : { userId }) },
       });
-      await recordRevoked(uow, { userId, sessionId, reason: "logout", count: 1 });
+      await recordSessionsRevoked(uow, userId, "logout", 1, sessionId);
       return true;
     });
 
@@ -276,7 +265,7 @@ async function revokeAll(deps: IdentityDependencies, uow: UnitOfWork, userId: st
     sourceObjectId: userId,
     metadata: { reason: "revoke_all", count },
   });
-  if (count > 0) await recordRevoked(uow, { userId, sessionId: null, reason: "revoke_all", count });
+  await recordSessionsRevoked(uow, userId, "revoke_all", count);
 }
 
 /** UC2-04. */
@@ -293,14 +282,13 @@ export async function revokeOwnSessions(deps: IdentityDependencies, context: Exe
 export async function revokeUserSessions(
   deps: IdentityDependencies,
   context: ExecutionContext,
-  userId: string,
+  rawUserId: unknown,
 ): Promise<void> {
-  const actor = actorOf(context);
-  if (actor.role !== "ceo") throw new ForbiddenError();
+  const actor = ceoOf(context);
+  const userId = userIdOf(rawUserId);
   await deps.run(context, async (uow) => {
     const locked = await deps.users.lockUsers(uow, [actor.userId, userId]);
-    const facts = await deps.users.readSignInFacts(uow, actor.userId);
-    if (facts?.status !== "active" || facts.role !== "ceo") throw new ForbiddenError();
+    activeCeo(await deps.users.readSignInFacts(uow, actor.userId));
     if (!locked.some((user) => user.userId === userId.toLowerCase())) throw new NotFoundError();
     await revokeAll(deps, uow, userId);
   });

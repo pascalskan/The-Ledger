@@ -1,6 +1,6 @@
 import type { ExecutionContext, UnitOfWork } from "../../../platform";
 import { RefusedError } from "../domain/errors";
-import { Password } from "../domain/password";
+import { NO_PASSWORD, Password } from "../domain/password";
 import type { SignInFacts } from "../domain/records";
 import { areChangesHeld } from "../domain/second-factor";
 import { secondsUntil } from "../domain/time";
@@ -11,8 +11,6 @@ import { spendRecoveryCode } from "./recovery-codes";
 
 // A password, and a code, given again (§4.12), and the password of the two set-up calls: the
 // same queue and the same `reentry` count (§5.3).
-
-const NO_PASSWORD = "no password can match";
 
 export interface ComparedPassword {
   readonly hash: string;
@@ -37,21 +35,19 @@ export async function compareOwnPassword(
     const counted = await deps.run(context, async (uow) => {
       const hash = (await deps.users.readSignInFacts(uow, userId))?.passwordHash?.reveal();
       if (hash === undefined) return null;
-      const count = await deps.credentials.countReentry(uow, userId);
-      return { hash, count, now: await deps.users.readNow(uow) };
+      return { hash, count: await deps.credentials.countReentry(uow, userId) };
     });
     if (counted === null) return null;
-    const { count, hash, now } = counted;
-    if (!count.allowed) {
-      const retryAfterSeconds = secondsUntil(count.blockedUntil, now);
-      return new RefusedError("TOO_MANY_ATTEMPTS", { retryAfterSeconds });
-    }
+    const { count, hash } = counted;
+    if (!count.allowed) return { blockedUntil: count.blockedUntil };
     if (count.newlyBlocked) deps.logger.warn({ companyId: context.companyId, userId }, "reentry_blocked");
     const matched = await turn.compare(password?.reveal() ?? NO_PASSWORD, password === null ? null : hash);
     return matched ? { hash, window: count.window } : null;
   });
-  if (result instanceof RefusedError) throw result;
-  return result;
+  if (result === null || result.blockedUntil === undefined) return result;
+  // The clock is read with the turn given back: only this answer needs it.
+  const now = await deps.run(context, (uow) => deps.users.readNow(uow));
+  throw new RefusedError("TOO_MANY_ATTEMPTS", { retryAfterSeconds: secondsUntil(result.blockedUntil, now) });
 }
 
 export async function takeBackPasswordCount(
@@ -90,8 +86,10 @@ export async function proveAgain(
   rules: Exemptions,
 ): Promise<Proof> {
   const { userId, facts } = actor;
-  const readNow = () => deps.run(context, (uow) => deps.users.readNow(uow));
-  if (rules.held && areChangesHeld(facts.changesHeldUntil, await readNow())) throw new RefusedError("RECOVERY_WAIT");
+  if (rules.held && facts.changesHeldUntil !== null) {
+    const now = await deps.run(context, (uow) => deps.users.readNow(uow));
+    if (areChangesHeld(facts.changesHeldUntil, now)) throw new RefusedError("RECOVERY_WAIT");
+  }
   if (!given(input.currentPassword)) throw new RefusedError("PASSWORD_REQUIRED");
   const recovery = rules.recovery && given(input.recoveryCode);
   if (!recovery && !given(input.code)) throw new RefusedError("CODE_REQUIRED");
@@ -133,7 +131,7 @@ export async function confirmProof(
   facts: SignInFacts,
   rules: { readonly held: boolean },
 ): Promise<void> {
-  if (rules.held && areChangesHeld(facts.changesHeldUntil, await deps.users.readNow(uow))) {
+  if (rules.held && facts.changesHeldUntil !== null && areChangesHeld(facts.changesHeldUntil, await deps.users.readNow(uow))) {
     throw new RefusedError("RECOVERY_WAIT");
   }
   if (facts.passwordHash?.reveal() !== proof.hash) throw new RefusedError("PASSWORD_INCORRECT");

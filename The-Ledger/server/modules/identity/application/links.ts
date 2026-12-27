@@ -28,7 +28,7 @@ export async function requestPasswordReset(deps: IdentityDependencies, req: ApiR
   const hash = sha256(email.value);
   // One unit with no company: the attempt row, and whose the address is.
   const found = await deps.auth.runWithoutCompany(async (tx) => {
-    const current = await deps.attempts.lockLinkCounter(tx, hash, "reset", await deps.attempts.readNow(tx));
+    const current = await deps.attempts.lockLinkCounter(tx, hash, "reset");
     const decision = countLinkRequest(current, await deps.attempts.readNow(tx));
     if (!decision.allowed) return "limited" as const;
     await deps.attempts.saveLinkCounter(tx, hash, "reset", decision.counter);
@@ -98,6 +98,8 @@ async function writePassword(
     await deps.links.insertLinkToken(uow, { userId, purpose: "two_factor", tokenHash: hash, addressHash: link.addressHash });
     answer = { next: "two_factor_setup", setupToken: token };
   }
+  // They are dead by `password_set_at`; ended too, so that nothing counts them as live.
+  await deps.twoFactor.endUserChallenges(uow, userId, now);
 
   await deps.attempts.clearCounters(uow.tx, link.addressHash, ["sign_in"], now);
   await deps.credentials.savePassword(uow, userId, passwordHash, now);
