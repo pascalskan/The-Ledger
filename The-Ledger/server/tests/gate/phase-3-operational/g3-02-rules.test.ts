@@ -459,9 +459,3 @@ describe('G3-103 removed_at and removed_by are final', () => {
     }
   });
 });
-
-describe('G3 rule rows that grow', () => {
-  it.todo('G3-02, G3-03, G3-92 (waits for 3.4): the tables of those parts');
-  it.todo('G3-102 (waits for 3.4): columns of later tables');
-  it.todo('G3-103 (waits for 3.4): milestones and deliverables');
-});
