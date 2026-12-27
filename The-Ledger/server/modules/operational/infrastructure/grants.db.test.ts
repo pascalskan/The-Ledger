@@ -76,6 +76,36 @@ const TABLES: Table[] = [
     "company_id rate_id worker_id rate rate_currency set_by",
     "",
   ),
+  table(
+    "jobs",
+    "job_id company_id client_id site_id title description status assigned_pm_id scheduled_date scheduled_end_date completed_at closed_at closed_by closure_notes cancelled_at cancelled_by cancellation_reason created_by created_at updated_at",
+    "company_id job_id client_id site_id title description assigned_pm_id scheduled_date scheduled_end_date created_by",
+    "title description status assigned_pm_id scheduled_date scheduled_end_date completed_at closed_at closed_by closure_notes cancelled_at cancelled_by cancellation_reason updated_at",
+  ),
+  table(
+    "job_assignments",
+    "assignment_id company_id job_id worker_id assigned_by assigned_at removed_by removed_at updated_at",
+    "company_id assignment_id job_id worker_id assigned_by",
+    "removed_at removed_by updated_at",
+  ),
+  table(
+    "job_worker_rates",
+    "job_rate_id company_id job_id worker_id rate rate_currency set_by set_at seq",
+    "company_id job_rate_id job_id worker_id rate rate_currency set_by",
+    "",
+  ),
+  table(
+    "rate_requests",
+    "request_id company_id kind job_id worker_id amount currency note requested_by requested_at status decided_by decided_at decision_note rate_id job_rate_id created_at updated_at",
+    "company_id request_id kind job_id worker_id amount currency note requested_by",
+    "status decided_by decided_at decision_note rate_id job_rate_id updated_at",
+  ),
+  table(
+    "cancellation_requests",
+    "request_id company_id job_id reason requested_by requested_at status decided_by decided_at decision_note created_at updated_at",
+    "company_id request_id job_id reason requested_by",
+    "status decided_by decided_at decision_note updated_at",
+  ),
 ];
 
 // A privilege is checked before any row is touched, so these probes change nothing. A permitted
