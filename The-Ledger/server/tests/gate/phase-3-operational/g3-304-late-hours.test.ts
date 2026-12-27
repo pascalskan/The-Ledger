@@ -315,7 +315,7 @@ describe('G3-162 what each role reads of a held record', () => {
       const list = data(await call(g, 'get', '/held-hours', token));
       expect(list.map((r: any) => r.shiftId).sort()).toEqual([own.shiftId, entry.shiftId, open.shiftId].sort());
       for (const r of list) keys33(r, 'held');
-      expect(JSON.stringify([one, list])).not.toMatch(/7391\.17|2222\.22|6775|Gate decline words|Gate accept words/);
+      expect(JSON.stringify([one, list])).not.toMatch(/7391\.17|2222\.22|6775\.24|Gate decline words|Gate accept words/);
     }
     const mine = data(await worker.list(g, w.tokens.worker1));
     for (const r of mine) keys33(r, 'workerShift');
@@ -324,7 +324,7 @@ describe('G3-162 what each role reads of a held record', () => {
       [[own.shiftId, 'declined', 'Gate decline words'], [entry.shiftId, 'accepted', null], [open.shiftId, 'held', null]].sort(),
     );
     expect(mine.find((r: any) => r.shiftId === entry.shiftId).pmClosed).toBe(true);
-    expect(JSON.stringify(mine)).not.toMatch(/7391|2222|Gate accept words|"rate|value/);
+    expect(JSON.stringify(mine)).not.toMatch(/7391\.17|2222\.22|6775\.24|Gate accept words|"rate|"value/);
   });
 });
 

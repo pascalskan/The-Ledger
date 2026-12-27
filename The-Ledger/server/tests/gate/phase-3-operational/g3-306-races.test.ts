@@ -252,11 +252,8 @@ describe('G3-164 decisions that overlap', () => {
     const { h, g, w, body, calls } = await held();
     const accept = () => decide(g, w.tokens.ceo, body.shiftId, 'accept');
     const repeat = () => worker.start(g, w.tokens.worker1, body);
-    const got = await inTurn(LOCK_HELD, body.shiftId, first === 'the acceptance' ? [accept, repeat] : [repeat, accept]).catch(async (error: unknown) => {
-      // A repeat that reads without the record's lock does not queue: send both and ask only the outcome.
-      if (!String(error).includes('waiter')) throw error;
-      return Promise.all([accept(), repeat()]);
-    });
+    // Both take the worker's profile NKU (4.10), the repeat as a completed record.
+    const got = await inTurn(LOCK_WORKER, w.worker1.userId, first === 'the acceptance' ? [accept, repeat] : [repeat, accept]);
     expect(got.map((r) => r.status)).toEqual([200, 200]);
     expect(calls()).toBe(1);
     expect(instant((await stored(h, 'shifts', w.companyId, body.shiftId))!.started_at)).toBe(instant(body.startedAt));

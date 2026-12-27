@@ -54,7 +54,11 @@ describe('G3-43 a job with a shift open', () => {
     const open = await seedShift(h, { ...mine, endedAt: null });
     await h.ownerQuery(`UPDATE operational.jobs SET status = 'pending_closure', completed_at = clock_timestamp() WHERE job_id = $1`, [jobId]);
     const closing = () => call(g, 'post', `/__close/${jobId}`, w.tokens.ceo, {});
-    await unchanged(h, [w.companyId], async () => refused33(await closing(), 'SHIFT_IN_PROGRESS'));
+    await unchanged(h, [w.companyId], async () => {
+      // `lockForClosure` then `close`, and `close` alone.
+      refused33(await closing(), 'SHIFT_IN_PROGRESS', 'lock');
+      refused33(await call(g, 'post', `/__close/${jobId}`, w.tokens.ceo, { without: 'lock' }), 'SHIFT_IN_PROGRESS', 'close');
+    });
     data(await worker.end(g, w.tokens.worker1, open, await endBody(h)));
     data(await closing());
   });
@@ -252,6 +256,22 @@ describe('G3-109 paging shifts and held records', () => {
     for (const [path, token] of [[`/jobs/${jobId}/shifts`, w.tokens.pm1], ['/workers/me/shifts', w.tokens.worker1]] as const) {
       const got = await everyRow(g, path, token, 1);
       expect([path, got.map((r) => r.shiftId)]).toEqual([path, want]);
+    }
+  });
+
+  it('G3-109: a worker\'s shifts and late records, held, declined and accepted, one row at a time: equal starts, each once, in order', async () => {
+    const { h, g, w, mine } = await scene();
+    const base = await msIso(h, -90_000);
+    const late = finished(w);
+    const made: Array<[string, number]> = [];
+    for (const offset of [0, 0, 3600]) made.push([await seedShift(h, { ...mine, startedAt: shifted(base, offset) }), offset]);
+    for (const offset of [0, 0, 1800, 7200]) made.push([await seedHeld(h, { ...late, startedAt: shifted(base, offset) }), offset]);
+    await seedDecision(h, w.companyId, made[4]![0], 'declined', w.ceo.userId);
+    // Accepted records are rows of both tables.
+    for (const i of [3, 5]) await seedDecision(h, w.companyId, made[i]![0], 'accepted', w.ceo.userId);
+    const want = [...made].sort((x, y) => (x[1] === y[1] ? (x[0] < y[0] ? 1 : -1) : y[1] - x[1])).map((m) => m[0]);
+    for (const limit of [1, 2, 100]) {
+      expect([limit, (await everyRow(g, '/workers/me/shifts', w.tokens.worker1, limit)).map((r) => r.shiftId)]).toEqual([limit, want]);
     }
   });
 

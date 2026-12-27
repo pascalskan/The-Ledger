@@ -4,6 +4,9 @@
  */
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { waitForLockWaiters } from '../../support/phase1/race.ts';
+import { start as send } from '../../support/phase2/http.ts';
+import { holdThenCommit, LOCK_USER } from '../../support/phase2/seed.ts';
 import { unchanged } from '../../support/phase3/api.ts';
 import { addUser, data } from '../../support/phase3/api-2.ts';
 import {
@@ -12,6 +15,22 @@ import {
 import type { Harness } from '../../support/harness.ts';
 
 const rows = bench33();
+
+/**
+ * Two requests of one account, both waiting on that account's own user row, which `lockAndConfirm` takes `NKU` and
+ * which makes them run in turn (4.6): the second must count what the first stored.
+ */
+async function bothWaiting(h: Harness, userId: string, sends: Array<() => ReturnType<typeof worker.start>>): Promise<number[]> {
+  const hold = await holdThenCommit(h, LOCK_USER, [userId]);
+  let answers: Array<Promise<{ status: number }>> = [];
+  try {
+    answers = sends.map((one) => send(one()));
+    await waitForLockWaiters(h, sends.length);
+  } finally {
+    await hold.release();
+  }
+  return (await Promise.all(answers)).map((r) => r.status).sort();
+}
 const HOUR = 3600;
 const DAY = 86_400;
 
@@ -119,8 +138,7 @@ describe('G3-136 a worker\'s own records', () => {
     const { h, g, w, mine, made } = await scene();
     await many(h, 'shifts', mine, 49, HOUR);
     const bodies = [await completedBody(h, made.jobId), await completedBody(h, made.jobId)];
-    const got = await Promise.all(bodies.map((body) => worker.start(g, w.tokens.worker1, body)));
-    expect(got.map((r) => r.status).sort()).toEqual([201, 429]);
+    expect(await bothWaiting(h, w.worker1.userId, bodies.map((body) => () => worker.start(g, w.tokens.worker1, body)))).toEqual([201, 429]);
   });
 
   it('G3-136: two refusals within a minute write one WARN line with the account id and the window, and no row', async () => {
@@ -132,7 +150,9 @@ describe('G3-136 a worker\'s own records', () => {
       for (let i = 0; i < 2; i += 1) limited(await worker.start(g, w.tokens.worker1, await completedBody(h, made.jobId)), DAY - HOUR);
     });
     expect(lines().length - before).toBe(1);
-    expect(JSON.stringify(lines().at(-1))).toMatch(/24/);
+    // The window, looked for outside the ids and times of the line.
+    const said = JSON.stringify(lines().at(-1)).replace(/[0-9a-f]{8}-[0-9a-f-]{27}|\d{4}-\d\d-\d\dT[\d:.]+Z|"(time|timestamp|pid|durationMs)":[^,}]+/g, '');
+    expect(said).toMatch(/(?<!\d)24(?!\d)/);
   });
 
   it('G3-136: company A\'s records do not count in company B', async () => {
@@ -190,8 +210,8 @@ describe('G3-137 hand entries, by whoever types them', () => {
   it('G3-137: two entries for two workers at once at 199: one is taken', async () => {
     const s = await typed('pm');
     await many(s.h, 'shifts', s.mine, 199, HOUR, s.by);
-    const got = await Promise.all([s.enter(), s.enter(s.w.worker2.userId)]);
-    expect(got.map((r) => r.status).sort()).toEqual([201, 429]);
+    const bodies = [await handBody(s.h, s.w.worker1.userId), await handBody(s.h, s.w.worker2.userId)];
+    expect(await bothWaiting(s.h, s.by, bodies.map((body) => () => hand(s.g, s.token, s.made.jobId, body)))).toEqual([201, 429]);
   });
 });
 

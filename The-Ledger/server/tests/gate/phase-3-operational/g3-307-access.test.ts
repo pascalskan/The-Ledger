@@ -211,6 +211,18 @@ describe('G3-19 and 26 company B with company A\'s ids', () => {
     });
   });
 
+  it('G3-19: A\'s worker id and A\'s shift id under B\'s own job are 404', async () => {
+    const a = await scene();
+    const b = await rows.fresh();
+    const jobId = b.w.jobs.active;
+    await unchanged(a.h, [a.w.companyId, b.w.companyId], async () => {
+      for (const token of [b.w.tokens.ceo, b.w.tokens.pm1]) {
+        refused33(await hand(b.g, token, jobId, await handBody(b.h, a.w.worker1.userId)), 'NOT_FOUND', 'worker');
+        refused33(await close(b.g, token, jobId, a.open, { endedAt: (await endBody(b.h)).endedAt, breakMinutes: 0, reason: 'gate' }), 'NOT_FOUND', 'shift');
+      }
+    });
+  });
+
   it('G3-19: a shift id of A used by B is B\'s own', async () => {
     const a = await scene();
     const b = await rows.fresh();
