@@ -19,7 +19,7 @@ const listed = async (g: Gate32, token: string, path: string): Promise<any[]> =>
 
 describe('G3-110 a long job that began long ago', () => {
   it('G3-110: a 1,096-day job begun 1,095 days before `from` is on the schedule and in my jobs', async () => {
-    const { h, g, w } = await rows.open();
+    const { h, g, w } = await rows.fresh();
     const { jobId } = await job(h, w, { from: day(-1095), to: day(0), status: 'scheduled', workers: [w.worker1.userId] });
     for (const [path, token] of [['/schedule', w.tokens.ceo], ['/workers/me/jobs', w.tokens.worker1]] as const) {
       expect((await listed(g, token, `${path}?from=${day(0)}&to=${day(1)}`)).map((e) => e.jobId), path).toContain(jobId);
@@ -29,7 +29,7 @@ describe('G3-110 a long job that began long ago', () => {
 
 describe('G3-130 archiving changes nothing here', () => {
   it('G3-130: no operational row, entry or event changes on archive or reactivation, and no subscriber is registered', async () => {
-    const { h, g, w } = await rows.open();
+    const { h, g, w } = await rows.fresh();
     const { operationalModule } = await loadOperational();
     expect(operationalModule.subscribers).toBeUndefined();
     const life = lifecycle(h, g, w.companyId, w.tokens.ceo);
@@ -52,7 +52,7 @@ describe('G3-130 archiving changes nothing here', () => {
 
 describe('G3-125, 126 a person who returns finds what they had', () => {
   it('G3-125: profile, rates, special rate and assignments are as before; a profile again with other values is 409', async () => {
-    const { h, g, w } = await rows.open();
+    const { h, g, w } = await rows.fresh();
     await seedJobRate(h, w.companyId, w.jobs.draft, w.worker1.userId, w.ceo.userId, '5529.07');
     const life = lifecycle(h, g, w.companyId, w.tokens.ceo);
     const before = (await operationalState(h, w.companyId)).rows;
@@ -69,7 +69,7 @@ describe('G3-125, 126 a person who returns finds what they had', () => {
   });
 
   it('G3-126: as PM the worker routes are 403 and own pay is refused; a worker again, they work as before', async () => {
-    const { h, g, w } = await rows.open();
+    const { h, g, w } = await rows.fresh();
     const worker = await addWorker(h, w, '8877.77');
     const made = await job(h, w, { from: day(0), status: 'scheduled', workers: [worker.userId] });
     const old = (await g.signIn(worker)).accessToken;
@@ -101,7 +101,7 @@ describe('G3-125, 126 a person who returns finds what they had', () => {
 
 describe('G3-135 a PM who returns as a worker', () => {
   it('G3-135: jobs and sites still name them; the old token is dead; management routes are 403; the CEO names another', async () => {
-    const { h, g, w } = await rows.open();
+    const { h, g, w } = await rows.fresh();
     const pm = await addUser(h, g, w.companyId, 'pm');
     const siteId = await seedSite(h, w.companyId, w.clientId, w.ceo.userId, { assignedPmId: pm.user.userId });
     const { jobId } = await job(h, w, { siteId, assignedPmId: pm.user.userId });
@@ -120,7 +120,7 @@ describe('G3-135 a PM who returns as a worker', () => {
 
 describe('G3-128 the reactivation prompt', () => {
   it('G3-128: the fields of 4.9, each list at most 200 and saying when it is cut; 404 and 403; no rate elsewhere', async () => {
-    const { h, g, w } = await rows.open();
+    const { h, g, w } = await rows.fresh();
     const worker = await addWorker(h, w, '8877.77');
     await h.ownerQuery(
       `WITH made AS (
@@ -162,7 +162,7 @@ describe('G3-128 the reactivation prompt', () => {
 
 describe('G3-131 a job whose PM is archived', () => {
   it('G3-131: the CEO runs it and finds it; another PM is 403 until named', async () => {
-    const { h, g, w } = await rows.open();
+    const { h, g, w } = await rows.fresh();
     const pm = await addUser(h, g, w.companyId, 'pm');
     const second = await addUser(h, g, w.companyId, 'ceo');
     const siteId = await seedSite(h, w.companyId, w.clientId, w.ceo.userId, { assignedPmId: pm.user.userId });
@@ -213,7 +213,7 @@ describe('G3-131 a job whose PM is archived', () => {
 
 describe('G3-133 an archived person keeps their name', () => {
   it('G3-133: job, schedule, assignments, worker list and site mark them; no picker offers them', async () => {
-    const { h, g, w } = await rows.open();
+    const { h, g, w } = await rows.fresh();
     const pm = await addUser(h, g, w.companyId, 'pm');
     const worker = await addWorker(h, w);
     const siteId = await seedSite(h, w.companyId, w.clientId, w.ceo.userId, { assignedPmId: pm.user.userId });
@@ -239,8 +239,7 @@ describe('G3-133 an archived person keeps their name', () => {
 
 describe('G3-134, 142 the calendar', () => {
   /** A worker's jobs of every kind the row names, seeded as the owner. */
-  async function calendar(pmId?: string) {
-    const { h, g, w } = await rows.open();
+  async function calendar({ h, g, w }: Awaited<ReturnType<typeof rows.fresh>>, pmId?: string) {
     const worker = await addWorker(h, w);
     const manager = pmId ?? w.pm1.userId;
     const make = async (from: number, to: number | undefined, status: JobStatus) =>
@@ -267,7 +266,7 @@ describe('G3-134, 142 the calendar', () => {
   }
 
   it('G3-134: today, a wide window and a past one, before and after the worker returns', async () => {
-    const c = await calendar();
+    const c = await calendar(await rows.fresh());
     const { h, g, w, worker, id } = c;
     const life = lifecycle(h, g, w.companyId, w.tokens.ceo);
     await life.archive(worker.userId);
@@ -296,9 +295,10 @@ describe('G3-134, 142 the calendar', () => {
   });
 
   it('G3-142: overdue jobs reach every CEO and PM when today is asked, a worker their own, and no other company', async () => {
-    const { h, g, w } = await rows.open();
+    const scene = await rows.fresh();
+    const { h, g, w } = scene;
     const pm = await addUser(h, g, w.companyId, 'pm');
-    const c = await calendar(pm.user.userId);
+    const c = await calendar(scene, pm.user.userId);
     const b = await seedOperational(h);
     const theirs = await seedJob(h, b.companyId, {
       siteId: b.siteId, clientId: b.clientId, createdBy: b.ceo.userId, assignedPmId: b.pm1.userId, from: day(-10), status: 'active',

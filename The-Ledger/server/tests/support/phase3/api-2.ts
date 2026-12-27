@@ -93,9 +93,14 @@ export interface Closer {
   /** Filled when the app is built. */
   deps: ModuleDeps | undefined;
   port: ClosurePort | undefined;
+  /** Set to have the module's subscriber of `GateReviewAsked` call the port; what it threw. */
+  asked: { jobId: string | undefined; caught: unknown };
   /** A unit of this module for a system actor (9.1): for port refusals and public functions. */
   system<T>(companyId: string, work: (uow: UnitOfWork) => Promise<T>): Promise<T>;
 }
+
+export const GATE_AUDIT = 'gate_review_ran';
+export const GATE_EVENT = 'GateReviewAsked';
 
 /**
  * `POST /api/v1/__close/:jobId` (`{ notes?, losses?, blocked?, without? }`): one unit of the signed-in user that
@@ -108,10 +113,29 @@ export async function closer(): Promise<Closer> {
   const made: Closer = {
     deps: undefined,
     port: undefined,
+    asked: { jobId: undefined, caught: undefined },
     system: (companyId, work) => made.deps!.runInTransaction(createSystemContext(companyId, 'script'), work),
     module: {
       name: 'gate_review',
       requiresPorts: [token, userAuthorityPort],
+      auditEntryTypes: [{ type: GATE_AUDIT, jobRequired: false }],
+      producesEvents: [{ type: GATE_EVENT, jobRequired: false }],
+      // Built by the worker only.
+      subscribers: (deps) => {
+        const port = deps.ports.get(token);
+        return [{
+          name: 'gate_review.on_asked',
+          eventTypes: [GATE_EVENT],
+          tenantStatusPolicy: 'any' as const,
+          async handle(_event: unknown, uow: UnitOfWork): Promise<void> {
+            try {
+              await port.close(uow, made.asked.jobId!, null, []);
+            } catch (error) {
+              made.asked.caught = error;
+            }
+          },
+        }];
+      },
       apiRouters: {
         '/__close': (deps) => {
           made.deps = deps;
@@ -394,6 +418,11 @@ export function bench(make: (h: Harness) => Promise<Gate32> = (h) => gate32(h)) 
     harness: () => h,
     gate,
     world: made,
+    /** The same app and a company of its own, for a row that changes what `open` shares. */
+    async fresh(): Promise<{ h: Harness; g: Gate32; w: World32 }> {
+      const g = await gate();
+      return { h, g, w: await world32(h, g) };
+    },
     /** All three, for a row. */
     async open(): Promise<{ h: Harness; g: Gate32; w: World32 }> {
       return { h, g: await gate(), w: await made() };

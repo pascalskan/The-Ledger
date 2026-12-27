@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { recordStatements } from '../../support/harness.ts';
 import { call, everyRow, unchanged } from '../../support/phase3/api.ts';
 import {
-  addUser, bench, data, gate32, job, newJob, newRateRequest, refused, ROUTES_32, send32, type Gate32,
+  addUser, bench, data, gate32, job, newCancellation, newJob, newRateRequest, refused, ROUTES_32, send32, type Gate32,
 } from '../../support/phase3/api-2.ts';
 import { MARKERS, seedClient, seedOperational, seedSite } from '../../support/phase3/part-1.ts';
 import { day, seedCancellationRequest, seedJobRate, seedRateRequest } from '../../support/phase3/part-2.ts';
@@ -57,24 +57,41 @@ describe('G3-15, 17 what a PM reads', () => {
   });
 });
 
-describe('G3-19, 26 company B\'s CEO with company A\'s ids', () => {
-  it('G3-19: an id naming a row or a user is 404, as an unknown one', async () => {
+describe('G3-19 company B with company A\'s ids', () => {
+  it('G3-19: B\'s CEO and B\'s PM get 404 on every route that names a row of A, the PM-only ones included', async () => {
     const { h, g, w } = await rows.open();
-    const b = await addUser(h, g, (await seedOperational(h)).companyId, 'ceo');
-    await unchanged(h, [w.companyId, b.user.companyId], async () => {
+    const companyId = (await seedOperational(h)).companyId;
+    const ceo = await addUser(h, g, companyId, 'ceo');
+    const pm = await addUser(h, g, companyId, 'pm');
+    await unchanged(h, [w.companyId, companyId], async () => {
       for (const r of ROUTES_32) {
         const c = r.on(w);
-        if (!r.roles.includes('ceo') || !/[0-9a-f]{8}-/.test(c.path)) continue;
-        refused(await send32(g, c, b.token), 'NOT_FOUND', r.path);
+        if (r.roles.includes('worker') || !/[0-9a-f]{8}-/.test(c.path)) continue;
+        const token = r.roles.includes('ceo') ? ceo.token : pm.token;
+        refused(await send32(g, c, token), 'NOT_FOUND', r.path);
       }
-      for (const [path, body] of [
-        ['/jobs', newJob(w)],
-        ['/jobs', newJob(w, { jobId: randomUUID(), assignedPmId: b.user.userId })],
-      ] as const) {
-        refused(await call(g, 'post', path, b.token, body), 'NOT_FOUND', path);
-      }
+      refused(await call(g, 'post', '/jobs', ceo.token, newJob(w)), 'NOT_FOUND', 'a site of A');
+      refused(await call(g, 'post', '/rate-requests', pm.token, newRateRequest(w)), 'NOT_FOUND', 'a job of A');
+      refused(await call(g, 'post', '/cancellation-requests', pm.token, newCancellation(w.jobs.active)), 'NOT_FOUND', 'a job of A');
     });
   });
+
+  it('G3-19: B\'s CEO naming A\'s worker or PM on B\'s own job is 404', async () => {
+    const { h, g, w } = await rows.open();
+    const b = await seedOperational(h);
+    const { token } = await addUser(h, g, b.companyId, 'ceo');
+    const own = await job(h, { ...w, ...b });
+    await unchanged(h, [w.companyId, b.companyId], async () => {
+      refused(await call(g, 'post', `/jobs/${own.jobId}/assignments`, token, { workerId: w.worker1.userId }), 'NOT_FOUND', 'worker');
+      refused(await call(g, 'post', `/jobs/${own.jobId}/pm`, token, { assignedPmId: w.pm1.userId }), 'NOT_FOUND', 'PM');
+      refused(
+        await call(g, 'post', '/jobs', token, { ...newJob(w), siteId: b.siteId, clientId: b.clientId, assignedPmId: w.pm1.userId }),
+        'NOT_FOUND', 'PM of a new job',
+      );
+    });
+  });
+
+  it.todo('G3-26: the same between a demo company and a real one (no demo-company seed yet)');
 });
 
 describe('G3-20 what a PM may not do', () => {
@@ -158,7 +175,7 @@ describe('G3-109 the lists of part 3.2, one row a page', () => {
     // Three more of each, on one date and at one instant, so that only the second key orders them.
     const same = await Promise.all([0, 1, 2].map(() => job(h, w, { from: day(5), status: 'scheduled', workers: [w.worker1.userId] })));
     for (const made of same) {
-      await seedRateRequest(h, w.companyId, { jobId: made.jobId, workerId: w.worker1.userId, requestedBy: w.pm1.userId, requestedAt: '2026-01-02T03:04:05.000006Z' });
+      await seedRateRequest(h, w.companyId, { kind: 'special', jobId: made.jobId, workerId: w.worker1.userId, requestedBy: w.pm1.userId, requestedAt: '2026-01-02T03:04:05.000006Z' });
       await seedCancellationRequest(h, w.companyId, { jobId: made.jobId, requestedBy: w.pm1.userId, requestedAt: '2026-01-02T03:04:05.000006Z' });
     }
     const crew = await job(h, w, { workers: [w.worker1.userId, w.worker2.userId] });

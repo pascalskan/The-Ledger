@@ -4,8 +4,11 @@
  */
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { createIdentityModule } from '../../../modules/identity/index.ts';
+import { tenantModule } from '../../../modules/tenant/index.ts';
+import { HumanActorRequiredError } from '../../../platform/errors/platform-errors.ts';
 import { call, once, unchanged } from '../../support/phase3/api.ts';
-import { bench, closer, data, gate32, job, loss, refused, type Closer, type Gate32 } from '../../support/phase3/api-2.ts';
+import { bench, closer, data, GATE_AUDIT, GATE_EVENT, gate32, job, loss, refused, type Closer, type Gate32 } from '../../support/phase3/api-2.ts';
 import { auditEntries, loadOperational, recordedEvents } from '../../support/phase3/part-1.ts';
 import type { JobStatus } from '../../support/phase3/part-2.ts';
 
@@ -68,12 +71,28 @@ describe('G3-39 the port is for a CEO', () => {
     await unchanged(h, [w.companyId], async () => {
       await expect(
         review.system(w.companyId, async (uow) => {
-          await uow.audit.append({ entryType: 'job_reopened', sourceObjectType: 'job', sourceObjectId: jobId, jobId });
+          await uow.audit.append({ entryType: GATE_AUDIT, sourceObjectType: 'job', sourceObjectId: jobId });
           await review.port!.close(uow, jobId, null, []).catch(() => undefined);
         }),
-      ).rejects.toThrow();
-      await expect(review.system(w.companyId, (uow) => review.port!.lockForClosure(uow, jobId))).rejects.toThrow();
+      ).rejects.toBeInstanceOf(HumanActorRequiredError);
+      await expect(review.system(w.companyId, (uow) => review.port!.lockForClosure(uow, jobId))).rejects.toBeInstanceOf(HumanActorRequiredError);
     });
+  });
+
+  it('G3-39: a subscriber is refused before the port runs, and its delivery fails', async () => {
+    const { h, w, jobId } = await make('pending_closure');
+    const { createOperationalModule } = await loadOperational();
+    const worker = await h.createTestWorker({
+      modules: [createIdentityModule({ requireArchivedWork: true }), tenantModule, createOperationalModule({ exposeClosurePort: true }), review.module],
+    });
+    review.asked.jobId = jobId;
+    const eventId = await review.system(w.companyId, (uow) =>
+      uow.events.record({ eventType: GATE_EVENT, sourceObjectType: 'job', sourceObjectId: jobId, payload: {} }));
+    await worker.worker.runOnce();
+    expect(review.asked.caught).toBeInstanceOf(HumanActorRequiredError);
+    expect((await statusOf(jobId)).status).toBe('pending_closure');
+    const delivery = await h.ownerQuery<{ status: string }>('SELECT status FROM intelligence.event_outbox WHERE event_id = $1', [eventId]);
+    expect(delivery.rows[0]!.status).toBe('failed');
   });
 });
 

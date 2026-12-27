@@ -185,6 +185,5 @@ describe('G3-109 every list, one row a page', () => {
     }
   });
 
-  it.todo('G3-109 (waits for 3.2): job, assignment, schedule and request lists');
   it.todo('G3-109 (waits for 3.3, 3.4): shift, held and milestone lists');
 });

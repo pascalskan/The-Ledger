@@ -4,12 +4,14 @@
  */
 import { expect } from 'vitest';
 import type { Harness, TestWorker } from '../harness.ts';
-import { identityWorker } from '../phase2/identity-app.ts';
+import { createIdentityModule } from '../../../modules/identity/index.ts';
+import { tenantModule } from '../../../modules/tenant/index.ts';
 import { base32Decode } from '../phase2/totp.ts';
 import { again, deliver } from '../phase2/users-api.ts';
 import type { SeededUser } from '../users.ts';
 import { call, expectStatus } from './api.ts';
 import type { Gate32 } from './api-2.ts';
+import { loadOperational, providesArchivedWork } from './part-1.ts';
 
 export const NEW_PASSWORD = 'a password chosen after the return';
 
@@ -23,7 +25,15 @@ export interface Lifecycle {
 
 export function lifecycle(h: Harness, g: Gate32, companyId: string, ceoToken: string): Lifecycle {
   let outbox: Promise<TestWorker> | undefined;
-  const runOutbox = async (): Promise<void> => deliver(h, await (outbox ??= identityWorker(h, g.email)), companyId);
+  // With the Operational module, so that a subscriber of its own would run.
+  const build = async (): Promise<TestWorker> => {
+    const module = (await loadOperational()).createOperationalModule();
+    return h.createTestWorker({
+      modules: [createIdentityModule({ requireArchivedWork: providesArchivedWork(module) }), tenantModule, module],
+      emailTransport: g.email.transport,
+    });
+  };
+  const runOutbox = async (): Promise<void> => deliver(h, await (outbox ??= build()), companyId);
   return {
     runOutbox,
     async archive(userId) {

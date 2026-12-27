@@ -46,7 +46,7 @@ describe('G3-66 the types of part 3.2', () => {
   });
 
   it('G3-66: each command of a job writes its entries, by the actor, on the job, with the values of 8', async () => {
-    const { h, g, w } = await rows.open();
+    const { h, g, w } = await rows.fresh();
     const worker = await addWorker(h, w);
     const body = newJob(w, { scheduledDate: day(1010) });
     const id = body.jobId;
@@ -89,7 +89,7 @@ const idOf = (body: Record<string, unknown>, column: string): string => String(b
 
 describe('G3-61 and 63 each create of part 3.2 sent twice', () => {
   it.each(CREATES)('G3-61: %s, twice at once: one 201 and one 200, one row, one audit set', async (_what, path, table, column, who, make, type) => {
-    const { h, g, w } = await rows.open();
+    const { h, g, w } = await rows.fresh();
     const body = make(w);
     const answers = await Promise.all([0, 1].map(() => call(g, 'post', path, w.tokens[who], body).then((r) => r)));
     expect(answers.map((r) => r.status).sort()).toEqual([200, 201]);
@@ -102,7 +102,7 @@ describe('G3-61 and 63 each create of part 3.2 sent twice', () => {
   });
 
   it.each(CREATES)('G3-63: %s, the same id by another creator is 409 ID_IN_USE with no row data', async (_what, path, _table, _column, who, make) => {
-    const { h, g, w } = await rows.open();
+    const { h, g, w } = await rows.fresh();
     const body = make(w);
     data(await call(g, 'post', path, w.tokens[who], body), 201);
     await unchanged(h, [w.companyId], async () => {
@@ -118,7 +118,7 @@ describe('G3-61 and 63 each create of part 3.2 sent twice', () => {
 
 describe('G3-65 the same value again', () => {
   it('G3-65: the status, dates, title, PM, assignment and special rate already held write nothing', async () => {
-    const { h, g, w } = await rows.open();
+    const { h, g, w } = await rows.fresh();
     const { jobId, assignments } = await job(h, w, { from: day(1020), workers: [w.worker1.userId] });
     const rate = `/jobs/${jobId}/assignments/${assignments[0]}/rate`;
     data(await call(g, 'post', rate, w.tokens.ceo, { rate: '12.34' }));
@@ -136,7 +136,7 @@ describe('G3-67 a failed audit or outbox write', () => {
   it.each(ROUTES_32.filter((r) => r.method !== 'get').map((r) => [nameOf32(r), r] as const))(
     'G3-67: %s changes nothing when the audit write fails',
     async (_name, r) => {
-      const { h, g, w } = await rows.open();
+      const { h, g, w } = await rows.fresh();
       const token = r.roles.includes('ceo') ? w.tokens.ceo : w.tokens.pm1;
       await unchanged(h, [w.companyId], async () => {
         const res = await withAuditInsertRevoked(h, async () => send32(g, r.on(w), token).then((x) => x));
@@ -152,7 +152,7 @@ describe('G3-67 a failed audit or outbox write', () => {
     ['a cancellation', (w) => [`/jobs/${w.jobs.scheduled}/cancel`, {}]],
     ['archiving a site', (w) => [`/sites/${w.emptySiteId}/archive`, {}]],
   ])('G3-67: %s changes nothing when the outbox write fails', async (_what, make) => {
-    const { h, g, w } = await rows.open();
+    const { h, g, w } = await rows.fresh();
     const [path, body] = make(w);
     await unchanged(h, [w.companyId], async () => {
       const res = await withRevoked(h, 'intelligence.event_outbox', 'INSERT', async () => call(g, 'post', path, w.tokens.ceo, body).then((x) => x));
@@ -164,7 +164,7 @@ describe('G3-67 a failed audit or outbox write', () => {
 
 describe('G3-68 words stay in their columns', () => {
   it('G3-68: titles, descriptions, notes and reasons are in no entry, event, log or error, but an active cancellation\'s reason in job_cancelled', async () => {
-    const { h, g, w } = await rows.open();
+    const { h, g, w } = await rows.fresh();
     const tag = randomUUID().slice(0, 8);
     const mark = (what: string) => `Zq${what}${tag}`;
     h.logs.clear();
@@ -192,7 +192,7 @@ describe('G3-68 words stay in their columns', () => {
 describe('G3-69 another module and the types of part 3.2', () => {
   const probe: ModuleRegistration = { name: 'gate_probe' };
   it('G3-69: no other module writes a job type or records a job event', async () => {
-    const { h, w } = await rows.open();
+    const { h, w } = await rows.fresh();
     const r = await operationalRunner(h, [probe]);
     for (const entryType of ['job_created', 'rate_requested', 'job_closed']) {
       await expect(
@@ -208,7 +208,7 @@ describe('G3-69 another module and the types of part 3.2', () => {
 
 describe('G3-70 route parameters are UUIDs', () => {
   it('G3-70: a parameter that is not a UUID is 400 on every route of part 3.2', async () => {
-    const { g, w } = await rows.open();
+    const { g, w } = await rows.fresh();
     for (const r of ROUTES_32) {
       const c = r.on(w);
       if (!/[0-9a-f]{8}-/.test(c.path)) continue;

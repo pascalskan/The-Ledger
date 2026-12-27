@@ -58,7 +58,6 @@ describe('G3-31 an archived site takes no write', () => {
     });
   });
 
-  it.todo('G3-31 (waits for 3.2): a new job at an archived site is refused');
 });
 
 describe('G3-33 a worker profile has one of two classifications', () => {
@@ -91,7 +90,6 @@ describe('G3-65 the value already held writes nothing', () => {
     });
   });
 
-  it.todo('G3-65 (waits for 3.2): the same assignment again');
 });
 
 describe('G3-101 what the audit holds of a change', () => {

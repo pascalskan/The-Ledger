@@ -411,7 +411,8 @@ describe('G3-176 how many requests one account may make', () => {
   }
   const over = async (s: Scene) => {
     await unchanged(s.h, [s.w.companyId], async () => {
-      for (const res of [await askRate(s, ask(s)), await askCancel(s, newCancellation(s.jobId))]) {
+      // A target with nothing pending: the limit is the last check of all (4.13).
+      for (const res of [await askRate(s, ask(s, { kind: 'special' })), await askCancel(s, newCancellation(s.jobId))]) {
         const details = refused(res, 'REQUEST_LIMIT');
         expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
         expect(details.retryAfterSeconds).toBeGreaterThan(0);

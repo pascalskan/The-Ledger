@@ -63,7 +63,7 @@ describe('G3-22 the actor changes while a write of part 3.2 is under way', () =>
   const writes = ROUTES_32.filter((r) => r.method !== 'get').map((r) => [nameOf32(r), r] as const);
 
   const held = async (r: Route32) => {
-    const { h, g, w } = await rows.open();
+    const { h, g, w } = await rows.fresh();
     const ceoOnly = !r.roles.includes('pm');
     const user = ceoOnly ? await seedUser(h, { companyId: w.companyId, role: 'ceo' }) : w.pm1;
     const token = ceoOnly ? await tokenOf(g, user) : w.tokens.pm1;
