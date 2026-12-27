@@ -1,5 +1,5 @@
 import { COUNTRY_CODES } from "./country-codes";
-import { InvalidValueError, SiteArchivedError } from "./errors";
+import { InvalidValueError, SiteArchivedError, type FieldName } from "./errors";
 import { cleanText, parseCode } from "./text-rule";
 
 // The Site aggregate's values, its contacts' included, and its status rule (§3.3, §4.2,
@@ -94,7 +94,7 @@ export class Address implements AddressFields {
   }
 }
 
-function coordinate(field: string, raw: unknown, limit: number): number {
+function coordinate(field: FieldName, raw: unknown, limit: number): number {
   if (typeof raw !== "number" || !Number.isFinite(raw)) {
     throw new InvalidValueError(field, "type", "Enter a number.");
   }

@@ -56,7 +56,10 @@ export interface BaseRate {
   readonly seq: bigint;
 }
 
-function isNewer(row: BaseRate, than: BaseRate): boolean {
+/** What the order of a rate row reads: the rows of a base and of a special rate both have it. */
+type RateRow = Pick<BaseRate, "workerId" | "setAtMicros" | "seq">;
+
+function isNewer(row: RateRow, than: RateRow): boolean {
   if (row.setAtMicros !== than.setAtMicros) return row.setAtMicros > than.setAtMicros;
   return row.seq > than.seq;
 }
@@ -68,9 +71,9 @@ function isNewer(row: BaseRate, than: BaseRate): boolean {
  * two workers are a fault and throw. The moment is in microseconds since 1970, as `set_at` is: read
  * into a `Date`, it would fall before a row set in the same millisecond.
  */
-export function baseRateInForce(rows: readonly BaseRate[], atMicros: bigint): BaseRate | null {
-  let inForce: BaseRate | null = null;
-  let first: BaseRate | null = null;
+export function baseRateInForce<Row extends RateRow>(rows: readonly Row[], atMicros: bigint): Row | null {
+  let inForce: Row | null = null;
+  let first: Row | null = null;
   for (const row of rows) {
     if (row.workerId !== rows[0]!.workerId) {
       throw new Error("baseRateInForce was given the rates of more than one worker");
@@ -79,13 +82,4 @@ export function baseRateInForce(rows: readonly BaseRate[], atMicros: bigint): Ba
     if (row.setAtMicros <= atMicros && (inForce === null || isNewer(row, inForce))) inForce = row;
   }
   return inForce ?? first;
-}
-
-/**
- * The row in force now, which is the newest. Every `set_at` is the database's clock at its insert,
- * so no row is later than now; the server's own clock is not asked, which could be behind it.
- */
-export function latestBaseRate(rows: readonly BaseRate[]): BaseRate | null {
-  const newest = rows.reduce((at, row) => (row.setAtMicros > at ? row.setAtMicros : at), 0n);
-  return baseRateInForce(rows, newest);
 }

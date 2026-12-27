@@ -167,6 +167,8 @@ export interface SiteRepository<Unit> {
   /** The PMs named on sites that are not archived, each once. */
   listSitePmIds(unit: Unit, scope: Scope): Promise<UserId[]>;
   updateSite(unit: Unit, scope: Scope, siteId: SiteId, change: SiteChange): Promise<void>;
+  /** UC3-08: the one way to `archived`, which is final. The caller holds the site's lock. */
+  archiveSite(unit: Unit, scope: Scope, siteId: SiteId, archivedBy: UserId): Promise<void>;
   /** What the public functions answer (§4.9), in no particular order. Unknown ids are absent. */
   readSiteContexts(unit: Unit, scope: Scope, siteIds: readonly SiteId[]): Promise<SiteContextRecord[]>;
 }
@@ -197,6 +199,8 @@ export interface PreviousAddressRepository<Unit> {
 export interface WorkerProfileRepository<Unit> {
   insertWorkerProfile(unit: Unit, profile: NewWorkerProfile): Promise<boolean>;
   lockWorkerProfile(unit: Unit, userId: UserId, lock: RowLock): Promise<boolean>;
+  /** Several in one statement, taken in ascending order (§4.10). Answers how many there were to lock. */
+  lockWorkerProfiles(unit: Unit, userIds: readonly UserId[], lock: RowLock): Promise<number>;
   findWorkerProfile(unit: Unit, scope: Scope, userId: UserId): Promise<WorkerProfileRecord | null>;
   listWorkerProfiles(unit: Unit, scope: Scope, after: UserId | null, limit: number): Promise<WorkerProfileRecord[]>;
   /** The profiles among at most one page of users, in no particular order. */

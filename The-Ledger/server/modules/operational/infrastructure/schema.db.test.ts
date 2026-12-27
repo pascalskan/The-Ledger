@@ -102,6 +102,8 @@ const rate = (c: Company, change: Row = {}): Row => ({
 });
 
 const TABLES = ["clients", "pm_profiles", "previous_addresses", "site_contacts", "sites", "worker_profiles", "worker_rates"];
+// Part 3.2's tables and their catalogue are in job-schema.db.test.ts.
+const PART_3_1 = `(${TABLES.map((name) => `'operational.${name}'::regclass`).join(",")})`;
 
 describe("the operational schema of part 3.1", () => {
   it("holds exactly these tables and indexes", async () => {
@@ -109,6 +111,7 @@ describe("the operational schema of part 3.1", () => {
       await lines(
         `SELECT c.relkind::text || ' ' || c.relname AS line
            FROM pg_class c WHERE c.relnamespace = 'operational'::regnamespace AND c.relkind <> 'S'
+            AND coalesce((SELECT i.indrelid FROM pg_index i WHERE i.indexrelid = c.oid), c.oid) IN ${PART_3_1}
           ORDER BY c.relkind, c.relname COLLATE "C"`,
       ),
     ).toEqual([
@@ -142,7 +145,7 @@ describe("the operational schema of part 3.1", () => {
          FROM pg_attribute a
          JOIN pg_class c ON c.oid = a.attrelid AND c.relkind = 'r'
          LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-        WHERE c.relnamespace = 'operational'::regnamespace AND a.attnum > 0 AND NOT a.attisdropped
+        WHERE c.oid IN ${PART_3_1} AND a.attnum > 0 AND NOT a.attisdropped
         ORDER BY c.relname COLLATE "C", a.attnum`,
     );
     const time = "timestamp with time zone";
@@ -188,7 +191,7 @@ describe("the operational schema of part 3.1", () => {
     const actual = await lines(
       `SELECT c.relname || ' ' || k.conname || ' ' || pg_get_constraintdef(k.oid) AS line
          FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid
-        WHERE c.relnamespace = 'operational'::regnamespace AND k.contype IN ('p','u','f')
+        WHERE c.oid IN ${PART_3_1} AND k.contype IN ('p','u','f')
         ORDER BY c.relname COLLATE "C", k.conname COLLATE "C"`,
     );
     const companyKey = "company_id_fkey FOREIGN KEY (company_id) REFERENCES tenant.companies(company_id) ON DELETE RESTRICT";
@@ -222,7 +225,7 @@ describe("the operational schema of part 3.1", () => {
   it("has the specified checks", async () => {
     const actual = await lines(
       `SELECT k.conname AS line FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid
-        WHERE c.relnamespace = 'operational'::regnamespace AND k.contype = 'c' ORDER BY k.conname COLLATE "C"`,
+        WHERE c.oid IN ${PART_3_1} AND k.contype = 'c' ORDER BY k.conname COLLATE "C"`,
     );
     expect(actual).toEqual([
       "clients_billing_address_check", "clients_email_check", "clients_name_check",

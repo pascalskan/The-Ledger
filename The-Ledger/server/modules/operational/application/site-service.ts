@@ -29,9 +29,9 @@ import {
 } from "../domain/site";
 import { actorWith, CEO_ONLY, command, MANAGERS, type Actor, type OperationalDependencies } from "./context";
 import { contactView, type SiteContactView } from "./contact-view";
-import { assertMayManage } from "./eligibility";
+import { assertMayManage, unavailableManagers } from "./eligibility";
 import { createSiteBody, fieldsOf, siteListQuery, sitePmBody, statusBody, updateSiteBody } from "./inputs";
-import { personRefs, userContexts, type PersonRef } from "./people";
+import { personRefs, type PersonRef } from "./people";
 
 // UC3-04 to 07 and Q3-03, 04: sites. A PM changes the sites assigned to them (§4.3).
 
@@ -323,16 +323,6 @@ export async function getSite(
 
 const siteCursor = z.strictObject({ siteId: z.string().uuid() });
 
-/** §5.7: the named PMs who are not active, or are no longer a PM or CEO. */
-async function unavailablePms(deps: OperationalDependencies, uow: UnitOfWork, scope: Scope): Promise<UserId[]> {
-  const named = await deps.sites.listSitePmIds(uow, scope);
-  const contexts = await userContexts(deps.users, uow, named);
-  return named.filter((userId) => {
-    const user = contexts.get(userId);
-    return user === undefined || user.status !== "active" || (user.role !== "pm" && user.role !== "ceo");
-  });
-}
-
 export async function listSites(
   deps: OperationalDependencies,
   context: ExecutionContext,
@@ -351,9 +341,41 @@ export async function listSites(
   const after = cursor === undefined ? null : parseSiteId(decodeCursor(cursor, siteCursor).siteId);
   return deps.run(context, async (uow) => {
     const unavailablePmIds =
-      fields.managerUnavailable === "true" ? await unavailablePms(deps, uow, actor.scope) : undefined;
+      fields.managerUnavailable === "true" ? await unavailableManagers(deps.users, uow, await deps.sites.listSitePmIds(uow, actor.scope)) : undefined;
     const rows = await deps.sites.listSites(uow, actor.scope, { ...filter, unavailablePmIds }, after, limit + 1);
     const page = buildPage(rows, limit, ({ siteId }) => ({ siteId }));
     return { data: await views(deps, uow, page.data), pagination: page.pagination };
+  });
+}
+
+/** UC3-08: a site with no job left open (§4.2). An archived site answers as it is. */
+export async function archiveSite(
+  deps: OperationalDependencies,
+  context: ExecutionContext,
+  id: unknown,
+): Promise<SiteView> {
+  const actor = actorWith(context, CEO_ONLY);
+  const siteId = parseSiteId(id);
+  return command(deps, context, CEO_ONLY, async (uow) => {
+    const site = await lockedSite(deps, uow, actor, siteId);
+    if (site.status === "archived") return viewOf(deps, uow, site);
+    // A new statement after the site's lock, which every job creation shares (§4.10).
+    if (await deps.jobs.hasOpenJobAtSite(uow, actor.scope, siteId)) throw new RefusedError("SITE_HAS_OPEN_JOBS");
+    await deps.sites.archiveSite(uow, actor.scope, siteId, actor.userId);
+    const about = { sourceObjectType: "Site", sourceObjectId: siteId };
+    await uow.audit.append({
+      ...about,
+      entryType: AUDIT_TYPES.siteArchived,
+      siteId,
+      clientId: site.clientId,
+      previousValue: { status: site.status },
+      newValue: { status: "archived" },
+    });
+    await uow.events.record({
+      ...about,
+      eventType: EVENT_TYPES.siteArchived,
+      payload: { siteId, clientId: site.clientId },
+    });
+    return viewOf(deps, uow, await read(deps, uow, actor.scope, siteId));
   });
 }

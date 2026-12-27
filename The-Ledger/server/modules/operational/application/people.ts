@@ -33,13 +33,15 @@ export async function personRefs(
   users: Directory,
   uow: UnitOfWork,
   userIds: readonly (string | null)[],
+  /** Accounts the caller has read already, every one of `userIds` among them. */
+  known?: ReadonlyMap<string, UserContextRecord>,
 ): Promise<(userId: string) => PersonRef> {
   const ids = [...new Set(userIds.filter((id): id is string => id !== null))];
   const names = new Map<string, string>();
   for (const block of blocks(ids)) {
     for (const { userId, displayName } of await users.getDisplayNames(uow, block)) names.set(userId, displayName);
   }
-  const contexts = await userContexts(users, uow, ids);
+  const contexts = known ?? (await userContexts(users, uow, ids));
   return (userId) => {
     const displayName = names.get(userId);
     // Every user a row names is one of the company's: the composite key says so.
