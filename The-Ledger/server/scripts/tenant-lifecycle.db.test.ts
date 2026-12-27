@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import os from "node:os";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   createTenantAdmin,
   ConfirmationMismatchError,
@@ -20,6 +20,7 @@ import {
   type TestPools,
   type UnitOfWork,
 } from "../platform/testing/index";
+import { statementsDuring } from "./tenant-statement-spy";
 
 // G1-19 to G1-22, G1-26 and G1-27 for UC-02 to UC-04 (Phase 1 spec §9.6), through the real script
 // runtime as ledger_app.
@@ -109,22 +110,14 @@ const counts = async (id: string) =>
   )[0];
 
 /** Every statement sent while `work` runs, apart from those that open and close a unit. */
-async function statementsDuring(work: () => Promise<unknown>): Promise<{ sent: string[]; error: unknown }> {
-  const prototype = await pools.owner.withClient(async (client) => Object.getPrototypeOf(client) as typeof client);
-  const spy = vi.spyOn(prototype, "query");
-  try {
-    let error: unknown;
-    await work().catch((caught: unknown) => {
+async function textsDuring(work: () => Promise<unknown>): Promise<{ sent: string[]; error: unknown }> {
+  let error: unknown;
+  const statements = await statementsDuring(pools.owner, () =>
+    work().catch((caught: unknown) => {
       error = caught;
-    });
-    const sent = spy.mock.calls.map((call) => {
-      const [first] = call as unknown as [string | { text: string }];
-      return typeof first === "string" ? first : first.text;
-    });
-    return { sent: sent.filter((text) => !/^(BEGIN|COMMIT|ROLLBACK)/.test(text)), error };
-  } finally {
-    spy.mockRestore();
-  }
+    }),
+  );
+  return { sent: statements.map(({ text }) => text).filter((text) => !/^(BEGIN|COMMIT|ROLLBACK)/i.test(text)), error };
 }
 
 /** A promise the test resolves itself. */
@@ -234,7 +227,7 @@ describe("G1-21: the change, its audit entry and its event are inseparable", () 
     const before = await snapshot(id);
     await owner(`REVOKE INSERT ON ${table} FROM ledger_runtime`);
     try {
-      const { sent, error } = await statementsDuring(() => run(id, name));
+      const { sent, error } = await textsDuring(() => run(id, name));
       expect(error).toMatchObject({ code: "42501" });
       expect(sent.some((text) => /^update "tenant"\."companies"/i.test(text))).toBe(true);
       expect(sent.at(-1)).toMatch(statement);
@@ -296,7 +289,7 @@ describe("the checks, in the order of §5.3", () => {
     ["a wrong confirmation", ConfirmationMismatchError, { confirmCompanyId: randomUUID() }],
   ])("terminate with %s sends nothing", async (_case, expected, changes) => {
     const id = await company();
-    const { sent, error } = await statementsDuring(() => run(id, "terminate", changes));
+    const { sent, error } = await textsDuring(() => run(id, "terminate", changes));
     expect(error).toBeInstanceOf(expected);
     expect(sent).toEqual([]);
     expect((await companyRow(id)).status).toBe("active");
@@ -330,7 +323,7 @@ describe("the checks, in the order of §5.3", () => {
       companyId: toCompanyId(id),
       actor: { kind: "system", component: "tenant-cli" },
     });
-    const { sent, error } = await statementsDuring(() =>
+    const { sent, error } = await textsDuring(() =>
       runtime.runInTransactionAs("tenant", unbranded, (uow) =>
         command(uow, name, { reason: " " }),
       ),
@@ -488,7 +481,7 @@ describe("UC-12: show", () => {
     ))[0];
     const before = await snapshot(id);
     let shown: unknown;
-    const { sent, error } = await statementsDuring(async () => (shown = await show(id)));
+    const { sent, error } = await textsDuring(async () => (shown = await show(id)));
     expect(error).toBeUndefined();
     expect(shown).toStrictEqual({
       companyId: id,
@@ -515,7 +508,7 @@ describe("UC-12: show", () => {
     ];
     for (const context of contexts) {
       logged.length = 0;
-      const { sent, error } = await statementsDuring(() =>
+      const { sent, error } = await textsDuring(() =>
         runtime.runInTransactionAs("tenant", context, (uow) => admin.showTenant(uow)),
       );
       expect(error).toBeInstanceOf(NotAuthorisedError);

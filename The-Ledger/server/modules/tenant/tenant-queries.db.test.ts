@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   bind,
   buildRegistries,
@@ -18,6 +18,7 @@ import { CompanyName, CurrencyCode, LegalName } from "./domain/values";
 import { tenantStatusPort } from "../../platform";
 import { assertTenantActive, getPlan, getTenantContext, tenantModule } from "./index";
 import { tenantRepository as repository } from "./infrastructure/tenant-repository";
+import { statementsDuring } from "../../scripts/tenant-statement-spy";
 
 // UC-09 to UC-11 (Phase 1 spec §9, G1-38 and G1-39), as ledger_app and as ledger_worker. The
 // worker reads the tables with what ledger_runtime is granted and no more.
@@ -85,20 +86,8 @@ async function company(name = "Acme", status: CompanyStatus = "active", isDemo =
 
 /** The statements on tenant tables sent while `work` runs. */
 async function tenantStatements(work: () => Promise<unknown>): Promise<string[]> {
-  // The client class is reached through a connection: module files may not import the driver.
-  const prototype = await pools.owner.withClient(async (client) => Object.getPrototypeOf(client) as typeof client);
-  const spy = vi.spyOn(prototype, "query");
-  try {
-    await work();
-    return spy.mock.calls
-      .map((call) => {
-        const [first] = call as unknown as [string | { text: string }];
-        return typeof first === "string" ? first : first.text;
-      })
-      .filter((text) => text.includes('"tenant".'));
-  } finally {
-    spy.mockRestore();
-  }
+  const sent = await statementsDuring(pools.owner, work);
+  return sent.map(({ text }) => text).filter((text) => text.includes('"tenant".'));
 }
 
 const ROLES = [

@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestPools, readTestDatabaseInputs, type TestPools } from "../platform/testing/index";
+import { statementsDuring, type SendingStatement } from "./tenant-statement-spy";
 
 // The command line of the platform administrator (Phase 1 spec §5.4): arguments, exit codes and
 // what is printed. Every expected code and message is written out here as the specification has it.
@@ -364,43 +365,43 @@ describe("failures once the runtime is open", () => {
   });
 
   /** Suspends a company while `atCommit` stands in for the sending of COMMIT. */
-  async function suspendLosing(atCommit: (connection: unknown, send: () => Promise<unknown>) => Promise<unknown>) {
+  async function suspendLosing(atCommit: (commit: SendingStatement) => void) {
     const id = await company();
-    // The client class is reached through a connection: only the platform imports the driver.
-    const prototype = await pools.owner.withClient(async (client) => Object.getPrototypeOf(client) as typeof client);
-    const original = prototype.query as unknown as (...args: unknown[]) => Promise<unknown>;
     let commits = 0;
-    const spy = vi.spyOn(prototype, "query").mockImplementation(function (this: unknown, ...args: unknown[]) {
-      const send = () => original.apply(this, args);
-      const first = args[0] as string | { text: string };
-      if (!/^\s*commit\b/i.test(typeof first === "string" ? first : first.text)) return send() as never;
-      commits++;
-      return atCommit(this, send) as never;
-    });
-    try {
-      const lost = await cli(lifecycle("suspend", id));
-      expect(commits).toBe(1);
-      expect(lost.code).toBe(4);
-      expect(lost.stdout).toBe("");
-      expect(lost.lines).toStrictEqual([INTERNAL]);
-    } finally {
-      spy.mockRestore();
-    }
+    let lost: Result | undefined;
+    await statementsDuring(
+      pools.owner,
+      async () => {
+        lost = await cli(lifecycle("suspend", id));
+      },
+      (statement) => {
+        if (!/^\s*commit\b/i.test(statement.text)) return false;
+        commits++;
+        atCommit(statement);
+        return true;
+      },
+    );
+    expect(commits).toBe(1);
+    expect(lost!.code).toBe(4);
+    expect(lost!.stdout).toBe("");
+    expect(lost!.lines).toStrictEqual([INTERNAL]);
     return (await cli(["show", "--company", id])).out!.status;
   }
 
   it("answers exit 4 when the connection is lost before COMMIT arrives, and show says unchanged", async () => {
-    const status = await suspendLosing(async (connection, send) => {
-      await owner("SELECT pg_terminate_backend($1, 5000)", [(connection as { processID: number }).processID]);
-      return send();
+    const status = await suspendLosing((commit) => {
+      // The script's connection is the one application backend waiting inside a transaction.
+      void owner(
+        `SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
+          WHERE datname = current_database() AND usename = 'ledger_app' AND state = 'idle in transaction'`,
+      ).then(commit.send);
     });
     expect(status).toBe("active");
   });
 
   it("answers exit 4 when the reply to COMMIT is lost, and show says what was stored", async () => {
-    const status = await suspendLosing(async (_connection, send) => {
-      await send();
-      throw Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET" });
+    const status = await suspendLosing((commit) => {
+      commit.loseReply(Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET" }));
     });
     expect(status).toBe("suspended");
   });

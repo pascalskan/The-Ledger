@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { getTableName, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   createSystemContext,
   createTestPools,
@@ -14,6 +14,7 @@ import { InvalidValueError } from "../domain/errors";
 import { Address, CompanyName, ContactEmail, CurrencyCode, LegalName, PlanCode } from "../domain/values";
 import { companies, configurations, subscriptions } from "./schema";
 import { storedStatus, tenantRepository as repository } from "./tenant-repository";
+import { statementsDuring } from "../../../scripts/tenant-statement-spy";
 
 // The tenant repository (Phase 1 spec §3.5, §4.2, §5), inside real units of work as ledger_app.
 
@@ -91,24 +92,6 @@ const rowsOf = (id: string) =>
       WHERE c.company_id = $1`,
     [id],
   );
-
-/** Every statement sent on any connection while `work` runs. */
-async function statementsDuring(work: () => Promise<unknown>): Promise<{ text: string; values: unknown[] }[]> {
-  // The client class is reached through a connection: module files may not import the driver.
-  const prototype = await pools.owner.withClient(async (client) => Object.getPrototypeOf(client) as typeof client);
-  const spy = vi.spyOn(prototype, "query");
-  try {
-    await work();
-    return spy.mock.calls.map((call) => {
-      const [first, second] = call as unknown as [string | { text: string; values?: unknown[] }, unknown];
-      const text = typeof first === "string" ? first : first.text;
-      const values = Array.isArray(second) ? second : typeof first === "string" ? [] : (first.values ?? []);
-      return { text, values };
-    });
-  } finally {
-    spy.mockRestore();
-  }
-}
 
 /** A promise the test resolves itself. */
 function signal() {
@@ -247,7 +230,7 @@ describe("one company never reaches another", () => {
     expect(Object.keys(calls).sort()).toEqual(Object.keys(repository).sort());
 
     for (const [method, call] of Object.entries(calls)) {
-      const statements = (await statementsDuring(() => inUnit(id, call))).filter(({ text }) => text.includes('"tenant".'));
+      const statements = (await statementsDuring(pools.owner, () => inUnit(id, call))).filter(({ text }) => text.includes('"tenant".'));
       expect(statements.length, method).toBeGreaterThan(0);
       for (const { text, values } of statements) {
         const tables = [...new Set([...text.matchAll(/"tenant"\."(companies|subscriptions|configurations)"(?!\.)/g)].map((m) => m[1]))];
@@ -290,7 +273,7 @@ describe("plans and reads", () => {
   it("reads the tenant context in one statement, as ledger_worker", async () => {
     const id = await newCompany("Worker Co");
     let info: unknown;
-    const statements = await statementsDuring(() =>
+    const statements = await statementsDuring(pools.owner, () =>
       inUnit(id, async (uow) => (info = await repository.readTenantInfo(uow)), workerRunner),
     );
     expect(statements.filter(({ text }) => text.includes('"tenant".'))).toHaveLength(1);
