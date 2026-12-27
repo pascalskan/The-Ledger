@@ -28,7 +28,7 @@ afterAll(async () => {
 
 const applied = async (): Promise<number> => (await h.ownerQuery<{ n: number }>('SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations')).rows[0]!.n;
 
-/** Columns, constraints, indexes and triggers of the two module schemas, as one comparable list. */
+/** Columns, constraints, indexes, triggers, functions and grants of the two module schemas, as one comparable list. */
 async function shape(): Promise<string[]> {
   const found = await h.ownerQuery<{ line: string }>(`
     SELECT 'column ' || n.nspname || '.' || c.relname || '.' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull AS line
@@ -38,7 +38,16 @@ async function shape(): Promise<string[]> {
       FROM pg_constraint k JOIN pg_namespace n ON n.oid = k.connamespace WHERE n.nspname IN ('tenant', 'identity')
     UNION ALL SELECT 'index ' || indexdef FROM pg_indexes WHERE schemaname IN ('tenant', 'identity')
     UNION ALL SELECT 'trigger ' || pg_get_triggerdef(t.oid) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname IN ('tenant', 'identity') AND NOT t.tgisinternal`);
+      WHERE n.nspname IN ('tenant', 'identity') AND NOT t.tgisinternal
+    UNION ALL SELECT 'schema grants ' || nspname || ' ' || coalesce((SELECT string_agg(x::text, ',' ORDER BY x::text) FROM unnest(nspacl) x), '')
+      FROM pg_namespace WHERE nspname IN ('tenant', 'identity')
+    UNION ALL SELECT 'table grants ' || n.nspname || '.' || c.relname || ' ' || coalesce((SELECT string_agg(x::text, ',' ORDER BY x::text) FROM unnest(c.relacl) x), '')
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname IN ('tenant', 'identity') AND c.relkind = 'r'
+    UNION ALL SELECT 'column grants ' || n.nspname || '.' || c.relname || '.' || a.attname || ' ' || (SELECT string_agg(x::text, ',' ORDER BY x::text) FROM unnest(a.attacl) x)
+      FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid AND c.relkind = 'r' JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname IN ('tenant', 'identity') AND a.attacl IS NOT NULL AND NOT a.attisdropped
+    UNION ALL SELECT 'function ' || pg_get_functiondef(p.oid) || ' grants ' || coalesce((SELECT string_agg(x::text, ',' ORDER BY x::text) FROM unnest(p.proacl) x), '')
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname IN ('tenant', 'identity') AND p.prokind = 'f'`);
   return found.rows.map((r) => r.line).sort();
 }
 
@@ -52,12 +61,14 @@ const rowsOfPhase1 = async (): Promise<string[]> =>
 describe('G2-03 migrations', () => {
   let fresh: string[];
 
+  // The run's global setup built this database from empty; no rebuild is needed to see it.
   it('G2-03: the migrations apply to an empty database', async () => {
-    await rebuild(h);
     expect(await applied()).toBe(journal().length);
     fresh = await shape();
-    expect(fresh.filter((line) => line.startsWith('column identity.users.')).length).toBeGreaterThan(0);
-  }, 120_000);
+    for (const kind of ['column identity.users.', 'schema grants identity ', 'table grants identity.users ', 'column grants identity.', 'function CREATE']) {
+      expect({ kind, present: fresh.some((line) => line.startsWith(kind)) }).toEqual({ kind, present: true });
+    }
+  });
 
   it('G2-03: the migrations apply to a Phase 1 database with two provisioned companies, and leave their rows unchanged', async () => {
     const entries = journal();

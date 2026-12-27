@@ -8,7 +8,9 @@ import { freshCompany } from '../../support/phase1/companies.ts';
 import { recordingEmail } from '../../support/phase2/email.ts';
 import { addressHash, ageEmailCodeSend, attemptRow, identityState, setAttemptRow } from '../../support/phase2/state.ts';
 import { gateClock } from '../../support/phase2/clock.ts';
-import { identityApp } from '../../support/phase2/identity-app.ts';
+import { identityApp, identityModules } from '../../support/phase2/identity-app.ts';
+import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
+import { USER_AUTHORITY_STUB_MODULE, withPlatformStubs } from '../../support/probe-modules.ts';
 import { passwordEngine } from '../../support/phase2/password-engine.ts';
 import { base32Decode, totpCode, totpStep, wrongCode } from '../../support/phase2/totp.ts';
 import { apiEnv } from '../../support/test-env.ts';
@@ -25,6 +27,13 @@ afterAll(async () => {
 });
 
 describe('HARNESS(phase 2)', () => {
+  // The stand-in answers "active, session live" for everyone: under it, G2-62, G2-63 and G2-67 would prove nothing.
+  it.skipIf(!IDENTITY_ROUTES_MERGED)('HARNESS(authority): the gate app of Phase 2 runs with no authority stub', () => {
+    const names = withPlatformStubs(identityModules()).map((m) => m.name);
+    expect(names).toContain('identity');
+    expect(names).not.toContain(USER_AUTHORITY_STUB_MODULE);
+  });
+
   it('HARNESS(totp): the RFC 6238 Appendix B values for SHA-1, and base32', () => {
     const secret = Buffer.from('12345678901234567890');
     const values: Array<[number, string]> = [
