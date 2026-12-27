@@ -2,6 +2,7 @@ import type { UnitOfWork } from "../../../platform";
 import type { Scope } from "../domain/access-policy";
 import { billableSeconds, heldFlags, heldValue, type HeldFlags } from "../domain/held-hours";
 import type { JobStatus } from "../domain/job";
+import type { JobViewRecord } from "../domain/job-records";
 import type { RateRepository } from "../domain/rate-repository";
 import { pricingMoment } from "../domain/shift";
 import type { HeldDetailRecord } from "../domain/shift-records";
@@ -36,13 +37,19 @@ export interface HeldRecordDetailView extends HeldRecordView, HeldFlags {
   readonly overlapsTruncated: boolean;
 }
 
-export type HeldDetail = (uow: UnitOfWork, scope: Scope, record: HeldDetailRecord) => Promise<HeldRecordDetailView>;
+/** `readJob`: the record's job, if the caller has read it under its lock. */
+export type HeldDetail = (
+  uow: UnitOfWork,
+  scope: Scope,
+  record: HeldDetailRecord,
+  readJob?: JobViewRecord,
+) => Promise<HeldRecordDetailView>;
 
 export function createHeldDetail(deps: OperationalDependencies, rates: RateRepository<UnitOfWork>): HeldDetail {
-  return async (uow, scope, record) => {
+  return async (uow, scope, record, readJob) => {
     if (scope.role !== "ceo") throw new Error("The rate of held hours is for a CEO");
     const [base] = await heldViews(deps.users, uow, [record]);
-    const job = (await deps.jobs.findJob(uow, scope, record.jobId))!;
+    const job = readJob ?? (await deps.jobs.findJob(uow, scope, record.jobId))!;
     const assignment = (await deps.assignments.findAssignment(uow, scope, record.assignmentId))!;
     const price = await rateAt(
       rates,

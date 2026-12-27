@@ -1,13 +1,11 @@
 import { buildPage, decodeCursor, parsePageQuery, type ExecutionContext, type Page } from "../../../platform";
-import { actorWith, type OperationalDependencies } from "./context";
+import { actorWith, type OperationalDependencies, WORKERS } from "./context";
 import { fieldsOf } from "./inputs";
 import { shiftCursor } from "./shift-cursor";
 import { shiftListQuery } from "./shift-inputs";
 import { workerShiftView, type WorkerShiftView } from "./shift-view";
 
 // Q3-17, *My shifts*: built from the shared dependencies alone (§4.4).
-
-const WORKERS = ["worker"] as const;
 
 export function createWorkerShiftQueries(deps: OperationalDependencies) {
   return Object.freeze({

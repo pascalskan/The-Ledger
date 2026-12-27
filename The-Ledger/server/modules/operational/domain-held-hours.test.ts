@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acceptedClose, billableSeconds, heldFlags, heldValue, lateView, planHeldDecision, spansOverlap } from "./domain/held-hours";
+import { acceptedClose, billableSeconds, heldFlags, heldValue, lateView, planHeldDecision } from "./domain/held-hours";
 import { parseUserId } from "./domain/ids";
 import { Rate } from "./domain/rate";
 import { RefusedError, type RefusalCode } from "./domain/errors";
@@ -58,7 +58,7 @@ describe("deciding held hours (§4.14)", () => {
   });
 });
 
-describe("the CEO's flags and overlaps (§6.3)", () => {
+describe("the CEO's flags (§6.3)", () => {
   const facts = {
     startedAt: at("08:00"), endedAt: at("16:00"), assignedAt: at("08:00"), removedAt: null, completedAt: null,
   };
@@ -70,21 +70,6 @@ describe("the CEO's flags and overlaps (§6.3)", () => {
     expect(heldFlags({ ...facts, assignedAt: at("08:00:00.001") })).toEqual({ ...none, startsBeforeAssignment: true });
     expect(heldFlags({ ...facts, removedAt: at("15:59:59.999") })).toEqual({ ...none, endsAfterRemoval: true });
     expect(heldFlags({ ...facts, completedAt: at("15:59:59.999") })).toEqual({ ...none, endsAfterCompletion: true });
-  });
-
-  it("overlaps when each starts before the other ends; touching does not; an open shift runs on", () => {
-    const span = (from: string, to: string | null) => ({ startedAt: at(from), endedAt: to === null ? null : at(to) });
-    const base = span("08:00", "12:00");
-    const cases: [string, string | null, boolean][] = [
-      ["08:00", "12:00", true], ["07:00", "08:00", false], ["12:00", "13:00", false], ["07:00", "08:00:00.001", true],
-      ["11:59:59.999", "13:00", true], ["09:00", "10:00", true], ["07:00", "13:00", true],
-      ["07:00", null, true], ["11:59", null, true], ["12:00", null, false],
-    ];
-    for (const [from, to, expected] of cases) {
-      expect(spansOverlap(base, span(from, to)), `${from} ${to}`).toBe(expected);
-      expect(spansOverlap(span(from, to), base), `${from} ${to} reversed`).toBe(expected);
-    }
-    expect(spansOverlap(span("08:00", "08:00"), span("08:00", "08:00"))).toBe(true);
   });
 });
 

@@ -24,8 +24,8 @@ import { handle } from "./errors";
 import * as shape from "./responses";
 import { noBody, noQuery, routerFor } from "./router";
 
-// `/api/v1/jobs`, `/schedule` and `/workers/me/jobs` (§6.1), under the rules at the head of
-// `router.ts`.
+// `/api/v1/jobs` with their assignments and shifts, `/schedule`, and a worker's own `/me/jobs` and
+// `/me/shifts` (§6.1), under the rules at the head of `router.ts`.
 
 export interface JobRoutes {
   readonly shared: OperationalDependencies;

@@ -5,7 +5,7 @@ import type { SiteContextRecord } from "../domain/records";
 import type { SiteRepository, WorkerProfileRepository } from "../domain/repositories";
 import type { JobId } from "../domain/job-ids";
 import type { OpenShift } from "../domain/shift-records";
-import type { ShiftRepository } from "../domain/shift-repositories";
+import { OPEN_SHIFT_IDS_MAX, type ShiftRepository } from "../domain/shift-repositories";
 import type { Classification } from "../domain/worker";
 
 // The functions other modules call (§4.9). Each answers for the company of the unit's context,
@@ -42,9 +42,6 @@ export async function getSiteContexts(
   if (ids.length === 0) return [];
   return deps.sites.readSiteContexts(uow, scopeOfUnit(uow), ids);
 }
-
-/** The most ids of each kind asked for at once. */
-const OPEN_SHIFT_IDS_MAX = 200;
 
 /** Shifts in progress on any of those jobs or of any of those workers. No lock. */
 export async function listOpenShifts(

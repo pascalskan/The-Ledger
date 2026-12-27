@@ -80,6 +80,8 @@ export interface RecordTimes {
 
 /** At most this many overlaps are answered. */
 export const OVERLAPS_MAX = 200;
+/** The most job ids, and the most worker ids, `listOpenShifts` takes (§4.9). */
+export const OPEN_SHIFT_IDS_MAX = 200;
 
 export interface ShiftRepository<Unit> {
   /** False when the id is already a shift's or a held record's. Every new one inserts its key first. */
