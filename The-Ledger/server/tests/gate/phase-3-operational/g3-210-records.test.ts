@@ -173,7 +173,7 @@ describe('G3-65 the same value again', () => {
   });
 });
 
-describe('G3-65 the lists of what the user was shown hold at most 1,000 items (4.5)', () => {
+describe('G3-65 the lists of what the user was shown hold at most 5,000 items (4.5)', () => {
   const pair = () => ({ workerId: randomUUID(), jobId: randomUUID() });
   type Capped = readonly [what: string, field: string, item: () => unknown, bad: unknown, ok: number, on: (w: World32) => [string, Record<string, unknown>]];
   const CAPPED: readonly Capped[] = [
@@ -184,19 +184,37 @@ describe('G3-65 the lists of what the user was shown hold at most 1,000 items (4
     ['approving a cancellation', 'acknowledgedLosses', randomUUID, 'x', 200, (w) => [`/cancellation-requests/${w.cancellationRequestId}/approve`, {}]],
   ];
 
-  it.each(CAPPED)('G3-65: %s: 900 KB of bad items and 1,001 good ones are 400 naming %s alone; 1,000 are taken', async (_what, field, item, bad, ok, on) => {
+  it.each(CAPPED)('G3-65: %s: 900 KB of bad items and 5,001 good ones are 400 naming %s alone; 5,000 are taken', async (_what, field, item, bad, ok, on) => {
     const { h, g, w } = await rows.fresh();
     const [path, body] = on(w);
     const huge = Array.from({ length: Math.floor(900_000 / (JSON.stringify(bad).length + 1)) }, () => bad);
     await unchanged(h, [w.companyId], async () => {
-      for (const list of [huge, Array.from({ length: 1001 }, item)]) {
+      for (const list of [huge, Array.from({ length: 5001 }, item)]) {
         const res = await call(g, 'post', path, w.tokens.ceo, { ...body, [field]: list });
         refused(res, 'VALIDATION_ERROR', `${list.length} items`);
         expect(Object.keys(res.body.error.details)).toEqual([field]);
         expect(JSON.stringify(res.body).length).toBeLessThan(10_240);
       }
     });
-    data(await call(g, 'post', path, w.tokens.ceo, { ...body, [field]: Array.from({ length: 1000 }, item) }), ok, path);
+    data(await call(g, 'post', path, w.tokens.ceo, { ...body, [field]: Array.from({ length: 5000 }, item) }), ok, path);
+  });
+});
+
+describe('G3-65 one bad id inside the named pairs', () => {
+  it.each([
+    ['assign', (w: World32) => [`/jobs/${w.emptyJobId}/assignments`, { workerId: w.worker2.userId }] as const],
+    ['dates', (w: World32) => [`/jobs/${w.jobs.draft}/dates`, { scheduledDate: day(1601), scheduledEndDate: null }] as const],
+    ['reopen', (w: World32) => [`/jobs/${w.jobs.pending_closure}/reopen`, {}] as const],
+  ])('G3-65: %s: a bad worker or job id is a 400 on overrideConflicts', async (_what, on) => {
+    const { h, g, w } = await rows.fresh();
+    const [path, body] = on(w);
+    await unchanged(h, [w.companyId], async () => {
+      for (const pair of [{ workerId: 'x', jobId: randomUUID() }, { workerId: randomUUID(), jobId: 'x' }]) {
+        const res = await call(g, 'post', path, w.tokens.ceo, { ...body, overrideConflicts: [pair] });
+        refused(res, 'VALIDATION_ERROR');
+        expect(Object.keys(res.body.error.details)).toEqual(['overrideConflicts']);
+      }
+    });
   });
 });
 
