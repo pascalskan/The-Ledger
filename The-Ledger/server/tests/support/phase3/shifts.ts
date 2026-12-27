@@ -308,12 +308,23 @@ export const REFUSALS_33 = {
   OWN_SUBMISSION: 403,
 } as const;
 
+/** The keys of `details` where 6.4 gives a refusal of part 3.3 any; every other refusal carries none. */
+const DETAILS_33: Partial<Record<keyof typeof REFUSALS_33, string>> = {
+  SHIFT_LIMIT: 'retryAfterSeconds',
+  OVERLAP_NOT_CONFIRMED: 'records',
+  SCHEDULING_CONFLICT: 'clashes',
+  UNRESOLVED_LOSSES: 'losses',
+  REQUEST_BLOCKED: 'blocker',
+};
+
 /** Exact status, code and `details`: none unless 6.4 gives them (returned for those codes). */
 export function refused33(res: { status: number; body: any }, code: keyof typeof REFUSALS_33, label = ''): any {
   expect([label, res.status, res.body?.error?.code]).toEqual([label, REFUSALS_33[code], code]);
   expect(res.body.data).toBeUndefined();
-  if (!['SHIFT_LIMIT', 'OVERLAP_NOT_CONFIRMED', 'SCHEDULING_CONFLICT', 'UNRESOLVED_LOSSES', 'REQUEST_BLOCKED'].includes(code)) {
-    expect([label, res.body.error.details]).toEqual([label, undefined]);
+  // A 400 names its fields, which each row asserts where it matters.
+  if (code !== 'VALIDATION_ERROR') {
+    const key = DETAILS_33[code];
+    expect([label, code, Object.keys(res.body.error.details ?? {})]).toEqual([label, code, key === undefined ? [] : [key]]);
   }
   return res.body.error.details;
 }
