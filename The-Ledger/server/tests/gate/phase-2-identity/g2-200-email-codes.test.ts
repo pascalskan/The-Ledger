@@ -226,7 +226,8 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('e-mailed codes', () => {
     const built = await identityApp(h, { email: { ...recordingEmail(), transport: noProviderEmailTransport } });
     const app = client(built);
     const user = await worker();
-    await writesNothing(h, [user.companyId], async () => expectError(await app.login(user.email), 'EMAIL_NOT_SET_UP'));
+    await writesNothing(h, [user.companyId], async () => expectError(await app.login(user.email), 'EMAIL_NOT_SET_UP'), { counted: true });
+    expect((await attemptRow(h, user.email))?.failure_count ?? 0).toBe(0);
     expectError(await app.login(user.email, WRONG), 'INVALID_CREDENTIALS');
     expect(await challengesOf(h, user.userId)).toEqual([]);
     await app.signIn(await newUser(h, 'ceo'));

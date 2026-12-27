@@ -198,11 +198,19 @@ export async function holdThenCommit(h: Harness, lockSql: string, values: unknow
 
 export const LOCK_USER = 'SELECT 1 FROM identity.users WHERE user_id = $1 FOR NO KEY UPDATE';
 
-/** The "S" rule of 9.1: `work` writes nothing in these companies, and no audit, outbox or event row anywhere. */
-export async function writesNothing(h: Harness, companyIds: string[], work: () => Promise<void>): Promise<void> {
-  const before = await identityState(h, ...companyIds);
+/**
+ * The "S" rule of 9.1: `work` writes nothing in these companies, and no audit, outbox or event row anywhere. With
+ * `counted`, for a refusal that stays counted (4.5) or whose count is taken back, the address counters are left out.
+ */
+export async function writesNothing(h: Harness, companyIds: string[], work: () => Promise<void>, options: { counted?: boolean } = {}): Promise<void> {
+  const read = async () => {
+    const state = await identityState(h, ...companyIds);
+    if (options.counted) delete state.rows.sign_in_attempts;
+    return state;
+  };
+  const before = await read();
   await work();
-  expect(await identityState(h, ...companyIds)).toEqual(before);
+  expect(await read()).toEqual(before);
 }
 
 /** Another enrolled CEO's session, and the password and code of §4.12 for it. */

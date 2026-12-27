@@ -90,7 +90,7 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('signing in', () => {
       await writesNothing(h, [companyId], async () => {
         expectError(await gate.login(ceo.email), code);
         expectError(await gate.login(ceo.email, 'not the fixture password'), 'INVALID_CREDENTIALS');
-      });
+      }, { counted: true });
       expect(await sessionsOf(h, ceo.userId)).toEqual([]);
       await gate.challenge(await newUser(h, 'ceo'));
     },
