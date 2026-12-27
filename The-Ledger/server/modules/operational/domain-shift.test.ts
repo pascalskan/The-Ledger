@@ -16,6 +16,7 @@ import {
   planNewRecord,
   pricingMoment,
   requireEverAssigned,
+  requireNotOwnEntry,
   ShiftNotes,
   ShiftReason,
   shiftLimitsFor,
@@ -188,6 +189,12 @@ describe("a new record (checks 3 to 5 of §4.6)", () => {
     refused("SHIFT_ALREADY_OPEN", () => plan("start", { hasOpenShift: true }));
     // A queued finished shift is accepted while a newer one is open.
     expect(plan("completed", { hasOpenShift: true })).toMatchObject({ stored: "shift" });
+  });
+
+  it("refuses a hand entry of one's own hours, a CEO's too, and one for a worker never assigned", () => {
+    refused("OWN_PAY", () => requireNotOwnEntry(worker!, worker!));
+    requireNotOwnEntry(pm!, worker!);
+    refused("NOT_ASSIGNED", () => plan("hand", { spans: [] }));
   });
 
   it("faults on a start with an end, or a record without one", () => {

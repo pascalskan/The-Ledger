@@ -118,7 +118,19 @@ export function assignmentFor(kind: RecordKind, spans: readonly AssignmentSpan[]
   return found?.assignmentId ?? null;
 }
 
-/** Check 1: a worker never assigned to the job learns nothing about it. Before the id is looked up. */
+/**
+ * UC3-33: nobody types their own hours as a hand entry, a CEO included (§4.5). Straight after the
+ * change right on the job, before the id is looked up.
+ */
+export function requireNotOwnEntry(actorId: UserId, workerId: UserId): void {
+  if (actorId === workerId) throw new RefusalError("OWN_PAY");
+}
+
+/**
+ * Check 1, of the worker's own commands only: a worker never assigned to the job learns nothing about
+ * it. Before the id is looked up. A hand entry starts at check 2, and for a worker never assigned
+ * ends in `NOT_ASSIGNED`.
+ */
 export function requireEverAssigned(spans: readonly AssignmentSpan[]): void {
   if (spans.length === 0) throw new RefusalError("NOT_FOUND");
 }
@@ -151,8 +163,8 @@ export type NewRecordPlan =
   | { readonly stored: "shift"; readonly assignmentId: AssignmentId; readonly activatesJob: boolean };
 
 /**
- * Checks 3 to 5 of §4.6, for an id not yet known, after `requireEverAssigned`. The limit comes after
- * all of them (`shiftLimitsFor`).
+ * Checks 3 to 5 of §4.6, for an id not yet known, after `requireEverAssigned` (the worker's own) or
+ * `requireNotOwnEntry` (a hand entry). The limit comes after all of them (`shiftLimitsFor`).
  */
 export function planNewRecord(kind: RecordKind, facts: NewRecordFacts, now: Date): NewRecordPlan {
   const { jobStatus, completedAt, startedAt, end } = facts;
