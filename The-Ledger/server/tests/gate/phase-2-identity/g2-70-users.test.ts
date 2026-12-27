@@ -35,6 +35,45 @@ describe('users', () => {
   const create = (actor: Ceo, email: string, role: SeededUser['role'] = 'worker', extra: object = {}) =>
     post(actor, '/users', { displayName: 'Gate Made Person', email, role, ...extra });
 
+  /** `count` accounts as the API makes them (`created_by` set), or as a script does, made `secondsAgo`. Rows only. */
+  const insertAccounts = async (actor: Ceo, count: number, secondsAgo: number, byApi = true) => {
+    await h.ownerQuery(
+      `WITH made AS (
+         INSERT INTO identity.users (user_id, company_id, display_name, status, created_by, created_at)
+         SELECT gen_random_uuid(), $1, 'Gate Counted', 'invited', $2::uuid, clock_timestamp() - make_interval(secs => $4)
+           FROM generate_series(1, $3) RETURNING user_id, company_id
+       ), roles AS (INSERT INTO identity.user_roles (company_id, user_id, role) SELECT company_id, user_id, 'worker' FROM made)
+       INSERT INTO identity.sign_in_addresses (user_id, company_id, email)
+       SELECT user_id, company_id, 'counted.' || replace(user_id::text, '-', '') || '@gate.example.invalid' FROM made`,
+      [actor.companyId, byApi ? actor.user.userId : null, count, secondsAgo],
+    );
+  };
+
+  it('G2-228: the two hundredth account of a day is made, the next is ACCOUNT_LIMIT until the oldest is a day old', async () => {
+    const actor = await aCeo(h);
+    const other = await aCeo(h);
+    // What does not count: the script's, another company's, and those older than 24 hours.
+    await insertAccounts(actor, 3, 60, false);
+    await insertAccounts(other, 3, 60);
+    await insertAccounts(actor, 3, 86_400 + 60);
+    // The oldest of those that count has 20 seconds left.
+    await insertAccounts(actor, 1, 86_400 - 20);
+    await insertAccounts(actor, 198, 3600);
+    const madeAt = Date.now();
+    expect((await create(actor, fresh())).status).toBe(201);
+    let wait = 0;
+    await writesNothing(h, [actor.companyId], async () => {
+      const res = await create(actor, fresh());
+      expectError(res, 'ACCOUNT_LIMIT');
+      wait = Number(res.headers['retry-after']);
+    });
+    const passed = (Date.now() - madeAt) / 1000;
+    expect(wait).toBeLessThanOrEqual(20);
+    expect(wait).toBeGreaterThanOrEqual(Math.floor(20 - passed) - 1);
+    await new Promise((r) => setTimeout(r, (wait + 1) * 1000));
+    expect((await create(actor, fresh())).status).toBe(201);
+  }, 60_000);
+
   it('G2-70: creating a user makes an invited user with one role, an entry and two events of exactly those keys', async () => {
     const actor = await aCeo(h);
     const email = fresh();

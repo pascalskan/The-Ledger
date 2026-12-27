@@ -42,6 +42,7 @@ export const ERRORS = {
   ADDRESS_ARCHIVED: [409, 'That address belongs to an archived account. Reactivate that account instead.'],
   NOT_ARCHIVED: [409, 'This account is not archived.'],
   NOT_INVITED: [409, 'This user is not waiting for an invitation.'],
+  ACCOUNT_LIMIT: [429, 'Too many accounts have been created today. Try again later.'],
   INVITATION_LIMIT: [429, 'Too many links have been requested for this address. Try again later.'],
 } as const;
 

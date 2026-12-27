@@ -2,16 +2,18 @@
  * G2-67, G2-95 to G2-97, G2-134: sessions after a suspension or termination, through the real worker. Spec: 4.6, 5.4,
  * 5.7 (UC2-20), 7, 8.
  */
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { tenantModule } from '../../../modules/tenant/index.ts';
 import { createHarness, type Harness, type TestWorker } from '../../support/harness.ts';
 import { pollUntil } from '../../support/latch.ts';
-import { drainOutbox } from '../../support/outbox-helpers.ts';
+import { drainOutbox, runUntilIdle } from '../../support/outbox-helpers.ts';
 import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { lifecycle } from '../../support/phase1/tenant-script.ts';
 import { expectError, gateApp, refreshCookie, start, type Gate } from '../../support/phase2/http.ts';
 import { identityWorker } from '../../support/phase2/identity-app.ts';
 import { entriesOf, eventsOfType, liveSessions, newUser, sessionsOf } from '../../support/phase2/seed.ts';
-import { deliver } from '../../support/phase2/users-api.ts';
+import { aCeo, deliver } from '../../support/phase2/users-api.ts';
 import { apiEnv } from '../../support/test-env.ts';
 import { signInAs } from '../../support/users.ts';
 
@@ -92,6 +94,30 @@ describe('tenant events', () => {
     await deliver(h, worker, user.companyId);
     expect(await liveSessions(h, user.userId)).toEqual([newer.sessionId]);
     expect((await sessionsOf(h, user.userId)).find((s) => s.session_id === older.sessionId)!.revoke_reason).toBe('tenant_suspended');
+  });
+
+  // Not a row of 9: a worker of an earlier build, with the tenant module only, on a database Identity has written to.
+  it('a worker with only the tenant module delivers Identity\'s events and logs no error', async () => {
+    const actor = await aCeo(h);
+    const email = `only.tenant.${randomUUID()}@gate.example.invalid`;
+    expect((await gate.post('/users', { displayName: 'Gate Only Tenant', email, role: 'worker' }, { token: actor.token })).status).toBe(201);
+    const identityEvents = async () =>
+      (await h.ownerQuery<{ event_id: string; status: string; last_error: string | null }>(
+        `SELECT event_id, status, last_error FROM intelligence.event_outbox WHERE company_id = $1 AND source_module = 'identity'`,
+        [actor.companyId],
+      )).rows;
+    const before = await identityEvents();
+    expect(before.length).toBeGreaterThanOrEqual(2);
+    h.logs.clear();
+    const only = await h.createTestWorker({ modules: [tenantModule] });
+    try {
+      await runUntilIdle([only], h, before.map((e) => e.event_id));
+    } finally {
+      await only.stop();
+    }
+    const after = await identityEvents();
+    expect(after.map((e) => [e.status, e.last_error])).toEqual(before.map(() => ['delivered', null]));
+    expect(h.logs.atLevel('ERROR')).toEqual([]);
   });
 
   it('G2-67: with the subscriber held, old access tokens are refused after the cache lifetime and old refresh tokens at once', async () => {
