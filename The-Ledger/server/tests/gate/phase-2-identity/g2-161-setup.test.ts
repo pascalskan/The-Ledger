@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { TEST_APP_ORIGIN } from '../../support/keys.ts';
 import { waitForLockWaiters } from '../../support/phase1/race.ts';
+import { drainOutbox } from '../../support/outbox-helpers.ts';
 import { expectError, gateApp, sessionOf, start, type Gate } from '../../support/phase2/http.ts';
 import { identityWorker } from '../../support/phase2/identity-app.ts';
 import {
@@ -175,6 +176,7 @@ describe('two-factor set-up', () => {
 
   it('G2-187: the set-up link is <APP_ORIGIN>/two-factor#token=…, whatever the request headers say', async () => {
     const user = await unset();
+    await drainOutbox(h);
     const res = await gate
       .login(user.email)
       .set('Host', 'evil.gate.example.invalid')

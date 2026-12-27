@@ -60,9 +60,14 @@ describe('one company to an instance', () => {
 
   // ---- 153 -------------------------------------------------------------------------------------------------------
 
-  /** Holds any company's insert for that long just before COMMIT, after every lock of the unit is taken. */
-  const slowCommit = async (seconds: number): Promise<void> => {
-    await h.ownerQuery(`CREATE OR REPLACE FUNCTION public.gate_slow_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(${seconds}); RETURN NULL; END $$`);
+  /** Holds any company's insert just before COMMIT, after every lock of the unit is taken, until the gate is opened. */
+  const holdCommit = async (): Promise<void> => {
+    await h.ownerQuery('CREATE TABLE public.gate_release (open boolean)');
+    await h.ownerQuery('GRANT SELECT ON public.gate_release TO ledger_app');
+    await h.ownerQuery(
+      `CREATE FUNCTION public.gate_slow_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN WHILE NOT EXISTS (SELECT 1 FROM public.gate_release) LOOP PERFORM pg_sleep(0.05); END LOOP; RETURN NULL; END $$`,
+    );
     await h.ownerQuery(
       `CREATE CONSTRAINT TRIGGER gate_slow_commit AFTER INSERT ON tenant.companies DEFERRABLE INITIALLY DEFERRED
          FOR EACH ROW EXECUTE FUNCTION public.gate_slow_commit()`,
@@ -75,22 +80,29 @@ describe('one company to an instance', () => {
   const spawned = () =>
     spawnCli({ script: SCRIPT, args: provisionArgs(), env: real(), capture: createLogCapture(), input: `${ceoLines(person()).join('\n')}\n` });
 
-  async function two(holdSeconds: number) {
-    await slowCommit(holdSeconds);
+  const open = () => h.ownerQuery('INSERT INTO public.gate_release VALUES (true)');
+
+  /** `first` held before COMMIT and `second` seen waiting; the gate is opened at once, or after the second has ended. */
+  async function two(release: 'once it waits' | 'after it ends') {
+    await holdCommit();
     try {
       const first = spawned();
       await pollUntil(async () => (await count(sleeping)) === 1, { timeoutMs: 40_000, intervalMs: 50, label: 'the first held before COMMIT' });
       const second = spawned();
       await pollUntil(async () => (await count(advisoryWaiters)) === 1, { timeoutMs: 40_000, intervalMs: 50, label: 'the second waiting on the advisory lock' });
+      if (release === 'after it ends') await second;
+      await open();
       const [a, b] = await Promise.all([first, second]);
       return { a, b };
     } finally {
+      await open(); // whatever failed, the first is not left looping
       await h.ownerQuery('DROP FUNCTION IF EXISTS public.gate_slow_commit() CASCADE');
+      await h.ownerQuery('DROP TABLE IF EXISTS public.gate_release');
     }
   }
 
   it('G2-153: the second of two runs waits on the advisory lock, then counts the first company', async () => {
-    const { a, b } = await two(4);
+    const { a, b } = await two('once it waits');
     expect(a.code).toBe(0);
     expect([b.code, b.stdout]).toEqual([3, '']);
     expect(b.stderr).toContain('"code":"COMPANY_EXISTS"');
@@ -98,7 +110,7 @@ describe('one company to an instance', () => {
   }, PROCESS_TEST_TIMEOUT_MS);
 
   it('G2-153: held past five seconds, the second exits 5', async () => {
-    const { a, b } = await two(9);
+    const { a, b } = await two('after it ends');
     expect(a.code).toBe(0);
     expect([b.code, b.stdout]).toEqual([5, '']);
     expect(b.stderr).toContain('"code":"SERVICE_BUSY"');

@@ -120,6 +120,16 @@ describe('authority races', () => {
     gate.clock.advanceSteps();
   });
 
+  it('G2-139: the archive of the same CEO commits first: a configuration change is 403 and nothing is done', async () => {
+    const [, , work, , done] = WORK[0]!;
+    const [actor, second] = await pair();
+    const [archived, worked] = await queued(LOCK_USER, actor.user.userId, archive(second, actor), work(actor));
+    expect(archived.status).toBe(200);
+    expectError(worked, 'FORBIDDEN');
+    expect([(await userRow(h, actor.user.userId)).status, await done(actor)]).toEqual(['deactivated', false]);
+    gate.clock.advanceSteps();
+  });
+
   it.each(WORK)('%s: %s against the demotion in 20 seeded interleavings: no deadlock', async (id, _what, work, ok, done) => {
     await seededRuns(id, 20, async (prng) => {
       const [actor, second] = await pair();

@@ -14,6 +14,7 @@ import { createLogger } from '../../../platform/testing/index.ts';
 import { defaultAppRoot } from '../../support/boundary-scanner.ts';
 import { createHarness, type Harness, type TestWorker } from '../../support/harness.ts';
 import { TEST_TWO_FACTOR_KEY } from '../../support/keys.ts';
+import { drainOutbox } from '../../support/outbox-helpers.ts';
 import { createLogCapture, discardCapture, forbidInLogs } from '../../support/log-capture.ts';
 import { withRevoked } from '../../support/phase1/revoke.ts';
 import { gateApp, refreshCookie, type Gate } from '../../support/phase2/http.ts';
@@ -80,6 +81,8 @@ describe('secrets', () => {
     gate = await gateApp(h);
     worker = await identityWorker(h, gate.email);
     forbidInLogs(...personal, ...passwords, TEST_TWO_FACTOR_KEY.text);
+    // Other files' events would fill the batches the flows count on.
+    await drainOutbox(h);
     actor = await aCeo(h);
     await flows();
   }, 120_000);
