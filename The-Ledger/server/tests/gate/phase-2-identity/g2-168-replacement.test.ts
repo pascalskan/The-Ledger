@@ -62,6 +62,20 @@ describe('replacing and resetting', () => {
     expect((await replace(accessToken, { currentPassword: P, code: gate.code() })).status).toBe(200);
   });
 
+  it('G2-168: a wrong app code at the start and at the confirm is refused, and the old authenticator stays', async () => {
+    const { user, accessToken } = await signedIn();
+    const stored = await authenticatorRow(h, user.userId);
+    expectError(await replace(accessToken, { currentPassword: P, code: gate.wrong() }), 'CODE_INCORRECT');
+    expect((await authenticatorRow(h, user.userId))!.pending).toBe(false);
+    const begun = await replace(accessToken, { currentPassword: P, code: gate.code() });
+    const secret = base32Decode(begun.body.data.secret as string);
+    expectError(await confirm(accessToken, gate.wrong(secret)), 'CODE_INCORRECT');
+    const after = await authenticatorRow(h, user.userId);
+    expect(after).toMatchObject({ confirmed: true, pending: true });
+    expect(after!.secret_box!.equals(stored!.secret_box!)).toBe(true);
+    expect(await entriesOf(h, user.companyId, 'two_factor_replaced')).toEqual([]);
+  });
+
   it('G2-168: the old authenticator works until the confirm; then not, the other sessions end and new codes come', async () => {
     const { user, accessToken, sessionId } = await signedIn('pm');
     await signInAs(h, user);
@@ -196,6 +210,18 @@ describe('replacing and resetting', () => {
     gate.clock.advanceSteps();
     await changeRole(actor.token, user.userId, 'pm');
     expect((await gate.login(user.email)).body.data).toEqual({ next: 'set_up_by_email' });
+  });
+
+  it('G2-171: two boxes the product sealed for equal secrets differ', async () => {
+    const env = apiEnv({ TENANT_STATUS_CACHE_MS: '0', TWO_FACTOR_KEYS: `gate2:${randomBytes(32).toString('base64url')},${TEST_TWO_FACTOR_KEYS}` });
+    const rotated = await gateApp(h, { env });
+    const [one, two] = [await newUser(h, 'ceo'), await newUser(h, 'ceo')];
+    await rotated.signIn(one);
+    await rotated.signIn(two);
+    const [a, b] = [await authenticatorRow(h, one.userId), await authenticatorRow(h, two.userId)];
+    expect([a!.key_id, b!.key_id]).toEqual(['gate2', 'gate2']); // sealed by the product just now
+    expect(a!.secret_box!.equals(b!.secret_box!)).toBe(false);
+    expect(a!.secret_nonce!.equals(b!.secret_nonce!)).toBe(false);
   });
 
   it('G2-171: equal secrets are stored differently, and the box of one user does not open for another', async () => {

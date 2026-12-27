@@ -94,10 +94,10 @@ describe('the throttle and the queue', () => {
     const email = nobody();
     gate.engine.clear();
     const answers = await Promise.all(Array.from({ length: 20 }, () => gate.login(email, WRONG)));
-    expect(gate.engine.compared.length).toBeLessThanOrEqual(5);
-    expect(answers.filter((r) => r.status === 401)).toHaveLength(gate.engine.compared.length);
+    expect(gate.engine.compared).toHaveLength(5);
+    expect(answers.filter((r) => r.status === 401)).toHaveLength(5);
     expect(answers.filter((r) => ![401, 429, 503].includes(r.status))).toEqual([]);
-    expect((await attemptRow(h, email))!.failure_count).toBeLessThanOrEqual(5);
+    expect((await attemptRow(h, email))!.failure_count).toBe(5);
   });
 
   it.each([

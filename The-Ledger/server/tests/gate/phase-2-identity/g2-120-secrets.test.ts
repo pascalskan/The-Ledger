@@ -3,7 +3,7 @@
  * or a response that should not hold it. Spec: 9.8. The scripts' output is with the script rows (after I10).
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -20,6 +20,7 @@ import { withRevoked } from '../../support/phase1/revoke.ts';
 import { gateApp, refreshCookie, type Gate } from '../../support/phase2/http.ts';
 import { identityWorker } from '../../support/phase2/identity-app.ts';
 import { auditOf, eventsOf } from '../../support/phase2/seed.ts';
+import { ageEmailCodeSend } from '../../support/phase2/state.ts';
 import { base32Decode } from '../../support/phase2/totp.ts';
 import { aCeo, again, deliver, type Ceo } from '../../support/phase2/users-api.ts';
 import { apiEnv, workerEnv } from '../../support/test-env.ts';
@@ -33,6 +34,13 @@ const NAME = `Zzmarkername ${hex()}`;
 const REFUSED_NAME = `Zzrefusedname ${hex()}`;
 const EMAIL = `zzmarker.${hex()}@gate.example.invalid`;
 const REFUSED_EMAIL = `zzrefused.${hex()}@gate.example.invalid`;
+const WORKER_NAME = `Zzworkername ${hex()}`;
+const WORKER_EMAIL = `zzworker.${hex()}@gate.example.invalid`;
+const WORKER_PASSWORD = `gate worker password ${hex()}`;
+
+const sha = (value: Buffer | string): Buffer => createHash('sha256').update(value).digest();
+/** A six-digit code standing by itself: not part of a time, a duration or an id. */
+const holdsCode = (text: string, code: string): boolean => new RegExp(`(?<![0-9a-f])${code}(?![0-9a-f])`).test(text);
 
 interface Seen {
   readonly step: string;
@@ -48,9 +56,28 @@ describe('secrets', () => {
   let actor: Ceo;
   const responses: Seen[] = [];
   /** Every secret value the flows made: none may be in a log, an event or an audit entry. */
-  const secrets = new Set<string>([PASSWORD, WRONG_PASSWORD, RESET_PASSWORD]);
-  const personal = [NAME, REFUSED_NAME, EMAIL, REFUSED_EMAIL];
-  const passwords = [PASSWORD, WRONG_PASSWORD, RESET_PASSWORD, FIXTURE_PASSWORD];
+  const secrets = new Set<string>([PASSWORD, WRONG_PASSWORD, RESET_PASSWORD, WORKER_PASSWORD]);
+  const personal = [NAME, REFUSED_NAME, EMAIL, REFUSED_EMAIL, WORKER_NAME, WORKER_EMAIL];
+  /** Every six-digit code submitted: the authenticator's and the e-mailed ones. */
+  const sixDigit = new Set<string>();
+  const totp = (secret: Buffer): string => {
+    const code = gate.code(secret);
+    sixDigit.add(code);
+    return code;
+  };
+  /** The hashes of the addresses and of every token made: stored in identity, and nowhere else. */
+  const hashes = async (): Promise<string[]> => {
+    const stored = await h.ownerQuery<{ hash: Buffer }>(
+      `SELECT token_hash AS hash FROM identity.password_tokens WHERE company_id = $1
+       UNION ALL SELECT token_hash FROM identity.refresh_tokens WHERE company_id = $1
+       UNION ALL SELECT token_hash FROM identity.sign_in_challenges WHERE company_id = $1`,
+      [actor.companyId],
+    );
+    expect(stored.rows.length).toBeGreaterThan(5);
+    return [...stored.rows.map((r) => r.hash), ...personal.filter((v) => v.includes('@')).map((v) => sha(v))]
+      .flatMap((hash) => [hash.toString('hex'), hash.toString('base64'), hash.toString('base64url')]);
+  };
+  const passwords = [PASSWORD, WRONG_PASSWORD, RESET_PASSWORD, WORKER_PASSWORD, FIXTURE_PASSWORD];
   const refreshTokens: string[] = [];
   const authenticatorSecrets: string[] = [];
   let targetId = '';
@@ -123,7 +150,7 @@ describe('secrets', () => {
     ok(begun, 200);
     let secret = base32Decode(begun.body.data.secret as string);
     keep('setup with a wrong code', await gate.post('/two-factor/setup/confirm', { setupToken, password: PASSWORD, code: gate.wrong(secret) }));
-    const confirmed = keep('setup confirm', await gate.post('/two-factor/setup/confirm', { setupToken, password: PASSWORD, code: gate.code(secret) }), ['accessToken', 'recoveryCodes', 'ownAddress']);
+    const confirmed = keep('setup confirm', await gate.post('/two-factor/setup/confirm', { setupToken, password: PASSWORD, code: totp(secret) }), ['accessToken', 'recoveryCodes', 'ownAddress']);
     ok(confirmed, 200);
     gate.clock.advanceSteps();
     let token = confirmed.body.data.accessToken as string;
@@ -132,7 +159,7 @@ describe('secrets', () => {
     keep('wrong password', await gate.login(EMAIL, WRONG_PASSWORD));
     keep('unknown address', await gate.login(REFUSED_EMAIL, PASSWORD));
     const first = keep('sign-in', await gate.login(EMAIL, PASSWORD));
-    const signedIn = keep('code', await gate.post('/login/code', { challenge: first.body.data.challenge, code: gate.code(secret) }), ['accessToken', 'ownAddress']);
+    const signedIn = keep('code', await gate.post('/login/code', { challenge: first.body.data.challenge, code: totp(secret) }), ['accessToken', 'ownAddress']);
     ok(signedIn, 200);
     gate.clock.advanceSteps();
     const refreshed = keep('refresh', await gate.post('/refresh', undefined, { cookie: refreshCookie(signedIn)!.value }), ['accessToken', 'ownAddress']);
@@ -143,13 +170,13 @@ describe('secrets', () => {
 
     const second = keep('sign-in again', await gate.login(EMAIL, PASSWORD));
     ok(keep('recovery code', await gate.post('/login/code', { challenge: second.body.data.challenge, recoveryCode: codes[0] }), ['accessToken', 'ownAddress']), 200);
-    const regenerated = keep('regenerate', await gate.post('/me/two-factor/recovery-codes', { currentPassword: PASSWORD, code: gate.code(secret) }, { token }), ['recoveryCodes']);
+    const regenerated = keep('regenerate', await gate.post('/me/two-factor/recovery-codes', { currentPassword: PASSWORD, code: totp(secret) }, { token }), ['recoveryCodes']);
     ok(regenerated, 200);
     gate.clock.advanceSteps();
-    const replacing = keep('replace', await gate.post('/me/two-factor/replace', { currentPassword: PASSWORD, code: gate.code(secret) }, { token }), ['secret']);
+    const replacing = keep('replace', await gate.post('/me/two-factor/replace', { currentPassword: PASSWORD, code: totp(secret) }, { token }), ['secret']);
     ok(replacing, 200);
     secret = base32Decode(replacing.body.data.secret as string);
-    ok(keep('replace confirm', await gate.post('/me/two-factor/replace/confirm', { code: gate.code(secret) }, { token }), ['recoveryCodes']), 200);
+    ok(keep('replace confirm', await gate.post('/me/two-factor/replace/confirm', { code: totp(secret) }, { token }), ['recoveryCodes']), 200);
     gate.clock.advanceSteps();
 
     keep('list', await gate.get('/users', as), ['ownAddress']);
@@ -162,6 +189,27 @@ describe('secrets', () => {
     const reset = link(EMAIL);
     ok(keep('reset', await gate.post('/password-reset/confirm', { token: reset, password: RESET_PASSWORD })), 204);
     keep('a used link', await gate.post('/password-reset/confirm', { token: reset, password: RESET_PASSWORD }));
+
+    // A site worker, whose second step is the e-mailed code.
+    ok(keep('create worker', await gate.post('/users', { displayName: WORKER_NAME, email: WORKER_EMAIL, role: 'worker' }, as), ['ownAddress']), 201);
+    await deliver(h, worker, actor.companyId);
+    ok(keep('worker invitation', await gate.post('/password-reset/confirm', { token: link(WORKER_EMAIL), password: WORKER_PASSWORD })), 204);
+    const half = keep('worker sign-in', await gate.login(WORKER_EMAIL, WORKER_PASSWORD));
+    ok(half, 200);
+    const sentCode = (): string => {
+      const code = gate.email.signInCode(WORKER_EMAIL);
+      sixDigit.add(code);
+      return code;
+    };
+    const first_ = sentCode();
+    const wrongOne = String((Number(first_) + 1) % 1_000_000).padStart(6, '0');
+    sixDigit.add(wrongOne);
+    keep('worker wrong code', await gate.post('/login/code', { challenge: half.body.data.challenge, code: wrongOne }));
+    const workerId = (await h.ownerQuery<{ user_id: string }>('SELECT user_id FROM identity.sign_in_addresses WHERE email = $1', [WORKER_EMAIL])).rows[0]!.user_id;
+    await ageEmailCodeSend(h, workerId);
+    const again_ = keep('worker resend', await gate.post('/login/code/resend', { challenge: half.body.data.challenge }));
+    ok(again_, 200);
+    ok(keep('worker code', await gate.post('/login/code', { challenge: again_.body.data.challenge, code: sentCode() }), ['accessToken', 'ownAddress']), 200);
 
     // A refused constraint: PostgreSQL's own error quotes the whole row.
     await h.ownerQuery(`ALTER TABLE identity.users ADD CONSTRAINT gate_g2_120 CHECK (display_name <> '${REFUSED_NAME}') NOT VALID`);
@@ -184,7 +232,7 @@ describe('secrets', () => {
     discardCapture(capture);
   });
 
-  it('G2-120: the logs of the API and the worker hold no password, name, address, token, hash, secret, code or key, errors included', () => {
+  it('G2-120: the logs of the API and the worker hold no password, name, address, token, hash, secret, code or key, errors included', async () => {
     const lines = h.logs.everything();
     // The errors were logged: without that the search proves nothing about them.
     expect(lines.filter((line) => line.includes('"level":"ERROR"')).length).toBeGreaterThanOrEqual(2);
@@ -192,6 +240,9 @@ describe('secrets', () => {
     expect(needles.length).toBeGreaterThan(30);
     // Positions only: the values are not printed.
     expect(h.logs.leaks(needles)).toEqual([]);
+    expect(sixDigit.size).toBeGreaterThanOrEqual(8);
+    expect([...sixDigit].filter((code) => lines.some((line) => holdsCode(line, code))).length).toBe(0);
+    expect(h.logs.leaks(await hashes())).toEqual([]);
     expect(lines.filter((line) => /\$2[aby]\$\d\d\$/.test(line)).length).toBe(0);
     expect(lines.filter((line) => /ledger_refresh=/.test(line)).length).toBe(0);
   });
@@ -214,6 +265,8 @@ describe('secrets', () => {
     expect(failed.rows[0]!.n).toBeGreaterThan(0);
     const needles = [...secrets, ...personal, FIXTURE_PASSWORD].filter((value) => value.length >= 6);
     expect(needles.map((value, at) => (rows.some((row) => row.includes(value)) ? at : -1)).filter((at) => at >= 0)).toEqual([]);
+    expect([...sixDigit].filter((code) => rows.some((row) => holdsCode(row, code))).length).toBe(0);
+    expect((await hashes()).filter((hash) => rows.some((row) => row.includes(hash))).length).toBe(0);
   });
 
   it('G2-121 control: the identity tables do hold the name and address, and the authenticator no plain secret', async () => {

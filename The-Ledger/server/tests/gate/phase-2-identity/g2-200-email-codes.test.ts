@@ -138,8 +138,11 @@ describe('e-mailed codes', () => {
     }],
   ])('G2-203: with 30 failures in 30 days, %s lets the worker in', async (_name, remedy) => {
     const user = await worker();
+    const held = await seedChallenge(h, user);
     await setEmailRecords(h, user.userId, { failures: month(30) });
     locked(await gate.login(user.email));
+    locked(await submit(held.token, held.code)); // the right code too
+    expect(await sessionsOf(h, user.userId)).toEqual([]);
     await remedy(user);
     await gate.signIn(user);
   });
@@ -147,8 +150,10 @@ describe('e-mailed codes', () => {
   it('G2-203: twenty wrong codes at once add at most five', async () => {
     const user = await worker();
     const challenge = await seedChallenge(h, user);
-    await Promise.all(Array.from({ length: 20 }, () => submit(challenge.token, '999999')));
-    expect((await emailRecords(h, user.userId)).failures).toBeLessThanOrEqual(5);
+    const answers = await Promise.all(Array.from({ length: 20 }, () => submit(challenge.token, '999999')));
+    const tally = answers.map((r) => `${r.status} ${r.body.error?.code}`).sort();
+    expect(tally).toEqual([...Array(5).fill('403 CODE_INCORRECT'), ...Array(15).fill('429 TOO_MANY_ATTEMPTS')]);
+    expect((await emailRecords(h, user.userId)).failures).toBe(5);
   });
 
   const hour = (count: number) => Array.from({ length: count }, (_, i) => 120 + i * 60);
@@ -170,6 +175,32 @@ describe('e-mailed codes', () => {
     expect((await attemptRow(h, user.email))?.failure_count ?? 0).toBe(0);
     expectError(await gate.login(user.email, WRONG), 'INVALID_CREDENTIALS');
     sessionOf(await submit(held.token, held.code));
+  });
+
+  it('G2-204: a send that goes is stored with the ones before it, after a resend', async () => {
+    const user = await worker();
+    const { challenge } = await signedInHalf(user);
+    expect(await emailRecords(h, user.userId)).toMatchObject({ sends: 1, refunds: 0 });
+    await ageEmailCodeSend(h, user.userId);
+    expect((await resend(challenge)).status).toBe(200);
+    expect(await emailRecords(h, user.userId)).toMatchObject({ sends: 2, refunds: 0, sent_lately: true });
+  });
+
+  it('G2-36: a send refused by a limit is logged as sign_in_code_not_sent with reason limit', async () => {
+    const app = await gateApp(h);
+    const user = await worker();
+    await setEmailRecords(h, user.userId, { sends: [30], lastSend: 30 });
+    h.logs.clear();
+    expectError(await app.login(user.email), 'EMAIL_CODE_WAIT');
+    expect(h.logs.atLevel('WARN').filter((l) => l.message === 'sign_in_code_not_sent')).toMatchObject([{ companyId: user.companyId, userId: user.userId, reason: 'limit' }]);
+  });
+
+  it('G2-202: the challenge of a real sign-in lasts 10 minutes', async () => {
+    const user = await worker();
+    await gate.challenge(user);
+    const made = await h.ownerQuery<{ seconds: number }>(
+      'SELECT extract(epoch FROM expires_at - created_at)::float8 AS seconds FROM identity.sign_in_challenges WHERE user_id = $1', [user.userId]);
+    expect(made.rows).toEqual([{ seconds: 600 }]);
   });
 
   it('G2-205: the replaced code is dead once the new one is sent; another challenge still works', async () => {
@@ -344,6 +375,11 @@ describe('e-mailed codes', () => {
     const user = await worker();
     h.logs.clear();
     app.email.mode = 'fail';
+    // The transport's error quotes the code in every part a log line could copy it from.
+    app.email.failure = (message) => {
+      const quoted = `code=${message.kind === 'sign_in_code' ? message.code : ''}`;
+      return Object.assign(new Error(quoted, { cause: new Error(quoted) }), { name: quoted, code: quoted });
+    };
     const failed = await app.login(user.email);
     app.email.mode = 'accept';
     await ageEmailCodeSend(h, user.userId);
@@ -352,9 +388,12 @@ describe('e-mailed codes', () => {
     expect(codes).toHaveLength(2);
     const stored = [await auditOf(h, user.companyId), await eventsOf(h, user.companyId), res.body, failed.body];
     const text = JSON.stringify(stored, (key, value: unknown) => (key === 'requestId' || /_id$|Id$/.test(key) ? undefined : value));
+    // The failure was logged: without that the search of the logs proves nothing about it.
+    expect(h.logs.atLevel('WARN').filter((l) => l.message === 'sign_in_code_not_sent')).toHaveLength(1);
     for (const code of codes) {
       expect(text).not.toMatch(new RegExp(`(?<![0-9a-f])${code}(?![0-9a-f])`));
-      expect(h.logs.lines().filter((line) => Object.values(line).some((v) => v === code || (typeof v === 'string' && v.includes(` ${code} `))))).toEqual([]);
+      // The raw lines, so that `err.message` and `code=123456` are both seen. Digit boundaries keep times and ids out.
+      expect(h.logs.everything().filter((line) => new RegExp(`(?<![0-9])${code}(?![0-9])`).test(line)).length).toBe(0);
     }
   });
 
