@@ -134,6 +134,34 @@
       "when": 1798382656017,
       "tag": "0018_operational_previous_addresses_access",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798384242093,
+      "tag": "0019_operational_job_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798384265739,
+      "tag": "0020_operational_job_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798384268340,
+      "tag": "0021_operational_job_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798384271140,
+      "tag": "0022_operational_job_rules",
+      "breakpoints": true
     }
   ]
 }

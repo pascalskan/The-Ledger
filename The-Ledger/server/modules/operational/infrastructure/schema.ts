@@ -2,6 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import {
   bigint,
   check,
+  date,
   doublePrecision,
   foreignKey,
   index,
@@ -12,10 +13,11 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
-// The operational schema (Phase 3 spec §3.1 to §3.5). Every constraint is named, and every key and
+// The operational schema (Phase 3 spec §3.1 to §3.7 and §3.13). Every constraint is named, and every key and
 // reference holds company_id. The keys to tenant.companies and identity.users are in a custom
 // migration: a module imports no other module's tables. Check expressions use plain column names,
 // with backslashes doubled, as the tenant and identity schemas.
@@ -277,5 +279,309 @@ export const workerRates = operationalSchema.table(
     check("worker_rates_rate_check", sql`rate > 0 AND rate <> 'NaN'`),
     check("worker_rates_rate_currency_check", sql`rate_currency = 'GBP'`),
     index("worker_rates_company_id_worker_id_set_at_idx").on(table.companyId, table.workerId, table.setAt),
+  ],
+);
+
+const day = (name: string) => date(name, { mode: "string" });
+
+/** T3-8. No money column (Approval Doctrine). */
+export const jobs = operationalSchema.table(
+  "jobs",
+  {
+    jobId: uuid("job_id").notNull(),
+    companyId: companyId(),
+    clientId: uuid("client_id").notNull(),
+    siteId: uuid("site_id").notNull(),
+    title: text("title").notNull(),
+    description: text("description"),
+    status: text("status").notNull().default("draft"),
+    assignedPmId: uuid("assigned_pm_id").notNull(),
+    scheduledDate: day("scheduled_date").notNull(),
+    scheduledEndDate: day("scheduled_end_date"),
+    completedAt: at("completed_at"),
+    closedAt: at("closed_at"),
+    closedBy: uuid("closed_by"),
+    closureNotes: text("closure_notes"),
+    cancelledAt: at("cancelled_at"),
+    cancelledBy: uuid("cancelled_by"),
+    cancellationReason: text("cancellation_reason"),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: stamped("created_at"),
+    updatedAt: stamped("updated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "jobs_pkey", columns: [table.companyId, table.jobId] }),
+    // Three columns, so that the client is always the site's (invariant 13).
+    foreignKey({
+      name: "jobs_site_id_fkey",
+      columns: [table.companyId, table.siteId, table.clientId],
+      foreignColumns: [sites.companyId, sites.siteId, sites.clientId],
+    }).onDelete("restrict"),
+    check("jobs_title_check", textRule(sql`title`, sql`200`)),
+    check("jobs_description_check", textRule(sql`description`, sql`4000`, forbiddenInLines)),
+    check(
+      "jobs_status_check",
+      sql`status IN ('draft','scheduled','active','pending_closure','closed','cancelled')`,
+    ),
+    // Both ends counted, at most 1,096 days. A null end passes.
+    check(
+      "jobs_end_date_check",
+      sql`scheduled_end_date >= scheduled_date AND scheduled_end_date - scheduled_date <= 1095`,
+    ),
+    check("jobs_completed_at_check", sql`(status IN ('pending_closure','closed')) = (completed_at IS NOT NULL)`),
+    check(
+      "jobs_closed_check",
+      sql`(status = 'closed') = (closed_at IS NOT NULL) AND (closed_at IS NULL) = (closed_by IS NULL)`,
+    ),
+    check(
+      "jobs_closure_notes_check",
+      sql`(closure_notes IS NULL OR status = 'closed') AND ${textRule(sql`closure_notes`, sql`4000`, forbiddenInLines)}`,
+    ),
+    // That an active job's cancellation has a reason is the trigger's rule: it goes by the old status.
+    check(
+      "jobs_cancelled_check",
+      sql`(status = 'cancelled') = (cancelled_at IS NOT NULL) AND (cancelled_at IS NULL) = (cancelled_by IS NULL) AND (cancellation_reason IS NULL OR status = 'cancelled') AND ${textRule(sql`cancellation_reason`, sql`1000`, forbiddenInLines)}`,
+    ),
+    index("jobs_company_id_scheduled_date_job_id_idx").on(table.companyId, table.scheduledDate, table.jobId),
+    index("jobs_company_id_assigned_pm_id_scheduled_date_idx").on(
+      table.companyId,
+      table.assignedPmId,
+      table.scheduledDate,
+      table.jobId,
+    ),
+    index("jobs_company_id_site_id_scheduled_date_idx").on(
+      table.companyId,
+      table.siteId,
+      table.scheduledDate,
+      table.jobId,
+    ),
+    index("jobs_company_id_client_id_scheduled_date_idx").on(
+      table.companyId,
+      table.clientId,
+      table.scheduledDate,
+      table.jobId,
+    ),
+    index("jobs_company_id_status_scheduled_date_idx").on(
+      table.companyId,
+      table.status,
+      table.scheduledDate,
+      table.jobId,
+    ),
+    index("jobs_company_id_assigned_pm_id_status_job_id_idx").on(
+      table.companyId,
+      table.assignedPmId,
+      table.status,
+      table.jobId,
+    ),
+  ],
+);
+
+/** T3-9. Rows are history: a removal and assigning again make two rows. */
+export const jobAssignments = operationalSchema.table(
+  "job_assignments",
+  {
+    assignmentId: uuid("assignment_id").notNull().defaultRandom(),
+    companyId: companyId(),
+    jobId: uuid("job_id").notNull(),
+    workerId: uuid("worker_id").notNull(),
+    assignedBy: uuid("assigned_by").notNull(),
+    assignedAt: stamped("assigned_at"),
+    removedBy: uuid("removed_by"),
+    removedAt: at("removed_at"),
+    updatedAt: stamped("updated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "job_assignments_pkey", columns: [table.companyId, table.assignmentId] }),
+    uniqueIndex("job_assignments_current_key")
+      .on(table.companyId, table.jobId, table.workerId)
+      .where(sql`removed_at IS NULL`),
+    // For a shift's key (part 3.3).
+    unique("job_assignments_shift_key").on(table.companyId, table.assignmentId, table.jobId, table.workerId),
+    foreignKey({
+      name: "job_assignments_job_id_fkey",
+      columns: [table.companyId, table.jobId],
+      foreignColumns: [jobs.companyId, jobs.jobId],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "job_assignments_worker_id_fkey",
+      columns: [table.companyId, table.workerId],
+      foreignColumns: [workerProfiles.companyId, workerProfiles.userId],
+    }).onDelete("restrict"),
+    check(
+      "job_assignments_removed_check",
+      sql`(removed_at IS NULL) = (removed_by IS NULL) AND removed_at >= assigned_at`,
+    ),
+    index("job_assignments_company_id_worker_id_idx")
+      .on(table.companyId, table.workerId)
+      .where(sql`removed_at IS NULL`),
+    index("job_assignments_company_id_job_id_worker_id_idx").on(table.companyId, table.jobId, table.workerId),
+  ],
+);
+
+/** T3-7. Money: the special rate of a job and worker. A null rate removes it. Rows are only added. */
+export const jobWorkerRates = operationalSchema.table(
+  "job_worker_rates",
+  {
+    jobRateId: uuid("job_rate_id").notNull().defaultRandom(),
+    companyId: companyId(),
+    jobId: uuid("job_id").notNull(),
+    workerId: uuid("worker_id").notNull(),
+    rate: numeric("rate", { precision: 10, scale: 2 }),
+    rateCurrency: text("rate_currency").notNull(),
+    setBy: uuid("set_by").notNull(),
+    setAt: stamped("set_at"),
+    seq: bigint("seq", { mode: "bigint" }).notNull().generatedAlwaysAsIdentity(),
+  },
+  (table) => [
+    primaryKey({ name: "job_worker_rates_pkey", columns: [table.companyId, table.jobRateId] }),
+    foreignKey({
+      name: "job_worker_rates_job_id_fkey",
+      columns: [table.companyId, table.jobId],
+      foreignColumns: [jobs.companyId, jobs.jobId],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "job_worker_rates_worker_id_fkey",
+      columns: [table.companyId, table.workerId],
+      foreignColumns: [workerProfiles.companyId, workerProfiles.userId],
+    }).onDelete("restrict"),
+    check("job_worker_rates_rate_check", sql`rate > 0 AND rate <> 'NaN'`),
+    check("job_worker_rates_rate_currency_check", sql`rate_currency = 'GBP'`),
+    index("job_worker_rates_company_id_job_id_worker_id_set_at_idx").on(
+      table.companyId,
+      table.jobId,
+      table.workerId,
+      table.setAt,
+    ),
+  ],
+);
+
+// The decision columns of both request tables: set exactly when not pending.
+const decisionRule = sql`(status = 'pending') = (decided_at IS NULL) AND (decided_at IS NULL) = (decided_by IS NULL) AND (decision_note IS NULL OR status <> 'pending') AND ${textRule(sql`decision_note`, sql`1000`, forbiddenInLines)}`;
+
+/** T3-14. Money (§4.4). */
+export const rateRequests = operationalSchema.table(
+  "rate_requests",
+  {
+    requestId: uuid("request_id").notNull(),
+    companyId: companyId(),
+    kind: text("kind").notNull(),
+    jobId: uuid("job_id").notNull(),
+    workerId: uuid("worker_id").notNull(),
+    amount: numeric("amount", { precision: 10, scale: 2 }).notNull(),
+    currency: text("currency").notNull(),
+    note: text("note"),
+    requestedBy: uuid("requested_by").notNull(),
+    requestedAt: stamped("requested_at"),
+    status: text("status").notNull().default("pending"),
+    decidedBy: uuid("decided_by"),
+    decidedAt: at("decided_at"),
+    decisionNote: text("decision_note"),
+    rateId: uuid("rate_id"),
+    jobRateId: uuid("job_rate_id"),
+    createdAt: stamped("created_at"),
+    updatedAt: stamped("updated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "rate_requests_pkey", columns: [table.companyId, table.requestId] }),
+    foreignKey({
+      name: "rate_requests_job_id_fkey",
+      columns: [table.companyId, table.jobId],
+      foreignColumns: [jobs.companyId, jobs.jobId],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "rate_requests_worker_id_fkey",
+      columns: [table.companyId, table.workerId],
+      foreignColumns: [workerProfiles.companyId, workerProfiles.userId],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "rate_requests_rate_id_fkey",
+      columns: [table.companyId, table.rateId],
+      foreignColumns: [workerRates.companyId, workerRates.rateId],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "rate_requests_job_rate_id_fkey",
+      columns: [table.companyId, table.jobRateId],
+      foreignColumns: [jobWorkerRates.companyId, jobWorkerRates.jobRateId],
+    }).onDelete("restrict"),
+    uniqueIndex("rate_requests_pending_normal_key")
+      .on(table.companyId, table.requestedBy, table.workerId)
+      .where(sql`status = 'pending' AND kind = 'normal'`),
+    uniqueIndex("rate_requests_pending_special_key")
+      .on(table.companyId, table.requestedBy, table.jobId, table.workerId)
+      .where(sql`status = 'pending' AND kind = 'special'`),
+    check("rate_requests_kind_check", sql`kind IN ('normal','special')`),
+    check("rate_requests_amount_check", sql`amount > 0 AND amount <> 'NaN'`),
+    check("rate_requests_currency_check", sql`currency = 'GBP'`),
+    check("rate_requests_note_check", textRule(sql`note`, sql`1000`, forbiddenInLines)),
+    check("rate_requests_status_check", sql`status IN ('pending','approved','declined','withdrawn')`),
+    // An approval links the rate row of its kind, and nothing else links one.
+    check(
+      "rate_requests_decision_check",
+      sql`${decisionRule} AND (rate_id IS NOT NULL) = (status = 'approved' AND kind = 'normal') AND (job_rate_id IS NOT NULL) = (status = 'approved' AND kind = 'special')`,
+    ),
+    index("rate_requests_company_id_requested_at_request_id_idx").on(
+      table.companyId,
+      table.requestedAt,
+      table.requestId,
+    ),
+    index("rate_requests_company_id_requested_by_requested_at_idx").on(
+      table.companyId,
+      table.requestedBy,
+      table.requestedAt,
+      table.requestId,
+    ),
+    index("rate_requests_pending_queue_idx")
+      .on(table.companyId, table.requestedAt, table.requestId)
+      .where(sql`status = 'pending'`),
+  ],
+);
+
+/** T3-15. */
+export const cancellationRequests = operationalSchema.table(
+  "cancellation_requests",
+  {
+    requestId: uuid("request_id").notNull(),
+    companyId: companyId(),
+    jobId: uuid("job_id").notNull(),
+    reason: text("reason").notNull(),
+    requestedBy: uuid("requested_by").notNull(),
+    requestedAt: stamped("requested_at"),
+    status: text("status").notNull().default("pending"),
+    decidedBy: uuid("decided_by"),
+    decidedAt: at("decided_at"),
+    decisionNote: text("decision_note"),
+    createdAt: stamped("created_at"),
+    updatedAt: stamped("updated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "cancellation_requests_pkey", columns: [table.companyId, table.requestId] }),
+    foreignKey({
+      name: "cancellation_requests_job_id_fkey",
+      columns: [table.companyId, table.jobId],
+      foreignColumns: [jobs.companyId, jobs.jobId],
+    }).onDelete("restrict"),
+    uniqueIndex("cancellation_requests_pending_key")
+      .on(table.companyId, table.requestedBy, table.jobId)
+      .where(sql`status = 'pending'`),
+    check("cancellation_requests_reason_check", textRule(sql`reason`, sql`1000`, forbiddenInLines)),
+    check(
+      "cancellation_requests_status_check",
+      sql`status IN ('pending','approved','declined','withdrawn')`,
+    ),
+    check("cancellation_requests_decision_check", decisionRule),
+    index("cancellation_requests_company_id_requested_at_request_id_idx").on(
+      table.companyId,
+      table.requestedAt,
+      table.requestId,
+    ),
+    index("cancellation_requests_company_id_requested_by_requested_at_idx").on(
+      table.companyId,
+      table.requestedBy,
+      table.requestedAt,
+      table.requestId,
+    ),
+    index("cancellation_requests_pending_queue_idx")
+      .on(table.companyId, table.requestedAt, table.requestId)
+      .where(sql`status = 'pending'`),
   ],
 );
