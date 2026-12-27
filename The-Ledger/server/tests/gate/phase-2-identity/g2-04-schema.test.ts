@@ -67,7 +67,7 @@ const TABLES: Record<string, Record<string, Column>> = {
   },
   // 3.8 states the keys, the checks and which column is nullable; no default but the empty key list.
   custom_roles: {
-    custom_role_id: ['uuid', false], company_id: uuid, name: ['text', false], description: ['text', true], permission_keys: ['text[]', false, "'{}'::text[]"],
+    custom_role_id: id, company_id: uuid, name: ['text', false], description: ['text', true], permission_keys: ['text[]', false, "'{}'::text[]"],
     created_at: [TZ, false], updated_at: [TZ, false], archived_at: [TZ, true],
   },
   user_custom_roles: { company_id: uuid, user_id: uuid, custom_role_id: uuid, assigned_at: [TZ, false], removed_at: [TZ, true] },

@@ -50,8 +50,28 @@ const good: Record<string, () => Values> = {
   refresh_tokens: () => ({ company_id: rows.companyId, session_id: rows.sessionId, token_hash: randomBytes(32), expires_at: later(3600), rotated_at: new Date() }),
   password_tokens: () => ({ company_id: rows.companyId, user_id: bare, purpose: 'two_factor', token_hash: randomBytes(32), address_hash: randomBytes(32), expires_at: later(3600) }),
   custom_roles: () => ({ company_id: rows.companyId, name: 'Gate role two' }),
+  address_history: () => ({ company_id: rows.companyId, user_id: bare, previous_email: address(), new_email: address() }),
   sign_in_attempts: () => ({ address_hash: randomBytes(32), purpose: 'sign_in', failure_count: 0, window_started_at: new Date() }),
 };
+
+const pending = (): Values => ({
+  pending_box: randomBytes(36), pending_nonce: randomBytes(12), pending_key_id: 'gate1', pending_created_at: new Date(), pending_from_recovery: false,
+});
+const emailChallenge = (): Values => ({ method: 'email', enrolled_at: null, code_box: randomBytes(22), code_nonce: randomBytes(12), code_key_id: 'gate1' });
+
+/** Changes to a good row that must be accepted: the twins of the refusals above. */
+const ACCEPTED: Array<[string, string, () => Values]> = [
+  ['address_history', 'two good addresses', () => ({})],
+  ['authenticators', 'a pending secret beside the confirmed one', pending],
+  ['sign_in_challenges', 'an email challenge with a full code', emailChallenge],
+  ...[
+    'logout', 'revoke_all', 'password_reset', 'role_changed', 'deactivated', 'reactivated', 'two_factor_changed', 'tenant_suspended',
+    'tenant_terminated', 'token_reuse', 'session_limit',
+  ].map((reason): [string, string, () => Values] => ['sessions', `the reason ${reason}`, () => ({ revoked_at: new Date(), revoke_reason: reason })]),
+  ...['sign_in', 'reset', 'invitation', 'two_factor'].map(
+    (purpose): [string, string, () => Values] => ['sign_in_attempts', `the purpose ${purpose}`, () => ({ purpose })],
+  ),
+];
 
 /** table, what is wrong, the change to a good row, the constraint (a name, or a pattern where 3 names none). */
 const CHECKS: Array<[string, string, () => Values, string | RegExp]> = [
@@ -82,8 +102,22 @@ const CHECKS: Array<[string, string, () => Values, string | RegExp]> = [
   ['sign_in_challenges', 'an app challenge without enrolled_at', () => ({ enrolled_at: null }), 'sign_in_challenges_enrolled_at_check'],
   ['sign_in_challenges', 'an app challenge with a code', () => ({ code_box: randomBytes(22), code_nonce: randomBytes(12), code_key_id: 'gate1' }), /^sign_in_challenges_.+_check$/],
   ['sign_in_challenges', 'an email challenge without a code', () => ({ method: 'email', enrolled_at: null }), /^sign_in_challenges_.+_check$/],
+  ['users', 'an empty name', () => ({ display_name: '' }), 'users_display_name_check'],
+  ['address_history', 'a previous address in capitals', () => ({ previous_email: 'Old@gate.example.invalid' }), 'address_history_previous_email_check'],
+  ['address_history', 'a new address with no dot in its domain', () => ({ new_email: 'a@b' }), 'address_history_new_email_check'],
+  ['sign_in_addresses', 'an address of 255 characters', () => ({ email: `${'a'.repeat(255 - '@gate.example.invalid'.length)}@gate.example.invalid` }), 'sign_in_addresses_email_check'],
+  ['credentials', 'password_set_at without a hash', () => ({ password_hash: null }), 'credentials_password_set_at_check'],
+  ['authenticators', 'a pending box of 35 bytes', () => ({ ...pending(), pending_box: randomBytes(35) }), 'authenticators_pending_box_check'],
+  ['authenticators', 'a pending nonce of 11 bytes', () => ({ ...pending(), pending_nonce: randomBytes(11) }), 'authenticators_pending_nonce_check'],
+  ['authenticators', 'a secret without its key_id', () => ({ key_id: null }), /^authenticators_.+_check$/],
+  ['authenticators', 'a secret without its nonce', () => ({ secret_nonce: null }), /^authenticators_.+_check$/],
+  ['authenticators', 'a pending secret without pending_from_recovery', () => ({ ...pending(), pending_from_recovery: null }), /^authenticators_.+_check$/],
+  ['sign_in_challenges', 'an unknown method', () => ({ method: 'sms', enrolled_at: null }), 'sign_in_challenges_method_check'],
+  ['sign_in_challenges', 'a partly filled e-mailed code', () => ({ method: 'email', enrolled_at: null, code_box: randomBytes(22), code_nonce: randomBytes(12) }), /^sign_in_challenges_.+_check$/],
+  ['sign_in_challenges', 'an email challenge with enrolled_at', () => ({ ...emailChallenge(), enrolled_at: new Date() }), 'sign_in_challenges_enrolled_at_check'],
   ['user_roles', 'the role client', () => ({ role: 'client' }), 'user_roles_role_check'],
   ['sessions', 'an unknown reason', () => ({ revoked_at: new Date(), revoke_reason: 'other' }), 'sessions_revoke_reason_check'],
+  ['sessions', 'a reason without revoked_at', () => ({ revoke_reason: 'logout' }), /^sessions_.+_check$/],
   ['sessions', 'revoked_at without a reason', () => ({ revoked_at: new Date() }), /^sessions_.+_check$/],
   ['refresh_tokens', 'a hash of 31 bytes', () => ({ token_hash: randomBytes(31) }), 'refresh_tokens_token_hash_check'],
   ['password_tokens', 'an unknown purpose', () => ({ purpose: 'other' }), 'password_tokens_purpose_check'],
@@ -110,6 +144,10 @@ describe('G2-09 CHECK constraints', () => {
     expect([outcome.ok, outcome.code]).toEqual([false, '23514']);
     if (typeof constraint === 'string') expect(outcome.constraint).toBe(constraint);
     else expect(outcome.constraint).toMatch(constraint);
+  });
+
+  it.each(ACCEPTED)('G2-09: %s accepts %s', async (table, _what, change) => {
+    await expect(insert(table, { ...good[table]!(), ...change() })).resolves.toEqual({ ok: true });
   });
 
   it('G2-09: invited to active needs activated_at', async () => {
@@ -223,7 +261,12 @@ describe('G2-10 a child row names no user of another company', () => {
     await expect(insert('user_custom_roles', row)).resolves.toEqual({ ok: true });
   });
 
-  it.todo('G2-10 (waits for T2): tenant.configurations.updated_by names no user of another company');
+  it('G2-10: tenant.configurations.updated_by names a user of its own company', async () => {
+    const set = (userId: string) => asOwner(h, 'UPDATE tenant.configurations SET updated_by = $2 WHERE company_id = $1', [rows.companyId, userId]);
+    await expect(set(stranger)).resolves.toMatchObject(refused('configurations_updated_by_fkey'));
+    await expect(set(randomUUID())).resolves.toMatchObject(refused('configurations_updated_by_fkey'));
+    await expect(set(bare)).resolves.toEqual({ ok: true });
+  });
 });
 
 describe('G2-12 custom roles change no answer', () => {

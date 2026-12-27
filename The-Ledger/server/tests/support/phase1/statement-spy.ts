@@ -1,6 +1,8 @@
 /**
  * Records every statement sent on ANY `pg` client, with what the database answered. The script builds its own pool,
- * so `recordStatements(pool)` cannot see it; this patches `pg.Client.prototype.query`, which every client uses.
+ * so `recordStatements(pool)` cannot see it. It patches `pg.Query.prototype.submit`, which every text statement goes
+ * through when it is sent. Patching `Client.prototype.query` is not enough: the runtime pools give each client its own
+ * `query`, holding the function as it was when the client was first used, so a pooled client would be missed.
  * Used by the fault-injection tests (spec 9.1: the failing statement ran inside the transaction after the first
  * write). Always call `restore()` in `finally`.
  */
@@ -21,44 +23,36 @@ export interface StatementSpy {
   restore(): void;
 }
 
+interface SentQuery {
+  text?: unknown;
+  callback?: (error: unknown, ...rest: unknown[]) => unknown;
+}
+
 export function spyOnStatements(): StatementSpy {
-  const proto = pg.Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
-  const original = proto.query;
+  const proto = (pg as unknown as { Query: { prototype: { submit: (connection: object) => unknown } } }).Query.prototype;
+  const original = proto.submit;
   const statements: SpiedStatement[] = [];
   const connections = new WeakMap<object, number>();
   let next = 0;
-  proto.query = function (this: object, ...args: unknown[]) {
-    if (!connections.has(this)) connections.set(this, (next += 1));
-    const first = args[0];
-    const entry: SpiedStatement = {
-      connection: connections.get(this)!,
-      text: typeof first === 'string' ? first : String((first as { text?: unknown } | undefined)?.text ?? ''),
-    };
+  proto.submit = function (this: SentQuery, connection: object) {
+    if (!connections.has(connection)) connections.set(connection, (next += 1));
+    const entry: SpiedStatement = { connection: connections.get(connection)!, text: String(this.text ?? '') };
     statements.push(entry);
-    const settle = (error: unknown): void => {
-      entry.ok = !error;
-      if (error) entry.code = (error as { code?: string }).code;
-    };
-    const last = args.length - 1;
-    const callback = args[last];
-    if (typeof callback === 'function') {
-      args[last] = (error: unknown, ...rest: unknown[]) => {
-        settle(error);
-        (callback as (...a: unknown[]) => void)(error, ...rest);
+    // Set before the statement is queued, in the promise form too; observed only.
+    const callback = this.callback;
+    if (callback !== undefined) {
+      this.callback = (error: unknown, ...rest: unknown[]) => {
+        entry.ok = !error;
+        if (error) entry.code = (error as { code?: string }).code;
+        return callback(error, ...rest);
       };
-      return original.apply(this, args);
     }
-    const result = original.apply(this, args);
-    if (result instanceof Promise) {
-      // Observes only: the caller still gets the original promise and its rejection.
-      result.then(() => settle(undefined), settle);
-    }
-    return result;
+    return original.call(this, connection);
   };
   return {
     statements,
     restore() {
-      proto.query = original;
+      proto.submit = original;
     },
   };
 }

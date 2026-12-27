@@ -1,0 +1,151 @@
+/**
+ * G2-67, G2-95 to G2-97, G2-134: sessions after a suspension or termination, through the real worker. Spec: 4.6, 5.4,
+ * 5.7 (UC2-20), 7, 8.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createHarness, type Harness, type TestWorker } from '../../support/harness.ts';
+import { pollUntil } from '../../support/latch.ts';
+import { drainOutbox } from '../../support/outbox-helpers.ts';
+import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
+import { lifecycle } from '../../support/phase1/tenant-script.ts';
+import { expectError, gateApp, refreshCookie, start, type Gate } from '../../support/phase2/http.ts';
+import { identityWorker } from '../../support/phase2/identity-app.ts';
+import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
+import { entriesOf, eventsOfType, liveSessions, newUser, sessionsOf } from '../../support/phase2/seed.ts';
+import { deliver } from '../../support/phase2/users-api.ts';
+import { apiEnv } from '../../support/test-env.ts';
+import { signInAs } from '../../support/users.ts';
+
+describe.skipIf(!IDENTITY_ROUTES_MERGED)('tenant events', () => {
+  let h: Harness;
+  let gate: Gate;
+  let worker: TestWorker;
+
+  beforeAll(async () => {
+    h = await createHarness();
+    await h.fixtures();
+    gate = await gateApp(h);
+    worker = await identityWorker(h, gate.email);
+  });
+  afterAll(async () => {
+    await h?.close();
+  });
+  beforeEach(async () => {
+    await drainOutbox(h);
+  });
+
+  /** A company with a PM and a worker signed in, the PM twice. */
+  const signedIn = async () => {
+    const pm = await newUser(h, 'pm');
+    const other = await newUser(h, 'worker', { companyId: pm.companyId });
+    const sessions = [await signInAs(h, pm), await signInAs(h, pm), await signInAs(h, other)];
+    return { companyId: pm.companyId, pm, other, sessions };
+  };
+  const reasons = async (userId: string) => (await sessionsOf(h, userId)).map((s) => s.revoke_reason);
+
+  it.each([['suspend', 'tenant_suspended'], ['terminate', 'tenant_terminated']] as const)(
+    'G2-95: after %s every live session of the company is revoked, with one entry and one event; another company keeps its own',
+    async (command, reason) => {
+      const mine = await signedIn();
+      const theirs = await signedIn();
+      await lifecycle(command, mine.companyId);
+      await deliver(h, worker, mine.companyId);
+
+      expect(await reasons(mine.pm.userId)).toEqual([reason, reason]);
+      expect(await reasons(mine.other.userId)).toEqual([reason]);
+      expect(await liveSessions(h, theirs.pm.userId)).toHaveLength(2);
+      const entries = await entriesOf(h, mine.companyId, 'tenant_sessions_revoked');
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({ actor_role: 'system', source_object_id: mine.companyId, metadata: { count: 3, lifecycleVersion: expect.any(Number) } });
+      const events = await eventsOfType(h, mine.companyId, 'SessionRevoked');
+      expect(events.map((e) => [e.source_object_type, e.source_object_id, e.payload])).toEqual([
+        ['Company', mine.companyId, { userId: null, sessionId: null, reason, count: 3 }],
+      ]);
+    },
+  );
+
+  it('G2-96: delivered twice, and with no live session, nothing more is written', async () => {
+    const mine = await signedIn();
+    const empty = await newUser(h, 'pm');
+    await lifecycle('suspend', mine.companyId);
+    await lifecycle('suspend', empty.companyId);
+    await deliver(h, worker, mine.companyId);
+    await deliver(h, worker, empty.companyId);
+    const read = async () => [await entriesOf(h, mine.companyId, 'tenant_sessions_revoked'), await entriesOf(h, empty.companyId, 'tenant_sessions_revoked')];
+    const before = await read();
+    expect([before[0]!.length, before[1]!.length]).toEqual([1, 0]);
+
+    await h.ownerQuery(
+      `UPDATE intelligence.event_outbox SET status = 'pending', delivered_at = NULL, delivered_subscribers = '{}', next_attempt_at = now()
+        WHERE company_id = $1 AND event_type = 'TenantSuspended'`,
+      [mine.companyId],
+    );
+    await deliver(h, worker, mine.companyId);
+    expect(await read()).toEqual(before);
+  });
+
+  it('G2-97: a TenantSuspended delivered after reactivation ends the older session and leaves the newer', async () => {
+    const user = await newUser(h, 'pm');
+    const older = await signInAs(h, user);
+    await lifecycle('suspend', user.companyId);
+    await lifecycle('reactivate', user.companyId);
+    const newer = await signInAs(h, user);
+    await deliver(h, worker, user.companyId);
+    expect(await liveSessions(h, user.userId)).toEqual([newer.sessionId]);
+    expect((await sessionsOf(h, user.userId)).find((s) => s.session_id === older.sessionId)!.revoke_reason).toBe('tenant_suspended');
+  });
+
+  it('G2-67: with the subscriber held, old access tokens are refused after the cache lifetime and old refresh tokens at once', async () => {
+    const cached = await gateApp(h, { env: apiEnv({ TENANT_STATUS_CACHE_MS: '1000' }) });
+    const user = await newUser(h, 'pm');
+    const old = await signInAs(h, user);
+    expect((await cached.me(old.accessToken)).status).toBe(200);
+    await lifecycle('suspend', user.companyId);
+    await lifecycle('reactivate', user.companyId);
+
+    expectError(await cached.refresh(old.refreshToken), 'UNAUTHENTICATED', 'Your session has ended. Sign in again.');
+    await pollUntil(async () => (await cached.me(old.accessToken)).status === 401, { label: 'the cached status to expire' });
+    const renewed = await cached.signIn(user);
+    expect((await cached.me(renewed.accessToken)).status).toBe(200);
+  });
+
+  const LOCK_SESSION = 'SELECT 1 FROM identity.sessions WHERE session_id = $1 FOR NO KEY UPDATE';
+
+  it.each(['the subscriber first', 'the refresh first'])('G2-134: refresh and the tenant subscriber, %s: no token is usable afterwards', async (order) => {
+    const user = await newUser(h, 'pm');
+    const session = await signInAs(h, user);
+    await lifecycle('suspend', user.companyId);
+    const lock = await holdRowLock(h, LOCK_SESSION, [session.sessionId]);
+    const sent: Array<Promise<unknown>> = [];
+    let refreshed: ReturnType<typeof start> | undefined;
+    try {
+      const subscribe = () => sent.push(worker.worker.runOnce());
+      const refresh = () => {
+        refreshed = start(gate.refresh(session.refreshToken));
+        sent.push(refreshed);
+      };
+      if (order === 'the subscriber first') {
+        subscribe();
+        await waitForLockWaiters(h, 1);
+        refresh();
+      } else {
+        refresh();
+        // a suspended tenant may be refused before the session is touched, and then only the subscriber queues
+        const queued = waitForLockWaiters(h, 1).then(() => 2, () => 1);
+        const waiters = await Promise.race([queued, refreshed!.then(() => 1)]);
+        subscribe();
+        await waitForLockWaiters(h, waiters);
+      }
+    } finally {
+      await lock.release();
+    }
+    await Promise.all(sent);
+    await deliver(h, worker, user.companyId);
+
+    const answer = await refreshed!;
+    const tokens = [session.refreshToken, refreshCookie(answer)?.value].filter((t): t is string => t !== undefined && t !== '');
+    expect(await liveSessions(h, user.userId)).toEqual([]);
+    await lifecycle('reactivate', user.companyId);
+    for (const token of tokens) expect((await gate.refresh(token)).status).not.toBe(200);
+  });
+});

@@ -1,0 +1,325 @@
+/**
+ * G2-25 to G2-27, G2-29, G2-30, G2-32, G2-33, G2-35 to G2-37, G2-226, G2-227: the throttle and the password queue.
+ * Spec: docs/backend/phases/PHASE-2-identity.md 4.5, 5.3, 5.6, 9.3.
+ */
+import type { Express, Request, Response as ExpressResponse } from 'express';
+import type { Response } from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHarness, type Harness } from '../../support/harness.ts';
+import { bounded, pollUntil } from '../../support/latch.ts';
+import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
+import { BLOCKED_SIGN_IN, client, expectError, gateApp, start, type Gate } from '../../support/phase2/http.ts';
+import { identityApp } from '../../support/phase2/identity-app.ts';
+import { passwordEngine } from '../../support/phase2/password-engine.ts';
+import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
+import { LOCK_USER, newUser } from '../../support/phase2/seed.ts';
+import { addressHash, attemptRow, setAttemptRow } from '../../support/phase2/state.ts';
+import { signInAs } from '../../support/users.ts';
+
+describe.skipIf(!IDENTITY_ROUTES_MERGED)('the throttle and the queue', () => {
+  let h: Harness;
+  let gate: Gate;
+
+  beforeAll(async () => {
+    h = await createHarness();
+    await h.fixtures();
+    gate = await gateApp(h);
+    await gate.challenge(await newUser(h, 'ceo'));
+  });
+  afterAll(async () => {
+    await h?.close();
+  });
+
+  const WRONG = 'not the fixture password';
+  let addresses = 0;
+  const nobody = () => `nobody.${(addresses += 1)}.throttle@gate.example.invalid`;
+  const guesses = async (email: string, times: number) => {
+    for (let i = 0; i < times; i += 1) expectError(await gate.login(email, WRONG), 'INVALID_CREDENTIALS');
+  };
+  const blocked = (res: Response) => {
+    expectError(res, 'TOO_MANY_ATTEMPTS', BLOCKED_SIGN_IN);
+    expect(res.headers['retry-after']).toBe('900');
+  };
+
+  it('G2-25: after five wrong attempts the right password is refused unseen, and so is an unknown address', async () => {
+    const ceo = await newUser(h, 'ceo');
+    for (const email of [ceo.email, nobody()]) {
+      gate.engine.clear();
+      await guesses(email, 5);
+      const before = await attemptRow(h, email);
+      blocked(await gate.login(email));
+      expect(gate.engine.compared).toHaveLength(5);
+      expect(await attemptRow(h, email)).toEqual(before);
+    }
+    await gate.challenge(await newUser(h, 'ceo')); // twin: another address
+  });
+
+  it('G2-26: a right fifth attempt succeeds and leaves four; one more wrong one is compared and blocks', async () => {
+    const ceo = await newUser(h, 'ceo');
+    await guesses(ceo.email, 4);
+    await gate.challenge(ceo);
+    expect(await attemptRow(h, ceo.email)).toMatchObject({ failure_count: 4, blocked_until: null });
+    gate.engine.clear();
+    await guesses(ceo.email, 1);
+    expect(gate.engine.compared).toHaveLength(1);
+    blocked(await gate.login(ceo.email));
+  });
+
+  it.each([
+    ['a window 15 minutes old', { count: 4, windowStartedSecondsAgo: 900 }],
+    ['an ended block', { count: 5, windowStartedSecondsAgo: 60, blockedForSeconds: -1 }],
+  ])('G2-27: %s starts the count again', async (_name, row) => {
+    const email = nobody();
+    await setAttemptRow(h, email, 'sign_in', row);
+    await guesses(email, 1);
+    expect(await attemptRow(h, email)).toMatchObject({ failure_count: 1, blocked_until: null });
+  });
+
+  it('G2-27: 30 seconds short of 15 minutes is the same window', async () => {
+    const email = nobody();
+    await setAttemptRow(h, email, 'sign_in', { count: 3, windowStartedSecondsAgo: 870 });
+    await guesses(email, 1);
+    expect(await attemptRow(h, email)).toMatchObject({ failure_count: 4 });
+  });
+
+  it('G2-27: a block outlasts its window, and nothing is counted under it', async () => {
+    const email = nobody();
+    await setAttemptRow(h, email, 'sign_in', { count: 5, windowStartedSecondsAgo: 960, blockedForSeconds: 780 });
+    const before = await attemptRow(h, email);
+    expectError(await gate.login(email, WRONG), 'TOO_MANY_ATTEMPTS', BLOCKED_SIGN_IN);
+    expect(await attemptRow(h, email)).toEqual(before);
+  });
+
+  it('G2-29: 20 wrong guesses at once give at most five comparisons', async () => {
+    const email = nobody();
+    gate.engine.clear();
+    const answers = await Promise.all(Array.from({ length: 20 }, () => gate.login(email, WRONG)));
+    expect(gate.engine.compared.length).toBeLessThanOrEqual(5);
+    expect(answers.filter((r) => r.status === 401)).toHaveLength(gate.engine.compared.length);
+    expect(answers.filter((r) => ![401, 429, 503].includes(r.status))).toEqual([]);
+    expect((await attemptRow(h, email))!.failure_count).toBeLessThanOrEqual(5);
+  });
+
+  it.each([
+    ['leaves the two guesses and no block', false, 2],
+    ['takes nothing back from a window that has changed', true, 3],
+  ])('G2-30: a success held on its user row, with two guesses meanwhile, %s', async (_name, moveWindow, left) => {
+    const ceo = await newUser(h, 'ceo');
+    const lock = await holdRowLock(h, LOCK_USER, [ceo.userId]);
+    let answer: Promise<Response>;
+    try {
+      answer = start(gate.login(ceo.email));
+      await waitForLockWaiters(h, 1);
+      await guesses(ceo.email, 2);
+      expect((await attemptRow(h, ceo.email))!.failure_count).toBe(3);
+      if (moveWindow) {
+        await h.ownerQuery("UPDATE identity.sign_in_attempts SET window_started_at = window_started_at - interval '1 minute' WHERE address_hash = $1", [addressHash(ceo.email)]);
+      }
+    } finally {
+      await lock.release();
+    }
+    expect((await answer).body.data.next).toBe('code');
+    expect(await attemptRow(h, ceo.email)).toMatchObject({ failure_count: left, blocked_until: null });
+  });
+
+  it.todo('G2-30 (waits for I10): a sign-in held on the hasher while clear-block runs leaves the count at zero');
+
+  /** An app whose queue has one thread and 40 places, with every place taken; `refused` is the one that did not fit. */
+  async function full() {
+    const engine = passwordEngine({ threads: 1, hashMs: 200 });
+    const app = await gateApp(h, { engine });
+    await app.challenge(await newUser(h, 'ceo'));
+    engine.clear();
+    const latch = engine.hold();
+    const emails = Array.from({ length: 42 }, nobody);
+    const requests = emails.map((email) => start(app.login(email, WRONG)));
+    // one runs, 40 wait, and the first answer is the one that was refused
+    const refused = await bounded(Promise.race(requests.map(async (r, i) => ({ res: await r, i }))));
+    return { app, engine, latch, emails, requests, refused };
+  }
+
+  it('G2-32: while the queue is full, health and a signed-in GET answer, and a sign-in is refused and not counted', async () => {
+    const pm = await newUser(h, 'pm');
+    const session = await signInAs(h, pm);
+    const { app, latch, requests } = await full();
+    try {
+      await expect(bounded(start(app.me(session.accessToken)), 1000, 'GET /me')).resolves.toMatchObject({ status: 200 });
+      const health = await bounded(start((await import('supertest')).default(app.app).get('/health')), 1000, 'GET /health');
+      expect(health.status).toBe(200);
+      h.logs.clear();
+      const res = await app.login(pm.email);
+      expectError(res, 'SERVICE_BUSY');
+      expect(res.headers['retry-after']).toBe('5');
+      expect(await attemptRow(h, pm.email)).toBeUndefined();
+      // G2-36
+      expect(h.logs.atLevel('WARN').filter((l) => l.message === 'password_queue_full')).toHaveLength(1);
+    } finally {
+      latch.release();
+    }
+    await bounded(Promise.all(requests), 20_000);
+    await app.challenge(pm);
+  }, 60_000);
+
+  it('G2-33: one more than the queue holds is refused at once', async () => {
+    const { latch, requests, refused } = await full();
+    expectError(refused.res, 'SERVICE_BUSY');
+    latch.release();
+    const answers = await bounded(Promise.all(requests), 20_000);
+    expect(answers.filter((r) => r.status === 503)).toHaveLength(1);
+  }, 60_000);
+
+  it('G2-33: one that waits over 10 seconds is refused and not counted', async () => {
+    const { latch, engine, emails, requests } = await full();
+    const began = Date.now();
+    // held past the queue's limit, and well inside the 30 s ceiling of a turn
+    await pollUntil(async () => Date.now() - began > 12_000, { timeoutMs: 15_000, intervalMs: 100 });
+    latch.release();
+    const answers = await bounded(Promise.all(requests), 20_000);
+    const ran = answers.filter((r) => r.status === 401);
+    expect(ran).toHaveLength(1);
+    expect(engine.compared).toHaveLength(1);
+    for (const [i, res] of answers.entries()) {
+      if (res.status !== 401) expect([res.status, await attemptRow(h, emails[i]!)]).toEqual([503, undefined]);
+    }
+  }, 60_000);
+
+  it('G2-35: 30 reset requests are accepted, the 31st is refused without a counter, and one more after 2 seconds', async () => {
+    const app = await gateApp(h);
+    const ask = (email: string) => app.post('/password-reset', { email });
+    const answers = await Promise.all(Array.from({ length: 30 }, () => ask(nobody())));
+    expect(answers.map((r) => r.status)).toEqual(Array(30).fill(202));
+    const over = nobody();
+    const res = await ask(over);
+    expectError(res, 'SERVICE_BUSY');
+    expect(res.headers['retry-after']).toBe('5');
+    expect(await attemptRow(h, over, 'reset')).toBeUndefined();
+    app.clock.advance(2000);
+    expect((await ask(over)).status).toBe(202);
+    // G2-36: the line for the empty bucket
+    expect(h.logs.atLevel('WARN').filter((l) => l.message === 'reset_rate_exhausted').length).toBeGreaterThanOrEqual(1);
+  });
+
+  const warnings = (message: string) => h.logs.atLevel('WARN').filter((l) => l.message === message);
+  const nameless = (email: string) => expect(h.logs.leaks([email, addressHash(email).toString('hex'), addressHash(email).toString('base64')])).toEqual([]);
+
+  it('G2-36: sign_in_blocked is written once per block, without the address or its hash', async () => {
+    const email = nobody();
+    h.logs.clear();
+    await guesses(email, 5);
+    await gate.login(email, WRONG);
+    expect(warnings('sign_in_blocked')).toHaveLength(1);
+    nameless(email);
+  });
+
+  it('G2-36: link_limit_reached is written once a minute, without the address or its hash', async () => {
+    const app = await gateApp(h);
+    const email = nobody();
+    await setAttemptRow(h, email, 'reset', { count: 5, windowStartedSecondsAgo: 60 });
+    h.logs.clear();
+    for (let i = 0; i < 2; i += 1) expect((await app.post('/password-reset', { email })).status).toBe(202);
+    expect(warnings('link_limit_reached')).toHaveLength(1);
+    nameless(email);
+  });
+
+  it('G2-37: capitals and surrounding spaces raise the one counter of the plain address', async () => {
+    const email = nobody();
+    await guesses(email, 1);
+    expectError(await gate.login(`  ${email.toUpperCase()} `, WRONG), 'INVALID_CREDENTIALS');
+    expect((await attemptRow(h, email))!.failure_count).toBe(2);
+    const other = nobody();
+    await guesses(other, 1);
+    expect((await attemptRow(h, other))!.failure_count).toBe(1);
+  });
+
+  it('G2-226: a lock timeout on the count releases the turn each time', async () => {
+    const engine = passwordEngine({ threads: 1 });
+    const app = await gateApp(h, { engine });
+    for (let i = 0; i < 2; i += 1) {
+      const email = nobody();
+      await setAttemptRow(h, email, 'sign_in', { count: 1, windowStartedSecondsAgo: 1 });
+      const lock = await holdRowLock(h, 'SELECT 1 FROM identity.sign_in_attempts WHERE address_hash = $1 FOR UPDATE', [addressHash(email)]);
+      try {
+        expectError(await app.login(email, WRONG), 'SERVICE_BUSY');
+      } finally {
+        await lock.release();
+      }
+    }
+    await app.challenge(await newUser(h, 'ceo'));
+  }, 45_000);
+
+  it('G2-226: a database fault at the read releases the turn each time', async () => {
+    const engine = passwordEngine({ threads: 1 });
+    const app = await gateApp(h, { engine });
+    await h.ownerQuery('REVOKE SELECT ON identity.credentials FROM ledger_app');
+    try {
+      for (let i = 0; i < 2; i += 1) expect((await app.login((await newUser(h, 'ceo')).email)).status).toBe(500);
+    } finally {
+      await h.ownerQuery('GRANT SELECT ON identity.credentials TO ledger_app');
+    }
+    await app.challenge(await newUser(h, 'ceo'));
+  });
+
+  /** An app that counts the requests it has received, and those whose connection has closed. */
+  async function counted(engine = passwordEngine({ threads: 1 })) {
+    const built = await identityApp(h, { engine });
+    const seen = { arrived: 0, closed: 0 };
+    const wrapper = (req: Request, res: ExpressResponse) => {
+      seen.arrived += 1;
+      res.on('close', () => (seen.closed += 1));
+      built.app(req, res);
+    };
+    return { app: client({ ...built, app: wrapper as unknown as Express }), engine, seen };
+  }
+
+  const abandoned = async (app: Gate, email: string) => {
+    const test = app.login(email, WRONG);
+    const answer = start(test);
+    return { abort: () => test.abort(), done: answer.catch(() => undefined) };
+  };
+
+  it('G2-226: a client that goes after the turn is taken releases it each time', async () => {
+    const { app, engine, seen } = await counted();
+    await app.challenge(await newUser(h, 'ceo')); // the decoy hash is made before anything is held
+    engine.clear();
+    for (let i = 0; i < 2; i += 1) {
+      const latch = engine.hold();
+      const gone = await abandoned(app, nobody());
+      await bounded(latch.reached);
+      const closed = seen.closed;
+      gone.abort();
+      await pollUntil(async () => seen.closed > closed);
+      latch.release();
+      await gone.done;
+    }
+    await app.challenge(await newUser(h, 'ceo'));
+  });
+
+  it('G2-227: a waiting sign-in whose client goes is not counted, does no password work, logs no error and frees its place', async () => {
+    const { app, engine, seen } = await counted();
+    await app.challenge(await newUser(h, 'ceo'));
+    engine.clear();
+    const latch = engine.hold();
+    const first = start(app.login(nobody(), WRONG));
+    await bounded(latch.reached);
+    const email = nobody();
+    const gone = await abandoned(app, email);
+    const expected = seen.arrived + 1;
+    await pollUntil(async () => seen.arrived >= expected);
+    // Nothing outside the server shows that a request has joined the queue: give it time to parse its body and join.
+    const joined = Date.now();
+    await pollUntil(async () => Date.now() - joined > 300);
+    h.logs.clear();
+    const closed = seen.closed;
+    gone.abort();
+    await pollUntil(async () => seen.closed > closed);
+    latch.release();
+    await bounded(first);
+    await gone.done;
+    await app.challenge(await newUser(h, 'ceo')); // the place is free
+    expect(engine.compared).toHaveLength(2);
+    expect(await attemptRow(h, email)).toBeUndefined();
+    expect(h.logs.atLevel('ERROR')).toEqual([]);
+  });
+
+  it.todo('G2-34 (the PM runs it): real threads in a spawned API, on the laptop and on Replit');
+});

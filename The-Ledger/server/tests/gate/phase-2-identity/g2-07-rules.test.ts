@@ -151,6 +151,11 @@ describe('G2-07 the user and address rules', () => {
     await expect(user(archived, set)).resolves.toMatchObject(refusedBy('users_deactivated_frozen'));
   });
 
+  it('G2-07: users_deactivated_frozen: a valid reactivation that also changes another column is refused', async () => {
+    const back = "status = 'invited', deactivated_at = NULL, updated_at = now(), display_name = 'Other name'";
+    await expect(user(archived, back)).resolves.toMatchObject(refusedBy('users_deactivated_frozen'));
+  });
+
   it('G2-07: deactivated to invited commits with activated_at set, and is refused without it', async () => {
     const back = "status = 'invited', deactivated_at = NULL, updated_at = now()";
     await expect(user(archived, back)).resolves.toEqual({ ok: true });
@@ -183,6 +188,19 @@ describe('G2-07 identity_no_delete', () => {
     'users', 'sign_in_addresses', 'address_history', 'credentials', 'authenticators', 'recovery_codes', 'sign_in_challenges', 'user_roles',
     'sessions', 'refresh_tokens', 'password_tokens', 'custom_roles', 'user_custom_roles', 'company_guards',
   ];
+
+  // With CASCADE a child's trigger would answer for a missing one, so each table's own triggers are read as well.
+  it.each(KEPT)('G2-07: identity.%s has its own BEFORE DELETE and BEFORE TRUNCATE triggers', async (table) => {
+    const found = await h.ownerQuery<{ type: number; enabled: string; source: string }>(
+      `SELECT t.tgtype::int AS type, t.tgenabled AS enabled, p.prosrc AS source FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+        WHERE t.tgrelid = ('identity.' || $1)::regclass AND NOT t.tgisinternal`,
+      [table],
+    );
+    // tgtype bits: 2 BEFORE, 8 DELETE, 32 TRUNCATE
+    const refusing = (event: number) =>
+      found.rows.filter((t) => (t.type & 2) !== 0 && (t.type & event) !== 0 && t.enabled === 'O' && t.source.includes('identity_no_delete'));
+    expect([refusing(8).length > 0, refusing(32).length > 0]).toEqual([true, true]);
+  });
 
   it.each(KEPT)('G2-07: identity.%s refuses DELETE and TRUNCATE', async (table) => {
     // a row trigger answers only for a row

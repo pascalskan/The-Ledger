@@ -18,7 +18,13 @@ export const COMPANY_ROW_LOCK = 'SELECT 1 FROM tenant.companies WHERE company_id
 /** Holds a company's configuration row against any update of it. */
 export const CONFIGURATION_ROW_LOCK = 'SELECT 1 FROM tenant.configurations WHERE company_id = $1 FOR UPDATE';
 
-export const scriptEnv = (): Record<string, string> => ({ LEDGER_APP_DATABASE_URL: testUrls().app, NODE_ENV: 'development', LOG_LEVEL: 'debug' });
+// The test database is shared, so most runs meet a company that is already there: the second is asked for (Phase 1 §9.17).
+export const scriptEnv = (): Record<string, string> => ({
+  LEDGER_APP_DATABASE_URL: testUrls().app,
+  LEDGER_TEST_SECOND_COMPANY: '1',
+  NODE_ENV: 'development',
+  LOG_LEVEL: 'debug',
+});
 
 /** Rows in the five tables a tenant use case can write. For "nothing is written". */
 export async function written(h: Harness): Promise<Record<string, number>> {
@@ -28,6 +34,21 @@ export async function written(h: Harness): Promise<Record<string, number>> {
             (SELECT count(*) FROM intelligence.event_outbox)::int AS outbox`,
   );
   return r.rows[0]!;
+}
+
+/** The tenant module's audit types and its events' source (spec 8, 7): what a Phase 1 assertion about "the entry" means. */
+export const TENANT_AUDIT_TYPES: readonly string[] = [
+  'tenant_provisioned', 'tenant_suspended', 'tenant_reactivated', 'tenant_terminated', 'tenant_plan_changed', 'tenant_configuration_updated',
+];
+
+/** `written`, counting the tenant module's audit entries and events only: `provision` also writes Identity's (Phase 2 §9.17). */
+export async function writtenByTenant(h: Harness): Promise<Record<string, number>> {
+  const r = await h.ownerQuery<{ audit: number; outbox: number }>(
+    `SELECT (SELECT count(*) FROM audit.audit_entries WHERE entry_type = ANY($1))::int AS audit,
+            (SELECT count(*) FROM intelligence.event_outbox WHERE source_module = 'tenant')::int AS outbox`,
+    [TENANT_AUDIT_TYPES],
+  );
+  return { ...(await written(h)), ...r.rows[0]! };
 }
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -82,7 +103,7 @@ export async function openAdmin(): Promise<{
   forbidInLogs(testUrls().app);
   const logger = createScriptLogger('debug', logs.destination);
   const runtime = await openScriptRuntime([tenantModule], scriptEnv(), { installRunner: () => undefined, logger });
-  return { runtime, admin: createTenantAdmin({ logger }), logs, close: () => runtime.close() };
+  return { runtime, admin: createTenantAdmin({ logger, allowSecondCompany: true }), logs, close: () => runtime.close() };
 }
 
 /** A refusal is recognised by its class name (spec 4.1). */

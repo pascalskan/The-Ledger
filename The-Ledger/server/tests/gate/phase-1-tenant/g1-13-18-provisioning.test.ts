@@ -8,7 +8,7 @@ import { marker } from '../../support/phase1/markers.ts';
 import { withRevoked } from '../../support/phase1/revoke.ts';
 import { rollbackProblems, spyOnStatements } from '../../support/phase1/statement-spy.ts';
 import { ensureGatePlans } from '../../support/companies.ts';
-import { companyState, errorName, openAdmin, operator, OPERATOR, written } from '../../support/phase1/tenant-db.ts';
+import { companyState, errorName, openAdmin, operator, OPERATOR, written, writtenByTenant } from '../../support/phase1/tenant-db.ts';
 import { assertRefused, outcomeLines, provision, provisionArgs, refusal, resultOf, runTenant, SHOW_KEYS, STARTED } from '../../support/phase1/tenant-script.ts';
 import { UUID } from '../../support/phase1/tenant-records.ts';
 import { tenantBuilt } from '../../support/phase1/tenant-app.ts';
@@ -27,21 +27,30 @@ afterAll(async () => {
   await h?.close();
 });
 
+/** The tenant module's own entry and event of a script `provision`, which from Phase 2's T3 writes Identity's too. */
+const tenantPair = (state: Awaited<ReturnType<typeof companyState>>) => ({
+  audit: state.audit.find((a) => a.entry_type === 'tenant_provisioned')!,
+  event: state.outbox.find((e) => e.event_type === 'TenantProvisioned')!,
+});
+
 const tenantInfo = (companyId: string) => runner.run<{ isDemo: boolean }>('tenant', h.userContext({ companyId, role: 'ceo' }), (uow) => getTenantContext(uow));
 
 describe('G1-13 provision, the happy path and the script identity', () => {
   it('G1-13: one company, configuration, subscription, audit entry and event, all from one transaction', async () => {
     const name = marker('company');
-    const before = await written(h);
+    const before = await writtenByTenant(h);
     const r = await runTenant(provisionArgs({ name }));
     expect(r.code).toBe(0);
     const result = resultOf(r);
-    expect(result).toEqual({ outcome: 'ok', companyId: expect.any(String), status: 'active', scriptRunId: expect.any(String) });
+    // `ceoUserId` arrives with Phase 2's T3 (§9.17): a UUID when it is there.
+    const { ceoUserId, ...rest } = result;
+    expect(rest).toEqual({ outcome: 'ok', companyId: expect.any(String), status: 'active', scriptRunId: expect.any(String) });
+    if (ceoUserId !== undefined) expect(ceoUserId).toMatch(UUID);
     const id = String(result.companyId);
     expect(id).toMatch(UUID);
     expect(String(result.scriptRunId)).toMatch(UUID);
     expect(outcomeLines(r)).toEqual([{ outcome: 'started', command: 'provision', companyId: id, currency: 'GBP', scriptRunId: result.scriptRunId }]);
-    expect(await written(h)).toEqual({
+    expect(await writtenByTenant(h)).toEqual({
       companies: before.companies! + 1, configurations: before.configurations! + 1, subscriptions: before.subscriptions! + 1,
       audit: before.audit! + 1, outbox: before.outbox! + 1,
     });
@@ -51,7 +60,7 @@ describe('G1-13 provision, the happy path and the script identity', () => {
     expect(state.configuration).toMatchObject({ legal_name: name, default_currency: 'GBP', address: null, contact_email: null, contact_phone: null, website: null, updated_by: null });
     expect(state.subscription?.plan_code).toBe('standard');
 
-    const audit = state.audit[0]!;
+    const { audit, event } = tenantPair(state);
     expect(audit).toMatchObject({
       entry_type: 'tenant_provisioned', source_object_type: 'Company', source_object_id: id, actor_role: 'system', actor_id: null,
       causation_event_id: null, causation_actor_id: null, previous_value: null, destination_object_type: null, destination_object_id: null,
@@ -65,7 +74,6 @@ describe('G1-13 provision, the happy path and the script identity', () => {
     expect(admin.reason ?? null).toBeNull();
     expect(String(admin.hostAccount).length).toBeGreaterThan(0);
 
-    const event = state.outbox[0]!;
     expect(event).toMatchObject({ event_type: 'TenantProvisioned', source_module: 'tenant', source_object_type: 'Company', source_object_id: id, actor_id: null, job_id: null, causation_event_id: null });
     expect(event.payload).toEqual({ companyId: id, isDemo: false, planCode: 'standard', lifecycleVersion: 1 });
     expect(audit.occurred_at).toBe(event.created_at);
@@ -93,10 +101,11 @@ describe('G1-14 a partial tenant never exists', () => {
     expect(refused!.stdout).toBe('');
     expect(rollbackProblems(spy.statements, /insert\s+into\s+"?tenant"?\."?companies/i, failing)).toEqual([]);
     expect(await written(h)).toEqual(before);
+    const tenantBefore = await writtenByTenant(h);
     expect((await runTenant(provisionArgs())).code).toBe(0); // control: privilege restored
-    expect(await written(h)).toEqual({
+    expect(await writtenByTenant(h)).toEqual({
       companies: before.companies! + 1, configurations: before.configurations! + 1, subscriptions: before.subscriptions! + 1,
-      audit: before.audit! + 1, outbox: before.outbox! + 1,
+      audit: tenantBefore.audit! + 1, outbox: tenantBefore.outbox! + 1,
     });
   });
 });
@@ -122,8 +131,8 @@ describe('G1-16 the demo flag is explicit', () => {
     const id = await provision({ demo });
     const state = await companyState(h, id);
     expect(state.company?.is_demo).toBe(demo);
-    expect(state.outbox[0]!.payload.isDemo).toBe(demo);
-    expect(state.audit[0]!.new_value.isDemo).toBe(demo);
+    expect(tenantPair(state).event.payload.isDemo).toBe(demo);
+    expect(tenantPair(state).audit.new_value.isDemo).toBe(demo);
     const show = await runTenant(['show', '--company', id]);
     expect(show.code).toBe(0);
     expect(Object.keys(resultOf(show)).sort()).toEqual(SHOW_KEYS);
