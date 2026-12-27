@@ -84,9 +84,11 @@ describe('G3-109 every list, one row a page', () => {
   const data = once(async () => {
     const gate = await app();
     const w: World = await world(h, gate);
+    // What each list must hold, from the seed itself.
+    const seeded = { clients: [w.clientId], sites: [w.siteId], workers: [w.worker1.userId], assignable: [w.worker1.userId], managers: [w.ceo.userId, w.pm1.userId, w.pm2.userId] };
     for (let i = 0; i < 3; i += 1) {
-      await seedClient(h, w.companyId, w.ceo.userId);
-      await seedSite(h, w.companyId, w.clientId, w.ceo.userId);
+      seeded.clients.push(await seedClient(h, w.companyId, w.ceo.userId));
+      seeded.sites.push(await seedSite(h, w.companyId, w.clientId, w.ceo.userId));
       await seedContact(h, w.companyId, w.siteId, w.ceo.userId);
       const worker = await seedUser(h, { companyId: w.companyId, role: 'worker' });
       await seedWorkerProfile(h, w.companyId, worker.userId, w.ceo.userId);
@@ -96,8 +98,11 @@ describe('G3-109 every list, one row a page', () => {
       );
       const pm = await seedUser(h, { companyId: w.companyId, role: 'pm' });
       await seedPmProfile(h, w.companyId, pm.userId, w.ceo.userId);
+      seeded.workers.push(worker.userId);
+      seeded.assignable.push(worker.userId);
+      seeded.managers.push(pm.userId);
     }
-    return { gate, w };
+    return { gate, w, seeded };
   });
 
   /** Apart from `data`, so that the other lists do not depend on the table of previous addresses (M1c-0). */
@@ -107,7 +112,9 @@ describe('G3-109 every list, one row a page', () => {
       '2026-03-01 10:00:00.000001+00', '2026-03-01 10:00:00.000002+00', '2026-03-02 09:00:00.5+00', '2026-03-02 09:00:00.5+00', '2026-02-01 08:00:00+00',
     ];
     for (const [i, replacedAt] of times.entries()) {
-      await seedPreviousAddress(h, w.companyId, w.ceo.userId, { clientId: w.clientId, replacedAt, billingAddress: `Gate History ${i}` });
+      // The two of one instant: the one written first has the higher id, so the order of writing cannot stand in for it.
+      const tie = i === 2 ? { addressId: `ffffffff-${w.companyId.slice(9)}` } : i === 3 ? { addressId: `00000000-${w.companyId.slice(9)}` } : {};
+      await seedPreviousAddress(h, w.companyId, w.ceo.userId, { ...tie, clientId: w.clientId, replacedAt, billingAddress: `Gate History ${i}` });
       await seedPreviousAddress(h, w.companyId, w.ceo.userId, { siteId: w.siteId, replacedAt, street: `Gate History ${i}` });
     }
     return { gate, w };
@@ -116,7 +123,7 @@ describe('G3-109 every list, one row a page', () => {
   const identity = (row: Record<string, unknown>): string =>
     String(row.clientId && !row.siteId ? row.clientId : (row.siteId ?? row.userId ?? row.billingAddress ?? JSON.stringify(row.address)));
 
-  const eachOnce = async (gate: Gate, path: string, token: string): Promise<void> => {
+  const eachOnce = async (gate: Gate, path: string, token: string, expected?: readonly string[]): Promise<void> => {
     const whole = await call(gate, 'get', `${path}?limit=200`, token);
     expectStatus(whole, 200, path);
     const all = (whole.body as Page).data.map(identity);
@@ -124,17 +131,19 @@ describe('G3-109 every list, one row a page', () => {
     expect(new Set(all).size).toBe(all.length);
     const paged = await everyRow(gate, path, token, 1);
     expect(paged.map(identity)).toEqual(all);
+    // In order of the id (6.5), so the whole list is the seed's ids, sorted.
+    if (expected !== undefined) expect(all).toEqual([...expected].sort());
   };
 
   it.each([
-    ['clients', '/clients'],
-    ['sites', '/sites'],
-    ['workers', '/workers'],
-    ['assignable workers', '/workers/assignable'],
-    ['project managers', '/workers/managers'],
-  ])('G3-109: %s give each row once, in the order of one whole page', async (_what, path) => {
-    const { gate, w } = await data();
-    await eachOnce(gate, path, w.tokens.ceo);
+    ['clients', '/clients', 'clients'],
+    ['sites', '/sites', 'sites'],
+    ['workers', '/workers', 'workers'],
+    ['assignable workers', '/workers/assignable', 'assignable'],
+    ['project managers', '/workers/managers', 'managers'],
+  ] as const)('G3-109: %s give each row once, in the order of one whole page', async (_what, path, key) => {
+    const { gate, w, seeded } = await data();
+    await eachOnce(gate, path, w.tokens.ceo, seeded[key]);
   });
 
   it.each(['clients', 'sites'])('G3-109: previous addresses of %s give each row once, in the order of one whole page', async (parent) => {
@@ -156,9 +165,8 @@ describe('G3-109 every list, one row a page', () => {
     const { gate, w } = await history();
     const rows = await everyRow(gate, `/clients/${w.clientId}/previous-addresses`, w.tokens.ceo, 1);
     const order = rows.map((r) => String(r.billingAddress));
-    // 2 and 3 share an instant: either may come first.
-    expect(order.slice(0, 2).sort()).toEqual(['Gate History 2', 'Gate History 3']);
-    expect(order.slice(2)).toEqual(['Gate History 1', 'Gate History 0', 'Gate History 4']);
+    // 2 and 3 share an instant: `address_id` decides, newest first as the time (6.5).
+    expect(order).toEqual(['Gate History 2', 'Gate History 3', 'Gate History 1', 'Gate History 0', 'Gate History 4']);
   });
 
   it("G3-109: a site's contacts are all there, unpaged, in order of their id", async () => {

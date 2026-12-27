@@ -82,11 +82,12 @@ export const clientRepository: ClientRepository<UnitOfWork> = {
   },
 
   async lockClient(uow, clientId, lock) {
-    await uow.tx
+    const locked = await uow.tx
       .select({ clientId: clients.clientId })
       .from(clients)
       .where(tenantWhere(clients, uow.context, eq(clients.clientId, clientId)))
       .for(LOCK_STRENGTH[lock]);
+    return locked.length === 1;
   },
 
   async findClient(uow, scope, clientId) {

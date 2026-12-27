@@ -22,7 +22,7 @@ import { createWorkerRateUseCases } from "./application/worker-rate-service";
 import { createWorkerViews } from "./application/worker-view";
 import { createSharedDependencies } from "./dependencies";
 import { rateRepository } from "./infrastructure/rate-repository";
-import { AUDIT_TYPES, EVENT_TYPES } from "./domain/catalogue";
+import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 
 // What the use-case tests share: the module's real dependencies as the platform builds them, the
 // real Identity and Tenant beside it, and users seeded as the owner.
@@ -31,9 +31,6 @@ export type Role = "ceo" | "pm" | "worker";
 export type Person = { readonly companyId: string; readonly userId: string; readonly role: Role };
 type Audit = Parameters<UnitOfWork["audit"]["append"]>[0] & { companyId: string; actorId: string };
 type Event = Parameters<UnitOfWork["events"]["record"]>[0] & { companyId: string };
-
-const registrations = (types: Readonly<Record<string, string>>) =>
-  Object.values(types).map((type) => ({ type, jobRequired: false }));
 
 export function operationalHarness() {
   let pools: TestPools;
@@ -52,8 +49,8 @@ export function operationalHarness() {
         tenantModule,
         {
           name: "operational",
-          auditEntryTypes: registrations(AUDIT_TYPES),
-          producesEvents: registrations(EVENT_TYPES),
+          auditEntryTypes: Object.values(AUDIT_CATALOGUE),
+          producesEvents: Object.values(EVENT_CATALOGUE),
           requiresPorts: [userAuthorityPort],
           apiRouters: {
             "/__operational": (given) => {

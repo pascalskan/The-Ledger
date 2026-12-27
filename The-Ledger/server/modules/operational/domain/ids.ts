@@ -14,8 +14,10 @@ export type UserId = Id<"user">;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export const isUuid = (raw: unknown): boolean => typeof raw === "string" && UUID.test(raw);
+
 function parseUuid(field: string, raw: unknown): string {
-  if (typeof raw !== "string" || !UUID.test(raw)) {
+  if (typeof raw !== "string" || !isUuid(raw)) {
     throw new InvalidValueError(field, "format", "Enter a valid id.");
   }
   return raw.toLowerCase();

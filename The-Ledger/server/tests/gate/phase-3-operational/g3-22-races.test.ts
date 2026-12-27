@@ -203,11 +203,8 @@ describe('G3-170 two first labels for one PM at once', () => {
     const second = await seedUser(h, { companyId: w.companyId, role: 'ceo' });
     const secondToken = await tokenOf(gate, second);
     const path = `/workers/managers/${w.pm2.userId}`;
-    // Both actors' rows, so that the two requests are under way together whatever the use case locks. One statement:
-    // the owner pool has two connections, and the wait below needs the other.
-    const hold = await holdThenCommit(h, 'SELECT 1 FROM identity.users WHERE user_id = ANY($1::uuid[]) FOR NO KEY UPDATE', [
-      [w.ceo.userId, second.userId],
-    ]);
+    // The table of labels, so that both requests are inside their write together and neither sees the other's row.
+    const hold = await holdThenCommit(h, 'LOCK TABLE operational.pm_profiles IN EXCLUSIVE MODE', []);
     let answers: Array<Promise<Response>> = [];
     try {
       answers = [

@@ -184,6 +184,20 @@ describe("the routes end to end", () => {
     expect((await call(c.ceo, "post", `/workers/managers/${c.pm.userId}`, { profileLabel: "North" })).status).toBe(200);
   });
 
+  it("answers 400 for a cursor time PostgreSQL would refuse, and takes the first year it has", async () => {
+    const c = await h.company();
+    const clientId = randomUUID();
+    await call(c.ceo, "post", "/clients", { clientId, name: "Acme" });
+    const at = async (replacedAt: string) => {
+      const cursor = Buffer.from(JSON.stringify({ replacedAt, addressId: randomUUID() })).toString("base64url");
+      return (await call(c.ceo, "get", `/clients/${clientId}/previous-addresses?cursor=${cursor}`)).status;
+    };
+    expect(await at("0000-01-01T00:00:00.000000Z")).toBe(400);
+    expect(await at("0000-12-31T23:59:59.999999Z")).toBe(400);
+    expect(await at("0001-01-01T00:00:00.000000Z")).toBe(200);
+    expect(await at("9999-12-31T23:59:59.999999Z")).toBe(200);
+  });
+
   it("takes a query on a list only", async () => {
     const c = await h.company();
     const unknown = randomUUID();

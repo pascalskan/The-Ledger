@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createOwnProfileUseCases } from "./own-profile-service";
 import { marker, operationalHarness, refusal, uuid, type Person } from "../use-case-harness.test";
 
 // UC3-12 to 16 and Q3-05 to 08 and 18, against the real database.
@@ -6,6 +7,7 @@ import { marker, operationalHarness, refusal, uuid, type Person } from "../use-c
 const h = operationalHarness();
 type Company = Awaited<ReturnType<typeof h.company>>;
 
+const own = () => createOwnProfileUseCases(h.deps());
 const profile = (who: Person, userId: string, fields: Record<string, unknown> = {}) =>
   h.staff().createWorkerProfile(h.as(who), { userId, classification: "employee", rate: "7391.17", ...fields });
 const rate = (who: Person, userId: string, value: string) => h.staff().setBaseRate(h.as(who), userId, { rate: value });
@@ -245,9 +247,9 @@ describe("reading workers", () => {
 
   it("gives a worker their own label and nothing else (Q3-18)", async () => {
     const c = await h.company();
-    expect(await h.staff().getOwnProfile(h.as(c.worker))).toEqual({ profileLabel: null });
+    expect(await own().getOwnProfile(h.as(c.worker))).toEqual({ profileLabel: null });
     await profile(c.ceo, c.worker.userId, { profileLabel: "Mine" });
-    expect(await h.staff().getOwnProfile(h.as(c.worker))).toEqual({ profileLabel: "Mine" });
-    for (const who of [c.pm, c.ceo]) expect(await refusal(h.staff().getOwnProfile(h.as(who)))).toBe("FORBIDDEN");
+    expect(await own().getOwnProfile(h.as(c.worker))).toEqual({ profileLabel: "Mine" });
+    for (const who of [c.pm, c.ceo]) expect(await refusal(own().getOwnProfile(h.as(who)))).toBe("FORBIDDEN");
   });
 });

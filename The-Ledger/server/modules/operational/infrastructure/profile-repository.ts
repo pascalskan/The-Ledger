@@ -47,11 +47,12 @@ export const workerProfileRepository: WorkerProfileRepository<UnitOfWork> = {
   },
 
   async lockWorkerProfile(uow, userId, lock) {
-    await uow.tx
+    const locked = await uow.tx
       .select({ userId: workerProfiles.userId })
       .from(workerProfiles)
       .where(tenantWhere(workerProfiles, uow.context, eq(workerProfiles.userId, userId)))
       .for(LOCK_STRENGTH[lock]);
+    return locked.length === 1;
   },
 
   async findWorkerProfile(uow, scope, userId) {
@@ -119,11 +120,12 @@ export const pmProfileRepository: PmProfileRepository<UnitOfWork> = {
   },
 
   async lockPmProfile(uow, userId) {
-    await uow.tx
+    const locked = await uow.tx
       .select({ userId: pmProfiles.userId })
       .from(pmProfiles)
       .where(tenantWhere(pmProfiles, uow.context, eq(pmProfiles.userId, userId)))
       .for("no key update");
+    return locked.length === 1;
   },
 
   async findPmProfile(uow, scope, userId) {

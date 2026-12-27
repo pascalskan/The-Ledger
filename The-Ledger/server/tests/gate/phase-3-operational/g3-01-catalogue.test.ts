@@ -41,6 +41,8 @@ const columns = async (): Promise<FoundColumn[]> =>
 
 const allTables = async (): Promise<string[]> => [...new Set((await columns()).map((col) => col.table))];
 
+const TABLES_31 = ['clients', 'sites', 'site_contacts', 'worker_profiles', 'pm_profiles', 'worker_rates', 'previous_addresses'];
+
 describe('G3-01 the columns of operational', () => {
   it.each(TABLE_NAMES)('G3-01: operational.%s has the pinned columns, types, nullability and defaults', async (table) => {
     const expected = SCHEMA[table]!.columns;
@@ -48,6 +50,8 @@ describe('G3-01 the columns of operational', () => {
     const names = found.map((col) => col.name);
     const required = Object.keys(expected).filter((n) => !expected[n]!.optional);
     expect(required.filter((n) => !names.includes(n)), 'missing').toEqual([]);
+    // The seven tables of part 3.1 are final: no column beyond the pinned ones.
+    if (TABLES_31.includes(table)) expect(names.filter((n) => !(n in expected)), 'extra').toEqual([]);
     for (const col of found.filter((x) => x.name in expected)) {
       const want = expected[col.name]!;
       const nullable = want.anyNull ? col.nullable : want.nullable;

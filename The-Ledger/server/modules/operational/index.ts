@@ -2,7 +2,7 @@ import { userAuthorityPort, type ModuleDeps, type ModuleRegistration, type UnitO
 import { createClientRouter, createSiteRouter, createWorkerRouter } from "./api/router";
 import * as surface from "./application/public-surface";
 import { createOperationalUseCases } from "./dependencies";
-import { AUDIT_TYPES, EVENT_TYPES } from "./domain/catalogue";
+import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import { siteRepository } from "./infrastructure/site-repository";
 import { workerProfileRepository } from "./infrastructure/profile-repository";
 
@@ -22,9 +22,6 @@ export const getSiteContexts = (uow: UnitOfWork, siteIds: readonly string[]) =>
 export const getWorkerClassification = (uow: UnitOfWork, workerId: string) =>
   surface.getWorkerClassification(dependencies, uow, workerId);
 
-const registrations = (types: Readonly<Record<string, string>>) =>
-  Object.values(types).map((type) => ({ type, jobRequired: false }));
-
 export function createOperationalModule(): ModuleRegistration {
   const router =
     (create: typeof createClientRouter) =>
@@ -32,8 +29,8 @@ export function createOperationalModule(): ModuleRegistration {
       create(deps, createOperationalUseCases(deps));
   return {
     name: "operational",
-    auditEntryTypes: registrations(AUDIT_TYPES),
-    producesEvents: registrations(EVENT_TYPES),
+    auditEntryTypes: Object.values(AUDIT_CATALOGUE),
+    producesEvents: Object.values(EVENT_CATALOGUE),
     requiresPorts: [userAuthorityPort],
     apiRouters: {
       "/clients": router(createClientRouter),
