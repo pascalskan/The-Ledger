@@ -3,7 +3,7 @@ import { parseUserId, type UserId } from "./ids";
 import { isOpenJob, type JobStatus } from "./job";
 import type { JobId } from "./job-ids";
 import type { BaseRate, Rate } from "./rate";
-import { RefusalError } from "./refusals";
+import { RefusedError } from "./errors";
 import { changesSpecialRate, type SpecialRate } from "./special-rate";
 import { cleanText, parseCode } from "./text-rule";
 
@@ -81,11 +81,11 @@ export function requireRepeat(
     stored.jobId === sent.jobId &&
     stored.kind === sent.kind &&
     stored.workerId === sent.workerId;
-  if (!same) throw new RefusalError("ID_IN_USE");
+  if (!same) throw new RefusedError("ID_IN_USE");
 }
 
 function requirePm(role: ActorRole | null): void {
-  if (role !== "pm") throw new RefusalError("FORBIDDEN");
+  if (role !== "pm") throw new RefusedError("FORBIDDEN");
 }
 
 /**
@@ -105,11 +105,11 @@ export function checkRateRequest(
   },
 ): void {
   requirePm(role);
-  if (facts.ownPay) throw new RefusalError("OWN_PAY");
-  if (!isOpenJob(facts.jobStatus)) throw new RefusalError("JOB_NOT_OPEN");
-  if (!facts.workerKnown) throw new RefusalError("NOT_FOUND");
-  if (!facts.workerAssigned) throw new RefusalError("NOT_ASSIGNED");
-  if (facts.pendingOfTheirs) throw new RefusalError("REQUEST_PENDING");
+  if (facts.ownPay) throw new RefusedError("OWN_PAY");
+  if (!isOpenJob(facts.jobStatus)) throw new RefusedError("JOB_NOT_OPEN");
+  if (!facts.workerKnown) throw new RefusedError("NOT_FOUND");
+  if (!facts.workerAssigned) throw new RefusedError("NOT_ASSIGNED");
+  if (facts.pendingOfTheirs) throw new RefusedError("REQUEST_PENDING");
 }
 
 /** UC3-41, likewise. */
@@ -119,12 +119,12 @@ export function checkCancellationRequest(
 ): void {
   requirePm(role);
   const { jobStatus } = facts;
-  if (!isOpenJob(jobStatus)) throw new RefusalError("JOB_NOT_OPEN");
-  if (jobStatus === "pending_closure") throw new RefusalError("INVALID_TRANSITION");
+  if (!isOpenJob(jobStatus)) throw new RefusedError("JOB_NOT_OPEN");
+  if (jobStatus === "pending_closure") throw new RefusedError("INVALID_TRANSITION");
   if ((jobStatus === "draft" || jobStatus === "scheduled") && facts.presentLosses === 0) {
-    throw new RefusalError("REQUEST_NOT_NEEDED");
+    throw new RefusedError("REQUEST_NOT_NEEDED");
   }
-  if (facts.pendingOfTheirs) throw new RefusalError("REQUEST_PENDING");
+  if (facts.pendingOfTheirs) throw new RefusedError("REQUEST_PENDING");
 }
 
 export const BLOCKERS = [
@@ -188,14 +188,14 @@ export function planDecision(
   decision: Decision,
   facts: DecisionFacts,
 ): { readonly changed: boolean } {
-  if (role !== (decision === "withdrawn" ? "pm" : "ceo")) throw new RefusalError("FORBIDDEN");
-  if (decision === "withdrawn" && facts.requestedBy !== actorId) throw new RefusalError("NOT_FOUND");
+  if (role !== (decision === "withdrawn" ? "pm" : "ceo")) throw new RefusedError("FORBIDDEN");
+  if (decision === "withdrawn" && facts.requestedBy !== actorId) throw new RefusedError("NOT_FOUND");
   if (facts.status === decision && facts.decidedBy === actorId) return { changed: false };
-  if (facts.status !== "pending") throw new RefusalError("REQUEST_NOT_PENDING");
-  if (decision !== "withdrawn" && facts.ownPay) throw new RefusalError("OWN_PAY");
+  if (facts.status !== "pending") throw new RefusedError("REQUEST_NOT_PENDING");
+  if (decision !== "withdrawn" && facts.ownPay) throw new RefusedError("OWN_PAY");
   if (decision === "approved") {
-    if (facts.blocker !== null) throw new RefusalError("REQUEST_BLOCKED", { blocker: facts.blocker });
-    if (facts.rateChanged) throw new RefusalError("RATE_CHANGED");
+    if (facts.blocker !== null) throw new RefusedError("REQUEST_BLOCKED", { blocker: facts.blocker });
+    if (facts.rateChanged) throw new RefusedError("RATE_CHANGED");
   }
   return { changed: true };
 }

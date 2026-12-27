@@ -1,6 +1,7 @@
 import { NotFoundError, type UnitOfWork } from "../../../platform";
 import { RefusedError } from "../domain/errors";
 import type { UserId } from "../domain/ids";
+import { isEligibleManager } from "../domain/job";
 import type { Directory } from "./context";
 
 /**
@@ -10,7 +11,7 @@ import type { Directory } from "./context";
 export async function assertMayManage(users: Directory, uow: UnitOfWork, userId: UserId): Promise<void> {
   const user = await users.getUserContext(uow, userId);
   if (user === null) throw new NotFoundError();
-  if (user.status === "deactivated" || (user.role !== "pm" && user.role !== "ceo")) {
+  if (!isEligibleManager(user)) {
     throw new RefusedError("NOT_ELIGIBLE");
   }
 }

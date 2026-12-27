@@ -1,9 +1,8 @@
 import type { AssignmentId, AssignmentRecord } from "./assignment";
-import { InvalidValueError } from "./errors";
+import { InvalidValueError, RefusedError } from "./errors";
 import { parseUserId, type UserId } from "./ids";
 import type { JobStatus } from "./job";
 import { windowLimits, type WindowLimit } from "./record-limit";
-import { RefusalError } from "./refusals";
 import type { RowLock } from "./repositories";
 import { cleanText } from "./text-rule";
 
@@ -72,7 +71,7 @@ export function parseInstant(field: string, raw: unknown): Date {
 export const FUTURE_ALLOWANCE_MS = 5 * 60_000;
 
 function requireNotAhead(time: Date, now: Date): void {
-  if (time.getTime() - now.getTime() > FUTURE_ALLOWANCE_MS) throw new RefusalError("TIME_IN_FUTURE");
+  if (time.getTime() - now.getTime() > FUTURE_ALLOWANCE_MS) throw new RefusedError("TIME_IN_FUTURE");
 }
 
 /** The end of a shift and its break. A record is never refused for being old or long. */
@@ -88,7 +87,7 @@ export function checkTimes(startedAt: Date, end: ShiftEnd | null, now: Date): vo
   requireNotAhead(end.endedAt, now);
   const duration = end.endedAt.getTime() - startedAt.getTime();
   // Hours are positive (TIMESHEET constraint 2): the break is shorter than the shift.
-  if (duration <= 0 || end.breakMinutes * 60_000 >= duration) throw new RefusalError("INVALID_INTERVAL");
+  if (duration <= 0 || end.breakMinutes * 60_000 >= duration) throw new RefusedError("INVALID_INTERVAL");
 }
 
 /** A record with both times, `completed` by the worker or typed by hand, or a start without an end. */
@@ -123,7 +122,7 @@ export function assignmentFor(kind: RecordKind, spans: readonly AssignmentSpan[]
  * change right on the job, before the id is looked up.
  */
 export function requireNotOwnEntry(actorId: UserId, workerId: UserId): void {
-  if (actorId === workerId) throw new RefusalError("OWN_PAY");
+  if (actorId === workerId) throw new RefusedError("OWN_PAY");
 }
 
 /**
@@ -132,7 +131,7 @@ export function requireNotOwnEntry(actorId: UserId, workerId: UserId): void {
  * ends in `NOT_ASSIGNED`.
  */
 export function requireEverAssigned(spans: readonly AssignmentSpan[]): void {
-  if (spans.length === 0) throw new RefusalError("NOT_FOUND");
+  if (spans.length === 0) throw new RefusedError("NOT_FOUND");
 }
 
 const isFinished = (status: JobStatus): boolean => status === "closed" || status === "cancelled";
@@ -170,17 +169,17 @@ export function planNewRecord(kind: RecordKind, facts: NewRecordFacts, now: Date
   const { jobStatus, completedAt, startedAt, end } = facts;
   if ((kind === "start") !== (end === null)) throw new Error("A start has no end; every other record has one");
   const finished = isFinished(jobStatus);
-  if (finished && kind === "start") throw new RefusalError("JOB_NOT_OPEN");
+  if (finished && kind === "start") throw new RefusedError("JOB_NOT_OPEN");
   const assignmentId = assignmentFor(kind, facts.spans, startedAt);
-  if (assignmentId === null) throw new RefusalError("NOT_ASSIGNED");
+  if (assignmentId === null) throw new RefusedError("NOT_ASSIGNED");
   checkTimes(startedAt, end, now);
   if (finished) return { stored: "held", assignmentId };
   const takesRecords =
     jobStatus === "scheduled" ||
     jobStatus === "active" ||
     (jobStatus === "pending_closure" && completedAt !== null && startedAt < completedAt);
-  if (!takesRecords) throw new RefusalError("INVALID_TRANSITION");
-  if (kind === "start" && facts.hasOpenShift) throw new RefusalError("SHIFT_ALREADY_OPEN");
+  if (!takesRecords) throw new RefusedError("INVALID_TRANSITION");
+  if (kind === "start" && facts.hasOpenShift) throw new RefusedError("SHIFT_ALREADY_OPEN");
   return { stored: "shift", assignmentId, activatesJob: jobStatus === "scheduled" };
 }
 

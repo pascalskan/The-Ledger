@@ -1,14 +1,12 @@
 import { and, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { UnitOfWork } from "../../../platform";
-import type { Scope } from "../domain/access-policy";
-import { SCHEDULE_STATUSES } from "../domain/schedule";
+import { HELD_JOB_STATUSES, type Scope } from "../domain/access-policy";
 import { jobAssignments, jobs } from "./schema";
-import { accountsIn } from "./scoped";
+import { sameCompany } from "./scoped";
 
-// A scope as a condition on jobs, assignments and requests (§4.3), beside `tenantWhere` and never
-// instead of it. A CEO and every PM see every job (D-25), as they see the accounts; a worker sees
-// the `scheduled`, `active` and `pending_closure` jobs they hold a current assignment on.
+// A scope as a condition on jobs, assignments and requests, beside `tenantWhere` and never instead of
+// it. What each role reaches is `domain/access-policy.ts`'s; this only writes it as SQL.
 
 /**
  * Whether the job of the outer row, `jobs`, is held now by this worker. `OFFSET 0` keeps it a probe of
@@ -25,10 +23,10 @@ export const heldBy = (workerId: string): SQL =>
        )} OFFSET 0)`;
 
 export function jobsIn(uow: UnitOfWork, scope: Scope): SQL | undefined {
-  // Also the check that the scope is of the unit's company.
-  const accounts = accountsIn(uow, scope);
-  if (scope.role !== "worker" || scope.userId === null) return accounts;
-  return and(inArray(jobs.status, [...SCHEDULE_STATUSES]), heldBy(scope.userId));
+  sameCompany(uow, scope);
+  if (scope.jobs === "all") return undefined;
+  if (scope.jobs !== "held" || scope.userId === null) return sql`false`;
+  return and(inArray(jobs.status, [...HELD_JOB_STATUSES]), heldBy(scope.userId));
 }
 
 /**
@@ -36,18 +34,18 @@ export function jobsIn(uow: UnitOfWork, scope: Scope): SQL | undefined {
  * must have `jobs` joined when the actor may be a worker.
  */
 export function assignmentsIn(uow: UnitOfWork, scope: Scope): SQL | undefined {
-  const accounts = accountsIn(uow, scope);
-  if (scope.role !== "worker" || scope.userId === null) return accounts;
+  sameCompany(uow, scope);
+  if (scope.assignments === "all") return undefined;
+  if (scope.assignments !== "own" || scope.userId === null) return sql`false`;
   return and(
     eq(jobAssignments.workerId, scope.userId),
     isNull(jobAssignments.removedAt),
-    inArray(jobs.status, [...SCHEDULE_STATUSES]),
+    inArray(jobs.status, [...HELD_JOB_STATUSES]),
   );
 }
 
-/** A request is seen by CEOs and by the PM who made it (§4.3); by nobody else. */
 export function requestsIn(uow: UnitOfWork, scope: Scope, requestedBy: AnyPgColumn): SQL | undefined {
-  accountsIn(uow, scope);
-  if (scope.role === "ceo") return undefined;
-  return scope.role === "pm" && scope.userId !== null ? eq(requestedBy, scope.userId) : sql`false`;
+  sameCompany(uow, scope);
+  if (scope.requests === "all") return undefined;
+  return scope.requests === "own" && scope.userId !== null ? eq(requestedBy, scope.userId) : sql`false`;
 }

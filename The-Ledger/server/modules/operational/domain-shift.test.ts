@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { AssignmentId } from "./domain/assignment";
-import { InvalidValueError } from "./domain/errors";
+import { InvalidValueError, type RefusalCode, RefusedError } from "./domain/errors";
 import { parseUserId } from "./domain/ids";
 import { JOB_STATUSES } from "./domain/job";
 import { parseJobId } from "./domain/job-ids";
 import { overLimit } from "./domain/record-limit";
-import { RefusalError, type RefusalCode } from "./domain/refusals";
 import {
   assignmentFor,
   checkTimes,
@@ -44,8 +43,8 @@ const refused = (code: RefusalCode, work: () => unknown) => {
   try {
     work();
   } catch (error) {
-    expect(error).toBeInstanceOf(RefusalError);
-    expect((error as RefusalError).code).toBe(code);
+    expect(error).toBeInstanceOf(RefusedError);
+    expect((error as RefusedError).code).toBe(code);
     return;
   }
   throw new Error(`Not refused: ${code}`);

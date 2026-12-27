@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { acceptedClose, billableSeconds, heldFlags, heldValue, lateView, planHeldDecision, spansOverlap } from "./domain/held-hours";
 import { parseUserId } from "./domain/ids";
 import { Rate } from "./domain/rate";
-import { RefusalError, type RefusalCode } from "./domain/refusals";
+import { RefusedError, type RefusalCode } from "./domain/errors";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [worker, ceo, otherCeo, pm] = [1, 2, 3, 4].map((n) => parseUserId("userId", uuid(n)));
@@ -13,8 +13,8 @@ const refused = (code: RefusalCode, work: () => unknown) => {
   try {
     work();
   } catch (error) {
-    expect(error).toBeInstanceOf(RefusalError);
-    expect((error as RefusalError).code).toBe(code);
+    expect(error).toBeInstanceOf(RefusedError);
+    expect((error as RefusedError).code).toBe(code);
     return;
   }
   throw new Error(`Not refused: ${code}`);

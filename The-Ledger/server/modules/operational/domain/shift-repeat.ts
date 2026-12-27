@@ -1,6 +1,6 @@
 import type { UserId } from "./ids";
 import type { JobId } from "./job-ids";
-import { RefusalError } from "./refusals";
+import { RefusedError } from "./errors";
 import { checkTimes, type ShiftEnd } from "./shift";
 
 // A shift id already known, to a shift or a held record (§4.6, UC3-29 to 33). A retry after a lost
@@ -34,7 +34,7 @@ function requireSameStart(
 ): void {
   const same =
     stored.workerId === sent.workerId && stored.jobId === sent.jobId && sameTime(stored.startedAt, sent.startedAt);
-  if (!same) throw new RefusalError("SHIFT_KEY_REUSED");
+  if (!same) throw new RefusedError("SHIFT_KEY_REUSED");
 }
 
 /** A start sent again, whatever the shift's status now. */
@@ -60,7 +60,7 @@ export function planEnd(
     return "end";
   }
   if (stored.pmClosed || !sameEnd(stored.end, sent.end) || stored.notes !== sent.notes) {
-    throw new RefusalError("SHIFT_ALREADY_ENDED");
+    throw new RefusedError("SHIFT_ALREADY_ENDED");
   }
   return "stored";
 }
@@ -97,7 +97,7 @@ export function repeatOfHandEntry(
 ): RepeatPlan {
   requireSameStart(stored, sent);
   if (stored.recordedBy !== sent.recordedBy || stored.end === null || !sameEnd(stored.end, sent.end)) {
-    throw new RefusalError("SHIFT_KEY_REUSED");
+    throw new RefusedError("SHIFT_KEY_REUSED");
   }
   return "stored";
 }
@@ -112,13 +112,13 @@ export function planPmClose(
   sent: { readonly end: ShiftEnd; readonly reason: string },
   now: Date,
 ): "stored" | "close" {
-  if (actorId === stored.workerId) throw new RefusalError("OWN_PAY");
+  if (actorId === stored.workerId) throw new RefusedError("OWN_PAY");
   if (stored.end === null) {
     checkTimes(stored.startedAt, sent.end, now);
     return "close";
   }
   if (!stored.pmClosed || !sameEnd(stored.end, sent.end) || stored.pmCloseReason !== sent.reason) {
-    throw new RefusalError("SHIFT_ALREADY_ENDED");
+    throw new RefusedError("SHIFT_ALREADY_ENDED");
   }
   return "stored";
 }

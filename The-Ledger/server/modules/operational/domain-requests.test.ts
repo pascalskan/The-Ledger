@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { InvalidValueError } from "./domain/errors";
+import { InvalidValueError, RefusedError } from "./domain/errors";
 import type { UserId } from "./domain/ids";
 import { JOB_STATUSES, type JobStatus } from "./domain/job";
 import type { JobId } from "./domain/job-ids";
 import { Rate, type BaseRate } from "./domain/rate";
 import { overLimit, REQUEST_LIMITS, windowLimits } from "./domain/record-limit";
-import { RefusalError } from "./domain/refusals";
 import {
   blockerOf,
   checkCancellationRequest,
@@ -52,8 +51,8 @@ function code(run: () => unknown): string | undefined {
     run();
     return undefined;
   } catch (error) {
-    expect(error).toBeInstanceOf(RefusalError);
-    return (error as RefusalError).code;
+    expect(error).toBeInstanceOf(RefusedError);
+    return (error as RefusedError).code;
   }
 }
 
@@ -263,7 +262,7 @@ describe("decisions", () => {
     try {
       return planDecision(role, actor, decision, { ...pending, ...change }).changed ? "changed" : "same";
     } catch (error) {
-      return (error as RefusalError).code;
+      return (error as RefusedError).code;
     }
   };
 
@@ -295,7 +294,7 @@ describe("decisions", () => {
     try {
       planDecision("ceo", ceo, "approved", { ...pending, blocker: "worker_archived" });
     } catch (error) {
-      expect((error as RefusalError).details).toEqual({ blocker: "worker_archived" });
+      expect((error as RefusedError).details).toEqual({ blocker: "worker_archived" });
     }
     expect.assertions(1);
   });

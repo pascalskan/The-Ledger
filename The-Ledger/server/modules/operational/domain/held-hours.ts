@@ -1,7 +1,7 @@
 import type { ActorRole } from "./access-policy";
 import type { UserId } from "./ids";
 import type { Rate } from "./rate";
-import { RefusalError } from "./refusals";
+import { RefusedError } from "./errors";
 
 // Hours held for a closed or cancelled job (§4.14, D-27), and what the CEO's read adds (§6.3).
 
@@ -19,10 +19,10 @@ export function planHeldDecision(
   decision: HeldDecision,
   record: { readonly status: HeldStatus; readonly decidedBy: UserId | null; readonly workerId: UserId },
 ): { readonly changed: boolean } {
-  if (role !== "ceo") throw new RefusalError("FORBIDDEN");
+  if (role !== "ceo") throw new RefusedError("FORBIDDEN");
   if (record.status === decision && record.decidedBy === actorId) return { changed: false };
-  if (record.status !== "held") throw new RefusalError("ALREADY_DECIDED");
-  if (record.workerId === actorId) throw new RefusalError("OWN_PAY");
+  if (record.status !== "held") throw new RefusedError("ALREADY_DECIDED");
+  if (record.workerId === actorId) throw new RefusedError("OWN_PAY");
   return { changed: true };
 }
 

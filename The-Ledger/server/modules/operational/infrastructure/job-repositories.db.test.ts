@@ -22,7 +22,7 @@ import { parseScheduleWindow, scheduleBounds } from "../domain/schedule";
 import { AccessNotes, Address, SiteName } from "../domain/site";
 import { assignmentRepository as assignments } from "./assignment-repository";
 import { clientRepository as clients } from "./client-repository";
-import { jobRateRepository as money } from "./job-rate-repository";
+import { rateRepository as money } from "./rate-repository";
 import { jobRepository as jobs } from "./job-repository";
 import { workerProfileRepository as workerProfiles } from "./profile-repository";
 import { rateRepository as rates } from "./rate-repository";

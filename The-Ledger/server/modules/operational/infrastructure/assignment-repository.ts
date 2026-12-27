@@ -181,7 +181,7 @@ export const assignmentRepository: AssignmentRepository<UnitOfWork> = {
 
   async removeAssignment(uow, scope, assignmentId, removedBy) {
     // An update cannot join: only a CEO or a PM removes, whose scope needs no job.
-    if (scope.role === "worker") throw new Error("A worker removes no assignment");
+    if (scope.assignments !== "all") throw new Error("A worker removes no assignment");
     onlyRow(
       await uow.tx
         .update(jobAssignments)

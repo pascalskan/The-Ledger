@@ -1,4 +1,5 @@
 import type { UserId } from "./ids";
+import { SCHEDULE_STATUSES } from "./schedule";
 import type { SiteStatus } from "./site";
 
 // Who may see and change what (Phase 3 spec §4.3, D-25, D-28): the one place. Every repository read,
@@ -9,6 +10,9 @@ import type { SiteStatus } from "./site";
 // here, after the row has been read, so that a PM is refused and not told the row is missing.
 
 export type ActorRole = "ceo" | "pm" | "worker";
+
+/** The jobs a worker sees among those they hold a current assignment on (§4.3). */
+export const HELD_JOB_STATUSES = SCHEDULE_STATUSES;
 
 class Reach {
   // A private member: no other object literal or class has this type.
@@ -23,6 +27,12 @@ class Reach {
     readonly accounts: "all" | "none",
     /** Worker and PM profiles: the company's, or the actor's own. */
     readonly profiles: "all" | "own" | "none",
+    /** Jobs: the company's, those the actor holds (`HELD_JOB_STATUSES`), or none. */
+    readonly jobs: "all" | "held" | "none",
+    /** Assignments: the company's, the actor's own current ones on the jobs they see, or none. */
+    readonly assignments: "all" | "own" | "none",
+    /** Requests of both kinds: the company's, those the actor made, or none. */
+    readonly requests: "all" | "own" | "none",
   ) {
     Object.freeze(this);
   }
@@ -37,11 +47,12 @@ export function scopeOf(actor: {
   readonly companyId: string;
 }): Scope {
   const { role, userId, companyId } = actor;
-  if (role === "ceo" || role === "pm") return new Reach(companyId, userId, role, "all", "all");
+  if (role === "ceo") return new Reach(companyId, userId, role, "all", "all", "all", "all", "all");
+  if (role === "pm") return new Reach(companyId, userId, role, "all", "all", "all", "all", "own");
   // A worker's sites are those of the jobs they hold: that condition comes with the jobs (part 3.2),
   // and until then they reach none.
-  if (role === "worker") return new Reach(companyId, userId, role, "none", "own");
-  return new Reach(companyId, userId, null, "none", "none");
+  if (role === "worker") return new Reach(companyId, userId, role, "none", "own", "held", "own", "none");
+  return new Reach(companyId, userId, null, "none", "none", "none", "none", "none");
 }
 
 /**
@@ -49,7 +60,7 @@ export function scopeOf(actor: {
  * may see the answer. It names no person and gives no right to change anything.
  */
 export function scopeForPublicFunction(companyId: string): Scope {
-  return new Reach(companyId, null, null, "all", "all");
+  return new Reach(companyId, null, null, "all", "all", "all", "all", "none");
 }
 
 /**

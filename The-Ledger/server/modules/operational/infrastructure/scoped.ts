@@ -5,7 +5,7 @@ import type { Scope } from "../domain/access-policy";
 
 // A scope as a condition of a WHERE, beside `tenantWhere` and never instead of it.
 
-function sameCompany(uow: UnitOfWork, scope: Scope): void {
+export function sameCompany(uow: UnitOfWork, scope: Scope): void {
   if (scope.companyId !== uow.context.companyId) {
     throw new Error("The scope is of another company than the unit of work");
   }

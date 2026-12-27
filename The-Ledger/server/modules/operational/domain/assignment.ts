@@ -2,7 +2,7 @@ import type { ActorRole } from "./access-policy";
 import { parseUserId, type UserId } from "./ids";
 import { requireManager, requireOpen, requireStatus, type JobStatus } from "./job";
 import type { JobId } from "./job-ids";
-import { RefusalError } from "./refusals";
+import { RefusedError } from "./errors";
 
 // Assignments of workers to jobs (§3.7, §4.5, §5.3). A row is history: it is current until it is
 // removed, and assigning again makes a new row. It carries no rate (§4.4).
@@ -51,7 +51,7 @@ export function planAssignment(
   requireManager(role);
   if (facts.alreadyAssigned) return { changed: false };
   requireStatus(jobStatus, "draft", "scheduled", "active");
-  if (!facts.assignable) throw new RefusalError("NOT_ELIGIBLE");
+  if (!facts.assignable) throw new RefusedError("NOT_ELIGIBLE");
   return { changed: true };
 }
 
@@ -64,7 +64,7 @@ export function planRemoval(
   requireManager(role);
   if (facts.alreadyRemoved) return { changed: false };
   requireOpen(jobStatus);
-  if (facts.shiftInProgress) throw new RefusalError("SHIFT_IN_PROGRESS");
-  if (jobStatus === "scheduled" && facts.currentAssignments <= 1) throw new RefusalError("LAST_WORKER");
+  if (facts.shiftInProgress) throw new RefusedError("SHIFT_IN_PROGRESS");
+  if (jobStatus === "scheduled" && facts.currentAssignments <= 1) throw new RefusedError("LAST_WORKER");
   return { changed: true };
 }
