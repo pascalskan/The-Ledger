@@ -1,15 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { createJobClosure } from "./job-closure";
-import { jobRepository } from "../infrastructure/job-repository";
-import { rateRepository } from "../infrastructure/rate-repository";
-import { jobWorld, on } from "../jobs-fixture.test";
-import { operationalHarness, refusal, uuid, type Person } from "../use-case-harness.test";
-import { changeJobPm, cancelJob, getJob } from "./job-service";
-import type { PendingSubmissions } from "./ports";
-import { createRequestUseCases } from "./request-service";
-import { createWorkerRateUseCases } from "./worker-rate-service";
-import { createWorkerViews } from "./worker-view";
-import type { Loss, PendingCounts } from "../domain/job";
+import { createJobClosure } from "./application/job-closure";
+import { createOperationalModule, jobClosurePort } from "./index";
+import { jobRepository } from "./infrastructure/job-repository";
+import { rateRepository } from "./infrastructure/rate-repository";
+import { jobWorld, on } from "./jobs-fixture.test";
+import { operationalHarness, refusal, uuid, type Person } from "./use-case-harness.test";
+import { changeJobPm, cancelJob, getJob } from "./application/job-service";
+import type { PendingSubmissions } from "./application/ports";
+import { createRequestUseCases } from "./application/request-service";
+import { createWorkerRateUseCases } from "./application/worker-rate-service";
+import { createWorkerViews } from "./application/worker-view";
+import type { Loss, PendingCounts } from "./domain/job";
 
 // UC3-23, 28 and 40 to 43, with the races of §4.13, against the real database.
 
@@ -150,7 +151,8 @@ describe("approving a rate", () => {
     const current = await seen(c, sent.requestId);
     expect(current.normalRate).toBe("8822.22");
     const [approval] = entries(c, sent.requestId).filter((e) => e.entryType === "rate_request_approved");
-    expect(approval!.metadata).toEqual({ rateId: current.normalRateId });
+    expect([approval!.metadata, approval!.previousValue]).toEqual([{ rateId: current.normalRateId }, { status: "pending" }]);
+    expect(entries(c, sent.requestId)[0]).not.toHaveProperty("previousValue");
     const rate = entries(c, c.worker.userId).at(-1)!;
     expect([rate.entryType, rate.metadata, rate.previousValue]).toEqual([
       "worker_rate_changed",
@@ -310,6 +312,10 @@ describe("asking to cancel a job, and the decision", () => {
     await unchanged(c, "NOT_FOUND", () => requests().getCancellationRequest(h.as(c.otherPm), id));
     expect((await requests().listCancellationRequests(h.as(c.otherPm), {})).data).toEqual([]);
     expect((await end(c.pm, "withdrawn")()).status).toBe("withdrawn");
+    expect(entries(c, id).map((e) => [e.previousValue, e.newValue])).toEqual([
+      [undefined, { status: "pending" }],
+      [{ status: "pending" }, { status: "withdrawn" }],
+    ]);
     const before = await state(c);
     expect((await end(c.pm, "withdrawn")()).status).toBe("withdrawn");
     expect(await state(c)).toEqual(before);
@@ -361,6 +367,20 @@ describe("the closure port", () => {
     await unchanged(c, "JOB_NOT_OPEN", () => run(c.ceo, (port, uow) => port.close(uow, jobId, null, [])));
   });
 
+  it("refuses, through the module's port, notes too long and loss ids that are not ids or too many", async () => {
+    const c = await w.company();
+    const jobId = await scene(c, "active", "pending_closure");
+    const binding = createOperationalModule({ exposeClosurePort: true }).providesPorts!.find(
+      (port) => port.token.name === jobClosurePort.name,
+    )!;
+    const port = binding.create(undefined as never) as typeof closure;
+    const close = (notes: string | null, ids: readonly string[]) => () =>
+      h.deps().run(h.as(c.ceo), (uow) => port.close(uow, jobId, notes, ids));
+    await unchanged(c, "VALIDATION_ERROR", close("x".repeat(4001), []));
+    await unchanged(c, "VALIDATION_ERROR", close(null, ["7391.17"]));
+    await unchanged(c, "VALIDATION_ERROR", close(null, Array.from({ length: 1001 }, () => uuid())));
+  });
+
   it("refuses a job that is not completed, an unknown one and anyone but a CEO", async () => {
     const c = await w.company();
     const jobId = await scene(c, "active");
@@ -389,7 +409,11 @@ describe("how many requests one account may make", () => {
     const fiftieth = ask(c, jobId);
     await askRate(c.pm, fiftieth);
     const error = await askCancel(c.pm, jobId).catch((caught: { code: string; details: unknown }) => caught);
-    expect(error).toMatchObject({ code: "REQUEST_LIMIT", details: { retryAfterSeconds: expect.any(Number) } });
+    expect(error).toMatchObject({ code: "REQUEST_LIMIT" });
+    // The day's window frees a place 23 hours after the oldest, by the database's clock.
+    const { retryAfterSeconds } = (error as { details: { retryAfterSeconds: number } }).details;
+    expect(retryAfterSeconds).toBeGreaterThan(22 * 3600);
+    expect(retryAfterSeconds).toBeLessThanOrEqual(23 * 3600);
     expect(limited).toContain(c.pm.userId);
     await unchanged(c, "REQUEST_LIMIT", () => askRate(c.pm, ask(c, jobId, { kind: "special" })));
     expect((await askRate(c.pm, fiftieth)).created).toBe(false);
@@ -438,6 +462,7 @@ describe("a request decided twice at once", () => {
     expect(result).toEqual(["REQUEST_NOT_PENDING", "accepted"]);
     const [decision] = decisions(c, id);
     expect(decisions(c, id)).toHaveLength(1);
+    expect(decision!.previousValue).toEqual({ status: "pending" });
     expect(await rateRows(c)).toBe(decision!.entryType === "rate_request_approved" ? rows + 1 : rows);
   });
 

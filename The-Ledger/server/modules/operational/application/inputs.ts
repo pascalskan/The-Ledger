@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { ValidationError } from "../../../platform";
+import { InvalidValueError } from "../domain/errors";
+import { parseUserId } from "../domain/ids";
 
 // The bodies and queries of part 3.1 (§6.1): strict, so an unknown key is refused. Only the shape is
 // checked here; the rules of a value are the domain's. In a change, a field left out is kept and
@@ -99,12 +101,30 @@ export const siteListQuery = z.strictObject({
 });
 export const pageQuery = z.strictObject(paging);
 
+/** The most items of a list of what the user was shown (§4.5). */
+export const SENT_LIST_MAX = 1000;
+/** The fields one `400` names, at most. */
+const NAMED_MAX = 50;
+
+/** A list of what was shown: its length is checked before any item is looked at. */
+export const sentList = <T extends z.ZodTypeAny>(item: T) =>
+  z.array(z.unknown()).max(SENT_LIST_MAX).pipe(z.array(item));
+
+/** The loss ids a caller has acknowledged, as UUIDs, at most `SENT_LIST_MAX`. */
+export function parseLossIds(raw: readonly unknown[]): string[] {
+  if (raw.length > SENT_LIST_MAX) {
+    throw new InvalidValueError("acknowledgedLosses", "too_long", `Name at most ${SENT_LIST_MAX} items.`);
+  }
+  return raw.map((id) => parseUserId("acknowledgedLosses", id) as string);
+}
+
 /** A copy that holds nothing else, or `400`. Only a field of the schema is named; no value is echoed. */
 export function fieldsOf<S extends z.ZodTypeAny>(schema: S, input: unknown): z.output<S> {
   const parsed = schema.safeParse(input);
   if (parsed.success) return parsed.data;
   const details: Record<string, string[]> = {};
   for (const issue of parsed.error.issues) {
+    if (Object.keys(details).length === NAMED_MAX) break;
     const field = issue.path.join(".");
     if (issue.code === z.ZodIssueCode.unrecognized_keys) {
       details.body = ["The request contains a field that is not allowed."];

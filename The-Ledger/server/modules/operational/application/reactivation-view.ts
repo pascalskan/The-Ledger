@@ -31,6 +31,23 @@ const portList = <T>(items: readonly T[]): PortList<T> => ({
 
 const openStatuses = JOB_STATUSES.filter(isOpenJob);
 
+/** An id that is no UUID names nobody, as in the job functions. */
+function knownUserId(raw: string): UserId | null {
+  try {
+    return parseUserId("userId", raw);
+  } catch {
+    return null;
+  }
+}
+
+const nothing = (): ArchivedWork => ({
+  profile: null,
+  assignments: portList([]),
+  managedJobs: portList([]),
+  managedSites: portList([]),
+  openShift: null,
+});
+
 async function profileOf(
   reads: ReactivationReads,
   rates: RateRepository<UnitOfWork>,
@@ -82,10 +99,16 @@ async function assignmentsOf(
 
 export function createArchivedWork(reads: ReactivationReads, rates: RateRepository<UnitOfWork>) {
   return async (uow: UnitOfWork, id: string): Promise<ArchivedWork> => {
-    const userId = parseUserId("userId", id);
+    const userId = knownUserId(id);
+    if (userId === null) return nothing();
     const scope = scopeForPublicFunction(uow.context.companyId);
     const managed = portList(await reads.jobs.listManagedJobIds(uow, scope, userId, openStatuses));
-    const contexts = managed.items.length === 0 ? [] : await reads.jobs.readJobContexts(uow, scope, managed.items);
+    const contexts = new Map(
+      (managed.items.length === 0 ? [] : await reads.jobs.readJobContexts(uow, scope, managed.items)).map((job) => [
+        job.jobId,
+        job,
+      ]),
+    );
     // With a list of PMs the sites are those not archived.
     const sites = portList(
       await reads.sites.listSites(uow, scope, { unavailablePmIds: [userId] }, null, ITEMS_MAX + 1),
@@ -95,7 +118,11 @@ export function createArchivedWork(reads: ReactivationReads, rates: RateReposito
       assignments: await assignmentsOf(reads, rates, uow, scope, userId),
       managedJobs: {
         truncated: managed.truncated,
-        items: contexts.map((job) => ({ jobId: job.jobId, name: job.title, status: job.status })),
+        // In the order of the ids, which is the list's.
+        items: managed.items.map((jobId) => {
+          const job = contexts.get(jobId)!;
+          return { jobId, name: job.title, status: job.status };
+        }),
       },
       managedSites: {
         truncated: sites.truncated,
