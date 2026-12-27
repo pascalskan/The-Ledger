@@ -23,6 +23,7 @@ import {
   type UnitOfWork,
   type UserAuthorityPort,
 } from "../platform/testing/index";
+import { statementsDuring } from "./tenant-statement-spy";
 
 // The configuration API (Phase 1 spec §6, §9: G1-18, G1-25, G1-40 to G1-45) over HTTP, on the
 // API's own settings as ledger_app.
@@ -33,7 +34,7 @@ let keys: AuthKeys;
 let app: ReturnType<typeof createApiApp>;
 const logged: string[] = [];
 const logger = createLogger({ service: "api", level: "debug", destination: { write: (line) => void logged.push(line) } });
-const admin = createTenantAdmin({ logger: createLogger({ service: "script", level: "fatal" }) });
+const admin = createTenantAdmin({ logger: createLogger({ service: "script", level: "fatal" }), allowSecondCompany: true });
 
 // The user check the platform will make. A stub cannot see the token, so each role has one session id.
 const SESSION_IDS = { ceo: randomUUID(), pm: randomUUID(), worker: randomUUID() };
@@ -157,18 +158,8 @@ const raw = async (id: string, body: string, type = "application/json") =>
   call("patch", await token(id)).set("Content-Type", type).send(body);
 
 /** Every statement sent while `work` runs, those that open and close a unit included. */
-async function statementsDuring(work: () => Promise<unknown>): Promise<string[]> {
-  const prototype = await pools.owner.withClient(async (client) => Object.getPrototypeOf(client) as typeof client);
-  const spy = vi.spyOn(prototype, "query");
-  try {
-    await work();
-    return spy.mock.calls.map((call_) => {
-      const [first] = call_ as unknown as [string | { text: string }];
-      return typeof first === "string" ? first : first.text;
-    });
-  } finally {
-    spy.mockRestore();
-  }
+async function textsDuring(work: () => Promise<unknown>): Promise<string[]> {
+  return (await statementsDuring(pools.owner, work)).map(({ text }) => text);
 }
 
 /** Whether a statement reaches the tenant schema, as Drizzle quotes it or written by hand. */
@@ -250,7 +241,7 @@ describe("G1-42 and G1-43: only the CEO, decided before the body is looked at", 
     // The token's own status lookup is made and remembered first.
     await call("get", await token(id, role));
     const bearer = await token(id, role);
-    const sent = await statementsDuring(async () => {
+    const sent = await textsDuring(async () => {
       for (const response of [
         await call("get", bearer),
         ...(await Promise.all(BODIES.map((body) => call("patch", bearer).send(body)))),
@@ -269,7 +260,7 @@ describe("G1-42 and G1-43: only the CEO, decided before the body is looked at", 
     // The status lookup is made and remembered first, so only the request's own statements remain.
     await get(id);
     const bearer = await token(id);
-    const sent = await statementsDuring(async () => {
+    const sent = await textsDuring(async () => {
       expect((await call("get", bearer)).status).toBe(200);
     });
     expect(sent.filter(namesTenantSchema)).not.toEqual([]);

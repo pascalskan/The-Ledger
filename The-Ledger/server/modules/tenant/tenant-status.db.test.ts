@@ -12,6 +12,7 @@ import {
   userAuthorityPort,
 } from "../../platform/testing/index";
 import { tenantModule } from "./index";
+import { statementsDuring } from "../../scripts/tenant-statement-spy";
 
 // The status port (Phase 1 spec §5.6, UC-08) against the database, reached as the platform reaches
 // it: through the registries of the two processes that require it.
@@ -92,21 +93,11 @@ describe.each(["api", "worker"] as const)("the status port in the %s", (name) =>
 
   it.each([statusOf, statusAndVersionOf])("reads once, without a lock (%o)", async (read) => {
     const id = await company("active");
-    const prototype = await pools.owner.withClient(async (client) => Object.getPrototypeOf(client) as typeof client);
-    const spy = vi.spyOn(prototype, "query");
-    try {
-      await read(processes[name], id);
-      const sent = spy.mock.calls
-        .map((call) => {
-          const [first] = call as unknown as [string | { text: string }];
-          return typeof first === "string" ? first : first.text;
-        })
-        .filter((text) => text.includes('"tenant".'));
-      expect(sent).toHaveLength(1);
-      expect(sent[0]).not.toMatch(/for (share|no key update|update)/i);
-    } finally {
-      spy.mockRestore();
-    }
+    const sent = (await statementsDuring(pools.owner, () => read(processes[name], id)))
+      .map(({ text }) => text)
+      .filter((text) => text.includes('"tenant".'));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toMatch(/for (share|no key update|update)/i);
   });
 
   it("rejects when the read fails", async () => {

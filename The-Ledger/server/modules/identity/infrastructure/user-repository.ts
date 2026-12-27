@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, ne, sql, type SQL } from "drizzle-orm";
 import { tenantValues, tenantWhere, type DbTransaction, type UnitOfWork } from "../../../platform";
 import type { UserRecord } from "../domain/records";
 import type { UserRepository } from "../domain/repositories";
@@ -66,6 +66,9 @@ async function changeUser(uow: UnitOfWork, userId: string, change: Parameters<Re
       .returning({ userId: users.userId }),
   );
 }
+
+/** One array parameter, so that no list is long enough to reach the limit on parameters. */
+const anyOf = (userIds: readonly string[]): SQL => sql`${users.userId} = ANY(${sql.param([...userIds])}::uuid[])`;
 
 export const userRepository: UserRepository<UnitOfWork, DbTransaction> = {
   async readNow(uow) {
@@ -159,7 +162,7 @@ export const userRepository: UserRepository<UnitOfWork, DbTransaction> = {
       .select({ userId: users.userId, role: userRoles.role, status: users.status })
       .from(users)
       .innerJoin(userRoles, roleOf(uow))
-      .where(tenantWhere(users, uow.context, inArray(users.userId, [...userIds])));
+      .where(tenantWhere(users, uow.context, anyOf(userIds)));
     return rows.map((row) => ({ userId: row.userId, role: parseRole(row.role), status: status(row.status) }));
   },
 
@@ -168,7 +171,18 @@ export const userRepository: UserRepository<UnitOfWork, DbTransaction> = {
     return uow.tx
       .select({ userId: users.userId, displayName: users.displayName })
       .from(users)
-      .where(tenantWhere(users, uow.context, inArray(users.userId, [...userIds])));
+      .where(tenantWhere(users, uow.context, anyOf(userIds)));
+  },
+
+  async readNthNewestCreation(uow, since, nth) {
+    const [row] = await uow.tx
+      .select({ createdAt: users.createdAt })
+      .from(users)
+      .where(tenantWhere(users, uow.context, isNotNull(users.createdBy), gt(users.createdAt, since)))
+      .orderBy(desc(users.createdAt))
+      .offset(nth - 1)
+      .limit(1);
+    return row?.createdAt ?? null;
   },
 
   async listActiveUsers(uow, roles, afterUserId, limit) {

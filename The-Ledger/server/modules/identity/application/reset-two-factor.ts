@@ -5,7 +5,7 @@ import type { SignInFacts } from "../domain/records";
 import { recordTwoFactorChange } from "./codes";
 import { activeCeo, ceoOf } from "./ceo";
 import type { AuditMetadata } from "./addresses";
-import { sha256, type ApiRequest, type CoreDependencies, type IdentityDependencies } from "./context";
+import { sha256, userIdOf, type ApiRequest, type CoreDependencies, type IdentityDependencies } from "./context";
 import { fieldsOf, proofFields } from "./inputs";
 import { confirmProof, proveAgain } from "./password-again";
 
@@ -74,10 +74,11 @@ export async function resetUserTwoFactor(
   deps: IdentityDependencies,
   req: ApiRequest,
   context: ExecutionContext,
-  userId: string,
+  rawUserId: unknown,
   body: unknown,
 ): Promise<void> {
   const actor = ceoOf(context);
+  const userId = userIdOf(rawUserId);
   const input = fieldsOf(proofFields, body);
   const facts = await deps.run(context, async (uow) => {
     const own = activeCeo(await deps.users.readSignInFacts(uow, actor.userId));

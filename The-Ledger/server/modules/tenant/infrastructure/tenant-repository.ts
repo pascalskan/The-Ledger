@@ -86,6 +86,21 @@ export const tenantRepository: TenantRepository<UnitOfWork> = {
   findPlanByCode: (uow, code) => selectPlan(uow, eq(plans.code, code.value)),
   findPlanById: (uow, planId) => selectPlan(uow, eq(plans.planId, planId)),
 
+  async lockInstanceProvisioning(uow) {
+    await uow.tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended('tenant.one_company', 0))`);
+  },
+
+  // A statement of its own: one that also took the lock would not see what was committed while it waited.
+  async countCompanies(uow) {
+    const [row] = await uow.tx.select({ total: sql<number>`count(*)::int` }).from(companies);
+    return row.total;
+  },
+
+  async currentDatabaseName(uow) {
+    const result = await uow.tx.execute(sql`SELECT current_database() AS name`);
+    return String(result.rows[0].name);
+  },
+
   async insertCompany(uow, { name, isDemo }) {
     const row = tenantValues(companies, uow.context, { name: name.value, isDemo });
     await uow.tx.execute(

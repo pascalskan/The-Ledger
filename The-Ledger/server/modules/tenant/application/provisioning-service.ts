@@ -1,7 +1,13 @@
 import type { Logger, UnitOfWork } from "../../../platform";
 import { AUDIT_TYPES, EVENT_TYPES } from "../domain/catalogue";
 import { INITIAL_COMPANY_STATUS, type CompanyStatus } from "../domain/company-status";
-import { InvalidValueError, PlanNotAssignableError, PlanNotFoundError } from "../domain/errors";
+import {
+  CompanyAlreadyExistsError,
+  InvalidValueError,
+  PlanNotAssignableError,
+  PlanNotFoundError,
+  SecondCompanyNotAllowedError,
+} from "../domain/errors";
 import type { TenantRepository } from "../domain/tenant-repository";
 import { CompanyName, CurrencyCode, LegalName, PlanCode } from "../domain/values";
 import { requirePlatformAdministrator } from "./authority";
@@ -53,16 +59,31 @@ export function readProvisionValues(input: ProvisionValuesInput, demoFlag?: unkn
 interface ProvisioningDependencies {
   readonly logger: Logger;
   readonly repository: TenantRepository<UnitOfWork>;
+  /** For tests only, and honoured only against a database whose name ends in `_test`. */
+  readonly allowSecondCompany?: boolean;
+}
+
+/** One company per instance (D-18). The lock comes first, so two runs at once cannot both count none. */
+async function requireNoCompany({ repository, allowSecondCompany }: ProvisioningDependencies, uow: UnitOfWork) {
+  if (allowSecondCompany) {
+    // Refused on any other database even when it holds no company, so a misplaced setting is found at once.
+    if (!(await repository.currentDatabaseName(uow)).endsWith("_test")) throw new SecondCompanyNotAllowedError();
+    return;
+  }
+  await repository.lockInstanceProvisioning(uow);
+  if ((await repository.countCompanies(uow)) > 0) throw new CompanyAlreadyExistsError();
 }
 
 export async function provisionTenant(
-  { logger, repository }: ProvisioningDependencies,
+  dependencies: ProvisioningDependencies,
   uow: UnitOfWork,
   input: ProvisionTenantInput,
 ): Promise<ProvisionTenantResult> {
+  const { logger, repository } = dependencies;
   requirePlatformAdministrator(uow.context, "provision", logger);
   const { name, legalName, planCode, defaultCurrency, isDemo, operator } = readProvisionValues(input, input.isDemo);
 
+  await requireNoCompany(dependencies, uow);
   const plan = await repository.findPlanByCode(uow, planCode);
   if (plan === null) throw new PlanNotFoundError();
   if (!plan.isActive) throw new PlanNotAssignableError();

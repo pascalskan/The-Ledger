@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import os from "node:os";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   createTenantAdmin,
   InvalidValueError,
@@ -28,6 +28,7 @@ import {
   type TestPools,
   type UnitOfWork,
 } from "../platform/testing/index";
+import { statementsDuring } from "./tenant-statement-spy";
 
 // UC-05 to UC-07 (Phase 1 spec §9.7 to §9.9: G1-20, G1-33, G1-41, G1-46 to G1-52) as ledger_app.
 // The administrator's contexts come from the real script runtime; a CEO's is built directly.
@@ -36,7 +37,7 @@ let pools: TestPools;
 let runtime: ScriptRuntime;
 const logged: string[] = [];
 const logger = createLogger({ service: "script", level: "warn", destination: { write: (line) => void logged.push(line) } });
-const admin = createTenantAdmin({ logger });
+const admin = createTenantAdmin({ logger, allowSecondCompany: true });
 
 beforeAll(async () => {
   pools = createTestPools();
@@ -143,22 +144,14 @@ const snapshot = async (id: string) => ({
 });
 
 /** Every statement sent while `work` runs, apart from those that open and close a unit. */
-async function statementsDuring(work: () => Promise<unknown>): Promise<{ sent: string[]; error: unknown }> {
-  const prototype = await pools.owner.withClient(async (client) => Object.getPrototypeOf(client) as typeof client);
-  const spy = vi.spyOn(prototype, "query");
-  try {
-    let error: unknown;
-    await work().catch((caught: unknown) => {
+async function textsDuring(work: () => Promise<unknown>): Promise<{ sent: string[]; error: unknown }> {
+  let error: unknown;
+  const statements = await statementsDuring(pools.owner, () =>
+    work().catch((caught: unknown) => {
       error = caught;
-    });
-    const sent = spy.mock.calls.map((call) => {
-      const [first] = call as unknown as [string | { text: string }];
-      return typeof first === "string" ? first : first.text;
-    });
-    return { sent: sent.filter((text) => !/^(BEGIN|COMMIT|ROLLBACK)/.test(text)), error };
-  } finally {
-    spy.mockRestore();
-  }
+    }),
+  );
+  return { sent: statements.map(({ text }) => text).filter((text) => !/^(BEGIN|COMMIT|ROLLBACK)/i.test(text)), error };
 }
 
 /** A promise the test resolves itself. */
@@ -311,7 +304,7 @@ describe("G1-46: the text rule and a request that changes nothing", () => {
     const id = await company();
     const before = await snapshot(id);
     let result: unknown;
-    const { sent, error } = await statementsDuring(async () => (result = await patch(id, input)));
+    const { sent, error } = await textsDuring(async () => (result = await patch(id, input)));
     expect(error).toBeUndefined();
     expect(result).toMatchObject({ changed: false, configuration: { legalName: "Acme", address: null } });
     expect(sent.filter((text) => /^(update|insert)/i.test(text))).toEqual([]);
@@ -361,7 +354,7 @@ describe("G1-47: no accepted input fails a CHECK", () => {
 
   it.each([{}, { legalName: null as unknown as string }])("refuses %j with no SQL", async (input) => {
     const id = await company();
-    const { sent, error } = await statementsDuring(() => patch(id, input));
+    const { sent, error } = await textsDuring(() => patch(id, input));
     expect(error).toBeInstanceOf(InvalidValueError);
     expect(sent).toEqual([]);
   });
@@ -436,7 +429,7 @@ describe("G1-49 and G1-52: the change, its audit entry and its event are insepar
     const before = await snapshot(id);
     await owner(`REVOKE INSERT ON ${table} FROM ledger_runtime`);
     try {
-      const { sent, error } = await statementsDuring(work);
+      const { sent, error } = await textsDuring(work);
       expect(error).toMatchObject({ code: "42501" });
       const saved = change === "plan" ? /^update "tenant"\."subscriptions"/i : /^update "tenant"\."configurations"/i;
       expect(sent.some((text) => saved.test(text))).toBe(true);
@@ -596,7 +589,7 @@ describe("one company never sees or changes another (INV-8)", () => {
   it("reads with one statement, no lock and no audit entry", async () => {
     const id = await company();
     const before = await snapshot(id);
-    const { sent, error } = await statementsDuring(() => read(id));
+    const { sent, error } = await textsDuring(() => read(id));
     expect(error).toBeUndefined();
     // The platform's own statement before the commit aside.
     const tenantStatements = sent.filter((text) => text.includes('"tenant".'));
@@ -620,7 +613,7 @@ describe("one company never sees or changes another (INV-8)", () => {
       (uow: UnitOfWork): Promise<unknown> => updateTenantConfiguration(uow, { contactEmail: "bad" }),
       (uow: UnitOfWork): Promise<unknown> => getTenantConfiguration(uow),
     ]) {
-      const { sent, error } = await statementsDuring(() =>
+      const { sent, error } = await textsDuring(() =>
         runtime.runInTransactionAs("tenant", contextOf(id, actor), work),
       );
       expect(error).toBeInstanceOf(NotAuthorisedError);
@@ -700,7 +693,7 @@ describe("G1-52: changing the plan", () => {
     const id = await company();
     const planCode = await newPlan();
     logged.length = 0;
-    const { sent, error } = await statementsDuring(() =>
+    const { sent, error } = await textsDuring(() =>
       ceoUnit(id, (uow) =>
         admin.changeTenantPlan(uow, { planCode, reason: "x", operator: operator("change-plan") }),
       ),

@@ -6,7 +6,7 @@ import { areChangesHeld } from "../domain/second-factor";
 import { secondsUntil } from "../domain/time";
 import { checkAppCode, incorrectCode, warnLimitReached, type CodeRefusal } from "./codes";
 import type { ApiRequest, IdentityDependencies } from "./context";
-import { dropBody, fieldsOf, proofFields, type ProofFields } from "./inputs";
+import { dropBody, type ProofFields } from "./inputs";
 import { spendRecoveryCode } from "./recovery-codes";
 
 // A password, and a code, given again (§4.12), and the password of the two set-up calls: the
@@ -85,10 +85,10 @@ export async function proveAgain(
   req: ApiRequest,
   context: ExecutionContext,
   actor: { readonly userId: string; readonly facts: SignInFacts },
-  body: unknown,
+  /** Already checked against the caller's own schema. */
+  input: ProofFields,
   rules: Exemptions,
 ): Promise<Proof> {
-  const input: ProofFields = fieldsOf(proofFields, body);
   const { userId, facts } = actor;
   const readNow = () => deps.run(context, (uow) => deps.users.readNow(uow));
   if (rules.held && areChangesHeld(facts.changesHeldUntil, await readNow())) throw new RefusedError("RECOVERY_WAIT");

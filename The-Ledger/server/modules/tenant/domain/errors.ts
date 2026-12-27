@@ -52,6 +52,23 @@ export class PlanNotAssignableError extends Error {
   }
 }
 
+/** An installation holds one company (D-18). */
+export class CompanyAlreadyExistsError extends Error {
+  override readonly name = "CompanyAlreadyExistsError";
+  constructor() {
+    super(
+      "This system already holds a company. Nothing was changed. Each company has its own installation and database: set up a new one for the new company.",
+    );
+  }
+}
+
+export class SecondCompanyNotAllowedError extends Error {
+  override readonly name = "SecondCompanyNotAllowedError";
+  constructor() {
+    super("Adding a second company is allowed only against a test database. Nothing was changed.");
+  }
+}
+
 export class SamePlanError extends Error {
   override readonly name = "SamePlanError";
   constructor() {

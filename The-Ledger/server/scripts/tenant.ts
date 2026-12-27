@@ -2,10 +2,19 @@ import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
+  checkFirstCeoInput,
+  createIdentityAdmin,
+  InvalidValueError as InvalidCeoValueError,
+  RefusedError,
+} from "../modules/identity/admin";
+import { createIdentityModule } from "../modules/identity/index";
+import {
   checkProvisionInput,
+  CompanyAlreadyExistsError,
   ConfirmationMismatchError,
   createTenantAdmin,
   InvalidTenantTransitionError,
@@ -14,11 +23,12 @@ import {
   PlanNotAssignableError,
   PlanNotFoundError,
   SamePlanError,
+  SecondCompanyNotAllowedError,
   TenantNotActiveError,
   TenantNotFoundError,
 } from "../modules/tenant/admin";
 import { tenantModule } from "../modules/tenant/index";
-import type { Logger, UnitOfWork } from "../platform";
+import { ValidationError, type Logger, type UnitOfWork } from "../platform";
 import {
   createScriptLogger,
   forgetScriptDatabaseUrl,
@@ -26,6 +36,8 @@ import {
   loadCliEnvironment,
   loadScriptConfig,
   openScriptRuntime,
+  processStdin,
+  readHidden,
   toCompanyId,
   type ScriptRuntime,
 } from "../platform/system/index";
@@ -38,7 +50,7 @@ import {
 
 interface ScriptIo {
   readonly env: Readonly<Record<string, string | undefined>>;
-  /** For the prompts `provision` will ask; not read yet. */
+  /** Where `provision` reads the first CEO from: never from options, which the shell keeps. */
   readonly stdin?: NodeJS.ReadableStream;
   readonly stdout: { write(text: string): unknown };
   readonly stderr: { write(text: string): unknown };
@@ -55,6 +67,13 @@ const COMMANDS = {
 } as const;
 
 type Command = keyof typeof COMMANDS;
+
+const FIRST_CEO_QUESTIONS = ["First CEO's name:", "First CEO's e-mail address:", "Type the e-mail address again:"];
+
+interface FirstCeo {
+  readonly name: string;
+  readonly email: string;
+}
 
 interface CommandLine {
   readonly command: Command;
@@ -84,8 +103,15 @@ const REFUSALS = [
   [PlanNotAssignableError, "PLAN_NOT_ASSIGNABLE"],
   [SamePlanError, "SAME_PLAN"],
   [ConfirmationMismatchError, "CONFIRMATION_MISMATCH"],
+  [CompanyAlreadyExistsError, "COMPANY_EXISTS"],
+  [SecondCompanyNotAllowedError, "SECOND_COMPANY_NOT_ALLOWED"],
   [NotAuthorisedError, "FORBIDDEN"],
 ] as const;
+
+/** Identity's refusals that `provision` can meet; its error carries the code only. */
+const CEO_REFUSALS: Readonly<Record<string, string>> = {
+  ADDRESS_IN_USE: "That e-mail address cannot be used. Nothing was changed.",
+};
 
 /**
  * Only `--name value` pairs and, for `provision`, `--demo`: an unknown or repeated option,
@@ -137,6 +163,18 @@ function companyOf(line: CommandLine): string {
 
 const writeLine = (stream: ScriptIo["stdout"], value: object): void => void stream.write(`${JSON.stringify(value)}\n`);
 
+/** The first CEO from standard input, checked before anything is opened. No value is printed. */
+async function readFirstCeo(io: ScriptIo): Promise<FirstCeo> {
+  const input = io.stdin ?? Readable.from([]);
+  const [name, email, again] = await readHidden(FIRST_CEO_QUESTIONS, { input, output: io.stderr });
+  // Addresses are stored trimmed and in lower case, so those differences are no mistype.
+  if (again.trim().toLowerCase() !== email.trim().toLowerCase()) {
+    throw new ValidationError("The two e-mail addresses do not match.");
+  }
+  checkFirstCeoInput({ name, email });
+  return { name, email };
+}
+
 /** PostgreSQL's lock_not_available, on the error or up to three levels of its cause chain. */
 function isBusy(error: unknown, depth = 0): boolean {
   if (typeof error !== "object" || error === null) return false;
@@ -164,6 +202,15 @@ function report(error: unknown, stderr: ScriptIo["stderr"], logger: Logger): num
     refused("USAGE_ERROR", error.message, error.option);
     return 1;
   }
+  // A prompt that got no usable value, and a name or address the rules refuse: no option to name.
+  if (error instanceof ValidationError || error instanceof InvalidCeoValueError) {
+    refused("VALIDATION_ERROR", error.message);
+    return 1;
+  }
+  if (error instanceof RefusedError && Object.hasOwn(CEO_REFUSALS, error.code)) {
+    refused(error.code, CEO_REFUSALS[error.code]);
+    return 3;
+  }
   if (error instanceof InvalidValueError) {
     refused("VALIDATION_ERROR", error.message, OPTION_OF_FIELD[error.field]);
     return 1;
@@ -190,8 +237,9 @@ async function execute(
   line: CommandLine,
   companyId: string,
   scriptRunId: string,
+  { ceo, allowSecondCompany }: { readonly ceo: FirstCeo | undefined; readonly allowSecondCompany: boolean },
 ): Promise<object> {
-  const admin = createTenantAdmin({ logger: runtime.logger });
+  const admin = createTenantAdmin({ logger: runtime.logger, allowSecondCompany });
   const { values } = line;
   const context = runtime.createContext(companyId, "tenant-cli");
   const inUnit = <T>(work: (uow: UnitOfWork) => Promise<T>) => runtime.runInTransactionAs("tenant", context, work);
@@ -205,18 +253,27 @@ async function execute(
   const { reason } = values;
 
   switch (line.command) {
-    case "provision":
-      return done(
-        await inUnit((uow) =>
-          admin.provisionTenant(uow, {
-            name: values.name,
-            planCode: values.plan,
-            defaultCurrency: values.currency,
-            isDemo: line.demo,
-            operator: operator("provision"),
-          }),
-        ),
-      );
+    case "provision": {
+      const identity = createIdentityAdmin({ logger: runtime.logger });
+      const platform = operator("provision");
+      // One unit: an address already in use leaves no company behind.
+      return inUnit(async (uow) => {
+        const result = await admin.provisionTenant(uow, {
+          name: values.name,
+          planCode: values.plan,
+          defaultCurrency: values.currency,
+          isDemo: line.demo,
+          operator: platform,
+        });
+        const { name, hostAccount, command } = platform;
+        const { userId } = await identity.createInitialCeo(runtime.adopt(uow, "identity"), {
+          ...ceo!,
+          // Trimmed, so both audit entries name the operator alike.
+          platformAdmin: { operator: name.trim(), hostAccount, scriptRunId, command },
+        });
+        return { ...done(result), ceoUserId: userId };
+      });
+    }
     case "suspend":
       return done(await inUnit((uow) => admin.suspendTenant(uow, { reason, operator: operator("suspend") })));
     case "reactivate":
@@ -246,6 +303,7 @@ export async function run(argv: readonly string[], io: ScriptIo): Promise<number
   let logger = createScriptLogger("info", io.stderr);
   let line: CommandLine;
   let companyId: string;
+  let ceo: FirstCeo | undefined;
   try {
     line = readCommandLine(argv);
     companyId = companyOf(line);
@@ -258,6 +316,7 @@ export async function run(argv: readonly string[], io: ScriptIo): Promise<number
         planCode: plan,
         defaultCurrency: currency,
       });
+      ceo = await readFirstCeo(io);
     }
   } catch (error) {
     return report(error, io.stderr, logger);
@@ -266,7 +325,7 @@ export async function run(argv: readonly string[], io: ScriptIo): Promise<number
   let runtime: ScriptRuntime;
   try {
     logger = createScriptLogger(loadScriptConfig(io.env).logLevel, io.stderr);
-    runtime = await openScriptRuntime([tenantModule], io.env, { logger });
+    runtime = await openScriptRuntime([tenantModule, createIdentityModule()], io.env, { logger });
   } catch (error) {
     return startupFailed(io.stderr, logger, error);
   }
@@ -279,7 +338,10 @@ export async function run(argv: readonly string[], io: ScriptIo): Promise<number
       const { currency } = line.values;
       writeLine(io.stderr, { outcome: "started", command: "provision", companyId, currency, scriptRunId });
     }
-    writeLine(io.stdout, await execute(runtime, line, companyId, scriptRunId));
+    writeLine(io.stdout, await execute(runtime, line, companyId, scriptRunId, {
+      ceo,
+      allowSecondCompany: Boolean(io.env.LEDGER_TEST_SECOND_COMPANY),
+    }));
     return 0;
   } catch (error) {
     return report(error, io.stderr, logger);
@@ -302,7 +364,12 @@ async function main(): Promise<void> {
   }
   forgetScriptDatabaseUrl();
   // The exit code is left for the process to end with, so that no output is cut off.
-  process.exitCode = await run(process.argv.slice(2), { env, stdout: process.stdout, stderr: process.stderr });
+  process.exitCode = await run(process.argv.slice(2), {
+    env,
+    stdin: processStdin(),
+    stdout: process.stdout,
+    stderr: process.stderr,
+  });
 }
 
 /** Whether node was started on this file. A test that imports it runs nothing. */

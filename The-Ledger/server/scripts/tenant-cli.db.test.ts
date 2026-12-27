@@ -4,9 +4,11 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSy
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestPools, readTestDatabaseInputs, type TestPools } from "../platform/testing/index";
+import { statementsDuring, type SendingStatement } from "./tenant-statement-spy";
 
 // The command line of the platform administrator (Phase 1 spec §5.4): arguments, exit codes and
 // what is printed. Every expected code and message is written out here as the specification has it.
@@ -57,14 +59,24 @@ function result(code: number, stdout: string, stderr: string): Result {
   return { code, stdout, stderr, lines: parsed(stderr).filter((line) => "outcome" in line), out: out[0] };
 }
 
-async function cli(argv: string[], env: Record<string, string> = {}): Promise<Result> {
+/** The first CEO's name, address and address again, one line each. */
+const ceoLines = (name: string, email: string, again = email) => `${name}\n${email}\n${again}\n`;
+const newAddress = () => `ceo-${randomUUID()}@example.test`;
+
+/**
+ * `provision` reads the first CEO from `input`, a new address each time unless given (null: no
+ * standard input). Most tests make a further company, so the test setting is on unless `env` empties it.
+ */
+async function cli(argv: string[], env: Record<string, string> = {}, input?: string | Readable | null): Promise<Result> {
   let stdout = "";
   let stderr = "";
+  const given = input ?? (input === null || argv[0] !== "provision" ? undefined : ceoLines("First Ceo", newAddress()));
   // The runner installs once per process, so each call loads the script and the platform afresh.
   vi.resetModules();
   const { run } = await import("./tenant");
   const code = await run(argv, {
-    env: { NODE_ENV: "test", LEDGER_APP_DATABASE_URL: appUrl, ...env },
+    env: { NODE_ENV: "test", LEDGER_APP_DATABASE_URL: appUrl, LEDGER_TEST_SECOND_COMPANY: "1", ...env },
+    ...(given === undefined ? {} : { stdin: typeof given === "string" ? Readable.from([Buffer.from(given)]) : given }),
     stdout: { write: (text) => (stdout += text) },
     stderr: { write: (text) => (stderr += text) },
   });
@@ -95,11 +107,12 @@ const lifecycle = (command: string, id: string, extra: Record<string, string> = 
   ...flags({ operator: "Sam", company: id, reason: "Agreed", ...extra }),
 ];
 
+/** The tenant module's rows; Identity writes its own for the first CEO. */
 const written = async (id: string) => {
   const [row] = await owner<{ companies: number; audit: number; events: number }>(
     `SELECT (SELECT count(*) FROM tenant.companies WHERE company_id = $1)::int AS companies,
-            (SELECT count(*) FROM audit.audit_entries WHERE company_id = $1)::int AS audit,
-            (SELECT count(*) FROM intelligence.event_outbox WHERE company_id = $1)::int AS events`,
+            (SELECT count(*) FROM audit.audit_entries WHERE company_id = $1 AND starts_with(entry_type, 'tenant_'))::int AS audit,
+            (SELECT count(*) FROM intelligence.event_outbox WHERE company_id = $1 AND starts_with(event_type, 'Tenant'))::int AS events`,
     [id],
   );
   return row;
@@ -124,12 +137,13 @@ describe("a command that is done", () => {
     const made = await cli(provision());
     expect(made.code).toBe(0);
     const { companyId, scriptRunId } = made.out as { companyId: string; scriptRunId: string };
-    expect(made.out).toStrictEqual({ outcome: "ok", companyId, status: "active", scriptRunId });
+    const { ceoUserId } = made.out as { ceoUserId: string };
+    expect(made.out).toStrictEqual({ outcome: "ok", companyId, status: "active", scriptRunId, ceoUserId });
     expect(made.lines).toStrictEqual([
       { outcome: "started", command: "provision", companyId, currency: "GBP", scriptRunId },
     ]);
     const [audit] = await owner<{ metadata: { platformAdmin: Record<string, unknown> } }>(
-      "SELECT metadata FROM audit.audit_entries WHERE company_id = $1",
+      "SELECT metadata FROM audit.audit_entries WHERE company_id = $1 AND entry_type = 'tenant_provisioned'",
       [companyId],
     );
     expect(audit.metadata.platformAdmin).toMatchObject({
@@ -177,6 +191,120 @@ describe("a command that is done", () => {
       lifecycleVersion: 1,
     });
     expect(await written(id)).toStrictEqual(before);
+  });
+});
+
+describe("the first CEO (Phase 2 §4.8, §5.8)", () => {
+  const NAME = `${MARK}-person`;
+  const BOTH_ROWS = `SELECT row_to_json(a)::text AS line FROM audit.audit_entries a WHERE company_id = $1
+     UNION ALL SELECT row_to_json(e)::text FROM intelligence.event_outbox e WHERE company_id = $1`;
+
+  it("is made with the company, invited, and named in identity only", async () => {
+    const address = `${MARK}-${randomUUID()}@example.test`;
+    const made = await cli(provision({ operator: "  Sam " }), {}, ceoLines(` ${NAME} `, address.toUpperCase(), address));
+    expect(made.code).toBe(0);
+    const { companyId, ceoUserId, scriptRunId } = made.out as Record<string, string>;
+    expect(
+      await owner(
+        `SELECT u.display_name, u.status, u.created_by, r.role, a.email FROM identity.users u
+           JOIN identity.user_roles r USING (company_id, user_id) JOIN identity.sign_in_addresses a USING (company_id, user_id)
+          WHERE u.company_id = $1 AND u.user_id = $2`,
+        [companyId, ceoUserId],
+      ),
+    ).toStrictEqual([
+      { display_name: NAME, status: "invited", created_by: null, role: "ceo", email: address.toLowerCase() },
+    ]);
+    const entries = await owner<{ entry_type: string; metadata: unknown }>(
+      "SELECT entry_type, metadata FROM audit.audit_entries WHERE company_id = $1 ORDER BY entry_type",
+      [companyId],
+    );
+    const platformAdmin = { operator: "Sam", hostAccount: os.userInfo().username, scriptRunId, command: "provision" };
+    expect(entries.map((entry) => entry.entry_type)).toStrictEqual(["tenant_provisioned", "user_created"]);
+    for (const entry of entries) expect(entry.metadata).toStrictEqual({ platformAdmin });
+    const stored = await owner<{ line: string }>(BOTH_ROWS, [companyId]);
+    expect(stored.length).toBeGreaterThan(2);
+    for (const text of [made.stdout, made.stderr, ...stored.map((row) => row.line)]) {
+      expect(text.toLowerCase()).not.toMatch(/zqx[-_]leak/);
+    }
+  });
+
+  it.each([
+    ["no standard input", null, "A value was expected and none was given."],
+    ["an end of input", "", "A value was expected and none was given."],
+    ["an empty line", `${MARK}\n\n\n`, "A value was expected and none was given."],
+    ["two different addresses", ceoLines("A", `${MARK}@example.test`, "other@example.test"), "The two e-mail addresses do not match."],
+    ["an address that is not one", ceoLines("A", MARK), "Enter a valid email address."],
+    ["a name of spaces", ceoLines("   ", "a@example.test"), "Enter a value."],
+  ])("refuses %s before anything is opened", async (_case, input, message) => {
+    const refused = await cli(provision(), { LEDGER_APP_DATABASE_URL: "" }, input);
+    expect(refused.code).toBe(1);
+    expect(refused.stdout).toBe("");
+    expect(parsed(refused.stderr)).toStrictEqual([{ outcome: "refused", code: "VALIDATION_ERROR", message }]);
+  });
+
+  it("reads nothing when an option is already wrong", async () => {
+    const input = Readable.from([Buffer.from(ceoLines("A", "a@example.test"))]);
+    expect((await cli(provision({ currency: "gbp" }), {}, input)).code).toBe(1);
+    expect(input.readableDidRead).toBe(false);
+    expect((await cli(provision(), {}, input)).code).toBe(0);
+    expect(input.readableDidRead).toBe(true);
+  });
+
+  it("creates no company when the address is already used", async () => {
+    const lines = ceoLines(NAME, `${MARK}-${randomUUID()}@example.test`);
+    expect((await cli(provision(), {}, lines)).code).toBe(0);
+    const refused = await cli(provision(), {}, lines);
+    expect(refused.code).toBe(3);
+    expect(refused.stdout).toBe("");
+    expect(refused.lines.slice(1)).toStrictEqual([
+      refusal("ADDRESS_IN_USE", "That e-mail address cannot be used. Nothing was changed."),
+    ]);
+    expect(refused.stderr.toLowerCase()).not.toMatch(/zqx[-_]leak/);
+    const id = refused.lines[0].companyId as string;
+    expect(await written(id)).toStrictEqual({ companies: 0, audit: 0, events: 0 });
+    expect(await owner(BOTH_ROWS, [id])).toStrictEqual([]);
+  });
+});
+
+describe("one company per instance (D-18)", () => {
+  const ONE = { LEDGER_TEST_SECOND_COMPANY: "" };
+  const EXISTS = refusal(
+    "COMPANY_EXISTS",
+    "This system already holds a company. Nothing was changed. Each company has its own installation and database: set up a new one for the new company.",
+  );
+  const LOCK = "SELECT pg_advisory_xact_lock(hashtextextended('tenant.one_company', 0))";
+
+  it("refuses a second company, taking the lock and then counting", async () => {
+    await company();
+    let refused!: Result;
+    const sent = (await statementsDuring(pools.owner, async () => (refused = await cli(provision(), ONE)))).map(
+      ({ text }) => text,
+    );
+    expect(refused.code).toBe(3);
+    expect(refused.stdout).toBe("");
+    expect(refused.lines.slice(1)).toStrictEqual([EXISTS]);
+    const lock = sent.indexOf(LOCK);
+    expect(lock).toBeGreaterThanOrEqual(0);
+    expect(sent[lock + 1]).toMatch(/^select count\(\*\)::int from "tenant"\."companies"$/i);
+    expect(sent.filter((text) => /^insert/i.test(text))).toStrictEqual([]);
+    expect(await written(refused.lines[0].companyId as string)).toStrictEqual({ companies: 0, audit: 0, events: 0 });
+  });
+
+  it("waits for another run's lock, and gives up after 5 seconds; the setting takes no lock", async () => {
+    await pools.owner.withClient(async (client) => {
+      await client.query("BEGIN");
+      try {
+        await client.query(LOCK);
+        const busy = await cli(provision(), ONE);
+        expect(busy.code).toBe(5);
+        expect(busy.lines.slice(1)).toStrictEqual([
+          { outcome: "failed", code: "SERVICE_BUSY", message: "The service is busy. Please try again." },
+        ]);
+        expect((await cli(provision())).code).toBe(0);
+      } finally {
+        await client.query("ROLLBACK");
+      }
+    });
   });
 });
 
@@ -364,43 +492,43 @@ describe("failures once the runtime is open", () => {
   });
 
   /** Suspends a company while `atCommit` stands in for the sending of COMMIT. */
-  async function suspendLosing(atCommit: (connection: unknown, send: () => Promise<unknown>) => Promise<unknown>) {
+  async function suspendLosing(atCommit: (commit: SendingStatement) => void) {
     const id = await company();
-    // The client class is reached through a connection: only the platform imports the driver.
-    const prototype = await pools.owner.withClient(async (client) => Object.getPrototypeOf(client) as typeof client);
-    const original = prototype.query as unknown as (...args: unknown[]) => Promise<unknown>;
     let commits = 0;
-    const spy = vi.spyOn(prototype, "query").mockImplementation(function (this: unknown, ...args: unknown[]) {
-      const send = () => original.apply(this, args);
-      const first = args[0] as string | { text: string };
-      if (!/^\s*commit\b/i.test(typeof first === "string" ? first : first.text)) return send() as never;
-      commits++;
-      return atCommit(this, send) as never;
-    });
-    try {
-      const lost = await cli(lifecycle("suspend", id));
-      expect(commits).toBe(1);
-      expect(lost.code).toBe(4);
-      expect(lost.stdout).toBe("");
-      expect(lost.lines).toStrictEqual([INTERNAL]);
-    } finally {
-      spy.mockRestore();
-    }
+    let lost: Result | undefined;
+    await statementsDuring(
+      pools.owner,
+      async () => {
+        lost = await cli(lifecycle("suspend", id));
+      },
+      (statement) => {
+        if (!/^\s*commit\b/i.test(statement.text)) return false;
+        commits++;
+        atCommit(statement);
+        return true;
+      },
+    );
+    expect(commits).toBe(1);
+    expect(lost!.code).toBe(4);
+    expect(lost!.stdout).toBe("");
+    expect(lost!.lines).toStrictEqual([INTERNAL]);
     return (await cli(["show", "--company", id])).out!.status;
   }
 
   it("answers exit 4 when the connection is lost before COMMIT arrives, and show says unchanged", async () => {
-    const status = await suspendLosing(async (connection, send) => {
-      await owner("SELECT pg_terminate_backend($1, 5000)", [(connection as { processID: number }).processID]);
-      return send();
+    const status = await suspendLosing((commit) => {
+      // The script's connection is the one application backend waiting inside a transaction.
+      void owner(
+        `SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
+          WHERE datname = current_database() AND usename = 'ledger_app' AND state = 'idle in transaction'`,
+      ).then(commit.send);
     });
     expect(status).toBe("active");
   });
 
   it("answers exit 4 when the reply to COMMIT is lost, and show says what was stored", async () => {
-    const status = await suspendLosing(async (_connection, send) => {
-      await send();
-      throw Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET" });
+    const status = await suspendLosing((commit) => {
+      commit.loseReply(Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET" }));
     });
     expect(status).toBe("suspended");
   });

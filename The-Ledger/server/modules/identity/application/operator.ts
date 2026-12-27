@@ -3,6 +3,7 @@ import { AUDIT_TYPES } from "../domain/catalogue";
 import { DisplayName } from "../domain/display-name";
 import { EmailAddress } from "../domain/email-address";
 import { InvalidValueError, RefusedError } from "../domain/errors";
+import { operatorName, operatorReason } from "../domain/operator-text";
 import type { UserRecord } from "../domain/records";
 import {
   assertAwaitingInvitation,
@@ -43,15 +44,29 @@ function operatorMetadata(uow: UnitOfWork, record: PlatformAdminRecord) {
     }
     return value;
   };
+  const { operator, reason } = checkOperatorInput({ operator: needed(record?.operator), reason: record?.reason });
   return {
     platformAdmin: {
-      operator: needed(record?.operator),
-      hostAccount: needed(record?.hostAccount),
-      scriptRunId: needed(record?.scriptRunId),
-      command: needed(record?.command),
-      ...(record.reason === undefined ? {} : { reason: record.reason }),
+      operator,
+      hostAccount: needed(record.hostAccount),
+      scriptRunId: needed(record.scriptRunId),
+      command: needed(record.command),
+      ...(reason === undefined ? {} : { reason }),
     },
   };
+}
+
+/** Refuses a bad operator name or reason before the script asks for anything. */
+export function checkOperatorInput(input: { readonly operator: unknown; readonly reason?: unknown }) {
+  return {
+    operator: operatorName(input.operator),
+    reason: input.reason === undefined ? undefined : operatorReason(input.reason),
+  };
+}
+
+/** The same for an address on its own. */
+export function checkAddress(email: string): void {
+  new EmailAddress(email);
 }
 
 export class CompanyNotFoundError extends NotFoundError {
@@ -121,7 +136,7 @@ export async function createRecoveryCeo(
   deps: CoreDependencies,
   uow: UnitOfWork,
   input: NewCeoInput & { readonly replaceUserId?: string },
-): Promise<{ readonly userId: string }> {
+): Promise<{ readonly userId: string; readonly replacedUserId?: string }> {
   const metadata = operatorMetadata(uow, input.platformAdmin);
   const values = checkFirstCeoInput(input);
   await assertActiveCompany(deps, uow);
@@ -136,7 +151,7 @@ export async function createRecoveryCeo(
     counted: false,
     metadata: replaced === null ? metadata : { ...metadata, replacedUserId: replaced },
   });
-  return { userId };
+  return { userId, ...(replaced === null ? {} : { replacedUserId: replaced }) };
 }
 
 export interface OperatorTarget {

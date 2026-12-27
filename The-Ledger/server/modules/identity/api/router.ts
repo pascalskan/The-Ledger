@@ -155,7 +155,7 @@ export function createAuthRouter(deps: ModuleDeps, identity: IdentityDependencie
     "/users/:userId/two-factor/reset",
     ceoOnly,
     handle(async (req, res) => {
-      await resetUserTwoFactor(identity, req, deps.contextOf(req), userIdOf(req.params.userId), req.body);
+      await resetUserTwoFactor(identity, req, deps.contextOf(req), req.params.userId, req.body);
       res.status(204).end();
     }),
   );

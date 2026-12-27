@@ -66,6 +66,11 @@ export interface UserRepository<Unit, Tx> {
   readRecipient(unit: Unit, userId: string): Promise<LinkRecipient | null>;
   readContexts(unit: Unit, userIds: readonly string[]): Promise<UserContextRecord[]>;
   readNames(unit: Unit, userIds: readonly string[]): Promise<NamedUser[]>;
+  /**
+   * When the `nth` newest of the accounts a person created after `since` was made, or null if
+   * there are fewer. The operator's script names no creator, so its accounts are not among them.
+   */
+  readNthNewestCreation(unit: Unit, since: Date, nth: number): Promise<Date | null>;
   listActiveUsers(
     unit: Unit,
     roles: readonly DoctrineRole[],

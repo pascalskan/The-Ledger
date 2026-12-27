@@ -3,7 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Logger, UnitOfWork } from "../../platform";
 import { checkProvisionInput } from "./admin";
 import { provisionTenant, type ProvisionTenantInput } from "./application/provisioning-service";
-import { InvalidValueError, NotAuthorisedError, PlanNotAssignableError, PlanNotFoundError } from "./domain/errors";
+import {
+  CompanyAlreadyExistsError,
+  InvalidValueError,
+  NotAuthorisedError,
+  PlanNotAssignableError,
+  PlanNotFoundError,
+  SecondCompanyNotAllowedError,
+} from "./domain/errors";
 
 // UC-01 (Phase 1 spec §5.3, §7.1, §8) with fakes for the unit and the repository.
 
@@ -21,6 +28,8 @@ const input: ProvisionTenantInput = {
 
 let done: [string, unknown?][];
 let plan: { planId: string; code: string; isActive: boolean } | null;
+let companies: number;
+let databaseName: string;
 const warn = vi.fn();
 const logger = { warn } as unknown as Logger;
 
@@ -28,6 +37,15 @@ const write = (step: string) => async (_uow: unknown, row?: unknown) => {
   done.push([step, row]);
 };
 const repository = {
+  lockInstanceProvisioning: write("lock"),
+  countCompanies: async () => {
+    done.push(["count"]);
+    return companies;
+  },
+  currentDatabaseName: async () => {
+    done.push(["database"]);
+    return databaseName;
+  },
   findPlanByCode: async () => {
     done.push(["findPlan"]);
     return plan;
@@ -44,8 +62,8 @@ function unit(actor: object = { kind: "system", component: "tenant-cli" }): Unit
     events: { record: async (event: unknown) => void done.push(["event", event]) },
   } as unknown as UnitOfWork;
 }
-const run = (changes: object = {}, uow = unit()) =>
-  provisionTenant({ logger, repository }, uow, { ...input, ...changes });
+const run = (changes: object = {}, uow = unit(), allowSecondCompany?: boolean) =>
+  provisionTenant({ logger, repository, allowSecondCompany }, uow, { ...input, ...changes });
 const steps = () => done.map(([step]) => step);
 const sent = (step: string) => done.find(([name]) => name === step)?.[1];
 
@@ -53,13 +71,15 @@ beforeEach(() => {
   brand.isScriptRuntimeContext.mockReturnValue(true);
   warn.mockClear();
   done = [];
+  companies = 0;
+  databaseName = "ledger";
   plan = { planId: randomUUID(), code: "standard", isActive: true };
 });
 
 describe("provisionTenant", () => {
   it("writes company, configuration, subscription, audit entry and event, in that order", async () => {
     expect(await run()).toEqual({ companyId, status: "active", planCode: "standard", isDemo: false });
-    expect(steps()).toEqual(["findPlan", "company", "configuration", "subscription", "audit", "event"]);
+    expect(steps()).toEqual(["lock", "count", "findPlan", "company", "configuration", "subscription", "audit", "event"]);
     expect(sent("company")).toEqual({ name: { value: "Acme Ltd" }, isDemo: false });
     expect(sent("configuration")).toEqual({ legalName: { value: "Acme Ltd" }, defaultCurrency: { value: "GBP" } });
     expect(sent("subscription")).toEqual({ planId: plan?.planId });
@@ -117,7 +137,7 @@ describe("provisionTenant", () => {
   ])("writes nothing for an %s plan", async (_case, found, error) => {
     plan = found;
     await expect(run()).rejects.toThrow(error);
-    expect(steps()).toEqual(["findPlan"]);
+    expect(steps()).toEqual(["lock", "count", "findPlan"]);
   });
 
   // Unauthorised AND invalid: the authority check comes first.
@@ -160,5 +180,40 @@ describe("provisionTenant", () => {
 
   it("checkProvisionInput accepts good values and returns nothing", () => {
     expect(checkProvisionInput(input)).toBeUndefined();
+  });
+});
+
+describe("one company per instance (D-18)", () => {
+  it.each([1, 2])("refuses when the instance holds %i, before looking for the plan", async (held) => {
+    companies = held;
+    plan = null;
+    await expect(run()).rejects.toThrow(CompanyAlreadyExistsError);
+    expect(steps()).toEqual(["lock", "count"]);
+  });
+
+  it("looks only after the values are found good", async () => {
+    companies = 1;
+    await expect(run({ name: "" })).rejects.toThrow(InvalidValueError);
+    expect(done).toEqual([]);
+  });
+
+  it.each(["ledger_test", "ledger_mod_test"])("skips lock and count for a further company in %s", async (name) => {
+    companies = 1;
+    databaseName = name;
+    await run({}, unit(), true);
+    expect(steps()).toEqual(["database", "findPlan", "company", "configuration", "subscription", "audit", "event"]);
+  });
+
+  // With or without a company: a misplaced setting is found on an empty instance too.
+  it.each([
+    ["ledger", 0],
+    ["ledger", 1],
+    ["ledger_test_copy", 0],
+    ["test", 1],
+  ])("refuses the setting against the database %s holding %i", async (name, held) => {
+    databaseName = name;
+    companies = held;
+    await expect(run({}, unit(), true)).rejects.toThrow(SecondCompanyNotAllowedError);
+    expect(steps()).toEqual(["database"]);
   });
 });

@@ -23,12 +23,13 @@ import { tenantRepository } from "./infrastructure/tenant-repository";
 
 export function createTenantAdmin({
   logger,
+  allowSecondCompany = false,
 }: {
   readonly logger: Logger;
-  /** Accepted now, read from the commit that limits an instance to one company (Phase 1 §5.3). */
+  /** For tests only: a further company, against a database whose name ends in `_test` (Phase 1 §5.3). */
   readonly allowSecondCompany?: boolean;
 }) {
-  const dependencies = { logger, repository: tenantRepository };
+  const dependencies = { logger, repository: tenantRepository, allowSecondCompany };
   return {
     provisionTenant: (uow: UnitOfWork, input: ProvisionTenantInput): Promise<ProvisionTenantResult> =>
       provisionTenant(dependencies, uow, input),
@@ -53,6 +54,7 @@ export type { ChangePlanInput, ChangePlanResult, LifecycleInput, LifecycleResult
 export type { TenantSummary };
 export type { ProvisionTenantInput, ProvisionTenantResult, ProvisionValuesInput };
 export {
+  CompanyAlreadyExistsError,
   ConfirmationMismatchError,
   InvalidTenantTransitionError,
   InvalidValueError,
@@ -60,6 +62,7 @@ export {
   PlanNotAssignableError,
   PlanNotFoundError,
   SamePlanError,
+  SecondCompanyNotAllowedError,
   TenantNotActiveError,
   TenantNotFoundError,
 } from "./domain/errors";
