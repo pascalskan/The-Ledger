@@ -64,8 +64,8 @@ export function parseInstant(field: FieldName, raw: unknown): Date {
   // `Date` would roll 30 February over into March.
   const onCalendar = match !== null && year >= 1 && new Date(Date.UTC(2000 + (year % 400), month - 1, day)).getUTCDate() === day && month >= 1 && month <= 12;
   const time = onCalendar ? new Date(raw) : null;
-  // An offset can carry year 1 back into the year before it, which the database has no such year for.
-  if (time === null || time.getUTCFullYear() < 1) {
+  // The year in UTC, after the offset. A year below 100 is read back from the database as 19xx or 20xx.
+  if (time === null || time.getUTCFullYear() < 100) {
     throw new InvalidValueError(field, "format", "Enter a date and time with its time zone.");
   }
   return time;

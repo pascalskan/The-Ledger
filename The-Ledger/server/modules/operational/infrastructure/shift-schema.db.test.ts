@@ -380,6 +380,23 @@ describe("the triggers of shifts", () => {
     expect(times!.same).toBe(true);
   });
 
+  it("takes the shift of a hand entry only on its job, closed by who typed it, for their reason", async () => {
+    const w = await world();
+    await close(w);
+    const shiftId = await key(w);
+    await add("held_shifts", held(w, shiftId, { recorded_by: w.managerId, entry_reason: "Typed" }));
+    const same = shift(w, shiftId, {
+      recorded_by: w.managerId,
+      pm_closed: true,
+      pm_closed_by: w.managerId,
+      pm_close_reason: "Typed",
+    });
+    for (const change of [{ job_id: randomUUID() }, { pm_closed_by: w.otherId }, { pm_close_reason: "Other" }]) {
+      expect(await decideWithShift(w, { ...same, ...change }, "accepted"), JSON.stringify(change)).toBe("42501");
+    }
+    expect(await decideWithShift(w, same, "accepted")).toBe("accepted");
+  });
+
   it("agrees a decision with the shifts, and freezes it", async () => {
     const w = await world();
     await close(w);

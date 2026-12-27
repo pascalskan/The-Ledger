@@ -4,7 +4,7 @@ import type { UserId } from "../domain/ids";
 import { parseJobId } from "../domain/job-ids";
 import { DeviceId, parseBreakMinutes, parseInstant, parseShiftId, ShiftNotes } from "../domain/shift";
 import { planEnd } from "../domain/shift-repeat";
-import { actorWith, command, type OperationalDependencies } from "./context";
+import { actorWith, command, type OperationalDependencies, WORKERS } from "./context";
 import { fieldsOf } from "./inputs";
 import { workerAnswer } from "./shift-answer";
 import { endOpenShift, storedHeld, takeRecord, type Intake, type SentRecord } from "./shift-intake";
@@ -13,8 +13,6 @@ import type { WorkerShiftView } from "./shift-view";
 
 // UC3-29 to 31: a worker's own shift commands. They are handed what ends a shift and never a rate
 // (§4.4).
-
-const WORKERS = ["worker"] as const;
 
 /** The body of `POST /me/shifts`: with `endedAt` a completed record, else a start. */
 function sentRecord(input: unknown, workerId: UserId): SentRecord {

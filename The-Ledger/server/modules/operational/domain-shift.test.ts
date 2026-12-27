@@ -68,9 +68,11 @@ describe("values", () => {
     ]) {
       expect(() => parseInstant("startedAt", bad), String(bad)).toThrow(InvalidValueError);
     }
-    // The year in UTC, after the offset.
-    expect(() => parseInstant("startedAt", "0001-01-01T00:00:00+23:00")).toThrow(InvalidValueError);
-    expect(parseInstant("startedAt", "0001-01-01T23:00:00+23:00").getUTCFullYear()).toBe(1);
+    // The year in UTC, after the offset: 100 is the first that is read back as stored.
+    for (const early of ["0001-01-01T00:00:00+23:00", "0099-12-31T23:59:59Z", "0100-01-01T00:00:00+01:00"]) {
+      expect(() => parseInstant("startedAt", early), early).toThrow(InvalidValueError);
+    }
+    expect(parseInstant("startedAt", "0100-01-01T00:00:00Z").getUTCFullYear()).toBe(100);
   });
 
   it("limits the break, the notes, the device and a reason", () => {
