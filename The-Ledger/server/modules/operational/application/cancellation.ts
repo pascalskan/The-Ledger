@@ -55,7 +55,7 @@ export async function cancelLockedJob(
       // The one free text an entry may hold (§8.1).
       ...(job.status === "active" ? { reason: reason!.value } : {}),
     },
-    ...(requestId === undefined ? {} : { metadata: { requestId } }),
+    ...(requestId === undefined ? {} : { metadata: { cancellationRequestId: requestId } }),
   });
   await uow.events.record({
     eventType: EVENT_TYPES.jobCancelled,

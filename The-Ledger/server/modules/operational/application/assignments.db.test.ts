@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { rateRepository } from "../infrastructure/rate-repository";
 import { jobWorld, on } from "../jobs-fixture.test";
 import { operationalHarness, refusal, uuid } from "../use-case-harness.test";
+import { createAssignmentUseCases } from "./assignment-service";
+import { createAssignmentViews } from "./assignment-view";
 import { changeJobDates, reopenJob, scheduleJob } from "./job-service";
 
 // UC3-25 to 27 and Q3-11, with the races of §4.10, against the real database.
@@ -126,6 +129,33 @@ describe("the special rate", () => {
 });
 
 describe("races", () => {
+  it("a profile that appears between the lock and the read counts as none", async () => {
+    const c = await w.company();
+    const jobId = await w.job(c);
+    const late = await h.user(c.companyId, "worker");
+    const real = h.deps();
+    const deps = {
+      ...real,
+      workers: {
+        ...real.workers,
+        async lockWorkerProfile(...args: Parameters<typeof real.workers.lockWorkerProfile>) {
+          const held = await real.workers.lockWorkerProfile(...args);
+          // As the owner, on its own connection: a unit cannot open inside this one.
+          await h.owner(
+            `INSERT INTO operational.worker_profiles (company_id, user_id, classification, created_by)
+             VALUES ($1, $2, 'employee', $3)`,
+            [c.companyId, late.userId, c.ceo.userId],
+          );
+          return held;
+        },
+      },
+    };
+    const assignments = createAssignmentUseCases(deps, createAssignmentViews(deps, rateRepository));
+    const before = (await w.state(c)).rows;
+    expect(await refusal(assignments.assignWorker(h.as(c.pm), jobId, { workerId: late.userId }))).toBe("NOT_ELIGIBLE");
+    expect((await w.state(c)).rows).toEqual(before);
+  });
+
   const outcomes = async (...work: Promise<unknown>[]) => (await Promise.all(work.map(refusal))).sort();
 
   it("two PMs put one worker on two jobs of one day: the second sees the clash", async () => {

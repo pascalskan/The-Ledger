@@ -30,7 +30,7 @@ export async function writeBaseRate(
     sourceObjectId: workerId,
     ...(previous === null ? {} : { previousValue: { rate: previous.value, currency: RATE_CURRENCY } }),
     newValue: { rate: rate.value, currency: RATE_CURRENCY },
-    ...(requestId === undefined ? {} : { metadata: { requestId } }),
+    ...(requestId === undefined ? {} : { metadata: { rateRequestId: requestId } }),
   });
   return rateId;
 }

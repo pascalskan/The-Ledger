@@ -173,7 +173,7 @@ describe("the routes of cancellation and requests", () => {
     await call(c.pm, "post", "/rate-requests", { ...rateRequest, requestId: uuid(), kind: "normal" });
     const page = await call(c.pm, "get", "/rate-requests?status=pending&limit=1");
     expect(page.body.data).toHaveLength(1);
-    const next = await call(c.pm, "get", `/rate-requests?limit=1&cursor=${page.body.pagination.cursor}`);
+    const next = await call(c.pm, "get", `/rate-requests?limit=1&cursor=${page.body.pagination.nextCursor}`);
     expect([next.status, next.body.data?.length]).toEqual([200, 1]);
     expect((await call(c.pm, "post", `/rate-requests/${rateRequest.requestId}/approve`, {})).status).toBe(403);
     expect((await call(c.ceo, "post", "/rate-requests", rateRequest)).status).toBe(403);
@@ -181,6 +181,14 @@ describe("the routes of cancellation and requests", () => {
       normalRateId: current.normalRateId, specialRateRowId: null,
     });
     expect([approved.status, approved.body.data?.status]).toEqual([200, "approved"]);
+    // The entry keeps the request's id under its own key: `requestId` there is the HTTP request's.
+    const [entry] = await h.owner<{ tied: string; http: string }>(
+      `SELECT metadata->>'rateRequestId' AS tied, metadata->>'requestId' AS http FROM audit.audit_entries
+        WHERE company_id = $1 AND entry_type = 'job_assignment_rate_changed'`,
+      [c.companyId],
+    );
+    expect(entry!.tied).toBe(rateRequest.requestId);
+    expect(entry!.http).not.toBe(rateRequest.requestId);
 
     const cancellation = { requestId: uuid(), jobId, reason: "Client pulled out" };
     const base = `/cancellation-requests/${cancellation.requestId}`;

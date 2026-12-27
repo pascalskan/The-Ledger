@@ -40,7 +40,7 @@ export async function writeSpecialRate(
     // Never the base rate: with no special rate, there was none (§8.2).
     previousValue: { rate: before?.value ?? null, currency: before === null ? null : latest!.currency },
     newValue: { workerId, rate: rate?.value ?? null, currency: rate === null ? null : RATE_CURRENCY },
-    metadata: { assignmentId, ...(requestId === undefined ? {} : { requestId }) },
+    metadata: { assignmentId, ...(requestId === undefined ? {} : { rateRequestId: requestId }) },
   });
   return jobRateId;
 }

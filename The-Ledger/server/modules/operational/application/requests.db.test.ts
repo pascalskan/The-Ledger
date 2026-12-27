@@ -154,7 +154,7 @@ describe("approving a rate", () => {
     const rate = entries(c, c.worker.userId).at(-1)!;
     expect([rate.entryType, rate.metadata, rate.previousValue]).toEqual([
       "worker_rate_changed",
-      { requestId: sent.requestId },
+      { rateRequestId: sent.requestId },
       { rate: "7391.17", currency: "GBP" },
     ]);
     // The same decision again, with what is no longer current, answers the row.
@@ -174,7 +174,7 @@ describe("approving a rate", () => {
     await requests().approveRateRequest(h.as(c.ceo), special.requestId, await shown(c, special));
     expect((await seen(c, special.requestId)).specialRate).toBe("7391.17");
     const written = h.audit(c.companyId).filter((e) => e.entryType === "job_assignment_rate_changed");
-    expect(written.map((e) => e.metadata)).toMatchObject([{ requestId: special.requestId }]);
+    expect(written.map((e) => e.metadata)).toMatchObject([{ rateRequestId: special.requestId }]);
 
     const same = ask(c, jobId, { amount: "7391.17" });
     await askRate(c.pm, same);
@@ -291,7 +291,7 @@ describe("asking to cancel a job, and the decision", () => {
     expect([cancelled!.actorId, cancelled!.newValue, cancelled!.metadata]).toEqual([
       c.ceo.userId,
       { status: "cancelled", acknowledgedLosses: [loss.submissionId], reason: "CEO reason" },
-      { requestId: id },
+      { cancellationRequestId: id },
     ]);
     expect(h.events(c.companyId).slice(events)).toEqual([
       { eventType: "JobCancelled", payload: { jobId, previousStatus: "active" } },
