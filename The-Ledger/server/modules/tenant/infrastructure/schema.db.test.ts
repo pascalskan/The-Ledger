@@ -162,6 +162,7 @@ describe("the tenant schema (G1-04)", () => {
       "configurations c configurations_default_currency_check",
       "configurations c configurations_legal_name_check",
       "configurations p configurations_pkey",
+      "configurations f configurations_updated_by_fkey",
       "configurations c configurations_website_check",
       "plans c plans_code_check",
       "plans u plans_code_key",
@@ -189,6 +190,7 @@ describe("the tenant schema (G1-04)", () => {
       "companies_pkey PRIMARY KEY (company_id)",
       "configurations_company_id_fkey FOREIGN KEY (company_id) REFERENCES tenant.companies(company_id) ON DELETE RESTRICT",
       "configurations_pkey PRIMARY KEY (company_id)",
+      "configurations_updated_by_fkey FOREIGN KEY (company_id, updated_by) REFERENCES identity.users(company_id, user_id) ON DELETE RESTRICT",
       "plans_code_key UNIQUE (code)",
       "plans_pkey PRIMARY KEY (plan_id)",
       "subscriptions_company_id_fkey FOREIGN KEY (company_id) REFERENCES tenant.companies(company_id) ON DELETE RESTRICT",
@@ -342,6 +344,27 @@ describe("configurations (G1-05)", () => {
     expect(await outcome("configurations", { ...row, company_id: randomUUID() })).toBe(
       "23503 configurations_company_id_fkey",
     );
+  });
+});
+
+describe("configurations.updated_by (Phase 2 spec §3.10)", () => {
+  async function newUser(companyId: string): Promise<string> {
+    const [user] = await rows<{ user_id: string }>(
+      "INSERT INTO identity.users (company_id, display_name) VALUES ($1, 'Probe') RETURNING user_id",
+      [companyId],
+    );
+    return user.user_id;
+  }
+
+  it("is empty or a user of the configuration's own company", async () => {
+    const own = await newCompany();
+    const other = await newCompany();
+    const row = { company_id: own, legal_name: "Acme Ltd", default_currency: "GBP" };
+    const refused = "23503 configurations_updated_by_fkey";
+    expect(await outcome("configurations", { ...row, updated_by: randomUUID() })).toBe(refused);
+    expect(await outcome("configurations", { ...row, updated_by: await newUser(other) })).toBe(refused);
+    expect(await outcome("configurations", { ...row, updated_by: await newUser(own) })).toBe("accepted");
+    expect(await outcome("configurations", await configurationRow({ updated_by: null }))).toBe("accepted");
   });
 });
 

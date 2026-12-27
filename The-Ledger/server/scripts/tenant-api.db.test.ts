@@ -82,6 +82,20 @@ async function owner<T = Record<string, unknown>>(sql: string, values: unknown[]
   return pools.owner.withClient(async (client) => (await client.query(sql, values)).rows as T[]);
 }
 
+/** A user of each company made here, so that `updated_by` may name them (Phase 2 spec §3.10). */
+const users = new Map<string, string>();
+
+async function seedUser(companyId: string): Promise<void> {
+  const [row] = await owner<{ user_id: string }>(
+    "INSERT INTO identity.users (company_id, display_name) VALUES ($1, 'Test user') RETURNING user_id",
+    [companyId],
+  );
+  users.set(companyId, row!.user_id);
+}
+
+/** The company's seeded user; an unknown one for a company that has none, which can write nothing. */
+const userOf = (companyId: string): string => users.get(companyId) ?? randomUUID();
+
 const scriptRunId = randomUUID();
 const operator = <C extends "provision" | "suspend" | "terminate">(command: C) => ({
   name: "Sam",
@@ -103,6 +117,7 @@ async function company(changes: { name?: string; defaultCurrency?: string; isDem
       ...changes,
     }),
   );
+  await seedUser(id);
   return id;
 }
 
@@ -123,8 +138,7 @@ const snapshot = async (id: string) => ({
   events: await owner("SELECT event_type, payload FROM intelligence.event_outbox WHERE company_id = $1", [id]),
 });
 
-const userId = randomUUID();
-const token = (companyId: string, role: "ceo" | "pm" | "worker" = "ceo", sub = userId) =>
+const token = (companyId: string, role: "ceo" | "pm" | "worker" = "ceo", sub = userOf(companyId)) =>
   signPlatformToken(
     { sub, company_id: companyId, role, email: "someone@example.test", sid: SESSION_IDS[role] },
     keys.platform,
@@ -205,10 +219,10 @@ describe("an update over HTTP", () => {
     expect(response.body.data).toMatchObject({ companyId: id, address: "1 High St", website: "https://acme.example" });
     expect((await get(id)).body).toStrictEqual(response.body);
     const after = await snapshot(id);
-    expect(after.configuration).toMatchObject([{ row: { updated_by: userId, address: "1 High St" } }]);
+    expect(after.configuration).toMatchObject([{ row: { updated_by: userOf(id), address: "1 High St" } }]);
     expect(after.audit.at(-1)).toMatchObject({
       entry_type: "tenant_configuration_updated",
-      actor_id: userId,
+      actor_id: userOf(id),
       actor_role: "ceo",
     });
 
@@ -526,7 +540,7 @@ describe("a busy configuration row", () => {
     const release = signal();
     const holder = runtime.runInTransactionAs(
       "tenant",
-      createExecutionContext({ companyId: toCompanyId(id), actor: { kind: "user", role: "ceo", userId: randomUUID() } }),
+      createExecutionContext({ companyId: toCompanyId(id), actor: { kind: "user", role: "ceo", userId: userOf(id) } }),
       async (uow) => {
         await updateTenantConfiguration(uow, { contactPhone: "1" });
         held.resolve();
