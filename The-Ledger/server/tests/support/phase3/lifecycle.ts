@@ -16,7 +16,8 @@ import { loadOperational, providesArchivedWork } from './part-1.ts';
 export const NEW_PASSWORD = 'a password chosen after the return';
 
 export interface Lifecycle {
-  archive(userId: string): Promise<void>;
+  /** `proof` is the actor's own password and code, which archiving a CEO asks for. */
+  archive(userId: string, proof?: object): Promise<void>;
   reactivate(userId: string, role: 'worker' | 'pm'): Promise<void>;
   /** Sets the password from the e-mailed link (and an authenticator for a PM) and signs in: the new access token. */
   comeBack(user: SeededUser, role: 'worker' | 'pm'): Promise<string>;
@@ -33,21 +34,29 @@ export function lifecycle(h: Harness, g: Gate32, companyId: string, ceoToken: st
       emailTransport: g.email.transport,
     });
   };
-  const runOutbox = async (): Promise<void> => deliver(h, await (outbox ??= build()), companyId);
+  const runOutbox = async (): Promise<void> =>
+    deliver(h, await (outbox ??= build()), companyId).catch(async (error) => {
+      const left = await h.ownerQuery(`SELECT * FROM intelligence.event_outbox WHERE company_id = $1 AND status <> 'delivered'`, [companyId]);
+      console.error('DEBUG outbox', JSON.stringify(left.rows).slice(0, 1500));
+      throw error;
+    });
   return {
     runOutbox,
-    async archive(userId) {
-      expectStatus(await call(g, 'post', `/users/${userId}/deactivate`, ceoToken), 200, 'deactivate');
+    async archive(userId, proof) {
+      expectStatus(await call(g, 'post', `/auth/users/${userId}/deactivate`, ceoToken, proof), 200, 'deactivate');
     },
     async reactivate(userId, role) {
+      // One link to an address in five minutes (Phase 2 §5.6).
+      g.clock.advance(5 * 60_000 + 1000);
       g.clock.advanceSteps();
-      expectStatus(await call(g, 'post', `/users/${userId}/reactivate`, ceoToken, { role, ...again(g) }), 200, 'reactivate');
+      expectStatus(await call(g, 'post', `/auth/users/${userId}/reactivate`, ceoToken, { role, ...again(g) }), 200, 'reactivate');
       g.clock.advanceSteps();
     },
     async comeBack(user, role) {
       await runOutbox();
       const set = await g.post('/password-reset/confirm', { token: g.email.linkToken(user.email), password: NEW_PASSWORD });
-      expect([set.status, set.body.error]).toEqual([200, undefined]);
+      // A role with a second factor to set up gets a token for it; a worker gets no body.
+      expect([set.status, set.body.error]).toEqual([role === 'pm' ? 200 : 204, undefined]);
       let secret: Buffer | undefined;
       if (role === 'pm') {
         const setupToken = set.body.data.setupToken as string;

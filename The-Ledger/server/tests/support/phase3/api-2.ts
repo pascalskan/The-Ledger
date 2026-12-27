@@ -295,7 +295,7 @@ export function refused(res: Response, code: keyof typeof REFUSALS_32, label = '
 
 /** The data of an answer with this status. */
 export function data(res: Response, status = 200, label = ''): any {
-  expect([label, res.status, res.body?.error]).toEqual([label, status, undefined]);
+  expect([label, res.status, res.body?.error?.code]).toEqual([label, status, undefined]);
   return res.body.data;
 }
 

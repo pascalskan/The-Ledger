@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { call, unchanged } from '../../support/phase3/api.ts';
 import { addUser, addWorker, bench, data, job, refused, type Gate32 } from '../../support/phase3/api-2.ts';
 import { lifecycle } from '../../support/phase3/lifecycle.ts';
+import { again } from '../../support/phase2/users-api.ts';
 import {
   auditEntries, loadOperational, MARKERS, operationalState, recordedEvents, seedOperational, seedSite,
 } from '../../support/phase3/part-1.ts';
@@ -138,7 +139,7 @@ describe('G3-128 the reactivation prompt', () => {
     await life.archive(worker.userId);
     await life.archive(pm.user.userId);
     h.logs.clear();
-    const prompt = async (userId: string) => data(await call(g, 'get', `/users/${userId}/reactivation`, w.tokens.ceo)).work;
+    const prompt = async (userId: string) => data(await call(g, 'get', `/auth/users/${userId}/reactivation`, w.tokens.ceo)).work;
     await unchanged(h, [w.companyId], async () => {
       const work = await prompt(worker.userId);
       expect(work.profile).toEqual({ type: 'worker', classification: 'employee', baseRate: '8877.77' });
@@ -149,10 +150,10 @@ describe('G3-128 the reactivation prompt', () => {
       const theirs = await prompt(pm.user.userId);
       expect(theirs.managedJobs).toEqual({ items: [{ jobId: managed, name: 'Gate Job', status: 'pending_closure' }], truncated: false });
       expect(theirs.managedSites).toEqual({ items: [{ siteId, name: MARKERS.siteName }], truncated: false });
-      refused(await call(g, 'get', `/users/${randomUUID()}/reactivation`, w.tokens.ceo), 'NOT_FOUND');
+      refused(await call(g, 'get', `/auth/users/${randomUUID()}/reactivation`, w.tokens.ceo), 'NOT_FOUND');
       const b = await seedOperational(h);
-      refused(await call(g, 'get', `/users/${b.worker1.userId}/reactivation`, w.tokens.ceo), 'NOT_FOUND');
-      for (const token of [w.tokens.pm1, w.tokens.worker1]) refused(await call(g, 'get', `/users/${worker.userId}/reactivation`, token), 'FORBIDDEN');
+      refused(await call(g, 'get', `/auth/users/${b.worker1.userId}/reactivation`, w.tokens.ceo), 'NOT_FOUND');
+      for (const token of [w.tokens.pm1, w.tokens.worker1]) refused(await call(g, 'get', `/auth/users/${worker.userId}/reactivation`, token), 'FORBIDDEN');
     });
     const held = (value: unknown) => JSON.stringify(value).includes('8877.77');
     expect(h.logs.lines().filter(held)).toEqual([]);
@@ -202,7 +203,8 @@ describe('G3-131 a job whose PM is archived', () => {
     data(await call(g, 'patch', `/jobs/${draft.jobId}`, w.tokens.pm2, { title: 'Gate P2' }));
     expect(await unavailable('/jobs')).not.toContain(draft.jobId);
 
-    await life.archive(second.user.userId);
+    g.clock.advanceSteps();
+    await life.archive(second.user.userId, again(g));
     expect(await unavailable('/jobs')).toContain(seconds.jobId);
     expect(await unavailable('/sites')).toContain(secondSite);
     await life.reactivate(pm.user.userId, 'pm');

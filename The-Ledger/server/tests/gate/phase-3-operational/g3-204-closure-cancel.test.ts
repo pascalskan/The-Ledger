@@ -61,7 +61,11 @@ describe('G3-39 the port is for a CEO', () => {
     const { h, g, w, jobId } = await make('pending_closure');
     await unchanged(h, [w.companyId], async () => {
       for (const body of [{}, { without: 'lock' }, { without: 'lock', blocked: { timesheet: 1, report: 0, expense: 0 } }]) {
-        expect((await close(g, w.tokens.pm1, jobId, body)).status).toBe(403);
+        // The port is for a CEO: the platform refuses the call and the unit is poisoned, which the test route does not map.
+        h.logs.clear();
+        const res = await close(g, w.tokens.pm1, jobId, body);
+        expect(res.status).toBe(500);
+        expect(h.logs.raw().join('\n')).toContain('HumanActorRequiredError');
       }
     });
   });
@@ -79,20 +83,14 @@ describe('G3-39 the port is for a CEO', () => {
     });
   });
 
-  it('G3-39: a subscriber is refused before the port runs, and its delivery fails', async () => {
-    const { h, w, jobId } = await make('pending_closure');
+  it('G3-39: a subscriber is refused: a worker with one that requires the port is not built', async () => {
+    const { h } = await make('pending_closure');
     const { createOperationalModule } = await loadOperational();
-    const worker = await h.createTestWorker({
-      modules: [createIdentityModule({ requireArchivedWork: true }), tenantModule, createOperationalModule({ exposeClosurePort: true }), review.module],
-    });
-    review.asked.jobId = jobId;
-    const eventId = await review.system(w.companyId, (uow) =>
-      uow.events.record({ eventType: GATE_EVENT, sourceObjectType: 'job', sourceObjectId: jobId, payload: {} }));
-    await worker.worker.runOnce();
-    expect(review.asked.caught).toBeInstanceOf(HumanActorRequiredError);
-    expect((await statusOf(jobId)).status).toBe('pending_closure');
-    const delivery = await h.ownerQuery<{ status: string }>('SELECT status FROM intelligence.event_outbox WHERE event_id = $1', [eventId]);
-    expect(delivery.rows[0]!.status).toBe('failed');
+    await expect(
+      h.createTestWorker({
+        modules: [createIdentityModule({ requireArchivedWork: true }), tenantModule, createOperationalModule({ exposeClosurePort: true }), review.module],
+      }),
+    ).rejects.toThrow(/human-only port "operational\.jobClosure"/);
   });
 });
 

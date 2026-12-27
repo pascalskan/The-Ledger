@@ -114,9 +114,9 @@ describe('G3-22 a CEO is made a PM while a command both roles may use is under w
     const user = await seedUser(h, { companyId: w.companyId, role: 'ceo' });
     const token = await tokenOf(g, user);
     // They also manage every site and job, so that the right of a PM would pass too.
-    for (const table of ['sites', 'jobs']) {
-      await h.ownerQuery(`UPDATE operational.${table} SET assigned_pm_id = $2 WHERE company_id = $1`, [w.companyId, user.userId]);
-    }
+    await h.ownerQuery('UPDATE operational.sites SET assigned_pm_id = $2 WHERE company_id = $1', [w.companyId, user.userId]);
+    // A finished job takes no change (its trigger).
+    await h.ownerQuery(`UPDATE operational.jobs SET assigned_pm_id = $2 WHERE company_id = $1 AND status NOT IN ('closed', 'cancelled')`, [w.companyId, user.userId]);
     const hold = await holdThenCommit(h, LOCK_GUARD_AND_USER, [user.userId]);
     await unchanged(h, [w.companyId], async () => {
       let answer: Promise<Response>;

@@ -123,10 +123,12 @@ describe('G3-13, 23, 24 the worker\'s job views', () => {
   });
 
   it('G3-24: a job pending closure is listed without notes or contacts, and has both again when reopened', async () => {
-    const { g, w } = await rows.open();
-    const { jobId } = await make('pending_closure');
+    const { h, g, w } = await rows.fresh();
+    // A day of their own: the reopened job must clash with none.
+    const { jobId } = await job(h, w, { from: day(40), status: 'pending_closure', workers: [w.worker1.userId] });
     const read = async () => data(await call(g, 'get', `/workers/me/jobs/${jobId}`, w.tokens.worker1));
     expect(await read()).toMatchObject({ status: 'pending_closure', accessNotes: null, siteContacts: [] });
+    const list = async () => data(await call(g, 'get', `/workers/me/jobs?from=${day(0)}&to=${day(61)}&limit=100`, w.tokens.worker1)) as any[];
     expect((await list()).find((e) => e.jobId === jobId)).toMatchObject({ accessNotes: null, siteContacts: [] });
     data(await call(g, 'post', `/jobs/${jobId}/reopen`, w.tokens.pm1, {}));
     const after = await read();
@@ -250,9 +252,10 @@ describe('G3-98, 99, 146 the special rate', () => {
       (data(await call(g, 'get', `/jobs/${jobId}/assignments`, w.tokens.ceo)) as any[]).map((a) => a.overrideRate);
     const prompt = async () => {
       await h.ownerQuery(`UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1`, [worker]);
-      const found = data(await call(g, 'get', `/users/${worker}/reactivation`, w.tokens.ceo)).work.assignments.items as any[];
-      await h.ownerQuery(`UPDATE identity.users SET status = 'active', deactivated_at = NULL WHERE user_id = $1`, [worker]);
-      return found.map((a) => [a.jobId, a.overrideRate]).sort();
+      const found = data(await call(g, 'get', `/auth/users/${worker}/reactivation`, w.tokens.ceo)).work.assignments.items as any[];
+      await h.ownerQuery(`UPDATE identity.users SET status = 'invited', deactivated_at = NULL WHERE user_id = $1`, [worker]);
+      // The prompt lists all of the person's assignments: those of this row's two jobs.
+      return found.filter((a) => [first.jobId, second.jobId].includes(a.jobId)).map((a) => [a.jobId, a.overrideRate]).sort();
     };
     const both = [[first.jobId, MARKERS_32.specialRate], [second.jobId, null]].sort();
     expect(await read(first.jobId)).toEqual([MARKERS_32.specialRate]);
