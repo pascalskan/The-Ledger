@@ -27,9 +27,8 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 
 ## Waiting for the owner
 
-1. May managers see whether a worker is an employee or a contractor (D-25)? Hidden until answered; blocks nothing.
-2. Agree the text of `docs/backend/OPERATOR_IDENTITY_CHECK.md`, and choose the e-mail service (nobody can sign in without one).
-3. When to do the zod 4 upgrade. Best before sign-in is exposed.
-4. How to close the audit-trigger gap (Phase 0 OQ-20). Needed before the first production data.
-5. The roles and permissions redesign. Until it is done, do not enforce the prototype's permission keys (decision D-02).
-6. The commercial documents domain (D-07), before any invoice-document, quote, variation, credit note or payment work.
+1. Agree the text of `docs/backend/OPERATOR_IDENTITY_CHECK.md`, and choose the e-mail service (nobody can sign in without one).
+2. When to do the zod 4 upgrade. Best before sign-in is exposed.
+3. How to close the audit-trigger gap (Phase 0 OQ-20). Needed before the first production data.
+4. The roles and permissions redesign. Until it is done, do not enforce the prototype's permission keys (decision D-02).
+5. The commercial documents domain (D-07), before any invoice-document, quote, variation, credit note or payment work.

@@ -226,7 +226,7 @@ There is no static permission table in v1. Permissions are derived from role + c
 
 | Permission | CEO | PM (own jobs) | Worker (own) | Client (portal) |
 |---|---|---|---|---|
-| View all clients, sites, jobs, workers, schedule | Yes | Yes (no pay rates, no classification) | No (assigned only) | No (own client only) |
+| View all clients, sites, jobs, workers, schedule | Yes | Yes (no pay rates) | No (assigned only) | No (own client only) |
 | Create job | Yes | Yes | No | No |
 | Cancel active job, or one that loses work | Yes | No (may request) | No | No |
 | Set a pay rate | Yes | No (may request) | No | No |
