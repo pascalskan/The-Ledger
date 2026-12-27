@@ -252,7 +252,14 @@ export const heldRecordDetail = heldRecord.extend({
   rateSource: text,
   value: text,
   overlaps: z.array(
-    z.strictObject({ shiftId: text, jobId: text, startedAt: time, endedAt: maybeTime, recordedBy: text, status: text }),
+    z.strictObject({
+      shiftId: text,
+      jobId: text,
+      startedAt: time,
+      endedAt: maybeTime,
+      recordedBy: personRef,
+      status: text,
+    }),
   ),
   overlapsTruncated: z.boolean(),
 });
