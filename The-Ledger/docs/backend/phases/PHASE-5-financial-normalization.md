@@ -1,6 +1,6 @@
 # PHASE 5 — FINANCIAL NORMALIZATION MODULE
 
-Version: DRAFT v0.8 — follows the owner's answers to Phase 3 (D-25 to D-31)
+Version: DRAFT v0.8.1 — follows the owner's answers to Phase 3 (D-25 to D-31)
 Status: **DRAFT.** The three review rounds are done. Nothing is approved: the owner's questions (§12) are open.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-5-spec` (from `backend` @ 59cdb7e)
@@ -22,6 +22,7 @@ Every choice the sources do not settle is a question in §12, numbered `OQ5-nn`.
 | 0.7.7 | Review round 3: no correction changes a shift's start or end, now said (§4.7, G5-70); "both times" reworded; the overlap limits are in §4.7; citations |
 | 0.7.8 | Checked against the built Identity module: `identity.ceoReentry` takes the request and answers platform errors (§4.15); a CEO who typed hours they confirm is recorded and told (§4.7); `PersonRef` has `archived`; OQ5-22; G5-71 to 73 |
 | 0.8 | D-25 to D-31: labour from late hours on a finished job (§4.5), a PM's labour records without rate or value (§4.4), `findEnteredByActor` for typed or closed hours only, C5-24, G5-74, G5-75 |
+| 0.8.1 | D-25 as amended: a PM sees the classification frozen on their own jobs' labour records (§4.4, C5-16, G5-27) |
 
 **Depends on** Phase 2 (approved, v0.8.9, D-22's e-mail codes for workers included) Phase 3 (plan v0.9.7, approved with D-25 to D-31). Unapproved: Phase 4 (draft v0.9.7) and Phase 4a (draft v0.7.5). The changes of Phases 3 and 4 for D-25 to D-31 are being written; what rests on them is cited by decision. What rests on an open answer is marked `[OQ3-nn]`, `[OQ4-nn]` or `[OQ4a-nn]` (§1.6).
 
@@ -202,7 +203,7 @@ The prototype's seeded job `dj-kitchen-extract-1`:
 | C5-13 | AUTH matrix: a CEO does not "request" a correction. CORRECTION: PM or CEO | CORRECTION |
 | C5-14 | CORRECTION: a PM may request. JOB: after closure, "requested by the CEO" | JOB, the more specific: on a `closed` or `cancelled` job only the CEO. A PM's request **made while the job was open** stays decidable after closure or cancellation, and the CEO decides it: JOB speaks of requests made after closure |
 | C5-15 | STOCK: a mutation's quantity is negative. Its total cost is from the absolute value | The quantity **used** is stored positive; the usage event of 4a takes it positive |
-| C5-16 | WORKER_CLASSIFICATION: PMs never see classification. It is a field of the timesheet entry, which PMs read | PM views leave it out |
+| C5-16 | WORKER_CLASSIFICATION 1.0: PMs never see classification. **Amended to 1.1 (owner, D-25):** a PM sees it, read only | No conflict now. PM views of a labour entry show the classification frozen on it; only the CEO sets it (Phase 3), workers never see it |
 | C5-17 | Invariant 6: no financial record without a `job_id`. A payroll record spans jobs; DOMAIN_MODEL_SUMMARY gives it a worker and a company | A payroll record has no job. Every entry in it has one. So `payroll_exported` and `payroll_export_downloaded` are `jobRequired: false` [OQ5-22] |
 | C5-18 | CORRECTION: a `PayrollRecord` is flagged `correction_pending` | Worked out when read (§4.9): nothing on an export is updated |
 | C5-19 | No event for a rejected correction, though CORRECTION notifies the PM; no audit type for a payroll export, though every financially relevant act is audited | Own types (OQ5-13). The canonical context's `export_*` types are not used: they are for informational copies of reports, while a payroll export makes records and takes entries for good |
@@ -393,7 +394,7 @@ The list of entries not yet exported checks every timesheet entry up to the date
 | Expense description; reasons and notes | records, requests, **invoice lines** and the **audit log** | Kept and not edited, as OQ4-15 `[OQ4-15]`. They may name a person |
 | Worker names in a CSV | not stored; read at download | A downloaded file is outside the Ledger |
 
-**Any future audit read route** must hide pay, rates, classification and payroll export ids from PMs: the audit entries of §8 hold them. **Reading pay on a screen writes no audit entry** (own): only acts and downloads do.
+**Any future audit read route** must hide pay, rates and payroll export ids from PMs: the audit entries of §8 hold them. **Reading pay on a screen writes no audit entry** (own): only acts and downloads do.
 
 ---
 
@@ -444,7 +445,7 @@ A CEO may approve their own request (CORRECTION). A PM's request and the CEO's a
 | Actor | Sees |
 |---|---|
 | CEO | All |
-| PM | On own jobs: records; unit cost and cost rate `[OQ4a-01]`; corrections; totals. For labour: **hours, never the rate or the value of one record** (below). **Never classification** (C5-16); never payroll |
+| PM | On own jobs: records; unit cost and cost rate `[OQ4a-01]`; corrections; totals. For labour: **hours, never the rate or the value of one record** (below). the **classification** frozen on each labour entry, read only (D-25); never payroll |
 | Worker, client | Nothing. No route admits them, no response type exists for them, and no grant in `financial` reaches the worker process |
 
 Workers do not see corrections (CORRECTION). Their submission still reads `approved` after a void.
@@ -783,7 +784,7 @@ What depends on the record type. `current`, and `correctedQuantity`, `correctedU
 
 | Record | `current` `{quantity, unitValue, workedSeconds}` | `values` (only those stated) | `detail` |
 |---|---|---|---|
-| Timesheet entry | billable seconds, rate, worked seconds | `workedSeconds, billableSeconds, rate` | `shiftId, startedAt, endedAt, workDate, breakMinutes, workedSeconds, billableSeconds, rate, rateSource, pmClosed, billableAdjustmentReason`; CEO: `classification` |
+| Timesheet entry | billable seconds, rate, worked seconds | `workedSeconds, billableSeconds, rate` | `shiftId, startedAt, endedAt, workDate, breakMinutes, workedSeconds, billableSeconds, rate, rateSource, pmClosed, billableAdjustmentReason, classification` |
 | Inventory mutation | stock quantity, unit cost, `null` | `quantity, unitCost` | `stockItemId, quantity, unit, locationId, unitCost` |
 | Equipment usage | minutes, cost rate, `null` | `durationMinutes, costRate` | `assetId, durationMinutes, costModel, costRate` |
 | Expense entry | `current` is `null` | `amount` | `category, dateIncurred, description, billableToClient, receiptFileId, receiptOverrideReason` |
@@ -814,7 +815,7 @@ A PM filtering by a job they do not manage gets `404`.
 
 ### 6.2 Response shapes
 
-`PersonRef` is `{userId, displayName, archived}`, as Phase 3 §4.12: `archived` is true while the account's status is `deactivated` (not once reactivated, `invited` included), read with `getUserContexts`, which refuses more than 200 ids, so in the chunks of the names (§4.9). The payroll file has no such column. **Every list answers `{data, pagination}`** (Phase 1 §5.5); any total stands beside `data`. PM types are **separate types**, not the CEO's with fields removed: they have no `classification`, no `exported` and no `payrollRecordId`.
+`PersonRef` is `{userId, displayName, archived}`, as Phase 3 §4.12: `archived` is true while the account's status is `deactivated` (not once reactivated, `invited` included), read with `getUserContexts`, which refuses more than 200 ids, so in the chunks of the names (§4.9). The payroll file has no such column. **Every list answers `{data, pagination}`** (Phase 1 §5.5); any total stands beside `data`. PM types are **separate types**, not the CEO's with fields removed: they have no `exported` and no `payrollRecordId`, and for labour no rate or value (§4.4).
 
 | Type | Fields |
 |---|---|
@@ -959,7 +960,7 @@ Tests live in `server/tests/gate/phase-5-financial/`. `backend-test-engineer` wr
 | ID | Attack | Expected |
 |---|---|---|
 | G5-26 | W1 and a portal token call every `/financial` route; sweep every worker and portal response of the app for the markers (Gate 4; inv 26) | `403` before any read; no financial value |
-| G5-27 | P1 reads J2's record, totals and list; after J1 is given to P2; PM bodies (J1 with two entries, totals left out) searched for `classification`, `exported`, `payrollRecordId` and the marker rates and labour values; P1 filters by `payrollRecordId` | `404`; follows the manager; absent (D-26); `403` |
+| G5-27 | P1 reads J2's record, totals and list; after J1 is given to P2; PM bodies (J1 with two entries, totals left out) searched for `exported`, `payrollRecordId` and the marker rates and labour values, after W1's classification has been changed; P1 filters by `payrollRecordId` | `404`; follows the manager; absent (D-26), with `classification` present and as frozen at approval (D-25); `403` |
 | G5-28 | Seed rows in B; read every list and total as A's CEO; B's ids in every path and filter | Nothing of B; `404` |
 | G5-29 | Totals of a job with all five kinds, a non-billable expense, a EUR billable expense, a pending submission | §4.6 exactly; EUR apart; pending not counted; `margin` and `marginPercent` `null` with `no_invoiced_line` |
 | G5-30 | **Prototype comparison:** the work of `dj-kitchen-extract-1`, entered as §1.7 (Gate 3) | 896.00, 84.00, 1200.00, 185.00; total 2365.00; recharged 185.00; no margin, with the reason. Each other difference is a row of §10 |
@@ -1049,6 +1050,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | Admit a PM to a CEO-only route | G5-61 |
 | Refuse a record on a finished job, or leave its entries out of an export | G5-74 |
 | Give a PM the CEO's type, or accept `rate` from a PM | G5-75, G5-27 |
+| Leave the classification out of a PM's view, or show the profile's current one | G5-27 |
 | Export without the password or code, accept a code twice, or ask on a repeat | G5-64 |
 | Define the port without its roles | G5-66 |
 
