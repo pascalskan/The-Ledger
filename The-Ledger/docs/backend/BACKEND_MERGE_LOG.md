@@ -29,7 +29,7 @@ Only the PM edits this file.
 | phase-3-operational-31 (M1) | 3 Operational | backend-module-engineer | agent/backend-module-engineer/phase-3-operational-31 | M1a, M1b, M1c-0 accepted; M1c in progress | |
 | phase-3-gate-31 (G1) | 3 Operational | backend-test-engineer | agent/backend-test-engineer/phase-3-gate-31 | In progress | |
 | phase-3-operational-32 (M2) | 3 Operational | backend-module-engineer (second instance) | agent/backend-module-engineer/phase-3-operational-32 | Domain values in progress; merges after G1 | |
-| phase-3-spec-v1.0 | 3, 4, 4a, 5 | backend-architect (four instances) | agent/backend-architect/phase-{3,4,4a,5}-spec | Phase 3 v1.0 merged (approved); Phases 4 and 4a merged as drafts; Phase 5 in progress | 50de012, 745335c, d9764a2 |
+| phase-3-spec-v1.0 | 3, 4, 4a, 5 | backend-architect (four instances) | agent/backend-architect/phase-{3,4,4a,5}-spec | Phase 3 v1.0 merged (approved); Phases 4, 4a and 5 merged as drafts | 50de012, d9764a2 and two after 2c75c22 |
 | phase-3-spec-v0.9.7 | 3 Operational | backend-architect | agent/backend-architect/phase-3-spec | Merged; approved by the owner December 27, 2026 with changes (D-25 to D-31) | 619bcaa |
 | phase-4-spec-v0.9 | 4 Review Centre | backend-architect | agent/backend-architect/phase-4-spec | Merged as a draft | d3590a9 |
 | phase-3, 4a and 5 specs, D-23 | 3, 4a, 5 | backend-architect | agent/backend-architect/phase-{3,4a,5}-spec | Merged as drafts | 5e6fee6, 9f2213a, 19bb8d0 |
@@ -107,7 +107,7 @@ Follow-ups: <anything deferred, with owner>
 
 ### phase-3-spec-v1.0 — backend-architect — Merged, December 27, 2026
 
-The owner's changes D-25 to D-31, written into Phase 3 v1.0 (36d9c43, approved) and the drafts of Phase 4 v0.11.1 (58548cc) and Phase 4a v0.9 (b68d366). Phase 5 follows. Documents only: no test, build or SQL was run.
+The owner's changes D-25 to D-31, written into Phase 3 v1.0 (36d9c43, approved) and the drafts of Phase 4 v0.11.1 (58548cc) , Phase 4a v0.9 (b68d366) and Phase 5 v0.8.4 (bc6e1a8); Phase 4 then v0.11.2 (a92a013). Documents only: no test, build or SQL was run.
 
 | Round | By | Findings | Result |
 |---|---|---|---|
