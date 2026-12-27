@@ -65,6 +65,11 @@ describe('secrets', () => {
     sixDigit.add(code);
     return code;
   };
+  const totpWrong = (secret: Buffer): string => {
+    const code = gate.wrong(secret);
+    sixDigit.add(code);
+    return code;
+  };
   /** The hashes of the addresses and of every token made: stored in identity, and nowhere else. */
   const hashes = async (): Promise<string[]> => {
     const stored = await h.ownerQuery<{ hash: Buffer }>(
@@ -149,7 +154,7 @@ describe('secrets', () => {
     const begun = keep('setup', await gate.post('/two-factor/setup', { setupToken, password: PASSWORD }), ['secret']);
     ok(begun, 200);
     let secret = base32Decode(begun.body.data.secret as string);
-    keep('setup with a wrong code', await gate.post('/two-factor/setup/confirm', { setupToken, password: PASSWORD, code: gate.wrong(secret) }));
+    keep('setup with a wrong code', await gate.post('/two-factor/setup/confirm', { setupToken, password: PASSWORD, code: totpWrong(secret) }));
     const confirmed = keep('setup confirm', await gate.post('/two-factor/setup/confirm', { setupToken, password: PASSWORD, code: totp(secret) }), ['accessToken', 'recoveryCodes', 'ownAddress']);
     ok(confirmed, 200);
     gate.clock.advanceSteps();

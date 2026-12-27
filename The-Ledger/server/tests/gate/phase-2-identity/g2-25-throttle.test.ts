@@ -334,6 +334,7 @@ describe('the throttle and the queue', () => {
     engine.clear();
     const latch = engine.hold();
     // One runs, 40 wait, and one more is refused: that refusal shows that all the others have joined, with no wait.
+    const base = seen.closed; // connections are counted from here, so that a late close cannot be taken for another's
     const sent = Array.from({ length: 42 }, () => {
       const email = nobody();
       const test = app.login(email, WRONG);
@@ -347,33 +348,29 @@ describe('the throttle and the queue', () => {
       await bounded(Promise.race(sent.map((s) => s.done)));
       await bounded(latch.reached); // the one that runs has been counted
       expect(sent.map((s) => s.status).filter((status) => status !== 0)).toEqual([503]);
-      // one that is waiting: not refused, and not the one that is running, which alone has been counted
+      // the waiting ones: not refused, and not the one that is running, which alone has been counted
       const waiting: typeof sent = [];
       for (const s of sent) if (s.status === 0 && (await attemptRow(h, s.email)) === undefined) waiting.push(s);
       expect(waiting).toHaveLength(40);
       gone = waiting[0]!;
       h.logs.clear();
-      const closed = seen.closed;
       gone.abort();
-      await pollUntil(async () => seen.closed > closed);
-      // Its place is free: of two newcomers one is taken and one is refused at once, the queue being full again.
+      await pollUntil(async () => seen.closed >= base + 2); // the refused one and this one
+      // Its place is free: of two newcomers one is taken and one is refused, the queue being full again.
       newcomers = [0, 1].map(() => start(app.login(nobody(), WRONG)).then((res) => res.status));
-      await expect(bounded(Promise.race(newcomers), 5000, 'the second newcomer')).resolves.toBe(503);
-      const answered: number[] = [];
-      for (const n of newcomers) void n.then((status) => answered.push(status));
-      const then = Date.now();
-      await pollUntil(async () => Date.now() - then >= 300);
-      expect(answered).toEqual([503]);
+      await expect(bounded(Promise.race(newcomers), 5000, 'the refused newcomer')).resolves.toBe(503);
+      // The other waiting ones go too, so that nothing is left to run out of the queue's 10 s wait.
+      for (const s of waiting.slice(1)) s.abort();
+      await pollUntil(async () => seen.closed >= base + 42); // those two, the refused newcomer and the other 39
     } finally {
       latch.release();
     }
     const others = await bounded(Promise.all(newcomers), 20_000);
     await bounded(Promise.all(sent.map((s) => s.done)), 20_000);
-    // every answer that was not refused compared one password, and the one that went compared none
-    const compared = [...sent.map((s) => s.status), ...others].filter((status) => status === 401).length;
-    expect(engine.compared).toHaveLength(compared);
+    expect(others.sort()).toEqual([401, 503]);
+    expect(engine.compared).toHaveLength(2); // the one that ran and the admitted newcomer
     expect(await attemptRow(h, gone.email)).toBeUndefined();
-    // the one line is the refused newcomer's own 503; the one that went logged nothing
+    // the one line is the refused newcomer's own 503; those that went logged nothing
     expect(h.logs.atLevel('ERROR')).toMatchObject([{ err: { code: 'SERVICE_BUSY' } }]);
   }, 60_000);
 

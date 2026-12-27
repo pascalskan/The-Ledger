@@ -16,7 +16,7 @@ import { expectError, gateApp, sessionOf, start, type Gate } from '../../support
 import {
   authenticatorRow, ceoActor, entriesOf, eventsOfType, holdThenCommit, liveSessions, LOCK_USER, newUser, seedLinkToken, seedRecoveryCodes, sessionsOf, writesNothing,
 } from '../../support/phase2/seed.ts';
-import { identity, identityArgs, ok, refused } from '../../support/phase2/identity-script.ts';
+import { identity, identityArgs, ok, refused, scriptEnv } from '../../support/phase2/identity-script.ts';
 import { base32Decode } from '../../support/phase2/totp.ts';
 import { apiEnv, workerEnv } from '../../support/test-env.ts';
 import { FIXTURE_PASSWORD, signInAs, type SeededUser } from '../../support/users.ts';
@@ -435,6 +435,7 @@ describe('replacing and resetting', () => {
   it('G2-172: with a good value the API starts, and the worker and the scripts start without one', async () => {
     const env = workerEnv();
     expect(env.TWO_FACTOR_KEYS).toBeUndefined();
+    expect((scriptEnv() as Record<string, string | undefined>).TWO_FACTOR_KEYS).toBeUndefined();
     const api = await boot('server/index.ts', apiEnv({ NODE_ENV: 'development', PORT: await freePort() }), 15_000);
     expect([api.code, api.stdout.includes('"message":"serving"')]).toEqual([null, true]); // still serving when killed
     const job = await boot('server/worker.ts', { ...env, NODE_ENV: 'development' }, 15_000);

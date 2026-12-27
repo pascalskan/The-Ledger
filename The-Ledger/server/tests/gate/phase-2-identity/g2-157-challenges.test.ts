@@ -232,9 +232,13 @@ describe('the second step', () => {
     expectError(await gate.post('/me/two-factor/replace', { currentPassword: 'not the fixture password', code: gate.code() }, { token: accessToken }), 'PASSWORD_INCORRECT');
     const unset = await newUser(h, 'ceo', { authenticator: false });
     const setupToken = await seedLinkToken(h, unset);
+    // begun with the right password, so that there is a record a failure could be written to
+    const begun = await gate.post('/two-factor/setup', { setupToken, password: FIXTURE_PASSWORD });
+    const code = gate.code(base32Decode(begun.body.data.secret as string));
     expectError(await gate.post('/two-factor/setup', { setupToken, password: 'not the fixture password' }), 'INVALID_CREDENTIALS');
+    expectError(await gate.post('/two-factor/setup/confirm', { setupToken, password: 'not the fixture password', code }), 'INVALID_CREDENTIALS');
     expect((await authenticatorRow(h, ceo.userId))!.failures).toBe(0);
-    expect((await authenticatorRow(h, unset.userId))?.failures ?? 0).toBe(0); // the one who tried the set-up
+    expect((await authenticatorRow(h, unset.userId))!.failures).toBe(0); // the one who tried the set-up
     await wrongCode(ceo);
     expect((await authenticatorRow(h, ceo.userId))!.failures).toBe(1);
   });
