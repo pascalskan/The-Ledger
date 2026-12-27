@@ -101,7 +101,7 @@ const rate = (c: Company, change: Row = {}): Row => ({
   ...change,
 });
 
-const TABLES = ["clients", "pm_profiles", "site_contacts", "sites", "worker_profiles", "worker_rates"];
+const TABLES = ["clients", "pm_profiles", "previous_addresses", "site_contacts", "sites", "worker_profiles", "worker_rates"];
 
 describe("the operational schema of part 3.1", () => {
   it("holds exactly these tables and indexes", async () => {
@@ -116,6 +116,9 @@ describe("the operational schema of part 3.1", () => {
         "clients_company_id_status_client_id_idx",
         "clients_pkey",
         "pm_profiles_pkey",
+        "previous_addresses_company_id_client_id_replaced_at_idx",
+        "previous_addresses_company_id_site_id_replaced_at_idx",
+        "previous_addresses_pkey",
         "site_contacts_company_id_site_id_contact_id_idx",
         "site_contacts_pkey",
         "sites_company_id_assigned_pm_id_site_id_idx",
@@ -155,6 +158,11 @@ describe("the operational schema of part 3.1", () => {
         nullable("billing_address"), nullable("payment_terms_days", "integer"), ...made,
       ],
       pm_profiles: [uuid("user_id"), uuid("company_id"), nullable("profile_label"), ...made],
+      previous_addresses: [
+        "address_id uuid not null default gen_random_uuid()", uuid("company_id"), nullable("client_id", "uuid"),
+        nullable("site_id", "uuid"), nullable("billing_address"), nullable("address_street"), nullable("address_city"),
+        nullable("address_postcode"), nullable("address_country"), uuid("replaced_by"), stamped("replaced_at"),
+      ],
       site_contacts: [
         uuid("contact_id"), uuid("company_id"), uuid("site_id"), text("kind"), text("name"), nullable("role"),
         nullable("phone"), nullable("email"), nullable("removed_at", time), nullable("removed_by", "uuid"), ...made,
@@ -192,6 +200,10 @@ describe("the operational schema of part 3.1", () => {
     const expected: Record<string, string[]> = {
       clients: [companyKey, userKey("created_by"), primary("client_id")],
       pm_profiles: [companyKey, userKey("created_by"), primary("user_id"), userKey("user_id")],
+      previous_addresses: [
+        key("client_id", "clients", "client_id"), companyKey, primary("address_id"), userKey("replaced_by"),
+        key("site_id", "sites", "site_id"),
+      ],
       site_contacts: [
         companyKey, userKey("created_by"), primary("contact_id"), userKey("removed_by"), key("site_id", "sites", "site_id"),
       ],
@@ -216,6 +228,7 @@ describe("the operational schema of part 3.1", () => {
       "clients_billing_address_check", "clients_email_check", "clients_name_check",
       "clients_payment_terms_days_check", "clients_phone_check", "clients_status_check",
       "pm_profiles_profile_label_check",
+      "previous_addresses_address_check", "previous_addresses_target_check",
       "site_contacts_email_check", "site_contacts_kind_check", "site_contacts_name_check",
       "site_contacts_phone_check", "site_contacts_removed_check", "site_contacts_role_check",
       "sites_access_notes_check", "sites_address_check", "sites_archived_check", "sites_coordinates_check",
@@ -225,6 +238,9 @@ describe("the operational schema of part 3.1", () => {
     ]);
   });
 });
+
+const oldAddress = (c: Company, change: Row): Row => ({ company_id: c.id, replaced_by: c.userId, ...change });
+const oldSite = { address_street: "S", address_city: "C", address_postcode: "P", address_country: "GB" };
 
 describe("the CHECK constraints, on bad rows", () => {
   const long = (n: number) => "a".repeat(n);
@@ -246,6 +262,11 @@ describe("the CHECK constraints, on bad rows", () => {
     await add("worker_profiles", profile(c, { profile_label: long(50) }));
     await add("pm_profiles", { company_id: c.id, user_id: c.userId, profile_label: long(50), created_by: c.userId });
     await add("worker_rates", rate(c, { rate: "99999999.99" }));
+    await add("previous_addresses", oldAddress(c, { client_id: clientId, billing_address: long(500) }));
+    await add("previous_addresses", oldAddress(c, {
+      site_id: siteId, address_street: long(200), address_city: long(100), address_postcode: long(20),
+      address_country: "IE",
+    }));
   });
 
   it("refuses each bad value by name", async () => {
@@ -298,6 +319,21 @@ describe("the CHECK constraints, on bad rows", () => {
         ["rate_currency", { rate_currency: "EUR" }],
       ]],
     ];
+    bad.push(
+      ["previous_addresses", (change) => oldAddress(c, { client_id: clientId, billing_address: "B", ...change }), [
+        ["address", { billing_address: null }], ["address", { billing_address: "" }],
+        ["address", { billing_address: long(501) }], ["address", { billing_address: "a\nb" }],
+        ["address", { address_city: "C" }], ["address", oldSite],
+        ["target", { client_id: null }], ["target", { site_id: siteId }],
+      ]],
+      ["previous_addresses", (change) => oldAddress(c, { site_id: siteId, ...oldSite, ...change }), [
+        ["address", { address_street: null }], ["address", { address_city: null }],
+        ["address", { address_postcode: null }], ["address", { address_country: null }],
+        ["address", { address_street: long(201) }], ["address", { address_city: long(101) }],
+        ["address", { address_postcode: long(21) }], ["address", { address_country: "gb" }],
+        ["address", { address_city: " C" }], ["address", { billing_address: "B" }], ["target", { site_id: null }],
+      ]],
+    );
     for (const [table, row, cases] of bad) {
       for (const [check, change] of cases) {
         expect(await outcome(table, row(change)), `${table} ${JSON.stringify(change)}`).toBe(
@@ -328,6 +364,9 @@ describe("no row can name another company's row (G3-05), and ids are a company's
       ["sites", site(a, own, { created_by: b.userId }), "sites_created_by_fkey"],
       ["sites", site(a, own, { status: "archived", archived_at: new Date(), archived_by: b.userId }), "sites_archived_by_fkey"],
       ["site_contacts", contact(a, siteId), "site_contacts_site_id_fkey"],
+      ["previous_addresses", oldAddress(a, { client_id: clientId, billing_address: "B" }), "previous_addresses_client_id_fkey"],
+      ["previous_addresses", oldAddress(a, { site_id: siteId, ...oldSite }), "previous_addresses_site_id_fkey"],
+      ["previous_addresses", oldAddress(a, { client_id: own, billing_address: "B", replaced_by: b.userId }), "previous_addresses_replaced_by_fkey"],
       ["site_contacts", contact(a, ownSite, { created_by: b.userId }), "site_contacts_created_by_fkey"],
       ["site_contacts", contact(a, ownSite, { removed_at: new Date(), removed_by: b.userId }), "site_contacts_removed_by_fkey"],
       ["pm_profiles", { company_id: a.id, user_id: b.userId, created_by: a.userId }, "pm_profiles_user_id_fkey"],
