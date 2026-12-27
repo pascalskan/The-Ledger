@@ -99,6 +99,21 @@ Follow-ups: <anything deferred, with owner>
 
 ## ENTRIES
 
+### Final reviews of the merged whole — December 27, 2026
+
+Five independent Sonnet reviewers, read-only, side by side, on e347309.
+
+| Review | Findings | Result |
+|---|---|---|
+| The merged identity code as one system: security | No blocker or major. 1 minor: an invitation link made while the first one was being used stayed valid for 72 hours on an active account | Sent to the module engineer |
+| The merged code against the approved plan | No difference in behaviour. 5 passages out of date | Phase 2 v0.8.10; Phase 1's draft markers removed (44fce45) |
+| Phase 3 draft against the built module | 2 major: the reactivation port had other names and no job status; no rule or test for a role changed without an archive | v0.9.4 (f042250); the status is added to Phase 2 |
+| Phase 4 draft | 1 major: nobody else can redo an archived person's rejected report or expense | v0.9.6 (dae759b); **OQ4-33 for the owner**, recommended yes |
+| Phase 4a and 5 drafts | Phase 5: 2 major (the password check as a port would answer 500; D-23 and the drafts disagreed on who confirms an overlap). Phase 4a: minor only | D-23 clarified (e71c1a5); 4a v0.7.5 (3ec39c9); Phase 5 in hand |
+
+PM ruling: a project manager who typed either of two overlapping hours cannot confirm them; a CEO may, and the audit entry says so.
+Not done: narrowing two grants that are wider than the code uses (`UPDATE` on every column of `sign_in_attempts`; the worker's `SELECT` of `users.display_name`). For Phase 9's review of privileges.
+
 ### phase-2-tenant (T) — backend-module-engineer — Reviews complete, December 27, 2026
 
 Branch: agent/backend-module-engineer/phase-2-tenant. Specification: PHASE-2-identity.md §11.2; Phase 1 §5.3, §5.4, §9.17.
@@ -158,7 +173,7 @@ Drafts: Phase 3 v0.9.3 (e292ae6), Phase 4 v0.9.5 (7d8d282), Phase 4a v0.7.3 (e57
 | 2 | Security and doctrine | 1 major: a manager could alone confirm paying twice for hours they had typed. 6 minor | Corrected |
 | 3 | Efficiency, wording, agreement | 5 major: warnings not buildable in order and simplified (worked out when read); an overrunning job left the worker's Today list; an untrue owner sentence; an empty notice shown to a PM. The fifth (corrections with moved times) was wrong: a correction has no field for times, checked by the PM in Phase 5 §3.4. 7 minor | Corrected; the PM read the text |
 
-PM numbers and rulings: BACKEND_OPEN_DECISIONS.md, D-22 and D-23. These rounds cover the D-22 and D-23 changes, and round 3 of the D-18 to D-21 changes covered agreement only: **two rounds on those are still owed before each phase is approved.**
+PM numbers and rulings: BACKEND_OPEN_DECISIONS.md, D-22 and D-23. These rounds cover the D-22 and D-23 changes, and round 3 of the D-18 to D-21 changes covered agreement only: one of the two rounds then owed on those was done on December 27, 2026 (below); **one is still owed before each phase is approved.**
 Known limit for the owner when Phase 4 and 5 are approved: hours claimed above a shift's own length are shown to the approver, not compared with other shifts.
 
 ### phase-2-spec-v0.8 — backend-architect — Merged, December 26, 2026
