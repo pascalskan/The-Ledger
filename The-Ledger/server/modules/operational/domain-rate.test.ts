@@ -51,6 +51,7 @@ describe("baseRateInForce", () => {
   const micros = BigInt(at.getTime()) * 1000n;
   const row = (rateId: string, offset: bigint, seq: bigint): BaseRate => ({
     rateId,
+    workerId: "w1" as UserId,
     rate: new Rate("10"),
     currency: RATE_CURRENCY,
     setBy: "ceo" as UserId,
@@ -89,6 +90,15 @@ describe("baseRateInForce", () => {
     const rows = [row("second", 2000n, 2n), row("first", 1000n, 1n)];
     expect(inForce(rows)).toBe("first");
     expect(inForce([row("b", 1000n, 2n), row("a", 1000n, 1n)])).toBe("a");
+  });
+
+  it("refuses the rows of two workers, wherever the second one is", () => {
+    const own = row("a", -2n, 1n);
+    const other = { ...row("b", -1n, 2n), workerId: "w2" as UserId };
+    expect(() => inForce([own, other])).toThrow("more than one worker");
+    expect(() => inForce([other, own])).toThrow("more than one worker");
+    // Also when the other worker's row would never be in force.
+    expect(() => inForce([own, { ...other, setAtMicros: micros + 1n }])).toThrow("more than one worker");
   });
 
   it("answers null only when there is no row", () => {

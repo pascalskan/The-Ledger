@@ -58,6 +58,7 @@ export class Rate {
 /** One row of a worker's base rates. Rows are only ever added (INV3-04). */
 export interface BaseRate {
   readonly rateId: string;
+  readonly workerId: UserId;
   readonly rate: Rate;
   readonly currency: string;
   readonly setBy: UserId;
@@ -74,13 +75,17 @@ function isNewer(row: BaseRate, than: BaseRate): boolean {
 /**
  * The base rate in force at a moment: the newest row set at or before it, newest by `set_at` and
  * then `seq`. A moment before the first row takes the first row. Null only if there is no row.
- * The rows may come in any order. The moment is in microseconds since 1970, as `set_at` is: read
+ * The rows may come in any order, but must be one worker's: a batch read holds several, so rows of
+ * two workers are a fault and throw. The moment is in microseconds since 1970, as `set_at` is: read
  * into a `Date`, it would fall before a row set in the same millisecond.
  */
 export function baseRateInForce(rows: readonly BaseRate[], atMicros: bigint): BaseRate | null {
   let inForce: BaseRate | null = null;
   let first: BaseRate | null = null;
   for (const row of rows) {
+    if (row.workerId !== rows[0]!.workerId) {
+      throw new Error("baseRateInForce was given the rates of more than one worker");
+    }
     if (first === null || isNewer(first, row)) first = row;
     if (row.setAtMicros <= atMicros && (inForce === null || isNewer(row, inForce))) inForce = row;
   }
