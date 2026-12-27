@@ -14,7 +14,6 @@ import { lifecycle } from '../../support/phase1/tenant-script.ts';
 import type { RecordingEmail } from '../../support/phase2/email.ts';
 import { expectError, gateApp, refreshCookie, start, type Gate } from '../../support/phase2/http.ts';
 import { identityModules, identityWorker } from '../../support/phase2/identity-app.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
 import {
   authenticatorRow, entriesOf, eventsOfType, liveSessions, newUser, seedLinkToken, sessionsOf, writesNothing,
 } from '../../support/phase2/seed.ts';
@@ -25,7 +24,7 @@ import { signInAs, type SeededUser } from '../../support/users.ts';
 const ACCEPTED = { message: 'If the address has an account, a link will be sent.' };
 const NEW_PASSWORD = 'a password chosen by the link';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('links', () => {
+describe('links', () => {
   let h: Harness;
   let gate: Gate;
   let worker: TestWorker;

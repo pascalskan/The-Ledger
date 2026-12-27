@@ -8,11 +8,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { holdRowLock, seededRuns, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { expectError, gateApp, start, type Gate } from '../../support/phase2/http.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
 import { LOCK_USER } from '../../support/phase2/seed.ts';
 import { aCeo, again, userRow, type Ceo } from '../../support/phase2/users-api.ts';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('authority races', () => {
+describe('authority races', () => {
   let h: Harness;
   let gate: Gate;
 

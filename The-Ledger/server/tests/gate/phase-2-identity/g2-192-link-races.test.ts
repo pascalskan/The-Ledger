@@ -6,7 +6,6 @@ import { drainOutbox } from '../../support/outbox-helpers.ts';
 import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { expectError, gateApp, start, type Gate } from '../../support/phase2/http.ts';
 import { identityWorker } from '../../support/phase2/identity-app.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
 import { authenticatorRow, LOCK_USER, newUser, seedLinkToken, sessionsOf } from '../../support/phase2/seed.ts';
 import { base32Decode } from '../../support/phase2/totp.ts';
 import { deliver, userRow } from '../../support/phase2/users-api.ts';
@@ -14,7 +13,7 @@ import { FIXTURE_PASSWORD, type SeededUser } from '../../support/users.ts';
 
 const NEW_PASSWORD = 'a password chosen by the link';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('link races', () => {
+describe('link races', () => {
   let h: Harness;
   let gate: Gate;
   let worker: TestWorker;

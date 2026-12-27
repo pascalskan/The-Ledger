@@ -11,12 +11,11 @@ import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { BLOCKED_SIGN_IN, client, expectError, gateApp, start, type Gate } from '../../support/phase2/http.ts';
 import { identityApp } from '../../support/phase2/identity-app.ts';
 import { passwordEngine } from '../../support/phase2/password-engine.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
 import { LOCK_USER, newUser } from '../../support/phase2/seed.ts';
 import { addressHash, attemptRow, setAttemptRow } from '../../support/phase2/state.ts';
 import { signInAs } from '../../support/users.ts';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('the throttle and the queue', () => {
+describe('the throttle and the queue', () => {
   let h: Harness;
   let gate: Gate;
 

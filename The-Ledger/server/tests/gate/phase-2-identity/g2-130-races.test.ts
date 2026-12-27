@@ -8,13 +8,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { holdRowLock, seededRuns, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { expectError, gateApp, sessionOf, start, type Gate } from '../../support/phase2/http.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
 import {
   ceoActor, challengesOf, holdThenCommit, liveSessions, LOCK_USER, newUser, rotatedAgo, seedChallenge, seedLinkToken,
 } from '../../support/phase2/seed.ts';
 import { FIXTURE_PASSWORD, signInAs, type SeededUser, type SignedIn } from '../../support/users.ts';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('races', () => {
+describe('races', () => {
   let h: Harness;
   let gate: Gate;
 

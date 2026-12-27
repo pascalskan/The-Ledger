@@ -5,7 +5,6 @@ import { TEST_APP_ORIGIN } from '../../support/keys.ts';
 import { waitForLockWaiters } from '../../support/phase1/race.ts';
 import { expectError, gateApp, sessionOf, start, type Gate } from '../../support/phase2/http.ts';
 import { identityWorker } from '../../support/phase2/identity-app.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
 import {
   authenticatorRow, ceoActor, entriesOf, eventsOfType, holdThenCommit, LOCK_USER, newUser, seedLinkToken, sessionsOf, writesNothing,
 } from '../../support/phase2/seed.ts';
@@ -13,7 +12,7 @@ import { addressHash, attemptRow, setAttemptRow } from '../../support/phase2/sta
 import { base32Decode } from '../../support/phase2/totp.ts';
 import { FIXTURE_PASSWORD, signInAs, type SeededUser } from '../../support/users.ts';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('two-factor set-up', () => {
+describe('two-factor set-up', () => {
   let h: Harness;
   let gate: Gate;
 

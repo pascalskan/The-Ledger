@@ -10,13 +10,12 @@ import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { lifecycle } from '../../support/phase1/tenant-script.ts';
 import { expectError, gateApp, refreshCookie, start, type Gate } from '../../support/phase2/http.ts';
 import { identityWorker } from '../../support/phase2/identity-app.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
 import { entriesOf, eventsOfType, liveSessions, newUser, sessionsOf } from '../../support/phase2/seed.ts';
 import { deliver } from '../../support/phase2/users-api.ts';
 import { apiEnv } from '../../support/test-env.ts';
 import { signInAs } from '../../support/users.ts';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('tenant events', () => {
+describe('tenant events', () => {
   let h: Harness;
   let gate: Gate;
   let worker: TestWorker;

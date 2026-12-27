@@ -7,7 +7,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, recordStatements, type Harness } from '../../support/harness.ts';
 import { marker } from '../../support/phase1/markers.ts';
 import { expectError, gateApp, start, type Gate } from '../../support/phase2/http.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
 import {
   challengesOf, entriesOf, eventsOfType, liveSessions, newUser, seedChallenge, seedLinkToken, seedRecoveryCodes, sessionsOf, writesNothing,
 } from '../../support/phase2/seed.ts';
@@ -15,7 +14,7 @@ import { attemptRow, setAttemptRow } from '../../support/phase2/state.ts';
 import { aCeo, again, expectUserShape, tokensOf, userRow, type Ceo } from '../../support/phase2/users-api.ts';
 import { signInAs, type SeededUser } from '../../support/users.ts';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('users', () => {
+describe('users', () => {
   let h: Harness;
   let gate: Gate;
 

@@ -2,14 +2,13 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { APP_CODE_WRONG, expectError, gateApp, refreshCookie, sessionOf, type Gate } from '../../support/phase2/http.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
 import {
   auditOf, authenticatorRow, ceoActor, entriesOf, newUser, seedChallenge, seedLinkToken, seedRecoveryCodes, sessionsOf, setFailures, writesNothing,
 } from '../../support/phase2/seed.ts';
 import { base32Decode, totpCode, totpStep } from '../../support/phase2/totp.ts';
 import { FIXTURE_PASSWORD, fixtureTotpSecret, signInAs, type SeededUser } from '../../support/users.ts';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('the second step', () => {
+describe('the second step', () => {
   let h: Harness;
   let gate: Gate;
 

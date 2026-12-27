@@ -9,7 +9,6 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import { TEST_TWO_FACTOR_KEYS } from '../../support/keys.ts';
 import { waitForLockWaiters } from '../../support/phase1/race.ts';
 import { expectError, gateApp, sessionOf, start, type Gate } from '../../support/phase2/http.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
 import {
   authenticatorRow, ceoActor, entriesOf, eventsOfType, holdThenCommit, liveSessions, LOCK_USER, newUser, seedLinkToken, seedRecoveryCodes, sessionsOf, writesNothing,
 } from '../../support/phase2/seed.ts';
@@ -17,7 +16,7 @@ import { base32Decode } from '../../support/phase2/totp.ts';
 import { apiEnv } from '../../support/test-env.ts';
 import { FIXTURE_PASSWORD, signInAs, type SeededUser } from '../../support/users.ts';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('replacing and resetting', () => {
+describe('replacing and resetting', () => {
   let h: Harness;
   let gate: Gate;
 

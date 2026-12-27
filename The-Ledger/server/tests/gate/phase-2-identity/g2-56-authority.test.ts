@@ -15,7 +15,6 @@ import { createHarness, recordStatements, type Harness } from '../../support/har
 import { platformToken } from '../../support/keys.ts';
 import { waitForLockWaiters } from '../../support/phase1/race.ts';
 import { expectError, gateApp, sessionOf, start, type Gate } from '../../support/phase2/http.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
 import {
   auditOf, holdThenCommit, liveSessions, LOCK_GUARD_AND_USER, newUser, seedLinkToken, seedRecoveryCodes, writesNothing,
 } from '../../support/phase2/seed.ts';
@@ -29,7 +28,7 @@ const WRONG = 'not the fixture password';
 const CONFIGURATION = '/api/v1/tenant/configuration';
 const NOT_SIGNED_IN = 'Authentication is required.';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('authority', () => {
+describe('authority', () => {
   let h: Harness;
   let gate: Gate;
 

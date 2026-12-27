@@ -11,7 +11,6 @@ import {
   BLOCKED_EMAIL_CODE, client, EMAIL_CODE_WRONG, expectError, gateApp, sessionOf, start, type Gate,
 } from '../../support/phase2/http.ts';
 import { identityApp, identityWorker } from '../../support/phase2/identity-app.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
 import {
   auditOf, ceoActor, challengesOf, copyChallengeBox, emailRecords, entriesOf, eventsOf, eventsOfType, holdThenCommit, liveSessions, LOCK_USER,
   newUser, seedChallenge, seedLinkToken, sessionsOf, setEmailRecords, writesNothing,
@@ -19,7 +18,7 @@ import {
 import { ageEmailCodeSend, attemptRow, setAttemptRow } from '../../support/phase2/state.ts';
 import { FIXTURE_PASSWORD, signInAs, type SeededUser } from '../../support/users.ts';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('e-mailed codes', () => {
+describe('e-mailed codes', () => {
   let h: Harness;
   let gate: Gate;
 

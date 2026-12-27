@@ -13,7 +13,6 @@ import { asRole } from '../../support/phase1/db-outcome.ts';
 import { seededRuns, waitForLockWaiters, holdRowLock } from '../../support/phase1/race.ts';
 import { expectError, gateApp, start, type Gate } from '../../support/phase2/http.ts';
 import { identityWorker } from '../../support/phase2/identity-app.ts';
-import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
 import {
   auditOf, authenticatorRow, entriesOf, eventsOf, eventsOfType, newUser, seedChallenge, seedLinkToken, seedRecoveryCodes,
   setFailures, writesNothing,
@@ -26,7 +25,7 @@ import { FIXTURE_PASSWORD, signInAs, type SeededUser } from '../../support/users
 const P = FIXTURE_PASSWORD;
 const NEW_PASSWORD = 'a password chosen after the return';
 
-describe.skipIf(!IDENTITY_ROUTES_MERGED)('reactivation', () => {
+describe('reactivation', () => {
   let h: Harness;
   let gate: Gate;
   let worker: TestWorker;
