@@ -347,8 +347,8 @@ describe('reactivation', () => {
     const list = <T>(items: T[]) => ({ items, truncated: false });
     const work = {
       profile: { type: 'worker', classification: 'Gate class', baseRate: RATE },
-      assignments: list([{ assignmentId: randomUUID(), jobId: randomUUID(), jobName: 'Gate job', overrideRate: RATE }]),
-      managedJobs: list([]),
+      assignments: list([{ assignmentId: randomUUID(), jobId: randomUUID(), jobName: 'Gate job', jobStatus: 'Gate finished', overrideRate: RATE }]),
+      managedJobs: list([{ jobId: randomUUID(), name: 'Gate managed job', status: 'Gate on hold' }]),
       managedSites: list([]),
       openShift: null,
     };

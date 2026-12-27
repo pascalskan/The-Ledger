@@ -8,7 +8,8 @@ import { expectError, gateApp, start, type Gate } from '../../support/phase2/htt
 import { identityWorker } from '../../support/phase2/identity-app.ts';
 import { authenticatorRow, holdThenCommit, LOCK_USER, newUser, seedLinkToken, sessionsOf } from '../../support/phase2/seed.ts';
 import { base32Decode } from '../../support/phase2/totp.ts';
-import { deliver, userRow } from '../../support/phase2/users-api.ts';
+import { addressHash, setAttemptRow } from '../../support/phase2/state.ts';
+import { deliver, tokensOf, userRow } from '../../support/phase2/users-api.ts';
 import { FIXTURE_PASSWORD, type SeededUser } from '../../support/users.ts';
 
 const NEW_PASSWORD = 'a password chosen by the link';
@@ -117,6 +118,32 @@ describe('link races', () => {
     expectError(await second, 'INVALID_LINK');
     expect((await authenticatorRow(h, user.userId))!.confirmed).toBe(false);
     expect(await sessionsOf(h, user.userId)).toEqual([]);
+  });
+
+  it('an invitation delivered while the first one sets the password is left live, and is INVALID_LINK', async () => {
+    const user = await newUser(h, 'worker', { status: 'invited' });
+    const first = await seedLinkToken(h, user, { purpose: 'invitation' });
+    expect((await gate.post('/password-reset', { email: user.email })).status).toBe(202);
+    await setAttemptRow(h, user.email, 'sign_in', { count: 1, windowStartedSecondsAgo: 10 });
+    // Set-password stops at this row with its link marked used and nothing committed. The delivery then reads
+    // `invited`, sends, and waits for the used link's row before it writes its own.
+    const lock = await holdRowLock(h, "SELECT 1 FROM identity.sign_in_attempts WHERE address_hash = $1 AND purpose = 'sign_in' FOR UPDATE", [addressHash(user.email)]);
+    let setting: ReturnType<typeof start>;
+    let delivering: Promise<unknown>;
+    try {
+      setting = start(setPassword(first));
+      await waitForLockWaiters(h, 1);
+      delivering = worker.worker.runOnce();
+      await waitForLockWaiters(h, 2);
+    } finally {
+      await lock.release();
+    }
+    expect((await setting).status).toBe(204);
+    await delivering;
+    expect((await tokensOf(h, user.userId)).map((t) => [t.purpose, t.used, t.superseded])).toEqual([['invitation', true, false], ['invitation', false, false]]);
+    const hash = (await userRow(h, user.userId)).password_hash;
+    expectError(await setPassword(gate.email.linkToken(user.email), 'a third long password'), 'INVALID_LINK');
+    expect((await userRow(h, user.userId)).password_hash).toBe(hash);
   });
 
   // 5.4: what was read before the lock is read again. The owner archives the account and nothing else: the route would
