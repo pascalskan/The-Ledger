@@ -1,13 +1,13 @@
 # PHASE 3 — OPERATIONAL MODULE
 
-Version: DRAFT v0.9.3 — archived people and current work (D-23; change log below)
+Version: DRAFT v0.9.4 — archived people and current work (D-23; change log below)
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-3-spec` (from `backend` @ 2e6a508)
 
 Every choice the sources do not settle is a question in §12, numbered `OQ3-nn`. The text describes the recommended answer. Where sources disagree, §2.3 lists the disagreement (`C3-nn`).
 
-**Depends on Phase 2**, v0.7.3, approved by the owner on December 26, 2026; workers' e-mail codes (D-22) come in its v0.8.x. Anything that rests on Phase 2 is marked `[OQ2-nn]` or `[Phase 2]`.
+**Depends on Phase 2**, v0.8.9, approved by the owner on December 26, 2026, and built (`server/modules/identity/`). Anything that rests on it is marked `[OQ2-nn]` or `[Phase 2]`.
 
 | Version | Change |
 |---|---|
@@ -17,6 +17,7 @@ Every choice the sources do not settle is a question in §12, numbered `OQ3-nn`.
 | 0.9.1 | Review round 1: a limit on hand entries (§4.6); the `429` as in Phase 4 §4.15; `managerUnavailable` includes `invited`; G3-131, 132, 134, 136 corrected, G3-137 |
 | 0.9.2 | Review round 2: the log line for a shift-limit refusal and what a used-up limit means (§4.6, OQ3-36); C3-17; the threat narrowed to shift records |
 | 0.9.3 | Review round 3: overdue jobs are in today's work (§4.12, OQ3-37 ruled); the `WARN` line per account; §1.5 on Phase 2 |
+| 0.9.4 | Checked against the built identity module (Phase 2 v0.8.9): the port's names (§4.9), live role changes (§4.12, G3-138), cancelled invitations, the wider race, G3-139, port registration and `Retry-After` |
 
 ---
 
@@ -85,7 +86,7 @@ Phase 4 needs 3.1 to 3.3. Only Phase 6a needs 3.4.
 | `ExecutionContext`, `runInTransaction`, `tenantScope` / `tenantWhere` / `tenantValues` | Every read and write |
 | `uow.audit`, `uow.events`, the type catalogue (one owning module per type) | §4, §7, §8 |
 | `definePort` / `bind`, `humanOnly` and `roles` on a port | §4.9 |
-| **Start-up refuses a port that is required with no provider, or provided with no requirer** (`registry/build-registries.ts`) | A port to or from Phase 4 cannot be registered in Phase 3 (§4.9, OQ3-30) |
+| **Start-up refuses a port that is required with no provider, or provided with no module requiring it or listing it in `optionalPorts`** (`registry/build-registries.ts`) | Phase 4's ports are not registered in Phase 3 (§4.9, OQ3-30) |
 | Pagination helper | Every list |
 
 The obligations of Phase 0 §4.10 that apply to every phase apply here; §9.14 maps each to a test.
@@ -98,7 +99,7 @@ The obligations of Phase 0 §4.10 that apply to every phase apply here; §9.14 m
 | `getTenantContext`; `tenant.*` is never read directly | Demo flag, default currency (OQ3-27) |
 | The platform's tenant-status check | Suspended and terminated companies are refused before any use case |
 
-**Phase 2 (identity)** — approved at v0.7.3; workers' e-mail codes (D-22) come in v0.8.x.
+**Phase 2 (identity)** — v0.8.9, approved and built; workers sign in with an e-mailed code (D-22, §4.15).
 
 | Input | Used for | If the owner answers otherwise |
 |---|---|---|
@@ -106,11 +107,11 @@ The obligations of Phase 0 §4.10 that apply to every phase apply here; §9.14 m
 | `getUserContext(uow, userId)`: id, role, status | Role and status of an assignee | — |
 | `getUserContexts(uow, userIds)`: role and status, at most 200 | The `archived` mark on people (§4.12) | — |
 | `platform.userAuthority.lockAndConfirm(uow, roles)` | Authority on every write (Phase 2 §4.9) | — |
-| While archived, a CEO **reactivates the same user id** (D-19; Phase 2 §4.14) | Profile, rates, assignments and managed jobs and sites resume. Only after the archive ends is there a new account and profile | Decided |
+| While archived, a CEO **reactivates the same user id** (D-19; Phase 2 §4.14) | Profile, rates, assignments and managed jobs and sites resume. Only after the archive ends is there a new account and profile. A cancelled invitation is never reactivated | Decided |
 | Name and e-mail are removed when the archive ends, or by the erase command (D-19); records stay under an anonymous label | This module copies no staff name or address into any table, event or audit value | Decided |
 | Display tags move to Phase 3 profiles (Phase 2 §1.2) | `profile_label` | — |
-| `getDisplayNames(uow, userIds)`: id and display name, any status, no address (v0.6.1) | Names in every list of people (§6) | — |
-| `listActiveUsers(uow, { roles, afterUserId, limit })`: `userId, role, displayName` of **`active`** users, in `userId` order; `limit` is capped at 200 and a shorter page is the last (b967140) | Q3-07, Q3-08 | — |
+| `getDisplayNames(uow, userIds)`: id and display name, any status, no address (§4.10) | Names in every list of people (§6) | — |
+| `listActiveUsers(uow, { roles, afterUserId, limit })`: `userId, role, displayName` of **`active`** users, in `userId` order; `limit` is capped at 200 and a shorter page is the last (§4.10) | Q3-07, Q3-08 | — |
 | Port `identity.archivedWork`, `requireArchivedWork` (Phase 2 §4.14) | Operational provides it (§4.9) | — |
 
 **What later phases get from this one.**
@@ -478,7 +479,7 @@ No other change exists; in particular `pending_closure → cancelled` is refused
 
 Any of the three that activates a `scheduled` job also writes `job_activated` and `JobActivated`.
 
-**Worker profile** (WORKER_CLASSIFICATION_DOMAIN). The CEO creates it, with classification and base rate, for an account with role `worker`. Creating the account (Phase 2) does not create the profile, so until the CEO does this the worker cannot be assigned. Only the CEO changes classification (`worker_classification_changed`, previous and new); it applies from then on (invariant 23). Creation writes `worker_created` with the classification. The profile has no lifecycle (OQ3-22); role change and deactivation are Identity's. A leaver's open shift is closed by the PM. **Nothing ends automatically**: what is not removed by hand (assignments, managed jobs and sites) resumes on reactivation, whatever the new role (D-19). A worker made a PM keeps the profile and assignments, and still shows in crews and conflicts; a PM made a worker is still named on jobs and sites until the CEO changes it, and `listManagedJobIds` does not look at the role.
+**Worker profile** (WORKER_CLASSIFICATION_DOMAIN). The CEO creates it, with classification and base rate, for an account with role `worker`. Creating the account (Phase 2) does not create the profile, so until the CEO does this the worker cannot be assigned. Only the CEO changes classification (`worker_classification_changed`, previous and new); it applies from then on (invariant 23). Creation writes `worker_created` with the classification. The profile has no lifecycle (OQ3-22); role change and deactivation are Identity's. A leaver's open shift is closed by the PM. **Nothing ends automatically**: what is not removed by hand (assignments, managed jobs and sites) resumes on reactivation, whatever the new role (D-19); a cancelled invitation has no reactivation (§4.5). A worker made a PM keeps the profile and assignments, and still shows in crews and conflicts; a PM made a worker is still named on jobs and sites until the CEO changes it, and `listManagedJobIds` does not look at the role.
 
 **Milestones and deliverables** (OQ3-25): CEO or PM adds, edits, changes status and removes, on a job that is not `closed` or `cancelled`. Audit `job_milestone_changed`*, `job_deliverable_changed`*. No event.
 
@@ -538,7 +539,7 @@ Worker shift commands do not use the job row above (§4.6).
 
 ### 4.5 Assignment, conflicts and the schedule
 
-**Assign:** job `draft`, `scheduled` or `active`; the worker has a profile, role `worker`, and is not deactivated (an `invited` account counts, a reactivated one included, although `listActiveUsers` does not offer it). A worker already assigned answers with that assignment and writes nothing, archived or not. An archived worker takes no new assignment (`422 NOT_ELIGIBLE`); their existing ones stay, count in conflicts like any other, and can be overridden. Audit `job_worker_assigned`, event `WorkerAssignedToJob`.
+**Assign:** job `draft`, `scheduled` or `active`; the worker has a profile, role `worker`, and is not deactivated (an `invited` account counts, a reactivated one included, although `listActiveUsers` does not offer it). An invitation never accepted can be cancelled: that frees the address and can never be reactivated (Phase 2 §4.14), so such an assignment will not resume, and a person removes it. A worker already assigned answers with that assignment and writes nothing, archived or not. An archived worker takes no new assignment (`422 NOT_ELIGIBLE`); their existing ones stay, count in conflicts like any other, and can be overridden. Audit `job_worker_assigned`, event `WorkerAssignedToJob`.
 
 **Remove:** any time the worker has no shift in progress on the job (SCHEDULING constraint 4), except the last worker of a `scheduled` job (OQ3-12). Audit `job_worker_removed`, event `WorkerRemovedFromJob`.
 
@@ -608,7 +609,7 @@ A deactivated worker cannot upload `[Phase 2]`; they need a hand entry. After re
 | A worker's own records (UC3-29, 31) | rows where they are both `worker_id` and `recorded_by` | 50 | 100 |
 | Hand entries (UC3-33), **every role, CEO included** | rows where they are `recorded_by` and not `worker_id` | 200 | 400 |
 
-Windows are rolling, by `start_received_at`. A limit applies only to a **new** `shift_id`, after all other checks, in a new statement after the locks; the acting user's row lock (`lockAndConfirm`, `NKU`) makes two requests of one account run in turn. A request is over if the rows in a window plus one exceed it: `429 SHIFT_LIMIT`, nothing written, with `Retry-After` in seconds, **until enough counted rows have left every exceeded window, at least 60**, and the same number in `details.retryAfterSeconds` (as Phase 4 §4.15). The phone keeps a refused record.
+Windows are rolling, by `start_received_at`. A limit applies only to a **new** `shift_id`, after all other checks, in a new statement after the locks; the acting user's row lock (`lockAndConfirm`, `NKU`) makes two requests of one account run in turn. A request is over if the rows in a window plus one exceed it: `429 SHIFT_LIMIT`, nothing written, with `Retry-After` in seconds, **until enough counted rows have left every exceeded window, at least 60**, and the same number in `details.retryAfterSeconds` (as Phase 4 §4.15). The module sets the header itself when it maps the refusal, as identity's `toHttpError` does: the platform sets it for `ServiceBusyError` only. The phone keeps a refused record.
 
 **A refusal writes no row.** The module logs one structured `WARN` line with the account id and the window (24 hours or 7 days), **at most one a minute for each account** in each process; refusals in between are not logged. The times last logged are held in memory, for at most 1,000 accounts, the oldest dropped first. Reviewers are warned earlier, before a limit is reached, by Phase 4 (§4.15). Phase 3 stores no warning.
 
@@ -663,7 +664,7 @@ Events are the roadmap's list and nothing else; their payloads are ids, statuses
 - **A blocked closure returns a result and commits.** It does not throw: that would roll back `job_closure_blocked`.
 - **A departure from Phase 0 §4.9**, whose example for this very case is a direct downward call to `transitionJobStatus`. The port adds the platform's people-and-CEO check and keeps the function off `index.ts` (accepted by the PM; wording recorded under D-06 in BACKEND_OPEN_DECISIONS). `registry/types.ts` describes a provided port as "defined elsewhere"; the start-up checks do not require that, but it is a use the platform has not had (OQ3-09).
 - **No other way to `closed`.** `index.ts` exports no function that sets it, there is no route, and no general `transitionJobStatus`. `exposeClosurePort` is off by default (G3-95). Phase 4's registry test pins that only `review_centre` requires `operational.jobClosure`. This narrows the public surface SERVICE_ARCHITECTURE lists (OQ3-09).
-- **Before Phase 4 exists** none of the three can be registered (§1.5). The use cases take the last two as arguments; Phase 3 passes "nothing pending", "no losses" (an empty list) and "no timesheet", which are true while no submission exists. Phase 4 replaces them with the ports, adds the registrations, and its gate proves no placeholder remains. Shifts ended before then have no timesheet and never get one: **part 3.3 must not be used for real work before Phase 4** (OQ3-30).
+- **Before Phase 4 exists** none of the three is registered. The platform has `optionalPorts` and `ports.find`, but no module yet requires the closure port or provides the other two, so this phase does not use them. The use cases take the last two as arguments; Phase 3 passes "nothing pending", "no losses" (an empty list) and "no timesheet", which are true while no submission exists. Phase 4 replaces them with the ports, adds the registrations, and its gate proves no placeholder remains. Shifts ended before then have no timesheet and never get one: **part 3.3 must not be used for real work before Phase 4** (OQ3-30).
 - **The module is built by a factory**, `createOperationalModule({ pendingSubmissions?, shiftEnded?, exposeClosurePort? })`, exported from `index.ts` beside `operationalModule`, which is the factory with no argument: placeholders, `identity.archivedWork` provided (from part 3.2), and the closure port not provided. Tests pass fakes (a failing one included) and bind the closure port to a test-owned requirer (as Identity's factory does, Phase 2 §9.1).
 - **`removedAt`** is when the assignment was removed, or `null`. With an override in force at `endedAt`, `rateSetBy` is whoever set the override; without one, whoever set the base rate.
 - **`overrideRemovedBy`** names who dropped an override, and is `null` otherwise. With no override in force on the shift's assignment at `endedAt`, take the latest override row (by `set_at`, then `seq`, set by `endedAt`) of this worker on this job, on this assignment or an earlier one (`assigned_at`):
@@ -677,13 +678,13 @@ Events are the roadmap's list and nothing else; their payloads are ids, statuses
 
 | Field | Content |
 |---|---|
-| `profile` | `worker` with classification and base rate, else `pm`, else `null`. A person with both profiles is reported as `worker`, which carries the rate |
-| `assignments` | Current assignments on jobs not `closed` or `cancelled`: `jobId`, title, status, override rate or `null` |
-| `managedJobs` | Jobs not `closed` or `cancelled` naming them as PM: `jobId`, title, status |
-| `managedSites` | Sites not `archived` naming them: `siteId`, name |
-| `openShift` | `shiftId`, start, or `null` |
+| `profile` | `{ type, classification, baseRate }` or `null`. `worker` if they have that profile (it carries the rate), else `pm` with both others `null` |
+| `assignments` | Current assignments on jobs not `closed` or `cancelled`: `{ assignmentId, jobId, jobName, jobStatus, overrideRate }`; `jobName` is the job's title |
+| `managedJobs` | Jobs not `closed` or `cancelled` naming them as PM: `{ jobId, name, status }` |
+| `managedSites` | Sites not `archived` naming them: `{ siteId, name }` |
+| `openShift` | `{ shiftId, startedAt }` or `null` |
 
-Each list holds at most 200 and has its own `truncated`. An unknown id answers `null`s and empty lists. The registry sets `createIdentityModule({ requireArchivedWork: true })`.
+Each list is a `PortList`: `{ items, truncated }`, at most 200. `jobStatus` and `status` are this module's status words, as text, so that the CEO sees a job that is completed and waiting to be closed. **Phase 2 is adding both fields**: its port type and `workAnswer`, which copies named fields only, must have them before M2b. An unknown id answers `null`s and empty lists. The registry sets `createIdentityModule({ requireArchivedWork: true })`.
 
 **Public functions** (`index.ts`), each for the unit's company. None returns a rate, writes, or applies a scope: the caller decides who may see the answer.
 
@@ -745,7 +746,7 @@ A path that knows only a shift or assignment id reads it without a lock to find 
 | Two workers' first starts on one `scheduled` job | Job `NKU`: the second waits, then finds the job `active` |
 | A crew starts on an `active` job | All take job `S`; none waits for another. Closure and cancellation still wait for them |
 | PM changed while the old PM acts | Job lock; scope is checked after it |
-| Account deactivated while being assigned | Not locked (a second user row would break Phase 2's order). The assignment may land on a deactivated account, which cannot sign in; the PM removes it, or it resumes on reactivation. Accepted |
+| Account archived, or its role changed, while a command names it: assignment; job or site PM (UC3-04, 07, 17, 24); profile (UC3-12) | Not locked (a second user row would break Phase 2's order), so the command may succeed. A job or site PM is found by `managerUnavailable` (§5.7). An assignment shows `archived`, or stays as after any role change (§4.12); a stray profile does no harm, since assigning checks the role. A person removes what is wrong; after a cancelled invitation nothing resumes. Accepted |
 
 **Statements per command (estimates, not measured):** a shift start about 11, plus one count for the record limit (a hand entry too); a first activation about 14; an assignment about 11, plus one audit entry per clash.
 
@@ -799,7 +800,7 @@ The two queries (Q3-13, Q3-15) add the overdue rows as one more `OR` under the s
 
 *My shifts* is history, not current work; a shift still open shows as `in_progress`.
 
-**Another role on reactivation.** Nothing moves. Worker made PM: the assignments stay and they show in crews, but worker routes refuse them, so a PM or the CEO closes an open shift and removes what is no longer wanted. PM made worker: jobs and sites still name them, management routes refuse them, and the CEO names another PM; callers of `listManagedJobIds` check the role.
+**Another role, by reactivation or a live role change** (UC2-12). Nothing moves and nothing changes by itself. Worker made PM: the assignments stay and show in crews, but worker routes answer `403`, so another PM of the job or the CEO ends an open shift or enters the hours, exactly as for an archived person, and removes what is no longer wanted. Made a worker again, they upload what is still queued under §4.6: an end for a shift closed meanwhile is `SHIFT_ALREADY_ENDED`. PM made worker: jobs and sites still name them, management routes refuse them, `managerUnavailable` lists them, and the CEO names another PM; callers of `listManagedJobIds` check the role.
 
 The reactivation prompt (§4.9) lists what is still connected, each job with its status: current assignments on jobs not `closed` or `cancelled` (`draft` ones are not yet visible to the worker), managed jobs and sites, and an open shift.
 
@@ -1168,7 +1169,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 
 **Seams.** The app registers the real tenant, identity and Operational modules. Fakes for `pendingSubmissions` and `shiftEnded`, and a test-owned module that requires `operational.jobClosure` (with `lockAndConfirm` first, as Phase 4 must), are built with `createOperationalModule` (§4.9). Files import a module's `index.ts` only (G1-24). **Markers:** rates such as `7391.17`, and marker strings in names, access notes, contacts and titles, so a leak can be searched for.
 
-**Identity** (Phase 2 §4.13, §9.1). The real module needs `TWO_FACTOR_KEYS` in the test environment, and a CEO or PM signs in in two steps: use the Phase 2 harness's `seedUser` and `signInAs`. **Every reactivation** also sends the CEO's `currentPassword` and a fresh `code` (Phase 2 §4.12); the test clock advances a step between two codes.
+**Identity** (Phase 2 §4.13, §9.1). The real module needs `TWO_FACTOR_KEYS` in the test environment, and every role signs in in two steps (a worker's second step is the e-mailed code, Phase 2 §4.15): use the harness's `seedUser` and `signInAs` (`server/tests/support/users.ts`). **Every role change and reactivation** also sends the CEO's `currentPassword` and a fresh `code` (Phase 2 §4.12); the test clock advances a step between two codes.
 
 **Users.** Companies A and B; in A a CEO, PMs P1 and P2, workers W1 and W2.
 
@@ -1352,7 +1353,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-125 | Archive and reactivate (with password and code) a worker with a profile, an override and assignments; then UC3-12 by the same CEO with another rate, and with another classification | Profile, rates, override and assignments are as before; `409 PROFILE_EXISTS`; S. T: the same rate and classification: `200`, nothing written |
 | G3-126 | Worker archived and reactivated as PM, later as worker again (password and code each time) | While PM: worker routes `403`; the rate is unchanged; own-pay refusals hold. Then the worker routes work with the same assignments |
 | G3-127 | A shift record made before the archive, sent after reactivation (with the CEO's password and code) and a new password | Stored under the same user id |
-| G3-128 | `GET /users/:userId/reactivation` (UC2-27) as CEO for an archived user, over 200 assignments, and with an open shift (part 3.3); for an unknown and B's user; as PM and worker; audit, events and logs searched for the rates | The fields of §4.9, `truncated`; `404`; `403`; no rate anywhere else |
+| G3-128 | `GET /users/:userId/reactivation` (UC2-27) as CEO for an archived user, over 200 assignments, and with an open shift (part 3.3); for an unknown and B's user; as PM and worker; audit, events and logs searched for the rates | The fields of §4.9 by name, `jobStatus` and `status` included, each list `{ items, truncated }`; `404`; `403`; no rate anywhere else |
 | G3-129 | A user inserted as the owner, archived and named `Former user`, with a past assignment and an open shift | Lists show the label; PM close and hand entry work |
 | G3-130 | Snapshot every `operational` table; archive a worker with an assignment and an open shift (part 3.3), a job's PM and a site's PM; run the outbox worker; reactivate all three (§9.1) | Rows identical at both points; no `operational` audit entry or event; no subscriber registered |
 | G3-131 | With job PM P1 archived (`active` jobs seeded as §11.3 says): CEO edits, redates, assigns, removes, sets an override, declares pending closure, reopens, cancels another job (shift close and hand entry from 3.3); P2 tries first, then after being named | All succeed for the CEO; P2 `404`, then succeeds. Before P2 is named, the CEO's `managerUnavailable` job and site lists hold P1's open jobs and site, no closed one and none of an active PM; afterwards the job is gone from it; a PM asking is `403`. With P1 reactivated but still `invited`, P1's jobs and site are still listed |
@@ -1362,6 +1363,8 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-135 | PM reactivated as worker | Jobs and sites still name them; management routes `403`; `listManagedJobIds` unchanged; CEO names another PM |
 | G3-136 | A worker's 51st new record in 24 hours and 101st in 7 days (earlier rows inserted as owner); a replay; ending an open shift; a PM's hand entry for that worker; two completed records at once at 49; notes of 2,001 characters; two refusals within a minute, the log read; both windows full (100 rows: 50 five days old, 50 one hour old); a window that frees in a few seconds | `429 SHIFT_LIMIT`, `Retry-After`, S; `200`; succeeds; succeeds; one of the two; `400`; `Retry-After` and `details.retryAfterSeconds` are equal and about 48 hours, the later window, not 23; `60`; one `WARN` line with the account id and window. The hand entry succeeds although the worker is over the limit. T: one record fewer |
 | G3-137 | A PM, and a CEO: the 201st hand entry in 24 hours and the 401st in 7 days (earlier rows inserted as owner), spread over several workers; a repeat; a PM close and ending an open shift at the limit; two entries for two workers at once at 199; another PM's entry | `429 SHIFT_LIMIT` as G3-136, S; `200`; succeed; one of the two; succeeds. T: one row fewer |
+| G3-138 | A worker with an assignment and an open shift is promoted to PM (UC2-12); they try to end it; the CEO closes it; demoted; they send the end queued before the promotion, and a completed record queued then for another time. A second person, a PM with a job and a site, is demoted | `403` on worker routes; the close succeeds; at each role change every `operational` row is unchanged; `409 SHIFT_ALREADY_ENDED`; the record is stored; `managerUnavailable` lists the demoted PM's job and site |
+| G3-139 | End to end: a worker is archived with a shift open; the job's PM closes it; another worker finishes; pending closure; closed through the port; the CEO reads the shifts; the worker is reactivated and their phone sends its own end | History shows the shift and the person, `archived` true before the return; `409 SHIFT_ALREADY_ENDED`, S; the job is in neither calendar query and its worker detail is `404` |
 
 ### 9.13 Mutations that must turn a test red
 
@@ -1423,7 +1426,7 @@ Each row lands with the first part that can run it. A row marked "grows" is exte
 |---|---|---|
 | 3.1 | 01–07, 09, 12, 14, 19, 22, 26, 28, 31, 33, 61–71, 82, 92, 93, 96, 101–103, 106, 107, 109, 111, 121 | 01–07, 09, 12, 19, 22, 31, 61–71, 82, 92, 96, 101–103, 109, 111 |
 | 3.2 | 08, 10, 11, 13, 15–18, 20, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 97–99, 104, 110, 113–119, 122, 125, 126, 128, 130–135 | 08, 10, 11, 13, 16, 18, 30, 115, 128, 130, 131, 133 |
-| 3.3 | 25, 29, 34–36, 43–45, 52–60, 73, 74, 77, 78, 80, 81, 83–88, 100, 105, 108, 112, 120, 124, 127, 129, 136, 137 | — |
+| 3.3 | 25, 29, 34–36, 43–45, 52–60, 73, 74, 77, 78, 80, 81, 83–88, 100, 105, 108, 112, 120, 124, 127, 129, 136–139 | — |
 | 3.4 | 94 | the final lists of 01, 10, 16, 66, 70 |
 
 ---
@@ -1473,7 +1476,7 @@ The four module jobs run one after another: they share one folder and one migrat
 
 | Test | Pins | Who changes it, when |
 |---|---|---|
-| `server/tests/gate/phase-1-tenant/g1-01-10-schema.test.ts`, G1-03 | The list of migrations after Phase 0 | Phase 2's H1 narrows it to "the five Phase 1 migrations come first, in order; later ones may follow" (b967140). Nothing for Phase 3 |
+| `server/tests/gate/phase-1-tenant/g1-01-10-schema.test.ts`, G1-03 | The list of migrations after Phase 0 | Phase 2's H1 narrows it to "the five Phase 1 migrations come first, in order; later ones may follow". Nothing for Phase 3 |
 | `server/modules/tenant/registration.db.test.ts` | The registry is exactly `[tenantModule]` | Phase 2 T1 relaxes it |
 | `server/platform/db/migrate.db.test.ts` | Every schema is declared in `drizzle.config.ts` | P, before M1's first migration |
 | G1-76 (`g1-11-12-76-foreign-keys.test.ts`) | A single-column `company_id` key to `tenant.companies`, `ON DELETE RESTRICT`, on every table | Each migration adds it by custom SQL in the same commit as the table. A composite key does not satisfy it. The keys to `identity.users` are custom SQL too |
@@ -1553,8 +1556,8 @@ Rows that list "every column", "every route" or "every type" grow with each gate
 | OQ3-26 | Discarding an unused draft (D-05) | Not built. Cancel it; no role gets `DELETE` | A `discarded_at` mark |
 | OQ3-27 | Rate currency: TIMESHEET says GBP; a company has its own default currency (Phase 1) | Store the currency, locked to `GBP` in v1 | Use the company's currency |
 | OQ3-28 | Which jobs block archiving a site? (C3-10) | `draft`, `scheduled`, `active`, `pending_closure`. Cancelled is finished | Cancelled also blocks (no site with one could ever be archived) |
-| OQ3-29 | Names from Identity | **Ruled:** Phase 2 v0.6.1 has `getDisplayNames`, and `listActiveUsers` for the two pickers (b967140). The first name is a Phase 6a obligation (§1.5) | — |
-| OQ3-30 | Ports to Phase 4 cannot be registered before it (§1.5) | §4.9: Phase 3 defines the contracts and passes placeholders that are true while no submission exists; Phase 4 wires the ports and its gate proves no placeholder remains | A provider in a stand-in Review Centre module |
+| OQ3-29 | Names from Identity | **Ruled:** Phase 2 §4.10 has `getDisplayNames`, and `listActiveUsers` for the two pickers. The first name is a Phase 6a obligation (§1.5) | — |
+| OQ3-30 | Ports to Phase 4 have no other side before it (§4.9) | §4.9: Phase 3 defines the contracts and passes placeholders that are true while no submission exists; Phase 4 wires the ports and its gate proves no placeholder remains | A provider in a stand-in Review Centre module |
 | OQ3-31 | One phase or parts | One phase, four parts (§1.4) | Split the roadmap phase |
 | OQ3-33 | Base-rate and classification audit types have no job, so `jobRequired: false`, which departs from Phase 0 §4.10 | Accept: nothing financial happens to any job | Narrow Phase 0's wording to financial events |
 | OQ3-36 | What limits a worker account in this phase? (D-22) | A worker: 50 new shift records in 24 hours, 100 in 7 days. Hand entries, by whoever types them: 200 and 400 (§4.6). Honest use fits; a refused record stays on the phone. **If a thief has used up a real worker's limit,** that worker cannot clock in through the app until the window passes (up to a day, or up to a week if the 7-day limit is used up). Their manager enters the hours by hand meanwhile: the worker's limit does not block that. A closed or cancelled job still refuses it | Leave it to Phase 4, which sees them only as timesheets it must not refuse |
