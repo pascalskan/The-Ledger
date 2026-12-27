@@ -194,15 +194,19 @@ const snapshot = async (id: string) => ({
   events: eventsOf(id).length,
 });
 
-/** Every statement sent while `work` runs, apart from those that open and close a unit. */
-async function textsDuring(work: () => Promise<unknown>): Promise<{ sent: string[]; error: unknown }> {
+/**
+ * The statements sent while `work` runs: `sent` leaves out those that open and close a unit, `all`
+ * does not, so that an empty `sent` comes with proof that the spy saw the unit at all.
+ */
+async function textsDuring(work: () => Promise<unknown>): Promise<{ all: string[]; sent: string[]; error: unknown }> {
   let error: unknown;
   const statements = await statementsDuring(pools.owner, () =>
     work().catch((caught: unknown) => {
       error = caught;
     }),
   );
-  return { sent: statements.map(({ text }) => text).filter((text) => !/^(BEGIN|COMMIT|ROLLBACK)/i.test(text)), error };
+  const all = statements.map(({ text }) => text);
+  return { all, sent: all.filter((text) => !/^(BEGIN|COMMIT|ROLLBACK)/i.test(text)), error };
 }
 
 /** A promise the test resolves itself. */
@@ -359,10 +363,11 @@ describe("G1-46: the text rule and a request that changes nothing", () => {
     const id = await company();
     const before = await snapshot(id);
     let result: unknown;
-    const { sent, error } = await textsDuring(async () => (result = await patch(id, input)));
+    const { all, sent, error } = await textsDuring(async () => (result = await patch(id, input)));
     expect(error).toBeUndefined();
     expect(result).toMatchObject({ changed: false, configuration: { legalName: "Acme", address: null } });
     expect(sent.filter((text) => /^(update|insert)/i.test(text))).toEqual([]);
+    expect(all.at(-1)).toMatch(/^COMMIT/);
     expect(await snapshot(id)).toEqual(before);
   });
 
@@ -407,9 +412,10 @@ describe("G1-47: no accepted input fails a CHECK", () => {
 
   it.each([{}, { legalName: null as unknown as string }])("refuses %j with no SQL", async (input) => {
     const id = await company();
-    const { sent, error } = await textsDuring(() => patch(id, input));
+    const { all, sent, error } = await textsDuring(() => patch(id, input));
     expect(error).toBeInstanceOf(InvalidValueError);
     expect(sent).toEqual([]);
+    expect(all.at(-1)).toMatch(/^ROLLBACK/);
   });
 });
 
@@ -640,11 +646,12 @@ describe("one company never sees or changes another (INV-8)", () => {
       (uow: UnitOfWork): Promise<unknown> => change(uow, { contactEmail: "bad" }),
       (uow: UnitOfWork): Promise<unknown> => getConfiguration(uow),
     ]) {
-      const { sent, error } = await textsDuring(() =>
+      const { all, sent, error } = await textsDuring(() =>
         runner.run("tenant", contextOf(id, actor), work),
       );
       expect(error).toBeInstanceOf(NotAuthorisedError);
       expect(sent).toEqual([]);
+      expect(all.at(-1)).toMatch(/^ROLLBACK/);
     }
   });
 });

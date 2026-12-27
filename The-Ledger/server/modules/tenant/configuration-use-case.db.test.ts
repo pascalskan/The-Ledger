@@ -90,6 +90,8 @@ const snapshot = (id: string) =>
  */
 async function writesDuring(work: () => Promise<unknown>): Promise<string[]> {
   const sent = await statementsDuring(pools.owner, work);
+  // So that no write can mean "none was sent" only when the spy saw the unit at all.
+  expect(sent.at(-1)?.text).toMatch(/^(COMMIT|ROLLBACK)/);
   return sent.map(({ text }) => text).filter((text) => /\b(insert\s+into|update\s+"|delete\s+from)/i.test(text));
 }
 

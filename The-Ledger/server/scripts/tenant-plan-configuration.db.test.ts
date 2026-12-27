@@ -135,15 +135,19 @@ const snapshot = async (id: string) => ({
   events: (await owner("SELECT 1 FROM intelligence.event_outbox WHERE company_id = $1", [id])).length,
 });
 
-/** Every statement sent while `work` runs, apart from those that open and close a unit. */
-async function textsDuring(work: () => Promise<unknown>): Promise<{ sent: string[]; error: unknown }> {
+/**
+ * The statements sent while `work` runs: `sent` leaves out those that open and close a unit, `all`
+ * does not, so that an empty `sent` comes with proof that the spy saw the unit at all.
+ */
+async function textsDuring(work: () => Promise<unknown>): Promise<{ all: string[]; sent: string[]; error: unknown }> {
   let error: unknown;
   const statements = await statementsDuring(pools.owner, () =>
     work().catch((caught: unknown) => {
       error = caught;
     }),
   );
-  return { sent: statements.map(({ text }) => text).filter((text) => !/^(BEGIN|COMMIT|ROLLBACK)/i.test(text)), error };
+  const all = statements.map(({ text }) => text);
+  return { all, sent: all.filter((text) => !/^(BEGIN|COMMIT|ROLLBACK)/i.test(text)), error };
 }
 
 /** A promise the test resolves itself. */
@@ -302,13 +306,14 @@ describe("G1-52: changing the plan", () => {
     const id = await company();
     const planCode = await newPlan();
     logged.length = 0;
-    const { sent, error } = await textsDuring(() =>
+    const { all, sent, error } = await textsDuring(() =>
       ceoUnit(id, (uow) =>
         admin.changeTenantPlan(uow, { planCode, reason: "x", operator: operator("change-plan") }),
       ),
     );
     expect(error).toBeInstanceOf(NotAuthorisedError);
     expect(sent).toEqual([]);
+    expect(all.at(-1)).toMatch(/^ROLLBACK/);
     expect(logged.map((line) => JSON.parse(line) as object)).toEqual([
       expect.objectContaining({ level: "WARN", component: "user", command: "change-plan", companyId: id }),
     ]);
