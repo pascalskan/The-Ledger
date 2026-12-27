@@ -1,4 +1,4 @@
-import { bind, tenantStatusPort, type ModuleRegistration, type UnitOfWork } from "../../platform";
+import { bind, tenantStatusPort, userAuthorityPort, type ModuleRegistration, type UnitOfWork } from "../../platform";
 import { createTenantRouter } from "./api/router";
 import * as configuration from "./application/configuration-service";
 import { createTenantStatus } from "./application/ports/tenant-status.impl";
@@ -9,11 +9,7 @@ import { tenantRepository } from "./infrastructure/tenant-repository";
 
 // The tenant module's public surface (Phase 1 spec §4.5). `admin.ts` is deliberately not part of it.
 
-export type {
-  ConfigurationView,
-  UpdateConfigurationInput,
-  UpdateConfigurationResult,
-} from "./application/configuration-service";
+export type { ConfigurationView } from "./application/configuration-service";
 export type { PlanInfo, TenantInfo };
 
 const dependencies = { repository: tenantRepository };
@@ -23,9 +19,7 @@ export const getTenantContext = (uow: UnitOfWork): Promise<TenantInfo> => querie
 export const getPlan = (uow: UnitOfWork): Promise<PlanInfo> => queries.getPlan(dependencies, uow);
 export const assertTenantActive = (uow: UnitOfWork): Promise<void> => queries.assertTenantActive(dependencies, uow);
 
-/** For the CEO of the unit's own company. */
-export const updateTenantConfiguration = (uow: UnitOfWork, input: configuration.UpdateConfigurationInput) =>
-  configuration.updateTenantConfiguration(dependencies, uow, input);
+/** For the CEO of the unit's own company. Changing it is the `/tenant` router's alone. */
 export const getTenantConfiguration = (uow: UnitOfWork) => configuration.getTenantConfiguration(dependencies, uow);
 
 const registrations = (types: Readonly<Record<string, string>>) =>
@@ -34,10 +28,17 @@ const registrations = (types: Readonly<Record<string, string>>) =>
 export const tenantModule: ModuleRegistration = {
   name: "tenant",
   apiRouters: {
-    "/tenant": (deps) =>
-      createTenantRouter(deps, { get: getTenantConfiguration, update: updateTenantConfiguration }),
+    "/tenant": (deps) => {
+      const userAuthority = deps.ports.get(userAuthorityPort);
+      return createTenantRouter(deps, {
+        get: getTenantConfiguration,
+        update: (uow, input) =>
+          configuration.updateTenantConfiguration({ ...dependencies, userAuthority }, uow, input),
+      });
+    },
   },
   auditEntryTypes: registrations(AUDIT_TYPES),
   producesEvents: registrations(EVENT_TYPES),
+  requiresPorts: [userAuthorityPort],
   providesPorts: [bind(tenantStatusPort, () => createTenantStatus(tenantRepository))],
 };

@@ -10,18 +10,12 @@ import {
   SamePlanError,
   TenantNotActiveError,
 } from "../modules/tenant/admin";
-import {
-  getTenantConfiguration,
-  tenantModule,
-  updateTenantConfiguration,
-  type UpdateConfigurationInput,
-} from "../modules/tenant/index";
+import { tenantModule } from "../modules/tenant/index";
 import { openScriptRuntime, type ScriptRuntime } from "../platform/system/index";
 import {
   createExecutionContext,
   createLogger,
   createTestPools,
-  createUnitOfWorkRunner,
   readTestDatabaseInputs,
   toCompanyId,
   type Actor,
@@ -30,7 +24,8 @@ import {
 } from "../platform/testing/index";
 import { statementsDuring } from "./tenant-statement-spy";
 
-// UC-05 to UC-07 (Phase 1 spec §9.7 to §9.9: G1-20, G1-33, G1-41, G1-46 to G1-52) as ledger_app.
+// UC-05 (Phase 1 spec §9.9: G1-49 and G1-52) as ledger_app; UC-06 and UC-07 are in the module's
+// configuration-update.db.test.ts.
 // The administrator's contexts come from the real script runtime; a CEO's is built directly.
 
 let pools: TestPools;
@@ -85,9 +80,6 @@ const ceoOf = (id: string): Actor => ({ kind: "user", role: "ceo", userId: userO
 const ceoUnit = <T>(id: string, work: (uow: UnitOfWork) => Promise<T>) =>
   runtime.runInTransactionAs("tenant", contextOf(id, ceoOf(id)), work);
 
-const patch = (id: string, input: UpdateConfigurationInput) =>
-  ceoUnit(id, (uow) => updateTenantConfiguration(uow, input));
-const read = (id: string) => ceoUnit(id, (uow) => getTenantConfiguration(uow));
 const suspend = (id: string) =>
   adminUnit(id, (uow) => admin.suspendTenant(uow, { reason: "late", operator: operator("suspend") }));
 const terminate = (id: string) =>
@@ -143,15 +135,19 @@ const snapshot = async (id: string) => ({
   events: (await owner("SELECT 1 FROM intelligence.event_outbox WHERE company_id = $1", [id])).length,
 });
 
-/** Every statement sent while `work` runs, apart from those that open and close a unit. */
-async function textsDuring(work: () => Promise<unknown>): Promise<{ sent: string[]; error: unknown }> {
+/**
+ * The statements sent while `work` runs: `sent` leaves out those that open and close a unit, `all`
+ * does not, so that an empty `sent` comes with proof that the spy saw the unit at all.
+ */
+async function textsDuring(work: () => Promise<unknown>): Promise<{ all: string[]; sent: string[]; error: unknown }> {
   let error: unknown;
   const statements = await statementsDuring(pools.owner, () =>
     work().catch((caught: unknown) => {
       error = caught;
     }),
   );
-  return { sent: statements.map(({ text }) => text).filter((text) => !/^(BEGIN|COMMIT|ROLLBACK)/i.test(text)), error };
+  const all = statements.map(({ text }) => text);
+  return { all, sent: all.filter((text) => !/^(BEGIN|COMMIT|ROLLBACK)/i.test(text)), error };
 }
 
 /** A promise the test resolves itself. */
@@ -175,17 +171,6 @@ async function lockWaiters(count: number): Promise<void> {
   throw new Error(`fewer than ${count} backends are waiting for a lock`);
 }
 
-/** A small seeded generator (mulberry32), so a failing order can be replayed. */
-function random(seed: number): () => number {
-  let state = seed;
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 const INSERTS = {
   audit: {
     table: "audit.audit_entries",
@@ -200,19 +185,6 @@ const INSERTS = {
     statement: /insert into intelligence\./i,
   },
 } as const;
-
-/** Holds one of the company's rows on the owner's connection while `work` runs. */
-async function withRowHeld<T>(table: "companies" | "configurations", id: string, work: () => Promise<T>): Promise<T> {
-  return pools.owner.withClient(async (holder) => {
-    await holder.query("BEGIN");
-    try {
-      await holder.query(`SELECT 1 FROM tenant.${table} WHERE company_id = $1 FOR NO KEY UPDATE`, [id]);
-      return await work();
-    } finally {
-      await holder.query("ROLLBACK");
-    }
-  });
-}
 
 /**
  * Runs `first` and, while its unit is still uncommitted, starts `second`, which must be waiting
@@ -240,198 +212,18 @@ async function whileUncommitted(
   return other;
 }
 
-const ALL_FIELDS = {
-  A: {
-    legalName: "Alpha Works Ltd",
-    address: "1 Alpha Road",
-    contactEmail: "office@alpha.example",
-    contactPhone: "0100 111111",
-    website: "https://alpha.example",
-  },
-  B: {
-    legalName: "Bravo Build plc",
-    address: "2 Bravo Street",
-    contactEmail: "hello@bravo.example",
-    contactPhone: "0200 222222",
-    website: "https://bravo.example",
-  },
-};
-
-describe("G1-41: a CEO updates the configuration", () => {
-  it("writes, audits and announces only what changed", async () => {
-    const id = await company();
-    const before = await row("configurations", id);
-    const result = await patch(id, { address: " 2 Low Rd ", website: "https://ZQX-leak-7.example", legalName: "Acme" });
-    expect(result.changed).toBe(true);
-    expect(result.configuration).toMatchObject({
-      companyId: id,
-      legalName: "Acme",
-      address: "2 Low Rd",
-      website: "https://ZQX-leak-7.example",
-      defaultCurrency: "GBP",
-      isDemo: false,
-    });
-    const after = await row("configurations", id);
-    expect(after.updated_by).toBe(userOf(id));
-    expect(Date.parse(after.updated_at as string)).toBeGreaterThan(Date.parse(before.updated_at as string));
-
-    const [audit, ...more] = await auditRows(id, "tenant_configuration_updated");
-    expect(more).toEqual([]);
-    expect(audit).toMatchObject({
-      actor_id: userOf(id),
-      actor_role: "ceo",
-      source_object_type: "TenantConfiguration",
-      source_object_id: id,
-      causation_event_id: null,
-    });
-    expect(audit.previous_value).toStrictEqual({ address: null, website: null });
-    expect(audit.new_value).toStrictEqual({ address: "2 Low Rd", website: "https://ZQX-leak-7.example" });
-    expect(audit.metadata).toStrictEqual({ changedFields: ["address", "website"] });
-
-    const [event, ...others] = await eventRows(id, "TenantConfigurationUpdated");
-    expect(others).toEqual([]);
-    expect(event).toMatchObject({ actor_id: userOf(id), source_object_type: "TenantConfiguration", source_object_id: id });
-    expect(event.payload).toStrictEqual({ companyId: id, changedFields: ["address", "website"] });
-    expect(JSON.stringify(event)).not.toContain("ZQX-leak-7");
-  });
-});
-
-describe("G1-46: the text rule and a request that changes nothing", () => {
-  it.each([
-    ["the stored value, padded", { legalName: "  Acme " }],
-    ["null where nothing is stored", { address: null }],
-  ])("writes nothing for %s", async (_case, input) => {
-    const id = await company();
-    const before = await snapshot(id);
-    let result: unknown;
-    const { sent, error } = await textsDuring(async () => (result = await patch(id, input)));
-    expect(error).toBeUndefined();
-    expect(result).toMatchObject({ changed: false, configuration: { legalName: "Acme", address: null } });
-    expect(sent.filter((text) => /^(update|insert)/i.test(text))).toEqual([]);
-    expect(await snapshot(id)).toEqual(before);
-  });
-
-  it("stores a padded change trimmed, and clears with null", async () => {
-    const id = await company();
-    await patch(id, { address: "  1 High St  " });
-    expect((await row("configurations", id)).address).toBe("1 High St");
-    await patch(id, { address: null });
-    expect((await row("configurations", id)).address).toBeNull();
-    const audit = (await auditRows(id, "tenant_configuration_updated")).at(-1)!;
-    expect(audit.previous_value).toStrictEqual({ address: "1 High St" });
-    expect(audit.new_value).toStrictEqual({ address: null });
-  });
-});
-
-describe("G1-47: no accepted input fails a CHECK", () => {
-  const astral = "\u{1F600}";
-  const edges = [
-    " x ", "\tx\t", "\u00a0x\u00a0", "\nx\n", "a\nb", "a\tb", "", "   ", "x",
-    ...["\u0001", "\u001f", "\u007f", "\u0085", "\u009f", "\u2028", "\u2029"].flatMap((c) => [`a${c}b`, `${c}ab`, `ab${c}`]),
-  ];
-  const lengths = (max: number) => ["a".repeat(max), "a".repeat(max + 1), astral.repeat(max), astral.repeat(max + 1)];
-  const CASES: Record<keyof UpdateConfigurationInput, string[]> = {
-    legalName: [...edges, ...lengths(200)],
-    address: [...edges, ...lengths(500)],
-    contactEmail: [...edges, "a@b.co", "a@b", "a@b.c", " a@b.co ", `${"a".repeat(249)}@b.co`, `${"a".repeat(250)}@b.co`],
-    contactPhone: [...edges, "+44 (0) 1.2/3-4", "1".repeat(40), "1".repeat(41), "07x"],
-    website: [...edges, "http://x", "https://a b", "ftp://x", `https://${"a".repeat(292)}`, `https://${"a".repeat(293)}`],
-  };
-
-  it.each(Object.entries(CASES))("%s is stored trimmed or refused as a value", async (field, inputs) => {
-    const id = await company();
-    for (const input of inputs) {
-      try {
-        await patch(id, { [field]: input });
-      } catch (error) {
-        expect(error, JSON.stringify(input)).toBeInstanceOf(InvalidValueError);
-        continue;
-      }
-      const stored = await read(id);
-      expect(stored[field as keyof UpdateConfigurationInput], JSON.stringify(input)).toBe(input.trim());
-    }
-  }, 30_000);
-
-  it.each([{}, { legalName: null as unknown as string }])("refuses %j with no SQL", async (input) => {
-    const id = await company();
-    const { sent, error } = await textsDuring(() => patch(id, input));
-    expect(error).toBeInstanceOf(InvalidValueError);
-    expect(sent).toEqual([]);
-  });
-});
-
-describe("G1-48: two updates at once", () => {
-  const RUNS = 20;
-  it.each(["different fields", "the same field"])("%s", async (which) => {
-    const seed = Math.floor(Math.random() * 2 ** 31);
-    const next = random(seed);
-    const id = await company();
-    for (let round = 0; round < RUNS; round++) {
-      const context = `seed ${seed}, round ${round}`;
-      const stored = await read(id);
-      const changes: UpdateConfigurationInput[] =
-        which === "the same field"
-          ? [{ address: `first ${round}` }, { address: `second ${round}` }]
-          : [{ address: `address ${round}` }, { contactPhone: `${round} 1` }];
-      if (next() < 0.5) changes.reverse();
-      const before = (await auditRows(id, "tenant_configuration_updated")).length;
-      let both!: Promise<unknown>;
-      await withRowHeld("configurations", id, async () => {
-        const one = patch(id, changes[0]);
-        await lockWaiters(1);
-        const two = patch(id, changes[1]);
-        await lockWaiters(2);
-        both = Promise.all([one, two]);
-      });
-      await both;
-
-      const [first, second] = (await auditRows(id, "tenant_configuration_updated")).slice(before) as {
-        previous_value: Record<string, unknown>;
-        new_value: Record<string, unknown>;
-      }[];
-      const [field] = Object.keys(first.new_value) as ("address" | "contactPhone")[];
-      expect(first.previous_value[field], context).toBe(stored[field]);
-      if (which === "the same field") {
-        expect(second.previous_value, context).toEqual(first.new_value);
-      } else {
-        const [other] = Object.keys(second.new_value) as ("address" | "contactPhone")[];
-        expect(other, context).not.toBe(field);
-        expect(second.previous_value[other], context).toBe(stored[other]);
-      }
-      expect(await read(id), context).toMatchObject({ ...first.new_value, ...second.new_value });
-    }
-  }, 60_000);
-
-  it("gives up on a held row after its lock timeout, writing nothing", async () => {
-    const id = await company();
-    const before = await snapshot(id);
-    const runner = createUnitOfWorkRunner({ pool: pools.app });
-    await withRowHeld("configurations", id, async () => {
-      const work = runner.run("tenant", contextOf(id, ceoOf(id)), (uow) => updateTenantConfiguration(uow, { address: "x" }), {
-        lockTimeoutMs: 300,
-      });
-      await expect(work).rejects.toMatchObject({ code: "55P03" });
-    });
-    expect(await snapshot(id)).toEqual(before);
-  });
-});
-
 describe("G1-49 and G1-52: the change, its audit entry and its event are inseparable", () => {
-  it.each(
-    (["configuration", "plan"] as const).flatMap((change) =>
-      (["audit", "event"] as const).map((write) => [change, write] as const),
-    ),
-  )("a %s change leaves nothing when the %s insert fails", async (change, write) => {
+  it.each(["audit", "event"] as const)("a plan change leaves nothing when the %s insert fails", async (write) => {
     const { table, columns, statement } = INSERTS[write];
     const id = await company();
     const planCode = await newPlan();
-    const work = () => (change === "plan" ? changePlan(id, planCode) : patch(id, { address: "new" }));
+    const work = () => changePlan(id, planCode);
     const before = await snapshot(id);
     await owner(`REVOKE INSERT ON ${table} FROM ledger_runtime`);
     try {
       const { sent, error } = await textsDuring(work);
       expect(error).toMatchObject({ code: "42501" });
-      const saved = change === "plan" ? /^update "tenant"\."subscriptions"/i : /^update "tenant"\."configurations"/i;
+      const saved = /^update "tenant"\."subscriptions"/i;
       expect(sent.some((text) => saved.test(text))).toBe(true);
       expect(sent.at(-1)).toMatch(statement);
     } finally {
@@ -440,185 +232,6 @@ describe("G1-49 and G1-52: the change, its audit entry and its event are insepar
     expect(await snapshot(id)).toEqual(before);
     await work();
     expect((await snapshot(id)).audit).toBe(before.audit + 1);
-  });
-});
-
-describe("G1-50 and G1-20: nothing for a company that is not active", () => {
-  it.each(["suspended", "terminated"] as const)("refuses to read or write a %s company's configuration", async (status) => {
-    const id = await company();
-    await (status === "suspended" ? suspend(id) : terminate(id));
-    const before = await snapshot(id);
-    for (const work of [() => patch(id, { address: "x" }), () => read(id), () => patch(id, { legalName: "Acme" })]) {
-      await expect(work()).rejects.toEqual(expect.objectContaining({ name: "TenantNotActiveError", status }));
-    }
-    expect(await snapshot(id)).toEqual(before);
-  });
-});
-
-describe("G1-51: the currency is fixed", () => {
-  it("is refused to the application and to the owner", async () => {
-    const id = await company();
-    const update = "UPDATE tenant.configurations SET default_currency = 'USD' WHERE company_id = $1";
-    await expect(owner(update, [id])).rejects.toMatchObject({ code: "42501" });
-    await expect(pools.app.withClient((client) => client.query(update, [id]))).rejects.toMatchObject({ code: "42501" });
-    await patch(id, { address: "x", ...{ defaultCurrency: "USD", isDemo: true } });
-    expect(await read(id)).toMatchObject({ defaultCurrency: "GBP", isDemo: false });
-  });
-});
-
-describe("G1-33: no configuration write commits after a committed suspension", () => {
-  it("makes an update wait for an uncommitted suspension, then refuses it", async () => {
-    const id = await company();
-    const before = await row("configurations", id);
-    const update = await whileUncommitted(
-      (finish) =>
-        adminUnit(id, async (uow) => {
-          await admin.suspendTenant(uow, { reason: "late", operator: operator("suspend") });
-          await finish();
-        }),
-      () => patch(id, { address: "too late" }),
-    );
-    expect(update).toMatchObject({ status: "rejected", reason: expect.any(TenantNotActiveError) });
-    expect(await row("configurations", id)).toEqual(before);
-    expect(await auditRows(id, "tenant_configuration_updated")).toEqual([]);
-  });
-
-  it("makes a suspension wait for an uncommitted update", async () => {
-    const id = await company();
-    const suspension = await whileUncommitted(
-      (finish) =>
-        ceoUnit(id, async (uow) => {
-          await updateTenantConfiguration(uow, { address: "in time" });
-          await finish();
-        }),
-      () => suspend(id),
-    );
-    expect(suspension.status).toBe("fulfilled");
-    expect((await auditRows(id)).slice(-2).map((entry) => entry.entry_type)).toEqual([
-      "tenant_configuration_updated",
-      "tenant_suspended",
-    ]);
-  });
-
-  /** Both queue behind what `hold` keeps locked, in the order given. */
-  async function race(
-    id: string,
-    hold: (work: () => Promise<void>) => Promise<void>,
-    order: ("patch" | "suspend")[],
-  ) {
-    const results: Promise<PromiseSettledResult<unknown>>[] = [];
-    await hold(async () => {
-      for (const [index, name] of order.entries()) {
-        const work = name === "patch" ? patch(id, { address: "raced" }) : suspend(id);
-        results.push(Promise.allSettled([work]).then(([settled]) => settled));
-        await lockWaiters(index + 1);
-      }
-    });
-    return Promise.all(results);
-  }
-
-  /** Stops an update at its audit entry, when it holds every row it locks. */
-  const withAuditClosed = (work: () => Promise<void>) =>
-    pools.owner.withClient(async (holder) => {
-      await holder.query("BEGIN");
-      try {
-        await holder.query("LOCK TABLE audit.audit_entries IN SHARE MODE");
-        await work();
-      } finally {
-        await holder.query("ROLLBACK");
-      }
-    });
-
-  it("commits an update that holds its locks before the suspension that queues behind it", async () => {
-    const id = await company();
-    const settled = await race(id, withAuditClosed, ["patch", "suspend"]);
-    expect(settled.map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
-    expect((await auditRows(id)).slice(-2).map((entry) => entry.entry_type)).toEqual([
-      "tenant_configuration_updated",
-      "tenant_suspended",
-    ]);
-  });
-
-  it("refuses an update that queues behind a suspension", async () => {
-    const id = await company();
-    const [suspension, update] = await race(id, (work) => withRowHeld("companies", id, work), ["suspend", "patch"]);
-    expect(suspension.status).toBe("fulfilled");
-    expect(update).toMatchObject({ status: "rejected", reason: expect.any(TenantNotActiveError) });
-    expect((await row("configurations", id)).address).toBeNull();
-  });
-
-  it("holds in twenty random interleavings", async () => {
-    const seed = Math.floor(Math.random() * 2 ** 31);
-    const next = random(seed);
-    for (let round = 0; round < 20; round++) {
-      const id = await company();
-      const pause = () => new Promise((done) => setTimeout(done, Math.floor(next() * 8)));
-      await Promise.allSettled([
-        pause().then(() => patch(id, { address: "raced" })),
-        pause().then(() => suspend(id)),
-      ]);
-      const types = (await auditRows(id)).map((entry) => entry.entry_type);
-      const suspended = types.indexOf("tenant_suspended");
-      expect(suspended, `seed ${seed}, round ${round}`).toBeGreaterThan(-1);
-      expect(types.indexOf("tenant_configuration_updated"), `seed ${seed}, round ${round}`).toBeLessThan(suspended);
-    }
-  }, 60_000);
-});
-
-describe("one company never sees or changes another (INV-8)", () => {
-  it("reads and writes only the company of the context", async () => {
-    const a = await company({ name: "Alpha", defaultCurrency: "GBP", isDemo: false });
-    const b = await company({ name: "Bravo", defaultCurrency: "USD", isDemo: true });
-    // B is written first and created last, so a missing condition could meet either.
-    await patch(b, ALL_FIELDS.B);
-    await patch(a, ALL_FIELDS.A);
-    const expected = {
-      A: { companyId: a, ...ALL_FIELDS.A, defaultCurrency: "GBP", isDemo: false },
-      B: { companyId: b, ...ALL_FIELDS.B, defaultCurrency: "USD", isDemo: true },
-    };
-    expect(await read(a)).toStrictEqual({ ...expected.A, updatedAt: expect.any(Date) });
-    expect(await read(b)).toStrictEqual({ ...expected.B, updatedAt: expect.any(Date) });
-
-    const before = await snapshot(b);
-    const result = await patch(a, { legalName: ALL_FIELDS.B.legalName, ...{ companyId: b } });
-    expect(result.configuration).toMatchObject({ companyId: a, legalName: ALL_FIELDS.B.legalName });
-    expect(await snapshot(b)).toEqual(before);
-    expect(await read(b)).toMatchObject(expected.B);
-  });
-
-  it("reads with one statement, no lock and no audit entry", async () => {
-    const id = await company();
-    const before = await snapshot(id);
-    const { sent, error } = await textsDuring(() => read(id));
-    expect(error).toBeUndefined();
-    // The platform's own statement before the commit aside.
-    const tenantStatements = sent.filter((text) => text.includes('"tenant".'));
-    expect(tenantStatements).toHaveLength(1);
-    expect(tenantStatements[0]).not.toMatch(/for (share|no key update|update)/i);
-    expect(await snapshot(id)).toEqual(before);
-    await withRowHeld("companies", id, async () => {
-      await withRowHeld("configurations", id, () => expect(read(id)).resolves.toMatchObject({ companyId: id }));
-    });
-  });
-
-  const OTHERS: [string, Actor][] = [
-    ["a PM", { kind: "user", role: "pm", userId: randomUUID() }],
-    ["a worker", { kind: "user", role: "worker", userId: randomUUID() }],
-    ["a portal user", { kind: "portal_user", role: "client", portalAccountId: randomUUID(), clientId: randomUUID() }],
-    ["a system actor", { kind: "system", component: "tenant-cli" }],
-  ];
-  it.each(OTHERS)("refuses %s before any value or SQL", async (_case, actor) => {
-    const id = await company();
-    for (const work of [
-      (uow: UnitOfWork): Promise<unknown> => updateTenantConfiguration(uow, { contactEmail: "bad" }),
-      (uow: UnitOfWork): Promise<unknown> => getTenantConfiguration(uow),
-    ]) {
-      const { sent, error } = await textsDuring(() =>
-        runtime.runInTransactionAs("tenant", contextOf(id, actor), work),
-      );
-      expect(error).toBeInstanceOf(NotAuthorisedError);
-      expect(sent).toEqual([]);
-    }
   });
 });
 
@@ -693,13 +306,14 @@ describe("G1-52: changing the plan", () => {
     const id = await company();
     const planCode = await newPlan();
     logged.length = 0;
-    const { sent, error } = await textsDuring(() =>
+    const { all, sent, error } = await textsDuring(() =>
       ceoUnit(id, (uow) =>
         admin.changeTenantPlan(uow, { planCode, reason: "x", operator: operator("change-plan") }),
       ),
     );
     expect(error).toBeInstanceOf(NotAuthorisedError);
     expect(sent).toEqual([]);
+    expect(all.at(-1)).toMatch(/^ROLLBACK/);
     expect(logged.map((line) => JSON.parse(line) as object)).toEqual([
       expect.objectContaining({ level: "WARN", component: "user", command: "change-plan", companyId: id }),
     ]);

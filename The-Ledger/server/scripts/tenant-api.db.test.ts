@@ -3,12 +3,11 @@ import os from "node:os";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTenantAdmin } from "../modules/tenant/admin";
-import { tenantModule, updateTenantConfiguration } from "../modules/tenant/index";
+import { tenantModule } from "../modules/tenant/index";
 import { openScriptRuntime, type ScriptRuntime } from "../platform/system/index";
 import {
   bind,
   createApiApp,
-  createExecutionContext,
   createLogger,
   createTestPools,
   importAuthKeys,
@@ -16,7 +15,6 @@ import {
   readTestDatabaseInputs,
   signPlatformToken,
   signPortalToken,
-  toCompanyId,
   userAuthorityPort,
   type AuthKeys,
   type TestPools,
@@ -523,38 +521,56 @@ describe("a company that stops being active while the middleware still remembers
   });
 });
 
-describe("a busy configuration row", () => {
-  it("answers 503 after the API's five seconds, writing nothing", async () => {
+describe("G1-41 and G1-49: what an update stores", () => {
+  const stored = async (id: string) => ({
+    audit: await owner("SELECT * FROM audit.audit_entries WHERE company_id = $1 AND entry_type = 'tenant_configuration_updated'", [id]),
+    events: await owner("SELECT * FROM intelligence.event_outbox WHERE company_id = $1 AND event_type = 'TenantConfigurationUpdated'", [id]),
+  });
+
+  it("is one audit entry and one event, naming the CEO", async () => {
+    const id = await company();
+    expect((await patch(id, { address: " 2 Low Rd ", website: "https://ZQX-leak-7.example", legalName: "Acme" })).status).toBe(200);
+    const { audit, events } = await stored(id);
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({
+      actor_id: userOf(id),
+      actor_role: "ceo",
+      source_object_type: "TenantConfiguration",
+      source_object_id: id,
+      causation_event_id: null,
+    });
+    expect(audit[0].previous_value).toStrictEqual({ address: null, website: null });
+    expect(audit[0].new_value).toStrictEqual({ address: "2 Low Rd", website: "https://ZQX-leak-7.example" });
+    expect(audit[0].metadata).toStrictEqual({ changedFields: ["address", "website"], requestId: expect.any(String) });
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ actor_id: userOf(id), source_object_type: "TenantConfiguration", source_object_id: id });
+    expect(events[0].payload).toStrictEqual({ companyId: id, changedFields: ["address", "website"] });
+    expect(JSON.stringify(events[0])).not.toContain("ZQX-leak-7");
+  });
+
+  // A real privilege taken away, so the statement is sent and PostgreSQL refuses it.
+  it.each([
+    ["audit entry", "USAGE ON SCHEMA audit", /insert into audit\./i],
+    ["event", "USAGE ON SCHEMA intelligence", /insert into intelligence\./i],
+  ])("leaves nothing when the %s insert fails", async (_case, privilege, insert) => {
     const id = await company();
     await get(id);
-    const held = signal();
-    const release = signal();
-    const holder = runtime.runInTransactionAs(
-      "tenant",
-      createExecutionContext({ companyId: toCompanyId(id), actor: { kind: "user", role: "ceo", userId: userOf(id) } }),
-      async (uow) => {
-        await updateTenantConfiguration(uow, { contactPhone: "1" });
-        held.resolve();
-        await release.promise;
-      },
-    );
-    await held.promise;
-    let response: request.Response;
-    const started = Date.now();
+    const before = await snapshot(id);
+    await owner(`REVOKE ${privilege} FROM ledger_runtime`);
     try {
-      response = await patch(id, { address: "waited" });
+      let status = 0;
+      const sent = await textsDuring(async () => (status = (await patch(id, { address: "new" })).status));
+      expect(status).toBe(500);
+      expect(sent.some((text) => /^update "tenant"\."configurations"/i.test(text))).toBe(true);
+      expect(sent.some((text) => insert.test(text))).toBe(true);
+      expect(sent.at(-1)).toMatch(/^ROLLBACK/);
     } finally {
-      release.resolve();
+      await owner(`GRANT ${privilege} TO ledger_runtime`);
     }
-    const waited = Date.now() - started;
-    await holder;
-    expect(response.status).toBe(503);
-    expect(response.body.error).toMatchObject({ code: "SERVICE_BUSY", details: {} });
-    expect(waited).toBeGreaterThan(4500);
-    expect(waited).toBeLessThan(8000);
-    expect((await get(id)).body.data).toMatchObject({ address: null, contactPhone: "1" });
-    expect((await patch(id, { address: "now" })).status).toBe(200);
-  }, 30_000);
+    expect(await snapshot(id)).toEqual(before);
+    expect((await patch(id, { address: "new" })).status).toBe(200);
+    expect((await stored(id)).audit).toHaveLength(1);
+  });
 });
 
 describe("updates queued behind one that is under way", () => {

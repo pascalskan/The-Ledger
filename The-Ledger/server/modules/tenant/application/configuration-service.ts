@@ -1,4 +1,4 @@
-import type { UnitOfWork } from "../../../platform";
+import type { UnitOfWork, UserAuthorityPort } from "../../../platform";
 import { AUDIT_TYPES, EVENT_TYPES } from "../domain/catalogue";
 import {
   InvalidValueError,
@@ -40,6 +40,11 @@ interface ConfigurationDependencies {
   readonly repository: TenantRepository<UnitOfWork>;
 }
 
+interface UpdateDependencies extends ConfigurationDependencies {
+  /** Required: no path changes the configuration without confirming the actor in the same unit. */
+  readonly userAuthority: UserAuthorityPort;
+}
+
 type Field = keyof ConfigurationChanges;
 
 const view = (company: Company, configuration: Configuration): ConfigurationView => ({
@@ -70,7 +75,7 @@ function readChanges(input: UpdateConfigurationInput): ConfigurationChanges {
 }
 
 export async function updateTenantConfiguration(
-  { repository }: ConfigurationDependencies,
+  { repository, userAuthority }: UpdateDependencies,
   uow: UnitOfWork,
   input: UpdateConfigurationInput,
 ): Promise<UpdateConfigurationResult> {
@@ -85,6 +90,10 @@ export async function updateTenantConfiguration(
   const locked = await repository.lockForConfigurationUpdate(uow);
   if (locked === null) throw new TenantNotFoundError();
   requireActive(locked.company);
+  // The token's role, confirmed under the actor's row lock: after the status, so nothing is asked
+  // for a suspended company, and before the comparison, so a request that changes nothing is
+  // refused too.
+  await userAuthority.lockAndConfirm(uow, ["ceo"]);
 
   const stored = locked.configuration;
   const changedFields = (Object.keys(changes) as Field[]).filter((field) => {

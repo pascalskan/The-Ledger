@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   buildRegistries,
   createExecutionContext,
@@ -11,7 +11,9 @@ import {
   type TestPools,
   type UnitOfWork,
   type UnitOfWorkRunner,
+  type UserAuthorityPort,
 } from "../../platform/testing/index";
+import { ForbiddenError } from "../../platform";
 import { updateTenantConfiguration, type UpdateConfigurationInput } from "./application/configuration-service";
 import { InvalidValueError, NotAuthorisedError, TenantNotActiveError } from "./domain/errors";
 import { tenantModule } from "./index";
@@ -88,14 +90,19 @@ const snapshot = (id: string) =>
  */
 async function writesDuring(work: () => Promise<unknown>): Promise<string[]> {
   const sent = await statementsDuring(pools.owner, work);
+  // So that no write can mean "none was sent" only when the spy saw the unit at all.
+  expect(sent.at(-1)?.text).toMatch(/^(COMMIT|ROLLBACK)/);
   return sent.map(({ text }) => text).filter((text) => /\b(insert\s+into|update\s+"|delete\s+from)/i.test(text));
 }
 
 const userContext = (id: string, role: "ceo" | "pm" | "worker" = "ceo") =>
   createExecutionContext({ companyId: toCompanyId(id), actor: { kind: "user", role, userId: userOf(id) } });
 
-const update = (uow: UnitOfWork, input: UpdateConfigurationInput) =>
-  updateTenantConfiguration({ repository: tenantRepository }, uow, input);
+/** Stands for Identity: confirms whoever asks. */
+const confirming: UserAuthorityPort = { check: async () => null, lockAndConfirm: async () => {} };
+
+const update = (uow: UnitOfWork, input: UpdateConfigurationInput, userAuthority = confirming) =>
+  updateTenantConfiguration({ repository: tenantRepository, userAuthority }, uow, input);
 
 const call = (context: ExecutionContext, input: UpdateConfigurationInput) =>
   runner.run("tenant", context, (uow) => update(uow, input));
@@ -183,6 +190,41 @@ describe("UC-06: an input with no field to change", () => {
       expect(call(userContext(id), { address: "2 High Street" })).resolves.toMatchObject({ changed: true }),
     );
     expect(written).toHaveLength(3);
+  });
+});
+
+describe("G2-148: the actor is confirmed in the unit of the change (Phase 2 spec §4.9)", () => {
+  const refusing = () => {
+    const lockAndConfirm = vi.fn(async (_uow: UnitOfWork, _roles: readonly string[]): Promise<void> => {
+      throw new ForbiddenError();
+    });
+    return { lockAndConfirm, port: { check: async () => null, lockAndConfirm } };
+  };
+  const refusedCall = (id: string, input: UpdateConfigurationInput, port: UserAuthorityPort) =>
+    runner.run("tenant", userContext(id), (uow) => update(uow, input, port));
+
+  it.each([
+    ["a change", ATTEMPT],
+    ["a request that would change nothing", { legalName: "Use case" }],
+  ])("refuses %s and writes nothing", async (_what, input) => {
+    const id = await company();
+    const before = await snapshot(id);
+    const { lockAndConfirm, port } = refusing();
+    const writes = await writesDuring(() => expect(refusedCall(id, input, port)).rejects.toThrow(ForbiddenError));
+    expect(writes).toEqual([]);
+    expect(await snapshot(id)).toEqual(before);
+    expect(lockAndConfirm.mock.calls.map(([, roles]) => roles)).toEqual([["ceo"]]);
+
+    // The control: a confirming port writes.
+    const written = await writesDuring(() => call(userContext(id), ATTEMPT));
+    expect(written).toHaveLength(3);
+  });
+
+  it.each(["suspended", "terminated"] as const)("asks nothing for a %s company", async (status) => {
+    const id = await company(status);
+    const { lockAndConfirm, port } = refusing();
+    await expect(refusedCall(id, ATTEMPT, port)).rejects.toThrow(TenantNotActiveError);
+    expect(lockAndConfirm).not.toHaveBeenCalled();
   });
 });
 

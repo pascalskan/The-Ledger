@@ -11,7 +11,7 @@ import {
   type TestPools,
   type UnitOfWork,
 } from "../../platform/testing/index";
-import { tenantStatusPort } from "../../platform";
+import { tenantStatusPort, userAuthorityPort } from "../../platform";
 import { modules } from "../registry";
 import { tenantModule } from "./index";
 
@@ -73,10 +73,11 @@ describe("tenant catalogue registration", () => {
     expect(Object.fromEntries(registries.eventCatalogue)).toEqual(Object.fromEntries(EVENTS.map((type) => [type, owned])));
   });
 
-  it("registers one API router and the status port, and no subscribers or other routes", () => {
-    expect(Object.keys(tenantModule).sort()).toEqual(["apiRouters", "auditEntryTypes", "name", "producesEvents", "providesPorts"]);
+  it("registers one API router and the status port, requires the user authority, and nothing else", () => {
+    expect(Object.keys(tenantModule).sort()).toEqual(["apiRouters", "auditEntryTypes", "name", "producesEvents", "providesPorts", "requiresPorts"]);
     expect(Object.keys(tenantModule.apiRouters!)).toEqual(["/tenant"]);
     expect(tenantModule.providesPorts?.map((binding) => binding.token)).toEqual([tenantStatusPort]);
+    expect(tenantModule.requiresPorts).toEqual([userAuthorityPort]);
   });
 
   it("is registered by the processes", () => {

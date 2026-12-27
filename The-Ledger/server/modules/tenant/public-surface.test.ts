@@ -11,7 +11,6 @@ describe("the tenant module's public surface", () => {
       "getTenantConfiguration",
       "getTenantContext",
       "tenantModule",
-      "updateTenantConfiguration",
     ]);
   });
 });
