@@ -29,6 +29,10 @@ export const previousAddress = z.union([
   z.strictObject({ address, replacedAt: time, replacedBy: personRef }),
 ]);
 
+const jobItem = { jobId: text, title: text, description: maybe, status: text, removedAt: time.nullable() };
+export const milestone = z.strictObject({ milestoneId: text, ...jobItem, targetDate: maybe, completedDate: maybe });
+export const deliverable = z.strictObject({ deliverableId: text, ...jobItem, issuedDate: maybe });
+
 export const siteContact = z.strictObject({
   contactId: text,
   kind: text,

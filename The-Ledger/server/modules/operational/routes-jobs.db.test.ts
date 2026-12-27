@@ -222,3 +222,62 @@ describe("the routes of cancellation and requests", () => {
     expect(res.headers["retry-after"]).toBe(String(res.body.error.details.retryAfterSeconds));
   });
 });
+
+describe("the routes of milestones and deliverables", () => {
+  it.each([
+    ["milestones", "milestoneId", "upcoming", "completed", { targetDate: "2031-02-01", completedDate: null }],
+    ["deliverables", "deliverableId", "pending", "approved", { issuedDate: null }],
+  ] as const)("add, edit, list and remove %s for managers alone", async (path, idField, first, next, dates) => {
+    const c = await w.company();
+    const jobId = await w.job(c);
+    const base = `/jobs/${jobId}/${path}`;
+    const itemId = uuid();
+    const body = { [idField]: itemId, title: "Roof", status: first };
+    const made = await call(c.pm, "post", base, body);
+    expect(made.status).toBe(201);
+    expect(made.body.data).toEqual({
+      ...body,
+      ...Object.fromEntries(Object.keys(dates).map((key) => [key, null])),
+      jobId,
+      description: null,
+      removedAt: null,
+    });
+    expect((await call(c.pm, "post", base, body)).status).toBe(200);
+    expect((await call(c.ceo, "patch", `${base}/${itemId}`, { status: next })).body.data.status).toBe(next);
+    const listed = await call(c.pm, "get", `${base}?limit=1`);
+    expect([listed.status, listed.body.data.length, listed.body.pagination.nextCursor]).toEqual([200, 1, null]);
+    const bad = await call(c.pm, "patch", `${base}/${itemId}`, { status: "done" });
+    expect([bad.status, Object.keys(bad.body.error.details)]).toEqual([400, ["status"]]);
+    // Every field of these two lists is named when it is refused.
+    for (const [sent, field] of [
+      [{ ...body, [idField]: "x" }, idField],
+      ...Object.keys(dates).map((date) => [{ ...body, [idField]: uuid(), [date]: "x" }, date] as const),
+    ] as const) {
+      const res = await call(c.pm, "post", base, sent);
+      expect([res.status, Object.keys(res.body.error.details)]).toEqual([400, [field]]);
+    }
+    // A key not of this list is refused on the body; a field of it, by name.
+    const foreign = path === "milestones" ? "issuedDate" : "targetDate";
+    for (const [sent, field] of [
+      [{ extra: 1 }, "body"],
+      [{ jobId }, "body"],
+      [{ [idField]: itemId }, "body"],
+      [{ [foreign]: "2031-02-01" }, "body"],
+      [{ title: null }, "title"],
+      [{ status: null }, "status"],
+    ] as const) {
+      const res = await call(c.pm, "patch", `${base}/${itemId}`, sent);
+      expect([sent, res.status, Object.keys(res.body.error.details)]).toEqual([sent, 400, [field]]);
+    }
+    expect((await call(c.pm, "post", `${base}/${itemId}/remove`, { extra: 1 })).status).toBe(400);
+    expect((await call(c.pm, "post", `${base}/${itemId}/remove`)).body.data.removedAt).toEqual(expect.any(String));
+    for (const answer of [
+      await call(c.worker, "get", base),
+      await call(c.worker, "post", base, body),
+      await call(c.worker, "patch", `${base}/${itemId}`, {}),
+      await call(c.worker, "post", `${base}/${itemId}/remove`),
+    ]) {
+      expect(answer.status).toBe(403);
+    }
+  });
+});

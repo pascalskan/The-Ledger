@@ -13,7 +13,7 @@ describe("createSharedDependencies", () => {
 
   it("holds exactly these members", () => {
     expect(Object.keys(shared).sort()).toEqual([
-      "assignments", "authority", "cancellationRequests", "clients", "contacts", "heldShifts", "jobs", "pendingSubmissions", "pmProfiles", "previousAddresses", "run", "shifts", "sites", "users",
+      "assignments", "authority", "cancellationRequests", "clients", "contacts", "deliverables", "heldShifts", "jobs", "milestones", "pendingSubmissions", "pmProfiles", "previousAddresses", "run", "shifts", "sites", "users",
       "workers",
     ]);
   });

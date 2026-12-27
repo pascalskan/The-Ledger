@@ -4,6 +4,7 @@ import { createHeldHoursRouter } from "./api/held-router";
 import { createCancellationRequestRouter, createRateRequestRouter } from "./api/request-router";
 import { addWorkerJobRoutes, addWorkerShiftRoutes, createJobRouter, createScheduleRouter } from "./api/job-router";
 import { asPort } from "./api/errors";
+import { addJobItemRoutes } from "./api/job-item-router";
 import { createClientRouter, createSiteRouter, createWorkerRouter, routerFor } from "./api/router";
 import * as jobSurface from "./application/job-surface";
 import * as surface from "./application/public-surface";
@@ -127,7 +128,10 @@ export function createOperationalModule(options: OperationalOptions = {}): Modul
         addWorkerShiftRoutes(deps, routes, worker.shiftQueries, worker.shifts);
         return createWorkerRouter(deps, useCases(deps), routes);
       },
-      "/jobs": (deps) => createJobRouter(deps, useCases(deps)),
+      "/jobs": (deps) => {
+        const all = useCases(deps);
+        return addJobItemRoutes(deps, createJobRouter(deps, all), all);
+      },
       "/schedule": (deps) => createScheduleRouter(deps, useCases(deps)),
       "/held-hours": (deps) => createHeldHoursRouter(deps, useCases(deps).heldHours),
       "/rate-requests": (deps) => createRateRequestRouter(deps, useCases(deps).requests),

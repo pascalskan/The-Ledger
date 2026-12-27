@@ -31,8 +31,10 @@ import { createWorkerViews } from "./application/worker-view";
 import type { RateRepository } from "./domain/rate-repository";
 import { assignmentRepository } from "./infrastructure/assignment-repository";
 import { clientRepository } from "./infrastructure/client-repository";
+import { deliverableRepository, milestoneRepository } from "./infrastructure/job-item-repository";
 import { heldShiftRepository } from "./infrastructure/held-shift-repository";
 import { jobRepository } from "./infrastructure/job-repository";
+import { createJobItemUseCases } from "./application/job-item-service";
 import { previousAddressRepository } from "./infrastructure/previous-address-repository";
 import { pmProfileRepository, workerProfileRepository } from "./infrastructure/profile-repository";
 import { rateRepository } from "./infrastructure/rate-repository";
@@ -59,6 +61,8 @@ export function createSharedDependencies(
     workers: workerProfileRepository,
     pmProfiles: pmProfileRepository,
     jobs: jobRepository,
+    milestones: milestoneRepository,
+    deliverables: deliverableRepository,
     assignments: assignmentRepository,
     cancellationRequests: cancellationRequestRepository,
     shifts: shiftRepository,
@@ -103,6 +107,8 @@ export function createOperationalUseCases(
     assignmentRates: createAssignmentRateUseCases(shared, rates, assignmentViews),
     requests: createRequestUseCases(shared, rates, requestLimitLog),
     ownProfile: createOwnProfileUseCases(shared),
+    milestones: createJobItemUseCases(shared, "milestone"),
+    deliverables: createJobItemUseCases(shared, "deliverable"),
     shifts: createShiftUseCases(intake),
     heldHours: createHeldHoursUseCases(shared, createHeldDetail(shared, rates), intake.finish),
   });
