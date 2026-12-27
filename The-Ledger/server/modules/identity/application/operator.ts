@@ -4,10 +4,17 @@ import { DisplayName } from "../domain/display-name";
 import { EmailAddress } from "../domain/email-address";
 import { InvalidValueError, RefusedError } from "../domain/errors";
 import type { UserRecord } from "../domain/records";
-import { assertAwaitingInvitation, assertNotDeactivated, planArchive, planReplacement } from "../domain/user";
+import {
+  assertAwaitingInvitation,
+  assertNotDeactivated,
+  assertUnarchivedCeo,
+  planArchive,
+  planReplacement,
+} from "../domain/user";
 import { archiveAccount } from "./account-access";
 import { countInvitation, insertInvitedUser, moveAddress, requestInvitation } from "./addresses";
 import { sha256, userIdOf, type CoreDependencies } from "./context";
+import { clearTwoFactor } from "./reset-two-factor";
 
 // The system operator's use cases (§5.8). Each runs in the script's own unit, so every refusal
 // is thrown and nothing of it is kept.
@@ -200,4 +207,31 @@ export async function clearSignInBlock(deps: CoreDependencies, uow: UnitOfWork, 
     await deps.credentials.clearEmailRecords(uow, id);
   }
   await uow.audit.append({ entryType: AUDIT_TYPES.signInBlockCleared, sourceObjectType: "User", sourceObjectId: id, metadata });
+}
+
+/** UC2-35. A CEO's own reset is the operator's: any company status. */
+export async function resetTwoFactorByOperator(
+  deps: CoreDependencies,
+  uow: UnitOfWork,
+  input: OperatorTarget,
+): Promise<{ readonly changed: boolean }> {
+  const metadata = operatorMetadata(uow, input.platformAdmin);
+  const id = userIdOf(input.userId);
+  const target = await lockedUser(deps, uow, id);
+  assertUnarchivedCeo(target);
+  return { changed: await clearTwoFactor(deps, uow, id, false, metadata) };
+}
+
+/** UC2-36. Ids only, for replacing the key (§5.11). */
+export async function countTwoFactorKeys(deps: CoreDependencies, uow: UnitOfWork) {
+  assertOperatorContext(uow);
+  const users = new Map<string, Set<string>>();
+  for (const { userId, keyId } of await deps.twoFactor.listKeyUses(uow)) {
+    users.set(keyId, (users.get(keyId) ?? new Set()).add(userId));
+  }
+  return {
+    keys: [...users]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([keyId, ids]) => ({ keyId, users: ids.size, userIds: [...ids].sort() })),
+  };
 }

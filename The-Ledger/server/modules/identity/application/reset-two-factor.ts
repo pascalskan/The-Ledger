@@ -4,7 +4,8 @@ import { OperatorOnlyError, UserDeactivatedError } from "../domain/errors";
 import type { SignInFacts } from "../domain/records";
 import { recordTwoFactorChange } from "./codes";
 import { activeCeo, ceoOf } from "./ceo";
-import { sha256, type ApiRequest, type IdentityDependencies } from "./context";
+import type { AuditMetadata } from "./addresses";
+import { sha256, type ApiRequest, type CoreDependencies, type IdentityDependencies } from "./context";
 import { fieldsOf, proofFields } from "./inputs";
 import { confirmProof, proveAgain } from "./password-again";
 
@@ -18,8 +19,17 @@ function resettable(facts: SignInFacts | null): SignInFacts {
   return facts;
 }
 
-/** What is cleared and ended, under the locks of §5.4, in their order. */
-async function clear(deps: IdentityDependencies, uow: UnitOfWork, userId: string, worker: boolean): Promise<void> {
+/**
+ * What a reset clears and ends, under the locks of §5.4, in their order (UC2-34 and the
+ * operator's UC2-35). False when there was nothing to clear or end.
+ */
+export async function clearTwoFactor(
+  deps: CoreDependencies,
+  uow: UnitOfWork,
+  userId: string,
+  worker: boolean,
+  metadata: AuditMetadata = {},
+): Promise<boolean> {
   const recipient = await deps.users.readRecipient(uow, userId);
   if (recipient === null) throw new NotFoundError();
   const authenticator = await deps.twoFactor.lockAuthenticator(uow, userId);
@@ -40,13 +50,13 @@ async function clear(deps: IdentityDependencies, uow: UnitOfWork, userId: string
     (record.sends.length > 0 || record.failures.length > 0 || record.refunds.length > 0 || record.lastSendAt !== null);
   if (record !== null) await deps.credentials.clearEmailRecords(uow, userId);
 
-  if (!enrolment && !(worker && (emailed || sessions > 0 || challenges > 0))) return;
+  if (!enrolment && !(worker && (emailed || sessions > 0 || challenges > 0))) return false;
   if (authenticator !== null) await deps.twoFactor.clearAuthenticator(uow, userId, now);
   await uow.audit.append({
     entryType: AUDIT_TYPES.twoFactorReset,
     sourceObjectType: "User",
     sourceObjectId: userId,
-    metadata: { revokedSessions: sessions },
+    metadata: { ...metadata, revokedSessions: sessions },
   });
   await recordTwoFactorChange(uow, userId, "reset");
   if (sessions > 0) {
@@ -57,6 +67,7 @@ async function clear(deps: IdentityDependencies, uow: UnitOfWork, userId: string
       payload: { userId, sessionId: null, reason: "two_factor_changed", count: sessions },
     });
   }
+  return true;
 }
 
 export async function resetUserTwoFactor(
@@ -82,6 +93,6 @@ export async function resetUserTwoFactor(
     const own = activeCeo(await deps.users.readSignInFacts(uow, actor.userId));
     const target = resettable(await deps.users.readSignInFacts(uow, userId));
     await confirmProof(deps, uow, proof, own, { held: true });
-    await clear(deps, uow, userId, target.role === "worker");
+    await clearTwoFactor(deps, uow, userId, target.role === "worker");
   });
 }

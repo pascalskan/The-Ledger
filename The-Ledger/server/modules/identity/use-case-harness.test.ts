@@ -75,6 +75,7 @@ export function identityHarness(
     },
   };
   let pools: TestPools;
+  let platformPorts: ReturnType<typeof buildRegistries>["platformPorts"];
   let deps: IdentityDependencies;
   /** The platform's own runner: a port refuses the unit object the capture below rebuilds. */
   let platformRun: IdentityDependencies["run"];
@@ -99,7 +100,7 @@ export function identityHarness(
         },
       },
     };
-    buildRegistries({
+    ({ platformPorts } = buildRegistries({
       modules: [identity, tenantModule, ...(options.providers ?? [])],
       process: "api",
       pool: pools.app,
@@ -120,7 +121,7 @@ export function identityHarness(
       },
       appOrigin: "http://localhost:5000",
       emailTransport: options.emailService === false ? noProviderEmailTransport : transport,
-    });
+    }));
     const real = made!;
     const passwords: typeof real.auth.passwords = {
       withTurn(req, work) {
@@ -304,6 +305,8 @@ export function identityHarness(
     owner,
     inUnit,
     deliver,
+    /** The platform's own port, as the API gets it: wrapped, and bound to Identity. */
+    authority: () => platformPorts.userAuthority()!,
     company,
     user,
     counted,
