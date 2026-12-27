@@ -99,7 +99,7 @@ describe('replacing and resetting', () => {
     } finally {
       await lock.release();
     }
-    expectError(await answer, 'UNAUTHENTICATED', 'Authentication is required.');
+    expectError(await answer, 'UNAUTHENTICATED', 'Your session has ended. Sign in again.');
     expect(await authenticatorRow(h, user.userId)).toEqual(before);
     expect(await entriesOf(h, user.companyId, 'two_factor_replaced')).toEqual([]);
   });

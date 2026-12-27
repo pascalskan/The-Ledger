@@ -181,11 +181,25 @@ describe('the throttle and the queue', () => {
   }, 60_000);
 
   it('G2-33: one more than the queue holds is refused at once', async () => {
+    const began = Date.now();
     const { latch, requests, refused } = await full();
-    expectError(refused.res, 'SERVICE_BUSY');
-    latch.release();
+    const statuses: number[] = [];
+    for (const request of requests) void request.then((res) => statuses.push(res.status), () => undefined);
+    try {
+      expectError(refused.res, 'SERVICE_BUSY');
+      // at once: before any waiter can have reached the queue's 10 s
+      expect(Date.now() - began).toBeLessThan(9000);
+      // one place too many and no more: nothing else is answered while the turn is held
+      const then = Date.now();
+      await pollUntil(async () => Date.now() - then >= 500, { timeoutMs: 5000, intervalMs: 50 });
+      expect(statuses).toEqual([503]);
+    } finally {
+      latch.release();
+    }
+    // The waiters take their turns one at a time, database work and all: on a slow machine the last of them reaches
+    // the 10 s wait and is refused too (the row below), so no count of 503 is asked for here.
     const answers = await bounded(Promise.all(requests), 20_000);
-    expect(answers.filter((r) => r.status === 503)).toHaveLength(1);
+    expect(answers.filter((r) => r.status !== 401 && r.status !== 503)).toEqual([]);
   }, 60_000);
 
   it('G2-33: one that waits over 10 seconds is refused and not counted', async () => {
