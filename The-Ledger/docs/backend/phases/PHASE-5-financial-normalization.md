@@ -1,6 +1,6 @@
 # PHASE 5 — FINANCIAL NORMALIZATION MODULE
 
-Version: DRAFT v0.8.1 — follows the owner's answers to Phase 3 (D-25 to D-31)
+Version: DRAFT v0.8.2 — follows the owner's answers to Phase 3 (D-25 to D-31)
 Status: **DRAFT.** The three review rounds are done. Nothing is approved: the owner's questions (§12) are open.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-5-spec` (from `backend` @ 59cdb7e)
@@ -23,8 +23,9 @@ Every choice the sources do not settle is a question in §12, numbered `OQ5-nn`.
 | 0.7.8 | Checked against the built Identity module: `identity.ceoReentry` takes the request and answers platform errors (§4.15); a CEO who typed hours they confirm is recorded and told (§4.7); `PersonRef` has `archived`; OQ5-22; G5-71 to 73 |
 | 0.8 | D-25 to D-31: labour from late hours on a finished job (§4.5), a PM's labour records without rate or value (§4.4), `findEnteredByActor` for typed or closed hours only, C5-24, G5-74, G5-75 |
 | 0.8.1 | D-25 as amended: a PM sees the classification frozen on their own jobs' labour records (§4.4, C5-16, G5-27) |
+| 0.8.2 | §4.4 and §12 name the case of a PM who typed the only entry; two typos |
 
-**Depends on** Phase 2 (approved, v0.8.9, D-22's e-mail codes for workers included) Phase 3 (plan v0.9.7, approved with D-25 to D-31). Unapproved: Phase 4 (draft v0.9.7) and Phase 4a (draft v0.7.5). The changes of Phases 3 and 4 for D-25 to D-31 are being written; what rests on them is cited by decision. What rests on an open answer is marked `[OQ3-nn]`, `[OQ4-nn]` or `[OQ4a-nn]` (§1.6).
+**Depends on** Phase 2 (approved, v0.8.9, D-22's e-mail codes for workers included) and Phase 3 (plan v0.9.7, approved with D-25 to D-31). Unapproved: Phase 4 (draft v0.9.7) and Phase 4a (draft v0.7.5). The changes of Phases 3 and 4 for D-25 to D-31 are being written; what rests on them is cited by decision. What rests on an open answer is marked `[OQ3-nn]`, `[OQ4-nn]` or `[OQ4a-nn]` (§1.6).
 
 ---
 
@@ -445,7 +446,7 @@ A CEO may approve their own request (CORRECTION). A PM's request and the CEO's a
 | Actor | Sees |
 |---|---|
 | CEO | All |
-| PM | On own jobs: records; unit cost and cost rate `[OQ4a-01]`; corrections; totals. For labour: **hours, never the rate or the value of one record** (below). the **classification** frozen on each labour entry, read only (D-25); never payroll |
+| PM | On own jobs: records; unit cost and cost rate `[OQ4a-01]`; corrections; totals. For labour: **hours, never the rate or the value of one record** (below). They also see the **classification** frozen on each labour entry, read only (D-25); never payroll |
 | Worker, client | Nothing. No route admits them, no response type exists for them, and no grant in `financial` reaches the worker process |
 
 Workers do not see corrections (CORRECTION). Their submission still reads `approved` after a void.
@@ -454,7 +455,7 @@ Workers do not see corrections (CORRECTION). Their submission still reads `appro
 
 **A PM cannot send `rate`.** In a PM's request it is an unknown field, `400`, whatever its value and whoever the record is about: "changes nothing is `400`" would otherwise let them try rates until one matched.
 
-**Limits.** The job's labour total, which D-26 keeps visible, still gives a value away where the job has one entry, or read before and after a correction; after a CEO corrects a rate it can show more than the timesheet did. A reason or decision note that a CEO types may name a rate.
+**Limits.** The job's labour total, which D-26 keeps visible, still gives a value away where the job has one entry, **including where the PM typed the only entry**: they know the hours they typed, so once the CEO approves it the total gives that worker's rate, although Phase 4 hides the price of that timesheet from them. It does the same read before and after a correction; after a CEO corrects a rate it can show more than the timesheet did. A reason or decision note that a CEO types may name a rate.
 
 ### 4.5 What each approval makes
 
@@ -1220,7 +1221,7 @@ Notes for you; nothing to decide:
 
 - Once a pay file is made it cannot be unmade, and later files do not carry a later correction. A list shows you each one, by worker, with the old and new pay; you adjust it in your payroll system. An entry stays on the list even if a later change brings it back to the old figure (shown as a difference of 0.00), so that you can reverse anything you already adjusted.
 - Hours you accept after a job has closed are added to that job's cost, which therefore goes up, and go into your next pay file, even if their week was already paid in an earlier one.
-- A manager does not see the rate or the value of one person's hours in the job records, but the job's labour total can give it away, for example where only one person worked.
+- A manager does not see the rate or the value of one person's hours in the job records, but the job's labour total can give it away, for example where only one person worked. **A manager who types in the only hours on a job can work out that worker's rate from the job's total once you approve them,** even though the timesheet itself hides the price from that manager.
 - The Ledger knows what was put in a file, never what was paid.
 - Download each pay file when you make it. Once a leaver's name has been removed, later downloads show "Former user". Approved hours not yet in a pay file delay that removal, but not a legal erase.
 - Reasons typed on corrections stay in the history, even if they name a person.
