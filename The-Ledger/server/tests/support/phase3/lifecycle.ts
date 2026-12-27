@@ -30,15 +30,14 @@ export function lifecycle(h: Harness, g: Gate32, companyId: string, ceoToken: st
   const build = async (): Promise<TestWorker> => {
     const module = (await loadOperational()).createOperationalModule();
     return h.createTestWorker({
-      modules: [createIdentityModule({ requireArchivedWork: providesArchivedWork(module) }), tenantModule, module],
+      modules: [createIdentityModule({ requireArchivedWork: providesArchivedWork(module), clock: g.clock.now }), tenantModule, module],
       emailTransport: g.email.transport,
     });
   };
   const runOutbox = async (): Promise<void> =>
     deliver(h, await (outbox ??= build()), companyId).catch(async (error) => {
       const left = await h.ownerQuery(`SELECT * FROM intelligence.event_outbox WHERE company_id = $1 AND status <> 'delivered'`, [companyId]);
-      console.error('DEBUG outbox', JSON.stringify(left.rows).slice(0, 1500));
-      throw error;
+      throw new Error(`${String(error)}: ${JSON.stringify(left.rows).slice(0, 1500)}`);
     });
   return {
     runOutbox,
@@ -46,10 +45,11 @@ export function lifecycle(h: Harness, g: Gate32, companyId: string, ceoToken: st
       expectStatus(await call(g, 'post', `/auth/users/${userId}/deactivate`, ceoToken, proof), 200, 'deactivate');
     },
     async reactivate(userId, role) {
-      // One link to an address in five minutes (Phase 2 §5.6).
-      g.clock.advance(5 * 60_000 + 1000);
+      // One link to an address in five minutes by the database's clock (Phase 2 §5.6): as if they had passed.
+      await h.ownerQuery(`DELETE FROM identity.sign_in_attempts WHERE purpose = 'invitation'`);
       g.clock.advanceSteps();
-      expectStatus(await call(g, 'post', `/auth/users/${userId}/reactivate`, ceoToken, { role, ...again(g) }), 200, 'reactivate');
+      const res = await call(g, 'post', `/auth/users/${userId}/reactivate`, ceoToken, { role, ...again(g) });
+      expect(res.status, `reactivate ${JSON.stringify(res.body.error)}`).toBe(200);
       g.clock.advanceSteps();
     },
     async comeBack(user, role) {
