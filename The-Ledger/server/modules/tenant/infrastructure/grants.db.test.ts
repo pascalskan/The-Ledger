@@ -144,6 +144,11 @@ describe("the writes ledger_app needs, on real rows", () => {
     ).toBe("ok");
     expect(await app("INSERT INTO tenant.subscriptions (company_id, plan_id) VALUES ($1, $2)", [id, planId])).toBe("ok");
 
+    // `updated_by` must name a user of this company (Phase 2 spec §3.10).
+    const user = randomUUID();
+    const seeded = "INSERT INTO identity.users (user_id, company_id, display_name) VALUES ($1, $2, 'Test user')";
+    expect(await outcome(pools.owner, seeded, [user, id])).toBe("ok");
+
     // Before the lifecycle change below: a terminated company's rows are frozen.
     expect(
       await app(
@@ -151,7 +156,7 @@ describe("the writes ledger_app needs, on real rows", () => {
             SET legal_name = 'Acme Ltd', address = '2 Low Rd', contact_email = 'c@d.co', contact_phone = '456',
                 website = 'https://y.co', updated_by = $2, updated_at = clock_timestamp()
           WHERE company_id = $1`,
-        [id, randomUUID()],
+        [id, user],
       ),
     ).toBe("ok");
     expect(

@@ -42,6 +42,20 @@ async function owner<T = Record<string, unknown>>(sql: string, values: unknown[]
   return pools.owner.withClient(async (client) => (await client.query(sql, values)).rows as T[]);
 }
 
+/** A user of each company made here, so that `updated_by` may name them (Phase 2 spec §3.10). */
+const users = new Map<string, string>();
+
+async function seedUser(companyId: string): Promise<void> {
+  const [row] = await owner<{ user_id: string }>(
+    "INSERT INTO identity.users (company_id, display_name) VALUES ($1, 'Test user') RETURNING user_id",
+    [companyId],
+  );
+  users.set(companyId, row!.user_id);
+}
+
+/** The company's seeded user; an unknown one for a company that has none, which can write nothing. */
+const userOf = (companyId: string): string => users.get(companyId) ?? randomUUID();
+
 /** Written by the owner: set-up, with no audit entry and no event. */
 async function company(status: "active" | "suspended" | "terminated" = "active"): Promise<string> {
   const id = randomUUID();
@@ -54,6 +68,7 @@ async function company(status: "active" | "suspended" | "terminated" = "active")
     "INSERT INTO tenant.configurations (company_id, legal_name, default_currency) VALUES ($1, 'Use case', 'GBP')",
     [id],
   );
+  await seedUser(id);
   return id;
 }
 
@@ -88,7 +103,7 @@ async function writesDuring(work: () => Promise<unknown>): Promise<string[]> {
 }
 
 const userContext = (id: string, role: "ceo" | "pm" | "worker" = "ceo") =>
-  createExecutionContext({ companyId: toCompanyId(id), actor: { kind: "user", role, userId: randomUUID() } });
+  createExecutionContext({ companyId: toCompanyId(id), actor: { kind: "user", role, userId: userOf(id) } });
 
 const update = (uow: UnitOfWork, input: UpdateConfigurationInput) =>
   updateTenantConfiguration({ repository: tenantRepository }, uow, input);
