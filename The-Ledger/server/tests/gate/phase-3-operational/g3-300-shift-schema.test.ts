@@ -167,7 +167,8 @@ describe('G3-92 keys, checks, indexes and triggers of the shift tables', () => {
          FROM pg_constraint WHERE conrelid = to_regclass('operational.' || $1::text)`,
       [table],
     );
-    const keys = found.rows.filter((r) => r.type !== 'c');
+    // A constraint trigger is listed here too; the triggers have rows of their own.
+    const keys = found.rows.filter((r) => r.type !== 'c' && r.type !== 't');
     expect(keys.map((k) => k.name).sort()).toEqual(Object.keys(want.keys).sort());
     for (const key of keys) {
       expect([key.name, key.def.replace(/ ON DELETE (RESTRICT|NO ACTION)/, '')]).toEqual([key.name, want.keys[key.name]]);
