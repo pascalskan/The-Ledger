@@ -223,6 +223,13 @@ describe('G3-19 and 26 company B with company A\'s ids', () => {
     });
   });
 
+  it('G3-19: A\'s shift id in B\'s `confirmedOverlaps` is as a made-up one', async () => {
+    const a = await scene();
+    const b = await scene();
+    data(await decide(b.g, b.w.tokens.ceo, b.held, 'accept', { reason: 'gate', confirmedOverlaps: [a.ended] }));
+    expect([...b.g.ender.calls.at(-1)!.input.lateAcceptance.confirmedOverlaps]).toEqual([a.ended]);
+  });
+
   it('G3-19: a shift id of A used by B is B\'s own', async () => {
     const a = await scene();
     const b = await rows.fresh();

@@ -74,7 +74,7 @@ describe('G3-157 hours for a finished job are held', () => {
     expect(await stored(h, 'shifts', w.companyId, body.shiftId)).toBeUndefined();
   });
 
-  it.each(statuses)('G3-157: on a %s job a start is JOB_NOT_OPEN, the never-assigned are refused, and the times are checked', async (status) => {
+  it.each(statuses)('G3-30, 157: on a %s job a start is JOB_NOT_OPEN, the never-assigned are refused, and the times are checked', async (status) => {
     const { h, g, w } = await rows.fresh();
     const jobId = w.jobs[status];
     const second = (await g.signIn(w.worker2)).accessToken;
