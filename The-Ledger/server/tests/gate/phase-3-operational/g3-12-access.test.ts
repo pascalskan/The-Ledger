@@ -8,7 +8,7 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import { spyOnStatements } from '../../support/phase1/statement-spy.ts';
 import type { Gate } from '../../support/phase2/http.ts';
 import {
-  ADDRESS, call, expectDone, expectKeys, expectRefused, expectStatus, nameOf, newSite, once, operationalGate, ROUTES, send, tokenOf,
+  ADDRESS, call, expectDone, expectKeys, expectRefused, expectStatus, nameOf, newClient, newContact, newSite, once, operationalGate, ROUTES, send, tokenOf,
   unchanged, world, type World,
 } from '../../support/phase3/api.ts';
 import { MARKERS, seedClient, seedContact, seedOperational, seedSite, type OperationalSeed } from '../../support/phase3/part-1.ts';
@@ -123,6 +123,30 @@ describe('G3-19 ids of another company', () => {
     const { gate, a, b } = await two();
     const [path, body] = make(a, b);
     await unchanged(h, [a.companyId, b.companyId], async () => expectRefused(await call(gate, 'post', path, b.tokens.ceo, body), 'NOT_FOUND'));
+  });
+
+  it("G3-19: B creating a client, a site and a contact with A's ids as their own new ids is 201, and A's rows are as before", async () => {
+    const gate = await app();
+    // Its own two companies: the other rows rely on B holding none of A's ids.
+    const a = await world(h, gate);
+    const b = await world(h, gate);
+    const rows = async () =>
+      (await h.ownerQuery(
+        `SELECT to_jsonb(c)::text AS row FROM operational.clients c WHERE company_id = $1
+         UNION ALL SELECT to_jsonb(s)::text FROM operational.sites s WHERE company_id = $1
+         UNION ALL SELECT to_jsonb(p)::text FROM operational.site_contacts p WHERE company_id = $1 ORDER BY 1`,
+        [a.companyId],
+      )).rows;
+    const before = await rows();
+    const creates: Array<[string, unknown]> = [
+      ['/clients', newClient({ clientId: a.clientId, name: 'Gate B Client' })],
+      ['/sites', newSite(b.clientId, { siteId: a.siteId })],
+      [`/sites/${b.siteId}/contacts`, newContact({ contactId: a.contactId })],
+    ];
+    for (const [path, body] of creates) expectStatus(await call(gate, 'post', path, b.tokens.ceo, body), 201, path);
+    expect(await rows()).toEqual(before);
+    const read = await call(gate, 'get', `/clients/${a.clientId}`, b.tokens.ceo);
+    expect(read.body.data?.name).toBe('Gate B Client');
   });
 
   it("G3-19: B's lists hold nothing of A", async () => {

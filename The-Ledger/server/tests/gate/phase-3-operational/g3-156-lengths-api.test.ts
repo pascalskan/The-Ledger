@@ -72,7 +72,14 @@ const FIELDS: readonly Field[] = [
   { name: 'contact role', max: 100, writes: contactField('role') },
   { name: 'contact phone', max: 40, of: (n) => '1'.repeat(n), writes: contactField('phone') },
   { name: 'contact email', max: 254, of: (n) => 'a'.repeat(n - DOMAIN.length) + DOMAIN, writes: contactField('email') },
-  { name: 'worker profileLabel', max: 50, writes: [(w, profileLabel) => ['patch', `/workers/${w.worker1.userId}`, { profileLabel }]] },
+  {
+    name: 'worker profileLabel',
+    max: 50,
+    writes: [
+      (w, profileLabel) => ['post', '/workers', { userId: w.worker2.userId, classification: 'employee', rate: '10.00', profileLabel }],
+      (w, profileLabel) => ['patch', `/workers/${w.worker1.userId}`, { profileLabel }],
+    ],
+  },
   { name: 'PM profileLabel', max: 50, writes: [(w, profileLabel) => ['post', `/workers/managers/${w.pm1.userId}`, { profileLabel }]] },
 ];
 

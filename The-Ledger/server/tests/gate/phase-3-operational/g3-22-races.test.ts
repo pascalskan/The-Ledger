@@ -11,10 +11,10 @@ import { waitForLockWaiters } from '../../support/phase1/race.ts';
 import { start, type Gate } from '../../support/phase2/http.ts';
 import { holdThenCommit, LOCK_GUARD_AND_USER, LOCK_USER } from '../../support/phase2/seed.ts';
 import {
-  ADDRESS, call, expectDone, expectRefused, expectStatus, nameOf, once, operationalGate, send, tokenOf, unchanged, world, WRITES, type Route,
+  ADDRESS, call, expectDone, expectRefused, expectStatus, nameOf, once, operationalGate, ROUTES, send, tokenOf, unchanged, world, WRITES, type Route,
   type World,
 } from '../../support/phase3/api.ts';
-import { loadOperational, MARKERS } from '../../support/phase3/part-1.ts';
+import { auditEntries, loadOperational, MARKERS, operationalState } from '../../support/phase3/part-1.ts';
 import { seedUser } from '../../support/users.ts';
 
 let h: Harness;
@@ -33,10 +33,10 @@ const fresh = async (): Promise<{ gate: Gate; w: World }> => {
   return { gate, w: await world(h, gate) };
 };
 
-describe('G3-22 the list of write routes', () => {
+describe('G3-22 the list of routes', () => {
   interface Layer { route?: { path: string; methods: Record<string, boolean> }; name?: string }
 
-  it('G3-22: the routers hold exactly the write routes of the table the next rows go through', async () => {
+  it('G3-22: the routers hold exactly the routes of the table that these rows, G3-12, G3-19 and G3-70 go through', async () => {
     const { operationalModule } = await loadOperational();
     const anything = { ports: { get: () => ({}) } } as unknown as ModuleDeps;
     const found: string[] = [];
@@ -47,11 +47,11 @@ describe('G3-22 the list of write routes', () => {
       for (const { route } of stack) {
         if (route === undefined) continue;
         const path = `${prefix}${route.path === '/' ? '' : route.path}`;
-        for (const method of Object.keys(route.methods)) if (method !== 'get') found.push(`${method.toUpperCase()} ${path}`);
+        for (const method of Object.keys(route.methods)) found.push(`${method.toUpperCase()} ${path}`);
       }
     }
     // Grows with parts 3.2 to 3.4: a route added to a router and not to the table turns this red.
-    expect(found.sort()).toEqual(WRITES.map(nameOf).sort());
+    expect(found.sort()).toEqual(ROUTES.map(nameOf).sort());
   });
 });
 
@@ -105,14 +105,18 @@ describe('G3-141 and G3-168 the right is taken away while the write is under way
     const { gate, w } = await fresh();
     const hold = await holdThenCommit(h, LOCK_USER, [w.pm1.userId]);
     let answer: Promise<Response>;
+    let reassigned: unknown;
     try {
       answer = start(call(gate, 'patch', `/clients/${w.clientId}`, w.tokens.pm1, { paymentTermsDays: 90 }));
       await waitForLockWaiters(h, 1);
       expectStatus(await call(gate, 'post', `/sites/${w.siteId}/pm`, w.tokens.ceo, { assignedPmId: w.pm2.userId }), 200);
+      reassigned = await operationalState(h, w.companyId);
     } finally {
       await hold.release();
     }
     expectRefused(await answer, 'FORBIDDEN');
+    // "S": nothing since the CEO's reassignment.
+    expect(await operationalState(h, w.companyId)).toEqual(reassigned);
     const read = await call(gate, 'get', `/clients/${w.clientId}`, w.tokens.ceo);
     expect(read.body.data.paymentTermsDays).toBe(30);
   });
@@ -131,6 +135,7 @@ describe('G3-141 and G3-168 the right is taken away while the write is under way
     expectRefused(await answer, 'FORBIDDEN');
     const read = await call(gate, 'get', `/sites/${w.siteId}`, w.tokens.ceo);
     expect([read.body.data.name, read.body.data.assignedPm.userId]).toEqual([MARKERS.siteName, w.pm2.userId]);
+    expect(await auditEntries(h, w.companyId, { type: 'site_updated' })).toEqual([]);
   });
 });
 
@@ -168,7 +173,7 @@ describe('G3-167 two edits of one address at once', () => {
 });
 
 describe('G3-170 two first labels for one PM at once', () => {
-  it('G3-170: both are 200 and there is one row, holding one of the two labels', async () => {
+  it('G3-170: both are 200 and there is one row, holding the second label: that of the later audit entry', async () => {
     const { gate, w } = await fresh();
     const second = await seedUser(h, { companyId: w.companyId, role: 'ceo' });
     const secondToken = await tokenOf(gate, second);
@@ -191,7 +196,10 @@ describe('G3-170 two first labels for one PM at once', () => {
     for (const answer of answers) expectStatus(await answer, 200);
     const rows = await h.ownerQuery<{ profile_label: string }>('SELECT profile_label FROM operational.pm_profiles WHERE user_id = $1', [w.pm2.userId]);
     expect(rows.rows).toHaveLength(1);
-    expect(['Gate First', 'Gate Second']).toContain(rows.rows[0]!.profile_label);
+    // Which came second is read from the log, in the order it was written.
+    const entries = await auditEntries(h, w.companyId, { type: 'pm_profile_updated' });
+    expect(entries.map((e) => e.actor_id).sort()).toEqual([w.ceo.userId, second.userId].sort());
+    expect(rows.rows[0]!.profile_label).toBe(entries[1]!.actor_id === w.ceo.userId ? 'Gate First' : 'Gate Second');
   });
 });
 

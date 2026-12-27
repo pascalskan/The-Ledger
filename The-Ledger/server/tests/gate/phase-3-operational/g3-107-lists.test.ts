@@ -172,7 +172,10 @@ describe('G3-109 every list, one row a page', () => {
 
   it('G3-109: no cursor holds a name or an address', async () => {
     const { gate, w } = await history();
-    for (const path of ['/clients', '/sites', '/workers', '/workers/assignable', `/clients/${w.clientId}/previous-addresses`]) {
+    for (const path of [
+      '/clients', '/sites', '/workers', '/workers/assignable', '/workers/managers', `/clients/${w.clientId}/previous-addresses`,
+      `/sites/${w.siteId}/previous-addresses`,
+    ]) {
       const res = await call(gate, 'get', `${path}?limit=1`, w.tokens.ceo);
       expectStatus(res, 200, path);
       const cursor = (res.body as Page).pagination.nextCursor!;

@@ -192,45 +192,54 @@ describe('G3-66 each command and what it records', () => {
     const contact = newContact();
     const at = `/sites/${site.siteId}`;
     const worker = w.worker2.userId;
+    /** What one entry must hold: values of the previous and of the new side (8), and values anywhere in the entry. */
+    interface Held {
+      readonly was?: readonly string[];
+      readonly now?: readonly string[];
+      readonly any?: readonly string[];
+    }
     interface Step {
       readonly method: 'post' | 'patch';
       readonly path: string;
       readonly body?: unknown;
-      /** Entries the step adds: [type, source object, client, site, text the new or previous value holds]. */
-      readonly entries: ReadonlyArray<[string, string, string | null, string | null, readonly string[]]>;
+      /** Entries the step adds: [type, source object, client, site, what it holds]. */
+      readonly entries: ReadonlyArray<[string, string, string | null, string | null, Held]>;
       readonly events?: ReadonlyArray<[string, string, Record<string, unknown>]>;
     }
     const c = client.clientId;
     const s = site.siteId;
+    /** A status or a code as JSON writes it, so that `inactive` is not read as `active`. */
+    const q = (value: string): string => `"${value}"`;
+    const change = (from: string, to: string): Held => ({ was: [from], now: [to] });
     const steps: Step[] = [
-      { method: 'post', path: '/clients', body: client, entries: [['client_created', c, c, null, ['active']]], events: [['ClientCreated', c, { clientId: c }]] },
-      { method: 'patch', path: `/clients/${c}`, body: { name: 'Gate Other Name' }, entries: [['client_updated', c, c, null, []]] },
-      { method: 'post', path: `/clients/${c}/status`, body: { status: 'inactive' }, entries: [['client_status_changed', c, c, null, ['active', 'inactive']]] },
-      { method: 'post', path: `/clients/${c}/status`, body: { status: 'active' }, entries: [['client_status_changed', c, c, null, ['inactive', 'active']]] },
+      { method: 'post', path: '/clients', body: client, entries: [['client_created', c, c, null, { now: [q('active')] }]], events: [['ClientCreated', c, { clientId: c }]] },
+      { method: 'patch', path: `/clients/${c}`, body: { name: 'Gate Other Name' }, entries: [['client_updated', c, c, null, { any: ['name'] }]] },
+      { method: 'post', path: `/clients/${c}/status`, body: { status: 'inactive' }, entries: [['client_status_changed', c, c, null, change(q('active'), q('inactive'))]] },
+      { method: 'post', path: `/clients/${c}/status`, body: { status: 'active' }, entries: [['client_status_changed', c, c, null, change(q('inactive'), q('active'))]] },
       {
-        method: 'post', path: '/sites', body: site, entries: [['site_created', s, c, s, ['active', 'office', w.pm1.userId]]],
+        method: 'post', path: '/sites', body: site, entries: [['site_created', s, c, s, { now: [q('active'), q('office'), w.pm1.userId] }]],
         events: [['SiteCreated', s, { siteId: s, clientId: c }]],
       },
-      { method: 'patch', path: at, body: { name: 'Gate Other Site' }, entries: [['site_updated', s, c, s, []]] },
+      { method: 'patch', path: at, body: { name: 'Gate Other Site' }, entries: [['site_updated', s, c, s, { any: ['name'] }]] },
       {
-        method: 'post', path: `${at}/status`, body: { status: 'inactive' }, entries: [['site_status_changed', s, c, s, ['active', 'inactive']]],
+        method: 'post', path: `${at}/status`, body: { status: 'inactive' }, entries: [['site_status_changed', s, c, s, change(q('active'), q('inactive'))]],
         events: [['SiteStatusChanged', s, { siteId: s, clientId: c, previousStatus: 'active', newStatus: 'inactive' }]],
       },
-      { method: 'post', path: `${at}/pm`, body: { assignedPmId: w.pm2.userId }, entries: [['site_pm_reassigned', s, c, s, [w.pm1.userId, w.pm2.userId]]] },
-      { method: 'post', path: `${at}/contacts`, body: contact, entries: [['site_updated', s, c, s, [contact.contactId]]] },
-      { method: 'patch', path: `${at}/contacts/${contact.contactId}`, body: { role: 'Warden' }, entries: [['site_updated', s, c, s, [contact.contactId]]] },
-      { method: 'post', path: `${at}/contacts/${contact.contactId}/remove`, entries: [['site_updated', s, c, s, [contact.contactId]]] },
+      { method: 'post', path: `${at}/pm`, body: { assignedPmId: w.pm2.userId }, entries: [['site_pm_reassigned', s, c, s, change(w.pm1.userId, w.pm2.userId)]] },
+      { method: 'post', path: `${at}/contacts`, body: contact, entries: [['site_updated', s, c, s, { any: [contact.contactId] }]] },
+      { method: 'patch', path: `${at}/contacts/${contact.contactId}`, body: { role: 'Warden' }, entries: [['site_updated', s, c, s, { any: [contact.contactId] }]] },
+      { method: 'post', path: `${at}/contacts/${contact.contactId}/remove`, entries: [['site_updated', s, c, s, { any: [contact.contactId] }]] },
       {
         method: 'post', path: '/workers', body: { userId: worker, classification: 'contractor', rate: '21.50' },
-        entries: [['worker_created', worker, null, null, ['contractor']], ['worker_rate_changed', worker, null, null, ['21.5', 'GBP']]],
+        entries: [['worker_created', worker, null, null, { now: [q('contractor')] }], ['worker_rate_changed', worker, null, null, { now: ['21.5', q('GBP')] }]],
       },
       {
         method: 'post', path: `/workers/${worker}/classification`, body: { classification: 'employee' },
-        entries: [['worker_classification_changed', worker, null, null, ['contractor', 'employee']]],
+        entries: [['worker_classification_changed', worker, null, null, change(q('contractor'), q('employee'))]],
       },
-      { method: 'post', path: `/workers/${worker}/rate`, body: { rate: '22.75' }, entries: [['worker_rate_changed', worker, null, null, ['22.75', 'GBP']]] },
-      { method: 'patch', path: `/workers/${worker}`, body: { profileLabel: 'Gate' }, entries: [['worker_profile_updated', worker, null, null, []]] },
-      { method: 'post', path: `/workers/managers/${w.pm2.userId}`, body: { profileLabel: 'Gate' }, entries: [['pm_profile_updated', w.pm2.userId, null, null, []]] },
+      { method: 'post', path: `/workers/${worker}/rate`, body: { rate: '22.75' }, entries: [['worker_rate_changed', worker, null, null, { was: ['21.5'], now: ['22.75', q('GBP')] }]] },
+      { method: 'patch', path: `/workers/${worker}`, body: { profileLabel: 'Gate' }, entries: [['worker_profile_updated', worker, null, null, { any: ['rofile'] }]] },
+      { method: 'post', path: `/workers/managers/${w.pm2.userId}`, body: { profileLabel: 'Gate' }, entries: [['pm_profile_updated', w.pm2.userId, null, null, {}]] },
     ];
     let auditSeen = (await auditEntries(h, w.companyId)).length;
     let eventsSeen = (await recordedEvents(h, w.companyId)).length;
@@ -241,13 +250,20 @@ describe('G3-66 each command and what it records', () => {
       const entries = (await auditEntries(h, w.companyId)).slice(auditSeen);
       auditSeen += entries.length;
       expect([label, entries.map((e) => e.entry_type).sort()]).toEqual([label, step.entries.map((e) => e[0]).sort()]);
-      for (const [type, source, clientId, siteId, values] of step.entries) {
+      for (const [type, source, clientId, siteId, held] of step.entries) {
         const entry = entries.find((e) => e.entry_type === type)!;
         expect([label, entry.actor_id, entry.actor_role, entry.source_object_id, entry.client_id, entry.site_id, entry.job_id]).toEqual([
           label, w.ceo.userId, 'ceo', source, clientId, siteId, null,
         ]);
-        const held = JSON.stringify([entry.previous_value, entry.new_value, entry.metadata]);
-        expect([label, values.filter((v) => !held.includes(v))]).toEqual([label, []]);
+        const sides: Array<[keyof Held, unknown]> = [
+          ['was', entry.previous_value],
+          ['now', entry.new_value],
+          ['any', [entry.previous_value, entry.new_value, entry.metadata]],
+        ];
+        for (const [side, stored] of sides) {
+          const text = JSON.stringify(stored) ?? '';
+          expect([label, type, side, (held[side] ?? []).filter((v) => !text.includes(v))]).toEqual([label, type, side, []]);
+        }
       }
       const events = (await recordedEvents(h, w.companyId)).slice(eventsSeen);
       eventsSeen += events.length;
