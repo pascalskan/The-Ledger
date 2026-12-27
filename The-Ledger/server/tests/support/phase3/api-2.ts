@@ -286,10 +286,23 @@ export const REFUSALS_32 = {
   REQUEST_LIMIT: 429,
 } as const;
 
-/** Exact status and code, in the platform's envelope, with no data. Returns `details`. */
+/** The keys of `details` where 6.4 gives a refusal any; every other refusal carries none. */
+const DETAILS: Partial<Record<keyof typeof REFUSALS_32, string>> = {
+  SCHEDULING_CONFLICT: 'clashes',
+  UNRESOLVED_LOSSES: 'losses',
+  REQUEST_BLOCKED: 'blocker',
+  REQUEST_LIMIT: 'retryAfterSeconds',
+};
+
+/** Exact status, code and keys of `details`, in the platform's envelope, with no data. Returns `details`. */
 export function refused(res: Response, code: keyof typeof REFUSALS_32, label = ''): any {
   expect([label, res.status, res.body?.error?.code]).toEqual([label, REFUSALS_32[code], code]);
   expect(res.body.data).toBeUndefined();
+  // A 400 names its fields, which each row asserts where it matters.
+  if (code !== 'VALIDATION_ERROR') {
+    const key = DETAILS[code];
+    expect([label, code, Object.keys(res.body.error.details ?? {})]).toEqual([label, code, key === undefined ? [] : [key]]);
+  }
   return res.body.error.details;
 }
 

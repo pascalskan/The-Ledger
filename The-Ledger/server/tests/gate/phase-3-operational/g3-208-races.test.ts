@@ -5,6 +5,7 @@
  */
 import type { Response } from 'supertest';
 import { describe, expect, it } from 'vitest';
+import type { Harness } from '../../support/harness.ts';
 import { bounded, deferred } from '../../support/latch.ts';
 import { waitForLockWaiters } from '../../support/phase1/race.ts';
 import { start } from '../../support/phase2/http.ts';
@@ -25,6 +26,14 @@ const LOCK_SITE = 'SELECT 1 FROM operational.sites WHERE site_id = $1 FOR NO KEY
 const LOCK_WORKER = 'SELECT 1 FROM operational.worker_profiles WHERE user_id = $1 FOR NO KEY UPDATE';
 const LOCK_CLIENT = 'SELECT 1 FROM operational.clients WHERE client_id = $1 FOR NO KEY UPDATE';
 
+/** Whoever waits, waits for a row of this module: two requests of one account would only queue on its own user row. */
+async function notOnTheActor(h: Harness): Promise<void> {
+  const waiting = await h.ownerQuery<{ query: string }>(
+    `SELECT query FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+  );
+  expect(waiting.rows.filter((r) => !/operational/.test(r.query)).map((r) => r.query)).toEqual([]);
+}
+
 /** Holds `lock`, sends each request once the one before is waiting on it, lets them go and answers in order. */
 async function inTurn(lock: string, id: string, sends: Array<() => ReturnType<typeof call>>): Promise<Response[]> {
   const h = rows.harness();
@@ -34,6 +43,7 @@ async function inTurn(lock: string, id: string, sends: Array<() => ReturnType<ty
     for (const send of sends) {
       answers.push(start(send()));
       await waitForLockWaiters(h, answers.length);
+      await notOnTheActor(h);
     }
   } finally {
     await hold.release();
@@ -221,8 +231,9 @@ describe('G3-75 and 76 a parent closes while a child is made', () => {
     const { h, g, w } = await rows.open();
     const clientId = await seedClient(h, w.companyId, w.ceo.userId);
     const siteId = await seedSite(h, w.companyId, clientId, w.ceo.userId, { assignedPmId: w.pm1.userId });
+    const second = await addUser(h, g, w.companyId, 'ceo');
     const [status, make] = await inTurn(LOCK_CLIENT, clientId, [
-      () => call(g, 'post', `/clients/${clientId}/status`, w.tokens.ceo, { status: 'inactive' }),
+      () => call(g, 'post', `/clients/${clientId}/status`, second.token, { status: 'inactive' }),
       () =>
         child === 'job'
           ? call(g, 'post', '/jobs', w.tokens.ceo, newJob(w, { siteId, clientId }))
@@ -353,7 +364,8 @@ describe('G3-155 two decisions at once', () => {
     const { jobId } = await job(h, w, { status: 'active', workers: [w.worker1.userId] });
     const requestId = await seedCancellationRequest(h, w.companyId, { jobId, requestedBy: w.pm1.userId });
     const approve = () => call(g, 'post', `/cancellation-requests/${requestId}/approve`, w.tokens.ceo, {});
-    const cancel = () => call(g, 'post', `/jobs/${jobId}/cancel`, w.tokens.ceo, { reason: 'Gate own' });
+    const second = await addUser(h, g, w.companyId, 'ceo');
+    const cancel = () => call(g, 'post', `/jobs/${jobId}/cancel`, second.token, { reason: 'Gate own' });
     const [a, b] = await inTurn(LOCK_JOB, jobId, first === 'the approval' ? [approve, cancel] : [cancel, approve]);
     data(a!);
     if (first === 'the approval') data(b!);
@@ -366,7 +378,16 @@ describe('G3-155 two decisions at once', () => {
     const worker = await addWorker(h, w);
     const { jobId } = await job(h, w, { workers: [worker.userId] });
     const ask = () => call(g, 'post', '/rate-requests', w.tokens.pm1, newRateRequest(w, { jobId, workerId: worker.userId }));
-    const [a, b] = await inTurn(LOCK_WORKER, worker.userId, [ask, ask]);
+    // One account's two requests run in turn on its own row (4.13), so that is where both are held.
+    const hold = await holdThenCommit(h, LOCK_USER, [w.pm1.userId]);
+    let answers: Array<Promise<Response>> = [];
+    try {
+      answers = [start(ask()), start(ask())];
+      await waitForLockWaiters(h, 2);
+    } finally {
+      await hold.release();
+    }
+    const [a, b] = (await Promise.all(answers)).sort((x, y) => x.status - y.status);
     data(a!, 201);
     refused(b!, 'REQUEST_PENDING');
   });
