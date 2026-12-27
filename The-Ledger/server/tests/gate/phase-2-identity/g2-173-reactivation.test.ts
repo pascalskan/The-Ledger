@@ -358,18 +358,22 @@ describe('reactivation', () => {
     expect((await post(actor, `/users/${id}/deactivate`)).status).toBe(200);
     expect((await reactivate(actor, id, 'worker')).status).toBe(200);
 
-    const metadata = async (type: string) => (await entriesOf(h, actor.companyId, type)).map((e) => Object.keys(e.metadata).sort());
+    // `requestId` is the writer's own (Phase 0), on every entry made for a request: not one of the row's keys.
+    const keysOf = (of: object) => Object.keys(of).filter((key) => key !== 'requestId').sort();
+    const metadata = async (type: string) => (await entriesOf(h, actor.companyId, type)).map((e) => keysOf(e.metadata as object));
     expect(await metadata('two_factor_enabled')).toEqual([[]]);
     expect(await metadata('recovery_codes_regenerated')).toEqual([[]]);
     expect(await metadata('recovery_code_used')).toEqual([['remaining']]);
-    expect((await entriesOf(h, actor.companyId, 'recovery_code_used'))[0]!.metadata).toEqual({ remaining: 9 });
+    expect((await entriesOf(h, actor.companyId, 'recovery_code_used'))[0]!.metadata).toMatchObject({ remaining: 9 });
     expect(await metadata('two_factor_replaced')).toEqual([['method', 'revokedSessions']]);
     expect(await metadata('two_factor_locked')).toEqual([['window']]);
     expect(await metadata('two_factor_reset')).toEqual([['revokedSessions']]);
     expect((await entriesOf(h, actor.companyId, 'user_reactivated'))[0]).toMatchObject({
       actor_id: actor.user.userId, source_object_id: id,
-      previous_value: { role: 'pm', status: 'deactivated' }, new_value: { role: 'worker', status: 'invited' }, metadata: { addressChanged: false },
+      previous_value: { role: 'pm', status: 'deactivated' }, new_value: { role: 'worker', status: 'invited' },
     });
+    expect(await metadata('user_reactivated')).toEqual([['addressChanged']]);
+    expect((await entriesOf(h, actor.companyId, 'user_reactivated'))[0]!.metadata).toMatchObject({ addressChanged: false });
 
     const changes = await eventsOfType(h, actor.companyId, 'TwoFactorChanged');
     expect(changes.every((e) => Object.keys(e.payload).sort().join() === 'change,userId')).toBe(true);

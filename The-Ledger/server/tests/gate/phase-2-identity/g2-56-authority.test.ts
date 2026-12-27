@@ -296,7 +296,7 @@ describe('authority', () => {
     ['an unknown session', async (ceo: SeededUser) => token(ceo, randomUUID())],
     ['a revoked session', async (ceo: SeededUser) => {
       const session = await signInAs(h, ceo);
-      await h.ownerQuery(`UPDATE identity.sessions SET revoked_at = now(), revoke_reason = 'sign_out' WHERE session_id = $1`, [session.sessionId]);
+      await h.ownerQuery(`UPDATE identity.sessions SET revoked_at = now(), revoke_reason = 'logout' WHERE session_id = $1`, [session.sessionId]);
       return session.accessToken;
     }],
     ['an expired session', async (ceo: SeededUser) => (await signInAs(h, ceo, { ageSeconds: 3600, sessionExpiresInSeconds: -60 })).accessToken],
