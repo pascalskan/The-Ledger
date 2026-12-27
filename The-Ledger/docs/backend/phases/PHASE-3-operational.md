@@ -1,6 +1,6 @@
 # PHASE 3 — OPERATIONAL MODULE
 
-Version: DRAFT v0.9.5 — last review round, batch 1 (change log below)
+Version: DRAFT v0.9.6 — last review round, batch 2 (change log below)
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-3-spec` (from `backend` @ 2e6a508)
@@ -19,6 +19,7 @@ Every choice the sources do not settle is a question in §12, numbered `OQ3-nn`.
 | 0.9.3 | Review round 3: overdue jobs are in today's work (§4.12, OQ3-37 ruled); the `WARN` line per account; §1.5 on Phase 2 |
 | 0.9.4 | Checked against the built identity module (Phase 2 v0.8.9): the port's names (§4.9), live role changes (§4.12, G3-138), cancelled invitations, the wider race, G3-139, port registration and `Retry-After` |
 | 0.9.5 | Last review round, batch 1: archived sites give no client right; billing fields CEO only; no access notes or contacts on `pending_closure`; C3-18 to 20; owner table; G3-140 to 142 |
+| 0.9.6 | Fit with the built code (`backend` @ 70c2ba1): rate repository layering and G3-14; `getWorkerClassification` (G3-143) and `isJobManager` placed; `worker_id` key names; sessions after a role change or reactivation in the gate rows; `seq` refusal codes; §11 rewritten, parallel work included |
 
 ---
 
@@ -221,7 +222,7 @@ Nothing here is settled silently. Each row names the recommendation's question.
 1. One schema, `operational`. Phase 0 §3.1 and Phase 1 §3.1 apply: `uuid` keys, `timestamptz`, explicit constraint names, no hard deletes (no runtime role has `DELETE` or `TRUNCATE`, and triggers refuse both).
 2. **Every table has `company_id uuid NOT NULL`**, with the foreign key to `tenant.companies` added by custom migration.
 3. **Every reference between tables is a composite key that includes `company_id`**, so a row can never name another company's row. Each referenced table has a primary key or `UNIQUE` on `(company_id, <id>)`. **An id a caller supplies is never unique on its own**: a single-column key would tell one company that another holds an id. Every read uses `tenantWhere`; another company's id answers exactly as an unknown id (`404`).
-4. **Staff are referred to by `(company_id, user_id)`** to `identity.users` `[Phase 2]`; like the keys to `tenant.companies`, these are added by custom SQL, because a module cannot import another's tables. **Every table with a caller-made id has `created_by` and `created_at`**, whether or not its table below lists them; on `shifts` the creator is `recorded_by` and there is no separate `created_by`. `worker_id` and `pm_id` in domain language are the user id. No table holds a staff name or address (D-19).
+4. **Staff are referred to by `(company_id, user_id)`** to `identity.users` `[Phase 2]`; like the keys to `tenant.companies`, these are added by custom SQL, because a module cannot import another's tables. The exception is `worker_id` on `worker_rates` and `job_assignments`, which references the worker profile only (the profile references the user). **Every table with a caller-made id has `created_by` and `created_at`**, whether or not its table below lists them; on `shifts` the creator is `recorded_by` and there is no separate `created_by`. `worker_id` and `pm_id` in domain language are the user id. No table holds a staff name or address (D-19).
 5. Text rule of Phase 1 §3.1.9. Multi-line fields (`description`, `notes`, `access_notes`, reasons) also allow a line feed.
 6. "Immutable" below is enforced by the column grant and a trigger. `company_id`, primary keys, `created_at` and `created_by` are immutable in every table and are not repeated. Mutable tables carry `updated_at`.
 
@@ -274,8 +275,8 @@ No name, phone, address or status column (OQ3-22). There is no `subcontractor` v
 
 | Table | Columns |
 |---|---|
-| `worker_rates` | `rate_id` PK; `worker_id` (FK to the profile); `rate numeric(10,2)` > 0; `rate_currency` = `GBP` (OQ3-27); `set_by`; `set_at`; `seq bigint` identity |
-| `assignment_rates` | `assignment_rate_id` PK; `assignment_id` (FK); `rate numeric(10,2)` > 0 or `NULL` (override removed); `rate_currency`; `set_by`; `set_at`; `seq bigint` identity |
+| `worker_rates` | `rate_id` PK; `worker_id` (FK to the profile); `rate numeric(10,2)` > 0; `rate_currency` = `GBP` (OQ3-27); `set_by`; `set_at`; `seq bigint GENERATED ALWAYS AS IDENTITY` |
+| `assignment_rates` | `assignment_rate_id` PK; `assignment_id` (FK); `rate numeric(10,2)` > 0 or `NULL` (override removed); `rate_currency`; `set_by`; `set_at`; `seq bigint GENERATED ALWAYS AS IDENTITY` |
 
 `set_at` is `clock_timestamp()`, taken after the worker lock (§4.10; for a new profile, after its insert), so the order of rows is the order of the writes. The rate at a moment is the newest row with `set_at` ≤ that moment, **newest meaning by `set_at`, then by `seq`** where two are equal. Rate resolution (TIMESHEET_DOMAIN, Rate Model): the assignment's rate if one is in force, else the profile's base rate, with `rate_source` `job_assignment_override` or `worker_profile`. If a device time is earlier than the first base-rate row, the first row applies. A profile is created together with its first rate (one transaction), so a rate always exists (OQ3-03). A request to set the rate already in force writes no row; for an assignment it is compared with that assignment's own override rows only, **never with the base rate**, or the answer would reveal it. Indexes `(company_id, worker_id, set_at)`, `(company_id, assignment_id, set_at)`.
 
@@ -374,7 +375,7 @@ Free text (titles, descriptions, notes, reasons) can name anyone. It is not guar
 
 ### 3.12 Constraint names and triggers
 
-Pattern of Phase 1 §3.1.10. Every table also has `<table>_company_id_fkey` (to `tenant.companies`) and, for each user column, `<table>_<column>_fkey` (to `identity.users`).
+Pattern of Phase 1 §3.1.10. Every table also has `<table>_company_id_fkey` (to `tenant.companies`) and, for each user column, `<table>_<column>_fkey` (to `identity.users`), except `worker_id` on `worker_rates` and `job_assignments`, whose key of that name is to `worker_profiles` (§3.1). All names are under PostgreSQL's 63 characters.
 
 | Table | Keys and foreign keys | Checks |
 |---|---|---|
@@ -491,6 +492,8 @@ Any of the three that activates a `scheduled` job also writes `job_activated` an
 
 One domain file, `domain/access-policy.ts`, answers two questions: **what may this actor see** and **may this actor change this**. Every repository read, list and update takes a scope value that only this file can make. A row outside scope answers `404`, the same as an unknown id. The owner's answer to OQ3-01 changes this file and its tests, and nothing else.
 
+**Layering** (boundary rules 3 to 6), as Identity is built. Every repository's interface is in `domain/`, its implementation in `infrastructure/`, and the composition file `server/modules/operational/dependencies.ts` wires them. `application/` makes the scope value from the context with `access-policy.ts` and passes it to the repository; `infrastructure/` imports only its type from `domain/`. `api/` passes the context and never a scope: it imports neither `domain/` nor `infrastructure/`, and takes any type or code list from `application/`.
+
 | Resource | CEO | PM (recommended) | Worker |
 |---|---|---|---|
 | Job | All | `assigned_pm_id` = self | Holds a current assignment; `scheduled`, `active`, `pending_closure`; limited view |
@@ -521,7 +524,12 @@ Worker shift commands do not use the job row above (§4.6).
 ### 4.4 No financial field reaches a worker, by construction
 
 1. Money exists only in the two rate tables (§3.5). A schema test lists every column of `operational` and fails on a new one that is not on the list.
-2. The rate tables have one repository, `infrastructure/rate-repository.ts`. A boundary test allows only these files of `server/modules/operational/` to import it:
+2. The rate tables have one repository. Its interface, `RateRepository`, is alone in **`domain/rate-repository.ts`** (`domain/repositories.ts` neither holds nor re-exports it); its implementation is `infrastructure/rate-repository.ts`. `application/` may not import `infrastructure/`, types included (rule 4), so `dependencies.ts` imports the implementation and hands the object over. It does **not** put it in the shared dependencies that every use case receives, built by `createSharedDependencies`: **it passes the rate repository only to the use cases of the files below, and to no worker query.** Boundary rules, on top of the scanner:
+   - `domain/rate-repository.ts` is imported, `import type` included, only by the files below, by `infrastructure/rate-repository.ts` (which implements it) and by `dependencies.ts`;
+   - `infrastructure/rate-repository.ts` is imported only by `dependencies.ts`;
+   - `createSharedDependencies` does not refer to the rate repository. The module's own test also checks the object it returns.
+
+   The application files, under `server/modules/operational/`:
 
 | File | For |
 |---|---|
@@ -704,7 +712,7 @@ Each list is a `PortList`: `{ items, truncated }`, at most 200. `jobStatus` and 
 | `listManagedJobIds(uow, userId, statuses?)` | Ids of the jobs whose PM is the user **now**; with `statuses`, only those in one of them |
 | `wasEverAssigned(uow, jobId, workerId)` | Any assignment of the worker on the job, removed ones included (index `(company_id, job_id, worker_id)`) |
 | `getLastRemoval(uow, jobId, workerId)` | `removed_at` of the worker's most recent assignment on the job; `null` when one is current or there never was one (another company's job included). Same index |
-| `getWorkerClassification(uow, workerId)` | For Phase 5. It reads the profile only and answers **whatever the person's account status or role is now**: approved work of an archived person, or of someone back in another role, still has to be costed (D-23) |
+| `getWorkerClassification(uow, workerId)` | For Phase 5. It reads the profile only: `employee`, `contractor`, or `null` with no worker profile (another company's id included). It answers **whatever the person's account status or role is now**: approved work of an archived person, or of someone back in another role, still has to be costed (D-23) |
 | `lockSiteForUse(uow, siteId)` | Takes the site `FOR SHARE`; `{ siteId, status, assignedPmId }`; `null`, locking nothing, for an unknown id or another company's. Index: the primary key |
 | `getSiteContexts(uow, siteIds)` | The same fields for one page, no lock; at most 200 ids (more is refused); unknown ids absent. Index: the primary key |
 | `listOpenShifts(uow, { jobIds, workerIds })` | `{ shiftId, jobId, workerId }[]` of shifts in progress on any of those jobs or by any of those workers; at most 200 ids each. Index: `shifts_one_open_key`, which holds only the open shifts, so both filters read at most one row per working worker |
@@ -1177,6 +1185,8 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 
 **Identity** (Phase 2 §4.13, §9.1). The real module needs `TWO_FACTOR_KEYS` in the test environment, and every role signs in in two steps (a worker's second step is the e-mailed code, Phase 2 §4.15): use the harness's `seedUser` and `signInAs` (`server/tests/support/users.ts`). **Every role change and reactivation** also sends the CEO's `currentPassword` and a fresh `code` (Phase 2 §4.12); the test clock advances a step between two codes.
 
+**A person whose role changed or who was reactivated** cannot use their old token: the change or the archive ended their sessions, so it answers `401 UNAUTHENTICATED` (the status and session are checked before the role, `user-authority-check.ts`). A reactivated account is `invited` until a new password is set. So, to act afterwards, a row completes the invitation where there was a reactivation, then calls `signInAs` again with the new role. A `403` or `409` expected of that person is from the new session.
+
 **Users.** Companies A and B; in A a CEO, PMs P1 and P2, workers W1 and W2.
 
 ### 9.2 Schema, grants and database rules
@@ -1201,7 +1211,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-11 | The same calls, plus a shift end with a failing fake: read logs, the outbox and the audit log | No marker outside the rate tables and the two rate audit types |
 | G3-12 | W1 calls every management route of §6.1 | `403`; no statement names the `operational` schema |
 | G3-13 | Every `WorkerJob` and `WorkerShift` response | Exactly the keys of §6.3 |
-| G3-14 | Import the rate repository from any file but those of §4.4 (planted fixture) | Boundary rule fails |
+| G3-14 | The boundary rules of §4.4 on the real tree and on planted fixtures: (a) `domain/rate-repository.ts` imported by an unlisted file, once with `import type`; (b) `infrastructure/rate-repository.ts` imported by any file but `dependencies.ts`, a listed one included; (c) `createSharedDependencies` naming the rate repository | The tree passes; each fixture fails its rule |
 | G3-15 | PM reads workers, on their jobs and not, by every read | No base rate and never `classification` |
 
 ### 9.4 Scope and isolation (roadmap gate 3, invariant 24)
@@ -1334,7 +1344,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-99 | A CEO, and a PM, who hold a profile and an assignment set or remove their own override | `403 OWN_PAY`; S |
 | G3-100 | The same actors PM-close their own shift and hand-enter one for themselves, repeats included | `403 OWN_PAY`; S |
 | G3-101 | Change payment terms, site type, an address and a contact | Audit holds previous and new for the first two and `contactId`; no address, old or new |
-| G3-102 | As app, `INSERT` naming each column §3.10 withholds (a job's `status` and closure columns, a site's `status` and archive columns, `removed_*`, `set_at`, `seq`, `assigned_at`, `start_received_at`, `created_at`); compare every grant with §3.10; insert an `ended` shift | `42501` each; grants equal; the shift is accepted |
+| G3-102 | As app, `INSERT` naming each column §3.10 withholds (a job's `status` and closure columns, a site's `status` and archive columns, `removed_*`, `set_at`, `seq`, `assigned_at`, `start_received_at`, `created_at`); compare every grant with §3.10; insert an `ended` shift | `42501` each, except `seq`: a plain explicit value is `428C9` (identity `ALWAYS`), and with `OVERRIDING SYSTEM VALUE` `42501`, as for the platform's `sequence_no` (the implementer confirms both on the database); grants equal; the shift is accepted |
 | G3-103 | As app and owner, change a set `removed_at` or `removed_by`, to another value and to `NULL`, on all four tables | Trigger refuses |
 | G3-104 | A job of 1,097 days by create, date change and owner insert; one of 1,096 | `400`, `400`, check by name; accepted |
 | G3-105 | A hand entry resent with another end, then another break | `409 SHIFT_KEY_REUSED`; S |
@@ -1345,7 +1355,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-110 | A 1,096-day job that started 1,095 days before `from`, in the schedule and my jobs | Listed |
 | G3-111 | `PATCH` omitting a field, then sending `null` for an optional and for a required one; latitude alone | Unchanged; cleared; `400`; `400` |
 | G3-112 | PM close repeated with the same values, then another reason; read a hand entry | `200`; `409 SHIFT_ALREADY_ENDED`; `offlineQueued` is `false` |
-| G3-113 | `listManagedJobIds` for P1: jobs of P1, of P2 and of company B; one then moved to P2; with and without `statuses` | Exactly P1's present jobs; only the asked statuses; nothing of B |
+| G3-113 | `listManagedJobIds` for P1: jobs of P1, of P2 and of company B; one then moved to P2; with and without `statuses`; `isJobManager` for P1 on each of those jobs, before and after the move, and on an unknown id | Exactly P1's present jobs; only the asked statuses; nothing of B; `isJobManager` `true` only for P1's present jobs |
 | G3-114 | `wasEverAssigned` for a current, a removed and a never-assigned worker, and B's job | `true`, `true`, `false`, `false` |
 | G3-115 | `getJobContexts` with own, unknown and B's ids, none, and 201; `getJobContext`, `lockJobForSubmission` and, from part 3.3, `getShiftRecord` with an unknown id and B's, and of an open shift | Own only, with the fields of §4.9 and equal to `getJobContext`; empty; refused; `null` for each of the others; the open shift with its end and rate fields `null` |
 | G3-116 | `getLastRemoval` for a worker who is current, removed, removed and re-added, removed twice and never assigned; then for B's job | `null`; the removal time; `null`; the later removal time; `null`; `null` |
@@ -1357,23 +1367,24 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-122 | A test unit holds `lockSiteForUse` while the CEO archives the site, and the reverse order (L) | The archive waits; after an archive the function answers `archived` |
 | G3-124 | `listOpenShifts` by jobs, by workers, both, neither and 201, with ended shifts and B's ids among them | Exactly the open shifts of A that match either list, each once, three fields; empty; refused |
 | G3-125 | Archive and reactivate (with password and code) a worker with a profile, an override and assignments; then UC3-12 by the same CEO with another rate, and with another classification | Profile, rates, override and assignments are as before; `409 PROFILE_EXISTS`; S. T: the same rate and classification: `200`, nothing written |
-| G3-126 | Worker archived and reactivated as PM, later as worker again (password and code each time) | While PM: worker routes `403`; the rate is unchanged; own-pay refusals hold. Then the worker routes work with the same assignments |
-| G3-127 | A shift record made before the archive, sent after reactivation (with the CEO's password and code) and a new password | Stored under the same user id |
+| G3-126 | Worker archived and reactivated as PM, later as worker again (password and code each time) | While PM (new password, signed in again): worker routes `403`, the old worker token `401`; the rate is unchanged; own-pay refusals hold. Then, signed in again as a worker (new password if reactivated), the worker routes work with the same assignments |
+| G3-127 | A shift record made before the archive, sent after reactivation (with the CEO's password and code), a new password and a new sign-in | The old token `401`; with the new one, stored under the same user id |
 | G3-128 | `GET /users/:userId/reactivation` (UC2-27) as CEO for an archived user, over 200 assignments, and with an open shift (part 3.3); for an unknown and B's user; as PM and worker; audit, events and logs searched for the rates | The fields of §4.9 by name, `jobStatus` and `status` included, each list `{ items, truncated }`; `404`; `403`; no rate anywhere else |
 | G3-129 | A user inserted as the owner, archived and named `Former user`, with a past assignment and an open shift | Lists show the label; PM close and hand entry work |
 | G3-130 | Snapshot every `operational` table; archive a worker with an assignment and an open shift (part 3.3), a job's PM and a site's PM; run the outbox worker; reactivate all three (§9.1) | Rows identical at both points; no `operational` audit entry or event; no subscriber registered |
 | G3-131 | With job PM P1 archived (`active` jobs seeded as §11.3 says): CEO edits, redates, assigns, removes, sets an override, declares pending closure, reopens, cancels another job (shift close and hand entry from 3.3); P2 tries first, then after being named; a second CEO who is a job's and a site's PM is archived too | All succeed for the CEO; P2 `404`, then succeeds. Before P2 is named, the CEO's `managerUnavailable` job and site lists hold P1's open jobs and site, no closed one and none of an active PM; afterwards the job is gone from it; a PM asking is `403`; the second CEO's job and site are listed. With P1 reactivated but still `invited`, P1's jobs and site are still listed |
 | G3-132 | Only worker archived: remove on a `scheduled` job; assign another, remove; repeat the assignment of an archived one on a job where they are still assigned; assign them to a new job; name an archived PM for a job; move another of their jobs' dates onto an archived worker's job | `LAST_WORKER`; succeeds; `200`, nothing written; `422 NOT_ELIGIBLE` twice; `409 SCHEDULING_CONFLICT`. T: an active user |
 | G3-133 | Job, schedule, assignments, worker list and site with one archived and one active person; both pickers | Names kept; `archived` true and false; the archived one in no picker |
-| G3-134 | **Calendar.** A worker with: a `closed`, a `cancelled` and one closed while they were archived, all past their end; a removed assignment and a removed and re-made one; an open job inside the window; past their end, one `active`, one `scheduled` never started, one with no end date dated yesterday, and one `active` with the assignment removed; a `pending_closure` job with dates including today, declared while they were archived, and one past its end. Seeded as §11.3 says. Archive, change, reactivate; `GET /workers/me/jobs` for today, for a wide window, and for a past window after the overdue jobs' ends; the CEO's `/schedule` for the same windows; `GET /workers/me/jobs/:jobId` on the excluded ones; a clock-in on an overdue one (part 3.3) | Today: the open job inside and the re-made one; the three overdue ones with `overdue: true`; the `pending_closure` one including today, as completed; each once. Wide window: the same ones once each, plus the `pending_closure` one past its end on its own dates. Past window: no overdue job. Closed, cancelled and removed never; their detail `404`. The clock-in succeeds. On `/schedule` a still open job whose assignment was removed **is** listed, without the worker in its crew. The same before and after reactivation, but for what was changed meanwhile |
-| G3-135 | PM reactivated as worker | Jobs and sites still name them; management routes `403`; `listManagedJobIds` unchanged; CEO names another PM |
+| G3-134 | **Calendar.** A worker with: a `closed`, a `cancelled` and one closed while they were archived, all past their end; a removed assignment and a removed and re-made one; an open job inside the window; past their end, one `active`, one `scheduled` never started, one with no end date dated yesterday, and one `active` with the assignment removed; a `pending_closure` job with dates including today, declared while they were archived, and one past its end. Seeded as §11.3 says. Archive, change, reactivate, set a new password and sign in again; `GET /workers/me/jobs` for today, for a wide window, and for a past window after the overdue jobs' ends; the CEO's `/schedule` for the same windows; `GET /workers/me/jobs/:jobId` on the excluded ones; a clock-in on an overdue one (part 3.3) | Today: the open job inside and the re-made one; the three overdue ones with `overdue: true`; the `pending_closure` one including today, as completed; each once. Wide window: the same ones once each, plus the `pending_closure` one past its end on its own dates. Past window: no overdue job. Closed, cancelled and removed never; their detail `404`. The clock-in succeeds. On `/schedule` a still open job whose assignment was removed **is** listed, without the worker in its crew. The same before and after reactivation, but for what was changed meanwhile |
+| G3-135 | PM reactivated as worker | Jobs and sites still name them; old token `401`; after a new password and sign-in, management routes `403`; `listManagedJobIds` unchanged; CEO names another PM |
 | G3-136 | A worker's 51st new record in 24 hours and 101st in 7 days (earlier rows inserted as owner); a replay; ending an open shift; a PM's hand entry for that worker; two completed records at once at 49; notes of 2,001 characters; two refusals within a minute, the log read; both windows full (100 rows: 50 five days old, 50 one hour old); a window that frees in a few seconds | `429 SHIFT_LIMIT`, `Retry-After`, S; `200`; succeeds; succeeds; one of the two; `400`; `Retry-After` and `details.retryAfterSeconds` are equal and about 48 hours, the later window, not 23; `60`; one `WARN` line with the account id and window. The hand entry succeeds although the worker is over the limit. T: one record fewer |
 | G3-137 | A PM, and a CEO: the 201st hand entry in 24 hours and the 401st in 7 days (earlier rows inserted as owner), spread over several workers; a repeat; a PM close and ending an open shift at the limit; two entries for two workers at once at 199; another PM's entry | `429 SHIFT_LIMIT` as G3-136, S; `200`; succeed; one of the two; succeeds. T: one row fewer |
-| G3-138 | A worker with an assignment and an open shift is promoted to PM (UC2-12); they try to end it; the CEO closes it; demoted; they send the end queued before the promotion, and a completed record queued then for another time. A second person, a PM with a job and a site, is demoted | `403` on worker routes; the close succeeds; at each role change every `operational` row is unchanged; `409 SHIFT_ALREADY_ENDED`; the record is stored; `managerUnavailable` lists the demoted PM's job and site |
-| G3-139 | End to end: a worker is archived with a shift open; the job's PM closes it; another worker finishes; pending closure; closed through the port; the CEO reads the shifts; the worker is reactivated and their phone sends its own end | History shows the shift and the person, `archived` true before the return; `409 SHIFT_ALREADY_ENDED`, S; the job is in neither calendar query and its worker detail is `404` |
+| G3-138 | A worker with an assignment and an open shift is promoted to PM (UC2-12); they try to end it, with the old token and then signed in again as PM; the CEO closes it; demoted and signed in again as a worker; they send the end queued before the promotion, and a completed record queued then for another time. A second person, a PM with a job and a site, is demoted, and tries a management route with the old token | `401` with the old token, then `403` on worker routes; the close succeeds; at each role change every `operational` row is unchanged; `409 SHIFT_ALREADY_ENDED`; the record is stored; `managerUnavailable` lists the demoted PM's job and site; their old token `401` |
+| G3-139 | End to end: a worker is archived with a shift open; the job's PM closes it; another worker finishes; pending closure; closed through the port; the CEO reads the shifts; the worker is reactivated, sets a new password, signs in again, and their phone sends its own end | History shows the shift and the person, `archived` true before the return; the old token `401`; with the new one `409 SHIFT_ALREADY_ENDED`, S; the job is in neither calendar query and its worker detail is `404` |
 | G3-140 | P1, on a client the CEO made whose only site assigned to P1 is `archived`: edit the client; open a site for it | `404` both; S. T: with a second, non-archived site assigned to P1, both succeed |
 | G3-141 | P1 `PATCH`es a client with `paymentTermsDays` (the value held), then `billingAddress` `null`, on their own client and on an unknown and B's id; then without those keys; P1 creates a client with both; the CEO changes both | `403 FORBIDDEN` for every `PATCH` naming a key, S; `200`; `201`; `200` |
-| G3-142 | Overdue jobs of P1, of P2, of another worker and of company B; P1 archived and reactivated as PM with finished, overdue and future jobs; `/schedule` as P1 and as P2; `/workers/me/jobs` as a worker | Each gets exactly their own rows; no row of company B; finished jobs only on their dates |
+| G3-142 | Overdue jobs of P1, of P2, of another worker and of company B; P1 archived, reactivated as PM and signed in again (§9.1), with finished, overdue and future jobs; `/schedule` as P1 and as P2; `/workers/me/jobs` as a worker | Each gets exactly their own rows; no row of company B; finished jobs only on their dates |
+| G3-143 | `getWorkerClassification` for a worker with a profile; the same after they are archived, then reactivated as PM; a user with no profile; company B's worker | The classification all three times; `null`; `null` |
 
 ### 9.13 Mutations that must turn a test red
 
@@ -1415,7 +1426,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | No PM sees a base rate or widens their own scope; nobody acts on their own pay | G3-15, 96 to 100, 106, 140, 141 |
 | Exact grants; `removed_at` final | G3-102, 103 |
 | Gate 3: a PM cannot read or change another PM's job | G3-16 to 18, 21, 64, 82, 140, 142 |
-| D-23: nothing changes on archive; current work; D-22 limit | G3-130 to 135, 138, 139; 136, 137 |
+| D-23: nothing changes on archive; current work; D-22 limit | G3-130 to 135, 138, 139, 143; 136, 137 |
 | Invariants 21, 22; 24; 26 | G3-33; 19, 26; 10 |
 | `INV3-01` to `INV3-04` | G3-08, 37 to 40; 34; 35, 78; 03, 36 |
 | Lock pairs of §4.10 | G3-72 to 80, 83 (account deactivated while assigned: accepted risk, no test) |
@@ -1434,7 +1445,7 @@ Each row lands with the first part that can run it. A row marked "grows" is exte
 
 | Part | Rows | Of these, growing later |
 |---|---|---|
-| 3.1 | 01–07, 09, 12, 14, 19, 22, 26, 28, 31, 33, 61–71, 82, 92, 93, 96, 101–103, 106, 107, 109, 111, 121, 141 | 01–07, 09, 12, 19, 22, 31, 61–71, 82, 92, 96, 101–103, 109, 111 |
+| 3.1 | 01–07, 09, 12, 14, 19, 22, 26, 28, 31, 33, 61–71, 82, 92, 93, 96, 101–103, 106, 107, 109, 111, 121, 141, 143 | 01–07, 09, 12, 19, 22, 31, 61–71, 82, 92, 96, 101–103, 109, 111 |
 | 3.2 | 08, 10, 11, 13, 15–18, 20, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 97–99, 104, 110, 113–119, 122, 125, 126, 128, 130–135, 140, 142 | 08, 10, 11, 13, 16, 18, 30, 115, 128, 130, 131, 133, 134 |
 | 3.3 | 25, 29, 34–36, 43–45, 52–60, 73, 74, 77, 78, 80, 81, 83–88, 100, 105, 108, 112, 120, 124, 127, 129, 136–139 | — |
 | 3.4 | 94 | the final lists of 01, 10, 16, 66, 70 |
@@ -1468,55 +1479,69 @@ The frontend does not change in this phase (D-13). Track F meets these.
 
 ## 11. COMMIT PLAN
 
-**Before any job starts:** Phase 2 is approved, built, gated and merged into `backend`; this specification is approved, **including OQ3-02**, without which client creation and most of part 3.1 cannot be built (§8.2). Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch. Implementers change no gate test. Migrations are generated after pulling `backend` and are never hand-merged.
+**Before any job starts:** this specification is approved, **including OQ3-02**, without which client creation and most of part 3.1 cannot be built (§8.2). Phase 2 is merged into `backend`. Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch. Implementers change no gate test. Migrations are generated after pulling `backend` and are never hand-merged.
 
-Files were read on `backend` @ f52f5eb, **before Phase 2 exists**. Each job repeats the search on the merged `backend` before its first commit, and reports a file it must change and may not.
+Files were read on `backend` @ 70c2ba1. Each job repeats the search before its first commit, and reports a file it must change and may not.
 
 ### 11.1 Jobs
 
 | Job | Agent | Branch `agent/<agent>/…` | Files it may change |
 |---|---|---|---|
 | P | `backend-platform-engineer` | `phase-3-platform` | `drizzle.config.ts` |
-| G | `backend-test-engineer` | `phase-3-gate-31` … `-34` | `server/tests/**` |
+| G1 to G4 | `backend-test-engineer` | `phase-3-gate-31` … `-34` | `server/tests/**` |
 | M1 to M4 | `backend-module-engineer` | `phase-3-operational-31` … `-34` | `server/modules/operational/**`, its migrations, one line in `server/modules/registry.ts` (M1, and M2 for `requireArchivedWork`) |
-
-The four module jobs run one after another: they share one folder and one migrations journal.
 
 ### 11.2 What the existing tests pin
 
-| Test | Pins | Who changes it, when |
+| Test | Pins | Effect on Phase 3 |
 |---|---|---|
-| `server/tests/gate/phase-1-tenant/g1-01-10-schema.test.ts`, G1-03 | The list of migrations after Phase 0 | Phase 2's H1 narrows it to "the five Phase 1 migrations come first, in order; later ones may follow". Nothing for Phase 3 |
-| `server/modules/tenant/registration.db.test.ts` | The registry is exactly `[tenantModule]` | Phase 2 T1 relaxes it |
-| `server/platform/db/migrate.db.test.ts` | Every schema is declared in `drizzle.config.ts` | P, before M1's first migration |
-| G1-76 (`g1-11-12-76-foreign-keys.test.ts`) | A single-column `company_id` key to `tenant.companies`, `ON DELETE RESTRICT`, on every table | Each migration adds it by custom SQL in the same commit as the table. A composite key does not satisfy it. The keys to `identity.users` are custom SQL too |
-| G1-08 | The migration lint over every file, comments included | Implementers write within it |
-| G1-24 boundary rules | Test files import a module's `index.ts` only | The gate is written to it (§9.1) |
-| Any test Phase 2 adds that lists registered modules, migrations or schemas | — | Found by the search above |
+| `server/platform/db/migrate.db.test.ts` | No schema that `schemaFilter` in `drizzle.config.ts` does not declare | P1, before M1b's migration. **The one edit outside the module and the gate** |
+| G1-76 (`g1-11-12-76-foreign-keys.test.ts`) | Every table with `company_id`, in any schema, has a single-column key to `tenant.companies`, `ON DELETE RESTRICT` | Each migration adds it by custom SQL in the same commit as the table. A composite key does not satisfy it |
+| G1-08 | The migration lint over every migration file | Write within it |
+| G1-24, `g1-00-harness` and G2-02 | The boundary rules on the real tree (`boundary-scanner.ts`, `phase1/boundary-rules.ts`) | The module passes them; §4.3 and §4.4 |
+| `server/modules/tenant/registration.db.test.ts` | The registry contains `tenantModule` | None |
+| G1-03, G0-26 | The first migrations in order; every migration file recorded | None: later files may follow |
+| G2-03 | Every migration applies to an empty and to a Phase 1 database; compares only `tenant` and `identity` | The migrations must apply there |
+| G2-04 and the identity and tenant schema, grants and rules tests | Their own schemas. Some `TRUNCATE … CASCADE` and expect a refusal | None expected: the new tables are reached only by the cascade, after the first table has refused. M1 confirms |
+| `identity/public-surface.db.test.ts`, `identity/application/users.db.test.ts` | A test-owned module named `operational`, in explicit module lists | None: the real module is not in those lists |
+| `server/platform/process/entry-points.db.test.ts` | The real processes start with `server/modules/registry.ts` | Green while start-up succeeds (below). No new environment variable |
 
-`entry-points.db.test.ts` starts the real processes with the registry. Operational needs no new environment variable. M1 provides no port; from M2 it provides `identity.archivedWork`, and the registry line that requires it lands in the same job, so it should stay green; M1 and M2 confirm.
+`registry.ts` has `createIdentityModule()` with no option. M1c adds `operationalModule`, which then provides no port. M2b provides `identity.archivedWork` and sets `requireArchivedWork: true` **in the same commit or after the provider**: required without a provider, start-up refuses.
 
 ### 11.3 Order
 
 | Step | Commit | Contents | Why it stays green |
 |---|---|---|---|
 | 0 | P1 `platform: declare the operational schema` | `drizzle.config.ts` | A declared schema with no tables is allowed |
-| **3.1** | M1a `operational: domain, scope policy` | §4.1, §4.3 for clients, sites, profiles | New folder |
+| **3.1** | M1a `operational: domain, scope policy` | §4.1, §4.3 for clients, sites, profiles; repository interfaces, `domain/rate-repository.ts` included | New folder |
 | | M1b `operational: tables for clients, sites and profiles` | T3-1 to T3-6, grants, rules, company keys | §11.2; module not registered |
-| | M1c `operational: clients, sites, profiles` | UC3-01 to 07, 09 to 16; repositories; `lockSiteForUse`, `getSiteContexts`; factory, catalogues (3.1 types), routes `/clients`, `/sites`, `/workers`; registry line | `userAuthority` has a provider (Phase 2); no port is provided |
+| | M1c `operational: clients, sites, profiles` | UC3-01 to 07, 09 to 16; repositories, `dependencies.ts`, the rules of §4.4; `lockSiteForUse`, `getSiteContexts`, `getWorkerClassification`; factory, catalogues (3.1 types), routes `/clients`, `/sites`, `/workers`; registry line | `userAuthority` has a provider (Phase 2); no port is provided |
 | | G1 | §9.15, part 3.1 | After M1c is merged |
 | **3.2** | M2a `operational: job tables` | T3-7 to T3-9 | New tables with their keys |
-| | M2b `operational: jobs, assignment, schedule` | UC3-08, 17 to 28; `pendingSubmissions` placeholder (nothing pending, no losses), `acknowledgedLosses`; closure port behind `exposeClosurePort`; routes `/jobs`, `/schedule`, worker job routes; public functions of §4.9 for jobs and assignments (`identity.archivedWork` provided and required; `listManagedJobIds`, `wasEverAssigned`, `getLastRemoval`, `getJobContexts` included); job scope for sites and workers | Archiving ships here, when there are jobs to check |
+| | M2b `operational: jobs, assignment, schedule` | UC3-08, 17 to 28; `pendingSubmissions` placeholder (nothing pending, no losses), `acknowledgedLosses`; closure port behind `exposeClosurePort`; routes `/jobs`, `/schedule`, worker job routes; `getJobContext`, `getJobContexts`, `lockJobForSubmission`, `isJobManager`, `listManagedJobIds`, `wasEverAssigned`, `getLastRemoval`; `identity.archivedWork` provided and required; job scope for sites and workers | Archiving ships here, when there are jobs to check |
 | | G2 | §9.15, part 3.2. Nothing reaches `active` before part 3.3, so these tests seed `active` and `pending_closure` jobs as the owner, through allowed transitions | |
 | **3.3** | M3a `operational: shift table` | T3-10, its composite `UNIQUE` included | |
-| | M3b `operational: shifts` | UC3-29 to 33; `listOpenShifts`; `openShift` in the reactivation prompt; `shiftEnded` placeholder; "no shift in progress" added to UC3-21, 23, 26 and to closure; `job_activated` | No earlier gate row creates a shift |
+| | M3b `operational: shifts` | UC3-29 to 33; `listOpenShifts`, `getShiftRecord`; `openShift` in the reactivation prompt; `shiftEnded` placeholder; "no shift in progress" added to UC3-21, 23, 26 and to closure; `job_activated` | No earlier gate row creates a shift |
 | | G3 | §9.15, part 3.3 | |
 | **3.4** | M4a, M4b | T3-11, T3-12; UC3-34 to 39 | |
 | | G4 | §9.15, part 3.4; the full column list (G3-01) | |
 
 Rows that list "every column", "every route" or "every type" grow with each gate job; only G4 asserts the final list, so a later part cannot turn an earlier gate red. The module's own registration test changes with each part.
 
-**Merge order:** P1 → M1 → G1 → M2 → G2 → M3 → G3 → M4 → G4 → phase gate and reviews. Each step is merged before the next starts, except that a gate job may be written while the next module job runs. Nothing is pushed or merged without the PM.
+### 11.4 What may run at the same time
+
+M1 to M4 are **serial**: one folder, one migrations journal. These may overlap:
+
+| Work | May run beside | Needs first | May merge |
+|---|---|---|---|
+| P1 | M1a | — | Before M1b starts: generating a migration reads `schemaFilter` |
+| G(n), writing | M(n) | This specification only: §4.9 (the factory, the contracts, the public functions), §6 and §9. Gate files are not the module's | — |
+| G(n), type-check and run | M(n+1) | M(n) merged: from `index.ts` the factory and its options, the contract tokens and types (from G2) and the functions it calls; the migrations and routes | After M(n) |
+| G(n+1), writing | G(n) running, M(n+1) | As above | After G(n). It extends G(n)'s growing rows only once G(n) is merged |
+
+M(n+1) may start when M(n) is merged, and merges after G(n) is merged and green, so that what G(n) finds is fixed first. Each gate job puts its helpers in its own file (`server/tests/support/phase3/part-n.ts`) and only adds to shared ones. Test runs share one machine: one or two at a time.
+
+Then the phase gate and reviews. Nothing is pushed or merged without the PM.
 
 **Part 3.3 is not for real work until Phase 4 is in:** shifts ended before then never get a timesheet.
 
