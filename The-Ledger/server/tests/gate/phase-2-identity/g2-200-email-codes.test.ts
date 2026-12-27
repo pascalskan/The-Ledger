@@ -328,6 +328,7 @@ describe('e-mailed codes', () => {
     await end(user);
     await invalid(live.token, live.code);
     await invalid(expired.token, expired.code);
+    expect((await challengesOf(h, user.userId)).map((c) => c.ended)).toEqual([true, true]);
     expect(messagesTo(user)).toEqual([]);
   });
 
@@ -418,6 +419,7 @@ describe('e-mailed codes', () => {
     }
     const [a, b] = await Promise.all(answers);
     expect([a!.status, b!.status].sort()).toEqual([200, 401]);
+    expect([a, b].find((r) => r!.status === 401)!.body.error.code).toBe('INVALID_CHALLENGE');
     expect(await sessionsOf(h, user.userId)).toHaveLength(1);
   });
 
@@ -482,12 +484,36 @@ describe('e-mailed codes', () => {
     expect(await sessionsOf(h, user.userId)).toEqual([]);
   });
 
-  it.each(CHANGES)('G2-217: the code first, then %s: the session is revoked', async (_name, _change, route) => {
+  /** The route change and the code step, both held on the user's row, in this order. */
+  const queuedOnUser = async (user: SeededUser, first: () => Promise<unknown>, second: () => Promise<unknown>) => {
+    const lock = await holdRowLock(h, LOCK_USER, [user.userId]);
+    const sent: Array<Promise<unknown>> = [];
+    try {
+      sent.push(first());
+      await waitForLockWaiters(h, 1);
+      sent.push(second());
+      await waitForLockWaiters(h, 2);
+    } finally {
+      await lock.release();
+    }
+    return Promise.all(sent);
+  };
+
+  it.each(CHANGES)('G2-217: %s by its route first, then the code, both waiting: INVALID_CHALLENGE and no session', async (_name, _change, route) => {
     const user = await worker();
     const challenge = await seedChallenge(h, user);
-    sessionOf(await submit(challenge.token, challenge.code));
-    await route(user);
+    const [, answer] = await queuedOnUser(user, () => route(user), () => start(submit(challenge.token, challenge.code)));
+    expectError(answer as Response, 'INVALID_CHALLENGE');
+    expect(await sessionsOf(h, user.userId)).toEqual([]);
+  });
+
+  it.each(CHANGES)('G2-217: the code first, then %s, both waiting: a session, then revoked', async (_name, _change, route) => {
+    const user = await worker();
+    const challenge = await seedChallenge(h, user);
+    const [answer] = await queuedOnUser(user, () => start(submit(challenge.token, challenge.code)), () => route(user));
+    sessionOf(answer as Response);
     expect(await liveSessions(h, user.userId)).toEqual([]);
+    expect(h.logs.everything().filter((line) => line.includes('40P01')).length).toBe(0);
   });
 
   const MEANWHILE: Array<[string, (user: SeededUser) => Promise<void>]> = [

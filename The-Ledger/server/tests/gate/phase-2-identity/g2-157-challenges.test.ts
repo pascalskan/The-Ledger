@@ -1,11 +1,12 @@
 /** G2-157 to G2-160, G2-163 to G2-167: the second step, its limits and recovery codes. Spec: 4.13, 9.12. */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
-import { APP_CODE_WRONG, expectError, gateApp, refreshCookie, sessionOf, type Gate } from '../../support/phase2/http.ts';
+import { APP_CODE_WRONG, expectError, start, gateApp, refreshCookie, sessionOf, type Gate } from '../../support/phase2/http.ts';
 import {
-  auditOf, authenticatorRow, ceoActor, entriesOf, newUser, seedChallenge, seedLinkToken, seedRecoveryCodes, sessionsOf, setFailures, writesNothing,
+  auditOf, authenticatorRow, ceoActor, entriesOf, LOCK_USER, newUser, seedChallenge, seedLinkToken, seedRecoveryCodes, sessionsOf, setFailures, writesNothing,
 } from '../../support/phase2/seed.ts';
 import { base32Decode, totpCode, totpStep } from '../../support/phase2/totp.ts';
+import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { FIXTURE_PASSWORD, fixtureTotpSecret, signInAs, type SeededUser } from '../../support/users.ts';
 
 describe('the second step', () => {
@@ -72,8 +73,17 @@ describe('the second step', () => {
     const ceo = await newUser(h, 'ceo');
     const challenges = [await seedChallenge(h, ceo), await seedChallenge(h, ceo)];
     const code = gate.code();
-    const answers = await Promise.all(challenges.map((c) => submit(c.token, code)));
+    const lock = await holdRowLock(h, LOCK_USER, [ceo.userId]);
+    let sent;
+    try {
+      sent = challenges.map((c) => start(submit(c.token, code)));
+      await waitForLockWaiters(h, 2);
+    } finally {
+      await lock.release();
+    }
+    const answers = await Promise.all(sent);
     expect(answers.map((r) => r.status).sort()).toEqual([200, 403]);
+    expect(answers.find((r) => r.status === 403)!.body.error.code).toBe('CODE_INCORRECT');
     expect(await sessionsOf(h, ceo.userId)).toHaveLength(1);
     expect((await authenticatorRow(h, ceo.userId))!.failures).toBe(0);
     gate.clock.advanceSteps();
@@ -177,6 +187,14 @@ describe('the second step', () => {
     await locked('another fixture password');
   });
 
+  it('G2-164: a right code under the limit keeps the failures', async () => {
+    const ceo = await newUser(h, 'ceo');
+    await wrongCode(ceo);
+    await wrongCode(ceo);
+    await gate.signIn(ceo);
+    expect((await authenticatorRow(h, ceo.userId))!.failures).toBe(2);
+  });
+
   it('G2-164: failures older than 30 days no longer count', async () => {
     const ceo = await newUser(h, 'ceo');
     await setFailures(h, ceo.userId, failures(30, 31 * DAY));
@@ -216,6 +234,7 @@ describe('the second step', () => {
     const setupToken = await seedLinkToken(h, unset);
     expectError(await gate.post('/two-factor/setup', { setupToken, password: 'not the fixture password' }), 'INVALID_CREDENTIALS');
     expect((await authenticatorRow(h, ceo.userId))!.failures).toBe(0);
+    expect((await authenticatorRow(h, unset.userId))?.failures ?? 0).toBe(0); // the one who tried the set-up
     await wrongCode(ceo);
     expect((await authenticatorRow(h, ceo.userId))!.failures).toBe(1);
   });
