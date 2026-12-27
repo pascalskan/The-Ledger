@@ -165,7 +165,7 @@ describe('G3-149 approving a rate', () => {
     expect(kind === 'normal' ? link.rate_id : link.job_rate_id).toBe(rowId);
     expect(approval.metadata[kind === 'normal' ? 'rateId' : 'jobRateId']).toBe(rowId);
     const type = kind === 'normal' ? 'worker_rate_changed' : 'job_assignment_rate_changed';
-    const entries = (await auditEntries(s.h, s.w.companyId, { type })).filter((e) => e.metadata.requestId === body.requestId);
+    const entries = (await auditEntries(s.h, s.w.companyId, { type })).filter((e) => e.metadata.rateRequestId === body.requestId);
     expect(entries.length).toBe(1);
     if (kind === 'special') expect((entries[0]!.new_value as Record<string, unknown>).workerId).toBe(s.worker.userId);
   });
@@ -179,6 +179,31 @@ describe('G3-149 approving a rate', () => {
   it('G3-149: a special rate equal to the normal one still writes a special row', async () => {
     const { s } = await approve('special', '8811.11');
     expect((await newest('job_worker_rates', s.worker.userId)).map((r) => r.rate)).toEqual(['8811.11']);
+  });
+});
+
+describe('G3-149 and 154 a change the CEO makes directly names no request', () => {
+  it('G3-149: a rate, a special rate and a cancellation of the CEO\'s own, with requests pending, carry neither key', async () => {
+    const s = await scene('active');
+    const body = newCancellation(s.jobId);
+    data(await askCancel(s, body), 201);
+    data(await askRate(s, ask(s)), 201);
+    data(await askRate(s, ask(s, { kind: 'special' })), 201);
+    const t = s.w.tokens.ceo;
+    // The amounts asked, so that only the path differs from an approval.
+    data(await call(s.g, 'post', `/workers/${s.worker.userId}/rate`, t, { rate: '8822.22' }));
+    data(await call(s.g, 'post', `/jobs/${s.jobId}/assignments/${s.assignmentId}/rate`, t, { rate: '8822.22' }));
+    data(await call(s.g, 'post', `/jobs/${s.jobId}/cancel`, t, { reason: 'Gate own reason' }));
+    const all = await auditEntries(s.h, s.w.companyId);
+    const direct = [
+      all.filter((e) => e.entry_type === 'worker_rate_changed' && e.source_object_id === s.worker.userId).at(-1),
+      all.filter((e) => e.entry_type === 'job_assignment_rate_changed' && e.job_id === s.jobId).at(-1),
+      all.filter((e) => e.entry_type === 'job_cancelled' && e.job_id === s.jobId).at(-1),
+    ];
+    for (const entry of direct) {
+      expect(entry?.actor_id).toBe(s.w.ceo.userId);
+      expect(Object.keys(entry!.metadata).filter((k) => k === 'rateRequestId' || k === 'cancellationRequestId')).toEqual([]);
+    }
   });
 });
 
@@ -368,7 +393,7 @@ describe('G3-154, 175 approving a cancellation', () => {
     const jobView = data(await call(s.g, 'get', `/jobs/${s.jobId}`, s.w.tokens.ceo));
     expect(jobView).toMatchObject({ status: 'cancelled', cancellationReason: 'Gate asked reason' });
     const [entry] = await auditEntries(s.h, s.w.companyId, { type: 'job_cancelled', sourceObjectId: s.jobId });
-    expect([entry!.actor_id, entry!.metadata.requestId]).toEqual([s.w.ceo.userId, body.requestId]);
+    expect([entry!.actor_id, entry!.metadata.cancellationRequestId]).toEqual([s.w.ceo.userId, body.requestId]);
     expect(JSON.stringify(entry!.new_value)).toContain('Gate asked reason');
     expect((await auditEntries(s.h, s.w.companyId, { type: 'job_cancellation_approved', sourceObjectId: body.requestId })).length).toBe(1);
   });
