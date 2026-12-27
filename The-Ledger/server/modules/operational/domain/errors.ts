@@ -26,3 +26,13 @@ export class SiteArchivedError extends Error {
     super("This site is archived and cannot be changed.");
   }
 }
+
+/** The other refusals of §6.4 that this module decides, by their codes. */
+export type RefusalCode = "ID_IN_USE" | "NOT_ELIGIBLE" | "PROFILE_EXISTS" | "OWN_PAY" | "INVALID_TRANSITION";
+
+export class RefusedError extends Error {
+  override readonly name = "RefusedError";
+  constructor(readonly code: RefusalCode) {
+    super(`Refused: ${code}`);
+  }
+}
