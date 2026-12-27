@@ -1,12 +1,13 @@
 # PHASE 4 — REVIEW CENTRE MODULE
 
-Version: DRAFT v0.11 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows, then leavers (D-19), then submission limits (D-22) and archiving (D-23)
+Version: DRAFT v0.11.1 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows, then leavers (D-19), then submission limits (D-22) and archiving (D-23)
 Status: **DRAFT.** Nothing is approved. v0.2 was accepted by the PM.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4-spec` (from `backend` @ 79c1c73)
 
 | Version | What changed |
 |---|---|
+| v0.11.1 | Cross-plan rulings: `device_id` overwritten at the end of an archive; a rejected or withdrawn report is a loss at cancellation; OQ4-01 and OQ4-07; stale text |
 | v0.11 | Platform amendment: a port implementation may use ports it declares (§4.17), so a late acceptance can approve; approval refuses a `cancelled` job too |
 | v0.10.1 | A PM sees a timesheet's price only if they could check it (D-26); held hours' time and placeholder agree with Phase 3 v1.0 |
 | v0.10 | The owner's Phase 3 answers, D-25 to D-31: late hours, CEO-only rates, CEO-only cancellation with losses, what a PM sees; new question OQ4-34 |
@@ -23,7 +24,7 @@ Branch: `agent/backend-architect/phase-4-spec` (from `backend` @ 79c1c73)
 
 Every choice the sources do not settle is a question in §12, numbered `OQ4-nn`. The text describes the recommended answer. Where sources disagree, §2.3 lists the disagreement (`C4-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
-**Depends on unapproved specifications.** Phase 3's plan is approved with changes (D-25 to D-31); its v1.0 is being written. Phase 5 is at draft v0.7.8. Phase 2 is approved by the owner and cited at v0.8.9. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4a-nn]` (§1.6). The changes for stock and equipment rest on the Phase 4a draft (`agent/backend-architect/phase-4a-spec`), also unapproved.
+**Depends on unapproved specifications.** Phase 3 is approved with D-25 to D-31 and cited at v1.0. Phase 5 is at draft v0.7.8. Phase 2 is approved by the owner and cited at v0.8.9. What rests on an open answer is marked `[OQ2-nn]` or `[OQ4a-nn]` (§1.6). The changes for stock and equipment rest on the Phase 4a draft (`agent/backend-architect/phase-4a-spec`), also unapproved.
 
 ---
 
@@ -103,7 +104,7 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 
 **Phase 2 (identity), v0.8.9, approved:** `getUserContexts` (status, at most 200 ids a call), `platform.userAuthority.lockAndConfirm` (the acting user, `FOR NO KEY UPDATE`), `getDisplayNames`, `identity.users` with `UNIQUE (company_id, user_id)`.
 
-**Phase 3 (operational), unapproved.** Every obligation its §1.5 puts on Phase 4, mapped:
+**Phase 3 (operational), v1.0, approved.** Every obligation its §1.5 puts on Phase 4, mapped:
 
 | Obligation | Met in |
 |---|---|
@@ -119,7 +120,7 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 | Show that a shift starts before its assignment | §4.5 flags |
 | Late hours: `onShiftEnded` with `lateAcceptance` makes the timesheet and approves it in the accept unit (D-27) | §4.7, Late hours |
 
-**Given by Phase 3 v0.6** (this job does not edit it):
+**Given by Phase 3 v1.0** (this job does not edit it):
 
 | Need | Why |
 |---|---|
@@ -286,7 +287,7 @@ PK `(company_id, submission_id)`, FK to the header. All immutable. Also `UNIQUE 
 |---|---|---|---|
 | `worked_seconds` | `integer` | no | A copy the foreign key keeps true, so that the checks below can see it. Immutable |
 | `rate` | `numeric(10,2)` | no | > 0. Frozen (TIMESHEET constraint 5) |
-| `rate_currency` | `text` | no | `GBP` `[OQ3-27]` |
+| `rate_currency` | `text` | no | `GBP` (D-31) |
 | `rate_source` | `text` | no | `worker_profile` \| `job_assignment_override` |
 | `rate_set_by` | `uuid` | no | As handed over |
 | `billable_seconds` | `integer` | no | 1 to `worked_seconds`; starts equal |
@@ -471,6 +472,8 @@ Rejection history follows `rejected_submission_ref`, oldest first; a chain is re
 | `rejections.reason`, `billable_adjustment_reason`, `receipt_override_reason`, `issue_logs.close_reason` | Also copied to the permanent audit log (C4-13; ISSUE's close entry) |
 | `issue_logs.title`, `description`, `resolution_note` | Free text; safety issues can name injured people |
 | Stored file objects, **and anything left at an `incoming/` key** | Photos and receipts: faces, names, card digits, location data inside the image |
+
+**`device_id` at the end of an archive.** `device_id` of `submissions`, `timesheet_submissions` and `issue_logs` is a copy of the phone's, so it is also overwritten with `NULL` when an archive ends (Phase 2 §4.14), as Phase 3 §3.11 does for shifts, not only on erasure. **Phase 9 obligation:** its migration grants that one column and opens a narrow exception, to `NULL` only, in `submissions_enforce_rules`, `timesheet_submissions_no_update` and `issue_logs_enforce_rules`; the end of the archive calls this module beside Operational (Phase 3 §1.5). Not built now.
 
 **Frozen history against erasure.** The triggers freeze these for every role. The later erasure command (Phase 9, D-19; it does not wait for the archive to end) needs one narrow exception, in its own migration, for exactly the text columns above, `files.erased_at`, and the deletion of the stored object and of its `incoming/` key. Ids, amounts, dates, statuses and lineage are never erased. Audit copies stay. Ending an archive changes nothing in `review`. A rejected submission keeps its row: invariants 10 and 11 are about the record, and overwriting a person's details is a lawful exception; the owner is told of it (§12, notes).
 
@@ -776,7 +779,7 @@ Rejection takes the locks of steps 1 to 3, then checks as UC4-09 orders: scope; 
 - **Every route.** The rule lives in the approval use case. This phase has no bulk approval; any later one must leave such an item out, say so, and never confirm for the user.
 - **Limit:** hours typed in with times that do not intersect are not caught. Nor are hours claimed above the shift's own time on a correction: only `hours_differ` shows.
 
-**Late hours (D-27).** Hours that arrive for a `closed` or `cancelled` job are held by Operational, which gives the CEO the list, accept and decline. Nothing reaches this module until the CEO accepts. **Accepting is the approval.** Operational then calls `onShiftEnded` (§4.8) with `lateAcceptance: { heldShiftId, acceptedBy, acceptedAt, confirmedOverlaps }`; it is `null` at every other call. `confirmedOverlaps` is proposed by this specification. In the accept unit, the module makes the timesheet as at any shift end (header, facts, price, both pending entries, `TimesheetSubmitted`) and then approves it through the same approval function as `POST …/approve`, as that CEO.
+**Late hours (D-27).** Hours that arrive for a `closed` or `cancelled` job are held by Operational, which gives the CEO the list, accept and decline. Nothing reaches this module until the CEO accepts. **Accepting is the approval.** Operational then calls `onShiftEnded` (§4.8) with `lateAcceptance: { heldShiftId, acceptedBy, acceptedAt, confirmedOverlaps }`; it is `null` at every other call. `confirmedOverlaps` is as in Phase 3 §4.9. In the accept unit, the module makes the timesheet as at any shift end (header, facts, price, both pending entries, `TimesheetSubmitted`) and then approves it through the same approval function as `POST …/approve`, as that CEO.
 
 | Step of the order above | For a late acceptance |
 |---|---|
@@ -790,7 +793,7 @@ Rejection takes the locks of steps 1 to 3, then checks as UC4-09 orders: scope; 
 
 - **One unit.** Any failure, the effects port's included, rolls back the whole acceptance: no timesheet, record, audit entry or event, and Operational's decision with them. Operational catches nothing this call throws.
 - **Overlaps (D-23).** The overlap rule above applies as written. Without the names, the call throws `409 OVERLAP_NOT_CONFIRMED` with `details.records`; Operational passes it to the CEO, who sends accept again with `confirmedOverlaps` (at most 200; a wrong name is `400`). So nobody accepts an overlap without having seen it, and Operational needs no new dependency.
-- **What Operational passes** is the ordinary shift record, without `overrideRemovedBy`. It creates the shift row first (the composite key of §3.2) and takes job `S` before worker rows. No path that holds `lockWorkerTime` waits for an Operational row, so there is no cycle.
+- **What Operational passes** is the ordinary shift record. It creates the shift row first (the composite key of §3.2) and takes job `S` before worker rows. No path that holds `lockWorkerTime` waits for an Operational row, so there is no cycle.
 - **Who holds what.** Operational's router gets `shiftEnded`. This module's **implementation** of it gets `platform.userAuthority` and `review_centre.approvalEffects`, declared as its `uses` (§4.17); its routers get their own as before. The **timesheet** approval is built in both places by one factory, taking only `userAuthority` and `approvalEffects`; the usage catalogue is an argument of report approval alone, built for the routers. No module variable carries a port from one to the other.
 - **Nothing reopens.** The job stays `closed` or `cancelled`. The submission limits do not apply (Phase 3 counts the held record). It is never pending, so it is not in the queue and blocks nothing (invariant 29). It is `approved`, so no resubmission corrects it; Phase 5's corrections apply.
 - **With `lateAcceptance: null` on a `closed` or `cancelled` job** the call is a fault (own): late hours never make a pending row.
@@ -844,7 +847,7 @@ The production `operationalModule` requires the first two and provides the third
 
 Intake holds the job `S`, so no submission can appear between 3 and 6 (invariant 29). The correction window closes by the job's state, read at every intake; nothing is subscribed or stored (invariant 30). Open issues are counted in the preview of this screen and do not block. The preview cannot show items still on a phone, and the screen says so.
 
-**Cancellation** loses the same work. Operational runs it and asks the port (§4.8): pending items refuse it, and each loss must be acknowledged, with the same code. It audits the acknowledged ids in `job_cancelled`. **Only the CEO may cancel a job that has losses**: a PM gets `403` and may ask (D-30; Phase 3 builds the request, and approving it runs this same command, so the losses are those present then).
+**Cancellation** loses the same work. A rejected or withdrawn **report** is a loss there as at closure, because the materials and equipment it records are costs (PM's ruling under D-30, which names hours and costs). Operational runs it and asks the port (§4.8): pending items refuse it, and each loss must be acknowledged, with the same code. It audits the acknowledged ids in `job_cancelled`. **Only the CEO may cancel a job that has losses**: a PM gets `403` and may ask (D-30; Phase 3 builds the request, and approving it runs this same command, so the losses are those present then).
 
 Hours that reach the server after closing or cancelling are not in any list here: they wait for the CEO in Operational's (D-27).
 
@@ -1138,7 +1141,7 @@ One namespace, `/api/v1/review-centre`, owned by this module (`/jobs` and `/work
 | `GET /submissions`, `/submissions/:submissionId` | Q4-04 | `type`, `status`, `jobId` |
 | `GET /issues`, `/issues/:issueId` | Q4-06 | `status`, `jobId` |
 
-`FileDecl` is `{fileId, contentType, byteSize}`, or `{fileId, copiedFromFileId}`. `amount` and `quantity` are decimal strings. A CEO or PM who was never on the job gets `404`, as anyone does.
+`FileDecl` is `{fileId, contentType, byteSize}`, or `{fileId, copiedFromFileId}`. `amount` and `quantity` are decimal strings. A CEO or PM who was never on the job gets `404`, as anyone does. This is deliberate: these are the worker's own routes, and D-25's wider sight does not reach them.
 
 ### 6.2 Management routes (`ceo`, `pm`; "CEO" marks a CEO-only route)
 
@@ -1620,9 +1623,9 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 
 | ID | Question | Recommendation (in the text) | Other answer, and what changes |
 |---|---|---|---|
-| OQ4-01 | A PM can type in a shift or close one. May the same PM then decide on that timesheet? | No: they cannot open, approve or reject it; the CEO does. The CEO may decide anything but their own (§4.3 rule 5, C4-20) | Allow and flag only: rule 5 goes. Or bar the CEO too: rule 5 loses the CEO's exemption |
+| OQ4-01 | A PM can type in a shift or close one. May the same PM then decide on that timesheet? | No: they cannot open, approve or reject it; the CEO does. The CEO may decide anything but their own (§4.3 rule 5, C4-20) | Allow and flag only: rule 5 goes. Or bar the CEO too: rule 5 loses the CEO's exemption. If a manager may decide on hours they typed, the hidden price of §4.4 and Phase 3 §1.5 change with it |
 | OQ4-06 | A worker is taken off a job while it is open. May they still send a cost or a problem? (C4-09) | Yes. The reviewer sees the flag, the time on the phone and the time of removal | Refuse unless assigned when captured: `wasAssigned` returns and a wrong phone clock can lose a real cost |
-| OQ4-07 | Closing or cancelling a job ends the chance to correct rejected hours and costs, and to replace a withdrawn timesheet, report or expense | Show the list first; the person confirms | Block until corrected, or no warning |
+| OQ4-07 | Closing a job ends the chance to correct rejected hours and costs, and to replace a withdrawn timesheet, report or expense (cancellation is settled by D-30) | Show the list first; the person confirms | Block until corrected, or no warning |
 | OQ4-09 | A worker corrects a rejected timesheet. May they claim more time, or a shorter break, than the shift recorded? (C4-06) | Yes, flagged; the reviewer decides | Cap at the shift: `400` above it, and a wrong end time can never be put right |
 | OQ4-11 | Expenses in other currencies (C4-08) | Accept; CEO only. Phase 5 must say how they add up | Refuse all but GBP: `_currency_check` narrows |
 | OQ4-17 | Photos can hold the place where they were taken. Keep it? Who sees files? | Keep the file as sent; only the sender, the job's PM and the CEO see it | Strip on upload: needs an image library |
@@ -1652,8 +1655,8 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | OQ4-23 | Module `review_centre`, schema `review` (C4-18) | Yes | — |
 | OQ4-24 | CEO taking over an issue (C4-15) | No reassignment | — |
 | OQ4-25 | `FileStorage` needs delete and a read for checking | Added | — |
-| OQ4-26 | What this phase needs from Phase 3 (§1.5) | Phase 3 v0.6 gives it all | — |
-| OQ4-27 | Where does the removal time come from? | `getLastRemoval` | In Phase 3 v0.6 |
+| OQ4-26 | What this phase needs from Phase 3 (§1.5) | Phase 3 v1.0 gives it all | — |
+| OQ4-27 | Where does the removal time come from? | `getLastRemoval` | In Phase 3 v1.0 |
 | OQ4-28 | A file arriving after its submission | No audit entry; the approval entry lists the files | — |
 | OQ4-29 | How does the module get `FileStorage`? | `deps.fileStorage` | — |
 | OQ4-30 | Closure audits the acknowledged losses | `close` takes them | Phase 3 has it |
@@ -1663,9 +1666,9 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 
 | Question | What we recommend, and why | The other choice, and what it means |
 |---|---|---|
-| **1.** A project manager typed in a worker's hours, or ended the shift for them. May that same manager decide on the hours? (OQ4-01) | **No. They can neither approve nor reject them, or see the pay on them; you do.** Otherwise one person can create hours and put them into payroll with nobody else looking. You can decide anything except your own work. The cost: more lands on your desk, and these hours wait while you are away. | Let the manager decide, with a warning on screen: quicker, but no second pair of eyes |
+| **1.** A project manager typed in a worker's hours, or ended the shift for them. May that same manager decide on the hours? (OQ4-01) | **No. They can neither approve nor reject them, or see the pay on them; you do.** Otherwise one person can create hours and put them into payroll with nobody else looking. You can decide anything except your own work. The cost: more lands on your desk, and these hours wait while you are away. | Let the manager decide, with a warning on screen: quicker, but no second pair of eyes. They would then also see the pay on those hours |
 | **2.** You take a worker off a job that is still running. Their phone then sends a cost or a problem from that job. Accept it? (OQ4-06) | **Yes.** It is shown with a warning and the time they were removed, and you or the manager decide. Phone clocks are often wrong, so we do not guess from them. Anyone who was ever on the job can go on sending costs until it closes. | Refuse it: the worker may be out of pocket for money really spent |
-| **3.** When you close or cancel a job, hours or costs that were rejected or withdrawn and never sent again are lost for good. What should happen? (OQ4-07) | **Show you the list first and you confirm,** so nothing is lost without your knowing, and one silent worker cannot hold the job open. | Block until they are sent again (one silent worker holds the job open), or close without warning |
+| **3.** When you close a job, hours or costs that were rejected or withdrawn and never sent again are lost for good. What should happen? (OQ4-07) | **Show you the list first and you confirm,** so nothing is lost without your knowing, and one silent worker cannot hold the job open. | Block until they are sent again (one silent worker holds the job open), or close without warning |
 | **4.** A worker pays for something in another currency. (OQ4-11) | **Accept it; only you can approve it.** How it adds into totals is decided when the money records are built. Your £500 limit is in pounds, so another currency cannot be tested against it. | Refuse anything but pounds until currency conversion exists |
 | **5.** Photos from a phone can carry the place they were taken. (OQ4-17) | **Keep the photo as sent; it is evidence.** Only the sender, the job's manager and you can see it, so you and the manager can see where a photo was taken, which may be someone's home. | Remove that data on upload: more work to build, and the proof of place is lost |
 | **6.** A worker fixes rejected hours. May they claim more time, or a shorter break, than the clock recorded? (OQ4-09) | **Yes, with a warning to whoever checks it.** A forgotten or wrong clock-out has to be put right somehow. If the person checking misses the warning, the worker is overpaid. | Never more than the clock recorded: a wrong time can then not be fixed |
@@ -1686,4 +1689,3 @@ Notes for you; nothing to decide:
 - Photos still uploading when an item is decided are lost.
 - Items still on a phone when a job closes are lost (a cost, a report, a problem; hours are not, they wait for you), and so is a first-time cost on the phone of a leaver who is not reactivated. No list can show them.
 - The limits count corrections too. Your documents allow any number of corrections while a job is open; a correction can now be made to wait, and if the job closes first it is lost.
-- Who may see a worker's pay rate is asked with the Phase 3 questions (OQ3-03); this document follows that answer.
