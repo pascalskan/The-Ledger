@@ -62,7 +62,7 @@ export interface JobRepository<Unit> {
     limit: number,
   ): Promise<JobViewRecord[]>;
   /**
-   * Jobs in the schedule (ง4.5, ง4.12), each once, in the order of ง6.5. With `workerId`, only those
+   * Jobs in the schedule (ยง4.5, ยง4.12), each once, in the order of ยง6.5. With `workerId`, only those
    * of the worker's current assignments.
    */
   listSchedule(

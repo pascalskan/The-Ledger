@@ -150,7 +150,7 @@ describe("the catalogue of part 3.2", () => {
     expect(
       await lines(
         `SELECT c.relname AS line FROM pg_class c
-          WHERE c.relnamespace = 'operational'::regnamespace AND c.relkind = 'r' ORDER BY c.relname COLLATE "C"`,
+          WHERE c.relnamespace = 'operational'::regnamespace AND c.relkind NOT IN ('S','i') ORDER BY c.relname COLLATE "C"`,
       ),
     ).toEqual([
       "cancellation_requests", "clients", "job_assignments", "job_worker_rates", "jobs", "pm_profiles",
@@ -162,7 +162,7 @@ describe("the catalogue of part 3.2", () => {
     expect(
       await lines(
         `SELECT c.relname || '.' || a.attname AS line
-           FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid AND c.relkind = 'r'
+           FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid AND c.relkind NOT IN ('S','i')
           WHERE c.relnamespace = 'operational'::regnamespace AND a.attnum > 0 AND NOT a.attisdropped
             AND (a.atttypid = 'numeric'::regtype OR a.attname ~ '(rate$|amount|currency|price|cost|revenue)')
           ORDER BY 1`,
