@@ -22,9 +22,11 @@ export interface ArchivedWork {
     readonly assignmentId: string;
     readonly jobId: string;
     readonly jobName: string;
+    /** Operational's own word, so that finished work does not look current. */
+    readonly jobStatus: string;
     readonly overrideRate: string | null;
   }>;
-  readonly managedJobs: PortList<{ readonly jobId: string; readonly name: string }>;
+  readonly managedJobs: PortList<{ readonly jobId: string; readonly name: string; readonly status: string }>;
   readonly managedSites: PortList<{ readonly siteId: string; readonly name: string }>;
   readonly openShift: { readonly shiftId: string; readonly startedAt: Date } | null;
 }

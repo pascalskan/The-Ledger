@@ -192,3 +192,6 @@ export function systemEnv(): Record<string, string> {
   const names = ['PATH', 'Path', 'HOME', 'USERPROFILE', 'TZ', 'TMPDIR', 'TEMP', 'TMP', 'SystemRoot', 'LANG', 'LC_ALL'];
   return Object.fromEntries(names.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]!]])));
 }
+
+/** G2-34 measures the machine and needs a build, so it runs only when asked for. */
+export const loadCheckRequested = (): boolean => process.env.GATE_LOAD_CHECK === '1';
