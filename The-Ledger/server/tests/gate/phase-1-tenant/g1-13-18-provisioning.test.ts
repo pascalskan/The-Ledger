@@ -8,7 +8,7 @@ import { marker } from '../../support/phase1/markers.ts';
 import { withRevoked } from '../../support/phase1/revoke.ts';
 import { rollbackProblems, spyOnStatements } from '../../support/phase1/statement-spy.ts';
 import { ensureGatePlans } from '../../support/companies.ts';
-import { companyState, errorName, openAdmin, operator, OPERATOR, written } from '../../support/phase1/tenant-db.ts';
+import { companyState, errorName, openAdmin, operator, OPERATOR, written, writtenByTenant } from '../../support/phase1/tenant-db.ts';
 import { assertRefused, outcomeLines, provision, provisionArgs, refusal, resultOf, runTenant, SHOW_KEYS, STARTED } from '../../support/phase1/tenant-script.ts';
 import { UUID } from '../../support/phase1/tenant-records.ts';
 import { tenantBuilt } from '../../support/phase1/tenant-app.ts';
@@ -32,16 +32,19 @@ const tenantInfo = (companyId: string) => runner.run<{ isDemo: boolean }>('tenan
 describe('G1-13 provision, the happy path and the script identity', () => {
   it('G1-13: one company, configuration, subscription, audit entry and event, all from one transaction', async () => {
     const name = marker('company');
-    const before = await written(h);
+    const before = await writtenByTenant(h);
     const r = await runTenant(provisionArgs({ name }));
     expect(r.code).toBe(0);
     const result = resultOf(r);
-    expect(result).toEqual({ outcome: 'ok', companyId: expect.any(String), status: 'active', scriptRunId: expect.any(String) });
+    // `ceoUserId` arrives with Phase 2's T3 (§9.17): a UUID when it is there.
+    const { ceoUserId, ...rest } = result;
+    expect(rest).toEqual({ outcome: 'ok', companyId: expect.any(String), status: 'active', scriptRunId: expect.any(String) });
+    if (ceoUserId !== undefined) expect(ceoUserId).toMatch(UUID);
     const id = String(result.companyId);
     expect(id).toMatch(UUID);
     expect(String(result.scriptRunId)).toMatch(UUID);
     expect(outcomeLines(r)).toEqual([{ outcome: 'started', command: 'provision', companyId: id, currency: 'GBP', scriptRunId: result.scriptRunId }]);
-    expect(await written(h)).toEqual({
+    expect(await writtenByTenant(h)).toEqual({
       companies: before.companies! + 1, configurations: before.configurations! + 1, subscriptions: before.subscriptions! + 1,
       audit: before.audit! + 1, outbox: before.outbox! + 1,
     });
@@ -93,10 +96,11 @@ describe('G1-14 a partial tenant never exists', () => {
     expect(refused!.stdout).toBe('');
     expect(rollbackProblems(spy.statements, /insert\s+into\s+"?tenant"?\."?companies/i, failing)).toEqual([]);
     expect(await written(h)).toEqual(before);
+    const tenantBefore = await writtenByTenant(h);
     expect((await runTenant(provisionArgs())).code).toBe(0); // control: privilege restored
-    expect(await written(h)).toEqual({
+    expect(await writtenByTenant(h)).toEqual({
       companies: before.companies! + 1, configurations: before.configurations! + 1, subscriptions: before.subscriptions! + 1,
-      audit: before.audit! + 1, outbox: before.outbox! + 1,
+      audit: tenantBefore.audit! + 1, outbox: tenantBefore.outbox! + 1,
     });
   });
 });

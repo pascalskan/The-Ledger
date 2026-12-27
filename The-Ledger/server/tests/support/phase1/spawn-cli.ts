@@ -32,6 +32,8 @@ export interface SpawnCliOptions {
   readonly script: string;
   readonly args?: readonly string[];
   readonly env: Record<string, string | undefined>;
+  /** Written to the child's standard input, which is then closed. Without it the child has none. */
+  readonly input?: string;
   /** Makes the preload reject a promise once the CLI's crash handlers are installed. */
   readonly forceRejection?: boolean;
   /** The child's output is also written here, so the log sweep sees it (G1-70). Required: no run escapes the sweep. */
@@ -86,12 +88,14 @@ export function startCli(options: SpawnCliOptions): RunningCli {
   const child = spawn(
     process.execPath,
     ['--import', pathToFileURL(PRELOAD).href, '--import', pathToFileURL(TSX).href, resolve(defaultAppRoot(), options.script), ...(options.args ?? [])],
-    { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'], timeout: options.timeoutMs ?? PROCESS_START_BOUND_MS, killSignal: 'SIGKILL' },
+    { cwd: dir, env, stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], timeout: options.timeoutMs ?? PROCESS_START_BOUND_MS, killSignal: 'SIGKILL' },
   );
+  // A child that refuses to start never reads it: the broken pipe is not the test's failure.
+  child.stdin?.on('error', () => undefined).end(options.input);
   let stdout = '';
   let stderr = '';
-  child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
-  child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk));
+  child.stdout!.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
+  child.stderr!.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk));
   const closed = new Promise<number | null>((done, reject) => {
     child.on('error', reject);
     child.on('close', done);

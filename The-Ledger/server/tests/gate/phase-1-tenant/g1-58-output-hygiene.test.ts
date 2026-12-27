@@ -31,7 +31,7 @@ afterAll(async () => {
   await h?.close();
 });
 
-const ALLOWED = ['outcome', 'command', 'companyId', 'currency', 'status', 'code', 'message', 'option', 'scriptRunId', ...SHOW_KEYS];
+const ALLOWED = ['outcome', 'command', 'companyId', 'currency', 'status', 'code', 'message', 'option', 'scriptRunId', 'ceoUserId', ...SHOW_KEYS];
 
 function expectClean(r: ScriptRun, markers: readonly string[]): void {
   const all = r.stdout + r.stderr;

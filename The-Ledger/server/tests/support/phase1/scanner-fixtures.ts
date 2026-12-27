@@ -1,5 +1,5 @@
 /**
- * The G1-24 fixture table (SC-1 ... SC-18). Each fixture is one file that breaks exactly one rule; `clean` rows are
+ * The G1-24 fixture table (SC-1 ... SC-18, then Phase 2's SC-19 on). Each fixture is one file that breaks exactly one rule; `clean` rows are
  * controls that must not be flagged. Sources are strings, so neither `tsc` nor the real-tree scan sees them.
  */
 export interface ScannerFixture {
@@ -21,6 +21,10 @@ const ALPHA = 'server/modules/alpha/application/service.ts';
 const TENANT = 'server/modules/tenant';
 const SCRIPT = 'server/scripts/other.ts';
 const system = "from '../platform/system/index.ts';";
+const IDENTITY_SCRIPT = 'server/scripts/identity.ts';
+const identityAdmin = "import { createIdentityAdmin } from '../modules/identity/admin.ts';";
+const loader = `import { loadCliEnvironment, openScriptRuntime } ${system}`;
+const WORKER = 'server/platform/auth/password-worker.cjs';
 
 export const SCANNER_FIXTURES: readonly ScannerFixture[] = [
   f('SC-1', ALPHA, 'P1-cli-literal', "export const component = 'tenant-cli';"),
@@ -85,4 +89,26 @@ export const SCANNER_FIXTURES: readonly ScannerFixture[] = [
   f('control-cli-without-loader', 'server/scripts/tenant.ts', 'P1-cli-environment', 'export const run = () => 0;'),
   f('control-test-surface', 'server/tests/gate/x.test.ts', undefined, "import { tenantModule } from '../../modules/tenant/index.ts';", "import { createTenantAdmin } from '../../modules/tenant/admin.ts';", 'export const s = [tenantModule, createTenantAdmin];'),
   f('control-tenant', `${TENANT}/admin.ts`, undefined, "export const COMPONENT = 'tenant-cli';"),
+
+  // --- Phase 2: the second script, identity/admin.ts and the one JavaScript file (Phase 1 §9.17, G2-114) ---------
+  f('control-identity-cli', IDENTITY_SCRIPT, undefined, loader, identityAdmin, "import { identityModule } from '../modules/identity/index.ts';", 'export const run = () => [loadCliEnvironment(), openScriptRuntime, identityModule, createIdentityAdmin];'),
+  f('control-cli-identity-admin', 'server/scripts/tenant.ts', undefined, loader, identityAdmin, 'export const run = () => [loadCliEnvironment(), openScriptRuntime, createIdentityAdmin];'),
+  f('SC-19-other-script', SCRIPT, 'P1-admin-import', identityAdmin, 'export const a = createIdentityAdmin;'),
+  f('SC-19-platform', 'server/platform/http/z.ts', '8', "import { createIdentityAdmin } from '../../modules/identity/admin.ts';", 'export const a = createIdentityAdmin;'),
+  f('SC-19-module', ALPHA, '2', "import { createIdentityAdmin } from '../../identity/admin.ts';", 'export const a = createIdentityAdmin;'),
+  f('SC-19-index', 'server/modules/identity/index.ts', '12', "export { createIdentityAdmin } from './admin.ts';"),
+  f('SC-19-reexport-module', 'server/modules/identity/other.ts', 'P1-admin-import', "export * from './admin.ts';"),
+  f('SC-19-reexport-script', IDENTITY_SCRIPT, 'P1-admin-import', loader, "export { createIdentityAdmin } from '../modules/identity/admin.ts';", 'export const run = () => [loadCliEnvironment(), openScriptRuntime];'),
+  f('SC-20-tenant-admin', IDENTITY_SCRIPT, 'P1-admin-import', loader, "import { createTenantAdmin } from '../modules/tenant/admin.ts';", 'export const run = () => [loadCliEnvironment(), openScriptRuntime, createTenantAdmin];'),
+  f('SC-21-tenant-cli-literal', IDENTITY_SCRIPT, 'P1-cli-literal', loader, "export const run = () => [loadCliEnvironment(), openScriptRuntime, 'tenant-cli'];"),
+  f('SC-22-without-loader', IDENTITY_SCRIPT, 'P1-cli-environment', 'export const run = () => 0;'),
+  f('control-identity-admin-test', 'server/tests/gate/x.test.ts', undefined, "import { createIdentityAdmin } from '../../modules/identity/admin.ts';", 'export const s = createIdentityAdmin;'),
+  f('control-password-worker', WORKER, undefined, "const { parentPort } = require('node:worker_threads');", "const bcrypt = require('bcryptjs');", 'parentPort.postMessage(bcrypt);'),
+  f('SC-23-other-require', WORKER, 'P2-javascript', "const fs = require('node:fs');", 'module.exports = fs;'),
+  f('SC-23-alias', WORKER, 'P2-javascript', 'const load = require;', "module.exports = load('bcryptjs');"),
+  f('SC-23-computed', WORKER, 'P2-javascript', 'module.exports = (name) => require(name);'),
+  f('SC-23-dynamic-import', WORKER, 'P2-javascript', "module.exports = import('node:fs');"),
+  f('SC-24-platform-js', 'server/platform/auth/other.cjs', 'P2-javascript', "module.exports = require('bcryptjs');"),
+  f('SC-24-module-js', 'server/modules/identity/helper.js', 'P2-javascript', 'export const x = 1;'),
+  f('SC-24-module-mjs', 'server/modules/identity/helper.mjs', 'P2-javascript', 'export const x = 1;'),
 ];

@@ -1,12 +1,18 @@
 /**
  * G1-42, G1-43, G1-45, G1-49, G1-50 and the HTTP halves of G1-51 and G1-53 (spec 9.8, 6.3). Every refusal asserts the
  * exact answer, and that the company's rows and the audit and outbox counts are what they were.
+ *
+ * UC-06 is not called directly here (Phase 1 §9.17). Its cases are in server/modules/tenant/configuration-use-case.db.test.ts:
+ * PM, worker, portal user and system actor: "UC-06: only the CEO > refuses %s and writes nothing"; causation:
+ * "UC-06: only the CEO > refuses a CEO context with causation before the unit is touched"; G1-50:
+ * "UC-06: the status is checked by the use case > refuses a %s company and writes nothing". G1-50 also has its
+ * UC-06 case over HTTP below.
  */
 import { randomUUID } from 'node:crypto';
 import type { Express } from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { getTenantConfiguration, updateTenantConfiguration } from '../../../modules/tenant/index.ts';
+import { getTenantConfiguration } from '../../../modules/tenant/index.ts';
 import { createExecutionContext, createSystemContext, toCompanyId, type ExecutionContext, type UnitOfWork, type UnitOfWorkRunner } from '../../../platform/testing/index.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { companyTokens, ensureGatePlans } from '../../support/companies.ts';
@@ -15,8 +21,9 @@ import { forbiddenBodies } from '../../support/phase1/forbidden-bodies.ts';
 import { marker } from '../../support/phase1/markers.ts';
 import { withRevoked } from '../../support/phase1/revoke.ts';
 import { rollbackProblems, spyOnStatements } from '../../support/phase1/statement-spy.ts';
-import { CONFIGURATION, distinctCompany, EMPTY_CHANGE, expectDetails, expectValidation, UNKNOWN_KEY, FIELDS, patchBody, patchRaw, snapshot, tenantBuilt } from '../../support/phase1/tenant-app.ts';
+import { CONFIGURATION, distinctCompany, CONTEXT_PROBE, EMPTY_CHANGE, expectClosed, expectDetails, expectValidation, get, UNKNOWN_KEY, FIELDS, patchBody, patchRaw, snapshot, tenantApp, tenantBuilt } from '../../support/phase1/tenant-app.ts';
 import { errorName } from '../../support/phase1/tenant-db.ts';
+import { lifecycle } from '../../support/phase1/tenant-script.ts';
 
 let h: Harness;
 let app: Express;
@@ -35,7 +42,6 @@ afterAll(async () => {
 
 const attempt = { legalName: 'Refused Ltd' };
 const useCases: Array<[string, (uow: UnitOfWork) => Promise<unknown>]> = [
-  ['UC-06', (uow) => updateTenantConfiguration(uow, attempt)],
   ['UC-07', (uow) => getTenantConfiguration(uow)],
 ];
 
@@ -68,7 +74,7 @@ describe('G1-42 only the CEO', () => {
     ['a system actor', (id) => createSystemContext(id, 'identity.createInitialCeo')],
   ];
 
-  it.each(CONTEXTS)('G1-42: %s calling UC-06 or UC-07 directly is NotAuthorisedError', async (_who, context) => {
+  it.each(CONTEXTS)('G1-42: %s calling UC-07 directly is NotAuthorisedError', async (_who, context) => {
     const id = await freshCompany(h);
     const before = await snapshot(h, id);
     for (const [name, call] of useCases) {
@@ -212,7 +218,7 @@ describe('G1-49 the audit entry and the event are inseparable from the change', 
 });
 
 describe('G1-50 the use case re-checks the status itself', () => {
-  it.each(['suspended', 'terminated'] as const)('G1-50: UC-06 and UC-07 for a %s company are TenantNotActiveError', async (status) => {
+  it.each(['suspended', 'terminated'] as const)('G1-50: UC-07 for a %s company is TenantNotActiveError', async (status) => {
     const id = await freshCompany(h, { status });
     const before = await snapshot(h, id);
     for (const [name, call] of useCases) {
@@ -221,6 +227,27 @@ describe('G1-50 the use case re-checks the status itself', () => {
     }
     expect(await snapshot(h, id)).toEqual(before);
   });
+
+  // The probe route has no check but the middleware's: while it still answers 200, the cached status is "active", so
+  // the PATCH got past the middleware and what refuses it is UC-06's own read.
+  it.each([['suspend', 'TENANT_SUSPENDED'], ['terminate', 'TENANT_TERMINATED']] as const)(
+    'G1-50: after %s, a PATCH the warm cache lets through is 403 %s from UC-06, and writes nothing',
+    async (command, code) => {
+      const cached = await tenantApp(h, 5_000);
+      const id = await freshCompany(h);
+      const token = companyTokens(id).ceo();
+      const warmedAt = performance.now();
+      expect((await get(cached, CONTEXT_PROBE, token)).status).toBe(200);
+      await lifecycle(command, id);
+      const before = await snapshot(h, id);
+      const res = await patchBody(cached, token, attempt);
+      const stillCached = await get(cached, CONTEXT_PROBE, token);
+      expect(performance.now() - warmedAt, 'the cache may have expired: nothing is proved').toBeLessThan(5_000);
+      expect(stillCached.status).toBe(200);
+      expectClosed(res, code);
+      expect(await snapshot(h, id)).toEqual(before);
+    },
+  );
 });
 
 describe('G1-51 and G1-53 over HTTP', () => {

@@ -626,7 +626,8 @@ function walk(dir: string, rel: string, skip: (relPath: string) => boolean, out:
   }
 }
 
-const SOURCE_FILE = /\.(?:[cm]?tsx?)(?:\.fixture)?$/;
+// JavaScript too: Phase 2 ships one `.cjs` file, and a rule has to see it (and any other).
+const SOURCE_FILE = /\.(?:[cm]?[tj]sx?)(?:\.fixture)?$/;
 
 /**
  * Scans `<appRoot>/server/**` for rules 1–13 and `<appRoot>/migrations/**.sql`

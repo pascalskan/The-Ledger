@@ -33,6 +33,8 @@ describe('G1-24 the module and script boundaries', () => {
   it('G1-24: the real tree the rules read holds the CLI, the tenant index and admin.ts', () => {
     const paths = readBoundaryInputs().sources.map((s) => s.path);
     expect(paths).toEqual(expect.arrayContaining(['server/scripts/tenant.ts', 'server/modules/tenant/index.ts', 'server/modules/tenant/admin.ts']));
+    // And the JavaScript rule and the identity half: the scanner's walk reaches the .cjs file.
+    expect(paths).toEqual(expect.arrayContaining(['server/modules/identity/admin.ts', 'server/platform/auth/password-worker.cjs']));
   });
 
   it.each(SCANNER_FIXTURES.map((fixture) => [fixture.id, fixture] as const))('G1-24: fixture %s is flagged by its rule only', (_id, fixture) => {

@@ -1,6 +1,8 @@
 /**
  * Driving `server/scripts/tenant.ts` in-process (spec 9.1), and reading what it wrote. `run` resolves to the exit code.
  */
+import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { expect } from 'vitest';
 import { run } from '../../../scripts/tenant.ts';
 import { resetDefaultRunnerForTests } from '../../../platform/testing/index.ts';
@@ -18,6 +20,16 @@ export interface ScriptRun {
   readonly secretHits: number;
 }
 
+/**
+ * The first CEO's name, address and address again, one line each (Phase 2 §5.8), for every `provision`, the refused
+ * ones too: the script reads them before it opens the database. A new address each time, since one is in use only once.
+ */
+const standardInput = (argv: readonly string[]): string | undefined => {
+  if (argv[0] !== 'provision') return undefined;
+  const email = `ceo-${randomUUID()}@example.test`;
+  return `Gate First Ceo\n${email}\n${email}\n`;
+};
+
 export async function runTenant(
   argv: readonly string[],
   env: Record<string, string | undefined> = scriptEnv(),
@@ -32,7 +44,9 @@ export async function runTenant(
     }) as typeof s.io.stderr.write;
   }
   try {
-    const code: number = await run([...argv], s.io);
+    const input = standardInput(argv);
+    const io = input === undefined ? s.io : { ...s.io, stdin: Readable.from([Buffer.from(input)]) };
+    const code: number = await run([...argv], io);
     const clean = redact(env, s.stdout(), s.stderr());
     return { code, stdout: clean.texts[0]!, stderr: clean.texts[1]!, secretHits: clean.hits };
   } finally {
@@ -42,7 +56,8 @@ export async function runTenant(
 
 /** The real CLI as a child process (spec 5.4 "Shape"): the wrapper, its exit code and its own streams. */
 export async function spawnTenant(argv: readonly string[], env: Record<string, string | undefined> = scriptEnv()): Promise<ScriptRun & SpawnCliResult> {
-  const result = await spawnCli({ script: SCRIPT, args: argv, env, capture: createLogCapture() });
+  const input = standardInput(argv);
+  const result = await spawnCli({ script: SCRIPT, args: argv, env, capture: createLogCapture(), ...(input === undefined ? {} : { input }) });
   return { ...result, code: result.code ?? -1 };
 }
 

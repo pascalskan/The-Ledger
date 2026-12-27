@@ -24,7 +24,7 @@ afterAll(async () => {
 });
 
 /** The allowlist of spec 5.4 without LEDGER_APP_DATABASE_URL, which the wrapper deletes before `run` starts. */
-const MAY_REMAIN = ['NODE_ENV', 'LOG_LEVEL', 'PATH', 'HOME', 'USERPROFILE', 'TZ', 'TMPDIR', 'TEMP', 'TMP', 'SYSTEMROOT', 'LANG', 'LC_ALL', 'NODE_EXTRA_CA_CERTS'];
+const MAY_REMAIN = ['NODE_ENV', 'LOG_LEVEL', 'PATH', 'HOME', 'USERPROFILE', 'TZ', 'TMPDIR', 'TEMP', 'TMP', 'SYSTEMROOT', 'LANG', 'LC_ALL', 'NODE_EXTRA_CA_CERTS', 'LEDGER_TEST_SECOND_COMPANY'];
 const REMOVED = [
   'DATABASE_URL',
   'PGPASSWORD',

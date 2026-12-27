@@ -5,7 +5,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { defaultAppRoot } from '../../support/boundary-scanner.ts';
+import { defaultAppRoot, readBoundaryInputs } from '../../support/boundary-scanner.ts';
+import { analysePhase1 } from '../../support/phase1/boundary-rules.ts';
+import { SCANNER_FIXTURES } from '../../support/phase1/scanner-fixtures.ts';
 
 const root = defaultAppRoot();
 const read = (path: string): string => readFileSync(join(root, path), 'utf8');
@@ -76,5 +78,23 @@ describe('G2-11 no function of the phase is SECURITY DEFINER or changes a settin
 });
 
 describe('G2-114 identity/admin.ts is imported by the two scripts only', () => {
-  it.todo('G2-114 (waits for I7, H3 and I10): admin.ts, the identity script and the extended G1-24 rules do not exist yet');
+  it('G2-114: the real tree, admin.ts in it, has no import of an admin.ts from anywhere else', () => {
+    const { sources } = readBoundaryInputs();
+    expect(sources.map((s) => s.path)).toEqual(expect.arrayContaining(['server/modules/identity/admin.ts', 'server/scripts/tenant.ts']));
+    expect(analysePhase1(sources).filter((v) => ['2', '12', 'P1-admin-import'].includes(v.rule))).toEqual([]);
+  });
+
+  const planted = SCANNER_FIXTURES.filter((fixture) => fixture.id.startsWith('SC-19') || /^control-(identity|cli-identity)/.test(fixture.id));
+
+  it('G2-114: both kinds of planted file are in the table', () => {
+    expect(planted.filter((fixture) => fixture.rule !== undefined).length).toBeGreaterThanOrEqual(5);
+    expect(planted.filter((fixture) => fixture.rule === undefined).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(planted.map((fixture) => [fixture.id, fixture] as const))('G2-114: planted %s is judged as the rule says', (_id, fixture) => {
+    const rules = analysePhase1([{ path: fixture.path, text: fixture.text }]).map((v) => v.rule);
+    expect([...new Set(rules)]).toEqual(fixture.rule === undefined ? [] : [fixture.rule]);
+  });
+
+  it.todo('G2-114 (waits for I10): the real server/scripts/identity.ts passes; until it exists only its planted form is checked');
 });
