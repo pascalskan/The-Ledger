@@ -35,6 +35,8 @@ export const AUDIT_CATALOGUE = {
   schedulingConflictOverride: { type: "scheduling_conflict_override", jobRequired: true },
   jobCancelled: { type: "job_cancelled", jobRequired: true },
   jobClosed: { type: "job_closed", jobRequired: true },
+  jobMilestoneChanged: { type: "job_milestone_changed", jobRequired: true },
+  jobDeliverableChanged: { type: "job_deliverable_changed", jobRequired: true },
   jobClosureBlocked: { type: "job_closure_blocked", jobRequired: true },
   rateRequested: { type: "rate_requested", jobRequired: true },
   rateRequestApproved: { type: "rate_request_approved", jobRequired: true },

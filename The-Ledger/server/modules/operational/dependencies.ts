@@ -17,7 +17,9 @@ import { createWorkerViews } from "./application/worker-view";
 import type { RateRepository } from "./domain/rate-repository";
 import { assignmentRepository } from "./infrastructure/assignment-repository";
 import { clientRepository } from "./infrastructure/client-repository";
+import { deliverableRepository, milestoneRepository } from "./infrastructure/job-item-repository";
 import { jobRepository } from "./infrastructure/job-repository";
+import { createJobItemUseCases } from "./application/milestone-service";
 import { previousAddressRepository } from "./infrastructure/previous-address-repository";
 import { pmProfileRepository, workerProfileRepository } from "./infrastructure/profile-repository";
 import { rateRepository } from "./infrastructure/rate-repository";
@@ -43,6 +45,8 @@ export function createSharedDependencies(
     workers: workerProfileRepository,
     pmProfiles: pmProfileRepository,
     jobs: jobRepository,
+    milestones: milestoneRepository,
+    deliverables: deliverableRepository,
     assignments: assignmentRepository,
     cancellationRequests: cancellationRequestRepository,
     pendingSubmissions,
@@ -71,6 +75,8 @@ export function createOperationalUseCases(
     assignmentRates: createAssignmentRateUseCases(shared, rates, assignmentViews),
     requests: createRequestUseCases(shared, rates, requestLimitLog),
     ownProfile: createOwnProfileUseCases(shared),
+    milestones: createJobItemUseCases(shared, "milestone"),
+    deliverables: createJobItemUseCases(shared, "deliverable"),
   });
 }
 

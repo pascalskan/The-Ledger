@@ -3,6 +3,7 @@ import { archivedWorkPort } from "../identity";
 import { createCancellationRequestRouter, createRateRequestRouter } from "./api/request-router";
 import { addWorkerJobRoutes, createJobRouter, createScheduleRouter } from "./api/job-router";
 import { asPort } from "./api/errors";
+import { addJobItemRoutes } from "./api/milestone-router";
 import { createClientRouter, createSiteRouter, createWorkerRouter, routerFor } from "./api/router";
 import * as jobSurface from "./application/job-surface";
 import * as surface from "./application/public-surface";
@@ -96,7 +97,10 @@ export function createOperationalModule(options: OperationalOptions = {}): Modul
         addWorkerJobRoutes(deps, routes, createWorkerUseCases(deps));
         return createWorkerRouter(deps, useCases(deps), routes);
       },
-      "/jobs": (deps) => createJobRouter(deps, useCases(deps)),
+      "/jobs": (deps) => {
+        const all = useCases(deps);
+        return addJobItemRoutes(deps, createJobRouter(deps, all), all);
+      },
       "/schedule": (deps) => createScheduleRouter(deps, useCases(deps)),
       "/rate-requests": (deps) => createRateRequestRouter(deps, useCases(deps).requests),
       "/cancellation-requests": (deps) => createCancellationRequestRouter(deps, useCases(deps).requests),
