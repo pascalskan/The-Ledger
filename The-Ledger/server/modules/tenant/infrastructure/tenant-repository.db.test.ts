@@ -15,6 +15,7 @@ import { Address, CompanyName, ContactEmail, CurrencyCode, LegalName, PlanCode }
 import { companies, configurations, subscriptions } from "./schema";
 import { storedStatus, tenantRepository as repository } from "./tenant-repository";
 import { statementsDuring } from "../../../scripts/tenant-statement-spy";
+import { lockWaitersSeenBy, seededUsers, signal } from "../../../scripts/tenant-test-helpers";
 
 // The tenant repository (Phase 1 spec §3.5, §4.2, §5), inside real units of work as ledger_app.
 
@@ -40,19 +41,13 @@ async function owner<T = Record<string, unknown>>(sql: string, values: unknown[]
   return pools.owner.withClient(async (client) => (await client.query(sql, values)).rows as T[]);
 }
 
-/** A user of each company made here, so that `updated_by` may name them (Phase 2 spec §3.10). */
-const users = new Map<string, string>();
-
-async function seedUser(companyId: string): Promise<void> {
+const { seedUser, userOf } = seededUsers(async (companyId) => {
   const [row] = await owner<{ user_id: string }>(
     "INSERT INTO identity.users (company_id, display_name) VALUES ($1, 'Test user') RETURNING user_id",
     [companyId],
   );
-  users.set(companyId, row!.user_id);
-}
-
-/** The company's seeded user; an unknown one for a company that has none, which can write nothing. */
-const userOf = (companyId: string): string => users.get(companyId) ?? randomUUID();
+  return row!.user_id;
+});
 
 async function newPlan(): Promise<{ planId: string; code: string }> {
   const code = `p_${randomBytes(8).toString("hex")}`;
@@ -93,26 +88,9 @@ const rowsOf = (id: string) =>
     [id],
   );
 
-/** A promise the test resolves itself. */
-function signal() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
-/** Resolves once some backend of the test database is waiting for a lock. */
-async function lockWaiter(): Promise<void> {
-  for (let attempt = 0; attempt < 500; attempt++) {
-    const waiting = await owner(
-      "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
-    );
-    if (waiting.length > 0) return;
-    await new Promise((done) => setTimeout(done, 10));
-  }
-  throw new Error("nothing is waiting for a lock");
-}
+const lockWaiters = lockWaitersSeenBy(() =>
+  owner("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"),
+);
 
 describe("inserts, as ledger_app", () => {
   it("creates the three rows with the database defaults", async () => {
@@ -456,7 +434,7 @@ describe("row locks (§4.2)", () => {
     await held.promise;
     const waiting = inUnit(id, method);
     try {
-      await lockWaiter();
+      await lockWaiters(1);
       return await grantable(table, id);
     } finally {
       release.resolve();
@@ -501,7 +479,7 @@ describe("row locks (§4.2)", () => {
     await held.promise;
     const second = inUnit(id, (uow) => repository.lockCompanyForLifecycle(uow));
     try {
-      await lockWaiter();
+      await lockWaiters(1);
     } finally {
       release.resolve();
     }
@@ -557,7 +535,7 @@ describe("times are taken after the lock", () => {
     const early = inUnit(id, async (uow) => {
       await lock(uow);
       lockHeld.resolve();
-      await lockWaiter();
+      await lockWaiters(1);
       await first(uow);
       // As text, to keep the microseconds.
       const { rows } = await uow.tx.execute(sql`SELECT clock_timestamp()::text AS time`);
