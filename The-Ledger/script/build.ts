@@ -1,6 +1,7 @@
-import { build as esbuild } from "esbuild";
+import { build as esbuild, type BuildOptions } from "esbuild";
 import { build as viteBuild } from "vite";
 import { rm, readFile } from "fs/promises";
+import path from "node:path";
 import { ConfigError } from "../server/platform/errors/config-error";
 import { scanClientEnvFiles, scanEnvironmentForViteSecrets } from "../server/platform/config/env";
 
@@ -30,6 +31,20 @@ const allowlist = [
   "zod",
   "zod-validation-error",
 ];
+
+/**
+ * The password thread is its own file beside the bundles, with bcryptjs inside (Phase 0 §4.11.3).
+ * Exported so that the platform's test bundles it with these options.
+ */
+export const passwordWorkerBuild: BuildOptions = {
+  entryPoints: ["server/platform/auth/password-worker.cjs"],
+  platform: "node",
+  bundle: true,
+  format: "cjs",
+  outfile: "dist/password-worker.cjs",
+  minify: true,
+  logLevel: "info",
+};
 
 async function buildAll() {
   // Vite inlines client/.env.production into the bundle at build time, so no
@@ -67,22 +82,19 @@ async function buildAll() {
       minify: true,
       external: externals,
       logLevel: "info",
+      // password-threads.ts reads import.meta.url only where there is no __dirname, which this
+      // CommonJS bundle has.
+      logOverride: { "empty-import-meta": "silent" },
     });
   }
 
-  // The password thread is its own file beside the bundles, with bcryptjs inside (Phase 0 §4.11.3).
-  await esbuild({
-    entryPoints: ["server/platform/auth/password-worker.cjs"],
-    platform: "node",
-    bundle: true,
-    format: "cjs",
-    outfile: "dist/password-worker.cjs",
-    minify: true,
-    logLevel: "info",
-  });
+  await esbuild(passwordWorkerBuild);
 }
 
-buildAll().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+// Only when this file is what runs: importing it builds nothing.
+if (path.basename(process.argv[1] ?? "") === "build.ts") {
+  buildAll().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
