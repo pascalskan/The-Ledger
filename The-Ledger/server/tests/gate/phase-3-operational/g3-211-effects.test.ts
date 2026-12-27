@@ -306,7 +306,7 @@ describe('G3-109 the lists of part 3.2 and their filters, from the seed', () => 
       const jobId = await seedJob(h, w.companyId, { siteId: w.siteId, clientId: w.clientId, createdBy: w.ceo.userId, assignedPmId: pm });
       // The first written of the two at one instant has the higher id.
       const tie = i === 2 || i === 3 ? `${i === 2 ? 'ffffffff' : '00000000'}-${randomUUID().slice(9)}` : randomUUID();
-      rate.push({ id: await seedRateRequest(h, w.companyId, { requestId: tie, jobId, workerId: w.worker1.userId, requestedBy: pm, requestedAt: when }), at: when });
+      rate.push({ id: await seedRateRequest(h, w.companyId, { requestId: tie, kind: 'special', jobId, workerId: w.worker1.userId, requestedBy: pm, requestedAt: when }), at: when });
       cancel.push({ id: await seedCancellationRequest(h, w.companyId, { requestId: tie, jobId, requestedBy: pm, requestedAt: when }), at: when });
     }
     for (const [table, list] of [['rate_requests', rate], ['cancellation_requests', cancel]] as const) {
