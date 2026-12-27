@@ -89,7 +89,8 @@ function requirePm(role: ActorRole | null): void {
 }
 
 /**
- * UC3-40, for a new id and after the change right on the job, in the order of §4.13's refusals. The
+ * UC3-40, for a new id and after the change right on the job. Own pay comes straight after that right
+ * (§5), so also for a PM with no profile or assignment; then §4.13's refusals in order. The
  * amount is not looked at: nothing answered may depend on a rate in force. The limit comes last
  * (`overLimit`).
  */
@@ -104,10 +105,10 @@ export function checkRateRequest(
   },
 ): void {
   requirePm(role);
+  if (facts.ownPay) throw new RefusalError("OWN_PAY");
   if (!isOpenJob(facts.jobStatus)) throw new RefusalError("JOB_NOT_OPEN");
   if (!facts.workerKnown) throw new RefusalError("NOT_FOUND");
   if (!facts.workerAssigned) throw new RefusalError("NOT_ASSIGNED");
-  if (facts.ownPay) throw new RefusalError("OWN_PAY");
   if (facts.pendingOfTheirs) throw new RefusalError("REQUEST_PENDING");
 }
 

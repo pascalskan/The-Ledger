@@ -160,13 +160,20 @@ describe("request values and repeats", () => {
 describe("asking", () => {
   const rate = { jobStatus: "active" as JobStatus, workerKnown: true, workerAssigned: true, ownPay: false, pendingOfTheirs: false };
 
-  it("refuses a rate request in the order of §4.13", () => {
-    const worst = { jobStatus: "closed" as const, workerKnown: false, workerAssigned: false, ownPay: true, pendingOfTheirs: true };
+  it("refuses a PM their own pay before anything about the job or worker (G3-147)", () => {
+    for (const jobStatus of JOB_STATUSES) {
+      const noProfile = { jobStatus, workerKnown: false, workerAssigned: false, ownPay: true, pendingOfTheirs: true };
+      expect(code(() => checkRateRequest("pm", noProfile))).toBe("OWN_PAY");
+    }
+    expect(code(() => checkRateRequest("ceo", { ...rate, ownPay: true }))).toBe("FORBIDDEN");
+  });
+
+  it("then refuses a rate request in the order of §4.13", () => {
+    const worst = { jobStatus: "closed" as const, workerKnown: false, workerAssigned: false, ownPay: false, pendingOfTheirs: true };
     const run = (facts: typeof rate) => code(() => checkRateRequest("pm", facts));
     expect(run(worst)).toBe("JOB_NOT_OPEN");
     expect(run({ ...worst, jobStatus: "active" })).toBe("NOT_FOUND");
-    expect(run({ ...rate, workerAssigned: false, ownPay: true })).toBe("NOT_ASSIGNED");
-    expect(run({ ...rate, ownPay: true, pendingOfTheirs: true })).toBe("OWN_PAY");
+    expect(run({ ...rate, workerAssigned: false, pendingOfTheirs: true })).toBe("NOT_ASSIGNED");
     expect(run({ ...rate, pendingOfTheirs: true })).toBe("REQUEST_PENDING");
     expect(run({ ...rate, jobStatus: "pending_closure" })).toBeUndefined();
     expect(run({ ...rate, jobStatus: "cancelled" })).toBe("JOB_NOT_OPEN");
