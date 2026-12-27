@@ -2,12 +2,12 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type { TwoFactorKey } from "../config";
 import type { SealedSecret } from "../registry/capabilities";
 
-// PA2-11, Phase 0 ง4.11.8: AES-256-GCM under TWO_FACTOR_KEYS. The first key seals; every key opens.
+// PA2-11, Phase 0 ยง4.11.8: AES-256-GCM under TWO_FACTOR_KEYS. The first key seals; every key opens.
 
 const NONCE_BYTES = 12;
 const TAG_BYTES = 16;
 
-/** The one failure of \`open\`: an unknown key id, a wrong tag or a wrong \`aad\`. It says nothing of the input. */
+/** The one failure of `open`: an unknown key id, a wrong tag or a wrong `aad`. It says nothing of the input. */
 export class SecretBoxError extends Error {
   constructor() {
     super("A sealed value could not be opened");

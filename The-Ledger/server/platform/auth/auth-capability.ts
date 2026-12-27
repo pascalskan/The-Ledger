@@ -16,7 +16,7 @@ import type { AccessTokenClaims, AuthCapability, VerifiedUser } from "../registr
 import { signPlatformToken, type PlatformKeys } from "./jwt";
 import { createSecretBox } from "./secret-box";
 
-// PA2-01, Phase 0 ง4.11.3: what `deps.auth` is. Built in the API only, for the modules the platform
+// PA2-01, Phase 0 ยง4.11.3: what `deps.auth` is. Built in the API only, for the modules the platform
 // lists. The module never holds the signing key, a two-factor key or a way to build any context but
 // these.
 
