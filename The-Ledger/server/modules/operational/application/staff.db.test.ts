@@ -172,10 +172,12 @@ describe("a project manager's label", () => {
     await unchanged(c, "FORBIDDEN", () => pmLabel(c.pm, c.pm.userId, "x"));
   });
 
-  it("holds the second of two first labels sent at once", async () => {
+  it("makes one profile of two first labels sent at once, holding one of them", async () => {
     const c = await h.company();
     await Promise.all([pmLabel(c.ceo, c.pm.userId, "A"), pmLabel(c.ceo, c.pm.userId, "B")]);
-    expect(await h.owner("SELECT 1 FROM operational.pm_profiles WHERE company_id = $1", [c.companyId])).toHaveLength(1);
+    const held = await h.owner("SELECT profile_label FROM operational.pm_profiles WHERE company_id = $1", [c.companyId]);
+    expect(held).toHaveLength(1);
+    expect(["A", "B"]).toContain(held[0]!.profile_label);
   });
 });
 

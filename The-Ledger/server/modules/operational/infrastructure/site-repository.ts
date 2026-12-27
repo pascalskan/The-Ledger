@@ -154,6 +154,16 @@ export const siteRepository: SiteRepository<UnitOfWork> = {
     );
   },
 
+  async archiveSite(uow, scope, siteId, archivedBy) {
+    onlyRow(
+      await uow.tx
+        .update(sites)
+        .set({ status: "archived", archivedAt: sql`clock_timestamp()`, archivedBy, updatedAt: sql`clock_timestamp()` })
+        .where(theSite(uow, scope, siteId))
+        .returning({ siteId: sites.siteId }),
+    );
+  },
+
   async readSiteContexts(uow, scope, siteIds) {
     if (siteIds.length === 0) return [];
     const rows = await uow.tx

@@ -2,11 +2,10 @@ import { describe, expect, it } from "vitest";
 import { isAssignableWorker, isCurrent, parseAssignmentId, planAssignment, planRemoval } from "./domain/assignment";
 import { addDays, type CalendarDate } from "./domain/calendar-date";
 import { checkOverride, countsForConflicts, findClashes, indicatorClashes, type Holding } from "./domain/conflicts";
-import { InvalidValueError } from "./domain/errors";
+import { InvalidValueError, RefusedError } from "./domain/errors";
 import type { UserId } from "./domain/ids";
 import { JOB_STATUSES, type JobStatus } from "./domain/job";
 import type { JobId } from "./domain/job-ids";
-import { RefusalError } from "./domain/refusals";
 import { isInSchedule, parseScheduleWindow, scheduleBounds, SCHEDULE_STATUSES } from "./domain/schedule";
 
 // Phase 3 spec §4.5, §4.12, §5.3.
@@ -21,8 +20,8 @@ function code(run: () => { changed: boolean }): string {
   try {
     return run().changed ? "changed" : "same";
   } catch (error) {
-    expect(error).toBeInstanceOf(RefusalError);
-    return (error as RefusalError).code;
+    expect(error).toBeInstanceOf(RefusedError);
+    return (error as RefusedError).code;
   }
 }
 

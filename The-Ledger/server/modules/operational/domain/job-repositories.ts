@@ -50,9 +50,23 @@ export interface JobPosition {
   readonly jobId: JobId;
 }
 
+/** What a worker is told of a site, beyond its address (ยง4.3). */
+export interface SiteDetails {
+  readonly jobId: JobId;
+  readonly accessNotes: string | null;
+  readonly contacts: readonly {
+    readonly kind: string;
+    readonly name: string;
+    readonly role: string | null;
+    readonly phone: string | null;
+    readonly email: string | null;
+  }[];
+}
+
 export interface JobRepository<Unit> {
   insertJob(unit: Unit, job: NewJob): Promise<boolean>;
-  lockJob(unit: Unit, jobId: JobId, lock: RowLock): Promise<void>;
+  /** False when no row was there to lock: the command then answers `404`. */
+  lockJob(unit: Unit, jobId: JobId, lock: RowLock): Promise<boolean>;
   findJob(unit: Unit, scope: Scope, jobId: JobId): Promise<JobViewRecord | null>;
   listJobs(
     unit: Unit,
@@ -62,7 +76,7 @@ export interface JobRepository<Unit> {
     limit: number,
   ): Promise<JobViewRecord[]>;
   /**
-   * Jobs in the schedule (ง4.5, ง4.12), each once, in the order of ง6.5. With `workerId`, only those
+   * Jobs in the schedule (ยง4.5, ยง4.12), each once, in the order of ยง6.5. With `workerId`, only those
    * of the worker's current assignments.
    */
   listSchedule(
@@ -83,6 +97,12 @@ export interface JobRepository<Unit> {
   hasOpenJobAtSite(unit: Unit, scope: Scope, siteId: SiteId): Promise<boolean>;
   /** For one page of ids, in no particular order. Unknown ids are absent. */
   readJobContexts(unit: Unit, scope: Scope, jobIds: readonly JobId[]): Promise<JobContextRecord[]>;
+  /**
+   * The access notes and contacts (removed ones left out) of the sites of those of these jobs that
+   * the actor sees and whose work is not finished (`SITE_DETAIL_STATUSES`); the others are absent.
+   * One page of jobs, in two reads. No other read gives a worker either.
+   */
+  readSiteDetails(unit: Unit, scope: Scope, jobIds: readonly JobId[]): Promise<SiteDetails[]>;
   /** Jobs whose PM is this user now; with `statuses`, only those in one of them (ยง4.9). */
   listManagedJobIds(unit: Unit, scope: Scope, pmId: UserId, statuses?: readonly JobStatus[]): Promise<JobId[]>;
 }

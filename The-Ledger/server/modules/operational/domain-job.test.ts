@@ -8,7 +8,7 @@ import {
   sharesADay,
   type CalendarDate,
 } from "./domain/calendar-date";
-import { InvalidValueError } from "./domain/errors";
+import { InvalidValueError, RefusedError } from "./domain/errors";
 import type { ClientId, SiteId, UserId } from "./domain/ids";
 import {
   CancellationReason,
@@ -35,7 +35,6 @@ import {
   type JobStatus,
 } from "./domain/job";
 import { parseJobId } from "./domain/job-ids";
-import { RefusalError } from "./domain/refusals";
 
 // Phase 3 spec §3.6, §4.2, §4.12, §5.3, §5.4.
 
@@ -48,8 +47,8 @@ function outcome(run: () => { changed: boolean; status?: JobStatus }): string {
     if (!plan.changed) return "same";
     return plan.status ?? "changed";
   } catch (error) {
-    expect(error).toBeInstanceOf(RefusalError);
-    return (error as RefusalError).code;
+    expect(error).toBeInstanceOf(RefusedError);
+    return (error as RefusedError).code;
   }
 }
 
@@ -274,7 +273,7 @@ describe("cancelling (UC3-23)", () => {
     try {
       planCancellation("ceo", "draft", { ...facts, losses, acknowledgedLosses: ["s1"] });
     } catch (error) {
-      details = (error as RefusalError).details;
+      details = (error as RefusedError).details;
     }
     expect(details).toEqual({ losses: [loss, { submissionId: "s2", type: "expense" }] });
   });

@@ -2,7 +2,7 @@ import type { ActorRole } from "./access-policy";
 import { lastDay, type CalendarDate, type DateRange } from "./calendar-date";
 import type { ClientStatus } from "./client";
 import type { ClientId, SiteId, UserId } from "./ids";
-import { RefusalError } from "./refusals";
+import { RefusedError } from "./errors";
 import type { SiteStatus } from "./site";
 import { cleanText, parseCode } from "./text-rule";
 
@@ -68,20 +68,20 @@ export type StatusPlan<Next extends JobStatus = JobStatus> =
 const UNCHANGED = Object.freeze({ changed: false as const });
 
 export function requireManager(role: ActorRole | null): void {
-  if (role !== "ceo" && role !== "pm") throw new RefusalError("FORBIDDEN");
+  if (role !== "ceo" && role !== "pm") throw new RefusedError("FORBIDDEN");
 }
 
 function requireCeo(role: ActorRole | null): void {
-  if (role !== "ceo") throw new RefusalError("FORBIDDEN");
+  if (role !== "ceo") throw new RefusedError("FORBIDDEN");
 }
 
 export function requireOpen(status: JobStatus): void {
-  if (!isOpenJob(status)) throw new RefusalError("JOB_NOT_OPEN");
+  if (!isOpenJob(status)) throw new RefusedError("JOB_NOT_OPEN");
 }
 
 export function requireStatus(status: JobStatus, ...allowed: readonly JobStatus[]): void {
   requireOpen(status);
-  if (!allowed.includes(status)) throw new RefusalError("INVALID_TRANSITION");
+  if (!allowed.includes(status)) throw new RefusedError("INVALID_TRANSITION");
 }
 
 /** A job's PM (§4.2): an account with role `pm` or `ceo` that is not deactivated. Invited counts. */
@@ -101,7 +101,7 @@ export function requireJobRepeat(
   sent: { readonly createdBy: UserId; readonly clientId: ClientId; readonly siteId: SiteId },
 ): void {
   if (stored.createdBy !== sent.createdBy || stored.clientId !== sent.clientId || stored.siteId !== sent.siteId) {
-    throw new RefusalError("ID_IN_USE");
+    throw new RefusedError("ID_IN_USE");
   }
 }
 
@@ -119,11 +119,11 @@ export function planCreation(
   },
 ): { readonly changed: true; readonly status: "draft" } {
   requireManager(role);
-  if (facts.site === null) throw new RefusalError("NOT_FOUND");
-  if (!facts.mayOpenHere) throw new RefusalError("FORBIDDEN");
-  if (facts.site.status !== "active") throw new RefusalError("SITE_NOT_ACTIVE");
-  if (facts.clientStatus !== "active") throw new RefusalError("NOT_ELIGIBLE");
-  if (!facts.managerEligible) throw new RefusalError("NOT_ELIGIBLE");
+  if (facts.site === null) throw new RefusedError("NOT_FOUND");
+  if (!facts.mayOpenHere) throw new RefusedError("FORBIDDEN");
+  if (facts.site.status !== "active") throw new RefusedError("SITE_NOT_ACTIVE");
+  if (facts.clientStatus !== "active") throw new RefusedError("NOT_ELIGIBLE");
+  if (!facts.managerEligible) throw new RefusedError("NOT_ELIGIBLE");
   return { changed: true, status: "draft" };
 }
 
@@ -136,7 +136,7 @@ export function planSchedule(
   requireManager(role);
   if (status === "scheduled") return UNCHANGED;
   requireStatus(status, "draft");
-  if (currentAssignments < 1) throw new RefusalError("NO_ASSIGNED_WORKER");
+  if (currentAssignments < 1) throw new RefusedError("NO_ASSIGNED_WORKER");
   return { changed: true, status: "scheduled" };
 }
 
@@ -159,7 +159,7 @@ export function planPendingClosure(
   requireManager(role);
   if (status === "pending_closure") return UNCHANGED;
   requireStatus(status, "active");
-  if (shiftInProgress) throw new RefusalError("SHIFT_IN_PROGRESS");
+  if (shiftInProgress) throw new RefusedError("SHIFT_IN_PROGRESS");
   return { changed: true, status: "pending_closure" };
 }
 
@@ -201,19 +201,19 @@ export function planCancellation(
 ): StatusPlan<"cancelled"> {
   requireManager(role);
   // Before anything about the job's state (UC3-23).
-  if (role === "pm" && status === "active") throw new RefusalError("FORBIDDEN");
+  if (role === "pm" && status === "active") throw new RefusedError("FORBIDDEN");
   if (status === "cancelled") return UNCHANGED;
   requireStatus(status, "draft", "scheduled", "active");
-  if (facts.shiftInProgress) throw new RefusalError("SHIFT_IN_PROGRESS");
-  if (status === "active" && !facts.reasonGiven) throw new RefusalError("REASON_REQUIRED");
+  if (facts.shiftInProgress) throw new RefusedError("SHIFT_IN_PROGRESS");
+  if (status === "active" && !facts.reasonGiven) throw new RefusedError("REASON_REQUIRED");
   const { timesheet, report, expense } = facts.pending;
-  if (timesheet > 0 || report > 0 || expense > 0) throw new RefusalError("PENDING_SUBMISSIONS");
+  if (timesheet > 0 || report > 0 || expense > 0) throw new RefusedError("PENDING_SUBMISSIONS");
   if (facts.losses.length > 0) {
     // A PM is refused only after the pending count (§6.4).
-    if (role === "pm") throw new RefusalError("FORBIDDEN");
+    if (role === "pm") throw new RefusedError("FORBIDDEN");
     const named = new Set(facts.acknowledgedLosses);
     if (facts.losses.some((loss) => !named.has(loss.submissionId))) {
-      throw new RefusalError("UNRESOLVED_LOSSES", {
+      throw new RefusedError("UNRESOLVED_LOSSES", {
         losses: facts.losses.map(({ submissionId, type }) => ({ submissionId, type })),
       });
     }
@@ -232,7 +232,7 @@ export function planClosure(
 ): { readonly changed: true; readonly status: "closed" } {
   requireCeo(role);
   requireStatus(status, "pending_closure");
-  if (shiftInProgress) throw new RefusalError("SHIFT_IN_PROGRESS");
+  if (shiftInProgress) throw new RefusedError("SHIFT_IN_PROGRESS");
   return { changed: true, status: "closed" };
 }
 
@@ -281,6 +281,6 @@ export function planManagerChange(
   requireCeo(role);
   if (currentPmId === nextPmId) return UNCHANGED;
   requireOpen(status);
-  if (!nextPmEligible) throw new RefusalError("NOT_ELIGIBLE");
+  if (!nextPmEligible) throw new RefusedError("NOT_ELIGIBLE");
   return { changed: true };
 }

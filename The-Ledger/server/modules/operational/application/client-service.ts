@@ -11,7 +11,14 @@ import {
 import { z } from "zod";
 import { mayChangeClient, type Scope } from "../domain/access-policy";
 import { AUDIT_TYPES, EVENT_TYPES } from "../domain/catalogue";
-import { BillingAddress, ClientName, parseClientStatus, PaymentTermsDays, type ClientStatus } from "../domain/client";
+import {
+  BillingAddress,
+  ClientName,
+  parseClientStatus,
+  PaymentTermsDays,
+  planClientStatus,
+  type ClientStatus,
+} from "../domain/client";
 import { EmailAddress, PhoneNumber } from "../domain/contact-details";
 import { RefusedError } from "../domain/errors";
 import { parseClientId, type ClientId } from "../domain/ids";
@@ -181,7 +188,7 @@ export async function setClientStatus(
   const status = parseClientStatus(fieldsOf(statusBody, input).status);
   return command(deps, context, MANAGERS, async (uow) => {
     const client = await lockedClient(deps, uow, actor, clientId);
-    if (client.status === status) return view(actor.scope, client);
+    if (!planClientStatus(client.status, status).changed) return view(actor.scope, client);
     await deps.clients.updateClient(uow, actor.scope, clientId, { status });
     await uow.audit.append({
       entryType: AUDIT_TYPES.clientStatusChanged,

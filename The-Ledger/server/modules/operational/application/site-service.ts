@@ -91,6 +91,16 @@ export async function lockedSite(
   siteId: SiteId,
 ): Promise<SiteRecord> {
   if (!(await deps.sites.lockSite(uow, siteId, "no_key_update"))) throw new NotFoundError();
+  return changeableSite(deps, uow, actor, siteId);
+}
+
+/** The row and the right to change it, for a caller that holds the site's lock. */
+export async function changeableSite(
+  deps: OperationalDependencies,
+  uow: UnitOfWork,
+  actor: Actor,
+  siteId: SiteId,
+): Promise<SiteRecord> {
   const site = await read(deps, uow, actor.scope, siteId);
   if (!mayChangeSite(actor.scope, site)) throw new ForbiddenError();
   return site;
@@ -345,5 +355,37 @@ export async function listSites(
     const rows = await deps.sites.listSites(uow, actor.scope, { ...filter, unavailablePmIds }, after, limit + 1);
     const page = buildPage(rows, limit, ({ siteId }) => ({ siteId }));
     return { data: await views(deps, uow, page.data), pagination: page.pagination };
+  });
+}
+
+/** UC3-08: a site with no job left open (§4.2). An archived site answers as it is. */
+export async function archiveSite(
+  deps: OperationalDependencies,
+  context: ExecutionContext,
+  id: unknown,
+): Promise<SiteView> {
+  const actor = actorWith(context, CEO_ONLY);
+  const siteId = parseSiteId(id);
+  return command(deps, context, CEO_ONLY, async (uow) => {
+    const site = await lockedSite(deps, uow, actor, siteId);
+    if (site.status === "archived") return viewOf(deps, uow, site);
+    // A new statement after the site's lock, which every job creation shares (§4.10).
+    if (await deps.jobs.hasOpenJobAtSite(uow, actor.scope, siteId)) throw new RefusedError("SITE_HAS_OPEN_JOBS");
+    await deps.sites.archiveSite(uow, actor.scope, siteId, actor.userId);
+    const about = { sourceObjectType: "Site", sourceObjectId: siteId };
+    await uow.audit.append({
+      ...about,
+      entryType: AUDIT_TYPES.siteArchived,
+      siteId,
+      clientId: site.clientId,
+      previousValue: { status: site.status },
+      newValue: { status: "archived" },
+    });
+    await uow.events.record({
+      ...about,
+      eventType: EVENT_TYPES.siteArchived,
+      payload: { siteId, clientId: site.clientId },
+    });
+    return viewOf(deps, uow, await read(deps, uow, actor.scope, siteId));
   });
 }

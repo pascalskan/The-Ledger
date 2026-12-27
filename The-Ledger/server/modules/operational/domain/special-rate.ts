@@ -3,7 +3,7 @@ import type { UserId } from "./ids";
 import { isOpenJob, type JobStatus } from "./job";
 import type { JobId } from "./job-ids";
 import { baseRateInForce, type BaseRate, type Rate } from "./rate";
-import { RefusalError } from "./refusals";
+import { RefusedError } from "./errors";
 
 // The special rate of a job and a worker (§3.5, D-26), and the rate that prices their work. It
 // belongs to the pair, not to an assignment. Rows are only added; a row with no rate removes it.
@@ -35,14 +35,12 @@ function requireOnePair(rows: readonly SpecialRate[]): void {
 
 /**
  * The newest row set at or before the moment, or null. Unlike a base rate, no row applies before it
- * was set. "Newest" is `baseRateInForce`'s (`rate.ts`), which reads only the worker and the order of
- * a row, so the rows go through it as they are: only those already set, so that its first-row rule
- * cannot apply.
+ * was set. "Newest" is `baseRateInForce`'s (`rate.ts`), given only the rows already set, so that its
+ * first-row rule cannot apply.
  */
 function newestSpecial(rows: readonly SpecialRate[], atMicros: bigint): SpecialRate | null {
   requireOnePair(rows);
-  const set = rows.filter((row) => row.setAtMicros <= atMicros);
-  return baseRateInForce(set as unknown as readonly BaseRate[], atMicros) as unknown as SpecialRate | null;
+  return baseRateInForce(rows.filter((row) => row.setAtMicros <= atMicros), atMicros);
 }
 
 /** The latest row of the job and worker, a removal included: what a change is compared with. */
@@ -103,10 +101,10 @@ export function planSpecialRate(
     readonly requested: Rate | null;
   },
 ): { readonly changed: boolean } {
-  if (role !== "ceo") throw new RefusalError("FORBIDDEN");
-  if (facts.ownPay) throw new RefusalError("OWN_PAY");
+  if (role !== "ceo") throw new RefusedError("FORBIDDEN");
+  if (facts.ownPay) throw new RefusedError("OWN_PAY");
   if (!changesSpecialRate(facts.latest, facts.requested)) return { changed: false };
-  if (!isOpenJob(jobStatus)) throw new RefusalError("JOB_NOT_OPEN");
-  if (!facts.assignmentIsCurrent) throw new RefusalError("NOT_ASSIGNED");
+  if (!isOpenJob(jobStatus)) throw new RefusedError("JOB_NOT_OPEN");
+  if (!facts.assignmentIsCurrent) throw new RefusedError("NOT_ASSIGNED");
   return { changed: true };
 }

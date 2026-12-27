@@ -26,9 +26,9 @@ Only the PM edits this file.
 | phase-2-harness (H) | 2 Identity | backend-test-engineer | agent/backend-test-engineer/phase-2-harness | Merged — reviews complete | aaa66b7 |
 | phase-2-identity (I) | 2 Identity | backend-module-engineer (second instance) | agent/backend-module-engineer/phase-2-identity | Merged — reviews complete | 61b5029 |
 | phase-3-platform (P1) | 3 Operational | backend-platform-engineer | agent/backend-platform-engineer/phase-3-platform | Done inside M1 (a7a4f98) | |
-| phase-3-operational-31 (M1) | 3 Operational | backend-module-engineer | agent/backend-module-engineer/phase-3-operational-31 | M1a, M1b, M1c-0 accepted; M1c in progress | |
-| phase-3-gate-31 (G1) | 3 Operational | backend-test-engineer | agent/backend-test-engineer/phase-3-gate-31 | In progress | |
-| phase-3-operational-32 (M2) | 3 Operational | backend-module-engineer (second instance) | agent/backend-module-engineer/phase-3-operational-32 | Domain values in progress; merges after G1 | |
+| phase-3-operational-31 (M1) | 3 Operational | backend-module-engineer | agent/backend-module-engineer/phase-3-operational-31 | Merged — reviews complete | 9d5292d |
+| phase-3-gate-31 (G1) | 3 Operational | backend-test-engineer | agent/backend-test-engineer/phase-3-gate-31-fixes | Merged — reviewed | e2f61a2 |
+| phase-3-operational-32 (M2) | 3 Operational | backend-module-engineer (second instance) | agent/backend-module-engineer/phase-3-operational-32 | M2a, M2b accepted; M2c (cancellation, requests) in progress | |
 | phase-3-spec-v1.0 | 3, 4, 4a, 5 | backend-architect (four instances) | agent/backend-architect/phase-{3,4,4a,5}-spec | Phase 3 v1.0 merged (approved); Phases 4, 4a and 5 merged as drafts | 50de012, d9764a2 and two after 2c75c22 |
 | phase-3-spec-v0.9.7 | 3 Operational | backend-architect | agent/backend-architect/phase-3-spec | Merged; approved by the owner December 27, 2026 with changes (D-25 to D-31) | 619bcaa |
 | phase-4-spec-v0.9 | 4 Review Centre | backend-architect | agent/backend-architect/phase-4-spec | Merged as a draft | d3590a9 |
@@ -104,6 +104,21 @@ Follow-ups: <anything deferred, with owner>
 ---
 
 ## ENTRIES
+
+### phase-3-operational-31 (M1) and phase-3-gate-31 (G1) — module engineer, test engineer — Merged, December 27, 2026
+
+Part 3.1: clients, sites, contacts, previous addresses, worker and PM profiles, normal rates. Module 587705e, gate 6cf3b2f. Specification: `phases/PHASE-3-operational.md` v1.0.3. The PM read every commit.
+
+| Round | By | Findings | Result |
+|---|---|---|---|
+| 1 and 2, on 7ef82f2 | Two independent Sonnet reviewers | 1 major (a CEO made a PM during a request kept the CEO's rights: fixed in Identity's `lockAndConfirm`), 7 minor | 256f727, c443e2a, 20f6a86 |
+| 3, fixes, efficiency and tests, on 20f6a86 | Third reviewer | No blocker, no major; 11 minor | 587705e; three accepted as they are (index for sites by status, cost of `managerUnavailable`, unpaged contacts) |
+| Gate, on 1b02cc4 | Fourth reviewer | 5 rules that a wrong module could break with every row green, 7 major, the rest minor. The module broke none of them | 6cf3b2f: every added row shown red by a mutation |
+
+Verification on merge (e2f61a2, laptop): check and build pass; unit 1,618; db 1,509; gate 2,708 passed, 2 expected fail, 13 skipped (12 are column cases that do not apply to e-mail and phone), 29 todo (rows of parts 3.2 to 3.4 and later phases). Not yet run on Replit.
+Public surface: routes `/clients`, `/sites`, `/workers` (with `/workers/managers`); functions of §4.9 for sites and workers; migrations 0013 to 0018; `platform.userAuthority.lockAndConfirm` also refuses a role that is no longer the request's.
+Notified: the part 3.2 engineer (merged 587705e as 38f1139), the test engineer, the part 3.3 job.
+Follow-ups: 8b94415 (two people sending the same new id, a stricter overlap in the test) comes with G2.
 
 ### phase-3-spec-v1.0 — backend-architect — Merged, December 27, 2026
 

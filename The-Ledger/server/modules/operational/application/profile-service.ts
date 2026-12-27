@@ -15,7 +15,6 @@ import { parseUserId, type UserId } from "../domain/ids";
 import { parseClassification, ProfileLabel } from "../domain/worker";
 import { actorWith, CEO_ONLY, command, MANAGERS, type Actor, type OperationalDependencies } from "./context";
 import { classificationBody, fieldsOf, pageQuery, pmLabelBody, workerLabelBody } from "./inputs";
-import { personRefs } from "./people";
 import type { WorkerView, WorkerViews } from "./worker-view";
 
 // UC3-13, 15 and 16, and Q3-05 to 08: profiles. No rate is read here: a Worker view is made
@@ -136,8 +135,8 @@ export function createProfileUseCases(deps: OperationalDependencies, views: Work
             newValue: { changedFields: ["profileLabel"] },
           });
         }
-        const person = await personRefs(deps.users, uow, [userId]);
-        return { userId, displayName: person(userId).displayName, profileLabel: profileLabel?.value ?? null };
+        const [named] = await deps.users.getDisplayNames(uow, [userId]);
+        return { userId, displayName: named!.displayName, profileLabel: profileLabel?.value ?? null };
       });
     },
 
