@@ -218,7 +218,7 @@ describe("inserts", () => {
 
 describe("row locks (§4.10)", () => {
   type World = Awaited<ReturnType<typeof world>>;
-  const locks: [string, string, (uow: UnitOfWork, w: World, mode: "share" | "no_key_update") => Promise<void>][] = [
+  const locks: [string, string, (uow: UnitOfWork, w: World, mode: "share" | "no_key_update") => Promise<boolean>][] = [
     ["clients", "client_id", (uow, w, mode) => clients.lockClient(uow, w.clientId, mode)],
     ["sites", "site_id", (uow, w, mode) => sites.lockSite(uow, w.siteId, mode)],
     ["worker_profiles", "user_id", (uow, w, mode) => workerProfiles.lockWorkerProfile(uow, w.userId, mode)],
@@ -254,10 +254,19 @@ describe("row locks (§4.10)", () => {
     });
   });
 
+  it.each(locks)("%s: says whether it locked a row, and locks none of another company's", async (_table, _column, lock) => {
+    const [mine, theirs] = [await world(), await world()];
+    await inUnit(mine.companyId, async (uow) => {
+      expect(await lock(uow, mine, "share")).toBe(true);
+      expect(await lock(uow, theirs, "share")).toBe(false);
+    });
+  });
+
   it("locks the PM profile for no key update", async () => {
     const w = await world();
     await inUnit(w.companyId, async (uow) => {
-      await pmProfiles.lockPmProfile(uow, w.userId);
+      expect(await pmProfiles.lockPmProfile(uow, w.userId)).toBe(true);
+      expect(await pmProfiles.lockPmProfile(uow, parseUserId("userId", randomUUID()))).toBe(false);
       expect(await free("pm_profiles", w.companyId, "SHARE")).toBe(false);
     });
   });

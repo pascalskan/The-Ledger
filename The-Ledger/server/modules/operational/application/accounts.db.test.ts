@@ -60,7 +60,7 @@ describe("creating a client", () => {
     expect(h.audit(c.companyId)).toEqual([
       expect.objectContaining({
         entryType: "client_created", sourceObjectType: "Client", sourceObjectId: clientId, clientId,
-        newValue: { status: "active" }, actorId: c.pm.userId,
+        newValue: { status: "active", paymentTermsDays: 30 }, actorId: c.pm.userId,
       }),
     ]);
     expect(h.events(c.companyId)).toEqual([{ eventType: "ClientCreated", payload: { clientId } }]);
@@ -272,6 +272,43 @@ describe("creating a site", () => {
   });
 });
 
+describe("a row that appears between the lock and the read", () => {
+  /** The dependencies, where the row is committed by another connection just after a lock found none. */
+  const appearing = (make: () => Promise<unknown>) => {
+    const real = h.deps();
+    const then = async (locked: Promise<boolean>) => {
+      const held = await locked;
+      if (!held) await make();
+      return held;
+    };
+    return {
+      ...real,
+      clients: { ...real.clients, lockClient: (...args: Parameters<typeof real.clients.lockClient>) => then(real.clients.lockClient(...args)) },
+      sites: { ...real.sites, lockSite: (...args: Parameters<typeof real.sites.lockSite>) => then(real.sites.lockSite(...args)) },
+    };
+  };
+  const addClient = (c: Company, clientId: string) =>
+    h.owner("INSERT INTO operational.clients (company_id, client_id, name, created_by) VALUES ($1, $2, 'Late', $3)", [
+      c.companyId,
+      clientId,
+      c.ceo.userId,
+    ]);
+
+  it("is 404 to an edit and to a create under it, and nothing is written", async () => {
+    const c = await h.company();
+    const edited = uuid();
+    const deps = appearing(() => addClient(c, edited));
+    expect(await refusal(updateClient(deps, h.as(c.ceo), edited, { name: "Taken" }))).toBe("NOT_FOUND");
+    expect(await h.owner("SELECT name FROM operational.clients WHERE client_id = $1", [edited])).toEqual([{ name: "Late" }]);
+
+    const parent = uuid();
+    const late = appearing(() => addClient(c, parent));
+    const site = { siteId: uuid(), clientId: parent, name: "Depot", address, siteType: "office" };
+    expect(await refusal(createSite(late, h.as(c.ceo), site))).toBe("NOT_FOUND");
+    expect(h.audit(c.companyId)).toEqual([]);
+  });
+});
+
 describe("a role changed while a command waits", () => {
   it("refuses the CEO made a PM before the user row is theirs, and writes nothing (G3-22)", async () => {
     const c = await h.company();
@@ -360,6 +397,17 @@ describe("changing a site", () => {
     const before = await state(c);
     await set("inactive");
     expect(await state(c)).toEqual(before);
+  });
+
+  it("records a position as latitude and longitude", async () => {
+    const { c, siteId } = await world();
+    const fields = async (change: Record<string, unknown>) => {
+      await editSite(c.pm, siteId, change);
+      return (h.audit(c.companyId).at(-1)!.newValue as { changedFields: string[] }).changedFields;
+    };
+    expect(await fields({ latitude: 1, longitude: 2 })).toEqual(["latitude", "longitude"]);
+    expect(await fields({ latitude: 1, longitude: 3 })).toEqual(["longitude"]);
+    expect(await fields({ latitude: null, longitude: null })).toEqual(["latitude", "longitude"]);
   });
 
   it("gives it another PM or none, by the CEO only", async () => {
