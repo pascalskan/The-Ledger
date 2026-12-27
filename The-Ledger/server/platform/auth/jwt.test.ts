@@ -47,7 +47,7 @@ const authPromise = importAuthKeys(configA).then((k) => (auth = k));
 const company = randomUUID();
 const user = randomUUID();
 const client = randomUUID();
-const platformClaims = { sub: user, company_id: company, role: "pm" as const, email: "pm@example.test" };
+const platformClaims = { sub: user, company_id: company, role: "pm" as const, email: "pm@example.test", sid: randomUUID() };
 const portalClaims = { sub: randomUUID(), company_id: company, client_id: client, role: "client" as const };
 const now = () => Math.floor(Date.now() / 1000);
 
@@ -65,7 +65,13 @@ async function craft(
   } = {},
 ): Promise<string> {
   await authPromise;
-  const payload: Record<string, unknown> = { company_id: company, role: "pm", email: "pm@example.test", ...overrides.payload };
+  const payload: Record<string, unknown> = {
+    company_id: company,
+    role: "pm",
+    email: "pm@example.test",
+    sid: platformClaims.sid,
+    ...overrides.payload,
+  };
   for (const key of overrides.omit ?? []) delete payload[key];
   const iat = overrides.iat === undefined ? now() : overrides.iat;
   const exp = overrides.exp === undefined ? now() + 600 : overrides.exp;
@@ -126,7 +132,8 @@ describe("signing", () => {
       { ...platformClaims, role: "client" },
       { ...platformClaims, sub: "x" },
       { ...platformClaims, email: "" },
-      { sub: user, role: "pm", email: "a@b.c" },
+      { sub: user, role: "pm", email: "a@b.c", sid: randomUUID() },
+      { sub: user, company_id: company, role: "pm", email: "a@b.c" },
     ]) {
       await expect(signPlatformToken(bad as never, auth.platform)).rejects.toThrow();
     }
@@ -206,12 +213,12 @@ describe("platform token verification (G0-32)", () => {
     expect(claims).not.toHaveProperty("unknown_claim");
   });
 
-  it("sid is optional, kept when it is a UUID and refused when it is not", async () => {
+  it("sid is required: kept when it is a UUID, refused when it is missing or not one", async () => {
     const sid = randomUUID();
     expect(await verifyPlatformToken(await craft({ payload: { sid } }), auth.platform)).toMatchObject({ sid });
-    expect(await verifyPlatformToken(await craft(), auth.platform)).not.toHaveProperty("sid");
-    for (const bad of ["abc", 7, null]) {
-      const token = await craft({ payload: { sid: bad } });
+    const tokens = [await craft({ omit: ["sid"] })];
+    for (const bad of ["abc", 7, null, "", [sid]]) tokens.push(await craft({ payload: { sid: bad } }));
+    for (const token of tokens) {
       expect(await rejection(verifyPlatformToken(token, auth.platform))).toBeInstanceOf(TokenInvalidError);
     }
     const signed = { sub: randomUUID(), company_id: randomUUID(), role: "pm" as const, email: "pm@example.test", sid };

@@ -121,6 +121,7 @@ const FORBIDDEN = [
   "verifyPlatformToken",
   "importAuthKeys",
   "contextOf",
+  "sessionIdOf",
   "createLogger",
   "RegistryError",
   "createSubscriberRegistry",

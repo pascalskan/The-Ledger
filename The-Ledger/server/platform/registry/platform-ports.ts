@@ -13,9 +13,10 @@ export interface TenantStatusPort {
   getStatus(uow: UnitOfWork): Promise<TenantStatus | null>;
   /**
    * The status and lifecycle version of the unit's company, from one row, or null when there is no
-   * such company (Phase 0 §4.11.5). Optional until commit P5, then required.
+   * such company (Phase 0 §4.11.5). The API's status lookup calls this one; the worker's subscriber
+   * status policy keeps `getStatus`.
    */
-  getStatusAndVersion?(uow: UnitOfWork): Promise<TenantStatusAndVersion | null>;
+  getStatusAndVersion(uow: UnitOfWork): Promise<TenantStatusAndVersion | null>;
 }
 
 export interface TenantStatusAndVersion {

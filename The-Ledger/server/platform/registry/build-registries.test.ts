@@ -8,7 +8,7 @@ import { tenantStatusPort, userAuthorityPort } from "./platform-ports";
 import { bind, definePort, type PortToken, type Ports } from "./ports";
 import { RegistryError } from "./registry-error";
 import type { ModuleRegistration } from "./types";
-import { stubTenantModule } from "../testing/stub-tenant-module";
+import { stubStatusPort, stubTenantModule } from "../testing/stub-tenant-module";
 
 // PS-15, PS-16 and the namespace rules of section 4.8 (G0-41), without a database: no
 // connection is ever made while registries are built.
@@ -22,10 +22,18 @@ const pool: DbPool = {
 };
 const logger = createLogger({ service: "api", level: "fatal" });
 
-/** The api and worker need platform.tenantStatus bound: added unless the test binds it itself. */
+const statusOnly: ModuleRegistration = {
+  name: "tenant_stub",
+  providesPorts: [bind(tenantStatusPort, () => stubStatusPort())],
+};
+
+/**
+ * The api and worker need platform.tenantStatus bound: added unless the test binds it itself. That
+ * port alone, so that what these tests say about platform.userAuthority is about their own modules.
+ */
 function wired(modules: readonly ModuleRegistration[]): ModuleRegistration[] {
   const bound = modules.some((m) => m.providesPorts?.some((p) => p.token.name === tenantStatusPort.name));
-  return bound ? [...modules] : [...modules, stubTenantModule()];
+  return bound ? [...modules] : [...modules, statusOnly];
 }
 
 function build(given: readonly ModuleRegistration[], process: ProcessKind = "api", extra: Partial<BuildRegistriesOptions> = {}) {
@@ -132,7 +140,7 @@ describe("an empty or correct registration", () => {
         },
       }),
     ]);
-    expect(Object.keys(seen).sort()).toEqual(["adopt", "contextOf", "logger", "nodeEnv", "ports", "runInTransaction"]);
+    expect(Object.keys(seen).sort()).toEqual(["adopt", "contextOf", "logger", "nodeEnv", "ports", "runInTransaction", "sessionIdOf"]);
     expect(seen.nodeEnv).toBe("test");
   });
 });
@@ -499,7 +507,10 @@ describe("ports (PS-16, G0-41 c to h, p)", () => {
 
 // Phase 1: the platform's own port (platform.tenantStatus), OQ1-08; G1-73(g).
 describe("platform ports", () => {
-  const status = { getStatus: async () => "active" as const };
+  const status = {
+    getStatus: async () => "active" as const,
+    getStatusAndVersion: async () => ({ status: "active" as const, lifecycleVersion: 1 }),
+  };
   const tenant: ModuleRegistration = { name: "tenant", providesPorts: [bind(tenantStatusPort, () => status)] };
 
   it.each(["api", "worker"] as const)("%s: a provider of platform.tenantStatus is accepted and reached only through platformPorts", (process) => {

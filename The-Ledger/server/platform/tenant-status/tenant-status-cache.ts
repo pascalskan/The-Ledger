@@ -9,37 +9,37 @@ import type { TenantStatus } from "../registry/platform-ports";
 
 export const MAX_TENANT_STATUS_ENTRIES = 10_000;
 
-export type TenantStatusLookup = (companyId: string) => Promise<TenantStatus | null>;
+export type TenantStatusLookup<T = TenantStatus | null> = (companyId: string) => Promise<T>;
 
-export interface TenantStatusCache {
-  get(companyId: string): Promise<TenantStatus | null>;
+export interface TenantStatusCache<T = TenantStatus | null> {
+  get(companyId: string): Promise<T>;
   /** The number of cached entries. */
   readonly size: number;
 }
 
-export interface TenantStatusCacheOptions {
+export interface TenantStatusCacheOptions<T = TenantStatus | null> {
   readonly lifetimeMs: number;
-  readonly lookup: TenantStatusLookup;
+  readonly lookup: TenantStatusLookup<T>;
   /** Milliseconds on a clock that only moves forward. Default: `performance.now`. */
   readonly clock?: () => number;
   readonly maxEntries?: number;
 }
 
-interface Entry {
-  readonly status: TenantStatus | null;
+interface Entry<T> {
+  readonly status: T;
   readonly startedAt: number;
 }
 
-export function createTenantStatusCache(options: TenantStatusCacheOptions): TenantStatusCache {
+export function createTenantStatusCache<T = TenantStatus | null>(options: TenantStatusCacheOptions<T>): TenantStatusCache<T> {
   const { lifetimeMs, lookup } = options;
   const clock = options.clock ?? (() => performance.now());
   const maxEntries = options.maxEntries ?? MAX_TENANT_STATUS_ENTRIES;
   // A Map keeps insertion order: the first key is the least recently used, because a hit re-inserts.
-  const entries = new Map<string, Entry>();
-  const inFlight = new Map<string, { readonly startedAt: number; readonly promise: Promise<TenantStatus | null> }>();
+  const entries = new Map<string, Entry<T>>();
+  const inFlight = new Map<string, { readonly startedAt: number; readonly promise: Promise<T> }>();
   const fresh = (startedAt: number) => clock() - startedAt < lifetimeMs;
 
-  function remember(companyId: string, entry: Entry): void {
+  function remember(companyId: string, entry: Entry<T>): void {
     const known = entries.get(companyId);
     if (known !== undefined && known.startedAt > entry.startedAt) return; // a later lookup already answered
     entries.delete(companyId);

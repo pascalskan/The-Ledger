@@ -62,6 +62,10 @@ const module_: ModuleRegistration = {
         const found = await uow.tx.execute(sql`SELECT status FROM uow_probe.tenant_status WHERE company_id = ${uow.context.companyId}`);
         return ((found.rows[0] as { status?: TenantStatus } | undefined)?.status ?? null) as TenantStatus | null;
       },
+      // The worker's policy reads the status alone (Phase 0 §4.11.5).
+      async getStatusAndVersion(): Promise<never> {
+        throw new Error("the worker must not ask for the version");
+      },
     })),
   ],
   subscribers: () => [

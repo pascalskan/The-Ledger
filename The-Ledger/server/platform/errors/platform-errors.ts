@@ -1,27 +1,11 @@
 import { AppError } from "./app-error";
 
-// Programming and infrastructure errors (Phase 0 spec §4.7). None of these is an
-// AppError, so each surfaces as a generic 500 and is logged through the error
-// serializer ("any other error": name, message, stack). Their messages are fixed text
-// and never contain input values.
+// Programming and infrastructure errors (Phase 0 spec §4.7). Apart from ServiceBusyError, none of
+// these is an AppError, so each surfaces as a generic 500 and is logged through the error
+// serializer ("any other error": name, message, stack). Their messages are fixed text and never
+// contain input values.
 
 /** A tenant (company ID) is missing, or is not a UUID (§4.1). */
-/** 503 SERVICE_BUSY with `Retry-After` (Phase 0 §4.11.3, Phase 2 §5.3 and UC2-06). */
-export class ServiceBusyError extends AppError {
-  readonly retryAfterSeconds = 5;
-  constructor() {
-    super("SERVICE_BUSY", 503, "The service is busy. Please try again.");
-  }
-}
-
-/** The client has gone while it waited: the error handler neither logs nor answers it. */
-export class ClientGoneError extends Error {
-  constructor() {
-    super("The client closed the connection while waiting");
-    this.name = "ClientGoneError";
-  }
-}
-
 export class MissingTenantContextError extends Error {
   constructor(message = "A valid tenant context is required") {
     super(message);
@@ -109,6 +93,18 @@ export class TenantStatusLookupError extends Error {
   }
 }
 
+/**
+ * The user authority check of the token middleware could not be made: no provider, a failed read,
+ * or an answer that cannot be judged (Phase 0 §4.11.5). A generic 500, whatever the cause, as for
+ * TenantStatusLookupError.
+ */
+export class UserAuthorityCheckError extends Error {
+  constructor(options: { cause: unknown }) {
+    super("The user authority check failed", options);
+    this.name = "UserAuthorityCheckError";
+  }
+}
+
 /** `append()` refused an unregistered entry type, a type owned by another module, or a missing `jobId` (§4.4). */
 export class AuditEntryTypeError extends Error {
   constructor(message: string) {
@@ -159,5 +155,21 @@ export class UnitOfWorkIntegrityError extends Error {
   constructor(condition: string, options?: { cause?: unknown }) {
     super(`The unit of work failed its integrity check: ${condition}`, options);
     this.name = "UnitOfWorkIntegrityError";
+  }
+}
+
+/** 503 SERVICE_BUSY with `Retry-After` (Phase 0 §4.11.3, Phase 2 §5.3 and UC2-06). */
+export class ServiceBusyError extends AppError {
+  readonly retryAfterSeconds = 5;
+  constructor() {
+    super("SERVICE_BUSY", 503, "The service is busy. Please try again.");
+  }
+}
+
+/** The client has gone while it waited: the error handler neither logs nor answers it. */
+export class ClientGoneError extends Error {
+  constructor() {
+    super("The client closed the connection while waiting");
+    this.name = "ClientGoneError";
   }
 }

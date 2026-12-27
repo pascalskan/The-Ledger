@@ -71,6 +71,11 @@ export interface ModuleDeps {
   readonly adopt: (uow: UnitOfWork) => UnitOfWork;
   /** The authenticated request's context. Throws MissingRequestContextError where there is none. */
   readonly contextOf: (req: Request) => ExecutionContext;
+  /**
+   * The session id of the authenticated `/api/v1` request, after it passed the user authority check
+   * (Phase 0 §4.11.5). Throws MissingRequestContextError on a public or portal route.
+   */
+  readonly sessionIdOf: (req: Request) => string;
   readonly logger: Logger;
   readonly ports: Ports;
   readonly nodeEnv: NodeEnv;
