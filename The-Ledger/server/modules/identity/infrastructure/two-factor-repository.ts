@@ -65,7 +65,6 @@ const toChallenge = (row: typeof signInChallenges.$inferSelect): ChallengeRecord
 });
 
 export const twoFactorRepository: TwoFactorRepository<UnitOfWork> = {
-  readAuthenticator: (uow, userId) => selectAuthenticator(uow, userId, false),
   lockAuthenticator: (uow, userId) => selectAuthenticator(uow, userId, true),
 
   async savePendingSecret(uow, userId, secret, fromRecovery, now) {

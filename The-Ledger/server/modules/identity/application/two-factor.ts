@@ -24,6 +24,7 @@ import {
 } from "./password-again";
 import { fieldsOf, proofFields, setupConfirmFields, setupFields } from "./inputs";
 import { makeRecoveryCodes } from "./recovery-codes";
+import { recordSessionsRevoked } from "./account-access";
 import { lockSessionTheCapEnds, makeSession, sessionAnswer, type SessionAnswer, type SessionMade } from "./sessions";
 
 // Two-factor sign-in: UC2-29 to UC2-33.
@@ -249,10 +250,8 @@ export async function confirmReplacement(
     await lockSelf(deps, uow, userId);
     const authenticator = await deps.twoFactor.lockAuthenticator(uow, userId);
     const now = await deps.users.readNow(uow);
-    // Every session this writes, the request's own included, locked in id order first (§5.4).
-    const live = await deps.sessions.listLiveSessions(uow, userId, now);
-    const written = new Set([...live.map((session) => session.sessionId), sessionId.toLowerCase()]);
-    for (const id of [...written].sort()) await deps.sessions.lockSession(uow, id);
+    // Every session this writes, the request's own included, locked before any is (§5.4).
+    await deps.sessions.lockSessions(uow, userId, sessionId, now);
     await assertSessionLive(deps, uow, userId, sessionId);
     const pending = usablePending(authenticator, now);
     if (pending === null) return incorrectCode();
@@ -263,7 +262,10 @@ export async function confirmReplacement(
     // confirmSecret keeps the later of this and a hold already there.
     const holdUntil = holdAfterReplacement(null, fromRecovery, now);
     await deps.twoFactor.confirmSecret(uow, userId, { step: checked.step, holdUntil, now });
-    const revoked = await deps.sessions.revokeUserSessions(uow, userId, "two_factor_changed", now, sessionId);
+    const revoked = await deps.sessions.revokeUserSessions(uow, userId, "two_factor_changed", now, {
+      exceptSessionId: sessionId,
+      locked: true,
+    });
     await deps.sessions.withdrawReplacementRight(uow, sessionId);
     await deps.twoFactor.endUserChallenges(uow, userId, now);
     const codes = await makeRecoveryCodes(deps, uow, userId, now);
@@ -274,14 +276,7 @@ export async function confirmReplacement(
       metadata: { method: fromRecovery ? "recovery_code" : "code", revokedSessions: revoked },
     });
     await recordTwoFactorChange(uow, userId, "replaced");
-    if (revoked > 0) {
-      await uow.events.record({
-        eventType: EVENT_TYPES.sessionRevoked,
-        sourceObjectType: "User",
-        sourceObjectId: userId,
-        payload: { userId, sessionId: null, reason: "two_factor_changed", count: revoked },
-      });
-    }
+    await recordSessionsRevoked(uow, userId, "two_factor_changed", revoked);
     return { recoveryCodes: codes.map((code) => code.grouped()) };
   });
   if ("refused" in outcome) {

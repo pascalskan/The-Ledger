@@ -6,7 +6,7 @@ import { RefusedError } from "../domain/errors";
 import { countLinkRequest } from "../domain/link-limits";
 import { secondsUntil } from "../domain/time";
 import type { DoctrineRole } from "../domain/user";
-import { sha256, type CoreDependencies } from "./context";
+import { sha256, type CoreDependencies, type IdentityDependencies } from "./context";
 
 // Addresses, new users and invitations, shared by the CEO's use cases and the script's. Every
 // refusal here is thrown, so that the rows already written in the unit are rolled back.
@@ -50,13 +50,25 @@ export async function moveAddress(
 /** One in five minutes and five a day, per address (§5.6). Over it nothing is written. */
 export async function countInvitation(deps: CoreDependencies, uow: UnitOfWork, email: string): Promise<void> {
   const hash = sha256(email);
-  const current = await deps.attempts.lockLinkCounter(uow.tx, hash, "invitation", await deps.users.readNow(uow));
+  const current = await deps.attempts.lockLinkCounter(uow.tx, hash, "invitation");
   const now = await deps.users.readNow(uow);
   const decision = countLinkRequest(current, now);
   if (!decision.allowed) {
     throw new RefusedError("INVITATION_LIMIT", { retryAfterSeconds: secondsUntil(decision.retryAt, now) });
   }
   await deps.attempts.saveLinkCounter(uow.tx, hash, "invitation", decision.counter);
+}
+
+/** §6.4's line for a refused invitation or account, written once the unit has rolled back. */
+export async function noteInvitationLimit<T>(deps: IdentityDependencies, work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } catch (error) {
+    if (error instanceof RefusedError && (error.code === "INVITATION_LIMIT" || error.code === "ACCOUNT_LIMIT")) {
+      deps.limitedLog("link_limit_reached");
+    }
+    throw error;
+  }
 }
 
 export async function requestInvitation(uow: UnitOfWork, userId: string): Promise<void> {

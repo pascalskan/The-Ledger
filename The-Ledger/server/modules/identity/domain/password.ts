@@ -7,6 +7,8 @@ import { UNPAIRED_SURROGATE } from "./text-rule";
 export const PASSWORD_MIN_CODE_POINTS = 12;
 export const PASSWORD_MAX_BYTES = 72;
 export const PASSWORD_MAX_RAW = 256;
+/** Compared where there is no password to compare, so that the answer takes as long. */
+export const NO_PASSWORD = "no password can match";
 
 // Checked before anything encodes the text: an encoder would turn a lone surrogate into U+FFFD.
 function hasRefusedCharacters(value: string): boolean {

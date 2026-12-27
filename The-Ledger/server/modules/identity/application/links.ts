@@ -28,7 +28,7 @@ export async function requestPasswordReset(deps: IdentityDependencies, req: ApiR
   const hash = sha256(email.value);
   // One unit with no company: the attempt row, and whose the address is.
   const found = await deps.auth.runWithoutCompany(async (tx) => {
-    const current = await deps.attempts.lockLinkCounter(tx, hash, "reset", await deps.attempts.readNow(tx));
+    const current = await deps.attempts.lockLinkCounter(tx, hash, "reset");
     const decision = countLinkRequest(current, await deps.attempts.readNow(tx));
     if (!decision.allowed) return "limited" as const;
     await deps.attempts.saveLinkCounter(tx, hash, "reset", decision.counter);

@@ -1,7 +1,8 @@
 import { NotFoundError, type ExecutionContext, type UnitOfWork } from "../../../platform";
-import { AUDIT_TYPES, EVENT_TYPES } from "../domain/catalogue";
-import { OperatorOnlyError, UserDeactivatedError } from "../domain/errors";
+import { AUDIT_TYPES } from "../domain/catalogue";
 import type { SignInFacts } from "../domain/records";
+import { assertCeoMayResetTwoFactor } from "../domain/user";
+import { recordSessionsRevoked } from "./account-access";
 import { recordTwoFactorChange } from "./codes";
 import { activeCeo, ceoOf } from "./ceo";
 import type { AuditMetadata } from "./addresses";
@@ -14,8 +15,7 @@ import { confirmProof, proveAgain } from "./password-again";
 /** The answers that need no password. */
 function resettable(facts: SignInFacts | null): SignInFacts {
   if (facts === null) throw new NotFoundError();
-  if (facts.role === "ceo") throw new OperatorOnlyError();
-  if (facts.status === "deactivated") throw new UserDeactivatedError();
+  assertCeoMayResetTwoFactor(facts);
   return facts;
 }
 
@@ -60,14 +60,7 @@ export async function clearTwoFactor(
     metadata: { ...metadata, revokedSessions: sessions },
   });
   await recordTwoFactorChange(uow, userId, "reset");
-  if (sessions > 0) {
-    await uow.events.record({
-      eventType: EVENT_TYPES.sessionRevoked,
-      sourceObjectType: "User",
-      sourceObjectId: userId,
-      payload: { userId, sessionId: null, reason: "two_factor_changed", count: sessions },
-    });
-  }
+  await recordSessionsRevoked(uow, userId, "two_factor_changed", sessions);
   return true;
 }
 

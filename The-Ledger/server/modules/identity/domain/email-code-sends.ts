@@ -33,10 +33,6 @@ export function nextSendAllowedAt(record: SendRecord, now: Date): Date | null {
   return latest > now.getTime() ? after(now, latest - now.getTime()) : null;
 }
 
-export function recordSend(record: SendRecord, now: Date): SendRecord {
-  return { sends: [...within(record.sends, now, DAY_MS), now], lastSendAt: now };
-}
-
 /** Whether a refused send may be given back. The spacing stays either way. */
 export function mayRefundSend(refunds: readonly Date[], now: Date): boolean {
   return within(refunds, now, DAY_MS).length < REFUNDS_PER_DAY;
