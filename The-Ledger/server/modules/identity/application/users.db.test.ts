@@ -253,6 +253,13 @@ describe("resendInvitation", () => {
     const written = h.events(companyId).length;
     expect(await refusal(resendInvitation(h.deps(), contextOf(ceo), invited.userId))).toBe("INVITATION_LIMIT");
     expect(h.events(companyId)).toHaveLength(written);
+    const lines = () => h.state.logs.filter((line) => line.includes("link_limit_reached"));
+    // Once a minute for the process, whichever use case the limit refused.
+    expect(lines()).toHaveLength(1);
+    expect(lines()[0]).not.toContain(invited.email);
+    expect(lines()[0]).not.toContain(createHash("sha256").update(invited.email).digest("hex"));
+    expect(await refusal(resendInvitation(h.deps(), contextOf(ceo), invited.userId))).toBe("INVITATION_LIMIT");
+    expect(lines()).toHaveLength(1);
     expect(await h.counted(invited.email, "invitation")).toBe(1);
     expect(await refusal(resendInvitation(h.deps(), contextOf(ceo), ceo.userId))).toBe("NotInvitedError");
   });

@@ -118,6 +118,11 @@ describe("the operator's use cases", () => {
     expect(await refusal(deactivate(ceo.userId))).toBe("LastActiveCeoError");
     await expect(deactivate(worker.userId)).resolves.toEqual({ changed: true });
     await expect(deactivate(worker.userId)).resolves.toEqual({ changed: false });
+    // An unknown company answers as an unknown user, and no guard row is attempted for it.
+    const input = { userId: worker.userId, platformAdmin };
+    expect(await refusal(h.inUnit(randomUUID(), (uow) => deactivateUserByOperator(h.deps(), uow, input)))).toBe(
+      "NOT_FOUND",
+    );
   });
 
   it("correct an invited address, with the history, a new invitation and no address in the log", async () => {

@@ -7,7 +7,7 @@ import type { UserPosition, UserRecord } from "../domain/records";
 import { isTwoFactorEnabled, needsPasswordAndCode } from "../domain/second-factor";
 import { assertAwaitingInvitation, canReactivate, parseRole, type DoctrineRole, type UserStatus } from "../domain/user";
 import { countInvitation, insertInvitedUser, requestInvitation } from "./addresses";
-import { activeCeo, ceoOf } from "./ceo";
+import { activeCeo, ceoOf, noteInvitationLimit } from "./ceo";
 import { actorOf, userIdOf, type ApiRequest, type IdentityDependencies } from "./context";
 import { createUserFields, fieldsOf } from "./inputs";
 import { confirmProof, proveAgain, type Proof } from "./password-again";
@@ -147,12 +147,15 @@ export async function createUser(
       recovery: false,
     });
   }
-  return deps.run(context, async (uow) => {
-    await deps.users.lockUsers(uow, [actor.userId]);
-    const own = activeCeo(await deps.users.readSignInFacts(uow, actor.userId));
-    if (proof !== null) await confirmProof(deps, uow, proof, own, { held: true });
-    return { userId: await insertInvitedUser(deps, uow, user, { counted: true }) };
-  });
+  return noteInvitationLimit(
+    deps,
+    deps.run(context, async (uow) => {
+      await deps.users.lockUsers(uow, [actor.userId]);
+      const own = activeCeo(await deps.users.readSignInFacts(uow, actor.userId));
+      if (proof !== null) await confirmProof(deps, uow, proof, own, { held: true });
+      return { userId: await insertInvitedUser(deps, uow, user, { counted: true }) };
+    }),
+  );
 }
 
 /** UC2-14. */
@@ -163,7 +166,7 @@ export async function resendInvitation(
 ): Promise<void> {
   const actor = ceoOf(context);
   const id = userIdOf(userId);
-  await deps.run(context, async (uow) => {
+  const resent = deps.run(context, async (uow) => {
     await deps.users.lockUsers(uow, [actor.userId, id]);
     activeCeo(await deps.users.readSignInFacts(uow, actor.userId));
     const target = await deps.users.findUser(uow, id);
@@ -173,4 +176,5 @@ export async function resendInvitation(
     await requestInvitation(uow, id);
     await uow.audit.append({ entryType: AUDIT_TYPES.userInvitationRequested, sourceObjectType: "User", sourceObjectId: id });
   });
+  await noteInvitationLimit(deps, resent);
 }

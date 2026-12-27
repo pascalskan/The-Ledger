@@ -134,6 +134,8 @@ export async function deactivateUserByOperator(
 ): Promise<{ readonly changed: boolean }> {
   const metadata = operatorMetadata(uow, input.platformAdmin);
   const id = userIdOf(input.userId);
+  // Read first: the guard's row is made on first use, and an unknown company has none to make.
+  if ((await deps.users.findUser(uow, id)) === null) throw new NotFoundError();
   await deps.users.lockGuard(uow);
   const target = await lockedUser(deps, uow, id);
   const plan = planArchive(target, await deps.users.countOtherActiveCeos(uow, id));

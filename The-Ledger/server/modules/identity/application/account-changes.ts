@@ -7,7 +7,7 @@ import { needsPasswordAndCode } from "../domain/second-factor";
 import { parseRole, planArchive, planRoleChange, statusAfterReactivation } from "../domain/user";
 import { archiveAccount, clearCredential, endAccess, recordSessionsRevoked } from "./account-access";
 import { countInvitation, moveAddress, requestInvitation } from "./addresses";
-import { activeCeo, ceoOf } from "./ceo";
+import { activeCeo, ceoOf, noteInvitationLimit } from "./ceo";
 import { userIdOf, type ApiRequest, type IdentityDependencies } from "./context";
 import { changeRoleFields, fieldsOf, proofFields, reactivateFields, type ProofFields } from "./inputs";
 import { confirmProof, proveAgain, type Proof } from "./password-again";
@@ -160,7 +160,7 @@ export async function reactivateUser(
     currentPassword: input.currentPassword,
     code: input.code,
   });
-  await locked(deps, context, id, async (uow, own, target) => {
+  const reactivated = locked(deps, context, id, async (uow, own, target) => {
     const status = statusAfterReactivation(target);
     await confirmProof(deps, uow, proof, own, { held: true });
     await deps.users.reactivateUser(uow, id);
@@ -189,6 +189,7 @@ export async function reactivateUser(
     });
     await requestInvitation(uow, id);
   });
+  await noteInvitationLimit(deps, reactivated);
 }
 
 const PORT_LIST_MAX = 200;

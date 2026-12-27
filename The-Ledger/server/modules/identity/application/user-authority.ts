@@ -27,8 +27,8 @@ export function createUserAuthority(deps: Pick<CoreDependencies, "users" | "sess
       const { userId } = actorOf(uow.context);
       await deps.users.lockUsers(uow, [userId]);
       // Read in a new statement, after the lock.
-      const facts = await deps.users.readSignInFacts(uow, userId);
-      if (facts === null || facts.status !== "active" || !roles.includes(facts.role)) throw new ForbiddenError();
+      const [facts] = await deps.users.readContexts(uow, [userId]);
+      if (facts === undefined || facts.status !== "active" || !roles.includes(facts.role)) throw new ForbiddenError();
     },
   };
 }
