@@ -44,7 +44,7 @@ export class Latch {
   private readonly arrived = deferred<void>();
   private waiters = 0;
 
-  constructor(private readonly options: { holdFirstOnly?: boolean; label?: string } = {}) {}
+  constructor(private readonly options: { holdFirstOnly?: boolean; label?: string; boundMs?: number } = {}) {}
 
   /** Resolves when the first waiter has reached the latch. */
   get reached(): Promise<void> {
@@ -60,7 +60,7 @@ export class Latch {
     const first = this.waiters === 1;
     if (first) this.arrived.resolve();
     if (this.options.holdFirstOnly && !first) return;
-    await bounded(this.gate.promise, AWAIT_BOUND_MS, `latch ${this.options.label ?? ''} wait`);
+    await bounded(this.gate.promise, this.options.boundMs ?? AWAIT_BOUND_MS, `latch ${this.options.label ?? ''} wait`);
   }
 
   release(): void {

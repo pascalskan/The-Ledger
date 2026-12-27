@@ -13,8 +13,11 @@ export interface GatePasswordEngine extends PasswordEngine {
   readonly compared: string[];
   /** How many hashes were made. */
   hashed(): number;
-  /** The next jobs wait at the returned latch. */
-  hold(): Latch;
+  /**
+   * The next jobs wait at the returned latch. A held job fails after `boundMs`, which by default is longer than the
+   * queue's own 10 s wait (G2-33).
+   */
+  hold(boundMs?: number): Latch;
   clear(): void;
 }
 
@@ -42,8 +45,8 @@ export function passwordEngine(options: { threads?: number; hashMs?: number } = 
       if (held !== undefined) await held.wait();
       return hash === FIXTURE_PASSWORD_HASH ? password === FIXTURE_PASSWORD : made.get(hash) === password;
     },
-    hold() {
-      held = new Latch({ label: 'password engine' });
+    hold(boundMs = 30_000) {
+      held = new Latch({ label: 'password engine', boundMs });
       return held;
     },
     clear() {

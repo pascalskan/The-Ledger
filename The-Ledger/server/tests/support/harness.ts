@@ -32,6 +32,7 @@ import {
   type AuthKeys,
   type DbPool,
   type EmailTransport,
+  noProviderEmailTransport,
   type PasswordEngine,
   type ExecutionContext,
   type ModuleRegistration,
@@ -119,7 +120,7 @@ export interface CreateTestWorkerOptions {
   readonly instanceId?: string;
   /** Default: a new `ledger_worker` pool of this worker's own. */
   readonly pool?: DbPool;
-  /** For a module that declares `email`. */
+  /** For a module that declares `email`. Default: no provider. */
   readonly emailTransport?: EmailTransport;
 }
 
@@ -194,7 +195,7 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
       tokenKeys: appAuth.platform,
       twoFactorKeys: config.twoFactorKeys,
       appOrigin: config.appOrigin,
-      ...(appOptions.emailTransport === undefined ? {} : { emailTransport: appOptions.emailTransport }),
+      emailTransport: appOptions.emailTransport ?? noProviderEmailTransport,
       ...(appOptions.passwordEngine === undefined ? {} : { passwordEngine: appOptions.passwordEngine }),
     });
     const app = createApiApp({ config, logger: appLogger, db, auth: appAuth, registries });
@@ -220,7 +221,7 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
       logger: workerLogger,
       nodeEnv: 'test',
       appOrigin: TEST_APP_ORIGIN,
-      ...(workerOptions.emailTransport === undefined ? {} : { emailTransport: workerOptions.emailTransport }),
+      emailTransport: workerOptions.emailTransport ?? noProviderEmailTransport,
     });
     const worker = createOutboxWorker(
       {

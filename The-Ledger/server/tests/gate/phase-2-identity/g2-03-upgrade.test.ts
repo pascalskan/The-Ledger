@@ -6,16 +6,19 @@
  * killed process cannot, and the next run's global setup rebuilds anyway.
  */
 import { randomUUID } from 'node:crypto';
+import { rmSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { journal, migrationsUpTo, rebuild, upgrade } from '../../support/phase2/migrations.ts';
 
 let h: Harness;
+let partial: string | undefined;
 
 beforeAll(async () => {
   h = await createHarness();
 });
 afterAll(async () => {
+  if (partial !== undefined) rmSync(partial, { recursive: true, force: true });
   try {
     await rebuild(h);
   } finally {
@@ -63,7 +66,8 @@ describe('G2-03 migrations', () => {
     const phase1 = entries.findIndex((e) => e.tag.endsWith('identity_tables'));
     expect(phase1).toBeGreaterThan(0);
 
-    await rebuild(h, migrationsUpTo(phase1));
+    partial = migrationsUpTo(phase1);
+    await rebuild(h, partial);
     expect(await applied()).toBe(phase1);
     expect((await h.ownerQuery(`SELECT 1 FROM pg_namespace WHERE nspname = 'identity'`)).rows).toEqual([]);
     // As `provision` left them, written by SQL: a later build's script writes identity rows too.

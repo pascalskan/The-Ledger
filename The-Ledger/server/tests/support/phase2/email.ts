@@ -13,8 +13,11 @@ export interface RecordingEmail {
   mode: SendMode;
   /** The error a `fail` throws. */
   failure: (message: OutgoingEmail) => unknown;
-  /** The next sends wait at the returned latch, then answer as `mode` says at that moment. */
-  hold(): Latch;
+  /**
+   * The next sends wait at the returned latch, then answer as `mode` says at that moment. A held send fails after
+   * `boundMs`, which by default is longer than the capability's own limits.
+   */
+  hold(boundMs?: number): Latch;
   /** The token of the last link to an address. */
   linkToken(to: string): string;
   /** The last sign-in code to an address. */
@@ -44,8 +47,8 @@ export function recordingEmail(): RecordingEmail {
         if (email.mode === 'stall') await new Promise<never>(() => undefined);
       },
     },
-    hold() {
-      held = new Latch({ label: 'e-mail send' });
+    hold(boundMs = 45_000) {
+      held = new Latch({ label: 'e-mail send', boundMs });
       return held;
     },
     linkToken(to) {
