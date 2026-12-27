@@ -1,0 +1,201 @@
+import os from "node:os";
+import type { Request } from "express";
+import type { Logger } from "pino";
+import { ClientGoneError, ServiceBusyError } from "../errors/platform-errors";
+import type { Passwords, PasswordTurn } from "../registry/capabilities";
+import { createPasswordThreads, type PasswordJob, type PasswordThreadOptions } from "./password-threads";
+
+// PA2-12, Phase 0 §4.11.3(g): the one queue for password work, first come first served, over the
+// password threads (or a test's engine in their place).
+
+/** A test's stand-in for the threads, run in-process behind the same queue. */
+export interface PasswordEngine {
+  hash(password: string): Promise<string>;
+  compare(password: string, hash: string): Promise<boolean>;
+  readonly threads: number;
+  readonly hashMs: number;
+}
+
+const MIN_PLACES = 20;
+/** The waiting places assume this much of a wait; the rest of the longest wait covers the database units. */
+const PLACES_WAIT_MS = 8000;
+const MIN_LONGEST_WAIT_MS = 10_000;
+
+/** A cost-12 hash of a discarded random value, for an engine; threads make their own at start-up. */
+const ENGINE_DECOY = "$2b$12$yEJIkYQLEaUc5Mw7otZJJuBM3REnPDGhYZ8KbCwCo8IC5tRE90IpW";
+
+export const defaultPasswordThreads = (): number => (os.availableParallelism() === 1 ? 1 : 2);
+
+export interface PasswordsOptions {
+  readonly logger: Logger;
+  readonly threads?: number;
+  readonly engine?: PasswordEngine;
+  /** Tests only. */
+  readonly threadOptions?: Pick<PasswordThreadOptions, "file" | "jobLimitMs">;
+}
+
+export interface PasswordService {
+  readonly passwords: Passwords;
+  /** Starts the threads, once. The API calls it before it listens; otherwise the first use does. */
+  start(): Promise<void>;
+  /** For tests. */
+  close(): Promise<void>;
+}
+
+interface Ready {
+  readonly capacity: number;
+  readonly places: number;
+  readonly longestWaitMs: number;
+  readonly decoy: string;
+  run(job: PasswordJob): Promise<unknown>;
+  working(): boolean;
+}
+
+/** True once the response can no longer be answered. */
+const gone = (res: Request["res"]) => res !== undefined && (res.destroyed || res.writableFinished || res.closed);
+
+export function createPasswords(options: PasswordsOptions): PasswordService {
+  const { logger, engine } = options;
+  let threads: ReturnType<typeof createPasswordThreads> | undefined;
+  let starting: Promise<Ready> | undefined;
+  let active = 0;
+  const waiting: { grant(): void }[] = [];
+
+  function sized(capacity: number, hashMs: number): Pick<Ready, "capacity" | "places" | "longestWaitMs"> {
+    const places = Math.max(MIN_PLACES, Math.floor((PLACES_WAIT_MS * capacity) / hashMs));
+    const longestWaitMs = Math.max(MIN_LONGEST_WAIT_MS, (25 * hashMs) / capacity);
+    if (longestWaitMs > MIN_LONGEST_WAIT_MS) logger.warn("password_threads_slow");
+    return { capacity, places, longestWaitMs };
+  }
+
+  async function prepare(): Promise<Ready> {
+    if (engine !== undefined) {
+      return {
+        ...sized(engine.threads, engine.hashMs),
+        decoy: ENGINE_DECOY,
+        run: ({ password, hash }) => (hash === undefined ? engine.hash(password) : engine.compare(password, hash)),
+        working: () => true,
+      };
+    }
+    const size = options.threads ?? defaultPasswordThreads();
+    const pool = createPasswordThreads({ size, logger, ...options.threadOptions });
+    threads = pool;
+    const { hashMs, decoy } = await pool.start();
+    return { ...sized(size, hashMs), decoy, run: pool.run, working: pool.working };
+  }
+
+  // A failed start is not remembered: the next use tries again.
+  const ready = () =>
+    (starting ??= prepare().catch((error: unknown) => {
+      starting = undefined;
+      throw error;
+    }));
+
+  /** Waits for one of `capacity` turns. */
+  function acquire(queue: Ready, res: Request["res"]): Promise<void> {
+    if (!queue.working()) return Promise.reject(new ServiceBusyError());
+    if (active < queue.capacity) {
+      active += 1;
+      return Promise.resolve();
+    }
+    if (waiting.length >= queue.places) return Promise.reject(new ServiceBusyError());
+    return new Promise((resolve, reject) => {
+      const leave = () => {
+        clearTimeout(timer);
+        res?.removeListener("close", dropped);
+      };
+      const waiter = {
+        grant() {
+          leave();
+          if (gone(res)) reject(new ClientGoneError());
+          else if (!queue.working()) reject(new ServiceBusyError());
+          else {
+            active += 1;
+            resolve();
+          }
+        },
+      };
+      const remove = (error: Error) => {
+        leave();
+        const at = waiting.indexOf(waiter);
+        if (at >= 0) waiting.splice(at, 1);
+        reject(error);
+      };
+      const dropped = () => remove(new ClientGoneError());
+      const timer = setTimeout(() => remove(new ServiceBusyError()), queue.longestWaitMs);
+      timer.unref();
+      res?.once("close", dropped);
+      waiting.push(waiter);
+    });
+  }
+
+  function release(capacity: number): void {
+    active -= 1;
+    // a waiter that is turned away takes no turn, so look again
+    while (active < capacity && waiting.length > 0) waiting.shift()!.grant();
+  }
+
+  async function withTurn<T>(req: Request | undefined, work: (turn: PasswordTurn) => Promise<T>): Promise<T> {
+    // Without the response a waiter whose client has gone could not be dropped.
+    if (req !== undefined && req.res === undefined) throw new Error("A password turn needs the request's response");
+    const res = req?.res;
+    if (gone(res)) throw new ClientGoneError();
+    let queue: Ready;
+    try {
+      queue = await ready();
+    } catch {
+      throw new ServiceBusyError();
+    }
+    if (gone(res)) throw new ClientGoneError();
+    await acquire(queue, res);
+
+    let over = false;
+    let job: Promise<unknown> | undefined;
+    let running = false;
+    /** The one job of a turn. Every failure is SERVICE_BUSY, carrying nothing. */
+    function start(input: PasswordJob): Promise<unknown> {
+      if (over || job !== undefined) throw new Error("A password turn does one job, while it lasts");
+      running = true;
+      const done = Promise.resolve()
+        .then(() => queue.run(input))
+        .catch(() => {
+          throw new ServiceBusyError();
+        })
+        .finally(() => {
+          running = false;
+          if (over) release(queue.capacity);
+        });
+      done.catch(() => undefined); // handled even if `work` never awaits it
+      job = done;
+      return done;
+    }
+    const turn: PasswordTurn = Object.freeze({
+      async compare(password: string, hash: string | null): Promise<boolean> {
+        const result = await start({ password, hash: hash ?? queue.decoy });
+        // only the boolean true is a match, and nothing matches an account that has no hash
+        return hash !== null && result === true;
+      },
+      async hash(password: string): Promise<string> {
+        const result = await start({ password });
+        if (typeof result !== "string") throw new ServiceBusyError();
+        return result;
+      },
+    });
+
+    try {
+      return await work(turn);
+    } finally {
+      over = true;
+      // A job that is still running keeps the turn until it ends.
+      if (!running) release(queue.capacity);
+    }
+  }
+
+  return Object.freeze({
+    passwords: Object.freeze({ withTurn }),
+    start: async () => void (await ready()),
+    async close() {
+      await threads?.close();
+    },
+  });
+}

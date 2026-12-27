@@ -970,3 +970,23 @@ describe("TWO_FACTOR_KEYS (PA2-11, Phase 0 §4.11.8)", () => {
     expect(scanClientEnvFiles(appDir).map((i) => i.variable)).toEqual(["TWO_FACTOR_KEYS"]);
   });
 });
+
+describe("PASSWORD_THREADS (PA2-12; G2-224)", () => {
+  it.each(["1", "4"])("accepts %s", (text) => {
+    const config = loadApiConfig(backend({ PASSWORD_THREADS: text }), options());
+    expect(config.mode === "full" && config.passwordThreads).toBe(Number(text));
+  });
+
+  it("is optional", () => {
+    expect(loadApiConfig(backend(), options())).not.toHaveProperty("passwordThreads");
+  });
+
+  it.each(["0", "5", "two", "1.5", "-1"])("refuses %s, naming the variable", (text) => {
+    expect(configError(() => loadApiConfig(backend({ PASSWORD_THREADS: text }), options())).variables).toEqual(["PASSWORD_THREADS"]);
+  });
+
+  it("is not read in frontend-only mode or by the worker", () => {
+    expect(loadApiConfig({ PASSWORD_THREADS: "9" }, options()).mode).toBe("frontend_only");
+    expect(() => loadWorkerConfig(workerEnv({ PASSWORD_THREADS: "9" }), options())).not.toThrow();
+  });
+});

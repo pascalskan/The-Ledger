@@ -98,6 +98,7 @@ export function createApiApp({ config, logger, db, auth, modules, registries, em
       defaultLockTimeoutMs: config.apiLockTimeoutMs,
       tokenKeys: auth.platform,
       twoFactorKeys: config.twoFactorKeys,
+      ...(config.passwordThreads === undefined ? {} : { passwordThreads: config.passwordThreads }),
       appOrigin: config.appOrigin,
       emailTransport: emailTransport ?? noProviderEmailTransport,
     });

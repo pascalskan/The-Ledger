@@ -16,6 +16,7 @@ const ALLOWED_VALUES = [
   "EmailDeliveryError",
   "ForbiddenError",
   "MAX_LIMIT",
+  "ServiceBusyError",
   "NotFoundError",
   "UnauthenticatedError",
   "ValidationError",
@@ -36,6 +37,8 @@ const ALLOWED_VALUES = [
 ];
 
 const ALLOWED_TYPES = [
+  "Passwords",
+  "PasswordTurn",
   "AccessTokenClaims",
   "Actor",
   "AuditEntryInput",

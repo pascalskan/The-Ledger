@@ -164,3 +164,8 @@ export function createTestPools(
 
 // What a test needs to stand in for the e-mail service (Phase 0 §4.11.3).
 export { EmailRefused, noProviderEmailTransport, type EmailTransport, type OutgoingEmail } from "../email/transport";
+
+// The password engine seam, and the two errors a test may meet (Phase 0 §4.11.3(g)).
+export type { PasswordEngine } from "../auth/passwords";
+export { ClientGoneError, ServiceBusyError } from "../errors/platform-errors";
+export type { Passwords, PasswordTurn } from "../registry/capabilities";

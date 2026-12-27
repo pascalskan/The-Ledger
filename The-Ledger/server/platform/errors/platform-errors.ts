@@ -1,9 +1,27 @@
+import { AppError } from "./app-error";
+
 // Programming and infrastructure errors (Phase 0 spec §4.7). None of these is an
 // AppError, so each surfaces as a generic 500 and is logged through the error
 // serializer ("any other error": name, message, stack). Their messages are fixed text
 // and never contain input values.
 
 /** A tenant (company ID) is missing, or is not a UUID (§4.1). */
+/** 503 SERVICE_BUSY with `Retry-After` (Phase 0 §4.11.3, Phase 2 §5.3 and UC2-06). */
+export class ServiceBusyError extends AppError {
+  readonly retryAfterSeconds = 5;
+  constructor() {
+    super("SERVICE_BUSY", 503, "The service is busy. Please try again.");
+  }
+}
+
+/** The client has gone while it waited: the error handler neither logs nor answers it. */
+export class ClientGoneError extends Error {
+  constructor() {
+    super("The client closed the connection while waiting");
+    this.name = "ClientGoneError";
+  }
+}
+
 export class MissingTenantContextError extends Error {
   constructor(message = "A valid tenant context is required") {
     super(message);

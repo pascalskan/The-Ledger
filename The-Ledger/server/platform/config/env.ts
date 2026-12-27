@@ -70,6 +70,8 @@ export interface FullApiConfig extends BaseConfig {
   readonly portalSecret: Uint8Array;
   /** APP_ORIGIN (Phase 0 §4.11.2). Used inside the platform only. */
   readonly appOrigin: string;
+  /** PASSWORD_THREADS; absent means the platform's default. */
+  readonly passwordThreads?: number;
   /** TWO_FACTOR_KEYS (§4.11.8): the first is the current key. Never given to a module. */
   readonly twoFactorKeys: readonly TwoFactorKey[];
 }
@@ -570,6 +572,10 @@ export function loadApiConfig(env: Env = process.env, options: LoadOptions = {})
     portalSecret = secret;
   }
 
+  const passwordThreadsText = value(env, "PASSWORD_THREADS");
+  if (passwordThreadsText !== undefined && !/^[1-4]$/.test(passwordThreadsText)) {
+    issues.push({ variable: "PASSWORD_THREADS", problem: "must be an integer from 1 to 4" });
+  }
   const appOrigin = readAppOrigin(env, issues);
   let twoFactorKeys: readonly TwoFactorKey[] = [];
   if (twoFactorText === undefined) {
@@ -595,6 +601,7 @@ export function loadApiConfig(env: Env = process.env, options: LoadOptions = {})
     portalSecret,
     appOrigin,
     twoFactorKeys,
+    ...(passwordThreadsText === undefined ? {} : { passwordThreads: Number(passwordThreadsText) }),
   });
 }
 
