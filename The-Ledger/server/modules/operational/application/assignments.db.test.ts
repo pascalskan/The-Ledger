@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { jobWorld, on } from "../jobs-fixture.test";
 import { operationalHarness, refusal, uuid } from "../use-case-harness.test";
-import { changeJobDates, scheduleJob } from "./job-service";
+import { changeJobDates, reopenJob, scheduleJob } from "./job-service";
 
 // UC3-25 to 27 and Q3-11, with the races of §4.10, against the real database.
 
@@ -147,6 +147,16 @@ describe("races", () => {
         w.assign(c.ceo, second, c.worker.userId),
       ),
     ).toEqual(["SCHEDULING_CONFLICT", "accepted"]);
+  });
+
+  it("a job is reopened while its worker is assigned to another of that day: one is refused", async () => {
+    const c = await w.company();
+    const first = await w.job(c);
+    await w.assign(c.pm, first, c.worker.userId);
+    await w.force(first, "scheduled", "active", "pending_closure");
+    const second = await w.job(c);
+    expect(await outcomes(reopenJob(h.deps(), h.as(c.pm), first, {}), w.assign(c.ceo, second, c.worker.userId)))
+      .toEqual(["SCHEDULING_CONFLICT", "accepted"]);
   });
 
   it("the two workers of a scheduled job are removed at once: one stays", async () => {
