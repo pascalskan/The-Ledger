@@ -16,7 +16,28 @@ const filesUnder = (dir) =>
 
 const isTestFile = (path) => path.startsWith('server/tests/') || /\.test\.ts$/.test(path);
 const all = ['server', 'shared'].filter((dir) => existsSync(dir)).flatMap(filesUnder);
-const production = all.filter((path) => !isTestFile(path) && !path.startsWith('server/platform/testing/')).map((path) => readFileSync(path, 'utf8')).join('\n');
+const productionFiles = all.filter((path) => !isTestFile(path) && !path.startsWith('server/platform/testing/'));
+
+/** The text of a literal, or of literals joined with `+`, which the bundler writes as one; else undefined. */
+function joined(node) {
+  if (ts.isStringLiteralLike(node)) return node.text;
+  if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.PlusToken) return undefined;
+  const [left, right] = [joined(node.left), joined(node.right)];
+  return left === undefined || right === undefined ? undefined : left + right;
+}
+
+const joinedInProduction = new Set();
+for (const path of productionFiles) {
+  const visit = (node) => {
+    if (ts.isBinaryExpression(node)) {
+      const text = joined(node);
+      if (text !== undefined) joinedInProduction.add(text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true));
+}
+const production = productionFiles.map((path) => readFileSync(path, 'utf8')).join('\n');
 
 // A sentence, or a gate name. A bare word or a MIME type that tests also use would be found in the dependencies.
 const ours = /^(?=.*( |gate|Gate|ZQX))[\x20-\x7e]+$/;
@@ -27,7 +48,7 @@ function testStrings() {
   for (const path of all.filter((p) => p.startsWith('server/tests/'))) {
     const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
     const visit = (node) => {
-      if (ts.isStringLiteralLike(node) && node.text.length >= 12 && ours.test(node.text) && !production.includes(node.text)) found.add(node.text);
+      if (ts.isStringLiteralLike(node) && node.text.length >= 12 && ours.test(node.text) && !production.includes(node.text) && !joinedInProduction.has(node.text)) found.add(node.text);
       ts.forEachChild(node, visit);
     };
     visit(source);
