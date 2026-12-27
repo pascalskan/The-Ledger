@@ -1,6 +1,6 @@
 import { and, asc, count, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
-import type { AuthenticatorRecord, SealedValue } from "../domain/records";
+import type { AuthenticatorRecord, ChallengeRecord, SealedValue } from "../domain/records";
 import type { TwoFactorRepository } from "../domain/repositories";
 import { RESEND_WINDOW_MS, challengeExpiry, type ChallengeMethod } from "../domain/second-factor";
 import { DAY_MS } from "../domain/time";
@@ -52,6 +52,18 @@ const theUsersCodes = (uow: UnitOfWork, userId: string) =>
 const theChallenge = (uow: UnitOfWork, challengeId: string) =>
   tenantWhere(signInChallenges, uow.context, eq(signInChallenges.challengeId, challengeId));
 
+const toChallenge = (row: typeof signInChallenges.$inferSelect): ChallengeRecord => ({
+  challengeId: row.challengeId,
+  userId: row.userId,
+  method: row.method as ChallengeMethod,
+  passwordSetAt: row.passwordSetAt,
+  enrolledAt: row.enrolledAt,
+  passwordCheckedAt: row.passwordCheckedAt,
+  code: sealed(row.codeKeyId, row.codeNonce, row.codeBox),
+  expiresAt: row.expiresAt,
+  endedAt: row.endedAt,
+});
+
 export const twoFactorRepository: TwoFactorRepository<UnitOfWork> = {
   readAuthenticator: (uow, userId) => selectAuthenticator(uow, userId, false),
   lockAuthenticator: (uow, userId) => selectAuthenticator(uow, userId, true),
@@ -73,7 +85,7 @@ export const twoFactorRepository: TwoFactorRepository<UnitOfWork> = {
     onlyRow(result.rows);
   },
 
-  async confirmSecret(uow, userId, { step, heldUntil, now }) {
+  async confirmSecret(uow, userId, { step, holdUntil, now }) {
     onlyRow(
       await uow.tx
         .update(authenticators)
@@ -88,7 +100,8 @@ export const twoFactorRepository: TwoFactorRepository<UnitOfWork> = {
           pendingCreatedAt: null,
           pendingFromRecovery: null,
           lastUsedStep: step,
-          changesHeldUntil: atOrNull(heldUntil),
+          // greatest() passes over a NULL.
+          changesHeldUntil: sql`greatest(${authenticators.changesHeldUntil}, ${atOrNull(holdUntil)})`,
           updatedAt: at(now),
         })
         .where(theAuthenticator(uow, userId, isNotNull(authenticators.pendingBox)))
@@ -220,18 +233,7 @@ export const twoFactorRepository: TwoFactorRepository<UnitOfWork> = {
       .select()
       .from(signInChallenges)
       .where(tenantWhere(signInChallenges, uow.context, eq(signInChallenges.tokenHash, tokenHash)));
-    if (row === undefined) return null;
-    return {
-      challengeId: row.challengeId,
-      userId: row.userId,
-      method: row.method as ChallengeMethod,
-      passwordSetAt: row.passwordSetAt,
-      enrolledAt: row.enrolledAt,
-      passwordCheckedAt: row.passwordCheckedAt,
-      code: sealed(row.codeKeyId, row.codeNonce, row.codeBox),
-      expiresAt: row.expiresAt,
-      endedAt: row.endedAt,
-    };
+    return row === undefined ? null : toChallenge(row);
   },
 
   async endChallenge(uow, challengeId, now) {

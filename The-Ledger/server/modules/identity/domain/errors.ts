@@ -61,3 +61,39 @@ export class NotACeoError extends Error {
     super("That user is not a CEO.");
   }
 }
+
+/** The codes of §6.4 that a use case answers with. The API gives each its status and message. */
+export type RefusalCode =
+  | "INVALID_CREDENTIALS"
+  | "TOO_MANY_ATTEMPTS"
+  | "TENANT_SUSPENDED"
+  | "TENANT_TERMINATED"
+  | "EMAIL_NOT_SET_UP"
+  | "EMAIL_CODE_WAIT"
+  | "EMAIL_UNAVAILABLE"
+  | "INVALID_CHALLENGE"
+  | "CODE_EXPIRED"
+  | "CODE_INCORRECT"
+  | "CODE_REQUIRED"
+  | "PASSWORD_REQUIRED"
+  | "PASSWORD_INCORRECT"
+  | "RECOVERY_WAIT"
+  | "TWO_FACTOR_LOCKED"
+  | "UNAUTHENTICATED"
+  | "REFRESH_SUPERSEDED"
+  | "INVALID_LINK";
+
+export class RefusedError extends Error {
+  override readonly name = "RefusedError";
+  readonly retryAfterSeconds: number | undefined;
+  /** The refusal is about an e-mailed code, which has its own sentences. */
+  readonly emailCode: boolean;
+  constructor(
+    readonly code: RefusalCode,
+    detail: { readonly retryAfterSeconds?: number; readonly emailCode?: boolean } = {},
+  ) {
+    super(code);
+    this.retryAfterSeconds = detail.retryAfterSeconds;
+    this.emailCode = detail.emailCode ?? false;
+  }
+}

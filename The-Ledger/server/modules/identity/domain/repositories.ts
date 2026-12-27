@@ -134,12 +134,12 @@ export interface TwoFactorRepository<Unit> {
   savePendingSecret(unit: Unit, userId: string, secret: SealedValue, fromRecovery: boolean, now: Date): Promise<void>;
   /**
    * The pending secret becomes the confirmed one; `step` is the one it was confirmed with.
-   * `heldUntil` is written as given: null ends a hold, so pass the one to keep.
+   * `holdUntil` only ever extends a hold (§4.13): null and an earlier time leave it.
    */
   confirmSecret(
     unit: Unit,
     userId: string,
-    confirmed: { readonly step: number; readonly heldUntil: Date | null; readonly now: Date },
+    confirmed: { readonly step: number; readonly holdUntil: Date | null; readonly now: Date },
   ): Promise<void>;
   /** False if this step or a later one was already used: a code is accepted once. */
   acceptStep(unit: Unit, userId: string, step: number): Promise<boolean>;
@@ -179,7 +179,8 @@ export interface SessionRepository<Unit> {
   findRefreshToken(unit: Unit, tokenHash: Buffer): Promise<RefreshRecord | null>;
   lockSession(unit: Unit, sessionId: string): Promise<void>;
   rotateRefreshToken(unit: Unit, tokenId: string, now: Date): Promise<boolean>;
-  readSession(unit: Unit, sessionId: string): Promise<SessionRecord | null>;
+  /** The user's own session. */
+  readSession(unit: Unit, userId: string, sessionId: string): Promise<SessionRecord | null>;
   withdrawReplacementRight(unit: Unit, sessionId: string): Promise<void>;
   listLiveSessions(unit: Unit, userId: string, now: Date): Promise<LiveSession[]>;
 
