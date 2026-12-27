@@ -373,3 +373,8 @@ describe('G3-71 no staff name or address', () => {
     }
   });
 });
+
+describe('G3-67 and G3-69 grow', () => {
+  it.todo('G3-67 (waits for 3.2, 3.3, 3.4): the commands of those parts');
+  it.todo('G3-69 (waits for 3.2, 3.3, 3.4): the types and events of those parts');
+});

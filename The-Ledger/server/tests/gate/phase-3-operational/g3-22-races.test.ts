@@ -194,3 +194,7 @@ describe('G3-170 two first labels for one PM at once', () => {
     expect(['Gate First', 'Gate Second']).toContain(rows.rows[0]!.profile_label);
   });
 });
+
+describe('G3-22 grows', () => {
+  it.todo('G3-22 (waits for 3.2): job, schedule and request routes; (waits for 3.3): shift and held-hours routes');
+});

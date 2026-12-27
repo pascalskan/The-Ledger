@@ -227,3 +227,8 @@ describe('G3-102 grants are exactly 3.10', () => {
     }
   });
 });
+
+describe('G3 schema rows that grow', () => {
+  it.todo('G3-01 (waits for 3.2, 3.3, 3.4): the tables of those parts');
+  it.todo('G3-05 (waits for 3.2): job and assignment references');
+});
