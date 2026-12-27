@@ -257,7 +257,7 @@ describe("jobs", () => {
       w.in(async (uow) =>
         ids(
           await jobs.listSchedule(
-            uow, scope, scheduleBounds(parseScheduleWindow("2026-06-01", "2026-06-20"), parseCalendarDate("today", today)),
+            uow, scope, scheduleBounds(parseScheduleWindow("2026-06-01", "2026-06-20"), parseCalendarDate("scheduledDate", today)),
             filter, position, limit,
           ),
         ),
@@ -268,7 +268,7 @@ describe("jobs", () => {
     expect(await list("2026-06-10", { workerId: w.worker })).toEqual([overdue, inWindow]);
     expect(await list("2026-06-10", {}, null, 50, w.workerScope)).toEqual([overdue, inWindow]);
     expect(await list("2026-06-10", { assignedPmId: w.otherPm })).toEqual([]);
-    expect(await list("2026-06-10", {}, { scheduledDate: parseCalendarDate("d", "2026-01-05"), jobId: overdue }, 1)).toEqual([
+    expect(await list("2026-06-10", {}, { scheduledDate: parseCalendarDate("scheduledDate", "2026-01-05"), jobId: overdue }, 1)).toEqual([
       spanning,
     ]);
   });
