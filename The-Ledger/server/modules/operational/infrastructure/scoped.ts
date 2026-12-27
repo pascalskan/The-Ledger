@@ -24,6 +24,13 @@ export function profilesIn(uow: UnitOfWork, scope: Scope, userId: AnyPgColumn): 
   return scope.profiles === "own" && scope.userId !== null ? eq(userId, scope.userId) : sql`false`;
 }
 
+/** For shifts, held records and the assignments a record command reads, by their worker column. */
+export function shiftsIn(uow: UnitOfWork, scope: Scope, workerId: AnyPgColumn): SQL | undefined {
+  sameCompany(uow, scope);
+  if (scope.shifts === "all") return undefined;
+  return scope.shifts === "own" && scope.userId !== null ? eq(workerId, scope.userId) : sql`false`;
+}
+
 /** Ids as one array parameter, whatever their number. */
 export const anyOf = (column: AnyPgColumn, ids: readonly string[]): SQL =>
   sql`${column} = ANY(${sql.param([...ids])}::uuid[])`;
