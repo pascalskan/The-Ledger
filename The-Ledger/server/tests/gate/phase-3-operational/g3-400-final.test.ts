@@ -7,9 +7,9 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { ModuleDeps, UnitOfWork } from '../../../platform/index.ts';
 import { asOwner, asRole } from '../../support/phase1/db-outcome.ts';
-import { call, nameOf, ROUTES, type Role } from '../../support/phase3/api.ts';
+import { call, nameOf, ROUTES, type Method, type Role } from '../../support/phase3/api.ts';
 import { nameOf32, ROUTES_32 } from '../../support/phase3/api-2.ts';
-import { bench34, BOTH, ROUTES_34, seedItem } from '../../support/phase3/items.ts';
+import { bench34, BOTH, itemBody, ROUTES_34, seedItem } from '../../support/phase3/items.ts';
 import { loadOperational } from '../../support/phase3/part-1.ts';
 import { operationalRunner } from '../../support/phase3/runner.ts';
 import { SCHEMA, type Table } from '../../support/phase3/schema.ts';
@@ -117,11 +117,41 @@ describe('G3-01, 92, 102 the whole schema', () => {
     expect(whole.rows).toEqual([]);
   });
 
-  it('G3-92: the functions of `operational` are those of its triggers, and no other', async () => {
+  it.each(Object.keys(SCHEMA_34))('G3-92: operational.%s: each key as defined, each trigger refuses its event and is on, the defaults', async (table) => {
+    const want = ALL[table]!;
+    const keys = await h().ownerQuery<{ name: string; def: string }>(
+      `SELECT conname AS name, pg_get_constraintdef(oid) AS def FROM pg_constraint
+        WHERE conrelid = to_regclass('operational.' || $1::text) AND contype IN ('p', 'u', 'f')`,
+      [table],
+    );
+    expect(Object.fromEntries(keys.rows.map((k) => [k.name, k.def.replace(/ ON DELETE (RESTRICT|NO ACTION)/, '')]))).toEqual(want.keys);
+    const triggers = await h().ownerQuery<{ name: string; bits: number; enabled: string }>(
+      `SELECT tgname AS name, tgtype::int AS bits, tgenabled::text AS enabled FROM pg_trigger
+        WHERE tgrelid = to_regclass('operational.' || $1::text) AND NOT tgisinternal`,
+      [table],
+    );
+    const BIT = { DELETE: 8, UPDATE: 16, TRUNCATE: 32 } as const;
+    for (const [name, event] of Object.entries(want.triggers)) {
+      const found = triggers.rows.find((t) => t.name === name)!;
+      expect([name, (found.bits & BIT[event]) !== 0, ['O', 'A'].includes(found.enabled)]).toEqual([name, true, true]);
+    }
+    const defaults = await h().ownerQuery<{ name: string }>(
+      `SELECT a.attname AS name FROM pg_attribute a JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+        WHERE a.attrelid = to_regclass('operational.' || $1::text)`,
+      [table],
+    );
+    expect(defaults.rows.map((r) => r.name).sort()).toEqual(Object.keys(want.columns).filter((n) => want.columns[n]!.fallback !== undefined).sort());
+  });
+
+  // The plan names no function: these are the names at the time of this gate.
+  it('G3-92: the functions of `operational` are these, each behind a trigger, and no other', async () => {
     const found = await h().ownerQuery<{ name: string; used: boolean }>(
       `SELECT p.proname AS name, EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgfoid = p.oid) AS used
          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'operational'`,
     );
+    expect(found.rows.map((f) => f.name).sort()).toEqual([
+      'enforce_columns', 'enforce_held_insert', 'enforce_shift_accepted', 'enforce_shift_insert', 'refuse_delete', 'refuse_update',
+    ]);
     expect(found.rows.filter((f) => !f.used)).toEqual([]);
   });
 });
@@ -162,12 +192,13 @@ describe('G3-02, 03, 103 the two item tables', () => {
     expect(await insert({ job_id: randomUUID() })).toMatchObject(refused('23503', `${list.table}_job_id_fkey`));
   });
 
-  it.each(BOTH)('G3-03, 103: a %s row keeps its id, job and creator; removal is set once; nothing deletes it', async (_name, list) => {
+  it.each(BOTH)('G3-03, 103: a %s row keeps its company, id, job and creator; removal is set once; nothing deletes it', async (_name, list) => {
     const { h: harness, w, jobId } = await scene();
+    expect(SCHEMA_34[list.table].immutable).toEqual(['company_id', list.column, 'job_id', 'created_by', 'created_at']);
     const kept = await seedItem(harness, list, w.companyId, jobId, w.ceo.userId);
     const removed = await seedItem(harness, list, w.companyId, jobId, w.ceo.userId, { removedBy: w.ceo.userId });
     const set = (id: string, change: string) => `UPDATE operational.${list.table} SET ${change} WHERE ${list.column} = '${id}'`;
-    for (const change of [`job_id = '${w.jobs.active}'`, `created_by = '${w.pm1.userId}'`, 'created_at = now()', `${list.column} = gen_random_uuid()`]) {
+    for (const change of ['company_id = gen_random_uuid()', `job_id = '${w.jobs.active}'`, `created_by = '${w.pm1.userId}'`, 'created_at = now()', `${list.column} = gen_random_uuid()`]) {
       for (const role of ['ledger_app', 'owner'] as const) {
         expect([change, role, await by(harness, role, set(kept, change))]).toEqual([change, role, expect.objectContaining({ ok: false, code: '42501' })]);
       }
@@ -192,7 +223,7 @@ const EVERY = [
   })),
 ];
 
-describe('G3-10, 16, 22, 70 every route and its roles', () => {
+describe('G3-10, 22, 70 every route and its roles', () => {
   interface Layer { route?: { path: string; methods: Record<string, boolean> }; name?: string }
 
   it('G3-22: the routers hold exactly these routes', async () => {
@@ -208,6 +239,30 @@ describe('G3-10, 16, 22, 70 every route and its roles', () => {
       }
     }
     expect(found.sort()).toEqual(EVERY.map((r) => r.name).sort());
+  });
+
+  // The rows of 3.1 to 3.3 send their routes good input; here every registered route, and the item routes with ids that are there.
+  it('G3-10: a worker is shown no rate, classification or amount by any registered route', async () => {
+    const { h: harness, g, w } = await rows.fresh();
+    const { jobId } = await jobFor(harness, w);
+    const answers: string[] = [];
+    const look = async (method: Method, path: string, body?: unknown) => {
+      const res = await call(g, method, path, w.tokens.worker1, method === 'get' ? undefined : body);
+      answers.push(`${res.status} ${JSON.stringify(res.body)} ${JSON.stringify(res.headers)}`);
+    };
+    for (const r of EVERY) {
+      const path = r.path.replace(/:[A-Za-z]+/g, () => randomUUID());
+      await look(r.method, path, {});
+      await look(r.method, `${path}?include=rate`, { rate: '1.00' });
+    }
+    for (const r of ROUTES_34) {
+      const itemId = await seedItem(harness, r.list, w.companyId, jobId, w.ceo.userId);
+      const path = r.path.replace(':jobId', jobId).replace(':itemId', itemId);
+      await look(r.method, path, r.kind === 'create' ? itemBody(r.list) : r.kind === 'update' ? { title: 'x' } : undefined);
+      await look(r.method, `${path}?include=rate`, { rate: '1.00' });
+    }
+    expect(answers.length).toBeGreaterThan(EVERY.length);
+    expect(answers.filter((a) => /7391\.17|6283\.29|"rate|"classification|"paymentTerms|"value"/.test(a))).toEqual([]);
   });
 
   it.each(['ceo', 'pm', 'worker'] as const)('G3-70: a %s is 403 on every route their role is not listed on, and on no other', async (role) => {
@@ -257,8 +312,9 @@ describe('G3-66, 69 every type and event', () => {
   it.each(['job_milestone_changed', 'job_deliverable_changed'])('G3-69: another module writing `%s` is refused', async (entryType) => {
     const { h: harness, w } = await rows.fresh();
     const runner = await operationalRunner(harness, [{ name: 'gate_probe', auditEntryTypes: [{ type: 'gate_probe_written', jobRequired: false }] }]);
-    const write = (type: string) => (uow: UnitOfWork) => uow.audit.append({ entryType: type, sourceObjectType: 'Gate', sourceObjectId: randomUUID() });
-    await expect(runner.unit('gate_probe', w.ceo, write(entryType))).rejects.toThrow();
+    const write = (type: string) => (uow: UnitOfWork) =>
+      uow.audit.append({ entryType: type, sourceObjectType: 'Gate', sourceObjectId: randomUUID(), jobId: w.jobs.active });
+    await expect(runner.unit('gate_probe', w.ceo, write(entryType))).rejects.toThrow(/owned by module "operational"/);
     await expect(runner.unit('gate_probe', w.ceo, write('gate_probe_written'))).resolves.toEqual(expect.any(String));
   });
 });

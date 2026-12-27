@@ -240,6 +240,33 @@ describe('G3-61, 63, 65 creating twice', () => {
   });
 });
 
+describe('G3-65 an id taken by a command not yet committed', () => {
+  // The read before the insert cannot see it: the insert itself must answer.
+  it.each(BOTH)('G3-65: a %s whose id another is still writing is ID_IN_USE once that commits, and writes nothing', async (_name, list) => {
+    const { h, g, w, jobId } = await scene();
+    const body = itemBody(list);
+    const id = body[list.idField] as string;
+    const trail = await mark(h, w.companyId);
+    const hold = await holdThenCommit(
+      h,
+      `INSERT INTO operational.${list.table} (company_id, ${list.column}, job_id, title, status, created_by) VALUES ($1, $2, $3, 'Gate first writer', $4, $5)`,
+      [w.companyId, id, jobId, list.statuses[0], w.ceo.userId],
+    );
+    let answer;
+    try {
+      answer = send(items.create(g, w.tokens.pm1, list, jobId, body));
+      await waitForLockWaiters(h, 1);
+      await hold.commit();
+    } finally {
+      await hold.release();
+    }
+    refused(await answer, 'ID_IN_USE');
+    const row = (await itemRow(h, list, w.companyId, id))!;
+    expect([row.title, row.created_by]).toEqual(['Gate first writer', w.ceo.userId]);
+    expect(await trail.audit()).toEqual([]);
+  });
+});
+
 describe('G3-30 a finished job takes no change', () => {
   it.each(['closed', 'cancelled'] as const)('G3-30: on a %s job add, edit and remove are JOB_NOT_OPEN; the repeats answer 200; reads work', async (status) => {
     const { h, g, w, jobId } = await scene(status);

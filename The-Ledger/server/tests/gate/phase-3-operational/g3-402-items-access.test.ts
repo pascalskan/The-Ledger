@@ -7,13 +7,17 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { waitForLockWaiters } from '../../support/phase1/race.ts';
 import { start as send } from '../../support/phase2/http.ts';
-import { holdThenCommit, LOCK_USER } from '../../support/phase2/seed.ts';
+import { holdThenCommit, LOCK_GUARD_AND_USER, LOCK_USER } from '../../support/phase2/seed.ts';
 import { call, unchanged } from '../../support/phase3/api.ts';
-import { data, refused } from '../../support/phase3/api-2.ts';
+import { addUser, data, refused } from '../../support/phase3/api-2.ts';
 import { bench34, BOTH, callRoute, itemBody, itemRow, items, ROUTES_34, seedItem, type ItemList } from '../../support/phase3/items.ts';
 import { jobFor, mark } from '../../support/phase3/shifts.ts';
 
 const rows = bench34();
+
+/** Every item row of the job, whole. */
+const rowsOfJob = async (at: { h: Awaited<ReturnType<typeof rows.fresh>>['h'] }, list: ItemList, jobId: string) =>
+  (await at.h.ownerQuery<{ row: string }>(`SELECT t::text AS row FROM operational.${list.table} t WHERE job_id = $1 ORDER BY 1`, [jobId])).rows.map((r) => r.row);
 const WRITES = ROUTES_34.filter((r) => r.kind !== 'list').map((r) => [`${r.method.toUpperCase()} ${r.path}`, r] as const);
 const HOLD_JOB = 'SELECT 1 FROM operational.jobs WHERE job_id = $1 FOR NO KEY UPDATE';
 const holdItem = (list: ItemList) => `SELECT 1 FROM operational.${list.table} WHERE ${list.column} = $1 FOR NO KEY UPDATE`;
@@ -128,6 +132,7 @@ describe('G3-22 what changes while a write waits', () => {
   it.each(WRITES)('G3-22: %s: the job given to another manager while it waits for the job is 403 and writes nothing', async (name) => {
     const at = await ready(name);
     const trail = await mark(at.h, at.w.companyId);
+    const before = await rowsOfJob(at, at.r.list, at.jobId);
     const hold = await holdThenCommit(at.h, HOLD_JOB, [at.jobId]);
     let answer;
     try {
@@ -139,7 +144,7 @@ describe('G3-22 what changes while a write waits', () => {
     }
     refused(await answer, 'FORBIDDEN', name);
     expect(await trail.audit()).toEqual([]);
-    expect((await itemRow(at.h, at.r.list, at.w.companyId, at.id))!.title).toBe('Gate seeded item');
+    expect(await rowsOfJob(at, at.r.list, at.jobId)).toEqual(before);
   });
 
   describe.each(['demoted', 'deactivated'])('the actor is %s while it waits for the actor’s row', (change) => {
@@ -228,6 +233,28 @@ describe('G3-22 what changes while a write waits', () => {
   });
 });
 
+describe('G3-22 a CEO who manages the job is made a PM while a write waits', () => {
+  // The right of a PM would still pass, so only the changed role can refuse them (5, step 3).
+  it.each(WRITES)('G3-22: %s by that CEO is 403 and writes nothing', async (_name, r) => {
+    const at = await scene();
+    const { user, token } = await addUser(at.h, at.g, at.w.companyId, 'ceo');
+    const id = await itemOn(at, r.list);
+    await at.h.ownerQuery('UPDATE operational.jobs SET assigned_pm_id = $2 WHERE job_id = $1', [at.jobId, user.userId]);
+    const hold = await holdThenCommit(at.h, LOCK_GUARD_AND_USER, [user.userId]);
+    await unchanged(at.h, [at.w.companyId], async () => {
+      let answer;
+      try {
+        answer = send(callRoute(at.g, token, r, at.jobId, id));
+        await waitForLockWaiters(at.h, 1);
+        await hold.commit(['UPDATE identity.user_roles SET role = $2 WHERE user_id = $1', [user.userId, 'pm']]);
+      } finally {
+        await hold.release();
+      }
+      refused(await answer, 'FORBIDDEN', r.path);
+    });
+  });
+});
+
 describe('G3-22 against a cancel and a closure, two different people', () => {
   const ENDS = [
     { name: 'a cancel', status: 'scheduled', ends: 'cancelled', path: (id: string) => `/jobs/${id}/cancel`, body: { reason: 'Gate' } },
@@ -238,7 +265,8 @@ describe('G3-22 against a cancel and a closure, two different people', () => {
     it.each(WRITES)('G3-22: first, then %s is JOB_NOT_OPEN and writes nothing', async (_name, r) => {
       const at = await scene(end.status);
       const id = await itemOn(at, r.list);
-      const before = await itemRow(at.h, r.list, at.w.companyId, id);
+      const before = await rowsOfJob(at, r.list, at.jobId);
+      const trail = await mark(at.h, at.w.companyId);
       const hold = await holdThenCommit(at.h, HOLD_JOB, [at.jobId]);
       let both;
       try {
@@ -253,9 +281,8 @@ describe('G3-22 against a cancel and a closure, two different people', () => {
       const [ended, written] = await both;
       expect(ended.status).toBe(200);
       refused(written, 'JOB_NOT_OPEN');
-      expect(await itemRow(at.h, r.list, at.w.companyId, id)).toEqual(before);
-      const count = (await at.h.ownerQuery<{ n: number }>(`SELECT count(*)::int AS n FROM operational.${r.list.table} WHERE job_id = $1`, [at.jobId])).rows[0]!.n;
-      expect(count).toBe(1);
+      expect(await rowsOfJob(at, r.list, at.jobId)).toEqual(before);
+      expect((await trail.audit()).map((e) => e.entry_type)).not.toContain(r.list.type);
     });
 
     it.each(WRITES)('G3-22: after %s, which is kept, and it goes through', async (_name, r) => {
@@ -277,7 +304,10 @@ describe('G3-22 against a cancel and a closure, two different people', () => {
       expect([written.status, ended.status]).toEqual([r.kind === 'create' ? 201 : 200, 200]);
       const job = await at.h.ownerQuery<{ status: string }>('SELECT status FROM operational.jobs WHERE job_id = $1', [at.jobId]);
       expect(job.rows[0]!.status).toBe(end.ends);
-      expect((await trail.audit()).map((e) => e.entry_type)).toContain(r.list.type);
+      expect((await trail.audit()).filter((e) => e.entry_type === r.list.type)).toHaveLength(1);
+      expect(await rowsOfJob(at, r.list, at.jobId)).toHaveLength(r.kind === 'create' ? 2 : 1);
+      const row = (await itemRow(at.h, r.list, at.w.companyId, id))!;
+      expect([row.title, row.removed_by]).toEqual([r.kind === 'update' ? 'Gate changed title' : 'Gate seeded item', r.kind === 'remove' ? at.w.pm1.userId : null]);
     });
   });
 });
