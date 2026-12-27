@@ -157,7 +157,7 @@ describe('G3-51 ranges and the end date', () => {
     const { g, w } = await rows.open();
     const get = (from: number, to: number) => call(g, 'get', `${path}?from=${day(from)}&to=${day(to)}`, w.tokens[who]);
     for (const [from, to] of [[0, 0], [0, 61]] as const) expect((await get(from, to)).status).toBe(200);
-    refused(await get(0, 63), 'VALIDATION_ERROR', 'over 62 days');
+    refused(await get(0, 62), 'VALIDATION_ERROR', 'the 63rd day');
     refused(await get(1, 0), 'VALIDATION_ERROR', 'to before from');
   });
 
