@@ -5,6 +5,7 @@ import { createAuthCapability } from "../auth/auth-capability";
 import { createPasswords, type PasswordEngine, type PasswordsOptions, type PasswordService } from "../auth/passwords";
 import type { PlatformKeys } from "../auth/jwt";
 import { isVitest, type Env, type NodeEnv, type TwoFactorKey } from "../config";
+import { withOriginCheck } from "../http/origin-check";
 import { createEmailCapability } from "../email/email-capability";
 import type { EmailTransport } from "../email/transport";
 import { contextOf } from "../context/request-store";
@@ -216,6 +217,15 @@ function checkPublicRoutes(modules: readonly ModuleRegistration[]): void {
       }
       if (typeof route.path !== "string" || !PUBLIC_PATH.test(route.path)) {
         throw new RegistryError(`Module "${module.name}" declares a public route whose path "${String(route.path)}" is not an exact path`);
+      }
+      if (route.origin !== undefined && route.origin !== "required" && route.origin !== "same_if_sent") {
+        throw new RegistryError(`Module "${module.name}" declares the public route ${label} with an unknown origin rule`);
+      }
+      // case aside, as the router matches it
+      if (route.surface === "api" && route.origin === undefined && /^\/auth(\/|$)/i.test(route.path)) {
+        throw new RegistryError(
+          `Module "${module.name}" declares the public route ${label}, which is under /auth and declares no origin`,
+        );
       }
       const routers = route.surface === "api" ? module.apiRouters : module.portalRouters;
       const inside = Object.keys(routers ?? {}).some(
@@ -481,12 +491,23 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
           }
         }
         for (const route of module.publicRoutes ?? []) {
+          let guard = (handler: RequestHandler) => handler;
+          if (route.origin !== undefined) {
+            const { appOrigin } = options;
+            if (appOrigin === undefined) {
+              throw new RegistryError(
+                `Module "${module.name}" declares an origin rule on ${route.method} ${route.path}, which needs the application origin`,
+              );
+            }
+            const rule = route.origin;
+            guard = (handler) => withOriginCheck(appOrigin, rule, handler);
+          }
           publicRoutes.push({
             module: module.name,
             surface: route.surface,
             method: route.method,
             path: route.path,
-            handler: route.handler(deps),
+            handler: guard(route.handler(deps)),
           });
         }
       } else if (module.subscribers !== undefined) {
