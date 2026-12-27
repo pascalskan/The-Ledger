@@ -2,7 +2,7 @@
 
 ## Authoritative Backend Planning Starting Point
 
-Version: 2.0
+Version: 2.1 — amended December 27, 2026 with the owner's approval (D-25 to D-28, D-30 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Sessions — June 4, 2026 (Round 1 + Round 2)
@@ -239,7 +239,9 @@ employee ↔ contractor (CEO may change at any time; audit entry created)
 | Issue Log | Not applicable (acknowledgement, not approval) | Not applicable |
 | Financial Record Correction (void/adjustment) | No (may request) | Yes only |
 | Job Financial Closure | No | Yes only |
-| Active Job Cancellation | No | Yes only |
+| Active Job Cancellation, or one that loses rejected or withdrawn work | No (may request) | Yes only |
+| Pay rate, normal or special | No (may request) | Yes only |
+| Hours that arrive after a job is closed or cancelled | No | Yes only |
 | Client Portal Provisioning | No | Yes only |
 | Asset Retirement | No | Yes only |
 | Stock Write-Off | No | Yes only |
@@ -448,7 +450,7 @@ These rules are absolute. No implementation decision, configuration, automation 
 
 ### Lifecycle Invariants
 
-28. **A closed job accepts no new submissions.** New shifts, expenses, reports, and issues may not be created against a closed job.
+28. **A closed job accepts no new submissions.** New shifts, expenses, reports, and issues may not be created against a closed job. Completed hours that arrive late are held; only the CEO's acceptance, which is their approval, records them against the job (D-27).
 29. **A job cannot be financially closed with pending submissions.** All submissions must be approved or rejected first.
 30. **The correction window for rejected submissions closes when the job closes.**
 31. **`archived` site status is irreversible.** No un-archive action exists.
@@ -461,7 +463,7 @@ These rules are absolute. No implementation decision, configuration, automation 
 | Role | Jobs | Sites | Workers | Submissions (Submit) | Submissions (Approve) | Financial Records | Corrections | Classification | Portal Provision |
 |---|---|---|---|---|---|---|---|---|---|
 | CEO | Full | Full | Full | No | All | Full | Approve | Set/Change | Yes |
-| PM | Own jobs | Assigned sites | Own jobs' workers | No | Own jobs (within limits) | Own jobs | Request only | No | No |
+| PM | Sees all; changes own | Sees all; changes assigned | Sees all, without pay rate or classification | No | Own jobs (within limits) | Own jobs | Request only | No | No |
 | Worker | Assigned (limited) | Address + access notes only | No | Yes (own) | No | No | No | No | No |
 | Client (portal) | Own sites' jobs | Own sites (portal) | Crew names/roles only | Requests only | No | Invoice/summary only | No | No | No |
 

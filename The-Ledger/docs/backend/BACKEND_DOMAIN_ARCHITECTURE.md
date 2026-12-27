@@ -122,7 +122,7 @@ Company (Tenant) has a distinct lifecycle (active/suspended/terminated), subscri
 - Control job lifecycle (draft → scheduled → active → pending_closure → closed / cancelled)
 - Manage shift start/end lifecycle
 - Enforce worker assignment and scheduling conflict detection
-- Enforce: closed jobs accept no new submissions
+- Enforce: closed jobs accept no new submissions; hours that arrive late are held for the CEO (D-27)
 - Enforce: job cannot close financially with pending submissions (checked by the Review Centre's `ConfirmJobFinancialClosure` use case under a job row lock — D-06)
 
 **Source of Truth for:** Operational reality — what jobs exist, who is assigned, what sites exist, what clients exist

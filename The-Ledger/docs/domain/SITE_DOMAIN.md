@@ -2,7 +2,7 @@
 
 ## Frozen Domain Definition
 
-Version: 1.0
+Version: 1.1 — amended December 27, 2026 with the owner's approval (D-25, D-29, D-31 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -182,11 +182,11 @@ Full visibility of all sites, all clients, all associated jobs, financial data, 
 
 ### PM
 
-Visibility of sites they are assigned to (via `assigned_pm_id`) and sites associated with any job they are assigned to. PMs do not see sites belonging to other PMs' clients unless they are assigned to a job at that site.
+Visibility of all sites of the company (D-25). A PM changes only sites they are assigned to (via `assigned_pm_id`), and opens a job only at such a site or at one where they already have a job.
 
 ### Worker
 
-Workers see only the site address and access notes for jobs they are currently assigned to. Workers have no site management visibility, no site history visibility, and no financial data at the site level.
+Workers see only the site address, access notes and site contacts for jobs they are currently assigned to; the access notes and contacts only until the work is declared complete (D-31). Workers have no site management visibility, no site history visibility, and no financial data at the site level.
 
 ### Client (Portal)
 
@@ -240,7 +240,7 @@ The `access_notes` field on a site record stores free-text operational informati
 
 Access notes are visible to:
 - CEO (always)
-- PM (for assigned sites and job-assigned sites)
+- PM (all sites, D-25)
 - Worker (for their currently assigned jobs — the notes for that site appear in the worker's job detail view)
 
 Access notes are not visible to clients in the portal. Access notes are operational information for the service team.
@@ -309,7 +309,8 @@ Site status changes (active → inactive, archived) are not submissions and are 
 | Site ownership | Assigned PM; CEO retains full visibility |
 | Site states | active \| inactive \| archived |
 | Archival rules | No open jobs; CEO-only; irreversible |
-| Worker visibility | Site address and access notes for current jobs only |
+| PM visibility | All sites; changes only assigned sites (D-25) |
+| Worker visibility | Site address, access notes and site contacts for current jobs only |
 | Client portal visibility | Own sites only; no financial margin or internal notes |
 | Financial reporting at site level | Derived aggregation — no new financial records created |
 | Equipment/stock assignment | Operational record only; no financial transaction |

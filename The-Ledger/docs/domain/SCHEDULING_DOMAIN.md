@@ -2,7 +2,7 @@
 
 ## Frozen Domain Definition
 
-Version: 1.0
+Version: 1.1 — amended December 27, 2026 with the owner's approval (D-25 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -198,7 +198,7 @@ A calendar showing all scheduled, active, and pending-closure jobs across all as
 
 RBAC:
 - CEO: sees all jobs across all PMs
-- PM: sees only jobs assigned to them
+- PM: sees all jobs; changes only their own (D-25)
 
 ### By Worker (Worker View)
 
@@ -206,7 +206,7 @@ A view of which workers are assigned to which jobs on which dates. Used for capa
 
 RBAC:
 - CEO: sees all workers
-- PM: sees workers on their own jobs
+- PM: sees all workers (D-25)
 
 ### Conflict Indicators
 
@@ -219,7 +219,7 @@ The schedule surface highlights workers who have conflicting assignments (assign
 | Role | Can Create Schedule Entry | Can Assign Workers | Can View All Schedule | Can View Own Schedule |
 |---|---|---|---|---|
 | Worker | No | No | No | Yes (own jobs only) |
-| PM | Yes (own jobs) | Yes (own jobs) | No | Yes |
+| PM | Yes (own jobs) | Yes (own jobs) | Yes | Yes |
 | CEO | Yes (all) | Yes (all) | Yes | Yes |
 | Client | No | No | No | No |
 

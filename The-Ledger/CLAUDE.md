@@ -61,7 +61,7 @@ Human approval remains mandatory.
 
 # RBAC RULES
 
-* CEO: full platform access. Project Manager: scoped job access. Worker: operational access only. Client: read-only portal access.
+* CEO: full platform access. Project Manager: sees all jobs, sites, clients and workers, changes only their own, never sets pay rates (D-25, D-26). Worker: operational access only. Client: read-only portal access.
 * Workers never receive financial visibility.
 * Clients never receive operational management permissions.
 

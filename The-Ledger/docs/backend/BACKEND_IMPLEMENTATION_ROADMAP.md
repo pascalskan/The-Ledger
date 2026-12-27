@@ -202,7 +202,9 @@ Future    Document Intelligence Module — not part of v1
 - Client lifecycle; Site lifecycle (`active ↔ inactive`, `→ archived` CEO-only, irreversible, no open jobs)
 - Job state machine: `draft → scheduled → active → pending_closure → closed`, cancellation rules, PM reassignment; `closed` is reached only through the Review Centre closure use case (D-06)
 - Worker profile and classification (CEO-only change, audited)
-- Worker rate model: profile base rate plus job assignment override (TIMESHEET_DOMAIN.md)
+- Worker rate model: profile base rate plus a job override, set by the CEO only; a PM requests (TIMESHEET_DOMAIN.md, D-26)
+- Requests to the CEO: a pay rate, and a cancellation the PM may not do alone (D-26, D-30)
+- Held late hours, decided by the CEO (D-27); a separate, erasable list of old addresses (D-29)
 - Worker assignment with date-level conflict detection and audited override (SCHEDULING_DOMAIN.md)
 - Schedule view as a projection of jobs and assignments (no separate schedule entity)
 - Shift start and end; single in-progress shift per worker; `pm_closed` for unreachable workers; `ShiftEnded` triggers timesheet creation in Phase 4
@@ -210,12 +212,13 @@ Future    Document Intelligence Module — not part of v1
 - Job milestones and deliverables (per D-08)
 - All audit entry types from the Job, Site, Scheduling and Worker Classification domains
 - Events: `JobCreated`, `JobActivated`, `JobPendingClosure`, `JobClosed`, `JobCancelled`, `ShiftStarted`, `ShiftEnded`, `WorkerAssignedToJob`, `WorkerRemovedFromJob`, `SchedulingConflictDetected`, `SchedulingConflictOverridden`, `SiteCreated`, `SiteStatusChanged`, `SiteArchived`, `ClientCreated`
-- PM scope: PMs see and act only on their own jobs and sites; workers see assigned jobs with site address and access notes, no financial fields
+- PM scope: PMs see all clients, sites, jobs, workers and the schedule, and act only on their own (D-25, D-28); workers see assigned jobs with site address and access notes, no financial fields
 
 **Gate:**
 - Invariants 13, 14, 18, 28, 31 tested
 - A worker response never contains a financial field (test)
-- A PM cannot read or change another PM's job (test)
+- A PM reads every job, cannot change another PM's, and never sees a pay rate (test)
+- A request or late hours change nothing before the CEO's decision (test)
 
 **Unlocks:** Phase 4, Phase 4a, Phase 6a
 
@@ -239,6 +242,7 @@ Future    Document Intelligence Module — not part of v1
 - Withdrawal before the reviewer opens the submission only
 - Report approval is all-or-nothing (invariant 12)
 - Issue lifecycle (acknowledgement, not approval)
+- Accepted late hours become a timesheet approved by that CEO, in one transaction (D-27)
 - `ConfirmJobFinancialClosure` (CEO only) with job row lock and pending-submission check (per D-06)
 - Advisory review intelligence read models (priority, recommendations, analytics), labelled advisory, with no write path to approval
 - File upload via the `FileStorage` interface (per D-11)

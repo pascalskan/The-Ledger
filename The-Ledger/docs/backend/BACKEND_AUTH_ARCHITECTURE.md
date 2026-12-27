@@ -174,7 +174,7 @@ Examples:
 - Only CEO may provision portal accounts
 - Only CEO may retire assets
 - Only CEO may cancel active jobs
-- A PM may only view sites they are assigned to
+- A PM views all clients, sites, jobs, workers and the schedule, and changes only their own (D-25); a pay rate shows only on timesheets of jobs they manage (D-26)
 - A Worker may only withdraw their own submissions
 
 These checks occur in the Application Layer, not the API Layer. They involve querying assignment data and comparing against the acting user.
@@ -188,7 +188,7 @@ These checks occur in the Application Layer, not the API Layer. They involve que
 | Role | Description |
 |---|---|
 | `ceo` | Full platform access; all approvals; all financial operations |
-| `pm` | Scoped to assigned jobs and sites; limited approval authority |
+| `pm` | Sees all operational records; changes and approves only on assigned jobs and sites; limited approval authority |
 | `worker` | Operational access only; submit own work; no financial visibility |
 | `client` | Portal access only; own client's data; read-only with limited request submission |
 
@@ -207,7 +207,7 @@ Roles are not hierarchical in a simple inheritance model. Each role has a distin
 - The prototype's role editor (custom roles with keys such as `view_jobs` or `manage_invoicing`) is persisted in `identity.custom_roles` and `identity.user_custom_roles` so nothing is lost
 - Custom roles and permission keys are **not enforced** in v1. Authorisation uses only the doctrine role, job assignment and the resource being accessed (Permission Model below)
 - Enforcement of custom permissions is designed in the roles and permissions redesign. That redesign must keep the doctrine guarantees: workers never receive financial visibility, clients never receive management permissions
-- PM scope is unchanged: own jobs and assigned sites
+- PM scope: sees all operational records, changes only own jobs, assigned sites and own clients (D-25, D-28)
 
 ---
 
@@ -226,9 +226,11 @@ There is no static permission table in v1. Permissions are derived from role + c
 
 | Permission | CEO | PM (own jobs) | Worker (own) | Client (portal) |
 |---|---|---|---|---|
-| View all jobs | Yes | No (own only) | No (assigned only) | No (own client only) |
+| View all clients, sites, jobs, workers, schedule | Yes | Yes (no pay rates, no classification) | No (assigned only) | No (own client only) |
 | Create job | Yes | Yes | No | No |
-| Cancel active job | Yes | No | No | No |
+| Cancel active job, or one that loses work | Yes | No (may request) | No | No |
+| Set a pay rate | Yes | No (may request) | No | No |
+| Accept or decline late hours | Yes | No | No | No |
 | Assign worker to job | Yes | Yes | No | No |
 | Submit timesheet | No | No | Yes | No |
 | Submit expense | No | No | Yes | No |

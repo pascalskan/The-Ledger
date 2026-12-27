@@ -1,8 +1,8 @@
 # THE LEDGER — BACKEND OPEN DECISIONS
 
-Version: 1.4
-Status: APPROVED — D-01 … D-16 approved by the owner on October 20, 2026; D-17 decided by the PM under the owner's delegation the same day; D-18 … D-24 decided by the owner on December 26, 2026
-Date: December 26, 2026
+Version: 1.5
+Status: APPROVED — D-01 … D-16 approved by the owner on October 20, 2026; D-17 decided by the PM under the owner's delegation the same day; D-18 … D-24 decided by the owner on December 26, 2026, and D-25 … D-31 on December 27, 2026
+Date: December 27, 2026
 Authority: Backend Documentation Reconciliation Pass
 
 ---
@@ -53,6 +53,16 @@ The frontend engines are reference behaviour, not specification. Where an engine
 | D-19 | Leavers: archive, reactivate, end of archive, erase | Phase 2 (archive and reactivate); Phase 9 (the rest) | APPROVED (owner, December 26, 2026) |
 | D-20 | Two-factor sign-in | Phase 2 | APPROVED (owner, December 26, 2026) |
 | D-21 | The other Phase 2 answers | Phase 2 | APPROVED (owner, December 26, 2026) |
+| D-22 | Workers' second sign-in step; submission limits | Phases 2, 3, 4 | APPROVED (owner, December 26, 2026) |
+| D-23 | Archiving only stops sign-in | Phases 3, 4, 4a, 5, Track F | APPROVED (owner, December 26, 2026) |
+| D-24 | Checks before an operator helps someone back in | Phase 2 | APPROVED (owner, December 26, 2026); the text of the procedure is not agreed yet |
+| D-25 | Managers see everything, change only their own | Phases 3, 4a | APPROVED (owner, December 27, 2026) |
+| D-26 | Pay rates: CEO only; managers ask | Phases 3, 4, 5 | APPROVED (owner, December 27, 2026) |
+| D-27 | Late hours wait for the CEO | Phases 3, 4, 5 | APPROVED (owner, December 27, 2026) |
+| D-28 | Clients: managers' rights | Phase 3 | APPROVED (owner, December 27, 2026) |
+| D-29 | Removing client and contact details; old addresses | Phase 3, Phase 9 | APPROVED (owner, December 27, 2026) |
+| D-30 | Cancelling a job that loses work | Phases 3, 4 | APPROVED (owner, December 27, 2026) |
+| D-31 | The other Phase 3 answers | Phase 3 | APPROVED (owner, December 27, 2026) |
 
 ---
 
@@ -85,7 +95,7 @@ The frontend engines are reference behaviour, not specification. Where an engine
 - The backend enforces only the four **doctrine roles**. They are what the Approval, Financial Visibility and Portal rules are written against, and the redesign must keep them (CLAUDE.md RBAC rules).
 - Store role as a relation (`identity.user_roles`), but allow exactly one doctrine role per user in v1.
 - Store the frontend's custom roles and permission keys as data (`identity.custom_roles`) so nothing is lost, but **do not enforce them**. Enforcement is designed in the roles redesign.
-- PM scope stays as documented (own jobs and sites). No change to what a PM sees.
+- PM scope stays as documented (own jobs and sites). No change to what a PM sees. *(Replaced by D-25 for what a PM sees; what a PM may change is as here.)*
 - Display tags (Owner, Supervisor, …) are profile labels, not authorisation.
 
 **Docs changed on approval.** BACKEND_AUTH_ARCHITECTURE.md (Role Assignment, Multi-Role), BACKEND_DATA_ARCHITECTURE.md (identity aggregates).
@@ -415,6 +425,78 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 ## D-24 — Checks before an operator helps someone back in
 
 **Decision (owner, December 26, 2026).** Two-factor protects an account only once it is set up; that is accepted, because CEOs and project managers must set up their app at first sign-in, before they get in (OQ2-51). A short written procedure says how an operator checks who is asking before a rescue, a reset of a CEO's two-factor or a corrected address (OQ2-52): ring back on a number already on file, never use contact details from the request, log every case. The draft is OPERATOR_IDENTITY_CHECK.md; it takes effect when the owner agrees its text.
+
+---
+
+## D-25 — Managers see everything, and change only their own
+
+**Decision (owner, December 27, 2026).** A project manager sees all of the company's clients, sites, jobs, workers and schedule. They can change only their own. The one exception is pay rates (D-26). This replaces "no change to what a PM sees" in D-02; permission keys are still not enforced until the roles redesign.
+
+**Design rulings (PM).**
+- "Their own" keeps its meaning: jobs and sites whose assigned PM they are, and clients under D-28.
+- **Opening a job is a change.** A PM may open one at a site assigned to them or where they already have a job, as before, and not at every site they can now see. The CEO opens it elsewhere.
+- A write on a row the PM can see and may not change answers `403`; `404` stays for unknown ids and other companies.
+- **Submissions and money are not in the list.** The review queue, approvals and financial records stay on a PM's own jobs.
+- **Classification (employee or contractor) stays hidden from a PM**: WORKER_CLASSIFICATION_DOMAIN forbids it as a legal matter and the question put to the owner did not mention it. Asked of the owner separately; not blocking.
+
+---
+
+## D-26 — Only the CEO sets pay rates; a manager asks
+
+**Decision (owner, December 27, 2026).** Only the CEO sets pay rates, normal and special. A manager can ask for a rate in the app; the CEO approves or declines. Managers see a worker's rate only on timesheets they check. A request changes nothing until the CEO approves it. The request and the decision are in the history. The rate that prices a shift is the one already in the system when the shift ended.
+
+**Design rulings (PM).**
+- A request is for the normal rate or a special job rate of a worker on one of the PM's own open jobs. Only the person who asked and the CEO see it. It never shows the PM the rate in force.
+- An approved rate counts from the moment of approval, never from the request.
+- **A special rate belongs to the job and the worker, not to one assignment.** Otherwise a PM could change someone's pay by removing them from a job and adding them again.
+- Nobody asks for, approves or sets their own rate.
+- "Timesheets they check" means timesheets of jobs they manage. A PM's financial records of labour show hours, not the rate or the value of a single record. The labour total of their own job stays visible: it shows no more than those timesheets do.
+
+---
+
+## D-27 — Late hours wait for the CEO
+
+**Decision (owner, December 27, 2026).** Hours that arrive after a job is closed or cancelled are not refused. They wait in a list for the CEO to accept or decline. If accepted, they count towards that job's costs and the worker's pay. Who decided, and why, is recorded.
+
+**Design rulings (PM).**
+- "Hours" are a finished shift from a phone, or hours typed in by a manager or the CEO. A clock-in without an end holds no hours yet: the phone keeps it and sends the whole shift later. Nobody can clock in on a finished job.
+- The CEO decides once. **Accepting is the approval**: in one transaction the Review Centre makes the timesheet, approved by that CEO, and the financial record follows from the approval as always. Operational never makes a cost itself.
+- The job stays `closed` or `cancelled`. Nothing else about it changes.
+- A reason is required to accept and to decline. Nobody decides their own hours. A CEO may accept hours they typed in for someone else; the history says so (as D-23).
+- Held records count towards the submission limits of D-22.
+- **Only hours.** Costs, reports, issues and corrections for a closed job are still refused (invariants 28 and 30). Whether late costs should wait too is asked with the Phase 4 plan.
+
+---
+
+## D-28 — Clients: managers have the CEO's rights on their own
+
+**Decision (owner, December 27, 2026).** A manager can do everything for a client that the CEO can, switching it off and changing its billing address and payment terms included, for clients they added or manage a current site for. The CEO can do it for any client. A "current" site is one that is not archived.
+
+---
+
+## D-29 — Removing a client's or site contact's details
+
+**Decision (owner, December 27, 2026).** Their details can be removed on request, with a tool built later. Job and money records stay. Old addresses are kept in a separate list that can be erased, not in the permanent history.
+
+**Design ruling (PM).** One table, written whenever a client's billing address or a site's address changes. The audit entry names the changed field only, as before.
+
+---
+
+## D-30 — Cancelling a job that loses work
+
+**Decision (owner, December 27, 2026).** Only the CEO can cancel a job when that loses rejected or withdrawn hours or costs. A manager can ask for it in the app; the CEO approves or declines. The request changes nothing until then. The request and the decision are in the history.
+
+**Design rulings (PM).**
+- The same request serves the other cancellation a manager may not do alone: a job already under way (`active`), with its mandatory reason.
+- Approving runs the CEO's own cancel command: everything is checked again at that moment, and the CEO names the losses present then, not those present when the manager asked.
+
+---
+
+## D-31 — The other Phase 3 answers
+
+**Decision (owner, December 27, 2026).** The Phase 3 plan v0.9.7 is approved with D-25 to D-30. The proposed history entries are approved (OQ3-02), and so are the entries that the requests and late hours need. A late shift is priced at the rate already in the system when it ended (OQ3-32). A worker sees a job's title, dates and address and, while it is current, the entry instructions and site contacts (OQ3-34). Changes that follow from these answers are reviewed as usual and need no new approval unless they raise a new question.
+
+**Docs changed for D-25 to D-31.** The canonical context (Role Model), CLAUDE.md, JOB_, SITE_, SCHEDULING_, TIMESHEET_DOMAIN, DOMAIN_MODEL_SUMMARY, BACKEND_AUTH_ and BACKEND_DOMAIN_ARCHITECTURE, the roadmap, and the Phase 3, 4, 4a and 5 specifications.
 
 ---
 

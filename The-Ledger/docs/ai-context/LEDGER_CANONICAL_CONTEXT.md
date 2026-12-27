@@ -2,9 +2,9 @@
 
 ## Canonical Context Document
 
-Version: 7.3
+Version: 7.4
 Status: Active Source of Truth
-Last Updated: October 20, 2026
+Last Updated: December 27, 2026
 
 Repository Baseline:
 main (Phase 6.8 merged; Domain Definition Program complete)
@@ -824,7 +824,9 @@ Current architecture relies heavily on:
 
 ## Project Manager
 
-- Access scoped to assigned jobs
+- Sees all clients, sites, jobs, workers and the schedule; pay rates only on timesheets they check
+- Changes, reviews and approves only their own jobs, sites and clients
+- Requests, and never sets, a pay rate; financial records of own jobs only
 
 ## Worker
 

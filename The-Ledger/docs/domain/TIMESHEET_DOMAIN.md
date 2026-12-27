@@ -2,7 +2,7 @@
 
 ## Frozen Domain Definition
 
-Version: 1.0
+Version: 1.1 — amended December 27, 2026 with the owner's approval (D-26, D-27 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -102,13 +102,15 @@ An open shift (started but not ended) does not produce a timesheet. Only complet
 
 The worker's pay rate resides on the **worker profile** as the base rate. This is the default rate applied to all timesheets for that worker.
 
-A **job-level rate override** may be set by a PM or CEO on a specific job assignment, to reflect a different rate agreed for that job (e.g., a higher rate for specialist work or a lower rate for a standard maintenance visit).
+A **job-level rate override** may be set by the CEO for a worker on a specific job, to reflect a different rate agreed for that job (e.g., a higher rate for specialist work or a lower rate for a standard maintenance visit).
+
+Only the CEO sets rates. A PM may request a rate; the request changes nothing until the CEO approves it, and then counts from that moment (D-26). The override belongs to the job and the worker: removing and re-assigning the worker does not drop it. PMs see a rate only on timesheets of jobs they manage.
 
 Rate resolution order:
 1. **Job assignment rate** — if a rate override has been explicitly set for this worker on this job.
 2. **Worker profile base rate** — applied if no job assignment override exists.
 
-The resolved rate is captured on the timesheet at the moment of submission (shift end). The timesheet carries the rate as a frozen value. Subsequent changes to the worker's profile rate or the job assignment rate do not retroactively affect submitted timesheets.
+The resolved rate is captured on the timesheet at the moment of submission (shift end). For a shift that reaches the platform late, it is the rate already in the system when the shift ended (D-31). The timesheet carries the rate as a frozen value. Subsequent changes to the worker's profile rate or the job assignment rate do not retroactively affect submitted timesheets.
 
 **Decision rationale:** Rate-at-submission-time is the operationally correct model. A timesheet submitted on 1 June must reflect the rate agreed on 1 June, not a rate changed on 15 June for future work. Freezing the rate at submission time ensures that the timesheet is a complete, self-contained record of the financial obligation at the time it was incurred.
 
@@ -337,7 +339,7 @@ If the offline queue is lost (data loss, device failure), the worker must report
 1. A timesheet must have a completed (ended) shift as its source. There is no standalone timesheet creation — timesheets are always derived from shifts.
 2. A timesheet must have a positive `total_hours` value. The shift end must be after the shift start.
 3. A worker may not have two `in_progress` shifts simultaneously (against any job). Only one shift at a time per worker.
-4. A worker may only start a shift against a job they are currently assigned to.
+4. A worker may only start a shift against a job they are currently assigned to. Completed hours that arrive after the job is closed or cancelled wait for the CEO to accept or decline them (D-27).
 5. The rate applied to a timesheet is frozen at submission time. Rate changes after submission do not affect the submitted timesheet.
 6. Approved `TimesheetEntry` records are immutable. Corrections follow the Financial Record Correction Domain.
 7. Timesheet corrections (resubmissions) cannot be submitted against a closed job.
@@ -356,6 +358,7 @@ If the offline queue is lost (data loss, device failure), the worker must report
 | Shift → timesheet relationship | One completed shift = one timesheet, created automatically at shift end |
 | Worker submits separate timesheet? | No — ending a shift is the timesheet submission act |
 | Rate model | Worker profile base rate; job assignment override takes precedence |
+| Who sets rates | CEO only; a PM may request (D-26) |
 | Rate frozen at | Submission time (shift end) |
 | Overtime calculation | Not in v1 — raw hours exported downstream |
 | Approval authority | PM (own jobs) or CEO — no amount threshold |
