@@ -50,7 +50,8 @@ describe('G3-01 the columns of operational', () => {
     expect(required.filter((n) => !names.includes(n)), 'missing').toEqual([]);
     for (const col of found.filter((x) => x.name in expected)) {
       const want = expected[col.name]!;
-      expect([col.name, col.type, col.nullable, col.identity], col.name).toEqual([col.name, want.type, want.nullable, want.identity ? 'a' : '']);
+      const nullable = want.anyNull ? col.nullable : want.nullable;
+      expect([col.name, col.type, col.nullable, col.identity], col.name).toEqual([col.name, want.type, nullable, want.identity ? 'a' : '']);
       if (want.fallback === 'some') expect(col.fallback, col.name).not.toBeNull();
       else if (want.fallback !== undefined) expect([col.name, col.fallback]).toEqual([col.name, want.fallback]);
     }
@@ -133,6 +134,26 @@ describe('G3-92 keys, checks, indexes and triggers by name', () => {
     expect(found.rows.length).toBeGreaterThan(0);
     const whole = found.rows.filter((r) => r.predicate === null).map((r) => r.columns);
     expect(SCHEMA[table]!.indexes.filter((i) => !whole.includes(i)), 'missing').toEqual([]);
+  });
+
+  it.each(TABLE_NAMES.filter((t) => SCHEMA[t]!.partial !== undefined))('G3-92: operational.%s has the partial indexes of 3.12 and 3.13', async (table) => {
+    const found = await h.ownerQuery<{ name: string; columns: string; unique: boolean; predicate: string }>(
+      `SELECT i.relname AS name, x.indisunique AS unique, pg_get_expr(x.indpred, x.indrelid) AS predicate,
+              (SELECT string_agg(a.attname, ', ' ORDER BY k.ord) FROM unnest(x.indkey::int2[]) WITH ORDINALITY AS k(num, ord)
+                 JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.num) AS columns
+         FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
+        WHERE x.indrelid = to_regclass('operational.' || $1::text) AND x.indisvalid AND x.indpred IS NOT NULL`,
+      [table],
+    );
+    const missing = SCHEMA[table]!.partial!.filter(
+      (want) =>
+        !found.rows.some(
+          (r) =>
+            (want.name === undefined || r.name === want.name) && r.columns === want.columns && r.unique === want.unique &&
+            want.where.every((part) => part.test(r.predicate)),
+        ),
+    );
+    expect(missing.map((m) => m.name ?? m.columns)).toEqual([]);
   });
 
   it.each(TABLE_NAMES)('G3-92: operational.%s has its triggers, enabled, on their events', async (table) => {
@@ -228,6 +249,5 @@ describe('G3-102 grants are exactly 3.10', () => {
 });
 
 describe('G3 schema rows that grow', () => {
-  it.todo('G3-01 (waits for 3.2, 3.3, 3.4): the tables of those parts');
-  it.todo('G3-05 (waits for 3.2): job and assignment references');
+  it.todo('G3-01 (waits for 3.3, 3.4): the tables of those parts');
 });
