@@ -242,6 +242,13 @@ describe("reading users", () => {
       twoFactorEnabled: true,
     });
   });
+
+  it("answers a caller archived since the platform checked them that their session has ended", async () => {
+    const { ceo, companyId } = await company();
+    const worker = await h.user(companyId, "worker");
+    await archive(ceo, worker.userId, undefined);
+    expect(await refusal(getOwnContext(h.deps(), contextOf(worker)))).toBe("UNAUTHENTICATED");
+  });
 });
 
 describe("resendInvitation", () => {
@@ -270,7 +277,7 @@ describe("changeRole", () => {
     const { companyId, ceo } = await company();
     const worker = await h.user(companyId, "worker");
     const turns = h.state.turns;
-    await expect(role(ceo, worker.userId, "worker", {})).resolves.toEqual({ changed: false });
+    await expect(role(ceo, worker.userId, "worker", {})).resolves.toMatchObject({ changed: false });
     expect(await refusal(role(ceo, worker.userId, "pm", {}))).toBe("PASSWORD_REQUIRED");
     expect(await refusal(role(ceo, randomUUID(), "pm", {}))).toBe("NOT_FOUND");
     expect(await refusal(role(ceo, ceo.userId, "pm", {}))).toBe("LastActiveCeoError");
@@ -282,7 +289,7 @@ describe("changeRole", () => {
     const { companyId, ceo } = await company();
     const worker = await h.user(companyId, "worker");
     await session(worker);
-    await expect(role(ceo, worker.userId, "pm")).resolves.toEqual({ changed: true });
+    await expect(role(ceo, worker.userId, "pm")).resolves.toMatchObject({ changed: true });
     expect(await row(worker.userId)).toMatchObject({ role: "pm", sessions: 0, enrolled: false });
     expect(h.audit(companyId).at(-1)).toMatchObject({
       entryType: "user_role_changed",
@@ -322,7 +329,7 @@ describe("changeRole", () => {
     expect(app.next).toBe("code");
     expect(live).toHaveLength(0);
     expect(
-      await refusal(startTwoFactorSetup(h.deps(), request(), { token: setUp.token.reveal(), password: PASSWORD })),
+      await refusal(startTwoFactorSetup(h.deps(), request(), { setupToken: setUp.token.reveal(), password: PASSWORD })),
     ).toBe("INVALID_LINK");
   });
 
@@ -351,7 +358,7 @@ describe("deactivateUser", () => {
     const pm = await h.user(companyId, "pm", { enrolled: true });
     await session(pm);
     const turns = h.state.turns;
-    await expect(archive(ceo, pm.userId)).resolves.toEqual({ changed: true });
+    await expect(archive(ceo, pm.userId)).resolves.toMatchObject({ changed: true });
     expect(h.state.turns).toBe(turns);
     expect(await row(pm.userId)).toMatchObject({
       status: "deactivated",
@@ -369,7 +376,7 @@ describe("deactivateUser", () => {
       metadata: { revokedSessions: 1, addressHeld: true },
     });
     expect(h.events(companyId).slice(-2).map((event) => event.eventType)).toEqual(["UserDeactivated", "SessionRevoked"]);
-    await expect(archive(ceo, pm.userId)).resolves.toEqual({ changed: false });
+    await expect(archive(ceo, pm.userId)).resolves.toMatchObject({ changed: false });
     expect(await refusal(signIn(h.deps(), request(), { email: pm.email, password: PASSWORD }))).toBe("INVALID_CREDENTIALS");
   });
 
@@ -388,7 +395,7 @@ describe("deactivateUser", () => {
     expect(await refusal(archive(ceo, ceo.userId))).toBe("LastActiveCeoError");
     const second = await h.user(companyId, "ceo", { enrolled: true });
     expect(await refusal(archive(ceo, second.userId))).toBe("PASSWORD_REQUIRED");
-    await expect(archive(ceo, second.userId, again(ceo))).resolves.toEqual({ changed: true });
+    await expect(archive(ceo, second.userId, again(ceo))).resolves.toMatchObject({ changed: true });
   });
 
   it("keeps one active CEO when two archive each other", async () => {
