@@ -135,7 +135,7 @@ describe('G3-159 the CEO accepts', () => {
     expect(audit.map((e) => e.actor_id)).toEqual(audit.map(() => w.ceo.userId));
     const decided = audit.find((e) => e.entry_type === 'late_hours_accepted')!;
     expect([decided.previous_value, Object.keys(decided.new_value as object).sort(), (decided.new_value as any).status, decided.metadata.recordedBy]).toEqual(
-      [null, LATE_KEYS, 'accepted', recorder],
+      [{ status: 'held' }, LATE_KEYS, 'accepted', recorder],
     );
     expect(JSON.stringify(audit)).not.toContain('Gate yes');
     expect((await trail.events()).map((e) => [e.event_type, e.source_object_id])).toEqual([['ShiftEnded', sent.shiftId]]);
@@ -148,15 +148,15 @@ describe('G3-159 the CEO accepts', () => {
     expect([...g.ender.calls.at(-1)!.input.lateAcceptance.confirmedOverlaps]).toEqual([]);
   });
 
-  it('G3-159: more than 200 confirmed overlaps, or one that is no uuid, is 400 and writes nothing', async () => {
+  it('G3-159: more than 5,000 confirmed overlaps, or one that is no uuid, is 400 and writes nothing', async () => {
     const { h, g, w } = await rows.fresh();
     const { own } = await two({ h, g, w });
     await unchanged(h, [w.companyId], async () => {
-      for (const confirmedOverlaps of [Array.from({ length: 201 }, () => randomUUID()), ['gate']]) {
+      for (const confirmedOverlaps of [Array.from({ length: 5001 }, () => randomUUID()), ['gate']]) {
         refused33(await decide(g, w.tokens.ceo, own.shiftId, 'accept', { reason: 'gate', confirmedOverlaps }), 'VALIDATION_ERROR');
       }
     });
-    data(await decide(g, w.tokens.ceo, own.shiftId, 'accept', { reason: 'gate', confirmedOverlaps: Array.from({ length: 200 }, () => randomUUID()) }));
+    data(await decide(g, w.tokens.ceo, own.shiftId, 'accept', { reason: 'gate', confirmedOverlaps: Array.from({ length: 5000 }, () => randomUUID()) }));
   });
 });
 
@@ -213,7 +213,7 @@ describe('G3-161 who decides, and once', () => {
     expect([view.status, view.decisionReason]).toEqual(['declined', 'Gate no']);
     const audit = await trail.audit();
     expect(audit.map((e) => [e.entry_type, e.actor_id, e.source_object_id, e.metadata.recordedBy, e.previous_value])).toEqual([
-      ['late_hours_declined', w.ceo.userId, own.shiftId, w.worker1.userId, null],
+      ['late_hours_declined', w.ceo.userId, own.shiftId, w.worker1.userId, { status: 'held' }],
     ]);
     expect(audit[0]!.new_value).toMatchObject({ status: 'declined', workerId: w.worker1.userId });
     expect(Object.keys(audit[0]!.new_value as object).sort()).toEqual(LATE_KEYS);
