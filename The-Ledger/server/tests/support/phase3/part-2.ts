@@ -7,6 +7,9 @@ import { randomUUID } from 'node:crypto';
 import type { Harness } from '../harness.ts';
 import { seedOperational, type OperationalSeed } from './part-1.ts';
 
+/** Amounts no other fixture uses: a PM may see what they asked, never a rate, so the two must differ (9.1). */
+export const MARKERS_32 = { specialRate: '5529.07', askedAmount: '4471.53' } as const;
+
 export type JobStatus = 'draft' | 'scheduled' | 'active' | 'pending_closure' | 'closed' | 'cancelled';
 
 async function row(h: Harness, table: string, values: Record<string, unknown>): Promise<void> {
@@ -24,7 +27,7 @@ export interface JobValues {
   readonly assignedPmId: string;
   readonly jobId?: string;
   readonly title?: string;
-  /** `YYYY-MM-DD`; default today in UTC. */
+  /** `YYYY-MM-DD`; default a day no other seeded job has. */
   readonly from?: string;
   readonly to?: string;
   readonly status?: JobStatus;
@@ -32,7 +35,17 @@ export interface JobValues {
   readonly cancelledFrom?: 'draft' | 'scheduled' | 'active';
 }
 
-export const day = (offset = 0): string => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+const london = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' });
+
+/** Today in Europe/London (4.12), and so many days from it. */
+export const day = (offset = 0): string => {
+  const today = new Date(`${london.format(new Date())}T12:00:00Z`).getTime();
+  return new Date(today + offset * 86_400_000).toISOString().slice(0, 10);
+};
+
+/** A date of its own for each job seeded without one, so that only a row that means to makes two jobs clash. */
+let ownDates = 0;
+const nextDate = (): string => day(100 + 3 * (ownDates += 1));
 
 const PATH: readonly JobStatus[] = ['draft', 'scheduled', 'active', 'pending_closure', 'closed'];
 
@@ -54,7 +67,7 @@ export async function seedJob(h: Harness, companyId: string, values: JobValues):
   const jobId = values.jobId ?? randomUUID();
   await row(h, 'jobs', {
     company_id: companyId, job_id: jobId, client_id: values.clientId, site_id: values.siteId, title: values.title ?? 'Gate Job',
-    assigned_pm_id: values.assignedPmId, scheduled_date: values.from ?? day(), scheduled_end_date: values.to, created_by: values.createdBy,
+    assigned_pm_id: values.assignedPmId, scheduled_date: values.from ?? nextDate(), scheduled_end_date: values.to, created_by: values.createdBy,
   });
   const status = values.status ?? 'draft';
   const upTo = status === 'cancelled' ? (values.cancelledFrom ?? 'draft') : status;
@@ -118,7 +131,7 @@ export async function seedRateRequest(h: Harness, companyId: string, values: Rat
   const requestId = values.requestId ?? randomUUID();
   await row(h, 'rate_requests', {
     company_id: companyId, request_id: requestId, kind: values.kind ?? 'normal', job_id: values.jobId, worker_id: values.workerId,
-    amount: values.amount ?? '6283.29', currency: 'GBP', note: values.note, requested_by: values.requestedBy, requested_at: values.requestedAt,
+    amount: values.amount ?? MARKERS_32.askedAmount, currency: 'GBP', note: values.note, requested_by: values.requestedBy, requested_at: values.requestedAt,
   });
   return requestId;
 }
@@ -176,7 +189,7 @@ export async function seedWork(h: Harness): Promise<WorkSeed> {
   const jobId = await seedJob(h, companyId, job);
   const spareJobId = await seedJob(h, companyId, job);
   const assignmentId = await seedAssignment(h, companyId, jobId, worker1.userId, ceo.userId);
-  const jobRateId = await seedJobRate(h, companyId, jobId, worker1.userId, ceo.userId, '6283.29');
+  const jobRateId = await seedJobRate(h, companyId, jobId, worker1.userId, ceo.userId, MARKERS_32.specialRate);
   const rateRequestId = await seedRateRequest(h, companyId, { jobId, workerId: worker1.userId, requestedBy: pm1.userId });
   const cancellationRequestId = await seedCancellationRequest(h, companyId, { jobId, requestedBy: pm1.userId });
   return { ...base, jobId, spareJobId, assignmentId, jobRateId, rateRequestId, cancellationRequestId };

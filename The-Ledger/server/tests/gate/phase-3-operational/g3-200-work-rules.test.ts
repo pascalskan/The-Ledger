@@ -86,8 +86,8 @@ const BAD: Case[] = [
   ['jobs', 'closed with no time or person', () => ({ status: 'closed', completed_at: now() }), 'jobs_closed_check'],
   ['jobs', 'closed with no person', (a) => ({ ...closed(a), closed_by: null }), 'jobs_closed_check'],
   ['jobs', 'a closing time and person on a draft', (a) => ({ closed_at: now(), closed_by: a.ceo.userId }), 'jobs_closed_check'],
-  ['jobs', 'closure notes on a draft', () => ({ closure_notes: 'done' }), /^jobs_(closed|closure_notes)_check$/],
-  ['jobs', 'closure notes of 4001 characters', (a) => ({ ...closed(a), closure_notes: long(4001) }), /^jobs_(closed|closure_notes)_check$/],
+  ['jobs', 'closure notes on a draft', () => ({ closure_notes: 'done' }), 'jobs_closure_notes_check'],
+  ['jobs', 'closure notes of 4001 characters', (a) => ({ ...closed(a), closure_notes: long(4001) }), 'jobs_closure_notes_check'],
   ['jobs', 'cancelled with no time or person', () => ({ status: 'cancelled' }), 'jobs_cancelled_check'],
   ['jobs', 'a cancelling time and person on a draft', (a) => ({ cancelled_at: now(), cancelled_by: a.ceo.userId }), 'jobs_cancelled_check'],
   ['job_assignments', 'a removal time with no person', () => ({ removed_at: now() }), 'job_assignments_removed_check'],
@@ -164,7 +164,7 @@ const CROSS: Array<[string, Table, string, (b: WorkSeed) => string]> = [
 const CROSS_UPDATE: Array<[string, (a: WorkSeed) => string, (a: WorkSeed) => string, (b: WorkSeed) => string]> = [
   [
     'jobs_closed_by_fkey',
-    (a) => `UPDATE operational.jobs SET status = 'closed', completed_at = now(), closed_at = now(), closed_by = $1 WHERE job_id = '${a.spareJobId}'`,
+    (a) => `UPDATE operational.jobs SET status = 'closed', closed_at = now(), closed_by = $1 WHERE job_id = '${a.spareJobId}'`,
     (a) => a.ceo.userId, (b) => b.ceo.userId,
   ],
   [
@@ -209,6 +209,13 @@ describe('G3-05 a row of A cannot name a row of B (part 3.2)', () => {
   it.each(CROSS_UPDATE)('G3-05: %s', async (constraint, sql, own, theirs) => {
     const { a, b } = await seeds();
     let text = sql(a);
+    if (constraint === 'jobs_closed_by_fkey') {
+      // Only a job pending closure may be closed.
+      const jobId = await seedJob(h, a.companyId, {
+        siteId: a.siteId, clientId: a.clientId, createdBy: a.ceo.userId, assignedPmId: a.pm1.userId, status: 'pending_closure',
+      });
+      text = text.replace(a.spareJobId, jobId);
+    }
     if (constraint === 'rate_requests_job_rate_id_fkey') {
       // Only a special request takes a special rate row: one on a job of its own.
       const jobId = await seedJob(h, a.companyId, { siteId: a.siteId, clientId: a.clientId, createdBy: a.ceo.userId, assignedPmId: a.pm1.userId });

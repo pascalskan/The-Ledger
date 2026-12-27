@@ -227,7 +227,6 @@ export const SCHEMA: Readonly<Record<string, Table>> = {
       company_id: uuid, assignment_id: uuid, job_id: uuid, worker_id: uuid, assigned_by: uuid,
       assigned_at: c(TZ, false, { fallback: 'clock_timestamp()' }), removed_by: uuidN, removed_at: atN, updated_at: stamp,
       // 3.1 item 4 gives these to a table with a caller-made id; an assignment's is the server's.
-      created_by: c('uuid', true, { optional: true, anyNull: true }), created_at: c(TZ, false, { optional: true }),
     },
     insert: words('company_id,assignment_id,job_id,worker_id,assigned_by'),
     update: words('removed_at,removed_by,updated_at'),
@@ -253,7 +252,7 @@ export const SCHEMA: Readonly<Record<string, Table>> = {
     columns: {
       company_id: uuid, job_rate_id: uuid, job_id: uuid, worker_id: uuid, rate: c('numeric(10,2)', true),
       // Whether a removed special rate still names a currency is not said.
-      rate_currency: c('text', true, { anyNull: true }), set_by: uuid, set_at: c(TZ, false, { fallback: 'clock_timestamp()' }),
+      rate_currency: c('text', false), set_by: uuid, set_at: c(TZ, false, { fallback: 'clock_timestamp()' }),
       seq: c('bigint', false, { identity: true }), created_at: c(TZ, false, { optional: true }),
     },
     insert: words('company_id,job_rate_id,job_id,worker_id,rate,rate_currency,set_by'),
