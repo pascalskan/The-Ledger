@@ -375,14 +375,15 @@ describe('G3-69, 70, 71 the types, parameters and names of part 3.3', () => {
     data(await worker.end(g, w.tokens.worker1, start.shiftId, await endBody(h)));
     data(await hand(g, w.tokens.pm1, jobId, await handBody(h, w.worker1.userId)), 201);
     data(await hand(g, w.tokens.pm1, w.jobs.closed, await handBody(h, w.worker1.userId)), 201);
-    const people = await h.ownerQuery<{ full_name: string; email: string }>('SELECT full_name, email FROM identity.users WHERE company_id = $1', [w.companyId]);
-    const stored_ = await h.ownerQuery<{ row: string }>(
+    const names = (await h.ownerQuery<{ display_name: string }>('SELECT display_name FROM identity.users WHERE company_id = $1', [w.companyId])).rows;
+    const emails = [w.ceo, w.pm1, w.pm2, w.worker1, w.worker2].map((u) => u.email);
+    const kept = await h.ownerQuery<{ row: string }>(
       `SELECT t::text AS row FROM operational.shifts t WHERE company_id = $1 UNION ALL SELECT t::text FROM operational.held_shifts t WHERE company_id = $1
         UNION ALL SELECT t::text FROM operational.shift_keys t WHERE company_id = $1`,
       [w.companyId],
     );
-    expect(stored_.rows.length).toBeGreaterThan(3);
-    const all = stored_.rows.map((r) => r.row).join('\n');
-    expect(people.rows.flatMap((p) => [p.full_name, p.email]).filter((x) => all.includes(x))).toEqual([]);
+    expect(kept.rows.length).toBeGreaterThan(3);
+    const all = kept.rows.map((r) => r.row).join('\n');
+    expect([...names.map((n) => n.display_name), ...emails].filter((x) => all.includes(x))).toEqual([]);
   });
 });

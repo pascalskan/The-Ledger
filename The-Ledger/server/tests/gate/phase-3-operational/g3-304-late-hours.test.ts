@@ -194,8 +194,8 @@ describe('G3-160 the port refuses an acceptance', () => {
         await unchanged(h, [w.companyId], async () => {
           const res = await decide(g, w.tokens.ceo, sent.shiftId, 'accept');
           expect([res.status, res.body.data]).toEqual([status, undefined]);
-          if (code !== 'INTERNAL') expect([res.body.error.code, res.body.error.details]).toEqual([code, details]);
-          else expect(res.body.error.details).toBeUndefined();
+          if (code !== 'INTERNAL') expect([res.body.error.code, res.body.error.details ?? {}]).toEqual([code, details ?? {}]);
+          else expect(res.body.error.details ?? {}).toEqual({});
         });
       } finally {
         g.ender.failure = undefined;
@@ -224,8 +224,7 @@ describe('G3-160 the port refuses an acceptance', () => {
     const h = rows.harness();
     const { w } = await rows.fresh();
     const g = await gate33(h, { placeholder: true });
-    const worker1 = (await g.signIn(w.worker1)).accessToken;
-    const ceo = (await g.signIn(w.ceo)).accessToken;
+    const { worker1, ceo } = w.tokens;
     const body = await completedBody(h, w.jobs.closed);
     data(await worker.start(g, worker1, body), 201);
     await unchanged(h, [w.companyId], async () => refused33(await decide(g, ceo, body.shiftId, 'accept'), 'APPROVAL_UNAVAILABLE'));

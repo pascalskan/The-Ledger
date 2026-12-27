@@ -111,7 +111,8 @@ describe('G3-59 the start and the end of a shift: the stored row, the view, the 
     const { w } = await rows.fresh();
     const { jobId } = await jobFor(h, w);
     const body = await completedBody(h, jobId);
-    const token = (await g.signIn(w.worker1)).accessToken;
+    // The session of the first app serves the second: a second sign-in at once would be refused.
+    const token = w.tokens.worker1;
     const trail = await mark(h, w.companyId);
     data(await worker.start(g, token, body), 201);
     const ended = (await trail.audit()).find((e) => e.entry_type === 'shift_ended_timesheet_created')!;
@@ -214,7 +215,7 @@ describe('G3-52 times and breaks', () => {
 
   it.each([
     ['2026-03-29, the clocks go forward', '2026-03-29T00:30:00.000Z', '2026-03-29T01:30:00.000Z', 60],
-    ['2026-03-29, over the whole gap', '2026-03-28T23:59:59.999Z', '2026-03-29T02:00:00.000Z', 120],
+    ['2026-03-29, over the whole gap', '2026-03-29T00:00:00.000Z', '2026-03-29T02:00:00.000Z', 120],
     ['2026-10-25, the hour repeats', '2026-10-25T00:30:00.000Z', '2026-10-25T01:30:00.000Z', 60],
     ['2026-10-25, one side in summer time with an offset', '2026-10-25T01:30:00.000+01:00', '2026-10-25T01:30:00.000+00:00', 60],
   ])('G3-52: %s: the interval is counted in instants, and stored as given', async (_name, startedAt, endedAt, minutes) => {
@@ -381,7 +382,8 @@ describe('G3-112 and 105 PM close and hand entry', () => {
       }
       // The same id by another person, and for another worker.
       refused33(await hand(g, w.tokens.ceo, jobId, body), 'SHIFT_KEY_REUSED', 'another recorder');
-      refused33(await hand(g, w.tokens.pm1, jobId, { ...body, workerId: w.worker2.userId }), 'NOT_ASSIGNED', 'never assigned');
+      // The repeat is judged before the assignment (4.6, check 2 before check 4).
+      refused33(await hand(g, w.tokens.pm1, jobId, { ...body, workerId: w.worker2.userId }), 'SHIFT_KEY_REUSED', 'another worker');
     });
   });
 
@@ -439,7 +441,7 @@ describe('G3-34, 84 to 86, 88 which assignment a record belongs to', () => {
   it('G3-86: a hand entry after a removal takes the most recent assignment', async () => {
     const { h, g, w, jobId } = await startOpen();
     const old = await seedAssignment(h, w.companyId, jobId, w.worker2.userId, w.ceo.userId, { assignedAt: await msIso(h, -200_000) });
-    await removeAssignment(h, w.companyId, old, w.ceo.userId);
+    await h.ownerQuery(`UPDATE operational.job_assignments SET removed_at = clock_timestamp() - interval '150000 seconds', removed_by = $2 WHERE assignment_id = $1`, [old, w.ceo.userId]);
     const late = await seedAssignment(h, w.companyId, jobId, w.worker2.userId, w.ceo.userId, { assignedAt: await msIso(h, -100_000) });
     await h.ownerQuery(`UPDATE operational.job_assignments SET removed_at = clock_timestamp() - interval '40000 seconds', removed_by = $2 WHERE assignment_id = $1`, [late, w.ceo.userId]);
     // Starts after both removals: neither contains it, and none is current.

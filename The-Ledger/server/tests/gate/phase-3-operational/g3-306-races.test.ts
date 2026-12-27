@@ -139,7 +139,9 @@ describe('G3-78 and 129 removal against a shift', () => {
 
   it.each(['the removal', 'the record'] as const)('G3-78: %s first: removal and a completed record both succeed', async (first) => {
     const { h, g, w, made, jobId } = await scene();
-    const body = await completedBody(h, jobId);
+    // Starts after `assignedAt`, so the removed assignment still contains its start.
+    const startedAt = await msIso(h, 0);
+    const body = await completedBody(h, jobId, { startedAt, endedAt: await msIso(h, 60) });
     const remove = () => call(g, 'post', `/jobs/${jobId}/assignments/${made.assignments[0]}/remove`, w.tokens.pm1);
     const record = () => worker.start(g, w.tokens.worker1, body);
     const got = await inTurn(LOCK_JOB, jobId, first === 'the removal' ? [remove, record] : [record, remove]);
