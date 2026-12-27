@@ -166,6 +166,42 @@ describe("the catalogue of part 3.3", () => {
     ]);
   });
 
+  it("has the specified columns, types, nullability and defaults", async () => {
+    const actual = await lines(
+      `SELECT c.relname || '.' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+              || CASE WHEN a.attnotnull THEN ' not null' ELSE ' null' END
+              || coalesce(' default ' || pg_get_expr(d.adbin, d.adrelid), '') AS line
+         FROM pg_attribute a
+         JOIN pg_class c ON c.oid = a.attrelid
+         LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+        WHERE c.oid IN ${PART_3_3} AND a.attnum > 0 AND NOT a.attisdropped
+        ORDER BY c.relname COLLATE "C", a.attnum`,
+    );
+    const time = "timestamp with time zone";
+    const uuid = (name: string) => `${name} uuid not null`;
+    const nullable = (name: string, type = "text") => `${name} ${type} null`;
+    const stamped = (name: string) => `${name} ${time} not null default clock_timestamp()`;
+    const hours = [uuid("shift_id"), uuid("company_id"), uuid("assignment_id"), uuid("job_id"), uuid("worker_id")];
+    const broken = "break_minutes integer not null default 0";
+    const queued = "offline_queued boolean not null";
+    const expected: Record<string, string[]> = {
+      held_shifts: [
+        ...hours, `started_at ${time} not null`, `ended_at ${time} not null`, broken, nullable("notes"),
+        nullable("device_id"), queued, stamped("received_at"), uuid("recorded_by"), nullable("entry_reason"),
+        "status text not null default 'held'::text", nullable("decided_by", "uuid"), nullable("decided_at", time),
+        nullable("decision_reason"), stamped("created_at"), stamped("updated_at"),
+      ],
+      shift_keys: [uuid("company_id"), uuid("shift_id")],
+      shifts: [
+        ...hours, "status text not null", `started_at ${time} not null`, nullable("ended_at", time), broken,
+        nullable("notes"), nullable("device_id"), queued, stamped("start_received_at"),
+        nullable("end_received_at", time), "pm_closed boolean not null default false", nullable("pm_closed_by", "uuid"),
+        nullable("pm_close_reason"), uuid("recorded_by"), stamped("created_at"), stamped("updated_at"),
+      ],
+    };
+    expect(actual).toEqual(Object.entries(expected).flatMap(([table, list]) => list.map((c) => `${table}.${c}`)));
+  });
+
   it("has the specified primary, unique and foreign keys, each holding company_id", async () => {
     const actual = await lines(
       `SELECT c.relname || ' ' || k.conname || ' ' || pg_get_constraintdef(k.oid) AS line
