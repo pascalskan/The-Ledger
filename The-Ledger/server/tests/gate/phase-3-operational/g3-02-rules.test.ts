@@ -7,9 +7,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { asOwner, asRole, type Outcome } from '../../support/phase1/db-outcome.ts';
 import {
-  seedClient, seedContact, seedOperational, seedSite, seedWorkerProfile, seedWorkerRate, type OperationalSeed,
+  seedClient, seedContact, seedOperational, seedPreviousAddress, seedSite, seedWorkerProfile, seedWorkerRate, type OperationalSeed,
 } from '../../support/phase3/part-1.ts';
-import { MONEY_TABLES, SCHEMA, TABLE_NAMES } from '../../support/phase3/schema.ts';
+import { RATE_TABLES, SCHEMA, TABLE_NAMES } from '../../support/phase3/schema.ts';
 import { seedUser } from '../../support/users.ts';
 
 let h: Harness;
@@ -19,12 +19,18 @@ let b: OperationalSeed;
 /** A second client of A: the only other real client a site of A could be moved to (G3-28). */
 let otherClient: string;
 let archivedSite: string;
+/** A client's previous address of A: undefined until M1c-0 makes the table. */
+let addressId: string | undefined;
 
 beforeAll(async () => {
   h = await createHarness();
   await h.fixtures();
   a = await seedOperational(h);
   b = await seedOperational(h);
+  // Not in the seed: without the table only the rows about it may fail.
+  if ((await h.ownerQuery("SELECT to_regclass('operational.previous_addresses') AS found")).rows[0]!.found !== null) {
+    addressId = await seedPreviousAddress(h, a.companyId, a.ceo.userId, { clientId: a.clientId });
+  }
   otherClient = await seedClient(h, a.companyId, a.ceo.userId);
   archivedSite = await seedSite(h, a.companyId, a.clientId, a.ceo.userId);
   await h.ownerQuery(`UPDATE operational.sites SET status = 'archived', archived_at = now(), archived_by = $2 WHERE site_id = $1`, [
@@ -55,7 +61,16 @@ const good: Record<string, () => Values> = {
   worker_profiles: () => ({ company_id: a.companyId, user_id: a.worker2.userId, classification: 'contractor', created_by: a.ceo.userId }),
   pm_profiles: () => ({ company_id: a.companyId, user_id: a.pm2.userId, created_by: a.ceo.userId }),
   worker_rates: () => ({ company_id: a.companyId, rate_id: randomUUID(), worker_id: a.worker1.userId, rate: '10.00', rate_currency: 'GBP', set_by: a.ceo.userId }),
+  previous_addresses: () => ({
+    company_id: a.companyId, address_id: randomUUID(), client_id: a.clientId, billing_address: 'Gate Old Billing 2', replaced_by: a.ceo.userId,
+  }),
 };
+
+/** A site's row of T3-13: `good.previous_addresses` is a client's. */
+const siteAddress = (): Values => ({
+  company_id: a.companyId, address_id: randomUUID(), site_id: a.siteId, address_street: 'Gate Old Street 2', address_city: 'Gateford',
+  address_postcode: 'GA1 0LD', address_country: 'GB', replaced_by: a.ceo.userId,
+});
 
 /** The seeded row of each table in company A. */
 const row = (table: string): string => {
@@ -66,6 +81,7 @@ const row = (table: string): string => {
     worker_profiles: ['user_id', a.worker1.userId],
     pm_profiles: ['user_id', a.pm1.userId],
     worker_rates: ['rate_id', a.rateId],
+    previous_addresses: ['address_id', addressId ?? randomUUID()],
   }[table] as [string, string];
   return `company_id = '${a.companyId}' AND ${column} = '${value}'`;
 };
@@ -95,7 +111,7 @@ describe('G3-02 nothing is deleted', () => {
 const another = (table: string, column: string): string => {
   if (table === 'sites' && column === 'client_id') return `'${otherClient}'`;
   if (column === 'seq') return 'DEFAULT';
-  if (column === 'created_at' || column === 'set_at') return "now() - interval '1 day'";
+  if (column === 'created_at' || column === 'set_at' || column === 'replaced_at') return "now() - interval '1 day'";
   if (column === 'rate') return 'rate + 1';
   if (column === 'rate_currency') return "'EUR'";
   return 'gen_random_uuid()';
@@ -103,7 +119,7 @@ const another = (table: string, column: string): string => {
 
 const immutable = TABLE_NAMES.flatMap((table) => SCHEMA[table]!.immutable.map((column): [string, string] => [table, column]));
 
-describe('G3-03 immutable columns and rate rows', () => {
+describe('G3-03 immutable columns, rate rows and previous addresses', () => {
   it.each(immutable)('G3-03: %s.%s cannot be changed by app or owner', async (table, column) => {
     expect(await count(table)).toBe(1);
     const update = `UPDATE operational.${table} SET ${column} = ${another(table, column)} WHERE ${row(table)}`;
@@ -111,7 +127,8 @@ describe('G3-03 immutable columns and rate rows', () => {
     expect(denied(await asOwner(h, update))).toEqual(REFUSED);
   });
 
-  it.each(TABLE_NAMES.filter((t) => t !== 'worker_rates'))('G3-03: twin, a mutable column of operational.%s can be changed', async (table) => {
+  // The two append-only tables have no mutable column.
+  it.each(TABLE_NAMES.filter((t) => SCHEMA[t]!.update.length > 0))('G3-03: twin, a mutable column of operational.%s can be changed', async (table) => {
     const change = `UPDATE operational.${table} SET updated_at = clock_timestamp() WHERE ${row(table)}`;
     expect(await asRole(h, 'ledger_app', change)).toEqual({ ok: true });
     expect(await asOwner(h, change)).toEqual({ ok: true });
@@ -149,12 +166,19 @@ const CROSS: Array<[string, string, string, () => string]> = [
   // B's worker has a profile in B, so only the company half of the key refuses it.
   ['worker_rates_worker_id_fkey', 'worker_rates', 'worker_id', () => b.worker1.userId],
   ['worker_rates_set_by_fkey', 'worker_rates', 'set_by', () => b.ceo.userId],
+  ['previous_addresses_client_id_fkey', 'previous_addresses', 'client_id', () => b.clientId],
+  ['previous_addresses_replaced_by_fkey', 'previous_addresses', 'replaced_by', () => b.ceo.userId],
 ];
 
 describe('G3-05 a row of A cannot name a row of B', () => {
   it.each(CROSS)('G3-05: %s', async (constraint, table, column, id) => {
     expect(await insert(table, good[table]!())).toEqual({ ok: true });
     expect(await insert(table, { ...good[table]!(), [column]: id() })).toMatchObject(foreign(constraint));
+  });
+
+  it('G3-05: previous_addresses_site_id_fkey', async () => {
+    expect(await insert('previous_addresses', siteAddress())).toEqual({ ok: true });
+    expect(await insert('previous_addresses', { ...siteAddress(), site_id: b.siteId })).toMatchObject(foreign('previous_addresses_site_id_fkey'));
   });
 
   it('G3-05: sites_archived_by_fkey and site_contacts_removed_by_fkey', async () => {
@@ -193,7 +217,7 @@ describe('G3-07 the same caller-made id in two companies', () => {
        WHERE n.nspname = 'operational' AND x.indisunique AND i.relname <> ALL($1::text[])
          AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = t.oid AND a.attname = 'company_id' AND a.attnum = ANY(x.indkey::int2[]))`,
       // 3.5: the server makes a rate's id, in both rate tables.
-      [MONEY_TABLES.map((t) => `${t}_pkey`)],
+      [RATE_TABLES.map((t) => `${t}_pkey`)],
     );
     expect(found.rows).toEqual([]);
     const tables = await h.ownerQuery(`SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'operational' AND c.relkind = 'r'`);
@@ -287,6 +311,41 @@ describe('G3-92 each CHECK refuses, under its name', () => {
       expect([change, denied(await asOwner(h, update))]).toEqual([change, REFUSED]);
     }
     expect(await asRole(h, 'ledger_app', `UPDATE operational.sites SET name = 'other' WHERE ${row('sites')}`)).toEqual({ ok: true });
+  });
+});
+
+/**
+ * T3-13. Where `_target_check` and `_address_check` both forbid a row (3.12 gives each the rule of the columns), the
+ * database names the first of them, so either is accepted.
+ */
+describe('G3-92 a previous address is one client or one site, with its own columns', () => {
+  const either = { ok: false, code: '23514', constraint: expect.stringMatching(/^previous_addresses_(target|address)_check$/) as unknown as string };
+  const client = (): Values => good.previous_addresses!();
+  const without = (values: Values, column: string): Values => Object.fromEntries(Object.entries(values).filter(([name]) => name !== column));
+
+  it.each<[string, () => Values]>([
+    ['both a client and a site', () => ({ ...client(), site_id: a.siteId })],
+    ['neither a client nor a site', () => without(client(), 'client_id')],
+    ['a client row with a street', () => ({ ...client(), address_street: 'Gate Old Street 3' })],
+    ['a client row with a country', () => ({ ...client(), address_country: 'GB' })],
+    ['a site row with a billing address', () => ({ ...siteAddress(), billing_address: 'Gate Old Billing 3' })],
+    ['a client row with no billing address', () => without(client(), 'billing_address')],
+    ...['address_street', 'address_city', 'address_postcode', 'address_country'].map(
+      (column): [string, () => Values] => [`a site row with no ${column}`, () => without(siteAddress(), column)],
+    ),
+  ])('G3-92: previous_addresses refuses %s', async (_what, values) => {
+    expect(await insert('previous_addresses', values())).toMatchObject(either);
+  });
+
+  it.each(['gb', 'GBR'])('G3-92: previous_addresses refuses the country %s', async (country) => {
+    expect(await insert('previous_addresses', { ...siteAddress(), address_country: country })).toMatchObject(check('previous_addresses_address_check'));
+  });
+
+  it('G3-92: twin, a client row and a site row are accepted, by the app too', async () => {
+    for (const values of [client(), siteAddress()]) {
+      expect(await insert('previous_addresses', values)).toEqual({ ok: true });
+      expect(await asRole(h, 'ledger_app', ...statement('previous_addresses', values))).toEqual({ ok: true });
+    }
   });
 });
 

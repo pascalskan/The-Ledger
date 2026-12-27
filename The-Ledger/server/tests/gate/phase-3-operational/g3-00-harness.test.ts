@@ -32,7 +32,9 @@ describe('G3-00 harness', () => {
   it('G3-00: the seed fills every part 3.1 table, and S sees one write', async () => {
     const seed = await seedOperational(h);
     const before = await operationalState(h, seed.companyId);
-    expect(Object.values(before.rows).map((rows) => rows.length)).not.toContain(0);
+    // `previous_addresses` is not seeded: it arrives in M1c-0, and only an edit writes to it.
+    const seeded = Object.entries(before.rows).filter(([table]) => table !== 'previous_addresses');
+    expect(seeded.filter(([, rows]) => rows.length === 0).map(([table]) => table)).toEqual([]);
     expect(await operationalState(h, seed.companyId)).toEqual(before);
     await seedClient(h, seed.companyId, seed.ceo.userId);
     const after = await operationalState(h, seed.companyId);

@@ -1,6 +1,7 @@
 /**
  * The one table of what schema `operational` is (spec docs/backend/phases/PHASE-3-operational.md 3.1 to 3.6, 3.10,
- * 3.12), typed from the specification and not from any migration. Part 3.1 holds T3-1 to T3-6; a later gate job adds
+ * 3.12), typed from the specification and not from any migration. Part 3.1 holds T3-1 to T3-6 and T3-13 (migration
+ * M1c-0); a later gate job adds
  * its tables here and the G3 schema rows cover them with no change to the tests.
  *
  * Where section 3 states nothing (a default, the columns of a key), this table says so by leaving it open.
@@ -163,11 +164,32 @@ export const SCHEMA: Readonly<Record<string, Table>> = {
     triggers: triggers('worker_rates', 'worker_rates_no_update'),
     immutable: ['company_id', 'rate_id', 'worker_id', 'rate', 'rate_currency', 'set_by', 'set_at', 'seq'],
   },
+  previous_addresses: {
+    columns: {
+      company_id: uuid, address_id: uuid, client_id: uuidN, site_id: uuidN, billing_address: textN, address_street: textN, address_city: textN,
+      address_postcode: textN, address_country: textN, replaced_by: uuid, replaced_at: c(TZ, false, { fallback: 'clock_timestamp()' }),
+    },
+    insert: ['company_id', 'address_id', 'client_id', 'site_id', 'billing_address', ...ADDRESS, 'replaced_by'],
+    update: [],
+    keys: {
+      previous_addresses_pkey: pk('company_id', 'address_id'),
+      previous_addresses_company_id_fkey: companyFk,
+      previous_addresses_client_id_fkey: 'FOREIGN KEY (company_id, client_id) REFERENCES operational.clients(company_id, client_id)',
+      previous_addresses_site_id_fkey: 'FOREIGN KEY (company_id, site_id) REFERENCES operational.sites(company_id, site_id)',
+      previous_addresses_replaced_by_fkey: userFk('replaced_by'),
+    },
+    checks: checksOf('previous_addresses', 'target', 'address'),
+    indexes: ['company_id, client_id, replaced_at, address_id', 'company_id, site_id, replaced_at, address_id'],
+    triggers: triggers('previous_addresses', 'previous_addresses_no_update'),
+    immutable: ['company_id', 'address_id', 'client_id', 'site_id', 'billing_address', ...ADDRESS, 'replaced_by', 'replaced_at'],
+  },
 };
 
 export const TABLE_NAMES: readonly string[] = Object.keys(SCHEMA);
 
-/** 3.5: the only tables that hold money (`assignment_rates` arrives with part 3.2). */
-export const MONEY_TABLES: readonly string[] = ['worker_rates', 'assignment_rates'];
+/** 3.5: the only tables that hold money (`job_worker_rates` and `rate_requests` arrive with part 3.2). */
+export const MONEY_TABLES: readonly string[] = ['worker_rates', 'job_worker_rates', 'rate_requests'];
+/** 3.5: the two whose id the server makes, so a key over it may leave the company out (3.1 item 3). */
+export const RATE_TABLES: readonly string[] = ['worker_rates', 'job_worker_rates'];
 /** A column that holds, or sounds as if it holds, money. `payment_terms_days` is a number of days. */
 export const MONEY_COLUMN = /(^|_)(rate|amount|price|cost|revenue|margin|pay|wage|salary|value|total|budget|estimate|fee)(_|$)/;

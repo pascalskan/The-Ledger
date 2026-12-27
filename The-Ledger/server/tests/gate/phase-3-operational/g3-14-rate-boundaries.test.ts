@@ -10,7 +10,7 @@ import { analyseRateBoundaries, RATE_FILES, rateTableObjects } from '../../suppo
 describe('G3-14 the rate rules on planted trees', () => {
   it('G3-14: control, the tree the fixtures are planted in breaks nothing', () => {
     expect(analyseRateBoundaries(BASE_TREE)).toEqual([]);
-    expect(rateTableObjects(BASE_TREE)).toEqual(['workerRates', 'assignmentRates']);
+    expect(rateTableObjects(BASE_TREE)).toEqual(['workerRates', 'jobWorkerRates', 'rateRequests']);
   });
 
   it.each(RATE_FIXTURES.map((fixture) => [fixture.name, fixture] as const))('G3-14: %s', (_name, fixture) => {
@@ -26,7 +26,7 @@ describe('G3-14 the real tree', () => {
     const paths = sources.map((s) => s.path);
     // Without the files every rule would hold of nothing.
     expect(Object.values(RATE_FILES).filter((file) => !paths.includes(file)), 'missing').toEqual([]);
-    // `assignment_rates` arrives with part 3.2.
+    // `job_worker_rates` and `rate_requests` arrive with part 3.2.
     expect(rateTableObjects(sources).length).toBeGreaterThan(0);
     expect(analyseRateBoundaries(sources)).toEqual([]);
   });

@@ -184,6 +184,40 @@ export async function seedWorkerRate(
   return rateId;
 }
 
+export interface PreviousAddressValues {
+  readonly addressId?: string;
+  readonly clientId?: string;
+  readonly siteId?: string;
+  /** Text as PostgreSQL reads a `timestamptz`, so that a test can state microseconds. */
+  readonly replacedAt?: string;
+  readonly billingAddress?: string;
+  readonly street?: string;
+}
+
+/**
+ * One row of T3-13: a client's (with `clientId`) or a site's (with `siteId`). `seedOperational` writes none: the table
+ * arrives in M1c-0, after the other tables of part 3.1.
+ */
+export async function seedPreviousAddress(h: Harness, companyId: string, replacedBy: string, values: PreviousAddressValues): Promise<string> {
+  const addressId = values.addressId ?? randomUUID();
+  const site = values.siteId !== undefined;
+  const row: Record<string, unknown> = {
+    company_id: companyId,
+    address_id: addressId,
+    ...(site
+      ? { site_id: values.siteId, address_street: values.street ?? 'Gate Old Street 1', address_city: 'Gateford', address_postcode: 'GA1 0LD', address_country: 'GB' }
+      : { client_id: values.clientId, billing_address: values.billingAddress ?? 'Gate Old Billing 1' }),
+    replaced_by: replacedBy,
+    ...(values.replacedAt === undefined ? {} : { replaced_at: values.replacedAt }),
+  };
+  const names = Object.keys(row);
+  await h.ownerQuery(
+    `INSERT INTO operational.previous_addresses (${names.join(', ')}) VALUES (${names.map((_, i) => `$${i + 1}`).join(', ')})`,
+    Object.values(row),
+  );
+  return addressId;
+}
+
 export interface OperationalSeed extends OperationalUsers {
   readonly clientId: string;
   readonly siteId: string;

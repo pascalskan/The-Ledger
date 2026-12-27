@@ -1,13 +1,13 @@
 /**
  * The rate boundary rules (spec docs/backend/phases/PHASE-3-operational.md 4.4 item 2, gate row G3-14), on top of the
- * Phase 0 scanner. Money exists in two tables; these rules say who may reach the code that reads them.
+ * Phase 0 scanner. Money exists in three tables; these rules say who may reach the code that reads them.
  *
  *  R14a  `domain/rate-repository.ts` is imported, `import type` included, only by `RATE_REPOSITORY_IMPORTERS`,
  *        by `infrastructure/rate-repository.ts` and by `dependencies.ts`; no other file declares `RateRepository`.
  *  R14b  `infrastructure/rate-repository.ts` is imported only by `dependencies.ts`.
  *  R14c  `createSharedDependencies` does not refer to the rate repository, by any name it is imported or held under.
- *  R14d  only `infrastructure/rate-repository.ts` and `infrastructure/schema.ts` refer to the two rate table objects,
- *        or name `operational.worker_rates` or `operational.assignment_rates` in SQL.
+ *  R14d  only `infrastructure/rate-repository.ts` and `infrastructure/schema.ts` refer to the three money table objects,
+ *        or name `operational.worker_rates`, `operational.job_worker_rates` or `operational.rate_requests` in SQL.
  *
  * R14a and R14b also refuse a re-export by any file: it would let an unlisted file import what the list withholds.
  * Test files (`*.test.ts` and everything under `server/tests/`) are exempt.
@@ -20,12 +20,14 @@ import { MONEY_TABLES } from './schema.ts';
 
 const MODULE = 'server/modules/operational';
 
-/** 4.4, the table of application files. The plan's next version changes this list, and only here. */
+/** 4.4, the table of application files (plan v1.0). */
 export const RATE_REPOSITORY_IMPORTERS: readonly string[] = [
   'application/worker-view.ts',
   'application/assignment-view.ts',
   'application/worker-rate-service.ts',
-  'application/assignment-rate-service.ts',
+  'application/job-rate-service.ts',
+  'application/rate-request-service.ts',
+  'application/held-hours-view.ts',
   'application/shift-end.ts',
   'application/shift-record.ts',
   'application/reactivation-view.ts',
@@ -58,7 +60,7 @@ function walk(node: ts.Node, visit: (node: ts.Node) => void): void {
   ts.forEachChild(node, (child) => walk(child, visit));
 }
 
-/** The names under which `schema.ts` declares the two rate tables, read from the declarations: the spec names no object. */
+/** The names under which `schema.ts` declares the money tables, read from the declarations: the spec names no object. */
 export function rateTableObjects(sources: readonly SourceInput[]): string[] {
   const schema = sources.find((s) => s.path === RATE_FILES.schema);
   if (schema === undefined) return [];
