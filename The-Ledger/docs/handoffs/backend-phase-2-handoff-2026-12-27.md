@@ -65,11 +65,11 @@ Every job had at least three independent review rounds. Afterwards five reviewer
 | Check | Result |
 |---|---|
 | `npm run check`, `npm run build` | Exit 0; the built API and worker hold no test code (G1-71) |
-| Full suite on the laptop | All passed on aaa66b7; the gate took 13 minutes |
-| 20 sign-ins at once on the built API (G2-34) | Laptop 4.2 s, Replit 3.6 s, all answered; the slowest other request 55 and 51 ms (limit 250). One sign-in 0.55 and 0.39 s. Memory at most 133 MiB |
-| Hidden typing in Replit's Shell (G2-110) | Name and address not shown, not in `history`; `create-first-ceo` refused with exit 3. `provision` was refused with exit 3 because the test database already held companies, before the plan was looked at |
+| Full suite on the laptop | Unit and gate on aaa66b7, database on 60272be (only gate tests changed after it); all passed. The gate took 13 minutes |
+| 20 sign-ins at once on the built API (G2-34, on e347309) | Laptop 4.2 s, Replit 3.6 s, all answered; the slowest other request 55 and 51 ms (limit 250). One sign-in 0.55 and 0.39 s. Memory at most 133 MiB |
+| Hidden typing in Replit's Shell (G2-110, on e347309) | Name and address not shown, not in `history`; `create-first-ceo` refused with exit 3. `provision` was refused with exit 3 because the test database already held companies, before the plan was looked at |
 | `idle_in_transaction_session_timeout` as `ledger_worker` | 0 on the laptop, 1 hour on Replit; both allowed (§5.6) |
-| Frontend unchanged (Playwright, frontend-only mode) | All 979 passed at least once on aaa66b7; there was no run without a failure. Full run: 971 passed, 8 timed out while the laptop had about 500 MB of memory free. Second run of those eight files: 127 of 133 passed. The six that failed there were then run three times each, one at a time, on this code and on the end of Phase 1: all passed on both, at the same speed |
+| Frontend unchanged (Playwright, frontend-only mode) | All 979 passed at least once on aaa66b7; there was no run without a failure. Full run, with about 500 MB of memory free: 971 passed, 8 timed out. Second run of those eight files, begun with 3.9 GB free: 127 of 133 passed, 6 timed out, three of them new. Those six were then run three times each, one at a time, on this code and on the end of Phase 1: all passed on both, at the same speed. No screen code changed in Phase 2 |
 | Replit gate | All passed on b29fcc5 (The-Ledger-main, Node 22, PostgreSQL 16, `ledger_test`): check, build, bundle scan, unit 1473, database 1353, gate 1996. The development database `heliumdb` is still empty. Role passwords cleared, temporary checkout removed |
 
 # 7. DOCTRINE COMPLIANCE
@@ -98,7 +98,7 @@ Every job had at least three independent review rounds. Afterwards five reviewer
 
 - Until Phase 9's network limits, an outsider can block sign-in for an address they know (15 minutes at a time), or make sign-in answer "busy" by flooding it. Someone who knows a worker's password can keep them out until the CEO resets two-step sign-in, or archives them and brings them back.
 - A worker's password reset and sign-in code go to the same mailbox.
-- A request that is already running may finish after its session ends (OQ2-54). An archive or a role change does stop it.
+- A request that is already running may finish after its session ends (OQ2-54). An archive or a role change does stop it, and replacing an authenticator stops if its own session has ended.
 - At most 200 new accounts per company in 24 hours (OQ2-53).
 - With one or two password threads, many people signing in within the same seconds may be told to try again.
 - No legal erase and no end of an archive until Phase 9.
@@ -111,6 +111,17 @@ Every job had at least three independent review rounds. Afterwards five reviewer
 - Phase 9: end of archive and erase, limits by network address, Row Level Security, two grants wider than the code uses, graceful shutdown.
 - Track F: `tests/doctrine/audit-log.spec.ts` waits a fixed 1.2 s after sign-in and then looks once for the Admin menu, so it fails on a slow machine. It should wait for the menu.
 - Track F: the sign-in screens. A QR code needs a library (the owner's approval) or our own drawing code; the key can be typed by hand.
+
+## 8.5 Seen once, not explained
+
+- One rerun of four gate files (g2-25, 120, 157, 168) reported 87 of 97 tests and none failed; the rest of its output was not kept. The same files passed 13 later runs.
+- The row "a good value starts" of G2-111 failed once on the loaded laptop; why was not captured. It has since been rewritten to wait for the process's own message.
+- Neither came back in the full gate on the laptop or on Replit.
+
+## 8.6 Rulings made for later phases, for the owner to know
+
+- **Overlapping hours (D-23, Phase 4 §4.7).** Two timesheets of one worker whose times overlap are approved only by someone who confirms the overlap. A project manager who typed either of them cannot confirm. A CEO can, **even for hours the CEO typed**, because a company may have one CEO; the audit entry then says so.
+- **Submission limits (addition A, Phase 4 §4.15, draft).** For each account: 100 items in 24 hours and 200 in 7 days; on one job 80 and 150; 300 and 600 files; 2 and 4 GiB. A correction counts as an item. Reviewers see a warning above 50 items a day from one person on one job. An ordinary week sent at once fits (63 items); a very busy one (93, all on one job) leaves 13 waiting for the next day. Hours from clocking out are never refused.
 
 # 9. RECOMMENDED NEXT STEPS
 

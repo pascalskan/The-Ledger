@@ -31,7 +31,7 @@ Commits checked: H1, H2, H3 and the gate groups to a8aa886; 3650611, 1d519d0, ab
 | 2 | Sign-in, codes, throttle, sessions and secrets: can each row fail? | About 15 rows could pass with their rule removed; G2-172 had no gate test | Closed by the first engineer |
 | 3 | Accounts, links, scripts, races, quality, run time | About 15 rows; races that never overlapped; G2-66 and G2-68 missing; needless waits of about 45 s | Closed by the second engineer |
 
-The engineers removed the rule in the product for 23 rows and saw each go red. Not tried for the others changed: G2-29, 46, 49, 56, 61, 65, 103, 130 to 133, 142, 161, 162, 164, 166, 173, 177, 203 (at the 30 lock), 209, 214 and the hash searches of G2-120.
+The engineers removed the rule in the product for most of the rows they changed and saw each go red; their reports name them. Not tried for: G2-03, 29, 46, 49, 56, 61, 65, 103, 130 to 133, 142, 161, 162, 164, 166, 173, 177, 203 (at the 30 lock), 209, 214 and the hash searches of G2-120.
 Product faults this job found, all fixed: the module ignored its `clock`; no daily account limit; no `password_queue_full` line; UC-06 did not confirm the user in its own unit; a two-factor reset left a set-up link alive.
 Rulings: OQ2-54 and its one exception; a request that waits over 10 s in the password queue on a loaded machine is refused, as §5.3 says (G2-33 now allows it).
 Merges: 60272be, aaa66b7. Afterwards the PM corrected the G1-71 bundle scan (5ecc165): it took a product sentence written over two source lines for test code.
