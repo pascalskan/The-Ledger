@@ -109,7 +109,7 @@ Five independent Sonnet reviewers, read-only, side by side, on e347309.
 | The merged code against the approved plan | No difference in behaviour. 5 passages out of date | Phase 2 v0.8.10; Phase 1's draft markers removed (44fce45) |
 | Phase 3 draft against the built module | 2 major: the reactivation port had other names and no job status; no rule or test for a role changed without an archive | v0.9.4 (f042250); the status is added to Phase 2 |
 | Phase 4 draft | 1 major: nobody else can redo an archived person's rejected report or expense | v0.9.6 (dae759b); **OQ4-33 for the owner**, recommended yes |
-| Phase 4a and 5 drafts | Phase 5: 2 major (the password check as a port would answer 500; D-23 and the drafts disagreed on who confirms an overlap). Phase 4a: minor only | D-23 clarified (e71c1a5); 4a v0.7.5 (3ec39c9); Phase 5 in hand |
+| Phase 4a and 5 drafts | Phase 5: 2 major (the password check as a port would answer 500; D-23 and the drafts disagreed on who confirms an overlap). Phase 4a: minor only | D-23 clarified (e71c1a5); 4a v0.7.5 (3ec39c9); Phase 5 v0.7.8 (eab6d47), with **OQ5-22 for the owner** (a pay file belongs to no single job), recommended yes |
 
 PM ruling: a project manager who typed either of two overlapping hours cannot confirm them; a CEO may, and the audit entry says so.
 Not done: narrowing two grants that are wider than the code uses (`UPDATE` on every column of `sign_in_attempts`; the worker's `SELECT` of `users.display_name`). For Phase 9's review of privileges.
