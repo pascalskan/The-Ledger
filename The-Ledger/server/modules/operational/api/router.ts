@@ -6,7 +6,15 @@ import { addContact, removeContact, updateContact } from "../application/contact
 import type { OperationalDependencies } from "../application/context";
 import { listClientAddresses, listSiteAddresses } from "../application/previous-address-service";
 import type { ProfileUseCases } from "../application/profile-service";
-import { changeSitePm, createSite, getSite, listSites, setSiteStatus, updateSite } from "../application/site-service";
+import {
+  archiveSite,
+  changeSitePm,
+  createSite,
+  getSite,
+  listSites,
+  setSiteStatus,
+  updateSite,
+} from "../application/site-service";
 import type { WorkerRateUseCases } from "../application/worker-rate-service";
 import { handle } from "./errors";
 import * as shape from "./responses";
@@ -22,7 +30,7 @@ export interface OperationalRoutes {
 
 type Role = "ceo" | "pm" | "worker";
 
-function routerFor(deps: ModuleDeps) {
+export function routerFor(deps: ModuleDeps) {
   const allow =
     (...roles: readonly Role[]): RequestHandler =>
     (req, _res, next) => {
@@ -36,7 +44,7 @@ function routerFor(deps: ModuleDeps) {
 }
 
 /** A route that takes nothing refuses anything sent. */
-function noBody(req: Request): void {
+export function noBody(req: Request): void {
   const body: unknown = req.body;
   if (body !== undefined && !z.strictObject({}).safeParse(body).success) {
     throw new ValidationError(undefined, { body: ["This request takes no details."] });
@@ -44,7 +52,7 @@ function noBody(req: Request): void {
 }
 
 /** Only a list takes a query: elsewhere a key is unknown, so `400`. It runs after the role check. */
-const noQuery: RequestHandler = (req, _res, next) => {
+export const noQuery: RequestHandler = (req, _res, next) => {
   const known = z.strictObject({}).safeParse(req.query).success;
   next(known ? undefined : new ValidationError(undefined, { query: ["This request takes no query."] }));
 };
@@ -154,6 +162,15 @@ export function createSiteRouter(deps: ModuleDeps, { shared }: OperationalRoutes
     handle(async (req, res) =>
       shape.sendOne(res, shape.site, await changeSitePm(shared, context(req), req.params.siteId, req.body)),
     ),
+  );
+  router.post(
+    "/:siteId/archive",
+    ceoOnly,
+    noQuery,
+    handle(async (req, res) => {
+      noBody(req);
+      shape.sendOne(res, shape.site, await archiveSite(shared, context(req), req.params.siteId));
+    }),
   );
   router.get(
     "/:siteId/previous-addresses",

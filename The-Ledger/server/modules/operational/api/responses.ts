@@ -73,6 +73,81 @@ export const workerFor = (role: string) => (role === "ceo" ? workerOfCeo : worke
 export const profileRef = z.strictObject({ userId: text, displayName: text, profileLabel: maybe });
 export const workerSelf = z.strictObject({ profileLabel: maybe });
 
+const day = text;
+const overdue = z.boolean();
+
+export const job = z.strictObject({
+  jobId: text,
+  title: text,
+  description: maybe,
+  status: text,
+  scheduledDate: day,
+  scheduledEndDate: day.nullable(),
+  clientId: text,
+  clientName: text,
+  siteId: text,
+  siteName: text,
+  siteAddress: address,
+  assignedPm: personRef,
+  completedAt: time.nullable(),
+  closedAt: time.nullable(),
+  closedBy: personRef.nullable(),
+  closureNotes: maybe,
+  cancelledAt: time.nullable(),
+  cancellationReason: maybe,
+  createdAt: time,
+  updatedAt: time,
+});
+
+export const clash = z.strictObject({
+  workerId: text,
+  jobId: text,
+  title: text,
+  siteName: text,
+  scheduledDate: day,
+  scheduledEndDate: day.nullable(),
+  assignedPm: personRef,
+});
+
+export const scheduleEntry = z.strictObject({
+  jobId: text,
+  title: text,
+  status: text,
+  scheduledDate: day,
+  scheduledEndDate: day.nullable(),
+  overdue,
+  siteId: text,
+  siteName: text,
+  siteAddress: address,
+  assignedPm: personRef,
+  crew: z.array(personRef),
+  conflicts: z.array(clash),
+});
+
+const assignmentOfPm = z.strictObject({
+  assignmentId: text,
+  jobId: text,
+  worker: personRef,
+  assignedAt: time,
+  removedAt: time.nullable(),
+});
+const assignmentOfCeo = assignmentOfPm.extend({ overrideRate: maybe, rateCurrency: maybe });
+
+/** By the caller's role: anyone but a CEO gets the shape with no rate. */
+export const assignmentFor = (role: string) => (role === "ceo" ? assignmentOfCeo : assignmentOfPm);
+
+export const workerJob = z.strictObject({
+  jobId: text,
+  title: text,
+  status: text,
+  scheduledDate: day,
+  scheduledEndDate: day.nullable(),
+  overdue,
+  siteAddress: address,
+  accessNotes: maybe,
+  siteContacts: z.array(z.strictObject({ kind: text, name: text, role: maybe, phone: maybe, email: maybe })),
+});
+
 /**
  * A body that does not fit its schema is a fault of ours: a plain error, so a `500`. A `ZodError`
  * would be answered as the caller's mistake, naming the keys.
