@@ -36,6 +36,11 @@ class Reach {
     readonly assignments: "all" | "own" | "none",
     /** Requests of both kinds: the company's, those the actor made, or none. */
     readonly requests: "all" | "own" | "none",
+    /**
+     * Shifts and held records: the company's, the actor's own on every job, finished or left included
+     * (§4.6), or none.
+     */
+    readonly shifts: "all" | "own" | "none",
   ) {
     Object.freeze(this);
   }
@@ -50,12 +55,12 @@ export function scopeOf(actor: {
   readonly companyId: string;
 }): Scope {
   const { role, userId, companyId } = actor;
-  if (role === "ceo") return new Reach(companyId, userId, role, "all", "all", "all", "all", "all");
-  if (role === "pm") return new Reach(companyId, userId, role, "all", "all", "all", "all", "own");
+  if (role === "ceo") return new Reach(companyId, userId, role, "all", "all", "all", "all", "all", "all");
+  if (role === "pm") return new Reach(companyId, userId, role, "all", "all", "all", "all", "own", "all");
   // A worker reaches no site row: the address comes with their jobs, and the access notes and contacts
   // have a read of their own (`SITE_DETAIL_STATUSES`).
-  if (role === "worker") return new Reach(companyId, userId, role, "none", "own", "held", "own", "none");
-  return new Reach(companyId, userId, null, "none", "none", "none", "none", "none");
+  if (role === "worker") return new Reach(companyId, userId, role, "none", "own", "held", "own", "none", "own");
+  return new Reach(companyId, userId, null, "none", "none", "none", "none", "none", "none");
 }
 
 /**
@@ -63,7 +68,7 @@ export function scopeOf(actor: {
  * may see the answer. It names no person and gives no right to change anything.
  */
 export function scopeForPublicFunction(companyId: string): Scope {
-  return new Reach(companyId, null, null, "all", "all", "all", "all", "none");
+  return new Reach(companyId, null, null, "all", "all", "all", "all", "none", "all");
 }
 
 /**
