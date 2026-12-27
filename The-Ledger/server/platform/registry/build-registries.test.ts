@@ -8,7 +8,7 @@ import { tenantStatusPort, userAuthorityPort } from "./platform-ports";
 import { bind, definePort, type PortToken, type Ports } from "./ports";
 import { RegistryError } from "./registry-error";
 import type { ModuleRegistration } from "./types";
-import { stubStatusPort, stubTenantModule } from "../testing/stub-tenant-module";
+import { stubStatusPort, stubTenantModule, stubUserAuthority } from "../testing/stub-tenant-module";
 
 // PS-15, PS-16 and the namespace rules of section 4.8 (G0-41), without a database: no
 // connection is ever made while registries are built.
@@ -27,13 +27,19 @@ const statusOnly: ModuleRegistration = {
   providesPorts: [bind(tenantStatusPort, () => stubStatusPort())],
 };
 
-/**
- * The api and worker need platform.tenantStatus bound: added unless the test binds it itself. That
- * port alone, so that what these tests say about platform.userAuthority is about their own modules.
- */
+const authorityOnly: ModuleRegistration = {
+  name: "identity_stub",
+  providesPorts: [bind(userAuthorityPort, () => stubUserAuthority)],
+};
+
+/** The api and worker need both platform ports bound: each is added unless the test binds it itself. */
 function wired(modules: readonly ModuleRegistration[]): ModuleRegistration[] {
-  const bound = modules.some((m) => m.providesPorts?.some((p) => p.token.name === tenantStatusPort.name));
-  return bound ? [...modules] : [...modules, statusOnly];
+  const bound = (name: string) => modules.some((m) => m.providesPorts?.some((p) => p.token.name === name));
+  return [
+    ...modules,
+    ...(bound(tenantStatusPort.name) ? [] : [statusOnly]),
+    ...(bound(userAuthorityPort.name) ? [] : [authorityOnly]),
+  ];
 }
 
 function build(given: readonly ModuleRegistration[], process: ProcessKind = "api", extra: Partial<BuildRegistriesOptions> = {}) {
@@ -623,27 +629,18 @@ describe("optional ports", () => {
   });
 });
 
-describe("platform.userAuthority is optional", () => {
-  const authority = {
-    check: async () => null,
-    lockAndConfirm: async () => undefined,
-  };
-  const identity: ModuleRegistration = { name: "identity", providesPorts: [bind(userAuthorityPort, () => authority)] };
+describe("platform.userAuthority is required", () => {
+  const given = (modules: ModuleRegistration[], process: ProcessKind) =>
+    buildRegistries({ modules, process, pool, logger, nodeEnv: "test" });
 
-  it.each(["api", "worker"] as const)("%s: starts without a provider and with one that nothing requires", (process) => {
-    expect(build([], process).platformPorts.userAuthority()).toBeUndefined();
-    const port = build([identity], process).platformPorts.userAuthority();
-    expect(Object.keys(port!).sort()).toEqual(["check", "lockAndConfirm"]);
+  it.each(["api", "worker"] as const)("%s: no provider stops start-up, and one is resolved", (process) => {
+    expectRegistryError(() => given([statusOnly], process), '"platform.userAuthority"', '"platform"', "no module provides it");
+    const port = given([statusOnly, authorityOnly], process).platformPorts.userAuthority();
+    expect(Object.keys(port).sort()).toEqual(["check", "lockAndConfirm"]);
   });
 
-  it("the exception names that one token: another unrequired port is still refused", () => {
-    expectRegistryError(() => build([identity, pingProvider()]), '"alpha.ping", which no module requires');
-  });
-
-  it("a module that requires it needs a provider", () => {
-    const requiring = alpha({ requiresPorts: [userAuthorityPort] });
-    expectRegistryError(() => build([requiring]), '"platform.userAuthority"', "no module provides it");
-    expect(() => build([requiring, identity])).not.toThrow();
+  it.each(["api", "worker"] as const)("%s: with both platform ports missing, the status port is the one named", (process) => {
+    expectRegistryError(() => given([], process), '"platform.tenantStatus"', "no module provides it");
   });
 
   it("a different token under its name is refused", () => {
@@ -651,8 +648,9 @@ describe("platform.userAuthority is optional", () => {
     expectRegistryError(() => build([alpha({ providesPorts: [bind(imposter, () => ({}))] })]), "more than one token");
   });
 
-  it("a script runtime wires none", () => {
-    expectRegistryError(() => build([identity], "script").platformPorts.userAuthority(), "script runtime");
+  it("a script runtime needs no provider and wires none", () => {
+    expect(() => given([], "script")).not.toThrow();
+    expectRegistryError(() => given([authorityOnly], "script").platformPorts.userAuthority(), "script runtime");
   });
 });
 

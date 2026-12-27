@@ -211,8 +211,8 @@ describe("server/index.ts", { timeout: SPAWN_TEST_TIMEOUT_MS }, () => {
     const config = loadApiConfig(env, { appDir: os.tmpdir() });
     if (config.mode !== "full") throw new Error("expected full mode");
     const { platform } = await importAuthKeys(config);
-    const answerFor = async (companyId: string) => {
-      const token = await signPlatformToken({ sub: randomUUID(), company_id: companyId, role: "ceo", email: "ceo@example.test", sid: randomUUID() }, platform);
+    const answerFor = async (companyId: string, user = { sub: randomUUID(), sid: randomUUID() }) => {
+      const token = await signPlatformToken({ ...user, company_id: companyId, role: "ceo", email: "ceo@example.test" }, platform);
       const res = await fetch(`http://127.0.0.1:${port}/api/v1/nothing-here`, { headers: { authorization: `Bearer ${token}` } });
       return [res.status, ((await res.json()) as { error: { code: string } }).error.code];
     };
@@ -223,9 +223,28 @@ describe("server/index.ts", { timeout: SPAWN_TEST_TIMEOUT_MS }, () => {
       );
       return id;
     };
-    // an active company passes the status check and reaches the user authority check, which finds
-    // no such user; the others are stopped by the status check
-    expect(await answerFor(await company("active"))).toEqual([401, "UNAUTHENTICATED"]);
+    /** An active CEO with a live session, so that the registered identity module lets the request pass. */
+    const signedIn = async (companyId: string) => {
+      const user = { sub: randomUUID(), sid: randomUUID() };
+      await pools.owner.withClient(async (c) => {
+        await c.query(
+          "INSERT INTO identity.users (user_id, company_id, display_name, status, activated_at) VALUES ($1, $2, 'Entry point CEO', 'active', now())",
+          [user.sub, companyId],
+        );
+        await c.query("INSERT INTO identity.user_roles (company_id, user_id, role) VALUES ($1, $2, 'ceo')", [companyId, user.sub]);
+        await c.query(
+          `INSERT INTO identity.sessions (session_id, company_id, user_id, tenant_lifecycle_version, absolute_expires_at)
+           SELECT $1, company_id, $2, lifecycle_version, now() + interval '1 hour' FROM tenant.companies WHERE company_id = $3`,
+          [user.sid, user.sub, companyId],
+        );
+      });
+      return user;
+    };
+    // an active company passes the status check, and its signed-in user the authority check, so the
+    // request reaches the routes; a user that does not exist, and the other companies, do not
+    const active = await company("active");
+    expect(await answerFor(active, await signedIn(active))).toEqual([404, "NOT_FOUND"]);
+    expect(await answerFor(active)).toEqual([401, "UNAUTHENTICATED"]);
     expect(await answerFor(await company("suspended"))).toEqual([403, "TENANT_SUSPENDED"]);
     expect(await answerFor(randomUUID())).toEqual([401, "UNAUTHENTICATED"]);
 

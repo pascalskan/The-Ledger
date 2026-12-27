@@ -56,7 +56,7 @@ const ok = (role: PlatformRole = "pm", version = 3): UserAuthority => ({
 
 interface Options {
   /** Absent: no module provides the port. */
-  check?: UserAuthorityPort["check"] | null;
+  check?: UserAuthorityPort["check"];
   tenant?: { status: TenantStatus; lifecycleVersion: unknown };
 }
 
@@ -65,7 +65,7 @@ async function api(options: Options = {}) {
   const seen = { checks: [] as { company: string; userId: string; sessionId: string }[], handlers: 0 };
   const state = {
     tenant: options.tenant ?? { status: "active" as const, lifecycleVersion: 3 },
-    check: options.check === undefined ? async () => ok() : options.check,
+    check: options.check ?? (async () => ok()),
   };
   const router = () =>
     Router().get("/x", (req, res) => void (seen.handlers++, res.json({ context: deps!.contextOf(req), sid: deps!.sessionIdOf(req) })));
@@ -108,14 +108,14 @@ async function api(options: Options = {}) {
       bind(userAuthorityPort, () => ({
         check: (uow: UnitOfWork, userId: string, sessionId: string) => {
           seen.checks.push({ company: uow.context.companyId, userId, sessionId });
-          return state.check!(uow, userId, sessionId);
+          return state.check(uow, userId, sessionId);
         },
         lockAndConfirm: async () => undefined,
       })),
     ],
   };
   const started = await startApi({
-    modules: options.check === null ? [probe, tenant] : [probe, tenant, identity],
+    modules: [probe, tenant, identity],
     env: {
       NODE_ENV: "test",
       LEDGER_APP_DATABASE_URL: appUrl(),
@@ -260,10 +260,6 @@ describe("fails closed with a 500", () => {
     expect(log).not.toContain(built.subject.sid);
     return built;
   }
-
-  it("when no module provides the port", async () => {
-    await refused500({ check: null });
-  });
 
   it.each<[string, UserAuthorityPort["check"]]>([
     ["throws", async () => Promise.reject(new Error("down"))],
