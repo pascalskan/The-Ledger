@@ -246,3 +246,50 @@ export async function authenticatorRow(h: Harness, userId: string) {
   );
   return found.rows[0];
 }
+
+/** The e-mailed code records of 4.15, so many seconds ago each. Only the given ones are written. */
+export async function setEmailRecords(
+  h: Harness,
+  userId: string,
+  records: { sends?: number[]; failures?: number[]; refunds?: number[]; lastSend?: number },
+): Promise<void> {
+  const list = (column: string, ago: number[]) =>
+    h.ownerQuery(`UPDATE identity.credentials SET ${column} = ARRAY(SELECT now() - make_interval(secs => s) FROM unnest($2::int[]) AS s) WHERE user_id = $1`, [userId, ago]);
+  if (records.sends !== undefined) await list('email_code_sends', records.sends);
+  if (records.failures !== undefined) await list('email_code_failures', records.failures);
+  if (records.refunds !== undefined) await list('email_code_refunds', records.refunds);
+  if (records.lastSend !== undefined) {
+    await h.ownerQuery('UPDATE identity.credentials SET email_code_last_send_at = now() - make_interval(secs => $2) WHERE user_id = $1', [userId, records.lastSend]);
+  }
+}
+
+export async function emailRecords(h: Harness, userId: string) {
+  const found = await h.ownerQuery<{ sends: number; failures: number; refunds: number; sent_lately: boolean }>(
+    `SELECT cardinality(email_code_sends) AS sends, cardinality(email_code_failures) AS failures, cardinality(email_code_refunds) AS refunds,
+            coalesce(email_code_last_send_at > now() - interval '60 seconds', false) AS sent_lately
+       FROM identity.credentials WHERE user_id = $1`,
+    [userId],
+  );
+  return found.rows[0]!;
+}
+
+export async function challengesOf(h: Harness, userId: string) {
+  return (await h.ownerQuery<{ challenge_id: string; ended: boolean }>(
+    'SELECT challenge_id, ended_at IS NOT NULL AS ended FROM identity.sign_in_challenges WHERE user_id = $1 ORDER BY created_at, challenge_id',
+    [userId],
+  )).rows;
+}
+
+/** A second challenge for `user` holding the sealed code of `source`: the sealed columns cannot be updated. */
+export async function copyChallengeBox(h: Harness, sourceId: string, user: SeededUser): Promise<string> {
+  const { token, hash } = secretToken(user.companyId);
+  const made = await h.ownerQuery(
+    `INSERT INTO identity.sign_in_challenges
+       (company_id, user_id, token_hash, method, password_set_at, password_checked_at, code_box, code_nonce, code_key_id, expires_at)
+     SELECT c.company_id, c.user_id, $2, 'email', c.password_set_at, now(), s.code_box, s.code_nonce, s.code_key_id, now() + interval '5 minutes'
+       FROM identity.sign_in_challenges s, identity.credentials c WHERE s.challenge_id = $1 AND c.user_id = $3`,
+    [sourceId, hash, user.userId],
+  );
+  expect(made.rowCount).toBe(1);
+  return token;
+}
