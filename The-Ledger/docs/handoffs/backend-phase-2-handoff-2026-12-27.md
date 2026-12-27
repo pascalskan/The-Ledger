@@ -69,8 +69,8 @@ Every job had at least three independent review rounds. Afterwards five reviewer
 | 20 sign-ins at once on the built API (G2-34) | Laptop 4.2 s, Replit 3.6 s, all answered; the slowest other request 55 and 51 ms (limit 250). One sign-in 0.55 and 0.39 s. Memory at most 133 MiB |
 | Hidden typing in Replit's Shell (G2-110) | Name and address not shown, not in `history`; `create-first-ceo` refused with exit 3. `provision` was refused with exit 3 because the test database already held companies, before the plan was looked at |
 | `idle_in_transaction_session_timeout` as `ledger_worker` | 0 on the laptop, 1 hour on Replit; both allowed (§5.6) |
-| Frontend unchanged (Playwright, frontend-only mode) | @@PW@@ |
-| Replit gate | @@REP@@ |
+| Frontend unchanged (Playwright, frontend-only mode) | All 979 passed at least once on aaa66b7; there was no run without a failure. Full run: 971 passed, 8 timed out while the laptop had about 500 MB of memory free. Second run of those eight files: 127 of 133 passed. The six that failed there were then run three times each, one at a time, on this code and on the end of Phase 1: all passed on both, at the same speed |
+| Replit gate | All passed on b29fcc5 (The-Ledger-main, Node 22, PostgreSQL 16, `ledger_test`): check, build, bundle scan, unit 1473, database 1353, gate 1996. The development database `heliumdb` is still empty. Role passwords cleared, temporary checkout removed |
 
 # 7. DOCTRINE COMPLIANCE
 
@@ -109,6 +109,7 @@ Every job had at least three independent review rounds. Afterwards five reviewer
 - Phases 3, 4, 4a and 5 and Track F each test that finished work does not come back as current work after a return (D-23).
 - One review round is owed on the D-18 to D-21 changes of each later draft before that phase is approved.
 - Phase 9: end of archive and erase, limits by network address, Row Level Security, two grants wider than the code uses, graceful shutdown.
+- Track F: `tests/doctrine/audit-log.spec.ts` waits a fixed 1.2 s after sign-in and then looks once for the Admin menu, so it fails on a slow machine. It should wait for the menu.
 - Track F: the sign-in screens. A QR code needs a library (the owner's approval) or our own drawing code; the key can be typed by hand.
 
 # 9. RECOMMENDED NEXT STEPS
