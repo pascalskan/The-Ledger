@@ -5,7 +5,7 @@ import { routeTemplate } from "../http/route-template";
 import { exposedClientStatus, isErrorObject } from "../logging/error-serializer";
 import { AppError, UnauthenticatedError } from "./app-error";
 import { sendErrorEnvelope } from "./error-envelope";
-import { TenantStatusLookupError } from "./platform-errors";
+import { ClientGoneError, ServiceBusyError, TenantStatusLookupError } from "./platform-errors";
 
 // PS-07, Phase 0 spec §6.3. The error handler knows only AppError, ZodError, the
 // body parser's errors, other http-errors-style client errors, and "anything
@@ -129,6 +129,9 @@ function describe(error: unknown): Described {
  */
 export function createErrorHandler(logger: Logger): ErrorRequestHandler {
   return (error, req, res, _next) => {
+    // Nobody is there to answer, and nothing went wrong (Phase 0 §4.11.3(g)).
+    if (error instanceof ClientGoneError) return;
+
     const described = describe(error);
     const route = routeTemplate(req);
 
@@ -150,6 +153,7 @@ export function createErrorHandler(logger: Logger): ErrorRequestHandler {
       const invalid = error instanceof UnauthenticatedError && error.invalidToken;
       res.setHeader("WWW-Authenticate", invalid ? 'Bearer error="invalid_token"' : "Bearer");
     }
+    if (error instanceof ServiceBusyError) res.setHeader("Retry-After", String(error.retryAfterSeconds));
     sendErrorEnvelope(res, described.status, described.code, described.message, described.details);
   };
 }

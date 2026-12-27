@@ -14,10 +14,11 @@ import { createRuntimePool, type DbPool } from "../db/client";
 import { installDefaultRunner } from "../db/default-runner";
 import type { UnitOfWorkRunner } from "../db/unit-of-work";
 import { ConfigError } from "../errors/config-error";
+import { noProviderEmailTransport, type EmailTransport } from "../email/transport";
 import { createApiApp } from "../http/app";
 import { createLogger } from "../logging/logger";
 import { installCrashHandlers, type RegisterCrashHandlers } from "./crash-handlers";
-import { buildRegistries, type Registries } from "../registry/build-registries";
+import { buildRegistries, type BuildRegistriesOptions, type Registries } from "../registry/build-registries";
 import { RegistryError } from "../registry/registry-error";
 import type { ModuleRegistration } from "../registry/types";
 
@@ -37,6 +38,10 @@ import type { ModuleRegistration } from "../registry/types";
 
 export interface StartApiOptions {
   readonly modules: readonly ModuleRegistration[];
+  /** Default: no provider, so `deps.email.isConfigured()` is false. Tests inject their own. */
+  readonly emailTransport?: EmailTransport;
+  /** Tests only. */
+  readonly passwordThreadOptions?: BuildRegistriesOptions["passwordThreadOptions"];
   /** Default: the real process environment (read inside config/). */
   readonly env?: Env;
   readonly loadOptions?: LoadOptions;
@@ -110,7 +115,15 @@ export async function startApi(options: StartApiOptions): Promise<RunningApi | u
         logger,
         nodeEnv: config.nodeEnv,
         defaultLockTimeoutMs: config.apiLockTimeoutMs,
+        tokenKeys: auth.platform,
+        twoFactorKeys: config.twoFactorKeys,
+        ...(config.passwordThreads === undefined ? {} : { passwordThreads: config.passwordThreads }),
+        ...(options.passwordThreadOptions === undefined ? {} : { passwordThreadOptions: options.passwordThreadOptions }),
+        appOrigin: config.appOrigin,
+        emailTransport: options.emailTransport ?? noProviderEmailTransport,
       });
+      // Before the API listens. No working thread stops it (Phase 0 §4.11.3(g)).
+      await registries.startPasswords();
       // The process's single runner install, carrying the registry's catalogues.
       (options.installRunner ?? installDefaultRunner)(registries.runner);
     }

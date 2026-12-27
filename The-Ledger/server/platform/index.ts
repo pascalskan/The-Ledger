@@ -56,7 +56,7 @@ export {
 } from "./errors/app-error";
 
 // --- pagination (PA-01) -----------------------------------------------------
-export { buildPage, decodeCursor, encodeCursor, parsePageQuery } from "./http/pagination";
+export { buildPage, decodeCursor, encodeCursor, MAX_LIMIT, parsePageQuery } from "./http/pagination";
 export type { CursorKey, Page, PageQuery } from "./http/pagination";
 
 // --- events and subscribers (4.5) -------------------------------------------
@@ -96,3 +96,10 @@ export type {
 
 // --- logging ----------------------------------------------------------------
 export type { Logger } from "pino";
+
+// Phase 2: the 503 a module answers where the specification gives it one (UC2-06).
+export { ServiceBusyError } from "./errors/platform-errors";
+export type { Passwords, PasswordTurn } from "./registry/capabilities";
+
+// PA2-04: the refresh cookie (Phase 0 §4.11.4).
+export { clearRefreshCookie, readRefreshCookie, setRefreshCookie } from "./http/refresh-cookie";

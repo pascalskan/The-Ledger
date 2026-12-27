@@ -456,7 +456,8 @@ describe("stale-lock recovery (PS-20, G0-44)", () => {
   it("counts as a failed attempt, keeps delivered_subscribers, and the next delivery calls only the subscriber not yet done", async () => {
     const eventId = await commitEvent();
     await setRow(eventId, "status = 'processing', locked_at = now() - interval '10 minutes', locked_by = 'ghost', delivered_subscribers = '{alpha.first}'");
-    const worker = makeWorker();
+    // A long backoff: recovery and claim share a cycle, and a slow host can outlast the 20 ms of FAST_OUTBOX.
+    const worker = makeWorker({ settings: { baseBackoffMs: 60_000 } });
     await worker.runOnce();
     let row = await rowOf(eventId);
     expect(row).toMatchObject({ status: "failed", retry_count: 1, locked_by: null, delivered_subscribers: ["alpha.first"] });
@@ -472,7 +473,7 @@ describe("stale-lock recovery (PS-20, G0-44)", () => {
 
   it("the fifth recovery dead-letters the event with one ERROR line", async () => {
     const eventId = await commitEvent();
-    const worker = makeWorker();
+    const worker = makeWorker({ settings: { baseBackoffMs: 60_000 } }); // as above
     for (let n = 1; n <= 5; n++) {
       await setRow(eventId, "status = 'processing', locked_at = now() - interval '10 minutes', locked_by = 'ghost'");
       await worker.runOnce();

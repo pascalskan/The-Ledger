@@ -30,6 +30,8 @@ function config(keys = pem(), secret = randomBytes(48).toString("base64")): Full
       JWT_PRIVATE_KEY: keys.privateKey,
       JWT_PUBLIC_KEY: keys.publicKey,
       PORTAL_JWT_SECRET: secret,
+      APP_ORIGIN: "http://localhost:5000",
+      TWO_FACTOR_KEYS: `test:${Buffer.alloc(32, 9).toString("base64")}`,
     },
     { appDir: process.cwd() + "/does-not-exist" },
   );
@@ -280,6 +282,19 @@ describe("portal token verification and token types (G0-33)", () => {
     ]) {
       expect(await rejection(verifyPortalToken(bad, auth.portal))).toBeInstanceOf(TokenInvalidError);
     }
+  });
+
+  it("a portal token carrying sid loses it: only platform tokens name a session", async () => {
+    await authPromise;
+    const token = await new SignJWT({ company_id: company, client_id: client, role: "client", sid: randomUUID() })
+      .setProtectedHeader({ alg: "HS256" })
+      .setIssuer("the-ledger")
+      .setAudience("ledger-portal")
+      .setSubject(portalClaims.sub)
+      .setIssuedAt()
+      .setExpirationTime("600s")
+      .sign(auth.portal);
+    expect(await verifyPortalToken(token, auth.portal)).not.toHaveProperty("sid");
   });
 
   it("a portal token signed with a different secret", async () => {

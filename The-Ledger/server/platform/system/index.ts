@@ -16,7 +16,9 @@ export { toCompanyId };
 
 // PA-03: the script configuration loader lives in config/ (rule 13); scripts reach it through here.
 export { loadScriptConfig, type ScriptConfig } from "../config/env";
-export { forgetScriptDatabaseUrl, loadCliEnvironment } from "../config/cli-environment";
+export { forgetScriptDatabaseUrl, loadCliEnvironment, processStdin } from "../config/cli-environment";
+// PA2-09: the hidden prompt both scripts use.
+export { readHidden, type HiddenPromptStreams } from "./hidden-prompt";
 // The wrapper installs these first, with an exit that returns 4 for anything uncaught.
 export { installCrashHandlers, type RegisterCrashHandlers } from "../process/crash-handlers";
 export { createScriptLogger } from "./script-logger";

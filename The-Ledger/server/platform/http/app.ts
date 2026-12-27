@@ -4,6 +4,7 @@ import { createPlatformAuth, createPortalAuth } from "../auth/tenant-context";
 import type { AuthKeys } from "../auth/keys";
 import { API_BACKEND_VARIABLES, type ApiConfig } from "../config/env";
 import type { DbPool } from "../db/client";
+import { noProviderEmailTransport, type EmailTransport } from "../email/transport";
 import { sendErrorEnvelope } from "../errors/error-envelope";
 import { createErrorHandler } from "../errors/error-handler";
 import { buildRegistries, type Registries } from "../registry/build-registries";
@@ -31,6 +32,8 @@ export interface CreateApiAppOptions {
    */
   readonly modules?: readonly ModuleRegistration[];
   readonly registries?: Registries;
+  /** Used only when the registries are built here. Default: no provider. */
+  readonly emailTransport?: EmailTransport;
 }
 
 // JSON only, 1 MB (BACKEND_API_ARCHITECTURE.md, API Security Standards). Mounted on
@@ -59,7 +62,7 @@ const NOT_CONFIGURED: RequestHandler = (_req, res) => {
  * so that gate tests can build the same app. It opens no socket and, in
  * frontend-only mode, no database connection.
  */
-export function createApiApp({ config, logger, db, auth, modules, registries }: CreateApiAppOptions): Express {
+export function createApiApp({ config, logger, db, auth, modules, registries, emailTransport }: CreateApiAppOptions): Express {
   const app = express();
   app.disable("x-powered-by"); // for the whole app, frontend included
   // trust proxy stays false: Phase 0 reads no client address or protocol (RP-07).
@@ -93,6 +96,11 @@ export function createApiApp({ config, logger, db, auth, modules, registries }: 
       logger,
       nodeEnv: config.nodeEnv,
       defaultLockTimeoutMs: config.apiLockTimeoutMs,
+      tokenKeys: auth.platform,
+      twoFactorKeys: config.twoFactorKeys,
+      ...(config.passwordThreads === undefined ? {} : { passwordThreads: config.passwordThreads }),
+      appOrigin: config.appOrigin,
+      emailTransport: emailTransport ?? noProviderEmailTransport,
     });
 
   // PA-02: one status cache per API process, shared by both surfaces.

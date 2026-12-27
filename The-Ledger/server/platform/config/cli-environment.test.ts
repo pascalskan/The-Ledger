@@ -46,7 +46,7 @@ describe("loadCliEnvironment (G1-75)", () => {
 
   it("the allowlist is the one the spec names", () => {
     expect([...CLI_ENVIRONMENT_ALLOWLIST]).toEqual([
-      "LEDGER_APP_DATABASE_URL", "NODE_ENV", "LOG_LEVEL", "PATH", "HOME", "USERPROFILE", "TZ", "TMPDIR", "TEMP", "TMP",
+      "LEDGER_APP_DATABASE_URL", "LEDGER_TEST_SECOND_COMPANY", "NODE_ENV", "LOG_LEVEL", "PATH", "HOME", "USERPROFILE", "TZ", "TMPDIR", "TEMP", "TMP",
       "SystemRoot", "LANG", "LC_ALL", "NODE_EXTRA_CA_CERTS",
     ]);
   });
