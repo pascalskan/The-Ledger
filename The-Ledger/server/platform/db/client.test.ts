@@ -86,13 +86,14 @@ describe("the check statement failing (no database needed)", () => {
   /** A pool whose only client fails the check statement with the given SQLSTATE. */
   function poolWhoseCheckFails(code: string) {
     const release = vi.fn();
-    const client = {
-      query: vi.fn().mockRejectedValue(Object.assign(new Error("denied"), { code })),
+    // `query` is on the prototype, as pg's is: the pool wraps what a new client inherits.
+    const query = vi.fn().mockRejectedValue(Object.assign(new Error("denied"), { code }));
+    const client = Object.assign(Object.create({ query }), {
       // withClient listens for 'error' while a client is checked out
       on: vi.fn(),
       off: vi.fn(),
       release,
-    };
+    });
     vi.spyOn(pg, "Pool").mockImplementation(function () {
       return { connect: async () => client, on: () => undefined, end: async () => undefined };
     } as unknown as typeof pg.Pool);

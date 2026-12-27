@@ -298,21 +298,24 @@ describe("the password_queue_full line", () => {
     expect(written()).toEqual([expect.objectContaining({ suppressed: 0 })]); // once, for forty waits that ended
   });
 
-  it("is written at most once a minute, with the number held back since", async () => {
-    const { refuse, written, clients } = await full();
-    for (let i = 0; i < 3; i++) await refuse();
-    expect(written()).toHaveLength(1);
-    for (const client of clients.slice(1)) client.drop(); // the waiters leave, so no wait ends
-    await vi.advanceTimersByTimeAsync(60_000);
-    // the first turn has passed its ceiling by now: fill the queue again
-    const again = Array.from({ length: 41 }, () => refuse());
-    await vi.advanceTimersByTimeAsync(0);
-    await refuse();
-    expect(written()).toEqual([
-      expect.objectContaining({ suppressed: 0 }),
-      expect.objectContaining({ suppressed: 2 }),
-    ]);
-    void again;
+  it("is written at most once a minute: nothing at 59 s, again at 61 s with the number held back", async () => {
+    const { refuse, written } = await full();
+    let at = 5_000;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => at);
+    try {
+      await refuse();
+      at += 59_000;
+      await refuse();
+      expect(written()).toEqual([expect.objectContaining({ suppressed: 0 })]);
+      at += 2_000;
+      await refuse();
+      expect(written()).toEqual([
+        expect.objectContaining({ suppressed: 0 }),
+        expect.objectContaining({ suppressed: 1 }),
+      ]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("is not written for a client that leaves the queue (G2-227)", async () => {
