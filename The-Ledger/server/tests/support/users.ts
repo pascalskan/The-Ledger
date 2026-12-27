@@ -125,11 +125,26 @@ export interface SignedIn {
   readonly accessToken: string;
 }
 
+/** Past times are inserted, not updated (9.1). All in seconds from the database's now. */
+export interface SessionOptions {
+  /** How long ago the session and its token were made. Default 0. */
+  readonly ageSeconds?: number;
+  /** Default: 30 days less the age. */
+  readonly sessionExpiresInSeconds?: number;
+  /** Default: 7 days. */
+  readonly tokenExpiresInSeconds?: number;
+  /** Default: the company's. */
+  readonly lifecycleVersion?: number;
+  readonly mayReplaceAuthenticator?: boolean;
+}
+
 /**
  * A live session with its first refresh token, and an access token whose `sid` names it (9.1: a row about sessions
  * inserts one; no route gives a session from a password alone). The company's lifecycle version is copied.
  */
-export async function signInAs(h: Harness, user: SeededUser): Promise<SignedIn> {
+export async function signInAs(h: Harness, user: SeededUser, options: SessionOptions = {}): Promise<SignedIn> {
+  const age = options.ageSeconds ?? 0;
+  const sessionLeft = options.sessionExpiresInSeconds ?? 30 * 86_400 - age;
   const sessionId = randomUUID();
   const random = randomBytes(32);
   const refreshToken = `${user.companyId}.${random.toString('base64url')}`;
@@ -138,14 +153,16 @@ export async function signInAs(h: Harness, user: SeededUser): Promise<SignedIn> 
     await client.query('BEGIN');
     try {
       const session = await client.query(
-        `INSERT INTO identity.sessions (session_id, company_id, user_id, tenant_lifecycle_version, absolute_expires_at)
-         SELECT $1, c.company_id, $3, c.lifecycle_version, now() + interval '30 days' FROM tenant.companies c WHERE c.company_id = $2`,
-        [sessionId, user.companyId, user.userId],
+        `INSERT INTO identity.sessions (session_id, company_id, user_id, tenant_lifecycle_version, created_at, absolute_expires_at, may_replace_authenticator)
+         SELECT $1::uuid, c.company_id, $3::uuid, coalesce($4::int, c.lifecycle_version), now() - make_interval(secs => $5),
+                now() + make_interval(secs => $6), $7::boolean FROM tenant.companies c WHERE c.company_id = $2::uuid`,
+        [sessionId, user.companyId, user.userId, options.lifecycleVersion ?? null, age, sessionLeft, options.mayReplaceAuthenticator ?? false],
       );
       if (session.rowCount !== 1) throw new Error(`gate: signInAs found no company ${user.companyId}`);
       await client.query(
-        `INSERT INTO identity.refresh_tokens (company_id, session_id, token_hash, expires_at) VALUES ($1, $2, $3, now() + interval '7 days')`,
-        [user.companyId, sessionId, createHash('sha256').update(random).digest()],
+        `INSERT INTO identity.refresh_tokens (company_id, session_id, token_hash, issued_at, expires_at)
+         VALUES ($1, $2, $3, now() - make_interval(secs => $4), now() + make_interval(secs => $5))`,
+        [user.companyId, sessionId, createHash('sha256').update(random).digest(), age, options.tokenExpiresInSeconds ?? 7 * 86_400],
       );
       await client.query('COMMIT');
     } catch (error) {
