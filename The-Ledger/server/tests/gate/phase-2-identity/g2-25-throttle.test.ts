@@ -140,12 +140,13 @@ describe('the throttle and the queue', () => {
   it('G2-32: while the queue is full, health and a signed-in GET answer, and a sign-in is refused and not counted', async () => {
     const pm = await newUser(h, 'pm');
     const session = await signInAs(h, pm);
+    // The line is written at most once a minute, and `full()` already causes a refusal: counted over the whole row.
+    h.logs.clear();
     const { app, latch, requests } = await full();
     try {
       await expect(bounded(start(app.me(session.accessToken)), 1000, 'GET /me')).resolves.toMatchObject({ status: 200 });
       const health = await bounded(start((await import('supertest')).default(app.app).get('/health')), 1000, 'GET /health');
       expect(health.status).toBe(200);
-      h.logs.clear();
       const res = await app.login(pm.email);
       expectError(res, 'SERVICE_BUSY');
       expect(res.headers['retry-after']).toBe('5');
