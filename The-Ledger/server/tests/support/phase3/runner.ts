@@ -10,7 +10,7 @@ import { recordingEmail } from '../phase2/email.ts';
 import { passwordEngine } from '../phase2/password-engine.ts';
 import { apiEnv } from '../test-env.ts';
 import type { SeededUser } from '../users.ts';
-import { loadOperational, type OperationalIndex } from './part-1.ts';
+import { loadOperational, providesArchivedWork, type OperationalIndex } from './part-1.ts';
 
 export interface OperationalRunner {
   readonly index: OperationalIndex;
@@ -23,7 +23,12 @@ export async function operationalRunner(h: Harness, extraModules: readonly Modul
   const index = await loadOperational();
   const built = await h.buildApp({
     env: apiEnv({ TENANT_STATUS_CACHE_MS: '0' }),
-    modules: [createIdentityModule({ requireArchivedWork: false }), tenantModule, index.createOperationalModule(), ...extraModules],
+    modules: [
+      createIdentityModule({ requireArchivedWork: providesArchivedWork(index.createOperationalModule()) }),
+      tenantModule,
+      index.createOperationalModule(),
+      ...extraModules,
+    ],
     emailTransport: recordingEmail().transport,
     passwordEngine: passwordEngine(),
   });

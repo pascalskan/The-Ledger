@@ -162,7 +162,6 @@ describe('G3-63 the same id, another creator or parent', () => {
     });
   });
 
-  it.todo('G3-61, G3-63 (waits for 3.2): jobs and requests');
   it.todo('G3-61, G3-63 (waits for 3.4): milestones and deliverables');
 });
 
@@ -295,7 +294,7 @@ describe('G3-66 each command and what it records', () => {
     }
   });
 
-  it.todo('G3-66 (waits for 3.2, 3.3, 3.4): job, request, shift, late-hours and milestone types, and site_archived');
+  it.todo('G3-66 (waits for 3.3, 3.4): shift, late-hours and milestone types');
 });
 
 describe('G3-67 a failed audit or outbox write', () => {
@@ -370,7 +369,7 @@ describe('G3-68 personal data stays in its columns', () => {
     expect(h.logs.leaks(markers)).toEqual([]);
   });
 
-  it.todo('G3-68 (waits for 3.2, 3.3): titles, reasons, request notes, entry and decision reasons');
+  it.todo('G3-68 (waits for 3.3): entry and decision reasons');
 });
 
 describe("G3-69 another module and Operational's types", () => {
@@ -421,6 +420,6 @@ describe('G3-71 no staff name or address', () => {
 });
 
 describe('G3-67 and G3-69 grow', () => {
-  it.todo('G3-67 (waits for 3.2, 3.3, 3.4): the commands of those parts');
-  it.todo('G3-69 (waits for 3.2, 3.3, 3.4): the types and events of those parts');
+  it.todo('G3-67 (waits for 3.3, 3.4): the commands of those parts');
+  it.todo('G3-69 (waits for 3.3, 3.4): the types and events of those parts');
 });

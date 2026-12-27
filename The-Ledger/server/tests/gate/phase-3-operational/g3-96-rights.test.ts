@@ -84,7 +84,6 @@ describe("G3-97 P2 runs every command against P1's rows", () => {
     });
   });
 
-  it.todo("G3-97 (waits for 3.2): job, assign, dates and reopen against P1's rows");
 });
 
 describe('G3-82 and G3-64 a repeat and the change right', () => {
@@ -104,7 +103,6 @@ describe('G3-82 and G3-64 a repeat and the change right', () => {
     });
   });
 
-  it.todo("G3-82 (waits for 3.2): a job of P2's on a site of that client gives P2 no change right");
 
   it('G3-64: a repeat after the creator lost the right answers the present row; the same create by another PM is 409', async () => {
     const { gate, w } = await fresh();

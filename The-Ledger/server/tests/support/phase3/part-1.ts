@@ -56,15 +56,20 @@ export async function loadOperational(): Promise<OperationalIndex> {
 export interface OperationalAppOptions extends Omit<IdentityAppOptions, 'modules'> {
   /** Fakes and the closure port for the factory. */
   readonly operational?: OperationalFactoryOptions;
-  /** True from part 3.2, when Operational provides `identity.archivedWork` (11.3). Default false. */
+  /** Default: true when the module provides `identity.archivedWork` (from part 3.2, 11.3). */
   readonly requireArchivedWork?: boolean;
   /** Adds probes or test-owned modules (the closure requirer of 9.1). */
   readonly extraModules?: readonly ModuleRegistration[];
 }
 
+/** From part 3.2 Operational provides the port, and start-up refuses a provider nothing requires (4.9). */
+export const providesArchivedWork = (module: ModuleRegistration): boolean =>
+  (module.providesPorts ?? []).some((binding) => binding.token.name === 'identity.archivedWork');
+
 export async function operationalApp(h: Harness, options: OperationalAppOptions = {}): Promise<IdentityApp> {
   const index = await loadOperational();
-  const { operational = {}, requireArchivedWork = false, extraModules = [], ...rest } = options;
+  const { operational = {}, extraModules = [], requireArchivedWork: asked, ...rest } = options;
+  const requireArchivedWork = asked ?? providesArchivedWork(index.createOperationalModule(operational));
   const clock: GateClock = options.clock ?? gateClock();
   return identityApp(h, {
     ...rest,

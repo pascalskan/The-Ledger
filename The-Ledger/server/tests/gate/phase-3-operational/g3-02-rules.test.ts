@@ -9,6 +9,7 @@ import { asOwner, asRole, type Outcome } from '../../support/phase1/db-outcome.t
 import {
   seedClient, seedContact, seedOperational, seedPreviousAddress, seedSite, seedWorkerProfile, seedWorkerRate, type OperationalSeed,
 } from '../../support/phase3/part-1.ts';
+import { hasPart2, seedWork, type WorkSeed } from '../../support/phase3/part-2.ts';
 import { RATE_TABLES, SCHEMA, TABLE_NAMES } from '../../support/phase3/schema.ts';
 import { seedUser } from '../../support/users.ts';
 
@@ -21,11 +22,14 @@ let otherClient: string;
 let archivedSite: string;
 /** A client's previous address of A: undefined until M1c-0 makes the table. */
 let addressId: string | undefined;
+/** A's and B's rows of part 3.2: undefined until M2a makes the tables. */
+let work: WorkSeed | undefined;
 
 beforeAll(async () => {
   h = await createHarness();
   await h.fixtures();
-  a = await seedOperational(h);
+  if (await hasPart2(h)) work = await seedWork(h);
+  a = work ?? (await seedOperational(h));
   b = await seedOperational(h);
   // Not in the seed: without the table only the rows about it may fail.
   if ((await h.ownerQuery("SELECT to_regclass('operational.previous_addresses') AS found")).rows[0]!.found !== null) {
@@ -64,6 +68,26 @@ const good: Record<string, () => Values> = {
   previous_addresses: () => ({
     company_id: a.companyId, address_id: randomUUID(), client_id: a.clientId, billing_address: 'Gate Old Billing 2', replaced_by: a.ceo.userId,
   }),
+  jobs: () => ({
+    company_id: a.companyId, job_id: randomUUID(), client_id: a.clientId, site_id: a.siteId, title: 'Gate job', assigned_pm_id: a.pm1.userId,
+    scheduled_date: '2026-03-01', created_by: a.ceo.userId,
+  }),
+  // The spare job: the seeded one holds worker1's current assignment.
+  job_assignments: () => ({
+    company_id: a.companyId, assignment_id: randomUUID(), job_id: work?.spareJobId ?? randomUUID(), worker_id: a.worker1.userId, assigned_by: a.ceo.userId,
+  }),
+  job_worker_rates: () => ({
+    company_id: a.companyId, job_rate_id: randomUUID(), job_id: work?.jobId ?? randomUUID(), worker_id: a.worker1.userId, rate: '12.00',
+    rate_currency: 'GBP', set_by: a.ceo.userId,
+  }),
+  // PM2: PM1 holds the seeded pending requests.
+  rate_requests: () => ({
+    company_id: a.companyId, request_id: randomUUID(), kind: 'normal', job_id: work?.jobId ?? randomUUID(), worker_id: a.worker1.userId,
+    amount: '12.00', currency: 'GBP', requested_by: a.pm2.userId,
+  }),
+  cancellation_requests: () => ({
+    company_id: a.companyId, request_id: randomUUID(), job_id: work?.jobId ?? randomUUID(), reason: 'Gate reason', requested_by: a.pm2.userId,
+  }),
 };
 
 /** A site's row of T3-13: `good.previous_addresses` is a client's. */
@@ -82,6 +106,11 @@ const row = (table: string): string => {
     pm_profiles: ['user_id', a.pm1.userId],
     worker_rates: ['rate_id', a.rateId],
     previous_addresses: ['address_id', addressId ?? randomUUID()],
+    jobs: ['job_id', work?.jobId ?? randomUUID()],
+    job_assignments: ['assignment_id', work?.assignmentId ?? randomUUID()],
+    job_worker_rates: ['job_rate_id', work?.jobRateId ?? randomUUID()],
+    rate_requests: ['request_id', work?.rateRequestId ?? randomUUID()],
+    cancellation_requests: ['request_id', work?.cancellationRequestId ?? randomUUID()],
   }[table] as [string, string];
   return `company_id = '${a.companyId}' AND ${column} = '${value}'`;
 };
@@ -111,9 +140,11 @@ describe('G3-02 nothing is deleted', () => {
 const another = (table: string, column: string): string => {
   if (table === 'sites' && column === 'client_id') return `'${otherClient}'`;
   if (column === 'seq') return 'DEFAULT';
-  if (column === 'created_at' || column === 'set_at' || column === 'replaced_at') return "now() - interval '1 day'";
-  if (column === 'rate') return 'rate + 1';
-  if (column === 'rate_currency') return "'EUR'";
+  if (['created_at', 'set_at', 'replaced_at', 'assigned_at', 'requested_at'].includes(column)) return "now() - interval '1 day'";
+  if (column === 'rate' || column === 'amount') return `${column} + 1`;
+  if (column === 'rate_currency' || column === 'currency') return "'EUR'";
+  if (column === 'kind') return "'special'";
+  if (column === 'note' || column === 'reason') return "'Gate other'";
   return 'gen_random_uuid()';
 };
 
@@ -127,7 +158,7 @@ describe('G3-03 immutable columns, rate rows and previous addresses', () => {
     expect(denied(await asOwner(h, update))).toEqual(REFUSED);
   });
 
-  // The two append-only tables have no mutable column.
+  // The append-only tables have no mutable column.
   it.each(TABLE_NAMES.filter((t) => SCHEMA[t]!.update.length > 0))('G3-03: twin, a mutable column of operational.%s can be changed', async (table) => {
     const change = `UPDATE operational.${table} SET updated_at = clock_timestamp() WHERE ${row(table)}`;
     expect(await asRole(h, 'ledger_app', change)).toEqual({ ok: true });
@@ -430,7 +461,7 @@ describe('G3-103 removed_at and removed_by are final', () => {
 });
 
 describe('G3 rule rows that grow', () => {
-  it.todo('G3-02, G3-03, G3-92 (waits for 3.2, 3.3, 3.4): the tables of those parts');
-  it.todo('G3-102 (waits for 3.2, 3.3, 3.4): columns of later tables, and (3.3) inserting an ended shift');
-  it.todo('G3-103 (waits for 3.2): assignments; (waits for 3.4): milestones and deliverables');
+  it.todo('G3-02, G3-03, G3-92 (waits for 3.3, 3.4): the tables of those parts');
+  it.todo('G3-102 (waits for 3.3, 3.4): columns of later tables, and (3.3) inserting an ended shift');
+  it.todo('G3-103 (waits for 3.4): milestones and deliverables');
 });
