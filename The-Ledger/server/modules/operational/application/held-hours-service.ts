@@ -62,6 +62,7 @@ export function createHeldHoursUseCases(deps: OperationalDependencies, detail: H
     await uow.audit.append({
       ...about,
       entryType,
+      previousValue: { status: "held" },
       newValue: entryValues(record, status),
       metadata: { recordedBy: record.recordedBy },
     });
@@ -110,15 +111,17 @@ export function createHeldHoursUseCases(deps: OperationalDependencies, detail: H
         const moment = await deps.heldShifts.readClock(uow);
         await deps.heldShifts.insertAcceptedShift(uow, actor.scope, shiftId, acceptedClose(record));
         const about = await decisionEntry(uow, record, AUDIT_TYPES.lateHoursAccepted, "accepted");
+        // Every entry of an acceptance says who typed the hours.
+        const typed = { ...about, metadata: { recordedBy: record.recordedBy } };
         if (record.recordedBy === record.workerId) {
           await uow.audit.append({
-            ...about,
+            ...typed,
             entryType: AUDIT_TYPES.shiftStarted,
             newValue: { startedAt: record.startedAt.toISOString(), offlineQueued: record.offlineQueued },
           });
         } else {
           const { workerId: _worker, status: _status, ...hours } = entryValues(record, "accepted");
-          await uow.audit.append({ ...about, entryType: AUDIT_TYPES.shiftRecordedManually, newValue: hours });
+          await uow.audit.append({ ...typed, entryType: AUDIT_TYPES.shiftRecordedManually, newValue: hours });
         }
         // A refusal of the port's rolls all of this back: hours are never accepted without their pay.
         await finish(uow, shiftId, {

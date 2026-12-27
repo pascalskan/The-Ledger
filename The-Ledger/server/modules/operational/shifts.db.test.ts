@@ -12,6 +12,7 @@ import { createShiftRecordReader } from "./application/shift-record";
 import { createShiftUseCases, listJobShifts } from "./application/shift-service";
 import { createWorkerShiftQueries } from "./application/worker-shift-query-service";
 import { createWorkerShiftUseCases } from "./application/worker-shift-service";
+import { scopeForPublicFunction } from "./domain/access-policy";
 import { assignmentRepository } from "./infrastructure/assignment-repository";
 import { heldShiftRepository } from "./infrastructure/held-shift-repository";
 import { jobRepository } from "./infrastructure/job-repository";
@@ -33,7 +34,8 @@ const timesheets: ShiftEnded = {
   async onShiftEnded(_uow, shift) {
     if (port.failing) throw new Error("planted port failure");
     port.calls.push(shift);
-    return null;
+    // A late acceptance always has a timesheet (§4.9).
+    return shift.lateAcceptance === null ? null : uuid();
   },
 };
 const limited: string[] = [];
@@ -275,6 +277,7 @@ describe("held hours", () => {
     port.failing = true;
     await unchanged(c, "Error", () => accept());
     port.failing = false;
+    await unchanged(c, "Error", () => accept({ onShiftEnded: async () => null }));
     await unchanged(c, "FORBIDDEN", () => held().acceptHeldHours(h.as(c.pm), shiftId, { reason: "No" }));
 
     const other = uuid();
@@ -296,6 +299,12 @@ describe("held hours", () => {
       "shift_started",
       "shift_ended_timesheet_created",
     ]);
+    const [heldEntry, ...acceptance] = h.audit(c.companyId).filter((entry) => entry.sourceObjectId === shiftId);
+    expect(heldEntry!.previousValue ?? null).toBeNull();
+    expect(acceptance[0]).toMatchObject({ previousValue: { status: "held" }, newValue: { status: "accepted" } });
+    expect(acceptance.map((entry) => entry.metadata)).toEqual(
+      acceptance.map(() => ({ recordedBy: c.worker.userId })),
+    );
     const after = await state(c);
     await accept();
     expect(await state(c)).toEqual(after);
@@ -316,6 +325,18 @@ describe("held hours", () => {
     noMoney(made);
     const declined = await held().declineHeldHours(h.as(c.ceo), shiftId, { reason: "Not on site" });
     expect(declined).toMatchObject({ status: "declined", decisionReason: "Not on site" });
+    expect(h.audit(c.companyId).at(-1)).toMatchObject({
+      entryType: "late_hours_declined",
+      previousValue: { status: "held" },
+      newValue: {
+        workerId: c.worker.userId,
+        startedAt: expect.any(String),
+        endedAt: expect.any(String),
+        breakMinutes: 0,
+        status: "declined",
+      },
+      metadata: { recordedBy: c.pm.userId },
+    });
     expect(port.calls).toEqual([]);
     expect((await myShifts(c.worker)).data).toEqual([
       expect.objectContaining({ late: "declined", lateDecisionReason: "Not on site", pmClosed: true }),
@@ -416,6 +437,47 @@ describe("pricing, activation, overlaps and own pay", () => {
     await unchanged(c, "OWN_PAY", () => held().acceptHeldHours(h.as(self), shiftId, { reason: "Mine" }));
     await unchanged(c, "OWN_PAY", () => held().declineHeldHours(h.as(self), shiftId, { reason: "Mine" }));
     expect(port.calls).toEqual([]);
+  });
+});
+
+describe("late hours of a removed worker", () => {
+  it("are refused on an open job and held on a closed or cancelled one, on the latest assignment", async () => {
+    for (const ending of ["closed", "cancelled"] as const) {
+      const c = await w.company();
+      const jobId = await scene(c, "active");
+      await w.assign(c.pm, jobId, c.worker2.userId);
+      const assignmentId = await assignmentOf(jobId, c.worker.userId);
+      await w.assignments().removeWorker(h.as(c.pm), jobId, assignmentId);
+      await pause();
+      const startedAt = (await databaseNow()).toISOString();
+      const send = (shiftId: string) =>
+        own().recordShift(h.as(c.worker), { shiftId, jobId, startedAt, endedAt: ago(-0.05), offlineQueued: true });
+      await unchanged(c, "NOT_ASSIGNED", () => send(uuid()));
+      if (ending === "closed") await w.force(jobId, "pending_closure", "closed");
+      else await jobService.cancelJob(h.deps(), h.as(c.ceo), jobId, { reason: "Pulled" });
+      const made = await send(uuid());
+      expect(made).toMatchObject({ created: true, shift: { late: "held" } });
+      expect((await heldRows(c))[0]).toMatchObject({ assignment_id: assignmentId });
+    }
+  });
+});
+
+describe("a shift of held hours", () => {
+  it("is refused at commit unless the same unit accepts them, as an ordinary error", async () => {
+    const c = await w.company();
+    const jobId = await finished(c);
+    const shiftId = uuid();
+    await completed(c.worker, jobId, shiftId, ago(4), ago(2));
+    const alone = h.deps().run(h.as(c.ceo), (uow) =>
+      heldShiftRepository.insertAcceptedShift(uow, scopeForPublicFunction(c.companyId as never), shiftId as never, {
+        pmClosed: false,
+        pmClosedBy: null,
+        pmCloseReason: null,
+      }),
+    );
+    await expect(alone).rejects.toThrow();
+    expect(await shiftRows(c)).toEqual([]);
+    await held().declineHeldHours(h.as(c.ceo), shiftId, { reason: "No" });
   });
 });
 

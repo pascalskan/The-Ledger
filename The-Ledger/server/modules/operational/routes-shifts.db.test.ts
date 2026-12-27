@@ -149,6 +149,7 @@ describe("the routes of shifts and held hours", () => {
     const bad: [string, object, string][] = [
       ["/workers/me/shifts", { ...start, shiftId: "x" }, "shiftId"],
       ["/workers/me/shifts", { ...start, startedAt: "yesterday" }, "startedAt"],
+      ["/workers/me/shifts", { ...start, startedAt: "0001-01-01T00:00:00+23:00" }, "startedAt"],
       ["/workers/me/shifts", { ...start, endedAt: "x" }, "endedAt"],
       ["/workers/me/shifts", { ...start, breakMinutes: 0 }, "body"],
       ["/workers/me/shifts", { ...start, rate: "1.00" }, "body"],

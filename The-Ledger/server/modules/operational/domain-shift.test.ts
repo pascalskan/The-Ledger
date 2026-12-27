@@ -68,6 +68,9 @@ describe("values", () => {
     ]) {
       expect(() => parseInstant("startedAt", bad), String(bad)).toThrow(InvalidValueError);
     }
+    // The year in UTC, after the offset.
+    expect(() => parseInstant("startedAt", "0001-01-01T00:00:00+23:00")).toThrow(InvalidValueError);
+    expect(parseInstant("startedAt", "0001-01-01T23:00:00+23:00").getUTCFullYear()).toBe(1);
   });
 
   it("limits the break, the notes, the device and a reason", () => {
@@ -134,6 +137,13 @@ describe("the assignment of a record (§4.6)", () => {
     expect(assignmentFor("completed", [old, later], at("04T00:00:00"))).toBeNull();
     expect(assignmentFor("hand", [later, old], at("04T00:00:00"))).toBe(id(later));
     expect(assignmentFor("hand", [], at("04T00:00:00"))).toBeNull();
+  });
+
+  it("on a finished job holds a completed record on the latest, whatever its start", () => {
+    expect(assignmentFor("completed", [later, old], at("04T00:00:00"), true)).toBe(id(later));
+    expect(assignmentFor("completed", [later, old], at("07T00:00:00"), true)).toBe(id(later));
+    expect(assignmentFor("completed", [old, later], old.assignedAt, true)).toBe(id(old));
+    expect(assignmentFor("completed", [], at("04T00:00:00"), true)).toBeNull();
   });
 
   it("answers not found to a worker never assigned", () => {

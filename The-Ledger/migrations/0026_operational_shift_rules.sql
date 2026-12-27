@@ -87,7 +87,13 @@ BEGIN
       OR NEW.ended_at IS DISTINCT FROM held_row.ended_at
       OR NEW.break_minutes IS DISTINCT FROM held_row.break_minutes
       OR NEW.notes IS DISTINCT FROM held_row.notes
-      OR NEW.recorded_by IS DISTINCT FROM held_row.recorded_by THEN
+      OR NEW.recorded_by IS DISTINCT FROM held_row.recorded_by
+      OR NEW.device_id IS DISTINCT FROM held_row.device_id
+      OR NEW.offline_queued IS DISTINCT FROM held_row.offline_queued
+      OR NEW.end_received_at IS DISTINCT FROM held_row.received_at
+      -- Hours someone else typed are closed by them, for their reason; a worker's own by nobody.
+      OR NEW.pm_closed_by IS DISTINCT FROM NULLIF(held_row.recorded_by, held_row.worker_id)
+      OR NEW.pm_close_reason IS DISTINCT FROM held_row.entry_reason THEN
       RAISE EXCEPTION 'this shift does not agree with its held record'
         USING ERRCODE = 'insufficient_privilege';
     END IF;
@@ -100,6 +106,20 @@ BEGIN
       USING ERRCODE = 'insufficient_privilege';
   END IF;
   RETURN NEW;
+END $$;
+--> statement-breakpoint
+-- The shift of held hours stays only if the same transaction accepts them: asked at commit.
+CREATE FUNCTION operational.enforce_shift_accepted() RETURNS trigger LANGUAGE plpgsql
+  SET search_path = pg_catalog AS $$
+BEGIN
+  IF EXISTS (
+      SELECT 1 FROM operational.held_shifts AS h
+       WHERE h.company_id = NEW.company_id AND h.shift_id = NEW.shift_id AND h.status <> 'accepted'
+    ) THEN
+    RAISE EXCEPTION 'these hours were not accepted'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN NULL;
 END $$;
 --> statement-breakpoint
 -- Hours are held for a finished job only, under an id that names no shift.
@@ -122,8 +142,13 @@ REVOKE EXECUTE ON FUNCTION operational.enforce_shift_insert() FROM PUBLIC;
 --> statement-breakpoint
 REVOKE EXECUTE ON FUNCTION operational.enforce_held_insert() FROM PUBLIC;
 --> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION operational.enforce_shift_accepted() FROM PUBLIC;
+--> statement-breakpoint
 CREATE TRIGGER shifts_enforce_insert BEFORE INSERT ON operational.shifts
   FOR EACH ROW EXECUTE FUNCTION operational.enforce_shift_insert();
+--> statement-breakpoint
+CREATE CONSTRAINT TRIGGER shifts_enforce_accepted AFTER INSERT ON operational.shifts
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION operational.enforce_shift_accepted();
 --> statement-breakpoint
 CREATE TRIGGER held_shifts_enforce_insert BEFORE INSERT ON operational.held_shifts
   FOR EACH ROW EXECUTE FUNCTION operational.enforce_held_insert();
