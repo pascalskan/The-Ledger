@@ -30,6 +30,23 @@ function unterminated(kind: string): UnitOfWorkIntegrityError {
 }
 
 /**
+ * Refuses the Unicode-escaped forms, U&"..." and U&'...': their text spells names the checks below
+ * cannot read (`U&"set\005fconfig"` is set_config). Called at each opening quote; white space
+ * between the parts is allowed for.
+ */
+function refuseUnicodeEscape(text: string, quote: number): void {
+  let i = quote - 1;
+  while (i >= 0 && /\s/.test(text[i]!)) i--;
+  if (text[i] !== "&") return;
+  i--;
+  while (i >= 0 && /\s/.test(text[i]!)) i--;
+  const u = text[i];
+  if ((u === "u" || u === "U") && (i === 0 || !IDENTIFIER_CHARACTER.test(text[i - 1]!))) {
+    throw new UnitOfWorkIntegrityError("Unicode-escaped identifiers and strings are not allowed inside a unit of work");
+  }
+}
+
+/**
  * The statement with comments removed, each string or dollar-quoted body replaced by `''`, and
  * each quoted identifier replaced by its name when that is a plain word (so `"set_config"(...)`
  * is still seen as a call) or by `_`. Throws UnitOfWorkIntegrityError for an unterminated token.
@@ -62,6 +79,7 @@ function strip(text: string): string {
       if (depth > 0) throw unterminated("block comment");
       out.push(" ");
     } else if (c === "'") {
+      refuseUnicodeEscape(text, i);
       // An E'...' (or e'...') string takes backslash escapes: ' is a quote INSIDE the string. E must
       // stand alone, not end an identifier (`xE'a'` is the identifier xE and then a string).
       const escapes = (text[i - 1] === "E" || text[i - 1] === "e") && (i < 2 || !IDENTIFIER_CHARACTER.test(text[i - 2]!));
@@ -100,6 +118,7 @@ function strip(text: string): string {
       if (!closed) throw unterminated("string");
       out.push("''");
     } else if (c === '"') {
+      refuseUnicodeEscape(text, i);
       i++;
       let name = "";
       let closed = false;

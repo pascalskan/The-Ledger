@@ -20,6 +20,8 @@ const LINK_PATHS = { invitation: "set-password", reset: "set-password", two_fact
 /** Built from configuration and the message alone, never from a request. Throws if it cannot be. */
 function compose(appOrigin: string, message: EmailMessage): OutgoingEmail {
   const { kind, to } = message;
+  // a line break in an address could add a header or a recipient
+  if (typeof to !== "string" || /[\x00-\x1f\x7f-\x9f]/.test(to)) throw new Error("not an address");
   if (kind === "sign_in_code") {
     const { code } = message;
     if (!/^\d{6}$/.test(code)) throw new Error("not a six-digit code");

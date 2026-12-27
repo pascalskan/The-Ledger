@@ -68,6 +68,8 @@ describe("deps.email (PA2-05)", () => {
     for (const message of [
       { kind: "sign_in_code", to, code: "12345" },
       { kind: "reset", to, token: "" },
+      { kind: "reset", to: `${to}\r\nBcc: other@example.invalid`, token: "t" },
+      { kind: "sign_in_code", to: `${to}\u0000`, code: "123456" },
       { kind: "reset", to, token: "\uD800" },
       { kind: "toString", to, token: "t" },
     ]) {

@@ -439,6 +439,9 @@ const KEY_ID = /^[A-Za-z0-9_-]{1,32}$/;
 
 /** `<key id>:<key>` entries. Never throws and never echoes any part of the value. */
 function parseTwoFactorKeys(text: string, portalSecret: Uint8Array, jwtTexts: readonly string[]): TwoFactorKey[] | string {
+  // The bytes inside the PEM bodies: base64 text does not line up with a value held in the middle of one,
+  // the private scalar for example.
+  const ders = jwtTexts.map((jwt) => Buffer.from(jwt.replace(/-----[^-]*-----/g, "").replace(/\s+/g, ""), "base64"));
   const keys: TwoFactorKey[] = [];
   for (const entry of text.split(",")) {
     const match = /^([^:]*):(.*)$/.exec(entry.trim());
@@ -453,6 +456,7 @@ function parseTwoFactorKeys(text: string, portalSecret: Uint8Array, jwtTexts: re
     if (jwtTexts.some((jwt) => jwt.includes(encoded) || jwt.replace(/\s+/g, "").includes(plain))) {
       return "must not be, or be part of, a JWT key";
     }
+    if (ders.some((der) => der.includes(Buffer.from(key)))) return "must not be, or be part of, a JWT key";
     keys.push(Object.freeze({ id, key }));
   }
   return keys;

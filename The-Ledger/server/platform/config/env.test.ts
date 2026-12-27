@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { createPrivateKey, generateKeyPairSync, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import os from "node:os";
@@ -954,6 +954,17 @@ describe("TWO_FACTOR_KEYS (PA2-11, Phase 0 §4.11.8)", () => {
     for (const text of [part, `${part}=`, part.replace(/\+/g, "-").replace(/\//g, "_")]) {
       const env = backend({ JWT_PRIVATE_KEY: pair.privateKey, JWT_PUBLIC_KEY: pair.publicKey, TWO_FACTOR_KEYS: `a:${text}` });
       expect(configError(() => loadApiConfig(env, options())).variables, text.slice(-3)).toEqual(["TWO_FACTOR_KEYS"]);
+    }
+  });
+
+  it("refuses the private scalar and the public coordinates of the JWT pair", () => {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const pair = attempt === 0 ? keys : keyPair();
+      const jwk = createPrivateKey(pair.privateKey).export({ format: "jwk" });
+      for (const part of [jwk.d!, jwk.x!, jwk.y!]) {
+        const env = backend({ JWT_PRIVATE_KEY: pair.privateKey, JWT_PUBLIC_KEY: pair.publicKey, TWO_FACTOR_KEYS: `a:${part}` });
+        expect(configError(() => loadApiConfig(env, options())).variables).toEqual(["TWO_FACTOR_KEYS"]);
+      }
     }
   });
 

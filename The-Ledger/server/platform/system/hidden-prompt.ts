@@ -89,8 +89,9 @@ export async function readHidden(questions: readonly string[], streams: HiddenPr
       if (char === "\n" && afterReturn) continue;
       // arrow and function keys arrive as escape sequences: none of them is part of a value
       if (escape === "start") {
+        // only a recognised sequence is dropped: after a lone Esc the character stands
         escape = char === "[" || char === "O" ? "body" : "none";
-        continue;
+        if (escape === "body") continue;
       }
       if (escape === "body") {
         if (/[\x40-\x7e]/.test(char)) escape = "none";
@@ -103,6 +104,8 @@ export async function readHidden(questions: readonly string[], streams: HiddenPr
       if (char === "\x03") throw new ValidationError("Input was cancelled."); // raw mode stops Ctrl-C signalling
       if (char === "\x04") {
         if (line === "") throw noValue();
+      } else if (char === "\x15") {
+        line = ""; // Ctrl-U clears the line
       } else if (char === "\x7f" || char === "\b") {
         line = Array.from(line).slice(0, -1).join("");
       } else if (char === "\x1b") {

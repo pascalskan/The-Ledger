@@ -120,3 +120,24 @@ describe("assertNoTransactionControl", () => {
     });
   });
 });
+
+describe("Unicode-escaped identifiers and strings", () => {
+  it.each([
+    String.raw`select U&"set\005fconfig"('a','b',true)`,
+    String.raw`select u&"set\005Fconfig"('a','b',true)`,
+    String.raw`select pg_catalog.U&"set\005fconfig"('a','b',true)`,
+    String.raw`select U&'d\0061ta'`,
+    String.raw`select u & "x" from t`,
+    "select U&\n'x'",
+    String.raw`select 1,U&"x" from t`,
+  ])("refuses %j", (text) => {
+    expect(() => assertNoTransactionControl(text)).toThrow("Unicode-escaped");
+  });
+
+  it.each(["select 'U&\"x\"'", "select 1 -- U&'x'", "select menu&'1' from t", "select u & 1 from t", "select \"u&\" from t"])(
+    "allows %j",
+    (text) => {
+      expect(() => assertNoTransactionControl(text)).not.toThrow();
+    },
+  );
+});
