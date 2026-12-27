@@ -1891,3 +1891,4 @@ Done.
 | OQ2-51 | Mailbox trust before set-up | Accept (see above) | A second channel for set-up | **Owner** |
 | OQ2-52 | The operator's identity check | A written procedure | None | **Owner** |
 | OQ2-53 | How many accounts may one company create in a day? | 200 in any 24 hours, through the API | No limit (a stolen CEO session could flood inboxes and tables); a smaller number (a large company moving in would wait days) | PM |
+| OQ2-54 | May a request that is already running finish after its session ends? | Yes. The unit confirms the role and the account again, not the session; the request ends within seconds, and an archive or a change of role does stop it | Carrying the session in every execution context, checked in every unit (a platform contract for a window of seconds) | PM |
