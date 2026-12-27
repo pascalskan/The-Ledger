@@ -34,7 +34,7 @@ let keys: AuthKeys;
 let app: ReturnType<typeof createApiApp>;
 const logged: string[] = [];
 const logger = createLogger({ service: "api", level: "debug", destination: { write: (line) => void logged.push(line) } });
-const admin = createTenantAdmin({ logger: createLogger({ service: "script", level: "fatal" }) });
+const admin = createTenantAdmin({ logger: createLogger({ service: "script", level: "fatal" }), allowSecondCompany: true });
 
 // The user check the platform will make. A stub cannot see the token, so each role has one session id.
 const SESSION_IDS = { ceo: randomUUID(), pm: randomUUID(), worker: randomUUID() };

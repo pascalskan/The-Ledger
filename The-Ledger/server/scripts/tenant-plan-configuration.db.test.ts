@@ -37,7 +37,7 @@ let pools: TestPools;
 let runtime: ScriptRuntime;
 const logged: string[] = [];
 const logger = createLogger({ service: "script", level: "warn", destination: { write: (line) => void logged.push(line) } });
-const admin = createTenantAdmin({ logger });
+const admin = createTenantAdmin({ logger, allowSecondCompany: true });
 
 beforeAll(async () => {
   pools = createTestPools();

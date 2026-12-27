@@ -204,7 +204,10 @@ describe("one company never reaches another", () => {
   // every statement names the unit's company for every tenant table it touches.
   it("puts the company condition in every statement, for every table it touches", async () => {
     const id = randomUUID();
-    const calls: Record<keyof typeof repository, (uow: UnitOfWork) => Promise<unknown>> = {
+    // About the instance and not one company: the test below.
+    type InstanceWide = "lockInstanceProvisioning" | "countCompanies" | "currentDatabaseName";
+    const instanceWide: InstanceWide[] = ["lockInstanceProvisioning", "countCompanies", "currentDatabaseName"];
+    const calls: Record<Exclude<keyof typeof repository, InstanceWide>, (uow: UnitOfWork) => Promise<unknown>> = {
       insertCompany: (uow) => repository.insertCompany(uow, { name: new CompanyName("Spy"), isDemo: false }),
       insertConfiguration: (uow) =>
         repository.insertConfiguration(uow, { legalName: new LegalName("Spy"), defaultCurrency: new CurrencyCode("GBP") }),
@@ -227,7 +230,7 @@ describe("one company never reaches another", () => {
       lockCompanyForLifecycle: (uow) => repository.lockCompanyForLifecycle(uow),
       saveTransition: (uow) => repository.saveTransition(uow, "suspended"),
     };
-    expect(Object.keys(calls).sort()).toEqual(Object.keys(repository).sort());
+    expect([...Object.keys(calls), ...instanceWide].sort()).toEqual(Object.keys(repository).sort());
 
     for (const [method, call] of Object.entries(calls)) {
       const statements = (await statementsDuring(pools.owner, () => inUnit(id, call))).filter(({ text }) => text.includes('"tenant".'));
@@ -245,6 +248,18 @@ describe("one company never reaches another", () => {
         }
       }
     }
+  });
+});
+
+describe("what is about the instance, not a company", () => {
+  it("counts every company, of any status, and names the database", async () => {
+    await newCompany();
+    const [{ total }] = await owner<{ total: number }>("SELECT count(*)::int AS total FROM tenant.companies");
+    await inUnit(randomUUID(), async (uow) => {
+      await repository.lockInstanceProvisioning(uow);
+      expect(await repository.countCompanies(uow)).toBe(total);
+      expect(await repository.currentDatabaseName(uow)).toMatch(/_test$/);
+    });
   });
 });
 
