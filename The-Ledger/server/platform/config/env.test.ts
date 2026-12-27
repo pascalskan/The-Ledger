@@ -934,10 +934,27 @@ describe("TWO_FACTOR_KEYS (PA2-11, Phase 0 §4.11.8)", () => {
     }
   });
 
-  it("refuses a key that is part of a JWT key", () => {
-    // 43 characters of a PEM body decode to 32 bytes
-    const part = keys.publicKey.split("\n")[1]!.slice(0, 43);
-    expect(configError(() => loadApiConfig(backend({ TWO_FACTOR_KEYS: `a:${part}` }), options())).variables).toEqual(["TWO_FACTOR_KEYS"]);
+  it("refuses a key that is part of a JWT key, however it is spelled", () => {
+    // 43 characters of base64 decode to 32 bytes; find a pair and a slice that holds + or /
+    let pair = keys;
+    let part: string | undefined;
+    for (let attempt = 0; attempt < 50 && part === undefined; attempt++) {
+      pair = attempt === 0 ? keys : keyPair();
+      const body = pair.publicKey.split("\n").slice(1, -2).join("");
+      for (let at = 0; at + 43 <= body.length - 1; at++) {
+        const slice = body.slice(at, at + 43);
+        // the last character of 32 bytes carries only four bits: keep slices that encode back to themselves
+        if (/[+/]/.test(slice) && Buffer.from(slice, "base64").toString("base64") === `${slice}=`) {
+          part = slice;
+          break;
+        }
+      }
+    }
+    if (part === undefined) throw new Error("no suitable slice found");
+    for (const text of [part, `${part}=`, part.replace(/\+/g, "-").replace(/\//g, "_")]) {
+      const env = backend({ JWT_PRIVATE_KEY: pair.privateKey, JWT_PUBLIC_KEY: pair.publicKey, TWO_FACTOR_KEYS: `a:${text}` });
+      expect(configError(() => loadApiConfig(env, options())).variables, text.slice(-3)).toEqual(["TWO_FACTOR_KEYS"]);
+    }
   });
 
   it("is required in full mode, does not choose the mode, and the worker and script do not read it", () => {

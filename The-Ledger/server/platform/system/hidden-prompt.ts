@@ -17,6 +17,7 @@ export interface HiddenPromptStreams {
 type Terminal = NodeJS.ReadableStream & {
   readonly isTTY?: boolean;
   readonly readableEnded?: boolean;
+  readonly destroyed?: boolean;
   setRawMode?(raw: boolean): unknown;
 };
 
@@ -37,7 +38,7 @@ export async function readHidden(questions: readonly string[], streams: HiddenPr
 
   const decoder = new StringDecoder("utf8");
   let pending = ""; // received and not yet used
-  let ended = input.readableEnded === true;
+  let ended = input.readableEnded === true || input.destroyed === true;
   let failure: Error | undefined;
   let wake: (() => void) | undefined;
 
@@ -45,6 +46,7 @@ export async function readHidden(questions: readonly string[], streams: HiddenPr
     pending += typeof chunk === "string" ? chunk : decoder.write(chunk);
     wake?.();
   };
+  // also on "close": a destroyed input never says "end"
   const onEnd = () => {
     ended = true;
     pending += decoder.end();
@@ -131,6 +133,7 @@ export async function readHidden(questions: readonly string[], streams: HiddenPr
 
   input.on("data", onData);
   input.on("end", onEnd);
+  input.on("close", onEnd);
   input.on("error", onError);
   try {
     if (raw) input.setRawMode!(true);
@@ -146,6 +149,7 @@ export async function readHidden(questions: readonly string[], streams: HiddenPr
   } finally {
     input.removeListener("data", onData);
     input.removeListener("end", onEnd);
+    input.removeListener("close", onEnd);
     input.removeListener("error", onError);
     if (raw) input.setRawMode!(false);
     input.pause();

@@ -65,6 +65,14 @@ describe("not a terminal", () => {
     expect(input.listenerCount("data")).toBe(0);
   });
 
+  it.each(["before", "while"])("takes an input destroyed %s it reads as an end of input", async (when) => {
+    const { input, output } = streams();
+    if (when === "before") input.destroy();
+    const result = readHidden(["Name:"], { input, output });
+    if (when === "while") input.destroy();
+    await expect(result).rejects.toMatchObject({ name: "ValidationError" });
+  });
+
   it("takes a line of exactly the limit", async () => {
     const { input, output } = streams();
     const result = readHidden(["Name:"], { input, output });

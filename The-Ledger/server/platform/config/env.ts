@@ -446,7 +446,9 @@ function parseTwoFactorKeys(text: string, portalSecret: Uint8Array, jwtTexts: re
     const key = decodeBase64Text(encoded);
     if (key === undefined || key.length !== 32) return "each key must be base64 or base64url text of exactly 32 bytes";
     if (Buffer.from(key).equals(Buffer.from(portalSecret))) return "must not repeat PORTAL_JWT_SECRET";
-    if (jwtTexts.some((jwt) => jwt.includes(encoded) || jwt.replace(/\s+/g, "").includes(encoded))) {
+    // A PEM body holds unpadded standard base64: compare the key in that spelling.
+    const plain = encoded.replace(/=+$/, "").replace(/-/g, "+").replace(/_/g, "/");
+    if (jwtTexts.some((jwt) => jwt.includes(encoded) || jwt.replace(/\s+/g, "").includes(plain))) {
       return "must not be, or be part of, a JWT key";
     }
     keys.push(Object.freeze({ id, key }));
