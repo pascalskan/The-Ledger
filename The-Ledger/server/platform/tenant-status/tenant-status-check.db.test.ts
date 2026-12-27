@@ -10,7 +10,12 @@ import { importAuthKeys } from "../auth/keys";
 import { ROLE_CHECK_SQL } from "../db/client";
 import { createLogger } from "../logging/logger";
 import { startApi, type RunningApi } from "../process/start-api";
-import { tenantStatusPort, type TenantStatusPort } from "../registry/platform-ports";
+import {
+  tenantStatusPort,
+  userAuthorityPort,
+  type TenantStatusPort,
+  type UserAuthorityPort,
+} from "../registry/platform-ports";
 import { bind } from "../registry/ports";
 import type { ModuleRegistration } from "../registry/types";
 import { createSystemContext } from "../system";
@@ -37,7 +42,26 @@ afterEach(async () => {
 
 const blockedQuery = sql`SELECT pg_advisory_xact_lock(${LOCK_KEY})`;
 
-async function api(url: string, port: TenantStatusPort, cacheMs = "5000") {
+type Lookup = TenantStatusPort["getStatusAndVersion"];
+
+const activeTenant: Lookup = async () => ({ status: "active", lifecycleVersion: 1 });
+
+/** A user authority that sends one query, as identity's `check` does, and admits the test's token. */
+const authority: UserAuthorityPort = {
+  async check(uow) {
+    await uow.tx.execute(sql`SELECT 'ceo' AS user_authority`);
+    return { status: "active", role: "ceo", session: { live: true, tenantLifecycleVersion: 1 } };
+  },
+  lockAndConfirm: async () => undefined,
+};
+
+async function api(url: string, getStatusAndVersion: Lookup, cacheMs = "5000") {
+  const port: TenantStatusPort = {
+    getStatus: async () => {
+      throw new Error("the API asks for the status and the version together");
+    },
+    getStatusAndVersion,
+  };
   const lines: string[] = [];
   const probe: ModuleRegistration = {
     name: "probe",
@@ -52,7 +76,11 @@ async function api(url: string, port: TenantStatusPort, cacheMs = "5000") {
     },
   };
   const started = await startApi({
-    modules: [probe, { name: "tenant", providesPorts: [bind(tenantStatusPort, () => port)] }],
+    modules: [
+      probe,
+      { name: "tenant", providesPorts: [bind(tenantStatusPort, () => port)] },
+      { name: "identity", providesPorts: [bind(userAuthorityPort, () => authority)] },
+    ],
     env: {
       NODE_ENV: "test",
       LEDGER_APP_DATABASE_URL: url,
@@ -71,7 +99,7 @@ async function api(url: string, port: TenantStatusPort, cacheMs = "5000") {
   if (config.mode !== "full") throw new Error("expected full mode");
   const keys = await importAuthKeys(config);
   const token = await signPlatformToken(
-    { sub: randomUUID(), company_id: randomUUID(), role: "ceo", email: "ceo@example.test" },
+    { sub: randomUUID(), company_id: randomUUID(), role: "ceo", email: "ceo@example.test", sid: randomUUID() },
     keys.platform,
   );
   const get = (path: string) => request(started!.app).get(`/api/v1/__probe/${path}`).set("Authorization", `Bearer ${token}`);
@@ -96,11 +124,9 @@ async function holdingLock<T>(work: () => Promise<T>): Promise<T> {
 
 describe("the status check against the database", () => {
   it("a lock timeout in the lookup unit is a 500, not a 503; after release the request is served", async () => {
-    const { get, lines } = await api(appUrl(), {
-      async getStatus(uow) {
-        await uow.tx.execute(blockedQuery);
-        return "active";
-      },
+    const { get, lines } = await api(appUrl(), async (uow) => {
+      await uow.tx.execute(blockedQuery);
+      return { status: "active", lifecycleVersion: 1 };
     });
     await holdingLock(async () => {
       const res = await get("x");
@@ -112,7 +138,7 @@ describe("the status check against the database", () => {
   });
 
   it("control: the same lock timeout inside a handler's unit is still 503 SERVICE_BUSY", async () => {
-    const { get } = await api(appUrl(), { getStatus: async () => "active" });
+    const { get } = await api(appUrl(), activeTenant);
     await holdingLock(async () => {
       const res = await get("blocked");
       expect(res.status).toBe(503);
@@ -123,7 +149,7 @@ describe("the status check against the database", () => {
   it("a pool that cannot connect is a 500", async () => {
     const url = new URL(appUrl());
     url.port = "1";
-    const { get, lines } = await api(url.toString(), { getStatus: async () => "active" });
+    const { get, lines } = await api(url.toString(), activeTenant);
     const res = await get("x");
     expect(res.status).toBe(500);
     expect(res.body.error).toMatchObject({ code: "INTERNAL_ERROR", details: {} });
@@ -149,11 +175,9 @@ describe("what the status check sends to the server", () => {
     sent.length = 0;
   });
 
-  const portQuery: TenantStatusPort = {
-    async getStatus(uow) {
-      await uow.tx.execute(sql`SELECT 'active' AS tenant_status`);
-      return "active";
-    },
+  const statusQuery: Lookup = async (uow) => {
+    await uow.tx.execute(sql`SELECT 'active' AS tenant_status`);
+    return { status: "active", lifecycleVersion: 1 };
   };
 
   /** The statements one successful request on a route with no database work of its own sends. */
@@ -163,24 +187,27 @@ describe("what the status check sends to the server", () => {
     return [...sent];
   }
 
-  const unit = [
+  const unit = (marker: string) => [
     expect.stringMatching(/^BEGIN ISOLATION LEVEL READ COMMITTED; SELECT set_config\('app\.company_id'/),
-    expect.stringContaining("tenant_status"),
+    expect.stringContaining(marker),
     expect.stringMatching(/^SELECT transaction_timestamp\(\)/),
     "COMMIT",
   ];
+  // The user authority check is a unit on every request, with one query of its own.
+  const lookup = unit("tenant_status");
+  const userCheck = unit("user_authority");
 
-  it("a miss is three platform round trips and the one query, plus the role check on a new connection; a hit is nothing", async () => {
-    const { get } = await api(appUrl(), portQuery, "60000");
+  it("a miss is the status unit and the user unit, plus the role check on a new connection; a hit is the user unit", async () => {
+    const { get } = await api(appUrl(), statusQuery, "60000");
     expect(sent).toEqual([]); // start-up opened no connection, so the first request pays the role check
-    expect(await statementsOf(get)).toEqual([ROLE_CHECK_SQL, ...unit]);
-    expect(await statementsOf(get)).toEqual([]);
+    expect(await statementsOf(get)).toEqual([ROLE_CHECK_SQL, ...lookup, ...userCheck]);
+    expect(await statementsOf(get)).toEqual(userCheck);
   });
 
-  it("with a lifetime of 0 every request pays for the unit, and the role check only once per connection", async () => {
-    const { get } = await api(appUrl(), portQuery, "0");
-    expect(await statementsOf(get)).toEqual([ROLE_CHECK_SQL, ...unit]);
-    expect(await statementsOf(get)).toEqual(unit);
-    expect(await statementsOf(get)).toEqual(unit);
+  it("with a lifetime of 0 every request pays for both units, and the role check only once per connection", async () => {
+    const { get } = await api(appUrl(), statusQuery, "0");
+    expect(await statementsOf(get)).toEqual([ROLE_CHECK_SQL, ...lookup, ...userCheck]);
+    expect(await statementsOf(get)).toEqual([...lookup, ...userCheck]);
+    expect(await statementsOf(get)).toEqual([...lookup, ...userCheck]);
   });
 });

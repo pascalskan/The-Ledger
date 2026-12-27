@@ -6,7 +6,7 @@ import type { ExecutionContext } from "../context/execution-context";
 // transaction, one context and one poison flag; `adopt` creates another view of the SAME
 // state bound to another module (R3-10).
 
-export type PoisonKind = "audit" | "outbox" | "human" | "integrity";
+export type PoisonKind = "audit" | "outbox" | "human" | "forbidden" | "integrity";
 
 export interface UnitPoison {
   readonly kind: PoisonKind;
@@ -20,6 +20,8 @@ export interface GuardedState {
   readonly client: pg.PoolClient;
   closed: boolean;
   poison: UnitPoison | undefined;
+  /** Calls of `lockAndConfirm` that have not settled: the unit cannot commit over one (§4.11.5). */
+  unsettled: number;
 }
 
 export interface UnitState extends GuardedState {

@@ -100,6 +100,13 @@ describe("a terminal", () => {
     await expect(result).resolves.toEqual(["Ann", "Bob", "Cd"]);
   });
 
+  it("lets Enter end an unfinished escape sequence", async () => {
+    const { input, output } = streams(true);
+    const result = readHidden(["Name:"], { input, output });
+    input.write("Ann\x1b[\r");
+    await expect(result).resolves.toEqual(["Ann"]);
+  });
+
   it("refuses an over-long line and restores the terminal", async () => {
     const { input, output, modes } = streams(true);
     const result = readHidden(["Name:"], { input, output });

@@ -81,7 +81,7 @@ export async function holdRowLock(h: Harness, text: string, values: unknown[] = 
 }
 
 /** Resolves once at least `count` backends of this database are waiting on a lock (so a use case is really queued). */
-export async function waitForLockWaiters(h: Harness, count: number): Promise<void> {
+export async function waitForLockWaiters(h: Harness, count: number, options: { timeoutMs?: number } = {}): Promise<void> {
   await pollUntil(
     async () => {
       const res = await h.ownerQuery<{ n: number }>(
@@ -89,6 +89,6 @@ export async function waitForLockWaiters(h: Harness, count: number): Promise<voi
       );
       return res.rows[0]!.n >= count;
     },
-    { label: `${count} lock waiter(s)` },
+    { label: `${count} lock waiter(s)`, timeoutMs: options.timeoutMs },
   );
 }

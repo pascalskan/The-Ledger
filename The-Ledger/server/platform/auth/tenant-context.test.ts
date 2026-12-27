@@ -15,7 +15,7 @@ import { requestLogger } from "../http/request-logger";
 import { securityHeaders } from "../http/security-headers";
 import { createLogger } from "../logging/logger";
 import { buildRegistries } from "../registry/build-registries";
-import { stubTenantModule, withoutStatusLookup } from "../testing/stub-tenant-module";
+import { stubTenantModule, TEST_SESSION_IDS, withoutStatusLookup } from "../testing/stub-tenant-module";
 import { importAuthKeys, type AuthKeys } from "./keys";
 import { signPlatformToken, signPortalToken } from "./jwt";
 import { createPlatformAuth, createPortalAuth } from "./tenant-context";
@@ -51,7 +51,7 @@ beforeAll(async () => {
 });
 
 const platformToken = (role: "ceo" | "pm" | "worker" = "pm") =>
-  signPlatformToken({ sub: user, company_id: company, role, email: "pm@example.test" }, auth.platform);
+  signPlatformToken({ sub: user, company_id: company, role, email: "pm@example.test", sid: TEST_SESSION_IDS[role] }, auth.platform);
 const portalToken = () =>
   signPortalToken({ sub: portalAccount, company_id: company, client_id: client, role: "client" }, auth.portal);
 
@@ -65,7 +65,8 @@ function capture() {
 }
 
 /** The status check is not what these tests are about (see tenant-status-check.test.ts). */
-const anyTenant = async () => undefined;
+const anyTenant = async () => 1;
+const anyUser = async () => undefined;
 
 /** The platform and portal pipelines with a probe route that returns what `contextOf(req)` gives. */
 function build() {
@@ -92,7 +93,7 @@ function build() {
     return router;
   };
   const errorHandler = createErrorHandler(logger);
-  app.use("/api/v1", securityHeaders, express.json(), createPlatformAuth(auth, anyTenant), probe("api"), notFoundHandler, errorHandler);
+  app.use("/api/v1", securityHeaders, express.json(), createPlatformAuth(auth, anyTenant, anyUser), probe("api"), notFoundHandler, errorHandler);
   app.use("/portal/v1", securityHeaders, express.json(), createPortalAuth(auth, anyTenant), probe("portal"), notFoundHandler, errorHandler);
   return { app, out, captured };
 }

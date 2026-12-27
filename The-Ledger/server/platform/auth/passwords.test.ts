@@ -12,7 +12,10 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createErrorHandler } from "../errors/error-handler";
 import { ClientGoneError, ServiceBusyError } from "../errors/platform-errors";
 import { createLogger } from "../logging/logger";
-import { createPasswords, type PasswordEngine, type PasswordService, type PasswordsOptions } from "./passwords";
+import type { PasswordTurn } from "../registry/capabilities";
+import { passwordWorkerBuild } from "../../../script/build";
+import { createPasswordThreads } from "./password-threads";
+import { createPasswords, PASSWORD_TURN_LIMIT_MS, type PasswordEngine, type PasswordService, type PasswordsOptions } from "./passwords";
 
 // PA2-12, G2-223 to G2-225, and the queue rules of Phase 0 §4.11.3(g).
 
@@ -30,6 +33,7 @@ parentPort.on("message", ({ id, password, hash }) => {
   if (password.startsWith("throw")) throw new Error(password);
   if (password.startsWith("exit")) process.exit(1);
   if (password.startsWith("hang")) { for (;;) {} }
+  if (password.startsWith("slow")) return setTimeout(() => parentPort.postMessage({ id, result: true }), 2000);
   if (password.startsWith("says-failed")) return parentPort.postMessage({ id, failed: true });
   if (password === "environment") return parentPort.postMessage({ id, result: JSON.stringify(Object.keys(process.env)) });
   if (password === "truthy") return parentPort.postMessage({ id, result: "true" });
@@ -112,11 +116,13 @@ describe("a failing thread (G2-223, G2-225)", { timeout: 60_000 }, () => {
     await start();
     writeFileSync(flag, "");
     const compare = (password: string) => passwords.withTurn(undefined, (turn) => turn.compare(password, "h"));
+    const failures = () => messages().filter((m) => m === "password_thread_failed").length;
+    const from = performance.now();
     await expect(compare("exit")).rejects.toBeInstanceOf(ServiceBusyError);
-    await new Promise((resolve) => setTimeout(resolve, 2500));
-    const failures = messages().filter((m) => m === "password_thread_failed").length;
-    expect(failures).toBeGreaterThanOrEqual(2);
-    expect(failures).toBeLessThanOrEqual(5);
+    // The job's failure, the replacement made at once, and then the next one, a second after that:
+    // however slow the host, the third cannot come sooner.
+    await vi.waitFor(() => expect(failures()).toBeGreaterThanOrEqual(3), { timeout: 20_000, interval: 20 });
+    expect(performance.now() - from).toBeGreaterThanOrEqual(900);
     unlinkSync(flag);
     await vi.waitFor(async () => expect(await compare("right")).toBe(true), { timeout: 10_000, interval: 200 });
   });
@@ -127,6 +133,78 @@ describe("a failing thread (G2-223, G2-225)", { timeout: 60_000 }, () => {
     const work = vi.fn(async () => undefined);
     await expect(passwords.withTurn(undefined, work)).rejects.toBeInstanceOf(ServiceBusyError);
     expect(work).not.toHaveBeenCalled();
+  });
+});
+
+describe("a job that waited for its thread", { timeout: 60_000 }, () => {
+  it("is refused at its limit without ending the thread, which finishes before it takes another", async () => {
+    const log = capture();
+    const pool = createPasswordThreads({ size: 1, logger: log.logger, file: faulty, jobLimitMs: 3000 });
+    try {
+      await pool.start();
+      const first = pool.run({ password: "slow one", hash: "h" });
+      // Taken only when the first ends, at 2 s: its limit passes at 3 s, the thread's at 5 s.
+      const second = pool.run({ password: "slow two", hash: "h" });
+      await expect(first).resolves.toBe(true);
+      await expect(second).rejects.toThrow("Password work failed");
+      await expect(pool.run({ password: "right", hash: "h" })).resolves.toBe(true);
+      expect(log.messages()).not.toContain("password_thread_failed");
+    } finally {
+      await pool.close();
+    }
+  });
+});
+
+describe("a turn's ceiling", () => {
+  const never = () => new Promise<never>(() => undefined);
+  const expiredWarnings = (messages: string[]) => messages.filter((m) => m === "password_turn_expired").length;
+
+  it("two works that never settle give up their turns at 30 s, and a third call works", async () => {
+    const { passwords, start, messages } = service({ engine: { threads: 2, hashMs: 200, hash: async () => "hashed", compare: async () => true } });
+    await start();
+    vi.useFakeTimers();
+    const stuck = [caught(passwords.withTurn(undefined, never)), caught(passwords.withTurn(undefined, never))];
+    await vi.advanceTimersByTimeAsync(PASSWORD_TURN_LIMIT_MS - 1);
+    expect(expiredWarnings(messages())).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    for (const one of stuck) expect(await one).toBeInstanceOf(ServiceBusyError);
+    expect(expiredWarnings(messages())).toBe(2);
+    await expect(passwords.withTurn(undefined, (turn) => turn.hash("p"))).resolves.toBe("hashed");
+  });
+
+  it("a job running at the ceiling keeps the turn until it ends, and the turn is released once", async () => {
+    const { engine, held } = heldEngine();
+    const { passwords, start } = service({ engine });
+    await start();
+    vi.useFakeTimers();
+    let kept!: PasswordTurn;
+    let fail!: (error: Error) => void;
+    const first = caught(
+      passwords.withTurn(undefined, async (turn) => {
+        kept = turn;
+        void turn.compare("p", "h");
+        await new Promise<never>((_, reject) => (fail = reject));
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(PASSWORD_TURN_LIMIT_MS);
+    expect(await first).toBeInstanceOf(ServiceBusyError);
+    await expect(kept.compare("p", "h")).rejects.toThrow("one job");
+
+    const second = passwords.withTurn(undefined, (turn) => turn.compare("p", "h"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(held).toHaveLength(1); // the running job still has the one turn
+    held[0]!(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(held).toHaveLength(2);
+    // A late rejection of the expired work is handled and releases nothing more.
+    fail(new Error("late"));
+    const third = passwords.withTurn(undefined, (turn) => turn.compare("p", "h"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(held).toHaveLength(2);
+    held[1]!(true);
+    await vi.advanceTimersByTimeAsync(0);
+    held[2]!(true);
+    await expect(Promise.all([second, third])).resolves.toEqual([true, true]);
   });
 });
 
@@ -206,6 +284,24 @@ describe("the queue", () => {
     const waiting = Array.from({ length: 20 }, () => passwords.withTurn(undefined, async () => undefined));
     for (const one of waiting) one.catch(() => undefined);
     await expect(passwords.withTurn(undefined, async () => undefined)).rejects.toBeInstanceOf(ServiceBusyError);
+  });
+
+  it("on a slow host a waiter is still queued at 10 seconds and refused at 25", async () => {
+    const { engine, held } = heldEngine(1, 1000);
+    const { passwords, start } = service({ engine });
+    await start();
+    vi.useFakeTimers();
+    const first = passwords.withTurn(undefined, (turn) => turn.compare("p", "h"));
+    await vi.advanceTimersByTimeAsync(0);
+    let outcome: unknown = "queued";
+    const second = passwords.withTurn(undefined, async () => "ran").catch((error: unknown) => (outcome = error));
+    await vi.advanceTimersByTimeAsync(24_999);
+    expect(outcome).toBe("queued");
+    await vi.advanceTimersByTimeAsync(1);
+    await second;
+    expect(outcome).toBeInstanceOf(ServiceBusyError);
+    held[0]!(true);
+    await first;
   });
 
   it("a turn does one job; a second call, or a call after it ended, starts none", async () => {
@@ -356,9 +452,16 @@ main();
     const dist = path.join(folder, "dist");
     const shared = { platform: "node" as const, bundle: true, format: "cjs" as const, logLevel: "silent" as const, nodePaths: [path.resolve("node_modules")] };
     await esbuild({ ...shared, entryPoints: [entry], outfile: path.join(dist, "index.cjs") });
-    await esbuild({ ...shared, entryPoints: [source], outfile: path.join(dist, "password-worker.cjs") });
+    // The worker as the production build makes it, written here instead of into dist/.
+    expect(passwordWorkerBuild.entryPoints).toEqual(["server/platform/auth/password-worker.cjs"]);
+    await esbuild({
+      ...passwordWorkerBuild,
+      nodePaths: shared.nodePaths,
+      logLevel: "silent",
+      outfile: path.join(dist, "password-worker.cjs"),
+    });
     const run = spawnSync(process.execPath, [path.join(dist, "index.cjs")], { cwd: dist, encoding: "utf8", timeout: 60_000 });
     expect([run.status, run.stdout]).toEqual([0, "true"]);
-    expect(readFileSync(path.resolve("script/build.ts"), "utf8")).toContain('outfile: "dist/password-worker.cjs"');
+    expect(passwordWorkerBuild.outfile).toBe("dist/password-worker.cjs");
   });
 });

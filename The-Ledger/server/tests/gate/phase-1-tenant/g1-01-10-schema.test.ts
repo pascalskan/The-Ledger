@@ -147,7 +147,9 @@ describe('G1-04 the tenant schema is exactly section 3', () => {
       `SELECT conname, contype, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid = to_regclass('tenant.' || $1::text) AND contype <> 'n'`,
       [table],
     );
-    expect(Object.fromEntries(constraints.rows.map((c) => [c.conname, c.contype === 'c' ? 'CHECK' : c.def]))).toEqual(CONSTRAINTS[table]);
+    // Phase 2 adds this key to the tenant schema (its §3.10); G2-10 asserts it.
+    const own = constraints.rows.filter((c) => !(table === 'configurations' && c.conname === 'configurations_updated_by_fkey'));
+    expect(Object.fromEntries(own.map((c) => [c.conname, c.contype === 'c' ? 'CHECK' : c.def]))).toEqual(CONSTRAINTS[table]);
   });
 
   it('G1-04: plans is the only table without company_id', async () => {

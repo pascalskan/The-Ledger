@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach } from 'vitest';
+import { PROCESS_START_BOUND_MS } from '../latch.ts';
 import type { LogCapture } from '../log-capture.ts';
 import { systemEnv } from '../test-env.ts';
 import { defaultAppRoot } from '../boundary-scanner.ts';
@@ -85,7 +86,7 @@ export function startCli(options: SpawnCliOptions): RunningCli {
   const child = spawn(
     process.execPath,
     ['--import', pathToFileURL(PRELOAD).href, '--import', pathToFileURL(TSX).href, resolve(defaultAppRoot(), options.script), ...(options.args ?? [])],
-    { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'], timeout: options.timeoutMs ?? 25_000, killSignal: 'SIGKILL' },
+    { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'], timeout: options.timeoutMs ?? PROCESS_START_BOUND_MS, killSignal: 'SIGKILL' },
   );
   let stdout = '';
   let stderr = '';

@@ -18,6 +18,7 @@ import { createLogCapture } from '../../support/log-capture.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { spawnCli } from '../../support/phase1/spawn-cli.ts';
 import { testUrls } from '../../support/test-env.ts';
+import { PROCESS_TEST_TIMEOUT_MS } from '../../support/latch.ts';
 
 let h: Harness;
 const capture = createLogCapture();
@@ -98,7 +99,7 @@ describe('G1-73 (platform level) the script has its own catalogue', () => {
 
     const child = await spawnCli({ script: 'server/tests/support/phase1/reset-outside-vitest.cli.ts', env: {}, capture });
     expect({ code: child.code, stdout: child.stdout }).toEqual({ code: 0, stdout: 'refused\n' });
-  });
+  }, PROCESS_TEST_TIMEOUT_MS);
 
   it('G1-73(f): no router, public-route, subscriber or port factory of its modules is called', async () => {
     const calls: string[] = [];

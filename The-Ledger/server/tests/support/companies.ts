@@ -9,8 +9,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Harness } from './harness.ts';
 import { forbidInLogs } from './log-capture.ts';
-import { issuedGateIds, syntheticEmail } from './ids.ts';
+import { issuedGateIds, seededUserId, syntheticEmail } from './ids.ts';
 import { platformToken, portalToken, type PlatformRole } from './keys.ts';
+import { seedCompanyUsers } from './users.ts';
 
 interface SeedCompanyOptions {
   /** Default: a new UUID. */
@@ -19,10 +20,12 @@ interface SeedCompanyOptions {
   readonly isDemo?: boolean;
   /** A plan code. Default `standard`. */
   readonly plan?: string;
+  /** The CEO, project manager and worker of `seedCompanyUsers`. Default true. */
+  readonly users?: boolean;
 }
 
 /**
- * The company with its configuration and subscription, `active`, in one transaction. If the id already exists its
+ * The company with its configuration and subscription, `active`, in one transaction, then its users. If the id already exists its
  * rows are left as they are, and it throws unless the company is `active` and matches `isDemo` (and `plan`, if given).
  */
 export async function seedCompany(h: Harness, options: SeedCompanyOptions): Promise<string> {
@@ -60,6 +63,7 @@ export async function seedCompany(h: Harness, options: SeedCompanyOptions): Prom
       throw error;
     }
   });
+  if (options.users ?? true) await seedCompanyUsers(h, id);
   return id;
 }
 
@@ -90,10 +94,13 @@ export interface CompanyTokens {
   portal(): string;
 }
 
-/** Token factories for one company (spec 9.1). Every call signs a new token for the same user of that role. */
+/**
+ * Token factories for one company (spec 9.1). Every call signs a new token for the same user of that role: the seeded
+ * one (`seededUserId`), with the role's fixed `sid` of the authority stub.
+ */
 export function companyTokens(companyId: string): CompanyTokens {
   const platform = (role: PlatformRole): (() => string) => {
-    const userId = randomUUID();
+    const userId = seededUserId(companyId, role);
     const email = syntheticEmail(role);
     return () => platformToken({ userId, companyId, role, email });
   };

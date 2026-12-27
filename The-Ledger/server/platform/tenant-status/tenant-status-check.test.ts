@@ -15,7 +15,7 @@ import { createLogger } from "../logging/logger";
 import { buildRegistries } from "../registry/build-registries";
 import type { TenantStatus } from "../registry/platform-ports";
 import type { ModuleRegistration } from "../registry/types";
-import { stubTenantModule } from "../testing/stub-tenant-module";
+import { stubStatusPort, stubTenantModule, stubUserAuthority, TEST_SESSION_IDS } from "../testing/stub-tenant-module";
 import { testKeyEnv } from "../testing/test-env";
 
 // PA-02, Phase 1 spec section 5.6 (1), (4), (5): the check in PS-10 and PS-11, through createApiApp
@@ -43,7 +43,7 @@ beforeAll(async () => {
 });
 
 const platformToken = () =>
-  signPlatformToken({ sub: randomUUID(), company_id: company, role: "ceo", email: "ceo@example.test" }, auth.platform);
+  signPlatformToken({ sub: randomUUID(), company_id: company, role: "ceo", email: "ceo@example.test", sid: TEST_SESSION_IDS.ceo }, auth.platform);
 const portalToken = () =>
   signPortalToken({ sub: randomUUID(), company_id: company, client_id: randomUUID(), role: "client" }, auth.portal);
 
@@ -81,13 +81,12 @@ function build(options: { cacheMs?: string; status?: () => Promise<TenantStatus 
       ...built,
       runner: { ...built.runner, run: (_module, context, work) => work({ context } as never) },
       platformPorts: {
-        tenantStatus: () => ({
-          getStatus: () => {
+        tenantStatus: () =>
+          stubStatusPort(() => {
             seen.lookups++;
             return state.status();
-          },
-        }),
-        userAuthority: () => undefined,
+          }),
+        userAuthority: () => stubUserAuthority,
       },
     },
   });

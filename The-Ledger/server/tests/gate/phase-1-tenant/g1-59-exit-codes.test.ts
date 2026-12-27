@@ -7,6 +7,7 @@ import { createServer } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { ensureGatePlans } from '../../support/companies.ts';
+import { PROCESS_START_BOUND_MS, PROCESS_TEST_TIMEOUT_MS } from '../../support/latch.ts';
 import { createLogCapture } from '../../support/log-capture.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
@@ -70,31 +71,31 @@ describe('G1-59 exit codes of the real CLI', () => {
     const shown = resultOf(r) as Record<string, string | null>;
     expect(shown).toMatchObject({ companyId: company, status: row.status, isDemo: row.is_demo, lifecycleVersion: row.lifecycle_version, planCode: 'standard', terminatedAt: null });
     expect(Math.abs(Date.parse(shown.statusChangedAt!) - Date.parse(row.status_changed_at))).toBeLessThanOrEqual(1);
-  });
+  }, PROCESS_TEST_TIMEOUT_MS);
 
   it('G1-59: 1, an unknown option', async () => {
     const company = await freshCompany(h);
     const r = await unchanged(() => spawnTenant([...lifecycleArgs('suspend', company), '--force', 'yes']), company);
     assertRefused(r, 'USAGE_ERROR');
-  });
+  }, PROCESS_TEST_TIMEOUT_MS);
 
   it('G1-59: 2, a database nobody can reach', async () => {
     const env = { ...scriptEnv(), LEDGER_APP_DATABASE_URL: `postgresql://ledger_app:gate-fake-password@127.0.0.1:${await closedPort()}/gate` };
     assertRefused(await unchanged(() => spawnTenant(provisionArgs(), env)), 'STARTUP_FAILED');
-  });
+  }, PROCESS_TEST_TIMEOUT_MS);
 
   it('G1-59: 3, an invalid transition; repeating a successful suspend exits 3 and writes nothing', async () => {
     const company = await freshCompany(h);
     expect((await spawnTenant(lifecycleArgs('suspend', company))).code).toBe(0);
     assertRefused(await unchanged(() => spawnTenant(lifecycleArgs('suspend', company)), company), 'INVALID_TENANT_TRANSITION');
-  });
+  }, PROCESS_TEST_TIMEOUT_MS);
 
   it('G1-59: 4, a forced unexpected error', async () => {
     const company = await freshCompany(h);
     const r = await withRevoked(h, 'audit.audit_entries', 'INSERT', () => unchanged(() => spawnTenant(lifecycleArgs('suspend', company)), company));
     assertRefused(r, 'INTERNAL_ERROR');
     expect((await spawnTenant(lifecycleArgs('suspend', company))).code).toBe(0); // control: privilege restored
-  });
+  }, PROCESS_TEST_TIMEOUT_MS);
 
   it('G1-59: 4, an unhandled rejection: one FATAL log line, no outcome line', async () => {
     const company = await freshCompany(h);
@@ -110,7 +111,7 @@ describe('G1-59 exit codes of the real CLI', () => {
     } finally {
       await lock.release();
     }
-  });
+  }, PROCESS_TEST_TIMEOUT_MS);
 
   it('G1-59: 5, a company row held for more than 5 s: busy after 4.5 to 6.5 s, nothing written', async () => {
     const company = await freshCompany(h);
@@ -119,7 +120,7 @@ describe('G1-59 exit codes of the real CLI', () => {
       let waited = 0;
       const r = await unchanged(async () => {
         const running = startCli({ script: SCRIPT, args: lifecycleArgs('suspend', company), env: scriptEnv(), capture: createLogCapture() });
-        await waitForLockWaiters(h, 1);
+        await waitForLockWaiters(h, 1, { timeoutMs: PROCESS_START_BOUND_MS });
         const from = performance.now(); // from the wait, not from the spawn: tsx takes its own time to start
         const result = await running.done;
         waited = performance.now() - from;
@@ -131,7 +132,7 @@ describe('G1-59 exit codes of the real CLI', () => {
     } finally {
       await lock.release();
     }
-  }, 40_000);
+  }, PROCESS_TEST_TIMEOUT_MS);
 });
 
 type Case = [string, LineCode, string | undefined, 'active' | 'suspended' | 'terminated', (company: string) => string[]];

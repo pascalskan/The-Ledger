@@ -55,6 +55,8 @@ interface Pending {
 interface Slot {
   worker: Worker | undefined;
   current: Pending | undefined;
+  /** Runs while the thread has a job: at its end the thread has worked on it for the whole limit. */
+  limit: NodeJS.Timeout | undefined;
   failing: boolean;
   lastAttempt: number;
   retry: NodeJS.Timeout | undefined;
@@ -79,6 +81,7 @@ export function createPasswordThreads(options: PasswordThreadOptions): PasswordT
       if (worker === undefined || slot.current !== undefined) continue;
       const pending = waiting.shift()!;
       slot.current = pending;
+      slot.limit = setTimeout(() => fail(slot), jobLimit);
       worker.ref(); // a busy thread keeps the process alive, an idle one does not
       pending.taken?.(worker);
       try {
@@ -99,6 +102,7 @@ export function createPasswordThreads(options: PasswordThreadOptions): PasswordT
   function fail(slot: Slot): void {
     const worker = slot.worker;
     const current = slot.current;
+    clearTimeout(slot.limit);
     slot.worker = undefined;
     slot.current = undefined;
     if (worker !== undefined) void worker.terminate().catch(() => undefined);
@@ -134,6 +138,7 @@ export function createPasswordThreads(options: PasswordThreadOptions): PasswordT
     worker.on("message", (message: { id?: unknown; result?: unknown; failed?: unknown }) => {
       const current = slot.current;
       if (slot.worker !== worker || current === undefined || message?.id !== current.id) return;
+      clearTimeout(slot.limit);
       slot.current = undefined;
       worker.unref();
       const ok = message.failed !== true;
@@ -156,13 +161,10 @@ export function createPasswordThreads(options: PasswordThreadOptions): PasswordT
     if (closed || !working()) return Promise.reject(failed());
     return new Promise((resolve, reject) => {
       const pending: Pending = { id: ++nextId, job, resolve, reject, ...(taken === undefined ? {} : { taken }) };
-      // The limit covers any wait for a thread as well as the work.
+      // The job's limit covers any wait for a thread as well as the work. A thread that took it late
+      // is left to finish (its answer then changes nothing) until its own limit, which starts when it
+      // takes the job: only that one ends a thread.
       pending.timer = setTimeout(() => {
-        const slot = slots.find((s) => s.current === pending);
-        if (slot !== undefined) {
-          fail(slot);
-          return;
-        }
         const at = waiting.indexOf(pending);
         if (at >= 0) waiting.splice(at, 1);
         settle(pending, undefined, false);
@@ -177,6 +179,7 @@ export function createPasswordThreads(options: PasswordThreadOptions): PasswordT
       slots = Array.from({ length: size }, () => ({
         worker: undefined,
         current: undefined,
+        limit: undefined,
         failing: false,
         lastAttempt: 0,
         retry: undefined,
@@ -208,6 +211,7 @@ export function createPasswordThreads(options: PasswordThreadOptions): PasswordT
       await Promise.all(
         threads.map(async (slot) => {
           clearTimeout(slot.retry);
+          clearTimeout(slot.limit);
           if (slot.current !== undefined) settle(slot.current, undefined, false);
           slot.current = undefined;
           const worker = slot.worker;

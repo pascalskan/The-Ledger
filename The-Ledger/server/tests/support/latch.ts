@@ -44,7 +44,7 @@ export class Latch {
   private readonly arrived = deferred<void>();
   private waiters = 0;
 
-  constructor(private readonly options: { holdFirstOnly?: boolean; label?: string } = {}) {}
+  constructor(private readonly options: { holdFirstOnly?: boolean; label?: string; boundMs?: number } = {}) {}
 
   /** Resolves when the first waiter has reached the latch. */
   get reached(): Promise<void> {
@@ -60,13 +60,22 @@ export class Latch {
     const first = this.waiters === 1;
     if (first) this.arrived.resolve();
     if (this.options.holdFirstOnly && !first) return;
-    await bounded(this.gate.promise, AWAIT_BOUND_MS, `latch ${this.options.label ?? ''} wait`);
+    await bounded(this.gate.promise, this.options.boundMs ?? AWAIT_BOUND_MS, `latch ${this.options.label ?? ''} wait`);
   }
 
   release(): void {
     this.gate.resolve();
   }
 }
+
+/**
+ * The bound of a wait that includes starting a `tsx` process. One start of the tenant CLI took about 3 s on an idle
+ * laptop and 23 to 25 s with as many busy processes added as it has threads (16), so `AWAIT_BOUND_MS` is too short for it.
+ */
+export const PROCESS_START_BOUND_MS = 60_000;
+
+/** The timeout of a test that starts such processes: two of them at their bound, and the rest of the test. */
+export const PROCESS_TEST_TIMEOUT_MS = 150_000;
 
 /** Rejects if `promise` has not settled within `ms`. */
 export async function bounded<T>(promise: Promise<T>, ms: number = AWAIT_BOUND_MS, label = 'await'): Promise<T> {

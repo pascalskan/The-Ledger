@@ -1,7 +1,9 @@
-import os from "node:os";
 import { randomBytes, randomUUID } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { Router } from "express";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { verifyPlatformToken } from "../auth/jwt";
 import { importAuthKeys } from "../auth/keys";
 import { createSecretBox } from "../auth/secret-box";
@@ -103,5 +105,65 @@ describe("the entry points wire deps.auth and deps.email", { timeout: 60_000 }, 
     createApiApp({ config, logger, db, auth: await importAuthKeys(config), modules: given.modules, emailTransport: given.emailTransport });
     await usesConfiguration(given, environment);
     await db.end();
+  });
+});
+
+describe("startApi and the password threads (G2-224)", { timeout: 60_000 }, () => {
+  const folder = mkdtempSync(path.join(os.tmpdir(), "ledger-wiring-"));
+  afterAll(() => rmSync(folder, { recursive: true, force: true }));
+
+  function capture() {
+    const lines: string[] = [];
+    const log = createLogger({ service: "api", level: "debug", destination: { write: (c: string) => void lines.push(c) } });
+    return { log, records: () => lines.map((line) => JSON.parse(line) as { level: string; message: string }) };
+  }
+
+  it("does not start when no thread can: one FATAL line, exit 1, nothing listens", async () => {
+    const { log, records } = capture();
+    const exit = vi.fn();
+    const api = await startApi({
+      modules: probe().modules,
+      env: env(),
+      loadOptions,
+      exit,
+      logger: log,
+      installRunner: vi.fn(),
+      port: 0,
+      passwordThreadOptions: { file: path.join(folder, "missing.cjs") },
+    });
+    expect(api).toBeUndefined();
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(records().filter((r) => r.level === "FATAL")).toHaveLength(1);
+    expect(records().map((r) => r.message)).not.toContain("serving");
+  });
+
+  it.each([1, 4])("has started PASSWORD_THREADS=%i threads, each hashed once, before it resolves", async (count) => {
+    const started = path.join(folder, `started-${count}`);
+    const file = path.join(folder, `records-${count}.cjs`);
+    writeFileSync(
+      file,
+      `const { parentPort } = require("node:worker_threads");
+require("node:fs").appendFileSync(${JSON.stringify(started)}, "started\\n");
+parentPort.on("message", ({ id }) => {
+  require("node:fs").appendFileSync(${JSON.stringify(started)}, "hashed\\n");
+  parentPort.postMessage({ id, result: "a hash" });
+});
+`,
+    );
+    const api = await startApi({
+      modules: probe().modules,
+      env: { ...env(), PASSWORD_THREADS: String(count) },
+      loadOptions,
+      exit: vi.fn(),
+      logger: capture().log,
+      installRunner: vi.fn(),
+      listen: false,
+      passwordThreadOptions: { file },
+    });
+    expect(api).toBeDefined();
+    const lines = readFileSync(started, "utf8").trim().split("\n");
+    expect(lines.filter((line) => line === "started")).toHaveLength(count);
+    expect(lines.filter((line) => line === "hashed")).toHaveLength(count);
+    await api!.close();
   });
 });

@@ -1,6 +1,7 @@
 import express, { Router, type Express, type RequestHandler } from "express";
 import type { Logger } from "pino";
 import { createPlatformAuth, createPortalAuth } from "../auth/tenant-context";
+import { createUserAuthorityCheck } from "../auth/user-authority-check";
 import type { AuthKeys } from "../auth/keys";
 import { API_BACKEND_VARIABLES, type ApiConfig } from "../config/env";
 import type { DbPool } from "../db/client";
@@ -11,7 +12,7 @@ import { buildRegistries, type Registries } from "../registry/build-registries";
 import type { ModuleRegistration } from "../registry/types";
 import { createTenantStatusCache } from "../tenant-status/tenant-status-cache";
 import { createTenantStatusCheck } from "../tenant-status/tenant-status-check";
-import { createTenantStatusLookup } from "../tenant-status/tenant-status-lookup";
+import { createTenantStandingLookup } from "../tenant-status/tenant-status-lookup";
 import { createHealthHandler } from "./health";
 import { notFoundHandler } from "./not-found";
 import { requestId } from "./request-id";
@@ -105,11 +106,11 @@ export function createApiApp({ config, logger, db, auth, modules, registries, em
 
   // PA-02: one status cache per API process, shared by both surfaces.
   const checkTenant = createTenantStatusCheck(
-    createTenantStatusCache({ lifetimeMs: config.tenantStatusCacheMs, lookup: createTenantStatusLookup(wired) }),
+    createTenantStatusCache({ lifetimeMs: config.tenantStatusCacheMs, lookup: createTenantStandingLookup(wired) }),
   );
 
   const surfaces = [
-    { surface: "api" as const, mount: "/api/v1", authenticate: createPlatformAuth(auth, checkTenant), routers: wired.apiRouters },
+    { surface: "api" as const, mount: "/api/v1", authenticate: createPlatformAuth(auth, checkTenant, createUserAuthorityCheck(wired)), routers: wired.apiRouters },
     { surface: "portal" as const, mount: "/portal/v1", authenticate: createPortalAuth(auth, checkTenant), routers: wired.portalRouters },
   ];
   for (const { surface, mount, authenticate, routers } of surfaces) {

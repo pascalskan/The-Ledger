@@ -212,7 +212,7 @@ describe("server/index.ts", { timeout: SPAWN_TEST_TIMEOUT_MS }, () => {
     if (config.mode !== "full") throw new Error("expected full mode");
     const { platform } = await importAuthKeys(config);
     const answerFor = async (companyId: string) => {
-      const token = await signPlatformToken({ sub: randomUUID(), company_id: companyId, role: "ceo", email: "ceo@example.test" }, platform);
+      const token = await signPlatformToken({ sub: randomUUID(), company_id: companyId, role: "ceo", email: "ceo@example.test", sid: randomUUID() }, platform);
       const res = await fetch(`http://127.0.0.1:${port}/api/v1/nothing-here`, { headers: { authorization: `Bearer ${token}` } });
       return [res.status, ((await res.json()) as { error: { code: string } }).error.code];
     };
@@ -223,8 +223,9 @@ describe("server/index.ts", { timeout: SPAWN_TEST_TIMEOUT_MS }, () => {
       );
       return id;
     };
-    // an active company passes the check and finds no route; the others are stopped by it
-    expect(await answerFor(await company("active"))).toEqual([404, "NOT_FOUND"]);
+    // an active company passes the status check and reaches the user authority check, which no
+    // module of the real registry provides yet; the others are stopped by the status check
+    expect(await answerFor(await company("active"))).toEqual([500, "INTERNAL_ERROR"]);
     expect(await answerFor(await company("suspended"))).toEqual([403, "TENANT_SUSPENDED"]);
     expect(await answerFor(randomUUID())).toEqual([401, "UNAUTHENTICATED"]);
 

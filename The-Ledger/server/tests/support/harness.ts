@@ -31,6 +31,9 @@ import {
   toCompanyId,
   type AuthKeys,
   type DbPool,
+  type EmailTransport,
+  noProviderEmailTransport,
+  type PasswordEngine,
   type ExecutionContext,
   type ModuleRegistration,
   type OutboxWorker,
@@ -41,7 +44,7 @@ import {
 } from '../../platform/testing/index.ts';
 import { seedSharedCompanies } from './companies.ts';
 import { gateIds, type GateIds } from './ids.ts';
-import { gateKeys, type GateKeys, type PlatformRole } from './keys.ts';
+import { gateKeys, TEST_APP_ORIGIN, type GateKeys, type PlatformRole } from './keys.ts';
 import { countSecretLines, createLogCapture, createdCaptures, outputCapture, takeForbiddenLines, type LogCapture } from './log-capture.ts';
 import './phase1/sweep.ts';
 import { createProbeKit, withPlatformStubs, type ProbeKit } from './probe-modules.ts';
@@ -95,6 +98,10 @@ export interface BuildAppOptions {
   readonly modules?: readonly ModuleRegistration[];
   /** Default: a `debug` logger writing to the harness log capture. */
   readonly logger?: Logger;
+  /** For a module that declares `email`. Default: no provider. */
+  readonly emailTransport?: EmailTransport;
+  /** In place of the password threads (Phase 2 §9.1). */
+  readonly passwordEngine?: PasswordEngine;
 }
 
 export interface TestWorker {
@@ -113,6 +120,8 @@ export interface CreateTestWorkerOptions {
   readonly instanceId?: string;
   /** Default: a new `ledger_worker` pool of this worker's own. */
   readonly pool?: DbPool;
+  /** For a module that declares `email`. Default: no provider. */
+  readonly emailTransport?: EmailTransport;
 }
 
 export interface Harness {
@@ -174,6 +183,7 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
       return { app: createApiApp({ config, logger: appLogger }), config, registries: undefined, logger: appLogger };
     }
     const db = appOptions.db ?? pools.app;
+    const appAuth = await importAuthKeys(config);
     const registries = buildRegistries({
       modules: withPlatformStubs(appOptions.modules ?? options.modules ?? kit.modules),
       process: 'api',
@@ -181,8 +191,14 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
       logger: appLogger,
       nodeEnv: config.nodeEnv,
       defaultLockTimeoutMs: config.apiLockTimeoutMs,
+      // what a module with `auth` or `email` needs, as `createApiApp` would pass it
+      tokenKeys: appAuth.platform,
+      twoFactorKeys: config.twoFactorKeys,
+      appOrigin: config.appOrigin,
+      emailTransport: appOptions.emailTransport ?? noProviderEmailTransport,
+      ...(appOptions.passwordEngine === undefined ? {} : { passwordEngine: appOptions.passwordEngine }),
     });
-    const app = createApiApp({ config, logger: appLogger, db, auth: await importAuthKeys(config), registries });
+    const app = createApiApp({ config, logger: appLogger, db, auth: appAuth, registries });
     return { app, config, registries, logger: appLogger };
   }
 
@@ -204,6 +220,8 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
       pool,
       logger: workerLogger,
       nodeEnv: 'test',
+      appOrigin: TEST_APP_ORIGIN,
+      emailTransport: workerOptions.emailTransport ?? noProviderEmailTransport,
     });
     const worker = createOutboxWorker(
       {

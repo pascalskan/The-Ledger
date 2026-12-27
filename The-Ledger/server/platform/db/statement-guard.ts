@@ -31,19 +31,14 @@ function unterminated(kind: string): UnitOfWorkIntegrityError {
 
 /**
  * Refuses the Unicode-escaped forms, U&"..." and U&'...': their text spells names the checks below
- * cannot read (`U&"set\005fconfig"` is set_config). Called at each opening quote; white space
- * between the parts is allowed for.
+ * cannot read (`U&"set\005fconfig"` is set_config). Called at each opening quote. PostgreSQL reads
+ * the form only with no space between the parts: `u & 'x'` is an operator between two values.
  */
 function refuseUnicodeEscape(text: string, quote: number): void {
-  let i = quote - 1;
-  while (i >= 0 && /\s/.test(text[i]!)) i--;
-  if (text[i] !== "&") return;
-  i--;
-  while (i >= 0 && /\s/.test(text[i]!)) i--;
-  const u = text[i];
-  if ((u === "u" || u === "U") && (i === 0 || !IDENTIFIER_CHARACTER.test(text[i - 1]!))) {
-    throw new UnitOfWorkIntegrityError("Unicode-escaped identifiers and strings are not allowed inside a unit of work");
-  }
+  const u = text[quote - 2];
+  if (text[quote - 1] !== "&" || (u !== "u" && u !== "U")) return;
+  if (quote >= 3 && IDENTIFIER_CHARACTER.test(text[quote - 3]!)) return;
+  throw new UnitOfWorkIntegrityError("Unicode-escaped identifiers and strings are not allowed inside a unit of work");
 }
 
 /**
