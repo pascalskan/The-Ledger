@@ -169,7 +169,6 @@ export function operationalHarness() {
   return {
     staff,
     deps: () => deps,
-    pools: () => pools,
     state,
     owner,
     user,

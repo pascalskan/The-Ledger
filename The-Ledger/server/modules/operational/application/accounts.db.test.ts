@@ -316,24 +316,32 @@ describe("a role changed while a command waits", () => {
     // A company keeps an active CEO, so another one stays.
     await h.user(c.companyId, "ceo");
     const before = await state(c);
-    let edit: Promise<string> | undefined;
-    await h.pools().owner.withClient(async (held) => {
-      await held.query("BEGIN");
-      await held.query("SELECT 1 FROM identity.users WHERE user_id = $1 FOR NO KEY UPDATE", [c.ceo.userId]);
-      await held.query("UPDATE identity.user_roles SET role = 'pm' WHERE user_id = $1", [c.ceo.userId]);
-      edit = refusal(editClient(c.ceo, client.clientId, { name: "Taken" }));
-      // The demotion is committed only once the edit is seen waiting for the row.
-      await expect
-        .poll(async () => {
-          const [{ waiting }] = await h.owner<{ waiting: number }>(
-            "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()",
-          );
-          return waiting;
-        })
-        .toBeGreaterThan(0);
-      await held.query("COMMIT");
+    // Another unit of the CEO's holds their user row, so the edit has to wait for it. The edit is
+    // started outside that unit: one unit does not open inside another.
+    let locked!: () => void;
+    let release!: () => void;
+    const taken = new Promise<void>((resolve) => (locked = resolve));
+    const until = new Promise<void>((resolve) => (release = resolve));
+    const holder = h.deps().run(h.as(c.ceo), async (uow) => {
+      await h.deps().authority.lockAndConfirm(uow, ["ceo"]);
+      locked();
+      await until;
     });
-    expect(await edit!).toBe("FORBIDDEN");
+    await taken;
+    const edit = refusal(editClient(c.ceo, client.clientId, { name: "Taken" }));
+    // The role changes only once the edit is seen waiting.
+    await expect
+      .poll(async () => {
+        const [{ waiting }] = await h.owner<{ waiting: number }>(
+          "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()",
+        );
+        return waiting;
+      })
+      .toBeGreaterThan(0);
+    await h.owner("UPDATE identity.user_roles SET role = 'pm' WHERE user_id = $1", [c.ceo.userId]);
+    release();
+    await holder;
+    expect(await edit).toBe("FORBIDDEN");
     expect(await state(c)).toEqual(before);
   });
 });
