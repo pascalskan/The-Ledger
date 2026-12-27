@@ -444,6 +444,19 @@ describe('G3-174 what a held record overlaps', () => {
     expect(got.overlaps.filter((o: any) => o.shiftId === identical).map((o: any) => o.status)).toEqual(['ended']);
   });
 
+  it('G3-174: an open shift that starts where the held record ends is not an overlap; one a millisecond earlier is', async () => {
+    const { h, g, w } = await rows.fresh();
+    const base = await msIso(h, -20_000);
+    const subject = await seedHeld(h, { ...finished(w), startedAt: base, endedAt: shifted(base, 1000) });
+    const active = { companyId: w.companyId, jobId: w.jobs.active, workerId: w.worker1.userId, assignmentId: w.assignments.active };
+    const open = await seedShift(h, { ...active, startedAt: shifted(base, 1000), endedAt: null });
+    const read = async () => data(await call(g, 'get', `/held-hours/${subject}`, w.tokens.ceo)).overlaps.map((o: any) => o.shiftId);
+    expect(await read()).toEqual([]);
+    await h.ownerQuery(`UPDATE operational.shifts SET status = 'ended', ended_at = started_at + interval '1 second', end_received_at = now() WHERE shift_id = $1`, [open]);
+    const second = await seedShift(h, { ...active, startedAt: shifted(base, 999.999), endedAt: null });
+    expect(await read()).toEqual([second]);
+  });
+
   it('G3-174: at most 200, newest first, `overlapsTruncated` says there are more', async () => {
     const { h, g, w } = await rows.fresh();
     const base = await msIso(h, -100_000);

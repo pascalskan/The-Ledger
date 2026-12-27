@@ -547,7 +547,15 @@ describe('G3-163 the shift triggers and the held records', () => {
     const shiftId = await seedHeld(h, a.closed2);
     await seedDecision(h, a.w.companyId, shiftId, status, a.w.ceo.userId);
     if (status === 'declined') {
-      expect(denied(await asOwner(h, ...statement('shifts', shift(a.closed2, shiftId))))).toEqual(REFUSED);
+      // The record's own values: only its status is the reason.
+      const own = (
+        await h.ownerQuery<Values>(
+          `SELECT company_id, shift_id, assignment_id, job_id, worker_id, 'ended' AS status, started_at::text, ended_at::text, break_minutes, notes,
+                  device_id, offline_queued, recorded_by, received_at::text AS end_received_at FROM operational.held_shifts WHERE shift_id = $1`,
+          [shiftId],
+        )
+      ).rows[0]!;
+      expect(denied(await asOwner(h, ...statement('shifts', own)))).toEqual(REFUSED);
     }
     // The record is final.
     for (const change of ['updated_at = now()', "status = 'held', decided_by = NULL, decided_at = NULL, decision_reason = NULL", "decision_reason = 'gate'"]) {
@@ -609,6 +617,16 @@ describe('G3-163 the shift triggers and the held records', () => {
     expect(denied(await committed([insert]))).toEqual(REFUSED);
     expect((await h.ownerQuery('SELECT 1 FROM operational.shifts WHERE shift_id = $1', [shiftId])).rows).toEqual([]);
     expect(await committed([insert, decision(shiftId, a.w.ceo.userId)])).toEqual({ ok: true });
+  });
+
+  it('G3-163: a hand entry\'s shift names its typist as closer and its reason, no other', async () => {
+    const shiftId = await seedHeld(h, { ...a.closed2, recordedBy: a.w.pm1.userId, entryReason: 'Gate entry reason' });
+    const closed = { pm_closed: true, pm_closed_by: a.w.pm1.userId, pm_close_reason: 'Gate entry reason' };
+    const base = await valuesOf(shiftId);
+    for (const wrong of [{ pm_closed: false }, { ...closed, pm_closed_by: a.w.ceo.userId }, { ...closed, pm_close_reason: 'gate other' }]) {
+      expect([wrong, denied(await committed([statement('shifts', { ...base, ...wrong }), decision(shiftId, a.w.ceo.userId)]))]).toEqual([wrong, REFUSED]);
+    }
+    expect(await committed([statement('shifts', { ...base, ...closed }), decision(shiftId, a.w.ceo.userId)])).toEqual({ ok: true });
   });
 
   it('G3-163: nobody accepts their own hours, by direct SQL', async () => {

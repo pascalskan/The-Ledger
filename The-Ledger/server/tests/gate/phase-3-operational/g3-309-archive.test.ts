@@ -8,15 +8,18 @@ import { FIXTURE_PASSWORD, type SeededUser } from '../../support/users.ts';
 import { base32Decode } from '../../support/phase2/totp.ts';
 import { again } from '../../support/phase2/users-api.ts';
 import { call, unchanged } from '../../support/phase3/api.ts';
-import { addUser, addWorker, data } from '../../support/phase3/api-2.ts';
+import { addUser, addWorker, closer, data } from '../../support/phase3/api-2.ts';
 import { lifecycle } from '../../support/phase3/lifecycle.ts';
 import { operationalState, seedSite } from '../../support/phase3/part-1.ts';
-import { day, moveJob } from '../../support/phase3/part-2.ts';
+import { day } from '../../support/phase3/part-2.ts';
 import {
-  bench33, close, completedBody, endBody, hand, handBody, job, msIso, refused33, seedShift, startBody, stored, worker, type Gate33,
+  bench33, close, completedBody, endBody, gate33, hand, handBody, job, msIso, refused33, seedShift, startBody, stored, worker, type Gate33,
 } from '../../support/phase3/shifts.ts';
 
-const rows = bench33();
+const rows = bench33(async (h) => {
+  const review = await closer();
+  return gate33(h, { operational: { exposeClosurePort: true }, extraModules: [review.module] });
+});
 
 /** A company of its own, with no other company's events waiting: the outbox of earlier rows would not be worked off in time. */
 async function freshCompany() {
@@ -223,7 +226,7 @@ describe('G3-139 end to end', () => {
     await life.archive(c.person.userId);
     data(await close(g, w.tokens.pm1, c.jobId, open.shiftId, { endedAt: queuedEnd.endedAt, breakMinutes: 0, reason: 'gate' }));
     data(await call(g, 'post', `/jobs/${c.jobId}/pending-closure`, w.tokens.pm1, {}));
-    await moveJob(h, w.companyId, c.jobId, 'closed', w.ceo.userId);
+    data(await call(g, 'post', `/__close/${c.jobId}`, w.tokens.ceo, {}));
     const shifts = data(await call(g, 'get', `/jobs/${c.jobId}/shifts`, w.tokens.ceo)) as any[];
     expect(shifts.map((s) => [s.shiftId, s.worker.userId, s.worker.archived])).toEqual([[open.shiftId, c.person.userId, true]]);
     await life.reactivate(c.person.userId, 'worker');

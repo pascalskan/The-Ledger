@@ -60,6 +60,9 @@ async function calls(s: Scene): Promise<Record<string, { path: string; body?: un
 const nameOf = (r: (typeof ROUTES_33)[number]) => `${r.method} ${r.path}`;
 const management = ROUTES_33.filter((r) => !r.roles.includes('worker'));
 const writes = ROUTES_33.filter((r) => r.method === 'post');
+/** 201 where the route makes a shift, 200 everywhere else. */
+const okStatus = (r: (typeof ROUTES_33)[number]) =>
+  r.method === 'post' && (r.path === '/workers/me/shifts' || r.path === '/jobs/:jobId/shifts') ? 201 : 200;
 const MONEY = /7391\.17|6283\.29|"rate|"classification|"paymentTerms|"value"/;
 const sends = (s: Scene, r: (typeof ROUTES_33)[number], c: { path: string; body?: unknown }, token: string) =>
   call(s.g, r.method as 'get' | 'post', c.path, token, c.body);
@@ -72,11 +75,13 @@ describe('G3-10, 11, 13 a worker and the money', () => {
     const answers: string[] = [];
     for (const r of ROUTES_33) {
       const one = c[nameOf(r)]!;
-      for (const [path, body] of [
+      for (const [i, [path, body]] of [
         [one.path, one.body], [`${one.path}?include=rate`, one.body], [one.path.replace(/[0-9a-f-]{36}/, randomUUID()), one.body],
         [one.path, { ...(one.body as object), rate: '1.00' }],
-      ] as const) {
+      ].entries() as Iterable<[number, readonly [string, unknown]]>) {
         const res = await sends(s, r, { path, body: r.method === 'get' ? undefined : body }, w.tokens.worker1);
+        // The good call does what it is for, so that its answer is one worth looking at.
+        if (i === 0) expect([nameOf(r), res.status]).toEqual([nameOf(r), r.roles.includes('worker') ? okStatus(r) : 403]);
         answers.push(`${res.status} ${JSON.stringify(res.body)} ${JSON.stringify(res.headers)}`);
       }
     }
@@ -97,6 +102,11 @@ describe('G3-10, 11, 13 a worker and the money', () => {
     data(await worker.end(g, w.tokens.worker1, open, await endBody(h)));
     data(await hand(g, w.tokens.pm1, w.jobs.active, await handBody(h, w.worker1.userId)), 201);
     data(await decide(g, w.tokens.ceo, held, 'decline'));
+    // A start, a completed record that is held, and its acceptance.
+    data(await worker.start(g, w.tokens.worker1, await startBody(h, w.jobs.active)), 201);
+    const late = await completedBody(h, w.jobs.closed);
+    data(await worker.start(g, w.tokens.worker1, late), 201);
+    data(await decide(g, w.tokens.ceo, late.shiftId, 'accept'));
     const written = [...(await trail.audit()), ...(await trail.events())];
     expect(written.length).toBeGreaterThan(3);
     expect(h.logs.lines().filter((l) => MONEY.test(JSON.stringify(l)))).toEqual([]);
@@ -202,6 +212,8 @@ describe('G3-19 and 26 company B with company A\'s ids', () => {
       for (const r of management.filter((x) => x.path.includes(':'))) {
         const token = r.roles.includes('pm') ? pm.token : ceo.token;
         refused33(await sends(a, r, c[nameOf(r)]!, token), 'NOT_FOUND', r.path);
+        // And the CEO of the other company, who passes every role check there.
+        refused33(await sends({ ...a, g: b.g }, r, c[nameOf(r)]!, b.w.tokens.ceo), 'NOT_FOUND', `B CEO ${r.path}`);
       }
       refused33(await worker.end(b.g, b.w.tokens.worker1, a.open, await endBody(a.h)), 'NOT_FOUND', 'end');
       refused33(await worker.start(b.g, b.w.tokens.worker1, await completedBody(a.h, a.w.jobs.active)), 'NOT_FOUND', 'start on A\'s job');
@@ -270,7 +282,7 @@ describe('G3-22 the actor changes while a write of part 3.3 is under way', () =>
     } finally {
       await hold.release();
     }
-    expect([200, 201]).toContain((await answer).status);
+    expect((await answer).status).toBe(okStatus(r));
   });
 
   describe.each(['demoted', 'deactivated'])('the actor is %s', (change) => {
@@ -290,7 +302,8 @@ describe('G3-22 the actor changes while a write of part 3.3 is under way', () =>
           await hold.release();
           throw error;
         }
-        expect((await answer).status).toBe(403);
+        const res = await answer;
+        expect([res.status, res.body.error?.code]).toEqual([403, 'FORBIDDEN']);
       });
     });
   });

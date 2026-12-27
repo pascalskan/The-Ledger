@@ -283,12 +283,13 @@ describe('G3-109 paging shifts and held records', () => {
       for (let i = 0; i < n; i += 1) ids.push(await seedHeld(h, { ...who_, receivedAt: received }));
     }
     await seedDecision(h, w.companyId, ids[0]!, 'declined', w.ceo.userId);
+    await seedDecision(h, w.companyId, ids[1]!, 'accepted', w.ceo.userId);
     const sorted = (list: string[]) => [...list].sort().reverse();
     const read = async (query: string) => (await everyRow(g, `/held-hours${query}`, w.tokens.ceo, 2)).map((r) => r.shiftId);
     expect(await read('')).toEqual(sorted(ids));
-    expect(await read('?status=held')).toEqual(sorted(ids.slice(1)));
+    expect(await read('?status=held')).toEqual(sorted(ids.slice(2)));
     expect(await read('?status=declined')).toEqual([ids[0]]);
-    expect(await read('?status=accepted')).toEqual([]);
+    expect(await read('?status=accepted')).toEqual([ids[1]]);
     expect(await read(`?jobId=${w.jobs.cancelled}`)).toEqual(sorted(ids.slice(3)));
     const page = await call(g, 'get', '/held-hours?limit=5', w.tokens.ceo);
     expect([page.body.data.length, page.body.pagination.hasMore]).toEqual([5, false]);

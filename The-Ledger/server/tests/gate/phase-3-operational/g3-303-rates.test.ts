@@ -172,7 +172,7 @@ describe('G3-172 the value of a held record', () => {
   it.each([
     ['3600.00', 3600.5, 30, '1801.00'],
     ['10.01', 1800, 0, '5.01'],
-    ['10.00', 3599.001, 0, '10.00'],
+    ['3600.00', 3599.001, 0, '3600.00'],
     ['100.00', 5400, 15, '125.00'],
   ])('G3-172: %s for %s seconds less %s minutes is %s', async (rate, seconds, breakMinutes, value) => {
     const at = await rows.fresh();

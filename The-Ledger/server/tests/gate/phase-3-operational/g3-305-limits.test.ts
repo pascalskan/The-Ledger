@@ -123,6 +123,15 @@ describe('G3-136 a worker\'s own records', () => {
     data(await hand(g, w.tokens.pm1, made.jobId, await handBody(h, w.worker1.userId)), 201);
   });
 
+  it('G3-136: at the limit a completed record sent again is answered, not limited', async () => {
+    const { h, g, w, mine, made } = await scene();
+    await many(h, 'shifts', mine, 49, HOUR);
+    const body = await completedBody(h, made.jobId);
+    data(await worker.start(g, w.tokens.worker1, body), 201);
+    await unchanged(h, [w.companyId], async () => data(await worker.start(g, w.tokens.worker1, body), 200));
+    await unchanged(h, [w.companyId], async () => limited(await worker.start(g, w.tokens.worker1, await completedBody(h, made.jobId)), DAY - HOUR));
+  });
+
   it('G3-136: at the limit every other check still answers first', async () => {
     const { h, g, w, mine, made } = await scene();
     await many(h, 'shifts', mine, 50, HOUR);

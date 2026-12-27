@@ -5,19 +5,26 @@
  * 4.6, 4.9, 4.14, 6.3, 7, 8, 9.11, 9.12.
  */
 import { randomUUID } from 'node:crypto';
+import type { Response } from 'supertest';
 import { describe, expect, it } from 'vitest';
+import { seededRuns, waitForLockWaiters } from '../../support/phase1/race.ts';
+import { start as send } from '../../support/phase2/http.ts';
+import { holdThenCommit } from '../../support/phase2/seed.ts';
 import { withAuditInsertRevoked } from '../../support/unit-helpers.ts';
 import { call, everyRow, unchanged } from '../../support/phase3/api.ts';
-import { addUser, data } from '../../support/phase3/api-2.ts';
+import { addUser, closer, data } from '../../support/phase3/api-2.ts';
 import { auditEntries, recordedEvents } from '../../support/phase3/part-1.ts';
 import { operationalRunner } from '../../support/phase3/runner.ts';
 import {
-  bench33, close, completedBody, decide, endBody, hand, handBody, instant, job, jobFor, msIso, rateAt, refused33, seedAssignment, seedHeld,
-  seedShift, shifted, startBody, stored, who, worker,
+  bench33, close, completedBody, decide, endBody, gate33, hand, handBody, instant, job, jobFor, msIso, rateAt, refused33, seedAssignment, seedHeld,
+  seedShift, shifted, startBody, stored, profile, who, worker,
 } from '../../support/phase3/shifts.ts';
 import type { Harness } from '../../support/harness.ts';
 
-const rows = bench33();
+const rows = bench33(async (h) => {
+  const review = await closer();
+  return gate33(h, { operational: { exposeClosurePort: true }, extraModules: [review.module] });
+});
 
 async function scene() {
   const at = await rows.fresh();
@@ -136,6 +143,8 @@ describe('G3-54, 112 repeats against a PM close', () => {
     data(await close(g, w.tokens.pm1, jobId, shiftId, body));
     await unchanged(h, [w.companyId], async () => {
       data(await close(g, w.tokens.pm1, jobId, shiftId, body));
+      // Another manager, whose job it is not.
+      refused33(await close(g, w.tokens.pm2, jobId, shiftId, body), 'FORBIDDEN');
     });
     await h.ownerQuery('UPDATE operational.jobs SET assigned_pm_id = $2 WHERE job_id = $1', [jobId, w.pm2.userId]);
     await unchanged(h, [w.companyId], async () => {
@@ -287,4 +296,67 @@ describe('G3-177 setting and approving a rate', () => {
     const others = (await auditEntries(h, w.companyId)).filter((e) => !/rate/.test(e.entry_type));
     expect(others.filter((e) => amounts.test(JSON.stringify(e)))).toEqual([]);
   });
+});
+
+describe('G3-100 a repeat of the close of one\'s own shift', () => {
+  it('G3-100: the manager whose shift another closed sends the same close: OWN_PAY, and nothing is written', async () => {
+    const { h, g, w } = await rows.fresh();
+    await profile(h, w.companyId, w.pm1.userId, w.ceo.userId);
+    const made = await job(h, w, { status: 'active', workers: [w.pm1.userId], assignedPmId: w.pm1.userId });
+    const shiftId = await seedShift(h, { ...who(w, made), workerId: w.pm1.userId, endedAt: null });
+    const body = { endedAt: (await endBody(h)).endedAt, breakMinutes: 0, reason: 'gate' };
+    data(await close(g, w.tokens.ceo, made.jobId, shiftId, body));
+    await unchanged(h, [w.companyId], async () => refused33(await close(g, w.tokens.pm1, made.jobId, shiftId, body), 'OWN_PAY'));
+  });
+});
+
+describe('G3-22 a CEO made a manager while their hand entry waits', () => {
+  it('G3-22: the entry on a job another manages is 403 and writes nothing', async () => {
+    const { h, g, w, jobId } = await scene();
+    const { user, token } = await addUser(h, g, w.companyId, 'ceo');
+    const body = await handBody(h, w.worker1.userId);
+    const hold = await holdThenCommit(h, 'SELECT 1 FROM operational.jobs WHERE job_id = $1 FOR NO KEY UPDATE', [jobId]);
+    let answer: Promise<Response>;
+    try {
+      answer = send(hand(g, token, jobId, body));
+      await waitForLockWaiters(h, 1);
+      await hold.commit(["UPDATE identity.user_roles SET role = 'pm' WHERE user_id = $1", [user.userId]]);
+    } catch (error) {
+      await hold.release();
+      throw error;
+    }
+    expect((await answer).status).toBe(403);
+    expect(await stored(h, 'shifts', w.companyId, body.shiftId)).toBeUndefined();
+  });
+});
+
+describe('G3-81 a stress run with closure, a rate change and a decision', () => {
+  it('G3-81: ends, records, a hand entry, pending closure and closing, a rate change and two decisions never deadlock', async () => {
+    await seededRuns('G3-81b', 3, async (prng) => {
+      const { h, g, w, jobId } = await scene();
+      const closing = await job(h, w, { status: 'pending_closure', workers: [w.worker1.userId] });
+      await h.ownerQuery(`UPDATE operational.jobs SET completed_at = clock_timestamp() WHERE job_id = $1`, [closing.jobId]);
+      const late = { companyId: w.companyId, jobId: w.jobs.closed, workerId: w.worker1.userId, assignmentId: w.assignments.closed };
+      const held = await seedHeld(h, late);
+      const opened = await startBody(h, jobId);
+      data(await worker.start(g, w.tokens.worker1, opened), 201);
+      const end = await endBody(h);
+      const record = await completedBody(h, jobId);
+      const lateRecord = await completedBody(h, closing.jobId, { startedAt: await msIso(h, -7200), endedAt: await msIso(h, -3600) });
+      const typed = await handBody(h, w.worker1.userId);
+      const ops: Array<() => ReturnType<typeof call>> = [
+        () => worker.end(g, w.tokens.worker1, opened.shiftId, end),
+        () => worker.start(g, w.tokens.worker1, record),
+        () => worker.start(g, w.tokens.worker1, lateRecord),
+        () => hand(g, w.tokens.pm1, closing.jobId, typed),
+        () => call(g, 'post', `/__close/${closing.jobId}`, w.tokens.ceo, {}),
+        () => call(g, 'post', `/jobs/${jobId}/pending-closure`, w.tokens.pm1, {}),
+        () => call(g, 'post', `/workers/${w.worker1.userId}/rate`, w.tokens.ceo, { rate: '19.19' }),
+        () => decide(g, w.tokens.ceo, held, 'accept'),
+        () => decide(g, w.tokens.ceo, held, 'decline'),
+      ];
+      const got = await Promise.all([...ops].sort(() => prng.next() - 0.5).map((op) => send(op())));
+      expect(got.filter((r) => r.status >= 500).map((r) => [r.status, r.body.error?.code])).toEqual([]);
+    });
+  }, 120_000);
 });
