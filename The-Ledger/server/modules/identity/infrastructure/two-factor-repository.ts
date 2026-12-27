@@ -236,6 +236,11 @@ export const twoFactorRepository: TwoFactorRepository<UnitOfWork> = {
     return row === undefined ? null : toChallenge(row);
   },
 
+  async lockChallenge(uow, challengeId) {
+    const [row] = await uow.tx.select().from(signInChallenges).where(theChallenge(uow, challengeId)).for("no key update");
+    return row === undefined ? null : toChallenge(row);
+  },
+
   async endChallenge(uow, challengeId, now) {
     const rows = await uow.tx
       .update(signInChallenges)

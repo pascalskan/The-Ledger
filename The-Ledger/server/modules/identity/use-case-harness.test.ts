@@ -51,6 +51,8 @@ export function identityHarness(options: { emailService?: boolean } = {}) {
     sent: [] as OutgoingEmail[],
     logs: [] as string[],
     compares: 0,
+    /** Requests that joined the password queue. */
+    turns: 0,
     /** What the next sends do. */
     send: "ok" as "ok" | "refused" | "unknown",
     /** Run inside a send or a comparison, with nothing else in the way. */
@@ -107,7 +109,13 @@ export function identityHarness(options: { emailService?: boolean } = {}) {
       emailTransport: options.emailService === false ? noProviderEmailTransport : transport,
     });
     const made = createIdentityDependencies(moduleDeps!, { clock: () => state.now ?? new Date() });
-    deps = { ...made, run: observed(made.run) };
+    const passwords: typeof made.auth.passwords = {
+      withTurn(req, work) {
+        state.turns += 1;
+        return made.auth.passwords.withTurn(req, work);
+      },
+    };
+    deps = { ...made, run: observed(made.run), auth: { ...made.auth, passwords } };
   });
   afterAll(async () => {
     await pools.end();

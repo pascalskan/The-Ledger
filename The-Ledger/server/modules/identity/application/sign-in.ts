@@ -9,6 +9,7 @@ import { ATTEMPT_BLOCK_MS } from "../domain/attempt-throttle";
 import type { SecretToken } from "../domain/secret-token";
 import type { DoctrineRole } from "../domain/user";
 import { asVerifiedUser, newToken, sha256, type ApiRequest, type IdentityDependencies } from "./context";
+import { dropBody, fieldsOf, signInFields } from "./inputs";
 import { codeNotSent, makeCodeChallenge, sendCode, type CodeRefused, type CodeToSend } from "./sign-in-code";
 
 // UC2-01, the password step (§4.5). No session, cookie or audit entry comes from it.
@@ -64,11 +65,15 @@ async function comparePassword(
 export async function signIn(
   deps: IdentityDependencies,
   req: ApiRequest,
-  input: { readonly email: unknown; readonly password: unknown },
+  body: unknown,
 ): Promise<SignInAnswer> {
+  const input = fieldsOf(signInFields, body);
   const email = new EmailAddress(input.email);
   const addressHash = sha256(email.value);
-  const matched = await comparePassword(deps, req, email, addressHash, Password.forCheck(input.password));
+  // Over 72 bytes it can match nothing (§4.5): counted and compared all the same.
+  const password = Password.forCheck(input.password);
+  dropBody(req);
+  const matched = await comparePassword(deps, req, email, addressHash, password);
   if (matched instanceof RefusedError) throw matched;
   const { companyId, userId, role, hash, window } = matched;
 

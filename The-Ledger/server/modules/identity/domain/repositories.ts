@@ -164,6 +164,8 @@ export interface TwoFactorRepository<Unit> {
   insertChallenge(unit: Unit, challenge: NewChallenge): Promise<void>;
   /** Ended ones included: the caller judges. */
   findChallenge(unit: Unit, tokenHash: Buffer): Promise<ChallengeRecord | null>;
+  /** The challenge as it is now, locked. */
+  lockChallenge(unit: Unit, challengeId: string): Promise<ChallengeRecord | null>;
   /** False if something else ended it first. */
   endChallenge(unit: Unit, challengeId: string, now: Date): Promise<boolean>;
   /** Every unended one that could still be used (§3.4). Answers how many. */
