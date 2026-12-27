@@ -311,22 +311,25 @@ describe('G3-134, 142 the calendar', () => {
     const pm1 = await life.comeBack(pm.user, 'pm');
     const own = [c.id('overdueActive'), c.id('overdueNever'), c.id('overdueOneDay')];
     const all = [...own, c.id('overdueRemoved'), other];
-    const finished = [c.id('closed'), c.id('cancelled')];
+    // `closed` and `cancelled` are never returned; `pending_closure` only on its own dates (4.12).
+    const gone = [c.id('closed'), c.id('cancelled')];
+    const finished = [c.id('closedWhileAway'), c.id('donePast')];
     const window = async (token: string, path: string, from: number, to: number) =>
       (await listed(g, token, `${path}?from=${day(from)}&to=${day(to)}`)).map((e) => e.jobId as string);
     for (const token of [w.tokens.ceo, pm1, w.tokens.pm2]) {
       const now = await window(token, '/schedule', 0, 0);
       expect(now).toEqual(expect.arrayContaining(all));
-      for (const hidden of [...finished, theirs, future]) expect(now).not.toContain(hidden);
+      for (const hidden of [...gone, ...finished, theirs, future]) expect(now).not.toContain(hidden);
       const past = await window(token, '/schedule', -40, -3);
       expect(past).not.toContain(theirs);
       expect(past).toContain(other);
       expect(past).not.toContain(c.id('overdueOneDay'));
-      for (const hidden of finished) expect(past).not.toContain(hidden);
+      expect(past).toEqual(expect.arrayContaining(finished));
+      for (const hidden of gone) expect(past).not.toContain(hidden);
     }
     const workerToken = (await g.signIn(c.worker)).accessToken;
     const now = await window(workerToken, '/workers/me/jobs', 0, 0);
     expect(now).toEqual(expect.arrayContaining(own));
-    for (const hidden of [other, theirs, c.id('overdueRemoved'), ...finished]) expect(now).not.toContain(hidden);
+    for (const hidden of [other, theirs, c.id('overdueRemoved'), ...gone, ...finished]) expect(now).not.toContain(hidden);
   });
 });
