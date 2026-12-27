@@ -42,6 +42,8 @@ async function appFor(settings: PoolSettings, expectedRole = "ledger_app") {
       JWT_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
       JWT_PUBLIC_KEY: publicKey.export({ type: "spki", format: "pem" }).toString(),
       PORTAL_JWT_SECRET: randomBytes(48).toString("base64"),
+      APP_ORIGIN: "http://localhost:5000",
+      TWO_FACTOR_KEYS: `test:${randomBytes(32).toString("base64")}`,
     },
     { appDir: os.tmpdir() },
   );

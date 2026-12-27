@@ -33,12 +33,14 @@ interface PlainPort {
 
 const approvePort = definePort<ApprovePort>("alpha.approve", { humanOnly: true, roles: ["ceo", "pm"] });
 const plainPort = definePort<PlainPort>("alpha.plain");
+const optionalApprovePort = definePort<ApprovePort>("alpha.optionalApprove", { humanOnly: true });
 const calls: string[] = [];
 
 const alpha: ModuleRegistration = {
   name: "alpha",
   auditEntryTypes: [{ type: "alpha_entry", jobRequired: false }],
   requiresPorts: [approvePort, plainPort],
+  optionalPorts: [optionalApprovePort],
 };
 // beta implements both and owns the audit types they write: only an adopted unit may write them
 const beta: ModuleRegistration = {
@@ -50,6 +52,12 @@ const beta: ModuleRegistration = {
         calls.push(`approve:${note}`);
         await uow.tx.execute(sql`INSERT INTO uow_probe.probe_state (id, company_id, value) VALUES (${randomUUID()}, ${uow.context.companyId}, ${note})`);
         return uow.audit.append({ entryType: "beta_approved", sourceObjectType: "probe", sourceObjectId: randomUUID() });
+      },
+    })),
+    bind(optionalApprovePort, () => ({
+      async approve(uow: UnitOfWork, note: string) {
+        calls.push(`optional:${note}`);
+        return uow.context.companyId;
       },
     })),
     bind(plainPort, () => ({
@@ -64,6 +72,7 @@ let pools: TestPools;
 let registries: Registries;
 let approve!: ApprovePort;
 let plain!: PlainPort;
+let optionalApprove!: ApprovePort;
 const company = randomUUID();
 
 beforeAll(async () => {
@@ -81,6 +90,7 @@ beforeAll(async () => {
       "/__alpha": (deps) => {
         approve = deps.ports.get(approvePort);
         plain = deps.ports.get(plainPort);
+        optionalApprove = deps.ports.find(optionalApprovePort)!;
         return Router();
       },
     },
@@ -149,6 +159,15 @@ describe("a human-only port refuses every caller that is not a live human of a l
       }),
     ).rejects.toMatchObject({ name: "HumanActorRequiredError" });
     expect((await rowsFor(note)).state).toBe(0);
+  });
+
+  it("a port provided for optionalPorts alone is wrapped too: a system actor's unit is refused", async () => {
+    const note = randomUUID();
+    await expect(alphaUnit()(createSystemContext(company, "script"), (uow) => optionalApprove.approve(uow, note))).rejects.toMatchObject({
+      name: "HumanActorRequiredError",
+    });
+    expect(calls).not.toContain(`optional:${note}`);
+    await expect(alphaUnit()(user("worker"), (uow) => optionalApprove.approve(uow, note))).resolves.toBe(company);
   });
 
   it("a unit that is not a platform unit, or is already closed, is refused", async () => {

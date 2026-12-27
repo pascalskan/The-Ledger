@@ -15,6 +15,7 @@ const ALLOWED_VALUES = [
   "ConflictError",
   "EmailDeliveryError",
   "ForbiddenError",
+  "MAX_LIMIT",
   "NotFoundError",
   "UnauthenticatedError",
   "ValidationError",

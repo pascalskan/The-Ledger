@@ -6,6 +6,7 @@ import { loadScriptConfig, scrubOwnerVariables, type LoadOptions } from "./env";
 /** Everything a CLI process keeps: the script's own settings and what Node and the system need. */
 export const CLI_ENVIRONMENT_ALLOWLIST = [
   "LEDGER_APP_DATABASE_URL",
+  "LEDGER_TEST_SECOND_COMPANY",
   "NODE_ENV",
   "LOG_LEVEL",
   "PATH",
@@ -48,4 +49,12 @@ export function loadCliEnvironment(
 /** Removes the script's database URL once its pool is built, as hardenEnvironment does for the services. */
 export function forgetScriptDatabaseUrl(env: Record<string, string | undefined> = process.env): void {
   delete env.LEDGER_APP_DATABASE_URL;
+}
+
+/**
+ * The process's standard input, for the hidden prompt: rule 13 lets no code outside config/ name
+ * `process.stdin`. The script wrappers pass it to `run`.
+ */
+export function processStdin(): NodeJS.ReadableStream {
+  return process.stdin;
 }

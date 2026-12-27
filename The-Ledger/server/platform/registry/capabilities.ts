@@ -4,7 +4,8 @@ import type { ExecutionContext, PlatformRole } from "../context/execution-contex
 import type { DbTransaction } from "../db/unit-of-work";
 
 // PA2-01 and PA2-05, Phase 0 spec §4.11.3: the two members of ModuleDeps that only a module the
-// platform lists here may declare. Types only: the members are built by commits P3a and P3b.
+// platform lists here may declare. It holds their types, the list of modules allowed each and the one
+// error a failed send leaves as. The members are built by commits P3a and P3b.
 
 export type Capability = "auth" | "email";
 

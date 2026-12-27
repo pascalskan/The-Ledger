@@ -22,7 +22,7 @@ import {
 import { createOutboxWriter, type OutboxWriter } from "../events/outbox-writer";
 import { isUuid } from "../context/uuid";
 import { markForClientDestruction, noteDriverError, withTransaction, type DbPool } from "./client";
-import { poisonUnit, type UnitPoison, type UnitState } from "./unit-state";
+import { poisonUnit, type GuardedState, type UnitPoison, type UnitState } from "./unit-state";
 import "./drizzle-compat";
 import { assertNoTransactionControl } from "./statement-guard";
 
@@ -131,7 +131,7 @@ export interface UnitOfWorkRunner {
 }
 
 /** The unit active in the current async context, if any. */
-const activeUnit = new AsyncLocalStorage<UnitState>();
+const activeUnit = new AsyncLocalStorage<GuardedState>();
 
 /** Views are mapped back to their shared state, for `adoptUnit`. */
 const viewStates = new WeakMap<object, { state: UnitState; tx: DbTransaction }>();
@@ -148,7 +148,7 @@ class GuardedClient {}
  * inside this transaction), no `end`, and no `password`, `connectionParameters` or
  * `connection`. The platform's own BEGIN, COMMIT and ROLLBACK use the raw client.
  */
-function guardClient(client: pg.PoolClient, state: () => UnitState): pg.PoolClient {
+function guardClient(client: pg.PoolClient, state: () => GuardedState): pg.PoolClient {
   const query = (...args: unknown[]) => {
     const unit = state();
     if (unit.closed) throw new UnitOfWorkClosedError();
@@ -198,13 +198,13 @@ function guardClient(client: pg.PoolClient, state: () => UnitState): pg.PoolClie
 }
 
 /** Poisons the unit, so that even a swallowed refusal cannot commit, and throws. */
-function refuseUnit(unit: UnitState, error: UnitOfWorkIntegrityError): never {
+function refuseUnit(unit: GuardedState, error: UnitOfWorkIntegrityError): never {
   poisonUnit(unit, "integrity", error);
   throw error;
 }
 
 /** Refuses transaction-control SQL (see statement-guard.ts). */
-function refuseTransactionControl(unit: UnitState, text: string): void {
+function refuseTransactionControl(unit: GuardedState, text: string): void {
   try {
     assertNoTransactionControl(text);
   } catch (error) {
@@ -229,7 +229,7 @@ const ALLOWED_TX_MEMBERS = [
   "refreshMaterializedView",
 ] as const;
 
-function createTransactionHandle(state: UnitState): DbTransaction {
+function createTransactionHandle(state: GuardedState): DbTransaction {
   const database = drizzle(state.client) as unknown as Record<string, (...args: unknown[]) => unknown>;
   const facade: Record<string, unknown> = {};
   // Every statement, execute included, is checked once, in the guarded client that all of them
@@ -297,6 +297,118 @@ function poisonError(poison: UnitPoison): Error {
   }
 }
 
+/**
+ * One guarded transaction on `rawClient`, for a unit with a company and a unit without one: the
+ * closing of the handle before COMMIT or ROLLBACK, the poisoned unit, the pre-COMMIT check and the
+ * refusal of a COMMIT that rolled back.
+ */
+function guardedTransaction<T>(input: {
+  readonly rawClient: pg.PoolClient;
+  readonly state: GuardedState;
+  /** The opening statement; its second result's first row is the transaction's start time. */
+  readonly open: string;
+  /** What `app.company_id` must be before COMMIT; null for a unit with no company (unset). */
+  readonly companyId: string | null;
+  readonly role: string;
+  readonly logger: Logger | undefined;
+  readonly module: string;
+  readonly work: () => Promise<T>;
+}): Promise<T> {
+  const { rawClient, state, companyId, logger, module, work } = input;
+  // The transaction identity captured by the opening statement, handed to the integrity check.
+  const identity: { startedAt?: string | undefined } = {};
+  return withTransaction(
+    rawClient,
+    async (opened) => {
+      const startedAt = (opened as ReadonlyArray<pg.QueryResult<{ started: string }>>)[1]?.rows[0]?.started;
+      let value: T;
+      try {
+        value = await activeUnit.run(state, work);
+      } finally {
+        // The unit ends the moment the work settles, on success AND on failure, BEFORE the
+        // COMMIT or ROLLBACK is sent. Until then a late or un-awaited append, record or tx call
+        // (a timer, a stray Promise.all) would pass every closed check during that round trip
+        // and run in autocommit once the transaction ends - an audit row for rolled-back work.
+        // The platform's own COMMIT and ROLLBACK go through rawClient, not the guarded client.
+        state.closed = true;
+      }
+      if (state.poison !== undefined) throw poisonError(state.poison);
+      identity.startedAt = startedAt;
+      return value;
+    },
+    {
+      open: input.open,
+      // Pre-COMMIT integrity check (one statement): it is still the SAME transaction, run by the
+      // pool role, for this company. A COMMIT, ROLLBACK, BEGIN, SET ROLE or set_config issued
+      // through the unit by any route changes at least one of these.
+      beforeCommit: async () => {
+        let check: { rows: { started: string; role: string; company: string | null }[] };
+        try {
+          check = await rawClient.query(
+            "SELECT transaction_timestamp()::text AS started, current_user::text AS role, current_setting('app.company_id', true) AS company",
+          );
+        } catch (error) {
+          // 25P02: an earlier statement failed and the work caught the error. The transaction is
+          // aborted and could only ever roll back; say so (the same as a COMMIT that reports ROLLBACK).
+          if ((error as { code?: unknown }).code === "25P02") throw new UnitOfWorkAbortedError({ cause: error });
+          throw error;
+        }
+        const seen = check.rows[0];
+        const startedAt = identity.startedAt;
+        const changed =
+          seen === undefined || startedAt === undefined || seen.started !== startedAt
+            ? "the transaction changed"
+            : seen.role !== input.role
+              ? "the database role changed"
+              : (companyId === null ? (seen.company ?? "") !== "" : seen.company !== companyId)
+                ? "the company setting changed"
+                : undefined;
+        if (changed !== undefined) {
+          logger?.error({ condition: changed, module }, "Unit of work integrity check failed; the connection is destroyed");
+          // Rolled back by withTransaction if the connection is still in a transaction; destroyed either way.
+          throw markForClientDestruction(new UnitOfWorkIntegrityError(changed));
+        }
+      },
+      // COMMIT of a transaction the database has already aborted reports ROLLBACK without
+      // raising an error (an earlier failed statement was caught by the work).
+      afterCommit: (result) => {
+        if (result.command === "ROLLBACK") throw new UnitOfWorkAbortedError();
+      },
+    },
+  ).finally(() => {
+    state.closed = true;
+  });
+}
+
+/**
+ * A unit with NO company, for `deps.auth` alone (Phase 0 §4.11.3): no context, audit, events or
+ * `adopt`, only the guarded `tx`. It cannot be opened inside a unit, nor a unit inside it.
+ */
+export async function runUnitWithoutCompany<T>(
+  options: Pick<UnitOfWorkRunnerOptions, "pool" | "logger" | "defaultLockTimeoutMs">,
+  work: (tx: DbTransaction) => Promise<T>,
+): Promise<T> {
+  const timeouts = timeoutColumns(
+    options.defaultLockTimeoutMs === undefined ? {} : { lockTimeoutMs: options.defaultLockTimeoutMs },
+  );
+  const active = activeUnit.getStore();
+  if (active !== undefined && !active.closed) throw new NestedUnitOfWorkError();
+
+  return options.pool.withClient(async (rawClient) => {
+    const state: GuardedState = { client: guardClient(rawClient, () => state), closed: false, poison: undefined };
+    return guardedTransaction({
+      rawClient,
+      state,
+      open: `BEGIN ISOLATION LEVEL READ COMMITTED; SELECT transaction_timestamp()::text AS started${timeouts}`,
+      companyId: null,
+      role: options.pool.role,
+      logger: options.logger,
+      module: "platform",
+      work: () => work(createTransactionHandle(state)),
+    });
+  });
+}
+
 export function createUnitOfWorkRunner(options: UnitOfWorkRunnerOptions): UnitOfWorkRunner {
   const { pool, logger } = options;
   const auditCatalogue = options.auditCatalogue ?? EMPTY_CATALOGUE;
@@ -328,76 +440,21 @@ export function createUnitOfWorkRunner(options: UnitOfWorkRunnerOptions): UnitOf
         closed: false,
         poison: undefined,
       };
-      // The transaction identity captured by the opening statement, handed to the integrity check.
-      const identity: { startedAt?: string | undefined } = {};
-      return withTransaction(
+      // ONE simple-protocol round trip opens the transaction, sets the tenant and captures the
+      // transaction identity for the pre-COMMIT check. The company ID is inlined (a simple
+      // query takes no parameters) after the strict UUID check above, so it cannot carry SQL.
+      // Lock and statement timeouts (Phase 1) join this same statement, after `started`, which is
+      // read by position.
+      return guardedTransaction({
         rawClient,
-        async (opened) => {
-          const startedAt = (opened as ReadonlyArray<pg.QueryResult<{ started: string }>>)[1]?.rows[0]?.started;
-          const tx = createTransactionHandle(state);
-          const uow = createView(state, module, tx);
-
-          let value: T;
-          try {
-            value = await activeUnit.run(state, () => work(uow));
-          } finally {
-            // The unit ends the moment the work settles, on success AND on failure, BEFORE the
-            // COMMIT or ROLLBACK is sent. Until then a late or un-awaited append, record or tx call
-            // (a timer, a stray Promise.all) would pass every closed check during that round trip
-            // and run in autocommit once the transaction ends - an audit row for rolled-back work.
-            // The platform's own COMMIT and ROLLBACK go through rawClient, not the guarded client.
-            state.closed = true;
-          }
-          if (state.poison !== undefined) throw poisonError(state.poison);
-          identity.startedAt = startedAt;
-          return value;
-        },
-        {
-          // ONE simple-protocol round trip opens the transaction, sets the tenant and captures the
-          // transaction identity for the pre-COMMIT check. The company ID is inlined (a simple
-          // query takes no parameters) after the strict UUID check above, so it cannot carry SQL.
-          // Lock and statement timeouts (Phase 1) join this same statement, after `started`, which is
-          // read by position.
-          open: `BEGIN ISOLATION LEVEL READ COMMITTED; SELECT set_config('app.company_id', '${context.companyId}', true), transaction_timestamp()::text AS started${timeouts}`,
-          // Pre-COMMIT integrity check (one statement): it is still the SAME transaction, run by the
-          // pool role, for this company. A COMMIT, ROLLBACK, BEGIN, SET ROLE or set_config issued
-          // through the unit by any route changes at least one of these.
-          beforeCommit: async () => {
-            let check: { rows: { started: string; role: string; company: string | null }[] };
-            try {
-              check = await rawClient.query(
-                "SELECT transaction_timestamp()::text AS started, current_user::text AS role, current_setting('app.company_id', true) AS company",
-              );
-            } catch (error) {
-              // 25P02: an earlier statement failed and the work caught the error. The transaction is
-              // aborted and could only ever roll back; say so (the same as a COMMIT that reports ROLLBACK).
-              if ((error as { code?: unknown }).code === "25P02") throw new UnitOfWorkAbortedError({ cause: error });
-              throw error;
-            }
-            const seen = check.rows[0];
-            const startedAt = identity.startedAt;
-            const changed =
-              seen === undefined || startedAt === undefined || seen.started !== startedAt
-                ? "the transaction changed"
-                : seen.role !== pool.role
-                  ? "the database role changed"
-                  : seen.company !== context.companyId
-                    ? "the company setting changed"
-                    : undefined;
-            if (changed !== undefined) {
-              logger?.error({ condition: changed, module }, "Unit of work integrity check failed; the connection is destroyed");
-              // Rolled back by withTransaction if the connection is still in a transaction; destroyed either way.
-              throw markForClientDestruction(new UnitOfWorkIntegrityError(changed));
-            }
-          },
-          // COMMIT of a transaction the database has already aborted reports ROLLBACK without
-          // raising an error (an earlier failed statement was caught by the work).
-          afterCommit: (result) => {
-            if (result.command === "ROLLBACK") throw new UnitOfWorkAbortedError();
-          },
-        },
-      ).finally(() => {
-        state.closed = true;
+        state,
+        open: `BEGIN ISOLATION LEVEL READ COMMITTED; SELECT set_config('app.company_id', '${context.companyId}', true), transaction_timestamp()::text AS started${timeouts}`,
+        companyId: context.companyId,
+        role: pool.role,
+        logger,
+        module,
+        work: () => work(createView(state, module, createTransactionHandle(state))),
+      }).finally(() => {
         if (runOptions.expireContextWhenClosed === true) expireContext(context);
       });
     });

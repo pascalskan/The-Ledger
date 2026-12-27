@@ -2,7 +2,7 @@ import { Router } from "express";
 import { describe, expect, it, vi } from "vitest";
 import type { DbPool } from "../db/client";
 import { createLogger } from "../logging/logger";
-import { buildRegistries, type ProcessKind } from "./build-registries";
+import { buildRegistries, type BuildRegistriesOptions, type ProcessKind } from "./build-registries";
 import { tenantStatusPort, userAuthorityPort } from "./platform-ports";
 import { bind, definePort, type PortToken, type Ports } from "./ports";
 import { RegistryError } from "./registry-error";
@@ -27,10 +27,18 @@ function wired(modules: readonly ModuleRegistration[]): ModuleRegistration[] {
   return bound ? [...modules] : [...modules, stubTenantModule()];
 }
 
-function build(given: readonly ModuleRegistration[], process: ProcessKind = "api") {
+function build(given: readonly ModuleRegistration[], process: ProcessKind = "api", extra: Partial<BuildRegistriesOptions> = {}) {
   const modules = process === "script" ? given : wired(given);
-  return buildRegistries({ modules, process, pool, logger, nodeEnv: "test" });
+  return buildRegistries({ modules, process, pool, logger, nodeEnv: "test", ...extra });
 }
+
+// made-up inputs; nothing here signs or seals
+const capabilityInputs = {
+  tokenKeys: { privateKey: {} as CryptoKey },
+  twoFactorKeys: [{ id: "k1", key: new Uint8Array(32) }],
+  appOrigin: "http://localhost:5000",
+  emailTransport: { send: async () => undefined },
+};
 
 const router = () => Router();
 const handler = () => () => undefined;
@@ -583,6 +591,15 @@ describe("optional ports", () => {
     expectRegistryError(() => kept!.find(secret), "after start-up");
   });
 
+  it("find throws while port implementations are being created", () => {
+    const early: ModuleRegistration = {
+      name: "beta",
+      optionalPorts: [ping],
+      providesPorts: [bind(ping, (deps) => (deps.ports.find(ping), { ping: async () => "x" }))],
+    };
+    expectRegistryError(() => build([early]), "implementations cannot depend on other ports");
+  });
+
   it("one module may not list a port as both required and optional, in any process", () => {
     for (const process of ["api", "worker", "script"] as const) {
       expectRegistryError(() => build([alpha({ requiresPorts: [ping], optionalPorts: [ping] }), pingProvider()], process), "both required and optional");
@@ -629,8 +646,48 @@ describe("platform.userAuthority is optional", () => {
 
 describe("capability declarations", () => {
   it.each(["api", "worker", "script"] as const)("%s: identity may declare auth and email", (process) => {
-    expect(() => build([{ name: "identity", capabilities: ["auth", "email"] }], process)).not.toThrow();
+    expect(() => build([{ name: "identity", capabilities: ["auth", "email"] }], process, capabilityInputs)).not.toThrow();
   });
+
+  it("api: auth without its keys stops start-up; a worker and a script need none", () => {
+    const identity: ModuleRegistration = { name: "identity", capabilities: ["auth"] };
+    expectRegistryError(() => build([identity]), 'capability "auth"');
+    expectRegistryError(() => build([identity], "api", { tokenKeys: capabilityInputs.tokenKeys, twoFactorKeys: [] }), 'capability "auth"');
+    expect(() => build([identity], "worker")).not.toThrow();
+    expect(() => build([identity], "script")).not.toThrow();
+  });
+
+  it.each(["api", "worker"] as const)("%s: email without its origin and transport stops start-up", (process) => {
+    const identity: ModuleRegistration = { name: "identity", capabilities: ["email"] };
+    const { appOrigin, emailTransport } = capabilityInputs;
+    expectRegistryError(() => build([identity], process), 'capability "email"');
+    expectRegistryError(() => build([identity], process, { appOrigin }), 'capability "email"');
+    expectRegistryError(() => build([identity], process, { emailTransport }), 'capability "email"');
+    expect(() => build([identity], process, { appOrigin, emailTransport })).not.toThrow();
+    expect(() => build([identity], "script")).not.toThrow();
+  });
+
+  it.each(["api", "worker"] as const)("%s: deps.auth exists only in the API, only for a module that declares it", (process) => {
+    const seen = new Map<string, Record<string, unknown>>();
+    const record = (name: string) => (deps: object) => void seen.set(name, { ...deps });
+    const observed = (name: string, extra: Partial<ModuleRegistration>): ModuleRegistration => ({
+      ...extra,
+      name,
+      apiRouters: { [`/__${name}`]: (deps) => (record(name)(deps), router()) },
+      subscribers: (deps) => (record(name)(deps), []),
+    });
+    build([observed("identity", { capabilities: ["auth", "email"] }), observed("beta", {})], process, capabilityInputs);
+    expect("email" in seen.get("identity")!).toBe(true);
+    expect("email" in seen.get("beta")!).toBe(false);
+    expect("auth" in seen.get("identity")!).toBe(process === "api");
+    expect("auth" in seen.get("beta")!).toBe(false);
+    if (process === "api") {
+      expect(Object.keys(seen.get("identity")!.auth as object).sort()).toEqual(
+        ["open", "runForSend", "runWithoutCompany", "seal", "signAccessToken", "systemContext", "userContext"],
+      );
+    }
+  });
+
 
   it.each(["api", "worker", "script"] as const)("%s: another module, or an unknown capability, stops start-up", (process) => {
     for (const capability of ["auth", "email"] as const) {
