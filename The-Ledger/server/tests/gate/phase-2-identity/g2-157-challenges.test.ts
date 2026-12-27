@@ -6,7 +6,7 @@ import { IDENTITY_ROUTES_MERGED } from '../../support/phase2/routes-merged.ts';
 import {
   auditOf, authenticatorRow, ceoActor, entriesOf, newUser, seedChallenge, seedLinkToken, seedRecoveryCodes, sessionsOf, setFailures, writesNothing,
 } from '../../support/phase2/seed.ts';
-import { totpCode, totpStep } from '../../support/phase2/totp.ts';
+import { base32Decode, totpCode, totpStep } from '../../support/phase2/totp.ts';
 import { FIXTURE_PASSWORD, fixtureTotpSecret, signInAs, type SeededUser } from '../../support/users.ts';
 
 describe.skipIf(!IDENTITY_ROUTES_MERGED)('the second step', () => {
@@ -115,7 +115,6 @@ describe.skipIf(!IDENTITY_ROUTES_MERGED)('the second step', () => {
     ['a replacement', async (target) => {
       const { accessToken } = await signInAs(h, target);
       const begun = await gate.post('/me/two-factor/replace', { currentPassword: FIXTURE_PASSWORD, code: gate.code() }, { token: accessToken });
-      const { base32Decode } = await import('../../support/phase2/totp.ts');
       return (await gate.post('/me/two-factor/replace/confirm', { code: gate.code(base32Decode(begun.body.data.secret)) }, { token: accessToken })).status;
     }],
   ];
