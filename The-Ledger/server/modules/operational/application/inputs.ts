@@ -102,7 +102,7 @@ export const siteListQuery = z.strictObject({
 export const pageQuery = z.strictObject(paging);
 
 /** The most items of a list of what the user was shown (§4.5). */
-export const SENT_LIST_MAX = 1000;
+export const SENT_LIST_MAX = 5000;
 /** The fields one `400` names, at most. */
 const NAMED_MAX = 50;
 

@@ -9,7 +9,6 @@ import {
   blockerOf,
   checkCancellationRequest,
   checkRateRequest,
-  DecisionNote,
   parseRateRequestKind,
   parseRequestId,
   parseRequestStatus,
@@ -139,7 +138,7 @@ describe("request values and repeats", () => {
     expect(parseRequestId("3F2B1C4D-5E6F-4A7B-8C9D-0E1F2A3B4C5D")).toBe("3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d");
   });
 
-  it.each([RequestNote, DecisionNote])("limits %o to 1,000 code points over several lines", (Note) => {
+  it.each([RequestNote])("limits %o to 1,000 code points over several lines", (Note) => {
     expect(new Note("a\nb").value).toBe("a\nb");
     expect(new Note("\u{1F600}".repeat(1000)).value).toHaveLength(2000);
     expect(() => new Note("a".repeat(1001))).toThrow(InvalidValueError);

@@ -240,8 +240,9 @@ describe("dates, reopening and the schedule with a clash", () => {
     // The draft has no entry of its own but is among the clashes of the other.
     expect(seen.data.map((entry) => [entry.jobId, entry.overdue, entry.crew.length, entry.conflicts.map((x) => x.jobId)]))
       .toEqual([[second, false, 1, [first]]]);
-    const today = companyDate(new Date());
-    expect((await window(today, today)).data.map((entry) => [entry.jobId, entry.overdue])).toEqual([[old, true]]);
+    // From yesterday to tomorrow, so that a change of day during the test does not matter.
+    const day = (offset: number) => companyDate(new Date(Date.now() + offset * 86_400_000));
+    expect((await window(day(-1), day(1))).data.map((entry) => [entry.jobId, entry.overdue])).toEqual([[old, true]]);
     expect((await window(on(1), on(31), { assignedPmId: c.otherPm.userId })).data).toEqual([]);
     expect(await refusal(window(on(1), on(63)))).toBe("InvalidValueError to out_of_range");
     expect(await refusal(getSchedule(h.deps(), h.as(c.worker), { from: on(1), to: on(2) }))).toBe("FORBIDDEN");
