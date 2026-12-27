@@ -339,7 +339,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - Creating a user with an archived person's address is refused, and the answer points to the reactivation.
 - Someone who was invited and never signed up has nothing to archive. Cancelling the invitation frees the address at once.
 - Until the timer exists nothing expires: every leaver stays archived.
-- **The end of an archive waits** while the person still has a submission in review (REJECTION_DOMAIN, Submitter No Longer Employed), an open shift, or approved hours that no payroll export contains. Without this, a last pay file could name nobody. It does not wait for equipment or a van still held; those stay on the attention lists. The Phase 9 job learns all three through ports, because Identity cannot read those modules.
+- **The end of an archive waits** while the person still has a submission in review (REJECTION_DOMAIN, Submitter No Longer Employed), an open shift, late hours that no CEO has decided on (D-27), or approved hours that no payroll export contains. Without this, a last pay file could name nobody. It does not wait for equipment or a van still held; those stay on the attention lists. The Phase 9 job learns all of these through ports, because Identity cannot read those modules.
 - A backup taken before a name was removed still holds it. After any restore, finished archives and erasures are applied again (Track O).
 
 **Docs changed.** BACKEND_IMPLEMENTATION_ROADMAP.md (Phases 2 and 9). The event and audit additions (`UserReactivated`, `user_reactivated`) join their documents when the Phase 2 specification is approved.
@@ -450,7 +450,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - An approved rate counts from the moment of approval, never from the request.
 - **A special rate belongs to the job and the worker, not to one assignment.** Otherwise a PM could change someone's pay by removing them from a job and adding them again.
 - Nobody asks for, approves or sets their own rate.
-- "Timesheets they check" means timesheets of jobs they manage. A PM's financial records of labour show hours, not the rate or the value of a single record. The labour total of their own job stays visible: it shows no more than those timesheets do.
+- "Timesheets they check" means timesheets of jobs they manage. A PM's financial records of labour show hours, not the rate or the value of a single record. The rate stays hidden on hours the PM typed or closed for someone, and on late hours: they do not check those. The labour total of their own job counts only the entries whose rate they may see, and says how many hours it leaves out; otherwise the change in the total would give the rate away. The owner confirms this with the Phase 5 plan.
 
 ---
 
