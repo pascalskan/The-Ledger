@@ -10,15 +10,15 @@
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import type { Response, Test } from 'supertest';
-import { expect } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
 import {
   userAuthorityPort, type ModuleDeps, type ModuleRegistration, type PortToken, type UnitOfWork,
 } from '../../../platform/index.ts';
 import { createSystemContext } from '../../../platform/testing/index.ts';
-import type { Harness } from '../harness.ts';
+import { createHarness, type Harness } from '../harness.ts';
 import type { Gate } from '../phase2/http.ts';
 import { seedUser, type SeededUser } from '../users.ts';
-import { call, operationalGate, REFUSALS, tokenOf, VIEW_KEYS, world, type Method, type Role, type World } from './api.ts';
+import { call, once, operationalGate, REFUSALS, tokenOf, VIEW_KEYS, world, type Method, type Role, type World } from './api.ts';
 import {
   loadOperational, seedSite, seedWorkerProfile, seedWorkerRate, MARKERS, type OperationalAppOptions, type OperationalFactoryOptions,
 } from './part-1.ts';
@@ -371,3 +371,32 @@ export const ROUTES_32: readonly Route32[] = [
 ];
 
 export const nameOf32 = (r: Route32): string => `${r.method.toUpperCase()} ${r.path}`;
+// ---------------------------------------------------------------------------
+// One harness, app and world for a test file
+// ---------------------------------------------------------------------------
+
+/**
+ * Registers the harness for the file and builds the app and the world on first use: while something is missing each row
+ * fails with its name, and none is skipped, as a throwing `beforeAll` would have it.
+ */
+export function bench(make: (h: Harness) => Promise<Gate32> = (h) => gate32(h)) {
+  let h: Harness;
+  beforeAll(async () => {
+    h = await createHarness();
+    await h.fixtures();
+  });
+  afterAll(async () => {
+    await h?.close();
+  });
+  const gate = once(() => make(h));
+  const made = once(async () => world32(h, await gate()));
+  return {
+    harness: () => h,
+    gate,
+    world: made,
+    /** All three, for a row. */
+    async open(): Promise<{ h: Harness; g: Gate32; w: World32 }> {
+      return { h, g: await gate(), w: await made() };
+    },
+  };
+}
