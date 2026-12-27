@@ -366,6 +366,7 @@ describe('G3-33 a worker profile has one of two classifications', () => {
   });
 });
 
+// Which of the two is in force is asked through the API: g3-28-commands.
 describe('G3-93 two rates of one instant', () => {
   it('G3-93: two rows with one set_at are accepted, and the second has the higher seq', async () => {
     // Its own worker: worker2 stays without a profile for the other rows.
@@ -377,9 +378,6 @@ describe('G3-93 two rates of one instant', () => {
     const found = await h.ownerQuery<{ rate_id: string }>('SELECT rate_id FROM operational.worker_rates WHERE worker_id = $1 ORDER BY seq', [userId]);
     expect(found.rows.map((r) => r.rate_id)).toEqual([first, second]);
   });
-
-  // Needs a way to ask the product which rate is in force (GET /workers, part 3.1 routes, or a shift end, part 3.3).
-  it.todo('G3-93: of two rows with one set_at, the higher seq is the rate in force');
 });
 
 describe('G3-102 the app inserts only the listed columns', () => {
