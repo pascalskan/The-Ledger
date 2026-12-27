@@ -4,6 +4,7 @@ import { ClosureNotes, planClosure } from "../domain/job";
 import { parseJobId, type JobId } from "../domain/job-ids";
 import type { JobRepository } from "../domain/job-repositories";
 import { actorWith, CEO_ONLY, type Actor } from "./context";
+import { parseLossIds } from "./inputs";
 import { entityOf } from "./job-common";
 import { shiftInProgress } from "./open-shifts";
 import type { JobClosure } from "./ports";
@@ -32,6 +33,8 @@ export function createJobClosure(jobs: JobRepository<UnitOfWork>): JobClosure {
 
     async close(uow: UnitOfWork, id: string, notes: string | null, acknowledgedLosses: readonly string[]) {
       const closingNotes = notes === null ? null : new ClosureNotes(notes);
+      // These go into the history for good.
+      const losses = parseLossIds(acknowledgedLosses);
       const { actor, job } = await closable(uow, id);
       await jobs.closeJob(uow, actor.scope, job.jobId, actor.userId, closingNotes);
       const after = (await jobs.findJob(uow, actor.scope, job.jobId))!;
@@ -41,7 +44,7 @@ export function createJobClosure(jobs: JobRepository<UnitOfWork>): JobClosure {
         ...about,
         entryType: AUDIT_TYPES.jobClosed,
         previousValue: { status: job.status },
-        newValue: { status: after.status, acknowledgedLosses: [...acknowledgedLosses] },
+        newValue: { status: after.status, acknowledgedLosses: losses },
       });
       await uow.events.record({
         eventType: EVENT_TYPES.jobClosed,

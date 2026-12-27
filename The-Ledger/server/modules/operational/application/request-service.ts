@@ -41,7 +41,7 @@ import { parseInstant } from "../domain/shift";
 import { writeSpecialRate } from "./assignment-rate-service";
 import { cancelLockedJob } from "./cancellation";
 import { actorWith, CEO_ONLY, command, MANAGERS, type Actor, type OperationalDependencies } from "./context";
-import { fieldsOf } from "./inputs";
+import { fieldsOf, parseLossIds } from "./inputs";
 import { entityOf, readJob } from "./job-common";
 import type { LimitLog } from "./limit-log";
 import {
@@ -66,6 +66,8 @@ import { writeBaseRate } from "./worker-rate-service";
 
 const PM_ONLY = ["pm"] as const;
 const WEEK_MS = 7 * 86_400_000;
+/** What a decision's entry says the request was before it (§8). */
+const PENDING = { status: "pending" } as const;
 
 export interface CurrentRates {
   readonly normalRateId: string;
@@ -132,7 +134,8 @@ export function createRequestUseCases(
 ) {
   /** For a new id, after every other check, in statements after the locks (§4.13). */
   async function requireWithinLimit(uow: UnitOfWork, actor: Actor): Promise<void> {
-    const now = new Date();
+    // The database's clock, which stamped `requested_at`.
+    const now = await deps.cancellationRequests.readClock(uow);
     const since = new Date(now.getTime() - WEEK_MS);
     const times = [
       ...(await rates.listRateRequestTimes(uow, actor.scope, actor.userId, since)),
@@ -200,6 +203,7 @@ export function createRequestUseCases(
       sourceObjectId: row.requestId,
       entryType,
       newValue: rateValues(row, status),
+      ...(status === "pending" ? {} : { previousValue: PENDING }),
       ...(metadata === undefined ? {} : { metadata }),
     });
   }
@@ -217,6 +221,7 @@ export function createRequestUseCases(
       sourceObjectId: requestId,
       entryType,
       newValue: { status },
+      ...(status === "pending" ? {} : { previousValue: PENDING }),
     });
   }
 
@@ -503,9 +508,7 @@ export function createRequestUseCases(
       const requestId = parseRequestId(id);
       const fields = fieldsOf(approveCancellationBody, input ?? {});
       const reason = fields.reason == null ? null : new CancellationReason(fields.reason);
-      const acknowledgedLosses = (fields.acknowledgedLosses ?? []).map(
-        (raw) => parseUserId("acknowledgedLosses", raw) as string,
-      );
+      const acknowledgedLosses = parseLossIds(fields.acknowledgedLosses ?? []);
       const note = noteOf(fields.note);
       return command(deps, context, CEO_ONLY, async (uow) => {
         const peek = await cancellationRow(uow, actor, requestId);

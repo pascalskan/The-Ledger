@@ -33,7 +33,7 @@ import type { JobViewRecord } from "../domain/job-records";
 import { cancelLockedJob } from "./cancellation";
 import { overriddenClashes, recordOverride } from "./clashes";
 import { actorWith, CEO_ONLY, command, MANAGERS, type Actor, type OperationalDependencies } from "./context";
-import { fieldsOf } from "./inputs";
+import { fieldsOf, parseLossIds } from "./inputs";
 import { crewOf, datesOf, entityOf, jobCursor, lockedJob, namedPairs, readJob } from "./job-common";
 import { cancelJobBody, createJobBody, jobDatesBody, jobListQuery, jobPmBody, reopenBody, updateJobBody } from "./job-inputs";
 import { jobView, jobViews, type JobView } from "./job-view";
@@ -318,9 +318,7 @@ export async function cancelJob(
   const jobId = parseJobId(id);
   const fields = fieldsOf(cancelJobBody, input ?? {});
   const reason = fields.reason == null ? null : new CancellationReason(fields.reason);
-  const acknowledgedLosses = (fields.acknowledgedLosses ?? []).map(
-    (raw) => parseUserId("acknowledgedLosses", raw) as string,
-  );
+  const acknowledgedLosses = parseLossIds(fields.acknowledgedLosses ?? []);
   return command(deps, context, MANAGERS, async (uow) => {
     const job = await lockedJob(deps, uow, actor, jobId);
     const changed = await cancelLockedJob(deps, uow, actor, job, { reason, acknowledgedLosses });
