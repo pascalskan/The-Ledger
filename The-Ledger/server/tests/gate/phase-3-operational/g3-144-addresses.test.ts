@@ -133,6 +133,20 @@ describe('G3-145 reading previous addresses', () => {
     for (const row of streets) expect(Object.keys(row).sort()).toEqual(['address', 'replacedAt', 'replacedBy']);
   });
 
+  it('G3-145: a cursor whose time is in year 0000 is 400 on both lists', async () => {
+    const { gate, w, paths } = await setup();
+    for (const path of paths) {
+      const first = await call(gate, 'get', `${path}?limit=1`, w.tokens.ceo);
+      expectStatus(first, 200, path);
+      const real = Buffer.from((first.body as { pagination: { nextCursor: string } }).pagination.nextCursor, 'base64url').toString('utf8');
+      // The cursor's own keys, with only the year of the time changed (6.5).
+      const bent = real.replace(/\d{4}(-\d\d-\d\dT)/, '0000$1');
+      expect(bent).not.toBe(real);
+      const res = await call(gate, 'get', `${path}?limit=1&cursor=${Buffer.from(bent).toString('base64url')}`, w.tokens.ceo);
+      expectRefused(res, 'VALIDATION_ERROR', path);
+    }
+  });
+
   it("G3-145: a worker is 403; B's CEO with A's ids, and anyone with an unknown id, 404", async () => {
     const { gate, w, paths } = await setup();
     const other = await world(h, gate);
