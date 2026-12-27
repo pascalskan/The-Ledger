@@ -204,3 +204,45 @@ export async function writesNothing(h: Harness, companyIds: string[], work: () =
   await work();
   expect(await identityState(h, ...companyIds)).toEqual(before);
 }
+
+/** Another enrolled CEO's session, and the password and code of §4.12 for it. */
+export async function ceoActor(h: Harness, companyId?: string) {
+  const user = await newUser(h, 'ceo', companyId === undefined ? {} : { companyId });
+  const { accessToken, sessionId } = await signInAs(h, user);
+  return { user, token: accessToken, sessionId };
+}
+
+/** Recovery codes as they are stored (4.13): SHA-256 of the 16 base32 characters, without hyphens, upper-cased. */
+export async function seedRecoveryCodes(h: Harness, user: SeededUser, count = 1): Promise<string[]> {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const codes: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const plain = Array.from(randomBytes(16), (byte) => alphabet[byte % 32]).join('');
+    codes.push(plain.replace(/(.{4})(?=.)/g, '$1-'));
+    await h.ownerQuery('INSERT INTO identity.recovery_codes (company_id, user_id, code_hash) VALUES ($1, $2, $3)', [
+      user.companyId, user.userId, sha256(Buffer.from(plain, 'utf8')),
+    ]);
+  }
+  return codes;
+}
+
+/** Past failure times of the app's code, so many seconds ago each. */
+export async function setFailures(h: Harness, userId: string, secondsAgo: number[]): Promise<void> {
+  await h.ownerQuery(
+    `UPDATE identity.authenticators SET recent_failures = ARRAY(SELECT now() - make_interval(secs => s) FROM unnest($2::int[]) AS s) WHERE user_id = $1`,
+    [userId, secondsAgo],
+  );
+}
+
+export async function authenticatorRow(h: Harness, userId: string) {
+  const found = await h.ownerQuery<{
+    failures: number; confirmed: boolean; pending: boolean; secret_box: Buffer | null; secret_nonce: Buffer | null; key_id: string | null;
+    held_seconds: number | null;
+  }>(
+    `SELECT cardinality(recent_failures) AS failures, confirmed_at IS NOT NULL AS confirmed, pending_box IS NOT NULL AS pending,
+            secret_box, secret_nonce, key_id, extract(epoch FROM changes_held_until - now())::int AS held_seconds
+       FROM identity.authenticators WHERE user_id = $1`,
+    [userId],
+  );
+  return found.rows[0];
+}
