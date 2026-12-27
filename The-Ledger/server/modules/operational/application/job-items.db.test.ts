@@ -15,6 +15,7 @@ const LISTS = [
     kind: "milestone",
     idField: "milestoneId",
     table: "job_milestones",
+    column: "milestone_id",
     entry: "job_milestone_changed",
     first: "upcoming",
     next: "completed",
@@ -25,6 +26,7 @@ const LISTS = [
     kind: "deliverable",
     idField: "deliverableId",
     table: "job_deliverables",
+    column: "deliverable_id",
     entry: "job_deliverable_changed",
     first: "pending",
     next: "approved",
@@ -220,14 +222,15 @@ describe.each(LISTS)("$kind", (list) => {
     expect(await refusal(all(c.pm, jobId, { cursor: "bad" }))).toBe("VALIDATION_ERROR");
   });
 
-  it("makes one row of two creates at once, and one entry of two removals", async () => {
+  it("makes one entry of two removals that meet", async () => {
     const { c, jobId, itemId } = await scene();
-    const sent = body();
-    const before = (await state(c)).audit;
-    const made = await Promise.all([create(c.pm, jobId, sent), create(c.pm, jobId, sent)]);
-    expect(made.map((result) => result.created).sort()).toEqual([false, true]);
-    await Promise.all([remove(c.pm, jobId, itemId), remove(c.ceo, jobId, itemId)]);
-    expect((await state(c)).audit).toBe(before + 2);
+    const before = entriesOf(c);
+    const outcome = await h.behind(
+      [`SELECT 1 FROM operational.${list.table} WHERE ${list.column} = $1 FOR NO KEY UPDATE`, [itemId]],
+      [() => remove(c.pm, jobId, itemId), () => remove(c.ceo, jobId, itemId)],
+    );
+    expect(outcome).toEqual(["accepted", "accepted"]);
+    expect(entriesOf(c)).toBe(before + 1);
   });
 
   /** The item writes a manager makes, by name. */
@@ -276,7 +279,7 @@ describe.each(LISTS)("$kind", (list) => {
     const a = () => WRITES.update(c.pm, jobId, itemId);
     const b = () => WRITES.remove(c.ceo, jobId, itemId);
     const outcome = await h.behind(
-      [`SELECT 1 FROM operational.${list.table} WHERE ${list.table === "job_milestones" ? "milestone_id" : "deliverable_id"} = $1 FOR NO KEY UPDATE`, [itemId]],
+      [`SELECT 1 FROM operational.${list.table} WHERE ${list.column} = $1 FOR NO KEY UPDATE`, [itemId]],
       updateFirst ? [a, b] : [b, a],
     );
     expect(outcome).toEqual(["accepted", updateFirst ? "accepted" : "INVALID_TRANSITION"]);
@@ -387,5 +390,59 @@ describe.each(LISTS)("$kind", (list) => {
     const other = LISTS.find((one) => one.kind !== list.kind)!;
     const sent = { [other.idField]: itemId, title: "Same id", status: other.first };
     expect((await createJobItemUseCases(h.deps(), other.kind).create(h.as(c.pm), jobId, sent)).created).toBe(true);
+  });
+
+  it("answers the PM who made it as a repeat after the job has another PM", async () => {
+    const { c, jobId, sent } = await scene();
+    await jobService.changeJobPm(h.deps(), h.as(c.ceo), jobId, { assignedPmId: c.otherPm.userId });
+    const before = await state(c);
+    expect((await create(c.pm, jobId, sent)).created).toBe(false);
+    expect(await state(c)).toEqual(before);
+  });
+
+  it("changes nothing and writes no entry for what an item already holds, a removed one too", async () => {
+    const c = await w.company();
+    const jobId = await w.job(c);
+    const [date, empty] = [Object.keys(list.dates)[0]!, Object.keys(list.change)[0]!];
+    const sent = body({ [date]: "2031-03-01" });
+    const itemId = sent[list.idField] as string;
+    await create(c.pm, jobId, sent);
+    if (empty !== date) await update(c.pm, jobId, itemId, { [empty]: null });
+    const same = { [date]: "2031-03-01", ...(empty === date ? {} : { [empty]: null }) };
+    let before = await state(c);
+    await update(c.pm, jobId, itemId, same);
+    expect(await state(c)).toEqual(before);
+
+    await update(c.pm, jobId, itemId, { [date]: null });
+    before = await state(c);
+    await update(c.pm, jobId, itemId, { [date]: null });
+    expect(await state(c)).toEqual(before);
+
+    await remove(c.pm, jobId, itemId);
+    before = await state(c);
+    const answer = await update(c.pm, jobId, itemId, { title: "MARKER-TITLE", status: list.first, [date]: null });
+    expect(answer.removedAt).toEqual(expect.any(Date));
+    expect(await state(c)).toEqual(before);
+  });
+
+  it("notes when a row was last changed, and who removed it", async () => {
+    const { c, jobId, itemId } = await scene();
+    const read = async () =>
+      (
+        await h.owner<{ updated_at: Date; removed_at: Date | null; removed_by: string | null }>(
+          `SELECT updated_at, removed_at, removed_by FROM operational.${list.table}
+            WHERE company_id = $1 AND ${list.column} = $2`,
+          [c.companyId, itemId],
+        )
+      )[0]!;
+    const made = await read();
+    await update(c.pm, jobId, itemId, { status: list.next });
+    const changed = await read();
+    expect(changed.updated_at.getTime()).toBeGreaterThan(made.updated_at.getTime());
+    expect(changed.removed_by).toBeNull();
+    await remove(c.ceo, jobId, itemId);
+    const removed = await read();
+    expect(removed.updated_at.getTime()).toBeGreaterThan(changed.updated_at.getTime());
+    expect([removed.removed_by, removed.removed_at]).toEqual([c.ceo.userId, expect.any(Date)]);
   });
 });

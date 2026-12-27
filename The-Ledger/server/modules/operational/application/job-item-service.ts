@@ -75,7 +75,9 @@ export function createJobItemUseCases<K extends JobItemKind>(deps: OperationalDe
     }) as unknown as JobItemView<K>;
 
   /** The dates the caller sent, each a day or `null`. */
-  function datesIn(fields: Readonly<Partial<Record<JobItemDate<K>, string | null | undefined>>>): JobItemDates<K> {
+  function datesIn(
+    fields: Readonly<Partial<Record<JobItemDate<K>, string | null | undefined>>>,
+  ): Partial<JobItemDates<K>> {
     const sent: Partial<Record<JobItemDate<K>, CalendarDate | null>> = {};
     for (const field of dateFields) {
       const raw = fields[field];
@@ -153,7 +155,11 @@ export function createJobItemUseCases<K extends JobItemKind>(deps: OperationalDe
         title: new JobItemTitle(fields.title),
         description: fields.description == null ? null : new JobItemDescription(fields.description),
         status: parseJobItemStatus(kind, fields.status),
-        dates: datesIn(fields.dates),
+        // A date not sent is empty.
+        dates: {
+          ...(Object.fromEntries(dateFields.map((field) => [field, null])) as JobItemDates<K>),
+          ...datesIn(fields.dates),
+        },
       };
       return command(deps, context, MANAGERS, async (uow) => {
         const jobLocked = await deps.jobs.lockJob(uow, jobId, "share");
@@ -163,10 +169,10 @@ export function createJobItemUseCases<K extends JobItemKind>(deps: OperationalDe
           return { item: viewOf(found), created: false };
         };
         const existing = await find();
-        // An id used for something else is told first (§4.11); then a job that was not there to lock.
-        const answer = existing === null ? null : repeat(existing);
+        // A repeat comes before what may be asked of the job (§4.11). A job that was not there holds
+        // no item, so an id in use is told before the 404.
+        if (existing !== null) return repeat(existing);
         if (!jobLocked) throw new NotFoundError();
-        if (answer !== null) return answer;
 
         const job = await readJob(deps, uow, actor.scope, jobId);
         if (!mayChangeJob(actor.scope, job)) throw new ForbiddenError();
@@ -217,7 +223,7 @@ export function createJobItemUseCases<K extends JobItemKind>(deps: OperationalDe
         if (changedFields.length === 0) return viewOf(item);
         openJob(job);
         if (item.removedAt !== null) throw new RefusedError("INVALID_TRANSITION");
-        const dates = Object.fromEntries(changedDates.map((field) => [field, asked.dates[field]])) as JobItemDates<K>;
+        const dates = Object.fromEntries(changedDates.map((field) => [field, asked.dates[field]])) as Partial<JobItemDates<K>>;
         const row = await items().update(uow, actor.scope, itemId, { title, description, status, dates });
         const statusAndDates = (of: JobItemRecord<K>) => ({
           status: of.status,

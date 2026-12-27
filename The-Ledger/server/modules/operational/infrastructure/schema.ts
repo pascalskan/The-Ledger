@@ -762,7 +762,7 @@ export const heldShifts = operationalSchema.table(
 export const jobMilestones = operationalSchema.table(
   "job_milestones",
   {
-    milestoneId: uuid("milestone_id").notNull(),
+    itemId: uuid("milestone_id").notNull(),
     companyId: companyId(),
     jobId: uuid("job_id").notNull(),
     title: text("title").notNull(),
@@ -777,7 +777,7 @@ export const jobMilestones = operationalSchema.table(
     updatedAt: stamped("updated_at"),
   },
   (table) => [
-    primaryKey({ name: "job_milestones_pkey", columns: [table.companyId, table.milestoneId] }),
+    primaryKey({ name: "job_milestones_pkey", columns: [table.companyId, table.itemId] }),
     foreignKey({
       name: "job_milestones_job_id_fkey",
       columns: [table.companyId, table.jobId],
@@ -787,7 +787,7 @@ export const jobMilestones = operationalSchema.table(
     check("job_milestones_description_check", textRule(sql`description`, sql`4000`, forbiddenInLines)),
     check("job_milestones_status_check", sql`status IN ('upcoming','in_progress','completed','delayed')`),
     check("job_milestones_removed_check", sql`(removed_at IS NULL) = (removed_by IS NULL)`),
-    index("job_milestones_company_id_job_id_milestone_id_idx").on(table.companyId, table.jobId, table.milestoneId),
+    index("job_milestones_company_id_job_id_milestone_id_idx").on(table.companyId, table.jobId, table.itemId),
   ],
 );
 
@@ -795,7 +795,7 @@ export const jobMilestones = operationalSchema.table(
 export const jobDeliverables = operationalSchema.table(
   "job_deliverables",
   {
-    deliverableId: uuid("deliverable_id").notNull(),
+    itemId: uuid("deliverable_id").notNull(),
     companyId: companyId(),
     jobId: uuid("job_id").notNull(),
     title: text("title").notNull(),
@@ -809,7 +809,7 @@ export const jobDeliverables = operationalSchema.table(
     updatedAt: stamped("updated_at"),
   },
   (table) => [
-    primaryKey({ name: "job_deliverables_pkey", columns: [table.companyId, table.deliverableId] }),
+    primaryKey({ name: "job_deliverables_pkey", columns: [table.companyId, table.itemId] }),
     foreignKey({
       name: "job_deliverables_job_id_fkey",
       columns: [table.companyId, table.jobId],
@@ -819,6 +819,6 @@ export const jobDeliverables = operationalSchema.table(
     check("job_deliverables_description_check", textRule(sql`description`, sql`4000`, forbiddenInLines)),
     check("job_deliverables_status_check", sql`status IN ('pending','submitted','approved')`),
     check("job_deliverables_removed_check", sql`(removed_at IS NULL) = (removed_by IS NULL)`),
-    index("job_deliverables_company_id_job_id_deliverable_id_idx").on(table.companyId, table.jobId, table.deliverableId),
+    index("job_deliverables_company_id_job_id_deliverable_id_idx").on(table.companyId, table.jobId, table.itemId),
   ],
 );

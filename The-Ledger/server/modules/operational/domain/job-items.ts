@@ -48,10 +48,8 @@ export class JobItemDescription {
   }
 }
 
-/** A date of the other list's is absent, and does not compile. */
-export type JobItemDates<K extends JobItemKind = JobItemKind> = Readonly<
-  Partial<Record<JobItemDate<K>, CalendarDate | null>>
->;
+/** Every date of the list, and none of the other's: one left out does not compile, nor one too many. */
+export type JobItemDates<K extends JobItemKind = JobItemKind> = Readonly<Record<JobItemDate<K>, CalendarDate | null>>;
 
 export interface JobItemRecord<K extends JobItemKind = JobItemKind> {
   readonly itemId: JobItemId;
@@ -79,7 +77,7 @@ export interface JobItemChange<K extends JobItemKind = JobItemKind> {
   readonly title?: JobItemTitle;
   readonly description?: JobItemDescription | null;
   readonly status?: JobItemStatus<K>;
-  readonly dates?: JobItemDates<K>;
+  readonly dates?: Partial<JobItemDates<K>>;
 }
 
 /** One list's rows. Items reach who reaches every job: a worker's scope finds none. */

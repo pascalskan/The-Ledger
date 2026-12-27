@@ -1,4 +1,4 @@
-import { asc, eq, getTableColumns, gt, sql, type SQL } from "drizzle-orm";
+import { asc, eq, gt, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { Scope } from "../domain/access-policy";
@@ -28,21 +28,36 @@ function itemsIn(uow: UnitOfWork, scope: Scope): SQL | undefined {
   return scope.jobs === "all" ? undefined : sql`false`;
 }
 
-function repository<K extends JobItemKind>(
-  kind: K,
-  own: typeof jobMilestones | typeof jobDeliverables,
-): JobItemRepository<UnitOfWork, K> {
-  const { idField } = JOB_ITEMS[kind];
+interface ItemList<K extends JobItemKind> {
+  readonly table: typeof jobMilestones | typeof jobDeliverables;
+  readonly dates: Readonly<Record<JobItemDate<K>, PgColumn>>;
+}
+
+/** Each date is the column of its own table under its own name, which is what `.set` writes by. */
+const LISTS: { readonly [K in JobItemKind]: ItemList<K> } = {
+  milestone: {
+    table: jobMilestones,
+    dates: {
+      targetDate: jobMilestones.targetDate,
+      completedDate: jobMilestones.completedDate,
+    } satisfies Pick<typeof jobMilestones, JobItemDate<"milestone">>,
+  },
+  deliverable: {
+    table: jobDeliverables,
+    dates: { issuedDate: jobDeliverables.issuedDate } satisfies Pick<typeof jobDeliverables, JobItemDate<"deliverable">>,
+  },
+};
+
+function repository<K extends JobItemKind>(kind: K): JobItemRepository<UnitOfWork, K> {
+  const { table: own, dates } = LISTS[kind];
   const dateFields = JOB_ITEMS[kind].dates as readonly JobItemDate<K>[];
-  // The tables differ in the id and the dates alone, and both are reached by name.
+  // The two tables name every column they share alike, the id included.
   const table = own as typeof jobMilestones;
-  const columns = getTableColumns(own) as Readonly<Record<string, PgColumn>>;
-  const id = columns[idField]!;
 
   const toRecord = (row: typeof jobMilestones.$inferSelect): JobItemRecord<K> => {
-    const named = row as unknown as Readonly<Record<string, unknown>>;
+    const named: Readonly<Record<string, unknown>> = row;
     return {
-      itemId: named[idField] as JobItemId,
+      itemId: row.itemId as JobItemId,
       jobId: row.jobId as JobId,
       createdBy: row.createdBy as UserId,
       title: row.title,
@@ -56,7 +71,7 @@ function repository<K extends JobItemKind>(
   };
 
   const one = (uow: UnitOfWork, scope: Scope, itemId: JobItemId) =>
-    tenantWhere(table, uow.context, itemsIn(uow, scope), eq(id, itemId));
+    tenantWhere(table, uow.context, itemsIn(uow, scope), eq(table.itemId, itemId));
 
   const written = (rows: (typeof jobMilestones.$inferSelect)[]): JobItemRecord<K> => {
     onlyRow(rows);
@@ -84,17 +99,17 @@ function repository<K extends JobItemKind>(
             uow.context,
             itemsIn(uow, scope),
             eq(table.jobId, jobId),
-            after === null ? undefined : gt(id, after),
+            after === null ? undefined : gt(table.itemId, after),
           ),
         )
-        .orderBy(asc(id))
+        .orderBy(asc(table.itemId))
         .limit(limit);
       return rows.map(toRecord);
     },
 
     async insert(uow, item) {
       const { companyId } = tenantValues(table, uow.context, {
-        milestoneId: item.itemId,
+        itemId: item.itemId,
         jobId: item.jobId,
         title: item.title.value,
         status: item.status,
@@ -102,12 +117,12 @@ function repository<K extends JobItemKind>(
       });
       const row: readonly (readonly [PgColumn, string | null])[] = [
         [table.companyId, companyId],
-        [id, item.itemId],
+        [table.itemId, item.itemId],
         [table.jobId, item.jobId],
         [table.title, item.title.value],
         [table.description, item.description?.value ?? null],
         [table.status, item.status],
-        ...dateFields.map((field) => [columns[field]!, item.dates[field] ?? null] as const),
+        ...dateFields.map((field) => [dates[field], item.dates[field]] as const),
         [table.createdBy, item.createdBy],
       ];
       const names = sql.join(row.map(([column]) => sql.identifier(column.name)), sql`, `);
@@ -122,12 +137,13 @@ function repository<K extends JobItemKind>(
       return written(
         await uow.tx
           .update(table)
-          // Drizzle leaves out a column whose value is undefined; a date is set by its field's name.
+          // Drizzle leaves out a column whose value is undefined, and a key it does not know without a
+          // word: the dates are those of `LISTS`, each a column of the table.
           .set({
             title: change.title?.value,
             description: change.description === undefined ? undefined : (change.description?.value ?? null),
             status: change.status,
-            ...(change.dates as Readonly<Record<string, string | null>> | undefined),
+            ...Object.fromEntries(dateFields.map((field) => [field, change.dates?.[field]])),
             updatedAt: sql`clock_timestamp()`,
           })
           .where(one(uow, scope, itemId))
@@ -147,5 +163,5 @@ function repository<K extends JobItemKind>(
   });
 }
 
-export const milestoneRepository = repository("milestone", jobMilestones);
-export const deliverableRepository = repository("deliverable", jobDeliverables);
+export const milestoneRepository = repository("milestone");
+export const deliverableRepository = repository("deliverable");

@@ -158,17 +158,26 @@ export function operationalHarness() {
 
   /**
    * Holds `hold` as the owner and starts each work behind it, each seen to wait before the next, so
-   * that they go on in that order. `meanwhile` is written by the holder while they wait.
+   * that they go on in that order. `meanwhile` is written by the holder while they wait. Only what
+   * the holder blocks is counted, itself or through a work it blocks.
    */
   async function behind(
     hold: Statement,
     works: readonly (() => Promise<unknown>)[],
     meanwhile: readonly Statement[] = [],
+    end: "COMMIT" | "ROLLBACK" = "COMMIT",
   ): Promise<string[]> {
-    const waiting = async (count: number) => {
+    const waiting = async (holder: number, count: number) => {
       for (let tries = 0; tries < 200; tries += 1) {
         const [row] = await owner<{ n: string }>(
-          "SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+          `WITH RECURSIVE blocked(pid) AS (
+             SELECT pid FROM pg_stat_activity
+              WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))
+             UNION
+             SELECT a.pid FROM pg_stat_activity a JOIN blocked b ON b.pid = ANY(pg_blocking_pids(a.pid))
+              WHERE a.datname = current_database()
+           ) SELECT count(*) AS n FROM blocked`,
+          [holder],
         );
         if (Number(row!.n) >= count) return;
         await new Promise((resolve) => setTimeout(resolve, 10));
@@ -179,16 +188,18 @@ export function operationalHarness() {
       const outcomes: Promise<string>[] = [];
       await client.query("BEGIN");
       try {
+        const holder = (await client.query("SELECT pg_backend_pid() AS pid")).rows[0] as { pid: number };
         await client.query(hold[0], hold[1]);
         for (const work of works) {
           outcomes.push(refusal(work()));
-          await waiting(outcomes.length);
+          await waiting(holder.pid, outcomes.length);
         }
         for (const [sql, values] of meanwhile) await client.query(sql, values);
-        await client.query("COMMIT");
+        await client.query(end);
       } catch (error) {
         await client.query("ROLLBACK");
-        throw error;
+        const ended = await Promise.all(outcomes);
+        throw new Error(`${(error as Error).message}; the works ended: ${ended.join(", ") || "none"}`, { cause: error });
       }
       return Promise.all(outcomes);
     });

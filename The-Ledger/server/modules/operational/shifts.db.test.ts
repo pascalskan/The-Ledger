@@ -624,54 +624,13 @@ describe("the limit on new records", () => {
   });
 });
 
-/**
- * Runs `first` and then `second` while the test holds a row both need, so that both wait, in this
- * order, before either goes on.
- */
-async function behind(
-  c: Company,
-  lock: (uow: Parameters<typeof jobRepository.lockJob>[0]) => Promise<boolean>,
-  first: () => Promise<unknown>,
-  second: () => Promise<unknown>,
-  rollsBack = false,
-) {
-  const waiting = async (count: number) => {
-    for (let tries = 0; tries < 200; tries += 1) {
-      const [row] = await h.owner<{ n: string }>(
-        "SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
-      );
-      if (Number(row!.n) >= count) return;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    throw new Error("Nothing came to wait");
-  };
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => (release = resolve));
-  let held!: () => void;
-  const locked = new Promise<void>((resolve) => (held = resolve));
-  const holder = h.deps().run(h.as(c.ceo), async (uow) => {
-    expect(await lock(uow)).toBe(true);
-    held();
-    await released;
-    if (rollsBack) throw new Error("the holder rolls back");
-  });
-  const settled = refusal(holder);
-  await locked;
-  try {
-    const one = refusal(first());
-    await waiting(1);
-    const two = refusal(second());
-    await waiting(2);
-    release();
-    return await Promise.all([one, two]);
-  } finally {
-    release();
-    await settled;
-  }
-}
-
-const atTheJob = (c: Company, jobId: string, first: () => Promise<unknown>, second: () => Promise<unknown>) =>
-  behind(c, (uow) => jobRepository.lockJob(uow, jobId as never, "no_key_update"), first, second);
+const atTheJob = (_c: Company, jobId: string, first: () => Promise<unknown>, second: () => Promise<unknown>) =>
+  h.behind(["SELECT 1 FROM operational.jobs WHERE job_id = $1 FOR NO KEY UPDATE", [jobId]], [first, second]);
+const atTheWorker = (c: Company, first: () => Promise<unknown>, second: () => Promise<unknown>) =>
+  h.behind(
+    ["SELECT 1 FROM operational.worker_profiles WHERE user_id = $1 FOR NO KEY UPDATE", [c.worker.userId]],
+    [first, second],
+  );
 
 describe("races", () => {
   const openShifts = async (jobId: string) =>
@@ -744,9 +703,8 @@ describe("races", () => {
   it("a start and a hand entry for one worker both wait for the worker's lock", async () => {
     const c = await w.company();
     const jobId = await scene(c, "active");
-    const outcome = await behind(
+    const outcome = await atTheWorker(
       c,
-      (uow) => workerProfileRepository.lockWorkerProfile(uow, c.worker.userId as never, "no_key_update"),
       () => start(c.worker, jobId),
       () => enter(c.pm, jobId, c.worker.userId, uuid(), ago(30), ago(29)),
     );
@@ -758,12 +716,12 @@ describe("races", () => {
     const jobId = await scene(c, "active");
     await w.assign(c.pm, jobId, c.worker2.userId);
     const shiftId = uuid();
-    const outcome = await behind(
-      c,
-      (uow) => shiftRepository.insertShiftKey(uow, shiftId as never),
-      () => start(c.worker, jobId, shiftId),
-      () => start(c.worker2, jobId, shiftId),
-      true,
+    // The holder takes the key and gives it up again, so that both find it free and meet at it.
+    const outcome = await h.behind(
+      ["INSERT INTO operational.shift_keys (company_id, shift_id) VALUES ($1, $2)", [c.companyId, shiftId]],
+      [() => start(c.worker, jobId, shiftId), () => start(c.worker2, jobId, shiftId)],
+      [],
+      "ROLLBACK",
     );
     expect(outcome.sort()).toEqual(["SHIFT_KEY_REUSED", "accepted"]);
     expect(await shiftRows(c)).toHaveLength(1);
@@ -792,11 +750,9 @@ describe("races", () => {
     port.calls.length = 0;
     const a = () => end(c.worker, shiftId, ago(1));
     const b = () => close(c.pm, jobId, shiftId, ago(2));
-    const outcome = await behind(
-      c,
-      (uow) => shiftRepository.lockShift(uow, shiftId as never),
-      endFirst ? a : b,
-      endFirst ? b : a,
+    const outcome = await h.behind(
+      ["SELECT 1 FROM operational.shifts WHERE shift_id = $1 FOR NO KEY UPDATE", [shiftId]],
+      endFirst ? [a, b] : [b, a],
     );
     expect(outcome).toEqual(["accepted", "SHIFT_ALREADY_ENDED"]);
     expect((await shiftRows(c))[0]).toMatchObject({ pm_closed: !endFirst });
@@ -811,12 +767,7 @@ describe("races", () => {
     await completed(c.worker, jobId, shiftId, ago(4), ago(2));
     const a = () => held().acceptHeldHours(h.as(c.ceo), shiftId, { reason: "Yes" });
     const b = () => held().declineHeldHours(h.as(second), shiftId, { reason: "No" });
-    const outcome = await behind(
-      c,
-      (uow) => workerProfileRepository.lockWorkerProfile(uow, c.worker.userId as never, "no_key_update"),
-      acceptFirst ? a : b,
-      acceptFirst ? b : a,
-    );
+    const outcome = await atTheWorker(c, acceptFirst ? a : b, acceptFirst ? b : a);
     expect(outcome).toEqual(["accepted", "ALREADY_DECIDED"]);
     expect((await heldRows(c))[0]).toMatchObject({ status: acceptFirst ? "accepted" : "declined" });
     expect(await shiftRows(c)).toHaveLength(acceptFirst ? 1 : 0);
