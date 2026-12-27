@@ -1,6 +1,6 @@
 # THE LEDGER — CURRENT DEVELOPMENT STATE
 
-Last updated: December 26, 2026
+Last updated: December 27, 2026
 
 The one home for "where are we today?". Keep it under 60 lines: replace what is out of date, and move
 finished detail to the phase's handoff. Earlier states are in `history/DEVELOPMENT_HISTORY.md`.
@@ -11,12 +11,12 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 |---|---|---|
 | 0 Infrastructure | Built, gated on the laptop and on Replit | `docs/handoffs/backend-phase-0-handoff-2026-12-12.md` |
 | 1 Tenant (companies) | Built, gated on the laptop and on Replit | `docs/handoffs/backend-phase-1-handoff-2026-12-25.md` |
-| 2 Identity (sign-in) | **Being built.** Specification v0.7.3 approved by the owner on December 26, 2026 (D-18 to D-24). E-mail codes for workers (D-22) are being added to it as v0.8, in three review rounds | `docs/backend/phases/PHASE-2-identity.md` |
-| 3, 4, 4a, 5 | Draft specifications, reviewed three times each; their changes for D-18 to D-21 had one round, two more are owed before approval. Owner questions open in each §12. Nothing built | `docs/backend/phases/` |
+| 2 Identity (sign-in) | Built, gated on the laptop and on Replit. Nobody can sign in until an e-mail service is chosen | `docs/handoffs/backend-phase-2-handoff-2026-12-27.md` |
+| 3, 4, 4a, 5 | Draft specifications, checked against the built Phase 2 on December 27, 2026. One review round on their changes for D-18 to D-21 is still owed before each is approved. Owner questions open in each §12. Nothing built | `docs/backend/phases/` |
 | 6 to 9, Track F | Not started | `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md` |
 
-- Tests at the end of Phase 1: unit 1106, database 735 (one Linux-only), gate 1133; Playwright 979/979 in frontend-only mode.
-- Job-by-job record: `docs/backend/BACKEND_MERGE_LOG.md`.
+- Tests at the end of Phase 2: unit 1473, database 1353 (one Linux-only), gate 1996; Playwright @@PWN@@ in frontend-only mode.
+- Job-by-job record: `docs/backend/BACKEND_MERGE_LOG.md`; closed phases in `docs/backend/merge-log/`.
 
 ## Frontend — on `main`
 
