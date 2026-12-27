@@ -75,11 +75,12 @@ export const assignmentRepository: AssignmentRepository<UnitOfWork> = {
   },
 
   async lockAssignment(uow, assignmentId) {
-    await uow.tx
+    const rows = await uow.tx
       .select({ assignmentId: jobAssignments.assignmentId })
       .from(jobAssignments)
       .where(tenantWhere(jobAssignments, uow.context, eq(jobAssignments.assignmentId, assignmentId)))
       .for("no key update");
+    return rows.length === 1;
   },
 
   async findAssignment(uow, scope, assignmentId) {

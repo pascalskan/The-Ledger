@@ -53,11 +53,12 @@ export const cancellationRequestRepository: CancellationRequestRepository<UnitOf
   },
 
   async lockRequest(uow, requestId) {
-    await uow.tx
+    const rows = await uow.tx
       .select({ requestId: cancellationRequests.requestId })
       .from(cancellationRequests)
       .where(tenantWhere(cancellationRequests, uow.context, eq(cancellationRequests.requestId, requestId)))
       .for("no key update");
+    return rows.length === 1;
   },
 
   async findRequest(uow, scope, requestId) {

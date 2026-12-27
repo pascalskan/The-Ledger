@@ -7,7 +7,9 @@ import {
 } from "../../../platform";
 import type { getDisplayNames, getUserContext, getUserContexts, listActiveUsers } from "../../identity";
 import { scopeOf, type ActorRole, type Scope } from "../domain/access-policy";
+import type { AssignmentRepository } from "../domain/assignment-repositories";
 import { parseUserId, type UserId } from "../domain/ids";
+import type { JobRepository } from "../domain/job-repositories";
 import type {
   ClientRepository,
   PmProfileRepository,
@@ -37,6 +39,8 @@ export interface OperationalDependencies {
   readonly previousAddresses: PreviousAddressRepository<UnitOfWork>;
   readonly workers: WorkerProfileRepository<UnitOfWork>;
   readonly pmProfiles: PmProfileRepository<UnitOfWork>;
+  readonly jobs: JobRepository<UnitOfWork>;
+  readonly assignments: AssignmentRepository<UnitOfWork>;
 }
 
 export interface Actor {

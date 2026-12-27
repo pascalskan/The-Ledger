@@ -39,6 +39,7 @@ export type RefusalCode =
   | "JOB_NOT_OPEN"
   | "NOT_ASSIGNED"
   | "SITE_NOT_ACTIVE"
+  | "SITE_HAS_OPEN_JOBS"
   | "SHIFT_IN_PROGRESS"
   | "PENDING_SUBMISSIONS"
   | "REASON_REQUIRED"

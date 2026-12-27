@@ -29,7 +29,8 @@ export interface AssignmentPosition {
 export interface AssignmentRepository<Unit> {
   /** The caller holds the job's and the worker's locks and has found no current assignment. */
   insertAssignment(unit: Unit, assignment: NewAssignment): Promise<AssignmentId>;
-  lockAssignment(unit: Unit, assignmentId: AssignmentId): Promise<void>;
+  /** False when no row was there to lock: the command then answers `404`. */
+  lockAssignment(unit: Unit, assignmentId: AssignmentId): Promise<boolean>;
   /** By id alone: the caller compares `jobId`. */
   findAssignment(unit: Unit, scope: Scope, assignmentId: AssignmentId): Promise<AssignmentRecord | null>;
   findCurrentAssignment(unit: Unit, scope: Scope, jobId: JobId, workerId: UserId): Promise<AssignmentRecord | null>;

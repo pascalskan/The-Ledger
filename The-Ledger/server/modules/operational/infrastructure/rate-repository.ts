@@ -1,4 +1,4 @@
-import { asc, desc, eq, gte, sql } from "drizzle-orm";
+import { asc, desc, eq, gte, sql, type SQL } from "drizzle-orm";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { UserId } from "../domain/ids";
 import type { JobId } from "../domain/job-ids";
@@ -44,6 +44,39 @@ function toRequest(row: Awaited<ReturnType<typeof requests>>[number]): RateReque
     status: row.status as RequestStatus,
     decidedBy: row.decidedBy as UserId | null,
   };
+}
+
+/** Rows of special rates, one pair's together and oldest first. */
+async function specialRatesWhere(uow: UnitOfWork, ...conditions: SQL[]) {
+  const rows = await uow.tx
+    .select({
+      jobRateId: jobWorkerRates.jobRateId,
+      jobId: jobWorkerRates.jobId,
+      workerId: jobWorkerRates.workerId,
+      rate: jobWorkerRates.rate,
+      currency: jobWorkerRates.rateCurrency,
+      setBy: jobWorkerRates.setBy,
+      // Whole microseconds, worked out as numeric (exact): a Date would drop the last three digits.
+      setAtMicros: sql<string>`(extract(epoch FROM ${jobWorkerRates.setAt}) * 1000000)::bigint::text`,
+      seq: jobWorkerRates.seq,
+    })
+    .from(jobWorkerRates)
+    .where(
+      tenantWhere(
+        jobWorkerRates,
+        uow.context,
+        ...conditions,
+      ),
+    )
+    .orderBy(asc(jobWorkerRates.jobId), asc(jobWorkerRates.workerId), asc(jobWorkerRates.setAt), asc(jobWorkerRates.seq));
+  return rows.map((row) => ({
+    ...row,
+    jobId: row.jobId as JobId,
+    workerId: row.workerId as UserId,
+    setBy: row.setBy as UserId,
+    rate: row.rate === null ? null : new Rate(row.rate),
+    setAtMicros: BigInt(row.setAtMicros),
+  }));
 }
 
 export const rateRepository: RateRepository<UnitOfWork> = {
@@ -121,36 +154,12 @@ export const rateRepository: RateRepository<UnitOfWork> = {
       throw new Error(`listSpecialRates takes at most ${BASE_RATE_WORKERS_MAX} workers`);
     }
     if (workerIds.length === 0) return [];
-    const rows = await uow.tx
-      .select({
-        jobRateId: jobWorkerRates.jobRateId,
-        jobId: jobWorkerRates.jobId,
-        workerId: jobWorkerRates.workerId,
-        rate: jobWorkerRates.rate,
-        currency: jobWorkerRates.rateCurrency,
-        setBy: jobWorkerRates.setBy,
-        // Whole microseconds, worked out as numeric (exact): a Date would drop the last three digits.
-        setAtMicros: sql<string>`(extract(epoch FROM ${jobWorkerRates.setAt}) * 1000000)::bigint::text`,
-        seq: jobWorkerRates.seq,
-      })
-      .from(jobWorkerRates)
-      .where(
-        tenantWhere(
-          jobWorkerRates,
-          uow.context,
-          eq(jobWorkerRates.jobId, jobId),
-          anyOf(jobWorkerRates.workerId, workerIds),
-        ),
-      )
-      .orderBy(asc(jobWorkerRates.workerId), asc(jobWorkerRates.setAt), asc(jobWorkerRates.seq));
-    return rows.map((row) => ({
-      ...row,
-      jobId: row.jobId as JobId,
-      workerId: row.workerId as UserId,
-      setBy: row.setBy as UserId,
-      rate: row.rate === null ? null : new Rate(row.rate),
-      setAtMicros: BigInt(row.setAtMicros),
-    }));
+    return specialRatesWhere(uow, eq(jobWorkerRates.jobId, jobId), anyOf(jobWorkerRates.workerId, workerIds));
+  },
+
+  async listWorkerSpecialRates(uow, workerId, jobIds) {
+    if (jobIds.length === 0) return [];
+    return specialRatesWhere(uow, eq(jobWorkerRates.workerId, workerId), anyOf(jobWorkerRates.jobId, jobIds));
   },
 
   async insertRateRequest(uow, request) {
@@ -175,11 +184,12 @@ export const rateRepository: RateRepository<UnitOfWork> = {
   },
 
   async lockRateRequest(uow, requestId) {
-    await uow.tx
+    const rows = await uow.tx
       .select({ requestId: rateRequests.requestId })
       .from(rateRequests)
       .where(tenantWhere(rateRequests, uow.context, eq(rateRequests.requestId, requestId)))
       .for("no key update");
+    return rows.length === 1;
   },
 
   async findRateRequest(uow, scope, requestId) {

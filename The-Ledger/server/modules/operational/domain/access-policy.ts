@@ -14,6 +14,9 @@ export type ActorRole = "ceo" | "pm" | "worker";
 /** The jobs a worker sees among those they hold a current assignment on (§4.3). */
 export const HELD_JOB_STATUSES = SCHEDULE_STATUSES;
 
+/** Those of them whose site's access notes and contacts a worker is given: the work is not finished. */
+export const SITE_DETAIL_STATUSES = ["scheduled", "active"] as const;
+
 class Reach {
   // A private member: no other object literal or class has this type.
   private readonly made = true;
@@ -49,8 +52,8 @@ export function scopeOf(actor: {
   const { role, userId, companyId } = actor;
   if (role === "ceo") return new Reach(companyId, userId, role, "all", "all", "all", "all", "all");
   if (role === "pm") return new Reach(companyId, userId, role, "all", "all", "all", "all", "own");
-  // A worker's sites are those of the jobs they hold: that condition comes with the jobs (part 3.2),
-  // and until then they reach none.
+  // A worker reaches no site row: the address comes with their jobs, and the access notes and contacts
+  // have a read of their own (`SITE_DETAIL_STATUSES`).
   if (role === "worker") return new Reach(companyId, userId, role, "none", "own", "held", "own", "none");
   return new Reach(companyId, userId, null, "none", "none", "none", "none", "none");
 }
@@ -92,5 +95,20 @@ export function mayChangeProfiles(scope: Scope): boolean {
   return scope.role === "ceo";
 }
 
-// The third question of §4.3, whether the actor may open a job at a site, needs the jobs table
-// (part 3.2) and goes here.
+/** A PM changes the jobs assigned to them, with what belongs to a job; the CEO any. */
+export function mayChangeJob(scope: Scope, job: { readonly assignedPmId: UserId }): boolean {
+  if (scope.role === "ceo") return true;
+  return scope.role === "pm" && job.assignedPmId === scope.userId;
+}
+
+/**
+ * Opening a job is a change: a PM may at a site assigned to them or where they already have a job, in
+ * any status; the CEO at any site.
+ */
+export function mayOpenJobAtSite(
+  scope: Scope,
+  site: { readonly assignedPmId: UserId | null; readonly hasJobOfActor: boolean },
+): boolean {
+  if (scope.role === "ceo") return true;
+  return scope.role === "pm" && (site.assignedPmId === scope.userId || site.hasJobOfActor);
+}

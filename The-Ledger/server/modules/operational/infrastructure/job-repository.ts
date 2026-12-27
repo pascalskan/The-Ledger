@@ -1,7 +1,7 @@
-import { and, asc, eq, gte, inArray, lt, lte, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lt, lte, sql, type SQL } from "drizzle-orm";
 import { union } from "drizzle-orm/pg-core";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
-import type { Scope } from "../domain/access-policy";
+import { SITE_DETAIL_STATUSES, type Scope } from "../domain/access-policy";
 import type { CalendarDate } from "../domain/calendar-date";
 import type { ClientId, SiteId, UserId } from "../domain/ids";
 import { isOpenJob, JOB_STATUSES, type JobStatus } from "../domain/job";
@@ -11,7 +11,7 @@ import type { JobRepository, JobStatusChange } from "../domain/job-repositories"
 import { SCHEDULE_STATUSES } from "../domain/schedule";
 import { heldBy, jobsIn } from "./job-scoped";
 import { LOCK_STRENGTH } from "./locks";
-import { clients, jobs, sites } from "./schema";
+import { clients, jobs, siteContacts, sites } from "./schema";
 import { anyOf, onlyRow } from "./scoped";
 
 // T3-8. The insert is a SQL template because the grants are column by column.
@@ -130,11 +130,12 @@ export const jobRepository: JobRepository<UnitOfWork> = {
   },
 
   async lockJob(uow, jobId, lock) {
-    await uow.tx
+    const rows = await uow.tx
       .select({ jobId: jobs.jobId })
       .from(jobs)
       .where(tenantWhere(jobs, uow.context, eq(jobs.jobId, jobId)))
       .for(LOCK_STRENGTH[lock]);
+    return rows.length === 1;
   },
 
   async findJob(uow, scope, jobId) {
@@ -233,6 +234,50 @@ export const jobRepository: JobRepository<UnitOfWork> = {
       closedBy,
       closureNotes: notes?.value ?? null,
     });
+  },
+
+  async readSiteDetails(uow, scope, jobIds) {
+    if (jobIds.length === 0) return [];
+    const found = await uow.tx
+      .select({ jobId: jobs.jobId, siteId: sites.siteId, accessNotes: sites.accessNotes })
+      .from(jobs)
+      .innerJoin(sites, and(eq(sites.companyId, jobs.companyId), eq(sites.siteId, jobs.siteId)))
+      .where(
+        tenantWhere(
+          jobs,
+          uow.context,
+          jobsIn(uow, scope),
+          anyOf(jobs.jobId, jobIds),
+          inArray(jobs.status, [...SITE_DETAIL_STATUSES]),
+        ),
+      );
+    if (found.length === 0) return [];
+    const contacts = await uow.tx
+      .select({
+        siteId: siteContacts.siteId,
+        kind: siteContacts.kind,
+        name: siteContacts.name,
+        role: siteContacts.role,
+        phone: siteContacts.phone,
+        email: siteContacts.email,
+      })
+      .from(siteContacts)
+      .where(
+        tenantWhere(
+          siteContacts,
+          uow.context,
+          anyOf(siteContacts.siteId, [...new Set(found.map((job) => job.siteId))]),
+          isNull(siteContacts.removedAt),
+        ),
+      )
+      .orderBy(asc(siteContacts.contactId));
+    return found.map(({ jobId, siteId, accessNotes }) => ({
+      jobId: jobId as JobId,
+      accessNotes,
+      contacts: contacts
+        .filter((contact) => contact.siteId === siteId)
+        .map(({ siteId: _siteId, ...contact }) => contact),
+    }));
   },
 
   async hasOpenJobAtSite(uow, scope, siteId) {

@@ -53,12 +53,15 @@ export interface RateRepository<Unit> {
    * one worker's rows are together, oldest first. `resolveRate` takes one worker's rows.
    */
   listSpecialRates(unit: Unit, jobId: JobId, workerIds: readonly UserId[]): Promise<SpecialRate[]>;
+  /** One worker's rows on these jobs, one page of them, in one read; one job's together, oldest first. */
+  listWorkerSpecialRates(unit: Unit, workerId: UserId, jobIds: readonly JobId[]): Promise<SpecialRate[]>;
   /**
    * False when a row has this id, or one of the requester's is already pending for the same target:
    * read by id again to tell which (§4.11).
    */
   insertRateRequest(unit: Unit, request: NewRateRequest): Promise<boolean>;
-  lockRateRequest(unit: Unit, requestId: RequestId): Promise<void>;
+  /** False when no row was there to lock: the command then answers `404`. */
+  lockRateRequest(unit: Unit, requestId: RequestId): Promise<boolean>;
   findRateRequest(unit: Unit, scope: Scope, requestId: RequestId): Promise<RateRequestRecord | null>;
   /** Newest first. */
   listRateRequests(

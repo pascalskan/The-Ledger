@@ -1,6 +1,6 @@
-// The audit entry types and event types this module owns (Phase 3 spec §7, §8), those of part 3.1.
-// The use cases name them from here, so a type cannot be written that was not registered. None is
-// about a job.
+// The audit entry types and event types this module owns (Phase 3 spec §7, §8). The use cases name
+// them from here, so a type cannot be written that was not registered. `JOB_*` are about a job, so
+// they are registered with `jobRequired`.
 
 export const AUDIT_TYPES = {
   siteCreated: "site_created",
@@ -23,4 +23,28 @@ export const EVENT_TYPES = {
   siteCreated: "SiteCreated",
   siteStatusChanged: "SiteStatusChanged",
   siteArchived: "SiteArchived",
+} as const;
+
+export const JOB_AUDIT_TYPES = {
+  jobCreated: "job_created",
+  jobCreatedAtSite: "job_created_at_site",
+  jobUpdated: "job_updated",
+  jobScheduleUpdated: "job_schedule_updated",
+  jobScheduled: "job_scheduled",
+  jobPendingClosure: "job_pending_closure",
+  jobReopened: "job_reopened",
+  jobPmReassigned: "job_pm_reassigned",
+  jobWorkerAssigned: "job_worker_assigned",
+  jobWorkerRemoved: "job_worker_removed",
+  jobAssignmentRateChanged: "job_assignment_rate_changed",
+  schedulingConflictOverride: "scheduling_conflict_override",
+} as const;
+
+export const JOB_EVENT_TYPES = {
+  jobCreated: "JobCreated",
+  jobPendingClosure: "JobPendingClosure",
+  workerAssignedToJob: "WorkerAssignedToJob",
+  workerRemovedFromJob: "WorkerRemovedFromJob",
+  schedulingConflictDetected: "SchedulingConflictDetected",
+  schedulingConflictOverridden: "SchedulingConflictOverridden",
 } as const;
