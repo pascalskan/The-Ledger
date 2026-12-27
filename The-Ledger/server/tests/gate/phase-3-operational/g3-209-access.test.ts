@@ -90,8 +90,7 @@ describe('G3-19 company B with company A\'s ids', () => {
       );
     });
   });
-
-  it.todo('G3-26: the same between a demo company and a real one (no demo-company seed yet)');
+  // G3-26, the same between the demo company and a real one, is in g3-213-review.test.ts.
 });
 
 describe('G3-20 what a PM may not do', () => {

@@ -158,7 +158,8 @@ describe('G3-19 ids of another company', () => {
     }
   });
 
-  it.todo('G3-19 (waits for 3.3): shift and held ids; ids only compared with what was shown');
+  // `overrideConflicts`, `acknowledgedLosses` and the rate row ids, only compared with what was shown: g3-213-review.test.ts.
+  it.todo('G3-19 (waits for 3.3): shift and held ids, and `confirmedOverlaps`');
 });
 
 describe('G3-20 what a PM may not do', () => {

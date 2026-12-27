@@ -15,7 +15,9 @@ import {
   addUser, addWorker, bench, data, job, loss, newCancellation, newJob, newRateRequest, refused,
 } from '../../support/phase3/api-2.ts';
 import { lifecycle } from '../../support/phase3/lifecycle.ts';
-import { auditEntries, recordedEvents, seedClient, seedOperational, seedSite } from '../../support/phase3/part-1.ts';
+import {
+  auditEntries, recordedEvents, seedClient, seedOperational, seedSite, seedWorkerProfile, seedWorkerRate,
+} from '../../support/phase3/part-1.ts';
 import {
   day, moveJob, seedCancellationRequest, seedJob, seedJobRate, seedRateRequest,
 } from '../../support/phase3/part-2.ts';
@@ -316,6 +318,22 @@ describe('G3-19 ids of another company that are only compared', () => {
     });
   });
 
+  it("G3-19: B approving with A's special rate row is RATE_CHANGED, as with a made-up one", async () => {
+    const { h, g, w, b, token, bJob } = await two();
+    await seedJobRate(h, w.companyId, w.jobs.draft, w.worker1.userId, w.ceo.userId, '8855.55');
+    const theirs = (await h.ownerQuery<{ job_rate_id: string }>('SELECT job_rate_id FROM operational.job_worker_rates WHERE company_id = $1', [w.companyId])).rows[0]!;
+    const mine = await bJob(1831, 'draft', [b.worker1.userId]);
+    const requestId = await seedRateRequest(h, b.companyId, {
+      jobId: mine.jobId, workerId: b.worker1.userId, requestedBy: b.pm1.userId, kind: 'special',
+    });
+    await unchanged(h, [w.companyId, b.companyId], async () => {
+      for (const specialRateRowId of [theirs.job_rate_id, randomUUID()]) {
+        const res = await call(g, 'post', `/rate-requests/${requestId}/approve`, token, { normalRateId: b.rateId, specialRateRowId });
+        refused(res, 'RATE_CHANGED');
+      }
+    });
+  });
+
   it("G3-19: B's worker cannot be put on A's job by either company", async () => {
     const { h, g, w, b, token } = await two();
     await unchanged(h, [w.companyId, b.companyId], async () => {
@@ -326,7 +344,7 @@ describe('G3-19 ids of another company that are only compared', () => {
   });
 });
 
-describe('G3-26 the demo company: jobs, the schedule and requests', () => {
+describe('G3-26 the demo company: jobs, assignments, the schedule and requests', () => {
   it('G3-26: neither reads nor writes the other', async () => {
     const { h, g, w } = await rows.fresh();
     const companyId = h.ids.companyD;
@@ -338,9 +356,14 @@ describe('G3-26 the demo company: jobs, the schedule and requests', () => {
       siteId, clientId, createdBy: ceo.userId, assignedPmId: pm.userId, from: day(1840), status: 'active',
     });
     const requestId = await seedCancellationRequest(h, companyId, { jobId, requestedBy: pm.userId });
-    const demo = { token: await tokenOf(g, ceo), jobId, clientId, siteId, requestId };
+    const worker = await seedUser(h, { companyId, role: 'worker' });
+    await seedWorkerProfile(h, companyId, worker.userId, ceo.userId);
+    await seedWorkerRate(h, companyId, worker.userId, ceo.userId, { rate: '21.00' });
+    const rateRequestId = await seedRateRequest(h, companyId, { jobId, workerId: worker.userId, requestedBy: pm.userId });
+    const demo = { token: await tokenOf(g, ceo), jobId, clientId, siteId, requestId, rateRequestId, workerId: worker.userId };
     const real = {
       token: w.tokens.ceo, jobId: w.jobs.active, clientId: w.clientId, siteId: w.siteId, requestId: w.cancellationRequestId,
+      rateRequestId: w.rateRequestId, workerId: w.worker2.userId,
     };
     const realDate = data(await call(g, 'get', `/jobs/${real.jobId}`, real.token)).scheduledDate as string;
     await unchanged(h, [companyId, w.companyId], async () => {
@@ -350,8 +373,11 @@ describe('G3-26 the demo company: jobs, the schedule and requests', () => {
         refused(await call(g, 'post', '/jobs', me.token, newJob(w, { siteId: other.siteId, clientId: other.clientId })), 'NOT_FOUND');
         refused(await call(g, 'get', `/cancellation-requests/${other.requestId}`, me.token), 'NOT_FOUND');
         refused(await call(g, 'post', `/cancellation-requests/${other.requestId}/approve`, me.token, {}), 'NOT_FOUND');
+        refused(await call(g, 'get', `/rate-requests/${other.rateRequestId}`, me.token), 'NOT_FOUND');
+        refused(await call(g, 'post', `/rate-requests/${other.rateRequestId}/approve`, me.token, { normalRateId: w.rateId }), 'NOT_FOUND');
+        refused(await call(g, 'post', `/jobs/${me.jobId}/assignments`, me.token, { workerId: other.workerId }), 'NOT_FOUND', 'their worker');
         const ids = async (path: string) => (data(await call(g, 'get', path, me.token)) as any[]).map((r) => r.jobId);
-        for (const path of [`/schedule?from=${date}&to=${date}&limit=100`, '/jobs?limit=100', '/cancellation-requests?limit=100']) {
+        for (const path of [`/schedule?from=${date}&to=${date}&limit=100`, '/jobs?limit=100', '/cancellation-requests?limit=100', '/rate-requests?limit=100']) {
           expect(await ids(path), path).not.toContain(other.jobId);
         }
       }
