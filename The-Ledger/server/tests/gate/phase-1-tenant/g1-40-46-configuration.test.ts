@@ -1,5 +1,4 @@
 /** G1-40, G1-41, G1-44 and G1-46: reading and changing one's own configuration (spec 9.8, 5.3, 6). */
-import { randomUUID } from 'node:crypto';
 import type { Express } from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -9,7 +8,7 @@ import { updateTenantConfiguration } from '../../../modules/tenant/index.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { companyTokens, ensureGatePlans } from '../../support/companies.ts';
-import { syntheticEmail } from '../../support/ids.ts';
+import { seededUserId, syntheticEmail } from '../../support/ids.ts';
 import { platformToken } from '../../support/keys.ts';
 import { marker } from '../../support/phase1/markers.ts';
 import { CONFIGURATION, distinctCompany, expectedData, expectValidation, get, patchBody, snapshot, tenantBuilt, type Distinct } from '../../support/phase1/tenant-app.ts';
@@ -30,7 +29,7 @@ afterAll(async () => {
   await h?.close();
 });
 
-const ceo = (companyId: string, userId: string = randomUUID()) => platformToken({ userId, companyId, role: 'ceo', email: syntheticEmail('g1-config') });
+const ceo = (companyId: string, userId: string = seededUserId(companyId, 'ceo')) => platformToken({ userId, companyId, role: 'ceo', email: syntheticEmail('g1-config') });
 
 /** Two companies that differ in every field. */
 const pair = async (): Promise<[Distinct, Distinct]> => [
@@ -65,7 +64,7 @@ describe('G1-40 UC-07', () => {
 describe('G1-41 UC-06, the happy path', () => {
   it('G1-41: two fields change; one audit entry holds them, one event names them', async () => {
     const a = await distinctCompany(h, 'alpha');
-    const userId = randomUUID();
+    const userId = seededUserId(a.id, 'ceo');
     const changes = { address: marker('new-address'), website: `https://example.invalid/${marker('new-web')}` };
     const before = await snapshot(h, a.id);
     const res = await patchBody(app, ceo(a.id, userId), changes);
@@ -199,7 +198,7 @@ describe('UC-06 an input with no field to change', () => {
     async (_what, input) => {
       const id = await freshCompany(h);
       const before = await snapshot(h, id);
-      const call = (change: object) => runner.run('tenant', h.userContext({ companyId: id, role: 'ceo' }), (uow) => updateTenantConfiguration(uow, change));
+      const call = (change: object) => runner.run('tenant', h.userContext({ companyId: id, role: 'ceo', userId: seededUserId(id, 'ceo') }), (uow) => updateTenantConfiguration(uow, change));
       const error = await call(input).then(() => undefined, (e: unknown) => e);
       expect(error).toMatchObject({ name: 'InvalidValueError', field: 'configuration', rule: 'required' });
       expect(await snapshot(h, id)).toEqual(before);

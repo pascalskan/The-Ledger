@@ -1,12 +1,11 @@
 /** G1-18: there is no HTTP surface for the lifecycle (spec 9.5; D-15). */
-import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { tenantModule } from '../../../modules/tenant/index.ts';
 import type { Express } from 'express';
 import type { ModuleDeps } from '../../../platform/testing/index.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
-import { syntheticEmail } from '../../support/ids.ts';
+import { seededUserId, syntheticEmail } from '../../support/ids.ts';
 import { platformToken } from '../../support/keys.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { ensureGatePlans } from '../../support/companies.ts';
@@ -34,7 +33,7 @@ describe('G1-18 there is no HTTP surface for the lifecycle', () => {
 
   it.each(['ceo', 'pm', 'worker'] as const)('G1-18: %s gets 404 NOT_FOUND everywhere, and nothing changes', async (role) => {
     const companyId = await freshCompany(h);
-    const auth = `Bearer ${platformToken({ userId: h.ids.userU1, companyId, role, email: syntheticEmail(`g1-18-${role}`) })}`;
+    const auth = `Bearer ${platformToken({ userId: seededUserId(companyId, role), companyId, role, email: syntheticEmail(`g1-18-${role}`) })}`;
     const before = await written(h);
     const state = await companyState(h, companyId);
     const calls = PATHS.flatMap((path) => METHODS.map((method) => [method, path] as const)).concat(
@@ -63,7 +62,7 @@ describe('G1-18 there is no HTTP surface for the lifecycle', () => {
 
   it('G1-18 (control): the two routes exist for a CEO', async () => {
     const companyId = await freshCompany(h);
-    const auth = `Bearer ${platformToken({ userId: randomUUID(), companyId, role: 'ceo', email: syntheticEmail('g1-18-control') })}`;
+    const auth = `Bearer ${platformToken({ userId: seededUserId(companyId, 'ceo'), companyId, role: 'ceo', email: syntheticEmail('g1-18-control') })}`;
     expect((await request(app).get('/api/v1/tenant/configuration').set('Authorization', auth)).status).toBe(200);
   });
 });

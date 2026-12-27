@@ -7,7 +7,7 @@
  * therefore takes its own fresh set of IDs, so a count "for company A" in one
  * file can never see rows written by another file. All data is synthetic.
  */
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
 /**
  * One fixed session id for each role (Phase 2 §11.2): the token factories put it in `sid`, and the authority stub,
@@ -19,6 +19,15 @@ export const GATE_SESSION_IDS = Object.freeze({
   pm: '5e550000-0000-4000-8000-00000000000a',
   worker: '5e550000-0000-4000-8000-00000000000b',
 });
+
+/**
+ * The id of the seeded user of one company and role (Phase 2 §11.2). A user belongs to one company, so each company
+ * has its own; derived, so that a token factory needs no database. `seedCompanyUsers` writes the rows.
+ */
+export function seededUserId(companyId: string, role: 'ceo' | 'pm' | 'worker'): string {
+  const hex = createHash('sha256').update(`ledger gate user|${companyId.toLowerCase()}|${role}`).digest('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
 
 export interface GateIds {
   /** Company A. */
