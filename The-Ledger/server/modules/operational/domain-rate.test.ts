@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { InvalidValueError } from "./domain/errors";
+import type { UserId } from "./domain/ids";
 import { baseRateInForce, Rate, RATE_CURRENCY, type BaseRate } from "./domain/rate";
 
 // Phase 3 spec §3.5: a rate is numeric(10,2) above zero, and which row is in force.
@@ -52,11 +53,11 @@ describe("baseRateInForce", () => {
     rateId,
     rate: new Rate("10"),
     currency: RATE_CURRENCY,
-    setBy: "ceo",
+    setBy: "ceo" as UserId,
     setAtMicros: micros + offset,
     seq,
   });
-  const inForce = (rows: BaseRate[]) => baseRateInForce(rows, at)?.rateId ?? null;
+  const inForce = (rows: BaseRate[]) => baseRateInForce(rows, micros)?.rateId ?? null;
 
   it("takes the newest row set at or before the moment, in any order", () => {
     const rows = [row("later", 5_000_000n, 3n), row("old", -9_000_000n, 1n), row("new", -1n, 2n)];
@@ -67,6 +68,12 @@ describe("baseRateInForce", () => {
   it("counts a row set exactly at the moment, and not one a microsecond later", () => {
     expect(inForce([row("old", -1000n, 1n), row("exact", 0n, 2n)])).toBe("exact");
     expect(inForce([row("old", -1000n, 1n), row("after", 1n, 2n)])).toBe("old");
+  });
+
+  it("tells moments apart within one millisecond", () => {
+    const rows = [row("old", -1000n, 1n), row("new", 400n, 2n)];
+    expect(baseRateInForce(rows, micros + 900n)?.rateId).toBe("new");
+    expect(baseRateInForce(rows, micros + 399n)?.rateId).toBe("old");
   });
 
   it("breaks equal set_at by seq, compared as a number", () => {

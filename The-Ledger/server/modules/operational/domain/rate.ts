@@ -1,4 +1,5 @@
 import { InvalidValueError } from "./errors";
+import type { UserId } from "./ids";
 
 // Money and which base rate is in force (§3.5). Amounts are decimal text and whole pence, never
 // floating point.
@@ -59,7 +60,7 @@ export interface BaseRate {
   readonly rateId: string;
   readonly rate: Rate;
   readonly currency: string;
-  readonly setBy: string;
+  readonly setBy: UserId;
   /** `set_at` in microseconds since 1970: a `Date` would drop the last three digits. */
   readonly setAtMicros: bigint;
   readonly seq: bigint;
@@ -73,15 +74,15 @@ function isNewer(row: BaseRate, than: BaseRate): boolean {
 /**
  * The base rate in force at a moment: the newest row set at or before it, newest by `set_at` and
  * then `seq`. A moment before the first row takes the first row. Null only if there is no row.
- * The rows may come in any order.
+ * The rows may come in any order. The moment is in microseconds since 1970, as `set_at` is: read
+ * into a `Date`, it would fall before a row set in the same millisecond.
  */
-export function baseRateInForce(rows: readonly BaseRate[], at: Date): BaseRate | null {
-  const moment = BigInt(at.getTime()) * BigInt(1000);
+export function baseRateInForce(rows: readonly BaseRate[], atMicros: bigint): BaseRate | null {
   let inForce: BaseRate | null = null;
   let first: BaseRate | null = null;
   for (const row of rows) {
     if (first === null || isNewer(first, row)) first = row;
-    if (row.setAtMicros <= moment && (inForce === null || isNewer(row, inForce))) inForce = row;
+    if (row.setAtMicros <= atMicros && (inForce === null || isNewer(row, inForce))) inForce = row;
   }
   return inForce ?? first;
 }
