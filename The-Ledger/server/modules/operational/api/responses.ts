@@ -1,0 +1,86 @@
+import type { Response } from "express";
+import { z } from "zod";
+
+// The shapes of §6.3. Every body passes its schema on the way out, and each is strict: a key that is
+// not listed fails the request instead of being sent. A PM's schema has no key for a rate.
+
+const time = z.date().transform((at) => at.toISOString());
+const text = z.string();
+const maybe = text.nullable();
+
+const personRef = z.strictObject({ userId: text, displayName: text, archived: z.boolean() });
+const address = z.strictObject({ street: text, city: text, postcode: text, country: text });
+
+export const client = z.strictObject({
+  clientId: text,
+  name: text,
+  status: text,
+  email: maybe,
+  phone: maybe,
+  billingAddress: maybe,
+  paymentTermsDays: z.number().nullable(),
+  mayChange: z.boolean(),
+  createdAt: time,
+  updatedAt: time,
+});
+
+export const previousAddress = z.union([
+  z.strictObject({ billingAddress: text, replacedAt: time, replacedBy: personRef }),
+  z.strictObject({ address, replacedAt: time, replacedBy: personRef }),
+]);
+
+export const siteContact = z.strictObject({
+  contactId: text,
+  kind: text,
+  name: text,
+  role: maybe,
+  phone: maybe,
+  email: maybe,
+  removedAt: time.nullable(),
+});
+
+export const site = z.strictObject({
+  siteId: text,
+  clientId: text,
+  name: text,
+  address,
+  siteType: text,
+  status: text,
+  assignedPm: personRef.nullable(),
+  accessNotes: maybe,
+  latitude: z.number().nullable(),
+  longitude: z.number().nullable(),
+  archivedAt: time.nullable(),
+  createdAt: time,
+  updatedAt: time,
+});
+
+/** The single-site read alone carries the contacts. */
+export const siteWithContacts = site.extend({ contacts: z.array(siteContact) });
+
+const workerOfPm = z.strictObject({
+  userId: text,
+  displayName: text,
+  archived: z.boolean(),
+  profileLabel: maybe,
+  classification: text,
+});
+const workerOfCeo = workerOfPm.extend({ baseRate: text, rateCurrency: text });
+
+/** By the caller's role: anyone but a CEO gets the shape with no rate. */
+export const workerFor = (role: string) => (role === "ceo" ? workerOfCeo : workerOfPm);
+
+export const profileRef = z.strictObject({ userId: text, displayName: text, profileLabel: maybe });
+export const workerSelf = z.strictObject({ profileLabel: maybe });
+
+export function sendOne(res: Response, schema: z.ZodTypeAny, value: unknown, status = 200): void {
+  res.status(status).json({ data: schema.parse(value) });
+}
+
+export function sendPage(
+  res: Response,
+  schema: z.ZodTypeAny,
+  page: { readonly data: readonly unknown[]; readonly pagination: object },
+): void {
+  res.json({ data: page.data.map((item) => schema.parse(item)), pagination: page.pagination });
+}
