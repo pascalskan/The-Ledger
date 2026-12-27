@@ -23,6 +23,7 @@ import type {
 } from "../domain/repositories";
 import { SecretToken } from "../domain/secret-token";
 import type { createLimitedLog } from "./limited-log";
+import type { ResetBucketGate } from "./reset-bucket";
 import type { ArchivedEquipmentPort, ArchivedWorkPort } from "./ports";
 
 // What every use case of the module shares.
@@ -54,6 +55,8 @@ export interface IdentityDependencies extends WorkerDependencies {
   readonly auth: AuthCapability;
   readonly limitedLog: ReturnType<typeof createLimitedLog>;
   readonly clock: () => Date;
+  /** UC2-06's limit for the whole process. */
+  readonly resetBucket: ResetBucketGate;
   /** Absent until a module provides the port (§4.14). */
   readonly archivedWork?: ArchivedWorkPort;
   readonly archivedEquipment?: ArchivedEquipmentPort;

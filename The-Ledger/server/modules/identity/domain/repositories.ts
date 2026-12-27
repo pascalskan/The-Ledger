@@ -234,6 +234,8 @@ export interface AttemptRepository<Tx> {
   takeBackSignIn(tx: Tx, addressHash: Buffer, window: string): Promise<void>;
   /** Zero, unblocked, a new window. Always in the order of §5.4. */
   clearCounters(tx: Tx, addressHash: Buffer, purposes: readonly AttemptPurpose[], now: Date): Promise<void>;
+  /** The database's clock, for a unit that has no company. */
+  readNow(tx: Tx): Promise<Date>;
   /** The counter, made if there is none, and locked. */
   lockLinkCounter(tx: Tx, addressHash: Buffer, purpose: LinkCounterPurpose, now: Date): Promise<LinkCounter>;
   saveLinkCounter(tx: Tx, addressHash: Buffer, purpose: LinkCounterPurpose, counter: LinkCounter): Promise<void>;

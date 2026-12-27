@@ -1,6 +1,7 @@
 import type { ModuleDeps } from "../../platform";
 import { getTenantContext } from "../tenant";
 import { createLimitedLog } from "./application/limited-log";
+import { createResetBucket, type ResetBucketGate } from "./application/reset-bucket";
 import type { CoreDependencies, IdentityDependencies, WorkerDependencies } from "./application/context";
 import { archivedEquipmentPort, archivedWorkPort } from "./application/ports";
 import { attemptRepository } from "./infrastructure/attempt-repository";
@@ -13,8 +14,10 @@ import { userRepository } from "./infrastructure/user-repository";
 // What the use cases are given: the platform's members and the module's own repositories.
 
 export interface IdentityOptions {
-  /** Decides only a code's time step (§4.13). */
+  /** Decides only a code's time step (§4.13) and the process limit of UC2-06. */
   readonly clock?: () => Date;
+  /** One for the process, however many routers are built. */
+  readonly resetBucket?: ResetBucketGate;
 }
 
 export function createCoreDependencies(logger: ModuleDeps["logger"]): CoreDependencies {
@@ -50,6 +53,7 @@ export function createIdentityDependencies(deps: ModuleDeps, options: IdentityOp
     auth,
     limitedLog: createLimitedLog(deps.logger),
     clock,
+    resetBucket: options.resetBucket ?? createResetBucket(),
     archivedWork: deps.ports.find(archivedWorkPort),
     archivedEquipment: deps.ports.find(archivedEquipmentPort),
   } satisfies IdentityDependencies);

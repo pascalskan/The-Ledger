@@ -40,3 +40,7 @@ const again = { currentPassword: password.optional(), code: code.optional() };
 export const createUserFields = z.strictObject({ displayName: z.string().max(1000), email, role, ...again });
 export const changeRoleFields = z.strictObject({ role, ...again });
 export const reactivateFields = z.strictObject({ role, email: email.optional(), ...again });
+
+// The two password-reset routes. The token and password rules are the domain's.
+export const resetRequestFields = z.strictObject({ email });
+export const setPasswordFields = z.strictObject({ token, password });

@@ -166,6 +166,46 @@ export function identityHarness(
     };
   }
 
+  /** The module's subscribers as the worker builds them, each run in its own unit as ledger_worker. */
+  function worker() {
+    return buildRegistries({
+      modules: [createIdentityModule(), tenantModule],
+      process: "worker",
+      pool: pools.worker,
+      logger: createLogger({ service: "worker", level: "info", destination: { write: (line) => void state.logs.push(line) } }),
+      nodeEnv: "test",
+      defaultLockTimeoutMs: 5000,
+      appOrigin: "http://localhost:5000",
+      emailTransport: options.emailService === false ? noProviderEmailTransport : transport,
+    });
+  }
+  let workerRegistries: ReturnType<typeof worker> | undefined;
+
+  /** Delivers one event to every subscriber of its type, in units of their own. */
+  async function deliver(eventType: string, companyId: string, payload: Record<string, unknown>): Promise<void> {
+    const registries = (workerRegistries ??= worker());
+    for (const { module, subscriber } of registries.subscribers.subscribersFor(eventType)) {
+      const run = observed((context, work) => registries.runner.run(module, context, work));
+      await run(createSystemContext(companyId, "outbox-worker"), (uow) =>
+        subscriber.handle(
+          {
+            eventId: randomUUID(),
+            eventType,
+            eventVersion: "1",
+            occurredAt: new Date().toISOString(),
+            companyId: uow.context.companyId,
+            actorId: null,
+            sourceObjectId: companyId,
+            sourceObjectType: "Company",
+            jobId: null,
+            payload,
+          },
+          uow,
+        ),
+      );
+    }
+  }
+
   async function owner<T = Record<string, unknown>>(sql: string, values: unknown[] = []): Promise<T[]> {
     return pools.owner.withClient(async (client) => (await client.query(sql, values)).rows as T[]);
   }
@@ -263,6 +303,7 @@ export function identityHarness(
     publicKey: keys.publicKey,
     owner,
     inUnit,
+    deliver,
     company,
     user,
     counted,

@@ -51,6 +51,11 @@ export const attemptRepository: AttemptRepository<DbTransaction> = {
     }
   },
 
+  async readNow(tx) {
+    const result = await tx.execute(sql`SELECT clock_timestamp()::text AS now`);
+    return new Date((result.rows[0] as { now: string }).now);
+  },
+
   async lockLinkCounter(tx, addressHash, purpose, now) {
     await tx.execute(
       sql`INSERT INTO ${signInAttempts} (address_hash, purpose, failure_count, window_started_at)
