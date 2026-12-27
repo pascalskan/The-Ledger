@@ -18,6 +18,14 @@ export class ClientName {
   }
 }
 
+export class BillingAddress {
+  readonly value: string;
+  constructor(raw: unknown) {
+    this.value = cleanText("billingAddress", raw, { max: 500 });
+    Object.freeze(this);
+  }
+}
+
 const PAYMENT_TERMS_MAX_DAYS = 365;
 
 export class PaymentTermsDays {

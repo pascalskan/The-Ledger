@@ -20,8 +20,8 @@ export function isLongerThan(value: string, max: number): boolean {
 }
 
 export interface TextRule {
-  /** In code points. Null where the specification gives no length. */
-  readonly max: number | null;
+  /** In code points. */
+  readonly max: number;
   readonly multiline?: boolean;
 }
 
@@ -30,7 +30,7 @@ export function cleanText(field: string, raw: unknown, rule: TextRule): string {
   if (typeof raw !== "string") throw new InvalidValueError(field, "type", "Enter text.");
   const value = raw.trim();
   if (value === "") throw new InvalidValueError(field, "required", "Enter a value.");
-  if (rule.max !== null && isLongerThan(value, rule.max)) {
+  if (isLongerThan(value, rule.max)) {
     throw new InvalidValueError(field, "too_long", "This text is too long.");
   }
   const forbidden = rule.multiline ? FORBIDDEN_IN_LINES : FORBIDDEN_CHARACTERS;

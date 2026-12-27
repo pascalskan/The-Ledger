@@ -1,10 +1,12 @@
-import type { ClientName, PaymentTermsDays } from "./client";
+import type { BillingAddress, ClientName, PaymentTermsDays } from "./client";
+import type { EmailAddress, PhoneNumber } from "./contact-details";
 import type { ClientId, ContactId, SiteId, UserId } from "./ids";
 import type {
   AccessNotes,
   Address,
   ContactKind,
   ContactName,
+  ContactRole,
   Coordinates,
   SiteName,
   SiteType,
@@ -30,9 +32,9 @@ export type RowLock = "share" | "no_key_update";
 export interface NewClient {
   readonly clientId: ClientId;
   readonly name: ClientName;
-  readonly email: string | null;
-  readonly phone: string | null;
-  readonly billingAddress: string | null;
+  readonly email: EmailAddress | null;
+  readonly phone: PhoneNumber | null;
+  readonly billingAddress: BillingAddress | null;
   readonly paymentTermsDays: PaymentTermsDays | null;
   readonly createdBy: UserId;
 }
@@ -54,9 +56,9 @@ export interface NewSiteContact {
   readonly siteId: SiteId;
   readonly kind: ContactKind;
   readonly name: ContactName;
-  readonly role: string | null;
-  readonly phone: string | null;
-  readonly email: string | null;
+  readonly role: ContactRole | null;
+  readonly phone: PhoneNumber | null;
+  readonly email: EmailAddress | null;
   readonly createdBy: UserId;
 }
 

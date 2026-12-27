@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { ClientName, PaymentTermsDays, parseClientStatus, planClientStatus } from "./domain/client";
+import {
+  BillingAddress,
+  ClientName,
+  PaymentTermsDays,
+  parseClientStatus,
+  planClientStatus,
+} from "./domain/client";
+import { EmailAddress, PhoneNumber } from "./domain/contact-details";
 import { COUNTRY_CODES } from "./domain/country-codes";
 import { InvalidValueError, SiteArchivedError, type InvalidValueRule } from "./domain/errors";
 import { parseClientId, parseContactId, parseSiteId, parseUserId } from "./domain/ids";
@@ -7,6 +14,7 @@ import {
   AccessNotes,
   Address,
   ContactName,
+  ContactRole,
   Coordinates,
   parseContactKind,
   parseSiteStatus,
@@ -41,6 +49,8 @@ describe("text values", () => {
     ["ContactName", (v: unknown) => new ContactName(v), 200],
     ["AccessNotes", (v: unknown) => new AccessNotes(v), 4000],
     ["ProfileLabel", (v: unknown) => new ProfileLabel(v), 50],
+    ["BillingAddress", (v: unknown) => new BillingAddress(v), 500],
+    ["ContactRole", (v: unknown) => new ContactRole(v), 100],
   ])("%s trims, needs a value and counts code points", (_name, build, max) => {
     expect(build("  a \n").value).toBe("a");
     expect(build(astral.repeat(max)).value).toBe(astral.repeat(max));
@@ -63,6 +73,7 @@ describe("text values", () => {
     expect(new AccessNotes("gate 4\ncode 12").value).toBe("gate 4\ncode 12");
     expect(refusal(() => new ClientName("a\nb"))[1]).toBe("forbidden_characters");
     expect(refusal(() => new ProfileLabel("a\nb"))[1]).toBe("forbidden_characters");
+    expect(refusal(() => new BillingAddress("a\nb"))[1]).toBe("forbidden_characters");
   });
 });
 
@@ -140,6 +151,18 @@ describe("Address", () => {
     expect(refusal(() => new Address({ ...good, country }))).toEqual(["address.country", "format"]);
   });
 
+  it.each([
+    ["street", 200],
+    ["city", 100],
+    ["postcode", 20],
+  ] as const)("limits %s to %d code points", (part, max) => {
+    expect(new Address({ ...good, [part]: astral.repeat(max) })[part]).toBe(astral.repeat(max));
+    expect(refusal(() => new Address({ ...good, [part]: "a".repeat(max + 1) }))).toEqual([
+      `address.${part}`,
+      "too_long",
+    ]);
+  });
+
   it("holds the 249 assigned country codes", () => {
     expect(COUNTRY_CODES.size).toBe(249);
     for (const code of COUNTRY_CODES) expect(code).toMatch(/^[A-Z]{2}$/);
@@ -162,6 +185,40 @@ describe("Coordinates", () => {
     expect(refusal(() => Coordinates.of(Number.NaN, 0))).toEqual(["latitude", "type"]);
     expect(refusal(() => Coordinates.of(0, Number.POSITIVE_INFINITY))).toEqual(["longitude", "type"]);
     expect(refusal(() => Coordinates.of("1", 0))).toEqual(["latitude", "type"]);
+  });
+});
+
+describe("EmailAddress", () => {
+  const at = (n: number) => `${"a".repeat(n - "@example.com".length)}@example.com`;
+
+  it("trims and keeps the case", () => {
+    expect(new EmailAddress("  Ann.Lee+x@Example.CO.UK\n").value).toBe("Ann.Lee+x@Example.CO.UK");
+  });
+
+  it("allows 254 characters and refuses 255", () => {
+    expect(new EmailAddress(at(254)).value).toHaveLength(254);
+    expect(refusal(() => new EmailAddress(at(255)))).toEqual(["email", "too_long"]);
+  });
+
+  it.each(["a", "a@b", "@b.co", "a@.co", "a@b.c", "a@b.co.", "a@b.\u{1D49C}", "a b@c.de", "a@b@c.de"])(
+    "refuses %j",
+    (raw) => {
+      expect(refusal(() => new EmailAddress(raw))).toEqual(["email", "format"]);
+    },
+  );
+});
+
+describe("PhoneNumber", () => {
+  it("takes digits and + ( ) . / - and spaces", () => {
+    expect(new PhoneNumber(" +44 (0)113 496-0000/1. ").value).toBe("+44 (0)113 496-0000/1.");
+    expect(new PhoneNumber("1".repeat(40)).value).toHaveLength(40);
+  });
+
+  it("refuses 41 characters, letters and other signs", () => {
+    expect(refusal(() => new PhoneNumber("1".repeat(41)))).toEqual(["phone", "too_long"]);
+    for (const raw of ["0113 x", "0113#1", "\uff11"]) {
+      expect(refusal(() => new PhoneNumber(raw))).toEqual(["phone", "format"]);
+    }
   });
 });
 

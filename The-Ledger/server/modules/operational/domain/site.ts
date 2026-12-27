@@ -46,6 +46,14 @@ export class ContactName {
   }
 }
 
+export class ContactRole {
+  readonly value: string;
+  constructor(raw: unknown) {
+    this.value = cleanText("role", raw, { max: 100 });
+    Object.freeze(this);
+  }
+}
+
 /** Door codes and the like. Sensitive: never in audit values, events or logs (§3.3). */
 export class AccessNotes {
   readonly value: string;
@@ -71,10 +79,9 @@ export class Address implements AddressFields {
   readonly country: string;
 
   constructor(raw: Readonly<Record<keyof AddressFields, unknown>>) {
-    // The specification gives no length for these three.
-    this.street = cleanText("address.street", raw.street, { max: null });
-    this.city = cleanText("address.city", raw.city, { max: null });
-    this.postcode = cleanText("address.postcode", raw.postcode, { max: null });
+    this.street = cleanText("address.street", raw.street, { max: 200 });
+    this.city = cleanText("address.city", raw.city, { max: 100 });
+    this.postcode = cleanText("address.postcode", raw.postcode, { max: 20 });
     if (typeof raw.country !== "string" || !COUNTRY_CODES.has(raw.country)) {
       throw new InvalidValueError(
         "address.country",
