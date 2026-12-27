@@ -79,6 +79,8 @@ async function writePassword(
   // Read again: what was found before the lock may be old.
   const link = await findPasswordLink(deps, uow, tokenHash);
   if (link === null || facts === null || facts.status === "deactivated") throw badLink();
+  // A delivery that read `invited` just before the password was set can leave a second invitation.
+  if (link.purpose === "invitation" && facts.status !== "invited") throw badLink();
   const user = await deps.users.readRecipient(uow, userId);
   if (user === null || !sha256(user.email).equals(link.addressHash)) throw badLink();
   const { status } = await deps.tenant(uow);

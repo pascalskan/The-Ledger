@@ -224,9 +224,10 @@ const workAnswer = ({ profile, assignments, managedJobs, managedSites, openShift
     assignmentId: a.assignmentId,
     jobId: a.jobId,
     jobName: a.jobName,
+    jobStatus: a.jobStatus,
     overrideRate: a.overrideRate,
   })),
-  managedJobs: capped(managedJobs, (job) => ({ jobId: job.jobId, name: job.name })),
+  managedJobs: capped(managedJobs, (job) => ({ jobId: job.jobId, name: job.name, status: job.status })),
   managedSites: capped(managedSites, (site) => ({ siteId: site.siteId, name: site.name })),
   openShift: openShift === null ? null : { shiftId: openShift.shiftId, startedAt: openShift.startedAt },
 });
