@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { ForbiddenError, type ExecutionContext, type UnitOfWork, type VerifiedUser } from "../../../platform";
-import { AUDIT_TYPES, EVENT_TYPES } from "../domain/catalogue";
+import { AUDIT_TYPES } from "../domain/catalogue";
 import { RefusedError } from "../domain/errors";
 import { isLinkLive } from "../domain/password-link";
 import type { AuthenticatorRecord, SignInFacts } from "../domain/records";

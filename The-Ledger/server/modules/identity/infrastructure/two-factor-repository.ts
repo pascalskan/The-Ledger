@@ -17,9 +17,8 @@ const sealed = (keyId: string | null, nonce: Buffer | null, ciphertext: Buffer |
 const theAuthenticator = (uow: UnitOfWork, userId: string, ...conditions: Parameters<typeof tenantWhere>[2][]) =>
   tenantWhere(authenticators, uow.context, eq(authenticators.userId, userId), ...conditions);
 
-async function selectAuthenticator(uow: UnitOfWork, userId: string, lock: boolean): Promise<AuthenticatorRecord | null> {
-  const query = uow.tx.select().from(authenticators).where(theAuthenticator(uow, userId));
-  const [row] = await (lock ? query.for("no key update") : query);
+async function lockAuthenticator(uow: UnitOfWork, userId: string): Promise<AuthenticatorRecord | null> {
+  const [row] = await uow.tx.select().from(authenticators).where(theAuthenticator(uow, userId)).for("no key update");
   if (row === undefined) return null;
   return {
     secret: sealed(row.keyId, row.secretNonce, row.secretBox),
@@ -65,7 +64,7 @@ const toChallenge = (row: typeof signInChallenges.$inferSelect): ChallengeRecord
 });
 
 export const twoFactorRepository: TwoFactorRepository<UnitOfWork> = {
-  lockAuthenticator: (uow, userId) => selectAuthenticator(uow, userId, true),
+  lockAuthenticator,
 
   async savePendingSecret(uow, userId, secret, fromRecovery, now) {
     const row = tenantValues(authenticators, uow.context, { userId });

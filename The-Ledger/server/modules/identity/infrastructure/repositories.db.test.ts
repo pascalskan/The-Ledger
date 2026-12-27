@@ -723,7 +723,7 @@ describe("ending a user's challenges (§3.4)", () => {
   it("ends those that could still be used and scans no further back than that", async () => {
     const companyId = await company();
     const { userId } = await newUser(companyId);
-    const ids = { app: randomUUID(), appExpired: randomUUID(), mail: randomUUID(), mailOld: randomUUID() };
+    const ids = { app: randomUUID(), appExpired: randomUUID(), mail: randomUUID(), mailOld: randomUUID(), ended: randomUUID() };
     // Minutes ago: when the password was compared, and when the challenge expires.
     const add = (challengeId: string, method: "app" | "email", checked: number, expired: number) =>
       owner(
@@ -738,14 +738,19 @@ describe("ending a user's challenges (§3.4)", () => {
     await add(ids.appExpired, "app", 10, 5);
     await add(ids.mail, "email", 29, 19);
     await add(ids.mailOld, "email", 30, 20);
+    await add(ids.ended, "app", 1, -4);
+    const endedAt = new Date(Date.now() - 30_000);
+    await owner("UPDATE identity.sign_in_challenges SET ended_at = $2 WHERE challenge_id = $1", [ids.ended, endedAt.toISOString()]);
     const statements = await statementsDuring(() =>
       inUnit(companyId, async (uow) => twoFactor.endUserChallenges(uow, userId, await users.readNow(uow))),
     );
-    const ended = await owner<{ challenge_id: string }>(
-      "SELECT challenge_id FROM identity.sign_in_challenges WHERE user_id = $1 AND ended_at IS NOT NULL",
+    const rows = await owner<{ challenge_id: string; ended_at: Date }>(
+      "SELECT challenge_id, ended_at FROM identity.sign_in_challenges WHERE user_id = $1 AND ended_at IS NOT NULL",
       [userId],
     );
-    expect(ended.map((row) => row.challenge_id).sort()).toEqual([ids.app, ids.mail].sort());
+    expect(rows.map((row) => row.challenge_id).sort()).toEqual([ids.app, ids.mail, ids.ended].sort());
+    // One that had already ended keeps the time it ended.
+    expect(rows.find((row) => row.challenge_id === ids.ended)?.ended_at).toEqual(endedAt);
 
     const scan = statements.find((s) => s.text.startsWith("select") && s.text.endsWith("for no key update"))!;
     const plan = await pools.app.withClient(async (client) => {

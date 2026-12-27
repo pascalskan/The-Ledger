@@ -7,7 +7,6 @@ import {
   refreshTokenExpiry,
   sessionEndedByCap,
   sessionExpiry,
-  type RevocationReason,
 } from "../domain/session";
 import type { DoctrineRole } from "../domain/user";
 import { recordSessionsRevoked } from "./account-access";

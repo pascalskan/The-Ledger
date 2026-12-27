@@ -1,7 +1,6 @@
 import { MAX_LIMIT, type UnitOfWork } from "../../../platform";
 import { InvalidValueError } from "../domain/errors";
 import type { ActiveUser, NamedUser, UserContextRecord } from "../domain/records";
-import type { UserRepository } from "../domain/repositories";
 import { isUuid, parseRole, type DoctrineRole } from "../domain/user";
 import { actorOf, type CoreDependencies } from "./context";
 
