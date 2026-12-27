@@ -26,6 +26,7 @@ Choices the sources did not settle are numbered `OQ3-nn` in §12, with the answe
 | 1.0.2 | Reviews 1 and 2 of part 3.1's code: a role changed mid-request is refused whatever the command (G3-22); `client_created` records payment terms; a change that changes nothing answers `200` in any state (§6.4) |
 | 1.0.3 | The audit link to a rate or cancellation request is `rateRequestId` or `cancellationRequestId` (§8, G3-149, G3-154): `requestId` is the platform's own key |
 | 1.0.4 | Reviews 1 and 2 of part 3.2: own pay is the first refusal of a rate request (§4.13); lists of what the user was shown hold at most 1,000 items (§4.5, G3-65); the decision on a request records the previous status (§8, audit doctrine); the closure port takes loss ids as UUIDs, at most 1,000 (§4.9) |
+| 1.0.5 | Review 3 of part 3.2: those lists hold at most 5,000 items (§4.5), the closure port too |
 
 ---
 
@@ -638,7 +639,7 @@ No rate of any kind, `rateCurrency` included, is in any PM type (D-26). `classif
 **Conflict:** the worker holds current assignments on two jobs in `draft`, `scheduled` or `active` whose date ranges share a day (OQ3-19). Checked when assigning, when changing dates and when reopening (every assigned worker). The query starts from the open jobs in the date window and probes `(company_id, job_id, worker_id)`, so it does not grow with a worker's history.
 
 - With a conflict the request is refused (`409`, listing the clashes) and writes nothing.
-- It is repeated with `overrideConflicts`, a list of `{workerId, jobId}` pairs: what the user was shown. It is refused again only if a **present** clash is not named; a named clash that has gone is ignored and writes no override entry or event. `overrideConflicts` and `acknowledgedLosses` (and `confirmedOverlaps`) hold at most 1,000 items; a longer list is `400` on the field **before any item is looked at**, and a `400` names at most 50 fields: one request must not cost the server minutes or megabytes.
+- It is repeated with `overrideConflicts`, a list of `{workerId, jobId}` pairs: what the user was shown. It is refused again only if a **present** clash is not named; a named clash that has gone is ignored and writes no override entry or event. `overrideConflicts` and `acknowledgedLosses` (and `confirmedOverlaps`) hold at most 5,000 items, more than any real job has, so that a clash never blocks for good; a longer list is `400` on the field **before any item is looked at**, and a `400` names at most 50 fields: one request must not cost the server minutes or megabytes.
 - An accepted override writes the change, `scheduling_conflict_override`, and the events `SchedulingConflictDetected` and `SchedulingConflictOverridden`. A clash never blocks for good: the user may always override it (SCHEDULING constraint 6).
 
 **Nobody acts on their own pay.** A base rate change (UC3-14), a classification change (UC3-13), a special rate, a PM close, a hand entry, a rate request (asked, approved or declined) or held hours (accepted or declined) whose worker is the actor is refused (`403 OWN_PAY`), for a CEO too. It happens when a worker becomes a PM or CEO and keeps their profile and assignments. Someone else must do it; if nobody else is eligible for an open shift, its job cannot be closed.
