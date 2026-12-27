@@ -73,8 +73,18 @@ export const workerFor = (role: string) => (role === "ceo" ? workerOfCeo : worke
 export const profileRef = z.strictObject({ userId: text, displayName: text, profileLabel: maybe });
 export const workerSelf = z.strictObject({ profileLabel: maybe });
 
+/**
+ * A body that does not fit its schema is a fault of ours: a plain error, so a `500`. A `ZodError`
+ * would be answered as the caller's mistake, naming the keys.
+ */
+function shaped(schema: z.ZodTypeAny, value: unknown): unknown {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw new Error("A response does not fit its schema");
+  return parsed.data;
+}
+
 export function sendOne(res: Response, schema: z.ZodTypeAny, value: unknown, status = 200): void {
-  res.status(status).json({ data: schema.parse(value) });
+  res.status(status).json({ data: shaped(schema, value) });
 }
 
 export function sendPage(
@@ -82,5 +92,5 @@ export function sendPage(
   schema: z.ZodTypeAny,
   page: { readonly data: readonly unknown[]; readonly pagination: object },
 ): void {
-  res.json({ data: page.data.map((item) => schema.parse(item)), pagination: page.pagination });
+  res.json({ data: page.data.map((item) => shaped(schema, item)), pagination: page.pagination });
 }

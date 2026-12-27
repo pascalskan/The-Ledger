@@ -130,7 +130,10 @@ describe("the role of each route", () => {
     const c = await h.company();
     for (const [method, path] of [...CEO_ONLY, ...MANAGERS].filter(([, p]) => p.includes(id))) {
       const answer = await call(c.ceo, method, path.replaceAll(id, "not-an-id"), method === "get" ? undefined : {});
+      const fields = Object.keys(answer.body.error?.details ?? {});
       expect([path, answer.status]).toEqual([path, 400]);
+      // The id is refused, or a body that `{}` does not fill; the reads and removal have only the id.
+      if (method === "get" || path.endsWith("/remove")) expect(fields.join()).toMatch(/Id$/);
     }
   });
 });
@@ -179,6 +182,22 @@ describe("the routes end to end", () => {
     }
     expect((await call(c.ceo, "post", `/workers/${workerId}/rate`, { rate: "8" })).body.data.baseRate).toBe("8.00");
     expect((await call(c.ceo, "post", `/workers/managers/${c.pm.userId}`, { profileLabel: "North" })).status).toBe(200);
+  });
+
+  it("takes a query on a list only", async () => {
+    const c = await h.company();
+    const unknown = randomUUID();
+    for (const [who, method, path] of [
+      [c.ceo, "get", `/clients/${unknown}`],
+      [c.pm, "get", `/sites/${unknown}`],
+      [c.pm, "get", `/workers/${unknown}`],
+      [c.worker, "get", "/workers/me"],
+      [c.ceo, "post", "/clients"],
+    ] as const) {
+      const answer = await call(who, method, `${path}?managerUnavailable=true`, method === "post" ? {} : undefined);
+      expect([path, answer.status, Object.keys(answer.body.error.details)]).toEqual([path, 400, ["query"]]);
+    }
+    expect((await call(c.worker, "post", "/clients?x=1", {})).status).toBe(403);
   });
 
   it("answers each kind of refusal with its code", async () => {

@@ -43,6 +43,12 @@ function noBody(req: Request): void {
   }
 }
 
+/** Only a list takes a query: elsewhere a key is unknown, so `400`. It runs after the role check. */
+const noQuery: RequestHandler = (req, _res, next) => {
+  const known = z.strictObject({}).safeParse(req.query).success;
+  next(known ? undefined : new ValidationError(undefined, { query: ["This request takes no query."] }));
+};
+
 export function createClientRouter(deps: ModuleDeps, { shared }: OperationalRoutes): Router {
   const { router, managers } = routerFor(deps);
   const context = (req: Request) => deps.contextOf(req);
@@ -55,6 +61,7 @@ export function createClientRouter(deps: ModuleDeps, { shared }: OperationalRout
   router.post(
     "/",
     managers,
+    noQuery,
     handle(async (req, res) => {
       const { client, created } = await createClient(shared, context(req), req.body);
       shape.sendOne(res, shape.client, client, created ? 201 : 200);
@@ -63,6 +70,7 @@ export function createClientRouter(deps: ModuleDeps, { shared }: OperationalRout
   router.get(
     "/:clientId",
     managers,
+    noQuery,
     handle(async (req, res) =>
       shape.sendOne(res, shape.client, await getClient(shared, context(req), req.params.clientId)),
     ),
@@ -70,6 +78,7 @@ export function createClientRouter(deps: ModuleDeps, { shared }: OperationalRout
   router.patch(
     "/:clientId",
     managers,
+    noQuery,
     handle(async (req, res) =>
       shape.sendOne(res, shape.client, await updateClient(shared, context(req), req.params.clientId, req.body)),
     ),
@@ -77,6 +86,7 @@ export function createClientRouter(deps: ModuleDeps, { shared }: OperationalRout
   router.post(
     "/:clientId/status",
     managers,
+    noQuery,
     handle(async (req, res) =>
       shape.sendOne(res, shape.client, await setClientStatus(shared, context(req), req.params.clientId, req.body)),
     ),
@@ -107,6 +117,7 @@ export function createSiteRouter(deps: ModuleDeps, { shared }: OperationalRoutes
   router.post(
     "/",
     managers,
+    noQuery,
     handle(async (req, res) => {
       const { site, created } = await createSite(shared, context(req), req.body);
       shape.sendOne(res, shape.site, site, created ? 201 : 200);
@@ -115,6 +126,7 @@ export function createSiteRouter(deps: ModuleDeps, { shared }: OperationalRoutes
   router.get(
     "/:siteId",
     managers,
+    noQuery,
     handle(async (req, res) =>
       shape.sendOne(res, shape.siteWithContacts, await getSite(shared, context(req), req.params.siteId)),
     ),
@@ -122,6 +134,7 @@ export function createSiteRouter(deps: ModuleDeps, { shared }: OperationalRoutes
   router.patch(
     "/:siteId",
     managers,
+    noQuery,
     handle(async (req, res) =>
       shape.sendOne(res, shape.site, await updateSite(shared, context(req), req.params.siteId, req.body)),
     ),
@@ -129,6 +142,7 @@ export function createSiteRouter(deps: ModuleDeps, { shared }: OperationalRoutes
   router.post(
     "/:siteId/status",
     managers,
+    noQuery,
     handle(async (req, res) =>
       shape.sendOne(res, shape.site, await setSiteStatus(shared, context(req), req.params.siteId, req.body)),
     ),
@@ -136,6 +150,7 @@ export function createSiteRouter(deps: ModuleDeps, { shared }: OperationalRoutes
   router.post(
     "/:siteId/pm",
     ceoOnly,
+    noQuery,
     handle(async (req, res) =>
       shape.sendOne(res, shape.site, await changeSitePm(shared, context(req), req.params.siteId, req.body)),
     ),
@@ -154,6 +169,7 @@ export function createSiteRouter(deps: ModuleDeps, { shared }: OperationalRoutes
   router.post(
     "/:siteId/contacts",
     managers,
+    noQuery,
     handle(async (req, res) => {
       const { contact, created } = await addContact(shared, context(req), req.params.siteId, req.body);
       shape.sendOne(res, shape.siteContact, contact, created ? 201 : 200);
@@ -162,6 +178,7 @@ export function createSiteRouter(deps: ModuleDeps, { shared }: OperationalRoutes
   router.patch(
     "/:siteId/contacts/:contactId",
     managers,
+    noQuery,
     handle(async (req, res) => {
       const { siteId, contactId } = req.params;
       shape.sendOne(res, shape.siteContact, await updateContact(shared, context(req), siteId, contactId, req.body));
@@ -170,6 +187,7 @@ export function createSiteRouter(deps: ModuleDeps, { shared }: OperationalRoutes
   router.post(
     "/:siteId/contacts/:contactId/remove",
     managers,
+    noQuery,
     handle(async (req, res) => {
       noBody(req);
       const { siteId, contactId } = req.params;
@@ -196,6 +214,7 @@ export function createWorkerRouter(deps: ModuleDeps, { workerRates, profiles }: 
   router.post(
     "/",
     ceoOnly,
+    noQuery,
     handle(async (req, res) => {
       const { worker, created } = await workerRates.createWorkerProfile(context(req), req.body);
       shape.sendOne(res, workerShape(req), worker, created ? 201 : 200);
@@ -205,6 +224,7 @@ export function createWorkerRouter(deps: ModuleDeps, { workerRates, profiles }: 
   router.get(
     "/me",
     workerOnly,
+    noQuery,
     handle(async (req, res) => shape.sendOne(res, shape.workerSelf, await profiles.getOwnProfile(context(req)))),
   );
   router.get(
@@ -224,6 +244,7 @@ export function createWorkerRouter(deps: ModuleDeps, { workerRates, profiles }: 
   router.post(
     "/managers/:userId",
     ceoOnly,
+    noQuery,
     handle(async (req, res) =>
       shape.sendOne(res, shape.profileRef, await profiles.setPmLabel(context(req), req.params.userId, req.body)),
     ),
@@ -231,6 +252,7 @@ export function createWorkerRouter(deps: ModuleDeps, { workerRates, profiles }: 
   router.get(
     "/:userId",
     managers,
+    noQuery,
     handle(async (req, res) =>
       shape.sendOne(res, workerShape(req), await profiles.getWorker(context(req), req.params.userId)),
     ),
@@ -238,6 +260,7 @@ export function createWorkerRouter(deps: ModuleDeps, { workerRates, profiles }: 
   router.patch(
     "/:userId",
     ceoOnly,
+    noQuery,
     handle(async (req, res) =>
       shape.sendOne(res, workerShape(req), await profiles.setWorkerLabel(context(req), req.params.userId, req.body)),
     ),
@@ -245,6 +268,7 @@ export function createWorkerRouter(deps: ModuleDeps, { workerRates, profiles }: 
   router.post(
     "/:userId/classification",
     ceoOnly,
+    noQuery,
     handle(async (req, res) =>
       shape.sendOne(
         res,
@@ -256,6 +280,7 @@ export function createWorkerRouter(deps: ModuleDeps, { workerRates, profiles }: 
   router.post(
     "/:userId/rate",
     ceoOnly,
+    noQuery,
     handle(async (req, res) =>
       shape.sendOne(res, workerShape(req), await workerRates.setBaseRate(context(req), req.params.userId, req.body)),
     ),
