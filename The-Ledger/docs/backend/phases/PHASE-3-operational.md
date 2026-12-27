@@ -808,7 +808,7 @@ A double click or a lost reply must not make two of anything.
 
 **For a caller-made id:** the same id, the same `created_by` and the same parent that never changes (client of a site; client and site of a job; site of a contact; job of a milestone or deliverable) is a repeat: the **current** row is returned with `200` and nothing is written, whatever the creator may now change (every CEO and PM sees the row, D-25). Anything else is `409 ID_IN_USE`. The other fields are not compared, because the row may have been edited since, and a stored fingerprint of the request would keep a trace of erased personal data. A profile follows the same rule with the user id (`409 PROFILE_EXISTS`), **except that the classification and base rate sent must equal those now held**: otherwise `409 PROFILE_EXISTS`, so that a CEO re-entering a returner's details is never answered `200` with the old ones. Use UC3-13 and UC3-14.
 
-**Order inside the unit:** (1) authority; (2) locks; (3) read by id in a new statement; if found, the rule above; (4) only for a new row: the parent exists (`404`), the actor's right on it (`403`: for a site, the change right on the client; for a job, may open one at the site; for a contact, milestone or deliverable, the change right on the site or job), then its state (active, open); (5) `INSERT … ON CONFLICT DO NOTHING`; (6) if nothing was inserted, read again in a new statement and apply (3). A unique violation would abort the unit, and there are no savepoints. Audit and events are written only when a row was inserted.
+**Order inside the unit, for a caller-made id:** (1) authority; (2) locks; (3) read by id in a new statement; if found, the rule above; (4) only for a new row: the parent exists (`404`), the actor's right on it (`403`: for a site, the change right on the client; for a job, may open one at the site; for a contact, milestone or deliverable, the change right on the site or job), then its state (active, open); (5) `INSERT … ON CONFLICT DO NOTHING`; (6) if nothing was inserted, read again in a new statement and apply (3). A unique violation would abort the unit, and there are no savepoints. Audit and events are written only when a row was inserted.
 
 ### 4.12 Archived people and current work (D-23)
 
@@ -852,7 +852,7 @@ The reactivation prompt (§4.9) lists what is still connected, each job with its
 
 ## 5. USE CASES
 
-**Common rules.** One use case is one Unit of Work. A failed check writes nothing. Every command runs: (1) `lockAndConfirm(uow, roles)`, with the roles of the "Who" column; (2) the locks of §4.10, in order; (3) **the row**, read after the locks: unknown `404`; then **the change right** (§4.3), else `403`; then, for UC3-14, 27, 32 and 33, the own-pay refusal (§4.5); (4) "already in that state"; (5) state checks. **A create follows §4.11 instead of (3) to (5);** (6) the write, then audit and events (§4.2, §7, §8). Phase 2's refusal from `lockAndConfirm` poisons the unit, so no use case catches it. **The worker's shift commands (UC3-29 to 31) replace steps (3) to (5) with the order of §4.6.** PM close and hand entry keep step (3).
+**Common rules.** One use case is one Unit of Work. A failed check writes nothing. Every command runs: (1) `lockAndConfirm(uow, roles)`, with the roles of the "Who" column; (2) the locks of §4.10, in order; (3) **the row**, read after the locks: unknown `404`; then **the change right** (§4.3), else `403`; then, for UC3-14, 27, 32 and 33, the own-pay refusal (§4.5); (4) "already in that state"; (5) state checks. **A create with a caller-made id (client, site, contact, job, milestone, deliverable) follows §4.11 instead of (3) to (5).** An assignment follows (3) to (5) on its job, so the change right comes before "already assigned"; a worker profile follows its rule in §4.11 (CEO only). (6) the write, then audit and events (§4.2, §7, §8). Phase 2's refusal from `lockAndConfirm` poisons the unit, so no use case catches it. **The worker's shift commands (UC3-29 to 31) replace steps (3) to (5) with the order of §4.6.** PM close and hand entry keep step (3).
 
 **How a use case gets the port.** Ports reach only a module's factories. `createOperationalModule` declares `requiresPorts: [userAuthorityPort]`; while the routers are built, `dependencies.ts` takes `deps.ports.get(userAuthorityPort)` and builds the use cases with it and, for the files of §4.4 only, the rate repository; the routers in `api/` receive them built. `getShiftRecord` and the reactivation view have no router (§4.4). **The port is a required argument of every command**, so no path writes without it. No command is exported on `index.ts`.
 
@@ -1374,7 +1374,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-94 | Milestones and deliverables: each command; edit a removed one; repeat a create | As §6.4 and §4.11; the removed one is listed with `removedAt` |
 | G3-95 | The production `operationalModule` and `createOperationalModule()` | Provide `identity.archivedWork` and no other port |
 | G3-96 | P2 opens a site for P1's client, on which P2 has no right | `403`; S. After the CEO's site naming P2, P2 changes the client and may open a site for it |
-| G3-97 | P2 runs every command of §4.3's table against P1's rows (client id reused, site, job, assign, dates, reopen), also sends `assignedPmId` on a site edit, then retries every write on P1's rows | `403`, or `409 ID_IN_USE` for the reused id; `400` for the extra key; P2 may change nothing it could not before |
+| G3-97 | P2 runs every command of §4.3's table against P1's rows (client id reused; site edit, status, and contact add, edit and remove; job, assign, dates, reopen), also sends `assignedPmId` on a site edit, then retries every write on P1's rows | `403`, or `409 ID_IN_USE` for the reused id; `400` for the extra key; P2 may change nothing it could not before |
 | G3-98 | A PM calls UC3-27 on their own job, to set and to remove; a CEO sets an override equal to the base rate, twice, then removes one that does not exist; the PM calls every read | `403 FORBIDDEN`, S; the equal override writes a row like any other; nothing; nothing. Neither rate is in any PM response |
 | G3-99 | A CEO who holds a profile and an assignment sets or removes their own override; a PM in the same position | `403 OWN_PAY`; `403 FORBIDDEN`; S |
 | G3-100 | The same actors PM-close their own shift and hand-enter one for themselves, repeats included | `403 OWN_PAY`; S |
@@ -1428,7 +1428,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | Change to the implementation | Red |
 |---|---|
 | Add `rate` to a worker query and schema | G3-10, 13 |
-| Skip the change check in one command | G3-16, 97 |
+| Skip the change check in one command | G3-16, 97, 141 |
 | Drop the assignment condition from a worker's job read | G3-23 |
 | Open a job by the read rule | G3-20 |
 | Put a rate in a PM view | G3-15 |
@@ -1488,8 +1488,8 @@ Each row lands with the first part that can run it. A row marked "grows" is exte
 
 | Part | Rows | Of these, growing later |
 |---|---|---|
-| 3.1 | 01–07, 09, 12, 14, 19, 22, 26, 28, 31, 33, 61–71, 82, 92, 93, 96, 101–103, 106, 107, 109, 111, 121, 141, 143, 144, 145 | 01–07, 09, 12, 19, 22, 31, 61–71, 82, 92, 96, 101–103, 109, 111 |
-| 3.2 | 08, 10, 11, 13, 15–18, 20, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 97–99, 104, 110, 113–119, 122, 125, 126, 128, 130–135, 140, 142 | 08, 10, 11, 13, 16, 18, 30, 115, 128, 130, 131, 133, 134 |
+| 3.1 | 01–07, 09, 12, 14, 15, 17, 19, 20, 22, 26, 28, 31, 33, 61–71, 82, 92, 93, 96, 97, 101–103, 106, 107, 109, 111, 121, 141, 143, 144, 145 | 01–07, 09, 12, 15, 17, 19, 20, 22, 31, 61–71, 82, 92, 96, 97, 101–103, 109, 111 |
+| 3.2 | 08, 10, 11, 13, 16, 18, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 98, 99, 104, 110, 113–119, 122, 125, 126, 128, 130–135, 140, 142 | 08, 10, 11, 13, 16, 18, 30, 115, 128, 130, 131, 133, 134 |
 | 3.3 | 25, 29, 34–36, 43–45, 52–60, 73, 74, 77, 78, 80, 81, 83–88, 100, 105, 108, 112, 120, 124, 127, 129, 136–139 | — |
 | 3.4 | 94 | the final lists of 01, 10, 16, 66, 70 |
 
@@ -1562,7 +1562,7 @@ Files were read on `backend` @ 70c2ba1. Each job repeats the search before its f
 | | M1c `operational: clients, sites, profiles` | UC3-01 to 07, 09 to 16; Q3-19, 20; `access-policy.ts` brought from M1a's v0.9.7 rules to §4.3; repositories, `dependencies.ts` and the module's test of what `createSharedDependencies` returns; `lockSiteForUse`, `getSiteContexts`, `getWorkerClassification`; factory, catalogues (3.1 types), routes `/clients`, `/sites`, `/workers`; registry line | `userAuthority` has a provider (Phase 2); no port is provided |
 | | G1 | §9.15, part 3.1; the rate boundary rules of §4.4 and their fixtures | After M1c is merged |
 | **3.2** | M2a `operational: job tables` | T3-7 to T3-9 | New tables with their keys |
-| | M2b `operational: jobs, assignment, schedule` | UC3-08, 17 to 28; `pendingSubmissions` placeholder (nothing pending, no losses), `acknowledgedLosses`; closure port behind `exposeClosurePort`; routes `/jobs`, `/schedule`, worker job routes; `getJobContext`, `getJobContexts`, `lockJobForSubmission`, `isJobManager`, `listManagedJobIds`, `wasEverAssigned`, `getLastRemoval`; `identity.archivedWork` provided and required; job scope for sites and workers | Archiving ships here, when there are jobs to check |
+| | M2b `operational: jobs, assignment, schedule` | UC3-08, 17 to 28; `pendingSubmissions` placeholder (nothing pending, no losses), `acknowledgedLosses`; closure port behind `exposeClosurePort`; routes `/jobs`, `/schedule`, worker job routes; `getJobContext`, `getJobContexts`, `lockJobForSubmission`, `isJobManager`, `listManagedJobIds`, `wasEverAssigned`, `getLastRemoval`; `identity.archivedWork` provided and required; the worker's job condition and `may open a job at this site` | Archiving ships here, when there are jobs to check |
 | | G2 | §9.15, part 3.2. Nothing reaches `active` before part 3.3, so these tests seed `active` and `pending_closure` jobs as the owner, through allowed transitions | |
 | **3.3** | M3a `operational: shift table` | T3-10, its composite `UNIQUE` included | |
 | | M3b `operational: shifts` | UC3-29 to 33; `listOpenShifts`, `getShiftRecord`; `openShift` in the reactivation prompt; `shiftEnded` placeholder; "no shift in progress" added to UC3-21, 23, 26 and to closure; `job_activated` | No earlier gate row creates a shift |
