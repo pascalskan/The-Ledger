@@ -65,6 +65,12 @@ const TABLES: Table[] = [
     "profile_label updated_at",
   ),
   table(
+    "previous_addresses",
+    "address_id company_id client_id site_id billing_address address_street address_city address_postcode address_country replaced_by replaced_at",
+    "company_id address_id client_id site_id billing_address address_street address_city address_postcode address_country replaced_by",
+    "",
+  ),
+  table(
     "worker_rates",
     "rate_id company_id worker_id rate rate_currency set_by set_at seq",
     "company_id rate_id worker_id rate rate_currency set_by",
@@ -182,6 +188,12 @@ describe("the writes ledger_app needs, on real rows", () => {
       `INSERT INTO operational.worker_rates (company_id, rate_id, worker_id, rate, rate_currency, set_by)
        VALUES ($1, gen_random_uuid(), $2, 10, 'GBP', $2)`,
       [companyId, userId],
+    );
+    await app(
+      `INSERT INTO operational.previous_addresses (company_id, address_id, client_id, site_id, billing_address,
+         address_street, address_city, address_postcode, address_country, replaced_by)
+       VALUES ($1, gen_random_uuid(), $2, NULL, 'Here', NULL, NULL, NULL, NULL, $3)`,
+      [companyId, clientId, userId],
     );
   });
 });

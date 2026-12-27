@@ -57,6 +57,11 @@ async function world() {
     "INSERT INTO operational.worker_rates (company_id, worker_id, rate, rate_currency, set_by) VALUES ($1, $2, 10, 'GBP', $2)",
     [companyId, userId],
   );
+  await owner(
+    `INSERT INTO operational.previous_addresses (company_id, client_id, billing_address, replaced_by)
+     VALUES ($1, $2, 'Old', $3)`,
+    [companyId, clientId, userId],
+  );
   return { companyId, userId, clientId, siteId, contactId };
 }
 
@@ -72,7 +77,7 @@ const NEVER: [string, Record<string, string>][] = [
   ["pm_profiles", { company_id: uuid, user_id: uuid, created_by: uuid, created_at: later }],
 ];
 
-const TABLES = [...NEVER.map(([name]) => name), "worker_rates"];
+const TABLES = [...NEVER.map(([name]) => name), "worker_rates", "previous_addresses"];
 
 describe("columns that never change (G3-03)", () => {
   it.each(NEVER)("refuses the owner a change of each immutable column of %s", async (table, columns) => {
@@ -81,6 +86,12 @@ describe("columns that never change (G3-03)", () => {
       await refused(`UPDATE operational.${table} SET ${column} = ${value} WHERE company_id = $1`, [companyId]);
     }
     await owner(`UPDATE operational.${table} SET updated_at = clock_timestamp() WHERE company_id = $1`, [companyId]);
+  });
+
+  it("refuses every update of an old address, one that changes nothing included", async () => {
+    const { companyId } = await world();
+    await refused("UPDATE operational.previous_addresses SET billing_address = 'New' WHERE company_id = $1", [companyId]);
+    await refused("UPDATE operational.previous_addresses SET replaced_at = replaced_at WHERE company_id = $1", [companyId]);
   });
 
   it("refuses every update of a rate, one that changes nothing included", async () => {

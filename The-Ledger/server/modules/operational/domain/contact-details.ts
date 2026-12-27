@@ -2,7 +2,7 @@ import { InvalidValueError } from "./errors";
 import { cleanText } from "./text-rule";
 
 // E-mail and telephone of a client or a site contact. The format rules are exactly Phase 1's
-// ContactEmail and ContactPhone (ง4.1), never looser than the column CHECKs.
+// ContactEmail and ContactPhone (ยง4.1), never looser than the column CHECKs.
 
 // Parsed by hand: a pattern for this shape needs overlapping quantifiers.
 function isEmailShaped(value: string): boolean {

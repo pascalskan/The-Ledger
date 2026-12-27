@@ -120,6 +120,20 @@
       "when": 1798381479795,
       "tag": "0016_operational_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798382653753,
+      "tag": "0017_operational_previous_addresses",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798382656017,
+      "tag": "0018_operational_previous_addresses_access",
+      "breakpoints": true
     }
   ]
 }

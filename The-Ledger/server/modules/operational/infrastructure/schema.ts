@@ -160,6 +160,63 @@ export const siteContacts = operationalSchema.table(
   ],
 );
 
+/**
+ * T3-13: the old value of a client's billing address or of a site's address, in a list that can be
+ * erased, not in the audit log (D-29). Rows are only ever added; the lengths are those of the columns
+ * they are copied from.
+ */
+export const previousAddresses = operationalSchema.table(
+  "previous_addresses",
+  {
+    addressId: uuid("address_id").notNull().defaultRandom(),
+    companyId: companyId(),
+    clientId: uuid("client_id"),
+    siteId: uuid("site_id"),
+    billingAddress: text("billing_address"),
+    addressStreet: text("address_street"),
+    addressCity: text("address_city"),
+    addressPostcode: text("address_postcode"),
+    addressCountry: text("address_country"),
+    replacedBy: uuid("replaced_by").notNull(),
+    replacedAt: stamped("replaced_at"),
+  },
+  (table) => [
+    primaryKey({ name: "previous_addresses_pkey", columns: [table.companyId, table.addressId] }),
+    foreignKey({
+      name: "previous_addresses_client_id_fkey",
+      columns: [table.companyId, table.clientId],
+      foreignColumns: [clients.companyId, clients.clientId],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "previous_addresses_site_id_fkey",
+      columns: [table.companyId, table.siteId],
+      foreignColumns: [sites.companyId, sites.siteId],
+    }).onDelete("restrict"),
+    check(
+      "previous_addresses_target_check",
+      sql`num_nonnulls(client_id, site_id) = 1 AND (client_id IS NULL OR num_nonnulls(address_street, address_city, address_postcode, address_country) = 0) AND (site_id IS NULL OR billing_address IS NULL)`,
+    ),
+    // Which columns a row holds goes by its one target; with none or two, only the target check speaks.
+    // A null column passes its length rule.
+    check(
+      "previous_addresses_address_check",
+      sql`CASE WHEN client_id IS NOT NULL AND site_id IS NULL THEN billing_address IS NOT NULL AND num_nonnulls(address_street, address_city, address_postcode, address_country) = 0 WHEN site_id IS NOT NULL AND client_id IS NULL THEN billing_address IS NULL AND num_nonnulls(address_street, address_city, address_postcode, address_country) = 4 ELSE true END AND ${textRule(sql`billing_address`, sql`500`)} AND ${textRule(sql`address_street`, sql`200`)} AND ${textRule(sql`address_city`, sql`100`)} AND ${textRule(sql`address_postcode`, sql`20`)} AND address_country ~ '^[A-Z]{2}$'`,
+    ),
+    index("previous_addresses_company_id_client_id_replaced_at_idx").on(
+      table.companyId,
+      table.clientId,
+      table.replacedAt,
+      table.addressId,
+    ),
+    index("previous_addresses_company_id_site_id_replaced_at_idx").on(
+      table.companyId,
+      table.siteId,
+      table.replacedAt,
+      table.addressId,
+    ),
+  ],
+);
+
 /** T3-4. */
 export const workerProfiles = operationalSchema.table(
   "worker_profiles",
