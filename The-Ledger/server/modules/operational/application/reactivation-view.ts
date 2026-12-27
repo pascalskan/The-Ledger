@@ -2,13 +2,14 @@ import type { UnitOfWork } from "../../../platform";
 import type { ArchivedWork, PortList } from "../../identity";
 import { scopeForPublicFunction, type Scope } from "../domain/access-policy";
 import type { AssignmentRepository } from "../domain/assignment-repositories";
-import { parseUserId, type UserId } from "../domain/ids";
+import type { UserId } from "../domain/ids";
 import { isOpenJob, JOB_STATUSES } from "../domain/job";
 import type { JobRepository } from "../domain/job-repositories";
 import type { RateRepository } from "../domain/rate-repository";
 import type { PmProfileRepository, SiteRepository, WorkerProfileRepository } from "../domain/repositories";
 import type { ShiftRepository } from "../domain/shift-repositories";
 import { latestSpecialRate, type SpecialRate } from "../domain/special-rate";
+import { knownUserId } from "./known-ids";
 
 // The answer to `identity.archivedWork` (§4.9): what a CEO sees before reactivating someone, one of
 // the files that may name the pay rates (§4.4). The platform lets only a CEO call it. It reads this
@@ -32,15 +33,6 @@ const portList = <T>(items: readonly T[]): PortList<T> => ({
 });
 
 const openStatuses = JOB_STATUSES.filter(isOpenJob);
-
-/** An id that is no UUID names nobody, as in the job functions. */
-function knownUserId(raw: string): UserId | null {
-  try {
-    return parseUserId("userId", raw);
-  } catch {
-    return null;
-  }
-}
 
 const nothing = (): ArchivedWork => ({
   profile: null,

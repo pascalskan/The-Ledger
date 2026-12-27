@@ -17,7 +17,7 @@ import { parseClientId, parseSiteId, parseUserId, type UserId } from "../domain/
 import { CancellationReason, ClosureNotes, JobDescription, JobTitle } from "../domain/job";
 import { parseJobId, type JobId } from "../domain/job-ids";
 import { Rate } from "../domain/rate";
-import { DecisionNote, parseRequestId, RequestNote } from "../domain/requests";
+import { RequestNote, parseRequestId } from "../domain/requests";
 import { parseScheduleWindow, scheduleBounds } from "../domain/schedule";
 import { AccessNotes, Address, SiteName } from "../domain/site";
 import { assignmentRepository as assignments } from "./assignment-repository";
@@ -387,7 +387,7 @@ describe("cancellation requests", () => {
     await w.in(async (uow) => {
       await cancellations.lockRequest(uow, a.requestId);
       await cancellations.decideRequest(uow, w.ceoScope, a.requestId, {
-        status: "declined", decidedBy: w.ceo, note: new DecisionNote("no"),
+        status: "declined", decidedBy: w.ceo, note: new RequestNote("no"),
       });
     });
     expect(await w.in((uow) => cancellations.findRequest(uow, w.pmScope, a.requestId))).toMatchObject({

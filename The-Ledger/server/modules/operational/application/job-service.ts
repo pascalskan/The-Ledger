@@ -38,7 +38,7 @@ import { crewOf, datesOf, entityOf, jobCursor, lockedJob, namedPairs, readJob } 
 import { cancelJobBody, createJobBody, jobDatesBody, jobListQuery, jobPmBody, reopenBody, updateJobBody } from "./job-inputs";
 import { jobView, jobViews, type JobView } from "./job-view";
 import { shiftInProgress } from "./open-shifts";
-import { userContexts } from "./people";
+import { unavailableManagers } from "./eligibility";
 
 // UC3-17 to 22 and 24, Q3-09 and 10. A PM changes the jobs assigned to them (§4.3).
 
@@ -176,9 +176,8 @@ export async function updateJob(
 /** The crew, locked in ascending order (§4.10). Call after the job's lock. */
 async function lockedCrew(deps: OperationalDependencies, uow: UnitOfWork, actor: Actor, jobId: JobId) {
   const workerIds = await crewOf(deps, uow, actor.scope, jobId);
-  for (const workerId of workerIds) {
-    if (!(await deps.workers.lockWorkerProfile(uow, workerId, "no_key_update"))) throw new NotFoundError();
-  }
+  const held = await deps.workers.lockWorkerProfiles(uow, workerIds, "no_key_update");
+  if (held !== workerIds.length) throw new NotFoundError();
   return workerIds;
 }
 
@@ -389,13 +388,7 @@ export async function listJobs(
   return deps.run(context, async (uow) => {
     let unavailablePmIds: UserId[] | undefined;
     if (fields.managerUnavailable === "true") {
-      // §5.7: named PMs who are not active, or are no longer a PM or CEO.
-      const named = await deps.jobs.listJobPmIds(uow, actor.scope);
-      const contexts = await userContexts(deps.users, uow, named);
-      unavailablePmIds = named.filter((userId) => {
-        const user = contexts.get(userId);
-        return user === undefined || user.status !== "active" || (user.role !== "pm" && user.role !== "ceo");
-      });
+      unavailablePmIds = await unavailableManagers(deps.users, uow, await deps.jobs.listJobPmIds(uow, actor.scope));
     }
     const rows = await deps.jobs.listJobs(uow, actor.scope, { ...filter, unavailablePmIds }, after, limit + 1);
     const page = buildPage(rows, limit, ({ scheduledDate, jobId }) => ({ scheduledDate, jobId }));

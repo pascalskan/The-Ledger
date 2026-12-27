@@ -24,15 +24,8 @@ export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 export const parseRequestStatus = (raw: unknown): RequestStatus => parseCode("status", raw, REQUEST_STATUSES);
 export type Decision = Exclude<RequestStatus, "pending">;
 
+/** The note of a request, and of its decision. */
 export class RequestNote {
-  readonly value: string;
-  constructor(raw: unknown) {
-    this.value = cleanText("note", raw, { max: 1000, multiline: true });
-    Object.freeze(this);
-  }
-}
-
-export class DecisionNote {
   readonly value: string;
   constructor(raw: unknown) {
     this.value = cleanText("note", raw, { max: 1000, multiline: true });

@@ -2,7 +2,7 @@ import type { Scope } from "./access-policy";
 import type { UserId } from "./ids";
 import type { CancellationReason } from "./job";
 import type { JobId } from "./job-ids";
-import type { CancellationRequestRecord, Decision, DecisionNote, RequestId, RequestStatus } from "./requests";
+import type { CancellationRequestRecord, Decision, RequestNote, RequestId, RequestStatus } from "./requests";
 
 // Data access for cancellation requests, under the rules at the head of `repositories.ts`. Rate
 // requests are money: their access belongs to `rate-repository.ts`, and nowhere else (§4.4).
@@ -31,11 +31,10 @@ export interface CancellationRequestRepository<Unit> {
   /** Whether any row of the company has this id, whoever's it is (§4.11). */
   hasRequestId(unit: Unit, requestId: RequestId): Promise<boolean>;
   findRequest(unit: Unit, scope: Scope, requestId: RequestId): Promise<CancellationRequestRecord | null>;
-  /** A PM's lists and reads are of their own requests: the caller sends `requestedBy`. */
   listRequests(
     unit: Unit,
     scope: Scope,
-    filter: { readonly status?: RequestStatus; readonly requestedBy?: UserId },
+    filter: { readonly status?: RequestStatus },
     after: RequestPosition | null,
     limit: number,
   ): Promise<CancellationRequestRecord[]>;
@@ -49,6 +48,6 @@ export interface CancellationRequestRepository<Unit> {
     unit: Unit,
     scope: Scope,
     requestId: RequestId,
-    decision: { readonly status: Decision; readonly decidedBy: UserId; readonly note: DecisionNote | null },
+    decision: { readonly status: Decision; readonly decidedBy: UserId; readonly note: RequestNote | null },
   ): Promise<void>;
 }
