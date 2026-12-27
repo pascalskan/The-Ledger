@@ -69,6 +69,7 @@ export function actorWith(context: ExecutionContext, roles: readonly ActorRole[]
 
 export const MANAGERS = ["ceo", "pm"] as const;
 export const CEO_ONLY = ["ceo"] as const;
+export const WORKERS = ["worker"] as const;
 
 /** One command, one unit, its user confirmed first (§4, §5). */
 export function command<T>(

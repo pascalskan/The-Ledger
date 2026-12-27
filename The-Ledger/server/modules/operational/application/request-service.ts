@@ -18,7 +18,7 @@ import { parseJobId } from "../domain/job-ids";
 import type { JobViewRecord } from "../domain/job-records";
 import { Rate } from "../domain/rate";
 import type { RateRepository } from "../domain/rate-repository";
-import { overLimit, REQUEST_LIMITS } from "../domain/record-limit";
+import { overLimit, REQUEST_LIMITS, WEEK_MS } from "../domain/record-limit";
 import type { RequestPosition } from "../domain/request-repositories";
 import {
   checkCancellationRequest,
@@ -66,7 +66,6 @@ import { writeBaseRate } from "./worker-rate-service";
 // by a refusal or written outside the entries of §8.2.
 
 const PM_ONLY = ["pm"] as const;
-const WEEK_MS = 7 * 86_400_000;
 /** What a decision's entry says the request was before it (§8). */
 const PENDING = { status: "pending" } as const;
 

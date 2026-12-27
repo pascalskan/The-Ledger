@@ -10,7 +10,7 @@ import {
   type UnitOfWorkRunner,
 } from "../../../platform/testing/index";
 import { scopeForPublicFunction, scopeOf } from "../domain/access-policy";
-import { acceptedClose, spansOverlap } from "../domain/held-hours";
+import { acceptedClose } from "../domain/held-hours";
 import { parseUserId, type UserId } from "../domain/ids";
 import { parseJobId, type JobId } from "../domain/job-ids";
 import { DeviceId, parseShiftId, ShiftNotes, ShiftReason, type ShiftId } from "../domain/shift";
@@ -430,6 +430,12 @@ describe("the counts for the record limits (§4.6)", () => {
     expect((await read("own", w.manager)).now).toBeInstanceOf(Date);
   });
 });
+
+type Span = { readonly startedAt: Date; readonly endedAt: Date | null };
+/** §6.3, as the query is to read it: each starts before the other ends, or both are identical. */
+const spansOverlap = (a: Span, b: Span) =>
+  (a.startedAt.getTime() === b.startedAt.getTime() && a.endedAt?.getTime() === b.endedAt?.getTime()) ||
+  ((b.endedAt === null || a.startedAt < b.endedAt) && (a.endedAt === null || b.startedAt < a.endedAt));
 
 describe("overlaps of held hours (§6.3)", () => {
   it("are the person's shifts and held records sharing time, as spansOverlap says", async () => {

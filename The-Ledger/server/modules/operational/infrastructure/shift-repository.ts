@@ -7,7 +7,7 @@ import type { JobStatus } from "../domain/job";
 import type { JobId } from "../domain/job-ids";
 import type { ShiftId } from "../domain/shift";
 import type { OwnShiftRecord, ShiftRecord, ShiftStatus } from "../domain/shift-records";
-import type { ShiftRepository } from "../domain/shift-repositories";
+import { OPEN_SHIFT_IDS_MAX, type ShiftRepository } from "../domain/shift-repositories";
 import { heldShifts, jobAssignments, jobs, shiftKeys, shifts } from "./schema";
 import { anyOf, onlyRow, sameCompany, shiftsIn } from "./scoped";
 import { asMicros, asText } from "./shift-columns";
@@ -222,7 +222,9 @@ export const shiftRepository: ShiftRepository<UnitOfWork> = {
   },
 
   async listOpenShifts(uow, scope, { jobIds, workerIds }) {
-    if (jobIds.length > 200 || workerIds.length > 200) throw new Error("listOpenShifts takes at most 200 ids each");
+    if (jobIds.length > OPEN_SHIFT_IDS_MAX || workerIds.length > OPEN_SHIFT_IDS_MAX) {
+      throw new Error("listOpenShifts takes at most 200 ids each");
+    }
     if (jobIds.length === 0 && workerIds.length === 0) return [];
     const rows = await uow.tx
       .select({ shiftId: shifts.shiftId, jobId: shifts.jobId, workerId: shifts.workerId })

@@ -66,7 +66,7 @@ export function createHeldHoursUseCases(deps: OperationalDependencies, detail: H
       newValue: entryValues(record, status),
       metadata: { recordedBy: record.recordedBy },
     });
-    return about;
+    return { job, about };
   }
 
   return Object.freeze({
@@ -110,7 +110,7 @@ export function createHeldHoursUseCases(deps: OperationalDependencies, detail: H
         // One moment, for `acceptedAt` and `decided_at`.
         const moment = await deps.heldShifts.readClock(uow);
         await deps.heldShifts.insertAcceptedShift(uow, actor.scope, shiftId, acceptedClose(record));
-        const about = await decisionEntry(uow, record, AUDIT_TYPES.lateHoursAccepted, "accepted");
+        const { job, about } = await decisionEntry(uow, record, AUDIT_TYPES.lateHoursAccepted, "accepted");
         // Every entry of an acceptance says who typed the hours.
         const typed = { ...about, metadata: { recordedBy: record.recordedBy } };
         if (record.recordedBy === record.workerId) {
@@ -124,19 +124,28 @@ export function createHeldHoursUseCases(deps: OperationalDependencies, detail: H
           await uow.audit.append({ ...typed, entryType: AUDIT_TYPES.shiftRecordedManually, newValue: hours });
         }
         // A refusal of the port's rolls all of this back: hours are never accepted without their pay.
-        await finish(uow, shiftId, {
+        const acceptance = {
           heldShiftId: shiftId,
           acceptedBy: actor.userId,
           acceptedAt: moment.at,
           confirmedOverlaps,
-        });
+        };
+        await finish(uow, shiftId, acceptance, { job });
         await deps.heldShifts.decideHeld(uow, actor.scope, shiftId, {
           status: "accepted",
           decidedBy: actor.userId,
           reason,
           decidedAt: moment.text,
         });
-        return detail(uow, actor.scope, await heldRow(uow, actor, shiftId));
+        // The record as this unit has just left it, under its lock.
+        const decided: HeldDetailRecord = {
+          ...record,
+          status: "accepted",
+          decidedBy: actor.userId,
+          decidedAt: moment.at,
+          decisionReason: reason.value,
+        };
+        return detail(uow, actor.scope, decided, job);
       });
     },
 

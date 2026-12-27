@@ -14,7 +14,7 @@ import type { SiteDetails } from "../domain/job-repositories";
 import type { JobViewRecord } from "../domain/job-records";
 import { parseScheduleWindow, scheduleBounds } from "../domain/schedule";
 import type { AddressFields } from "../domain/site";
-import { actorWith, type Actor, type OperationalDependencies } from "./context";
+import { actorWith, type Actor, type OperationalDependencies, WORKERS } from "./context";
 import { fieldsOf } from "./inputs";
 import { datesOf, jobCursor } from "./job-common";
 import { myJobsQuery } from "./job-inputs";
@@ -58,8 +58,6 @@ async function workerViews(
     siteContacts: sites.get(job.jobId)?.contacts ?? [],
   }));
 }
-
-const WORKERS = ["worker"] as const;
 
 export function createWorkerJobUseCases(deps: OperationalDependencies) {
   return Object.freeze({

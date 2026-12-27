@@ -9,11 +9,12 @@ export interface WindowLimit {
 }
 
 const DAY_MS = 86_400_000;
+export const WEEK_MS = 7 * DAY_MS;
 const MIN_RETRY_SECONDS = 60;
 
 export const windowLimits = (perDay: number, perWeek: number): readonly WindowLimit[] => [
   { window: "24h", ms: DAY_MS, max: perDay },
-  { window: "7d", ms: 7 * DAY_MS, max: perWeek },
+  { window: "7d", ms: WEEK_MS, max: perWeek },
 ];
 
 /** Rate and cancellation requests of one account, counted together by `requested_at`. */

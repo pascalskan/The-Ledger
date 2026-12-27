@@ -4,7 +4,7 @@ import { AUDIT_TYPES, EVENT_TYPES } from "../domain/catalogue";
 import { RefusedError } from "../domain/errors";
 import type { UserId } from "../domain/ids";
 import type { JobId } from "../domain/job-ids";
-import { overLimit } from "../domain/record-limit";
+import { overLimit, WEEK_MS } from "../domain/record-limit";
 import {
   jobLockForRecord,
   planNewRecord,
@@ -25,14 +25,14 @@ import {
   type StoredRecord,
 } from "../domain/shift-repeat";
 import type { HeldRecord, ShiftRecord } from "../domain/shift-records";
+import type { EndOfShift } from "../domain/shift-repositories";
 import type { Actor, OperationalDependencies } from "./context";
+import type { JobRefs } from "./job-common";
 import type { LimitLog } from "./limit-log";
 import { entityOfShift } from "./shift-common";
 import type { FinishShift } from "./shift-end";
 
 // A new shift record under a caller-made id, or its repeat (§4.6, UC3-29, 31, 33).
-
-const WEEK_MS = 7 * 86_400_000;
 
 interface Hours {
   readonly shiftId: ShiftId;
@@ -88,28 +88,25 @@ export async function endOpenShift(
   actor: Actor,
   shiftId: ShiftId,
   plan: (stored: StoredRecord, now: Date) => "stored" | "end" | "close",
-  change: {
-    readonly end: ShiftEnd;
-    readonly notes: ShiftNotes | null;
-    readonly deviceId: DeviceId | null;
-    readonly offlineQueued: boolean;
-    readonly pmClose: { readonly by: UserId; readonly reason: ShiftReason } | null;
-  },
+  change: EndOfShift,
+  /** The shift's job, if the caller has read it. */
+  lockedJob?: JobRefs,
 ): Promise<void> {
   if (!(await deps.shifts.lockShift(uow, shiftId))) throw new NotFoundError();
   const shift = (await deps.shifts.findShift(uow, actor.scope, shiftId))!;
   const { at } = await deps.heldShifts.readClock(uow);
   if (plan(storedShift(shift), at) === "stored") return;
   await deps.shifts.endShift(uow, actor.scope, shiftId, change);
+  let job = lockedJob;
   if (change.pmClose !== null) {
-    const job = (await deps.jobs.findJob(uow, scopeForPublicFunction(uow.context.companyId), shift.jobId))!;
+    job ??= (await deps.jobs.findJob(uow, scopeForPublicFunction(uow.context.companyId), shift.jobId))!;
     await uow.audit.append({
       ...entityOfShift(job, shiftId),
       entryType: AUDIT_TYPES.shiftPmClosed,
       newValue: { endedAt: change.end.endedAt.toISOString(), breakMinutes: change.end.breakMinutes },
     });
   }
-  await finish(uow, shiftId, null);
+  await finish(uow, shiftId, null, job === undefined ? {} : { job });
 }
 
 /** Whether the id is known, and if it is, the end it may still owe. False for a new id. */
@@ -271,6 +268,9 @@ export async function takeRecord(intake: Intake, uow: UnitOfWork, actor: Actor, 
       jobId,
       payload: { shiftId, jobId, workerId, startedAt: sent.startedAt.toISOString() },
     });
-  } else await finish(uow, shiftId, null);
+  } else {
+    const { removedAt } = spans.find((span) => span.assignmentId === plan.assignmentId)!;
+    await finish(uow, shiftId, null, { job, removedAt });
+  }
   return true;
 }

@@ -8,6 +8,7 @@ import * as jobService from "./application/job-service";
 import { noTimesheets, type ShiftEnded, type ShiftEndedInput } from "./application/ports";
 import { createArchivedWork } from "./application/reactivation-view";
 import { createShiftEnd } from "./application/shift-end";
+import { createRequestUseCases } from "./application/request-service";
 import { createShiftRecordReader } from "./application/shift-record";
 import { createShiftUseCases, listJobShifts } from "./application/shift-service";
 import { createWorkerShiftQueries } from "./application/worker-shift-query-service";
@@ -20,6 +21,7 @@ import { pmProfileRepository, workerProfileRepository } from "./infrastructure/p
 import { rateRepository } from "./infrastructure/rate-repository";
 import { shiftRepository } from "./infrastructure/shift-repository";
 import { siteRepository } from "./infrastructure/site-repository";
+import { listOpenShifts } from "./index";
 import { jobWorld, on } from "./jobs-fixture.test";
 import { operationalHarness, refusal, uuid, type Person } from "./use-case-harness.test";
 
@@ -179,7 +181,7 @@ describe("a worker's shift", () => {
       [jobId, c.worker.userId],
     ))[0]!;
     // Worked while assigned, sent after the removal.
-    const worked = new Date().toISOString();
+    const worked = (await databaseNow()).toISOString();
     await w.assignments().removeWorker(h.as(c.pm), jobId, assignment.assignment_id);
     await unchanged(c, "NOT_ASSIGNED", () => start(c.worker, jobId));
     const late = uuid();
@@ -292,6 +294,14 @@ describe("held hours", () => {
       confirmedOverlaps: overlap,
     });
     expect(call.startReceivedAt).toEqual(call.endReceivedAt);
+    // The answer is the record as it now reads, and the record names who accepted it.
+    expect(await held().getHeldHours(h.as(c.ceo), shiftId)).toEqual(accepted);
+    const record = createShiftRecordReader(h.deps(), rateRepository);
+    expect((await h.deps().run(h.as(c.ceo), (uow) => record(uow, shiftId)))!.lateAcceptance).toEqual({
+      heldShiftId: shiftId,
+      acceptedBy: c.ceo.userId,
+      acceptedAt: accepted.decidedAt,
+    });
     expect(await statusOf(jobId)).toBe("closed");
     expect(entryTypes(c, shiftId)).toEqual([
       "late_hours_held",
@@ -440,6 +450,107 @@ describe("pricing, activation, overlaps and own pay", () => {
   });
 });
 
+describe("another PM's shift, hand entries held and accepted, and what the reads answer", () => {
+  it("is not found through one's own job", async () => {
+    const c = await w.company();
+    const mine = await scene(c);
+    const theirs = await w.job(c, { scheduledDate: on((day += 1)), assignedPmId: c.otherPm.userId }, c.ceo);
+    await w.assign(c.otherPm, theirs, c.worker2.userId);
+    await w.force(theirs, "scheduled");
+    const shiftId = uuid();
+    await start(c.worker2, theirs, shiftId);
+    await unchanged(c, "NOT_FOUND", () => close(c.pm, mine, shiftId, ago(1)));
+  });
+
+  it("writes a hand entry's path when its held hours are accepted", async () => {
+    const c = await w.company();
+    const jobId = await finished(c);
+    const shiftId = uuid();
+    await enter(c.pm, jobId, c.worker.userId, shiftId, ago(4), ago(2));
+    await held().acceptHeldHours(h.as(c.ceo), shiftId, { reason: "Checked" });
+    expect(entryTypes(c, shiftId)).toEqual([
+      "late_hours_held",
+      "late_hours_accepted",
+      "shift_recorded_manually",
+      "shift_ended_timesheet_created",
+    ]);
+    const entries = h.audit(c.companyId).filter((entry) => entry.sourceObjectId === shiftId);
+    expect(entries.map((entry) => entry.metadata)).toEqual(entries.map(() => ({ recordedBy: c.pm.userId })));
+    expect(port.calls[0]).toMatchObject({
+      pmClosed: true,
+      pmClosedBy: c.pm.userId,
+      pmCloseReason: "Phone was flat",
+      recordedBy: c.pm.userId,
+    });
+  });
+
+  it("counts held records towards the hand-entry limit and answers a repeat at it", async () => {
+    const c = await w.company();
+    const done = await finished(c);
+    const [typed, from, to] = [uuid(), ago(4), ago(2)];
+    await enter(c.pm, done, c.worker.userId, typed, from, to);
+    const jobId = await scene(c, "active");
+    await h.owner(
+      `WITH made AS (
+         INSERT INTO operational.shift_keys (company_id, shift_id)
+         SELECT $1, gen_random_uuid() FROM generate_series(1, 199) RETURNING shift_id)
+       INSERT INTO operational.shifts (company_id, shift_id, assignment_id, job_id, worker_id, status, started_at,
+                                       ended_at, offline_queued, recorded_by, end_received_at, pm_closed,
+                                       pm_closed_by, pm_close_reason)
+       SELECT a.company_id, made.shift_id, a.assignment_id, a.job_id, a.worker_id, 'ended', now() - interval '2 hours',
+              now() - interval '1 hour', false, $3, now(), true, $3, 'Typed'
+         FROM made, operational.job_assignments a WHERE a.job_id = $2`,
+      [c.companyId, jobId, c.pm.userId],
+    );
+    await unchanged(c, "SHIFT_LIMIT", () => enter(c.pm, jobId, c.worker.userId, uuid(), ago(3), ago(2)));
+    expect((await enter(c.pm, done, c.worker.userId, typed, from, to)).created).toBe(false);
+  });
+
+  it("gives the second page of each list by its cursor", async () => {
+    const c = await w.company();
+    const jobId = await scene(c, "active");
+    const worked = [uuid(), uuid()];
+    await completed(c.worker, jobId, worked[0]!, ago(30), ago(29));
+    await completed(c.worker, jobId, worked[1]!, ago(20), ago(19));
+    await w.force(jobId, "pending_closure", "closed");
+    const waiting = [uuid(), uuid()];
+    for (const [i, shiftId] of waiting.entries()) await completed(c.worker, jobId, shiftId, ago(9 - i * 2), ago(8 - i * 2));
+
+    const both = async (
+      list: (query: Record<string, string>) => Promise<{
+        readonly data: readonly { readonly shiftId: string }[];
+        readonly pagination: { readonly nextCursor: string | null };
+      }>,
+    ) => {
+      const first = await list({ limit: "1" });
+      const second = await list({ limit: "1", cursor: first.pagination.nextCursor! });
+      return [first.data[0]!.shiftId, second.data[0]!.shiftId].sort();
+    };
+    expect(await both((query) => listJobShifts(h.deps(), h.as(c.pm), jobId, query))).toEqual([...worked].sort());
+    expect(await both((query) => held().listHeldHours(h.as(c.pm), query))).toEqual([...waiting].sort());
+    const mine = await both((query) => createWorkerShiftQueries(h.deps()).listMyShifts(h.as(c.worker), query));
+    expect(new Set(mine).size).toBe(2);
+  });
+
+  it("counts the open shift for a cancellation and the public list, and lets another worker be removed", async () => {
+    const c = await w.company();
+    const jobId = await scene(c, "active");
+    await w.assign(c.pm, jobId, c.worker2.userId);
+    const shiftId = uuid();
+    await start(c.worker, jobId, shiftId);
+    const requests = createRequestUseCases(h.deps(), rateRepository, () => {});
+    const requestId = uuid();
+    await requests.createCancellationRequest(h.as(c.pm), { requestId, jobId, reason: "Client pulled out" });
+    const read = await requests.getCancellationRequest(h.as(c.ceo), requestId);
+    expect(read).toMatchObject({ current: { shiftsInProgress: 1 } });
+    const listed = await h
+      .deps()
+      .run(h.as(c.ceo), (uow) => listOpenShifts(uow, { jobIds: [jobId, "x"], workerIds: [] }));
+    expect(listed).toEqual([{ shiftId, jobId, workerId: c.worker.userId }]);
+    await w.assignments().removeWorker(h.as(c.pm), jobId, await assignmentOf(jobId, c.worker2.userId));
+  });
+});
+
 describe("late hours of a removed worker", () => {
   it("are refused on an open job and held on a closed or cancelled one, on the latest assignment", async () => {
     for (const ending of ["closed", "cancelled"] as const) {
@@ -475,7 +586,7 @@ describe("a shift of held hours", () => {
         pmCloseReason: null,
       }),
     );
-    await expect(alone).rejects.toThrow();
+    await expect(alone).rejects.toMatchObject({ code: "42501" });
     expect(await shiftRows(c)).toEqual([]);
     await held().declineHeldHours(h.as(c.ceo), shiftId, { reason: "No" });
   });
@@ -507,6 +618,8 @@ describe("the limit on new records", () => {
     expect(caught.code).toBe("SHIFT_LIMIT");
     expect(caught.details!.retryAfterSeconds).toBeGreaterThan(86_000);
     expect(limited).toContain(c.worker.userId);
+    const { startedAt } = (await myShifts(c.worker)).data.find((shift) => shift.shiftId === open)!;
+    expect((await start(c.worker, jobId, open, startedAt.toISOString())).created).toBe(false);
     await end(c.worker, open, ago(1));
   });
 });
@@ -520,6 +633,7 @@ async function behind(
   lock: (uow: Parameters<typeof jobRepository.lockJob>[0]) => Promise<boolean>,
   first: () => Promise<unknown>,
   second: () => Promise<unknown>,
+  rollsBack = false,
 ) {
   const waiting = async (count: number) => {
     for (let tries = 0; tries < 200; tries += 1) {
@@ -539,15 +653,21 @@ async function behind(
     expect(await lock(uow)).toBe(true);
     held();
     await released;
+    if (rollsBack) throw new Error("the holder rolls back");
   });
+  const settled = refusal(holder);
   await locked;
-  const one = refusal(first());
-  await waiting(1);
-  const two = refusal(second());
-  await waiting(2);
-  release();
-  await holder;
-  return Promise.all([one, two]);
+  try {
+    const one = refusal(first());
+    await waiting(1);
+    const two = refusal(second());
+    await waiting(2);
+    release();
+    return await Promise.all([one, two]);
+  } finally {
+    release();
+    await settled;
+  }
 }
 
 const atTheJob = (c: Company, jobId: string, first: () => Promise<unknown>, second: () => Promise<unknown>) =>
@@ -613,12 +733,40 @@ describe("races", () => {
     expect(await statusOf(jobId)).toBe("active");
   });
 
-  it("two starts of one worker leave one open shift", async () => {
+  it("two starts of one person wait on their user row and leave one open shift", async () => {
     const c = await w.company();
     const jobId = await scene(c);
     const outcome = await atTheJob(c, jobId, () => start(c.worker, jobId), () => start(c.worker, jobId));
     expect(outcome).toEqual(["accepted", "SHIFT_ALREADY_OPEN"]);
     expect(await openShifts(jobId)).toBe(1);
+  });
+
+  it("a start and a hand entry for one worker both wait for the worker's lock", async () => {
+    const c = await w.company();
+    const jobId = await scene(c, "active");
+    const outcome = await behind(
+      c,
+      (uow) => workerProfileRepository.lockWorkerProfile(uow, c.worker.userId as never, "no_key_update"),
+      () => start(c.worker, jobId),
+      () => enter(c.pm, jobId, c.worker.userId, uuid(), ago(30), ago(29)),
+    );
+    expect(outcome).toEqual(["accepted", "accepted"]);
+  });
+
+  it("two people with one new id, held back at the key: one record", async () => {
+    const c = await w.company();
+    const jobId = await scene(c, "active");
+    await w.assign(c.pm, jobId, c.worker2.userId);
+    const shiftId = uuid();
+    const outcome = await behind(
+      c,
+      (uow) => shiftRepository.insertShiftKey(uow, shiftId as never),
+      () => start(c.worker, jobId, shiftId),
+      () => start(c.worker2, jobId, shiftId),
+      true,
+    );
+    expect(outcome.sort()).toEqual(["SHIFT_KEY_REUSED", "accepted"]);
+    expect(await shiftRows(c)).toHaveLength(1);
   });
 
   it("the same id twice, and by two people", async () => {
@@ -644,18 +792,25 @@ describe("races", () => {
     port.calls.length = 0;
     const a = () => end(c.worker, shiftId, ago(1));
     const b = () => close(c.pm, jobId, shiftId, ago(2));
-    const outcome = await atTheJob(c, jobId, endFirst ? a : b, endFirst ? b : a);
-    expect(outcome.sort()).toEqual(["SHIFT_ALREADY_ENDED", "accepted"]);
+    const outcome = await behind(
+      c,
+      (uow) => shiftRepository.lockShift(uow, shiftId as never),
+      endFirst ? a : b,
+      endFirst ? b : a,
+    );
+    expect(outcome).toEqual(["accepted", "SHIFT_ALREADY_ENDED"]);
+    expect((await shiftRows(c))[0]).toMatchObject({ pm_closed: !endFirst });
     expect(port.calls).toHaveLength(1);
   });
 
-  it.each([true, false])("an acceptance against a decline (accept first: %s)", async (acceptFirst) => {
+  it.each([true, false])("an acceptance against a decline of two CEOs (accept first: %s)", async (acceptFirst) => {
     const c = await w.company();
+    const second = await h.user(c.companyId, "ceo");
     const jobId = await finished(c);
     const shiftId = uuid();
     await completed(c.worker, jobId, shiftId, ago(4), ago(2));
     const a = () => held().acceptHeldHours(h.as(c.ceo), shiftId, { reason: "Yes" });
-    const b = () => held().declineHeldHours(h.as(c.ceo), shiftId, { reason: "No" });
+    const b = () => held().declineHeldHours(h.as(second), shiftId, { reason: "No" });
     const outcome = await behind(
       c,
       (uow) => workerProfileRepository.lockWorkerProfile(uow, c.worker.userId as never, "no_key_update"),

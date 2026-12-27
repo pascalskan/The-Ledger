@@ -83,7 +83,7 @@ export function createShiftUseCases(intake: Intake) {
       };
       const reason = new ShiftReason(fields.reason);
       return command(deps, context, MANAGERS, async (uow) => {
-        await lockedJob(deps, uow, actor, jobId, "share");
+        const job = await lockedJob(deps, uow, actor, jobId, "share");
         // Read without a lock for the worker, whose profile is locked before the shift (§4.10).
         const shift = await deps.shifts.findShift(uow, actor.scope, shiftId);
         if (shift === null || shift.jobId !== jobId) throw new NotFoundError();
@@ -95,6 +95,7 @@ export function createShiftUseCases(intake: Intake) {
           shiftId,
           (row, now) => planPmClose(actor.userId, row, { end, reason: reason.value }, now),
           { end, notes: null, deviceId: null, offlineQueued: false, pmClose: { by: actor.userId, reason } },
+          job,
         );
         return (await shiftViews(deps.users, uow, [(await deps.shifts.findShift(uow, actor.scope, shiftId))!]))[0]!;
       });
