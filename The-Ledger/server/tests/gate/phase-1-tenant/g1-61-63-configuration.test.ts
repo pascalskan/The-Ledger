@@ -1,5 +1,4 @@
 /** G1-61 and G1-63 for `TenantConfigurationUpdated` (UC-06): the CEO is the actor, and no value is in the event. */
-import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { tenantModule } from '../../../modules/tenant/index.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
@@ -10,7 +9,7 @@ import { createTenantWatch } from '../../support/phase1/probe-modules.ts';
 import { patchBody, tenantBuilt } from '../../support/phase1/tenant-app.ts';
 import { companyState, written } from '../../support/phase1/tenant-db.ts';
 import { expectLogged, expectPair } from '../../support/phase1/tenant-records.ts';
-import { syntheticEmail } from '../../support/ids.ts';
+import { seededUserId, syntheticEmail } from '../../support/ids.ts';
 import { platformToken } from '../../support/keys.ts';
 
 let h: Harness;
@@ -28,7 +27,7 @@ describe('G1-61, G1-63 the configuration', () => {
     await drainOutbox(h);
     const { app } = await tenantBuilt(h);
     const id = await freshCompany(h);
-    const ceo = randomUUID();
+    const ceo = seededUserId(id, 'ceo');
     const token = platformToken({ userId: ceo, companyId: id, role: 'ceo', email: syntheticEmail('ceo') });
     const markers = [marker('legal'), marker('address')];
     const body = { legalName: markers[0]!, address: markers[1]! };

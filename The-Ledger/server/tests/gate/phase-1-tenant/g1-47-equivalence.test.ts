@@ -9,6 +9,7 @@ import type { Express } from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { updateTenantConfiguration } from '../../../modules/tenant/index.ts';
 import type { UnitOfWorkRunner } from '../../../platform/testing/index.ts';
+import { seededUserId } from '../../support/ids.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { companyTokens } from '../../support/companies.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
@@ -57,7 +58,7 @@ describe('G1-47 the API and the value objects agree', () => {
       if (res.status !== 200 && !same(await snapshot(h, viaApi), before)) problems.push(`${label}: PATCH ${res.status} changed rows`);
       const beforeDirect = await snapshot(h, direct);
       const useCase = await runner
-        .run('tenant', h.userContext({ companyId: direct, role: 'ceo' }), (uow) => updateTenantConfiguration(uow, { [field]: input }))
+        .run('tenant', h.userContext({ companyId: direct, role: 'ceo', userId: seededUserId(direct, 'ceo') }), (uow) => updateTenantConfiguration(uow, { [field]: input }))
         .then(() => 'accepted', errorName);
       if (useCase !== 'accepted' && !same(await snapshot(h, direct), beforeDirect)) problems.push(`${label}: the refused use case changed rows`);
       if (res.status !== 200 && res.status !== 400) problems.push(`${label}: PATCH ${res.status}`);

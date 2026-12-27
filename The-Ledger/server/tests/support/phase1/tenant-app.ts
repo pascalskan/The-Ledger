@@ -8,15 +8,16 @@ import type { ModuleRegistration } from '../../../platform/testing/index.ts';
 import type { BuildAppOptions, Harness } from '../harness.ts';
 import { forbidInLogs } from '../log-capture.ts';
 import { apiEnv } from '../test-env.ts';
-import { syntheticEmail } from '../ids.ts';
+import { seededUserId, syntheticEmail } from '../ids.ts';
 import { platformToken } from '../keys.ts';
+import { seedCompanyUsers } from '../users.ts';
 import { TEXT_FIELDS } from './edge-inputs.ts';
 import { marker } from './markers.ts';
 import { companyState, written } from './tenant-db.ts';
 
-/** The `Authorization` value of the harness's CEO user, signed for `companyId`. */
-export const ceoBearer = (h: Harness, companyId: string): string =>
-  `Bearer ${platformToken({ userId: h.ids.userU1, companyId, role: 'ceo', email: syntheticEmail('g1-tenant') })}`;
+/** The `Authorization` value of the company's seeded CEO. */
+export const ceoBearer = (_h: Harness, companyId: string): string =>
+  `Bearer ${platformToken({ userId: seededUserId(companyId, 'ceo'), companyId, role: 'ceo', email: syntheticEmail('g1-tenant') })}`;
 
 export const CONFIGURATION = '/api/v1/tenant/configuration';
 export const CONTEXT_PROBE = '/api/v1/__probe/context';
@@ -107,6 +108,7 @@ export async function distinctCompany(h: Harness, tag: string, options: { isDemo
      VALUES ($1, $2, $3, $4, $5, $6, $7)`,
     [id, values.legalName, values.address, values.contactEmail, values.contactPhone, values.website, currency],
   );
+  await seedCompanyUsers(h, id);
   return { id, values, currency, isDemo, plan };
 }
 

@@ -11,12 +11,14 @@ interface FreshCompanyOptions {
   readonly status?: 'active' | 'suspended' | 'terminated';
   /** Also a subscription to `standard` and a configuration. Default true. */
   readonly complete?: boolean;
+  /** With `complete`: the three seeded users. Default true. */
+  readonly users?: boolean;
 }
 
 export async function freshCompany(h: Harness, options: FreshCompanyOptions = {}): Promise<string> {
   const id = randomUUID();
   const name = `Gate company ${id.slice(0, 8)}`;
-  if (options.complete ?? true) await seedCompany(h, { id, name });
+  if (options.complete ?? true) await seedCompany(h, { id, name, users: options.users ?? true });
   else await h.ownerQuery('INSERT INTO tenant.companies (company_id, name) VALUES ($1, $2)', [id, name]);
   const status = options.status ?? 'active';
   if (status !== 'active') {
