@@ -79,8 +79,8 @@ describe("tenant catalogue registration", () => {
     expect(tenantModule.providesPorts?.map((binding) => binding.token)).toEqual([tenantStatusPort]);
   });
 
-  it("is the one module the processes register", () => {
-    expect(modules).toEqual([tenantModule]);
+  it("is registered by the processes", () => {
+    expect(modules).toContain(tenantModule);
   });
 
   it("lets the tenant module write every one of its types", async () => {

@@ -6,5 +6,8 @@ import type { TenantRepository } from "../../domain/tenant-repository";
 // so it can never pass for a status.
 
 export function createTenantStatus(repository: TenantRepository<UnitOfWork>): TenantStatusPort {
-  return { getStatus: (uow) => repository.readStatus(uow) };
+  return {
+    getStatus: (uow) => repository.readStatus(uow),
+    getStatusAndVersion: (uow) => repository.readStatusAndVersion(uow),
+  };
 }
