@@ -938,7 +938,7 @@ The acting user and the target are locked **in one statement**, `SELECT … FROM
 | UC2-03 SignOut | — | — | session |
 | UC2-04 RevokeOwnSessions | — | self | sessions; challenges |
 | UC2-05 RevokeUserSessions | — | actor and target | sessions; challenges |
-| UC2-07 SetPasswordByLink | — | the token's user | authenticator (read); sessions; tokens; attempt row; credential |
+| UC2-07 SetPasswordByLink | — | the token's user | authenticator (read); sessions; tokens; challenges; attempt row; credential |
 | UC2-09 CreateUser | — | actor | inserts; then the `invitation` counter |
 | UC2-12 ChangeRole | yes | actor and target | sessions; challenges |
 | UC2-13 DeactivateUser | yes | actor and target | authenticator; sessions; tokens; challenges; recovery codes; address; credential |
