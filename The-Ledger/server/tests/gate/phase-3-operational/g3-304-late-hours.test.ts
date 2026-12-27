@@ -8,7 +8,7 @@ import { call, unchanged } from '../../support/phase3/api.ts';
 import { addUser, data } from '../../support/phase3/api-2.ts';
 import { removeAssignment, seedAssignment } from '../../support/phase3/part-2.ts';
 import {
-  bench33, completedBody, decide, finished, gate33, hand, handBody, instant, job, jobRow, keys33, mark, msIso, PORT_FIELDS, portRefusal, profile,
+  bench33, close, completedBody, decide, finished, gate33, hand, handBody, instant, job, jobRow, keys33, mark, msIso, PORT_FIELDS, portRefusal, profile,
   refused33, seedHeld, seedShift, shifted, startBody, stored, textOf, worker,
 } from '../../support/phase3/shifts.ts';
 import type { World32 } from '../../support/phase3/api-2.ts';
@@ -88,6 +88,22 @@ describe('G3-157 hours for a finished job are held', () => {
   });
 });
 
+describe('G3-157 a time before the year 1', () => {
+  it.each(['0000-06-01T09:00:00Z', '0001-01-01T00:30:00+01:00'])('G3-157: a time of %s is 400 on every route that takes one, and writes nothing', async (when) => {
+    const { h, g, w } = await rows.fresh();
+    const later = '2026-03-02T10:00:00Z';
+    await unchanged(h, [w.companyId], async () => {
+      for (const jobId of [w.jobs.active, w.jobs.closed]) {
+        refused33(await worker.start(g, w.tokens.worker1, await completedBody(h, jobId, { startedAt: when, endedAt: later })), 'VALIDATION_ERROR', 'record');
+        refused33(await hand(g, w.tokens.pm1, jobId, await handBody(h, w.worker1.userId, { startedAt: when, endedAt: later })), 'VALIDATION_ERROR', 'hand');
+      }
+      refused33(await worker.start(g, w.tokens.worker1, await startBody(h, w.jobs.active, { startedAt: when })), 'VALIDATION_ERROR', 'start');
+      refused33(await worker.end(g, w.tokens.worker1, randomUUID(), { endedAt: when, breakMinutes: 0, offlineQueued: false }), 'VALIDATION_ERROR', 'end');
+      refused33(await close(g, w.tokens.pm1, w.jobs.active, randomUUID(), { endedAt: when, breakMinutes: 0, reason: 'gate' }), 'VALIDATION_ERROR', 'close');
+    });
+  });
+});
+
 describe('G3-159 the CEO accepts', () => {
   it.each(['own record', 'hand entry'] as const)('G3-159: a %s becomes an ended shift with its values and receipt time, through the port', async (kind) => {
     const { h, g, w } = await rows.fresh();
@@ -130,6 +146,7 @@ describe('G3-159 the CEO accepts', () => {
     expect(instant(late.acceptedAt)).toBe(instant(held.decided_at));
 
     const audit = await trail.audit();
+    expect(audit.map((e) => e.metadata.recordedBy)).toEqual(audit.map(() => recorder));
     const path = kind === 'own record' ? ['shift_started'] : ['shift_recorded_manually'];
     expect(audit.map((e) => e.entry_type).sort()).toEqual(['late_hours_accepted', 'shift_ended_timesheet_created', ...path].sort());
     expect(audit.map((e) => e.actor_id)).toEqual(audit.map(() => w.ceo.userId));
@@ -182,6 +199,21 @@ describe('G3-160 the port refuses an acceptance', () => {
         });
       } finally {
         g.ender.failure = undefined;
+      }
+      expect((await stored(h, 'held_shifts', w.companyId, sent.shiftId))!.status).toBe('held');
+      data(await decide(g, w.tokens.ceo, sent.shiftId, 'accept'));
+    }
+  });
+
+  it('G3-160: a port that answers null to a late acceptance is 500, the record stays held, and accepting then succeeds', async () => {
+    const { h, g, w } = await rows.fresh();
+    const { own, entry } = await two({ h, g, w });
+    for (const sent of [own, entry]) {
+      g.ender.nothing = true;
+      try {
+        await unchanged(h, [w.companyId], async () => expect((await decide(g, w.tokens.ceo, sent.shiftId, 'accept')).status).toBe(500));
+      } finally {
+        g.ender.nothing = false;
       }
       expect((await stored(h, 'held_shifts', w.companyId, sent.shiftId))!.status).toBe('held');
       data(await decide(g, w.tokens.ceo, sent.shiftId, 'accept'));

@@ -408,10 +408,19 @@ describe('G3-34, 84 to 86, 88 which assignment a record belongs to', () => {
     data(await worker.start(g, token, body), 201);
     expect((await stored(h, 'shifts', w.companyId, body.shiftId))!.assignment_id).toBe(old);
     expect(g.ender.calls.at(-1)!.input.removedAt).not.toBeNull();
-    // A record that starts after the removal qualifies for no assignment.
+    // A record that starts after the removal qualifies for no assignment on an open job.
     await unchanged(h, [w.companyId], async () =>
       refused33(await worker.start(g, token, await completedBody(h, jobId, { startedAt: await msIso(h, 60), endedAt: await msIso(h, 120) })), 'NOT_ASSIGNED'),
     );
+  });
+
+  it.each(['closed', 'cancelled'] as const)('G3-84: on a %s job a record that starts after the removal is held on the most recent assignment', async (status) => {
+    const { h, g, w } = await rows.fresh();
+    await removeAssignment(h, w.companyId, w.assignments[status], w.ceo.userId);
+    const body = await completedBody(h, w.jobs[status], { startedAt: await msIso(h, 60), endedAt: await msIso(h, 120) });
+    const view = data(await worker.start(g, w.tokens.worker1, body), 201);
+    expect(view.late).toBe('held');
+    expect((await stored(h, 'held_shifts', w.companyId, body.shiftId))!.assignment_id).toBe(w.assignments[status]);
   });
 
   it('G3-85, 86: a record that starts before `assignedAt` is taken on the current assignment, and the port gets both', async () => {

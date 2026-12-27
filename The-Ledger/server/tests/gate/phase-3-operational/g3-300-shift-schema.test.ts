@@ -108,6 +108,7 @@ async function run(client: { query(text: string, values?: unknown[]): Promise<un
 const shift = (where: Who, shiftId: string, more: Values = {}): Values => ({
   company_id: where.companyId, shift_id: shiftId, assignment_id: where.assignmentId, job_id: where.jobId, worker_id: where.workerId,
   status: 'ended', started_at: '2026-03-02T09:00:00.000Z', ended_at: '2026-03-02T10:00:00.000Z', offline_queued: false,
+  end_received_at: '2026-03-02T10:00:00.000Z',
   recorded_by: where.workerId, ...more,
 });
 const heldRow = (where: Who, shiftId: string, more: Values = {}): Values => ({
@@ -249,7 +250,7 @@ describe('G3-102 grants on the shift tables are exactly 3.10', () => {
 
   it('G3-102: twin, the app inserts an ended shift, an open one and a held record with the listed columns', async () => {
     expect(await insertShift({ end_received_at: '2026-03-02T10:00:01Z', pm_closed: false }, a.open, 'ledger_app')).toEqual({ ok: true });
-    expect(await insertShift({ status: 'in_progress', ended_at: null }, a.free, 'ledger_app')).toEqual({ ok: true });
+    expect(await insertShift({ status: 'in_progress', ended_at: null, end_received_at: null }, a.free, 'ledger_app')).toEqual({ ok: true });
     expect(await insertHeld({ entry_reason: null, device_id: 'gate device', notes: 'gate', break_minutes: 1 }, a.closed, 'ledger_app')).toEqual({ ok: true });
   });
 });
@@ -384,6 +385,8 @@ const SHIFT_RULES: Array<[string, Values, string | null]> = [
   ['an unknown status', { status: 'open' }, 'shifts_status_check'],
   ['in progress with an end', { status: 'in_progress' }, 'shifts_ended_check'],
   ['ended with no end', { ended_at: null }, 'shifts_ended_check'],
+  ['ended with no receipt time', { end_received_at: null }, 'shifts_ended_check'],
+  ['in progress with a receipt time', { status: 'in_progress', ended_at: null }, 'shifts_ended_check'],
   ['an end at the start', { ended_at: '2026-03-02T09:00:00.000Z' }, 'shifts_interval_check'],
   ['an end a microsecond after the start', { ended_at: '2026-03-02T09:00:00.000001Z' }, null],
   ['a negative break', { break_minutes: -1 }, 'shifts_break_check'],
@@ -463,14 +466,14 @@ describe('G3-29 one shift in progress for a worker', () => {
   it('G3-29: a second open row is refused by shifts_one_open_key, for the owner and the app; an ended one is not', async () => {
     // `inProgress` is worker1's open shift.
     for (const role of ['owner', 'ledger_app'] as const) {
-      expect(await insertShift({ status: 'in_progress', ended_at: null }, a.other, role)).toMatchObject({
+      expect(await insertShift({ status: 'in_progress', ended_at: null, end_received_at: null }, a.other, role)).toMatchObject({
         ok: false, code: '23505', constraint: 'shifts_one_open_key',
       });
       expect(await insertShift({}, a.other, role)).toEqual({ ok: true });
     }
     // Once the open one is ended, a new one may start.
     await h.ownerQuery(`UPDATE operational.shifts SET status = 'ended', ended_at = now(), end_received_at = now() WHERE shift_id = $1`, [a.ids.inProgress]);
-    expect(await insertShift({ status: 'in_progress', ended_at: null }, a.other)).toEqual({ ok: true });
+    expect(await insertShift({ status: 'in_progress', ended_at: null, end_received_at: null }, a.other)).toEqual({ ok: true });
   });
 });
 
@@ -480,7 +483,7 @@ describe('G3-163 the shift triggers and the held records', () => {
   const matching = async (): Promise<Values> => {
     const found = await h.ownerQuery<Values>(
       `SELECT company_id, shift_id, assignment_id, job_id, worker_id, 'ended' AS status, started_at::text, ended_at::text, break_minutes, notes,
-              offline_queued, recorded_by, received_at::text AS end_received_at FROM operational.held_shifts WHERE shift_id = $1`,
+              device_id, offline_queued, recorded_by, received_at::text AS end_received_at FROM operational.held_shifts WHERE shift_id = $1`,
       [held()],
     );
     return found.rows[0]!;
@@ -519,6 +522,10 @@ describe('G3-163 the shift triggers and the held records', () => {
     ['break', () => ({ break_minutes: 1 })],
     ['notes', () => ({ notes: 'gate other' })],
     ['recorder', () => ({ recorded_by: a.w.ceo.userId })],
+    ['device', () => ({ device_id: 'gate other device' })],
+    ['offline mark', () => ({ offline_queued: true })],
+    ['closer', () => ({ pm_closed: true, pm_closed_by: a.w.ceo.userId, pm_close_reason: 'gate' })],
+    ['receipt time', () => ({ end_received_at: '2026-03-02T10:00:00.000Z' })],
   ])('G3-163: a shift under a held record\'s id with another %s is refused', async (_what, change) => {
     const values = { ...(await matching()), ...change() };
     expect(denied(await asOwner(h, ...statement('shifts', values)))).toEqual(REFUSED);
@@ -559,6 +566,65 @@ describe('G3-163 the shift triggers and the held records', () => {
       h.ownerTransaction(async (client) => run(client, [statement('shifts', await matching()), [decide(status), []]]));
     expect(await insertThen('accepted')).toEqual({ ok: true });
     expect(denied(await insertThen('declined'))).toEqual(REFUSED);
+  });
+
+  /** The statements in one transaction that commits, as the application role; what refused them, if anything. */
+  const committed = (all: Array<[string, unknown[]]>): Promise<Outcome> =>
+    h.pools.app.withClient(async (client) => {
+      await client.query('BEGIN');
+      try {
+        const done = await run(client, all);
+        if (!done.ok) return done;
+        return await run(client, [['COMMIT', []]]);
+      } finally {
+        await client.query('ROLLBACK').catch(() => undefined);
+      }
+    });
+  const valuesOf = async (shiftId: string): Promise<Values> => ({
+    ...(await h.ownerQuery<Values>(
+      `SELECT company_id, shift_id, assignment_id, job_id, worker_id, 'ended' AS status, started_at::text, ended_at::text, break_minutes, notes,
+              device_id, offline_queued, recorded_by, received_at::text AS end_received_at FROM operational.held_shifts WHERE shift_id = $1`,
+      [shiftId],
+    )).rows[0]!,
+  });
+  const decision = (shiftId: string, by: string): [string, unknown[]] => [
+    `UPDATE operational.held_shifts SET status = 'accepted', decided_by = $2, decided_at = now(), decision_reason = 'gate' WHERE shift_id = $1`,
+    [shiftId, by],
+  ];
+
+  it('G3-163: a shift left beside a `held` record is refused at commit; with the record accepted it commits', async () => {
+    const shiftId = await seedHeld(h, a.closed2);
+    const insert = statement('shifts', await valuesOf(shiftId));
+    expect(denied(await committed([insert]))).toEqual(REFUSED);
+    expect((await h.ownerQuery('SELECT 1 FROM operational.shifts WHERE shift_id = $1', [shiftId])).rows).toEqual([]);
+    expect(await committed([insert, decision(shiftId, a.w.ceo.userId)])).toEqual({ ok: true });
+  });
+
+  it('G3-163: nobody accepts their own hours, by direct SQL', async () => {
+    const shiftId = await seedHeld(h, a.closed2);
+    const insert = statement('shifts', await valuesOf(shiftId));
+    expect(await committed([insert, decision(shiftId, a.closed2.workerId)])).toMatchObject(check('held_shifts_decision_check'));
+    expect(await committed([insert, decision(shiftId, a.w.ceo.userId)])).toEqual({ ok: true });
+  });
+
+  it('G3-163: nobody closes or types their own shift, by direct SQL', async () => {
+    const closedBy = (by: string) => ({ pm_closed: true, pm_closed_by: by, pm_close_reason: 'gate' });
+    expect(await insertShift(closedBy(a.open.workerId), a.open, 'ledger_app')).toMatchObject(check('shifts_pm_closed_check'));
+    expect(await insertShift(closedBy(a.w.ceo.userId), a.open, 'ledger_app')).toEqual({ ok: true });
+    const end = (by: string) =>
+      `UPDATE operational.shifts SET status = 'ended', ended_at = now(), end_received_at = now(), pm_closed = true, pm_closed_by = '${by}',
+              pm_close_reason = 'gate' WHERE shift_id = '${a.ids.inProgress}'`;
+    const own = (await h.ownerQuery<{ worker_id: string }>('SELECT worker_id FROM operational.shifts WHERE shift_id = $1', [a.ids.inProgress])).rows[0];
+    if (own !== undefined) {
+      expect(await asRole(h, 'ledger_app', end(own.worker_id))).toMatchObject(check('shifts_pm_closed_check'));
+    }
+  });
+
+  it('G3-163: an open shift is not ended without its receipt time', async () => {
+    const shiftId = await seedShift(h, { ...a.free, endedAt: null });
+    const end = (more: string) => `UPDATE operational.shifts SET status = 'ended', ended_at = now()${more} WHERE shift_id = '${shiftId}'`;
+    expect(await asRole(h, 'ledger_app', end(''))).toMatchObject(check('shifts_ended_check'));
+    expect(await asRole(h, 'ledger_app', end(', end_received_at = now()'))).toEqual({ ok: true });
   });
 
   it('G3-163: one id once in shift_keys', async () => {

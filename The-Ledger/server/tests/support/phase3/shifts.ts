@@ -116,22 +116,30 @@ export async function seedHeld(h: Harness, v: SeedHeld): Promise<string> {
 
 /** Marks a seeded record declined, or accepted with its shift, as the owner. */
 export async function seedDecision(h: Harness, companyId: string, shiftId: string, status: 'accepted' | 'declined', by: string): Promise<void> {
-  if (status === 'accepted') {
-    await h.ownerQuery(
-      `INSERT INTO operational.shifts (company_id, shift_id, assignment_id, job_id, worker_id, status, started_at, ended_at, break_minutes,
+  const decide = `UPDATE operational.held_shifts SET status = $3, decided_by = $4, decided_at = clock_timestamp(), decision_reason = 'Gate decision reason', updated_at = now()
+      WHERE company_id = $1 AND shift_id = $2`;
+  // One committed unit: a shift left beside a `held` record is refused at commit (3.12).
+  await h.pools.owner.withClient(async (client) => {
+    await client.query('BEGIN');
+    try {
+      if (status === 'accepted') {
+        await client.query(
+          `INSERT INTO operational.shifts (company_id, shift_id, assignment_id, job_id, worker_id, status, started_at, ended_at, break_minutes,
          notes, device_id, offline_queued, end_received_at, pm_closed, pm_closed_by, pm_close_reason, recorded_by)
        SELECT company_id, shift_id, assignment_id, job_id, worker_id, 'ended', started_at, ended_at, break_minutes, notes, device_id,
          offline_queued, received_at, recorded_by <> worker_id, CASE WHEN recorded_by <> worker_id THEN recorded_by END,
          entry_reason, recorded_by
          FROM operational.held_shifts WHERE company_id = $1 AND shift_id = $2`,
-      [companyId, shiftId],
-    );
-  }
-  await h.ownerQuery(
-    `UPDATE operational.held_shifts SET status = $3, decided_by = $4, decided_at = clock_timestamp(), decision_reason = 'Gate decision reason', updated_at = now()
-      WHERE company_id = $1 AND shift_id = $2`,
-    [companyId, shiftId, status, by],
-  );
+          [companyId, shiftId],
+        );
+      }
+      await client.query(decide, [companyId, shiftId, status, by]);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    }
+  });
 }
 
 /** A base or special rate set at a past moment (only the owner can write `set_at`). */
@@ -157,10 +165,12 @@ export interface ShiftEndedCall {
 }
 
 export interface Ender {
-  readonly port: { onShiftEnded(uow: UnitOfWork, input: Record<string, any>): Promise<string> };
+  readonly port: { onShiftEnded(uow: UnitOfWork, input: Record<string, any>): Promise<string | null> };
   readonly calls: ShiftEndedCall[];
   /** Thrown by the next and later calls while set. */
   failure: Error | undefined;
+  /** While set, the port answers `null`, as one with no timesheet does. */
+  nothing: boolean;
   /** Runs after the call is recorded: a latch test holds the unit here. */
   before: ((shiftId: string) => Promise<void>) | undefined;
   /** The timesheet ids answered, in order. */
@@ -174,6 +184,7 @@ export function fakeShiftEnded(): Ender {
   const ender: Ender = {
     calls: [],
     failure: undefined,
+    nothing: false,
     before: undefined,
     made: [],
     port: {
@@ -185,6 +196,7 @@ export function fakeShiftEnded(): Ender {
         ender.calls.push({ input, seen: found.rows[0] as Record<string, unknown> | undefined });
         await ender.before?.(input.shiftId);
         if (ender.failure) throw ender.failure;
+        if (ender.nothing) return null;
         const id = randomUUID();
         ender.made.push(id);
         return id;
