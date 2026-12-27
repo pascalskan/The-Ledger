@@ -99,11 +99,11 @@ export const sessionRepository: SessionRepository<UnitOfWork> = {
     return rows.length === 1;
   },
 
-  async readSession(uow, sessionId) {
+  async readSession(uow, userId, sessionId) {
     const [row] = await uow.tx
       .select({ createdAt: sessions.createdAt, mayReplaceAuthenticator: sessions.mayReplaceAuthenticator })
       .from(sessions)
-      .where(theSession(uow, sessionId));
+      .where(theSession(uow, sessionId, eq(sessions.userId, userId)));
     return row ?? null;
   },
 

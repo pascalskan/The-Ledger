@@ -134,12 +134,12 @@ export interface TwoFactorRepository<Unit> {
   savePendingSecret(unit: Unit, userId: string, secret: SealedValue, fromRecovery: boolean, now: Date): Promise<void>;
   /**
    * The pending secret becomes the confirmed one; `step` is the one it was confirmed with.
-   * `heldUntil` is written as given: null ends a hold, so pass the one to keep.
+   * `holdUntil` only ever extends a hold (§4.13): null and an earlier time leave it.
    */
   confirmSecret(
     unit: Unit,
     userId: string,
-    confirmed: { readonly step: number; readonly heldUntil: Date | null; readonly now: Date },
+    confirmed: { readonly step: number; readonly holdUntil: Date | null; readonly now: Date },
   ): Promise<void>;
   /** False if this step or a later one was already used: a code is accepted once. */
   acceptStep(unit: Unit, userId: string, step: number): Promise<boolean>;
@@ -164,6 +164,8 @@ export interface TwoFactorRepository<Unit> {
   insertChallenge(unit: Unit, challenge: NewChallenge): Promise<void>;
   /** Ended ones included: the caller judges. */
   findChallenge(unit: Unit, tokenHash: Buffer): Promise<ChallengeRecord | null>;
+  /** The challenge as it is now, locked. */
+  lockChallenge(unit: Unit, challengeId: string): Promise<ChallengeRecord | null>;
   /** False if something else ended it first. */
   endChallenge(unit: Unit, challengeId: string, now: Date): Promise<boolean>;
   /** Every unended one that could still be used (§3.4). Answers how many. */
@@ -179,7 +181,8 @@ export interface SessionRepository<Unit> {
   findRefreshToken(unit: Unit, tokenHash: Buffer): Promise<RefreshRecord | null>;
   lockSession(unit: Unit, sessionId: string): Promise<void>;
   rotateRefreshToken(unit: Unit, tokenId: string, now: Date): Promise<boolean>;
-  readSession(unit: Unit, sessionId: string): Promise<SessionRecord | null>;
+  /** The user's own session. */
+  readSession(unit: Unit, userId: string, sessionId: string): Promise<SessionRecord | null>;
   withdrawReplacementRight(unit: Unit, sessionId: string): Promise<void>;
   listLiveSessions(unit: Unit, userId: string, now: Date): Promise<LiveSession[]>;
 
@@ -231,6 +234,8 @@ export interface AttemptRepository<Tx> {
   takeBackSignIn(tx: Tx, addressHash: Buffer, window: string): Promise<void>;
   /** Zero, unblocked, a new window. Always in the order of §5.4. */
   clearCounters(tx: Tx, addressHash: Buffer, purposes: readonly AttemptPurpose[], now: Date): Promise<void>;
+  /** The database's clock, for a unit that has no company. */
+  readNow(tx: Tx): Promise<Date>;
   /** The counter, made if there is none, and locked. */
   lockLinkCounter(tx: Tx, addressHash: Buffer, purpose: LinkCounterPurpose, now: Date): Promise<LinkCounter>;
   saveLinkCounter(tx: Tx, addressHash: Buffer, purpose: LinkCounterPurpose, counter: LinkCounter): Promise<void>;
