@@ -291,7 +291,7 @@ No name, phone, address or status column (OQ3-22). There is no `subcontractor` v
 
 ### 3.5 T3-6 `operational.worker_rates` and T3-7 `operational.assignment_rates`
 
-**The only two tables that hold money.** Both are append-only: no `UPDATE` at all.
+**The only two tables that hold money** (the old addresses of §3.3 hold none). Both are append-only: no `UPDATE` at all.
 
 | Table | Columns |
 |---|---|
@@ -1230,7 +1230,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 |---|---|---|
 | G3-01 | List every column of `operational` against the pinned list | Equal; the money columns are in the two rate tables only; no revenue, cost or margin column |
 | G3-02 | `DELETE`, `TRUNCATE` on every table as app, worker and owner | Refused; triggers stop the owner |
-| G3-03 | `UPDATE` a rate row; `UPDATE` each immutable column | Refused (grant for app, trigger for owner) |
+| G3-03 | `UPDATE` a rate or previous-address row; `UPDATE` each immutable column | Refused (grant for app, trigger for owner) |
 | G3-04 | Any read or write as `ledger_worker` | `42501` |
 | G3-05 | Insert a row in A naming B's client, site, job, assignment, user | Foreign key, by name |
 | G3-06 | Every `company_id` has the key to `tenant.companies` (Phase 1 G1-76, rerun) | Holds |
@@ -1379,7 +1379,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-99 | A CEO who holds a profile and an assignment sets or removes their own override; a PM in the same position | `403 OWN_PAY`; `403 FORBIDDEN`; S |
 | G3-100 | The same actors PM-close their own shift and hand-enter one for themselves, repeats included | `403 OWN_PAY`; S |
 | G3-101 | Change payment terms, site type, an address and a contact | Audit holds previous and new for the first two and `contactId`; no address, old or new |
-| G3-102 | As app, `INSERT` naming each column §3.10 withholds (a job's `status` and closure columns, a site's `status` and archive columns, `removed_*`, `set_at`, `seq`, `assigned_at`, `start_received_at`, `created_at`); compare every grant with §3.10; insert an `ended` shift | `42501` each, except `seq`: a plain explicit value is `428C9` (identity `ALWAYS`), and with `OVERRIDING SYSTEM VALUE` `42501`, as for the platform's `sequence_no` (the implementer confirms both on the database); grants equal; the shift is accepted |
+| G3-102 | As app, `INSERT` naming each column §3.10 withholds (a job's `status` and closure columns, a site's `status` and archive columns, `removed_*`, `set_at`, `seq`, `assigned_at`, `start_received_at`, `replaced_at`, `created_at`); compare every grant with §3.10; insert an `ended` shift | `42501` each, except `seq`: a plain explicit value is `428C9` (identity `ALWAYS`), and with `OVERRIDING SYSTEM VALUE` `42501`, as for the platform's `sequence_no` (the implementer confirms both on the database); grants equal; the shift is accepted |
 | G3-103 | As app and owner, change a set `removed_at` or `removed_by`, to another value and to `NULL`, on all four tables | Trigger refuses |
 | G3-104 | A job of 1,097 days by create, date change and owner insert; one of 1,096 | `400`, `400`, check by name; accepted |
 | G3-105 | A hand entry resent with another end, then another break | `409 SHIFT_KEY_REUSED`; S |
