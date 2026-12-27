@@ -29,6 +29,8 @@ const fullEnv = (extra: Record<string, string> = {}) => ({
   JWT_PRIVATE_KEY: PEM.privateKey,
   JWT_PUBLIC_KEY: PEM.publicKey,
   PORTAL_JWT_SECRET: randomBytes(48).toString("base64"),
+  APP_ORIGIN: "http://localhost:5000",
+  TWO_FACTOR_KEYS: `test:${randomBytes(32).toString("base64")}`,
   ...extra,
 });
 const loadOptions = { appDir: os.tmpdir() };
@@ -73,7 +75,7 @@ describe("startApi", () => {
     expect(exit).toHaveBeenCalledWith(1);
     const fatal = records().filter((r) => r.level === "FATAL");
     expect(fatal).toHaveLength(1);
-    expect(fatal[0]!.variables).toEqual(["LEDGER_APP_DATABASE_URL", "JWT_PRIVATE_KEY", "JWT_PUBLIC_KEY", "PORTAL_JWT_SECRET"]);
+    expect(fatal[0]!.variables).toEqual(["LEDGER_APP_DATABASE_URL", "JWT_PRIVATE_KEY", "JWT_PUBLIC_KEY", "PORTAL_JWT_SECRET", "APP_ORIGIN", "TWO_FACTOR_KEYS"]);
   });
 
   it("scrubs the owner's variables from the environment it was given, after loading", async () => {
@@ -106,6 +108,7 @@ describe("startApi", () => {
       "JWT_PRIVATE_KEY",
       "JWT_PUBLIC_KEY",
       "PORTAL_JWT_SECRET",
+      "TWO_FACTOR_KEYS",
     ]) {
       expect(env[name], name).toBeUndefined();
     }
@@ -186,7 +189,7 @@ describe("startWorker", () => {
     const result = await startWorker({ modules: [], env: { NODE_ENV: "development" }, loadOptions, exit, logger });
     expect(result).toBeUndefined();
     expect(exit).toHaveBeenCalledWith(1);
-    expect(records().find((r) => r.level === "FATAL")!.variables).toEqual(["LEDGER_WORKER_DATABASE_URL"]);
+    expect(records().find((r) => r.level === "FATAL")!.variables).toEqual(["LEDGER_WORKER_DATABASE_URL", "APP_ORIGIN"]);
   });
 
   it("scrubs the owner's variables and installs the registry's runner once", async () => {
@@ -198,7 +201,7 @@ describe("startWorker", () => {
     expect(env.DATABASE_URL).toBeUndefined();
     expect(env.PGPASSWORD).toBeUndefined();
     // review round 2, minor 7: the worker holds neither its own URL (read) nor the API's credentials
-    for (const name of ["LEDGER_APP_DATABASE_URL", "LEDGER_WORKER_DATABASE_URL", "JWT_PRIVATE_KEY", "JWT_PUBLIC_KEY", "PORTAL_JWT_SECRET"]) {
+    for (const name of ["LEDGER_APP_DATABASE_URL", "LEDGER_WORKER_DATABASE_URL", "JWT_PRIVATE_KEY", "JWT_PUBLIC_KEY", "PORTAL_JWT_SECRET", "TWO_FACTOR_KEYS"]) {
       expect(env[name], name).toBeUndefined();
     }
     expect(installRunner).toHaveBeenCalledWith(worker!.registries.runner);

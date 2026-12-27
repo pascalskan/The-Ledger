@@ -215,6 +215,7 @@ describe("one company never reaches another", () => {
       findPlanById: (uow) => repository.findPlanById(uow, planId),
       readConfiguration: (uow) => repository.readConfiguration(uow),
       readStatus: (uow) => repository.readStatus(uow),
+      readStatusAndVersion: (uow) => repository.readStatusAndVersion(uow),
       readTenantInfo: (uow) => repository.readTenantInfo(uow),
       readSummary: (uow) => repository.readSummary(uow),
       lockForConfigurationUpdate: (uow) => repository.lockForConfigurationUpdate(uow),
@@ -263,6 +264,7 @@ describe("plans and reads", () => {
       expect(summary?.company.statusChangedAt).toBeInstanceOf(Date);
       expect((await repository.readConfiguration(uow))?.configuration.updatedAt).toBeInstanceOf(Date);
       expect(await repository.readStatus(uow)).toBe("active");
+      expect(await repository.readStatusAndVersion(uow)).toStrictEqual({ status: "active", lifecycleVersion: 1 });
     });
   });
 
@@ -411,7 +413,7 @@ describe("row locks (§4.2)", () => {
     });
   });
 
-  it.each(["readStatus", "readConfiguration", "readTenantInfo", "readSummary"] as const)("%s takes none", async (method) => {
+  it.each(["readStatus", "readStatusAndVersion", "readConfiguration", "readTenantInfo", "readSummary"] as const)("%s takes none", async (method) => {
     expect(await locksHeldBy((uow) => repository[method](uow))).toEqual({
       company: ALL,
       subscription: ALL,

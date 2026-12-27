@@ -15,7 +15,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
-import { keyEnv } from './keys.ts';
+import { keyEnv, TEST_APP_ORIGIN } from './keys.ts';
 
 export const TEST_URL_VARIABLES = [
   'LEDGER_APP_DATABASE_URL_TEST',
@@ -115,6 +115,7 @@ export function apiEnv(overrides: Record<string, string | undefined> = {}): Reco
     NODE_ENV: 'test',
     LOG_LEVEL: 'debug',
     LEDGER_APP_DATABASE_URL: testUrls().app,
+    APP_ORIGIN: TEST_APP_ORIGIN,
     ...keyEnv(),
     ...overrides,
   };
@@ -152,6 +153,7 @@ export function workerEnv(
     NODE_ENV: 'test',
     LOG_LEVEL: 'debug',
     LEDGER_WORKER_DATABASE_URL: testUrls().worker,
+    APP_ORIGIN: TEST_APP_ORIGIN,
     ...Object.fromEntries(Object.entries(settings).map(([k, v]) => [k, String(v)])),
     ...overrides,
   };

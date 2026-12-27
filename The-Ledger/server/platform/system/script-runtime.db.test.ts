@@ -239,3 +239,31 @@ describe("unit timeouts", () => {
     await expect(runtime.runInTransactionAs("tenant", context(), settingsOf)).resolves.toMatchObject({ lock: "5s" });
   });
 });
+
+describe("a view of a unit for another module (PA2-08)", () => {
+  const otherType = { type: "identity_probe", jobRequired: false };
+  const identity: ModuleRegistration = { name: "identity", auditEntryTypes: [otherType] };
+
+  it("writes that module's entry types in the same transaction; without it they are refused", async () => {
+    const runtime = await open([probeModule(), identity]);
+    const mine = entry("tenant_provisioned");
+    const theirs = entry("identity_probe");
+    await runtime.runInTransactionAs("tenant", context(), async (uow) => {
+      await uow.audit.append(mine);
+      await runtime.adopt(uow, "identity").audit.append(theirs);
+    });
+    expect(await entriesFor(mine.sourceObjectId)).toHaveLength(1);
+    expect(await entriesFor(theirs.sourceObjectId)).toHaveLength(1);
+    await expect(
+      runtime.runInTransactionAs("tenant", context(), (uow) => uow.audit.append(entry("identity_probe"))),
+    ).rejects.toMatchObject({ name: "AuditEntryTypeError" });
+  });
+
+  it("refuses a module it was not opened with, and a unit the platform did not create", async () => {
+    const runtime = await open([probeModule()]);
+    await expect(
+      runtime.runInTransactionAs("tenant", context(), async (uow) => runtime.adopt(uow, "identity")),
+    ).rejects.toBeInstanceOf(RegistryError);
+    expect(() => runtime.adopt({} as UnitOfWork, "tenant")).toThrow("not created by the platform");
+  });
+});

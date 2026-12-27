@@ -9,10 +9,11 @@
  * depend on the implementation it is testing.
  *
  * Claim sets follow §4.3 exactly:
- *   platform: iss 'the-ledger', aud 'ledger-platform', sub, company_id, role, email, iat, exp (15 min), ES256
+ *   platform: iss 'the-ledger', aud 'ledger-platform', sub, company_id, role, email, sid, iat, exp (15 min), ES256
  *   portal:   iss 'the-ledger', aud 'ledger-portal',   sub, company_id, client_id, role 'client', iat, exp, HS256
  */
-import { createHmac, generateKeyPairSync, randomBytes, sign as cryptoSign } from 'node:crypto';
+import { createHash, createHmac, generateKeyPairSync, randomBytes, sign as cryptoSign } from 'node:crypto';
+import { GATE_SESSION_IDS } from './ids.ts';
 import { forbidInLogs } from './log-capture.ts';
 
 export const TOKEN_ISSUER = 'the-ledger';
@@ -65,9 +66,24 @@ export function gateKeys(): GateKeys {
   return runKeys;
 }
 
+/** `APP_ORIGIN` of every gate environment (Phase 0 §4.11.2). Made up; nothing is served there. */
+export const TEST_APP_ORIGIN = 'https://app.gate.example.invalid';
+
+/**
+ * The two-factor key of the gate (Phase 0 §4.11.8: `<key id>:<key>`, 32 bytes). Made up, and not a secret: derived
+ * from a fixed label, so it is the same in every gate file and a secret sealed by one can be opened by another.
+ */
+export const TEST_TWO_FACTOR_KEY = Object.freeze({
+  id: 'gate1',
+  text: createHash('sha256').update('ledger gate two-factor key: test value only').digest('base64url'),
+});
+export const TEST_TWO_FACTOR_KEYS = `${TEST_TWO_FACTOR_KEY.id}:${TEST_TWO_FACTOR_KEY.text}`;
+
 /** Variables the API loader needs for keys (the database URL comes from test-env.ts). */
 export function keyEnv(keys: GateKeys = gateKeys()): Record<string, string> {
+  forbidInLogs(TEST_TWO_FACTOR_KEY.text);
   return {
+    TWO_FACTOR_KEYS: TEST_TWO_FACTOR_KEYS,
     JWT_PRIVATE_KEY: keys.privateKeyPem,
     JWT_PUBLIC_KEY: keys.publicKeyPem,
     PORTAL_JWT_SECRET: keys.portalSecret,
@@ -171,6 +187,7 @@ export function platformClaims(input: PlatformClaimsInput, o: ClaimOverrides = {
       company_id: input.companyId,
       role: input.role,
       email: input.email,
+      sid: GATE_SESSION_IDS[input.role],
       iat,
       exp: o.exp ?? iat + TOKEN_LIFETIME_SECONDS,
     },

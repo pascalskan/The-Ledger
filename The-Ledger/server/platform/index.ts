@@ -56,7 +56,7 @@ export {
 } from "./errors/app-error";
 
 // --- pagination (PA-01) -----------------------------------------------------
-export { buildPage, decodeCursor, encodeCursor, parsePageQuery } from "./http/pagination";
+export { buildPage, decodeCursor, encodeCursor, MAX_LIMIT, parsePageQuery } from "./http/pagination";
 export type { CursorKey, Page, PageQuery } from "./http/pagination";
 
 // --- events and subscribers (4.5) -------------------------------------------

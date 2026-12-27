@@ -38,6 +38,8 @@ import {
 
 interface ScriptIo {
   readonly env: Readonly<Record<string, string | undefined>>;
+  /** For the prompts `provision` will ask; not read yet. */
+  readonly stdin?: NodeJS.ReadableStream;
   readonly stdout: { write(text: string): unknown };
   readonly stderr: { write(text: string): unknown };
 }

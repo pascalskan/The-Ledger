@@ -21,7 +21,8 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { probeState, uniqueProbe } from './gate-tables.ts';
 import { bind, definePort } from '../../platform/testing/index.ts';
-import { tenantStatusPort } from '../../platform/index.ts';
+import { ForbiddenError, tenantStatusPort, userAuthorityPort } from '../../platform/index.ts';
+import { GATE_SESSION_IDS } from './ids.ts';
 import type { EventEnvelope, ExecutionContext, ModuleDeps, ModuleRegistration, UnitOfWork } from '../../platform/testing/index.ts';
 
 /** The name of the stand-in module that binds `platform.tenantStatus` when nothing else does. */
@@ -29,7 +30,38 @@ export const TENANT_STATUS_STUB_MODULE = 'gate_tenant_stub';
 
 const tenantStatusStub: ModuleRegistration = Object.freeze({
   name: TENANT_STATUS_STUB_MODULE,
-  providesPorts: [bind(tenantStatusPort, () => ({ getStatus: async () => 'active' as const }))],
+  providesPorts: [
+    bind(tenantStatusPort, () => ({
+      getStatus: async () => 'active' as const,
+      getStatusAndVersion: async () => ({ status: 'active' as const, lifecycleVersion: 1 }),
+    })),
+  ],
+});
+
+/** The name of the stand-in module that binds `platform.userAuthority` when nothing else does. */
+export const USER_AUTHORITY_STUB_MODULE = 'gate_authority_stub';
+
+/**
+ * `platform.userAuthority` (Phase 2 §11.2). It keeps no state and cannot see the token: the role of a session comes
+ * from the fixed `sid` the token factories use. A known session is live, its user `active`, and its lifecycle version
+ * higher than any company's (an integer: `Infinity` would answer `500`). Any other session id is unknown.
+ */
+export const userAuthorityStub: ModuleRegistration = Object.freeze({
+  name: USER_AUTHORITY_STUB_MODULE,
+  providesPorts: [
+    bind(userAuthorityPort, () => ({
+      async check(_uow, _userId, sessionId) {
+        const role = (['ceo', 'pm', 'worker'] as const).find((r) => GATE_SESSION_IDS[r] === sessionId);
+        return role === undefined
+          ? { status: 'active' as const, role: 'worker' as const, session: null }
+          : { status: 'active' as const, role, session: { live: true, tenantLifecycleVersion: Number.MAX_SAFE_INTEGER } };
+      },
+      async lockAndConfirm(uow, roles) {
+        const { actor, causation } = uow.context;
+        if (actor.kind !== 'user' || causation !== null || !roles.includes(actor.role)) throw new ForbiddenError();
+      },
+    })),
+  ],
 });
 
 /**
@@ -37,13 +69,18 @@ const tenantStatusStub: ModuleRegistration = Object.freeze({
  * when the platform requires a port or a module that the probe modules do not provide, its stub is added HERE and
  * every call site that builds registries or starts an entry point picks it up.
  *
- * Phase 1: `platform.tenantStatus` is answered `active` for any company. The stub is added only when no module in
- * the list provides a port of that name (two providers, or two tokens of one name, is a RegistryError), so a test
- * that registers the real tenant module, or its own binding, replaces it.
+ * Phase 1: `platform.tenantStatus` is answered `active` for any company. Phase 2: `platform.userAuthority` is
+ * answered by `userAuthorityStub`. Each stub is added on its own, only when no module in the list provides a port of
+ * that name (two providers, or two tokens of one name, is a RegistryError), so a test that registers the real module,
+ * or its own binding, replaces it.
  */
 export function withPlatformStubs(modules: readonly ModuleRegistration[]): ModuleRegistration[] {
-  const provided = modules.some((m) => m.providesPorts?.some((b) => b.token.name === tenantStatusPort.name));
-  return provided ? [...modules] : [...modules, tenantStatusStub];
+  const provides = (port: { readonly name: string }) => modules.some((m) => m.providesPorts?.some((b) => b.token.name === port.name));
+  return [
+    ...modules,
+    ...(provides(tenantStatusPort) ? [] : [tenantStatusStub]),
+    ...(provides(userAuthorityPort) ? [] : [userAuthorityStub]),
+  ];
 }
 
 export const PROBE_MODULES = Object.freeze({ probe: 'gate_probe', alpha: 'gate_alpha', beta: 'gate_beta' });

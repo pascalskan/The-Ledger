@@ -196,6 +196,14 @@ export const tenantRepository: TenantRepository<UnitOfWork> = {
     return row === undefined ? null : storedStatus(row.status);
   },
 
+  async readStatusAndVersion(uow) {
+    const [row] = await uow.tx
+      .select({ status: companies.status, lifecycleVersion: companies.lifecycleVersion })
+      .from(companies)
+      .where(tenantWhere(companies, uow.context));
+    return row === undefined ? null : { status: storedStatus(row.status), lifecycleVersion: row.lifecycleVersion };
+  },
+
   async readTenantInfo(uow) {
     const [row] = await uow.tx
       .select({

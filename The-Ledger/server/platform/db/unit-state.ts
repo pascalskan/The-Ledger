@@ -14,17 +14,21 @@ export interface UnitPoison {
   readonly cause: unknown;
 }
 
-export interface UnitState {
-  readonly context: ExecutionContext;
+/** What the guarded transaction needs, whether or not the unit has a company. */
+export interface GuardedState {
   /** The transaction's client, reached only through the closed-checking proxy. */
   readonly client: pg.PoolClient;
-  readonly auditCatalogue: TypeCatalogue;
-  readonly eventCatalogue: TypeCatalogue;
   closed: boolean;
   poison: UnitPoison | undefined;
 }
 
+export interface UnitState extends GuardedState {
+  readonly context: ExecutionContext;
+  readonly auditCatalogue: TypeCatalogue;
+  readonly eventCatalogue: TypeCatalogue;
+}
+
 /** Records the first failure only. */
-export function poisonUnit(state: UnitState, kind: PoisonKind, cause: unknown): void {
+export function poisonUnit(state: GuardedState, kind: PoisonKind, cause: unknown): void {
   state.poison ??= { kind, cause };
 }
