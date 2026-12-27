@@ -27,6 +27,12 @@ afterAll(async () => {
   await h?.close();
 });
 
+/** The tenant module's own entry and event of a script `provision`, which from Phase 2's T3 writes Identity's too. */
+const tenantPair = (state: Awaited<ReturnType<typeof companyState>>) => ({
+  audit: state.audit.find((a) => a.entry_type === 'tenant_provisioned')!,
+  event: state.outbox.find((e) => e.event_type === 'TenantProvisioned')!,
+});
+
 const tenantInfo = (companyId: string) => runner.run<{ isDemo: boolean }>('tenant', h.userContext({ companyId, role: 'ceo' }), (uow) => getTenantContext(uow));
 
 describe('G1-13 provision, the happy path and the script identity', () => {
@@ -54,7 +60,7 @@ describe('G1-13 provision, the happy path and the script identity', () => {
     expect(state.configuration).toMatchObject({ legal_name: name, default_currency: 'GBP', address: null, contact_email: null, contact_phone: null, website: null, updated_by: null });
     expect(state.subscription?.plan_code).toBe('standard');
 
-    const audit = state.audit[0]!;
+    const { audit, event } = tenantPair(state);
     expect(audit).toMatchObject({
       entry_type: 'tenant_provisioned', source_object_type: 'Company', source_object_id: id, actor_role: 'system', actor_id: null,
       causation_event_id: null, causation_actor_id: null, previous_value: null, destination_object_type: null, destination_object_id: null,
@@ -68,7 +74,6 @@ describe('G1-13 provision, the happy path and the script identity', () => {
     expect(admin.reason ?? null).toBeNull();
     expect(String(admin.hostAccount).length).toBeGreaterThan(0);
 
-    const event = state.outbox[0]!;
     expect(event).toMatchObject({ event_type: 'TenantProvisioned', source_module: 'tenant', source_object_type: 'Company', source_object_id: id, actor_id: null, job_id: null, causation_event_id: null });
     expect(event.payload).toEqual({ companyId: id, isDemo: false, planCode: 'standard', lifecycleVersion: 1 });
     expect(audit.occurred_at).toBe(event.created_at);
@@ -126,8 +131,8 @@ describe('G1-16 the demo flag is explicit', () => {
     const id = await provision({ demo });
     const state = await companyState(h, id);
     expect(state.company?.is_demo).toBe(demo);
-    expect(state.outbox[0]!.payload.isDemo).toBe(demo);
-    expect(state.audit[0]!.new_value.isDemo).toBe(demo);
+    expect(tenantPair(state).event.payload.isDemo).toBe(demo);
+    expect(tenantPair(state).audit.new_value.isDemo).toBe(demo);
     const show = await runTenant(['show', '--company', id]);
     expect(show.code).toBe(0);
     expect(Object.keys(resultOf(show)).sort()).toEqual(SHOW_KEYS);

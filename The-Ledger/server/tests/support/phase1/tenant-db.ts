@@ -61,24 +61,20 @@ export interface CompanyState {
   readonly outbox: Row[];
 }
 
-/**
- * Everything held about one company, timestamps as the database prints them (microseconds kept). `audit` and `outbox`
- * leave Identity's rows out (`provision` writes some, from Phase 2's T3); `written` still counts everyone's.
- */
+/** Everything held about one company, timestamps as the database prints them (microseconds kept). */
 export async function companyState(h: Harness, id: string): Promise<CompanyState> {
   // one statement: the equivalence tests read this many hundreds of times
-  const all = (table: string, order: string, tenantOnly: string) =>
-    `coalesce((SELECT jsonb_agg(to_jsonb(t) ORDER BY ${order}) FROM ${table} t WHERE company_id = $1 AND ${tenantOnly}), '[]')`;
+  const all = (table: string, order: string) => `coalesce((SELECT jsonb_agg(to_jsonb(t) ORDER BY ${order}) FROM ${table} t WHERE company_id = $1), '[]')`;
   const one = (table: string) => `(SELECT to_jsonb(t) FROM ${table} t WHERE company_id = $1)`;
   const r = await h.ownerQuery<{ state: { [K in keyof CompanyState]: CompanyState[K] | null } }>(
     `SELECT jsonb_build_object(
        'company', ${one('tenant.companies')},
        'configuration', ${one('tenant.configurations')},
        'subscription', (SELECT to_jsonb(t) || jsonb_build_object('plan_code', p.code) FROM tenant.subscriptions t JOIN tenant.plans p USING (plan_id) WHERE t.company_id = $1),
-       'audit', ${all('audit.audit_entries', 'sequence_no', 'entry_type = ANY($2)')},
-       'outbox', ${all('intelligence.event_outbox', "(payload->>'lifecycleVersion')::int NULLS LAST, created_at", "source_module <> 'identity'")}
+       'audit', ${all('audit.audit_entries', 'sequence_no')},
+       'outbox', ${all('intelligence.event_outbox', "(payload->>'lifecycleVersion')::int NULLS LAST, created_at")}
      ) AS state`,
-    [id, TENANT_AUDIT_TYPES],
+    [id],
   );
   const state = r.rows[0]!.state;
   return { ...state, company: state.company ?? undefined, configuration: state.configuration ?? undefined, subscription: state.subscription ?? undefined } as CompanyState;
