@@ -1,0 +1,206 @@
+/**
+ * Owner-inserted challenges, links and aged tokens (9.1: "past times are inserted, not updated"), the reading of
+ * audit and event rows, and a lock that commits a change on release.
+ */
+import { createCipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
+import { expect } from 'vitest';
+import type { Harness } from '../harness.ts';
+import { TEST_TWO_FACTOR_KEY } from '../keys.ts';
+import { bounded, deferred } from '../latch.ts';
+import { freshCompany } from '../phase1/companies.ts';
+import { forbidInLogs } from '../log-capture.ts';
+import { seedUser, type SeededUser, type SeedUserOptions, type SessionOptions, signInAs, type SignedIn } from '../users.ts';
+import { addressHash, identityState } from './state.ts';
+
+/** A company of its own with one user. */
+export async function newUser(h: Harness, role: SeededUser['role'], options: Partial<SeedUserOptions> = {}): Promise<SeededUser> {
+  const companyId = options.companyId ?? (await freshCompany(h, { users: false }));
+  return seedUser(h, { ...options, companyId, role });
+}
+
+const sha256 = (input: Buffer): Buffer => createHash('sha256').update(input).digest();
+
+/** A `SecretToken` (4.1) and the hash that is stored. */
+export function secretToken(companyId: string): { token: string; hash: Buffer } {
+  const random = randomBytes(32);
+  forbidInLogs(random.toString('base64url'));
+  return { token: `${companyId}.${random.toString('base64url')}`, hash: sha256(random) };
+}
+
+export interface ChallengeOptions {
+  readonly method?: 'app' | 'email';
+  /** Seconds since the password was compared, and so since the challenge was made. Default 0. */
+  readonly ageSeconds?: number;
+  /** Seconds from now to `expires_at`, negative for past. Default 300. */
+  readonly expiresInSeconds?: number;
+  /** For `email`: the code to seal. Default `123456`. */
+  readonly code?: string;
+  readonly keyId?: string;
+}
+
+export interface SeededChallenge {
+  readonly challengeId: string;
+  readonly token: string;
+  readonly code: string;
+}
+
+/**
+ * A live challenge as a right password makes one. `password_set_at` and the authenticator's `confirmed_at` are copied
+ * inside SQL: a JavaScript date drops the microseconds, and the challenge would then be refused for that.
+ */
+export async function seedChallenge(h: Harness, user: SeededUser, options: ChallengeOptions = {}): Promise<SeededChallenge> {
+  const method = options.method ?? (user.role === 'worker' ? 'email' : 'app');
+  const challengeId = randomUUID();
+  const { token, hash } = secretToken(user.companyId);
+  const code = options.code ?? '123456';
+  let box: Buffer | null = null;
+  let nonce: Buffer | null = null;
+  if (method === 'email') {
+    nonce = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', Buffer.from(TEST_TWO_FACTOR_KEY.text, 'base64url'), nonce);
+    cipher.setAAD(Buffer.from(`email-code:${challengeId}:${user.userId}`, 'utf8'));
+    box = Buffer.concat([cipher.update(code, 'utf8'), cipher.final(), cipher.getAuthTag()]);
+  }
+  const made = await h.ownerQuery(
+    `INSERT INTO identity.sign_in_challenges
+       (challenge_id, company_id, user_id, token_hash, method, password_set_at, enrolled_at, password_checked_at, code_box, code_nonce, code_key_id, created_at, expires_at)
+     SELECT $1::uuid, c.company_id, c.user_id, $3::bytea, $4::text, c.password_set_at, CASE WHEN $4::text = 'app' THEN a.confirmed_at END,
+            now() - make_interval(secs => $5), $6::bytea, $7::bytea, $8::text, now() - make_interval(secs => $5), now() + make_interval(secs => $9)
+       FROM identity.credentials c LEFT JOIN identity.authenticators a USING (user_id) WHERE c.user_id = $2::uuid`,
+    [challengeId, user.userId, hash, method, options.ageSeconds ?? 0, box, nonce, method === 'email' ? (options.keyId ?? TEST_TWO_FACTOR_KEY.id) : null, options.expiresInSeconds ?? 300],
+  );
+  expect(made.rowCount).toBe(1);
+  return { challengeId, token, code };
+}
+
+export interface LinkOptions {
+  readonly purpose?: 'invitation' | 'reset' | 'two_factor';
+  readonly ageSeconds?: number;
+  readonly expiresInSeconds?: number;
+  /** The address the link was made for. Default: the user's. */
+  readonly address?: string;
+}
+
+/** A link as the worker stores one: only the hashes. Returns the token. */
+export async function seedLinkToken(h: Harness, user: SeededUser, options: LinkOptions = {}): Promise<string> {
+  const { token, hash } = secretToken(user.companyId);
+  const age = options.ageSeconds ?? 0;
+  await h.ownerQuery(
+    `INSERT INTO identity.password_tokens (company_id, user_id, purpose, token_hash, address_hash, created_at, expires_at)
+     VALUES ($1, $2, $3, $4, $5, now() - make_interval(secs => $6), now() + make_interval(secs => $7))`,
+    [user.companyId, user.userId, options.purpose ?? 'two_factor', hash, addressHash(options.address ?? user.email), age, options.expiresInSeconds ?? 3600],
+  );
+  return token;
+}
+
+/** A session whose first token was rotated `seconds` ago, with its successor. `old` and `refreshToken` are cookie values. */
+export async function rotatedAgo(h: Harness, user: SeededUser, seconds: number, options: SessionOptions = {}): Promise<SignedIn & { old: string }> {
+  const session = await signInAs(h, user, { ...options, ageSeconds: seconds + 1 });
+  const next = secretToken(user.companyId);
+  await h.ownerQuery('UPDATE identity.refresh_tokens SET rotated_at = now() - make_interval(secs => $2) WHERE session_id = $1', [session.sessionId, seconds]);
+  await h.ownerQuery(
+    `INSERT INTO identity.refresh_tokens (company_id, session_id, token_hash, issued_at, expires_at)
+     VALUES ($1, $2, $3, now() - make_interval(secs => $4), now() + interval '7 days')`,
+    [user.companyId, session.sessionId, next.hash, seconds],
+  );
+  return { ...session, old: session.refreshToken, refreshToken: next.token };
+}
+
+export interface SessionRow {
+  session_id: string;
+  revoked: boolean;
+  revoke_reason: string | null;
+  may_replace_authenticator: boolean;
+  tokens: number;
+  unrotated: number;
+}
+
+export async function sessionsOf(h: Harness, userId: string): Promise<SessionRow[]> {
+  const found = await h.ownerQuery<SessionRow>(
+    `SELECT s.session_id, s.revoked_at IS NOT NULL AS revoked, s.revoke_reason, s.may_replace_authenticator,
+            count(t.token_id)::int AS tokens, count(t.token_id) FILTER (WHERE t.rotated_at IS NULL)::int AS unrotated
+       FROM identity.sessions s LEFT JOIN identity.refresh_tokens t USING (session_id) WHERE s.user_id = $1
+      GROUP BY s.session_id ORDER BY s.created_at, s.session_id`,
+    [userId],
+  );
+  return found.rows;
+}
+
+export const liveSessions = async (h: Harness, userId: string): Promise<string[]> =>
+  (await sessionsOf(h, userId)).filter((s) => !s.revoked).map((s) => s.session_id);
+
+export interface AuditRow {
+  entry_type: string;
+  actor_id: string | null;
+  actor_role: string;
+  source_object_type: string;
+  source_object_id: string;
+  previous_value: unknown;
+  new_value: unknown;
+  metadata: Record<string, unknown>;
+}
+
+export const auditOf = async (h: Harness, companyId: string): Promise<AuditRow[]> =>
+  (await h.ownerQuery<AuditRow>(
+    `SELECT entry_type, actor_id, actor_role, source_object_type, source_object_id, previous_value, new_value, metadata
+       FROM audit.audit_entries WHERE company_id = $1 ORDER BY sequence_no`,
+    [companyId],
+  )).rows;
+
+export interface EventRow {
+  event_type: string;
+  actor_id: string | null;
+  source_object_type: string;
+  source_object_id: string;
+  payload: Record<string, unknown>;
+}
+
+export const eventsOf = async (h: Harness, companyId: string): Promise<EventRow[]> =>
+  (await h.ownerQuery<EventRow>(
+    `SELECT event_type, actor_id, source_object_type, source_object_id, payload FROM intelligence.event_outbox
+      WHERE company_id = $1 ORDER BY created_at, event_type`,
+    [companyId],
+  )).rows;
+
+export const entriesOf = async (h: Harness, companyId: string, type: string): Promise<AuditRow[]> =>
+  (await auditOf(h, companyId)).filter((e) => e.entry_type === type);
+export const eventsOfType = async (h: Harness, companyId: string, type: string): Promise<EventRow[]> =>
+  (await eventsOf(h, companyId)).filter((e) => e.event_type === type);
+
+/**
+ * Locks with `lockSql` on one owner connection. `commit()` then runs the changes on it and commits, so that a request
+ * seen waiting on the lock reads what was changed. `release()` rolls back. The owner pool has one connection left.
+ */
+export async function holdThenCommit(h: Harness, lockSql: string, values: unknown[]) {
+  const held = deferred<void>();
+  const decided = deferred<Array<[string, unknown[]]> | undefined>();
+  const done = h.pools.owner.withClient(async (client) => {
+    await client.query('BEGIN');
+    try {
+      if ((await client.query(lockSql, values)).rowCount === 0) throw new Error('gate: the lock statement matched no row');
+      held.resolve();
+      const changes = await decided.promise;
+      if (changes === undefined) return;
+      for (const [sql, params] of changes) await client.query(sql, params);
+      await client.query('COMMIT');
+    } finally {
+      await client.query('ROLLBACK').catch(() => undefined);
+    }
+  });
+  done.catch((error: unknown) => held.reject(error));
+  await bounded(held.promise, undefined, 'taking the row lock');
+  const end = async (changes?: Array<[string, unknown[]]>): Promise<void> => {
+    if (!decided.settled) decided.resolve(changes);
+    await done;
+  };
+  return { commit: (...changes: Array<[string, unknown[]]>) => end(changes), release: () => end() };
+}
+
+export const LOCK_USER = 'SELECT 1 FROM identity.users WHERE user_id = $1 FOR NO KEY UPDATE';
+
+/** The "S" rule of 9.1: `work` writes nothing in these companies, and no audit, outbox or event row anywhere. */
+export async function writesNothing(h: Harness, companyIds: string[], work: () => Promise<void>): Promise<void> {
+  const before = await identityState(h, ...companyIds);
+  await work();
+  expect(await identityState(h, ...companyIds)).toEqual(before);
+}

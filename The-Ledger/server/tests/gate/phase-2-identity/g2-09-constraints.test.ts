@@ -84,6 +84,7 @@ const CHECKS: Array<[string, string, () => Values, string | RegExp]> = [
   ['sign_in_challenges', 'an email challenge without a code', () => ({ method: 'email', enrolled_at: null }), /^sign_in_challenges_.+_check$/],
   ['user_roles', 'the role client', () => ({ role: 'client' }), 'user_roles_role_check'],
   ['sessions', 'an unknown reason', () => ({ revoked_at: new Date(), revoke_reason: 'other' }), 'sessions_revoke_reason_check'],
+  ['sessions', 'a reason without revoked_at', () => ({ revoke_reason: 'logout' }), /^sessions_.+_check$/],
   ['sessions', 'revoked_at without a reason', () => ({ revoked_at: new Date() }), /^sessions_.+_check$/],
   ['refresh_tokens', 'a hash of 31 bytes', () => ({ token_hash: randomBytes(31) }), 'refresh_tokens_token_hash_check'],
   ['password_tokens', 'an unknown purpose', () => ({ purpose: 'other' }), 'password_tokens_purpose_check'],
