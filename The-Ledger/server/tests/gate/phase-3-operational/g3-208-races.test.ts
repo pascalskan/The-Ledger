@@ -59,9 +59,9 @@ describe('G3-22 the list of routes of part 3.2', () => {
   });
 });
 
-describe('G3-22 the actor changes while a write of part 3.2 is under way', () => {
-  const writes = ROUTES_32.filter((r) => r.method !== 'get').map((r) => [nameOf32(r), r] as const);
+const writes = ROUTES_32.filter((r) => r.method !== 'get').map((r) => [nameOf32(r), r] as const);
 
+describe('G3-22 the actor changes while a write of part 3.2 is under way', () => {
   const held = async (r: Route32) => {
     const { h, g, w } = await rows.fresh();
     const ceoOnly = !r.roles.includes('pm');
