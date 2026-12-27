@@ -92,6 +92,34 @@
       "when": 1798334034733,
       "tag": "0012_tenant_updated_by_fk",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798381454749,
+      "tag": "0013_operational_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798381476205,
+      "tag": "0014_operational_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798381477956,
+      "tag": "0015_operational_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798381479795,
+      "tag": "0016_operational_rules",
+      "breakpoints": true
     }
   ]
 }
