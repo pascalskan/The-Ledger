@@ -355,5 +355,4 @@ describe('the throttle and the queue', () => {
     expect(h.logs.atLevel('ERROR')).toEqual([]);
   });
 
-  it.todo('G2-34 (the PM runs it): real threads in a spawned API, on the laptop and on Replit');
 });
