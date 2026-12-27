@@ -10,6 +10,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Response } from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PROCESS_START_BOUND_MS, PROCESS_TEST_TIMEOUT_MS } from '../../support/latch.ts';
 import { createLogger } from '../../../platform/testing/index.ts';
 import { defaultAppRoot } from '../../support/boundary-scanner.ts';
 import { createHarness, type Harness, type TestWorker } from '../../support/harness.ts';
@@ -335,7 +336,7 @@ describe('secrets', () => {
   }
 
   async function until(child: Child, seen: () => boolean, what: string): Promise<void> {
-    const deadline = Date.now() + 40_000;
+    const deadline = Date.now() + PROCESS_START_BOUND_MS;
     while (!seen()) {
       if (child.process.exitCode !== null || Date.now() > deadline) throw new Error(`gate: the child never ${what}`);
       await new Promise((r) => setTimeout(r, 100));
@@ -384,7 +385,7 @@ describe('secrets', () => {
       expect((await call('/users', { displayName: name, email: 'not an address', role: 'worker' }, `${owner.token}x`)).status).toBe(401);
       const open = async () =>
         (await h.ownerQuery<{ n: number }>(`SELECT count(*)::int AS n FROM intelligence.event_outbox WHERE company_id = $1 AND status <> 'delivered'`, [owner.companyId])).rows[0]!.n;
-      const deadline = Date.now() + 40_000;
+      const deadline = Date.now() + PROCESS_START_BOUND_MS;
       while ((await open()) > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 200));
       expect(await open()).toBe(0); // the worker did its part
     } finally {
@@ -395,5 +396,5 @@ describe('secrets', () => {
     const needles = [email, name, password, FIXTURE_PASSWORD, owner.user.email, owner.token, session.split('.').at(-1)!, TEST_TWO_FACTOR_KEY.text, env.PORTAL_JWT_SECRET!, env.LEDGER_APP_DATABASE_URL!];
     expect(needles.map((value, at) => (output.includes(value) ? at : -1)).filter((at) => at >= 0)).toEqual([]);
     expect(/\$2[aby]\$\d\d\$|BEGIN PRIVATE KEY|ledger_refresh=/.test(output)).toBe(false);
-  }, 120_000);
+  }, PROCESS_TEST_TIMEOUT_MS + PROCESS_START_BOUND_MS);
 });

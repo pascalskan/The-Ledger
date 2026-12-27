@@ -7,9 +7,9 @@ import { randomBytes } from 'node:crypto';
 import { createServer, type AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
-import { PROCESS_TEST_TIMEOUT_MS } from '../../support/latch.ts';
+import { PROCESS_START_BOUND_MS, PROCESS_TEST_TIMEOUT_MS } from '../../support/latch.ts';
 import { createLogCapture } from '../../support/log-capture.ts';
-import { spawnCli } from '../../support/phase1/spawn-cli.ts';
+import { killWhenPrinted, spawnCli, startCli } from '../../support/phase1/spawn-cli.ts';
 import { TEST_TWO_FACTOR_KEYS } from '../../support/keys.ts';
 import { waitForLockWaiters } from '../../support/phase1/race.ts';
 import { expectError, gateApp, sessionOf, start, type Gate } from '../../support/phase2/http.ts';
@@ -412,8 +412,15 @@ describe('replacing and resetting', () => {
         server.close(() => done(String(port)));
       });
     });
-  const boot = (script: string, env: Record<string, string | undefined>, timeoutMs: number) =>
-    spawnCli({ script, env, capture: createLogCapture(), timeoutMs });
+  /** The process stops by itself; the limit only ends one that does not. */
+  const boot = (script: string, env: Record<string, string | undefined>) =>
+    spawnCli({ script, env, capture: createLogCapture(), timeoutMs: PROCESS_START_BOUND_MS });
+  /** The process is killed as soon as it says it is up: `[said it, its own exit code]`. */
+  const comesUp = async (script: string, env: Record<string, string | undefined>, ready: string) => {
+    const running = startCli({ script, env, capture: createLogCapture() });
+    const up = await killWhenPrinted(running, `"message":"${ready}"`);
+    return [up, (await running.done).code];
+  };
 
   const good = () => randomBytes(32).toString('base64url');
   it.each([
@@ -423,7 +430,7 @@ describe('replacing and resetting', () => {
     ['with a repeated id', () => { const keys = [good(), good()]; return [`gate1:${keys[0]},gate1:${keys[1]}`, keys]; }],
   ] as Array<[string, () => [string | undefined, string[]]]>)('G2-172: with TWO_FACTOR_KEYS %s the API does not start, names the variable and prints no key', async (_case, make) => {
     const [value, keys] = make();
-    const r = await boot('server/index.ts', apiEnv({ NODE_ENV: 'development', PORT: await freePort(), TWO_FACTOR_KEYS: value }), 40_000);
+    const r = await boot('server/index.ts', apiEnv({ NODE_ENV: 'development', PORT: await freePort(), TWO_FACTOR_KEYS: value }));
     expect(r.code !== null && r.code !== 0).toBe(true); // it stopped by itself
     const output = r.stdout + r.stderr;
     expect(output).toContain('TWO_FACTOR_KEYS');
@@ -436,11 +443,10 @@ describe('replacing and resetting', () => {
     const env = workerEnv();
     expect(env.TWO_FACTOR_KEYS).toBeUndefined();
     expect((scriptEnv() as Record<string, string | undefined>).TWO_FACTOR_KEYS).toBeUndefined();
-    const api = await boot('server/index.ts', apiEnv({ NODE_ENV: 'development', PORT: await freePort() }), 15_000);
-    expect([api.code, api.stdout.includes('"message":"serving"')]).toEqual([null, true]); // still serving when killed
-    const job = await boot('server/worker.ts', { ...env, NODE_ENV: 'development' }, 15_000);
-    expect(job.code).toBeNull(); // still running when killed
+    // No exit code: it had not stopped by itself when it was killed.
+    expect(await comesUp('server/index.ts', apiEnv({ NODE_ENV: 'development', PORT: await freePort() }), 'serving')).toEqual([true, null]);
+    expect(await comesUp('server/worker.ts', { ...env, NODE_ENV: 'development' }, 'worker started')).toEqual([true, null]);
     const ceo = await newUser(h, 'ceo');
     await ok(identityArgs('list-ceos', { company: ceo.companyId }));
-  }, PROCESS_TEST_TIMEOUT_MS);
+  }, PROCESS_TEST_TIMEOUT_MS + PROCESS_START_BOUND_MS);
 });
