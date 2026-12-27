@@ -27,6 +27,7 @@ Choices the sources did not settle are numbered `OQ3-nn` in §12, with the answe
 | 1.0.3 | The audit link to a rate or cancellation request is `rateRequestId` or `cancellationRequestId` (§8, G3-149, G3-154): `requestId` is the platform's own key |
 | 1.0.4 | Reviews 1 and 2 of part 3.2: own pay is the first refusal of a rate request (§4.13); lists of what the user was shown hold at most 1,000 items (§4.5, G3-65); the decision on a request records the previous status (§8, audit doctrine); the closure port takes loss ids as UUIDs, at most 1,000 (§4.9) |
 | 1.0.5 | Review 3 of part 3.2: those lists hold at most 5,000 items (§4.5), the closure port too |
+| 1.0.6 | PM reading of part 3.3: a decision on late hours records the previous status `held` (§8, audit doctrine) |
 
 ---
 
@@ -1358,7 +1359,7 @@ Every type is registered to `operational` with its `jobRequired` flag. Every ent
 | `job_milestone_changed`, `job_deliverable_changed` | job | yes | status, dates, `removed`; names of changed fields | 3.4 |
 | `rate_requested`, `rate_request_approved`, `rate_request_declined`, `rate_request_withdrawn` | rate request; `jobId` set | yes | — → `kind`, `workerId`, amount, currency, status; a decision has the previous `status` (`pending`) | 3.2 |
 | `job_cancellation_requested`, `job_cancellation_approved`, `job_cancellation_declined`, `job_cancellation_withdrawn` | cancellation request; `jobId` set | yes | status; a decision has the previous `status` (`pending`) | 3.2 |
-| `late_hours_held`, `late_hours_accepted`, `late_hours_declined` | shift; `jobId` set | yes | — → `workerId`, times, `breakMinutes`, status | 3.3 |
+| `late_hours_held`, `late_hours_accepted`, `late_hours_declined` | shift; `jobId` set | yes | held: —; accepted, declined: status `held` → `workerId`, times, `breakMinutes`, status | 3.3 |
 
 
 Metadata that ties an entry to what caused it: `rateRequestId` in `worker_rate_changed` and `job_assignment_rate_changed`, and `cancellationRequestId` in `job_cancelled`, when they come from a request (`requestId` is the platform's key for the HTTP request, which replaces a caller's); `rateId` or `jobRateId` in `rate_request_approved`; `recordedBy` in the three `late_hours_*` entries.
