@@ -162,6 +162,8 @@ export interface ShiftEndedCall {
   readonly input: Record<string, any>;
   /** The row as readable inside the unit when the port was called (4.9: written first). */
   readonly seen: Record<string, unknown> | undefined;
+  /** The status of the held record of that id as the port could read it, if there is one. */
+  readonly held: string | undefined;
 }
 
 export interface Ender {
@@ -193,7 +195,11 @@ export function fakeShiftEnded(): Ender {
           sql`SELECT status, ended_at::text AS ended_at, pm_closed FROM operational.shifts
                WHERE company_id = ${uow.context.companyId} AND shift_id = ${input.shiftId}`,
         );
-        ender.calls.push({ input, seen: found.rows[0] as Record<string, unknown> | undefined });
+        const record = await uow.tx.execute(
+          sql`SELECT status FROM operational.held_shifts WHERE company_id = ${uow.context.companyId} AND shift_id = ${input.shiftId}`,
+        );
+        const held = (record.rows[0] as { status: string } | undefined)?.status;
+        ender.calls.push({ input, held, seen: found.rows[0] as Record<string, unknown> | undefined });
         await ender.before?.(input.shiftId);
         if (ender.failure) throw ender.failure;
         if (ender.nothing) return null;

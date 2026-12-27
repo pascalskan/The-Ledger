@@ -294,7 +294,7 @@ describe('G3-66 each command and what it records', () => {
     }
   });
 
-  it.todo('G3-66 (waits for 3.3, 3.4): shift, late-hours and milestone types');
+  it.todo('G3-66 (waits for 3.4): milestone types');
 });
 
 describe('G3-67 a failed audit or outbox write', () => {
@@ -369,7 +369,6 @@ describe('G3-68 personal data stays in its columns', () => {
     expect(h.logs.leaks(markers)).toEqual([]);
   });
 
-  it.todo('G3-68 (waits for 3.3): entry and decision reasons');
 });
 
 describe("G3-69 another module and Operational's types", () => {
@@ -420,6 +419,6 @@ describe('G3-71 no staff name or address', () => {
 });
 
 describe('G3-67 and G3-69 grow', () => {
-  it.todo('G3-67 (waits for 3.3, 3.4): the commands of those parts');
-  it.todo('G3-69 (waits for 3.3, 3.4): the types and events of those parts');
+  it.todo('G3-67 (waits for 3.4): the commands of that part');
+  it.todo('G3-69 (waits for 3.4): the types and events of that part');
 });
