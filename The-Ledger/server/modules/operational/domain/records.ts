@@ -18,6 +18,8 @@ export interface ClientRecord {
   readonly createdBy: UserId;
   readonly createdAt: Date;
   readonly updatedAt: Date;
+  /** The scope's person is the PM of a site of this client that is not archived (§4.3). */
+  readonly hasCurrentSiteOfActor: boolean;
 }
 
 export interface SiteRecord {
@@ -68,3 +70,18 @@ export interface PmProfileRecord {
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
+
+export interface SiteContextRecord {
+  readonly siteId: SiteId;
+  readonly status: SiteStatus;
+  readonly assignedPmId: UserId | null;
+}
+
+/** An old address: a client's billing address or a site's address. */
+export type PreviousAddressRecord = {
+  readonly addressId: string;
+  readonly replacedBy: UserId;
+  readonly replacedAt: Date;
+  /** `replacedAt` as text to the microsecond, for the cursor (§6.5). */
+  readonly position: string;
+} & ({ readonly billingAddress: string } | { readonly address: AddressFields });
