@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { SENT_LIST_MAX } from "./application/inputs";
 import { createJobClosure } from "./application/job-closure";
+import { shiftRepository } from "./infrastructure/shift-repository";
 import { createOperationalModule, jobClosurePort } from "./index";
 import { jobRepository } from "./infrastructure/job-repository";
 import { rateRepository } from "./infrastructure/rate-repository";
@@ -280,7 +281,7 @@ describe("asking to cancel a job, and the decision", () => {
     await unchanged(c, "Error", approve({ acknowledgedLosses: [loss.submissionId] }));
     review.failing = false;
     const read = await requests().getCancellationRequest(h.as(c.ceo), id);
-    expect(read.current).toEqual({ jobStatus: "active", losses: [loss], pending: review.pending });
+    expect(read.current).toEqual({ jobStatus: "active", shiftsInProgress: 0, losses: [loss], pending: review.pending });
     expect(await requests().getCancellationRequest(h.as(c.pm), id)).not.toHaveProperty("current");
 
     const events = h.events(c.companyId).length;
@@ -345,7 +346,7 @@ describe("cancelling a job directly", () => {
 });
 
 describe("the closure port", () => {
-  const closure = createJobClosure(jobRepository);
+  const closure = createJobClosure(jobRepository, shiftRepository);
   const run = <T>(who: Person, work: (port: typeof closure, uow: Parameters<typeof closure.close>[0]) => Promise<T>) =>
     h.deps().run(h.as(who), (uow) => work(closure, uow));
 

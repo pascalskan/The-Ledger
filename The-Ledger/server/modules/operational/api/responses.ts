@@ -185,9 +185,101 @@ const count = z.number();
 export const cancellationRequestForCeo = cancellationRequest.extend({
   current: z.strictObject({
     jobStatus: text,
+    shiftsInProgress: count,
     losses: z.array(z.strictObject({ submissionId: text, type: text })),
     pending: z.strictObject({ timesheet: count, report: count, expense: count }),
   }),
+});
+
+const whole = z.number();
+const maybeTime = time.nullable();
+
+/** A shift as the CEO and a PM read it: no rate. */
+export const shift = z.strictObject({
+  shiftId: text,
+  jobId: text,
+  assignmentId: text,
+  assignedAt: time,
+  worker: personRef,
+  status: text,
+  startedAt: time,
+  endedAt: maybeTime,
+  breakMinutes: whole,
+  notes: maybe,
+  deviceId: maybe,
+  offlineQueued: z.boolean(),
+  startReceivedAt: time,
+  endReceivedAt: maybeTime,
+  pmClosed: z.boolean(),
+  pmClosedBy: personRef.nullable(),
+  pmCloseReason: maybe,
+  recordedBy: personRef,
+});
+
+export const heldRecord = z.strictObject({
+  shiftId: text,
+  jobId: text,
+  assignmentId: text,
+  worker: personRef,
+  status: text,
+  startedAt: time,
+  endedAt: time,
+  breakMinutes: whole,
+  notes: maybe,
+  deviceId: maybe,
+  offlineQueued: z.boolean(),
+  receivedAt: time,
+  recordedBy: personRef,
+  entryReason: maybe,
+  decidedBy: personRef.nullable(),
+  decidedAt: maybeTime,
+});
+
+/** The CEO's alone. */
+export const heldRecordDetail = heldRecord.extend({
+  decisionReason: maybe,
+  jobStatus: text,
+  completedAt: maybeTime,
+  closedAt: maybeTime,
+  cancelledAt: maybeTime,
+  assignedAt: time,
+  removedAt: maybeTime,
+  startsBeforeAssignment: z.boolean(),
+  endsAfterRemoval: z.boolean(),
+  endsAfterCompletion: z.boolean(),
+  rate: text,
+  rateCurrency: text,
+  rateSource: text,
+  value: text,
+  overlaps: z.array(
+    z.strictObject({
+      shiftId: text,
+      jobId: text,
+      startedAt: time,
+      endedAt: maybeTime,
+      recordedBy: personRef,
+      status: text,
+    }),
+  ),
+  overlapsTruncated: z.boolean(),
+});
+
+/** A hand entry answers the shift, or the held record on a finished job. */
+export const shiftOrHeld = z.union([shift, heldRecord]);
+
+export const workerShift = z.strictObject({
+  shiftId: text,
+  jobId: text,
+  status: text,
+  startedAt: time,
+  endedAt: maybeTime,
+  breakMinutes: whole,
+  notes: maybe,
+  pmClosed: z.boolean(),
+  offlineQueued: z.boolean(),
+  startReceivedAt: time,
+  late: maybe,
+  lateDecisionReason: maybe,
 });
 
 /**

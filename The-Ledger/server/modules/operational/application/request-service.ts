@@ -18,7 +18,7 @@ import { parseJobId } from "../domain/job-ids";
 import type { JobViewRecord } from "../domain/job-records";
 import { Rate } from "../domain/rate";
 import type { RateRepository } from "../domain/rate-repository";
-import { overLimit, REQUEST_LIMITS } from "../domain/record-limit";
+import { overLimit, REQUEST_LIMITS, WEEK_MS } from "../domain/record-limit";
 import type { RequestPosition } from "../domain/request-repositories";
 import {
   checkCancellationRequest,
@@ -66,7 +66,6 @@ import { writeBaseRate } from "./worker-rate-service";
 // by a refusal or written outside the entries of §8.2.
 
 const PM_ONLY = ["pm"] as const;
-const WEEK_MS = 7 * 86_400_000;
 /** What a decision's entry says the request was before it (§8). */
 const PENDING = { status: "pending" } as const;
 
@@ -83,6 +82,7 @@ export type RateRequestRead = RateRequestView & { readonly current?: CurrentRate
 export type CancellationRequestRead = CancellationRequestView & {
   readonly current?: {
     readonly jobStatus: string;
+    readonly shiftsInProgress: number;
     readonly losses: readonly { readonly submissionId: string; readonly type: string }[];
     readonly pending: { readonly timesheet: number; readonly report: number; readonly expense: number };
   };
@@ -590,12 +590,14 @@ export function createRequestUseCases(
         const view = await cancellationView(uow, actor, row);
         if (actor.role !== "ceo") return view;
         const job = await readJob(deps, uow, actor.scope, row.jobId);
+        const open = await deps.shifts.listOpenShifts(uow, actor.scope, { jobIds: [row.jobId], workerIds: [] });
         const losses = await deps.pendingSubmissions.lossesForJob(uow, row.jobId);
         const pending = await deps.pendingSubmissions.countForJob(uow, row.jobId);
         return {
           ...view,
           current: {
             jobStatus: job.status,
+            shiftsInProgress: open.length,
             losses: losses.map(({ submissionId, type }) => ({ submissionId, type })),
             pending: { timesheet: pending.timesheet, report: pending.report, expense: pending.expense },
           },

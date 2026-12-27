@@ -68,21 +68,6 @@ export function heldFlags(facts: {
   };
 }
 
-/** `endedAt` null: an open shift, which counts from its start on. */
-export interface Span {
-  readonly startedAt: Date;
-  readonly endedAt: Date | null;
-}
-
-/**
- * Whether two records of one person share time (§6.3): each starts before the other ends, or both
- * are identical. Records that only touch do not.
- */
-export function spansOverlap(a: Span, b: Span): boolean {
-  if (a.startedAt.getTime() === b.startedAt.getTime() && a.endedAt?.getTime() === b.endedAt?.getTime()) return true;
-  return (b.endedAt === null || a.startedAt < b.endedAt) && (a.endedAt === null || b.startedAt < a.endedAt);
-}
-
 const ZERO = BigInt(0);
 const SECOND_MICROS = BigInt(1_000_000);
 const HOUR_SECONDS = BigInt(3600);

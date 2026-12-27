@@ -11,6 +11,7 @@ import type { AssignmentRepository } from "../domain/assignment-repositories";
 import { parseUserId, type UserId } from "../domain/ids";
 import type { JobRepository } from "../domain/job-repositories";
 import type { CancellationRequestRepository } from "../domain/request-repositories";
+import type { HeldShiftRepository, ShiftRepository } from "../domain/shift-repositories";
 import type {
   ClientRepository,
   PmProfileRepository,
@@ -44,6 +45,8 @@ export interface OperationalDependencies {
   readonly jobs: JobRepository<UnitOfWork>;
   readonly assignments: AssignmentRepository<UnitOfWork>;
   readonly cancellationRequests: CancellationRequestRepository<UnitOfWork>;
+  readonly shifts: ShiftRepository<UnitOfWork>;
+  readonly heldShifts: HeldShiftRepository<UnitOfWork>;
   readonly pendingSubmissions: PendingSubmissions;
 }
 
@@ -66,6 +69,7 @@ export function actorWith(context: ExecutionContext, roles: readonly ActorRole[]
 
 export const MANAGERS = ["ceo", "pm"] as const;
 export const CEO_ONLY = ["ceo"] as const;
+export const WORKERS = ["worker"] as const;
 
 /** One command, one unit, its user confirmed first (§4, §5). */
 export function command<T>(

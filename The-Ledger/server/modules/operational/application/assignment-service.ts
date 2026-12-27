@@ -126,7 +126,7 @@ export function createAssignmentUseCases(deps: OperationalDependencies, views: A
         const crew = await deps.assignments.listCrews(uow, actor.scope, [jobId]);
         const { changed } = planRemoval(actor.role, job.status, {
           alreadyRemoved: assignment.removedAt !== null,
-          shiftInProgress: await shiftInProgress(),
+          shiftInProgress: await shiftInProgress(deps.shifts, uow, actor.scope, jobId, workerId),
           currentAssignments: crew.length,
         });
         if (!changed) return viewOf(uow, actor, jobId, assignmentId);

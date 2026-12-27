@@ -3,25 +3,41 @@ import { getDisplayNames, getUserContext, getUserContexts, listActiveUsers } fro
 import { createAssignmentRateUseCases } from "./application/assignment-rate-service";
 import { createAssignmentUseCases } from "./application/assignment-service";
 import { createAssignmentViews } from "./application/assignment-view";
+import { createHeldHoursUseCases } from "./application/held-hours-service";
+import { createHeldDetail } from "./application/held-hours-view";
 import type { OperationalDependencies } from "./application/context";
 import { createJobClosure } from "./application/job-closure";
-import { noPendingSubmissions, type JobClosure, type PendingSubmissions } from "./application/ports";
+import {
+  noPendingSubmissions,
+  noTimesheets,
+  type JobClosure,
+  type PendingSubmissions,
+  type ShiftEnded,
+} from "./application/ports";
 import { createLimitLog, type LimitLog } from "./application/limit-log";
 import { createOwnProfileUseCases } from "./application/own-profile-service";
 import { createProfileUseCases } from "./application/profile-service";
 import { createArchivedWork } from "./application/reactivation-view";
 import { createRequestUseCases } from "./application/request-service";
+import { createShiftEnd } from "./application/shift-end";
+import type { Intake } from "./application/shift-intake";
+import { createShiftRecordReader } from "./application/shift-record";
+import { createShiftUseCases } from "./application/shift-service";
 import { createWorkerJobUseCases } from "./application/worker-job-service";
 import { createWorkerRateUseCases } from "./application/worker-rate-service";
+import { createWorkerShiftQueries } from "./application/worker-shift-query-service";
+import { createWorkerShiftUseCases } from "./application/worker-shift-service";
 import { createWorkerViews } from "./application/worker-view";
 import type { RateRepository } from "./domain/rate-repository";
 import { assignmentRepository } from "./infrastructure/assignment-repository";
 import { clientRepository } from "./infrastructure/client-repository";
+import { heldShiftRepository } from "./infrastructure/held-shift-repository";
 import { jobRepository } from "./infrastructure/job-repository";
 import { previousAddressRepository } from "./infrastructure/previous-address-repository";
 import { pmProfileRepository, workerProfileRepository } from "./infrastructure/profile-repository";
 import { rateRepository } from "./infrastructure/rate-repository";
 import { cancellationRequestRepository } from "./infrastructure/request-repository";
+import { shiftRepository } from "./infrastructure/shift-repository";
 import { siteContactRepository, siteRepository } from "./infrastructure/site-repository";
 
 // What the use cases are given. The pay rates are not among them: their repository goes only to the
@@ -45,6 +61,8 @@ export function createSharedDependencies(
     jobs: jobRepository,
     assignments: assignmentRepository,
     cancellationRequests: cancellationRequestRepository,
+    shifts: shiftRepository,
+    heldShifts: heldShiftRepository,
     pendingSubmissions,
   } satisfies OperationalDependencies);
 }
@@ -53,16 +71,30 @@ export function createSharedDependencies(
 export const createRequestLimitLog = (deps: ModuleDeps): LimitLog =>
   createLimitLog(deps.logger, "request_limit_reached");
 
+/** One for a process, as for requests (§4.6). */
+export const createShiftLimitLog = (deps: ModuleDeps): LimitLog =>
+  createLimitLog(deps.logger, "shift_limit_reached");
+
+/** What the shift commands are given: a function that ends a shift, never a rate (§4.4). */
+const shiftIntake = (shared: OperationalDependencies, hook: ShiftEnded, limitLog: LimitLog): Intake => ({
+  deps: shared,
+  finish: createShiftEnd(shared, rateRepository, hook),
+  limitLog,
+});
+
 /** Everything the routers call. */
 export function createOperationalUseCases(
   deps: ModuleDeps,
   pendingSubmissions?: PendingSubmissions,
   requestLimitLog: LimitLog = createRequestLimitLog(deps),
+  shiftEnded: ShiftEnded = noTimesheets,
+  shiftLimitLog: LimitLog = createShiftLimitLog(deps),
 ) {
   const shared = createSharedDependencies(deps, pendingSubmissions);
   const rates: RateRepository<UnitOfWork> = rateRepository;
   const views = createWorkerViews(shared, rates);
   const assignmentViews = createAssignmentViews(shared, rates);
+  const intake = shiftIntake(shared, shiftEnded, shiftLimitLog);
   return Object.freeze({
     shared,
     workerRates: createWorkerRateUseCases(shared, rates, views),
@@ -71,13 +103,34 @@ export function createOperationalUseCases(
     assignmentRates: createAssignmentRateUseCases(shared, rates, assignmentViews),
     requests: createRequestUseCases(shared, rates, requestLimitLog),
     ownProfile: createOwnProfileUseCases(shared),
+    shifts: createShiftUseCases(intake),
+    heldHours: createHeldHoursUseCases(shared, createHeldDetail(shared, rates), intake.finish),
   });
 }
 
-/** A worker's routes: built from the shared dependencies alone, which hold no rate (§4.4). */
-export function createWorkerUseCases(deps: ModuleDeps) {
-  return createWorkerJobUseCases(createSharedDependencies(deps));
+/**
+ * A worker's routes. The queries are built from the shared dependencies alone, which hold no rate
+ * (§4.4); the shift commands are also handed what ends a shift.
+ */
+export function createWorkerUseCases(
+  deps: ModuleDeps,
+  shiftEnded: ShiftEnded = noTimesheets,
+  shiftLimitLog: LimitLog = createShiftLimitLog(deps),
+) {
+  const shared = createSharedDependencies(deps);
+  return Object.freeze({
+    jobs: createWorkerJobUseCases(shared),
+    shiftQueries: createWorkerShiftQueries(shared),
+    shifts: createWorkerShiftUseCases(shiftIntake(shared, shiftEnded, shiftLimitLog)),
+  });
 }
+
+/** `getShiftRecord`, which no router reaches. */
+export const createShiftRecordProvider = () =>
+  createShiftRecordReader(
+    { shifts: shiftRepository, heldShifts: heldShiftRepository, assignments: assignmentRepository },
+    rateRepository,
+  );
 
 /** The provider of `identity.archivedWork`, which no router reaches. */
 export function createArchivedWorkProvider() {
@@ -88,6 +141,7 @@ export function createArchivedWorkProvider() {
       sites: siteRepository,
       workers: workerProfileRepository,
       pmProfiles: pmProfileRepository,
+      shifts: shiftRepository,
     },
     rateRepository,
   );
@@ -96,7 +150,7 @@ export function createArchivedWorkProvider() {
 
 /** The provider of `operational.jobClosure`, which no router reaches. */
 export function createJobClosureProvider(): JobClosure {
-  return createJobClosure(jobRepository);
+  return createJobClosure(jobRepository, shiftRepository);
 }
 
 export type OperationalUseCases = ReturnType<typeof createOperationalUseCases>;
