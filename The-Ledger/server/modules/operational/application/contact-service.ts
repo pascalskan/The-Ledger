@@ -56,7 +56,7 @@ export async function addContact(
     createdBy: actor.userId,
   };
   return command(deps, context, MANAGERS, async (uow) => {
-    await deps.sites.lockSite(uow, siteId, "no_key_update");
+    const held = await deps.sites.lockSite(uow, siteId, "no_key_update");
     const find = () => deps.contacts.findContact(uow, actor.scope, contact.contactId);
     /** §4.11: the same creator and site is a repeat. */
     const repeat = (found: SiteContactRecord) => {
@@ -64,7 +64,10 @@ export async function addContact(
       return { contact: contactView(found), created: false };
     };
     const existing = await find();
-    if (existing !== null) return repeat(existing);
+    // An id used for something else is told first (§4.11); then a site that was not there to lock.
+    const answer = existing === null ? null : repeat(existing);
+    if (!held) throw new NotFoundError();
+    if (answer !== null) return answer;
 
     // The site is locked above; this reads it and asks the right.
     const parent = await lockedSite(deps, uow, actor, siteId);

@@ -143,9 +143,11 @@ export type ReplacedAddress =
 
 // Lists by id come in ascending order, after the id given.
 
+// Each lock answers whether it locked a row. A row that was not there to lock may appear to the next
+// read, unlocked: the caller treats it as not there.
 export interface ClientRepository<Unit> {
   insertClient(unit: Unit, client: NewClient): Promise<boolean>;
-  lockClient(unit: Unit, clientId: ClientId, lock: RowLock): Promise<void>;
+  lockClient(unit: Unit, clientId: ClientId, lock: RowLock): Promise<boolean>;
   findClient(unit: Unit, scope: Scope, clientId: ClientId): Promise<ClientRecord | null>;
   listClients(
     unit: Unit,
@@ -159,7 +161,7 @@ export interface ClientRepository<Unit> {
 
 export interface SiteRepository<Unit> {
   insertSite(unit: Unit, site: NewSite): Promise<boolean>;
-  lockSite(unit: Unit, siteId: SiteId, lock: RowLock): Promise<void>;
+  lockSite(unit: Unit, siteId: SiteId, lock: RowLock): Promise<boolean>;
   findSite(unit: Unit, scope: Scope, siteId: SiteId): Promise<SiteRecord | null>;
   listSites(unit: Unit, scope: Scope, filter: SiteFilter, after: SiteId | null, limit: number): Promise<SiteRecord[]>;
   /** The PMs named on sites that are not archived, each once. */
@@ -194,7 +196,7 @@ export interface PreviousAddressRepository<Unit> {
 
 export interface WorkerProfileRepository<Unit> {
   insertWorkerProfile(unit: Unit, profile: NewWorkerProfile): Promise<boolean>;
-  lockWorkerProfile(unit: Unit, userId: UserId, lock: RowLock): Promise<void>;
+  lockWorkerProfile(unit: Unit, userId: UserId, lock: RowLock): Promise<boolean>;
   findWorkerProfile(unit: Unit, scope: Scope, userId: UserId): Promise<WorkerProfileRecord | null>;
   listWorkerProfiles(unit: Unit, scope: Scope, after: UserId | null, limit: number): Promise<WorkerProfileRecord[]>;
   /** The profiles among at most one page of users, in no particular order. */
@@ -204,7 +206,7 @@ export interface WorkerProfileRepository<Unit> {
 
 export interface PmProfileRepository<Unit> {
   insertPmProfile(unit: Unit, profile: NewPmProfile): Promise<boolean>;
-  lockPmProfile(unit: Unit, userId: UserId): Promise<void>;
+  lockPmProfile(unit: Unit, userId: UserId): Promise<boolean>;
   findPmProfile(unit: Unit, scope: Scope, userId: UserId): Promise<PmProfileRecord | null>;
   findPmProfiles(unit: Unit, scope: Scope, userIds: readonly UserId[]): Promise<PmProfileRecord[]>;
   updatePmProfile(unit: Unit, scope: Scope, userId: UserId, profileLabel: ProfileLabel | null): Promise<void>;

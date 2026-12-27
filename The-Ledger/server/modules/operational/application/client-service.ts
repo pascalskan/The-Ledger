@@ -90,7 +90,7 @@ export async function createClient(
       sourceObjectType: "Client",
       sourceObjectId: client.clientId,
       clientId: client.clientId,
-      newValue: { status: row.status },
+      newValue: { status: row.status, paymentTermsDays: row.paymentTermsDays },
     });
     await uow.events.record({
       eventType: EVENT_TYPES.clientCreated,
@@ -109,7 +109,7 @@ async function lockedClient(
   actor: Actor,
   clientId: ClientId,
 ): Promise<ClientRecord> {
-  await deps.clients.lockClient(uow, clientId, "no_key_update");
+  if (!(await deps.clients.lockClient(uow, clientId, "no_key_update"))) throw new NotFoundError();
   const client = await deps.clients.findClient(uow, actor.scope, clientId);
   if (client === null) throw new NotFoundError();
   if (!mayChangeClient(actor.scope, client)) throw new ForbiddenError();

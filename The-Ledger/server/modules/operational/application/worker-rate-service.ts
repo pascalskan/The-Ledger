@@ -96,7 +96,7 @@ export function createWorkerRateUseCases(
       const workerId = parseUserId("userId", id);
       const rate = new Rate(fieldsOf(rateBody, input).rate);
       return command(deps, context, CEO_ONLY, async (uow) => {
-        await deps.workers.lockWorkerProfile(uow, workerId, "no_key_update");
+        if (!(await deps.workers.lockWorkerProfile(uow, workerId, "no_key_update"))) throw new NotFoundError();
         const profile = await deps.workers.findWorkerProfile(uow, actor.scope, workerId);
         if (profile === null) throw new NotFoundError();
         // Nobody acts on their own pay (§4.5).

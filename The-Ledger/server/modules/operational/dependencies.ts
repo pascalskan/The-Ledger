@@ -1,6 +1,7 @@
 import { userAuthorityPort, type ModuleDeps, type UnitOfWork } from "../../platform";
 import { getDisplayNames, getUserContext, getUserContexts, listActiveUsers } from "../identity";
 import type { OperationalDependencies } from "./application/context";
+import { createOwnProfileUseCases } from "./application/own-profile-service";
 import { createProfileUseCases } from "./application/profile-service";
 import { createWorkerRateUseCases } from "./application/worker-rate-service";
 import { createWorkerViews } from "./application/worker-view";
@@ -38,6 +39,7 @@ export function createOperationalUseCases(deps: ModuleDeps) {
     shared,
     workerRates: createWorkerRateUseCases(shared, rates, views),
     profiles: createProfileUseCases(shared, views),
+    ownProfile: createOwnProfileUseCases(shared),
   });
 }
 

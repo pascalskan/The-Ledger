@@ -22,6 +22,8 @@ Choices the sources did not settle are numbered `OQ3-nn` in §12, with the answe
 | 0.9.6 | Fit with the built code (`backend` @ 70c2ba1): rate repository layering and G3-14; `getWorkerClassification` (G3-143) and `isJobManager` placed; `worker_id` key names; sessions after a role change or reactivation in the gate rows; `seq` refusal codes; §11 rewritten, parallel work included |
 | 0.9.7 | Independent check of v0.9.6: G3-14, 115, 141, 142; billing fields confirmed as CEO in the unit; how unrouted use cases are wired; C3-21; owner table and notes |
 | 1.0 | D-25 to D-31. Commit 1: see and change are two rules, `403` for a row a PM may not change; clients as D-28; no rate in a PM view, classification read only; previous addresses (T3-13); audit types approved. Commit 2: special rate per job and worker; requests to the CEO (§4.13); late hours held (§4.14); `lateAcceptance` replaces `overrideRemovedBy`; lengths and formats of personal fields; G3-146 to 165. Commit 3: review round 1 of part 3.1; G3-166 to 170. Commit 4: round 2 (placeholder refuses a late acceptance, pricing moment, held detail, request limits, own classification); G3-171 to 177. Commit 5: M2c split out; gate jobs pin their own part; exact order of checks; G3-178 |
+| 1.0.1 | PM, while building: conflict details are `{ clashes }`, since the platform's `details` is an object (§6.4, G3-47) |
+| 1.0.2 | Reviews 1 and 2 of part 3.1's code: a role changed mid-request is refused whatever the command (G3-22); `client_created` records payment terms; a change that changes nothing answers `200` in any state (§6.4) |
 
 ---
 
@@ -1225,14 +1227,14 @@ Platform envelope. `details` carries only what is listed. `401`, a suspended ten
 | `SHIFT_KEY_REUSED` | 409 | §4.6; a hand entry on a used id that does not match, another end or break included |
 | `SHIFT_ALREADY_OPEN` | 409 | A second open shift |
 | `SHIFT_ALREADY_ENDED` | 409 | End or PM close of an ended shift with other values (a PM close: end, break or reason) |
-| `SCHEDULING_CONFLICT` | 409 | A clash not named in `overrideConflicts`. Details: `Clash[]` |
+| `SCHEDULING_CONFLICT` | 409 | A clash not named in `overrideConflicts`. `details`: `{ clashes: Clash[] }`, every present clash |
 | `UNRESOLVED_LOSSES` | 409 | A cancellation that does not name a present loss. `details`: `{ losses: [{ submissionId, type }] }`, every present loss |
 | `INVALID_TRANSITION` | 422 | On a job not `closed` or `cancelled`: a command, date change or shift record its status does not allow (assigning in `pending_closure` included). Editing a removed contact, milestone or deliverable |
 | `JOB_NOT_OPEN` | 422 | Every write that would change something on a `closed` or `cancelled` job, date changes and status commands included (a request for the state already held still answers `200`; a completed record or hand entry is held instead, §4.14) |
 | `NOT_ASSIGNED` | 422 | No assignment qualifies for a shift (§4.6); a special rate from a removed assignment; a rate request for a worker with none current |
 | `NOT_ELIGIBLE` | 422 | A user of the company named cannot be PM or worker (status or role); a profile for the wrong role; an inactive client for a new site or job |
 | `SITE_NOT_ACTIVE` | 422 | A job at an inactive or archived site |
-| `SITE_ARCHIVED` | 422 | A write on an archived site or its contacts |
+| `SITE_ARCHIVED` | 422 | A write on an archived site or its contacts that would change something (one that would not is `200`, §5 step 4; so too for a removed contact) |
 | `SITE_HAS_OPEN_JOBS` | 422 | Archive with a job not closed or cancelled |
 | `SHIFT_IN_PROGRESS` | 422 | Declare pending closure, cancel, remove or close with a shift open |
 | `PENDING_SUBMISSIONS` | 422 | Cancel a `draft`, `scheduled` or `active` job with an item pending |
@@ -1341,7 +1343,7 @@ Every type is registered to `operational` with its `jobRequired` flag. Every ent
 
 | Type | Source object | `jobRequired` | Values | Part |
 |---|---|---|---|---|
-| `client_created` | client | no | — → status | 3.1 |
+| `client_created` | client | no | — → status, payment terms | 3.1 |
 | `client_updated` | client | no | names of changed fields; payment terms previous → new | 3.1 |
 | `client_status_changed` | client | no | status | 3.1 |
 | `worker_rate_changed` | worker profile | no (OQ3-33) | rate, currency | 3.1 |
@@ -1413,7 +1415,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-19 | B's CEO uses every A id, in paths and bodies, user ids included | An id naming a row or a user: `404 NOT_FOUND`, as an unknown id, never `422`. An id only compared with what was shown (`acknowledgedLosses`, `overrideConflicts`, `confirmedOverlaps`, rate row ids): as a made-up one |
 | G3-20 | A PM: creates a site naming another user; creates a site for a client they may not change; creates a job at a site they are not assigned to and have no job at; edits that site; changes a job's PM; archives a site; moves their own site to another PM, and P1's site to themselves; creates a worker profile; edits a worker label; sets a PM label; sets a base rate; sets a special rate on their own job; sets a classification; cancels an `active` job | `403 FORBIDDEN` for each; S. A PM's new site with `assignedPmId` `null` or another's: `403`; omitted or their own: stored as themselves. T: a job at a site where they have a job but are not assigned: `201` |
 | G3-21 | The job's PM changes between P1's request check and write (L) | `403`; S |
-| G3-22 | P1 is demoted or deactivated mid-request (L); every write use case, by the pinned list (G4 compares it with the router) | All refused by `lockAndConfirm`; S |
+| G3-22 | P1 is demoted or deactivated mid-request (L), and a CEO is made a PM during a command both may use; every write use case, by the pinned list (G4 compares it with the router) | All refused by `lockAndConfirm`; S |
 | G3-23 | A worker reads a job they are not on, or were removed from; a `draft`, `closed`, `cancelled` job | `404` |
 | G3-24 | A worker's jobs in `scheduled`, `active`, `pending_closure` | `scheduled` and `active` with access notes and contacts, removed contacts left out; `pending_closure` listed with `accessNotes` `null` and `siteContacts` empty, and both back after a reopen; none for any other job |
 | G3-25 | End another worker's shift; send another worker's `shiftId` with a job the sender was assigned to, and one they never were | `404`; `409 SHIFT_KEY_REUSED`, which shows nothing; `404` |
@@ -1453,7 +1455,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | ID | Attack | Expected |
 |---|---|---|
 | G3-46 | Assign a `pm`, a deactivated user, a user with no profile; B's worker; an unknown id | `NOT_ELIGIBLE` for the first three; `404` for the last two |
-| G3-47 | Overlap by one day, no override | `409` with `{workerId, jobId}` clashes; S. With the pairs named: written once, audit and both events |
+| G3-47 | Overlap by one day, no override | `409` with `details.clashes`, each with `workerId` and `jobId`; S. With the pairs named: written once, audit and both events |
 | G3-48 | Override that leaves a present clash unnamed (the right job under another worker included); then one naming all present and one that has gone | `409` again; then accepted, with no override entry for the gone one |
 | G3-49 | Move dates onto a clash | As G3-47 |
 | G3-50 | Remove the last worker of a `scheduled` job; schedule with none | `LAST_WORKER`; `NO_ASSIGNED_WORKER` |
