@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { identityHarness, PASSWORD, refusal, request } from "../use-case-harness.test";
-import { newToken, sha256 } from "./context";
+import { boxAad, newToken, sha256 } from "./context";
 import { requestPasswordReset, setPasswordByLink } from "./links";
 import { createResetBucket } from "./reset-bucket";
 import { signIn } from "./sign-in";
@@ -320,6 +320,29 @@ describe("setPasswordByLink", () => {
     expect(await refusal(set(lastToken(user.email)))).toBe("TENANT_SUSPENDED");
     expect(await liveTokens(user.userId)).toHaveLength(1);
     expect(await account(user.userId)).toMatchObject({ status: "invited", password_hash: null });
+  });
+});
+
+describe("the challenges open when a password is set (§4.12)", () => {
+  it("are ended, not only left to fail on the new password", async () => {
+    const user = await h.user(await h.company(), "worker");
+    const { token, hash } = newToken(user.companyId);
+    await h.inUnit(user.companyId, async (uow) => {
+      const deps = h.deps();
+      await deps.twoFactor.insertChallenge(uow, {
+        challengeId: randomUUID(),
+        userId: user.userId,
+        tokenHash: randomBytes(32),
+        method: "email",
+        passwordCheckedAt: await deps.users.readNow(uow),
+        code: deps.auth.seal(randomBytes(6), boxAad(user.userId)),
+      });
+      await deps.links.insertLinkToken(uow, { userId: user.userId, purpose: "reset", tokenHash: hash, addressHash: sha256(user.email) });
+    });
+    await set(token.reveal());
+    expect(
+      await h.owner("SELECT ended_at IS NOT NULL AS ended FROM identity.sign_in_challenges WHERE user_id = $1", [user.userId]),
+    ).toEqual([{ ended: true }]);
   });
 });
 

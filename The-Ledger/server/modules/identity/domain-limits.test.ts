@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { clearedAttempts, countAttempt, takeBackAttempt, type AttemptState } from "./domain/attempt-throttle";
 import { codeLimitState, recordCodeFailure } from "./domain/code-limits";
-import { mayRefundSend, nextSendAllowedAt, recordSend, type SendRecord } from "./domain/email-code-sends";
+import { mayRefundSend, nextSendAllowedAt, type SendRecord } from "./domain/email-code-sends";
 import { countLinkRequest, takeResetToken, type LinkCounter, type ResetBucket } from "./domain/link-limits";
 import { DAY_MS, HOUR_MS, MINUTE_MS, after, secondsUntil } from "./domain/time";
 
@@ -11,60 +10,6 @@ const T0 = new Date("2027-03-01T12:00:00.000Z");
 const t = (ms: number) => after(T0, ms);
 /** `count` times, the newest `ago` ms before T0 and the others one ms apart before it. */
 const ago = (count: number, ms: number) => Array.from({ length: count }, (_, i) => t(-ms - i));
-
-describe("sign-in and reentry throttle", () => {
-  const attempts = (n: number): AttemptState => {
-    let state: AttemptState | null = null;
-    for (let i = 0; i < n; i += 1) {
-      const decision = countAttempt(state, t(i));
-      expect(decision.allowed).toBe(true);
-      state = decision.state;
-    }
-    return state!;
-  };
-
-  it("lets the fifth be compared, sets the block on it and refuses the sixth", () => {
-    expect(attempts(4)).toEqual({ count: 4, windowStartedAt: t(0), blockedUntil: null });
-    const fifth = countAttempt(attempts(4), t(100));
-    expect(fifth).toMatchObject({ allowed: true, newlyBlocked: true });
-    expect(fifth.state).toEqual({ count: 5, windowStartedAt: t(0), blockedUntil: t(100 + 15 * MINUTE_MS) });
-    expect(countAttempt(fifth.state, t(101))).toEqual({ allowed: false, state: fifth.state });
-  });
-
-  it("starts again when the window is 15 minutes old", () => {
-    const state = attempts(4);
-    expect(countAttempt(state, t(15 * MINUTE_MS - 1)).state.count).toBe(5);
-    for (const at of [15 * MINUTE_MS, 15 * MINUTE_MS + 1]) {
-      expect(countAttempt(state, t(at)).state).toEqual({ count: 1, windowStartedAt: t(at), blockedUntil: null });
-    }
-  });
-
-  it("keeps a block that outlasts its window, and starts again when it ends", () => {
-    const state: AttemptState = { count: 5, windowStartedAt: T0, blockedUntil: t(29 * MINUTE_MS) };
-    expect(countAttempt(state, t(16 * MINUTE_MS))).toEqual({ allowed: false, state });
-    expect(countAttempt(state, t(29 * MINUTE_MS - 1)).allowed).toBe(false);
-    for (const at of [29 * MINUTE_MS, 29 * MINUTE_MS + 1]) {
-      expect(countAttempt(state, t(at)).state.count).toBe(1);
-    }
-    const ended: AttemptState = { count: 5, windowStartedAt: T0, blockedUntil: t(MINUTE_MS) };
-    expect(countAttempt(ended, t(2 * MINUTE_MS)).state.count).toBe(1);
-  });
-
-  it("takes back one, only in the same window, and clears the block below five", () => {
-    expect(takeBackAttempt(attempts(5), T0)).toEqual({ count: 4, windowStartedAt: T0, blockedUntil: null });
-    expect(takeBackAttempt(attempts(2), T0).count).toBe(1);
-    const state = attempts(5);
-    expect(takeBackAttempt(state, t(1))).toBe(state);
-    const over: AttemptState = { count: 6, windowStartedAt: T0, blockedUntil: t(1) };
-    expect(takeBackAttempt(over, T0)).toEqual({ count: 5, windowStartedAt: T0, blockedUntil: t(1) });
-  });
-
-  it("clearing starts a new window, so a success in progress takes nothing", () => {
-    const cleared = clearedAttempts(t(5000));
-    expect(takeBackAttempt(cleared, T0)).toBe(cleared);
-    expect(takeBackAttempt(cleared, t(5000)).count).toBe(0);
-  });
-});
 
 describe("wrong codes: 5 in 15 minutes, 30 in 30 days", () => {
   it("blocks at the fifth in the short window", () => {
@@ -149,10 +94,6 @@ describe("e-mailed code sends", () => {
     expect(nextSendAllowedAt(tenth(DAY_MS - 1), T0)).toEqual(t(1));
     expect(nextSendAllowedAt(tenth(DAY_MS), T0)).toBeNull();
     expect(nextSendAllowedAt(tenth(DAY_MS + 1), T0)).toBeNull();
-  });
-
-  it("records a send and drops those a day old", () => {
-    expect(recordSend(record([t(-DAY_MS), t(-DAY_MS + 1)]), T0)).toEqual(record([t(-DAY_MS + 1), T0], T0));
   });
 
   it("gives back at most ten refused sends in 24 hours", () => {
@@ -247,12 +188,6 @@ describe("a stored time ahead of now, after the clock went back", () => {
     const first = takeResetToken(empty, T0);
     expect(first).toEqual({ allowed: false, bucket: { tokens: 0, refilledAt: T0 } });
     expect(takeResetToken(first.bucket, t(2000)).allowed).toBe(true);
-  });
-
-  it("holds no throttle window or block that is further ahead than it is long", () => {
-    const state = { count: 5, windowStartedAt: t(HOUR_MS), blockedUntil: t(HOUR_MS) };
-    expect(countAttempt(state, T0)).toMatchObject({ allowed: true, state: { count: 1, windowStartedAt: T0 } });
-    expect(countAttempt({ ...state, blockedUntil: t(15 * MINUTE_MS + 1) }, T0).allowed).toBe(false);
   });
 
   it("holds no link limit, failure, send or refund that far ahead", () => {

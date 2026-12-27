@@ -1,8 +1,7 @@
 import { MAX_LIMIT, type UnitOfWork } from "../../../platform";
 import { InvalidValueError } from "../domain/errors";
 import type { ActiveUser, NamedUser, UserContextRecord } from "../domain/records";
-import type { UserRepository } from "../domain/repositories";
-import { parseRole, type DoctrineRole } from "../domain/user";
+import { isUuid, parseRole, type DoctrineRole } from "../domain/user";
 import { actorOf, type CoreDependencies } from "./context";
 
 // What other modules may ask about users (§4.10), in their own unit and for its company only.
@@ -10,9 +9,8 @@ import { actorOf, type CoreDependencies } from "./context";
 
 type Directory = Pick<CoreDependencies, "users">;
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** An id that is not one is an unknown user: left out, never a failed statement. */
-const ids = (userIds: readonly string[]) => userIds.filter((id) => UUID.test(id));
+const ids = (userIds: readonly string[]) => userIds.filter(isUuid);
 
 export async function getUserContext(
   deps: Directory,
@@ -57,7 +55,7 @@ export async function listActiveUsers(
   if (!Number.isInteger(limit) || limit < 1) {
     throw new InvalidValueError("limit", "format", "The limit must be a whole number of at least 1.");
   }
-  if (afterUserId !== undefined && !UUID.test(afterUserId)) {
+  if (afterUserId !== undefined && !isUuid(afterUserId)) {
     throw new InvalidValueError("afterUserId", "format", "The user is not valid.");
   }
   return deps.users.listActiveUsers(uow, roles.map(parseRole), afterUserId ?? null, Math.min(limit, MAX_LIMIT));

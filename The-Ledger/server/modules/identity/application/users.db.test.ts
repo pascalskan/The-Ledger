@@ -472,7 +472,7 @@ describe("reactivateUser", () => {
     await archive(ceo, worker.userId);
     expect(await refusal(reactivate(ceo, worker.userId, { email: ceo.email }))).toBe("ADDRESS_IN_USE");
     await h.inUnit(companyId, (uow) =>
-      h.deps().attempts.lockLinkCounter(uow.tx, createHash("sha256").update(worker.email).digest(), "invitation", new Date()),
+      h.deps().attempts.lockLinkCounter(uow.tx, createHash("sha256").update(worker.email).digest(), "invitation"),
     );
     await h.owner(
       "UPDATE identity.sign_in_attempts SET failure_count = 1, blocked_until = now() + interval '5 minutes' WHERE address_hash = $1",

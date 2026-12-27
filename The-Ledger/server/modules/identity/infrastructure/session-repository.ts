@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNull, lt, ne, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { SessionRepository } from "../domain/repositories";
 import type { RevocationReason } from "../domain/session";
@@ -13,20 +13,26 @@ const live = (now: Date) => [isNull(sessions.revokedAt), gt(sessions.absoluteExp
 const theSession = (uow: UnitOfWork, sessionId: string, ...conditions: (SQL | undefined)[]) =>
   tenantWhere(sessions, uow.context, eq(sessions.sessionId, sessionId), ...conditions);
 
-/** Revokes the company's sessions that match, locked in `session_id` order (§5.4). */
-async function revokeAll(
-  uow: UnitOfWork,
-  reason: RevocationReason,
-  now: Date,
-  ...conditions: (SQL | undefined)[]
-): Promise<number> {
-  const matching = tenantWhere(sessions, uow.context, ...live(now), ...conditions);
+/** Locks the company's sessions that match, in `session_id` order (§5.4). */
+async function lockInOrder(uow: UnitOfWork, matching: SQL): Promise<void> {
   await uow.tx
     .select({ sessionId: sessions.sessionId })
     .from(sessions)
     .where(matching)
     .orderBy(asc(sessions.sessionId))
     .for("no key update");
+}
+
+/** Revokes the company's live sessions that match, locking them first unless the caller has. */
+async function revokeAll(
+  uow: UnitOfWork,
+  reason: RevocationReason,
+  now: Date,
+  locked: boolean,
+  ...conditions: (SQL | undefined)[]
+): Promise<number> {
+  const matching = tenantWhere(sessions, uow.context, ...live(now), ...conditions);
+  if (!locked) await lockInOrder(uow, matching);
   const rows = await uow.tx
     .update(sessions)
     .set({ revokedAt: at(now), revokeReason: reason })
@@ -134,17 +140,29 @@ export const sessionRepository: SessionRepository<UnitOfWork> = {
     return rows.length === 1;
   },
 
-  revokeUserSessions: (uow, userId, reason, now, exceptSessionId) =>
+  lockSessions: (uow, userId, alsoSessionId, now) =>
+    lockInOrder(
+      uow,
+      tenantWhere(
+        sessions,
+        uow.context,
+        eq(sessions.userId, userId),
+        or(and(...live(now)), eq(sessions.sessionId, alsoSessionId)),
+      ),
+    ),
+
+  revokeUserSessions: (uow, userId, reason, now, { exceptSessionId, locked = false } = {}) =>
     revokeAll(
       uow,
       reason,
       now,
+      locked,
       eq(sessions.userId, userId),
       exceptSessionId === undefined ? undefined : ne(sessions.sessionId, exceptSessionId),
     ),
 
   revokeStaleSessions: (uow, lifecycleVersion, reason, now) =>
-    revokeAll(uow, reason, now, lt(sessions.tenantLifecycleVersion, lifecycleVersion)),
+    revokeAll(uow, reason, now, false, lt(sessions.tenantLifecycleVersion, lifecycleVersion)),
 
   async readAuthority(uow, userId, sessionId) {
     const [row] = await uow.tx

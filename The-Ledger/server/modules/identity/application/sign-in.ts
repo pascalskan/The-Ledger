@@ -3,7 +3,7 @@ import { RefusedError } from "../domain/errors";
 import { EVENT_TYPES } from "../domain/catalogue";
 import { EmailAddress } from "../domain/email-address";
 import { countLinkRequest } from "../domain/link-limits";
-import { Password } from "../domain/password";
+import { NO_PASSWORD, Password } from "../domain/password";
 import { challengeMethodFor, signInNextStep } from "../domain/second-factor";
 import { ATTEMPT_BLOCK_MS } from "../domain/attempt-throttle";
 import type { SecretToken } from "../domain/secret-token";
@@ -17,9 +17,6 @@ import { codeNotSent, makeCodeChallenge, sendCode, type CodeRefused, type CodeTo
 export type SignInAnswer =
   | { readonly next: "code" | "email_code"; readonly challenge: SecretToken }
   | { readonly next: "set_up_by_email" };
-
-/** Compared in place of a password that cannot match, so that it takes as long (§4.5). */
-const NO_PASSWORD = "no password can match";
 
 const refused = () => new RefusedError("INVALID_CREDENTIALS");
 const blocked = () =>
@@ -112,7 +109,7 @@ export async function signIn(
       return { next: "code", challenge: token };
     }
     await takeBack();
-    const counter = await deps.attempts.lockLinkCounter(uow.tx, addressHash, "two_factor", now);
+    const counter = await deps.attempts.lockLinkCounter(uow.tx, addressHash, "two_factor");
     const request = countLinkRequest(counter, now);
     if (!request.allowed) return { next: "set_up_by_email", linkLimited: true };
     await deps.attempts.saveLinkCounter(uow.tx, addressHash, "two_factor", request.counter);

@@ -9,7 +9,6 @@ import {
   type UnitOfWork,
   type UnitOfWorkRunner,
 } from "../../../platform/testing/index";
-import { countAttempt, type AttemptState } from "../domain/attempt-throttle";
 import { DisplayName } from "../domain/display-name";
 import { EmailAddress } from "../domain/email-address";
 import { countLinkRequest } from "../domain/link-limits";
@@ -261,19 +260,20 @@ describe("the counts and time lists", () => {
     )[0];
   const unit = async <T>(work: (uow: UnitOfWork) => Promise<T>) => inUnit(await company(), work);
 
-  it("counts a sign-in as countAttempt does: five pass, the fifth blocks, later ones change nothing", async () => {
+  it("lets five sign-ins be compared, blocks on the fifth and changes nothing after it", async () => {
     const addressHash = hash();
-    let model: AttemptState | null = null;
     for (let attempt = 1; attempt <= 7; attempt += 1) {
       const answer = await unit((uow) => attempts.countSignIn(uow.tx, addressHash));
       const row = await counter(addressHash);
-      const expected = countAttempt(model, new Date());
-      expect(answer.allowed, `attempt ${attempt}`).toBe(expected.allowed);
-      expect(row.failure_count).toBe(expected.state.count);
-      expect(row.blocked_until === null).toBe(expected.state.blockedUntil === null);
-      if (answer.allowed && expected.allowed) expect(answer.newlyBlocked).toBe(expected.newlyBlocked);
-      if (!answer.allowed) expect(answer.blockedUntil).toEqual(row.blocked_until);
-      model = expected.state;
+      expect(answer.allowed, `attempt ${attempt}`).toBe(attempt <= 5);
+      expect(row.failure_count).toBe(Math.min(attempt, 5));
+      expect(row.blocked_until === null).toBe(attempt < 5);
+      if (answer.allowed) expect(answer.newlyBlocked).toBe(attempt === 5);
+      else expect(answer.blockedUntil).toEqual(row.blocked_until);
+      if (attempt === 5) {
+        const minutes = (row.blocked_until!.getTime() - Date.now()) / 60_000;
+        expect(Math.round(minutes)).toBe(15);
+      }
     }
   });
 
@@ -288,6 +288,9 @@ describe("the counts and time lists", () => {
       { count: 3, window: "15 minutes", blocked: null, after: 1 },
       { count: 5, window: "1 minute", blocked: "-1 second", after: 1 },
       { count: 5, window: "1 hour", blocked: "1 minute", after: 5 },
+      // A block holds while it is no further ahead than twice its length.
+      { count: 5, window: "0 seconds", blocked: "29 minutes", after: 5 },
+      { count: 5, window: "0 seconds", blocked: "31 minutes", after: 1 },
       // The clock went back: neither an hour-ahead block nor such a window holds.
       { count: 5, window: "-1 hour", blocked: "1 hour", after: 1 },
       { count: 3, window: "-1 hour", blocked: null, after: 1 },
@@ -317,6 +320,20 @@ describe("the counts and time lists", () => {
     expect((await counter(addressHash)).failure_count).toBe(1);
   });
 
+  it("takes back no lower than zero, and keeps the block of a count still at five", async () => {
+    const window = new Date(Date.now() - 60_000);
+    const blockedUntil = new Date(Date.now() + 60_000);
+    for (const [count, after, blocked] of [
+      [6, 5, blockedUntil],
+      [0, 0, null],
+    ] as const) {
+      const addressHash = hash();
+      await owner("INSERT INTO identity.sign_in_attempts VALUES ($1, 'sign_in', $2, $3, $4)", [addressHash, count, window, blocked]);
+      await unit((uow) => attempts.takeBackSignIn(uow.tx, addressHash, window.toISOString()));
+      expect(await counter(addressHash)).toMatchObject({ failure_count: after, blocked_until: blocked });
+    }
+  });
+
   it("lets exactly five of ten parallel attempts through, for an address and for a user", async () => {
     const companyId = await company();
     const { userId } = await newUser(companyId);
@@ -337,7 +354,7 @@ describe("the counts and time lists", () => {
     const request = () =>
       unit(async (uow) => {
         const now = await users.readNow(uow);
-        const decision = countLinkRequest(await attempts.lockLinkCounter(uow.tx, addressHash, "reset", now), now);
+        const decision = countLinkRequest(await attempts.lockLinkCounter(uow.tx, addressHash, "reset"), now);
         if (decision.allowed) await attempts.saveLinkCounter(uow.tx, addressHash, "reset", decision.counter);
         return decision.allowed;
       });
@@ -422,7 +439,7 @@ describe("two-factor storage", () => {
     const next = sealed();
     await inUnit(companyId, async (uow) => {
       const now = await users.readNow(uow);
-      expect(await twoFactor.readAuthenticator(uow, userId)).toBeNull();
+      expect(await twoFactor.lockAuthenticator(uow, userId)).toBeNull();
       await twoFactor.savePendingSecret(uow, userId, sealed(), false, now);
       await twoFactor.savePendingSecret(uow, userId, first, true, now);
       expect(await twoFactor.lockAuthenticator(uow, userId)).toEqual({
@@ -431,7 +448,7 @@ describe("two-factor storage", () => {
       });
       const heldUntil = later(DAY, now);
       await twoFactor.confirmSecret(uow, userId, { step: 100, holdUntil: heldUntil, now });
-      expect(await twoFactor.readAuthenticator(uow, userId)).toMatchObject({
+      expect(await twoFactor.lockAuthenticator(uow, userId)).toMatchObject({
         secret: first, confirmedAt: now, pending: null, pendingCreatedAt: null, pendingFromRecovery: null,
         changesHeldUntil: heldUntil,
       });
@@ -440,7 +457,7 @@ describe("two-factor storage", () => {
       expect(await twoFactor.acceptStep(uow, userId, 99)).toBe(false);
       await twoFactor.addCodeFailure(uow, userId, later(-31 * DAY, now));
       await twoFactor.addCodeFailure(uow, userId, now);
-      expect((await twoFactor.readAuthenticator(uow, userId))?.failures).toEqual([now]);
+      expect((await twoFactor.lockAuthenticator(uow, userId))?.failures).toEqual([now]);
       await twoFactor.resealSecret(uow, userId, { ...next, keyId: "k2" }, now);
       await twoFactor.savePendingSecret(uow, userId, sealed(), false, now);
       expect(await twoFactor.listKeyUses(uow)).toEqual([
@@ -448,7 +465,7 @@ describe("two-factor storage", () => {
         { userId, keyId: "k1" },
       ]);
       await twoFactor.clearAuthenticator(uow, userId, now);
-      expect(await twoFactor.readAuthenticator(uow, userId)).toEqual({
+      expect(await twoFactor.lockAuthenticator(uow, userId)).toEqual({
         secret: null, confirmedAt: null, pending: null, pendingCreatedAt: null, pendingFromRecovery: null,
         changesHeldUntil: heldUntil, failures: [],
       });
@@ -464,7 +481,7 @@ describe("two-factor storage", () => {
       const confirm = async (holdUntil: Date | null, step: number) => {
         await twoFactor.savePendingSecret(uow, userId, sealed(), false, now);
         await twoFactor.confirmSecret(uow, userId, { step, holdUntil, now });
-        return (await twoFactor.readAuthenticator(uow, userId))?.changesHeldUntil;
+        return (await twoFactor.lockAuthenticator(uow, userId))?.changesHeldUntil;
       };
       expect(await confirm(null, 1)).toBeNull();
       expect(await confirm(later(DAY, now), 2)).toEqual(later(DAY, now));
@@ -596,6 +613,36 @@ describe("sessions and links", () => {
     });
   });
 
+  it("treats a session past its absolute expiry as ended", async () => {
+    const companyId = await company();
+    const { userId } = await newUser(companyId);
+    await inUnit(companyId, async (uow) => {
+      const { sessionId } = await sessions.insertSession(uow, {
+        userId, lifecycleVersion: 1, absoluteExpiresAt: later(1, await users.readNow(uow)), mayReplaceAuthenticator: true,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const now = await users.readNow(uow);
+      expect(await sessions.readAuthority(uow, userId, sessionId)).toMatchObject({ sessionLive: false });
+      expect(await sessions.listLiveSessions(uow, userId, now)).toEqual([]);
+      expect(await sessions.revokeUserSessions(uow, userId, "revoke_all", now)).toBe(0);
+    });
+  });
+
+  it("sets activated_at with the first password and keeps it for a later one", async () => {
+    const companyId = await company();
+    const { userId } = await newUser(companyId, "worker", false);
+    await inUnit(companyId, async (uow) => {
+      const activatedAt = async () => (await users.findUser(uow, userId))?.activatedAt;
+      const first = await users.readNow(uow);
+      await users.activateUser(uow, userId, first);
+      expect(await activatedAt()).toEqual(first);
+      await users.deactivateUser(uow, userId, first);
+      await users.reactivateUser(uow, userId);
+      await users.activateUser(uow, userId, later(DAY, first));
+      expect(await activatedAt()).toEqual(first);
+    });
+  });
+
   it("revokes a user's sessions but the one excepted", async () => {
     const companyId = await company();
     const { userId } = await newUser(companyId);
@@ -604,7 +651,7 @@ describe("sessions and links", () => {
       await newSession(uow, userId);
       await newSession(uow, userId);
       const now = await users.readNow(uow);
-      expect(await sessions.revokeUserSessions(uow, userId, "two_factor_changed", now, kept.sessionId)).toBe(2);
+      expect(await sessions.revokeUserSessions(uow, userId, "two_factor_changed", now, { exceptSessionId: kept.sessionId })).toBe(2);
       expect(await sessions.revokeUserSessions(uow, userId, "revoke_all", now)).toBe(1);
       expect(await sessions.revokeUserSessions(uow, userId, "revoke_all", now)).toBe(0);
     });
@@ -672,6 +719,54 @@ describe("sessions and links", () => {
   });
 });
 
+describe("ending a user's challenges (§3.4)", () => {
+  it("ends those that could still be used and scans no further back than that", async () => {
+    const companyId = await company();
+    const { userId } = await newUser(companyId);
+    const ids = { app: randomUUID(), appExpired: randomUUID(), mail: randomUUID(), mailOld: randomUUID(), ended: randomUUID() };
+    // Minutes ago: when the password was compared, and when the challenge expires.
+    const add = (challengeId: string, method: "app" | "email", checked: number, expired: number) =>
+      owner(
+        `INSERT INTO identity.sign_in_challenges (challenge_id, company_id, user_id, token_hash, method, password_set_at,
+            enrolled_at, password_checked_at, code_box, code_nonce, code_key_id, expires_at)
+          SELECT $1, $2, $3, $4, $5::text, now(), CASE WHEN $5::text = 'app' THEN now() END, now() - make_interval(mins => $6),
+            CASE WHEN $5::text = 'email' THEN $7::bytea END, CASE WHEN $5::text = 'email' THEN $8::bytea END,
+            CASE WHEN $5::text = 'email' THEN 'k1' END, now() - make_interval(mins => $9)`,
+        [challengeId, companyId, userId, hash(), method, checked, sealed().ciphertext, sealed().nonce, expired],
+      );
+    await add(ids.app, "app", 1, -4);
+    await add(ids.appExpired, "app", 10, 5);
+    await add(ids.mail, "email", 29, 19);
+    await add(ids.mailOld, "email", 30, 20);
+    await add(ids.ended, "app", 1, -4);
+    const endedAt = new Date(Date.now() - 30_000);
+    await owner("UPDATE identity.sign_in_challenges SET ended_at = $2 WHERE challenge_id = $1", [ids.ended, endedAt.toISOString()]);
+    const statements = await statementsDuring(() =>
+      inUnit(companyId, async (uow) => twoFactor.endUserChallenges(uow, userId, await users.readNow(uow))),
+    );
+    const rows = await owner<{ challenge_id: string; ended_at: Date }>(
+      "SELECT challenge_id, ended_at FROM identity.sign_in_challenges WHERE user_id = $1 AND ended_at IS NOT NULL",
+      [userId],
+    );
+    expect(rows.map((row) => row.challenge_id).sort()).toEqual([ids.app, ids.mail, ids.ended].sort());
+    // One that had already ended keeps the time it ended.
+    expect(rows.find((row) => row.challenge_id === ids.ended)?.ended_at).toEqual(endedAt);
+
+    const scan = statements.find((s) => s.text.startsWith("select") && s.text.endsWith("for no key update"))!;
+    const plan = await pools.app.withClient(async (client) => {
+      // A table this small would be read whole otherwise.
+      await client.query("SET enable_seqscan = off");
+      try {
+        const { rows } = await client.query(`EXPLAIN (COSTS OFF) ${scan.text}`, scan.values);
+        return (rows as Record<string, string>[]).map((row) => row["QUERY PLAN"]).join("\n");
+      } finally {
+        await client.query("RESET enable_seqscan");
+      }
+    });
+    expect(plan).toMatch(/Index Cond: .*expires_at >/);
+  });
+});
+
 describe("another company", () => {
   it("can neither read nor change this company's rows", async () => {
     const companyId = await company();
@@ -722,7 +817,7 @@ describe("another company", () => {
       await credentials.clearPassword(uow, userId);
       await credentials.clearReentry(uow, userId, now);
       await credentials.clearEmailRecords(uow, userId);
-      expect(await twoFactor.readAuthenticator(uow, userId)).toBeNull();
+      expect(await twoFactor.lockAuthenticator(uow, userId)).toBeNull();
       await twoFactor.clearAuthenticator(uow, userId, now);
       expect(await twoFactor.useRecoveryCode(uow, userId, codeHash, now)).toBe(false);
       await twoFactor.revokeRecoveryCodes(uow, userId, now);

@@ -60,11 +60,6 @@ export function challengeExpiryState(challenge: ChallengeTimes, now: Date): "liv
     : "invalid";
 }
 
-/** What "ending challenges" means: the unended ones that could still be used (§3.4). */
-export function couldStillBeUsed(challenge: ChallengeTimes & { readonly endedAt: Date | null }, now: Date): boolean {
-  return challenge.endedAt === null && challengeExpiryState(challenge, now) !== "invalid";
-}
-
 /** The challenge, and the user and company as read under the lock. */
 export interface ChallengeFacts extends ChallengeTimes {
   readonly endedAt: Date | null;

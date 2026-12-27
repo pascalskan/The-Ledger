@@ -1,7 +1,7 @@
 import { Router, type Request, type RequestHandler } from "express";
 import { clearRefreshCookie, ForbiddenError, type ModuleDeps } from "../../../platform";
 import { changeRole, deactivateUser, getReactivationCheck, reactivateUser } from "../application/account-changes";
-import { userIdOf, type IdentityDependencies } from "../application/context";
+import type { IdentityDependencies } from "../application/context";
 import { fieldsOf, notJson } from "../application/inputs";
 import { resetUserTwoFactor } from "../application/reset-two-factor";
 import { revokeOwnSessions, revokeUserSessions } from "../application/sessions";
@@ -163,7 +163,7 @@ export function createAuthRouter(deps: ModuleDeps, identity: IdentityDependencie
     "/users/:userId/sessions/revoke",
     ceoOnly,
     handle(async (req, res) => {
-      await revokeUserSessions(identity, deps.contextOf(req), userIdOf(req.params.userId));
+      await revokeUserSessions(identity, deps.contextOf(req), req.params.userId);
       res.status(204).end();
     }),
   );

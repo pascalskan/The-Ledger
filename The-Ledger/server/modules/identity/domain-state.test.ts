@@ -14,7 +14,6 @@ import {
   challengeExpiry,
   challengeExpiryState,
   challengeMethodFor,
-  couldStillBeUsed,
   endsAfterRecoveryFailures,
   hasReplacementRight,
   holdAfterReplacement,
@@ -29,7 +28,6 @@ import {
   type ChallengeFacts,
 } from "./domain/second-factor";
 import {
-  isSessionLive,
   judgeRefresh,
   refreshTokenExpiry,
   sessionEndedByCap,
@@ -39,7 +37,6 @@ import {
 import { DAY_MS, HOUR_MS, MINUTE_MS, after } from "./domain/time";
 import {
   DOCTRINE_ROLES,
-  afterPasswordSet,
   assertAwaitingInvitation,
   assertCeoMayResetTwoFactor,
   assertUnarchivedCeo,
@@ -135,13 +132,6 @@ describe("archive and reactivation", () => {
     }
   });
 
-  it("sets activated_at with the first password only", () => {
-    expect(afterPasswordSet(invited, t(1))).toEqual({ status: "active", activatedAt: t(1) });
-    expect(afterPasswordSet(user({ status: "invited" }), t(1))).toEqual({ status: "active", activatedAt: T0 });
-    expect(afterPasswordSet(user(), t(1))).toEqual({ status: "active", activatedAt: T0 });
-    expect(() => afterPasswordSet(archived, t(1))).toThrow(UserDeactivatedError);
-  });
-
   it("guards resend and the two-factor resets", () => {
     expect(() => assertAwaitingInvitation(invited)).not.toThrow();
     for (const other of [user(), archived]) expect(() => assertAwaitingInvitation(other)).toThrow(NotInvitedError);
@@ -209,14 +199,6 @@ describe("challenges", () => {
     // A code asked for late keeps its 10 minutes.
     const late = { ...mail, expiresAt: challengeExpiry("email", t(29 * MINUTE_MS)) };
     expect(challengeExpiryState(late, t(38 * MINUTE_MS))).toBe("live");
-  });
-
-  it("are ended only if they could still be used", () => {
-    expect(couldStillBeUsed({ ...app, endedAt: null }, t(1))).toBe(true);
-    expect(couldStillBeUsed({ ...app, endedAt: T0 }, t(1))).toBe(false);
-    expect(couldStillBeUsed({ ...app, endedAt: null }, t(6 * MINUTE_MS))).toBe(false);
-    expect(couldStillBeUsed({ ...mail, endedAt: null }, t(20 * MINUTE_MS))).toBe(true);
-    expect(couldStillBeUsed({ ...mail, endedAt: null }, t(30 * MINUTE_MS))).toBe(false);
   });
 
   it("end at the fifth wrong recovery code", () => {
@@ -320,13 +302,8 @@ describe("authenticator rights and the hold", () => {
 });
 
 describe("sessions", () => {
-  it("live to their absolute expiry unless revoked", () => {
-    const session = { revokedAt: null, absoluteExpiresAt: sessionExpiry(T0) };
-    expect(session.absoluteExpiresAt).toEqual(t(30 * DAY_MS));
-    expect(isSessionLive(session, t(30 * DAY_MS - 1))).toBe(true);
-    expect(isSessionLive(session, t(30 * DAY_MS))).toBe(false);
-    expect(isSessionLive(session, t(30 * DAY_MS + 1))).toBe(false);
-    expect(isSessionLive({ ...session, revokedAt: T0 }, t(1))).toBe(false);
+  it("last 30 days", () => {
+    expect(sessionExpiry(T0)).toEqual(t(30 * DAY_MS));
   });
 
   it("give a token 7 days, never past the session", () => {

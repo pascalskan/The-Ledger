@@ -22,6 +22,7 @@ import type {
   UserRepository,
 } from "../domain/repositories";
 import { SecretToken } from "../domain/secret-token";
+import { isUuid } from "../domain/user";
 import type { createLimitedLog } from "./limited-log";
 import type { ResetBucketGate } from "./reset-bucket";
 import type { ArchivedEquipmentPort, ArchivedWorkPort } from "./ports";
@@ -78,11 +79,10 @@ export function boxAad(userId: string, challengeId?: string): Buffer {
   return Buffer.from(bound.toLowerCase(), "utf8");
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** A user id as a caller sent it: anything that is not one is an unknown user. */
 export function userIdOf(raw: unknown, message?: string): string {
-  if (typeof raw !== "string" || !UUID.test(raw)) throw new NotFoundError(message);
+  if (typeof raw !== "string" || !isUuid(raw)) throw new NotFoundError(message);
   return raw.toLowerCase();
 }
 

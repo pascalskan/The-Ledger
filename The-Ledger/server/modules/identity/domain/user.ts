@@ -22,6 +22,10 @@ export function parseRole(raw: unknown): DoctrineRole {
   return role;
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The module's one rule for the shape of an id. */
+export const isUuid = (text: string): boolean => UUID.test(text);
+
 export interface UserState {
   readonly status: UserStatus;
   readonly role: DoctrineRole;
@@ -87,15 +91,6 @@ export function canReactivate(user: UserState): boolean {
 export function statusAfterReactivation(user: UserState): UserStatus {
   if (!canReactivate(user)) throw new NotArchivedError();
   return "invited";
-}
-
-/** Setting a password by link. `activatedAt` is kept if the account was used before. */
-export function afterPasswordSet(
-  user: Pick<UserState, "status" | "activatedAt">,
-  now: Date,
-): { readonly status: "active"; readonly activatedAt: Date } {
-  if (user.status === "deactivated") throw new UserDeactivatedError();
-  return { status: "active", activatedAt: user.activatedAt ?? now };
 }
 
 export function assertAwaitingInvitation(user: Pick<UserState, "status">): void {

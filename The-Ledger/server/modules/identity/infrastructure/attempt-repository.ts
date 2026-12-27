@@ -56,10 +56,10 @@ export const attemptRepository: AttemptRepository<DbTransaction> = {
     return new Date((result.rows[0] as { now: string }).now);
   },
 
-  async lockLinkCounter(tx, addressHash, purpose, now) {
+  async lockLinkCounter(tx, addressHash, purpose) {
     await tx.execute(
       sql`INSERT INTO ${signInAttempts} (address_hash, purpose, failure_count, window_started_at)
-          VALUES (${addressHash}, ${purpose}, 0, ${at(now)}) ON CONFLICT (address_hash, purpose) DO NOTHING`,
+          VALUES (${addressHash}, ${purpose}, 0, clock_timestamp()) ON CONFLICT (address_hash, purpose) DO NOTHING`,
     );
     const [row] = await tx
       .select({

@@ -37,8 +37,8 @@ export function attemptValues(count: SQL, windowStartedAt: SQL, blockedUntil: SQ
 }
 
 /**
- * No block, one that has ended, or one more than twice a block ahead (the clock went back). As
- * `countAttempt`: twice, so that a statement that started a moment before the blocking one is refused.
+ * No block, one that has ended, or one more than twice a block ahead (the clock went back). Twice,
+ * so that a statement that started a moment before the blocking one is refused.
  */
 export const notBlocked = (blockedUntil: SQL): SQL =>
   sql`(${blockedUntil} IS NULL OR ${blockedUntil} <= statement_timestamp()

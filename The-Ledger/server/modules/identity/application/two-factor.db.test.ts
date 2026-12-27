@@ -535,6 +535,16 @@ describe("UC2-34 with §4.12", () => {
     expect(entries(pm, "two_factor_reset")).toHaveLength(1);
   });
 
+  it("kills a set-up token when nothing is stored yet, writing nothing else", async () => {
+    const { companyId, ceo } = await team();
+    const newcomer = await h.user(companyId, "pm");
+    const token = await setupToken(newcomer);
+    await reset(ceo, newcomer.userId);
+    expect(await refusal(startSetup(token))).toBe("INVALID_LINK");
+    expect(entries(newcomer, "two_factor_reset")).toEqual([]);
+    expect(changes(newcomer)).toEqual([]);
+  });
+
   it("lets a locked-out worker back in", async () => {
     const { companyId, ceo } = await team();
     const worker = await h.user(companyId, "worker");

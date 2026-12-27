@@ -134,7 +134,6 @@ export interface CredentialRepository<Unit> {
 }
 
 export interface TwoFactorRepository<Unit> {
-  readAuthenticator(unit: Unit, userId: string): Promise<AuthenticatorRecord | null>;
   lockAuthenticator(unit: Unit, userId: string): Promise<AuthenticatorRecord | null>;
   savePendingSecret(unit: Unit, userId: string, secret: SealedValue, fromRecovery: boolean, now: Date): Promise<void>;
   /**
@@ -185,6 +184,8 @@ export interface SessionRepository<Unit> {
   /** No lock: refresh and sign-out lock afterwards and read again. */
   findRefreshToken(unit: Unit, tokenHash: Buffer): Promise<RefreshRecord | null>;
   lockSession(unit: Unit, sessionId: string): Promise<void>;
+  /** The user's live sessions and `alsoSessionId`, live or not, locked in one statement in id order. */
+  lockSessions(unit: Unit, userId: string, alsoSessionId: string, now: Date): Promise<void>;
   rotateRefreshToken(unit: Unit, tokenId: string, now: Date): Promise<boolean>;
   /** The user's own session. */
   readSession(unit: Unit, userId: string, sessionId: string): Promise<SessionRecord | null>;
@@ -193,13 +194,16 @@ export interface SessionRepository<Unit> {
 
   /** False if it was already revoked. */
   revokeSession(unit: Unit, sessionId: string, reason: RevocationReason, now: Date): Promise<boolean>;
-  /** Every live session of the user, but the one excepted. Answers how many. */
+  /**
+   * Every live session of the user, but the one excepted. Answers how many. `locked` says that
+   * `lockSessions` already holds them.
+   */
   revokeUserSessions(
     unit: Unit,
     userId: string,
     reason: RevocationReason,
     now: Date,
-    exceptSessionId?: string,
+    options?: { readonly exceptSessionId?: string; readonly locked?: boolean },
   ): Promise<number>;
   /** The company's live sessions of a lower lifecycle version (UC2-20; ledger_worker). */
   revokeStaleSessions(unit: Unit, lifecycleVersion: number, reason: RevocationReason, now: Date): Promise<number>;
@@ -242,6 +246,6 @@ export interface AttemptRepository<Tx> {
   /** The database's clock, for a unit that has no company. */
   readNow(tx: Tx): Promise<Date>;
   /** The counter, made if there is none, and locked. */
-  lockLinkCounter(tx: Tx, addressHash: Buffer, purpose: LinkCounterPurpose, now: Date): Promise<LinkCounter>;
+  lockLinkCounter(tx: Tx, addressHash: Buffer, purpose: LinkCounterPurpose): Promise<LinkCounter>;
   saveLinkCounter(tx: Tx, addressHash: Buffer, purpose: LinkCounterPurpose, counter: LinkCounter): Promise<void>;
 }
