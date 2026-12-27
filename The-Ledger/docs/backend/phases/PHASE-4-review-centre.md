@@ -1490,7 +1490,7 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | `server/platform/registry/build-registries.test.ts` (about line 126) | The keys of `ModuleDeps` | P: add `fileStorage` |
 | `server/platform/index.test.ts` | The platform's exports, types included | P: the `FileStorage` types |
 | `server/platform/db/migrate.db.test.ts` | Every schema is declared in `drizzle.config.ts` | P declares `review` before M1's first migration |
-| Phase 3 gate harness and G3-95 | Apps built with `operationalModule` or one fake; the production module provides no port | **T0, before M1:** every Phase 3 app passes both fakes; G3-95 asserts only the factory with fakes; any row that expects the placeholder's behaviour passes a fake that behaves so. Green before and after |
+| Phase 3 gate harness and G3-95 | Apps built with `operationalModule` or one fake; the production module provides `identity.archivedWork` and no other port | **T0, before M1:** every Phase 3 app passes both fakes; G3-95 asserts only the factory with fakes; any row that expects the placeholder's behaviour passes a fake that behaves so. Green before and after |
 | Operational module's own registration test | Its required and provided ports | M1, then M4 |
 | `server/modules/tenant/registration.db.test.ts` | The registry's content | Relaxed by Phase 2; confirm |
 | G1-03, `g1-01-10-schema.test.ts` | Migrations after Phase 0 | Narrowed by Phase 2; confirm |

@@ -25,6 +25,7 @@ Only the PM edits this file.
 | phase-2-tenant (T) | 2 Identity | backend-module-engineer | agent/backend-module-engineer/phase-2-tenant | Merged — reviews complete | d900647 |
 | phase-2-harness (H) | 2 Identity | backend-test-engineer | agent/backend-test-engineer/phase-2-harness | Merged — reviews complete | aaa66b7 |
 | phase-2-identity (I) | 2 Identity | backend-module-engineer (second instance) | agent/backend-module-engineer/phase-2-identity | Merged — reviews complete | 61b5029 |
+| phase-3-spec-v0.9.7 | 3 Operational | backend-architect | agent/backend-architect/phase-3-spec | Merged as a draft; waits for the owner's approval | 619bcaa |
 | phase-4-spec-v0.9 | 4 Review Centre | backend-architect | agent/backend-architect/phase-4-spec | Merged as a draft | d3590a9 |
 | phase-3, 4a and 5 specs, D-23 | 3, 4a, 5 | backend-architect | agent/backend-architect/phase-{3,4a,5}-spec | Merged as drafts | 5e6fee6, 9f2213a, 19bb8d0 |
 | phase-1-spec | 1 Tenant | backend-architect (new instance) | agent/backend-architect/phase-1-spec | Merged — approved by owner Oct 25, 2026 | f3a4ef1 |
@@ -98,6 +99,19 @@ Follow-ups: <anything deferred, with owner>
 ---
 
 ## ENTRIES
+
+### phase-3-spec-v0.9.7 — backend-architect — Merged as a draft, December 27, 2026
+
+The review round still owed on Phase 3 (D-18 to D-23), done on the finished Phase 2 code. Documents only: no test, build or SQL was run.
+
+| Step | By | Findings | Result |
+|---|---|---|---|
+| Fit with the built code, on v0.9.4 | Independent Sonnet reviewer | 1 blocker (the rate repository broke import rule 4), 2 major (a gate row placed in a part that cannot run it; `getWorkerClassification` in no commit and no row), 3 minor | Corrected in 40059ba, ca824fa |
+| Doctrine, security, agreement, owner's table, on v0.9.4 | Second independent Sonnet reviewer | 6 major (an archived site kept a client right for good; access notes on finished jobs; no row for overdue jobs out of scope; three owner rows incomplete or untrue), 12 minor | Corrected in 4770adf |
+| The corrections themselves, on v0.9.6 | Third independent Sonnet reviewer | No blocker, 3 major (one row that could not fail, two owner rows), 10 minor | Corrected in c6a95e4 |
+
+PM rulings: a client right needs a site that is not archived; no access notes or contacts on a `pending_closure` job (C3-21); payment terms and billing address change by the CEO only after creation (asked inside OQ3-05); M(n+1) merges only after gate job G(n) is merged and green. The PM read every changed line. In the same step the PM corrected one phrase in Phase 4 about G3-95.
+**Waiting for the owner: approval of the specification and nine answers (§12, last table). No Phase 3 code before that.** For the implementers to confirm on a database: `428C9` for `seq` (G3-102), and the existing `TRUNCATE … CASCADE` tests.
 
 ### phases 3, 4, 4a and 5, D-22 and D-23 — backend-architect — Merged as drafts, December 26, 2026
 
