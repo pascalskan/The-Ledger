@@ -22,6 +22,7 @@ Choices the sources did not settle are numbered `OQ3-nn` in §12, with the answe
 | 0.9.6 | Fit with the built code (`backend` @ 70c2ba1): rate repository layering and G3-14; `getWorkerClassification` (G3-143) and `isJobManager` placed; `worker_id` key names; sessions after a role change or reactivation in the gate rows; `seq` refusal codes; §11 rewritten, parallel work included |
 | 0.9.7 | Independent check of v0.9.6: G3-14, 115, 141, 142; billing fields confirmed as CEO in the unit; how unrouted use cases are wired; C3-21; owner table and notes |
 | 1.0 | D-25 to D-31. Commit 1: see and change are two rules, `403` for a row a PM may not change; clients as D-28; no rate in a PM view, classification read only; previous addresses (T3-13); audit types approved. Commit 2: special rate per job and worker; requests to the CEO (§4.13); late hours held (§4.14); `lateAcceptance` replaces `overrideRemovedBy`; lengths and formats of personal fields; G3-146 to 165. Commit 3: review round 1 of part 3.1; G3-166 to 170. Commit 4: round 2 (placeholder refuses a late acceptance, pricing moment, held detail, request limits, own classification); G3-171 to 177. Commit 5: M2c split out; gate jobs pin their own part; exact order of checks; G3-178 |
+| 1.0.1 | PM, while building: conflict details are `{ clashes }`, since the platform's `details` is an object (§6.4, G3-47) |
 
 ---
 
@@ -1225,7 +1226,7 @@ Platform envelope. `details` carries only what is listed. `401`, a suspended ten
 | `SHIFT_KEY_REUSED` | 409 | §4.6; a hand entry on a used id that does not match, another end or break included |
 | `SHIFT_ALREADY_OPEN` | 409 | A second open shift |
 | `SHIFT_ALREADY_ENDED` | 409 | End or PM close of an ended shift with other values (a PM close: end, break or reason) |
-| `SCHEDULING_CONFLICT` | 409 | A clash not named in `overrideConflicts`. Details: `Clash[]` |
+| `SCHEDULING_CONFLICT` | 409 | A clash not named in `overrideConflicts`. `details`: `{ clashes: Clash[] }`, every present clash |
 | `UNRESOLVED_LOSSES` | 409 | A cancellation that does not name a present loss. `details`: `{ losses: [{ submissionId, type }] }`, every present loss |
 | `INVALID_TRANSITION` | 422 | On a job not `closed` or `cancelled`: a command, date change or shift record its status does not allow (assigning in `pending_closure` included). Editing a removed contact, milestone or deliverable |
 | `JOB_NOT_OPEN` | 422 | Every write that would change something on a `closed` or `cancelled` job, date changes and status commands included (a request for the state already held still answers `200`; a completed record or hand entry is held instead, §4.14) |
@@ -1453,7 +1454,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | ID | Attack | Expected |
 |---|---|---|
 | G3-46 | Assign a `pm`, a deactivated user, a user with no profile; B's worker; an unknown id | `NOT_ELIGIBLE` for the first three; `404` for the last two |
-| G3-47 | Overlap by one day, no override | `409` with `{workerId, jobId}` clashes; S. With the pairs named: written once, audit and both events |
+| G3-47 | Overlap by one day, no override | `409` with `details.clashes`, each with `workerId` and `jobId`; S. With the pairs named: written once, audit and both events |
 | G3-48 | Override that leaves a present clash unnamed (the right job under another worker included); then one naming all present and one that has gone | `409` again; then accepted, with no override entry for the gone one |
 | G3-49 | Move dates onto a clash | As G3-47 |
 | G3-50 | Remove the last worker of a `scheduled` job; schedule with none | `LAST_WORKER`; `NO_ASSIGNED_WORKER` |
