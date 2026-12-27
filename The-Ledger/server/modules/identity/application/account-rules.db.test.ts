@@ -279,7 +279,7 @@ describe("what an archive and a reactivation leave dead (§4.14)", () => {
       });
       await deps.twoFactor.insertRecoveryCodes(uow, user.userId, [createHash("sha256").update(code.reveal()).digest()]);
     });
-    return { link: link.token.reveal(), challenge: challenge.token.reveal(), recoveryCode: code.grouped() };
+    return { link: link.token.reveal(), challenge: challenge.token.reveal(), recoveryCode: code.grouped(), hashes: [link.hash, challenge.hash] };
   }
 
   async function assertDead(user: Person, planted: Awaited<ReturnType<typeof plant>>) {
@@ -297,6 +297,15 @@ describe("what an archive and a reactivation leave dead (§4.14)", () => {
     await h.inUnit(user.companyId, async (uow) => {
       expect(await h.deps().twoFactor.countRecoveryCodes(uow, user.userId)).toBe(0);
     });
+    // The rows themselves: an account that is not active refuses both whether or not they were ended.
+    expect(
+      await h.owner(
+        `SELECT superseded_at IS NOT NULL AS ended FROM identity.password_tokens WHERE token_hash = $1
+         UNION ALL
+         SELECT ended_at IS NOT NULL FROM identity.sign_in_challenges WHERE token_hash = $2`,
+        planted.hashes,
+      ),
+    ).toEqual([{ ended: true }, { ended: true }]);
   }
 
   it("after an archive", async () => {

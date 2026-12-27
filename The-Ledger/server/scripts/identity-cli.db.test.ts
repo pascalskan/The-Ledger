@@ -56,7 +56,7 @@ async function company(status: "active" | "suspended" = "active"): Promise<strin
 /** An account as another route would have left it. */
 async function account(companyId: string, role: "ceo" | "worker", state: "active" | "invited" = "active") {
   const userId = randomUUID();
-  const email = `${state}-${userId.slice(0, 8)}@example.test`;
+  const email = `zqx-${state}-${userId.slice(0, 8)}@example.test`;
   await pools.owner.withClient(async (client) => {
     await client.query("BEGIN");
     await client.query(
@@ -262,6 +262,20 @@ describe("a refusal", () => {
       [command("list-ceos", randomUUID()), undefined, "NOT_FOUND", "The company was not found."],
       [command("two-factor-keys", randomUUID()), undefined, "NOT_FOUND", "The company was not found."],
     ];
+    const terminated = await company();
+    await owner(
+      `UPDATE tenant.companies SET status = 'terminated', status_changed_at = now(), terminated_at = now(),
+         lifecycle_version = lifecycle_version + 1 WHERE company_id = $1`,
+      [terminated],
+    );
+    const left = await account(companyId, "ceo");
+    await cli(command("deactivate-user", companyId, "--user", left.userId, ...reason));
+    const archived = "This account is archived. Nothing was changed.";
+    cases.push(
+      [command("create-first-ceo", terminated), ceoLines(address()), "TENANT_TERMINATED", "This account has been closed."],
+      [command("reset-two-factor", companyId, "--user", left.userId, ...reason), undefined, "USER_DEACTIVATED", archived],
+      [command("create-recovery-ceo", companyId, ...reason, "--replace", left.userId), ceoLines(address()), "USER_DEACTIVATED", archived],
+    );
     for (const [argv, input, code, message] of cases) {
       const answer = await cli(argv, input);
       expect([argv[0], code, answer.code, answer.lines.at(-1), answer.out]).toEqual([
@@ -274,6 +288,26 @@ describe("a refusal", () => {
     }
   });
 
+  it("is exit 5 and writes nothing while another holds the row", async () => {
+    const companyId = await company();
+    const ceo = await account(companyId, "ceo");
+    await pools.owner.withClient(async (client) => {
+      await client.query("BEGIN");
+      try {
+        await client.query("SELECT 1 FROM identity.users WHERE user_id = $1 FOR UPDATE", [ceo.userId]);
+        const answer = await cli(command("clear-block", companyId, "--user", ceo.userId));
+        expect([answer.code, answer.out, answer.lines.at(-1)]).toEqual([
+          5,
+          undefined,
+          { outcome: "failed", code: "SERVICE_BUSY", message: "The service is busy. Please try again." },
+        ]);
+      } finally {
+        await client.query("ROLLBACK");
+      }
+    });
+    expect(await audit(companyId)).toEqual([]);
+  }, 30_000);
+
   it("stops at a resend over the limit", async () => {
     const companyId = await company();
     const invited = await account(companyId, "ceo", "invited");
@@ -284,6 +318,38 @@ describe("a refusal", () => {
       3,
       refusal("INVITATION_LIMIT", "Too many links have been requested for this address. Nothing was sent. Try again later."),
     ]);
+  });
+});
+
+describe("at a terminal", () => {
+  const who = (name: string) => [`${name} CEO's name:`, `${name} CEO's e-mail address:`, "Type the e-mail address again:"];
+  const id = "3f1f0c52-0000-4000-8000-000000000001";
+
+  it.each([
+    ["create-first-ceo", [], who("First")],
+    ["create-recovery-ceo", reason, who("New")],
+    ["correct-address", ["--user", id, ...reason], ["New e-mail address:", "Type the e-mail address again:"]],
+  ] as const)("%s asks its questions and echoes nothing", async (name, more, questions) => {
+    const raw: boolean[] = [];
+    const typed = questions.length === 3 ? ["Zelda Zqx", "zqx@example.test", "zqx@example.test"] : ["zqx@example.test", "zqx@example.test"];
+    const stdin = Object.assign(Readable.from([Buffer.from(typed.map((line) => `${line}\r`).join(""))]), {
+      isTTY: true,
+      setRawMode: (on: boolean) => void raw.push(on),
+    });
+    let stderr = "";
+    vi.resetModules();
+    const { run } = await import("./identity");
+    const code = await run(command(name, id, ...more), {
+      env: { NODE_ENV: "test", LEDGER_APP_DATABASE_URL: "" },
+      stdin,
+      stdout: { write: () => undefined },
+      stderr: { write: (text) => (stderr += text) },
+    });
+    // The questions come before the database is looked for.
+    expect(code).toBe(2);
+    expect(stderr.startsWith(questions.map((question) => `${question} \n`).join(""))).toBe(true);
+    expect(stderr).not.toMatch(/zqx|zelda/i);
+    expect(raw).toEqual([true, false]);
   });
 });
 
