@@ -1,6 +1,6 @@
 # PHASE 4a — INVENTORY & ASSET MODULE
 
-Version: 0.7.3 (DRAFT): archived accounts (D-19); see the change table below
+Version: 0.7.4 (DRAFT): archived accounts (D-19); see the change table below
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
@@ -12,10 +12,11 @@ Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
 | 0.7.1 | Phase 2 v0.7.2 confirms the port's entry shape; G4a-79 and 80 send the CEO's password and code |
 | 0.7.2 | D-23: archiving only stops the person signing in (§4.10); what a PM may take back; gate rows G4a-82 and 83 |
 | 0.7.3 | Citations of the other phases brought up to date |
+| 0.7.4 | Workers' two-step sign-in in the citations and seams; `PersonRef.archived`; gate row G4a-84 |
 
 Every choice the sources do not settle is a question in §12, numbered `OQ4a-nn`. The text describes the recommended answer. Where sources disagree, or this draft departs from one, §2.3 says so (`C4a-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
-**Depends on other specifications.** The owner approved Phase 2 v0.7.3 on December 26, 2026 (e-mail codes for workers come in v0.8.x). Phase 3 (draft v0.9.3), Phase 4 (draft v0.9.5) and Phase 5 (draft v0.7.7) wait for the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
+**Depends on other specifications.** The owner approved Phase 2 on December 26, 2026 (v0.7.3); its current text is v0.8.9, with the e-mailed codes for workers (D-22), and its code is in `backend`. Phase 3 (draft v0.9.3), Phase 4 (draft v0.9.5) and Phase 5 (draft v0.7.7) wait for the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
 
 ---
 
@@ -92,7 +93,7 @@ So until Phase 5 the levels leave out all usage reported so far; the opening cou
 | Functions: `REVOKE EXECUTE … FROM PUBLIC`; no `set_config`; no `SECURITY DEFINER` | §3.10 |
 | **Name a detection path for a dead-lettered event whose subscribers have effects** | §4.7 |
 
-**Phase 2 (identity), v0.7.3, approved by the owner on December 26, 2026** (e-mail codes for workers come in v0.8.x): `platform.userAuthority.lockAndConfirm`, `getUserContext`, `getDisplayNames`, `identity.users` with `UNIQUE (company_id, user_id)`, and `getUserContexts(uow, userIds)` → role and status of each known id, at most 200 (Phase 2 §4.10). Phase 2 §4.14 also **defines** `identity.archivedEquipment`, which this phase provides (§4.6).
+**Phase 2 (identity), v0.8.9, built** (approved by the owner on December 26, 2026 at v0.7.3; D-22 adds the worker's e-mailed code, so every role signs in in two steps, §4.15): `platform.userAuthority.lockAndConfirm`, `getUserContext`, `getDisplayNames`, `identity.users` with `UNIQUE (company_id, user_id)`, and `getUserContexts(uow, userIds)` → role and status of each known id, at most 200 (Phase 2 §4.10). Phase 2 §4.14 also **defines** `identity.archivedEquipment`, which this phase provides (§4.6).
 
 **Phase 3 (operational), draft v0.9.3, unapproved.** Used as written: `getJobContext`, `getJobContexts`, `isJobManager`, `listManagedJobIds`, `lockJobForSubmission` (taken here as the public job `S` lock, whatever its name).
 
@@ -931,7 +932,7 @@ A PM filtering by a `jobId` they do not manage gets `404`. The scheduling view o
 
 ### 6.3 Response shapes
 
-`PersonRef` is `{userId, displayName}`; names are read once per page.
+`PersonRef` is `{userId, displayName, archived}`, as in Phase 3 §4.12: `getDisplayNames` keeps the name, and `archived` (status `deactivated`) comes from `getUserContexts`. Each is called once per page, in blocks of 200.
 
 | Type | Fields |
 |---|---|
@@ -1044,7 +1045,7 @@ Until OQ4a-04 is answered the `*` types cannot be registered (§12 says what tha
 
 Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` writes them from this document. Phase 3 §9.1 applies with its refusal words: **T** (a twin differing in one fact succeeds), exact status and code, **S** (rows, audit and events unchanged), **C** (SQLSTATE and constraint name), **G** (`42501` as the named role), **L** (hold the request after the earlier check, change the fact). Every refusal implies **S** and **T**. The gate includes every earlier phase.
 
-**Seams.** The app registers the real tenant, identity, Operational, Review Centre and Inventory modules, with Phase 4's fake effects port. From part 4a.2 it sets `requireArchivedEquipment` (§4.6). With the real Identity module it needs `TWO_FACTOR_KEYS`, and a CEO or PM signs in in two steps: use the harness's token helpers. For usage: `createInventoryModule({ consumeUsage: true })` and a test-owned module that registers the two event types and records them; the **real** outbox worker delivers as `ledger_worker`. Test files import a module's `index.ts` only.
+**Seams.** The app registers the real tenant, identity, Operational, Review Centre and Inventory modules, with Phase 4's fake effects port. From part 4a.2 it sets `requireArchivedEquipment` (§4.6). With the real Identity module it needs `TWO_FACTOR_KEYS`, and every role signs in in two steps (the app's code for a CEO or PM, an e-mailed code for a worker, Phase 2 §4.15): use `seedUser` and `signInAs` of `server/tests/support/users.ts`, which make the session directly. For usage: `createInventoryModule({ consumeUsage: true })` and a test-owned module that registers the two event types and records them; the **real** outbox worker delivers as `ledger_worker`. Test files import a module's `index.ts` only.
 
 **Seeding as the owner.** The triggers stop the owner too. A level is seeded only through movements. An item needs its cost row, an asset its rate, a transfer both legs, a status its assignment or maintenance row, a cost row its movement, each in one transaction.
 
@@ -1085,7 +1086,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-67 | As owner: change a location's `type` and `site_id`; commit a company with a depot and no default | Triggers, by name |
 | G4a-69 | List the functions of `inventory` | No `EXECUTE` for `PUBLIC`; invoker's rights; fixed `search_path` |
 | G4a-23 | Cost changes on two items, interleaved, as P1 and C1, with equal `set_at` seeded on the two: the CEO's list and a PM's call (price visibility) | Newest first by `set_at`, then id, stable across pages, previous value and setter right; PM `403` |
-| G4a-24 | The four stock lists, page size 2, matches spread unevenly over more than one batch; a deactivated location and an archived site's store with items under threshold; transfer out of that store across a threshold; vans held by an archived person, a worker made PM and an `invited` worker | Every match once, in §4.10's order; the vans list holds the first two vans only; neither closed place in `below_threshold`; flag false; no alert |
+| G4a-24 | The four stock lists, page size 2, matches spread unevenly over more than one batch; a deactivated location and an archived site's store with items under threshold; transfer out of that store across a threshold; vans held by an archived person, a worker made PM and an `invited` worker | Every match once, in §4.10's order; the vans list holds the first two vans only, `holder.archived` true for the first and false for the second; neither closed place in `below_threshold`; flag false; no alert |
 | G4a-25 | Quantities `0`, `-1`, 4 decimals, `1000000000`, a number instead of a string | `400` |
 | G4a-26 | Count statements for pages of 1 and of 50 items with different setters | Equal |
 | G4a-27 | Sweep logs, events and errors after the part's commands for the markers | No cost, no free text |
@@ -1132,6 +1133,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-48 | `priceUsage` as worker, system, subscriber; after a price change between visit and approval; for a retired asset; scan importers | Refused; the new price; answered; only Financial Normalization (and the gate's fake) |
 | G4a-49 | Start with `reviewCentreModule` and no inventory | Refused, naming `review_centre.usageCatalogue` |
 | G4a-50 | Each port method for 50 lines: count statements, sweep the answers | One per kind; no money |
+| G4a-84 | W1 holds a van with the item in it; J1's site has no store. W1's report on J1 is left pending and W1 is archived. The fake port calls `priceUsage` at approval: once with the van still W1's; once, on a second such report, after C1 has given the van to W2 | Both approved; `applied` names W1's van, then the default depot (the stated limit of §4.5) |
 
 ### 9.5 Part 4a.4: approved usage
 
@@ -1178,6 +1180,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | Count an `invited` account as not a live worker | G4a-79 |
 | End or clear what an archived person holds, on `UserDeactivated` | G4a-82 |
 | Count ended assignments in `mine` | G4a-83 |
+| Skip step 3 of §4.5 for an archived worker | G4a-84 |
 | List closed places as below threshold | G4a-24 |
 | Narrow `quantity_available` to `numeric(15,3)` | G4a-56 |
 | Use the last examined row as an attention cursor | G4a-24 |
@@ -1203,7 +1206,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 |---|---|---|
 | 4a.1 | 01–27, 62, 64, 65, 67, 69, 71 | 01–06 (equipment tables), 11, 12, 27, 65, 69 |
 | 4a.2 | 28–41, 61, 63, 66, 68, 72, 79–83 | 37, 79, 83 |
-| 4a.3 | 42–50 | — |
+| 4a.3 | 42–50, 84 | — |
 | 4a.4 | 51–60, 70 | — |
 | Phase 5 part 5.4, not in 4a's gate | 73–78 | — |
 
@@ -1251,7 +1254,7 @@ The frontend does not change in this phase (D-13). Track F meets these.
 
 ## 11. COMMIT PLAN
 
-**Before any job starts:** Phases 2 to 4 are built, gated and merged into `backend`, Phase 3 with v0.7.1 and Phase 4 with v0.7; this document is approved. Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch. The code of Phases 2 to 4 does not exist yet, so each job first repeats §11.2's search on the merged `backend` and reports any file it must change and may not.
+**Before any job starts:** Phases 2 to 4 are built, gated and merged into `backend`, Phase 3 with v0.9.3 and Phase 4 with v0.9.5; this document is approved. Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch. Phase 2's code is in `backend`; that of Phases 3 and 4 does not exist yet, so each job first repeats §11.2's search on the merged `backend` and reports any file it must change and may not.
 
 ### 11.1 Jobs
 
