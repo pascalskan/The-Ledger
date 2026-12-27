@@ -31,3 +31,12 @@ export function fieldsOf<T>(schema: z.ZodType<T>, input: unknown): T {
 export function dropBody(req: ApiRequest): void {
   (req as { body?: unknown }).body = undefined;
 }
+
+// The users' routes. The domain's value objects judge what each field holds; these only bound it.
+const role = z.string().max(16);
+const email = z.string().max(320);
+const again = { currentPassword: password.optional(), code: code.optional() };
+
+export const createUserFields = z.strictObject({ displayName: z.string().max(1000), email, role, ...again });
+export const changeRoleFields = z.strictObject({ role, ...again });
+export const reactivateFields = z.strictObject({ role, email: email.optional(), ...again });

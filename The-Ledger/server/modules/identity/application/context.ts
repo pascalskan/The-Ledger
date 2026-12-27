@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   ForbiddenError,
+  NotFoundError,
   ServiceBusyError,
   type AuthCapability,
   type DbTransaction,
@@ -22,16 +23,13 @@ import type {
 } from "../domain/repositories";
 import { SecretToken } from "../domain/secret-token";
 import type { createLimitedLog } from "./limited-log";
+import type { ArchivedEquipmentPort, ArchivedWorkPort } from "./ports";
 
 // What every use case of the module shares.
 
-export interface IdentityDependencies {
-  readonly run: RunInTransaction;
-  readonly auth: AuthCapability;
-  readonly email: EmailCapability;
+/** What every process has, the script included: no capability. */
+export interface CoreDependencies {
   readonly logger: Logger;
-  readonly limitedLog: ReturnType<typeof createLimitedLog>;
-  readonly clock: () => Date;
   readonly tenant: (uow: UnitOfWork) => Promise<{
     readonly status: "active" | "suspended" | "terminated";
     readonly lifecycleVersion: number;
@@ -43,6 +41,22 @@ export interface IdentityDependencies {
   readonly sessions: SessionRepository<UnitOfWork>;
   readonly links: LinkRepository<UnitOfWork>;
   readonly attempts: AttemptRepository<DbTransaction>;
+}
+
+/** The worker also sends e-mail. */
+export interface WorkerDependencies extends CoreDependencies {
+  readonly email: EmailCapability;
+}
+
+/** What the API has. */
+export interface IdentityDependencies extends WorkerDependencies {
+  readonly run: RunInTransaction;
+  readonly auth: AuthCapability;
+  readonly limitedLog: ReturnType<typeof createLimitedLog>;
+  readonly clock: () => Date;
+  /** Absent until a module provides the port (§4.14). */
+  readonly archivedWork?: ArchivedWorkPort;
+  readonly archivedEquipment?: ArchivedEquipmentPort;
 }
 
 /** The request of a public route or a password turn. */
@@ -59,6 +73,14 @@ export function newToken(companyId: string): { token: SecretToken; hash: Buffer 
 export function boxAad(userId: string, challengeId?: string): Buffer {
   const bound = challengeId === undefined ? userId : `email-code:${challengeId}:${userId}`;
   return Buffer.from(bound.toLowerCase(), "utf8");
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A user id as a caller sent it: anything that is not one is an unknown user. */
+export function userIdOf(raw: unknown): string {
+  if (typeof raw !== "string" || !UUID.test(raw)) throw new NotFoundError();
+  return raw.toLowerCase();
 }
 
 /** The signed-in person of an authenticated request's context. */

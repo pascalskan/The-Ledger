@@ -1,7 +1,8 @@
 import type { ModuleDeps } from "../../platform";
 import { getTenantContext } from "../tenant";
 import { createLimitedLog } from "./application/limited-log";
-import type { IdentityDependencies } from "./application/context";
+import type { CoreDependencies, IdentityDependencies, WorkerDependencies } from "./application/context";
+import { archivedEquipmentPort, archivedWorkPort } from "./application/ports";
 import { attemptRepository } from "./infrastructure/attempt-repository";
 import { credentialRepository } from "./infrastructure/credential-repository";
 import { linkRepository } from "./infrastructure/link-repository";
@@ -16,19 +17,9 @@ export interface IdentityOptions {
   readonly clock?: () => Date;
 }
 
-export function createIdentityDependencies(deps: ModuleDeps, options: IdentityOptions = {}): IdentityDependencies {
-  const { auth, email } = deps;
-  if (auth === undefined || email === undefined) {
-    throw new Error("Identity needs the auth and email capabilities");
-  }
-  const clock = options.clock ?? (() => new Date());
+export function createCoreDependencies(logger: ModuleDeps["logger"]): CoreDependencies {
   return Object.freeze({
-    run: deps.runInTransaction,
-    auth,
-    email,
-    logger: deps.logger,
-    limitedLog: createLimitedLog(deps.logger),
-    clock,
+    logger,
     async tenant(uow) {
       const { status, lifecycleVersion, configuration } = await getTenantContext(uow);
       return { status, lifecycleVersion, legalName: configuration.legalName };
@@ -39,5 +30,27 @@ export function createIdentityDependencies(deps: ModuleDeps, options: IdentityOp
     sessions: sessionRepository,
     links: linkRepository,
     attempts: attemptRepository,
+  } satisfies CoreDependencies);
+}
+
+export function createWorkerDependencies(deps: ModuleDeps): WorkerDependencies {
+  const { email } = deps;
+  if (email === undefined) throw new Error("Identity needs the email capability");
+  return Object.freeze({ ...createCoreDependencies(deps.logger), email });
+}
+
+/** Called while the routers are built: only then can a port be found. */
+export function createIdentityDependencies(deps: ModuleDeps, options: IdentityOptions = {}): IdentityDependencies {
+  const { auth } = deps;
+  if (auth === undefined) throw new Error("Identity needs the auth capability");
+  const clock = options.clock ?? (() => new Date());
+  return Object.freeze({
+    ...createWorkerDependencies(deps),
+    run: deps.runInTransaction,
+    auth,
+    limitedLog: createLimitedLog(deps.logger),
+    clock,
+    archivedWork: deps.ports.find(archivedWorkPort),
+    archivedEquipment: deps.ports.find(archivedEquipmentPort),
   } satisfies IdentityDependencies);
 }

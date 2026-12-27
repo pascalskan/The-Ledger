@@ -1,18 +1,14 @@
-import { ForbiddenError, NotFoundError, type ExecutionContext, type UnitOfWork } from "../../../platform";
+import { NotFoundError, type ExecutionContext, type UnitOfWork } from "../../../platform";
 import { AUDIT_TYPES, EVENT_TYPES } from "../domain/catalogue";
 import { OperatorOnlyError, UserDeactivatedError } from "../domain/errors";
 import type { SignInFacts } from "../domain/records";
 import { recordTwoFactorChange } from "./codes";
-import { actorOf, sha256, type ApiRequest, type IdentityDependencies } from "./context";
+import { activeCeo, ceoOf } from "./ceo";
+import { sha256, type ApiRequest, type IdentityDependencies } from "./context";
 import { fieldsOf, proofFields } from "./inputs";
 import { confirmProof, proveAgain } from "./password-again";
 
 // UC2-34, a CEO's reset of another person's two-factor sign-in, with §4.12.
-
-function activeCeo(facts: SignInFacts | null): SignInFacts {
-  if (facts === null || facts.status !== "active" || facts.role !== "ceo") throw new ForbiddenError();
-  return facts;
-}
 
 /** The answers that need no password. */
 function resettable(facts: SignInFacts | null): SignInFacts {
@@ -70,8 +66,7 @@ export async function resetUserTwoFactor(
   userId: string,
   body: unknown,
 ): Promise<void> {
-  const actor = actorOf(context);
-  if (actor.role !== "ceo") throw new ForbiddenError();
+  const actor = ceoOf(context);
   const input = fieldsOf(proofFields, body);
   const facts = await deps.run(context, async (uow) => {
     const own = activeCeo(await deps.users.readSignInFacts(uow, actor.userId));

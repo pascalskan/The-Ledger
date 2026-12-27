@@ -81,19 +81,26 @@ export type RefusalCode =
   | "TWO_FACTOR_LOCKED"
   | "UNAUTHENTICATED"
   | "REFRESH_SUPERSEDED"
-  | "INVALID_LINK";
+  | "INVALID_LINK"
+  | "ADDRESS_IN_USE"
+  | "ADDRESS_ARCHIVED"
+  | "INVITATION_LIMIT"
+  | "CEO_EXISTS";
 
 export class RefusedError extends Error {
   override readonly name = "RefusedError";
   readonly retryAfterSeconds: number | undefined;
   /** The refusal is about an e-mailed code, which has its own sentences. */
   readonly emailCode: boolean;
+  /** The archived account that holds an address, for `ADDRESS_ARCHIVED` only. */
+  readonly userId: string | undefined;
   constructor(
     readonly code: RefusalCode,
-    detail: { readonly retryAfterSeconds?: number; readonly emailCode?: boolean } = {},
+    detail: { readonly retryAfterSeconds?: number; readonly emailCode?: boolean; readonly userId?: string } = {},
   ) {
     super(code);
     this.retryAfterSeconds = detail.retryAfterSeconds;
     this.emailCode = detail.emailCode ?? false;
+    this.userId = detail.userId;
   }
 }

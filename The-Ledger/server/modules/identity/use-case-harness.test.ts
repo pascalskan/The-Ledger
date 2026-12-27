@@ -10,7 +10,6 @@ import {
   EmailRefused,
   noProviderEmailTransport,
   seedCompanies,
-  type ModuleDeps,
   type ModuleRegistration,
   type OutgoingEmail,
   type TestPools,
@@ -47,7 +46,12 @@ export function fakeRequest() {
 export const request = () => fakeRequest().req;
 
 export function identityHarness(
-  options: { emailService?: boolean; twoFactorKeys?: readonly { id: string; key: Buffer }[] } = {},
+  options: {
+    emailService?: boolean;
+    twoFactorKeys?: readonly { id: string; key: Buffer }[];
+    /** Modules that provide Identity's optional ports. */
+    providers?: readonly ModuleRegistration[];
+  } = {},
 ) {
   const state = {
     sent: [] as OutgoingEmail[],
@@ -72,6 +76,8 @@ export function identityHarness(
   };
   let pools: TestPools;
   let deps: IdentityDependencies;
+  /** The platform's own runner: a port refuses the unit object the capture below rebuilds. */
+  let platformRun: IdentityDependencies["run"];
   const keys = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   /** What committed units appended and recorded, in order (a module's tests may not read the platform's tables). */
   const written = {
@@ -81,15 +87,20 @@ export function identityHarness(
 
   beforeAll(async () => {
     pools = createTestPools();
-    let moduleDeps: ModuleDeps | undefined;
+    let made: IdentityDependencies | undefined;
     const registration = createIdentityModule();
     const identity: ModuleRegistration = {
       ...registration,
       capabilities: ["auth", "email"],
-      apiRouters: { "/__identity": (given) => ((moduleDeps = given), Router()) },
+      apiRouters: {
+        "/__identity": (given) => {
+          made = createIdentityDependencies(given, { clock: () => state.now ?? new Date() });
+          return Router();
+        },
+      },
     };
     buildRegistries({
-      modules: [identity, tenantModule],
+      modules: [identity, tenantModule, ...(options.providers ?? [])],
       process: "api",
       pool: pools.app,
       logger: createLogger({ service: "api", level: "info", destination: { write: (line) => void state.logs.push(line) } }),
@@ -110,14 +121,15 @@ export function identityHarness(
       appOrigin: "http://localhost:5000",
       emailTransport: options.emailService === false ? noProviderEmailTransport : transport,
     });
-    const made = createIdentityDependencies(moduleDeps!, { clock: () => state.now ?? new Date() });
-    const passwords: typeof made.auth.passwords = {
+    const real = made!;
+    const passwords: typeof real.auth.passwords = {
       withTurn(req, work) {
         state.turns += 1;
-        return made.auth.passwords.withTurn(req, work);
+        return real.auth.passwords.withTurn(req, work);
       },
     };
-    deps = { ...made, run: observed(made.run), auth: { ...made.auth, passwords } };
+    platformRun = real.run;
+    deps = { ...real, run: observed(real.run), auth: { ...real.auth, passwords } };
   });
   afterAll(async () => {
     await pools.end();
@@ -246,6 +258,8 @@ export function identityHarness(
     idleInTransaction,
     state,
     deps: () => deps,
+    /** Without the capture of audit entries and events, for a use case that calls a port. */
+    portDeps: (): IdentityDependencies => ({ ...deps, run: platformRun }),
     publicKey: keys.publicKey,
     owner,
     inUnit,
