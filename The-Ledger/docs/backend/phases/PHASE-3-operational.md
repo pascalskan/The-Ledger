@@ -25,7 +25,7 @@ Choices the sources did not settle are numbered `OQ3-nn` in §12, with the answe
 | 1.0.1 | PM, while building: conflict details are `{ clashes }`, since the platform's `details` is an object (§6.4, G3-47) |
 | 1.0.2 | Reviews 1 and 2 of part 3.1's code: a role changed mid-request is refused whatever the command (G3-22); `client_created` records payment terms; a change that changes nothing answers `200` in any state (§6.4) |
 | 1.0.3 | The audit link to a rate or cancellation request is `rateRequestId` or `cancellationRequestId` (§8, G3-149, G3-154): `requestId` is the platform's own key |
-| 1.0.4 | Review 2 of part 3.2: lists of what the user was shown hold at most 1,000 items (§4.5, G3-65); the decision on a request records the previous status (§8, audit doctrine); the closure port takes loss ids as UUIDs, at most 1,000 (§4.9) |
+| 1.0.4 | Reviews 1 and 2 of part 3.2: own pay is the first refusal of a rate request (§4.13); lists of what the user was shown hold at most 1,000 items (§4.5, G3-65); the decision on a request records the previous status (§8, audit doctrine); the closure port takes loss ids as UUIDs, at most 1,000 (§4.9) |
 
 ---
 
@@ -916,7 +916,7 @@ A PM asks; only the CEO decides. A request changes nothing until approved, and n
 |---|---|---|
 | Asked by | A PM, for a job they may change | The same |
 | About | `kind` `normal` or `special`; a worker **currently assigned** to the job; the amount; an optional note | The job; a reason, required |
-| Refused when asked | Job `closed` or `cancelled` (`422 JOB_NOT_OPEN`); an unknown worker (`404`); no current assignment (`422 NOT_ASSIGNED`); their own pay (`403 OWN_PAY`); one of theirs already pending (`409 REQUEST_PENDING`) | `closed` or `cancelled` (`JOB_NOT_OPEN`); `pending_closure` (`422 INVALID_TRANSITION`); the PM may cancel it alone, being `draft` or `scheduled` with no present loss (`422 REQUEST_NOT_NEEDED`); one of theirs pending for the job (`REQUEST_PENDING`) |
+| Refused when asked, in this order | Their own pay (`403 OWN_PAY`, right after the change right on the job); job `closed` or `cancelled` (`422 JOB_NOT_OPEN`); an unknown worker (`404`); no current assignment (`422 NOT_ASSIGNED`); one of theirs already pending (`409 REQUEST_PENDING`) | `closed` or `cancelled` (`JOB_NOT_OPEN`); `pending_closure` (`422 INVALID_TRANSITION`); the PM may cancel it alone, being `draft` or `scheduled` with no present loss (`422 REQUEST_NOT_NEEDED`); one of theirs pending for the job (`REQUEST_PENDING`) |
 
 **The amount is never compared with a rate in force** when asked, so an answer to the PM tells nothing about one. A PM reads only their own requests, which show the asked amount and the decision, never a rate.
 
