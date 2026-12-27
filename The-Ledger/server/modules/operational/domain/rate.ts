@@ -1,0 +1,87 @@
+import { InvalidValueError } from "./errors";
+
+// Money and which base rate is in force (§3.5). Amounts are decimal text and whole pence, never
+// floating point.
+
+/** The only currency in v1 (OQ3-27). */
+export const RATE_CURRENCY = "GBP";
+
+// numeric(10,2): at most eight digits before the point and two after.
+const DECIMAL = /^(\d{1,8})(?:\.(\d{1,2}))?$/;
+
+export class Rate {
+  /** Canonical text: no leading zero, always two decimals. */
+  readonly value: string;
+
+  constructor(raw: unknown) {
+    if (typeof raw !== "string") {
+      throw new InvalidValueError("rate", "type", "Enter the rate as text, such as 12.50.");
+    }
+    const match = DECIMAL.exec(raw);
+    if (!match) {
+      throw new InvalidValueError(
+        "rate",
+        "format",
+        "Enter an amount with at most two decimal places, such as 12.50.",
+      );
+    }
+    const pounds = match[1]!.replace(/^0+(?=\d)/, "");
+    const pence = (match[2] ?? "").padEnd(2, "0");
+    if (pounds === "0" && pence === "00") {
+      throw new InvalidValueError("rate", "out_of_range", "The rate must be more than zero.");
+    }
+    this.value = `${pounds}.${pence}`;
+    Object.freeze(this);
+  }
+
+  private get pence(): bigint {
+    return BigInt(this.value.replace(".", ""));
+  }
+
+  /** Negative, zero or positive, as `this` is below, equal to or above `other`. */
+  compare(other: Rate): number {
+    const difference = this.pence - other.pence;
+    if (difference === BigInt(0)) return 0;
+    return difference < BigInt(0) ? -1 : 1;
+  }
+
+  equals(other: Rate): boolean {
+    return this.value === other.value;
+  }
+
+  toString(): string {
+    return this.value;
+  }
+}
+
+/** One row of a worker's base rates. Rows are only ever added (INV3-04). */
+export interface BaseRate {
+  readonly rateId: string;
+  readonly rate: Rate;
+  readonly currency: string;
+  readonly setBy: string;
+  /** `set_at` in microseconds since 1970: a `Date` would drop the last three digits. */
+  readonly setAtMicros: bigint;
+  readonly seq: bigint;
+}
+
+function isNewer(row: BaseRate, than: BaseRate): boolean {
+  if (row.setAtMicros !== than.setAtMicros) return row.setAtMicros > than.setAtMicros;
+  return row.seq > than.seq;
+}
+
+/**
+ * The base rate in force at a moment: the newest row set at or before it, newest by `set_at` and
+ * then `seq`. A moment before the first row takes the first row. Null only if there is no row.
+ * The rows may come in any order.
+ */
+export function baseRateInForce(rows: readonly BaseRate[], at: Date): BaseRate | null {
+  const moment = BigInt(at.getTime()) * BigInt(1000);
+  let inForce: BaseRate | null = null;
+  let first: BaseRate | null = null;
+  for (const row of rows) {
+    if (first === null || isNewer(first, row)) first = row;
+    if (row.setAtMicros <= moment && (inForce === null || isNewer(row, inForce))) inForce = row;
+  }
+  return inForce ?? first;
+}
