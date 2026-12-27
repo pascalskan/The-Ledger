@@ -12,7 +12,7 @@ import { createApiApp } from "../http/app";
 import { createLogger } from "../logging/logger";
 import type { ModuleRegistration } from "./types";
 import { buildRegistries } from "./build-registries";
-import { stubTenantModule, withoutStatusLookup } from "../testing/stub-tenant-module";
+import { stubTenantModule, TEST_SESSION_IDS, withoutStatusLookup } from "../testing/stub-tenant-module";
 
 // Namespaces, public routes, contextOf and the route template through nested routers
 // (spec 4.8, G0-48, the trackRoute case of PS-06).
@@ -42,7 +42,7 @@ beforeAll(async () => {
 });
 
 const db: DbPool = { role: "ledger_app", withClient: async () => ({}) as never, end: async () => undefined };
-const token = () => signPlatformToken({ sub: user, company_id: company, role: "pm", email: "pm@example.test" }, auth.platform);
+const token = () => signPlatformToken({ sub: user, company_id: company, role: "pm", email: "pm@example.test", sid: TEST_SESSION_IDS.pm }, auth.platform);
 const portalToken = () =>
   signPortalToken({ sub: randomUUID(), company_id: company, client_id: randomUUID(), role: "client" }, auth.portal);
 

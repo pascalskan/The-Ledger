@@ -290,6 +290,9 @@ function poisonError(poison: UnitPoison): Error {
       return new HumanActorRequiredError("The unit of work was rolled back because a human-only call was refused", {
         cause: poison.cause,
       });
+    case "forbidden":
+      // The refusal itself, so that the answer stays 403.
+      return poison.cause as Error;
     case "integrity":
       return poison.cause instanceof UnitOfWorkIntegrityError
         ? poison.cause
@@ -322,6 +325,8 @@ function guardedTransaction<T>(input: {
     async (opened) => {
       const startedAt = (opened as ReadonlyArray<pg.QueryResult<{ started: string }>>)[1]?.rows[0]?.started;
       let value: T;
+      // Judged the moment the work settles, even if the call would have finished before COMMIT.
+      let unsettled = 0;
       try {
         value = await activeUnit.run(state, work);
       } finally {
@@ -330,9 +335,11 @@ function guardedTransaction<T>(input: {
         // (a timer, a stray Promise.all) would pass every closed check during that round trip
         // and run in autocommit once the transaction ends - an audit row for rolled-back work.
         // The platform's own COMMIT and ROLLBACK go through rawClient, not the guarded client.
+        unsettled = state.unsettled;
         state.closed = true;
       }
       if (state.poison !== undefined) throw poisonError(state.poison);
+      if (unsettled > 0) throw new UnitOfWorkIntegrityError("a call of lockAndConfirm had not finished");
       identity.startedAt = startedAt;
       return value;
     },
@@ -395,7 +402,7 @@ export async function runUnitWithoutCompany<T>(
   if (active !== undefined && !active.closed) throw new NestedUnitOfWorkError();
 
   return options.pool.withClient(async (rawClient) => {
-    const state: GuardedState = { client: guardClient(rawClient, () => state), closed: false, poison: undefined };
+    const state: GuardedState = { client: guardClient(rawClient, () => state), closed: false, poison: undefined, unsettled: 0 };
     return guardedTransaction({
       rawClient,
       state,
@@ -439,6 +446,7 @@ export function createUnitOfWorkRunner(options: UnitOfWorkRunnerOptions): UnitOf
         eventCatalogue,
         closed: false,
         poison: undefined,
+        unsettled: 0,
       };
       // ONE simple-protocol round trip opens the transaction, sets the tenant and captures the
       // transaction identity for the pre-COMMIT check. The company ID is inlined (a simple

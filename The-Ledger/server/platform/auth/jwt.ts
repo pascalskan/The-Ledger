@@ -57,7 +57,7 @@ const platformClaimsSchema = z
     role: z.enum(["ceo", "pm", "worker"]),
     email: z.string().min(1).max(320),
     // The session's id (Phase 0 §4.11.1). Optional until commit P5, then required.
-    sid: uuid.optional(),
+    sid: uuid,
   });
 
 const portalClaimsSchema = z
@@ -146,7 +146,7 @@ export async function signPlatformToken(
     company_id: valid.company_id,
     role: valid.role,
     email: valid.email,
-    ...(valid.sid === undefined ? {} : { sid: valid.sid }),
+    sid: valid.sid,
   })
     .setProtectedHeader({ alg: "ES256" })
     .setSubject(valid.sub)

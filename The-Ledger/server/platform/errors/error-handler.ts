@@ -5,7 +5,7 @@ import { routeTemplate } from "../http/route-template";
 import { exposedClientStatus, isErrorObject } from "../logging/error-serializer";
 import { AppError, UnauthenticatedError } from "./app-error";
 import { sendErrorEnvelope } from "./error-envelope";
-import { ClientGoneError, ServiceBusyError, TenantStatusLookupError } from "./platform-errors";
+import { ClientGoneError, ServiceBusyError, TenantStatusLookupError, UserAuthorityCheckError } from "./platform-errors";
 
 // PS-07, Phase 0 spec §6.3. The error handler knows only AppError, ZodError, the
 // body parser's errors, other http-errors-style client errors, and "anything
@@ -47,8 +47,9 @@ const INTERNAL_ERROR: Described = {
 };
 
 function describe(error: unknown): Described {
-  // First: a failed tenant-status lookup is a 500 whatever its cause chain holds (fail closed).
-  if (error instanceof TenantStatusLookupError) return INTERNAL_ERROR;
+  // First: a failed tenant-status lookup or user authority check is a 500 whatever its cause chain
+  // holds (fail closed).
+  if (error instanceof TenantStatusLookupError || error instanceof UserAuthorityCheckError) return INTERNAL_ERROR;
   if (error instanceof AppError) {
     return {
       status: error.status,

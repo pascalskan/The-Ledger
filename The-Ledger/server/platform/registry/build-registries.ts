@@ -8,7 +8,7 @@ import { isVitest, type Env, type NodeEnv, type TwoFactorKey } from "../config";
 import { withOriginCheck } from "../http/origin-check";
 import { createEmailCapability } from "../email/email-capability";
 import type { EmailTransport } from "../email/transport";
-import { contextOf } from "../context/request-store";
+import { contextOf, sessionIdOf } from "../context/request-store";
 import type { DbPool } from "../db/client";
 import {
   adoptUnit,
@@ -22,6 +22,7 @@ import {
   type SubscriberRegistry,
 } from "../events/subscriber-registry";
 import { createTenantStatusLookup } from "../tenant-status/tenant-status-lookup";
+import { guardUserAuthority } from "./user-authority-guard";
 import { CAPABILITY_MODULES, type AuthCapability, type Capability, type EmailCapability } from "./capabilities";
 import {
   PLATFORM_REQUIRER,
@@ -452,6 +453,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
       runInTransaction: runner.forModule(module.name),
       adopt: (uow: UnitOfWork) => adoptUnit(uow, module.name),
       contextOf,
+      sessionIdOf,
       logger: logger.child({ module: module.name }),
       ports,
       nodeEnv,
@@ -465,7 +467,11 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
   for (const [name, { binding, module }] of plan.provided) {
     const registration = modules.find((m) => m.name === module)!;
     const implementation = binding.create(depsOf(registration)) as object;
-    implementations.set(name, wrapPortImplementation(binding.token as PortToken<object>, implementation, module));
+    const wrapped = wrapPortImplementation(binding.token as PortToken<object>, implementation, module);
+    implementations.set(
+      name,
+      name === userAuthorityPort.name ? guardUserAuthority(wrapped as unknown as UserAuthorityPort) : wrapped,
+    );
   }
 
   // Step 3: routers (API) or subscribers (worker). `ports.get` works for the module's own requiresPorts.

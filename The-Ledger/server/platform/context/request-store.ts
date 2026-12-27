@@ -11,9 +11,24 @@ import { MissingRequestContextError } from "../errors/platform-errors";
 
 const contexts = new WeakMap<object, ExecutionContext>();
 
+// The session id of a platform token that passed the user authority check (Phase 0 §4.11.5). It is
+// not part of the execution context, and is never logged.
+const sessions = new WeakMap<object, string>();
+
 /** Platform-internal: called by the token middleware. */
-export function setRequestContext(req: Request, context: ExecutionContext): void {
+export function setRequestContext(req: Request, context: ExecutionContext, sessionId?: string): void {
   contexts.set(req, context);
+  if (sessionId !== undefined) sessions.set(req, sessionId);
+}
+
+/**
+ * The checked session id of a `/api/v1` request. Throws MissingRequestContextError where there is
+ * none: a public route, and the portal.
+ */
+export function sessionIdOf(req: Request): string {
+  const sessionId = sessions.get(req);
+  if (sessionId === undefined) throw new MissingRequestContextError("The request has no checked session");
+  return sessionId;
 }
 
 /**
