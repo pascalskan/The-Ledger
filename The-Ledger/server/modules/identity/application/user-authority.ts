@@ -24,11 +24,15 @@ export function createUserAuthority(deps: Pick<CoreDependencies, "users" | "sess
 
     async lockAndConfirm(uow, roles) {
       // Refuses an actor that is not a user, and a context with causation, before any SQL.
-      const { userId } = actorOf(uow.context);
+      const { userId, role } = actorOf(uow.context);
       await deps.users.lockUsers(uow, [userId]);
       // Read in a new statement, after the lock.
       const [facts] = await deps.users.readContexts(uow, [userId]);
-      if (facts === undefined || facts.status !== "active" || !roles.includes(facts.role)) throw new ForbiddenError();
+      // The caller's rules were built from the context's role: a role changed since is refused, even
+      // for another the list holds.
+      if (facts === undefined || facts.status !== "active" || facts.role !== role || !roles.includes(facts.role)) {
+        throw new ForbiddenError();
+      }
     },
   };
 }

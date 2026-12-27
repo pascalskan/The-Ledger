@@ -1,0 +1,281 @@
+import { sql, type SQL } from "drizzle-orm";
+import {
+  bigint,
+  check,
+  doublePrecision,
+  foreignKey,
+  index,
+  integer,
+  numeric,
+  pgSchema,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+// The operational schema (Phase 3 spec §3.1 to §3.5). Every constraint is named, and every key and
+// reference holds company_id. The keys to tenant.companies and identity.users are in a custom
+// migration: a module imports no other module's tables. Check expressions use plain column names,
+// with backslashes doubled, as the tenant and identity schemas.
+
+export const operationalSchema = pgSchema("operational");
+
+// §3.1.5: the one set of forbidden characters. Multi-line columns also allow a line feed (U+000A).
+const forbiddenCharacters = sql`'[\\u0001-\\u001f\\u007f-\\u009f\\u2028\\u2029]'`;
+const forbiddenInLines = sql`'[\\u0001-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029]'`;
+
+// `max` is a fragment such as sql`200`: module code may not use sql.raw.
+const textRule = (column: SQL, max: SQL, forbidden: SQL = forbiddenCharacters): SQL =>
+  sql`length(${column}) BETWEEN 1 AND ${max} AND ${column} = btrim(${column}) AND ${column} !~ ${forbidden}`;
+
+// Phase 1's ContactEmail and ContactPhone checks, as tenant.configurations has them.
+const emailRule = (column: SQL): SQL =>
+  sql`length(${column}) <= 254 AND ${column} ~ '^[^@[:space:]]+@[^@[:space:]]+\\.[^@[:space:]]+$'`;
+const phoneRule = (column: SQL): SQL => sql`length(${column}) <= 40 AND ${column} ~ '^[0-9+()./ -]+$'`;
+
+const at = (name: string) => timestamp(name, { withTimezone: true });
+// A column default and never granted: it runs at the insert, so after the caller's lock (§3.10).
+const stamped = (name: string) => at(name).notNull().default(sql`clock_timestamp()`);
+const companyId = () => uuid("company_id").notNull();
+
+/** T3-1. */
+export const clients = operationalSchema.table(
+  "clients",
+  {
+    clientId: uuid("client_id").notNull(),
+    companyId: companyId(),
+    name: text("name").notNull(),
+    status: text("status").notNull().default("active"),
+    email: text("email"),
+    phone: text("phone"),
+    billingAddress: text("billing_address"),
+    paymentTermsDays: integer("payment_terms_days"),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: stamped("created_at"),
+    updatedAt: stamped("updated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "clients_pkey", columns: [table.companyId, table.clientId] }),
+    check("clients_name_check", textRule(sql`name`, sql`200`)),
+    check("clients_status_check", sql`status IN ('active','inactive')`),
+    check("clients_email_check", emailRule(sql`email`)),
+    check("clients_phone_check", phoneRule(sql`phone`)),
+    check("clients_billing_address_check", textRule(sql`billing_address`, sql`500`)),
+    check("clients_payment_terms_days_check", sql`payment_terms_days BETWEEN 0 AND 365`),
+    index("clients_company_id_status_client_id_idx").on(table.companyId, table.status, table.clientId),
+  ],
+);
+
+/** T3-2. */
+export const sites = operationalSchema.table(
+  "sites",
+  {
+    siteId: uuid("site_id").notNull(),
+    companyId: companyId(),
+    clientId: uuid("client_id").notNull(),
+    name: text("name").notNull(),
+    addressStreet: text("address_street").notNull(),
+    addressCity: text("address_city").notNull(),
+    addressPostcode: text("address_postcode").notNull(),
+    addressCountry: text("address_country").notNull(),
+    siteType: text("site_type").notNull(),
+    status: text("status").notNull().default("active"),
+    assignedPmId: uuid("assigned_pm_id"),
+    accessNotes: text("access_notes"),
+    latitude: doublePrecision("latitude"),
+    longitude: doublePrecision("longitude"),
+    archivedAt: at("archived_at"),
+    archivedBy: uuid("archived_by"),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: stamped("created_at"),
+    updatedAt: stamped("updated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "sites_pkey", columns: [table.companyId, table.siteId] }),
+    // For the job's three-column key (part 3.2).
+    unique("sites_site_id_client_id_key").on(table.companyId, table.siteId, table.clientId),
+    foreignKey({
+      name: "sites_client_id_fkey",
+      columns: [table.companyId, table.clientId],
+      foreignColumns: [clients.companyId, clients.clientId],
+    }).onDelete("restrict"),
+    check("sites_name_check", textRule(sql`name`, sql`200`)),
+    check(
+      "sites_address_check",
+      sql`${textRule(sql`address_street`, sql`200`)} AND ${textRule(sql`address_city`, sql`100`)} AND ${textRule(sql`address_postcode`, sql`20`)} AND address_country ~ '^[A-Z]{2}$'`,
+    ),
+    check(
+      "sites_site_type_check",
+      sql`site_type IN ('office','retail','industrial','residential','healthcare','educational','hospitality','outdoor','mixed_use','other')`,
+    ),
+    check("sites_status_check", sql`status IN ('active','inactive','archived')`),
+    check("sites_access_notes_check", textRule(sql`access_notes`, sql`4000`, forbiddenInLines)),
+    check(
+      "sites_coordinates_check",
+      sql`(latitude IS NULL) = (longitude IS NULL) AND latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180`,
+    ),
+    check(
+      "sites_archived_check",
+      sql`(status = 'archived') = (archived_at IS NOT NULL) AND (archived_at IS NULL) = (archived_by IS NULL)`,
+    ),
+    index("sites_company_id_client_id_site_id_idx").on(table.companyId, table.clientId, table.siteId),
+    index("sites_company_id_assigned_pm_id_site_id_idx").on(table.companyId, table.assignedPmId, table.siteId),
+  ],
+);
+
+/** T3-3. */
+export const siteContacts = operationalSchema.table(
+  "site_contacts",
+  {
+    contactId: uuid("contact_id").notNull(),
+    companyId: companyId(),
+    siteId: uuid("site_id").notNull(),
+    kind: text("kind").notNull(),
+    name: text("name").notNull(),
+    role: text("role"),
+    phone: text("phone"),
+    email: text("email"),
+    removedAt: at("removed_at"),
+    removedBy: uuid("removed_by"),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: stamped("created_at"),
+    updatedAt: stamped("updated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "site_contacts_pkey", columns: [table.companyId, table.contactId] }),
+    foreignKey({
+      name: "site_contacts_site_id_fkey",
+      columns: [table.companyId, table.siteId],
+      foreignColumns: [sites.companyId, sites.siteId],
+    }).onDelete("restrict"),
+    check("site_contacts_kind_check", sql`kind IN ('site','emergency')`),
+    check("site_contacts_name_check", textRule(sql`name`, sql`200`)),
+    check("site_contacts_role_check", textRule(sql`role`, sql`100`)),
+    check("site_contacts_phone_check", phoneRule(sql`phone`)),
+    check("site_contacts_email_check", emailRule(sql`email`)),
+    check("site_contacts_removed_check", sql`(removed_at IS NULL) = (removed_by IS NULL)`),
+    index("site_contacts_company_id_site_id_contact_id_idx").on(table.companyId, table.siteId, table.contactId),
+  ],
+);
+
+/**
+ * T3-13: the old value of a client's billing address or of a site's address, in a list that can be
+ * erased, not in the audit log (D-29). Rows are only ever added; the lengths are those of the columns
+ * they are copied from.
+ */
+export const previousAddresses = operationalSchema.table(
+  "previous_addresses",
+  {
+    addressId: uuid("address_id").notNull().defaultRandom(),
+    companyId: companyId(),
+    clientId: uuid("client_id"),
+    siteId: uuid("site_id"),
+    billingAddress: text("billing_address"),
+    addressStreet: text("address_street"),
+    addressCity: text("address_city"),
+    addressPostcode: text("address_postcode"),
+    addressCountry: text("address_country"),
+    replacedBy: uuid("replaced_by").notNull(),
+    replacedAt: stamped("replaced_at"),
+  },
+  (table) => [
+    primaryKey({ name: "previous_addresses_pkey", columns: [table.companyId, table.addressId] }),
+    foreignKey({
+      name: "previous_addresses_client_id_fkey",
+      columns: [table.companyId, table.clientId],
+      foreignColumns: [clients.companyId, clients.clientId],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "previous_addresses_site_id_fkey",
+      columns: [table.companyId, table.siteId],
+      foreignColumns: [sites.companyId, sites.siteId],
+    }).onDelete("restrict"),
+    check(
+      "previous_addresses_target_check",
+      sql`num_nonnulls(client_id, site_id) = 1 AND (client_id IS NULL OR num_nonnulls(address_street, address_city, address_postcode, address_country) = 0) AND (site_id IS NULL OR billing_address IS NULL)`,
+    ),
+    // Which columns a row holds goes by its one target; with none or two, only the target check speaks.
+    // A null column passes its length rule.
+    check(
+      "previous_addresses_address_check",
+      sql`CASE WHEN client_id IS NOT NULL AND site_id IS NULL THEN billing_address IS NOT NULL AND num_nonnulls(address_street, address_city, address_postcode, address_country) = 0 WHEN site_id IS NOT NULL AND client_id IS NULL THEN billing_address IS NULL AND num_nonnulls(address_street, address_city, address_postcode, address_country) = 4 ELSE true END AND ${textRule(sql`billing_address`, sql`500`)} AND ${textRule(sql`address_street`, sql`200`)} AND ${textRule(sql`address_city`, sql`100`)} AND ${textRule(sql`address_postcode`, sql`20`)} AND address_country ~ '^[A-Z]{2}$'`,
+    ),
+    index("previous_addresses_company_id_client_id_replaced_at_idx").on(
+      table.companyId,
+      table.clientId,
+      table.replacedAt,
+      table.addressId,
+    ),
+    index("previous_addresses_company_id_site_id_replaced_at_idx").on(
+      table.companyId,
+      table.siteId,
+      table.replacedAt,
+      table.addressId,
+    ),
+  ],
+);
+
+/** T3-4. */
+export const workerProfiles = operationalSchema.table(
+  "worker_profiles",
+  {
+    userId: uuid("user_id").notNull(),
+    companyId: companyId(),
+    classification: text("classification").notNull(),
+    profileLabel: text("profile_label"),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: stamped("created_at"),
+    updatedAt: stamped("updated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "worker_profiles_pkey", columns: [table.companyId, table.userId] }),
+    check("worker_profiles_classification_check", sql`classification IN ('employee','contractor')`),
+    check("worker_profiles_profile_label_check", textRule(sql`profile_label`, sql`50`)),
+  ],
+);
+
+/** T3-5. */
+export const pmProfiles = operationalSchema.table(
+  "pm_profiles",
+  {
+    userId: uuid("user_id").notNull(),
+    companyId: companyId(),
+    profileLabel: text("profile_label"),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: stamped("created_at"),
+    updatedAt: stamped("updated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "pm_profiles_pkey", columns: [table.companyId, table.userId] }),
+    check("pm_profiles_profile_label_check", textRule(sql`profile_label`, sql`50`)),
+  ],
+);
+
+/** T3-6. Money. Rows are only ever added (INV3-04). */
+export const workerRates = operationalSchema.table(
+  "worker_rates",
+  {
+    rateId: uuid("rate_id").notNull().defaultRandom(),
+    companyId: companyId(),
+    workerId: uuid("worker_id").notNull(),
+    rate: numeric("rate", { precision: 10, scale: 2 }).notNull(),
+    rateCurrency: text("rate_currency").notNull(),
+    setBy: uuid("set_by").notNull(),
+    setAt: stamped("set_at"),
+    seq: bigint("seq", { mode: "bigint" }).notNull().generatedAlwaysAsIdentity(),
+  },
+  (table) => [
+    primaryKey({ name: "worker_rates_pkey", columns: [table.companyId, table.rateId] }),
+    foreignKey({
+      name: "worker_rates_worker_id_fkey",
+      columns: [table.companyId, table.workerId],
+      foreignColumns: [workerProfiles.companyId, workerProfiles.userId],
+    }).onDelete("restrict"),
+    // numeric holds 'NaN', which compares above every number.
+    check("worker_rates_rate_check", sql`rate > 0 AND rate <> 'NaN'`),
+    check("worker_rates_rate_currency_check", sql`rate_currency = 'GBP'`),
+    index("worker_rates_company_id_worker_id_set_at_idx").on(table.companyId, table.workerId, table.setAt),
+  ],
+);
