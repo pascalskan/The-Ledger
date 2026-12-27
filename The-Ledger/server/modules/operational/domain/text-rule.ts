@@ -1,4 +1,4 @@
-import { InvalidValueError } from "./errors";
+import { InvalidValueError, type FieldName } from "./errors";
 
 // The text rule of Phase 1 §3.1.9, as Phase 3 §3.1.5 applies it: trim, then check the trimmed
 // value. The platform exports no text rule and domain code may import nothing outside this folder
@@ -26,7 +26,7 @@ export interface TextRule {
 }
 
 /** The trimmed value, or an InvalidValueError naming the field and rule. Empty is refused. */
-export function cleanText(field: string, raw: unknown, rule: TextRule): string {
+export function cleanText(field: FieldName, raw: unknown, rule: TextRule): string {
   if (typeof raw !== "string") throw new InvalidValueError(field, "type", "Enter text.");
   const value = raw.trim();
   if (value === "") throw new InvalidValueError(field, "required", "Enter a value.");
@@ -46,7 +46,7 @@ export function cleanText(field: string, raw: unknown, rule: TextRule): string {
 
 /** One of a fixed list of codes, matched exactly: not trimmed and not case-folded. */
 export function parseCode<Code extends string>(
-  field: string,
+  field: FieldName,
   raw: unknown,
   codes: readonly Code[],
 ): Code {

@@ -81,6 +81,10 @@ export function createShiftEnd(
       rateSetBy: price.setBy,
       lateAcceptance,
     });
+    // Hours are never accepted without their pay: the unit rolls back.
+    if (lateAcceptance !== null && timesheetId === null) {
+      throw new Error("A late acceptance has a timesheet");
+    }
 
     const job = (await deps.jobs.findJob(uow, scope, shift.jobId))!;
     await uow.audit.append({
@@ -90,6 +94,7 @@ export function createShiftEnd(
       ...(timesheetId === null
         ? { metadata: { timesheet: "not_created_before_phase_4" } }
         : { destinationObjectType: "Timesheet", destinationObjectId: timesheetId }),
+      ...(lateAcceptance === null ? {} : { metadata: { recordedBy: shift.recordedBy } }),
     });
     await uow.events.record({
       eventType: EVENT_TYPES.shiftEnded,

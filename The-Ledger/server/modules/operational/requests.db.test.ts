@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SENT_LIST_MAX } from "./application/inputs";
 import { createJobClosure } from "./application/job-closure";
 import { shiftRepository } from "./infrastructure/shift-repository";
 import { createOperationalModule, jobClosurePort } from "./index";
@@ -379,7 +380,7 @@ describe("the closure port", () => {
       h.deps().run(h.as(c.ceo), (uow) => port.close(uow, jobId, notes, ids));
     await unchanged(c, "VALIDATION_ERROR", close("x".repeat(4001), []));
     await unchanged(c, "VALIDATION_ERROR", close(null, ["7391.17"]));
-    await unchanged(c, "VALIDATION_ERROR", close(null, Array.from({ length: 5001 }, () => uuid())));
+    await unchanged(c, "VALIDATION_ERROR", close(null, Array.from({ length: SENT_LIST_MAX + 1 }, () => uuid())));
   });
 
   it("refuses a job that is not completed, an unknown one and anyone but a CEO", async () => {
@@ -420,6 +421,35 @@ describe("how many requests one account may make", () => {
     expect((await askRate(c.pm, fiftieth)).created).toBe(false);
     // Every other check comes before the limit.
     await unchanged(c, "REQUEST_PENDING", () => askRate(c.pm, ask(c, jobId)));
+  });
+
+  it("counts from the database's clock", async () => {
+    const c = await w.company();
+    const jobId = await scene(c, "active");
+    await past(c, jobId, 50);
+    await unchanged(c, "REQUEST_LIMIT", () => askRate(c.pm, ask(c, jobId)));
+    // Two days on by that clock, the day's window is empty; the week's still has room.
+    const real = deps();
+    const later = createRequestUseCases(
+      {
+        ...real,
+        cancellationRequests: {
+          ...real.cancellationRequests,
+          readClock: async (uow) => new Date((await real.cancellationRequests.readClock(uow)).getTime() + 2 * 86_400_000),
+        },
+      },
+      rateRepository,
+      () => {},
+    );
+    expect((await later.createRateRequest(h.as(c.pm), ask(c, jobId))).created).toBe(true);
+  });
+
+  it("lets one of two new requests at 49 through", async () => {
+    const c = await w.company();
+    const [first, second] = [await scene(c, "active"), await scene(c, "active")];
+    await past(c, first, 49);
+    const outcomes = await Promise.all([refusal(askCancel(c.pm, first)), refusal(askCancel(c.pm, second))]);
+    expect(outcomes.sort()).toEqual(["REQUEST_LIMIT", "accepted"]);
   });
 });
 
@@ -468,12 +498,12 @@ describe("a request decided twice at once", () => {
   });
 
   it("an approval while the CEO sets the rate directly: it sees the change, or goes first", async () => {
-    const { c, id, body } = await pendingRate();
+    const { c, id, body, ceo2 } = await pendingRate();
     const views = createWorkerViews(h.deps(), rateRepository);
     const direct = createWorkerRateUseCases(h.deps(), rateRepository, views);
     const [approval, change] = await Promise.all([
       refusal(requests().approveRateRequest(h.as(c.ceo), id, body)),
-      refusal(direct.setBaseRate(h.as(c.ceo), c.worker.userId, { rate: "8855.55" })),
+      refusal(direct.setBaseRate(h.as(ceo2), c.worker.userId, { rate: "8855.55" })),
     ]);
     expect(change).toBe("accepted");
     expect(["accepted", "RATE_CHANGED"]).toContain(approval);
@@ -500,11 +530,11 @@ describe("a request decided twice at once", () => {
     expect((await getJob(h.deps(), h.as(c.ceo), jobId)).status).toBe(approved ? "cancelled" : "active");
   });
 
-  it("a cancellation approved while the CEO cancels the job: it is cancelled once", async () => {
-    const { c, jobId, id } = await pendingCancellation();
+  it("a cancellation approved while another CEO cancels the job: it is cancelled once", async () => {
+    const { c, jobId, id, ceo2 } = await pendingCancellation();
     const [approval, direct] = await Promise.all([
       refusal(requests().approveCancellationRequest(h.as(c.ceo), id, {})),
-      refusal(cancelJob(deps(), h.as(c.ceo), jobId, { reason: "Direct" })),
+      refusal(cancelJob(deps(), h.as(ceo2), jobId, { reason: "Direct" })),
     ]);
     expect(direct).toBe("accepted");
     expect(["accepted", "REQUEST_BLOCKED"]).toContain(approval);

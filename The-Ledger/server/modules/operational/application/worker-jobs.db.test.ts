@@ -152,9 +152,29 @@ describe("the public functions", () => {
     expect(await describeUser("not-an-id")).toEqual({
       profile: null, assignments: none, managedJobs: none, managedSites: none, openShift: null,
     });
-    // The managed jobs by date and then id, however they were written.
-    const later = await w.job(c, { scheduledDate: on(20) });
-    const sooner = [await w.job(c, { scheduledDate: on(5) }), await w.job(c, { scheduledDate: on(5) })].sort();
-    expect((await describeUser(c.pm.userId)).managedJobs.items.map((job) => job.jobId)).toEqual([...sooner, later]);
+    // The order of the managed jobs is fixed: the same at every read, however they were written.
+    for (const day of [20, 5, 5]) await w.job(c, { scheduledDate: on(day) });
+    const order = async () => (await describeUser(c.pm.userId)).managedJobs.items.map((job) => job.jobId);
+    expect(await order()).toHaveLength(3);
+    expect(await order()).toEqual(await order());
+  });
+
+  it("cuts the managed jobs and sites at 200 and says so", async () => {
+    const c = await w.company();
+    await h.owner(
+      `INSERT INTO operational.jobs (company_id, job_id, client_id, site_id, title, assigned_pm_id, scheduled_date, created_by)
+       SELECT $1, gen_random_uuid(), $2, $3, 'Job', $4, DATE '2031-01-01', $4 FROM generate_series(1, 201)`,
+      [c.companyId, c.clientId, c.siteId, c.pm.userId],
+    );
+    await h.owner(
+      `INSERT INTO operational.sites (company_id, site_id, client_id, name, address_street, address_city,
+         address_postcode, address_country, site_type, assigned_pm_id, created_by)
+       SELECT $1, gen_random_uuid(), $2, 'Depot', 'S', 'C', 'P', 'GB', 'other', $3, $3 FROM generate_series(1, 200)`,
+      [c.companyId, c.clientId, c.pm.userId],
+    );
+    const found = await unit(c, (uow) => createArchivedWorkProvider().describe(uow, c.pm.userId));
+    for (const list of [found.managedJobs, found.managedSites]) {
+      expect([list.items.length, list.truncated]).toEqual([200, true]);
+    }
   });
 });

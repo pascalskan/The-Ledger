@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AppError, ValidationError } from "../../../platform";
-import { InvalidValueError, RefusedError, SiteArchivedError } from "../application/refusals";
+import { InvalidValueError, RefusedError, SiteArchivedError, type FieldName } from "../application/refusals";
 import { toHttpError } from "./errors";
 
 describe("the refusals of §6.4", () => {
@@ -18,11 +18,15 @@ describe("the refusals of §6.4", () => {
     expect(toHttpError(new SiteArchivedError())).toMatchObject({ code: "SITE_ARCHIVED", status: 422 });
   });
 
+  it("refuses a bad id of a shown clash as the request's fault", () => {
+    expect(toHttpError(new InvalidValueError("overrideConflicts", "format", "x"))).toBeInstanceOf(ValidationError);
+  });
+
   it("names the field of a request value, and leaves a fault of ours and another's error alone", () => {
     const mapped = toHttpError(new InvalidValueError("address.city", "required", "Enter a value."));
     expect(mapped).toBeInstanceOf(ValidationError);
     for (const error of [
-      new InvalidValueError("workerIds", "too_long", "x"),
+      new InvalidValueError("workerIds" as FieldName, "too_long", "x"),
       new AppError("OVERLAP_NOT_CONFIRMED", 409, "x"),
       new Error("x"),
     ]) {
