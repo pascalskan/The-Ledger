@@ -1,22 +1,33 @@
 import { bind, userAuthorityPort, type ModuleDeps, type ModuleRegistration, type UnitOfWork } from "../../platform";
 import { archivedWorkPort } from "../identity";
+import { createHeldHoursRouter } from "./api/held-router";
 import { createCancellationRequestRouter, createRateRequestRouter } from "./api/request-router";
-import { addWorkerJobRoutes, createJobRouter, createScheduleRouter } from "./api/job-router";
+import { addWorkerJobRoutes, addWorkerShiftRoutes, createJobRouter, createScheduleRouter } from "./api/job-router";
 import { asPort } from "./api/errors";
 import { createClientRouter, createSiteRouter, createWorkerRouter, routerFor } from "./api/router";
 import * as jobSurface from "./application/job-surface";
 import * as surface from "./application/public-surface";
-import { jobClosurePort, type JobClosure, type PendingSubmissions } from "./application/ports";
+import {
+  jobClosurePort,
+  type JobClosure,
+  type LateAcceptance,
+  type PendingSubmissions,
+  type ShiftEnded,
+  type ShiftEndedInput,
+} from "./application/ports";
 import {
   createArchivedWorkProvider,
   createJobClosureProvider,
   createOperationalUseCases,
   createRequestLimitLog,
+  createShiftLimitLog,
+  createShiftRecordProvider,
   createWorkerUseCases,
 } from "./dependencies";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import { assignmentRepository } from "./infrastructure/assignment-repository";
 import { jobRepository } from "./infrastructure/job-repository";
+import { shiftRepository } from "./infrastructure/shift-repository";
 import { siteRepository } from "./infrastructure/site-repository";
 import { workerProfileRepository } from "./infrastructure/profile-repository";
 
@@ -24,6 +35,9 @@ import { workerProfileRepository } from "./infrastructure/profile-repository";
 // function returns a rate.
 
 export { jobClosurePort, type JobClosure, type PendingSubmissions };
+export type { LateAcceptance, ShiftEnded, ShiftEndedInput };
+export type { ShiftRecordAnswer } from "./application/shift-record";
+export type { OpenShift } from "./domain/shift-records";
 export type { JobStatus, Loss, PendingCounts } from "./domain/job";
 export type { JobContextRecord } from "./domain/job-records";
 export type { SiteContextRecord } from "./domain/records";
@@ -52,10 +66,17 @@ export const wasEverAssigned = (uow: UnitOfWork, jobId: string, workerId: string
   jobSurface.wasEverAssigned(jobDependencies, uow, jobId, workerId);
 export const getLastRemoval = (uow: UnitOfWork, jobId: string, workerId: string) =>
   jobSurface.getLastRemoval(jobDependencies, uow, jobId, workerId);
+export const getShiftRecord = createShiftRecordProvider();
+export const listOpenShifts = (
+  uow: UnitOfWork,
+  of: { readonly jobIds: readonly string[]; readonly workerIds: readonly string[] },
+) => surface.listOpenShifts({ shifts: shiftRepository }, uow, of);
 
 export interface OperationalOptions {
   /** The Review Centre's answers; "nothing pending, no losses" until Phase 4. */
   readonly pendingSubmissions?: PendingSubmissions;
+  /** The Review Centre's timesheets; none, and a late acceptance refused, until Phase 4. */
+  readonly shiftEnded?: ShiftEnded;
   /** Provides `operational.jobClosure`. Off until the Review Centre requires it (§4.9). */
   readonly exposeClosurePort?: boolean;
 }
@@ -72,8 +93,16 @@ function jobClosureProvider(): JobClosure {
 
 export function createOperationalModule(options: OperationalOptions = {}): ModuleRegistration {
   let requestLimitLog: ReturnType<typeof createRequestLimitLog> | undefined;
+  let shiftLimitLog: ReturnType<typeof createShiftLimitLog> | undefined;
+  const shiftLog = (deps: ModuleDeps) => (shiftLimitLog ??= createShiftLimitLog(deps));
   const useCases = (deps: ModuleDeps) =>
-    createOperationalUseCases(deps, options.pendingSubmissions, (requestLimitLog ??= createRequestLimitLog(deps)));
+    createOperationalUseCases(
+      deps,
+      options.pendingSubmissions,
+      (requestLimitLog ??= createRequestLimitLog(deps)),
+      options.shiftEnded,
+      shiftLog(deps),
+    );
   const router =
     (create: typeof createClientRouter) =>
     (deps: ModuleDeps) =>
@@ -93,11 +122,14 @@ export function createOperationalModule(options: OperationalOptions = {}): Modul
       "/workers": (deps) => {
         const routes = routerFor(deps);
         // A worker's jobs have a factory of use cases of their own (§4.4).
-        addWorkerJobRoutes(deps, routes, createWorkerUseCases(deps));
+        const worker = createWorkerUseCases(deps, options.shiftEnded, shiftLog(deps));
+        addWorkerJobRoutes(deps, routes, worker.jobs);
+        addWorkerShiftRoutes(deps, routes, worker.shiftQueries, worker.shifts);
         return createWorkerRouter(deps, useCases(deps), routes);
       },
       "/jobs": (deps) => createJobRouter(deps, useCases(deps)),
       "/schedule": (deps) => createScheduleRouter(deps, useCases(deps)),
+      "/held-hours": (deps) => createHeldHoursRouter(deps, useCases(deps).heldHours),
       "/rate-requests": (deps) => createRateRequestRouter(deps, useCases(deps).requests),
       "/cancellation-requests": (deps) => createCancellationRequestRouter(deps, useCases(deps).requests),
     },

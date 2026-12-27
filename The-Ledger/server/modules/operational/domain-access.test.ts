@@ -64,6 +64,7 @@ describe("who may change a site", () => {
     expect(mayChangeSite(scopeForPublicFunction("c"), { assignedPmId: null, status: "active" })).toBe(false);
   });
 });
+
 it("reaches every shift for a CEO, a PM and a public function, and a worker's own", () => {
   expect(["ceo", "pm", "worker", "admin"].map((role) => scope(role).shifts)).toEqual(["all", "all", "own", "none"]);
   expect(scopeForPublicFunction("c").shifts).toBe("all");

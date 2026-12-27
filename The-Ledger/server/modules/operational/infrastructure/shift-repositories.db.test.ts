@@ -282,7 +282,7 @@ describe("a shift", () => {
     ];
     await shift(w, { from: 7, to: 8, jobId: w.otherJob });
     const page = (after: ShiftPosition | null, limit: number) =>
-      inUnit(w.companyId, (uow) => shifts.listJobShifts(uow, w.ceo, w.jobId, after, limit));
+      inUnit(w.companyId, (uow) => shifts.listJobShifts(uow, w.ceo, w.jobId, {}, after, limit));
     const all = await page(null, 10);
     expect(all.map((row) => row.shiftId)).toEqual([...[ids[1]!, ids[2]!].sort().reverse(), ids[0]]);
     const [first] = await page(null, 1);
@@ -300,7 +300,8 @@ describe("a record command's reads", () => {
     const shiftId = await shift(w, { from: 1, to: 2 });
     await finish(w, w.jobId);
     await inUnit(w.companyId, async (uow) => {
-      expect(await shifts.findRecordJob(uow, w.self, w.jobId)).toEqual({
+      expect(await shifts.findRecordJob(uow, w.self, w.jobId)).toMatchObject({
+        jobId: w.jobId,
         status: "cancelled", completedAt: null, assignedPmId: w.manager,
       });
       const spans = await shifts.listAssignmentSpans(uow, w.self, w.jobId, w.worker);
