@@ -40,7 +40,8 @@ export async function clearTwoFactor(
   // A worker's sessions and challenges end every time; the others' only with something to clear.
   const ending = worker || enrolment;
   const sessions = ending ? await deps.sessions.revokeUserSessions(uow, userId, "two_factor_changed", now) : 0;
-  if (ending) await deps.links.supersedeLinks(uow, userId, "two_factor", now);
+  // Every time (UC2-34): a set-up token left from before a secret was stored would still enrol an app.
+  await deps.links.supersedeLinks(uow, userId, "two_factor", now);
   const challenges = ending ? await deps.twoFactor.endUserChallenges(uow, userId, now) : 0;
   if (ending) await deps.twoFactor.revokeRecoveryCodes(uow, userId, now);
   await deps.attempts.clearCounters(uow.tx, sha256(recipient.email), ["two_factor"], now);

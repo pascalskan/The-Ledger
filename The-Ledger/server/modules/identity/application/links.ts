@@ -98,6 +98,8 @@ async function writePassword(
     await deps.links.insertLinkToken(uow, { userId, purpose: "two_factor", tokenHash: hash, addressHash: link.addressHash });
     answer = { next: "two_factor_setup", setupToken: token };
   }
+  // They are dead by `password_set_at`; ended too, so that nothing counts them as live.
+  await deps.twoFactor.endUserChallenges(uow, userId, now);
 
   await deps.attempts.clearCounters(uow.tx, link.addressHash, ["sign_in"], now);
   await deps.credentials.savePassword(uow, userId, passwordHash, now);

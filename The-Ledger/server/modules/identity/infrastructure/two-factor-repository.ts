@@ -256,6 +256,9 @@ export const twoFactorRepository: TwoFactorRepository<UnitOfWork> = {
       uow.context,
       eq(signInChallenges.userId, userId),
       isNull(signInChallenges.endedAt),
+      // No challenge expired longer ago than this can still be asked again. Without it the index
+      // range holds every challenge the user was ever left with.
+      sql`${signInChallenges.expiresAt} > ${at(now)} - ${milliseconds(RESEND_WINDOW_MS)}`,
       sql`(${signInChallenges.expiresAt} > ${at(now)} OR (${signInChallenges.method} = 'email'
         AND ${signInChallenges.passwordCheckedAt} > ${at(now)} - ${milliseconds(RESEND_WINDOW_MS)}))`,
     );

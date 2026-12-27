@@ -672,6 +672,49 @@ describe("sessions and links", () => {
   });
 });
 
+describe("ending a user's challenges (§3.4)", () => {
+  it("ends those that could still be used and scans no further back than that", async () => {
+    const companyId = await company();
+    const { userId } = await newUser(companyId);
+    const ids = { app: randomUUID(), appExpired: randomUUID(), mail: randomUUID(), mailOld: randomUUID() };
+    // Minutes ago: when the password was compared, and when the challenge expires.
+    const add = (challengeId: string, method: "app" | "email", checked: number, expired: number) =>
+      owner(
+        `INSERT INTO identity.sign_in_challenges (challenge_id, company_id, user_id, token_hash, method, password_set_at,
+            enrolled_at, password_checked_at, code_box, code_nonce, code_key_id, expires_at)
+          SELECT $1, $2, $3, $4, $5::text, now(), CASE WHEN $5::text = 'app' THEN now() END, now() - make_interval(mins => $6),
+            CASE WHEN $5::text = 'email' THEN $7::bytea END, CASE WHEN $5::text = 'email' THEN $8::bytea END,
+            CASE WHEN $5::text = 'email' THEN 'k1' END, now() - make_interval(mins => $9)`,
+        [challengeId, companyId, userId, hash(), method, checked, sealed().ciphertext, sealed().nonce, expired],
+      );
+    await add(ids.app, "app", 1, -4);
+    await add(ids.appExpired, "app", 10, 5);
+    await add(ids.mail, "email", 29, 19);
+    await add(ids.mailOld, "email", 30, 20);
+    const statements = await statementsDuring(() =>
+      inUnit(companyId, async (uow) => twoFactor.endUserChallenges(uow, userId, await users.readNow(uow))),
+    );
+    const ended = await owner<{ challenge_id: string }>(
+      "SELECT challenge_id FROM identity.sign_in_challenges WHERE user_id = $1 AND ended_at IS NOT NULL",
+      [userId],
+    );
+    expect(ended.map((row) => row.challenge_id).sort()).toEqual([ids.app, ids.mail].sort());
+
+    const scan = statements.find((s) => s.text.startsWith("select") && s.text.endsWith("for no key update"))!;
+    const plan = await pools.app.withClient(async (client) => {
+      // A table this small would be read whole otherwise.
+      await client.query("SET enable_seqscan = off");
+      try {
+        const { rows } = await client.query(`EXPLAIN (COSTS OFF) ${scan.text}`, scan.values);
+        return (rows as Record<string, string>[]).map((row) => row["QUERY PLAN"]).join("\n");
+      } finally {
+        await client.query("RESET enable_seqscan");
+      }
+    });
+    expect(plan).toMatch(/Index Cond: .*expires_at >/);
+  });
+});
+
 describe("another company", () => {
   it("can neither read nor change this company's rows", async () => {
     const companyId = await company();
