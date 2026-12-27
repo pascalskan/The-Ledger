@@ -1,12 +1,13 @@
 # PHASE 4 — REVIEW CENTRE MODULE
 
-Version: DRAFT v0.10.1 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows, then leavers (D-19), then submission limits (D-22) and archiving (D-23)
+Version: DRAFT v0.11 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows, then leavers (D-19), then submission limits (D-22) and archiving (D-23)
 Status: **DRAFT.** Nothing is approved. v0.2 was accepted by the PM.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4-spec` (from `backend` @ 79c1c73)
 
 | Version | What changed |
 |---|---|
+| v0.11 | Platform amendment: a port implementation may use ports it declares (§4.17), so a late acceptance can approve; approval refuses a `cancelled` job too |
 | v0.10.1 | A PM sees a timesheet's price only if they could check it (D-26); held hours' time and placeholder agree with Phase 3 v1.0 |
 | v0.10 | The owner's Phase 3 answers, D-25 to D-31: late hours, CEO-only rates, CEO-only cancellation with losses, what a PM sees; new question OQ4-34 |
 | v0.9.7 | Two needs of Phase 5 v0.7.8: `findEnteredByActor`, and `confirmedOwnEntry` on a confirmed overlap (D-23) |
@@ -693,7 +694,7 @@ Phase 4a §4.6 gives these in words; the field names are this specification's. N
 | 3 | Lock the header `NKU`; read it again |
 | 4 | Scope (§4.3 rule 2). Then, if the row is already `approved`, answer with it and stop |
 | 5 | §4.3 rules 3 to 5 |
-| 6 | `rejected` or `withdrawn` is `409`; a `closed` job is `422`; no effects provider is `503 APPROVAL_UNAVAILABLE`, nothing written |
+| 6 | `rejected` or `withdrawn` is `409`; a `closed` or `cancelled` job is `422 JOB_NOT_OPEN`; no effects provider is `503 APPROVAL_UNAVAILABLE`, nothing written |
 | 7 | An unopened row is `409 OPEN_REQUIRED`. `reviewToken` computed again, under the locks; if it differs from the one sent, `409 CONTENT_CHANGED`. For a timesheet, then the overlap confirmation (below). For a report, the token's usage flags come from a new `describeUsage` call in this transaction. Then the inputs: for a report, `stockLocations` (below); for a timesheet, optional `billableSeconds` (1 to worked) with a reason when lower; for an expense with `receipt_missing`, `receiptOverrideReason` (`422 RECEIPT_REASON_REQUIRED`); giving one when a receipt has arrived, or none is needed (25.00 or less), is `400` |
 | 8 | Write those inputs, while the header is still `pending_review`. A report's `stockLocations` are written to no row |
 | 9 | Header → `approved`, with `decided_by` = the actor and `decided_at`; the trigger sets `decided_xact` |
@@ -784,12 +785,13 @@ Rejection takes the locks of steps 1 to 3, then checks as UC4-09 orders: scope; 
 | 4 | A CEO's scope is the company. No "already approved": Operational decides a held record once, and `submissions_live_shift_key` stands behind it |
 | 5 | Rule 3: nobody accepts their own hours (`403 OWN_SUBMISSION`). Rules 4 and 5 concern PMs only. **A CEO may accept hours they typed** for someone else |
 | 6 | The job **must** be `closed` or `cancelled`, else a fault. No provider is `503 APPROVAL_UNAVAILABLE` |
-| 7 | **No open and no review token:** `opened_at` stays empty. What the CEO saw is Operational's detail of the held record, with its rate and value. The record does not change, and the rate is the one in force when the shift ended (D-31), so only overlaps can have changed, and they are confirmed below. No billable reduction: `billable_seconds = worked_seconds`; a change afterwards is a Phase 5 adjustment |
+| 7 | **No open and no review token:** `opened_at` stays empty. What the CEO saw is Operational's detail of the held record, with its rate and value. The record does not change, and its rate is the one Phase 3 resolved for it, so only overlaps can have changed, and they are confirmed below. No billable reduction: `billable_seconds = worked_seconds`; a change afterwards is a Phase 5 adjustment |
 | 8 to 12 | Apply, unchanged: header `approved` with `decided_by` the CEO and `decided_at = acceptedAt` (Operational takes it once from the database clock, under its locks), the effects port, `timesheet_approved`, `TimesheetApproved`. The entry's metadata adds `heldShiftId`, `acceptedAt` and `acceptedOwnEntry` (the CEO typed these hours; `confirmedOwnEntry` of an overlap also counts the named ones) |
 
 - **One unit.** Any failure, the effects port's included, rolls back the whole acceptance: no timesheet, record, audit entry or event, and Operational's decision with them. Operational catches nothing this call throws.
 - **Overlaps (D-23).** The overlap rule above applies as written. Without the names, the call throws `409 OVERLAP_NOT_CONFIRMED` with `details.records`; Operational passes it to the CEO, who sends accept again with `confirmedOverlaps` (at most 200; a wrong name is `400`). So nobody accepts an overlap without having seen it, and Operational needs no new dependency.
 - **What Operational passes** is the ordinary shift record, without `overrideRemovedBy`. It creates the shift row first (the composite key of §3.2) and takes job `S` before worker rows. No path that holds `lockWorkerTime` waits for an Operational row, so there is no cycle.
+- **Who holds what.** Operational's router gets `shiftEnded`. This module's **implementation** of it gets `platform.userAuthority` and `review_centre.approvalEffects`, declared as its `uses` (§4.17); its routers get their own as before. The approval use case is built in both places by one factory, with its ports as arguments. No module variable carries a port from one to the other.
 - **Nothing reopens.** The job stays `closed` or `cancelled`. The submission limits do not apply (Phase 3 counts the held record). It is never pending, so it is not in the queue and blocks nothing (invariant 29). It is `approved`, so no resubmission corrects it; Phase 5's corrections apply.
 - **With `lateAcceptance: null` on a `closed` or `cancelled` job** the call is a fault (own): late hours never make a pending row.
 - **Only hours.** A report for that shift is still `422 JOB_NOT_OPEN`, as are costs, issues and corrections (invariants 28, 30).
@@ -818,6 +820,8 @@ Rejection takes the locks of steps 1 to 3, then checks as UC4-09 orders: scope; 
 | `operational.jobClosure` | requires | §4.9 |
 
 Operational calls `shiftEnded` after the shift row is written: the composite key of §3.2 needs it.
+
+**Who holds what.** `shiftEnded` is bound with `uses: [platform.userAuthority, review_centre.approvalEffects]` (§4.17), from part 4.3; only the late path calls them. The module lists `userAuthority` in `requiresPorts` and, until Phase 5, `approvalEffects` in `optionalPorts`, so `find` gives nothing and approval answers `503`. The test option and Phase 5 move it to `requiresPorts`. The other two ports use none.
 
 The production `operationalModule` requires the first two and provides the third; the placeholders go. In the factory, passing a fake for a port switches that requirement off, and the third is provided only with `exposeClosurePort`, so tests without the Review Centre still start. No other module requires `jobClosure` (registry test).
 
@@ -1014,7 +1018,23 @@ Archiving stops the person signing in and nothing else. Here:
 - The records at approval are `work_of`'s, an expense's repayment included. It is the rejection's one counting correction: a returned author gets `409 CORRECTION_EXISTS`. If it is rejected in turn, the author or a manager may correct it.
 - It needs a column `work_of`, the shift key and the self-decision check reading it, and a flag `entered_for`.
 
----
+### 4.17 Platform amendment: a port implementation may use ports
+
+The built platform refuses `deps.ports.get` while implementations are created and after start-up (Phase 0 §4.8 wiring step 2, §4.9). A late acceptance needs the `shiftEnded` implementation to call `lockAndConfirm` and `approvalEffects`. This **amends Phase 0 §4.8 and §4.9** (own; the PM's ruling). Job P2, before M3c.
+
+`bind(token, create, { uses?: PortToken[] })`.
+
+| Rule | |
+|---|---|
+| In `create(deps)` | `deps.ports.get` and `find` answer for a token in this binding's `uses` with a forwarding handle; any other token is refused as today. Each binding gets its own `deps.ports`; the module's router and subscriber factories keep theirs |
+| Declared twice | A token in `uses` must also be in the module's `requiresPorts` or `optionalPorts`, else start-up refuses. `find` gives `undefined` where nothing provides it |
+| The handle | Works only once start-up has finished; before that it throws. Each call goes through the target's own wrapper (`wrapPortImplementation`, and for `userAuthority` its guard): human check, roles, adoption of the unit for the implementing module. It returns the target's own promise |
+| Cycles | Start-up refuses a cycle in the graph of `uses`, a port using itself included, and names the ports. A missing required port is refused as today |
+| Order | Implementations are created targets first, which the absence of cycles allows. So a handle's methods are known when it is made, and no `Proxy` is needed |
+| Worker | As today for subscribers. Implementations are created there too, so a binding whose **own** token is `humanOnly` may use a `humanOnly` one: nothing in the worker can call it. Any other binding asking for one is refused at start-up |
+| Script runtime | Unchanged: it creates no implementation |
+
+**Tests of the job** (`build-registries.test.ts`, `ports.db.test.ts`): a handle called inside `create` is refused; an undeclared token, a token in `uses` but in neither list, and a two-port and a self cycle are refused at start-up by name; a chain of three probe ports in one unit writes audit entries checked against each implementing module's catalogue, with the actor unchanged; an error in the deepest rolls back everything; a human refusal there poisons the unit even when the middle one catches it; both process kinds start.
 
 ## 5. USE CASES
 
@@ -1402,6 +1422,8 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-113 | After an acceptance: correct the timesheet; a report for the shift; an expense on the job; approve again; close-preview and `lossesForJob` | `422 JOB_NOT_OPEN` three times; `200`, the stored row; not a loss |
 | G4-114 | P1 reads a late timesheet and an ordinary one on J1: detail, history, open, repeated approve; C1 reads both; P2 reads; J1 then given to P2 | Late: `pricing: null` for P1 and for P2 as new manager, all of it for C1; ordinary: rate shown; `404` for the other PM |
 | G4-115 | P1 hand-enters a one-minute shift and an older one for W1, and closes W1's open shift; W1 corrects a rejected one of them; P1 reads each: detail, history, `open` and `reject` on decided rows, a repeated `approve`, the overlap details of another; CEO approves; J1 then given to P2 | `pricing: null` for P1 everywhere, the correction included, and no rate or value in any answer or refusal; C1 and P2 see it |
+| G4-116 | **The real chain:** the real tenant, identity, Operational and Review Centre modules and a fake effects provider bound by a test module; a CEO posts Operational's accept for a held record on a closed job; then with the fake throwing; then the production wiring with no provider; the worker registry build | `timesheet_approved` under `review_centre`, the fake's audit under its module, one actor; record `accepted`. Throwing: record still `held`, no shift, timesheet or entry. No provider: `503 APPROVAL_UNAVAILABLE`, the same. The worker starts |
+| G4-117 | Approve a pending item on a job the owner has set `closed`, and one set `cancelled` | `422 JOB_NOT_OPEN`; nothing written |
 
 ### 9.6 Closure and advisory (part 4.4)
 
@@ -1456,6 +1478,8 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | Skip the overlap confirmation for a late acceptance | G4-112 |
 | Show a PM the price of a late timesheet | G4-114 |
 | Show a PM the price of a timesheet rule 5 bars, in any one answer | G4-115 |
+| Drop `uses` from the `shiftEnded` binding, or a port from it | G4-116 |
+| Refuse approval on `closed` only | G4-117 |
 
 ### 9.8 Coverage
 
@@ -1471,7 +1495,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | What a report approval shows | 85, 86 |
 | D-22 limits | 93–100, 102, 103, 107 |
 | D-23 | 87, 88, 90–92, 101, 106, 108, 109 |
-| D-26, D-27 | 42, 43, 77, 110–115 |
+| D-26, D-27 | 42, 43, 77, 110–116 |
 | D-30 | 69 |
 | Leavers (D-19) | 87–89 |
 | Lock pairs of §4.12 | 45 (the first three); 14, 23; 52; 64; 65; 39; 69; 74; 72 |
@@ -1484,7 +1508,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | 4.0 | 01–04 | — |
 | 4.1 | 05–17, 80 | 05–10, 80 |
 | 4.2 | 18–34, 76, 93–95, 98, 100, 107 | 23, 30, 33 |
-| 4.3 | 35–62, 73–75, 77–79, 81–92, 96, 97, 99, 101–105, 108, 110–115 | 58, 59 (the advisory half lands in 4.4), 60, 61, 90, 91 (closure and priorities land in 4.4) |
+| 4.3 | 35–62, 73–75, 77–79, 81–92, 96, 97, 99, 101–105, 108, 110–117 | 58, 59 (the advisory half lands in 4.4), 60, 61, 90, 91 (closure and priorities land in 4.4) |
 | 4.4 | 63–72, 106, 109 | — |
 
 "Grow later" rows are extended as tables, routes and types arrive; only the last part asserts final lists. In a row, a half that needs a later command (approval, a management route) lands with that part. A `closed` or `cancelled` job before part 4.4 is seeded as the owner.
@@ -1524,11 +1548,14 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | Job | Agent | Branch `agent/<agent>/…` | Files it may change |
 |---|---|---|---|
 | P | `backend-platform-engineer` | `phase-4-platform` | `server/platform/**`, `drizzle.config.ts`, `.gitignore` |
+| P2 | `backend-platform-engineer` | `phase-4-ports` | `server/platform/registry/**`, `server/platform/index.test.ts` |
 | T0 | `backend-test-engineer` | `phase-4-gate-prep` | Phase 3 tests under `server/tests/**` |
 | G0 to G4 | `backend-test-engineer` | `phase-4-gate-40` … `-44` | `server/tests/**` |
 | M1 to M4 | `backend-module-engineer` | `phase-4-review-41` … `-44` | `server/modules/review_centre/**`, its migrations; M1 also `server/modules/operational/**` and one line in `server/modules/registry.ts`; M4 also `operational/index.ts` |
 
 **Job P** adds the `FileStorage` interface, the local and refusing adapters, the `/files-local` route, `deps.fileStorage`, the `fileStorage` option of `createApiApp`, upload URLs bound to the declared size, `.data/` in `.gitignore`, `review` in `schemaFilter`, and the adapter's unit tests.
+
+**Job P2** is the amendment of §4.17 with its tests. It changes no module.
 
 ### 11.2 What earlier tests pin
 
@@ -1564,13 +1591,14 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | | G2 | Part 4.2 | |
 | **4.3** | M3a `review: queue, open, reject, withdraw` | UC4-06, 07, 09, Q4-01 to 03, Q4-07 (management route); account filters, `limitNotices` and the warning queries; `submittersInReview`, `describeUsage`, `suggestStockLocations`, usage flags and report detail fields | |
 | | M3b `review: corrections` | UC4-02; references in UC4-03, 04; the limits of §4.15 on UC4-02 | |
-| | M3c `review: approval and the effects port` | UC4-08, the late-hours path of §4.7, the port token, `readApprovalForEffects`, `requireApprovalEffects`, the overlap lock and confirmation, `lockWorkerTime`, `findApprovedOverlaps`, `findEnteredByActor`, `stockLocations`, `ApprovalRefused`, `applied` and its check, with a fake; Phase 5 returns the real values from what it froze | The port is not required in production |
+| | P2 `platform: port implementations may use ports` | Job P2 (§4.17) | Nothing declares `uses` yet |
+| | M3c `review: approval and the effects port` | UC4-08, the late-hours path of §4.7 (with `uses` on `shiftEnded` and `approvalEffects` in `optionalPorts`), the port token, `readApprovalForEffects`, `requireApprovalEffects`, the overlap lock and confirmation, `lockWorkerTime`, `findApprovedOverlaps`, `findEnteredByActor`, `stockLocations`, `ApprovalRefused`, `applied` and its check, with a fake; Phase 5 returns the real values from what it froze | The port is not required in production |
 | | G3 | Part 4.3 | |
 | **4.4** | M4a `review: financial closure` | UC4-16, Q4-08; requires `jobClosure`; `operationalModule` provides it (`exposeClosurePort: true`) | Atomic. Factories with fakes keep the option off |
 | | M4b `review: advisory read models` | Q4-09, 10 | |
 | | G4 | Part 4.4; the final column, route, type and port lists | |
 
-**Merge order:** P1 → T0 → M1 → G0, G1 → M2 → G2 → M3 → G3 → M4 → G4 → phase gate and reviews. Each is merged before the next, except that a gate job may be written while the next module job runs. Nothing is pushed or merged without the PM.
+**Merge order:** P1 → T0 → M1 → G0, G1 → M2 → G2 → M3 (P2 before M3c) → G3 → M4 → G4 → phase gate and reviews. Each is merged before the next, except that a gate job may be written while the next module job runs. Nothing is pushed or merged without the PM.
 
 **Not for real work before Phase 5:** approvals answer `503`, and a job with a pending submission cannot close (§1.4).
 
