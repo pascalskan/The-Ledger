@@ -207,6 +207,8 @@ function checkSharedBuilder(sf: ts.SourceFile, path: string, at: (rule: RateRule
         // A function that only receives it (the composition) holds nothing: its body is not its value.
         if (!ts.isArrowFunction(node.initializer) && !ts.isFunctionExpression(node.initializer)) held.add(node.name.text);
       }
+      // A declared function that names it hands it to whoever calls it.
+      if (ts.isFunctionDeclaration(node) && node.name && node.name.text !== SHARED_BUILDER && node.body && refers(node.body)) held.add(node.name.text);
     });
   }
   walk(builder, (node) => {

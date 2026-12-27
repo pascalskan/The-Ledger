@@ -98,6 +98,7 @@ export const RATE_FIXTURES: readonly RateFixture[] = [
   // (c) the shared dependencies
   f('c: the builder returns it', DEPS, 'R14c', ...depsWith('export function createSharedDependencies() { return { money: rr }; }')),
   f('c: the builder returns what was made from it', DEPS, 'R14c', ...depsWith('const pay = { repo: rr };', 'const held = pay;', 'export function createSharedDependencies() { return { held }; }')),
+  f('c: the builder calls a declared function that returns it', DEPS, 'R14c', ...depsWith('function pay() { return { repo: rr }; }', 'export function createSharedDependencies() { return { held: pay() }; }')),
   f('c: an arrow builder', DEPS, 'R14c', ...depsWith('export const createSharedDependencies = () => ({ money: rr });')),
   f('c: the builder names it', DEPS, 'R14c', 'export function createSharedDependencies(all: any) { return { rateRepository: all.x }; }'),
   f('c: no builder to check', DEPS, 'R14c', 'export function createShared() { return {}; }'),
