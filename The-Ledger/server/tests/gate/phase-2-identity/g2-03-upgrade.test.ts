@@ -139,7 +139,3 @@ describe('G2-03 migrations', () => {
     expect((await h.ownerQuery('SELECT count(*)::int AS n FROM identity.users')).rows[0]).toEqual({ n: 0 });
   }, 60_000);
 });
-
-describe('G2-154', () => {
-  it.todo('G2-154 (waits for T3): with the second-company setting a second company is made; without it, COMPANY_EXISTS');
-});

@@ -96,5 +96,10 @@ describe('G2-114 identity/admin.ts is imported by the two scripts only', () => {
     expect([...new Set(rules)]).toEqual(fixture.rule === undefined ? [] : [fixture.rule]);
   });
 
-  it.todo('G2-114 (waits for I10): the real server/scripts/identity.ts passes; until it exists only its planted form is checked');
+  it('G2-114: the real server/scripts/identity.ts imports admin.ts and passes', () => {
+    const script = readBoundaryInputs().sources.filter((s) => s.path === 'server/scripts/identity.ts');
+    expect(script).toHaveLength(1);
+    expect(script[0]!.text).toMatch(/modules\/identity\/admin/);
+    expect(analysePhase1(script).filter((v) => ['2', '12', 'P1-admin-import'].includes(v.rule))).toEqual([]);
+  });
 });

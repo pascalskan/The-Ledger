@@ -5,6 +5,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createIdentityAdmin, checkFirstCeoInput } from '../../../modules/identity/admin.ts';
@@ -29,6 +30,7 @@ import {
 import { auditOf, entriesOf, eventsOf, liveSessions, newUser, seedLinkToken } from '../../support/phase2/seed.ts';
 import { addressHash, attemptRow, identityState, setAttemptRow } from '../../support/phase2/state.ts';
 import { aCeo, again, deliver, userRow } from '../../support/phase2/users-api.ts';
+import { apiEnv, frontendOnlyEnv, workerEnv } from '../../support/test-env.ts';
 import { signInAs } from '../../support/users.ts';
 
 const IDENTITY_SCRIPT = 'server/scripts/identity.ts';
@@ -391,6 +393,39 @@ describe('the operator scripts', () => {
     const { userId } = JSON.parse(r.stdout.trim()) as { userId: string };
     expect(await userRow(h, userId)).toMatchObject({ display_name: who.name, email: who.email });
     for (const text of [r.stdout, r.stderr]) expect(text.includes(who.email) || text.includes(who.name)).toBe(false);
+  }, PROCESS_TEST_TIMEOUT_MS);
+
+  // ---- 111: start-up --------------------------------------------------------------------------------------------
+
+  const boot = (script: string, env: Record<string, string | undefined>, timeoutMs: number) =>
+    spawnCli({ script, env, capture: createLogCapture(), timeoutMs });
+  const freePort = () =>
+    new Promise<string>((done) => {
+      const server = createServer().listen(0, '127.0.0.1', () => {
+        const { port } = server.address() as AddressInfo;
+        server.close(() => done(String(port)));
+      });
+    });
+  const bad = [['missing', undefined], ['with a path', 'https://ledger.example.invalid/app'], ['plain http for another host', 'http://ledger.example.invalid']] as const;
+
+  it.each(bad)('G2-111: APP_ORIGIN %s: the API and the full-mode worker do not start and name it', async (_case, origin) => {
+    const api = await boot('server/index.ts', { ...apiEnv({ NODE_ENV: 'development', PORT: await freePort() }), APP_ORIGIN: origin }, 40_000);
+    const job = await boot('server/worker.ts', { ...workerEnv(), NODE_ENV: 'development', APP_ORIGIN: origin }, 40_000);
+    for (const [name, r] of [['api', api], ['worker', job]] as const) {
+      expect([name, r.code !== null && r.code !== 0]).toEqual([name, true]); // it stopped by itself
+      expect(r.stdout + r.stderr).toContain('APP_ORIGIN');
+    }
+  }, PROCESS_TEST_TIMEOUT_MS);
+
+  it('G2-111: a good value starts, frontend-only mode starts without one, and so does the script', async () => {
+    for (const env of [apiEnv({ NODE_ENV: 'development', PORT: await freePort() }), frontendOnlyEnv({ PORT: await freePort() })]) {
+      const r = await boot('server/index.ts', env, 15_000);
+      expect([r.code, r.stdout.slice(-300)]).toEqual([null, expect.any(String)]); // still serving when the test killed it
+      expect(r.stdout).toContain('"message":"serving"');
+    }
+    const ceo = await made('ceo');
+    expect((scriptEnv() as Record<string, string>).APP_ORIGIN).toBeUndefined();
+    await ok(identityArgs('list-ceos', { company: ceo.companyId }));
   }, PROCESS_TEST_TIMEOUT_MS);
 
   // ---- 113 -------------------------------------------------------------------------------------------------------
