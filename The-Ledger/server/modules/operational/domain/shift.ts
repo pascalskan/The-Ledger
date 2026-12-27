@@ -1,5 +1,5 @@
 import type { AssignmentId, AssignmentRecord } from "./assignment";
-import { InvalidValueError, RefusedError } from "./errors";
+import { InvalidValueError, RefusedError, type FieldName } from "./errors";
 import { parseUserId, type UserId } from "./ids";
 import type { JobStatus } from "./job";
 import { windowLimits, type WindowLimit } from "./record-limit";
@@ -57,7 +57,7 @@ export function parseBreakMinutes(raw: unknown): number {
 const INSTANT = /^(\d{4})-(\d\d)-(\d\d)T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,3})?)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$/;
 
 /** A device's time, as `2026-03-02T08:00:00Z`. */
-export function parseInstant(field: string, raw: unknown): Date {
+export function parseInstant(field: FieldName, raw: unknown): Date {
   if (typeof raw !== "string") throw new InvalidValueError(field, "type", "Enter a date and time.");
   const match = INSTANT.exec(raw);
   const [year, month, day] = [Number(match?.[1]), Number(match?.[2]), Number(match?.[3])];

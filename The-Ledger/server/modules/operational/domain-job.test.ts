@@ -79,14 +79,14 @@ describe("values", () => {
 
 describe("dates", () => {
   it.each(["2026-01-31", "2028-02-29", "0001-01-01", "0099-03-01", "9999-12-31"])("accepts %s", (text) => {
-    expect(parseCalendarDate("d", text)).toBe(text);
+    expect(parseCalendarDate("scheduledDate", text)).toBe(text);
   });
 
   it.each([
     "2027-02-29", "2026-02-30", "2026-13-01", "2026-00-10", "2026-01-00", "0000-01-01", "2026-1-1",
     "2026-01-01T00:00:00Z", " 2026-01-01", "", null, 20260101,
   ])("refuses %j", (raw) => {
-    expect(() => parseCalendarDate("d", raw)).toThrow(InvalidValueError);
+    expect(() => parseCalendarDate("scheduledDate", raw)).toThrow(InvalidValueError);
   });
 
   it("counts both ends of a range, across a leap day", () => {

@@ -1,4 +1,4 @@
-import { InvalidValueError } from "./errors";
+import { InvalidValueError, type FieldName } from "./errors";
 
 // Job dates are calendar days (`date` columns), held as `YYYY-MM-DD` text, so that text order is date
 // order. Arithmetic is in whole UTC days; "today" is the date in Europe/London (§4.12).
@@ -28,7 +28,7 @@ function fromDayNumber(days: number): CalendarDate {
 const FIRST_DAY = toDayNumber(1, 1, 1);
 const LAST_DAY = toDayNumber(9999, 12, 31);
 
-export function parseCalendarDate(field: string, raw: unknown): CalendarDate {
+export function parseCalendarDate(field: FieldName, raw: unknown): CalendarDate {
   const match = typeof raw === "string" ? PATTERN.exec(raw) : null;
   if (match) {
     const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
