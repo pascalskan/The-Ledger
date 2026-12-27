@@ -108,7 +108,7 @@ const shift = (w: World, shiftId: string, change: Row = {}): Row => ({
 const open = (w: World, shiftId: string, change: Row = {}): Row =>
   shift(w, shiftId, { status: "in_progress", ended_at: null, end_received_at: null, break_minutes: 0, ...change });
 
-const held = (w: World, shiftId: string, change: Row = {}): Row => ({ ...common(w, shiftId), ...change });
+const held = (w: World, shiftId: string, change: Row = {}): Row => ({ ...common(w, shiftId), received_at: END, ...change });
 
 const decided = (w: World, status: string): Row => ({
   status,
@@ -123,6 +123,35 @@ async function update(table: string, shiftId: string, change: Row): Promise<stri
     `UPDATE operational.${table} SET ${columns.map((c, i) => `${c} = $${i + 2}`).join(", ")} WHERE shift_id = $1`,
     [shiftId, ...Object.values(change)],
   );
+}
+
+/** The shift of a held record and the decision on it, in one transaction, as an acceptance writes them. */
+async function decideWithShift(w: World, row: Row, status: string): Promise<string> {
+  const columns = Object.keys(row);
+  const change = decided(w, status);
+  const changed = Object.keys(change);
+  try {
+    await pools.owner.withClient(async (client) => {
+      await client.query("BEGIN");
+      try {
+        await client.query(
+          `INSERT INTO operational.shifts (${columns.join(", ")}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(", ")})`,
+          Object.values(row),
+        );
+        await client.query(
+          `UPDATE operational.held_shifts SET ${changed.map((c, i) => `${c} = $${i + 2}`).join(", ")} WHERE shift_id = $1`,
+          [row.shift_id, ...Object.values(change)],
+        );
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      }
+    });
+    return "accepted";
+  } catch (error) {
+    return String((error as { code?: string }).code);
+  }
 }
 
 async function close(w: World): Promise<void> {
@@ -249,6 +278,9 @@ describe("the CHECK constraints and unique keys, on bad rows", () => {
       ["status", { status: "done" }],
       ["ended", { status: "in_progress" }],
       ["ended", { ended_at: null }],
+      ["ended", { end_received_at: null }],
+      ["ended", { status: "in_progress", ended_at: null }],
+      ["pm_closed", { pm_closed: true, pm_closed_by: w.workerId, pm_close_reason: "x" }],
       ["interval", { ended_at: START, break_minutes: 0 }],
       ["break", { break_minutes: -1 }],
       ["break", { break_minutes: 480 }],
@@ -293,7 +325,7 @@ describe("the triggers of shifts", () => {
     expect(await update("shifts", shiftId, { started_at: END })).toBe("42501");
     expect(await update("shifts", shiftId, { start_received_at: END })).toBe("42501");
     expect(await update("shifts", shiftId, { recorded_by: w.managerId })).toBe("42501");
-    expect(await update("shifts", shiftId, { status: "ended", ended_at: END })).toBe("accepted");
+    expect(await update("shifts", shiftId, { status: "ended", ended_at: END, end_received_at: END })).toBe("accepted");
     expect(await update("shifts", shiftId, { notes: "late" })).toBe("42501");
     expect(await outcome("DELETE FROM operational.shifts WHERE shift_id = $1", [shiftId])).toBe("42501");
     expect(await outcome("TRUNCATE operational.shifts CASCADE")).toBe("42501");
@@ -329,11 +361,17 @@ describe("the triggers of shifts", () => {
       { notes: null },
       { notes: "Other" },
       { recorded_by: w.managerId },
+      { device_id: "phone" },
+      { offline_queued: true },
+      { end_received_at: new Date(END.getTime() + 1) },
+      { pm_closed: true, pm_closed_by: w.managerId, pm_close_reason: "x" },
     ];
     for (const change of differences) {
       expect(await insert("shifts", { ...same, ...change }), JSON.stringify(change)).toBe("42501");
     }
-    await add("shifts", same);
+    // Alone it is refused at commit, its record being still held.
+    expect(await insert("shifts", same)).toBe("42501");
+    expect(await decideWithShift(w, same, "accepted")).toBe("accepted");
     const [times] = await rows<{ same: boolean }>(
       `SELECT s.start_received_at = h.received_at AS same FROM operational.shifts s
          JOIN operational.held_shifts h USING (company_id, shift_id) WHERE s.shift_id = $1`,
@@ -350,9 +388,11 @@ describe("the triggers of shifts", () => {
     await add("held_shifts", held(w, second));
     expect(await update("held_shifts", first, { notes: "x" })).toBe("42501");
     expect(await update("held_shifts", first, decided(w, "accepted"))).toBe("42501");
-    await add("shifts", shift(w, first));
-    expect(await update("held_shifts", first, decided(w, "declined"))).toBe("42501");
-    expect(await update("held_shifts", first, decided(w, "accepted"))).toBe("accepted");
+    expect(await update("held_shifts", first, { ...decided(w, "declined"), decided_by: w.workerId })).toBe(
+      "23514 held_shifts_decision_check",
+    );
+    expect(await decideWithShift(w, shift(w, first), "declined")).toBe("42501");
+    expect(await decideWithShift(w, shift(w, first), "accepted")).toBe("accepted");
     expect(await update("held_shifts", first, { decision_reason: "Again" })).toBe("42501");
     expect(await update("held_shifts", second, decided(w, "declined"))).toBe("accepted");
     // A declined record gives no shift.

@@ -1,6 +1,6 @@
 import type { AssignmentId } from "./assignment";
 import type { HeldStatus } from "./held-hours";
-import type { UserId } from "./ids";
+import type { ClientId, SiteId, UserId } from "./ids";
 import type { JobStatus } from "./job";
 import type { JobId } from "./job-ids";
 import type { ShiftId } from "./shift";
@@ -99,6 +99,9 @@ export interface OverlapRecord {
 
 /** What a record command reads of its job, which the job rules of §4.3 would hide from a worker. */
 export interface RecordJob {
+  readonly jobId: JobId;
+  readonly siteId: SiteId;
+  readonly clientId: ClientId;
   readonly status: JobStatus;
   readonly completedAt: Date | null;
   readonly assignedPmId: UserId;

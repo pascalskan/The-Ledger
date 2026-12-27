@@ -26,7 +26,7 @@ export async function cancelLockedJob(
   { reason, acknowledgedLosses, requestId }: Cancellation,
 ): Promise<boolean> {
   const facts = {
-    shiftInProgress: await shiftInProgress(),
+    shiftInProgress: await shiftInProgress(deps.shifts, uow, actor.scope, job.jobId),
     reasonGiven: reason !== null,
     pending: { timesheet: 0, report: 0, expense: 0 },
     losses: [],

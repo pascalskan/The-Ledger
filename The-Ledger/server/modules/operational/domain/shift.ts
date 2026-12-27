@@ -63,8 +63,12 @@ export function parseInstant(field: FieldName, raw: unknown): Date {
   const [year, month, day] = [Number(match?.[1]), Number(match?.[2]), Number(match?.[3])];
   // `Date` would roll 30 February over into March.
   const onCalendar = match !== null && year >= 1 && new Date(Date.UTC(2000 + (year % 400), month - 1, day)).getUTCDate() === day && month >= 1 && month <= 12;
-  if (!onCalendar) throw new InvalidValueError(field, "format", "Enter a date and time with its time zone.");
-  return new Date(raw);
+  const time = onCalendar ? new Date(raw) : null;
+  // An offset can carry year 1 back into the year before it, which the database has no such year for.
+  if (time === null || time.getUTCFullYear() < 1) {
+    throw new InvalidValueError(field, "format", "Enter a date and time with its time zone.");
+  }
+  return time;
 }
 
 /** How far ahead of the server's clock a device's time may be (§4.6). */
@@ -104,16 +108,21 @@ const latest = (spans: readonly AssignmentSpan[]): AssignmentSpan | null =>
 /**
  * The assignment a new record belongs to (§4.6), of all the worker's on the job; null when none
  * qualifies. A start takes the current one only. A completed record takes the one whose
- * `[assignedAt, removedAt)` holds its start, else the current one; a hand entry, failing those, the
- * most recent.
+ * `[assignedAt, removedAt)` holds its start, else the current one. Failing those, a hand entry, and
+ * any completed record of a finished job, takes the most recent: late hours are held, not refused.
  */
-export function assignmentFor(kind: RecordKind, spans: readonly AssignmentSpan[], startedAt: Date): AssignmentId | null {
+export function assignmentFor(
+  kind: RecordKind,
+  spans: readonly AssignmentSpan[],
+  startedAt: Date,
+  jobFinished = false,
+): AssignmentId | null {
   const current = latest(spans.filter((span) => span.removedAt === null));
   if (kind === "start") return current?.assignmentId ?? null;
   const containing = latest(
     spans.filter((span) => span.assignedAt <= startedAt && (span.removedAt === null || startedAt < span.removedAt)),
   );
-  const found = containing ?? current ?? (kind === "hand" ? latest(spans) : null);
+  const found = containing ?? current ?? (kind === "hand" || jobFinished ? latest(spans) : null);
   return found?.assignmentId ?? null;
 }
 
@@ -170,7 +179,7 @@ export function planNewRecord(kind: RecordKind, facts: NewRecordFacts, now: Date
   if ((kind === "start") !== (end === null)) throw new Error("A start has no end; every other record has one");
   const finished = isFinished(jobStatus);
   if (finished && kind === "start") throw new RefusedError("JOB_NOT_OPEN");
-  const assignmentId = assignmentFor(kind, facts.spans, startedAt);
+  const assignmentId = assignmentFor(kind, facts.spans, startedAt, finished);
   if (assignmentId === null) throw new RefusedError("NOT_ASSIGNED");
   checkTimes(startedAt, end, now);
   if (finished) return { stored: "held", assignmentId };

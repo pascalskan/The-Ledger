@@ -109,6 +109,7 @@ export interface ShiftRepository<Unit> {
     unit: Unit,
     scope: Scope,
     jobId: JobId,
+    filter: { readonly status?: ShiftStatus },
     after: ShiftPosition | null,
     limit: number,
   ): Promise<ShiftRecord[]>;

@@ -26,7 +26,7 @@ CREATE TABLE "operational"."held_shifts" (
 	CONSTRAINT "held_shifts_device_id_check" CHECK (length(device_id) BETWEEN 1 AND 100 AND device_id = btrim(device_id) AND device_id !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'),
 	CONSTRAINT "held_shifts_entry_reason_check" CHECK ((entry_reason IS NOT NULL) = (recorded_by <> worker_id) AND length(entry_reason) BETWEEN 1 AND 1000 AND entry_reason = btrim(entry_reason) AND entry_reason !~ '[\u0001-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]'),
 	CONSTRAINT "held_shifts_status_check" CHECK (status IN ('held','accepted','declined')),
-	CONSTRAINT "held_shifts_decision_check" CHECK ((status = 'held') = (decided_at IS NULL) AND (decided_at IS NULL) = (decided_by IS NULL) AND (decided_at IS NULL) = (decision_reason IS NULL) AND length(decision_reason) BETWEEN 1 AND 1000 AND decision_reason = btrim(decision_reason) AND decision_reason !~ '[\u0001-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]')
+	CONSTRAINT "held_shifts_decision_check" CHECK ((status = 'held') = (decided_at IS NULL) AND (decided_at IS NULL) = (decided_by IS NULL) AND (decided_at IS NULL) = (decision_reason IS NULL) AND decided_by <> worker_id AND length(decision_reason) BETWEEN 1 AND 1000 AND decision_reason = btrim(decision_reason) AND decision_reason !~ '[\u0001-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]')
 );
 --> statement-breakpoint
 CREATE TABLE "operational"."shift_keys" (
@@ -59,12 +59,12 @@ CREATE TABLE "operational"."shifts" (
 	CONSTRAINT "shifts_pkey" PRIMARY KEY("company_id","shift_id"),
 	CONSTRAINT "shifts_shift_id_job_id_worker_id_key" UNIQUE("company_id","shift_id","job_id","worker_id"),
 	CONSTRAINT "shifts_status_check" CHECK (status IN ('in_progress','ended')),
-	CONSTRAINT "shifts_ended_check" CHECK ((status = 'in_progress') = (ended_at IS NULL)),
+	CONSTRAINT "shifts_ended_check" CHECK ((status = 'in_progress') = (ended_at IS NULL) AND (status = 'in_progress') = (end_received_at IS NULL)),
 	CONSTRAINT "shifts_interval_check" CHECK (ended_at > started_at),
 	CONSTRAINT "shifts_break_check" CHECK (break_minutes >= 0 AND (ended_at IS NULL OR ended_at <= started_at OR break_minutes < extract(epoch FROM ended_at - started_at) / 60)),
 	CONSTRAINT "shifts_notes_check" CHECK (length(notes) BETWEEN 1 AND 2000 AND notes = btrim(notes) AND notes !~ '[\u0001-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]'),
 	CONSTRAINT "shifts_device_id_check" CHECK (length(device_id) BETWEEN 1 AND 100 AND device_id = btrim(device_id) AND device_id !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'),
-	CONSTRAINT "shifts_pm_closed_check" CHECK (pm_closed = (pm_closed_by IS NOT NULL) AND pm_closed = (pm_close_reason IS NOT NULL) AND length(pm_close_reason) BETWEEN 1 AND 1000 AND pm_close_reason = btrim(pm_close_reason) AND pm_close_reason !~ '[\u0001-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]')
+	CONSTRAINT "shifts_pm_closed_check" CHECK (pm_closed = (pm_closed_by IS NOT NULL) AND pm_closed = (pm_close_reason IS NOT NULL) AND pm_closed_by <> worker_id AND length(pm_close_reason) BETWEEN 1 AND 1000 AND pm_close_reason = btrim(pm_close_reason) AND pm_close_reason !~ '[\u0001-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]')
 );
 --> statement-breakpoint
 ALTER TABLE "operational"."held_shifts" ADD CONSTRAINT "held_shifts_shift_id_fkey" FOREIGN KEY ("company_id","shift_id") REFERENCES "operational"."shift_keys"("company_id","shift_id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint

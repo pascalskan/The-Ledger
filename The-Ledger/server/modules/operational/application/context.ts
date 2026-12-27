@@ -11,6 +11,7 @@ import type { AssignmentRepository } from "../domain/assignment-repositories";
 import { parseUserId, type UserId } from "../domain/ids";
 import type { JobRepository } from "../domain/job-repositories";
 import type { CancellationRequestRepository } from "../domain/request-repositories";
+import type { HeldShiftRepository, ShiftRepository } from "../domain/shift-repositories";
 import type {
   ClientRepository,
   PmProfileRepository,
@@ -47,6 +48,8 @@ export interface OperationalDependencies {
   readonly deliverables: JobItemRepository<UnitOfWork>;
   readonly assignments: AssignmentRepository<UnitOfWork>;
   readonly cancellationRequests: CancellationRequestRepository<UnitOfWork>;
+  readonly shifts: ShiftRepository<UnitOfWork>;
+  readonly heldShifts: HeldShiftRepository<UnitOfWork>;
   readonly pendingSubmissions: PendingSubmissions;
 }
 

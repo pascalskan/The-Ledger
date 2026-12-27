@@ -2,7 +2,7 @@ import { and, desc, eq, sql, type SQL } from "drizzle-orm";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { AssignmentId } from "../domain/assignment";
 import type { HeldStatus } from "../domain/held-hours";
-import type { UserId } from "../domain/ids";
+import type { ClientId, SiteId, UserId } from "../domain/ids";
 import type { JobStatus } from "../domain/job";
 import type { JobId } from "../domain/job-ids";
 import type { ShiftId } from "../domain/shift";
@@ -242,13 +242,14 @@ export const shiftRepository: ShiftRepository<UnitOfWork> = {
     }));
   },
 
-  async listJobShifts(uow, scope, jobId, after, limit) {
+  async listJobShifts(uow, scope, jobId, { status }, after, limit) {
     const rows = await records(uow)
       .where(
         theShift(
           uow,
           shiftsIn(uow, scope, shifts.workerId),
           eq(shifts.jobId, jobId),
+          status === undefined ? undefined : status === "in_progress" ? inProgress : eq(shifts.status, status),
           after === null
             ? undefined
             : sql`(${shifts.startedAt}, ${shifts.shiftId}) < (${after.startedAt}::timestamptz, ${after.shiftId}::uuid)`,
@@ -355,12 +356,19 @@ export const shiftRepository: ShiftRepository<UnitOfWork> = {
     sameCompany(uow, scope);
     if (scope.shifts === "none") return null;
     const [row] = await uow.tx
-      .select({ status: jobs.status, completedAt: jobs.completedAt, assignedPmId: jobs.assignedPmId })
+      .select({ jobId: jobs.jobId, siteId: jobs.siteId, clientId: jobs.clientId, status: jobs.status, completedAt: jobs.completedAt, assignedPmId: jobs.assignedPmId })
       .from(jobs)
       .where(tenantWhere(jobs, uow.context, eq(jobs.jobId, jobId)));
     return row === undefined
       ? null
-      : { ...row, status: row.status as JobStatus, assignedPmId: row.assignedPmId as UserId };
+      : {
+          ...row,
+          jobId: row.jobId as JobId,
+          siteId: row.siteId as SiteId,
+          clientId: row.clientId as ClientId,
+          status: row.status as JobStatus,
+          assignedPmId: row.assignedPmId as UserId,
+        };
   },
 
   async listAssignmentSpans(uow, scope, jobId, workerId) {

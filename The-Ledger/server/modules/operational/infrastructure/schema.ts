@@ -587,7 +587,7 @@ export const cancellationRequests = operationalSchema.table(
   ],
 );
 
-// The rules a shift and a held record share (ง3.8, ง3.13). A check on a null value passes.
+// The rules a shift and a held record share (ยง3.8, ยง3.13). A check on a null value passes.
 const breakRule = sql`break_minutes >= 0 AND (ended_at IS NULL OR ended_at <= started_at OR break_minutes < extract(epoch FROM ended_at - started_at) / 60)`;
 const shiftNotesRule = textRule(sql`notes`, sql`2000`, forbiddenInLines);
 const deviceIdRule = textRule(sql`device_id`, sql`100`);
@@ -599,7 +599,7 @@ export const shiftKeys = operationalSchema.table(
   (table) => [primaryKey({ name: "shift_keys_pkey", columns: [table.companyId, table.shiftId] })],
 );
 
-/** T3-10. The worker has no key of its own: the one to the assignment covers it (ง3.1). */
+/** T3-10. The worker has no key of its own: the one to the assignment covers it (ยง3.1). */
 export const shifts = operationalSchema.table(
   "shifts",
   {
@@ -648,14 +648,17 @@ export const shifts = operationalSchema.table(
       .on(table.companyId, table.workerId)
       .where(sql`status = 'in_progress'`),
     check("shifts_status_check", sql`status IN ('in_progress','ended')`),
-    check("shifts_ended_check", sql`(status = 'in_progress') = (ended_at IS NULL)`),
+    check(
+      "shifts_ended_check",
+      sql`(status = 'in_progress') = (ended_at IS NULL) AND (status = 'in_progress') = (end_received_at IS NULL)`,
+    ),
     check("shifts_interval_check", sql`ended_at > started_at`),
     check("shifts_break_check", breakRule),
     check("shifts_notes_check", shiftNotesRule),
     check("shifts_device_id_check", deviceIdRule),
     check(
       "shifts_pm_closed_check",
-      sql`pm_closed = (pm_closed_by IS NOT NULL) AND pm_closed = (pm_close_reason IS NOT NULL) AND ${textRule(sql`pm_close_reason`, sql`1000`, forbiddenInLines)}`,
+      sql`pm_closed = (pm_closed_by IS NOT NULL) AND pm_closed = (pm_close_reason IS NOT NULL) AND pm_closed_by <> worker_id AND ${textRule(sql`pm_close_reason`, sql`1000`, forbiddenInLines)}`,
     ),
     index("shifts_company_id_job_id_started_at_idx").on(table.companyId, table.jobId, table.startedAt, table.shiftId),
     index("shifts_company_id_worker_id_started_at_idx").on(
@@ -664,7 +667,7 @@ export const shifts = operationalSchema.table(
       table.startedAt,
       table.shiftId,
     ),
-    // The limits of ง4.6: a worker's own records, and the hand entries of one account.
+    // The limits of ยง4.6: a worker's own records, and the hand entries of one account.
     index("shifts_company_id_worker_id_start_received_at_idx").on(
       table.companyId,
       table.workerId,
@@ -676,7 +679,7 @@ export const shifts = operationalSchema.table(
   ],
 );
 
-/** T3-17. Hours that arrived for a closed or cancelled job (ง4.14). */
+/** T3-17. Hours that arrived for a closed or cancelled job (ยง4.14). */
 export const heldShifts = operationalSchema.table(
   "held_shifts",
   {
@@ -730,7 +733,7 @@ export const heldShifts = operationalSchema.table(
     check("held_shifts_status_check", sql`status IN ('held','accepted','declined')`),
     check(
       "held_shifts_decision_check",
-      sql`(status = 'held') = (decided_at IS NULL) AND (decided_at IS NULL) = (decided_by IS NULL) AND (decided_at IS NULL) = (decision_reason IS NULL) AND ${textRule(sql`decision_reason`, sql`1000`, forbiddenInLines)}`,
+      sql`(status = 'held') = (decided_at IS NULL) AND (decided_at IS NULL) = (decided_by IS NULL) AND (decided_at IS NULL) = (decision_reason IS NULL) AND decided_by <> worker_id AND ${textRule(sql`decision_reason`, sql`1000`, forbiddenInLines)}`,
     ),
     index("held_shifts_company_id_received_at_shift_id_idx").on(table.companyId, table.receivedAt, table.shiftId),
     index("held_shifts_company_id_job_id_received_at_idx").on(
