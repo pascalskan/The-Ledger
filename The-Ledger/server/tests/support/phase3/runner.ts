@@ -11,6 +11,7 @@ import { passwordEngine } from '../phase2/password-engine.ts';
 import { apiEnv } from '../test-env.ts';
 import type { SeededUser } from '../users.ts';
 import { loadOperational, providesArchivedWork, type OperationalIndex } from './part-1.ts';
+import { portFakes } from './ports.ts';
 
 export interface OperationalRunner {
   readonly index: OperationalIndex;
@@ -21,12 +22,13 @@ export interface OperationalRunner {
 
 export async function operationalRunner(h: Harness, extraModules: readonly ModuleRegistration[] = []): Promise<OperationalRunner> {
   const index = await loadOperational();
+  const operational = index.createOperationalModule(portFakes());
   const built = await h.buildApp({
     env: apiEnv({ TENANT_STATUS_CACHE_MS: '0' }),
     modules: [
-      createIdentityModule({ requireArchivedWork: providesArchivedWork(index.createOperationalModule()) }),
+      createIdentityModule({ requireArchivedWork: providesArchivedWork(operational) }),
       tenantModule,
-      index.createOperationalModule(),
+      operational,
       ...extraModules,
     ],
     emailTransport: recordingEmail().transport,
