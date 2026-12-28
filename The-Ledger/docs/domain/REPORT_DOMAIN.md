@@ -2,7 +2,7 @@
 
 ## Frozen Domain Definition
 
-Version: 1.0
+Version: 1.1 — amended December 28, 2026 with the owner's approval (D-36 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -380,7 +380,7 @@ Workers see their submission status (pending/approved/rejected) and the rejectio
 5. Equipment items in a report must reference assets in the company's active asset register. Free-text equipment names are not permitted.
 6. Report approval is all-or-nothing. Partial approval of report contents is not supported in v1.
 7. Approved InventoryMutation and EquipmentUsageRecord records are immutable. Corrections follow the Financial Record Correction Domain.
-8. Report corrections (resubmissions) cannot be submitted against a closed job (Rejection Domain, Rule 10).
+8. An approved report's text may receive a correction beside it, which changes neither the decision nor any money; its stock and equipment records follow item 7 (D-36). Report corrections (resubmissions) cannot be submitted against a closed job (Rejection Domain, Rule 10).
 9. Demo company report data must never appear in a real-business company context.
 10. The unit cost and cost rate applied to InventoryMutation and EquipmentUsageRecord records are frozen at approval time. Subsequent catalogue changes do not affect approved records.
 

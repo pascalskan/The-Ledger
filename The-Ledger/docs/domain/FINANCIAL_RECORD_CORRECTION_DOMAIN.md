@@ -2,7 +2,7 @@
 
 ## Frozen Domain Definition
 
-Version: 1.0
+Version: 1.1 — amended December 28, 2026 with the owner's approval (D-36 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -226,7 +226,7 @@ All financial record corrections — void or adjustment — require CEO approval
 - The Exception Resolution Doctrine: CEO has final authority over all exception resolutions
 - The Job Mini-Ledger Doctrine: the CEO governs the financial integrity of all job records
 
-PMs may identify errors. PMs may initiate void or adjustment requests. PMs may not approve corrections.
+PMs may identify errors. PMs may initiate void or adjustment requests, on a job they manage, after it is closed or cancelled too (D-36). PMs may not approve corrections.
 
 Workers have no visibility of corrections to approved financial records. Workers see their submission history (approved/rejected/pending). They do not see the financial record layer.
 

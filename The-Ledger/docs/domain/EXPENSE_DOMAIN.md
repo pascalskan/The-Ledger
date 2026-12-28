@@ -1,7 +1,7 @@
 # THE LEDGER — EXPENSE DOMAIN
 ## Frozen Domain Definition
 
-Version: 1.0
+Version: 1.1 — amended December 28, 2026 with the owner's approval (D-34 to D-37 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -44,7 +44,7 @@ Every expense submission must contain all of the following fields.
 | Category | Enum (fixed taxonomy) | Always | See Category Taxonomy below |
 | Date Incurred | Date | Always | The date the cost was incurred — not the submission date |
 | Description | String, max 500 chars | Always | Brief description of what was purchased and why |
-| Job Attribution | Job ID | Always | Selected from the worker's currently assigned jobs |
+| Job Attribution | Job ID | Always | Selected from the worker's currently assigned jobs, or one they were taken off, within its grace period (D-34) |
 | Receipt | File attachment | Conditional | Required for amounts above £25. Optional at or below £25 |
 | Billable to Client | Boolean | Always | Default: false |
 
@@ -140,7 +140,7 @@ Worker creates expense submission
 
 **Resubmission:** A corrected resubmission creates a new expense submission record. It carries a `rejected_submission_ref` field containing the ID of the rejected submission. The original rejected submission is retained in the audit trail. It is not deleted or overwritten.
 
-**Correction window:** There is no time limit on resubmission. A worker may correct and resubmit a rejected expense at any time while the referenced job is still open.
+**Correction window:** There is no time limit on resubmission. A worker may correct and resubmit a rejected expense at any time while the referenced job is still open. A correction that arrives after the job is closed or cancelled waits as a late cost (JOB_DOMAIN, Late Costs).
 
 ---
 
@@ -242,7 +242,7 @@ Workers never see financial records created from their expense submissions. They
 
 ## CONSTRAINTS AND INVARIANTS
 
-1. An expense cannot be submitted against a job the worker is not currently assigned to.
+1. An expense cannot be submitted against a job the worker is not currently assigned to. One exception: for a grace period after a worker is taken off a job, 3 days unless set otherwise at the removal, their expenses are accepted with a warning to the reviewer. What arrives later is refused and the worker is told to speak to their manager (D-34).
 2. An expense amount must be positive. Zero-value expenses are invalid.
 3. A billable expense cannot be approved by a PM. The system must block PM approval of billable expenses at the engine level, not merely at the UI level.
 4. An approved expense cannot be deleted, voided, or modified. Corrections require a new submission process (outside this domain — see Financial Record Correction Domain, to be defined).
@@ -258,7 +258,7 @@ Workers never see financial records created from their expense submissions. They
 The following are explicitly outside this domain definition and must be addressed separately:
 
 - **Financial record correction / reversal** — What happens when an approved expense is later found to be erroneous. This requires a separate Financial Record Correction Domain definition.
-- **Multi-currency normalization** — GBP is the base currency for v1. Expenses submitted in other currencies are accepted (the `currency` field exists) but normalization rules for currency conversion are deferred.
+- **Multi-currency normalization** — GBP is the base currency for v1. Expenses submitted in other currencies are accepted (the `currency` field exists) but normalization rules for currency conversion are deferred. Only the CEO approves an expense in another currency, whatever the amount (D-37).
 - **Expense report aggregation** — Whether workers can submit multiple expenses as a grouped "expense report" for a period is deferred. v1 handles individual expense submissions only.
 - **Advance payments and purchase orders** — Explicitly deferred (see above).
 - **Expense budgets per job** — Whether a job has an expense budget ceiling against which submitted expenses are tracked is not in scope for v1. The job mini-ledger will reflect accumulated expense costs, but enforcement of a budget ceiling is deferred.

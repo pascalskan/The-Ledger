@@ -2,7 +2,7 @@
 
 ## Frozen Domain Definition
 
-Version: 1.1 — amended December 27, 2026 with the owner's approval (D-25 in BACKEND_OPEN_DECISIONS)
+Version: 1.2 — amended December 28, 2026 with the owner's approval (D-25, D-34 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -95,6 +95,8 @@ Workers may be removed from a job at any time while no shift is `in_progress` fo
 A worker may not be removed while their shift is active (a worker in the field cannot be administratively de-assigned while working). The PM must wait for the shift to end or close the shift manually (with an audit entry) before removing the worker.
 
 Removing a worker does not affect their historical shifts or timesheets already submitted for that job.
+
+The person who removes the worker sets a grace period, 3 days by default. Costs and issues from that worker that reach the platform within it are accepted with a warning; later ones are refused (D-34).
 
 ---
 

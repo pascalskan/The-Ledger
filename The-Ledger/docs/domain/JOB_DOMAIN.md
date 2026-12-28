@@ -2,7 +2,7 @@
 
 ## Frozen Domain Definition
 
-Version: 1.1 — amended December 27, 2026 with the owner's approval (D-25, D-27, D-30 in BACKEND_OPEN_DECISIONS)
+Version: 1.2 — amended December 28, 2026 with the owner's approval (D-27, D-30, D-35, D-36, D-39, D-40 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -147,6 +147,9 @@ Before the CEO can close a job, the platform must verify:
 - No report submissions in `pending_review` status
 - No issue log cost requests in `pending_review` status
 - Job status is `pending_closure`
+- No Safety or Critical issue that nobody has acknowledged (D-40)
+
+The CEO is then shown everything else unfinished on the job, and confirms every item before it closes: rejected or withdrawn submissions not sent again, issues not resolved, milestones and deliverables not finished, requests not decided, and equipment still assigned (D-39). The audit entry lists what was confirmed.
 
 If any pending submissions exist, the closure action is blocked. The platform surfaces the list of blocking pending items so the CEO can delegate resolution to the PM.
 
@@ -158,19 +161,24 @@ If any pending submissions exist, the closure action is blocked. The platform su
 
 When a job is closed:
 1. Job status transitions to `closed`.
-2. No further worker submissions may be created against this job (shift starts, expense submissions, report submissions, issue submissions). One exception: hours that arrive late wait for the CEO (see Late Hours).
-3. No further correction submissions (resubmissions of rejected items) may be created against this job. Rejected submissions against a closed job remain in their `rejected` state permanently (consistent with Rejection Domain, Rule 10).
-4. The job's financial records are frozen for reporting purposes. Financial record corrections (void/adjustment) may still be requested by the CEO after closure, following the Financial Record Correction Domain rules.
+2. No further worker submissions may be created against this job (shift starts, expense submissions, report submissions, issue submissions). Two exceptions: hours that arrive late wait for the CEO (see Late Hours), and costs that arrive late wait for the CEO or the job's PM (see Late Costs).
+3. No further correction submissions (resubmissions of rejected items) may be created against this job, except for an expense, which waits as a late cost (D-35). Other rejected submissions against a closed job remain in their `rejected` state permanently (consistent with Rejection Domain, Rule 10).
+4. The job's financial records are frozen for reporting purposes. Financial record corrections (void/adjustment) may still be requested by the CEO or the job's PM after closure, and approved by the CEO only (D-36), following the Financial Record Correction Domain rules.
 5. An audit entry is created: `job_closed`.
 
 **After closure:**
-- Financial record corrections remain possible (CEO-only, via Financial Record Correction Domain).
+- Financial record corrections remain possible (CEO approval only; the job's PM may request, via Financial Record Correction Domain).
+- The CEO or the job's PM may add a correction beside a decided submission that made no financial record. It changes neither the decision nor any money (REJECTION_DOMAIN, D-36).
 - Invoice creation remains possible — a closed job may still have its invoice raised or finalised.
 - Historical records (timesheets, expenses, reports, issues) remain fully accessible in read-only mode.
 
 ### Late Hours (D-27)
 
-Worked hours that reach the platform after a job is `closed` or `cancelled` are not refused. They wait in a list for the CEO, who accepts or declines them with a reason. Accepting is the approval: the timesheet is approved by the CEO and the labour cost counts towards the job and the worker's pay. The job's status does not change. This covers completed shifts and hours entered by hand, not a new shift start and no other submission type.
+Worked hours that reach the platform after a job is `closed` or `cancelled` are not refused. They wait in a list for the CEO, who accepts or declines them with a reason. Accepting is the approval: the timesheet is approved by the CEO and the labour cost counts towards the job and the worker's pay. The job's status does not change. This covers completed shifts and hours entered by hand, not a new shift start.
+
+### Late Costs (D-35)
+
+An expense that reaches the platform after a job is `closed` or `cancelled` is not refused, a corrected one included. It waits, marked as late, for the CEO or the job's PM, within the PM's usual limits. It is approved or rejected like any other expense. The job's status does not change. Reports and issues that arrive late are refused.
 
 ---
 
@@ -193,6 +201,7 @@ If a job is cancelled after work has begun (`status: active`):
 - All `pending_review` submissions must be resolved before the job can be cancelled. The CEO must reject or approve all pending submissions before cancellation. Cancellation does not auto-reject pending submissions.
 - Any already-approved financial records must be voided by the CEO (via Financial Record Correction Domain) before or after cancellation.
 - If financial records exist and are not voided, the job remains in the system with its financial records intact — the job is marked `cancelled` but its records are accessible for audit.
+- A Safety or Critical issue that nobody has acknowledged blocks the cancellation, before or after work has begun (D-40).
 - An audit entry is created: `job_cancelled` (with mandatory reason).
 
 ---
@@ -325,7 +334,7 @@ All entries carry: `who`, `what`, `when`, `source_object_id` (job_id), `external
 4. `active → cancelled` is a CEO-only transition, requiring a mandatory reason.
 5. A job can only be created against an `active` site.
 6. Workers may not start shifts against cancelled or closed jobs. Completed hours that arrive late wait for the CEO (D-27).
-7. Rejected submissions cannot be corrected (resubmitted) against a closed job.
+7. Rejected submissions cannot be corrected (resubmitted) against a closed job, except an expense, which waits as a late cost (D-35).
 8. Financial record corrections (void/adjustment) may be initiated against a closed job's records, following the Financial Record Correction Domain.
 9. A worker may be assigned to a job at any time while the job is in `draft`, `scheduled`, or `active` status.
 10. Demo company job data must never appear in a real-business company context. Company context is enforced at every job query.
@@ -342,10 +351,10 @@ All entries carry: `who`, `what`, `when`, `source_object_id` (job_id), `external
 | Job state machine | draft → scheduled → active → pending_closure → closed (see full state chart above) |
 | Operational completion authority | PM or CEO |
 | Financial closure authority | CEO only |
-| Pre-closure requirement | All pending submissions resolved (approved or rejected) |
+| Pre-closure requirement | All pending submissions resolved (approved or rejected); safety and critical issues acknowledged (D-40); everything else unfinished confirmed by the CEO (D-39) |
 | Auto-approval at closure | Not permitted |
-| Post-closure submissions | Not permitted (new shifts, expenses, reports, issues blocked). Late hours wait for the CEO's decision (D-27) |
-| Post-closure corrections | Permitted via Financial Record Correction Domain (CEO only) |
+| Post-closure submissions | Not permitted (new shifts, expenses, reports, issues blocked). Late hours wait for the CEO's decision (D-27), late costs for the CEO's or the PM's (D-35) |
+| Post-closure corrections | Permitted via Financial Record Correction Domain (the CEO approves; the job's PM may request, D-36) |
 | Post-closure invoicing | Permitted |
 | Job cancellation (pre-active) | PM or CEO, no pending submissions exist; CEO only when it loses rejected or withdrawn hours or costs (D-30) |
 | Job cancellation (active) | CEO only; mandatory reason; all pending submissions must be resolved first |

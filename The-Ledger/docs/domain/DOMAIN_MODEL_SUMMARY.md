@@ -2,7 +2,7 @@
 
 ## Authoritative Backend Planning Starting Point
 
-Version: 2.1 — amended December 27, 2026 with the owner's approval (D-25 to D-28, D-30 in BACKEND_OPEN_DECISIONS)
+Version: 2.2 — amended December 28, 2026 with the owner's approval (D-25 to D-28, D-30, D-32 to D-42 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Sessions — June 4, 2026 (Round 1 + Round 2)
@@ -236,6 +236,8 @@ employee ↔ contractor (CEO may change at any time; audit entry created)
 | Expense ≤ £500, non-billable | Yes (own jobs) | Yes |
 | Expense > £500, non-billable | No | Yes |
 | Expense, billable (any amount) | No | Yes |
+| Expense in a currency other than GBP | No | Yes |
+| Cost that arrives after a job is closed or cancelled | As any expense (own jobs) | Yes |
 | Issue Log | Not applicable (acknowledgement, not approval) | Not applicable |
 | Financial Record Correction (void/adjustment) | No (may request) | Yes only |
 | Job Financial Closure | No | Yes only |
@@ -264,7 +266,7 @@ Rejection doctrine is universal across all submission types. Full rules: REJECTI
 4. Rejection never creates a financial record.
 5. The submitter is always notified with the reason verbatim.
 6. Correction creates a new submission with `rejected_submission_ref`; original unchanged.
-7. Correction window closes when the referenced job is closed.
+7. Correction window closes when the referenced job is closed; a corrected expense then waits as a late cost (D-35).
 8. Automation may never reject.
 
 ### Rejection Finality
@@ -383,8 +385,8 @@ All audit entries are immutable after creation. No audit entry may be modified, 
 |---|---|---|
 | Timesheet | Job, Worker | Timesheets require valid job_id and worker_id; derived from Shift |
 | Report | Job, Worker, Shift | Reports require completed shift; stock/asset items from catalogue/register |
-| Expense | Job, Worker | Expenses require valid job_id; worker must be assigned to the job |
-| Issue | Job, Worker, Site | Issues require job_id and site_id; worker must be assigned to job |
+| Expense | Job, Worker | Expenses require valid job_id; worker must be assigned to the job, or within the grace period after being taken off (D-34) |
+| Issue | Job, Worker, Site | Issues require job_id and site_id; worker must be assigned to job, or within the grace period (D-34) |
 | Job | Site, Client | Jobs require active site_id and valid client_id |
 | Site | Client | Sites require valid client_id |
 | Financial Record Correction | All Financial Record types | Corrections reference specific financial record IDs |
@@ -450,9 +452,9 @@ These rules are absolute. No implementation decision, configuration, automation 
 
 ### Lifecycle Invariants
 
-28. **A closed job accepts no new submissions.** New shifts, expenses, reports, and issues may not be created against a closed job. Completed hours that arrive late are held; only the CEO's acceptance, which is their approval, records them against the job (D-27).
-29. **A job cannot be financially closed with pending submissions.** All submissions must be approved or rejected first.
-30. **The correction window for rejected submissions closes when the job closes.**
+28. **A closed job accepts no new submissions.** New shifts, expenses, reports, and issues may not be created against a closed job. Completed hours that arrive late are held; only the CEO's acceptance, which is their approval, records them against the job (D-27). Costs that arrive late wait for the CEO or the job's PM (D-35).
+29. **A job cannot be financially closed with pending submissions.** All submissions must be approved or rejected first. An unacknowledged safety or critical issue blocks closing and cancelling too (D-40), and the CEO confirms everything else unfinished (D-39).
+30. **The correction window for rejected submissions closes when the job closes.** Exception: an expense waits as a late cost (D-35).
 31. **`archived` site status is irreversible.** No un-archive action exists.
 32. **Asset retirement is terminal.** Retired assets cannot be un-retired.
 

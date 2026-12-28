@@ -2,7 +2,7 @@
 
 ## Frozen Domain Definition
 
-Version: 1.0
+Version: 1.1 — amended December 28, 2026 with the owner's approval (D-34, D-40 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -288,7 +288,7 @@ They may use similar resolution patterns, but they are separate entities with di
 
 ## CONSTRAINTS AND INVARIANTS
 
-1. An issue must be attributed to a job the submitting worker is currently assigned to.
+1. An issue must be attributed to a job the submitting worker is currently assigned to, or was taken off within its grace period: 3 days unless set otherwise at the removal. What arrives later is refused and the worker is told to speak to their manager (D-34).
 2. A Safety or Critical issue cannot be submitted without a description. A title alone is insufficient.
 3. Issues cannot be deleted. They are retained permanently in the audit trail.
 4. A resolved issue cannot be reopened. If the problem recurs, a new issue must be submitted.
@@ -297,6 +297,7 @@ They may use similar resolution patterns, but they are separate entities with di
 7. An issue with `cost_request: true` does not block the worker from proceeding with work. The cost request is a background submission; the worker continues working while the expense flows through the approval chain.
 8. A linked expense's rejection does not affect the issue record. Issue and expense have separate lifecycles after the initial linkage.
 9. Demo company issue data must never appear in a real-business company context.
+10. A job cannot be closed or cancelled while a Safety or Critical issue on it has not been acknowledged (D-40).
 
 ---
 

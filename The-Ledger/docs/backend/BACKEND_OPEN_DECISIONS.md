@@ -1,8 +1,8 @@
 # THE LEDGER — BACKEND OPEN DECISIONS
 
-Version: 1.5
-Status: APPROVED — D-01 … D-16 approved by the owner on October 20, 2026; D-17 decided by the PM under the owner's delegation the same day; D-18 … D-24 decided by the owner on December 26, 2026, and D-25 … D-31 on December 27, 2026
-Date: December 27, 2026
+Version: 1.6
+Status: APPROVED — D-01 … D-16 approved by the owner on October 20, 2026; D-17 decided by the PM under the owner's delegation the same day; D-18 … D-24 decided by the owner on December 26, 2026, D-25 … D-31 on December 27, 2026, and D-32 … D-42 on December 28, 2026
+Date: December 28, 2026
 Authority: Backend Documentation Reconciliation Pass
 
 ---
@@ -63,6 +63,17 @@ The frontend engines are reference behaviour, not specification. Where an engine
 | D-29 | Removing client and contact details; old addresses | Phase 3, Phase 9 | APPROVED (owner, December 27, 2026) |
 | D-30 | Cancelling a job that loses work | Phases 3, 4 | APPROVED (owner, December 27, 2026) |
 | D-31 | The other Phase 3 answers | Phase 3 | APPROVED (owner, December 27, 2026) |
+| D-32 | A manager approves hours they typed in or closed | Phases 4, 5 | APPROVED (owner, December 28, 2026) |
+| D-33 | A worker's correction of hours: the ceiling | Phase 4 | APPROVED (owner, December 28, 2026) |
+| D-34 | A grace period after a worker is taken off a job | Phases 3, 4 | APPROVED (owner, December 28, 2026) |
+| D-35 | Late costs wait | Phases 4, 5 | APPROVED (owner, December 28, 2026) |
+| D-36 | A leaver's rejected work, and corrections on decided items | Phases 4, 5 | APPROVED (owner, December 28, 2026) |
+| D-37 | Costs in another currency | Phase 4 | APPROVED (owner, December 28, 2026) |
+| D-38 | The place stored in a photo | Phase 4 | APPROVED (owner, December 28, 2026) |
+| D-39 | Closing a job: everything unfinished is confirmed | Phases 3, 4, 4a, 5 | APPROVED (owner, December 28, 2026) |
+| D-40 | Unacknowledged safety and critical problems | Phases 3, 4 | APPROVED (owner, December 28, 2026) |
+| D-41 | The CEO lifts an account's limits | Phases 2, 3, 4 | APPROVED (owner, December 28, 2026) |
+| D-42 | Only open jobs let a manager open jobs at a site | Phase 3 | APPROVED (owner, December 28, 2026) |
 
 ---
 
@@ -416,7 +427,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 
 **Design rulings (PM).**
 - No module reacts to `UserDeactivated` by unassigning, closing, ending or hiding work.
-- **The same hours are not paid twice without a person confirming it.** A returner can correct old hours that a manager has typed in meanwhile. Approving hours that overlap approved hours needs a named confirmation, and not from a project manager who typed either of them. A CEO may confirm hours they typed themselves, since a company may have one CEO and no one else to ask; the audit entry then says that they did (Phase 4 §4.3 and §4.7, Phase 5 §4.7).
+- **The same hours are not paid twice without a person confirming it.** A returner can correct old hours that a manager has typed in meanwhile. Approving hours that overlap approved hours needs a named confirmation, and not from a project manager who typed either of them. A CEO may confirm hours they typed themselves, since a company may have one CEO and no one else to ask; the audit entry then says that they did (Phase 4 §4.3 and §4.7, Phase 5 §4.7). **Changed by D-32:** a project manager who typed either of them may now confirm too, and the entry says so.
 - An open job past its end date still shows today, marked overdue. It is not finished work.
 - What counts as current work is read from the state of the job and the assignment, never only from whether the person's account is active.
 
@@ -434,7 +445,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 
 **Design rulings (PM).**
 - "Their own" keeps its meaning: jobs and sites whose assigned PM they are, and clients under D-28.
-- **Opening a job is a change.** A PM may open one at a site assigned to them or where they already have a job, as before, and not at every site they can now see. The CEO opens it elsewhere.
+- **Opening a job is a change.** A PM may open one at a site assigned to them or where they already have a job, as before, and not at every site they can now see. The CEO opens it elsewhere. **Narrowed by D-42:** only an open job there counts.
 - A write on a row the PM can see and may not change answers `403`; `404` stays for unknown ids and other companies.
 - **Submissions and money are not in the list.** The review queue, approvals and financial records stay on a PM's own jobs.
 - **A PM sees a worker's classification** (employee or contractor), read only. WORKER_CLASSIFICATION_DOMAIN hid it; asked separately, the owner answered the same day that it should be available, and the document is amended. Only the CEO sets or changes it. Workers do not see it.
@@ -450,7 +461,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - An approved rate counts from the moment of approval, never from the request.
 - **A special rate belongs to the job and the worker, not to one assignment.** Otherwise a PM could change someone's pay by removing them from a job and adding them again.
 - Nobody asks for, approves or sets their own rate.
-- "Timesheets they check" means timesheets of jobs they manage. A PM's financial records of labour show hours, not the rate or the value of a single record. The rate stays hidden on hours the PM typed or closed for someone, and on late hours: they do not check those. The labour total of their own job counts only the entries whose rate they may see, and says how many hours it leaves out; otherwise the change in the total would give the rate away. The owner confirms this with the Phase 5 plan.
+- "Timesheets they check" means timesheets of jobs they manage. A PM's financial records of labour show hours, not the rate or the value of a single record. The rate stays hidden on hours the PM typed or closed for someone, and on late hours: they do not check those. The labour total of their own job counts only the entries whose rate they may see, and says how many hours it leaves out; otherwise the change in the total would give the rate away. The owner confirms this with the Phase 5 plan. **Changed by D-32:** hours the PM typed or closed for someone are now checked by them, so their price shows; late hours and the PM's own stay hidden.
 
 ---
 
@@ -464,7 +475,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - The job stays `closed` or `cancelled`. Nothing else about it changes.
 - A reason is required to accept and to decline. Nobody decides their own hours. A CEO may accept hours they typed in for someone else; the history says so (as D-23).
 - Held records count towards the submission limits of D-22.
-- **Only hours.** Costs, reports, issues and corrections for a closed job are still refused (invariants 28 and 30). Whether late costs should wait too is asked with the Phase 4 plan.
+- **Only hours.** Costs, reports, issues and corrections for a closed job are still refused (invariants 28 and 30). Whether late costs should wait too is asked with the Phase 4 plan. **Answered by D-35:** late costs wait too.
 
 ---
 
@@ -497,6 +508,120 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 **Decision (owner, December 27, 2026).** The Phase 3 plan v0.9.7 is approved with D-25 to D-30. The proposed history entries are approved (OQ3-02), and so are the entries that the requests and late hours need. A late shift is priced at the rate already in the system when it ended (OQ3-32). A worker sees a job's title, dates and address and, while it is current, the entry instructions and site contacts (OQ3-34). Changes that follow from these answers are reviewed as usual and need no new approval unless they raise a new question.
 
 **Docs changed for D-25 to D-31.** The canonical context (Role Model), CLAUDE.md, JOB_, SITE_, SCHEDULING_, TIMESHEET_, WORKER_CLASSIFICATION_DOMAIN, DOMAIN_MODEL_SUMMARY, BACKEND_AUTH_ and BACKEND_DOMAIN_ARCHITECTURE, the roadmap, and the Phase 3, 4, 4a and 5 specifications.
+
+---
+
+## D-32 — A manager approves hours they typed in or closed
+
+**Terms, from the owner (December 28, 2026).** In D-32 to D-42, and wherever a rule of the platform names a role, "CEO" is the CEO of the company that uses The Ledger. It is never the owner of The Ledger, who approves these documents.
+
+**Decision (owner, December 28, 2026).** A project manager may approve hours they typed in or closed themselves, on their own jobs, and so may the CEO. A warning says that the same person entered them, and it is recorded. Nobody approves their own hours. This is not what we recommended; TIMESHEET_DOMAIN's rule that a PM approves all timesheets on their jobs stands unchanged.
+
+**Design rulings (PM).**
+- The approval entry records that the approver entered the hours. The warning is part of what the approver was shown, so an approval without it is refused as changed content.
+- **They check those hours, so they see the price** (D-26). A PM can therefore learn the rate of a worker on their job by typing a shift for them. The price stays hidden on late hours and on the PM's own.
+- **Overlaps.** Hours that overlap approved hours still need every one named. A PM who typed one of them may confirm, as the CEO may, and the entry says so.
+- Late hours stay with the CEO only (D-27).
+
+---
+
+## D-33 — A worker's correction of hours: the ceiling
+
+**Decision (owner, December 28, 2026).** A worker who corrects rejected hours may claim more than the clock recorded, with a warning, up to the clocked time or 16 hours, whichever is more. More than that is typed in by a manager.
+
+---
+
+## D-34 — A grace period after a worker is taken off a job
+
+**Decision (owner, December 28, 2026).** Costs and problems from a worker who was taken off a job that is still running are accepted with a warning during a grace period. It is set when the worker is taken off; the default is 3 days. What arrives after it is refused, and the worker is told to speak to their manager.
+
+**Design rulings (PM).**
+- Whoever removes the worker sets it, in whole days from 0 to 30, counted as 24 hours each from the removal. It is stored with the removal, is in its history entry and is not changed afterwards.
+- **Arrival on the server counts, by the server's clock.** The phone's clock is never used. A repeat of something already stored is answered as before, whenever it comes.
+- A worker who is on the job again has no limit. After several removals the latest one counts.
+- **Only first-time costs and problems.** Correcting a rejected cost that was sent in time is not refused, and hours and reports follow from the shift, not from the assignment.
+- It applies on a finished job too: a late cost (D-35) from someone whose grace period is over is refused.
+
+---
+
+## D-35 — Late costs wait
+
+**Decision (owner, December 28, 2026).** A cost that reaches the server after its job is closed or cancelled waits; reports and problems are still refused. The CEO or that job's manager accepts or declines it, within the manager's usual limits. Late hours stay with the CEO only (D-27).
+
+**Design rulings (PM).**
+- A late cost is an ordinary expense submission marked as late. Accepting is approving and declining is rejecting, with the same authority, checks and history; a reason is required to decline.
+- **A corrected cost counts as a cost.** A correction of a rejected cost that arrives late waits too. Refusing it would only make the worker send the same cost as a new one, without its history.
+- The job stays `closed` or `cancelled`. Its totals change, as for late hours. A billable late cost can add an invoice line to a closed job, and only the CEO approves it.
+
+---
+
+## D-36 — A leaver's rejected work, and corrections on decided items
+
+**Decision (owner, December 28, 2026).**
+1. The CEO or the job's manager may enter a departed worker's rejected cost or report again. Someone else approves it, unless the company has only the CEO.
+2. Every decided item, approved or rejected, goes into an archive and can still be corrected later. The original and its decision stay locked and unchanged. The CEO or the job's manager adds a correction on top, with who, when and why. Nobody corrects their own items. Once something has become a money record, the correction goes through Phase 5's correction records.
+
+**Design rulings (PM).**
+- **Two different things, with two names.** A *re-entry* (1) is a new submission that waits for approval. A *correction on top* (2) is a note of the right facts beside a decided item.
+- **A correction on top never moves money and never changes a decision.** A rejected cost that ought to be paid needs a new submission and an approval; nothing is financially real without one. A correction on a rejected item only records what was right.
+- "Nobody corrects their own items" is about corrections on top. A worker still corrects their own rejected work and sends it again (REJECTION_DOMAIN, D-33): that is a new submission which someone else decides.
+- What already is a money record is refused here and pointed to Phase 5: an approved timesheet, an approved cost, and the stock and equipment lines of an approved report. The text of an approved report can be corrected on top.
+- It is allowed at any time, on a finished job too, and a correction can be followed by another.
+- **Phase 5 follows the same rule:** a job's manager may ask for a correction of a money record after the job is closed or cancelled; only the CEO approves it, as before.
+- The "archive" is the list of decided items. Nothing is moved. The word is not used in the system, where "archived" means a person who left.
+- Declined late hours are in Operational's own list; they are put right by typing the hours in again, which waits for the CEO.
+- The worker does not see corrections on top.
+
+---
+
+## D-37 — Costs in another currency
+
+**Decision (owner, December 28, 2026).** Only the CEO approves them: the £500 limit cannot be applied to another currency.
+
+---
+
+## D-38 — The place stored in a photo
+
+**Decision (owner, December 28, 2026).** Files are kept as sent, the place included. Only the sender, the job's manager and the CEO see them.
+
+---
+
+## D-39 — Closing a job: everything unfinished is confirmed
+
+**Decision (owner, December 28, 2026).** Whoever closes a job sees everything unfinished on it, not only rejected or withdrawn items, and must confirm all of it before it closes. Items still waiting for a decision must be decided first, as now.
+
+**Design rulings (PM).**
+- Closing stays with the CEO (D-06).
+- **Blocks:** a submission waiting for a decision, a shift in progress, an unacknowledged safety or critical problem (D-40).
+- **Must be confirmed, each one by name:** rejected and withdrawn submissions not sent again; problems that are not resolved; milestones and deliverables not finished; requests for a rate or a cancellation that nobody has decided. Phases 4a and 5 add theirs: assets still assigned to the job, and correction requests waiting.
+- Something unfinished that appeared after the list was shown stops the closing until it is confirmed too. The history lists what was confirmed.
+- Cancelling keeps its own rule (D-30): the losses are confirmed.
+
+---
+
+## D-40 — Unacknowledged safety and critical problems
+
+**Decision (owner, December 28, 2026).** A job cannot be closed or cancelled while a safety or critical problem on it has not been acknowledged. This includes approving a manager's request to cancel.
+
+---
+
+## D-41 — The CEO lifts an account's limits
+
+**Decision (owner, December 28, 2026).** The CEO may lift the submission limits (D-22) for one account, with their password and code. It is recorded.
+
+**Design rulings (PM).**
+- One lift covers every limit of that account, clocking in and hours typed in included. What was sent before it no longer counts; the limits themselves go on.
+- The password and code check planned for payroll exports (Phase 5 §4.15) is built now and used by both.
+
+---
+
+## D-42 — Only open jobs let a manager open jobs at a site
+
+**Decision (owner, December 28, 2026).** A project manager may open a job at a site assigned to them, or where they manage a job that is still open. Finished and cancelled jobs no longer count.
+
+**Design ruling (PM).** "Open" is every status but `closed` and `cancelled`.
+
+**Docs changed for D-32 to D-42.** REJECTION_, EXPENSE_, ISSUE_, JOB_, TIMESHEET_, SCHEDULING_, SITE_, REPORT_ and FINANCIAL_RECORD_CORRECTION_DOMAIN, DOMAIN_MODEL_SUMMARY, the roadmap, and the Phase 3, 4, 4a and 5 specifications.
 
 ---
 

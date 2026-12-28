@@ -2,7 +2,7 @@
 
 ## Frozen Domain Definition
 
-Version: 1.1 — amended December 27, 2026 with the owner's approval (D-26, D-27 in BACKEND_OPEN_DECISIONS)
+Version: 1.2 — amended December 28, 2026 with the owner's approval (D-26, D-27, D-32, D-33 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -137,6 +137,8 @@ Workers classified as subcontractors (see Worker Domain — to be addressed sepa
 There is no amount threshold for timesheet approval. PMs may approve all timesheets on their assigned jobs. The CEO may approve any timesheet.
 
 **Decision rationale:** Unlike expenses (which carry a £500 threshold for PM vs CEO authority), timesheets are a routine operational approval. A PM who manages the job knows which workers were present and for how long. Requiring CEO approval for timesheets would create a bottleneck on every pay cycle at any company with more than a handful of jobs. CEO visibility is preserved through the Financial Explorer and Dashboard KPIs, not through mandatory individual timesheet approval.
+
+A PM may approve hours they typed in or closed themselves for a worker, and so may the CEO. The reviewer is warned that the same person entered them, and the approval records it (D-32). Nobody approves their own hours.
 
 The CEO may choose to review and approve timesheets directly. This is a governance decision at the CEO level, not a platform constraint.
 
@@ -278,7 +280,7 @@ The platform generates an audit entry noting that payroll data previously export
 
 If a timesheet is rejected, the worker creates a corrected timesheet submission. The correction rules from the **Rejection Domain** apply in full.
 
-A corrected timesheet resubmission is pre-populated with the rejected timesheet's fields. The worker may adjust hours (only `total_hours` is editable — the worker cannot adjust `billable_hours`, which is the reviewer's domain), notes, and break duration. All other fields are carried forward.
+A corrected timesheet resubmission is pre-populated with the rejected timesheet's fields. The worker may adjust hours (only `total_hours` is editable — the worker cannot adjust `billable_hours`, which is the reviewer's domain), notes, and break duration. The hours claimed may exceed the clocked time, with a warning to the reviewer, up to the clocked time or 16 hours, whichever is more. More than that is entered by a PM or the CEO (D-33). All other fields are carried forward.
 
 The corrected submission creates a new record with `rejected_submission_ref` pointing to the rejected timesheet. The original rejected timesheet is unchanged.
 

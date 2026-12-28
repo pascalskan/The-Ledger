@@ -2,7 +2,7 @@
 
 ## Frozen Domain Definition
 
-Version: 1.0
+Version: 1.1 — amended December 28, 2026 with the owner's approval (D-35, D-36 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -398,7 +398,7 @@ If an SLA escalation rule is active (automation engine escalation for unreviewed
 
 If a worker is deactivated while they have a pending submission, the pending submission must be resolved (approved or rejected) before the worker's account is fully archived. PMs and CEOs can still review and act on submissions from deactivated workers.
 
-If a rejected submission's worker is deactivated before they can correct and resubmit: the rejected submission is retained in the audit trail in its `rejected` status. No correction is possible because the submitter no longer has platform access. The submission remains in its terminal `rejected` state. This is operationally acceptable — the financial record was never created, so no financial harm results.
+If a rejected submission's worker is deactivated before they can correct and resubmit: the rejected submission is retained in the audit trail in its `rejected` status. The worker cannot correct it while they have no platform access. For a report or an expense, the CEO or the job's PM may enter it again in their own name, saying whose work it was; it is a new submission, and someone else approves it, unless the company has only the CEO (D-36). Otherwise the submission remains in its terminal `rejected` state. This is operationally acceptable — the financial record was never created, so no financial harm results.
 
 **Decision:** Worker deactivation does not cause pending submissions to be auto-approved or auto-rejected. Reviewers must act on them explicitly. This is a manual process to ensure governance is not bypassed during offboarding.
 
@@ -406,7 +406,7 @@ If a rejected submission's worker is deactivated before they can correct and res
 
 If a rejected submission's job is closed (completed or archived) before the submitter corrects and resubmits:
 
-The correction window closes when the job closes. A corrected expense or report cannot be submitted against a closed job. The rejected submission remains in the audit trail in its `rejected` state permanently.
+The correction window closes when the job closes. A corrected report cannot be submitted against a closed job. A corrected expense that arrives after the job is closed or cancelled waits as a late cost (JOB_DOMAIN, D-35). The rejected submission remains in the audit trail in its `rejected` state permanently.
 
 **Decision rationale:** Accepting a corrected submission against a closed job would reopen the job's financial record space. A closed job must have a settled, complete financial record. Allowing post-closure corrections would undermine job financial closure as a concept. If a material expense was incorrectly rejected and the job is now closed, the resolution pathway is through the Financial Record Correction Domain (to be defined), not through the standard correction/resubmission workflow.
 
@@ -497,11 +497,21 @@ The following rules are absolute and may not be overridden by any implementation
 
 9. **Automation may not reject.** Automation may flag, escalate, notify, and route. Automation may not reject a submission. Rejection is a human governance act.
 
-10. **The correction window closes when the job closes.** No correction may be submitted against a closed job.
+10. **The correction window closes when the job closes.** No correction may be submitted against a closed job, except an expense, which waits as a late cost (D-35).
 
 11. **Multiple rejections are permitted.** There is no ceiling on the number of times a submission (or its corrections) may be rejected.
 
 12. **Rejection doctrine is submission-layer only.** Approved financial records are not subject to rejection doctrine. They are governed by the Financial Record Correction Domain.
+
+---
+
+## CORRECTIONS ON DECIDED ITEMS (D-36)
+
+Every decided submission, approved or rejected, stays readable in a list of decided items, on a closed or cancelled job too. The original and its decision are never changed.
+
+The CEO or the job's PM may add a **correction on top**: a separate, permanent entry with who, when, why, and the previous and the right values. Nobody adds one to their own item. It is not a resubmission: it changes no decision, enters no review and makes no financial record. A rejected cost that should be paid needs a new submission and an approval.
+
+What has become a financial record is corrected only through the Financial Record Correction Domain.
 
 ---
 
@@ -531,7 +541,7 @@ The following rules are absolute and may not be overridden by any implementation
 | Rejected submission deleted? | Never |
 | Correction mechanism | New submission with `rejected_submission_ref`; original unchanged |
 | Number of corrections permitted | Unlimited |
-| Correction window | Open while the referenced job is open; closes when job closes |
+| Correction window | Open while the referenced job is open; closes when job closes, except for an expense, which then waits as a late cost (D-35) |
 | Lineage tracking | `rejected_submission_ref` chain; preserved permanently |
 | Financial records on rejection | None created |
 | Submitter notification | Always; must include reason verbatim |
@@ -542,8 +552,9 @@ The following rules are absolute and may not be overridden by any implementation
 | Rejected records in operational reporting | Yes — rejection rate metrics, correction chain history |
 | Rejected twice (same chain) | Permitted; each rejection is distinct; no auto-escalation |
 | Rejected repeatedly (pattern) | Visible in reporting; management action; no platform intervention |
-| Submitter deactivated before correction | Rejected submission remains in terminal `rejected` state; no correction possible |
-| Job closed before correction | Correction window closes; submission remains `rejected` permanently |
+| Submitter deactivated before correction | The CEO or the job's PM may enter a report or expense again; someone else approves it (D-36). The original remains `rejected` |
+| Correction of a decided item | A separate entry on top by the CEO or the job's PM; no decision and no money changes (D-36) |
+| Job closed before correction | Correction window closes; submission remains `rejected` permanently. A corrected expense waits as a late cost (D-35) |
 | Can automation reject? | No — never |
 | Can rejection be delegated in v1? | No — delegation not implemented in v1 |
 | Withdrawal permitted? | Yes — submitter may withdraw before reviewer opens submission |

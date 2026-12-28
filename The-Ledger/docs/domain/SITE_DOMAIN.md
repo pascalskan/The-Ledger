@@ -2,7 +2,7 @@
 
 ## Frozen Domain Definition
 
-Version: 1.1 — amended December 27, 2026 with the owner's approval (D-25, D-29, D-31 in BACKEND_OPEN_DECISIONS)
+Version: 1.2 — amended December 28, 2026 with the owner's approval (D-25, D-29, D-31, D-42 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -182,7 +182,7 @@ Full visibility of all sites, all clients, all associated jobs, financial data, 
 
 ### PM
 
-Visibility of all sites of the company (D-25). A PM changes only sites they are assigned to (via `assigned_pm_id`), and opens a job only at such a site or at one where they already have a job.
+Visibility of all sites of the company (D-25). A PM changes only sites they are assigned to (via `assigned_pm_id`), and opens a job only at such a site or at one where they manage a job that is still open (D-42).
 
 ### Worker
 
