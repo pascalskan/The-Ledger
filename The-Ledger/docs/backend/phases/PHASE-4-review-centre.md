@@ -1441,7 +1441,7 @@ A `status=closed` filter on issues includes `resolved` issues past 7 days; `stat
 | `POST /me/timesheets`, `/me/reports`, `/me/expenses`, `/me/submissions/…/withdraw` | `MySubmission` |
 | `POST /me/issues` | `MyIssue` |
 | `POST /me/files/…/upload` | Upload (below) |
-| `POST /me/files/…/confirm` | `FileRef` |
+| `POST /me/files/…/confirm` | `200` `FileRef`, a repeat the same |
 | `POST …/open`, `/approve`, `/reject` | The type's detail, `openRequired: false`. `POST /reports/…/approve` adds `applied` (§4.7), or `applied: null` on a repeat |
 | `POST /issues/…/acknowledge`, `/start`, `/resolve`, `/close` | `IssueView` |
 | `POST /submissions/…/corrections` | `ItemCorrection` (`201`; `200` on a repeat) |
