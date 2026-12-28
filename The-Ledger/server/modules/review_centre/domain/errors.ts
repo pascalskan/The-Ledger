@@ -35,19 +35,53 @@ export class InvalidValueError extends Error {
 }
 
 export type RefusalCode =
+  | "SUBMISSION_LIMIT_REACHED"
   | "FORBIDDEN"
   | "NOT_FOUND"
   | "OWN_SUBMISSION"
   | "CEO_REQUIRED"
+  | "SHIFT_NOT_FOUND"
+  | "ISSUE_NOT_FOUND"
+  | "SUBMISSION_KEY_REUSED"
+  | "FILE_ID_IN_USE"
+  | "OVERLAP_NOT_CONFIRMED"
+  | "TIMESHEET_EXISTS"
+  | "REPORT_EXISTS"
+  | "CORRECTION_EXISTS"
   | "ALREADY_DECIDED"
   | "REVIEW_STARTED"
+  | "UNFINISHED_ITEMS"
+  | "CORRECT_THE_RECORD"
+  | "CONTENT_CHANGED"
   | "OPEN_REQUIRED"
+  | "ISSUE_UNACKNOWLEDGED"
+  | "GRACE_PERIOD_ENDED"
+  | "HOURS_ABOVE_LIMIT"
+  | "JOB_NOT_OPEN"
+  | "JOB_NOT_ACTIVE"
+  | "SHIFT_NOT_ENDED"
+  | "CORRECTION_REQUIRED"
+  | "CORRECTION_NOT_ALLOWED"
+  | "USAGE_NOT_AVAILABLE"
+  | "RECEIPT_REASON_REQUIRED"
+  | "REASON_REQUIRED"
+  | "BILLABLE_OUT_OF_RANGE"
+  | "LOCATION_NOT_AVAILABLE"
   | "INVALID_TRANSITION"
-  | "REASON_REQUIRED";
+  | "SHIFT_IN_PROGRESS"
+  | "UPLOAD_CLOSED"
+  | "UPLOAD_MISSING"
+  | "UPLOAD_MISMATCH"
+  | "APPROVAL_UNAVAILABLE"
+  | "FILES_UNAVAILABLE";
 
 export class RefusedError extends Error {
   override readonly name = "RefusedError";
-  constructor(readonly code: RefusalCode) {
+  constructor(
+    readonly code: RefusalCode,
+    /** What §6.4 lists for the code, and nothing else. */
+    readonly details?: Readonly<Record<string, unknown>>,
+  ) {
     super(`Refused: ${code}`);
   }
 }

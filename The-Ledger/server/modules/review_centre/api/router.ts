@@ -1,0 +1,35 @@
+import { Router, type Request, type RequestHandler } from "express";
+import { z } from "zod";
+import { ForbiddenError, ValidationError, type ModuleDeps } from "../../../platform";
+
+// What every router of the module starts from (§6). Each route refuses the wrong role before it looks
+// at its path or body; the use case confirms the actor again under its locks.
+
+type Role = "ceo" | "pm" | "worker";
+
+export function routerFor(deps: ModuleDeps) {
+  const allow =
+    (...roles: readonly Role[]): RequestHandler =>
+    (req, _res, next) => {
+      const { actor } = deps.contextOf(req);
+      next(actor.kind === "user" && roles.includes(actor.role) ? undefined : new ForbiddenError());
+    };
+  const router = Router();
+  // Express would answer these two by itself.
+  router.use((req, _res, next) => next(req.method === "HEAD" || req.method === "OPTIONS" ? "router" : undefined));
+  return { router, anyone: allow("ceo", "pm", "worker"), managers: allow("ceo", "pm"), ceoOnly: allow("ceo") };
+}
+
+/** A route that takes nothing refuses anything sent. */
+export function noBody(req: Request): void {
+  const body: unknown = req.body;
+  if (body !== undefined && !z.strictObject({}).safeParse(body).success) {
+    throw new ValidationError(undefined, { body: ["This request takes no details."] });
+  }
+}
+
+/** Only a list takes a query: elsewhere a key is unknown, so `400`. It runs after the role check. */
+export const noQuery: RequestHandler = (req, _res, next) => {
+  const known = z.strictObject({}).safeParse(req.query).success;
+  next(known ? undefined : new ValidationError(undefined, { query: ["This request takes no query."] }));
+};
