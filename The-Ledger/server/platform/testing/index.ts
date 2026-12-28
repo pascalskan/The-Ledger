@@ -1,3 +1,4 @@
+import type pg from "pg";
 import type { Logger } from "pino";
 import {
   assertTestDatabase,
@@ -5,7 +6,7 @@ import {
   type GuardedTestDatabase,
   type TestDatabaseInputs,
 } from "../config";
-import { createOwnerPool, createRuntimePool, type DbPool } from "../db/client";
+import { createOwnerPool, createRuntimePool, withTransaction, type DbPool } from "../db/client";
 import { createLogger } from "../logging/logger";
 
 // The test-only surface (import rule 1a, spec §9.1). Test files may import this; no
@@ -120,9 +121,21 @@ export function testDatabase(
   return assertTestDatabase(inputs);
 }
 
+export interface OwnerTestPool extends DbPool {
+  /** `withClient` in one transaction: commits when `work` returns, rolls back and rethrows when it throws. */
+  inTransaction<T>(work: (client: pg.PoolClient) => Promise<T>): Promise<T>;
+}
+
+function withTransactions(pool: DbPool): OwnerTestPool {
+  return {
+    ...pool,
+    inTransaction: (work) => pool.withClient((client) => withTransaction(client, () => work(client))),
+  };
+}
+
 export interface TestPools {
   /** The owner (migration) role: for setup and for proving database-level guarantees only. */
-  readonly owner: DbPool;
+  readonly owner: OwnerTestPool;
   /** `ledger_app`, with the runtime role self-check. */
   readonly app: DbPool;
   /** `ledger_worker`, with the runtime role self-check. */
@@ -139,7 +152,7 @@ export function createTestPools(
 ): TestPools {
   const guarded = testDatabase(options.inputs);
   const logger = options.logger ?? createLogger({ service: "api", level: "warn" });
-  const owner = createOwnerPool({ settings: guarded.migration, logger, max: 2 });
+  const owner = withTransactions(createOwnerPool({ settings: guarded.migration, logger, max: 2 }));
   const app = createRuntimePool({
     settings: guarded.app,
     logger,
