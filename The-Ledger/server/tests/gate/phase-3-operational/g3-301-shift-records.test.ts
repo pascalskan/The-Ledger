@@ -8,7 +8,7 @@ import { call, unchanged } from '../../support/phase3/api.ts';
 import { data } from '../../support/phase3/api-2.ts';
 import { removeAssignment, seedAssignment } from '../../support/phase3/part-2.ts';
 import {
-  bench33, close, completedBody, dbIso, endBody, gate33, hand, handBody, instant, jobFor, keys33, mark, msIso, PORT_FIELDS, refused33,
+  bench33, close, completedBody, dbIso, endBody, hand, handBody, instant, jobFor, keys33, mark, msIso, PORT_FIELDS, refused33,
   startBody, stored, typesOf, who, worker, seedShift,
 } from '../../support/phase3/shifts.ts';
 

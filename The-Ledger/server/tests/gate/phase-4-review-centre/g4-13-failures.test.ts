@@ -19,6 +19,10 @@ const RATE = '7391.17';
 const GROSS = '11086.76';
 // The shorter value also catches the unrounded 11086.755 and a float's 11086.7549...
 const MARKERS = [RATE, '11086.7'];
+/** Free text of the requests: a failed end repeats none of it. */
+const NOTE = 'GATE-NOTE-61f3';
+const DEVICE = 'GATE-DEVICE-61f3';
+const REASON = 'GATE-REASON-61f3';
 
 let h: Harness;
 let g: Gate;
@@ -47,6 +51,28 @@ async function broken<T>(table: string, predicate: string, work: () => Promise<T
 }
 const mine = () => `company_id <> '${s.companyId}'::uuid`;
 
+/** A failure at COMMIT, whose DETAIL holds the three rows of the timesheet. */
+async function brokenAtCommit<T>(work: () => Promise<T>): Promise<T> {
+  await h.ownerQuery(`
+    CREATE FUNCTION public.gate_commit_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      RAISE EXCEPTION 'gate commit failure' USING ERRCODE = '23514', DETAIL = (
+        SELECT row_to_json(p)::text || row_to_json(t)::text || row_to_json(x)::text
+          FROM review.timesheet_pricing p
+          JOIN review.timesheet_submissions t USING (company_id, submission_id)
+          JOIN review.submissions x USING (company_id, submission_id)
+         WHERE p.submission_id = NEW.submission_id);
+    END $$`);
+  try {
+    await h.ownerQuery(`CREATE CONSTRAINT TRIGGER gate_commit_failure AFTER INSERT ON review.timesheet_pricing
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.company_id = '${s.companyId}'::uuid)
+      EXECUTE FUNCTION public.gate_commit_failure()`);
+    return await work();
+  } finally {
+    await h.ownerQuery('DROP FUNCTION public.gate_commit_failure() CASCADE');
+  }
+}
+
 let slot = 0;
 const stretch = () => {
   const from = (slot += 1) * 10_000;
@@ -59,30 +85,32 @@ interface Path {
   send(): PromiseLike<{ status: number; body: any; text: string }>;
   /** True when a shift is in progress before the end. */
   readonly open: boolean;
+  /** The free text sent on the way. */
+  readonly marks: readonly string[];
 }
 
 const PATHS: Record<string, () => Promise<Path>> = {
   'shift end': async () => {
     const { startedAt, endedAt } = stretch();
     const shiftId = randomUUID();
-    expect((await worker.start(g, t.worker1, { shiftId, jobId: s.j1, startedAt, offlineQueued: false })).status).toBeLessThan(300);
-    const body = { endedAt, breakMinutes: 0, offlineQueued: false };
-    return { shiftId, open: true, send: () => worker.end(g, t.worker1, shiftId, body) };
+    expect((await worker.start(g, t.worker1, { shiftId, jobId: s.j1, startedAt, deviceId: DEVICE, offlineQueued: false })).status).toBeLessThan(300);
+    const body = { endedAt, breakMinutes: 0, notes: NOTE, deviceId: DEVICE, offlineQueued: false };
+    return { shiftId, open: true, marks: [NOTE, DEVICE], send: () => worker.end(g, t.worker1, shiftId, body) };
   },
   'completed record': async () => {
-    const body = { shiftId: randomUUID(), jobId: s.j1, ...stretch(), breakMinutes: 0, offlineQueued: false };
-    return { shiftId: body.shiftId, open: false, send: () => worker.start(g, t.worker1, body) };
+    const body = { shiftId: randomUUID(), jobId: s.j1, ...stretch(), breakMinutes: 0, notes: NOTE, deviceId: DEVICE, offlineQueued: false };
+    return { shiftId: body.shiftId, open: false, marks: [NOTE, DEVICE], send: () => worker.start(g, t.worker1, body) };
   },
   'hand entry': async () => {
-    const body = { shiftId: randomUUID(), workerId: s.worker1.userId, ...stretch(), breakMinutes: 0, reason: 'Gate hand reason' };
-    return { shiftId: body.shiftId, open: false, send: () => hand(g, t.pm1, s.j1, body) };
+    const body = { shiftId: randomUUID(), workerId: s.worker1.userId, ...stretch(), breakMinutes: 0, notes: NOTE, reason: REASON };
+    return { shiftId: body.shiftId, open: false, marks: [NOTE, REASON], send: () => hand(g, t.pm1, s.j1, body) };
   },
   'PM close': async () => {
     const { startedAt, endedAt } = stretch();
     const shiftId = randomUUID();
-    expect((await worker.start(g, t.worker1, { shiftId, jobId: s.j1, startedAt, offlineQueued: false })).status).toBeLessThan(300);
-    const body = { endedAt, breakMinutes: 0, reason: 'Gate close reason' };
-    return { shiftId, open: true, send: () => close(g, t.pm1, s.j1, shiftId, body) };
+    expect((await worker.start(g, t.worker1, { shiftId, jobId: s.j1, startedAt, deviceId: DEVICE, offlineQueued: false })).status).toBeLessThan(300);
+    const body = { endedAt, breakMinutes: 0, reason: REASON };
+    return { shiftId, open: true, marks: [DEVICE, REASON], send: () => close(g, t.pm1, s.j1, shiftId, body) };
   },
 };
 
@@ -139,34 +167,41 @@ describe('G4-13 a failure after the port returned', () => {
   );
 });
 
-describe('G4-119 no rate or value leaves a failed shift end', () => {
-  const FAILURES: Array<[string, string, () => string]> = [
-    ['the pricing insert', 'review.timesheet_pricing', mine],
-    ['the audit write', 'audit.audit_entries', () => `${mine()} OR entry_type <> 'timesheet_pending_review'`],
-    ['the event write', 'intelligence.event_outbox', () => `${mine()} OR event_type <> 'TimesheetSubmitted'`],
+describe('G4-119 no rate, value or free text leaves a failed shift end', () => {
+  type Failure = <T>(work: () => Promise<T>) => Promise<T>;
+  const refusing = (table: string, predicate: () => string): Failure => (work) => broken(table, predicate(), work);
+  const FAILURES: Array<[string, Failure]> = [
+    ['the hours insert', refusing('review.timesheet_submissions', mine)],
+    ['the pricing insert', refusing('review.timesheet_pricing', mine)],
+    ['the audit write', refusing('audit.audit_entries', () => `${mine()} OR entry_type <> 'timesheet_pending_review'`)],
+    ['the event write', refusing('intelligence.event_outbox', () => `${mine()} OR event_type <> 'TimesheetSubmitted'`)],
+    ['the commit', brokenAtCommit],
   ];
-  const CASES = Object.keys(PATHS).flatMap((path) => FAILURES.map(([failure, table, predicate]) => [path, failure, table, predicate] as const));
-  const holding = (texts: readonly string[]) => texts.filter((text) => MARKERS.some((m) => text.includes(m)));
+  const CASES = Object.keys(PATHS).flatMap((path) => FAILURES.map(([failure, fail]) => [path, failure, fail] as const));
+  const SECRETS = [...MARKERS, NOTE, DEVICE, REASON];
+  const holding = (texts: readonly string[]) => texts.filter((text) => SECRETS.some((m) => text.includes(m)));
 
-  it.each(CASES)('G4-119: %s with %s failing stores nothing, and no answer, log or audit row holds the rate or the value', async (path, _failure, table, predicate) => {
+  it.each(CASES)('G4-119: %s with %s failing stores nothing, and no answer or log holds the rate, the value or the free text', async (path, _failure, fail) => {
     const made = await PATHS[path]!();
     const before = await state();
     const from = h.logs.everything().length;
-    const res = await broken(table, predicate(), async () => made.send());
+    const res = await fail(async () => made.send());
     expect(res.status).toBe(500);
     expect(await state()).toEqual(before);
     // Counts, never the text: a failure must not print what it found.
     expect([holding([res.text]).length, holding(h.logs.everything().slice(from)).length]).toEqual([0, 0]);
 
-    // The control: the same request, unbroken, puts the rate in the audit trail, so the sweep finds what is there.
+    // The control: the same request, unbroken, stores the rate and the free text, so the sweep has what to find.
     const { audit, priced } = await retryStoresOnce(made);
     expect(holding(audit.map((e) => JSON.stringify(e.new_value))).length).toBeGreaterThan(0);
     expect([priced.rate, priced.gross]).toEqual([RATE, GROSS]);
+    const kept = JSON.stringify([await stored(h, 'shifts', s.companyId, made.shiftId), priced.header, priced.timesheet, audit]);
+    expect(made.marks.filter((m) => !kept.includes(m))).toEqual([]);
   });
 
-  it('G4-119: the control for the logs: a line that holds a marker is found', () => {
+  it.each([GROSS, NOTE])('G4-119: the control for the logs: a line that holds %s is found', (marker) => {
     const from = h.logs.everything().length;
-    h.logger.info({ gate: GROSS }, 'gate control line');
+    h.logger.info({ gate: marker }, 'gate control line');
     expect(holding(h.logs.everything().slice(from)).length).toBe(1);
   });
 });

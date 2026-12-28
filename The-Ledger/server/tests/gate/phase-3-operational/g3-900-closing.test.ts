@@ -7,6 +7,7 @@ import request, { type Response } from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { createIdentityModule } from '../../../modules/identity/index.ts';
 import { modules as registered } from '../../../modules/registry.ts';
+import { createReviewCentreModule } from '../../../modules/review_centre/index.ts';
 import { tenantModule } from '../../../modules/tenant/index.ts';
 import { bounded, deferred } from '../../support/latch.ts';
 import { createPrng, seededRuns, waitForLockWaiters } from '../../support/phase1/race.ts';
@@ -368,12 +369,14 @@ describe('G3-10 a worker and the routes of Identity and the tenant', () => {
         createIdentityModule({ requireArchivedWork: providesArchivedWork(operational) }),
         tenantModule,
         operational,
+        // Phase 4: registered too; a route of it would be found below.
+        createReviewCentreModule(),
       ],
       emailTransport: recordingEmail().transport,
       passwordEngine: passwordEngine(),
     });
     // The application's own list, so that a module added to it is not missed here.
-    expect(registered.map((m) => m.name).sort()).toEqual(['identity', 'operational', 'tenant']);
+    expect(registered.map((m) => m.name).sort()).toEqual(['identity', 'operational', 'review_centre', 'tenant']);
     const registries = built.registries!;
     const found: string[] = [];
     for (const mounted of registries.apiRouters.filter((m) => m.module !== 'operational')) {

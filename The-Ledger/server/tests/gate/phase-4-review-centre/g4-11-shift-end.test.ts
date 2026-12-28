@@ -86,15 +86,19 @@ async function timesheetOfShift(shiftId: string, workerId: string, trail: Awaite
     expect([label, type, entries.length]).toEqual([label, type, 1]);
     const entry = entries[0]!;
     expect([label, type, entry.source_object_type, entry.source_object_id, entry.job_id, entry.previous_value]).toEqual([label, type, 'Timesheet', id, shift.job_id, null]);
-    // 8 names the values; it names the keys `pmClosed` and `requiresCeo` only.
-    const values = leaves(entry.new_value).map(String);
-    const wanted =
-      type === 'timesheet_pending_review'
-        ? ['pending_review', String(seconds), rate, 'GBP', 'worker_profile']
-        : ['pending_review', 'timesheet'];
-    expect([label, type, wanted.filter((v) => !values.includes(v))]).toEqual([label, type, []]);
-    const named = type === 'timesheet_pending_review' ? { pmClosed: shift.pm_closed } : { requiresCeo: false };
-    expect(entry.new_value, `${label} ${type}`).toMatchObject(named);
+    // 8 names the values; the key names are those of the built entries.
+    if (type === 'timesheet_pending_review') {
+      const value = entry.new_value as Record<string, unknown>;
+      expect([label, ms(value.startedAt), ms(value.endedAt)]).toEqual([label, shift.started_at.getTime(), shift.ended_at.getTime()]);
+      expect(value, label).toMatchObject({
+        status: 'pending_review', breakMinutes: shift.break_minutes, workedSeconds: seconds, rate, rateCurrency: 'GBP',
+        rateSource: 'worker_profile', pmClosed: shift.pm_closed,
+      });
+      // The three flags, none set on these paths; their keys are not named to this file.
+      expect([label, leaves(value).filter((v) => v === false).length >= (shift.pm_closed ? 3 : 4)]).toEqual([label, true]);
+    } else {
+      expect(entry.new_value, label).toMatchObject({ status: 'pending_review', submissionType: 'timesheet', requiresCeo: false });
+    }
     // 8: rates appear only in timesheet entries.
     expect([label, type, JSON.stringify(entry.new_value).includes(rate)]).toEqual([label, type, type === 'timesheet_pending_review']);
   }
@@ -201,6 +205,35 @@ describe('G4-14 one timesheet a shift', () => {
     expect(statuses.every((st) => [200, 201, 409].includes(st)) && statuses.some((st) => st < 300), String(statuses)).toBe(true);
     expect(await count(body.shiftId)).toEqual([1, 1, 1]);
   };
+
+  it('G4-14: a completed record that ends a shift already open makes one timesheet of it', async () => {
+    const body = started(s.j1, 91_000);
+    ok(await worker.start(g, t.worker1, body), 'start');
+    const trail = await mark(h, s.companyId);
+    ok(await worker.start(g, t.worker1, { ...body, ...ended(94_600) }), 'completed record');
+    await timesheetOfShift(body.shiftId, s.worker1.userId, trail, 'completed record of an open shift');
+    expect(await count(body.shiftId)).toEqual([1, 1, 1]);
+  });
+
+  it('G4-14: two different ends of one shift at once make one timesheet, of the end that was stored', async () => {
+    const body = started(s.j1, 96_000);
+    ok(await worker.start(g, t.worker1, body), 'start');
+    const ends = [99_600, 99_000];
+    const held = await holdRowLock(h, 'SELECT 1 FROM operational.shifts WHERE shift_id = $1 FOR NO KEY UPDATE', [body.shiftId]);
+    let answers: Promise<Array<{ status: number; body?: any }>>;
+    try {
+      answers = Promise.all(ends.map((to) => worker.end(g, t.worker1, body.shiftId, ended(to)).then((r) => r)));
+      await waitForLockWaiters(h, 2);
+    } finally {
+      await held.release();
+    }
+    const got = await answers;
+    expect(got.map((r) => String(r.status === 409 ? r.body?.error?.code : r.status)).sort()).toEqual(['200', 'SHIFT_ALREADY_ENDED']);
+    expect(await count(body.shiftId)).toEqual([1, 1, 1]);
+    const winner = ms(at(s, ends[got[0]!.status === 200 ? 0 : 1]!));
+    const shift = (await stored(h, 'shifts', s.companyId, body.shiftId))!;
+    expect([ms((await one(body.shiftId)).timesheet.ended_at), shift.ended_at.getTime()]).toEqual([winner, winner]);
+  });
 
   it('G4-14: the same end twice at once makes one timesheet', async () => {
     await atOnce(61_000, (shiftId, end) => worker.end(g, t.worker1, shiftId, end));
