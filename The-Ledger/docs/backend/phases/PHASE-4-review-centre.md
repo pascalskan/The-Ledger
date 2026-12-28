@@ -1,12 +1,13 @@
 # PHASE 4 — REVIEW CENTRE MODULE
 
-Version: DRAFT v0.13.1 — the review of v0.13.0
+Version: DRAFT v0.13.2 — the reviews of M1a and M1b
 Status: **DRAFT.** The document as a whole is not approved. On the owner's instruction of December 28, 2026, the PM allows P1, T0, part 4.1 and P2 to be built (§11).
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4-spec` (from `backend`; checked against the built code at 9facef6)
 
 | Version | What changed |
 |---|---|
+| v0.13.2 | Stricter database rules: a price is lowered only inside its approval, an unopened row is approved only for late hours, a correction names a rejected row of the same work, no timesheet header without its price; unanswered rules refuse to answer; a failed shift end is 500 (G4-13) |
 | v0.13.1 | Exact nulls, casts and the withdraw refusal for M1b; where the ports come from and the seal of a binding's view; late overlaps name the latest row of a shift; G4-122 starts in 4.2; cost requests at closure; the owner's table reworded |
 | v0.13.0 | Pass 2: late hours also name rejected and withdrawn overlaps (G4-121); gate rows G4-122 to 125; stated limits (file scanning, one account for each person, 5,000 losses, the review token); parts 4.2 and 4.3 split further; the owner's questions rewritten, with OQ4-35 |
 | v0.12.0 | Tonight's jobs, against the built code: what T0 and M1c change; how `FileStorage` is wired and §6.5 in full; the platform changes of §4.17; `bigint` seconds; part 4.1 exactly (§3.11a); no rate in a shift-end refusal; built object names; G4-119, G4-120; order of work |
@@ -334,7 +335,7 @@ Whether a receipt arrived is not a column: it is read from `files` (§3.9).
 
 ### 3.7 T4-9 `review.rejections`
 
-`submission_id` (PK with `company_id`, FK to the header), `reason` (`text NOT NULL`, 10–1000 characters after trimming; own: REJECTION asks for more than "x" or "no"), `created_at` (`timestamptz NOT NULL DEFAULT clock_timestamp()`). Who and when are on the header. Insert only.
+`submission_id` (PK with `company_id`, FK to the header), `reason` (`text NOT NULL`, 10–1000 characters after trimming, with at least one letter or number (checked by the domain); own: REJECTION asks for more than "x" or "no"), `created_at` (`timestamptz NOT NULL DEFAULT clock_timestamp()`). Who and when are on the header. Insert only.
 
 ### 3.8 T4-10 `review.issue_logs`
 
@@ -355,7 +356,7 @@ Whether a receipt arrived is not a column: it is read from `files` (§3.9).
 | `acknowledged_at`, `acknowledged_by` | | yes | Once |
 | `in_progress_at`, `in_progress_by` | | yes | Once |
 | `resolved_at`, `resolved_by`, `resolution_note` | | yes | Once; note ≤ 2000, optional, shown to the worker |
-| `closed_at`, `closed_by`, `close_reason` | | yes | Once; reason 10–1000, required exactly for a close from `open` or `acknowledged` |
+| `closed_at`, `closed_by`, `close_reason` | | yes | Once; reason as §3.7, required exactly for a close from `open` or `acknowledged` |
 
 Everything above `status` is immutable.
 
@@ -436,8 +437,10 @@ Every table has `<table>_pkey`, `<table>_company_id_fkey` and `<table>_<column>_
 | `<table>_no_delete`, `<table>_no_truncate` (every table) | Every delete and truncate, the owner's included |
 | `<table>_no_update` on the detail, line, observation, rejection and limit notice tables | Every update, except the columns granted on `timesheet_pricing` and `expense_submissions` |
 | `submissions_enforce_rules` | Any update of a row whose status is not `pending_review`; a change of an immutable column; a change of `opened_at` or `opened_by` once set; a status change outside §4.2. On a change to `approved` or `rejected` it **sets** `decided_xact` |
-| `timesheet_pricing_enforce_rules`, `expense_submissions_enforce_rules` | Their update unless the header is `pending_review`; any other column; **a second change**: pricing changes only from `billable_seconds = worked_seconds` to a lower value, the override reason only from null |
+| `timesheet_pricing_enforce_rules`, `expense_submissions_enforce_rules` | Their update unless the header is `pending_review`; any other column; **a second change, or a lowered price whose header is not approved in the same transaction**: pricing changes only from `billable_seconds = worked_seconds` to a lower value, the override reason only from null |
 | `<child>_insert_rule` on the timesheet, pricing, report, line, observation, expense and file tables | An insert unless the owning submission is `pending_review` (for an issue's photo, the issue is `open`) and its `created_xact` is the current transaction: **decided content cannot grow** |
+| `submissions_insert_rule` | A correction of anything but a `rejected` row of the same type, job, submitter and shift |
+| `submissions_content_pair` (deferred to commit) | A timesheet header without its hours and price. Part 4.2 adds the same for a report and an expense |
 | `submissions_rejection_pair`, `rejections_pair` (constraint triggers, deferred to commit) | A `rejected` header without its `rejections` row, and a `rejections` row whose header is not `rejected` |
 | `issue_logs_enforce_rules` | A change of an immutable column or of a stamp once set; a status change outside §4.2; any update of a `closed` row |
 | `files_enforce_rules` | Any change but `storage_key` and `uploaded_at` from null; that change when the submission is not `pending_review`, or the issue is `closed` |
@@ -462,11 +465,14 @@ Files: `review_centre/infrastructure/schema.ts` and migrations as Phase 3 made i
 | Trigger | Exactly |
 |---|---|
 | `<table>_no_delete` (row, before), `<table>_no_truncate` (statement) | Always refuse |
-| `submissions_enforce_rules`, before update | Refuse if `OLD.status <> 'pending_review'`; if any column but `status`, `opened_at`, `opened_by`, `decided_at`, `decided_by`, `decided_xact`, `withdrawn_at` differs; if the status becomes `withdrawn` and `OLD.opened_at` is not null; if `opened_at` or `opened_by` was set and differs. When the status becomes `approved` or `rejected`, set `NEW.decided_xact := pg_current_xact_id()`; otherwise `decided_xact` must not differ |
+| `submissions_enforce_rules`, before update | Refuse if `OLD.status <> 'pending_review'`; if any column but `status`, `opened_at`, `opened_by`, `decided_at`, `decided_by`, `decided_xact`, `withdrawn_at` differs; if the status becomes `withdrawn` and `opened_at` is set, before or in the same update; if it becomes `approved` while `OLD.opened_at` is null and its timesheet row names no `held_shift_id`; if `opened_at` or `opened_by` was set and differs. When the status becomes `approved` or `rejected`, set `NEW.decided_xact := pg_current_xact_id()`; otherwise `decided_xact` must not differ |
 | `timesheet_submissions_no_update`, `rejections_no_update` | Always refuse |
 | `timesheet_pricing_enforce_rules`, before update | Refuse unless the header is `pending_review`, only the three columns of §3.10 differ, `OLD.billable_seconds = OLD.worked_seconds` and `NEW.billable_seconds` is lower |
 | `timesheet_submissions_insert_rule`, before insert | The header exists, is `pending_review`, is a `timesheet`, has `created_xact = pg_current_xact_id()`; `worker_id` equals its `submitter_id`; `held_shift_id` is null or equals its `shift_id` |
 | `timesheet_pricing_insert_rule`, before insert | The header is `pending_review` and was made in this transaction |
+| `submissions_insert_rule`, before insert | A `rejected_submission_ref` names a `rejected` row of the same type, job, submitter and shift (OQ4-33 would replace this) |
+| `submissions_content_pair`, after insert, deferred | A `timesheet` header has its `timesheet_pricing` row, whose key implies the hours. A bare header could never be repaired |
+| `timesheet_pricing_approval_pair`, after update, deferred | The header is `approved`, with `decided_xact` of this transaction: a price is lowered only inside its approval |
 | `submissions_rejection_pair`, after insert or update, deferred | A `rejected` header has its `rejections` row |
 | `rejections_pair`, after insert, deferred | The header is `rejected` |
 
@@ -587,7 +593,7 @@ Rule 5 reads **the facts of the shift**, not the office held. A PM who later bec
 
 The CEO is exempt from rule 5: a company with one CEO would otherwise stop. The CEO sees the same facts as a flag, and the approval entry records them.
 
-**Not built until answered.** M1a writes rules 1 to 4 and leaves rule 5 out (OQ4-01), and writes `requires_ceo` without its "not in GBP" part (OQ4-11). The text here stays the recommendation.
+**Not built until answered.** M1a writes rules 1 to 4; where rule 5 (OQ4-01) or a currency other than GBP (OQ4-11) would decide, the domain refuses to answer (`NotDecidedError`) and `canDecide` is false, so nothing can pass by an unanswered question. No route may reach it: M2b and M3a start only after the answers. `canDecide` false therefore also means "undecided", and must not be read as §4.2's "could not decide" that shows full content. The text here stays the recommendation.
 
 **Stated limit: one account for each person.** Every "nobody decides their own" rule compares accounts. One person with two accounts could send with one and approve with the other; nothing here can tell.
 
@@ -1426,7 +1432,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 |---|---|---|
 | G4-11 | Start and end by worker, PM close, completed record, hand entry | One pending timesheet and price each, in the shift's unit; `shift_ended_timesheet_created` names it |
 | G4-12 | Shifts of 1 ms, 30 s, 90.5 s; a break one second short of the duration | All accepted and stored; `worked_seconds` rounded up, never below 1 |
-| G4-13 | Make the insert fail (owner-added constraint) during shift end (Financial Integrity) | The shift stays in progress; no row, audit or event; retry after removal succeeds once |
+| G4-13 | Make the insert fail (owner-added constraint) during shift end (Financial Integrity) | `500`; the shift stays in progress; no row, audit or event; retry after removal succeeds once |
 | G4-14 | Repeat the end; end twice at once | One timesheet (Inv 17, `INV4-02`) |
 | G4-15 | Change the worker's rate after the end; read the stored price | The frozen rate; `gross_value` to the penny, a half-penny case rounding up |
 | G4-16 | End after removal, start before assignment, end after completion; two overlapping shifts on two jobs | Each stored flag; all accepted |
@@ -1496,7 +1502,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-77 | The CEO's job rate for W1 on J1; P1 removes W1 and assigns them again; P1 opens and approves the later timesheet | Priced at the job rate; approved |
 | G4-78 | A £600 expense rejected, then £400 sent afresh the same day; another day; withdrawn instead of rejected; with a counting correction | `same_day_expenses` with status and `requiresCeo`; `uncorrected_ceo_expense`; the same; gone |
 | G4-79 | The fake answers `[]`, for a timesheet, an expense, a billable expense with only an `expense_entry`, a report with two lines and one record; a report with no lines (both `applied` lists empty) | `500`, everything rolled back, four times; approved |
-| G4-80 | As app: insert a line, observation, detail or file row for a pending row made in an earlier unit, and for a decided one; lower pricing twice; a `rejected` header without a reason row and the reverse; set `decided_xact` or `created_xact` | Refused each, at the latest at commit (`INV4-05`, Inv 9, 10) |
+| G4-80 | As app: insert a line, observation, detail or file row for a pending row made in an earlier unit, and for a decided one; lower pricing twice, and once without approving; approve an unopened row that is not late hours; open and withdraw in one update; a correction of a pending row, of another type, job or shift; a timesheet header alone; a `rejected` header without a reason row and the reverse; set `decided_xact` or `created_xact` | Refused each, at the latest at commit (`INV4-05`, Inv 9, 10) |
 | G4-81 | Correct a timesheet, cutting the break from 60 to 0 with the same worked time; read a detail | `hours_differ`; both receipt times |
 | G4-82 | P1 reads a correction whose predecessor is on P2's job; read the audit of a correction onto another job | The entry left out and `chainHasHidden`; `previousJobId` |
 | G4-83 | With a fake catalogue: a report naming a discontinued item, an asset retired and unassigned, one in maintenance, one assigned elsewhere. Read the detail; change one answer; approve with the old token | The five flags with their lines; unit as stored; names, status, suggestion; `asset_elsewhere` with no job, site or holder. `409 CONTENT_CHANGED` |
