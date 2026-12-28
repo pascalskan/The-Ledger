@@ -44,28 +44,30 @@ export interface IntakeGate {
   close(): void;
 }
 
-export async function intakeGate(h: Harness, options: IntakeOptions = {}): Promise<IntakeGate> {
+/** The real four modules, as the app and a worker of these rows hold them. */
+export async function realModules(review: Record<string, unknown> = {}, clock: () => Date = () => new Date()): Promise<ModuleRegistration[]> {
   const operational = await loadOperational();
-  const review = (await loadReview()).createReviewCentreModule({
-    ...options.review,
-    ...(options.usageCatalogue === undefined ? {} : { usageCatalogue: options.usageCatalogue }),
-  });
+  // From job A6 Operational requires the port, and Identity refuses to bind it unrequired.
+  const provideCeoReentry = (operational.operationalModule.requiresPorts ?? []).some((token) => token.name === 'identity.ceoReentry');
+  return [
+    createIdentityModule({ requireArchivedWork: true, provideCeoReentry, clock }),
+    tenantModule,
+    operational.operationalModule,
+    (await loadReview()).createReviewCentreModule(review),
+  ];
+}
+
+export async function intakeGate(h: Harness, options: IntakeOptions = {}): Promise<IntakeGate> {
+  const review = { ...options.review, ...(options.usageCatalogue === undefined ? {} : { usageCatalogue: options.usageCatalogue }) };
   const root = options.store?.root ?? mkdtempSync(join(tmpdir(), 'ledger-gate-intake-'));
   const storage = options.store?.storage ?? testFileStorage(root);
   const clock = gateClock();
-  // From job A6 Operational requires the port, and Identity refuses to bind it unrequired.
-  const provideCeoReentry = (operational.operationalModule.requiresPorts ?? []).some((token) => token.name === 'identity.ceoReentry');
+  const modules = await realModules(review, clock.now);
   const app = await identityApp(h, {
     clock,
     fileStorage: storage,
     ...(options.env === undefined ? {} : { env: options.env }),
-    modules: () => [
-      createIdentityModule({ requireArchivedWork: true, provideCeoReentry, clock: clock.now }),
-      tenantModule,
-      operational.operationalModule,
-      review,
-      ...(options.extraModules ?? []),
-    ],
+    modules: () => [...modules, ...(options.extraModules ?? [])],
   });
   return { gate: identityClient(app), root, storage, close: () => rmSync(root, { recursive: true, force: true }) };
 }

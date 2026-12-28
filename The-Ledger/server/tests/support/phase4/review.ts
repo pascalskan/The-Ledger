@@ -5,8 +5,7 @@
  *
  * Names the specification leaves open, assumed here: the port's token is found by its name among the review index's
  * exports, as are `readApprovalForEffects` and the other public functions by theirs; each port method is called
- * `(uow, input)` with camel-case fields; `ApprovalRefused` is made `(code, details)`; the queue's items are `data`, or
- * `data.items`, and `approvalAvailable` and `limitNotices` sit beside them.
+ * `(uow, input)` with camel-case fields; `ApprovalRefused` is made `(code, details)`.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { Router } from 'express';
@@ -153,13 +152,9 @@ export const approveFresh = async (b: Bench, token: string, kind: Kind, id: stri
 
 export async function queue(b: Bench, token: string, query = ''): Promise<{ items: any[]; approvalAvailable: boolean; limitNotices: any[]; pagination: any }> {
   const res = await get(b.gate, token, `/queue${query}`);
-  const data = sent(res, 200);
-  return {
-    items: Array.isArray(data) ? data : data.items,
-    approvalAvailable: res.body.approvalAvailable ?? data.approvalAvailable,
-    limitNotices: res.body.limitNotices ?? data.limitNotices,
-    pagination: res.body.pagination ?? data.pagination,
-  };
+  const items = sent(res, 200);
+  // Section 7: the items under `data`; the two others beside it, `limitNotices` on the first page only.
+  return { items, approvalAvailable: res.body.approvalAvailable, limitNotices: res.body.limitNotices, pagination: res.body.pagination };
 }
 
 /** 4.7's token, written from the specification: what a client that knows the ids and flags would compute. */

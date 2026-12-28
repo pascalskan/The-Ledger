@@ -3,6 +3,7 @@
  * password is set, and the old session is gone).
  */
 import { expect } from 'vitest';
+import type { ModuleRegistration } from '../../../platform/testing/index.ts';
 import type { Harness, TestWorker } from '../harness.ts';
 import { createIdentityModule } from '../../../modules/identity/index.ts';
 import { tenantModule } from '../../../modules/tenant/index.ts';
@@ -25,10 +26,14 @@ export interface Lifecycle {
   runOutbox(): Promise<void>;
 }
 
-export function lifecycle(h: Harness, g: Gate32, companyId: string, ceoToken: string): Lifecycle {
+/** `modules`: the worker's, for a later phase whose subscribers must run too. */
+export function lifecycle(
+  h: Harness, g: Gate32, companyId: string, ceoToken: string, modules?: () => Promise<ModuleRegistration[]>,
+): Lifecycle {
   let outbox: Promise<TestWorker> | undefined;
   // With the Operational module, so that a subscriber of its own would run.
   const build = async (): Promise<TestWorker> => {
+    if (modules !== undefined) return h.createTestWorker({ modules: await modules(), emailTransport: g.email.transport });
     const module = (await loadOperational()).createOperationalModule(portFakes());
     return h.createTestWorker({
       modules: [

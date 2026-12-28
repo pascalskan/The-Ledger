@@ -3,10 +3,8 @@
  * read. Spec: docs/backend/phases/PHASE-4-review-centre.md 4.4, 4.5, 4.6, 4.8, 4.15, 4.16, 5.5, 6.3 and 9.5. Job M3a.
  * The approval halves of 73, 83, 115 and 128 are in `g4-35-approval.test.ts` (M3c).
  *
- * Names the specification leaves open: where the queue's items and notices sit; how a flag lays out what 6.3 says it
- * adds (the rows ask that it holds or lacks the values); the type of `warning` and `handEntries` (read as truthy).
- * G4-129's "statements do not grow with the closed jobs" cannot be counted from outside and has no row. G4-92 asks the
- * registration for its subscribers: rows the owner changes start no subscriber, so comparing rows would prove nothing.
+ * Left open by the specification: how a flag lays out what 6.3 says it adds (the rows ask that it holds or lacks the
+ * values).
  *
  * Red under: money or a reviewer field in a worker's answer (58); a sort key or the scope lost between pages (60); a
  * flag missing or computed wider than the viewer (73, 83); decided rows counted as in review (89); the archive read
@@ -15,21 +13,24 @@
  * in a PM's queue, or late costs left out (128, 129).
  */
 import { randomUUID } from 'node:crypto';
+import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { call } from '../../support/phase3/api.ts';
+import type { Gate32 } from '../../support/phase3/api-2.ts';
+import { lifecycle } from '../../support/phase3/lifecycle.ts';
 import { recordedEvents, seedWorkerProfile } from '../../support/phase3/part-1.ts';
 import { moveJob, seedAssignment } from '../../support/phase3/part-2.ts';
 import { msIso } from '../../support/phase3/shifts.ts';
 import { at, seedScene, type Scene } from '../../support/phase4/app.ts';
 import {
-  bulkExpenses, bulkIssues, expense, get, issue, jobIn, newHand, post, refusal, report, sent, still, tokenFor, type Hand,
+  bulkExpenses, bulkIssues, expense, get, issue, jobIn, newHand, post, realModules, refusal, report, sent, still, tokenFor, type Hand,
 } from '../../support/phase4/intake.ts';
 import {
   open, ownDate, ownerDecide, queue, reject, reviewBench, reviewExport, sentExpense, sentReport, timesheet, view, withdraw, type Bench,
 } from '../../support/phase4/review.ts';
 import { loadReview } from '../../support/phase4/seams.ts';
-import { committed, expenseOf, insertRow } from '../../support/phase4/seeds.ts';
+import { committed, expenseOf, insertRow, reviewState } from '../../support/phase4/seeds.ts';
 import { FIXTURE_PASSWORD, seedUser } from '../../support/users.ts';
 
 const BOLT = randomUUID();
@@ -123,8 +124,10 @@ describe('G4-60 pages', () => {
       do {
         const res = await get(app.gate, token, `${path}?limit=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
         const data = sent(res, 200);
-        for (const item of Array.isArray(data) ? data : data.items) found.push(item[key]);
-        cursor = (res.body.pagination ?? data.pagination).nextCursor ?? undefined;
+        for (const item of data) found.push(item[key]);
+        // The notices are the queue's first page's alone; the queue says on every page whether approval is available.
+        if (path === '/queue') expect([res.body.approvalAvailable, res.body.limitNotices !== undefined]).toEqual([true, !cursor]);
+        cursor = res.body.pagination.nextCursor ?? undefined;
         if (cursor) cursors.push(cursor);
       } while (cursor && found.length < 20);
       for (const c of cursors) expect(Buffer.from(c, 'base64url').toString('utf8')).not.toContain('Gate');
@@ -228,7 +231,7 @@ describe('G4-89 to 92 archiving', () => {
     sent(await reject(app, w.c, 'expenses', done), 200);
     sent(await post(app.gate, w.w1, '/me/issues', issue(w.s.j1)));
     const read = async () => {
-      const rows = (data: any) => (Array.isArray(data) ? data : data.items).map((r: any) => [r.submissionId ?? r.issueId, r.status, r.canCorrect]);
+      const rows = (data: any) => data.map((r: any) => [r.submissionId ?? r.issueId, r.status, r.canCorrect]);
       return [
         rows((await queue(app, w.c)).items), rows(sent(await get(app.gate, w.c, '/submissions'), 200)), rows(sent(await get(app.gate, w.c, '/issues'), 200)),
       ];
@@ -244,8 +247,21 @@ describe('G4-89 to 92 archiving', () => {
     expect(await own()).toEqual(mine);
   });
 
-  it('G4-92: the module subscribes to nothing', async () => {
+  it('G4-92: the module subscribes to nothing, and an archive and a reactivation through the routes change no row', async () => {
     expect((await loadReview()).createReviewCentreModule().subscribers).toBeUndefined();
+    const w = await world();
+    const sheet = await timesheet(h, w.s);
+    await sentReport(app, w.w1, sheet.shift.shiftId);
+    sent(await reject(app, w.c, 'expenses', await sentExpense(app, w.w1, w.s.j1)), 200);
+    sent(await post(app.gate, w.w1, '/me/issues', issue(w.s.j1)));
+    const before = await reviewState(h, w.s.companyId);
+    // The worker that delivers the events holds the Review Centre, so a subscriber of it would run.
+    const people = lifecycle(h, app.gate as Gate32, w.s.companyId, w.c, () => realModules({}, app.gate.clock.now));
+    await people.archive(w.s.worker1.userId);
+    await people.runOutbox();
+    await people.reactivate(w.s.worker1.userId, 'worker');
+    await people.runOutbox();
+    expect(await reviewState(h, w.s.companyId)).toEqual(before);
   });
 });
 
@@ -278,17 +294,18 @@ describe('G4-99, 102, 103, 133 notices and warnings', () => {
       const notices = (await queue(app, w.c)).limitNotices.filter((n: any) => n.account.userId === hand.user.userId);
       expect(notices).toHaveLength(1);
       expect([...notices[0].limits].sort()).toEqual(['items_day', 'job_items_day']);
+      expect([notices[0].warning, notices[0].handEntries]).toEqual([true, false]);
       expect(notices[0].enteredBy.map((p: any) => p.userId).sort()).toEqual([w.s.pm1.userId, w.s.pm2.userId].sort());
       expect(Object.keys(notices[0]).sort()).toEqual(['account', 'enteredBy', 'handEntries', 'jobs', 'limits', 'warning']);
       const own = await entryFor(w.p1, hand.user.userId);
-      expect([own.limits, own.enteredBy.map((p: any) => p.userId), own.jobs.map((j: any) => j.jobId), Boolean(own.warning)]).toEqual([
-        ['job_items_day'], [w.s.pm1.userId], [w.s.j1], true,
+      expect([own.limits, own.enteredBy.map((p: any) => p.userId), own.jobs.map((j: any) => j.jobId), own.warning, own.handEntries]).toEqual([
+        ['job_items_day'], [w.s.pm1.userId], [w.s.j1], true, false,
       ]);
       expect(await entryFor(await tokenFor(h, p3), hand.user.userId)).toBeUndefined();
     });
     for (const [path, key] of [['/queue?submitterId', 'submissionId'], ['/issues?reporterId', 'issueId']] as const) {
       const data = sent(await get(app.gate, w.p1, `${path}=${hand.user.userId}`), 200);
-      const rows = Array.isArray(data) ? data : data.items;
+      const rows = data;
       expect(rows.length).toBeGreaterThan(0);
       expect(rows.every((r: any) => r[key] && (r.job?.jobId ?? w.s.j1) === w.s.j1)).toBe(true);
     }
@@ -301,12 +318,12 @@ describe('G4-99, 102, 103, 133 notices and warnings', () => {
     await sheets(w.s, hand, 20);
     expect(await entryFor(w.c, hand.user.userId)).toBeUndefined();
     await bulkExpenses(h, w.s, { jobId: w.s.j1, by: hand.user.userId, n: 1 });
-    await still(h, w.s.companyId, async () => expect(Boolean((await entryFor(w.c, hand.user.userId))?.warning)).toBe(true));
+    await still(h, w.s.companyId, async () => expect((await entryFor(w.c, hand.user.userId))?.warning).toBe(true));
     const slow = await newHand(h, w.s);
     const old = await newHand(h, w.s);
     for (let d = 1; d <= 6; d += 1) await bulkIssues(h, w.s, { jobId: w.s.j1, by: slow.user.userId, n: d === 6 ? 1 : 20, age: d * 86400 });
     await bulkIssues(h, w.s, { jobId: w.s.j1, by: old.user.userId, n: 101, age: 8 * 86400 });
-    expect(Boolean((await entryFor(w.c, slow.user.userId))?.warning)).toBe(true);
+    expect((await entryFor(w.c, slow.user.userId))?.warning).toBe(true);
     expect(await entryFor(w.c, old.user.userId)).toBeUndefined();
   });
 
@@ -319,7 +336,7 @@ describe('G4-99, 102, 103, 133 notices and warnings', () => {
     await sheets(w.s, more, 15, { job: 'j2' });
     for (let d = 1; d <= 4; d += 1) await sheets(w.s, slow, d === 4 ? 1 : 20, { age: d * 86400 });
     expect(await entryFor(w.c, thirty.user.userId)).toBeUndefined();
-    for (const hand of [more, slow]) expect(Boolean((await entryFor(w.c, hand.user.userId))?.warning)).toBe(true);
+    for (const hand of [more, slow]) expect(await entryFor(w.c, hand.user.userId)).toMatchObject({ warning: true, handEntries: false, limits: [] });
   });
 
   it.each([['101 in a day', [101], true], ['100 in a day', [100], false], ['201 within 7 days', [67, 67, 67], true]] as const)(
@@ -332,7 +349,7 @@ describe('G4-99, 102, 103, 133 notices and warnings', () => {
         }
       }
       const entry = await entryFor(w.c, w.s.pm1.userId);
-      expect([Boolean(entry?.warning), Boolean(entry?.handEntries)]).toEqual([warned, warned]);
+      expect(warned ? [entry?.warning, entry?.handEntries] : entry).toEqual(warned ? [true, true] : undefined);
     }, 60_000);
 
   it('G4-133: after the CEO lifts an account\'s limits its warning still shows', async () => {
@@ -341,7 +358,7 @@ describe('G4-99, 102, 103, 133 notices and warnings', () => {
     await bulkIssues(h, w.s, { jobId: w.s.j1, by: hand.user.userId, n: 51 });
     sent(await call(app.gate, 'post', '/limit-lifts', w.c, { liftId: randomUUID(), userId: hand.user.userId, currentPassword: FIXTURE_PASSWORD, code: app.gate.code() }));
     app.gate.clock.advanceSteps();
-    expect(Boolean((await entryFor(w.c, hand.user.userId))?.warning)).toBe(true);
+    expect((await entryFor(w.c, hand.user.userId))?.warning).toBe(true);
   });
 });
 
@@ -398,7 +415,41 @@ describe('G4-114, 115 a price only for those who could check it', () => {
   });
 });
 
+/** The statements pg sends while `work` runs: the app runs in this process. */
+async function statementsOf(work: () => Promise<unknown>): Promise<number> {
+  const prototype = (pg as unknown as { Client: { prototype: { query: (...args: unknown[]) => unknown } } }).Client.prototype;
+  const real = prototype.query;
+  let count = 0;
+  prototype.query = function counted(this: unknown, ...args: unknown[]) {
+    count += 1;
+    return real.apply(this, args);
+  };
+  try {
+    await work();
+  } finally {
+    prototype.query = real;
+  }
+  return count;
+}
+
 describe('G4-128, 129 late costs and finished jobs', () => {
+  it('G4-129: the queue\'s first page takes the same statements with 2 closed jobs as with 40', async () => {
+    const w = await world();
+    const first = await jobIn(h, w.s, 'closed', [w.s.worker1.userId]);
+    await sentExpense(app, w.w1, first.jobId);
+    await jobIn(h, w.s, 'closed', [w.s.worker1.userId]);
+    const page = async () => {
+      // Once before counting, so that nothing read once and cached is counted in one run alone.
+      await queue(app, w.p1);
+      return statementsOf(() => queue(app, w.p1));
+    };
+    const two = await page();
+    // The control: the recorder sees statements at all.
+    expect(two).toBeGreaterThan(0);
+    for (let i = 0; i < 38; i += 1) await jobIn(h, w.s, 'closed', [w.s.worker1.userId]);
+    expect(await page()).toBe(two);
+  }, 60_000);
+
   it('G4-128: on a closed and a cancelled job the CEO and the PM find a late cost, open, reject and see it withdrawn', async () => {
     const w = await world();
     for (const status of ['closed', 'cancelled'] as const) {
