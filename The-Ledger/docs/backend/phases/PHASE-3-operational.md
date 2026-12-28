@@ -1,6 +1,6 @@
 # PHASE 3 — OPERATIONAL MODULE
 
-Version: 1.1 — the owner's Phase 4 answers, D-32 to D-42 (change log below)
+Version: 1.1.1 — the PM's rulings on 1.1 (change log below)
 Status: **APPROVED** by the owner on December 27, 2026, with the changes of D-25 to D-31 (BACKEND_OPEN_DECISIONS), which are the authority. Those changes are reviewed as usual and need no new approval unless they raise a new question (D-31). Version 1.1 applies D-32 to D-42 (December 28, 2026) on the same footing; its build jobs are in §11.5.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-3-spec` (from `backend` @ 2e6a508)
@@ -33,6 +33,7 @@ Choices the sources did not settle are numbered `OQ3-nn` in §12, with the answe
 | 1.0.9 | Reviews 1 and 2 of part 3.4: the item row in the lock order (§4.10); its routes in the gate rows of access, companies and history (§9.15) |
 | 1.0.10 | Closing reviews of the merged phase: two consequences written down, a manager's lasting right to open jobs at a site (§4.3) and a requester who becomes CEO (§4.13). No rule changed |
 | 1.1 | D-32 to D-42: grace period on removal (§3.7, §4.5); everything unfinished confirmed at closing (§4.9, §5.4); unacknowledged safety and critical issues block cancelling; the CEO lifts limits (§3.14, §4.15); only open jobs open a site (§4.3); what Phase 4 owes (§1.5); jobs A1 to A7 (§11.5); G3-179 to 192 |
+| 1.1.1 | PM's rulings: long acknowledged lists span several history entries (§4.9, §8, job A8); `GET /workers/me/grace-jobs` (§6.2, G3-194); A7 lands before issue intake; a closing refusal lists everything unfinished |
 
 ---
 
@@ -158,7 +159,7 @@ The obligations of Phase 0 §4.10 that apply to every phase apply here; §9.14 m
 | 4 | A rejected timesheet is corrected on a **new timesheet submission** (hours, break, notes: TIMESHEET_DOMAIN, Correction and Resubmission). The shift stays as recorded |
 | 4 | Call `lockAndConfirm(uow, ['ceo'])` before `lockForClosure` (until Phase 4's platform amendment, a port implementation cannot call another port), and count pending submissions **after** it, never before |
 | 4 | Answer `lossesForJob` with the hours and costs rejected or withdrawn and not re-sent: what a cancellation must have acknowledged (D-30). A rejected cost can still be corrected late and wait (D-35) |
-| 4 | Answer `unacknowledgedSeriousIssues`, and at closing refuse the same issues from the same read; put the Review Centre's own unfinished items beside `unfinishedForJob`'s and refuse one that is not named (D-39, D-40; §4.9) |
+| 4 | Answer `unacknowledgedSeriousIssues`, and at closing refuse the same issues from the same read; put the Review Centre's own unfinished items beside `unfinishedForJob`'s and refuse one that is not named; the `409 UNFINISHED_ITEMS` and the preview list **everything** unfinished at that moment, not only what was not named (D-39, D-40; §4.9) |
 | 4 | Refuse a first-time cost or issue that arrives after `getLastRemoval`'s `itemsUntil` (D-34); count only rows stored after `getLimitLiftedAt` (D-41) |
 | 4 | Wire the three ports, require them, and prove no placeholder remains (§4.9). **Part 3.3 is not for real work before this**; until then held hours cannot be accepted |
 | 4 | Show the reviewer that a shift starts before its assignment (`startedAt` before `assignedAt`, §4.6) |
@@ -166,6 +167,7 @@ The obligations of Phase 0 §4.10 that apply to every phase apply here; §9.14 m
 | 4 | Warn reviewers before the shift limits of §4.6 are reached (Phase 4 §4.15 holds the figures). Phase 3 only logs a refusal |
 | 4 | A reactivated worker can correct work rejected before they left, and work already decided does not come back as theirs to do (D-23) |
 | Track F | **Calendar screen (D-23).** Build it only from `/schedule` and `/workers/me/jobs`; fetch again after every sign-in and drop cached entries the answer no longer holds; show a `pending_closure` job as completed; show an `archived` person's name, marked, and never offer them in a picker; one entry per job; show an `overdue` job in Today, marked, on today and on its own dates, not on the days between; give the CEO's job and site lists the `managerUnavailable` filter. Test with the data of G3-134 |
+| Track F | **Grace jobs** (D-34). Show the jobs of `/workers/me/grace-jobs` in the forms for a new cost or problem, and nowhere else |
 | Track F | **By Worker view** (SCHEDULING_DOMAIN): built from `/schedule` crew lists and the worker list. A PM sees every worker and every job (D-25) |
 | Track F | **Editing controls.** A PM sees everything and may change their own (D-25, D-28): show a control only where the row is theirs (`assignedPm` on a job or site, `mayChange` on a client), and handle `403` |
 | Track F | **Requests and late hours.** A PM asks for a rate or a cancellation and sees their own requests; the CEO's lists to decide them, with the blocker, the losses and the overlaps; the worker's *held*, *accepted* and *declined* marks, with the reason of a decline. The CEO's screen for held hours says that the worker reads the reason of a decline; the form and the approval of a cancellation request warn that the reason of an `active` job's cancellation stays in the history for good (C3-13). A phone whose start is refused on a finished job sends the whole shift as one completed record when it ends |
@@ -350,7 +352,7 @@ No revenue, cost, estimate or margin column (Approval Doctrine).
 
 ### 3.7 T3-9 `operational.job_assignments`
 
-`assignment_id` (PK with `company_id`); `job_id`, `worker_id` (FKs; immutable); `assigned_by`, `assigned_at`; `removed_by`, `removed_at` (set once, together); **`items_until`** `timestamptz`, the end of the grace period (D-34): set once, exactly when `removed_at` is, and between 0 and 720 hours after it. Both times are `clock_timestamp()`, taken after the worker lock (`assigned_at` as the column default). Partial unique `(company_id, job_id, worker_id) WHERE removed_at IS NULL`. Also `UNIQUE (company_id, assignment_id, job_id, worker_id)` for shifts. Indexes `(company_id, worker_id) WHERE removed_at IS NULL` and `(company_id, job_id, worker_id)` with no predicate. Rows are history: a removal and re-adding make two rows. **Closing or cancelling a job ends no assignment**, so a worker's "current" rows build up over the years; conflict, schedule and worker queries select by the job's status and dates.
+`assignment_id` (PK with `company_id`); `job_id`, `worker_id` (FKs; immutable); `assigned_by`, `assigned_at`; `removed_by`, `removed_at` (set once, together); **`items_until`** `timestamptz`, the end of the grace period (D-34): set once, exactly when `removed_at` is, and between 0 and 720 hours after it. Both times are `clock_timestamp()`, taken after the worker lock (`assigned_at` as the column default). Partial unique `(company_id, job_id, worker_id) WHERE removed_at IS NULL`. Also `UNIQUE (company_id, assignment_id, job_id, worker_id)` for shifts. Indexes `(company_id, worker_id, items_until, job_id) WHERE removed_at IS NOT NULL` (the grace list), `(company_id, worker_id) WHERE removed_at IS NULL` and `(company_id, job_id, worker_id)` with no predicate. Rows are history: a removal and re-adding make two rows. **Closing or cancelling a job ends no assignment**, so a worker's "current" rows build up over the years; conflict, schedule and worker queries select by the job's status and dates.
 
 ### 3.8 T3-10 `operational.shifts`
 
@@ -589,7 +591,7 @@ The CEO sees and changes everything in the company.
 | Client | All | Clients they created, and clients with a site **not `archived`** assigned to self: every command on the client, status included (D-28) | None |
 | Previous addresses (§3.3) | All | — | None |
 | Worker | All: name, label and classification; **no rate of any kind** (D-25, D-26) | Nothing | Self (no classification, no rate) |
-| Schedule | All | As jobs | Own assignments |
+| Schedule | All | As jobs | Own assignments. Also, as title and `itemsUntil` only, the jobs of their grace list (Q3-25) |
 
 **Opening a job is a change, not the read rule.** A PM may open one at a site assigned to them, or where they manage a job that is still open (D-42): a job at that site with `assigned_pm_id` = self and status `draft`, `scheduled`, `active` or `pending_closure`. Nowhere else; the CEO at any site. A `closed` or `cancelled` job gives no right. Read by `hasOpenJobManagedBy(uow, scope, siteId, userId)` in the job repository, after the locks (index `(company_id, assigned_pm_id, status, job_id)`). As any right read, it is not locked (§4.10), and a repeat of a job already made answers before it (§4.11).
 
@@ -777,7 +779,7 @@ Events are the roadmap's list and nothing else; their payloads are ids, statuses
 - **`UnfinishedItem`** (D-39) is `{ kind, id }`. Operational exports the one list of kinds, `UNFINISHED_KINDS` (a `const`), and derives the type and `close`'s parser from it; no other module keeps a list. Now: `rejected_submission`, `withdrawn_submission`, `issue`, `milestone`, `deliverable`, `rate_request`, `cancellation_request`. Phase 4a adds `asset_assignment` and Phase 5 `correction_request`, each in the commit that adds its port.
 - **`unfinishedForJob`** gives this module's own kinds: milestones not `completed` and not removed; deliverables not `approved` and not removed; `pending` rate requests (both kinds) and cancellation requests with this `job_id`, blocked ones included. Ordered by the kind's place in the list, then id. A read: no lock and no state check beyond an unknown job (`404`). The closing unit calls it after `lockForClosure`, in a new statement. No new item can then appear, since adding or changing one takes the job lock; declining or withdrawing a request takes none, and only removes one.
 - **`close`** takes every kind in the list, at most 5,000 items, each a known kind and a UUID (else refused as the built id parser refuses). It records them and checks nothing: the Review Centre compares. A job with more than 5,000 unfinished items cannot close until some are dealt with.
-- **Open, for the PM: 5,000 items do not fit the history.** An audit value holds at most 64 KB (`platform/db/json-input.ts`): about 850 items of `acknowledged`. Past that the append fails and the unit rolls back (`500`). The built `job_cancelled` has the same fault past about 1,600 acknowledged ids. **Proposed:** `job_closed` and `job_cancelled` hold the first 500 and the total; the rest go in further entries of a new type `job_acknowledged_items`, 500 each, in the same unit. A5 is not built before the ruling.
+- **A long list spans several entries.** An audit value holds at most 64 KB (`platform/db/json-input.ts`). `job_closed` carries the first 500 items and `acknowledgedTotal`; the rest follow, in order, in `job_acknowledged_items` entries of at most 500 each, in the same unit, each naming the job and its `part` (from 2). `job_cancelled` does the same with its losses (job A8: the built command fails past about 1,600). The request limit stays 5,000.
 - **A departure from Phase 0 §4.9**, whose example for this very case is a direct downward call to `transitionJobStatus`. The port adds the platform's people-and-CEO check and keeps the function off `index.ts` (accepted by the PM; wording recorded under D-06 in BACKEND_OPEN_DECISIONS). `registry/types.ts` describes a provided port as "defined elsewhere"; the start-up checks do not require that, but it is a use the platform has not had (OQ3-09).
 - **No other way to `closed`.** `index.ts` exports no function that sets it, there is no route, and no general `transitionJobStatus`. `exposeClosurePort` is off by default (G3-95). Phase 4's registry test pins that only `review_centre` requires `operational.jobClosure`. This narrows the public surface SERVICE_ARCHITECTURE lists (OQ3-09).
 - **Since December 28, 2026** (Phase 4 job M1c) Operational requires `operational.pendingSubmissions` and `operational.shiftEnded`, which the Review Centre provides; the placeholders are gone, every shift end returns a timesheet's id, and an acceptance of held hours still answers `503`. The closure port follows in Phase 4 part 4.4. The rest of this point is how it was before.
@@ -925,7 +927,7 @@ A double click or a lost reply must not make two of anything.
 | Calendar (`/schedule`, `/workers/me/jobs`) | Jobs `scheduled`, `active` or `pending_closure` (for a worker, with `removed_at` null) whose job dates overlap `[from, to]`, **and, when today is in `[from, to]`, every overdue job**. One entry per job. "Today" is `from = to =` today |
 | Overdue | `scheduled` or `active`, and `coalesce(scheduled_end_date, scheduled_date)` before today. The entry carries `overdue: true` |
 | Today | The date in `Europe/London`, as Phase 5 §4.9 takes it |
-| Finished | `pending_closure` stays in the calendar, on its own dates only, **shown as completed, not current**. `closed` and `cancelled` are not returned |
+| Finished | `pending_closure` stays in the calendar, on its own dates only, **shown as completed, not current**. `closed` and `cancelled` are not returned. A job on the grace list (Q3-25) is not current work and never in a calendar |
 
 So after a reactivation: jobs closed or cancelled meanwhile, removed assignments and dates outside the window (an overdue open job apart, below) are not current; open work is there, once; work completed meanwhile is there only on its dates, as completed.
 
@@ -1107,6 +1109,7 @@ UC3-34 to 36 add, edit (status included) and remove a milestone; UC3-37 to 39 th
 | Q3-19, 20 | Previous addresses of a client; of a site | CEO, PM |
 | Q3-21, 22 | Rate requests, list and one; cancellation requests, the same | CEO; PM (own only) |
 | Q3-23, 24 | Held records, list and one | CEO, PM |
+| Q3-25 | My grace jobs: jobs not `closed` or `cancelled` where the caller holds no current assignment and their **latest** removal's `items_until` is later than the database clock. Their own rows only | Worker |
 
 Names come from `getDisplayNames` and `archived` from `getUserContexts`, each called once per page (in blocks of 200).
 
@@ -1214,6 +1217,7 @@ One prefix, its own queries and types (§4.4). The worker is always the token's 
 | `GET /workers/me` | Q3-18 | |
 | `GET /workers/me/jobs` | Q3-15 | `from`, `to` (at most 62 days) |
 | `GET /workers/me/jobs/:jobId` | Q3-16 | |
+| `GET /workers/me/grace-jobs` | Q3-25 | page only |
 | `GET /workers/me/shifts` | Q3-17 | `status` |
 | `POST /workers/me/shifts` | UC3-29, or UC3-31 when `endedAt` is sent | `breakMinutes` and `notes` only with `endedAt` (on a start they are unknown fields, `400`); `shiftId, jobId, startedAt, endedAt?, breakMinutes?, notes?, deviceId?, offlineQueued` |
 | `POST /workers/me/shifts/:shiftId/end` | UC3-30 | `endedAt, breakMinutes, notes?, deviceId?, offlineQueued`; a `deviceId` sent here wins, else the start's stays |
@@ -1245,6 +1249,7 @@ Lists answer the Phase 1 page envelope of the view named. `PersonRef` is `{userI
 | `Milestone` | `milestoneId, jobId, title, description, status, targetDate, completedDate, removedAt` |
 | `Deliverable` | `deliverableId, jobId, title, description, status, issuedDate, removedAt` |
 | `WorkerJob` | `jobId, title, status, scheduledDate, scheduledEndDate, overdue, siteAddress, accessNotes, siteContacts: {kind, name, role, phone, email}[]` (removed contacts left out) |
+| `GraceJob` | `jobId, title, itemsUntil`, and nothing else: no address, notes, contacts, dates or client |
 | `WorkerShift` | `shiftId, jobId, status, startedAt, endedAt, breakMinutes, notes, pmClosed, offlineQueued, startReceivedAt, late` (`held`, `accepted`, `declined` or `null`; a held or declined record has `status` `ended`), `lateDecisionReason` (`null` unless `declined`). *My shifts* is one list over `shifts` and `held_shifts`, by `(started_at, shift_id)` with one cursor: an accepted record once; the `status` filter counts held and declined as `ended`; `pmClosed` of a held record says someone else typed it |
 
 **`HeldRecordDetail`.** The flags are Phase 4's: `startsBeforeAssignment` is `startedAt < assignedAt`; `endsAfterRemoval`, removed and `endedAt > removedAt`; `endsAfterCompletion`, `completedAt` set and `endedAt > completedAt`. `value` is `round(rate × billableSeconds / 3600, 2)`, rounded once, half away from zero, as Phase 5; `billableSeconds` is the duration **rounded up** to a whole second, less the break (Phase 4 §3.3). `overlaps` (at most 200, newest first, `overlapsTruncated` saying there are more) lists the person's shifts and `held` records whose time intersects this one (each starts before the other ends, or both are identical; an open shift counts from its start on), each once, without declined records and without this record's own shift; `status` is `in_progress`, `ended` or `held`, and `endedAt` is `null` for an open shift. The ids for `confirmedOverlaps` come from the refusal (§4.9), not from this list.
@@ -1263,7 +1268,7 @@ Lists answer the Phase 1 page envelope of the view named. `PersonRef` is `{userI
 | Rate request routes; cancellation request routes | `RateRequest`; `CancellationRequest` |
 | `GET /held-hours`; one record, for a PM | `HeldRecord` |
 | One record for the CEO; accept, decline | `HeldRecordDetail` |
-| `/workers/me`, `…/jobs`, `…/shifts` | `WorkerSelf`, `WorkerJob`, `WorkerShift` |
+| `/workers/me`, `…/jobs`, `…/shifts`, `…/grace-jobs` | `WorkerSelf`, `WorkerJob`, `WorkerShift`, `GraceJob` |
 | `/limit-lifts` | `LimitLift` |
 
 A worker sees the jobs of §4.3 (`scheduled`, `active`, `pending_closure`). Access notes and contacts come with a `scheduled` or `active` job (SITE_DOMAIN: currently assigned jobs). A `pending_closure` job is finished (§4.12): `accessNotes` is `null` and `siteContacts` is empty; both return if it is reopened. Before Phase 4 no job can close, so without this rule they would stay for good. The job view holds no `description` or site name (OQ3-34).
@@ -1329,6 +1334,7 @@ Ids, dates and timestamps only, never a name; no nullable column. The cursor hol
 | Assignments of a job | `worker_id, assignment_id` |
 | Shifts of a job; my shifts | `started_at, shift_id`, newest first |
 | Previous addresses | `replaced_at, address_id`, newest first |
+| My grace jobs | `items_until, job_id` |
 | Requests | `requested_at, request_id`, newest first |
 | Held records | `received_at, shift_id`, newest first |
 | Milestones; deliverables | `milestone_id`; `deliverable_id` |
@@ -1387,9 +1393,9 @@ Every type is registered to `operational` with its `jobRequired` flag. Every ent
 | `job_worker_assigned` | job | yes | `assignmentId`, `workerId` | 3.2 |
 | `job_worker_removed` | job | yes | `assignmentId`, `workerId`, `itemsUntil` | 3.2 |
 | `job_pending_closure` | job | yes | status, `completedAt` | 3.2 |
-| `job_cancelled` | job | yes | status; the acknowledged submission ids; **the reason**, when cancelled from `active` (C3-13) | 3.2 |
+| `job_cancelled` | job | yes | status; `acknowledgedLosses` (the first 500 submission ids) and `acknowledgedTotal`; **the reason**, when cancelled from `active` (C3-13) | 3.2 |
 | `job_pm_reassigned` | job | yes | `assignedPmId` | 3.2 |
-| `job_closed` | job | yes | status; `acknowledged: { kind, id }[]`, what was confirmed (D-39). Entries written before 1.1 keep `acknowledgedLosses` | 3.2 |
+| `job_closed` | job | yes | status; `acknowledged: { kind, id }[]`, the first 500 of what was confirmed (D-39), and `acknowledgedTotal`. Entries written before 1.1 keep `acknowledgedLosses` | 3.2 |
 | `job_closure_blocked` | job | yes | — → pending counts | 3.2 |
 | `scheduling_conflict_override` (one per clashing worker) | job | yes | — → `workerId`, clashing job ids | 3.2 |
 | `job_activated` | job | yes | status | 3.3 |
@@ -1417,6 +1423,7 @@ Every type is registered to `operational` with its `jobRequired` flag. Every ent
 | `job_cancellation_requested`, `job_cancellation_approved`, `job_cancellation_declined`, `job_cancellation_withdrawn` | cancellation request; `jobId` set | yes | status; a decision has the previous `status` (`pending`) | 3.2 |
 | `late_hours_held`, `late_hours_accepted`, `late_hours_declined` | shift; `jobId` set | yes | held: —; accepted, declined: status `held` → `workerId`, times, `breakMinutes`, status | 3.3 |
 | `submission_limit_lifted` (D-41) | `User`, the account lifted | no | — → `liftId` | 3.5 |
+| `job_acknowledged_items` | job | yes | — → `of` (`job_closed` or `job_cancelled`), `part` (2 upwards), `items` (at most 500: `{ kind, id }` for a closure, submission ids for a cancellation) | 3.5 |
 
 
 Metadata that ties an entry to what caused it: `rateRequestId` in `worker_rate_changed` and `job_assignment_rate_changed`, and `cancellationRequestId` in `job_cancelled`, when they come from a request (`requestId` is the platform's key for the HTTP request, which replaces a caller's); `rateId` or `jobRateId` in `rate_request_approved`; `recordedBy` in the three `late_hours_*` entries.
@@ -1687,7 +1694,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-181 | As owner and app: `removed_at` without `items_until`, the reverse, `items_until` before `removed_at` and 721 hours after; then change or clear a set one | `23514 job_assignments_items_until_check`; `42501` |
 | G3-182 | Apply the migration to a database holding a removed and a current assignment, in a session time zone with a clock change inside the 72 hours | Removed: `removed_at` + 72 hours exactly; current: `null` |
 | G3-183 | `unfinishedForJob` with milestones and deliverables in every status, some removed; rate and cancellation requests in every status; another job's and company's; then none; an unknown job | Exactly the unfinished ones of §4.9, in order; empty; `404` |
-| G3-184 | `close` with 800 items, 5,001, an unknown kind, an id that is no UUID; as PM and with causation. Above 800 up to 5,000 waits for the PM's ruling (§4.9) | Closed and all listed; refused, S, three times; the port refuses |
+| G3-184 | `close` with 500, 501 and 5,000 items, then 5,001, an unknown kind, an id that is no UUID; as PM and with causation | `job_closed` has the first 500 and `acknowledgedTotal`, the parts hold the rest in order, none for 500; refused, S, three times; the port refuses |
 | G3-185 | The fake reports two unacknowledged issues: cancel `draft`, `scheduled` and `active` jobs as CEO, and a `draft` as PM; with an item pending too; with losses too; approve a cancellation request; then report none | `422 ISSUE_UNACKNOWLEDGED` with `details.issueIds`, S, the request still `pending`; `PENDING_SUBMISSIONS` first; before `UNRESOLVED_LOSSES` and the PM's `403`; then `cancelled` |
 | G3-186 | **L**: a fake intake holds the job `S` and adds a serious issue while a cancel waits, and the reverse | Issue first: `ISSUE_UNACKNOWLEDGED`; cancel first: intake finds `cancelled` |
 | G3-187 | At each limit of §4.6 (own, hand, held) and §4.13 (earlier rows inserted as owner), the CEO lifts, then the account sends; fill the window again with rows stored after; another account at its limit | `201`; `429` again at the full figure; the other still `429`; `getLimitLiftedAt` gives the latest lift |
@@ -1696,6 +1703,8 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-190 | The owner sets `changes_held_until` ahead; **L**: changes the hash, then the authenticator's `confirmed_at`, between `compare` and the writing unit | `403 RECOVERY_WAIT`; `403 PASSWORD_INCORRECT`; `403 CODE_REQUIRED`; S |
 | G3-191 | The same faults on a route of Phase 2 §4.12; search logs, audit, events and rows for the password and code; call the port from a unit with causation; start with the option off; start the worker process | The same status and code; absent; refused; start-up refuses naming `identity.ceoReentry`; the worker starts |
 | G3-192 | As app and owner, update, delete and truncate `limit_lifts`; `INSERT` naming `lifted_at` as app; compare grants | `42501` each; grants as §3.10 |
+| G3-193 | The fake reports 500, 501, 1,700 and 5,000 losses; the CEO cancels naming all; then an audit append that fails on a later part | `cancelled`; `job_cancelled` with the first 500 and the total, parts from 2 with the rest, all naming the job; nothing written |
+| G3-194 | `grace-jobs` for a worker removed with 3 days; with 0; past `items_until`; re-assigned; removed again with 0; a job then `closed`, `cancelled`, `pending_closure`; another worker's and B's rows; as PM and CEO | Listed with those three fields only; absent; absent; absent; absent; absent, absent, listed; absent; `403` |
 
 G3-188 to 191 build the real Identity module with `provideCeoReentry: true`, sign in in two steps, and advance the test clock a step between two codes.
 
@@ -1721,6 +1730,8 @@ With the real Review Centre and stored issues, Phase 4's gate has the rows for D
 | Let a PM acknowledge losses | G3-119 |
 | Count a `closed` job for the site rule | G3-179 |
 | Ignore `graceDays`, or read the clock twice, or add days in place of hours | G3-180, 182 |
+| Take any removal and not the latest for the grace list, or add a field to it | G3-194 |
+| Write the whole list in one entry | G3-184, 193 |
 | Return completed milestones, or skip pending requests, in `unfinishedForJob` | G3-183 |
 | Skip the serious-issue read, or ask it before the job lock | G3-185, 186 |
 | Count rows stored before a lift in one of the three counts | G3-187 |
@@ -1773,7 +1784,7 @@ With the real Review Centre and stored issues, Phase 4's gate has the rows for D
 | Pricing moment, held detail, request limits, no amount in logs or events | G3-171 to 178 |
 | Exact grants; `removed_at` final | G3-102, 103 |
 | Gate 3: a PM reads every job, cannot change another PM's, never sees a pay rate | G3-15 to 18, 21, 64, 82, 140, 142 |
-| D-34, D-39, D-40, D-41, D-42 | G3-180 to 182, 116; 183, 184, 40; 185, 186; 187 to 192; 179, 20 |
+| D-34, D-39, D-40, D-41, D-42 | G3-180 to 182, 116, 194, 193; 183, 184, 40; 185, 186; 187 to 192; 179, 20 |
 | D-23: nothing changes on archive; current work; D-22 limit | G3-130 to 135, 138, 139, 143; 136, 137 |
 | Invariants 21, 22; 24; 26 | G3-33; 19, 26; 10 |
 | `INV3-01` to `INV3-04` | G3-08, 37 to 40; 34; 35, 78; 03, 36 |
@@ -1797,7 +1808,7 @@ Each row lands with the first part that can run it. A row marked "grows" is exte
 | 3.2 | 08, 10, 11, 13, 16, 18, 21, 23, 24, 27, 30, 32, 37–42, 46–51, 72, 75, 76, 79, 89–91, 95, 98, 99, 104, 110, 113–119, 122, 125, 126, 128, 130–135, 142, 146–155, 175, 176, 178 | 08, 10, 11, 13, 16, 18, 30, 115, 128, 130, 131, 133, 134, 175 |
 | 3.3 | 25, 29, 34–36, 43–45, 52–60, 73, 74, 77, 78, 80, 81, 83–88, 100, 105, 108, 112, 120, 124, 127, 129, 136–139, 157–165, 171–174, 177 | — |
 | 3.4 | 94 | the final lists of 01, 10, 16, 22, 66, 70, 102; the milestone and deliverable routes in 12, 19, 26, 30, 68, 69 |
-| 3.5 (version 1.1, §11.5) | 179–192 | — |
+| 3.5 (version 1.1, §11.5) | 179–194 | — |
 
 **What waits, in growing rows of part 3.1:**
 
@@ -1925,22 +1936,24 @@ A closed list. Each is one commit for the implementer. **Where a job's schema or
 | A1 | `identity: the CEO re-entry port` (Phase 5 §4.15's four changes, option off) | `server/modules/identity/**`: `application/ports.ts`, new `api/ceo-reentry.ts`, `index.ts`, tests | — | — |
 | A2 | `test support: provide the re-entry port where asked` | `server/tests/support/phase3/{part-1,lifecycle,runner}.ts`, `phase4/app.ts`, `g3-204` and `g3-900` where they build the modules: pass `provideCeoReentry` when the Operational module requires `identity.ceoReentry`, so green before and after A6 (test engineer) | — | A1 |
 | A3 | `operational: only open jobs open a site` | `domain/access-policy.ts`, `application/job-service.ts`, the job repository and its interface, tests | — | — |
-| A4 | `operational: grace period on removal` | `domain/assignment.ts`, `domain/assignment-repositories.ts`, `infrastructure/schema.ts` and `assignment-repository.ts`; `application/assignment-service.ts`, `assignment-view.ts`, `job-surface.ts`, inputs; `api/responses.ts`, `job-router.ts`; `index.ts` | Add `items_until`; backfill; add `job_assignments_items_until_check`; then `CREATE OR REPLACE TRIGGER job_assignments_enforce_rules` with `items_until` in the set-once list; grant `UPDATE (items_until)`. The lint (G1-08) allows the backfill and the replacement | — |
-| A5 | `operational: unfinished items at closing` | `application/ports.ts`, `job-closure.ts`, inputs; `dependencies.ts` (the closure provider gets the item, rate and request repositories); `domain/job-items.ts`, `rate-repository.ts`, `request-repositories.ts` and their `infrastructure/` repositories (the new reads); `index.ts` (kinds and type). No module requires the port yet, so no other module changes | — | the ruling of §4.9; before Phase 4 part 4.4 |
+| A4 | `operational: grace period on removal` | `domain/assignment.ts`, `domain/assignment-repositories.ts`, `infrastructure/schema.ts` and `assignment-repository.ts`; the worker's job query and worker routes (`GET /workers/me/grace-jobs`), `domain/access-policy.ts`; `application/assignment-service.ts`, `assignment-view.ts`, `job-surface.ts`, inputs; `api/responses.ts`, `job-router.ts`; `index.ts` | Add `items_until`; backfill; add `job_assignments_items_until_check`; then `CREATE OR REPLACE TRIGGER job_assignments_enforce_rules` with `items_until` in the set-once list; grant `UPDATE (items_until)`; add the grace-list index. The lint (G1-08) allows the backfill and the replacement | — |
+| A5 | `operational: unfinished items at closing` | `application/ports.ts`, `job-closure.ts`, inputs; `dependencies.ts` (the closure provider gets the item, rate and request repositories); `domain/job-items.ts`, `rate-repository.ts`, `request-repositories.ts` and their `infrastructure/` repositories (the new reads); `index.ts` (kinds and type). No module requires the port yet, so no other module changes | — | A8; before Phase 4 part 4.4 |
 | A6 | `operational: the CEO lifts limits` | `domain/`: a lift repository interface, `catalogue.ts`, `shift-repositories.ts`, `request-repositories.ts`, `rate-repository.ts`; `infrastructure/`: `schema.ts`, a lift repository, the shift, held-shift, rate and request repositories (the counts); `application/`: the use case, `shift-intake.ts`, `request-service.ts`, the public read; `api/`: a new router; `dependencies.ts`, `index.ts`; `server/modules/registry.ts` passes `provideCeoReentry: true` in this commit | Table, keys, grants, `limit_lifts_no_update`, `_no_delete`, `_no_truncate` | A1, A2 |
-| A7 | `operational, review centre: unacknowledged serious issues` | Operational: `application/ports.ts`, `cancellation.ts`, `request-service.ts` and `request-view.ts` (the CEO's `current`), `domain/job.ts`, `domain/errors.ts`, `api/errors.ts`, `api/responses.ts`. Review Centre: `application/pending-submissions.ts`, `dependencies.ts` (it lists the provider's methods), and the read of `issue_logs` (**the port's shape changes, so both modules in one commit**) | — | Phase 4's job that creates `issue_logs`, and straight after it (no placeholder is built); before part 4.4 |
+| A7 | `operational, review centre: unacknowledged serious issues` | Operational: `application/ports.ts`, `cancellation.ts`, `request-service.ts` and `request-view.ts` (the CEO's `current`), `domain/job.ts`, `domain/errors.ts`, `api/errors.ts`, `api/responses.ts`. Review Centre: `application/pending-submissions.ts`, `dependencies.ts` (it lists the provider's methods), and the read of `issue_logs` (**the port's shape changes, so both modules in one commit**) | — | Its own commit, straight after Phase 4's M2a (`issue_logs`) and before M2b (intake): no issue can be stored until then, and the read is the real one, so no placeholder is built |
+| A8 | `operational: long acknowledged lists in the history` (a fix of built code; first) | `application/cancellation.ts`, a shared entry writer beside `job-common.ts`, `domain/catalogue.ts`; a db test that cancels with more than 1,600 losses | — | before A5 |
 
-**Gate rows** (`backend-test-engineer`, on each job's branch): A3: G3-179, 20. A4: G3-180 to 182, 116. A5: G3-183, 184, 40. A6: G3-187 to 192. A7: G3-185, 186, 175. The growing rows 01 to 07, 12, 19, 22, 26, 66, 70 and 102 gain `limit_lifts`, the route and the audit type with A6, and `items_until` with A4.
+**Gate rows** (`backend-test-engineer`, on each job's branch): A3: G3-179, 20. A4: G3-180 to 182, 116, 194. A8: G3-193. A5: G3-183, 184, 40. A6: G3-187 to 192. A7: G3-185, 186, 175. The growing rows 01 to 07, 12, 19, 22, 26, 66, 70 and 102 gain `limit_lifts`, the route and the audit type with A6, `items_until` and the grace route with A4, and `job_acknowledged_items` with A8.
 
 **Existing tests each breaks** (the job searches again before its commit). "M" the module engineer changes, "T" the test engineer.
 
 | Job | Tests |
 |---|---|
 | A3 | T: check that the job in G3-20's twin is open |
-| A4 | M: the raw removals in `infrastructure/job-schema.db`, `infrastructure/shift-repositories.db` and `requests.db` tests (they must set `items_until`); `application/worker-jobs.db.test.ts` (`getLastRemoval`). T: `support/phase3/schema.ts` (G3-01) and `part-2.ts` (the removal helper); raw removals in `g3-200`, `g3-301`, `g3-303`, `g3-304`, `g3-311`, `g4-11`; `g3-206` (G3-116) |
+| A4 | M: the raw removals in `infrastructure/job-schema.db`, `infrastructure/shift-repositories.db` and `requests.db` tests (they must set `items_until`); `application/worker-jobs.db.test.ts` (`getLastRemoval`). T: `support/phase3/schema.ts` (G3-01) and `part-2.ts` (the removal helper); raw removals in `g3-200`, `g3-301`, `g3-303`, `g3-304`, `g3-311`, `g4-11`; `g3-206` (G3-116); `g3-400` (the route list) |
 | A5 | M: `requests.db.test.ts` (`close` with ids). T: `support/phase3/api-2.ts` (the port's type and the test requirer); `g3-204` (`job_closed` value) |
 | A6 | M: `index.test.ts` (`requiresPorts`); `provideCeoReentry: true` in `routes.db`, `routes-jobs.db`, `routes-shifts.db`, `use-case-harness` tests and `review_centre/ports.db.test.ts`. T: `support/phase3/schema.ts`; `g3-400` (the route list and audit types). `scripts/*.ts` and identity-only apps stay as they are: a provided port nobody requires stops start-up. Phase 5's G5-67 and "arrives in part 5.5" are then out of date (Phase 5) |
 | A7 | M: fakes in `index.test.ts`, `use-case-harness.test.ts`, `dependencies.test.ts`, `requests.db.test.ts`. T: `support/phase3/ports.ts`, `api-2.ts`; `g3-204` where it compares the calls asked; `g3-205` (G3-175's `current`) |
+| A8 | T: `g3-400` (audit types); check the `job_cancelled` values pinned in `g3-204` and `g3-205` for `acknowledgedTotal` |
 
 ---
 
