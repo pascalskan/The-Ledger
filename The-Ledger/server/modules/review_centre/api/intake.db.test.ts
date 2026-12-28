@@ -1391,7 +1391,6 @@ describe("a re-entry", () => {
     const w = await world();
     const otherPm = await user(w.companyId, "pm");
     const [cost, moving] = [await rejectedCost(w), await rejectedCost(w)];
-    const elsewhere = await w.job();
     const before = await stored(w);
     expect(await refusedWith(send(w.pm, "expenses", again(w.jobId, cost)))).toEqual([422, "CORRECTION_NOT_ALLOWED"]);
     expect((await detail(w.pm, "expenses", cost)).canReenter).toBe(false);
@@ -1411,6 +1410,12 @@ describe("a re-entry", () => {
       [sent.submissionId],
     );
     expect(row).toEqual({ work_of: w.worker.userId, submitter_id: w.pm.userId, requires_ceo: false });
+    // The assignment's end that the row carries is the author's.
+    const [content] = await owner(
+      "SELECT assignment_removed_at IS NOT NULL AS removed FROM review.expense_submissions WHERE submission_id = $1",
+      [sent.submissionId],
+    );
+    expect(content).toEqual({ removed: true });
     const [entry] = await owner(
       `SELECT new_value->>'workOf' AS "workOf" FROM audit.audit_entries
         WHERE source_object_id = $1 AND entry_type = 'expense_resubmitted'`,
@@ -1439,7 +1444,6 @@ describe("a re-entry", () => {
     const lateOne = again(w.jobId, moving);
     await taken(w.pm, "expenses", lateOne);
     expect(await late(lateOne.submissionId)).toBe(true);
-    expect(elsewhere).toBeDefined();
   });
 
   it("is the only CEO's to decide when nobody else could, on open and reject", async () => {
@@ -1461,6 +1465,79 @@ describe("a re-entry", () => {
     expect(entries).toEqual([{ onlyCeo: "true" }, { onlyCeo: "true" }]);
   });
 
+  it("waits for the rejected row's lock, for a cost and for a report", async () => {
+    const w = await world();
+    const shiftId = await shiftOf(w, w.worker, w.jobId);
+    const written = report(shiftId);
+    await taken(w.worker, "reports", written);
+    await reject(w, "reports", written.submissionId);
+    const cost = await rejectedCost(w);
+    await leave(w.worker);
+    const insertReport = (first: unknown, id: string) => async (query: Query) => {
+      await query(
+        `INSERT INTO review.submissions (company_id, submission_id, submission_type, job_id, submitter_id, shift_id,
+           requires_ceo, rejected_submission_ref)
+         SELECT company_id, $2, submission_type, job_id, submitter_id, shift_id, requires_ceo, submission_id
+           FROM review.submissions WHERE submission_id = $1`,
+        [first, id],
+      );
+      await query(
+        `INSERT INTO review.report_submissions (company_id, submission_id, work_summary)
+         SELECT company_id, $2, work_summary FROM review.report_submissions WHERE submission_id = $1`,
+        [first, id],
+      );
+    };
+    for (const [what, first, body, competing] of [
+      ["expenses", cost, again(w.jobId, cost), insertCost(cost, randomUUID())],
+      ["reports", written.submissionId, report(shiftId, { rejectedSubmissionRef: written.submissionId }),
+        insertReport(written.submissionId, randomUUID())],
+    ] as const) {
+      const res = await whileHeld(locked("review.submissions", "submission_id", first), () => send(w.pm, what, body), competing);
+      expect([what, res.status, res.body.error?.code]).toEqual([what, 409, "CORRECTION_EXISTS"]);
+    }
+  });
+
+  it("takes a move only from a manager of both jobs", async () => {
+    const w = await world();
+    const second = await user(w.companyId, "pm");
+    const elsewhere = await w.job();
+    const cost = await rejectedCost(w);
+    await ok(w.ceo, `/jobs/${elsewhere}/pm`, { assignedPmId: second.userId });
+    await leave(w.worker);
+    // One manages only the job it leaves, the other only the job it goes to.
+    for (const who of [w.pm, second]) {
+      expect(await refusedWith(send(who, "expenses", again(elsewhere, cost)))).toEqual([404, "NOT_FOUND"]);
+    }
+    await taken(w.ceo, "expenses", again(elsewhere, cost));
+  });
+
+  it("keeps the CEO's rule, takes the author's problem and counts against the sender", async () => {
+    const w = await world();
+    const problem = issue(w.jobId);
+    await taken(w.worker, "issues", problem);
+    const theirs = randomUUID();
+    await owner(
+      `INSERT INTO review.issue_logs (company_id, issue_id, job_id, site_id, reported_by, issue_type, severity, title,
+         description)
+       VALUES ($1, $2, $3, $4, $5, 'access', 'operational', 'Seeded', 'Seeded')`,
+      [w.companyId, theirs, w.jobId, w.siteId, w.pm.userId],
+    );
+    const [dear, plain] = [await rejectedCost(w, { amount: "600.00" }), await rejectedCost(w)];
+    await leave(w.worker);
+    expect(await refusedWith(send(w.pm, "expenses", again(w.jobId, plain, { sourceIssueId: theirs })))).toEqual([
+      404,
+      "ISSUE_NOT_FOUND",
+    ]);
+    await bulkIssues(w, w.worker, w.jobId, 80);
+    const small = again(w.jobId, dear, { amount: "10.00", sourceIssueId: problem.issueId });
+    await taken(w.pm, "expenses", small);
+    const [row] = await owner("SELECT requires_ceo FROM review.submissions WHERE submission_id = $1", [small.submissionId]);
+    expect(row).toEqual({ requires_ceo: true });
+    await bulkIssues(w, w.pm, w.jobId, 80);
+    const res = await send(w.pm, "expenses", again(w.jobId, plain));
+    expect([res.status, res.body.error.code]).toEqual([429, "SUBMISSION_LIMIT_REACHED"]);
+  });
+
   it("shows a returned author their rejected report with their own files only, to read and carry", async () => {
     const w = await world();
     const shiftId = await shiftOf(w, w.worker, w.jobId);
@@ -1478,22 +1555,33 @@ describe("a re-entry", () => {
     const first = report(shiftId, { ...ref, photos: [carried, theirs] });
     await taken(w.pm, "reports", first);
     await arrive(w, theirs.fileId);
+    await reject(w, "reports", first.submissionId);
+    // Entered once more with both carried: the author's photo stays theirs, the manager's stays not.
+    const twice = { fileId: randomUUID(), copiedFromFileId: carried.fileId };
+    const theirsTwice = { fileId: randomUUID(), copiedFromFileId: theirs.fileId };
+    const second = report(shiftId, { rejectedSubmissionRef: first.submissionId, photos: [twice, theirsTwice] });
+    await taken(w.pm, "reports", second);
     await comeBack(w.worker);
     // Pending: not listed, and none of its files is read.
-    expect((await mine(w.worker)).map((m) => m.submissionId)).not.toContain(first.submissionId);
-    expect(await download(w.worker, carried.fileId)).toBe(404);
-    await reject(w, "reports", first.submissionId);
+    expect((await mine(w.worker)).map((m) => m.submissionId)).not.toContain(second.submissionId);
+    expect(await download(w.worker, twice.fileId)).toBe(404);
+    await reject(w, "reports", second.submissionId);
 
-    const shown = (await mine(w.worker)).find((m) => m.submissionId === first.submissionId)!;
+    const shown = (await mine(w.worker)).find((m) => m.submissionId === second.submissionId)!;
     expect([shown.status, shown.canCorrect, shown.canWithdraw]).toEqual(["rejected", true, false]);
-    expect(shown.photos.map((p: { fileId: string }) => p.fileId)).toEqual([carried.fileId]);
-    expect([await download(w.worker, carried.fileId), await download(w.worker, theirs.fileId)]).toEqual([200, 404]);
-    expect(await download(w.other, carried.fileId)).toBe(404);
-    expect((await call(w.worker, "post", `/review-centre/me/files/${carried.fileId}/upload`, {})).status).toBe(404);
+    expect(shown.photos.map((p: { fileId: string }) => p.fileId)).toEqual([twice.fileId]);
+    // The manager who sent it corrects nothing of it.
+    expect((await mine(w.pm)).map((m) => m.canCorrect)).toEqual([false, false]);
+    expect([await download(w.worker, twice.fileId), await download(w.worker, theirsTwice.fileId)]).toEqual([200, 404]);
+    expect(await download(w.other, twice.fileId)).toBe(404);
+    expect((await call(w.worker, "post", `/review-centre/me/files/${twice.fileId}/upload`, {})).status).toBe(404);
     const next = (copiedFromFileId: string) => ({
-      rejectedSubmissionRef: first.submissionId, photos: [{ fileId: randomUUID(), copiedFromFileId }],
+      rejectedSubmissionRef: second.submissionId, photos: [{ fileId: randomUUID(), copiedFromFileId }],
     });
-    expect(await refusedWith(send(w.worker, "reports", report(shiftId, next(theirs.fileId))))).toEqual([404, "NOT_FOUND"]);
-    await taken(w.worker, "reports", report(shiftId, next(carried.fileId)));
+    expect(await refusedWith(send(w.worker, "reports", report(shiftId, next(theirsTwice.fileId))))).toEqual([
+      404,
+      "NOT_FOUND",
+    ]);
+    await taken(w.worker, "reports", report(shiftId, next(twice.fileId)));
   });
 });
