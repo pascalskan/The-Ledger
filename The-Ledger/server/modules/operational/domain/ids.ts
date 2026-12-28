@@ -9,6 +9,7 @@ type Id<Name extends string> = string & { readonly [idBrand]: Name };
 export type ClientId = Id<"client">;
 export type SiteId = Id<"site">;
 export type ContactId = Id<"contact">;
+export type LiftId = Id<"lift">;
 /** A user of Identity: a worker, a project manager or the CEO. */
 export type UserId = Id<"user">;
 
@@ -26,4 +27,5 @@ function parseUuid(field: FieldName, raw: unknown): string {
 export const parseClientId = (raw: unknown): ClientId => parseUuid("clientId", raw) as ClientId;
 export const parseSiteId = (raw: unknown): SiteId => parseUuid("siteId", raw) as SiteId;
 export const parseContactId = (raw: unknown): ContactId => parseUuid("contactId", raw) as ContactId;
+export const parseLiftId = (raw: unknown): LiftId => parseUuid("liftId", raw) as LiftId;
 export const parseUserId = (field: FieldName, raw: unknown): UserId => parseUuid(field, raw) as UserId;

@@ -57,6 +57,26 @@ describe('G4-05 the columns of review', () => {
   });
 });
 
+describe('G4-05 what job M2a2 makes and removes (3.11b)', () => {
+  it('G4-05: author_id is generated and stored', async () => {
+    const found = await rows<{ generated: string }>(
+      `SELECT attgenerated::text AS generated FROM pg_attribute WHERE attrelid = to_regclass('review.submissions') AND attname = 'author_id'`,
+    );
+    expect(found).toEqual([{ generated: 's' }]);
+  });
+
+  it('G4-05: the sender index of expenses and the timesheet-only content function are gone; content_written is the trigger\'s', async () => {
+    const found = await rows<{ index: string | null; old: number; called: string | null }>(
+      `SELECT to_regclass('review.submissions_company_id_job_id_submitter_id_idx')::text AS index,
+              (SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                WHERE n.nspname = 'review' AND p.proname = 'enforce_timesheet_is_priced') AS old,
+              (SELECT p.proname::text FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+                WHERE t.tgrelid = to_regclass('review.submissions') AND t.tgname = 'submissions_content_pair') AS called`,
+    );
+    expect(found).toEqual([{ index: null, old: 0, called: 'enforce_content_written' }]);
+  });
+});
+
 describe('G4-07 the grants of 3.10', () => {
   /** Every privilege a role other than the owner holds on a relation or column of `review`, PUBLIC included. */
   const granted = () =>

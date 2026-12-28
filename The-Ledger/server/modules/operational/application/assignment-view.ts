@@ -17,6 +17,8 @@ export interface AssignmentView {
   readonly worker: PersonRef;
   readonly assignedAt: Date;
   readonly removedAt: Date | null;
+  /** The end of the grace period; null while the assignment is current (D-34). */
+  readonly itemsUntil: Date | null;
   /** A CEO's only, both of them. Null when the job and worker have no special rate. */
   readonly overrideRate?: string | null;
   readonly rateCurrency?: string | null;
@@ -59,6 +61,7 @@ export function createAssignmentViews(deps: OperationalDependencies, rates: Rate
         worker: person(assignment.workerId),
         assignedAt: assignment.assignedAt,
         removedAt: assignment.removedAt,
+        itemsUntil: assignment.itemsUntil,
       };
       if (special === null) return view;
       const row = special(assignment.workerId);

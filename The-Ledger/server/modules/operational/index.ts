@@ -1,9 +1,10 @@
 import { bind, userAuthorityPort, type ModuleDeps, type ModuleRegistration, type UnitOfWork } from "../../platform";
-import { archivedWorkPort } from "../identity";
+import { archivedWorkPort, ceoReentryPort } from "../identity";
 import { createHeldHoursRouter } from "./api/held-router";
 import { createCancellationRequestRouter, createRateRequestRouter } from "./api/request-router";
 import { addWorkerJobRoutes, addWorkerShiftRoutes, createJobRouter, createScheduleRouter } from "./api/job-router";
 import { asPort } from "./api/errors";
+import { createLimitLiftRouter } from "./api/limit-lift-router";
 import { addJobItemRoutes } from "./api/job-item-router";
 import { createClientRouter, createSiteRouter, createWorkerRouter, routerFor } from "./api/router";
 import * as jobSurface from "./application/job-surface";
@@ -21,6 +22,7 @@ import {
 import {
   createArchivedWorkProvider,
   createJobClosureProvider,
+  createLimitLifts,
   createOperationalUseCases,
   createRequestLimitLog,
   createShiftLimitLog,
@@ -30,6 +32,7 @@ import {
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import { assignmentRepository } from "./infrastructure/assignment-repository";
 import { jobRepository } from "./infrastructure/job-repository";
+import { limitLiftRepository } from "./infrastructure/lift-repository";
 import { shiftRepository } from "./infrastructure/shift-repository";
 import { siteRepository } from "./infrastructure/site-repository";
 import { workerProfileRepository } from "./infrastructure/profile-repository";
@@ -41,6 +44,7 @@ export { jobClosurePort, pendingSubmissionsPort, shiftEndedPort, type JobClosure
 export type { LateAcceptance, ShiftEnded, ShiftEndedInput };
 export type { ShiftRecordAnswer } from "./application/shift-record";
 export type { OpenShift } from "./domain/shift-records";
+export type { LastRemoval } from "./domain/assignment";
 export type { JobStatus, Loss, PendingCounts } from "./domain/job";
 export type { JobContextRecord } from "./domain/job-records";
 export type { SiteContextRecord } from "./domain/records";
@@ -69,6 +73,8 @@ export const wasEverAssigned = (uow: UnitOfWork, jobId: string, workerId: string
   jobSurface.wasEverAssigned(jobDependencies, uow, jobId, workerId);
 export const getLastRemoval = (uow: UnitOfWork, jobId: string, workerId: string) =>
   jobSurface.getLastRemoval(jobDependencies, uow, jobId, workerId);
+export const getLimitLiftedAt = (uow: UnitOfWork, userId: string) =>
+  surface.getLimitLiftedAt({ lifts: limitLiftRepository }, uow, userId);
 export const getShiftRecord = createShiftRecordProvider();
 export const listOpenShifts = (
   uow: UnitOfWork,
@@ -120,6 +126,8 @@ export function createOperationalModule(options: OperationalOptions = {}): Modul
     producesEvents: Object.values(EVENT_CATALOGUE),
     requiresPorts: [
       userAuthorityPort,
+      // The CEO's password and code again, for a limit lift (§4.15).
+      ceoReentryPort,
       ...(options.pendingSubmissions === undefined ? [pendingSubmissionsPort] : []),
       ...(options.shiftEnded === undefined ? [shiftEndedPort] : []),
     ],
@@ -129,6 +137,11 @@ export function createOperationalModule(options: OperationalOptions = {}): Modul
     ],
     apiRouters: {
       "/clients": router(createClientRouter),
+      "/limit-lifts": (deps) =>
+        createLimitLiftRouter(
+          deps,
+          createLimitLifts(deps, reviewPorts(deps).pendingSubmissions, deps.ports.get(ceoReentryPort)),
+        ),
       "/sites": router(createSiteRouter),
       "/workers": (deps) => {
         const routes = routerFor(deps);

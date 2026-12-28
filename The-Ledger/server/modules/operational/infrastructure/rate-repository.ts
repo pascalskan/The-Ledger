@@ -5,6 +5,7 @@ import type { JobId } from "../domain/job-ids";
 import { Rate, RATE_CURRENCY, type BaseRate } from "../domain/rate";
 import { BASE_RATE_WORKERS_MAX, type RateRepository } from "../domain/rate-repository";
 import type { RateRequestKind, RateRequestRecord, RequestId, RequestStatus } from "../domain/requests";
+import { afterLatestLift } from "./lift-repository";
 import { requestsIn } from "./job-scoped";
 import { jobWorkerRates, rateRequests, workerRates } from "./schema";
 import { anyOf, onlyRow } from "./scoped";
@@ -284,6 +285,7 @@ export const rateRepository: RateRepository<UnitOfWork> = {
           requestsIn(uow, scope, rateRequests.requestedBy),
           eq(rateRequests.requestedBy, requestedBy),
           gte(rateRequests.requestedAt, since),
+          afterLatestLift(uow, rateRequests.requestedAt, requestedBy),
         ),
       );
     return rows.map((row) => row.requestedAt);

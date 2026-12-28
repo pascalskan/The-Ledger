@@ -73,22 +73,30 @@ describe('G3-114 and 116 whether and when a worker was on a job', () => {
     expect(await was(theirs, b.worker1.userId)).toBe(false);
   });
 
-  it('G3-116: the last removal, and `null` while one is current or none ever was', async () => {
+  it('G3-116: the last removal and its grace, and `null` while one is current or none ever was', async () => {
     const { a, b, world, ask, theirs } = await scene();
     const { jobId } = await job(h, world);
-    const last = () => ask<Date | string | null>('getLastRemoval', jobId, a.worker1.userId);
-    const removedAt = async (id: string) =>
-      (await h.ownerQuery<{ removed_at: Date }>('SELECT removed_at FROM operational.job_assignments WHERE assignment_id = $1', [id])).rows[0]!.removed_at;
-    const time = async () => new Date((await last())!).getTime();
+    type Removal = { removedAt: Date | string; itemsUntil: Date | string } | null;
+    const last = () => ask<Removal>('getLastRemoval', jobId, a.worker1.userId);
+    const stored = async (id: string) => {
+      const row = (await h.ownerQuery<{ removed_at: Date; items_until: Date }>(
+        'SELECT removed_at, items_until FROM operational.job_assignments WHERE assignment_id = $1', [id],
+      )).rows[0]!;
+      return { removedAt: row.removed_at.getTime(), itemsUntil: row.items_until.getTime() };
+    };
+    const told = async () => {
+      const found = (await last())!;
+      return { removedAt: new Date(found.removedAt).getTime(), itemsUntil: new Date(found.itemsUntil).getTime() };
+    };
     expect(await last()).toBeNull();
     const first = await seedAssignment(h, a.companyId, jobId, a.worker1.userId, a.ceo.userId);
     expect(await last()).toBeNull();
     await removeAssignment(h, a.companyId, first, a.ceo.userId);
-    expect(await time()).toBe((await removedAt(first)).getTime());
+    expect(await told()).toEqual(await stored(first));
     const second = await seedAssignment(h, a.companyId, jobId, a.worker1.userId, a.ceo.userId);
     expect(await last()).toBeNull();
     await removeAssignment(h, a.companyId, second, a.ceo.userId);
-    expect(await time()).toBe((await removedAt(second)).getTime());
+    expect(await told()).toEqual(await stored(second));
     const theirsId = await seedAssignment(h, b.companyId, theirs, b.worker1.userId, b.ceo.userId);
     await removeAssignment(h, b.companyId, theirsId, b.ceo.userId);
     expect(await ask('getLastRemoval', theirs, b.worker1.userId)).toBeNull();

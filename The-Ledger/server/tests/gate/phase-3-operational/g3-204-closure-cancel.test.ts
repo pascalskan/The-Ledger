@@ -9,7 +9,7 @@ import { tenantModule } from '../../../modules/tenant/index.ts';
 import { HumanActorRequiredError } from '../../../platform/errors/platform-errors.ts';
 import { call, once, unchanged } from '../../support/phase3/api.ts';
 import { bench, closer, data, GATE_AUDIT, GATE_EVENT, gate32, job, loss, refused, type Closer, type Gate32 } from '../../support/phase3/api-2.ts';
-import { auditEntries, loadOperational, recordedEvents } from '../../support/phase3/part-1.ts';
+import { auditEntries, loadOperational, recordedEvents, requiresCeoReentry } from '../../support/phase3/part-1.ts';
 import { portFakes } from '../../support/phase3/ports.ts';
 import type { JobStatus } from '../../support/phase3/part-2.ts';
 
@@ -85,9 +85,11 @@ describe('G3-39 the port is for a CEO', () => {
   it('G3-39: a subscriber is refused: a worker with one that requires the port is not built', async () => {
     const { h } = await make('pending_closure');
     const { createOperationalModule } = await loadOperational();
+    const operational = createOperationalModule({ ...portFakes(), exposeClosurePort: true });
+    const identity = createIdentityModule({ requireArchivedWork: true, provideCeoReentry: requiresCeoReentry(operational) });
     await expect(
       h.createTestWorker({
-        modules: [createIdentityModule({ requireArchivedWork: true }), tenantModule, createOperationalModule({ ...portFakes(), exposeClosurePort: true }), review.module],
+        modules: [identity, tenantModule, operational, review.module],
       }),
     ).rejects.toThrow(/human-only port "operational\.jobClosure"/);
   });

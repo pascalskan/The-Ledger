@@ -10,7 +10,7 @@ import { recordingEmail } from '../phase2/email.ts';
 import { passwordEngine } from '../phase2/password-engine.ts';
 import { apiEnv } from '../test-env.ts';
 import type { SeededUser } from '../users.ts';
-import { loadOperational, providesArchivedWork, type OperationalIndex } from './part-1.ts';
+import { loadOperational, providesArchivedWork, requiresCeoReentry, type OperationalIndex } from './part-1.ts';
 import { portFakes } from './ports.ts';
 
 export interface OperationalRunner {
@@ -26,7 +26,7 @@ export async function operationalRunner(h: Harness, extraModules: readonly Modul
   const built = await h.buildApp({
     env: apiEnv({ TENANT_STATUS_CACHE_MS: '0' }),
     modules: [
-      createIdentityModule({ requireArchivedWork: providesArchivedWork(operational) }),
+      createIdentityModule({ requireArchivedWork: providesArchivedWork(operational), provideCeoReentry: requiresCeoReentry(operational) }),
       tenantModule,
       operational,
       ...extraModules,

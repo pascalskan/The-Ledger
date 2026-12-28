@@ -53,6 +53,19 @@ export function noBody(req: Request): void {
   }
 }
 
+/**
+ * The body of a route that may take none. One that was sent and not parsed, as text or a form is, is
+ * refused: read as absent, what it asked for would be replaced by the defaults.
+ */
+export function optionalBody(req: Request): unknown {
+  const body: unknown = req.body;
+  const sent = Number(req.headers["content-length"] ?? 0) > 0 || req.headers["transfer-encoding"] !== undefined;
+  if (body === undefined && sent) {
+    throw new ValidationError(undefined, { body: ["Send the details as JSON."] });
+  }
+  return body;
+}
+
 /** Only a list takes a query: elsewhere a key is unknown, so `400`. It runs after the role check. */
 export const noQuery: RequestHandler = (req, _res, next) => {
   const known = z.strictObject({}).safeParse(req.query).success;

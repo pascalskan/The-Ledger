@@ -64,6 +64,21 @@ export const expenseHeader = (scene: Scene, more: Values = {}): Values => ({
   submitter_id: scene.worker1.userId, requires_ceo: false, ...more,
 });
 
+export const expenseOf = (companyId: unknown, submissionId: unknown, more: Values = {}): Values => ({
+  company_id: companyId, submission_id: submissionId, amount: '12.50', category: 'travel', date_incurred: '2026-01-05', description: 'Gate expense', ...more,
+});
+
+export const reportOf = (companyId: unknown, submissionId: unknown): Values => ({ company_id: companyId, submission_id: submissionId, work_summary: 'Gate work summary' });
+
+/** A report or expense header WITH its own row, which 3.11b asks for at commit. */
+export async function insertWithContent(client: pg.PoolClient, header: Values): Promise<string> {
+  await insertRow(client, 'submissions', header);
+  const [company, id] = [header.company_id, header.submission_id];
+  if (header.submission_type === 'report') await insertRow(client, 'report_submissions', reportOf(company, id));
+  else await insertRow(client, 'expense_submissions', expenseOf(company, id));
+  return id as string;
+}
+
 /** One whole timesheet inside the caller's transaction. */
 export async function insertTimesheet(client: pg.PoolClient, scene: Scene, s: SeededShift, more: { header?: Values; timesheet?: Values; pricing?: Values } = {}): Promise<string> {
   const header = headerOf(s, more.header);

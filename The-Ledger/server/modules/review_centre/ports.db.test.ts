@@ -54,7 +54,7 @@ beforeAll(async () => {
   auth = await importAuthKeys(config);
   const logger = createLogger({ service: "api", level: "debug", destination: { write: (line) => void logged.push(line) } });
   const registries = buildRegistries({
-    modules: [createIdentityModule(), tenantModule, operationalModule, createReviewCentreModule()],
+    modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, operationalModule, createReviewCentreModule()],
     process: "api",
     pool: pools.app,
     logger,
@@ -421,7 +421,7 @@ describe("what Operational asks before a job is cancelled", () => {
     runner = createUnitOfWorkRunner({ pool: pools.app });
   });
 
-  /** A header as the owner: an expense, or a report of a shift. */
+  /** A header as the owner, with its own row: an expense, or a report of a shift. */
   async function header(w: World, change: Record<string, unknown>) {
     const id = randomUUID();
     const row = {
@@ -429,10 +429,19 @@ describe("what Operational asks before a job is cancelled", () => {
       submitter_id: w.worker.userId, requires_ceo: false, ...change,
     };
     const columns = Object.keys(row);
-    await owner(
-      `INSERT INTO review.submissions (${columns.join(", ")}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(", ")})`,
-      Object.values(row),
-    );
+    await pools.owner.inTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO review.submissions (${columns.join(", ")}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(", ")})`,
+        Object.values(row),
+      );
+      await client.query(
+        row.submission_type === "report"
+          ? "INSERT INTO review.report_submissions (company_id, submission_id, work_summary) VALUES ($1, $2, 'Rewired')"
+          : `INSERT INTO review.expense_submissions (company_id, submission_id, amount, category, date_incurred, description)
+             VALUES ($1, $2, '12.50', 'travel', '2026-03-02', 'Bus')`,
+        [w.companyId, id],
+      );
+    });
     return id;
   }
 

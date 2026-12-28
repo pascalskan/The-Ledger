@@ -128,7 +128,7 @@ export interface ShiftRepository<Unit> {
    * When the counted records of the last `withinMs` were received, shifts and held records in one read;
    * an accepted record is counted once. `now` is the database's clock in that same read, which the
    * window starts from: what `overLimit` takes, so that the window and the wait it answers use one
-   * clock.
+   * clock. Only those received after the account's latest limit lift count (§4.15).
    */
   listRecordTimes(unit: Unit, scope: Scope, counted: CountedRecords, withinMs: number): Promise<RecordTimes>;
   /** The job of a record command, whatever its status; the caller checks the assignment (§4.6). */

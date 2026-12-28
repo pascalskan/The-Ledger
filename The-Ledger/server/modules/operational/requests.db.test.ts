@@ -217,7 +217,7 @@ describe("approving a rate", () => {
     const sent = ask(c, jobId);
     await askRate(c.pm, sent);
     const body = await shown(c, sent);
-    await h.owner("UPDATE operational.job_assignments SET removed_at = now(), removed_by = $2 WHERE job_id = $1", [
+    await h.owner("UPDATE operational.job_assignments SET removed_at = now(), removed_by = $2, items_until = now() WHERE job_id = $1", [
       jobId,
       c.ceo.userId,
     ]);
@@ -466,13 +466,15 @@ describe("the closure port", () => {
 });
 
 describe("how many requests one account may make", () => {
-  const past = (c: Company, jobId: string, count: number) =>
+  /** Declined rows, asked an hour ago or, with `present`, at the database's time now. */
+  const past = (c: Company, jobId: string, count: number, present = false) =>
     h.owner(
       `INSERT INTO operational.cancellation_requests
          (company_id, request_id, job_id, reason, requested_by, requested_at, status, decided_by, decided_at)
-       SELECT $1, gen_random_uuid(), $2, 'old', $3, now() - interval '1 hour', 'declined', $4, now()
+       SELECT $1, gen_random_uuid(), $2, 'old', $3,
+              CASE WHEN $6::boolean THEN clock_timestamp() ELSE now() - interval '1 hour' END, 'declined', $4, now()
          FROM generate_series(1, $5::int)`,
-      [c.companyId, jobId, c.pm.userId, c.ceo.userId, count],
+      [c.companyId, jobId, c.pm.userId, c.ceo.userId, count, present],
     );
 
   it("counts both kinds, refuses a new id only and says how long to wait", async () => {
@@ -513,6 +515,34 @@ describe("how many requests one account may make", () => {
       () => {},
     );
     expect((await later.createRateRequest(h.as(c.pm), ask(c, jobId))).created).toBe(true);
+  });
+
+  it("counts, of both kinds, only what was made after the account's latest limit lift (D-41)", async () => {
+    const c = await w.company();
+    const jobId = await scene(c, "active");
+    const pastRates = () =>
+      h.owner(
+        `INSERT INTO operational.rate_requests
+           (company_id, request_id, kind, job_id, worker_id, amount, currency, requested_by, status, decided_by, decided_at)
+         SELECT $1, gen_random_uuid(), 'normal', $2, $3, 1, 'GBP', $4, 'declined', $5, now() FROM generate_series(1, 25)`,
+        [c.companyId, jobId, c.worker.userId, c.pm.userId, c.ceo.userId],
+      );
+    const lift = (userId: string) =>
+      h.owner(
+        "INSERT INTO operational.limit_lifts (company_id, lift_id, user_id, lifted_by) VALUES ($1, gen_random_uuid(), $2, $3)",
+        [c.companyId, userId, c.ceo.userId],
+      );
+    await pastRates();
+    await past(c, jobId, 25);
+    await lift(c.otherPm.userId);
+    await unchanged(c, "REQUEST_LIMIT", () => askRate(c.pm, ask(c, jobId)));
+    await lift(c.pm.userId);
+    expect((await askRate(c.pm, ask(c, jobId))).created).toBe(true);
+    // Full again at the whole figure: 1 made, then 25 and 23 stored after the lift.
+    await pastRates();
+    await past(c, jobId, 23, true);
+    expect((await askRate(c.pm, ask(c, jobId, { kind: "special" }))).created).toBe(true);
+    await unchanged(c, "REQUEST_LIMIT", () => askCancel(c.pm, jobId));
   });
 
   it("lets one of two new requests at 49 through", async () => {

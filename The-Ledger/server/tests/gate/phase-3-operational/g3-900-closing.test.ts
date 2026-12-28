@@ -20,7 +20,7 @@ import { holdThenCommit, LOCK_GUARD_AND_USER } from '../../support/phase2/seed.t
 import { apiEnv } from '../../support/test-env.ts';
 import { call, newSite, ROUTES, tokenOf, unchanged, type Method } from '../../support/phase3/api.ts';
 import { addUser, addWorker, closer, data, job, newJob, refused, ROUTES_32, type Closer } from '../../support/phase3/api-2.ts';
-import { auditEntries, loadOperational, providesArchivedWork, recordedEvents, seedSite, seedClient } from '../../support/phase3/part-1.ts';
+import { auditEntries, loadOperational, providesArchivedWork, recordedEvents, requiresCeoReentry, seedSite, seedClient } from '../../support/phase3/part-1.ts';
 import { day, seedAssignment, seedJobRate } from '../../support/phase3/part-2.ts';
 import { operationalRunner } from '../../support/phase3/runner.ts';
 import {
@@ -320,6 +320,7 @@ describe('G3-12 a worker and the management routes of 3.1 to 3.3', () => {
     ...ROUTES.filter((r) => !r.roles.includes('worker')),
     ...ROUTES_32.filter((r) => !r.roles.includes('worker')),
     ...ROUTES_33.filter((r) => !r.roles.includes('worker')),
+    { method: 'post' as const, path: '/limit-lifts' },
   ];
 
   it('G3-12: a worker is 403, never 400, with a bad query, body or id on any of them', async () => {
@@ -366,7 +367,7 @@ describe('G3-10 a worker and the routes of Identity and the tenant', () => {
     const built = await h.buildApp({
       env: apiEnv(),
       modules: [
-        createIdentityModule({ requireArchivedWork: providesArchivedWork(operational) }),
+        createIdentityModule({ requireArchivedWork: providesArchivedWork(operational), provideCeoReentry: requiresCeoReentry(operational) }),
         tenantModule,
         operational,
         // Phase 4: registered too; a route of it would be found below.

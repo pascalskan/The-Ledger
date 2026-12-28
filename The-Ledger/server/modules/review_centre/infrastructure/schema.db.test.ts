@@ -173,6 +173,15 @@ const price = (w: World, submissionId: string, change: Row = {}): Row => ({
   ...change,
 });
 
+/** The row a report or expense header is written with. */
+const content = (w: World, submissionId: string, type: "report" | "expense"): Row =>
+  type === "report"
+    ? { company_id: w.companyId, submission_id: submissionId, work_summary: "Rewired" }
+    : {
+        company_id: w.companyId, submission_id: submissionId, amount: "12.50", category: "travel",
+        date_incurred: "2026-03-02", description: "Bus",
+      };
+
 interface Changes {
   id?: string;
   shiftId?: string;
@@ -199,11 +208,21 @@ async function submitted(w: World, changes: Changes = {}) {
   return made;
 }
 
-/** A header alone: an expense, or with a shift a timesheet. */
+/**
+ * A header without a timesheet's facts: an expense, or with a shift a timesheet. A pending report or
+ * expense gets its own row in the same transaction; a decided one can have none.
+ */
 async function headerOnly(w: World, shiftId: string | null = null, change: Row = {}) {
   const id = (change.submission_id as string | undefined) ?? randomUUID();
   const row = header(w, id, shiftId, change);
-  return { id, result: await outcome(insertText("review.submissions", row), Object.values(row)) };
+  const type = row.submission_type;
+  const result = await together(async (query) => {
+    await insert(query, "review.submissions", row);
+    if ((type === "report" || type === "expense") && (row.status ?? "pending_review") === "pending_review") {
+      await insert(query, `review.${type}_submissions`, content(w, id, type));
+    }
+  });
+  return { id, result };
 }
 
 const set = (table: string, id: string, change: Row): [string, unknown[]] => {
@@ -290,6 +309,9 @@ describe("the catalogue of part 4.1", () => {
       "submissions.decided_by uuid",
       "submissions.decided_xact xid8",
       `submissions.withdrawn_at ${time}`,
+      "submissions.arrived_late boolean not null default false",
+      "submissions.work_of uuid",
+      "submissions.author_id uuid not null default COALESCE(work_of, submitter_id)",
       "timesheet_pricing.submission_id uuid not null",
       "timesheet_pricing.company_id uuid not null",
       "timesheet_pricing.worked_seconds bigint not null",
@@ -341,12 +363,13 @@ describe("the catalogue of part 4.1", () => {
         user("submissions", "submitter_id"),
         user("submissions", "opened_by"),
         user("submissions", "decided_by"),
+        user("submissions", "work_of"),
         user("timesheet_submissions", "worker_id"),
         user("timesheet_submissions", "pm_closed_by"),
         user("timesheet_submissions", "recorded_by"),
         user("timesheet_pricing", "rate_set_by"),
         "review.submissions submissions_job_id_fkey FOREIGN KEY (company_id, job_id) REFERENCES operational.jobs(company_id, job_id) ON DELETE RESTRICT",
-        "review.submissions submissions_shift_id_fkey FOREIGN KEY (company_id, shift_id, job_id, submitter_id) REFERENCES operational.shifts(company_id, shift_id, job_id, worker_id) ON DELETE RESTRICT",
+        "review.submissions submissions_shift_id_fkey FOREIGN KEY (company_id, shift_id, job_id, author_id) REFERENCES operational.shifts(company_id, shift_id, job_id, worker_id) ON DELETE RESTRICT",
         `review.submissions submissions_rejected_ref_fkey FOREIGN KEY (company_id, rejected_submission_ref) ${own}`,
         `review.rejections rejections_submission_id_fkey FOREIGN KEY (company_id, submission_id) ${own}`,
         `review.timesheet_submissions timesheet_submissions_submission_id_fkey FOREIGN KEY (company_id, submission_id) ${own}`,
@@ -368,13 +391,15 @@ describe("the catalogue of part 4.1", () => {
     const pending = "WHERE (status = 'pending_review'::text)";
     expect(actual).toEqual([
       "submissions_company_id_decided_at_idx (company_id, decided_at) WHERE (decided_at IS NOT NULL)",
+      "submissions_company_id_job_id_author_id_idx (company_id, job_id, author_id) WHERE (submission_type = 'expense'::text)",
+      "submissions_company_id_job_id_late_pending_idx (company_id, job_id) WHERE ((status = 'pending_review'::text) AND arrived_late)",
       "submissions_company_id_job_id_submitted_at_idx (company_id, job_id, submitted_at, submission_id)",
       `submissions_company_id_job_id_submitted_at_pending_idx (company_id, job_id, submitted_at, submission_id) ${pending}`,
-      "submissions_company_id_job_id_submitter_id_idx (company_id, job_id, submitter_id) WHERE (submission_type = 'expense'::text)",
       "submissions_company_id_shift_id_type_idx (company_id, shift_id, submission_type, submitted_at, submission_id)",
       "submissions_company_id_submitted_at_idx (company_id, submitted_at, submission_id)",
       `submissions_company_id_submitted_at_pending_idx (company_id, submitted_at, submission_id) ${pending}`,
       "submissions_company_id_submitter_id_submitted_at_idx (company_id, submitter_id, submitted_at, submission_id)",
+      "submissions_company_id_work_of_submitted_at_idx (company_id, work_of, submitted_at, submission_id) WHERE (work_of IS NOT NULL)",
       "submissions_correction_key unique (company_id, rejected_submission_ref) WHERE (status <> 'withdrawn'::text)",
       "submissions_live_shift_key unique (company_id, submission_type, shift_id) WHERE ((shift_id IS NOT NULL) AND (status = ANY (ARRAY['pending_review'::text, 'approved'::text])))",
       "submissions_pkey unique (company_id, submission_id)",
@@ -392,7 +417,10 @@ describe("the catalogue of part 4.1", () => {
     ).toEqual(
       [
         "rejections_reason",
-        ...["decided", "device_id", "opened", "self_decision", "self_open", "self_ref", "shift", "status", "type", "withdrawn"].map(
+        ...[
+          "arrived_late", "decided", "device_id", "opened", "self_decision", "self_open", "self_ref", "shift", "status",
+          "type", "withdrawn", "work_of",
+        ].map(
           (name) => `submissions_${name}`,
         ),
         ...["billable", "currency", "gross", "rate", "reason", "source"].map((name) => `timesheet_pricing_${name}`),
@@ -433,6 +461,7 @@ describe("the catalogue of part 4.1", () => {
     ).toEqual(
       [
         "enforce_content_insert",
+        "enforce_content_written",
         "enforce_correction_lineage",
         "enforce_expense_rules",
         "enforce_file_insert",
@@ -446,7 +475,6 @@ describe("the catalogue of part 4.1", () => {
         "enforce_rejected_has_reason",
         "enforce_submission_rules",
         "enforce_timesheet_insert",
-        "enforce_timesheet_is_priced",
         "refuse_delete",
         "refuse_update",
       ].map((name) => `${name} search_path=pg_catalog`),
@@ -493,7 +521,8 @@ describe("the checks of the header", () => {
     for (const [change, constraint] of cases) {
       expect.soft((await headerOnly(w, null, change)).result, constraint).toBe(violates(constraint));
     }
-    expect.soft((await headerOnly(w, null, decided)).result).toBe("accepted");
+    // Every check passes; only the content is missing, which no decided row can be given.
+    expect.soft((await headerOnly(w, null, decided)).result).toBe(refused("an expense needs its content"));
     expect.soft((await headerOnly(w, null, { device_id: "d".repeat(100) })).result).toBe("accepted");
     // A row cannot be its own predecessor: the lineage rule speaks first, the check stands under it.
     const itself = { submission_id: id, rejected_submission_ref: id };
@@ -720,6 +749,8 @@ describe("the header's rules", () => {
       captured_at: START,
       offline_queued: true,
       device_id: "phone",
+      arrived_late: true,
+      work_of: w.otherId,
       submitted_at: START,
       created_xact: "1",
     };
@@ -915,7 +946,7 @@ describe("content is written with its new header", () => {
     ).toBe(unpriced);
     expect.soft(reached).toBe(true);
     expect.soft(await statusOf(id)).toEqual([]);
-    // A report and an expense have their own rules from part 4.2.
+    // A report and an expense come with their own rows.
     expect.soft((await headerOnly(w, shiftId, { submission_type: "report" })).result).toBe("accepted");
     expect.soft((await headerOnly(w)).result).toBe("accepted");
   });
@@ -1025,10 +1056,10 @@ describe("a rejection and its reason go together", () => {
     ).toBe("accepted");
   });
 
-  it("refuses a header born rejected without one", async () => {
+  it("gets no header born rejected: a decided row can be given no content", async () => {
     const w = await world();
     const born = { status: "rejected", decided_at: START, decided_by: w.managerId, decided_xact: "1" };
-    expect.soft((await headerOnly(w, null, born)).result).toBe(needs);
+    expect.soft((await headerOnly(w, null, born)).result).toBe(refused("an expense needs its content"));
   });
 });
 
@@ -1184,6 +1215,174 @@ describe("what the use cases do, as ledger_app", () => {
     expect.soft(await attempt(() => asApp(w, (uow) => appSet(uow, "submissions", id, withdrawn())))).toBe(
       refused("an opened submission cannot be withdrawn"),
     );
+  });
+});
+
+describe("the late mark, a re-entry and the content pairs (§3.11b), as ledger_app", () => {
+  /** A world with roles: the manager a PM, two CEOs, and the workers. */
+  async function crewed() {
+    const w = await world();
+    const [ceoId, secondCeoId] = [randomUUID(), randomUUID()];
+    for (const userId of [ceoId, secondCeoId]) {
+      await add("identity.users", { company_id: w.companyId, user_id: userId, display_name: "Bo" });
+    }
+    for (const [userId, role] of [[w.managerId, "pm"], [ceoId, "ceo"], [secondCeoId, "ceo"], [w.workerId, "worker"], [w.otherId, "worker"]]) {
+      await add("identity.user_roles", { company_id: w.companyId, user_id: userId, role });
+    }
+    return { ...w, ceoId, secondCeoId };
+  }
+  type Crewed = Awaited<ReturnType<typeof crewed>>;
+  type Kind = "report" | "expense";
+
+  /** A header and, unless told otherwise, its own row, in one transaction of ledger_app. */
+  async function send(w: World, change: Row = {}, options: { shiftId?: string; alone?: boolean } = {}) {
+    const id = randomUUID();
+    const type: Kind = change.submission_type === "report" ? "report" : "expense";
+    const row = header(w, id, options.shiftId ?? null, { submission_type: type, ...change });
+    const result = await attempt(() =>
+      asApp(w, async (uow) => {
+        await appInsert(uow, "review", "submissions", row);
+        if (!options.alone) await appInsert(uow, "review", `${type}_submissions`, content(w, id, type));
+      }),
+    );
+    return { id, result };
+  }
+
+  async function sent(w: World, change: Row = {}, options: { shiftId?: string } = {}) {
+    const made = await send(w, change, options);
+    expect(made.result).toBe("accepted");
+    return made.id;
+  }
+
+  const change = (w: World, id: string, values: Row) => attempt(() => asApp(w, (uow) => appSet(uow, "submissions", id, values)));
+  const openBy = (w: World, id: string, userId: string) => change(w, id, { opened_at: new Date(), opened_by: userId });
+  const approveBy = (w: World, id: string, userId: string) =>
+    change(w, id, { status: "approved", decided_at: new Date(), decided_by: userId });
+  const rejectBy = (w: World, id: string, userId: string) =>
+    attempt(() =>
+      asApp(w, async (uow) => {
+        await appInsert(uow, "review", "rejections", reasonRow(w, id));
+        await appSet(uow, "submissions", id, { status: "rejected", decided_at: new Date(), decided_by: userId });
+      }),
+    );
+
+  /** The worker's own expense or report, rejected. */
+  async function rejectedOfWorker(w: Crewed, type: Kind = "expense") {
+    const shiftId = type === "report" ? await shift(w) : undefined;
+    const id = await sent(w, { submission_type: type }, { shiftId });
+    expect(await rejectBy(w, id, w.ceoId)).toBe("accepted");
+    return { id, shiftId };
+  }
+
+  /** The worker's rejected expense, entered again by `senderId`. */
+  async function reentry(w: Crewed, senderId: string) {
+    const ref = (await rejectedOfWorker(w)).id;
+    return sent(w, { submitter_id: senderId, work_of: w.workerId, rejected_submission_ref: ref });
+  }
+
+  const onlyCeo = refused("only a CEO opens or decides a re-entry they sent");
+  const selfOpen = violates("submissions_self_open_check");
+  const selfDecision = violates("submissions_self_decision_check");
+
+  it("never lets the person whose work it is, nor an ordinary row's sender, open or decide it", async () => {
+    const w = await crewed();
+    for (const [id, who] of [
+      [await reentry(w, w.managerId), w.workerId],
+      [await sent(w), w.workerId],
+    ] as const) {
+      expect.soft(await openBy(w, id, who)).toBe(selfOpen);
+      expect.soft(await rejectBy(w, id, who)).toBe(selfDecision);
+      expect.soft(await openBy(w, id, w.ceoId)).toBe("accepted");
+      expect.soft(await approveBy(w, id, who)).toBe(selfDecision);
+      expect.soft(await approveBy(w, id, w.ceoId)).toBe("accepted");
+    }
+  });
+
+  it("lets the sender of a re-entry open and decide it only as a CEO", async () => {
+    const w = await crewed();
+    const pm = await reentry(w, w.managerId);
+    expect.soft(await openBy(w, pm, w.managerId)).toBe(onlyCeo);
+    expect.soft(await rejectBy(w, pm, w.managerId)).toBe(onlyCeo);
+    expect.soft(await openBy(w, pm, w.ceoId)).toBe("accepted");
+    expect.soft(await approveBy(w, pm, w.managerId)).toBe(onlyCeo);
+    expect.soft(await statusOf(pm)).toEqual(["pending_review"]);
+    expect.soft(await approveBy(w, pm, w.ceoId)).toBe("accepted");
+
+    const approvedByCeo = await reentry(w, w.ceoId);
+    expect.soft(await openBy(w, approvedByCeo, w.ceoId)).toBe("accepted");
+    expect.soft(await approveBy(w, approvedByCeo, w.ceoId)).toBe("accepted");
+    expect.soft(await rejectBy(w, await reentry(w, w.ceoId), w.ceoId)).toBe("accepted");
+  });
+
+  it("asks the role only when the sender's name is set, so a demotion after the opening stops nobody else", async () => {
+    const w = await crewed();
+    const [first, second] = [await reentry(w, w.ceoId), await reentry(w, w.ceoId)];
+    for (const id of [first, second]) expect.soft(await openBy(w, id, w.ceoId)).toBe("accepted");
+    await rows("UPDATE identity.user_roles SET role = 'pm' WHERE user_id = $1", [w.ceoId]);
+    expect.soft(await approveBy(w, first, w.ceoId)).toBe(onlyCeo);
+    expect.soft(await approveBy(w, second, w.secondCeoId)).toBe("accepted");
+  });
+
+  it("holds a correction to the author of the rejected row, sent by them or entered again for them", async () => {
+    const w = await crewed();
+    const ref = (await rejectedOfWorker(w)).id;
+    const by = (submitter_id: string, work_of: string | null) => ({ submitter_id, work_of, rejected_submission_ref: ref });
+    for (const values of [by(w.managerId, w.otherId), by(w.managerId, null), by(w.otherId, null)]) {
+      expect.soft((await send(w, values)).result).toBe(unrelated);
+    }
+    const first = await sent(w, by(w.managerId, w.workerId));
+    expect.soft(await rejectBy(w, first, w.ceoId)).toBe("accepted");
+    // The rejected re-entry is the worker's: not its sender's to take over.
+    expect.soft((await send(w, { submitter_id: w.managerId, rejected_submission_ref: first })).result).toBe(unrelated);
+    const again = await sent(w, { rejected_submission_ref: first });
+    expect.soft(await change(w, again, { status: "withdrawn", withdrawn_at: new Date() })).toBe("accepted");
+    await sent(w, { submitter_id: w.ceoId, work_of: w.workerId, rejected_submission_ref: first });
+  });
+
+  it("holds a report's shift to its author", async () => {
+    const w = await crewed();
+    const { id, shiftId } = await rejectedOfWorker(w, "report");
+    const report = { submission_type: "report", submitter_id: w.managerId };
+    expect.soft((await send(w, report, { shiftId })).result).toBe("23503 submissions_shift_id_fkey");
+    await sent(w, { ...report, work_of: w.workerId, rejected_submission_ref: id }, { shiftId });
+  });
+
+  it("takes work_of only for another's report or expense that names a rejected row", async () => {
+    const w = await crewed();
+    const ref = (await rejectedOfWorker(w)).id;
+    const workOf = violates("submissions_work_of_check");
+    expect.soft((await send(w, { work_of: w.workerId, rejected_submission_ref: ref })).result).toBe(workOf);
+    expect.soft((await send(w, { submitter_id: w.managerId, work_of: w.workerId })).result).toBe(workOf);
+    const hours = { submission_type: "timesheet", submitter_id: w.managerId, work_of: w.workerId };
+    const timesheet = header(w, randomUUID(), await shift(w), hours);
+    expect.soft(await attempt(() => asApp(w, (uow) => appInsert(uow, "review", "submissions", timesheet)))).toBe(workOf);
+  });
+
+  it("marks an expense late once, at intake", async () => {
+    const w = await crewed();
+    const shiftId = await shift(w);
+    expect.soft((await send(w, { submission_type: "report", arrived_late: true }, { shiftId })).result).toBe(
+      violates("submissions_arrived_late_check"),
+    );
+    const id = await sent(w, { arrived_late: true });
+    // ledger_app holds no update of the mark; the trigger stops the owner too.
+    expect.soft(await change(w, id, { arrived_late: false })).toBe("42501 permission denied for table submissions");
+    expect.soft(await update("submissions", id, { arrived_late: false })).toBe(refused("the content of a submission cannot change"));
+    expect.soft(await rows("SELECT arrived_late, author_id FROM review.submissions WHERE submission_id = $1", [id])).toEqual([
+      { arrived_late: true, author_id: w.workerId },
+    ]);
+  });
+
+  it.each<[Kind, string]>([
+    ["report", "a report needs its content"],
+    ["expense", "an expense needs its content"],
+  ])("refuses a %s header without its row at commit, and takes it with", async (type, message) => {
+    const w = await crewed();
+    const shiftId = type === "report" ? await shift(w) : undefined;
+    const bare = await send(w, { submission_type: type }, { shiftId, alone: true });
+    expect.soft(bare.result).toBe(refused(message));
+    expect.soft(await statusOf(bare.id)).toEqual([]);
+    await sent(w, { submission_type: type }, { shiftId });
   });
 });
 

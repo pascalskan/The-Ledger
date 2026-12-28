@@ -101,6 +101,12 @@ async function newJob(w: World, change: Row = {}): Promise<string> {
   return row.job_id as string;
 }
 
+/** A removal whose grace period is this long. */
+const removedFor = (w: World, hours: number): Row => ({
+  removed_at: new Date("2999-01-01"),
+  removed_by: w.userId,
+  items_until: new Date(Date.parse("2999-01-01") + hours * 3_600_000),
+});
 const assignment = (w: World, jobId: unknown, change: Row = {}): Row => ({
   company_id: w.companyId,
   job_id: jobId,
@@ -154,7 +160,7 @@ describe("the catalogue of part 3.2", () => {
       ),
     ).toEqual([
       "cancellation_requests", "clients", "held_shifts", "job_assignments", "job_deliverables", "job_milestones",
-      "job_worker_rates", "jobs", "pm_profiles", "previous_addresses", "rate_requests", "shift_keys", "shifts", "site_contacts", "sites", "worker_profiles",
+      "job_worker_rates", "jobs", "limit_lifts", "pm_profiles", "previous_addresses", "rate_requests", "shift_keys", "shifts", "site_contacts", "sites", "worker_profiles",
       "worker_rates",
     ]);
   });
@@ -190,6 +196,7 @@ describe("the catalogue of part 3.2", () => {
       `cancellation_requests_pkey unique (company_id, request_id)`,
       `job_assignments_company_id_job_id_worker_id_idx (company_id, job_id, worker_id)`,
       `job_assignments_company_id_worker_id_idx (company_id, worker_id) WHERE (removed_at IS NULL)`,
+      `job_assignments_company_id_worker_id_items_until_job_id_idx (company_id, worker_id, items_until, job_id) WHERE (removed_at IS NOT NULL)`,
       `job_assignments_current_key unique (company_id, job_id, worker_id) WHERE (removed_at IS NULL)`,
       `job_assignments_pkey unique (company_id, assignment_id)`,
       `job_assignments_shift_key unique (company_id, assignment_id, job_id, worker_id)`,
@@ -239,6 +246,7 @@ describe("the catalogue of part 3.2", () => {
       job_assignments: [
         made("assignment_id"), uuid("company_id"), uuid("job_id"), uuid("worker_id"), uuid("assigned_by"),
         stamped("assigned_at"), nullable("removed_by", "uuid"), nullable("removed_at", time), stamped("updated_at"),
+        nullable("items_until", time),
       ],
       job_worker_rates: [
         made("job_rate_id"), uuid("company_id"), uuid("job_id"), uuid("worker_id"), "rate numeric(10,2) null",
@@ -310,7 +318,8 @@ describe("the CHECK constraints and unique keys, on bad rows", () => {
     });
     await newJob(w, { ...inStatus(w, "closed"), closure_notes: long(4000) });
     await newJob(w, { ...inStatus(w, "cancelled"), cancellation_reason: long(1000) });
-    await add("job_assignments", assignment(w, jobId, { removed_at: new Date("2999-01-01"), removed_by: w.userId }));
+    await add("job_assignments", assignment(w, jobId, { ...removedFor(w, 0) }));
+    await add("job_assignments", assignment(w, jobId, { ...removedFor(w, 720) }));
     await add("job_worker_rates", jobRate(w, jobId, { rate: "99999999.99" }));
     await add("job_worker_rates", jobRate(w, jobId, { rate: null }));
     await add("rate_requests", rateRequest(w, jobId, { note: long(1000), ...decided(w, "declined"), decision_note: long(1000) }));
@@ -338,9 +347,13 @@ describe("the CHECK constraints and unique keys, on bad rows", () => {
         ["cancelled", { ...inStatus(w, "cancelled"), cancellation_reason: long(1001) }],
       ]],
       ["job_assignments", (change) => assignment(w, jobId, change), [
-        ["removed", { removed_at: new Date("2999-01-01") }],
+        ["items_until", { removed_at: new Date("2999-01-01"), removed_by: w.userId }],
+        ["items_until", { items_until: new Date("2999-01-01") }],
+        ["items_until", { ...removedFor(w, -1) }],
+        ["items_until", { ...removedFor(w, 721) }],
+        ["removed", { removed_at: new Date("2999-01-01"), items_until: new Date("2999-01-01") }],
         ["removed", { removed_by: w.userId }],
-        ["removed", { removed_at: new Date("2000-01-01"), removed_by: w.userId }],
+        ["removed", { ...removedFor(w, 72), removed_at: new Date("2000-01-01"), items_until: new Date("2000-01-02") }],
       ]],
       ["job_worker_rates", (change) => jobRate(w, jobId, change), [
         ["rate", { rate: "0" }], ["rate", { rate: "NaN" }], ["rate_currency", { rate_currency: "EUR" }],
@@ -380,7 +393,7 @@ describe("the CHECK constraints and unique keys, on bad rows", () => {
     await add("job_assignments", assignment(w, first));
     expect(await insert("job_assignments", assignment(w, first))).toBe("23505 job_assignments_current_key");
     await add("job_assignments", assignment(w, second));
-    await add("job_assignments", assignment(w, first, { removed_at: new Date("2999-01-01"), removed_by: w.userId }));
+    await add("job_assignments", assignment(w, first, { ...removedFor(w, 72) }));
 
     // A normal request is one for each worker, whatever the job; a special one for each job.
     await add("rate_requests", rateRequest(w, first));
@@ -515,8 +528,10 @@ describe("the triggers (§3.12)", () => {
     await add("job_assignments", assignment(w, await newJob(w)));
     const set = (change: string) =>
       outcome(`UPDATE operational.job_assignments SET ${change} WHERE company_id = $1`, [w.companyId]);
-    expect(await set("removed_at = clock_timestamp(), removed_by = assigned_by")).toBe("accepted");
+    expect(await set("removed_at = clock_timestamp(), removed_by = assigned_by, items_until = clock_timestamp() + interval '1 hour'")).toBe("accepted");
     expect(await set("removed_at = NULL, removed_by = NULL")).toBe("42501");
+    expect(await set("items_until = NULL")).toBe("42501");
+    expect(await set("items_until = items_until + interval '1 second'")).toBe("42501");
     expect(await set("removed_at = removed_at + interval '1 second'")).toBe("42501");
     expect(await set("updated_at = clock_timestamp()")).toBe("accepted");
   });
