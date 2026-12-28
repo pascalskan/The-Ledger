@@ -322,6 +322,12 @@ describe("a chain of three ports, each implementation using the next", () => {
         (await client.query("SELECT actor_id, actor_role, causation_event_id, entry_type FROM audit.audit_entries WHERE audit_id = ANY($1) ORDER BY entry_type", [ids])).rows,
     );
 
+  const chainEntries = () =>
+    pools.owner.withClient(
+      async (client) =>
+        (await client.query("SELECT count(*)::int AS n FROM audit.audit_entries WHERE company_id = $1 AND starts_with(entry_type, 'chain_')", [company])).rows[0].n as number,
+    );
+
   it("writes each module's entry under its own catalogue, with the actor unchanged", async () => {
     const { run, port } = chain("api");
     const ctx = user("ceo");
@@ -339,15 +345,22 @@ describe("a chain of three ports, each implementation using the next", () => {
   it("an error in the deepest rolls back everything", async () => {
     const { run, port } = chain("api");
     const note = `fail ${randomUUID()}`;
+    const before = await chainEntries();
     await expect(run(user("ceo"), (uow) => port().step(uow, note))).rejects.toThrow("the deepest implementation failed");
     expect((await rowsFor(note)).state).toBe(0);
+    expect(await chainEntries()).toBe(before);
   });
 
   it("a human refusal in the deepest poisons the unit, even when the implementation above catches it", async () => {
     const { run, port } = chain("api", true);
     const note = randomUUID();
-    await expect(run(user("pm"), (uow) => port().step(uow, note))).rejects.toMatchObject({ name: "HumanActorRequiredError" });
+    const before = await chainEntries();
+    await expect(run(user("pm"), (uow) => port().step(uow, note))).rejects.toMatchObject({
+      name: "HumanActorRequiredError",
+      message: expect.stringContaining("rolled back because a human-only call was refused"),
+    });
     expect((await rowsFor(note)).state).toBe(0);
+    expect(await chainEntries()).toBe(before);
   });
 
   it("starts in the worker too", () => {

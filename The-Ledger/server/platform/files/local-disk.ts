@@ -34,6 +34,11 @@ const CLIENT_LEFT = new Set(["ERR_STREAM_PREMATURE_CLOSE", "ERR_STREAM_UNABLE_TO
 
 const codeOf = (error: unknown) => (error as { code?: unknown } | null)?.code;
 const isAbsent = (error: unknown) => codeOf(error) === "ENOENT";
+/** A system code such as EIO: it names no path, unlike the message it came with. */
+const safeCode = (error: unknown) => {
+  const code = codeOf(error);
+  return typeof code === "string" ? code : "unknown";
+};
 
 /** Errors of our own pass; anything else (its message names a path) is replaced. */
 async function guarded<T>(work: () => Promise<T>): Promise<T> {
@@ -41,8 +46,7 @@ async function guarded<T>(work: () => Promise<T>): Promise<T> {
     return await work();
   } catch (error) {
     if (error instanceof FileStorageError || error instanceof AppError || error instanceof ClientGoneError) throw error;
-    const code = codeOf(error);
-    throw new FileStorageError(`the operation failed (${typeof code === "string" ? code : "unknown"})`);
+    throw new FileStorageError(`the operation failed (${safeCode(error)})`);
   }
 }
 
@@ -195,7 +199,7 @@ export function createLocalDiskStorage({ root, clock }: LocalDiskOptions): Platf
       await pipeline(stream, res);
     } catch (error) {
       if (CLIENT_LEFT.has(String(codeOf(error)))) throw new ClientGoneError();
-      throw new FileStorageError("the object could not be read");
+      throw new FileStorageError(`the object could not be read (${safeCode(error)})`);
     } finally {
       // Closes the handle, also where the pipeline never began.
       stream.destroy();

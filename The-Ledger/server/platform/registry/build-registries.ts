@@ -42,7 +42,8 @@ import type { Method, ModuleDeps, ModuleRegistration } from "./types";
 // at start-up, naming the subscriber, port, namespace, route or type - never at run time.
 // The checks do not depend on which process runs them; only the factories called differ:
 // the API builds routers and public routes (never `subscribers`), the worker builds
-// subscribers (never routers) and its `deps.ports` refuses human-only ports.
+// subscribers (never routers) and its `deps.ports` refuses human-only ports. The one view that
+// gives one there is a human-only binding's own, while its `create` runs (Phase 4 spec §4.17).
 
 // 'script' (PA-03, Phase 1 section 5.7) is an operator script serving a few modules: catalogue,
 // namespace, public-route and port-token-uniqueness checks and the runner only. It skips the
@@ -445,7 +446,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
     const resolve = <T>(token: PortToken<T>, allowed: ReadonlySet<string>, list: string): T | undefined => {
       if (phase === "create") {
         throw new RegistryError(
-          `Module "${module.name}" asked for the port "${token.name}" while port implementations are being created; implementations cannot depend on other ports`,
+          `Module "${module.name}" asked for the port "${token.name}" while port implementations are being created; implementations cannot depend on other ports unless the binding lists them in uses`,
         );
       }
       if (phase === "sealed") {
@@ -533,7 +534,8 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
     const used = new Set(uses.map((token) => token.name));
     const required = new Set((module.requiresPorts ?? []).map((token) => token.name));
     let open = true;
-    const resolve = <T>(token: PortToken<T>, allowed: ReadonlySet<string>, list: string): T | undefined => {
+    /** `get` passes the module's `requiresPorts`; `find` needs no list, every used token being in one. */
+    const resolve = <T>(token: PortToken<T>, listed?: ReadonlySet<string>): T | undefined => {
       const asked = `Module "${module.name}" asked for the port "${token.name}"`;
       if (!open) {
         throw new RegistryError(`${asked} after its implementation was created; ports cannot be resolved lazily`);
@@ -543,14 +545,15 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
           `${asked} while port implementations are being created; implementations cannot depend on other ports unless the binding lists them in uses`,
         );
       }
-      if (!allowed.has(token.name)) throw new RegistryError(`${asked}, which is not in its ${list}`);
+      if (listed !== undefined && !listed.has(token.name)) {
+        throw new RegistryError(`${asked}, which is not in its requiresPorts`);
+      }
       if (token !== plan.tokens.get(token.name)) throw new RegistryError(`${asked} with a token that is not the registered one`);
       return implementations.get(token.name) as T | undefined;
     };
     const ports: Ports = Object.freeze({
-      get: <T>(token: PortToken<T>): T => resolve(token, required, "requiresPorts") as T,
-      // Every used token is in one of the module's two lists.
-      find: <T>(token: PortToken<T>): T | undefined => resolve(token, used, "uses"),
+      get: <T>(token: PortToken<T>): T => resolve(token, required) as T,
+      find: <T>(token: PortToken<T>): T | undefined => resolve(token),
     });
     return {
       deps: Object.freeze({ ...depsOf(module), ports }),

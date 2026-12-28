@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import path from "node:path";
 import express from "express";
 import type { InlineConfig } from "vite";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 // The development server must not serve uploaded files (Phase 4 spec §6.5): `.data/` is read
 // through signed URLs only. No server is started: the configuration setupVite passes is resolved.
@@ -16,10 +16,16 @@ vi.mock("vite", async (importActual) => ({
   },
 }));
 
+const REFUSAL = 'The request id "C:\\app\\.data\\files\\x" is outside of Vite serving allow list.';
+
 describe("the development server's file access", () => {
-  it("denies everything under .data, and the files it denied before", async () => {
+  beforeAll(async () => {
     const { setupVite } = await import("./vite");
     await setupVite(createServer(), express());
+  }, 60_000);
+  afterEach(() => vi.restoreAllMocks());
+
+  it("denies everything under .data, and the files it denied before", async () => {
     const { resolveConfig, isFileLoadingAllowed } = await vi.importActual<typeof import("vite")>("vite");
     const config = await resolveConfig(passed[0]!, "serve");
     const app = path.resolve(import.meta.dirname, "..").replaceAll("\\", "/");
@@ -33,15 +39,22 @@ describe("the development server's file access", () => {
     expect(allowed("node_modules/.vite/deps/react.js")).toBe(true);
   }, 60_000);
 
-  it("keeps running when it refuses a file, and stops on any other error as before", () => {
+  const logError = (message: string) => {
     const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
-    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const { error } = passed[0]!.customLogger!;
-    error('The request id "C:\\app\\.data\\files\\x" is outside of Vite serving allow list.');
-    expect(exit).not.toHaveBeenCalled();
-    error("Pre-transform error: is outside of Vite serving allow list.");
-    expect(exit).toHaveBeenCalledWith(1);
-    exit.mockRestore();
-    quiet.mockRestore();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    passed[0]!.customLogger!.error(message);
+    return exit;
+  };
+
+  it("keeps running when it refuses a file", () => {
+    expect(logError(REFUSAL)).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["another error", "Pre-transform error: something"],
+    ["the refusal inside another error", `Internal server error: ${REFUSAL}`],
+    ["the refusal with more after it", `${REFUSAL}\nmore`],
+  ])("stops on %s, as before", (_label, message) => {
+    expect(logError(message)).toHaveBeenCalledWith(1);
   });
 });
