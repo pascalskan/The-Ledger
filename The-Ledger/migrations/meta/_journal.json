@@ -295,6 +295,20 @@
       "when": 1798478083737,
       "tag": "0041_operational_limit_lift_access",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1798478947850,
+      "tag": "0042_review_reentry_columns",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1798478956872,
+      "tag": "0043_review_reentry_rules",
+      "breakpoints": true
     }
   ]
 }
