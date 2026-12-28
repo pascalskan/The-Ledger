@@ -255,6 +255,52 @@ interface PortPlan {
   readonly provided: Map<string, { binding: PortBinding<unknown>; module: string }>;
   /** Every token seen, one per name: what a module's token is compared with when no provider exists. */
   readonly tokens: ReadonlyMap<string, PortToken<unknown>>;
+  /** The provided ports' names in the order to create them: a used one before its user. */
+  readonly order: readonly string[];
+}
+
+/**
+ * Phase 4 spec §4.17: what a binding may use. The token is in its module's lists, a port that is
+ * not human-only holds no human-only one, and `creationOrder` refuses a cycle.
+ */
+function checkUses(modules: readonly ModuleRegistration[]): void {
+  for (const module of modules) {
+    const listed = new Set([...(module.requiresPorts ?? []), ...(module.optionalPorts ?? [])].map((token) => token.name));
+    for (const binding of module.providesPorts ?? []) {
+      for (const used of binding.uses ?? []) {
+        const label = `The implementation of the port "${binding.token.name}" in module "${module.name}" uses the port "${used.name}"`;
+        if (!listed.has(used.name)) {
+          throw new RegistryError(`${label}, which is in neither the module's requiresPorts nor its optionalPorts`);
+        }
+        if (used.humanOnly && !binding.token.humanOnly) {
+          throw new RegistryError(`${label}, which is human-only, while "${binding.token.name}" is not`);
+        }
+      }
+    }
+  }
+}
+
+/** Topological over `uses`, and otherwise the order the providers are listed in. A used port that nothing provides orders nothing. */
+function creationOrder(provided: PortPlan["provided"]): string[] {
+  const order: string[] = [];
+  const done = new Set<string>();
+  const path: string[] = [];
+  const visit = (name: string): void => {
+    if (done.has(name)) return;
+    if (path.includes(name)) {
+      const cycle = [...path.slice(path.indexOf(name)), name].map((port) => `"${port}"`).join(" -> ");
+      throw new RegistryError(`Port implementations use one another in a cycle: ${cycle}`);
+    }
+    path.push(name);
+    for (const used of provided.get(name)!.binding.uses ?? []) {
+      if (provided.has(used.name)) visit(used.name);
+    }
+    path.pop();
+    done.add(name);
+    order.push(name);
+  };
+  for (const name of provided.keys()) visit(name);
+  return order;
 }
 
 function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolean): PortPlan {
@@ -300,6 +346,11 @@ function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolea
       provided.set(binding.token.name, { binding, module: module.name });
     }
   }
+  for (const module of modules) {
+    for (const binding of module.providesPorts ?? []) {
+      for (const token of binding.uses ?? []) remember(token);
+    }
+  }
   // The platform requires its own ports in the api and worker: unbound is refused like any other port.
   // In this order, so that a missing status port is the one named when both are.
   if (requireWiring) {
@@ -310,7 +361,8 @@ function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolea
       required.set(token.name, entry);
     }
   }
-  if (!requireWiring) return { required, provided, tokens };
+  // A script creates no implementation, so nothing is used and there is no order to find.
+  if (!requireWiring) return { required, provided, tokens, order: [] };
   for (const [name, { modules: requirers }] of required) {
     if (!provided.has(name)) {
       throw new RegistryError(`The port "${name}" is required by "${requirers.join('", "')}" but no module provides it`);
@@ -321,7 +373,8 @@ function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolea
       throw new RegistryError(`Module "${module}" provides the port "${name}", which no module requires`);
     }
   }
-  return { required, provided, tokens };
+  checkUses(modules);
+  return { required, provided, tokens, order: creationOrder(provided) };
 }
 
 /**
@@ -471,10 +524,53 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
   const moduleDeps = new Map(modules.map((module) => [module.name, depsFor(module)] as const));
   const depsOf = (module: ModuleRegistration) => moduleDeps.get(module.name)!;
 
-  // Step 2: create every implementation. `ports.get` throws here.
-  for (const [name, { binding, module }] of plan.provided) {
+  /**
+   * Phase 4 spec §4.17: the `deps` of one binding that has `uses`. Its ports give those and nothing
+   * else, until `close`. The rest is the module's own object: there is no second `auth`.
+   * In the worker too: `checkUses` let only a human-only binding use a human-only port.
+   */
+  const creationDeps = (module: ModuleRegistration, uses: readonly PortToken<unknown>[]) => {
+    const used = new Set(uses.map((token) => token.name));
+    const required = new Set((module.requiresPorts ?? []).map((token) => token.name));
+    let open = true;
+    const resolve = <T>(token: PortToken<T>, allowed: ReadonlySet<string>, list: string): T | undefined => {
+      const asked = `Module "${module.name}" asked for the port "${token.name}"`;
+      if (!open) {
+        throw new RegistryError(`${asked} after its implementation was created; ports cannot be resolved lazily`);
+      }
+      if (!used.has(token.name)) {
+        throw new RegistryError(
+          `${asked} while port implementations are being created; implementations cannot depend on other ports unless the binding lists them in uses`,
+        );
+      }
+      if (!allowed.has(token.name)) throw new RegistryError(`${asked}, which is not in its ${list}`);
+      if (token !== plan.tokens.get(token.name)) throw new RegistryError(`${asked} with a token that is not the registered one`);
+      return implementations.get(token.name) as T | undefined;
+    };
+    const ports: Ports = Object.freeze({
+      get: <T>(token: PortToken<T>): T => resolve(token, required, "requiresPorts") as T,
+      // Every used token is in one of the module's two lists.
+      find: <T>(token: PortToken<T>): T | undefined => resolve(token, used, "uses"),
+    });
+    return {
+      deps: Object.freeze({ ...depsOf(module), ports }),
+      close: () => {
+        open = false;
+      },
+    };
+  };
+
+  // Step 2: create every implementation, a used one first. `ports.get` throws here but for `uses`.
+  for (const name of plan.order) {
+    const { binding, module } = plan.provided.get(name)!;
     const registration = modules.find((m) => m.name === module)!;
-    const implementation = binding.create(depsOf(registration)) as object;
+    const view = binding.uses === undefined ? undefined : creationDeps(registration, binding.uses);
+    let implementation: object;
+    try {
+      implementation = binding.create(view?.deps ?? depsOf(registration)) as object;
+    } finally {
+      view?.close();
+    }
     const wrapped = wrapPortImplementation(binding.token as PortToken<object>, implementation, module);
     implementations.set(
       name,

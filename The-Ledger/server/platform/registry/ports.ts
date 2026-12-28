@@ -32,6 +32,11 @@ export interface PortToken<T> {
 export interface PortBinding<T> {
   readonly token: PortToken<T>;
   readonly create: (deps: ModuleDeps) => T;
+  /**
+   * The ports `create` may take from its `deps.ports` (Phase 4 spec §4.17). Each is also in the
+   * module's `requiresPorts` or `optionalPorts`. Only a `humanOnly` binding may use a `humanOnly` one.
+   */
+  readonly uses?: readonly PortToken<unknown>[];
 }
 
 export interface Ports {
@@ -67,8 +72,13 @@ export function definePort<T>(
 }
 
 /** Used by the IMPLEMENTING (higher) module, in `providesPorts`. */
-export function bind<T>(token: PortToken<T>, create: (deps: ModuleDeps) => T): PortBinding<T> {
-  return Object.freeze({ token, create });
+export function bind<T>(
+  token: PortToken<T>,
+  create: (deps: ModuleDeps) => T,
+  options: { readonly uses?: readonly PortToken<unknown>[] } = {},
+): PortBinding<T> {
+  const uses = options.uses ?? [];
+  return Object.freeze({ token, create, ...(uses.length === 0 ? {} : { uses: Object.freeze([...uses]) }) });
 }
 
 /** Every function-valued property of `target`, own or inherited below Object.prototype. */
