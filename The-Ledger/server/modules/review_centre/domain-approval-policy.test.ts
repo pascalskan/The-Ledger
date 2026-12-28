@@ -3,11 +3,13 @@ import {
   assertApproverAuthority,
   assertReviewerInScope,
   canDecide,
+  isOnlyCeoException,
   type ApproverAction,
   type Decider,
+  type OnlyCeoFacts,
   type SubmissionToDecide,
 } from "./domain/approval-policy";
-import { NotDecidedError, RefusedError } from "./domain/errors";
+import { RefusedError } from "./domain/errors";
 
 const PM: Decider = { kind: "user", causationId: null, userId: "pm-1", role: "pm" };
 const CEO: Decider = { kind: "user", causationId: null, userId: "ceo-1", role: "ceo" };
@@ -20,8 +22,8 @@ const row = (over: Partial<SubmissionToDecide> = {}): SubmissionToDecide => ({
   submitterId: "worker-1",
   requiresCeo: false,
   actorManagesJob: true,
-  recordedBy: null,
-  pmClosedBy: null,
+  workOf: null,
+  onlyCeo: null,
   ...over,
 });
 
@@ -74,26 +76,79 @@ describe("who may open, approve and reject", () => {
   });
 });
 
-describe("rule 5, undecided (OQ4-01)", () => {
-  const MADE = [{ recordedBy: PM.userId }, { pmClosedBy: PM.userId }] as const;
+// A re-entry is the sender's, of the work of a person who has left (D-36).
+const LEFT = "worker-left";
+type Manager = "sender" | "work_of" | "another, able" | "another, unable" | "none";
+const facts = (manager: Manager, anotherCeoActive: boolean): OnlyCeoFacts => ({
+  anotherCeoActive,
+  jobManagerId: { sender: CEO.userId, work_of: LEFT, "another, able": "pm-2", "another, unable": "pm-2", none: null }[manager],
+  // "work_of" here has returned as an active PM: still not someone who may decide their own work.
+  jobManagerActive: manager === "sender" || manager === "work_of" || manager === "another, able",
+});
+const reEntry = (over: Partial<SubmissionToDecide> = {}): Partial<SubmissionToDecide> => ({
+  submitterId: CEO.userId,
+  workOf: LEFT,
+  ...over,
+});
 
-  it.each(MADE)("answers neither way for a PM who made the hours: %o", (made) => {
-    for (const action of ACTIONS) {
-      expect(() => assertApproverAuthority(action, PM, row(made))).toThrow(NotDecidedError);
-    }
-    expect(canDecide(PM, row(made))).toBe(false);
+describe("rule 3: neither the sender nor the person whose work it is", () => {
+  // another CEO active, the item requires the CEO, the job's manager, may the sending CEO decide
+  it.each<[boolean, boolean, Manager, boolean]>([
+    [false, false, "sender", true],
+    [false, false, "work_of", true],
+    [false, false, "another, able", false],
+    [false, false, "another, unable", true],
+    [false, false, "none", true],
+    [false, true, "sender", true],
+    [false, true, "work_of", true],
+    [false, true, "another, able", true],
+    [false, true, "another, unable", true],
+    [false, true, "none", true],
+    [true, false, "sender", false],
+    [true, false, "work_of", false],
+    [true, false, "another, able", false],
+    [true, false, "another, unable", false],
+    [true, false, "none", false],
+    [true, true, "sender", false],
+    [true, true, "work_of", false],
+    [true, true, "another, able", false],
+    [true, true, "another, unable", false],
+    [true, true, "none", false],
+  ])("a CEO's own re-entry: other CEO %s, CEO-only %s, manager %s: decides %s", (other, requiresCeo, manager, may) => {
+    const over = reEntry({ requiresCeo, onlyCeo: facts(manager, other) });
+    expect(every(CEO, over)).toEqual(may ? allow : refuse("OWN_SUBMISSION"));
+    expect(isOnlyCeoException(CEO, row(over))).toBe(may);
   });
 
-  it("does not concern a CEO, nor a PM who made none of the facts", () => {
-    expect(every(CEO, { recordedBy: CEO.userId, pmClosedBy: CEO.userId })).toEqual(allow);
-    expect(every(PM, { recordedBy: "worker-1", pmClosedBy: "pm-2" })).toEqual(allow);
+  // Each row has every fact the exception could want: what refuses is who is asking, or what is missing.
+  const open = { requiresCeo: true, onlyCeo: facts("none", false) };
+  it.each<[string, Decider, Partial<SubmissionToDecide>]>([
+    ["a CEO's own item that is no re-entry", CEO, { ...open, submitterId: CEO.userId }],
+    ["a CEO's own work, entered again by another", CEO, { ...open, submitterId: "ceo-2", workOf: CEO.userId }],
+    ["a CEO who is both sender and work_of", CEO, reEntry({ ...open, workOf: CEO.userId })],
+    ["a re-entry whose facts were not read", CEO, reEntry({ requiresCeo: true })],
+    ["a PM's own re-entry", PM, reEntry({ ...open, submitterId: PM.userId })],
+    ["a PM's own work, entered again by another", PM, reEntry({ ...open, workOf: PM.userId })],
+    ["a PM's own item", PM, { ...open, submitterId: PM.userId }],
+  ])("refuses %s", (_what, actor, over) => {
+    expect(every(actor, over)).toEqual(refuse("OWN_SUBMISSION"));
+    expect(isOnlyCeoException(actor, row(over))).toBe(false);
   });
 
-  it.each(MADE)("yields to scope and to rules 3 and 4: %o", (made) => {
-    expect(every(PM, { ...made, actorManagesJob: false })).toEqual(refuse("NOT_FOUND"));
-    expect(every(PM, { ...made, submitterId: PM.userId })).toEqual(refuse("OWN_SUBMISSION"));
-    expect(every(PM, { ...made, requiresCeo: true })).toEqual(refuse("CEO_REQUIRED"));
-    expect(outcome("approve", PM, { ...made, status: "approved" })).toBe("already");
+  it("leaves everyone else to rules 1, 2 and 4", () => {
+    const over = reEntry({ onlyCeo: facts("another, able", false) });
+    expect(every(PM, over)).toEqual(allow);
+    expect(every({ ...CEO, userId: "ceo-2" }, over)).toEqual(allow);
+    expect(every(PM, { ...over, requiresCeo: true })).toEqual(refuse("CEO_REQUIRED"));
+    expect(every(PM, { ...over, actorManagesJob: false })).toEqual(refuse("NOT_FOUND"));
+    expect(isOnlyCeoException(PM, row(over))).toBe(false);
+  });
+
+  it("gives the exception to no one but a signed-in human", () => {
+    const over = reEntry({ onlyCeo: facts("none", false) });
+    expect(every({ ...CEO, causationId: "an-event" }, over)).toEqual(refuse("FORBIDDEN"));
+    expect(every({ ...CEO, kind: "system" }, over)).toEqual(refuse("FORBIDDEN"));
+    expect(every({ ...CEO, role: "worker" }, over)).toEqual(refuse("FORBIDDEN"));
   });
 });
 

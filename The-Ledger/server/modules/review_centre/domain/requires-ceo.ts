@@ -1,5 +1,4 @@
 import type { SubmissionType } from "./codes";
-import { NotDecidedError } from "./errors";
 import type { Money } from "./money";
 
 // `requires_ceo`, computed once at intake and never changed (§4.3).
@@ -13,13 +12,17 @@ export type CeoFacts =
       readonly type: "expense";
       readonly amount: Money;
       readonly billable: boolean;
-      /** The rejected expense this one corrects required the CEO (OQ4-10). */
-      readonly correctsCeoOnly: boolean;
+      /** The rejected expense this one corrects or re-enters required the CEO (OQ4-10, D-36). */
+      readonly predecessorRequiredCeo: boolean;
     };
 
 export function requiresCeo(facts: CeoFacts): boolean {
   if (facts.type !== "expense") return false;
-  // Who decides another currency awaits the owner, OQ4-11: neither answer is given.
-  if (facts.amount.currency !== "GBP") throw new NotDecidedError("OQ4-11");
-  return facts.billable || facts.correctsCeoOnly || facts.amount.minor > PM_LIMIT_PENCE;
+  // The limit is in pounds, so another currency is the CEO's whatever the amount (D-37).
+  return (
+    facts.billable ||
+    facts.predecessorRequiredCeo ||
+    facts.amount.currency !== "GBP" ||
+    facts.amount.minor > PM_LIMIT_PENCE
+  );
 }
