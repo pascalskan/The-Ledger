@@ -3,6 +3,7 @@ import { companyDate } from "../domain/calendar-date";
 import { jobWorld, on } from "../jobs-fixture.test";
 import { operationalHarness, refusal, uuid } from "../use-case-harness.test";
 import {
+  cancelJob,
   changeJobDates,
   changeJobPm,
   createJob,
@@ -111,12 +112,37 @@ describe("creating a job", () => {
     await unchanged(c, "NOT_ELIGIBLE", make(c.ceo, { assignedPmId: gone.userId }));
   });
 
-  it("lets a PM open one at their site or where they have a job, and nowhere else", async () => {
+  it("lets a PM open one at their site or where they manage an open job, and nowhere else", async () => {
     const c = await w.company();
     await unchanged(c, "FORBIDDEN", () => createJob(h.deps(), h.as(c.otherPm), body(c)));
     await createJob(h.deps(), h.as(c.pm), body(c, { assignedPmId: c.otherPm.userId }));
     expect((await createJob(h.deps(), h.as(c.otherPm), body(c, { assignedPmId: c.otherPm.userId }))).created).toBe(true);
   });
+
+  it.each(["draft", "scheduled", "active", "pending_closure"] as const)(
+    "counts a %s job of theirs, but no finished one and none passed on (D-42)",
+    async (status) => {
+      const c = await w.company();
+      const finished = await w.job(c, { assignedPmId: c.otherPm.userId });
+      await w.force(finished, "scheduled", "active", "pending_closure", "closed");
+      const dropped = await w.job(c, { assignedPmId: c.otherPm.userId });
+      await cancelJob(h.deps(), h.as(c.ceo), dropped, {});
+      // For the other PM, so that the job made never counts for the next refusal.
+      const open = () => createJob(h.deps(), h.as(c.otherPm), body(c));
+      await unchanged(c, "FORBIDDEN", open);
+
+      const jobId = await w.job(c, { assignedPmId: c.otherPm.userId });
+      if (status !== "draft") {
+        const path = ["scheduled", "active", "pending_closure"] as const;
+        await w.force(jobId, ...path.slice(0, path.indexOf(status) + 1));
+      }
+      expect((await open()).created).toBe(true);
+
+      await changeJobPm(h.deps(), h.as(c.ceo), jobId, { assignedPmId: c.pm.userId });
+      await unchanged(c, "FORBIDDEN", open);
+      expect((await createJob(h.deps(), h.as(c.ceo), body(c))).created).toBe(true);
+    },
+  );
 });
 
 describe("changing a job", () => {

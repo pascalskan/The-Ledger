@@ -397,7 +397,7 @@ const AUDIT_JOB = [
   'scheduling_conflict_override', 'job_activated', 'shift_started', 'shift_ended_timesheet_created', 'shift_pm_closed', 'shift_recorded_manually',
   'job_milestone_changed', 'job_deliverable_changed', 'rate_requested', 'rate_request_approved', 'rate_request_declined', 'rate_request_withdrawn',
   'job_cancellation_requested', 'job_cancellation_approved', 'job_cancellation_declined', 'job_cancellation_withdrawn', 'late_hours_held',
-  'late_hours_accepted', 'late_hours_declined',
+  'late_hours_accepted', 'late_hours_declined', 'job_acknowledged_items',
 ];
 const EVENTS_NO_JOB = ['ClientCreated', 'SiteCreated', 'SiteStatusChanged', 'SiteArchived'];
 const EVENTS_JOB = [

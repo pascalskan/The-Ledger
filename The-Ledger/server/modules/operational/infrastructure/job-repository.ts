@@ -289,6 +289,24 @@ export const jobRepository: JobRepository<UnitOfWork> = {
     return rows.length === 1;
   },
 
+  async hasOpenJobManagedBy(uow, scope, siteId, userId) {
+    const rows = await uow.tx
+      .select({ jobId: jobs.jobId })
+      .from(jobs)
+      .where(
+        tenantWhere(
+          jobs,
+          uow.context,
+          jobsIn(uow, scope),
+          eq(jobs.assignedPmId, userId),
+          eq(jobs.siteId, siteId),
+          notFinal(),
+        ),
+      )
+      .limit(1);
+    return rows.length === 1;
+  },
+
   async readJobContexts(uow, scope, jobIds) {
     if (jobIds.length === 0) return [];
     const rows = await uow.tx

@@ -107,7 +107,8 @@ describe('G3-20 what a PM may not do', () => {
       );
       refused(await call(g, 'post', `/jobs/${w.jobs.active}/cancel`, w.tokens.pm1, { reason: 'Gate' }), 'FORBIDDEN');
     });
-    await job(h, w, { siteId: away });
+    // T: a job there that they manage and that is still open (D-42).
+    await job(h, w, { siteId: away, status: 'active', assignedPmId: w.pm1.userId });
     data(await call(g, 'post', '/jobs', w.tokens.pm1, newJob(w, { siteId: away })), 201);
   });
 });

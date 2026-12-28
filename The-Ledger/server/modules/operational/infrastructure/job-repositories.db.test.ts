@@ -127,6 +127,26 @@ async function move(w: World, jobId: JobId, ...statuses: ("scheduled" | "active"
 const ids = (list: readonly { jobId: JobId }[]) => list.map((row) => row.jobId);
 
 describe("jobs", () => {
+  it("tells whether a user manages an open job at a site, in their company only", async () => {
+    const [w, b] = [await world(), await world()];
+    const has = (scope: World["pmScope"], userId = w.pm, siteId = w.siteId) =>
+      w.in((uow) => jobs.hasOpenJobManagedBy(uow, scope, siteId, userId));
+    const jobId = await job(w);
+    expect(await has(w.pmScope)).toBe(true);
+    expect(await has(w.pmScope, w.otherPm)).toBe(false);
+    expect(await has(w.pmScope, w.pm, parseSiteId(randomUUID()))).toBe(false);
+    expect(await b.in((uow) => jobs.hasOpenJobManagedBy(uow, b.ceoScope, w.siteId, w.pm))).toBe(false);
+    await w.in((uow) =>
+      jobs.setJobStatus(uow, w.ceoScope, jobId, { status: "cancelled", cancelledBy: w.ceo, reason: null }),
+    );
+    expect(await has(w.pmScope)).toBe(false);
+    const done = await job(w);
+    await move(w, done, "scheduled", "active", "pending_closure");
+    expect(await has(w.pmScope)).toBe(true);
+    await w.in((uow) => jobs.closeJob(uow, w.ceoScope, done, w.ceo, null));
+    expect(await has(w.pmScope)).toBe(false);
+  });
+
   it("inserts once, reads with the client's and site's names, and changes", async () => {
     const w = await world();
     const jobId = await job(w);

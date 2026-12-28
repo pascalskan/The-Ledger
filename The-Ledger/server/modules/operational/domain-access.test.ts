@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mayChangeClient, mayChangeSite, scopeForPublicFunction, scopeOf } from "./domain/access-policy";
+import { mayChangeClient, mayChangeSite, mayOpenJobAtSite, scopeForPublicFunction, scopeOf } from "./domain/access-policy";
 import type { UserId } from "./domain/ids";
 
 // §4.3 (D-25, D-28): what each role sees and may change.
@@ -68,4 +68,17 @@ describe("who may change a site", () => {
 it("reaches every shift for a CEO, a PM and a public function, and a worker's own", () => {
   expect(["ceo", "pm", "worker", "admin"].map((role) => scope(role).shifts)).toEqual(["all", "all", "own", "none"]);
   expect(scopeForPublicFunction("c").shifts).toBe("all");
+});
+
+describe("who may open a job at a site", () => {
+  it.each([
+    ["ceo", other, false, true],
+    ["pm", me, false, true],
+    ["pm", other, true, true],
+    ["pm", null, false, false],
+    ["pm", other, false, false],
+    ["worker", me, true, false],
+  ] as const)("%s, assigned to %s, an open job of theirs %s: %s", (role, assignedPmId, hasOpenJobOfActor, expected) => {
+    expect(mayOpenJobAtSite(scope(role), { assignedPmId, hasOpenJobOfActor })).toBe(expected);
+  });
 });

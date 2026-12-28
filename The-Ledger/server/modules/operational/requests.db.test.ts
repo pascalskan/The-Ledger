@@ -294,7 +294,7 @@ describe("asking to cancel a job, and the decision", () => {
     const [cancelled] = entries(c, jobId).filter((e) => e.entryType === "job_cancelled");
     expect([cancelled!.actorId, cancelled!.newValue, cancelled!.metadata]).toEqual([
       c.ceo.userId,
-      { status: "cancelled", acknowledgedLosses: [loss.submissionId], reason: "CEO reason" },
+      { status: "cancelled", acknowledgedLosses: [loss.submissionId], acknowledgedTotal: 1, reason: "CEO reason" },
       { cancellationRequestId: id },
     ]);
     expect(h.events(c.companyId).slice(events)).toEqual([
@@ -341,7 +341,78 @@ describe("cancelling a job directly", () => {
     expect((await cancel(c.pm)()).status).toBe("cancelled");
     expect(await state(c)).toEqual(before);
     const [entry] = entries(c, jobId).filter((e) => e.entryType === "job_cancelled");
-    expect(entry!.newValue).toEqual({ status: "cancelled", acknowledgedLosses: [] });
+    expect(entry!.newValue).toEqual({ status: "cancelled", acknowledgedLosses: [], acknowledgedTotal: 0 });
+  });
+
+  /** What a committed cancellation appended about the job, in the order it did. */
+  const appended = (c: Company, jobId: string) =>
+    entries(c, jobId)
+      .filter((e) => e.entryType === "job_cancelled" || e.entryType === "job_acknowledged_items")
+      .map((e) => ({ entryType: e.entryType, jobId: e.jobId, newValue: e.newValue }));
+
+  it.each([500, 501, 1700, 5000])("records %i acknowledged losses, 500 to an entry, in order", async (count) => {
+    const c = await w.company();
+    const jobId = await scene(c, "active");
+    review.losses = Array.from({ length: count }, () => ({ submissionId: uuid(), type: "expense" as const }));
+    const ids = review.losses.map((loss) => loss.submissionId);
+    await cancelJob(deps(), h.as(c.ceo), jobId, { reason: "Client pulled out", acknowledgedLosses: ids });
+
+    const [main, ...parts] = appended(c, jobId);
+    expect(main).toEqual({
+      entryType: "job_cancelled",
+      jobId,
+      newValue: {
+        status: "cancelled",
+        reason: "Client pulled out",
+        acknowledgedLosses: ids.slice(0, 500),
+        acknowledgedTotal: count,
+      },
+    });
+    const expected = [];
+    for (let from = 500; from < count; from += 500) {
+      expected.push({
+        entryType: "job_acknowledged_items",
+        jobId,
+        newValue: { of: "job_cancelled", part: from / 500 + 1, items: ids.slice(from, from + 500) },
+      });
+    }
+    expect(parts).toEqual(expected);
+    // Every part is about the job, its site and its client, as the act itself is.
+    const about = entries(c, jobId)
+      .filter((e) => e.entryType === "job_cancelled" || e.entryType === "job_acknowledged_items")
+      .map((e) => [e.sourceObjectType, e.sourceObjectId, e.siteId, e.clientId]);
+    expect(about).toEqual(about.map(() => ["Job", jobId, c.siteId, c.clientId]));
+  });
+
+  it("writes nothing when a later part cannot be appended", async () => {
+    const c = await w.company();
+    const jobId = await scene(c, "active");
+    review.losses = Array.from({ length: 1100 }, () => ({ submissionId: uuid(), type: "expense" as const }));
+    const ids = review.losses.map((loss) => loss.submissionId);
+    const real = deps();
+    const failing: typeof real = {
+      ...real,
+      run: (context, work) =>
+        real.run(context, (uow) => {
+          let parts = 0;
+          const append = uow.audit.append.bind(uow.audit);
+          // Replaced on the unit itself: the authority port knows a unit by identity.
+          Object.assign(uow.audit, {
+            async append(entry: Parameters<typeof append>[0]) {
+              if (entry.entryType === "job_acknowledged_items" && (parts += 1) === 2) {
+                throw new Error("planted failure on part 3");
+              }
+              return append(entry);
+            },
+          });
+          return work(uow);
+        }),
+    };
+    const before = await state(c);
+    const sent = { reason: "Client pulled out", acknowledgedLosses: ids };
+    expect(await refusal(cancelJob(failing, h.as(c.ceo), jobId, sent))).toBe("Error");
+    // The rows of the module; the gate reads the stored entries (G3-193).
+    expect(await state(c)).toEqual(before);
   });
 });
 
