@@ -132,9 +132,10 @@ describe('G4-34 each state and command', () => {
     }
     const issueId = await seeded('acknowledged');
     sent(await run(tokens.pm1, issueId, 'resolve', { resolutionNote: 'Gate fixed it' }), 200);
+    const busy = await seeded('in_progress');
     await still(h, s.companyId, async () => {
       refusal(await run(tokens.ceo, issueId, 'close', { reason: REASON }), 'VALIDATION_ERROR');
-      refusal(await run(tokens.ceo, await seeded('in_progress'), 'resolve', { resolutionNote: 'x'.repeat(2001) }), 'VALIDATION_ERROR');
+      refusal(await run(tokens.ceo, busy, 'resolve', { resolutionNote: 'x'.repeat(2001) }), 'VALIDATION_ERROR');
     });
     sent(await run(tokens.ceo, issueId, 'close'), 200);
     expect((await row(issueId)).resolution_note).toBe('Gate fixed it');
