@@ -1,6 +1,6 @@
 # PHASE 4a — INVENTORY & ASSET MODULE
 
-Version: 0.10.1 (DRAFT): the owner's Phase 4 answers (D-32 to D-42); see the change table below
+Version: 0.10.2 (DRAFT): the owner's Phase 4 answers (D-32 to D-42); see the change table below
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4a-amend-d32` (from `backend`)
@@ -18,6 +18,7 @@ Branch: `agent/backend-architect/phase-4a-amend-d32` (from `backend`)
 | 0.9 | Another PM's job use is hidden again; repeats before the change right; OQ4a-25 and 26 to the owner |
 | 0.10 | D-39: equipment still on a job is confirmed at closing (§4.6, F4a-7); D-36: usage of a re-entered report is the author's; gate rows G4a-85 to 87 |
 | 0.10.1 | `requireUnfinishedAssets`: a missing provider stops start-up |
+| 0.10.2 | `409 UNFINISHED_ITEMS` lists everything unfinished at that moment (G4a-85) |
 
 Every choice the sources do not settle is a question in §12, numbered `OQ4a-nn`. The text describes the recommended answer. Where sources disagree, or this draft departs from one, §2.3 says so (`C4a-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
@@ -1143,7 +1144,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-81 | The check for an archived person who holds nothing, and for one with 201 open assignments. The port called directly for B's user, and as a PM, a worker and a system context | Both lists empty; 200 entries and `truncated`; no money in any answer. B's user: empty lists; the other three refused |
 | G4a-82 | W1 holds an asset and a van with stock. Read every `inventory` table as the owner; C1 archives W1; the real worker delivers; read; reactivate; deliver; read | The three reads are equal |
 | G4a-83 | W1 holds three assets and a van with stock. While W1 is archived: P1 returns one, C1 moves one to W2, P1 transfers stock out of the van. Reactivate W1 as a worker; W1 reads the catalogue, C1 the assignments by `workerId` and the reactivation lists | Each command succeeds. W1 is `mine` on the third asset only, listed once; the other two show ended, in history only; the van is theirs with the reduced level. From 4a.3: W2's report on J1 naming the third asset is accepted |
-| G4a-85 | J1 holds two assets by job assignment and one ended one; a crew worker holds one, S1 has one, J2 has one. C1 closes J1 naming nothing, then one, then both. A second job: name an item, return the asset, close. Start with `requireUnfinishedAssets` and no Inventory provider; build the production registry | `409 UNFINISHED_ITEMS` listing exactly the two, then the one missing; nothing written. Closed, `job_closed` lists both; both assignments still open and `job_over`; no `inventory` row changed. The second closes. Start-up is refused, naming the port. The production registry requires it and Inventory provides it |
+| G4a-85 | J1 holds two assets by job assignment and one ended one; a crew worker holds one, S1 has one, J2 has one. C1 closes J1 naming nothing, then one, then both. A second job: name an item, return the asset, close. Start with `requireUnfinishedAssets` and no Inventory provider; build the production registry | `409 UNFINISHED_ITEMS` both times, each listing both items (everything unfinished at that moment, named or not); nothing written. Closed, `job_closed` lists both; both assignments still open and `job_over`; no `inventory` row changed. The second closes. Start-up is refused, naming the port. The production registry requires it and Inventory provides it |
 | G4a-86 | The port called as a PM, a worker and a system context, for B's job and an unknown one. C1 cancels a job holding an asset | Refused; `[]`; cancelled with no asset named, listed `job_over` |
 | G4a-37 | Start and end shifts on a job-held and a worker-held asset; a completed record; a shift never ended; return, move, maintain, retire while `in_use`; a site-held asset during a shift | `in_use` and back; return, move and maintain succeed, `shiftOpen` true; retire `409 ASSIGNMENT_OPEN`; site asset stays `assigned` |
 | G4a-38 | W1 holds an asset (worker assignment) and works on J2; P1 lists, reads, returns it | `in_use`; no shift in any answer; returned |
