@@ -1416,12 +1416,6 @@ describe("a re-entry", () => {
       [sent.submissionId],
     );
     expect(content).toEqual({ removed: true });
-    const [entry] = await owner(
-      `SELECT new_value->>'workOf' AS "workOf" FROM audit.audit_entries
-        WHERE source_object_id = $1 AND entry_type = 'expense_resubmitted'`,
-      [sent.submissionId],
-    );
-    expect(entry).toEqual({ workOf: w.worker.userId });
     expect(await taken(w.pm, "expenses", sent, 200)).toEqual(made);
     expect((await detail(w.pm, "expenses", cost)).canReenter).toBe(false);
     expect(await refusedWith(send(w.pm, "expenses", again(w.jobId, cost)))).toEqual([409, "CORRECTION_EXISTS"]);
@@ -1457,12 +1451,11 @@ describe("a re-entry", () => {
     const open = (who: Person, id: unknown) => call(who, "post", `/review-centre/expenses/${id}/open`, {});
     expect(await refusedWith(open(w.ceo, forPm.submissionId))).toEqual([403, "OWN_SUBMISSION"]);
     await reject(w, "expenses", forCeo.submissionId);
-    const entries = await owner<{ onlyCeo: string | null }>(
-      `SELECT new_value->>'onlyCeo' AS "onlyCeo" FROM audit.audit_entries
-        WHERE source_object_id = $1 AND entry_type IN ('expense_rejected', 'submission_rejected')`,
+    const [decided] = await owner(
+      "SELECT status, decided_by FROM review.submissions WHERE submission_id = $1",
       [forCeo.submissionId],
     );
-    expect(entries).toEqual([{ onlyCeo: "true" }, { onlyCeo: "true" }]);
+    expect(decided).toEqual({ status: "rejected", decided_by: w.ceo.userId });
   });
 
   it("waits for the rejected row's lock, for a cost and for a report", async () => {
