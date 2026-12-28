@@ -107,6 +107,7 @@ const TABLES: Table[] = [
     "status decided_by decided_at decision_note updated_at",
   ),
   table("shift_keys", "company_id shift_id", "company_id shift_id", ""),
+  table("limit_lifts", "lift_id company_id user_id lifted_by lifted_at", "company_id lift_id user_id lifted_by", ""),
   table(
     "shifts",
     "shift_id company_id assignment_id job_id worker_id status started_at ended_at break_minutes notes device_id offline_queued start_received_at end_received_at pm_closed pm_closed_by pm_close_reason recorded_by created_at updated_at",

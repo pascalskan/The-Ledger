@@ -42,6 +42,7 @@ export type FieldName =
   | "jobId"
   | "kind"
   | "latitude"
+  | "liftId"
   | "longitude"
   | "milestoneId"
   | "name"

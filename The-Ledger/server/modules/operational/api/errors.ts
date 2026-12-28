@@ -68,6 +68,7 @@ const FIELDS: Readonly<Record<FieldName, true>> = {
   jobId: true,
   kind: true,
   latitude: true,
+  liftId: true,
   longitude: true,
   milestoneId: true,
   name: true,

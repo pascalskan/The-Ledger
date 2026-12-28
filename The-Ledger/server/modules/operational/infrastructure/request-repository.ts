@@ -4,6 +4,7 @@ import type { UserId } from "../domain/ids";
 import type { JobId } from "../domain/job-ids";
 import type { CancellationRequestRepository } from "../domain/request-repositories";
 import type { CancellationRequestRecord, RequestId, RequestStatus } from "../domain/requests";
+import { afterLatestLift } from "./lift-repository";
 import { requestsIn } from "./job-scoped";
 import { cancellationRequests } from "./schema";
 import { onlyRow } from "./scoped";
@@ -134,6 +135,7 @@ export const cancellationRequestRepository: CancellationRequestRepository<UnitOf
           requestsIn(uow, scope, cancellationRequests.requestedBy),
           eq(cancellationRequests.requestedBy, requestedBy),
           gte(cancellationRequests.requestedAt, since),
+          afterLatestLift(uow, cancellationRequests.requestedAt, requestedBy),
         ),
       );
     return rows.map((row) => row.requestedAt);

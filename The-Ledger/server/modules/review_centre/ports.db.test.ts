@@ -54,7 +54,7 @@ beforeAll(async () => {
   auth = await importAuthKeys(config);
   const logger = createLogger({ service: "api", level: "debug", destination: { write: (line) => void logged.push(line) } });
   const registries = buildRegistries({
-    modules: [createIdentityModule(), tenantModule, operationalModule, createReviewCentreModule()],
+    modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, operationalModule, createReviewCentreModule()],
     process: "api",
     pool: pools.app,
     logger,

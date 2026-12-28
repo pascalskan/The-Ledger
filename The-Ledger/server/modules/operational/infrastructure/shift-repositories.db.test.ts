@@ -17,6 +17,8 @@ import { DeviceId, parseShiftId, ShiftNotes, ShiftReason, type ShiftId } from ".
 import type { NewHeldRecord, NewShift, ShiftPosition } from "../domain/shift-repositories";
 import { parseAssignmentId, type AssignmentId } from "../domain/assignment";
 import { heldShiftRepository as held } from "./held-shift-repository";
+import { parseLiftId } from "../domain/ids";
+import { limitLiftRepository as lifts } from "./lift-repository";
 import { shiftRepository as shifts } from "./shift-repository";
 
 // Part 3.3's repositories inside real units of work, as ledger_app: scopes, paging, the writes and the
@@ -428,6 +430,26 @@ describe("the counts for the record limits (§4.6)", () => {
     for (const time of times) expect(now.getTime() - time.getTime()).toBeLessThan(60_000);
     expect(times.every((time) => time <= now)).toBe(true);
     expect((await read("own", w.manager)).now).toBeInstanceOf(Date);
+  });
+
+  it("take only what was received after the account's latest limit lift (D-41)", async () => {
+    const w = await world();
+    const count = async (kind: "own" | "hand", userId: UserId) =>
+      (await inUnit(w.companyId, (uow) => shifts.listRecordTimes(uow, w.ceo, { kind, userId }, 60_000))).times.length;
+    const lift = () =>
+      inUnit(w.companyId, (uow) =>
+        lifts.insertLift(uow, { liftId: parseLiftId(randomUUID()), userId: w.worker, liftedBy: w.manager }),
+      );
+    await shift(w, { from: 1, to: 2 });
+    await hold(w, { from: 5, to: 6 });
+    await shift(w, { from: 3, to: 4, workerId: w.mate });
+    expect(await lift()).toBe(true);
+    expect([await count("own", w.worker), await count("own", w.mate)]).toEqual([0, 1]);
+    await shift(w, { from: 7, to: 8 });
+    await hold(w, { from: 9, to: 10 });
+    expect(await count("own", w.worker)).toBe(2);
+    await lift();
+    expect(await count("own", w.worker)).toBe(0);
   });
 });
 

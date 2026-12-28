@@ -822,3 +822,19 @@ export const jobDeliverables = operationalSchema.table(
     index("job_deliverables_company_id_job_id_deliverable_id_idx").on(table.companyId, table.jobId, table.itemId),
   ],
 );
+
+/** T3-18 (D-41). Append-only: a lift of one account's limits. */
+export const limitLifts = operationalSchema.table(
+  "limit_lifts",
+  {
+    liftId: uuid("lift_id").notNull(),
+    companyId: companyId(),
+    userId: uuid("user_id").notNull(),
+    liftedBy: uuid("lifted_by").notNull(),
+    liftedAt: stamped("lifted_at"),
+  },
+  (table) => [
+    primaryKey({ name: "limit_lifts_pkey", columns: [table.companyId, table.liftId] }),
+    index("limit_lifts_company_id_user_id_lifted_at_idx").on(table.companyId, table.userId, table.liftedAt),
+  ],
+);

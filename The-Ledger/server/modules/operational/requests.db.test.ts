@@ -510,6 +510,34 @@ describe("how many requests one account may make", () => {
     expect((await later.createRateRequest(h.as(c.pm), ask(c, jobId))).created).toBe(true);
   });
 
+  it("counts, of both kinds, only what was made after the account's latest limit lift (D-41)", async () => {
+    const c = await w.company();
+    const jobId = await scene(c, "active");
+    const pastRates = () =>
+      h.owner(
+        `INSERT INTO operational.rate_requests
+           (company_id, request_id, kind, job_id, worker_id, amount, currency, requested_by, status, decided_by, decided_at)
+         SELECT $1, gen_random_uuid(), 'normal', $2, $3, 1, 'GBP', $4, 'declined', $5, now() FROM generate_series(1, 25)`,
+        [c.companyId, jobId, c.worker.userId, c.pm.userId, c.ceo.userId],
+      );
+    const lift = (userId: string) =>
+      h.owner(
+        "INSERT INTO operational.limit_lifts (company_id, lift_id, user_id, lifted_by) VALUES ($1, gen_random_uuid(), $2, $3)",
+        [c.companyId, userId, c.ceo.userId],
+      );
+    await pastRates();
+    await past(c, jobId, 25);
+    await lift(c.otherPm.userId);
+    await unchanged(c, "REQUEST_LIMIT", () => askRate(c.pm, ask(c, jobId)));
+    await lift(c.pm.userId);
+    expect((await askRate(c.pm, ask(c, jobId))).created).toBe(true);
+    // Full again at the whole figure: 1 made, 24 and 25 stored after the lift.
+    await pastRates();
+    await past(c, jobId, 23);
+    expect((await askRate(c.pm, ask(c, jobId, { kind: "special" }))).created).toBe(true);
+    await unchanged(c, "REQUEST_LIMIT", () => askCancel(c.pm, jobId));
+  });
+
   it("lets one of two new requests at 49 through", async () => {
     const c = await w.company();
     const [first, second] = [await scene(c, "active"), await scene(c, "active")];

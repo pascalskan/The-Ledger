@@ -154,7 +154,7 @@ describe("the catalogue of part 3.2", () => {
       ),
     ).toEqual([
       "cancellation_requests", "clients", "held_shifts", "job_assignments", "job_deliverables", "job_milestones",
-      "job_worker_rates", "jobs", "pm_profiles", "previous_addresses", "rate_requests", "shift_keys", "shifts", "site_contacts", "sites", "worker_profiles",
+      "job_worker_rates", "jobs", "limit_lifts", "pm_profiles", "previous_addresses", "rate_requests", "shift_keys", "shifts", "site_contacts", "sites", "worker_profiles",
       "worker_rates",
     ]);
   });

@@ -8,6 +8,7 @@ import type { JobId } from "../domain/job-ids";
 import type { ShiftId } from "../domain/shift";
 import type { OwnShiftRecord, ShiftRecord, ShiftStatus } from "../domain/shift-records";
 import { OPEN_SHIFT_IDS_MAX, type ShiftRepository } from "../domain/shift-repositories";
+import { afterLatestLift } from "./lift-repository";
 import { heldShifts, jobAssignments, jobs, shiftKeys, shifts } from "./schema";
 import { anyOf, onlyRow, sameCompany, shiftsIn } from "./scoped";
 import { asMicros, asText } from "./shift-columns";
@@ -334,6 +335,7 @@ export const shiftRepository: ShiftRepository<UnitOfWork> = {
              shiftsIn(uow, scope, shifts.workerId),
              counted(sql`${shifts.workerId}`, sql`${shifts.recordedBy}`),
              sql`${shifts.startReceivedAt} >= ${since}`,
+             afterLatestLift(uow, shifts.startReceivedAt, userId),
              sql`NOT EXISTS (SELECT 1 FROM ${heldShifts}
                    WHERE ${heldShifts.companyId} = ${shifts.companyId} AND ${heldShifts.shiftId} = ${shifts.shiftId})`,
            )}
@@ -346,6 +348,7 @@ export const shiftRepository: ShiftRepository<UnitOfWork> = {
              shiftsIn(uow, scope, heldShifts.workerId),
              counted(sql`${heldShifts.workerId}`, sql`${heldShifts.recordedBy}`),
              sql`${heldShifts.receivedAt} >= ${since}`,
+             afterLatestLift(uow, heldShifts.receivedAt, userId),
            )}
         ) AS counted ON true`);
     return {
