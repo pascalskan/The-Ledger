@@ -5,7 +5,7 @@ import { submitReport } from "./submit-report";
 import { submitTimesheet, type TimesheetCorrectionDependencies } from "./timesheet-correction";
 
 // The order of a correction, what it copies and what it writes to the audit log and the outbox, with
-// no database: corrections.db.test.ts has the stored rows.
+// no database: api/intake.db.test.ts has the stored rows.
 
 const ME = "11111111-1111-4111-8111-111111111111";
 const JOB = "55555555-5555-4555-8555-555555555555";

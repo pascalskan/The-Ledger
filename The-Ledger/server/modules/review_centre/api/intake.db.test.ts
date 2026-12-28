@@ -223,12 +223,12 @@ const report = (shiftId: string, change: Body = {}): Body => ({
 });
 const photo = (fileId: string = randomUUID()) => ({ fileId, contentType: "image/jpeg", byteSize: 1000 });
 
-async function shiftOf(w: World, who: Person, jobId: string, ended = true): Promise<string> {
+async function shiftOf(w: World, who: Person, jobId: string, ended = true, hoursAgo = 1): Promise<string> {
   const shiftId = randomUUID();
   const now = Math.floor(Date.now() / 1000) * 1000;
   const at = (hours: number) => new Date(now - hours * 3_600_000).toISOString();
-  const whole = ended ? { endedAt: at(1), breakMinutes: 0 } : {};
-  await ok(who, "/workers/me/shifts", { shiftId, jobId, startedAt: at(2), offlineQueued: false, ...whole });
+  const whole = ended ? { endedAt: at(hoursAgo), breakMinutes: 0 } : {};
+  await ok(who, "/workers/me/shifts", { shiftId, jobId, startedAt: at(hoursAgo + 1), offlineQueued: false, ...whole });
   return shiftId;
 }
 
@@ -382,42 +382,6 @@ describe("a report", () => {
     expect(await taken(w.worker, "reports", sent, 200)).toEqual(first);
     expect(await refusedWith(send(w.worker, "reports", { ...sent, workSummary: "Other" }))).toEqual([409, "SUBMISSION_KEY_REUSED"]);
     expect(await refusedWith(send(w.worker, "reports", report(shiftId)))).toEqual([409, "REPORT_EXISTS"]);
-  });
-
-  // M3b turns the matching reference round: it then stores the correction.
-  it("stores nothing that names a rejected item until corrections are built", async () => {
-    const w = await world();
-    const shiftId = await shiftOf(w, w.worker, w.jobId);
-    const first = report(shiftId);
-    const cost = expense(w.jobId);
-    await taken(w.worker, "reports", first);
-    await taken(w.worker, "expenses", cost);
-    // The row and its reason in one statement: the database asks for both at commit.
-    await owner(
-      `WITH rejected AS (
-         UPDATE review.submissions SET status = 'rejected', decided_at = now(), decided_by = $2
-          WHERE submission_id = ANY($1::uuid[]) RETURNING company_id, submission_id
-       )
-       INSERT INTO review.rejections (company_id, submission_id, reason)
-       SELECT company_id, submission_id, 'Please send this again' FROM rejected`,
-      [[first.submissionId, cost.submissionId], w.ceo.userId],
-    );
-    const before = await stored(w);
-    const res = await send(w.worker, "reports", report(shiftId));
-    expect([res.status, res.body.error.code, res.body.error.details]).toEqual([
-      422,
-      "CORRECTION_REQUIRED",
-      { rejectedSubmissionId: first.submissionId },
-    ]);
-    for (const [what, body] of [
-      ["reports", report(shiftId, { rejectedSubmissionRef: first.submissionId })],
-      ["expenses", expense(w.jobId, { rejectedSubmissionRef: cost.submissionId })],
-    ] as const) {
-      expect(await refusedWith(send(w.worker, what, body))).toEqual([422, "CORRECTION_NOT_ALLOWED"]);
-    }
-    const carried = { receipt: { fileId: randomUUID(), copiedFromFileId: randomUUID() } };
-    expect(await refusedWith(send(w.worker, "expenses", expense(w.jobId, carried)))).toEqual([404, "NOT_FOUND"]);
-    expect(await stored(w)).toEqual(before);
   });
 });
 
@@ -831,5 +795,397 @@ describe("a file", () => {
         ask(w.worker, randomUUID(), "confirm"),
       ]),
     ).toEqual([400, 400, 400, 404]);
+  });
+});
+
+// Corrections (UC4-02, and the reference of UC4-03 and 04).
+
+const hours = (shiftId: string, change: Body = {}): Body => ({
+  submissionId: randomUUID(), shiftId, workedSeconds: 3000, breakMinutes: 10, offlineQueued: false, ...change,
+});
+const correctHours = (who: Person, body: Body) => call(who, "post", "/review-centre/me/timesheets", body);
+const timesheetOf = async (shiftId: string) =>
+  (
+    await owner<{ id: string }>(
+      `SELECT submission_id AS id FROM review.submissions
+        WHERE shift_id = $1 AND submission_type = 'timesheet' ORDER BY submitted_at DESC LIMIT 1`,
+      [shiftId],
+    )
+  )[0]!.id;
+const withdraw = (who: Person, id: unknown) => ok(who, `/review-centre/me/submissions/${id}/withdraw`, {}, 200);
+async function reject(w: World, type: "timesheets" | "reports" | "expenses", id: unknown): Promise<void> {
+  await ok(w.ceo, `/review-centre/${type}/${id}/open`, {}, 200);
+  await ok(w.ceo, `/review-centre/${type}/${id}/reject`, { reason: "Please send this again" }, 200);
+}
+const canCorrect = async (who: Person, id: unknown) => (await read(who, `/submissions/${id}`)).data.canCorrect;
+/** The bytes have arrived: a confirm is not what these tests are about. */
+const arrive = (w: World, fileId: unknown) =>
+  owner("UPDATE review.files SET storage_key = $1 || '/files/' || file_id, uploaded_at = now() WHERE file_id = $2", [
+    w.companyId,
+    fileId,
+  ]);
+const fileRow = async (fileId: unknown) =>
+  (
+    await owner(
+      `SELECT purpose, content_type, byte_size::int AS bytes, storage_key, copied_from_file_id AS source
+         FROM review.files WHERE file_id = $1`,
+      [fileId],
+    )
+  )[0]!;
+const header = async (id: unknown) =>
+  (
+    await owner(
+      `SELECT job_id, requires_ceo, arrived_late, rejected_submission_ref AS ref
+         FROM review.submissions WHERE submission_id = $1`,
+      [id],
+    )
+  )[0]!;
+const rowsOfShift = async (shiftId: string) =>
+  (await owner("SELECT 1 FROM review.submissions WHERE shift_id = $1", [shiftId])).length;
+
+/**
+ * Starts `request` while the owner holds the row `lock` names, shows that it waits, runs `meanwhile`
+ * in the holder's transaction and lets it commit.
+ */
+async function whileHeld(
+  lock: { readonly table: string; readonly column: string; readonly id: unknown },
+  request: () => ReturnType<typeof send>,
+  meanwhile: (query: (text: string, values: unknown[]) => Promise<unknown>) => Promise<void> = async () => {},
+) {
+  let answer: ReturnType<typeof send> | undefined;
+  let settled = false;
+  await pools.owner.inTransaction(async (client) => {
+    await client.query(`SELECT 1 FROM ${lock.table} WHERE ${lock.column} = $1 FOR NO KEY UPDATE`, [lock.id]);
+    answer = request();
+    void answer.then(() => (settled = true));
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(settled, "waits for the lock").toBe(false);
+    await meanwhile((text, values) => client.query(text, values));
+  });
+  return answer!;
+}
+
+describe("a correction of hours", () => {
+  it("copies the shift and the price from the rejected row, and shows the sender no money", async () => {
+    const w = await world();
+    const shiftId = await shiftOf(w, w.worker, w.jobId);
+    const first = await timesheetOf(shiftId);
+    expect(await refusedWith(correctHours(w.worker, hours(shiftId)))).toEqual([409, "TIMESHEET_EXISTS"]);
+    expect(await canCorrect(w.worker, first)).toBe(false);
+    await reject(w, "timesheets", first);
+    expect(await canCorrect(w.worker, first)).toBe(true);
+
+    const bare = await correctHours(w.worker, hours(shiftId));
+    expect([bare.status, bare.body.error.code, bare.body.error.details]).toEqual([
+      422, "CORRECTION_REQUIRED", { rejectedSubmissionId: first },
+    ]);
+    const long = await correctHours(w.worker, hours(shiftId, { rejectedSubmissionRef: first, workedSeconds: 57_601 }));
+    expect([long.status, long.body.error.code, long.body.error.details]).toEqual([
+      422, "HOURS_ABOVE_LIMIT", { maxSeconds: 57_600 },
+    ]);
+    expect(await refusedWith(correctHours(w.other, hours(shiftId, { rejectedSubmissionRef: first })))).toEqual([
+      404, "SHIFT_NOT_FOUND",
+    ]);
+    expect(await rowsOfShift(shiftId)).toBe(1);
+
+    const sent = hours(shiftId, { rejectedSubmissionRef: first, workedSeconds: 57_600, notes: "Stayed late" });
+    const res = await correctHours(w.worker, sent);
+    expect([res.status, res.body.error]).toEqual([201, undefined]);
+    expect(res.body.data).toMatchObject({
+      type: "timesheet", status: "pending_review", rejectedSubmissionRef: first, workedSeconds: 57_600,
+      breakMinutes: 10, notes: "Stayed late", canCorrect: false,
+    });
+    expect(Object.keys(res.body.data).join()).not.toMatch(/rate|gross|billable|requiresCeo/i);
+    expect(await canCorrect(w.worker, first)).toBe(false);
+
+    const copied = async (id: unknown) =>
+      (
+        await owner(
+          `SELECT t.assignment_id, t.started_at, t.ended_at, t.recorded_by, t.start_received_at, p.rate,
+                  p.rate_currency, p.rate_source, p.rate_set_by
+             FROM review.timesheet_submissions AS t JOIN review.timesheet_pricing AS p USING (company_id, submission_id)
+            WHERE t.submission_id = $1`,
+          [id],
+        )
+      )[0];
+    expect(await copied(sent.submissionId)).toEqual(await copied(first));
+    const [price] = await owner(
+      `SELECT billable_seconds::int AS billable, gross_value AS gross FROM review.timesheet_pricing
+        WHERE submission_id = $1`,
+      [sent.submissionId],
+    );
+    expect(price).toEqual({ billable: 57_600, gross: "160.00" });
+
+    const again = await correctHours(w.worker, sent);
+    expect([again.status, again.body.data]).toEqual([200, res.body.data]);
+    for (const change of [{ notes: "Other" }, { workedSeconds: 1 }, { breakMinutes: 11 }]) {
+      expect(await refusedWith(correctHours(w.worker, { ...sent, ...change }))).toEqual([409, "SUBMISSION_KEY_REUSED"]);
+    }
+  });
+
+  it("replaces a withdrawn row, naming the latest rejected one if there is one", async () => {
+    const w = await world();
+    const shiftId = await shiftOf(w, w.worker, w.jobId);
+    const first = await timesheetOf(shiftId);
+    await withdraw(w.worker, first);
+    expect(await canCorrect(w.worker, first)).toBe(true);
+    const replacement = hours(shiftId);
+    expect((await correctHours(w.worker, replacement)).status).toBe(201);
+    await reject(w, "timesheets", replacement.submissionId);
+    const corrected = hours(shiftId, { rejectedSubmissionRef: replacement.submissionId });
+    expect((await correctHours(w.worker, corrected)).status).toBe(201);
+    await withdraw(w.worker, corrected.submissionId);
+    expect(await canCorrect(w.worker, replacement.submissionId)).toBe(true);
+    expect(await canCorrect(w.worker, corrected.submissionId)).toBe(false);
+    expect(await refusedWith(correctHours(w.worker, hours(shiftId)))).toEqual([422, "CORRECTION_REQUIRED"]);
+    const third = hours(shiftId, { rejectedSubmissionRef: replacement.submissionId });
+    expect((await correctHours(w.worker, third)).status).toBe(201);
+  });
+
+  it("is taken on an open job only, for a shift that has a timesheet", async () => {
+    const w = await world();
+    const open = await shiftOf(w, w.other, w.jobId, false);
+    expect(await refusedWith(correctHours(w.other, hours(open)))).toEqual([422, "CORRECTION_NOT_ALLOWED"]);
+    const shiftId = await shiftOf(w, w.worker, w.jobId);
+    const first = await timesheetOf(shiftId);
+    await reject(w, "timesheets", first);
+    await move(w.jobId, "cancelled");
+    expect(await canCorrect(w.worker, first)).toBe(false);
+    expect(await refusedWith(correctHours(w.worker, hours(shiftId, { rejectedSubmissionRef: first })))).toEqual([
+      422, "JOB_NOT_OPEN",
+    ]);
+  });
+
+  it("counts towards the limits, and stores nothing at one", async () => {
+    const w = await world();
+    const shiftId = await shiftOf(w, w.worker, w.jobId);
+    const first = await timesheetOf(shiftId);
+    await reject(w, "timesheets", first);
+    await bulkIssues(w, w.worker, w.jobId, 80);
+    const res = await correctHours(w.worker, hours(shiftId, { rejectedSubmissionRef: first }));
+    expect([res.status, res.body.error.code, res.body.error.details.limits]).toEqual([
+      429, "SUBMISSION_LIMIT_REACHED", ["job_items_day"],
+    ]);
+    expect(Number(res.headers["retry-after"])).toBeGreaterThanOrEqual(60);
+    expect(await rowsOfShift(shiftId)).toBe(1);
+  });
+
+  it("waits for the rejected row's lock, and sees what was stored while it waited", async () => {
+    const w = await world();
+    const shiftId = await shiftOf(w, w.worker, w.jobId);
+    const first = await timesheetOf(shiftId);
+    await reject(w, "timesheets", first);
+    const id = randomUUID();
+    const res = await whileHeld(
+      { table: "review.submissions", column: "submission_id", id: first },
+      () => correctHours(w.worker, hours(shiftId, { rejectedSubmissionRef: first })),
+      async (query) => {
+        await query(
+          `INSERT INTO review.submissions (company_id, submission_id, submission_type, job_id, submitter_id, shift_id,
+             requires_ceo, rejected_submission_ref)
+           SELECT company_id, $2, submission_type, job_id, submitter_id, shift_id, requires_ceo, submission_id
+             FROM review.submissions WHERE submission_id = $1`,
+          [first, id],
+        );
+        const facts = `worker_id, assignment_id, started_at, ended_at, break_minutes, worked_seconds, recorded_by,
+          start_received_at, end_received_at, pm_closed, starts_before_assignment, ends_after_removal, ends_after_completion`;
+        await query(
+          `INSERT INTO review.timesheet_submissions (company_id, submission_id, ${facts})
+           SELECT company_id, $2, ${facts} FROM review.timesheet_submissions WHERE submission_id = $1`,
+          [first, id],
+        );
+        const price = "worked_seconds, rate, rate_currency, rate_source, rate_set_by, billable_seconds, gross_value";
+        await query(
+          `INSERT INTO review.timesheet_pricing (company_id, submission_id, ${price})
+           SELECT company_id, $2, ${price} FROM review.timesheet_pricing WHERE submission_id = $1`,
+          [first, id],
+        );
+      },
+    );
+    expect([res.status, res.body.error?.code]).toEqual([409, "TIMESHEET_EXISTS"]);
+  });
+
+  it("answers the same item sent twice at once with one row", async () => {
+    const w = await world();
+    const shiftId = await shiftOf(w, w.worker, w.jobId);
+    const first = await timesheetOf(shiftId);
+    await reject(w, "timesheets", first);
+    const sent = hours(shiftId, { rejectedSubmissionRef: first });
+    const both = await Promise.all([correctHours(w.worker, sent), correctHours(w.worker, sent)]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 201]);
+    expect(await rowsOfShift(shiftId)).toBe(2);
+  });
+});
+
+describe("a correction of a cost", () => {
+  async function rejected(w: World, change: Body = {}) {
+    const receipt = photo();
+    const sent = expense(w.jobId, { receipt, ...change });
+    await taken(w.worker, "expenses", sent);
+    await arrive(w, receipt.fileId);
+    await reject(w, "expenses", sent.submissionId);
+    return { id: sent.submissionId as string, fileId: receipt.fileId };
+  }
+  const carried = (copiedFromFileId: string) => ({ fileId: randomUUID(), copiedFromFileId });
+
+  it("carries the receipt, keeps the CEO's rule, and is the one correction of the rejection", async () => {
+    const w = await world();
+    const first = await rejected(w, { billableToClient: true });
+    expect(await canCorrect(w.worker, first.id)).toBe(true);
+    const receipt = carried(first.fileId);
+    const sent = expense(w.jobId, { rejectedSubmissionRef: first.id, receipt, amount: "1" });
+    const made = await taken(w.worker, "expenses", sent);
+    expect(made).toMatchObject({
+      rejectedSubmissionRef: first.id, canCorrect: false,
+      receipt: { fileId: receipt.fileId, contentType: "image/jpeg", byteSize: 1000, arrived: true },
+    });
+    const { storage_key } = await fileRow(first.fileId);
+    expect(await fileRow(receipt.fileId)).toEqual({
+      purpose: "receipt", content_type: "image/jpeg", bytes: 1000, storage_key, source: first.fileId,
+    });
+    expect(await header(sent.submissionId)).toMatchObject({ requires_ceo: true, ref: first.id, arrived_late: false });
+    expect(await taken(w.worker, "expenses", sent, 200)).toEqual(made);
+    expect(await canCorrect(w.worker, first.id)).toBe(false);
+    expect(await refusedWith(send(w.worker, "expenses", expense(w.jobId, { rejectedSubmissionRef: first.id })))).toEqual([
+      409, "CORRECTION_EXISTS",
+    ]);
+    await withdraw(w.worker, sent.submissionId);
+    expect(await canCorrect(w.worker, first.id)).toBe(true);
+    await taken(w.worker, "expenses", expense(w.jobId, { rejectedSubmissionRef: first.id }));
+  });
+
+  it("names the sender's own rejected cost, and carries only an arrived file of it", async () => {
+    const w = await world();
+    const first = await rejected(w);
+    const another = await rejected(w);
+    const pending = expense(w.jobId, { receipt: photo() });
+    await taken(w.worker, "expenses", pending);
+    const bare = photo();
+    const absent = expense(w.jobId, { receipt: bare });
+    await taken(w.worker, "expenses", absent);
+    await reject(w, "expenses", absent.submissionId);
+    const before = await stored(w);
+    for (const [name, who, change, expected] of [
+      ["another's", w.other, { rejectedSubmissionRef: first.id }, [404, "NOT_FOUND"]],
+      ["unknown", w.worker, { rejectedSubmissionRef: randomUUID() }, [404, "NOT_FOUND"]],
+      ["pending", w.worker, { rejectedSubmissionRef: pending.submissionId }, [422, "CORRECTION_NOT_ALLOWED"]],
+      ["another item's file", w.worker, { rejectedSubmissionRef: first.id, receipt: carried(another.fileId) }, [404, "NOT_FOUND"]],
+      ["never arrived", w.worker, { rejectedSubmissionRef: absent.submissionId, receipt: carried(bare.fileId) }, [404, "NOT_FOUND"]],
+      ["no reference", w.worker, { receipt: carried(first.fileId) }, [404, "NOT_FOUND"]],
+    ] as const) {
+      expect.soft(await refusedWith(send(who, "expenses", expense(w.jobId, change))), name).toEqual(expected);
+    }
+    expect(await stored(w)).toEqual(before);
+  });
+
+  it("takes its job from the new row: a finished one makes a late cost, and no grace holds its own", async () => {
+    const w = await world();
+    const [first, second, third] = [await rejected(w), await rejected(w), await rejected(w)];
+    const elsewhere = await w.job();
+    await remove(w.jobId, w.worker, w.pm, 0);
+    await remove(elsewhere, w.worker, w.pm, 0);
+    const onto = (ref: string, jobId: string) => expense(jobId, { rejectedSubmissionRef: ref });
+    expect(await refusedWith(send(w.worker, "expenses", onto(first.id, elsewhere)))).toEqual([422, "GRACE_PERIOD_ENDED"]);
+    await taken(w.worker, "expenses", onto(first.id, w.jobId));
+    await move(w.jobId, "closed");
+    const late = onto(second.id, w.jobId);
+    await taken(w.worker, "expenses", late);
+    expect(await header(late.submissionId)).toMatchObject({ arrived_late: true });
+    const moved = onto(third.id, await w.job("active"));
+    await taken(w.worker, "expenses", moved);
+    expect(await header(moved.submissionId)).toMatchObject({ arrived_late: false, job_id: moved.jobId });
+  });
+
+  it("onto another job locks the job it leaves too", async () => {
+    const w = await world();
+    const first = await rejected(w);
+    const elsewhere = await w.job();
+    const res = await whileHeld({ table: "operational.jobs", column: "job_id", id: w.jobId }, () =>
+      send(w.worker, "expenses", expense(elsewhere, { rejectedSubmissionRef: first.id })),
+    );
+    expect(res.status).toBe(201);
+  });
+
+  it("waits for the rejected row's lock, and sees a correction stored while it waited", async () => {
+    const w = await world();
+    const first = await rejected(w);
+    const id = randomUUID();
+    const res = await whileHeld(
+      { table: "review.submissions", column: "submission_id", id: first.id },
+      () => send(w.worker, "expenses", expense(w.jobId, { rejectedSubmissionRef: first.id })),
+      async (query) => {
+        await query(
+          `INSERT INTO review.submissions (company_id, submission_id, submission_type, job_id, submitter_id,
+             requires_ceo, rejected_submission_ref)
+           SELECT company_id, $2, submission_type, job_id, submitter_id, requires_ceo, submission_id
+             FROM review.submissions WHERE submission_id = $1`,
+          [first.id, id],
+        );
+        const content = "amount, currency, category, date_incurred, description, billable_to_client";
+        await query(
+          `INSERT INTO review.expense_submissions (company_id, submission_id, ${content})
+           SELECT company_id, $2, ${content} FROM review.expense_submissions WHERE submission_id = $1`,
+          [first.id, id],
+        );
+      },
+    );
+    expect([res.status, res.body.error?.code]).toEqual([409, "CORRECTION_EXISTS"]);
+  });
+});
+
+describe("a correction of a report", () => {
+  it("carries a photo under its own purpose, and is the shift's one live report", async () => {
+    const w = await world();
+    const shiftId = await shiftOf(w, w.worker, w.jobId);
+    const picture = photo();
+    const first = report(shiftId, { photos: [picture] });
+    await taken(w.worker, "reports", first);
+    await arrive(w, picture.fileId);
+    await reject(w, "reports", first.submissionId);
+    expect(await canCorrect(w.worker, first.submissionId)).toBe(true);
+    const again = () => ({ fileId: randomUUID(), copiedFromFileId: picture.fileId });
+    const ref = { rejectedSubmissionRef: first.submissionId };
+    const misplaced = report(shiftId, {
+      ...ref, observations: [{ type: "defect", description: "Crack", photos: [again()] }],
+    });
+    expect(await refusedWith(send(w.worker, "reports", misplaced))).toEqual([404, "NOT_FOUND"]);
+    const carried = again();
+    const sent = report(shiftId, { ...ref, workSummary: "Done properly", photos: [carried, photo()] });
+    const made = await taken(w.worker, "reports", sent);
+    expect(made).toMatchObject({
+      rejectedSubmissionRef: first.submissionId, canCorrect: false,
+      photos: [{ fileId: carried.fileId, arrived: true, byteSize: 1000 }, { arrived: false }],
+    });
+    expect(await taken(w.worker, "reports", sent, 200)).toEqual(made);
+    expect(await canCorrect(w.worker, first.submissionId)).toBe(false);
+    expect(await refusedWith(send(w.worker, "reports", report(shiftId, ref)))).toEqual([409, "REPORT_EXISTS"]);
+  });
+
+  it("waits for the rejected row's lock, and sees a report stored while it waited", async () => {
+    const w = await world();
+    const shiftId = await shiftOf(w, w.worker, w.jobId);
+    const first = report(shiftId);
+    await taken(w.worker, "reports", first);
+    await reject(w, "reports", first.submissionId);
+    const id = randomUUID();
+    const res = await whileHeld(
+      { table: "review.submissions", column: "submission_id", id: first.submissionId },
+      () => send(w.worker, "reports", report(shiftId, { rejectedSubmissionRef: first.submissionId })),
+      async (query) => {
+        await query(
+          `INSERT INTO review.submissions (company_id, submission_id, submission_type, job_id, submitter_id, shift_id,
+             requires_ceo, rejected_submission_ref)
+           SELECT company_id, $2, submission_type, job_id, submitter_id, shift_id, requires_ceo, submission_id
+             FROM review.submissions WHERE submission_id = $1`,
+          [first.submissionId, id],
+        );
+        await query(
+          `INSERT INTO review.report_submissions (company_id, submission_id, work_summary)
+           SELECT company_id, $2, work_summary FROM review.report_submissions WHERE submission_id = $1`,
+          [first.submissionId, id],
+        );
+      },
+    );
+    expect([res.status, res.body.error?.code]).toEqual([409, "REPORT_EXISTS"]);
   });
 });
