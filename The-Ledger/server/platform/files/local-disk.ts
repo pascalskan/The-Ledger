@@ -15,6 +15,8 @@ import type { PlatformFileStorage } from "./types";
 // The development adapter (Phase 4 spec §6.5): objects are files under `root`. Nothing is created
 // on disk until the first write. Uploads and copies are written beside the target as a `.part` file
 // and renamed over it, so a target is always one whole file. A `.part` name matches no key.
+// Known limit: Windows refuses to rename over a file that is open, so an upload to a key whose
+// download stalls for longer than the retries fails. Nothing downloads an `incoming/` object today.
 
 export interface LocalDiskOptions {
   readonly root: string;
@@ -27,6 +29,8 @@ const HEAD_BYTES = 16;
 const TRANSIENT = new Set(["EPERM", "EACCES", "EBUSY"]);
 const ATTEMPTS = 20;
 const RETRY_MS = 25;
+/** The codes of a download whose client left. Anything else is a fault of ours. */
+const CLIENT_LEFT = new Set(["ERR_STREAM_PREMATURE_CLOSE", "ERR_STREAM_UNABLE_TO_PIPE", "ECONNRESET", "EPIPE"]);
 
 const codeOf = (error: unknown) => (error as { code?: unknown } | null)?.code;
 const isAbsent = (error: unknown) => codeOf(error) === "ENOENT";
@@ -86,8 +90,6 @@ const tooShort = () => new AppError("BAD_REQUEST", 400, "The request could not b
 export function createLocalDiskStorage({ root, clock }: LocalDiskOptions): PlatformFileStorage {
   const base = path.resolve(root);
   const signer = createUrlSigner(clock);
-  /** One rename at a time for each target. */
-  const renames = new Map<string, Promise<void>>();
 
   /**
    * The path of a key, its folders checked. Null when a folder is absent and `create` is false.
@@ -119,17 +121,6 @@ export function createLocalDiskStorage({ root, clock }: LocalDiskOptions): Platf
     const existing = await statIfPresent(target);
     if (existing !== null && !existing.isFile()) throw new FileStorageError("the object is not a regular file");
     return target;
-  }
-
-  async function replace(part: string, target: string): Promise<void> {
-    const previous = renames.get(target) ?? Promise.resolve();
-    const next = previous.catch(() => undefined).then(() => retried(() => rename(part, target)));
-    renames.set(target, next);
-    try {
-      await next;
-    } finally {
-      if (renames.get(target) === next) renames.delete(target);
-    }
   }
 
   /** Null when there is no such object. The caller closes the handle. */
@@ -182,7 +173,7 @@ export function createLocalDiskStorage({ root, clock }: LocalDiskOptions): Platf
       if (received !== byteSize) throw tooShort();
       await handle.close();
       handle = undefined;
-      await replace(part, target);
+      await retried(() => rename(part, target));
       renamed = true;
     } finally {
       await handle?.close().catch(() => undefined);
@@ -199,12 +190,15 @@ export function createLocalDiskStorage({ root, clock }: LocalDiskOptions): Platf
     res.setHeader("Content-Type", contentType);
     res.setHeader("Content-Length", object.byteSize);
     res.setHeader("Content-Disposition", `attachment; filename="${name}.${EXTENSIONS[contentType]}"`);
+    const stream = object.handle.createReadStream();
     try {
-      // The stream closes the handle.
-      await pipeline(object.handle.createReadStream(), res);
+      await pipeline(stream, res);
     } catch (error) {
-      if (codeOf(error) === "ERR_STREAM_PREMATURE_CLOSE" || res.destroyed) throw new ClientGoneError();
-      throw error;
+      if (CLIENT_LEFT.has(String(codeOf(error)))) throw new ClientGoneError();
+      throw new FileStorageError("the object could not be read");
+    } finally {
+      // Closes the handle, also where the pipeline never began.
+      stream.destroy();
     }
   }
 
@@ -259,7 +253,7 @@ export function createLocalDiskStorage({ root, clock }: LocalDiskOptions): Platf
             if (isAbsent(error)) return false;
             throw error;
           }
-          await replace(part, target);
+          await retried(() => rename(part, target));
           renamed = true;
           return true;
         } finally {

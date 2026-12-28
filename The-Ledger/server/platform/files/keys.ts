@@ -1,3 +1,4 @@
+import { FileStorageError } from "./errors";
 import type { FileContentType } from "./types";
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -18,6 +19,16 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 // drive letter, device name or stream name can be part of a key.
 const KEY = new RegExp(`^${UUID}/(?:incoming|files)/${UUID}$`);
 const INCOMING_KEY = new RegExp(`^${UUID}/incoming/${UUID}$`);
+
+const checked = (key: string): string => {
+  if (!KEY.test(key)) throw new FileStorageError("the key is not in the accepted form");
+  return key;
+};
+
+/** Where a browser uploads a file. The ids are lower-case UUIDs: validate a caller's before this. */
+export const incomingFileKey = (companyId: string, fileId: string) => checked(`${companyId}/incoming/${fileId}`);
+/** Where a checked copy is kept, under an id the server has just made. */
+export const storedFileKey = (companyId: string, id: string) => checked(`${companyId}/files/${id}`);
 
 export function isFileKey(value: unknown): value is string {
   return typeof value === "string" && KEY.test(value);
