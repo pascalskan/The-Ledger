@@ -320,6 +320,7 @@ describe('G3-12 a worker and the management routes of 3.1 to 3.3', () => {
     ...ROUTES.filter((r) => !r.roles.includes('worker')),
     ...ROUTES_32.filter((r) => !r.roles.includes('worker')),
     ...ROUTES_33.filter((r) => !r.roles.includes('worker')),
+    { method: 'post' as const, path: '/limit-lifts' },
   ];
 
   it('G3-12: a worker is 403, never 400, with a bad query, body or id on any of them', async () => {

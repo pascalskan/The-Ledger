@@ -286,6 +286,7 @@ const EVERY = [
   ...[...ROUTES_33, ...ROUTES_34.map((r) => ({ ...r, roles: ['ceo', 'pm'] as const }))].map((r) => ({
     name: `${r.method.toUpperCase()} ${r.path}`, method: r.method, path: r.path, roles: r.roles as readonly Role[],
   })),
+  { name: 'POST /limit-lifts', method: 'post' as const, path: '/limit-lifts', roles: ['ceo'] as readonly Role[] },
 ];
 
 describe('G3-10, 22, 70 every route and its roles', () => {
@@ -390,6 +391,7 @@ describe('G3-10, 22, 70 every route and its roles', () => {
 const AUDIT_NO_JOB = [
   'client_created', 'client_updated', 'client_status_changed', 'site_created', 'site_updated', 'site_status_changed', 'site_pm_reassigned', 'site_archived',
   'worker_created', 'worker_classification_changed', 'worker_rate_changed', 'worker_profile_updated', 'pm_profile_updated',
+  'submission_limit_lifted',
 ];
 const AUDIT_JOB = [
   'job_created', 'job_created_at_site', 'job_updated', 'job_scheduled', 'job_schedule_updated', 'job_reopened', 'job_worker_assigned', 'job_worker_removed',
