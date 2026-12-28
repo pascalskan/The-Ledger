@@ -5,7 +5,13 @@ import { routeTemplate } from "../http/route-template";
 import { exposedClientStatus, isErrorObject } from "../logging/error-serializer";
 import { AppError, UnauthenticatedError } from "./app-error";
 import { sendErrorEnvelope } from "./error-envelope";
-import { ClientGoneError, ServiceBusyError, TenantStatusLookupError, UserAuthorityCheckError } from "./platform-errors";
+import {
+  ClientGoneError,
+  PoolBusyError,
+  ServiceBusyError,
+  TenantStatusLookupError,
+  UserAuthorityCheckError,
+} from "./platform-errors";
 
 // PS-07, Phase 0 spec §6.3. The error handler knows only AppError, ZodError, the
 // body parser's errors, other http-errors-style client errors, and "anything
@@ -20,6 +26,8 @@ interface Described {
   details: Record<string, unknown>;
   /** Log level for the error line; 4xx are DEBUG, 5xx are ERROR. */
   level: "debug" | "error";
+  /** Set for SERVICE_BUSY raised by the platform: the Retry-After header. */
+  retryAfterSeconds?: number;
 }
 
 function issueDetails(error: ZodError): Record<string, unknown> {
@@ -38,6 +46,14 @@ function isLockTimeout(error: unknown, depth = 0): boolean {
   return depth < 3 && isLockTimeout((error as { cause?: unknown }).cause, depth + 1);
 }
 
+/** The PoolBusyError on the error's cause chain, up to three levels down. No other cause is looked for. */
+function poolBusyCause(error: unknown, depth = 0): PoolBusyError | undefined {
+  if (!isErrorObject(error)) return undefined;
+  const cause = (error as { cause?: unknown }).cause;
+  if (cause instanceof PoolBusyError) return cause;
+  return depth < 2 ? poolBusyCause(cause, depth + 1) : undefined;
+}
+
 const INTERNAL_ERROR: Described = {
   status: 500,
   code: "INTERNAL_ERROR",
@@ -48,8 +64,12 @@ const INTERNAL_ERROR: Described = {
 
 function describe(error: unknown): Described {
   // First: a failed tenant-status lookup or user authority check is a 500 whatever its cause chain
-  // holds (fail closed).
-  if (error instanceof TenantStatusLookupError || error instanceof UserAuthorityCheckError) return INTERNAL_ERROR;
+  // holds (fail closed), but for one: where no connection was free for it, nothing was asked, and
+  // the request is refused as SERVICE_BUSY.
+  if (error instanceof TenantStatusLookupError || error instanceof UserAuthorityCheckError) {
+    const busy = poolBusyCause(error);
+    return busy === undefined ? INTERNAL_ERROR : describe(busy);
+  }
   if (error instanceof AppError) {
     return {
       status: error.status,
@@ -57,6 +77,7 @@ function describe(error: unknown): Described {
       message: error.safeMessage,
       details: { ...(error.details ?? {}) },
       level: error.status >= 500 ? "error" : "debug",
+      ...(error instanceof ServiceBusyError ? { retryAfterSeconds: error.retryAfterSeconds } : {}),
     };
   }
   if (error instanceof ZodError) {
@@ -154,7 +175,7 @@ export function createErrorHandler(logger: Logger): ErrorRequestHandler {
       const invalid = error instanceof UnauthenticatedError && error.invalidToken;
       res.setHeader("WWW-Authenticate", invalid ? 'Bearer error="invalid_token"' : "Bearer");
     }
-    if (error instanceof ServiceBusyError) res.setHeader("Retry-After", String(error.retryAfterSeconds));
+    if (described.retryAfterSeconds !== undefined) res.setHeader("Retry-After", String(described.retryAfterSeconds));
     sendErrorEnvelope(res, described.status, described.code, described.message, described.details);
   };
 }

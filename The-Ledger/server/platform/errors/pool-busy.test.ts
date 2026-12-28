@@ -1,8 +1,11 @@
 import { createServer, type AddressInfo, type Socket } from "node:net";
+import express from "express";
+import supertest from "supertest";
 import { describe, expect, it } from "vitest";
 import { createRuntimePool } from "../db/client";
 import { createLogger } from "../logging/logger";
-import { ServiceBusyError } from "./platform-errors";
+import { createErrorHandler } from "./error-handler";
+import { PoolBusyError, ServiceBusyError, TenantStatusLookupError, UserAuthorityCheckError } from "./platform-errors";
 
 // A database that cannot be reached is a fault, not a busy service: it stays 500 and is logged.
 
@@ -53,4 +56,27 @@ describe("a database that cannot be reached", () => {
     expect(answers).not.toContain("busy");
     expect(answers).not.toContain("connected");
   });
+});
+
+describe("a failed status lookup or authority check", () => {
+  const answer = async (error: Error) => {
+    const app = express();
+    app.get("/x", (_req, _res, next) => next(error));
+    app.use(createErrorHandler(logger));
+    const res = await supertest(app).get("/x");
+    return [res.status, res.body.error.code, res.headers["retry-after"]];
+  };
+
+  it.each([TenantStatusLookupError, UserAuthorityCheckError])(
+    "is 503 for a wait for a connection, at whatever depth of %o, and 500 for any other cause",
+    async (Failure) => {
+      const busy = [503, "SERVICE_BUSY", "5"];
+      expect(await answer(new Failure({ cause: new PoolBusyError() }))).toEqual(busy);
+      expect(await answer(new Failure({ cause: new Error("wrapped", { cause: new PoolBusyError() }) }))).toEqual(busy);
+      const lockTimeout = Object.assign(new Error("lock"), { code: "55P03" });
+      for (const cause of [new ServiceBusyError(), lockTimeout, new Error("timeout exceeded when trying to connect")]) {
+        expect(await answer(new Failure({ cause }))).toEqual([500, "INTERNAL_ERROR", undefined]);
+      }
+    },
+  );
 });

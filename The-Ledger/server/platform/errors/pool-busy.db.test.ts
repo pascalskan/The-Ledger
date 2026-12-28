@@ -1,10 +1,22 @@
-import express from "express";
+import { randomUUID } from "node:crypto";
+import os from "node:os";
+import { sql } from "drizzle-orm";
+import express, { Router } from "express";
 import supertest from "supertest";
 import { describe, expect, it } from "vitest";
+import { importAuthKeys } from "../auth/keys";
+import { signPlatformToken } from "../auth/jwt";
+import { loadApiConfig } from "../config";
 import { createOwnerPool, createRuntimePool, type DbPool } from "../db/client";
+import type { UnitOfWork } from "../db/unit-of-work";
 import { isInfrastructureError } from "../events/outbox-worker";
+import { createApiApp } from "../http/app";
 import { createLogger } from "../logging/logger";
-import { testDatabase } from "../testing/index";
+import { tenantStatusPort, userAuthorityPort } from "../registry/platform-ports";
+import { bind } from "../registry/ports";
+import type { ModuleRegistration } from "../registry/types";
+import { readTestDatabaseInputs, testDatabase } from "../testing/index";
+import { testKeyEnv } from "../testing/test-env";
 import { createErrorHandler } from "./error-handler";
 
 // A request that waits for a connection while every one is in use, against the installed pg-pool.
@@ -81,4 +93,106 @@ describe("every connection in use", () => {
     },
     30_000,
   );
+});
+
+// Every signed request asks the database twice before its route: the company's status, then the
+// user. Where neither could be asked for want of a connection the request is refused as busy;
+// any other failure of them stays 500. No handler runs either way, and nothing is remembered.
+
+type Fault = "none" | "pool full" | "broken connection";
+type Check = "tenant status" | "user authority";
+
+async function signedApp(check: Check) {
+  const { lines, logger } = capture();
+  const pool = createRuntimePool({ settings: testDatabase().app, logger, expectedRole: "ledger_app", max: 1 });
+  const state = { fault: "none" as Fault, handled: 0, release: () => {}, holder: Promise.resolve() };
+
+  /** Ends this unit's own connection, so that the unit fails as with any connection lost. */
+  const breakConnection = (uow: UnitOfWork) => uow.tx.execute(sql`SELECT pg_terminate_backend(pg_backend_pid())`);
+  /** Takes the pool's one connection and keeps it until `release`. */
+  const hold = () => {
+    state.holder = pool.withClient(() => new Promise<void>((done) => (state.release = done)));
+  };
+
+  const probe: ModuleRegistration = {
+    name: "probe",
+    apiRouters: { "/__probe": () => Router().get("/x", (_req, res) => void (state.handled++, res.json({ ok: true }))) },
+  };
+  const tenant: ModuleRegistration = {
+    name: "tenant",
+    providesPorts: [
+      bind(tenantStatusPort, () => ({
+        getStatus: async () => "active" as const,
+        getStatusAndVersion: async (uow: UnitOfWork) => {
+          if (check === "tenant status" && state.fault === "broken connection") await breakConnection(uow);
+          // Waits for the connection this unit holds, so it is next in the queue: ahead of the
+          // user authority check.
+          if (check === "user authority" && state.fault === "pool full") hold();
+          return { status: "active" as const, lifecycleVersion: 1 };
+        },
+      })),
+    ],
+  };
+  const identity: ModuleRegistration = {
+    name: "identity",
+    providesPorts: [
+      bind(userAuthorityPort, () => ({
+        check: async (uow: UnitOfWork) => {
+          if (check === "user authority" && state.fault === "broken connection") await breakConnection(uow);
+          return { status: "active" as const, role: "pm" as const, session: { live: true, tenantLifecycleVersion: 1 } };
+        },
+        lockAndConfirm: async () => undefined,
+      })),
+    ],
+  };
+
+  const config = loadApiConfig(
+    { NODE_ENV: "test", LEDGER_APP_DATABASE_URL: readTestDatabaseInputs().appTestUrl, ...testKeyEnv() },
+    { appDir: os.tmpdir() },
+  );
+  if (config.mode !== "full") throw new Error("expected full mode");
+  const auth = await importAuthKeys(config);
+  const app = createApiApp({ config, logger, db: pool, auth, modules: [probe, tenant, identity] });
+  const token = await signPlatformToken(
+    { sub: randomUUID(), company_id: randomUUID(), sid: randomUUID(), role: "pm", email: "pm@example.test" },
+    auth.platform,
+  );
+  const get = () => supertest(app).get("/api/v1/__probe/x").set("Authorization", `Bearer ${token}`);
+  return { pool, lines, state, get, hold };
+}
+
+const poolWaits = (lines: readonly string[]) => lines.filter((line) => line.includes("PoolBusyError"));
+
+describe.each(["tenant status", "user authority"] as const)("a signed request whose %s check", (check) => {
+  it("finds no connection free is 503, reaches no handler, and passes once one is", async () => {
+    const { pool, lines, state, get, hold } = await signedApp(check);
+    try {
+      state.fault = "pool full";
+      if (check === "tenant status") hold();
+      const res = await get();
+      expect([res.status, res.body.error?.code, res.headers["retry-after"]]).toEqual([503, "SERVICE_BUSY", "5"]);
+      expect([state.handled, poolWaits(lines).length]).toEqual([0, 1]);
+      state.release();
+      await state.holder;
+      state.fault = "none";
+      expect([(await get()).status, state.handled]).toEqual([200, 1]);
+    } finally {
+      state.release();
+      await pool.end();
+    }
+  }, 30_000);
+
+  it("loses its connection is 500, reaches no handler, and passes afterwards", async () => {
+    const { pool, lines, state, get } = await signedApp(check);
+    try {
+      state.fault = "broken connection";
+      const res = await get();
+      expect([res.status, res.body.error?.code, res.headers["retry-after"]]).toEqual([500, "INTERNAL_ERROR", undefined]);
+      expect([state.handled, poolWaits(lines).length]).toEqual([0, 0]);
+      state.fault = "none";
+      expect([(await get()).status, state.handled]).toEqual([200, 1]);
+    } finally {
+      await pool.end();
+    }
+  }, 30_000);
 });
