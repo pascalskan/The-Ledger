@@ -29,6 +29,7 @@ export interface NewTimesheet extends StoredFlags {
   readonly rateCurrency: string;
   readonly rateSource: string;
   readonly rateSetBy: string;
+  readonly requiresCeo: boolean;
 }
 
 export interface TimesheetRepository<Unit> {

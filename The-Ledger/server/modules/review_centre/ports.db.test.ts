@@ -161,6 +161,23 @@ const timesheets = (shiftId: string) =>
     [shiftId],
   );
 
+/** The times, assignment and job of a timesheet as stored, and as its shift and assignment have them. */
+async function copied(shiftId: string) {
+  const [stored] = await owner(
+    `SELECT h.job_id, t.assignment_id, t.started_at, t.ended_at, t.start_received_at, t.end_received_at, t.removed_at
+       FROM review.submissions h JOIN review.timesheet_submissions t USING (company_id, submission_id)
+      WHERE h.shift_id = $1`,
+    [shiftId],
+  );
+  const [source] = await owner(
+    `SELECT s.job_id, s.assignment_id, s.started_at, s.ended_at, s.start_received_at, s.end_received_at, a.removed_at
+       FROM operational.shifts s JOIN operational.job_assignments a USING (company_id, assignment_id)
+      WHERE s.shift_id = $1`,
+    [shiftId],
+  );
+  return { stored: stored!, source: source! };
+}
+
 /**
  * What a shift end leaves in the module's and Operational's tables, for one company. The audit entries
  * and events cannot be read by a module's test: use-cases.test.ts has what is written of them.
@@ -193,6 +210,11 @@ describe("every way of ending a shift", () => {
     const open = randomUUID();
     await ok(w.worker, "/workers/me/shifts", { shiftId: open, jobId: w.jobId, startedAt: ago(2), offlineQueued: false });
     await ok(w.pm, `/jobs/${w.jobId}/shifts/${open}/close`, { endedAt: ago(1), breakMinutes: 0, reason: "Left" }, 200);
+    // Started, and then sent again whole: the completed record ends the open shift.
+    const ended = randomUUID();
+    const begun = { shiftId: ended, jobId: w.jobId, startedAt: ago(1), offlineQueued: false };
+    await ok(w.worker, "/workers/me/shifts", begun);
+    await ok(w.worker, "/workers/me/shifts", { ...begun, endedAt: ago(0.5), breakMinutes: 0 }, 200);
 
     for (const [shiftId, expected] of [
       [byWorker, { worked_seconds: "2700", break_minutes: 15, notes: "Gate\nlines", recorded_by: w.worker.userId,
@@ -200,7 +222,10 @@ describe("every way of ending a shift", () => {
       [whole.shiftId, { worked_seconds: "3600", recorded_by: w.worker.userId, gross_value: RATE }],
       [typed, { worked_seconds: "3600", recorded_by: w.pm.userId, gross_value: RATE }],
       [open, { worked_seconds: "3600", pm_closed: true, pm_closed_by: w.pm.userId, pm_close_reason: "Left" }],
+      [ended, { worked_seconds: "1800", recorded_by: w.worker.userId, pm_closed: false }],
     ] as const) {
+      const { stored, source } = await copied(shiftId);
+      expect(stored).toEqual(source);
       const rows = await timesheets(shiftId);
       expect(rows).toEqual([
         expect.objectContaining({
@@ -275,6 +300,25 @@ describe("every way of ending a shift", () => {
     const after = completed(w, { startedAt, endedAt: new Date(Date.now() + 1000).toISOString() });
     await ok(w.worker, "/workers/me/shifts", after);
     expect(await timesheets(after.shiftId)).toEqual([expect.objectContaining({ ends_after_removal: true })]);
+    const { stored, source } = await copied(after.shiftId);
+    expect(source.removed_at).toBeInstanceOf(Date);
+    expect(stored).toEqual(source);
+  });
+
+  it("prices a shift by the special rate of its job, with its source and setter", async () => {
+    const w = await world();
+    // Another than who set the worker's own rate, so that the two setters differ.
+    const second = await user(w.companyId, "ceo");
+    const [row] = await owner<{ assignment_id: string }>(
+      "SELECT assignment_id FROM operational.job_assignments WHERE job_id = $1",
+      [w.jobId],
+    );
+    await ok(second, `/jobs/${w.jobId}/assignments/${row!.assignment_id}/rate`, { rate: "9.50" }, 200);
+    const sent = completed(w, { startedAt: new Date().toISOString(), endedAt: new Date(Date.now() + 1000).toISOString() });
+    await ok(w.worker, "/workers/me/shifts", sent);
+    expect(await timesheets(sent.shiftId)).toEqual([
+      expect.objectContaining({ rate: "9.50", rate_source: "job_assignment_override", rate_set_by: second.userId }),
+    ]);
   });
 
   it("freezes the rate of the moment", async () => {
@@ -282,6 +326,11 @@ describe("every way of ending a shift", () => {
     const sent = completed(w);
     await ok(w.worker, "/workers/me/shifts", sent);
     await ok(w.ceo, `/workers/${w.worker.userId}/rate`, { rate: "9" }, 200);
+    // Sent again after the change, and a later shift that does take the new rate.
+    await ok(w.worker, "/workers/me/shifts", sent, 200);
+    const later = completed(w, { startedAt: new Date().toISOString(), endedAt: new Date(Date.now() + 1000).toISOString() });
+    await ok(w.worker, "/workers/me/shifts", later);
+    expect(await timesheets(later.shiftId)).toEqual([expect.objectContaining({ rate: "9.00" })]);
     expect(await timesheets(sent.shiftId)).toEqual([expect.objectContaining({ rate: RATE, gross_value: RATE })]);
   });
 });
@@ -398,6 +447,14 @@ describe("what Operational asks before a job is cancelled", () => {
   };
   const withdraw = (id: string) =>
     owner("UPDATE review.submissions SET status = 'withdrawn', withdrawn_at = now() WHERE submission_id = $1", [id]);
+  /** Opened, and then approved, as the database asks. */
+  const approve = async (w: World, id: string) => {
+    await owner("UPDATE review.submissions SET opened_at = now(), opened_by = $2 WHERE submission_id = $1", [id, w.pm.userId]);
+    await owner(
+      "UPDATE review.submissions SET status = 'approved', decided_at = now(), decided_by = $2 WHERE submission_id = $1",
+      [id, w.pm.userId],
+    );
+  };
 
   /** A shift ended through the real routes, and its timesheet. */
   async function ended(w: World, hoursAgo: number) {
@@ -413,7 +470,10 @@ describe("what Operational asks before a job is cancelled", () => {
     const other = await world();
     await ended(other, 3);
 
-    const waiting = await ended(w, 20);
+    // A waiting report replaces a withdrawn one too.
+    const waiting = (await ended(w, 20)).shiftId;
+    await withdraw(await header(w, { submission_type: "report", shift_id: waiting }));
+    await header(w, { submission_type: "report", shift_id: waiting });
     const rejectedHours = await ended(w, 18);
     await reject(w, rejectedHours.id);
     const withdrawnHours = await ended(w, 16);
@@ -421,15 +481,22 @@ describe("what Operational asks before a job is cancelled", () => {
     // A live report does not replace withdrawn hours: the live row is of the same type.
     const otherType = await ended(w, 14);
     await withdraw(otherType.id);
-    const itsReport = await header(w, { submission_type: "report", shift_id: otherType.shiftId });
+    await header(w, { submission_type: "report", shift_id: otherType.shiftId });
     // A withdrawn and a rejected report whose shift has a live report are no loss.
     const reported = (await ended(w, 12)).shiftId;
     await withdraw(await header(w, { submission_type: "report", shift_id: reported }));
     const rejectedFirst = await header(w, { submission_type: "report", shift_id: reported });
     await reject(w, rejectedFirst);
-    const live = await header(w, { submission_type: "report", shift_id: reported });
+    // The approved report that replaces them: no longer waiting, and no loss.
+    await approve(w, await header(w, { submission_type: "report", shift_id: reported }));
     const lostReport = await header(w, { submission_type: "report", shift_id: rejectedHours.shiftId });
     await reject(w, lostReport);
+
+    // Approved: a plain expense, and the correction of a rejected one.
+    await approve(w, await header(w, {}));
+    const correctedAndApproved = await header(w, {});
+    await reject(w, correctedAndApproved);
+    await approve(w, await header(w, { rejected_submission_ref: correctedAndApproved }));
 
     const uncorrected = await header(w, {});
     await reject(w, uncorrected);
@@ -449,7 +516,7 @@ describe("what Operational asks before a job is cancelled", () => {
     await withdraw(withdrawnExpense);
 
     const counts = await ask(w, (uow) => port.countForJob(uow, w.jobId));
-    // The timesheets of the first and the reported shift; the two live reports.
+    // The timesheets of the first and the reported shift; the two reports that wait.
     expect(counts).toEqual({ timesheet: 2, report: 2, expense: 0 });
     const losses = await ask(w, (uow) => port.lossesForJob(uow, w.jobId));
     expect(losses).toEqual(
@@ -462,7 +529,6 @@ describe("what Operational asks before a job is cancelled", () => {
     expect(await ask(w, (uow) => port.countForJob(uow, elsewhere))).toEqual({ timesheet: 0, report: 0, expense: 1 });
     expect(await ask(w, (uow) => port.lossesForJob(uow, elsewhere))).toEqual([]);
     expect(await ask(other, (uow) => port.lossesForJob(uow, w.jobId))).toEqual([]);
-    for (const id of [waiting.id, itsReport, rejectedFirst, live]) expect(JSON.stringify(losses)).not.toContain(id);
   });
 
   it("answers Operational's cancellation through the real chain", async () => {
@@ -478,7 +544,7 @@ describe("what Operational asks before a job is cancelled", () => {
     ]);
   });
 
-  it("is made without the platform's dependencies, as the worker process makes it", () => {
+  it("provides the two ports, each made without the platform's dependencies", () => {
     expect(createReviewCentreModule().providesPorts!.map((b) => b.token.name)).toEqual([
       "operational.shiftEnded",
       "operational.pendingSubmissions",

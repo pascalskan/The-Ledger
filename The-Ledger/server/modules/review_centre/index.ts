@@ -3,7 +3,7 @@ import { pendingSubmissionsPort, shiftEndedPort } from "../operational";
 import { createPendingSubmissionsProvider, createShiftEndedProvider } from "./dependencies";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 
-// The Review Centre's public surface (Phase 4 spec §4.9).
+// The Review Centre's public surface (Phase 4 spec §4.8).
 
 export function createReviewCentreModule(): ModuleRegistration {
   return {

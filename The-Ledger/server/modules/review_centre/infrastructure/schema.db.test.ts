@@ -938,6 +938,8 @@ describe("approval follows an opening", () => {
     const shiftId = await shift(w);
     const late = await submitted(w, { shiftId, sheet: { held_shift_id: shiftId } });
     expect.soft(await update("submissions", late.id, approved(w))).toBe("accepted");
+    // A late row in the table lets no other row through.
+    expect.soft(await update("submissions", (await submitted(w)).id, approved(w))).toBe(unopened);
   });
 
   it("asks no opening of a rejection", async () => {

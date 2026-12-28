@@ -12,7 +12,10 @@ import { originalWorkedTime, storedFlags } from "../domain/shift-timesheet";
 export interface ShiftTimesheetDependencies {
   readonly timesheets: TimesheetRepository<UnitOfWork>;
   readonly jobs: {
-    getJobContext(uow: UnitOfWork, jobId: string): Promise<{ readonly completedAt: Date | null } | null>;
+    getJobContext(
+      uow: UnitOfWork,
+      jobId: string,
+    ): Promise<{ readonly status: string; readonly completedAt: Date | null } | null>;
   };
 }
 
@@ -25,6 +28,10 @@ export function createShiftEnded(deps: ShiftTimesheetDependencies): ShiftEnded {
       }
       const job = await deps.jobs.getJobContext(uow, shift.jobId);
       if (job === null) throw new Error("A shift belongs to a job");
+      // Such a job's hours are held and end only by a late acceptance: otherwise a fault (§4.7).
+      if (job.status === "closed" || job.status === "cancelled") {
+        throw new Error("Hours of a closed or cancelled job end only by a late acceptance");
+      }
 
       const timesheet: NewTimesheet = {
         submissionId: randomUUID(),
@@ -50,17 +57,18 @@ export function createShiftEnded(deps: ShiftTimesheetDependencies): ShiftEnded {
         rateCurrency: shift.rateCurrency,
         rateSource: shift.rateSource,
         rateSetBy: shift.rateSetBy,
+        requiresCeo: requiresCeo({ type: "timesheet" }),
         ...storedFlags({ ...shift, completedAt: job.completedAt }),
       };
       await deps.timesheets.insertTimesheet(uow, timesheet);
-      await record(uow, timesheet, requiresCeo({ type: "timesheet" }));
+      await record(uow, timesheet);
       return timesheet.submissionId;
     },
   };
 }
 
 /** The two entries and the event of a new timesheet (§7, §8). Neither carries a note or a reason. */
-async function record(uow: UnitOfWork, t: NewTimesheet, ceoOnly: boolean): Promise<void> {
+async function record(uow: UnitOfWork, t: NewTimesheet): Promise<void> {
   const source = {
     sourceObjectType: "Timesheet",
     sourceObjectId: t.submissionId,
@@ -88,13 +96,13 @@ async function record(uow: UnitOfWork, t: NewTimesheet, ceoOnly: boolean): Promi
   await uow.audit.append({
     ...source,
     entryType: AUDIT_CATALOGUE.submissionPendingReview.type,
-    newValue: { status: "pending_review", submissionType: "timesheet", requiresCeo: ceoOnly },
+    newValue: { status: "pending_review", submissionType: "timesheet", requiresCeo: t.requiresCeo },
   });
   await uow.events.record({
     eventType: EVENT_CATALOGUE.timesheetSubmitted.type,
     sourceObjectType: "Timesheet",
     sourceObjectId: t.submissionId,
     jobId: t.jobId,
-    payload: { submissionId: t.submissionId, jobId: t.jobId, submitterId: t.workerId, requiresCeo: ceoOnly },
+    payload: { submissionId: t.submissionId, jobId: t.jobId, submitterId: t.workerId, requiresCeo: t.requiresCeo },
   });
 }

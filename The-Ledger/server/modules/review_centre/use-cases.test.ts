@@ -19,7 +19,7 @@ const shift: ShiftEndedInput = {
 };
 
 describe("a shift end", () => {
-  const world = (job: { completedAt: Date | null } | null = { completedAt: null }) => {
+  const world = (job: { status: string; completedAt: Date | null } | null = { status: "active", completedAt: null }) => {
     const calls: [string, unknown][] = [];
     const note = (name: string) => async (value?: unknown) => {
       calls.push([name, value]);
@@ -72,6 +72,14 @@ describe("a shift end", () => {
     const late = { heldShiftId: "s", acceptedBy: "c", acceptedAt: new Date(), confirmedOverlaps: [] };
     await expect(run({ ...shift, lateAcceptance: late })).rejects.toMatchObject({ code: "APPROVAL_UNAVAILABLE", status: 503 });
     expect(calls).toEqual([]);
+  });
+
+  it.each(["closed", "cancelled"])("is a fault without a late acceptance on a job that is %s", async (status) => {
+    const { calls, run } = world({ status, completedAt: null });
+    const failure = await run(shift).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toHaveProperty("status");
+    expect(calls.map(([name]) => name)).toEqual(["job"]);
   });
 
   it("is a fault, not a refusal, without its job", async () => {
