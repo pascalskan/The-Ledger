@@ -193,6 +193,34 @@ describe('G4-73, 83 flags', () => {
   });
 });
 
+describe('G4-73 flags from the stored facts', () => {
+  const NAMED = ['pm_closed', 'offline', 'late_hours', 'starts_before_assignment', 'ends_after_removal', 'ends_after_completion', 'arrived_late'];
+
+  it('G4-73: each item with one such fact carries that flag by name and none of the others', async () => {
+    const w = await world();
+    const sheet = async (v: Parameters<typeof timesheet>[2]) => (await timesheet(h, w.s, v)).id;
+    const sheets7: Array<[string, string]> = [
+      ['pm_closed', await sheet({ closedBy: w.s.pm1.userId })],
+      ['offline', await sheet({ header: { offline_queued: true } })],
+      ['late_hours', await sheet({ held: true })],
+      ['starts_before_assignment', await sheet({ timesheet: { starts_before_assignment: true } })],
+      ['ends_after_removal', await sheet({ timesheet: { ends_after_removal: true } })],
+      ['ends_after_completion', await sheet({ timesheet: { ends_after_completion: true } })],
+    ];
+    const named = async (kind: 'timesheets' | 'expenses', id: string) => {
+      const flags = flagsOf(sent(await open(app, w.p1, kind, id), 200));
+      return NAMED.filter((code) => code in flags).map((code) => flags[code]);
+    };
+    for (const [code, id] of sheets7) expect([code, await named('timesheets', id)]).toEqual([code, [{ code }]]);
+
+    const offline = await sentExpense(app, w.w1, w.s.j1, { offlineQueued: true });
+    const { jobId } = await jobIn(h, w.s, 'closed', [w.s.worker1.userId]);
+    const late = await sentExpense(app, w.w1, jobId);
+    expect(await named('expenses', offline)).toEqual([{ code: 'offline' }]);
+    expect(await named('expenses', late)).toEqual([{ code: 'arrived_late' }]);
+  });
+});
+
 describe('G4-89 to 92 archiving', () => {
   it('G4-89: `submittersInReview` names only those with a pending row of the company, opened or not', async () => {
     const w = await world();
@@ -342,7 +370,8 @@ describe('G4-99, 102, 103, 133 notices and warnings', () => {
     await sheets(w.s, thirty, 15, { job: 'j2' });
     await sheets(w.s, more, 16);
     await sheets(w.s, more, 15, { job: 'j2' });
-    for (let d = 1; d <= 4; d += 1) await sheets(w.s, slow, d === 4 ? 1 : 20, { age: d * 86400 });
+    // More than a day between batches, so that no day holds two and only the weekly figure is passed.
+    for (let d = 1; d <= 4; d += 1) await sheets(w.s, slow, d === 4 ? 1 : 20, { age: d * 90000 });
     expect(await entryFor(w.c, thirty.user.userId)).toBeUndefined();
     for (const hand of [more, slow]) expect(await entryFor(w.c, hand.user.userId)).toMatchObject({ warning: true, handEntries: false, limits: [] });
   });
@@ -353,7 +382,7 @@ describe('G4-99, 102, 103, 133 notices and warnings', () => {
       const hands = [await newHand(h, w.s), await newHand(h, w.s), await newHand(h, w.s), await newHand(h, w.s)];
       for (const [d, n] of days.entries()) {
         for (const [i, hand] of hands.entries()) {
-          await sheets(w.s, hand, Math.floor(n / 4) + (i < n % 4 ? 1 : 0), { by: w.s.pm1.userId, age: d * 86400 + 60 });
+          await sheets(w.s, hand, Math.floor(n / 4) + (i < n % 4 ? 1 : 0), { by: w.s.pm1.userId, age: d * 90000 + 60 });
         }
       }
       const entry = await entryFor(w.c, w.s.pm1.userId);
