@@ -1,7 +1,8 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { UnitOfWork } from "../../../platform";
 import type { IssueStatus } from "../domain/codes";
-import type { FilePurpose, OwnedFile, UploadRepository } from "../domain/repositories";
+import type { OwnedFile, UploadRepository } from "../domain/repositories";
+import { toStoredFile } from "./file-repository";
 import { files, issueLogs, submissions } from "./schema";
 
 export const uploadRepository: UploadRepository<UnitOfWork> = {
@@ -16,8 +17,7 @@ export const uploadRepository: UploadRepository<UnitOfWork> = {
       .leftJoin(issueLogs, and(eq(issueLogs.companyId, files.companyId), eq(issueLogs.issueId, files.issueId)))
       .where(and(eq(files.companyId, uow.context.companyId), eq(files.fileId, fileId)));
     if (row === undefined) return null;
-    const { companyId: _company, erasedAt: _erased, purpose, ...declared } = row.file;
-    const file = { ...declared, purpose: purpose as FilePurpose };
+    const file = toStoredFile(row.file);
     const { submission, issue } = row;
     // A file has exactly one of the two (`files_owner_check`).
     if (submission !== null) {

@@ -6,6 +6,7 @@ import { assertUploadOpen, isDeclaredContent } from "../domain/files";
 import type { OwnedFile, StoredFile, UploadRepository } from "../domain/repositories";
 import { actorWith, ANYONE, command, type ReviewDependencies } from "./context";
 import { fieldsOf } from "./fields";
+import { fileRef } from "./issue-view";
 
 // UC4-14, UC4-15 and the sender's side of Q4-07 (§4.13). A file is reached by the sender of its
 // submission or problem and by no one else here: anyone else is answered as for no file.
@@ -48,16 +49,8 @@ async function assertOpen(deps: FileDependencies, uow: UnitOfWork, found: OwnedF
   assertUploadOpen(found.owner, status, await deps.issues.readClock(uow));
 }
 
-/** `FileRef` of §6.3, for a file that has arrived. */
-const arrivedRef = (file: StoredFile) => ({
-  fileId: file.fileId,
-  purpose: file.purpose,
-  position: file.position,
-  observationNo: file.observationNo,
-  contentType: file.contentType,
-  byteSize: file.byteSize,
-  arrived: true,
-});
+/** `FileRef` of a file that has arrived, also where the row was read before this confirm named it. */
+const arrivedRef = (file: StoredFile) => ({ ...fileRef(file), arrived: true });
 
 /**
  * Deletes an object that is no longer wanted. A failure changes no answer: the object is one that no
@@ -122,7 +115,8 @@ export async function confirmUpload(deps: FileDependencies, context: ExecutionCo
 
   try {
     const declared = await read();
-    if (declared.storageKey !== null) return arrivedRef(declared);
+    // A lost answer can leave the incoming object behind: the repeat drops it.
+    if (declared.storageKey !== null) return dropIncoming().then(() => arrivedRef(declared));
 
     const copy = finalKey(context.companyId);
     if (!(await deps.storage.copy(incoming, copy))) {
@@ -169,7 +163,8 @@ export async function confirmUpload(deps: FileDependencies, context: ExecutionCo
 export async function downloadLink(deps: FileDependencies, context: ExecutionContext, id: unknown) {
   const actor = actorWith(context, ANYONE);
   const fileId = knownFileId(id);
-  const file = await command(deps, context, ANYONE, async (uow) => {
+  // A query: one unit, no lock (§5.5).
+  const file = await deps.run(context, async (uow) => {
     const found = await ownFile(deps, uow, actor.userId, fileId);
     if (found.file.storageKey === null) throw new RefusedError("NOT_FOUND");
     return found.file;
