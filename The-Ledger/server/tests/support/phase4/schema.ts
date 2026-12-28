@@ -78,6 +78,8 @@ const PART_41: Readonly<Record<string, Table>> = {
       { columns: 'company_id, submitted_at, submission_id' },
       { columns: 'company_id, submitter_id, submitted_at, submission_id' },
       { columns: 'company_id, shift_id, submission_type, submitted_at, submission_id' },
+      // Job M3a, migration 0045: a chain towards its corrections, withdrawn ones included.
+      { columns: 'company_id, rejected_submission_ref' },
       { columns: 'company_id, decided_at', where: [/decided_at IS NOT NULL/] },
       { name: 'submissions_company_id_job_id_author_id_idx', columns: 'company_id, job_id, author_id', where: [/submission_type/, /expense/] },
       { name: 'submissions_company_id_work_of_submitted_at_idx', columns: 'company_id, work_of, submitted_at, submission_id', where: [/work_of IS NOT NULL/] },
