@@ -68,6 +68,11 @@ export const submissions = reviewSchema.table(
     decidedBy: uuid("decided_by"),
     decidedXact: xid8("decided_xact"),
     withdrawnAt: at("withdrawn_at"),
+    // §3.11b. A late cost (D-35), marked once at intake.
+    arrivedLate: boolean("arrived_late").notNull().default(false),
+    // Whose work it is when the sender is not the author: a re-entry only (§4.16, D-36).
+    workOf: uuid("work_of"),
+    authorId: uuid("author_id").notNull().generatedAlwaysAs(sql`coalesce(work_of, submitter_id)`),
   },
   (table) => [
     primaryKey({ name: "submissions_pkey", columns: [table.companyId, table.submissionId] }),
@@ -88,15 +93,28 @@ export const submissions = reviewSchema.table(
     check("submissions_status_check", sql`status IN ('pending_review','approved','rejected','withdrawn')`),
     check("submissions_shift_check", sql`(shift_id IS NOT NULL) = (submission_type <> 'expense')`),
     check("submissions_opened_check", sql`(opened_at IS NULL) = (opened_by IS NULL)`),
-    check("submissions_self_open_check", sql`opened_by <> submitter_id`),
+    // Never one's own: neither the author nor, unless a manager entered it again, the sender (§4.3).
+    // Whether the sender of a re-entry may is asked by the trigger and, under the locks, the domain.
+    check(
+      "submissions_self_open_check",
+      sql`opened_by IS NULL OR (opened_by IS DISTINCT FROM work_of AND (work_of IS NOT NULL OR opened_by <> submitter_id))`,
+    ),
     check(
       "submissions_decided_check",
       sql`(decided_at IS NULL) = (decided_by IS NULL) AND (decided_at IS NOT NULL) = (status IN ('approved','rejected')) AND (decided_xact IS NULL) = (decided_at IS NULL)`,
     ),
-    check("submissions_self_decision_check", sql`decided_by <> submitter_id`),
+    check(
+      "submissions_self_decision_check",
+      sql`decided_by IS NULL OR (decided_by IS DISTINCT FROM work_of AND (work_of IS NOT NULL OR decided_by <> submitter_id))`,
+    ),
     check("submissions_withdrawn_check", sql`(withdrawn_at IS NOT NULL) = (status = 'withdrawn')`),
     check("submissions_self_ref_check", sql`rejected_submission_ref <> submission_id`),
     check("submissions_device_id_check", textRule(sql`device_id`, sql`100`)),
+    check("submissions_arrived_late_check", sql`NOT arrived_late OR submission_type = 'expense'`),
+    check(
+      "submissions_work_of_check",
+      sql`work_of IS NULL OR (work_of <> submitter_id AND submission_type IN ('report','expense') AND rejected_submission_ref IS NOT NULL)`,
+    ),
     // The lists of §3.12: the queue, history, a worker's own, by shift, decisions and expenses.
     index("submissions_company_id_submitted_at_pending_idx")
       .on(table.companyId, table.submittedAt, table.submissionId)
@@ -127,9 +145,15 @@ export const submissions = reviewSchema.table(
     index("submissions_company_id_decided_at_idx")
       .on(table.companyId, table.decidedAt)
       .where(sql`decided_at IS NOT NULL`),
-    index("submissions_company_id_job_id_submitter_id_idx")
-      .on(table.companyId, table.jobId, table.submitterId)
+    index("submissions_company_id_job_id_author_id_idx")
+      .on(table.companyId, table.jobId, table.authorId)
       .where(sql`submission_type = 'expense'`),
+    index("submissions_company_id_work_of_submitted_at_idx")
+      .on(table.companyId, table.workOf, table.submittedAt, table.submissionId)
+      .where(sql`work_of IS NOT NULL`),
+    index("submissions_company_id_job_id_late_pending_idx")
+      .on(table.companyId, table.jobId)
+      .where(sql`status = 'pending_review' AND arrived_late`),
   ],
 );
 
