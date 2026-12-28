@@ -541,6 +541,9 @@ export const rateRequests = operationalSchema.table(
       table.requestedAt,
       table.requestId,
     ),
+    index("rate_requests_company_id_job_id_pending_idx")
+      .on(table.companyId, table.jobId)
+      .where(sql`status = 'pending'`),
     index("rate_requests_pending_queue_idx")
       .on(table.companyId, table.requestedAt, table.requestId)
       .where(sql`status = 'pending'`),
@@ -591,6 +594,9 @@ export const cancellationRequests = operationalSchema.table(
       table.requestedAt,
       table.requestId,
     ),
+    index("cancellation_requests_company_id_job_id_pending_idx")
+      .on(table.companyId, table.jobId)
+      .where(sql`status = 'pending'`),
     index("cancellation_requests_pending_queue_idx")
       .on(table.companyId, table.requestedAt, table.requestId)
       .where(sql`status = 'pending'`),

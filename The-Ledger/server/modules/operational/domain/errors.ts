@@ -15,6 +15,7 @@ export type InvalidValueRule =
  */
 export type FieldName =
   | "accessNotes"
+  | "acknowledged"
   | "acknowledgedLosses"
   | "amount"
   | "address.city"

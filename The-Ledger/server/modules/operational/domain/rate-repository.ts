@@ -85,6 +85,8 @@ export interface RateRepository<Unit> {
     requestedBy: UserId,
     target: { readonly kind: RateRequestKind; readonly jobId: JobId; readonly workerId: UserId },
   ): Promise<boolean>;
+  /** The job's pending requests, of both kinds, blocked ones included, in id order (§4.9). */
+  listPendingRateRequestIds(unit: Unit, scope: Scope, jobId: JobId): Promise<RequestId[]>;
   /** For the limit of §4.13, which counts these with the cancellation requests; as theirs, after a lift. */
   listRateRequestTimes(unit: Unit, scope: Scope, requestedBy: UserId, since: Date): Promise<Date[]>;
   decideRateRequest(unit: Unit, scope: Scope, requestId: RequestId, decision: RateRequestDecision): Promise<void>;

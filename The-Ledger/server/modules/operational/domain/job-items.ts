@@ -16,8 +16,8 @@ export type JobItemKind = "milestone" | "deliverable";
 
 /** What differs between the two lists. A date is given by the caller, never derived. */
 export const JOB_ITEMS = Object.freeze({
-  milestone: { idField: "milestoneId", statuses: MILESTONE_STATUSES, dates: ["targetDate", "completedDate"] },
-  deliverable: { idField: "deliverableId", statuses: DELIVERABLE_STATUSES, dates: ["issuedDate"] },
+  milestone: { idField: "milestoneId", statuses: MILESTONE_STATUSES, finished: "completed", dates: ["targetDate", "completedDate"] },
+  deliverable: { idField: "deliverableId", statuses: DELIVERABLE_STATUSES, finished: "approved", dates: ["issuedDate"] },
 } as const);
 
 export type JobItemDate<K extends JobItemKind = JobItemKind> = (typeof JOB_ITEMS)[K]["dates"][number];
@@ -87,6 +87,8 @@ export interface JobItemRepository<Unit, K extends JobItemKind> {
   lock(unit: Unit, scope: Scope, itemId: JobItemId): Promise<JobItemRecord<K> | null>;
   /** A job's items, removed ones included, in id order (§6.5). */
   list(unit: Unit, scope: Scope, jobId: JobId, after: JobItemId | null, limit: number): Promise<JobItemRecord<K>[]>;
+  /** Every item of the job neither finished nor removed, in id order: what closing must name (§4.9). */
+  listUnfinishedIds(unit: Unit, scope: Scope, jobId: JobId): Promise<JobItemId[]>;
   /** False when the id is taken in the company. */
   insert(unit: Unit, item: NewJobItem<K>): Promise<boolean>;
   /** The row as written. */
