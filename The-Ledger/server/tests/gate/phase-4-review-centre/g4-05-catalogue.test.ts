@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
-import { MONEY_COLUMN, MONEY_TABLES, SCHEMA, TABLE_NAMES } from '../../support/phase4/schema.ts';
+import { MONEY_COLUMN, MONEY_TABLES, SCHEMA, TABLE_NAMES, UNASSERTED_COLUMNS } from '../../support/phase4/schema.ts';
 
 let h: Harness;
 
@@ -42,7 +42,7 @@ describe('G4-05 the columns of review', () => {
   });
 
   it.each(TABLE_NAMES)('G4-05: review.%s has exactly the pinned columns, types, nulls and defaults', async (table) => {
-    const found = (await columns()).filter((c) => c.table === table);
+    const found = (await columns()).filter((c) => c.table === table && !UNASSERTED_COLUMNS.includes(c.name));
     const described = Object.fromEntries(found.map((c) => [c.name, { type: c.type, nullable: c.nullable, fallback: c.fallback }]));
     const expected = Object.fromEntries(
       Object.entries(SCHEMA[table]!.columns).map(([name, c]) => [name, { type: c.type, nullable: c.nullable === true, fallback: c.fallback ?? null }]),
@@ -75,7 +75,7 @@ describe('G4-07 the grants of 3.10', () => {
     );
 
   it.each(TABLE_NAMES)('G4-07: review.%s grants ledger_app SELECT and the listed columns, and no other role anything', async (table) => {
-    const found = (await granted()).filter((g) => g.table === table);
+    const found = (await granted()).filter((g) => g.table === table && !UNASSERTED_COLUMNS.includes(g.column ?? ''));
     const said = sorted(found.map((g) => `${g.role} ${g.privilege} ${g.column ?? '*'}`));
     const spec = SCHEMA[table]!;
     expect(said).toEqual(

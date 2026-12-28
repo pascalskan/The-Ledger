@@ -143,6 +143,9 @@ export const SCHEMA: Readonly<Record<string, Table>> = {
   },
 };
 
+/** Left open by OQ4-33: neither its presence nor its absence is a finding. */
+export const UNASSERTED_COLUMNS: readonly string[] = ['work_of'];
+
 export const TABLE_NAMES: readonly string[] = Object.keys(SCHEMA);
 
 /** The only table that may hold money about a timesheet (3.4). A later part adds its expense tables here. */
