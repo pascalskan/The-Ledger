@@ -47,11 +47,13 @@ export interface Reviewer {
   readonly port: {
     countForJob(uow: UnitOfWork, jobId: string): Promise<Pending>;
     lossesForJob(uow: UnitOfWork, jobId: string): Promise<Loss[]>;
+    unacknowledgedSeriousIssues(uow: UnitOfWork, jobId: string): Promise<string[]>;
   };
   /** Read when asked, never cached. */
   readonly pending: Map<string, Pending>;
   readonly losses: Map<string, Loss[]>;
-  readonly asked: Array<{ method: 'countForJob' | 'lossesForJob'; jobId: string }>;
+  readonly issues: Map<string, string[]>;
+  readonly asked: Array<{ method: 'countForJob' | 'lossesForJob' | 'unacknowledgedSeriousIssues'; jobId: string }>;
   /** Runs before an answer is read: a latch test holds the unit here. */
   before: ((jobId: string) => Promise<void>) | undefined;
 }
@@ -60,6 +62,7 @@ export function fakeReviewer(): Reviewer {
   const reviewer: Reviewer = {
     pending: new Map(),
     losses: new Map(),
+    issues: new Map(),
     asked: [],
     before: undefined,
     port: {
@@ -72,6 +75,11 @@ export function fakeReviewer(): Reviewer {
         reviewer.asked.push({ method: 'lossesForJob', jobId });
         await reviewer.before?.(jobId);
         return reviewer.losses.get(jobId) ?? [];
+      },
+      async unacknowledgedSeriousIssues(_uow, jobId) {
+        reviewer.asked.push({ method: 'unacknowledgedSeriousIssues', jobId });
+        await reviewer.before?.(jobId);
+        return reviewer.issues.get(jobId) ?? [];
       },
     },
   };
@@ -278,6 +286,7 @@ export const REFUSALS_32 = {
   SITE_NOT_ACTIVE: 422,
   SITE_HAS_OPEN_JOBS: 422,
   PENDING_SUBMISSIONS: 422,
+  ISSUE_UNACKNOWLEDGED: 422,
   REASON_REQUIRED: 422,
   NO_ASSIGNED_WORKER: 422,
   LAST_WORKER: 422,
@@ -295,6 +304,7 @@ export const REFUSALS_32 = {
 const DETAILS: Partial<Record<keyof typeof REFUSALS_32, string>> = {
   SCHEDULING_CONFLICT: 'clashes',
   UNRESOLVED_LOSSES: 'losses',
+  ISSUE_UNACKNOWLEDGED: 'issueIds',
   REQUEST_BLOCKED: 'blocker',
   REQUEST_LIMIT: 'retryAfterSeconds',
 };

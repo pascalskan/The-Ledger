@@ -57,6 +57,7 @@ export interface ShiftEndedPort {
 export interface PendingPort {
   countForJob(uow: unknown, jobId: string): Promise<Record<string, number>>;
   lossesForJob(uow: unknown, jobId: string): Promise<unknown[]>;
+  unacknowledgedSeriousIssues(uow: unknown, jobId: string): Promise<string[]>;
 }
 
 /** Operational's two tokens of 4.8, which job M1c adds. */

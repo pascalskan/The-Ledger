@@ -182,7 +182,7 @@ describe('G3-42, 117, 119 what stops a cancellation', () => {
     const [entry] = await auditEntries(h, w.companyId, { type: 'job_cancelled', sourceObjectId: jobId });
     const written = JSON.stringify([entry!.new_value, entry!.metadata]);
     expect([...ids, junk].filter((id) => written.includes(id))).toEqual(ids);
-    expect(g.reviewer.asked.filter((a) => a.jobId === jobId).map((a) => a.method)).toEqual(expect.arrayContaining(['countForJob', 'lossesForJob']));
+    expect(g.reviewer.asked.filter((a) => a.jobId === jobId).map((a) => a.method)).toEqual(expect.arrayContaining(['countForJob', 'lossesForJob', 'unacknowledgedSeriousIssues']));
   });
 
   it.each(['draft', 'scheduled'] as const)('G3-119: a PM does not cancel a %s job with losses; with none they do', async (status) => {
