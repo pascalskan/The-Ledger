@@ -1942,7 +1942,7 @@ Phase 3's A3 (only open jobs open a site, D-42) needs nothing from this module a
 | | M4b `review: advisory read models` | Q4-09, 10 | |
 | | G4 | Part 4.4; the final column, route, type and port lists, written so that 4a's and 5's additions pass ("at least") | |
 
-**Merge order:** M2a → M2d (A7) → M1d → M2a2 with G2a → A4, A1, A2, A6 → M2b → M2b2 → M2c → G2 → M3a → M3b → M3b2 → M3c → M3d → M3e → G3 → A8 → A5 → M4a → M4b → G4 → phase gate and reviews. M2a and M3e each merge with their `schema.ts` entries; Phase 3's A3 at any point. Nothing is pushed or merged without the PM.
+**Merge order:** M2a → M2d (A7) → M1d, A1 → A4 and M2a2 with G2a, in either order → A2, A6 → M2b → M2b2 → M2c → G2 → M3a → M3b → M3b2 → M3c → M3d → M3e → G3 → A8 → A5 → M4a → M4b → G4 → phase gate and reviews. M2a and M3e each merge with their `schema.ts` entries; Phase 3's A3 at any point. Nothing is pushed or merged without the PM.
 
 **Not for real work before Phase 5:** approvals answer `503`, and a job with a pending submission cannot close (§1.4).
 
