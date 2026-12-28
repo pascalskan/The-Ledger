@@ -90,12 +90,25 @@ describe("a shift end", () => {
     expect(calls.map(([name]) => name)).toEqual(["job"]);
   });
 
-  it("registers exactly the types of part 4.1, each about a job", () => {
+  it("registers exactly its types, each about a job", () => {
     expect(Object.values(AUDIT_CATALOGUE)).toEqual([
       { type: "timesheet_pending_review", jobRequired: true },
       { type: "submission_pending_review", jobRequired: true },
+      { type: "timesheet_rejected", jobRequired: true },
+      { type: "report_rejected", jobRequired: true },
+      { type: "expense_rejected", jobRequired: true },
+      { type: "submission_rejected", jobRequired: true },
+      { type: "submission_withdrawn", jobRequired: true },
     ]);
-    expect(Object.values(EVENT_CATALOGUE)).toEqual([{ type: "TimesheetSubmitted", jobRequired: true }]);
+    expect(Object.values(EVENT_CATALOGUE).map(({ type }) => type)).toEqual([
+      "TimesheetSubmitted",
+      "TimesheetRejected",
+      "ReportRejected",
+      "ExpenseRejected",
+      "TimesheetWithdrawn",
+      "ReportWithdrawn",
+      "ExpenseWithdrawn",
+    ]);
   });
 });
 

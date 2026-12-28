@@ -1,15 +1,26 @@
 import { userAuthorityPort, type ModuleDeps } from "../../platform";
+import { getJobContexts, getShiftRecord, listManagedJobIds, lockJobForSubmission } from "../operational";
 import { getDisplayNames, getUserContexts, listActiveUsers } from "../identity";
 import type { PendingSubmissions, ShiftEnded } from "../operational";
 import { getJobContext } from "../operational";
 import { asPort } from "./api/errors";
+import { approvalEffectsPort } from "./application/approval-effects";
 import type { ReviewDependencies } from "./application/context";
+import { createReviewCommands } from "./application/review-commands";
+import { createReviewReads } from "./application/review-reads";
 import { createPendingSubmissions } from "./application/pending-submissions";
 import { createShiftEnded } from "./application/shift-timesheet";
 import { noUsageCatalogue, type UsageCatalogue } from "./application/usage-catalogue";
+import { expenseRepository } from "./infrastructure/expense-repository";
+import { fileRepository } from "./infrastructure/file-repository";
 import { issueRepository } from "./infrastructure/issue-repository";
+import { pricingRepository } from "./infrastructure/pricing-repository";
+import { reportRepository } from "./infrastructure/report-repository";
+import { reviewFactsRepository } from "./infrastructure/review-facts-repository";
+import { reviewRepository } from "./infrastructure/review-repository";
 import { submissionRepository } from "./infrastructure/submission-repository";
 import { timesheetRepository } from "./infrastructure/timesheet-repository";
+import { warningRepository } from "./infrastructure/warning-repository";
 
 // The providers of the two ports of Operational that this module implements. Neither uses a port, so
 // neither takes the platform's dependencies: both are also made in the worker.
@@ -38,5 +49,29 @@ export function createReviewDependencies(
     authority: deps.ports.get(userAuthorityPort),
     users: { getDisplayNames, getUserContexts, listActiveUsers },
     usageCatalogue,
+    reviews: reviewRepository,
+    reviewFacts: reviewFactsRepository,
+    reports: reportRepository,
+    expenses: expenseRepository,
+    issues: issueRepository,
+    files: fileRepository,
+    warnings: warningRepository,
   } satisfies ReviewDependencies);
+}
+
+/**
+ * The reading and deciding of submissions. The price of a timesheet is handed to the reviewer's view
+ * here and to nothing else of the routes (§4.4).
+ */
+export function createReviewUseCases(deps: ModuleDeps, shared: ReviewDependencies) {
+  const reading = {
+    ...shared,
+    jobs: { getJobContext, getJobContexts, listManagedJobIds },
+    shifts: { getShiftRecord },
+    pricing: pricingRepository,
+    storage: deps.fileStorage,
+    approvalAvailable: deps.ports.find(approvalEffectsPort) !== undefined,
+  };
+  const reads = createReviewReads(reading);
+  return Object.freeze({ reads, commands: createReviewCommands({ ...shared, lockJobForSubmission, reads }) });
 }

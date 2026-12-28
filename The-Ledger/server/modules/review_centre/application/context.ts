@@ -1,6 +1,15 @@
 import { ForbiddenError, type ExecutionContext, type RunInTransaction, type UnitOfWork, type UserAuthorityPort } from "../../../platform";
 import type { getDisplayNames, getUserContexts, listActiveUsers } from "../../identity";
 import type { UsageCatalogue } from "./usage-catalogue";
+import type {
+  ExpenseRepository,
+  FileRepository,
+  IssueRepository,
+  ReportRepository,
+  ReviewFactsRepository,
+  ReviewRepository,
+  WarningRepository,
+} from "../domain/repositories";
 
 // What every use case of the module shares. A job's use case adds the repositories it needs, and
 // their line in `dependencies.ts`.
@@ -16,6 +25,13 @@ export interface ReviewDependencies {
   readonly authority: UserAuthorityPort;
   readonly users: Directory;
   readonly usageCatalogue: UsageCatalogue;
+  readonly reviews: ReviewRepository<UnitOfWork>;
+  readonly reviewFacts: ReviewFactsRepository<UnitOfWork>;
+  readonly reports: ReportRepository<UnitOfWork>;
+  readonly expenses: ExpenseRepository<UnitOfWork>;
+  readonly issues: IssueRepository<UnitOfWork>;
+  readonly files: FileRepository<UnitOfWork>;
+  readonly warnings: WarningRepository<UnitOfWork>;
 }
 
 export type ActorRole = "ceo" | "pm" | "worker";

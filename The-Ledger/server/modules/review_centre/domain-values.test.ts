@@ -49,7 +49,7 @@ describe("code lists", () => {
     expect(SUBMISSION_FLAGS).toEqual([
       "starts_before_assignment", "ends_after_removal", "ends_after_completion", "under_one_minute",
       "overlap", "hours_differ", "manual_entry", "pm_closed", "offline", "late_hours",
-      "reviewer_involved", "receipt_missing", "files_missing", "assignment_ended",
+      "reviewer_involved", "arrived_late", "entered_for", "receipt_missing", "files_missing", "assignment_ended",
       "same_day_expenses", "same_cost_other_sender", "uncorrected_ceo_expense", "resubmission",
       "item_discontinued", "asset_retired", "asset_in_maintenance", "asset_not_assigned",
       "asset_elsewhere",
