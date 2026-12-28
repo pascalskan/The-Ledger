@@ -1,6 +1,6 @@
 # PHASE 4a — INVENTORY & ASSET MODULE
 
-Version: 0.10.2 (DRAFT): the owner's Phase 4 answers (D-32 to D-42); see the change table below
+Version: 0.10.3 (DRAFT): the owner's Phase 4 answers (D-32 to D-42); see the change table below
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4a-amend-d32` (from `backend`)
@@ -19,6 +19,7 @@ Branch: `agent/backend-architect/phase-4a-amend-d32` (from `backend`)
 | 0.10 | D-39: equipment still on a job is confirmed at closing (§4.6, F4a-7); D-36: usage of a re-entered report is the author's; gate rows G4a-85 to 87 |
 | 0.10.1 | `requireUnfinishedAssets`: a missing provider stops start-up |
 | 0.10.2 | `409 UNFINISHED_ITEMS` lists everything unfinished at that moment (G4a-85) |
+| 0.10.3 | An assignment racing a closing is only refused (§4.13, G4a-33) |
 
 Every choice the sources do not settle is a question in §12, numbered `OQ4a-nn`. The text describes the recommended answer. Where sources disagree, or this draft departs from one, §2.3 says so (`C4a-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
@@ -745,7 +746,7 @@ After every level of Phases 3 and 4 (and Phase 5's records): **10 asset `NKU` �
 | Two cost changes, or a cost change and a replenishment that updates the cost | Item `NKU`: the second sees the first |
 | Write off / usage | Level row: whichever is second applies to the new figure; usage may take it below zero |
 | Assign / retire or maintenance | Asset lock |
-| Assign / close or cancel the job | Job lock. The assignment is refused (`JOB_NOT_OPEN`); or closing answers `409 UNFINISHED_ITEMS` unless it was named; or, after a cancellation, the asset is listed `job_over` |
+| Assign / close or cancel the job | Job lock. Against closing the assignment is refused (`JOB_NOT_OPEN`): a job closes only from `pending_closure`, which is not a target. Against cancelling it is refused, or the asset is then listed `job_over` |
 | Return or maintain / close the job | An item named that has gone is ignored |
 | Assign / archive the person | Not locked against: an assignment that slips through is listed `holder_inactive` |
 
@@ -1134,7 +1135,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-30 | As owner insert a second open assignment | `asset_assignments_open_key` |
 | G4a-31 | Move with `replaces`; with a `replaces` already ended; assign over a closed job's assignment; over an open job's without `replaces` | Moved; `409 ASSIGNMENT_CHANGED`; old ended `job_over`; `409` |
 | G4a-32 | P1 assigns to J2, to S2, to an unknown job; ends or moves P2's job assignment, open or already ended; moves with a `replaces` of P2's that has ended; assigns to any worker; returns a deactivated worker's equipment; assigns over P2's finished job's, on one asset without `replaces` and on another naming it; P1 assigns to J1, J1 passes to P2, and P1, then P2, sends the same request | `403`; `403`; `404`; `403`; `403`, not `409`; `201`; `200`; `201` both; `200` with nothing written, then `409 ID_IN_USE` |
-| G4a-33 | Assign to a draft, pending-closure, closed, cancelled job, a deactivated user, a PM, an archived site; assign against closing the job, and against cancelling it (L) | Draft accepted, the rest refused. Against closing: refused (`JOB_NOT_OPEN`), or closing answers `409 UNFINISHED_ITEMS`. Against cancelling: refused, or listed `job_over` |
+| G4a-33 | Assign to a draft, pending-closure, closed, cancelled job, a deactivated user, a PM, an archived site; assign against closing the job, and against cancelling it (L) | Draft accepted, the rest refused. Against closing: refused (`JOB_NOT_OPEN`). Against cancelling: refused, or listed `job_over` |
 | G4a-34 | Maintenance on an assigned asset, one of them P1's on P2's job; assign during it; start twice; P1, then P2, completes that one; the CEO starts on another of P2's and P1 completes it; complete twice | Assignment ended `maintenance`, P1 in the audit; `422`; `409` or `200`; `403 NOT_YOUR_ASSIGNMENT`, `200`; `403`; `200` |
 | G4a-35 | Retire assigned; retire in maintenance; every new change to a retired asset; repeats on it (retire, the rate in force, the same edit); `UPDATE` it as owner (Inv 32). Deactivate a van that is an asset's place | `409 ASSIGNMENT_OPEN`; record completed; `422`; `200`, nothing written; trigger. `locationInactive` true |
 | G4a-36 | As owner: `assigned` with no open row, `available` with one, `maintenance` with no record | Refused at commit |
