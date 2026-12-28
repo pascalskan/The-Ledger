@@ -1,12 +1,13 @@
 # PHASE 4 — REVIEW CENTRE MODULE
 
-Version: DRAFT v0.11.3 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows, then leavers (D-19), then submission limits (D-22) and archiving (D-23)
+Version: DRAFT v0.11.4 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows, then leavers (D-19), then submission limits (D-22) and archiving (D-23)
 Status: **DRAFT.** Nothing is approved. v0.2 was accepted by the PM.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4-spec` (from `backend` @ 79c1c73)
 
 | Version | What changed |
 |---|---|
+| v0.11.4 | From the built Phase 3: M1c adds the two port tokens in Operational (§4.8); `shiftEnded` always answers an id, by its type; `acknowledgedLosses` at most 5,000; a gate row that late hours stay `503` until Phase 5 |
 | v0.11.3 | Phase 3 v1.0.7: `confirmedOverlaps` at most 5,000; **obligation:** no error or `details` of `onShiftEnded` holds a rate or value, and a call with `lateAcceptance` always answers a timesheet id, each with a gate row |
 | v0.11.2 | `findPriceVisible` for Phase 5 v0.8.3 (§4.7, G4-118) |
 | v0.11.1 | Cross-plan rulings: `device_id` overwritten at the end of an archive; a rejected or withdrawn report is a loss at cancellation; OQ4-01 and OQ4-07; stale text |
@@ -830,6 +831,8 @@ Operational calls `shiftEnded` after the shift row is written: the composite key
 
 **Who holds what.** `shiftEnded` is bound with `uses: [platform.userAuthority, review_centre.approvalEffects]` (§4.17), from part 4.3; only the late path calls them. The module lists `userAuthority` in `requiresPorts` and, until Phase 5, `approvalEffects` in `optionalPorts`, so `find` gives nothing and approval answers `503`. The test option and Phase 5 move it to `requiresPorts`. The other two ports use none.
 
+**What Phase 3 left.** Operational exports the interfaces of the first two ports and the token of the third only. M1c adds and exports `pendingSubmissionsPort` and `shiftEndedPort` (both for people only) in Operational, lists them in `requiresPorts`, and the module then takes them from `deps.ports` instead of the factory options. Its `shiftEnded` type narrows from "id or `null`" to an id, a `null` is a fault for every shift, and the marker `not_created_before_phase_4` goes. A gate row shows that accepting late hours answers `503` and writes nothing as long as Phase 5 is missing.
+
 The production `operationalModule` requires the first two and provides the third; the placeholders go. In the factory, passing a fake for a port switches that requirement off, and the third is provided only with `exposeClosurePort`, so tests without the Review Centre still start. No other module requires `jobClosure` (registry test).
 
 **A public read for Phase 9** (D-19; Phase 2 §4.14). `submittersInReview(uow, userIds)` → those of the ids that have a `pending_review` submission in the unit's company, opened or not. By set; it takes no lock. Issues, decided and withdrawn rows do not count.
@@ -1163,7 +1166,7 @@ One namespace, `/api/v1/review-centre`, owned by this module (`/jobs` and `/work
 | `POST /issues/:issueId/acknowledge`, `/start`, `/resolve`, `/close` | UC4-10 to 13 | `resolutionNote?` (resolve), `reason?` (close) |
 | `GET /files/:fileId` | Q4-07 | |
 | `GET /jobs/:jobId/closure` (CEO) | Q4-08 | |
-| `POST /jobs/:jobId/closure` (CEO) | UC4-16 | `notes?` (≤ the limit of Operational's closure notes), `acknowledgedLosses?: uuid[]` (no count limit of its own; the 1 MB body holds far more than one job produces) |
+| `POST /jobs/:jobId/closure` (CEO) | UC4-16 | `notes?` (≤ the limit of Operational's closure notes), `acknowledgedLosses?: uuid[]` (at most 5,000, the limit of the built `close`; far more than one job produces under §4.15) |
 | `GET /advisory/priorities`, `/advisory/analytics` | Q4-09, 10 | |
 
 There is no batch route and no route that changes a submission's content.

@@ -1,6 +1,6 @@
 # PHASE 5 — FINANCIAL NORMALIZATION MODULE
 
-Version: DRAFT v0.8.4 — follows the owner's answers to Phase 3 (D-25 to D-31)
+Version: DRAFT v0.8.5 — follows the owner's answers to Phase 3 (D-25 to D-31)
 Status: **DRAFT.** The three review rounds are done. Nothing is approved: the owner's questions (§12) are open.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-5-spec` (from `backend` @ 59cdb7e)
@@ -26,6 +26,7 @@ Every choice the sources do not settle is a question in §12, numbered `OQ5-nn`.
 | 0.8.2 | §4.4 and §12 name the case of a PM who typed the only entry; two typos |
 | 0.8.3 | Cross-plan rulings: a PM's labour total counts only entries whose price they may see (needs Phase 4 `findPriceVisible`; OQ5-23); erasure exception for free text; no adjustment reason for a PM; held hours delay an archive's end |
 | 0.8.4 | Billable time stays in PM types (hours, not money); a PM's totals are gated in part 5.3 (G5-76); `findPriceVisible` is given by Phase 4 |
+| 0.8.5 | `confirmedOverlaps` at most 5,000, as in Phases 3 and 4 |
 
 **Depends on** Phase 2 (approved, v0.8.9, D-22's e-mail codes for workers included) and Phase 3 (v1.0, approved, with D-25 to D-31). Unapproved: Phase 4 (draft v0.11) and Phase 4a (draft v0.9). What rests on an open answer is marked `[OQ3-nn]`, `[OQ4-nn]` or `[OQ4a-nn]` (§1.6).
 
@@ -811,7 +812,7 @@ For a void request `values` is `null`.
 | `POST /records/:recordId/correction-requests` | UC5-04 | `requestId, kind, reason, baseSequence`, and for an adjustment the values of its record type (above). A void with any value, an unknown field, or one of another type, is `400` |
 | `GET /correction-requests` | Q5-04 | `status`, required |
 | `GET /correction-requests/:requestId` | Q5-05 | |
-| `POST /correction-requests/:requestId/approve` (CEO) | UC5-05 | `exported`, `lineSequence` (`null` if none), `confirmedOverlaps?: uuid[]` (at most 200) |
+| `POST /correction-requests/:requestId/approve` (CEO) | UC5-05 | `exported`, `lineSequence` (`null` if none), `confirmedOverlaps?: uuid[]` (at most 5,000) |
 | `POST /correction-requests/:requestId/reject` (CEO) | UC5-06 | `decisionNote` |
 | `GET /payroll/unexported` (CEO) | Q5-06 | `periodEnd` |
 | `POST /payroll/exports` (CEO) | UC5-07 | `exportId, periodStart, periodEnd, entryCount, grossValue` (as Q5-06 showed them), `currentPassword`, `code` (Phase 2 §6.2) |

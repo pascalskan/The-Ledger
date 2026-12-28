@@ -1,6 +1,6 @@
 # PHASE 3 — OPERATIONAL MODULE
 
-Version: 1.0 — the owner's changes, D-25 to D-31 (change log below)
+Version: 1.0.10 — the owner's changes, D-25 to D-31 (change log below)
 Status: **APPROVED** by the owner on December 27, 2026, with the changes of D-25 to D-31 (BACKEND_OPEN_DECISIONS), which are the authority. Those changes are reviewed as usual and need no new approval unless they raise a new question (D-31).
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-3-spec` (from `backend` @ 2e6a508)
@@ -31,6 +31,7 @@ Choices the sources did not settle are numbered `OQ3-nn` in §12, with the answe
 | 1.0.7 | Reviews 1 and 2 of part 3.3: late hours of a removed worker are held whatever their start (§4.6, D-27); a port's refusal holds no amount, an acceptance always has a timesheet (§4.9); `recordedBy` on every entry of an acceptance (§4.14); the database net for accepted hours (§3.12); `confirmedOverlaps` at most 5,000 in §6.1 as in §4.5 |
 | 1.0.8 | Review 3 of part 3.3: a time with a year below 100 is `400` (§4.6) |
 | 1.0.9 | Reviews 1 and 2 of part 3.4: the item row in the lock order (§4.10); its routes in the gate rows of access, companies and history (§9.15) |
+| 1.0.10 | Closing reviews of the merged phase: two consequences written down, a manager's lasting right to open jobs at a site (§4.3) and a requester who becomes CEO (§4.13). No rule changed |
 
 ---
 
@@ -578,7 +579,7 @@ The CEO sees and changes everything in the company.
 | Worker | All: name, label and classification; **no rate of any kind** (D-25, D-26) | Nothing | Self (no classification, no rate) |
 | Schedule | All | As jobs | Own assignments |
 
-**Opening a job is a change, not the read rule.** A PM may open one at a site assigned to them or where they already have a job (any status), and nowhere else; the CEO at any site. It needs the jobs table (part 3.2).
+**Opening a job is a change, not the read rule.** A PM may open one at a site assigned to them or where they already have a job (any status), and nowhere else; the CEO at any site. It needs the jobs table (part 3.2). A finished or cancelled job counts too, and its PM cannot be changed, so the CEO cannot take this right away again after giving the site to someone else. Whether only open jobs should count is a question for the owner in the Phase 3 report.
 
 **Opening a site for a client** needs the change right on the client (C3-15). An archived site gives no right: it can never be passed to another PM.
 
@@ -928,6 +929,8 @@ A PM asks; only the CEO decides. A request changes nothing until approved, and n
 **The amount is never compared with a rate in force** when asked, so an answer to the PM tells nothing about one. A PM reads only their own requests, which show the asked amount and the decision, never a rate.
 
 **Limits.** One account may make 50 requests in 24 hours and 100 in 7 days, both kinds together, by `requested_at`, whatever became of them. Over: `429 REQUEST_LIMIT`, with `Retry-After`, `details.retryAfterSeconds` and the `WARN` line as for `SHIFT_LIMIT` (§4.6). Checked for a new id only, after every other check, in a new statement after the locks; the acting user's row lock makes two requests of one account run in turn.
+
+**A requester who becomes CEO** may decide their own request, except about their own pay: as CEO they could set the rate or cancel the job directly, and a company may have one CEO. The history shows both names.
 
 **States:** `pending` → `approved` or `declined` (CEO), or `withdrawn` (the requester). A repeat of the same decision by the same person answers `200` with the row, before any other check; any other decision on a decided request is `409 REQUEST_NOT_PENDING`. A decision is checked in this order: the same decision repeated, not pending, own pay, blocker, `RATE_CHANGED`.
 
