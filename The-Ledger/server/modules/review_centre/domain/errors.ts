@@ -51,11 +51,3 @@ export class RefusedError extends Error {
     super(`Refused: ${code}`);
   }
 }
-
-/** A case the owner has not decided, so the domain answers neither way. Names the question. */
-export class NotDecidedError extends Error {
-  override readonly name = "NotDecidedError";
-  constructor(readonly question: string) {
-    super(`Not decided: ${question}`);
-  }
-}
