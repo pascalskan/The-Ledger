@@ -3,8 +3,8 @@
  * read. Spec: docs/backend/phases/PHASE-4-review-centre.md 4.4, 4.5, 4.6, 4.8, 4.15, 4.16, 5.5, 6.3 and 9.5. Job M3a.
  * The approval halves of 73, 83, 115 and 128 are in `g4-35-approval.test.ts` (M3c).
  *
- * Left open by the specification: how a flag lays out what 6.3 says it adds (the rows ask that it holds or lacks the
- * values).
+ * Flags (6.3): one entry for each code; `overlap` and the three expense flags hold their entries under `rows`, the usage
+ * flags under `lines`; every other is the code alone.
  *
  * Red under: money or a reviewer field in a worker's answer (58); a sort key or the scope lost between pages (60); a
  * flag missing or computed wider than the viewer (73, 83); decided rows counted as in review (89); the archive read
@@ -73,7 +73,12 @@ const world = async (s?: Scene) => {
   };
 };
 const ids = (rows: any[]) => rows.map((r) => r.submissionId);
-const flagsOf = (data: any): Record<string, any> => Object.fromEntries(data.flags.map((f: any) => [f.code, f]));
+/** The flags by code, of which there is one entry each. */
+const flagsOf = (data: any): Record<string, any> => {
+  const codes = data.flags.map((f: any) => f.code);
+  expect(codes).toEqual([...new Set(codes)]);
+  return Object.fromEntries(data.flags.map((f: any) => [f.code, f]));
+};
 const archive = (userId: string) => h.ownerQuery(`UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1`, [userId]);
 const reactivate = (userId: string) => h.ownerQuery(`UPDATE identity.users SET status = 'active', deactivated_at = NULL WHERE user_id = $1`, [userId]);
 
@@ -153,17 +158,18 @@ describe('G4-73, 83 flags', () => {
   it('G4-73: under a minute, an overlap with a job the PM does not manage, and a missing photo', async () => {
     const w = await world();
     const short = await timesheet(h, w.s, { seconds: 30 });
-    expect(Object.keys(flagsOf(sent(await open(app, w.p1, 'timesheets', short.id), 200)))).toContain('under_one_minute');
+    expect(flagsOf(sent(await open(app, w.p1, 'timesheets', short.id), 200)).under_one_minute).toEqual({ code: 'under_one_minute' });
     const here = await timesheet(h, w.s, { start: -3 * 86400 });
     const there = await timesheet(h, w.s, { job: 'j2', start: -3 * 86400 + 1800 });
-    const overlap = JSON.stringify(flagsOf(sent(await open(app, w.p1, 'timesheets', here.id), 200)).overlap);
-    for (const value of [w.s.j2, w.s.pm2.userId, 'pending_review']) expect(overlap).toContain(value);
-    expect(overlap).not.toContain(there.id);
-    expect(overlap).not.toContain('18.00');
+    const other = { jobId: w.s.j2, startedAt: expect.any(String), endedAt: expect.any(String), managerId: w.s.pm2.userId };
+    // Exactly these keys: outside the PM's scope and not approved, so no id, and never money.
+    expect(flagsOf(sent(await open(app, w.p1, 'timesheets', here.id), 200)).overlap).toEqual({ code: 'overlap', rows: [{ ...other, status: 'pending_review' }] });
     await ownerDecide(h, w.s.companyId, there.id, 'approved', w.s.ceo.userId);
-    expect(JSON.stringify(flagsOf(sent(await open(app, w.p1, 'timesheets', here.id), 200)).overlap)).toContain(there.id);
+    expect(flagsOf(sent(await open(app, w.p1, 'timesheets', here.id), 200)).overlap).toEqual({
+      code: 'overlap', rows: [{ ...other, status: 'approved', submissionId: there.id }],
+    });
     const written = await sentReport(app, w.w1, short.shift.shiftId, { photos: [{ fileId: randomUUID(), contentType: 'image/jpeg', byteSize: 100 }] });
-    expect(Object.keys(flagsOf(sent(await open(app, w.p1, 'reports', written), 200)))).toContain('files_missing');
+    expect(flagsOf(sent(await open(app, w.p1, 'reports', written), 200)).files_missing).toEqual({ code: 'files_missing' });
   });
 
   it('G4-83: the five usage flags with their lines, the stored unit, names and suggestion; `asset_elsewhere` says no more', async () => {
@@ -175,11 +181,13 @@ describe('G4-73, 83 flags', () => {
     });
     const data = sent(await open(app, w.p1, 'reports', id), 200);
     const flags = flagsOf(data);
-    const lines = (code: string) => flags[code]?.lines.map((l: any) => [l.lineNo, l.id]);
-    expect([lines('item_discontinued'), lines('asset_retired'), lines('asset_not_assigned'), lines('asset_in_maintenance'), lines('asset_elsewhere')]).toEqual([
-      [[1, BOLT]], [[1, LIFT]], [[1, LIFT]], [[2, PUMP]], [[3, AWAY]],
-    ]);
-    expect(Object.keys(flags.asset_elsewhere).sort()).toEqual(['code', 'lines']);
+    const usage = (code: string, lineNo: number, id: string) => ({ code, lines: [{ lineNo, id }] });
+    for (const wanted of [
+      usage('item_discontinued', 1, BOLT), usage('asset_retired', 1, LIFT), usage('asset_not_assigned', 1, LIFT),
+      usage('asset_in_maintenance', 2, PUMP), usage('asset_elsewhere', 3, AWAY),
+    ]) {
+      expect(flags[wanted.code]).toEqual(wanted);
+    }
     expect(data.stockLines[0]).toMatchObject({ name: 'Gate bolts', unit: 'boxes', status: 'discontinued', suggestedLocation: { locationId: STORE, name: 'Gate store' } });
     expect(data.equipmentLines.map((l: any) => [l.name, l.status])).toEqual([['Gate lift', 'retired'], ['Gate pump', 'maintenance'], ['Gate saw', 'assigned']]);
   });
@@ -402,7 +410,7 @@ describe('G4-114, 115 a price only for those who could check it', () => {
     const held = await late(s, {});
     for (const made of [typed, closed]) {
       const data = sent(await open(app, w.p1, 'timesheets', made.id), 200);
-      expect([data.pricing?.rate, Object.keys(flagsOf(data)).includes('reviewer_involved')]).toEqual(['18.00', true]);
+      expect([data.pricing?.rate, flagsOf(data).reviewer_involved]).toEqual(['18.00', { code: 'reviewer_involved' }]);
     }
     for (const made of [own, held]) {
       const data = sent(await view(app, w.p1, 'timesheets', made.id), 200);
