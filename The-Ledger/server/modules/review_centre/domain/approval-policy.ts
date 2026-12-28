@@ -12,22 +12,24 @@ export interface Decider {
   readonly role: "ceo" | "pm" | "worker" | null;
 }
 
-/** What decides whether anyone but the sender of a re-entry could decide it (§4.16). */
+/** What decides whether anyone but the sender of a re-entry could decide it (§4.16), as read. */
 export interface OnlyCeoFacts {
-  /** Some CEO other than the actor is active. */
-  readonly anotherCeoActive: boolean;
-  /** The job's manager, or null if it names none. */
-  readonly jobManagerId: string | null;
-  /** That person is an active user with the role `pm` or `ceo`. */
-  readonly jobManagerActive: boolean;
+  /** The company's active CEOs: the actor and up to two more. */
+  readonly activeCeoIds: readonly string[];
+  /** The job's manager, with their status and role as Identity gives them. */
+  readonly jobManager: {
+    readonly userId: string;
+    readonly status: "invited" | "active" | "deactivated";
+    readonly role: "ceo" | "pm" | "worker" | null;
+  };
 }
 
 export interface SubmissionToDecide extends SubmissionState {
   readonly submitterId: string;
   /** On a re-entry, the departed person whose work it is (D-36); else null. */
   readonly workOf: string | null;
-  /** Read for a CEO's own re-entry. Null gives no exception to rule 3. */
-  readonly onlyCeo: OnlyCeoFacts | null;
+  /** Needed where `needsOnlyCeoFacts` holds, else null will do. */
+  readonly onlyCeoFacts: OnlyCeoFacts | null;
   readonly requiresCeo: boolean;
   /** Whether the actor manages the submission's job now (`isJobManager`, under the job lock). */
   readonly actorManagesJob: boolean;
@@ -54,21 +56,32 @@ export function assertReviewerInScope(actor: Decider, actorManagesJob: boolean):
   if (actor.role === "pm" && !actorManagesJob) throw new RefusedError("NOT_FOUND");
 }
 
+/** Whether the item is the actor's own: they sent it, or it is their work entered again (D-36). */
+export function isOwn(actor: Pick<Decider, "userId">, row: Pick<SubmissionToDecide, "submitterId" | "workOf">): boolean {
+  return actor.userId === row.submitterId || actor.userId === row.workOf;
+}
+
+/** A CEO looking at a re-entry they sent themselves of another's work: the one case rule 3 may except. */
+export function needsOnlyCeoFacts(actor: Decider, row: SubmissionToDecide): boolean {
+  return actor.role === "ceo" && actor.userId === row.submitterId && row.workOf !== null && row.workOf !== actor.userId;
+}
+
 /**
- * Rule 3's one exception (D-36): a CEO deciding the re-entry they sent themselves, when no other CEO
- * is active and either the item is the CEO's alone or the job's manager is not someone else who can
- * decide it. The decision's audit entry then says `onlyCeo`.
+ * Rule 3's one exception (D-36): that CEO decides it when no CEO who may is active, and either the
+ * item is the CEO's alone or the job's manager is not someone who may. The sender and `work_of` count
+ * as neither. Call it for the audit mark `onlyCeo` after `assertApproverAuthority` returned `proceed`.
  */
 export function isOnlyCeoException(actor: Decider, row: SubmissionToDecide): boolean {
-  const facts = row.onlyCeo;
-  if (actor.role !== "ceo" || actor.userId !== row.submitterId) return false;
-  if (row.workOf === null || row.workOf === actor.userId || facts === null || facts.anotherCeoActive) return false;
-  return (
-    row.requiresCeo ||
-    !facts.jobManagerActive ||
-    facts.jobManagerId === row.submitterId ||
-    facts.jobManagerId === row.workOf
-  );
+  if (!needsOnlyCeoFacts(actor, row)) return false;
+  const facts = row.onlyCeoFacts;
+  // A plain Error: a fault of the caller, never an answer for the user.
+  if (facts === null) throw new Error("The only-CEO facts of a CEO's own re-entry were not read");
+  const mayDecideIt = (userId: string) => userId !== row.submitterId && userId !== row.workOf;
+  if (facts.activeCeoIds.some(mayDecideIt)) return false;
+  if (!facts.activeCeoIds.includes(actor.userId)) throw new Error("activeCeoIds does not name the acting CEO");
+  const { userId, status, role } = facts.jobManager;
+  const managerMayDecide = status === "active" && (role === "pm" || role === "ceo") && mayDecideIt(userId);
+  return row.requiresCeo || !managerMayDecide;
 }
 
 /**
@@ -76,8 +89,7 @@ export function isOnlyCeoException(actor: Decider, row: SubmissionToDecide): boo
  * made them.
  */
 function assertMayDecide(actor: Decider, row: SubmissionToDecide): void {
-  const own = actor.userId === row.submitterId || actor.userId === row.workOf;
-  if (own && !isOnlyCeoException(actor, row)) throw new RefusedError("OWN_SUBMISSION");
+  if (isOwn(actor, row) && !isOnlyCeoException(actor, row)) throw new RefusedError("OWN_SUBMISSION");
   if (row.requiresCeo && actor.role === "pm") throw new RefusedError("CEO_REQUIRED");
 }
 
