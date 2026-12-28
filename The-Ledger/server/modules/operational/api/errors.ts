@@ -64,6 +64,7 @@ const FIELDS: Readonly<Record<FieldName, true>> = {
   email: true,
   endedAt: true,
   from: true,
+  graceDays: true,
   issuedDate: true,
   jobId: true,
   kind: true,

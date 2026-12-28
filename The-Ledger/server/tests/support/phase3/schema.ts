@@ -225,11 +225,11 @@ export const SCHEMA: Readonly<Record<string, Table>> = {
   job_assignments: {
     columns: {
       company_id: uuid, assignment_id: uuid, job_id: uuid, worker_id: uuid, assigned_by: uuid,
-      assigned_at: c(TZ, false, { fallback: 'clock_timestamp()' }), removed_by: uuidN, removed_at: atN, updated_at: stamp,
+      assigned_at: c(TZ, false, { fallback: 'clock_timestamp()' }), removed_by: uuidN, removed_at: atN, updated_at: stamp, items_until: atN,
       // 3.1 item 4 gives these to a table with a caller-made id; an assignment's is the server's.
     },
     insert: words('company_id,assignment_id,job_id,worker_id,assigned_by'),
-    update: words('removed_at,removed_by,updated_at'),
+    update: words('removed_at,removed_by,updated_at,items_until'),
     keys: {
       job_assignments_pkey: pk('company_id', 'assignment_id'),
       job_assignments_shift_key: 'UNIQUE (company_id, assignment_id, job_id, worker_id)',
@@ -239,11 +239,12 @@ export const SCHEMA: Readonly<Record<string, Table>> = {
       job_assignments_assigned_by_fkey: userFk('assigned_by'),
       job_assignments_removed_by_fkey: userFk('removed_by'),
     },
-    checks: checksOf('job_assignments', 'removed'),
+    checks: checksOf('job_assignments', 'removed', 'items_until'),
     indexes: ['company_id, job_id, worker_id'],
     partial: [
       { name: 'job_assignments_current_key', columns: 'company_id, job_id, worker_id', unique: true, where: [/removed_at IS NULL/] },
       { columns: 'company_id, worker_id', unique: false, where: [/removed_at IS NULL/] },
+      { name: 'job_assignments_company_id_worker_id_items_until_job_id_idx', columns: 'company_id, worker_id, items_until, job_id', unique: false, where: [/removed_at IS NOT NULL/] },
     ],
     triggers: triggers('job_assignments'),
     immutable: ['company_id', 'assignment_id', 'job_id', 'worker_id', 'assigned_by', 'assigned_at'],

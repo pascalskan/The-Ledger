@@ -1,5 +1,6 @@
 import type { UnitOfWork } from "../../../platform";
 import { scopeForPublicFunction } from "../domain/access-policy";
+import type { LastRemoval } from "../domain/assignment";
 import type { AssignmentRepository } from "../domain/assignment-repositories";
 import type { UserId } from "../domain/ids";
 import { JOB_STATUSES, parseJobStatus, type JobStatus } from "../domain/job";
@@ -79,7 +80,7 @@ export async function getLastRemoval(
   uow: UnitOfWork,
   jobId: string,
   workerId: string,
-): Promise<Date | null> {
+): Promise<LastRemoval | null> {
   const [job, worker] = [knownJobId(jobId), knownUserId(workerId)];
   if (job === null || worker === null) return null;
   return deps.assignments.findLastRemoval(uow, scopeOfUnit(uow), job, worker);

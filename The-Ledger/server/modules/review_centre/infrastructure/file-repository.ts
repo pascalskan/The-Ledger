@@ -1,0 +1,47 @@
+import { and, asc, eq, sql, type SQL } from "drizzle-orm";
+import type { UnitOfWork } from "../../../platform";
+import type { FilePurpose, FileRepository, NewFile, StoredFile } from "../domain/repositories";
+import { files } from "./schema";
+
+/**
+ * Declares the files of a new submission or issue, one of the two ids being null. False when one of
+ * their ids is in use (§4.13): the caller rolls its unit back.
+ */
+export async function insertFiles(
+  uow: UnitOfWork,
+  owner: { readonly submissionId: string | null; readonly issueId: string | null; readonly uploadedBy: string },
+  declared: readonly NewFile[],
+): Promise<boolean> {
+  if (declared.length === 0) return true;
+  const rows = declared.map(
+    (f) =>
+      sql`(${uow.context.companyId}, ${f.fileId}, ${owner.submissionId}, ${owner.issueId}, ${f.purpose},
+           ${f.observationNo}, ${f.position}, ${f.contentType}, ${f.byteSize}, ${f.storageKey},
+           ${f.copiedFromFileId}, ${owner.uploadedBy}, ${f.uploadedAt?.toISOString() ?? null})`,
+  );
+  const result = await uow.tx.execute(
+    sql`INSERT INTO ${files}
+          (company_id, file_id, submission_id, issue_id, purpose, observation_no, position, content_type,
+           byte_size, storage_key, copied_from_file_id, uploaded_by, uploaded_at)
+        VALUES ${sql.join(rows, sql`, `)}
+        ON CONFLICT (company_id, file_id) DO NOTHING`,
+  );
+  return result.rowCount === declared.length;
+}
+
+async function listWhere(uow: UnitOfWork, ofOwner: SQL): Promise<readonly StoredFile[]> {
+  const rows = await uow.tx
+    .select()
+    .from(files)
+    .where(and(eq(files.companyId, uow.context.companyId), ofOwner))
+    .orderBy(asc(files.position), asc(files.fileId));
+  return rows.map(({ companyId: _company, erasedAt: _erased, purpose, ...row }) => ({
+    ...row,
+    purpose: purpose as FilePurpose,
+  }));
+}
+
+export const fileRepository: FileRepository<UnitOfWork> = {
+  listForSubmission: (uow, submissionId) => listWhere(uow, eq(files.submissionId, submissionId)),
+  listForIssue: (uow, issueId) => listWhere(uow, eq(files.issueId, issueId)),
+};

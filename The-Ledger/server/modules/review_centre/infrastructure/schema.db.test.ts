@@ -241,11 +241,17 @@ const reject = (w: World, id: string, reason: unknown = REASON) =>
   });
 
 const TABLES = ["rejections", "submissions", "timesheet_pricing", "timesheet_submissions"];
+const PART_4_2 = [
+  "expense_submissions", "files", "issue_logs", "report_equipment_lines", "report_qa_observations",
+  "report_stock_lines", "report_submissions", "submission_limit_notices",
+];
 const PART_4_1 = `(${TABLES.map((name) => `'review.${name}'::regclass`).join(",")})`;
 
 describe("the catalogue of part 4.1", () => {
-  it("has these tables and no other", async () => {
-    expect.soft(await lines(`SELECT tablename AS line FROM pg_tables WHERE schemaname = 'review' ORDER BY 1`)).toEqual(TABLES);
+  it("has these tables and no other, beside those of part 4.2", async () => {
+    expect
+      .soft(await lines(`SELECT tablename AS line FROM pg_tables WHERE schemaname = 'review' ORDER BY 1`))
+      .toEqual([...TABLES, ...PART_4_2].sort());
   });
 
   it("has the specified columns, types, nulls and defaults", async () => {
@@ -426,7 +432,13 @@ describe("the catalogue of part 4.1", () => {
       ),
     ).toEqual(
       [
+        "enforce_content_insert",
         "enforce_correction_lineage",
+        "enforce_expense_rules",
+        "enforce_file_insert",
+        "enforce_file_rules",
+        "enforce_issue_rules",
+        "enforce_override_is_approved",
         "enforce_pricing_insert",
         "enforce_pricing_is_approved",
         "enforce_pricing_rules",

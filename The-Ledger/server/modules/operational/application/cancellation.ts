@@ -58,7 +58,6 @@ export async function cancelLockedJob(
       },
       ...(requestId === undefined ? {} : { metadata: { cancellationRequestId: requestId } }),
     },
-    "acknowledgedLosses",
     // Every present loss was named: an id that is none is not recorded.
     losses.map((loss) => loss.submissionId),
   );

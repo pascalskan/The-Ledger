@@ -1,6 +1,7 @@
-import { and, asc, eq, gte, inArray, isNull, lte, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
+import { GRACE_JOB_STATUSES } from "../domain/access-policy";
 import type { AssignmentId, AssignmentRecord } from "../domain/assignment";
 import type { AssignmentRepository } from "../domain/assignment-repositories";
 import { addDays, JOB_RANGE_MAX_DAYS, lastDay, type CalendarDate } from "../domain/calendar-date";
@@ -10,7 +11,7 @@ import { isOpenJob, JOB_STATUSES, type JobStatus } from "../domain/job";
 import type { JobId } from "../domain/job-ids";
 import { assignmentsIn } from "./job-scoped";
 import { jobAssignments, jobs, sites } from "./schema";
-import { anyOf, onlyRow } from "./scoped";
+import { anyOf, onlyRow, sameCompany } from "./scoped";
 
 // T3-9. The insert is a SQL template because the grants are column by column.
 
@@ -22,6 +23,7 @@ const assignmentColumns = {
   assignedAt: jobAssignments.assignedAt,
   removedAt: jobAssignments.removedAt,
   removedBy: jobAssignments.removedBy,
+  itemsUntil: jobAssignments.itemsUntil,
 };
 
 /** Every read joins the job: a worker's scope asks its status. */
@@ -180,24 +182,71 @@ export const assignmentRepository: AssignmentRepository<UnitOfWork> = {
     }));
   },
 
-  async removeAssignment(uow, scope, assignmentId, removedBy) {
+  async removeAssignment(uow, scope, assignmentId, removedBy, graceDays) {
     // An update cannot join: only a CEO or a PM removes, whose scope needs no job.
     if (scope.assignments !== "all") throw new Error("A worker removes no assignment");
-    onlyRow(
-      await uow.tx
-        .update(jobAssignments)
-        .set({ removedAt: sql`clock_timestamp()`, removedBy, updatedAt: sql`clock_timestamp()` })
-        .where(
-          tenantWhere(
-            jobAssignments,
-            uow.context,
-            assignmentsIn(uow, scope),
-            eq(jobAssignments.assignmentId, assignmentId),
-            current,
-          ),
-        )
-        .returning({ assignmentId: jobAssignments.assignmentId }),
-    );
+    // One reading of the clock for both times, so that the period is exactly the days asked for.
+    const rows = await uow.tx
+      .update(jobAssignments)
+      .set({
+        removedAt: sql`removal.at`,
+        removedBy,
+        itemsUntil: sql`removal.at + make_interval(hours => ${24 * graceDays}::int)`,
+        updatedAt: sql`removal.at`,
+      })
+      .from(sql`(SELECT clock_timestamp() AS at) AS removal`)
+      .where(
+        tenantWhere(
+          jobAssignments,
+          uow.context,
+          assignmentsIn(uow, scope),
+          eq(jobAssignments.assignmentId, assignmentId),
+          current,
+        ),
+      )
+      .returning({ itemsUntil: jobAssignments.itemsUntil });
+    onlyRow(rows);
+    return rows[0].itemsUntil!;
+  },
+
+  async listGraceJobs(uow, scope, after, limit) {
+    sameCompany(uow, scope);
+    if (scope.role !== "worker" || scope.userId === null) throw new Error("Grace jobs are a worker's own");
+    const rows = await uow.tx
+      .select({
+        jobId: jobs.jobId,
+        title: jobs.title,
+        itemsUntil: jobAssignments.itemsUntil,
+        position: sql<string>`to_char(${jobAssignments.itemsUntil} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+      })
+      .from(jobAssignments)
+      .innerJoin(jobs, and(eq(jobs.companyId, jobAssignments.companyId), eq(jobs.jobId, jobAssignments.jobId)))
+      .where(
+        tenantWhere(
+          jobAssignments,
+          uow.context,
+          eq(jobAssignments.workerId, scope.userId),
+          isNotNull(jobAssignments.removedAt),
+          sql`${jobAssignments.itemsUntil} > statement_timestamp()`,
+          inArray(jobs.status, [...GRACE_JOB_STATUSES]),
+          // Their latest removal of this job, and they are not on it again.
+          sql`NOT EXISTS (SELECT 1 FROM ${jobAssignments} AS later
+                WHERE later.company_id = ${jobAssignments.companyId} AND later.job_id = ${jobAssignments.jobId}
+                  AND later.worker_id = ${jobAssignments.workerId}
+                  AND (later.removed_at IS NULL OR later.removed_at > ${jobAssignments.removedAt}))`,
+          after === null
+            ? undefined
+            : sql`(${jobAssignments.itemsUntil}, ${jobAssignments.jobId}) > (${after.itemsUntil}::timestamptz, ${after.jobId}::uuid)`,
+        ),
+      )
+      .orderBy(asc(jobAssignments.itemsUntil), asc(jobAssignments.jobId))
+      .limit(limit);
+    return rows.map((row) => ({
+      jobId: row.jobId as JobId,
+      title: row.title,
+      itemsUntil: row.itemsUntil!,
+      position: { itemsUntil: row.position, jobId: row.jobId as JobId },
+    }));
   },
 
   async listOpenAssignments(uow, scope, workerId, limit) {
@@ -211,6 +260,7 @@ export const assignmentRepository: AssignmentRepository<UnitOfWork> = {
         assignedAt: held<Date>(jobAssignments.assignedAt),
         removedAt: held<Date | null>(jobAssignments.removedAt),
         removedBy: held<string | null>(jobAssignments.removedBy),
+        itemsUntil: held<Date | null>(jobAssignments.itemsUntil),
       })
       .from(jobs)
       .innerJoin(ofEachJob(assignmentsIn(uow, scope), eq(jobAssignments.workerId, workerId), current), sql`true`)
@@ -233,6 +283,7 @@ export const assignmentRepository: AssignmentRepository<UnitOfWork> = {
       .where(tenantWhere(jobAssignments, uow.context, assignmentsIn(uow, scope), ofPair(jobId, workerId)))
       .orderBy(sql`${jobAssignments.removedAt} DESC NULLS FIRST`)
       .limit(1);
-    return row?.removedAt ?? null;
+    if (row === undefined || row.removedAt === null) return null;
+    return { removedAt: row.removedAt, itemsUntil: row.itemsUntil! };
   },
 };

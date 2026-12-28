@@ -31,6 +31,8 @@ export const reopenBody = z.strictObject({ overrideConflicts });
 export const jobPmBody = z.strictObject({ assignedPmId: text });
 export const assignBody = z.strictObject({ workerId: text, overrideConflicts });
 export const cancelJobBody = z.strictObject({ reason: optionalText, acknowledgedLosses: sentList(text).optional() });
+/** The body may be absent. The number of days is the domain's to judge. */
+export const removeBody = z.strictObject({ graceDays: z.unknown() });
 export const specialRateBody = z.strictObject({ rate: text.nullable() });
 
 export const jobListQuery = z.strictObject({

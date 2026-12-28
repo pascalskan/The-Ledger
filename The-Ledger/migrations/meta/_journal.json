@@ -250,15 +250,36 @@
     {
       "idx": 35,
       "version": "7",
-      "when": 1798473968822,
-      "tag": "0035_operational_limit_lift_table",
+      "when": 1798470171741,
+      "tag": "0035_review_content_tables",
       "breakpoints": true
     },
     {
       "idx": 36,
       "version": "7",
-      "when": 1798473978879,
-      "tag": "0036_operational_limit_lift_access",
+      "when": 1798470180196,
+      "tag": "0036_review_content_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798470185095,
+      "tag": "0037_review_content_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798470192801,
+      "tag": "0038_review_content_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1798475354496,
+      "tag": "0039_operational_grace_period",
       "breakpoints": true
     }
   ]

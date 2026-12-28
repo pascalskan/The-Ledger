@@ -84,9 +84,9 @@ const TABLES: Table[] = [
   ),
   table(
     "job_assignments",
-    "assignment_id company_id job_id worker_id assigned_by assigned_at removed_by removed_at updated_at",
+    "assignment_id company_id job_id worker_id assigned_by assigned_at removed_by removed_at items_until updated_at",
     "company_id assignment_id job_id worker_id assigned_by",
-    "removed_at removed_by updated_at",
+    "removed_at removed_by items_until updated_at",
   ),
   table(
     "job_worker_rates",

@@ -296,7 +296,7 @@ describe("a shift", () => {
 describe("a record command's reads", () => {
   it("reach a finished job and a removed assignment, for one's own", async () => {
     const w = await world();
-    await owner("UPDATE operational.job_assignments SET removed_at = clock_timestamp(), removed_by = $2 WHERE job_id = $1", [
+    await owner("UPDATE operational.job_assignments SET removed_at = clock_timestamp(), removed_by = $2, items_until = clock_timestamp() WHERE job_id = $1", [
       w.jobId, w.manager,
     ]);
     const shiftId = await shift(w, { from: 1, to: 2 });

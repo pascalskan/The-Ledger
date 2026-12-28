@@ -389,6 +389,7 @@ export const jobAssignments = operationalSchema.table(
     assignedAt: stamped("assigned_at"),
     removedBy: uuid("removed_by"),
     removedAt: at("removed_at"),
+    itemsUntil: at("items_until"),
     updatedAt: stamped("updated_at"),
   },
   (table) => [
@@ -412,6 +413,15 @@ export const jobAssignments = operationalSchema.table(
       "job_assignments_removed_check",
       sql`(removed_at IS NULL) = (removed_by IS NULL) AND removed_at >= assigned_at`,
     ),
+    // D-34: the grace period ends from 0 to 30 days of 24 hours after the removal.
+    check(
+      "job_assignments_items_until_check",
+      sql`(removed_at IS NULL) = (items_until IS NULL) AND items_until >= removed_at
+          AND items_until <= removed_at + interval '720 hours'`,
+    ),
+    index("job_assignments_company_id_worker_id_items_until_job_id_idx")
+      .on(table.companyId, table.workerId, table.itemsUntil, table.jobId)
+      .where(sql`removed_at IS NOT NULL`),
     index("job_assignments_company_id_worker_id_idx")
       .on(table.companyId, table.workerId)
       .where(sql`removed_at IS NULL`),

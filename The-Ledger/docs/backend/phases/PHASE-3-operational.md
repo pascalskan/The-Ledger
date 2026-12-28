@@ -655,7 +655,7 @@ No rate of any kind, `rateCurrency` included, is in any PM type (D-26). `classif
 
 **Remove:** any time the worker has no shift in progress on the job (SCHEDULING constraint 4), except the last worker of a `scheduled` job (OQ3-12). Audit `job_worker_removed`, event `WorkerRemovedFromJob`.
 
-**Grace period** (D-34). Whoever removes may send `graceDays`, a whole number from 0 to 30; absent, 3. One statement reads the database clock once and writes both times: `removed_at = t`, `items_until = t + make_interval(hours => 24 * graceDays)`, so a day is 24 hours whatever the time zone. It is never changed: a repeat on a removed assignment answers the stored row and ignores `graceDays` (own). Re-assigning makes a new row, and the latest removal counts. Closing, cancelling and completing a job remove nobody, so they start no grace period. The Review Centre alone refuses by it (Phase 4). **Migration:** rows removed earlier get `removed_at + interval '72 hours'`.
+**Grace period** (D-34). Whoever removes may send `graceDays`, a whole number from 0 to 30; absent, 3. One statement reads the database clock once and writes both times: `removed_at = t`, `items_until = t + make_interval(hours => 24 * graceDays)`, so a day is 24 hours whatever the time zone. It is never changed: a repeat on a removed assignment answers the stored row and ignores a valid `graceDays`; an invalid one is still `400` (own). A body that was sent but could not be read as JSON is `400`, never "no body": the period could not be put right afterwards. Re-assigning makes a new row, and the latest removal counts. Closing, cancelling and completing a job remove nobody, so they start no grace period. The Review Centre alone refuses by it (Phase 4). **Migration:** rows removed earlier get `removed_at + interval '72 hours'`.
 
 **Special rate** (D-26): CEO only, set from a current assignment of a job that is not `closed` or `cancelled`, and not the actor's own (below). It adds a row for the job and worker (§3.5), `job_assignment_rate_changed`, and changes no past shift (TIMESHEET constraint 5).
 
@@ -1000,7 +1000,7 @@ Audit at acceptance, by the CEO as actor, each entry with `metadata.recordedBy`,
 
 One lift covers **every** limit of one account, in both modules: shift records and hand entries (§4.6), requests (§4.13), and Phase 4's. Rows stored before it no longer count; the limits go on. Any account of the company, the CEO's own and an archived one included.
 
-**The counts filter in SQL.** Each of the three reads (shift and held times in one, rate requests, cancellation requests) adds `> coalesce((SELECT max(lifted_at) FROM operational.limit_lifts WHERE company_id = … AND user_id = …), '-infinity')`. The time is never carried through JavaScript: a `Date` holds milliseconds and the columns microseconds, so a row stored in the lift's millisecond would be counted wrongly. `getLimitLiftedAt` is for other modules.
+**The counts filter in SQL.** Each of the three reads (shift and held times in one, rate requests, cancellation requests) adds `> coalesce((SELECT max(lifted_at) FROM operational.limit_lifts WHERE company_id = … AND user_id = …), '-infinity')`. The time is never carried through JavaScript: a `Date` holds milliseconds and the columns microseconds, so a row stored in the lift's millisecond would be counted wrongly. `getLimitLiftedAt` is for other modules and answers a `Date`, cut to the millisecond: a row stored less than a millisecond before the lift may still count there, and none stored after it is missed. That is accepted (Phase 4 §4.15).
 
 **Route** `POST /limit-lifts`, `ceo` only (another role: `403` before anything). Body, strict: `liftId`, `userId` (UUIDs), `currentPassword?` (1 to 256), `code?` (at most 32). Both are optional in the schema so that a missing one is Identity's `403`, not a `400`. The use case copies both before `compare`, which drops them from `req.body`, and keeps no other copy. Answer: `LimitLift` = `{ liftId, userId, liftedBy (PersonRef), liftedAt }`, `201`, or `200` for a repeat.
 
@@ -1074,7 +1074,7 @@ UC3-28 is the four methods of `operational.jobClosure` (§4.9), run inside the *
 |---|---|
 | `lockForClosure(uow, jobId)` | Locks the job `NKU`. Unknown: `404`. Not `pending_closure`: refused. A shift in progress: refused. Returns the job context |
 | `unfinishedForJob(uow, jobId)` | A read (§4.9): the unfinished milestones, deliverables and pending requests |
-| `close(uow, jobId, notes, acknowledged)` | Under the same lock: state checked again; sets `closed`, `closed_at`, `closed_by`, `closure_notes`; `job_closed` (with the items given, possibly none), `JobClosed`. Operational records them and checks nothing: Phase 4 compares under this lock. A `closed` or `cancelled` job, so a second call: `JOB_NOT_OPEN` |
+| `close(uow, jobId, notes, acknowledged)` | Under the same lock: state checked again; sets `closed`, `closed_at`, `closed_by`, `closure_notes`; `job_closed` (with the items given, possibly none; past 500 the rest in `job_acknowledged_items`, §4.9), `JobClosed`. Operational records them and checks nothing: Phase 4 compares under this lock. A `closed` or `cancelled` job, so a second call: `JOB_NOT_OPEN` |
 | `recordBlocked(uow, jobId, counts)` | `job_closure_blocked` with the counts; changes no row |
 
 `close` and `recordBlocked` **take the job lock and check the state and open shifts again themselves**, so neither depends on having been preceded. No note is kept between calls: each port call gets a new view of the unit (`adoptUnit`). That the pending count is made after `lockForClosure` is Phase 4's obligation.
@@ -1733,7 +1733,9 @@ With the real Review Centre and stored issues, Phase 4's gate has the rows for D
 | Skip the losses check, or ask before the job lock | G3-117, 118 |
 | Let a PM acknowledge losses | G3-119 |
 | Count a `closed` job for the site rule | G3-179 |
-| Ignore `graceDays`, or read the clock twice, or add days in place of hours | G3-180, 182 |
+| Ignore `graceDays` | G3-180 |
+| Add days in place of hours | G3-182 for the migration; a module test in a time zone with a clock change for the command |
+| Read the clock twice | G3-180, where the two readings differ by a microsecond or more |
 | Take any removal and not the latest for the grace list, or add a field to it | G3-194 |
 | Write the whole list in one entry | G3-184, 193 |
 | Return completed milestones, or skip pending requests, in `unfinishedForJob` | G3-183 |

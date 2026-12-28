@@ -373,7 +373,8 @@ describe("the queue", () => {
     await start();
     await start();
     expect(messages().filter((m) => m === "password_threads_slow")).toHaveLength(1);
-    void passwords.withTurn(undefined, (turn) => turn.compare("p", "h"));
+    // Never answered: on a loaded host its 30 seconds can end while the file still runs.
+    void passwords.withTurn(undefined, (turn) => turn.compare("p", "h")).catch(() => undefined);
     await settle();
     const waiting = Array.from({ length: 20 }, () => passwords.withTurn(undefined, async () => undefined));
     for (const one of waiting) one.catch(() => undefined);
@@ -452,7 +453,8 @@ describe("the queue", () => {
   it("drops a waiter whose response closes: no work, and its place is free", async () => {
     const { engine, held } = heldEngine(1, 1000);
     const { passwords } = service({ engine });
-    void passwords.withTurn(undefined, (turn) => turn.compare("p", "h"));
+    // Never answered: on a loaded host its 30 seconds can end while the file still runs.
+    void passwords.withTurn(undefined, (turn) => turn.compare("p", "h")).catch(() => undefined);
     await settle();
     const gone = fakeRequest();
     const work = vi.fn(async () => undefined);
@@ -478,7 +480,8 @@ describe("the queue", () => {
     const work = vi.fn(async () => undefined);
     await expect(passwords.withTurn(closed.req, work)).rejects.toBeInstanceOf(ClientGoneError);
     expect(work).not.toHaveBeenCalled();
-    void passwords.withTurn(undefined, (turn) => turn.compare("p", "h"));
+    // Never answered: on a loaded host its 30 seconds can end while the file still runs.
+    void passwords.withTurn(undefined, (turn) => turn.compare("p", "h")).catch(() => undefined);
     await settle();
     const noRequest = passwords.withTurn(undefined, async () => "served");
     held[0]!(true);

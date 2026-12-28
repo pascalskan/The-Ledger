@@ -228,7 +228,7 @@ describe('G3-27 a job is at one site of one client (invariant 13), over the API'
       refused(await call(g, 'post', '/jobs', token, newJob(w, { assignedPmId: user.userId })), 'FORBIDDEN');
     });
     data(await call(g, 'post', '/jobs', w.tokens.ceo, newJob(w, { assignedPmId: user.userId })), 201);
-    // With a job there, they may open one (4.3).
+    // With an open job of theirs there, they may open one (4.3, D-42).
     data(await call(g, 'post', '/jobs', token, newJob(w, { assignedPmId: user.userId })), 201);
   });
 });

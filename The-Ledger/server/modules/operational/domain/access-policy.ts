@@ -17,6 +17,12 @@ export const HELD_JOB_STATUSES = SCHEDULE_STATUSES;
 /** Those of them whose site's access notes and contacts a worker is given: the work is not finished. */
 export const SITE_DETAIL_STATUSES = ["scheduled", "active"] as const;
 
+/**
+ * The jobs a worker taken off them may still name, by title, while their grace period runs (§4.3,
+ * Q3-25). The repository reads only the caller's own removals.
+ */
+export const GRACE_JOB_STATUSES = ["scheduled", "active", "pending_closure"] as const;
+
 class Reach {
   // A private member: no other object literal or class has this type.
   private readonly made = true;
