@@ -593,6 +593,7 @@ export function createRequestUseCases(
         const open = await deps.shifts.listOpenShifts(uow, actor.scope, { jobIds: [row.jobId], workerIds: [] });
         const losses = await deps.pendingSubmissions.lossesForJob(uow, row.jobId);
         const pending = await deps.pendingSubmissions.countForJob(uow, row.jobId);
+        const issueIds = await deps.pendingSubmissions.unacknowledgedSeriousIssues(uow, row.jobId);
         return {
           ...view,
           current: {
@@ -600,6 +601,7 @@ export function createRequestUseCases(
             shiftsInProgress: open.length,
             losses: losses.map(({ submissionId, type }) => ({ submissionId, type })),
             pending: { timesheet: pending.timesheet, report: pending.report, expense: pending.expense },
+            unacknowledgedIssues: [...issueIds],
           },
         };
       });

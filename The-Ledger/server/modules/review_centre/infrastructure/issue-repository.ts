@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { UnitOfWork } from "../../../platform";
 import type { IssueStatus, IssueType, Severity } from "../domain/codes";
 import type { IssueRepository } from "../domain/repositories";
@@ -37,5 +37,21 @@ export const issueRepository: IssueRepository<UnitOfWork> = {
       severity: severity as Severity,
       status: status as IssueStatus,
     };
+  },
+
+  async listUnacknowledgedSerious(uow, jobId) {
+    const rows = await uow.tx
+      .select({ issueId: issueLogs.issueId })
+      .from(issueLogs)
+      .where(
+        and(
+          eq(issueLogs.companyId, uow.context.companyId),
+          eq(issueLogs.jobId, jobId),
+          eq(issueLogs.status, "open"),
+          inArray(issueLogs.severity, ["safety", "critical"]),
+        ),
+      )
+      .orderBy(asc(issueLogs.createdAt), asc(issueLogs.issueId));
+    return rows.map((row) => row.issueId);
   },
 };

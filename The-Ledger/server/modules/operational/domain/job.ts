@@ -187,6 +187,8 @@ export interface CancellationFacts {
   readonly shiftInProgress: boolean;
   readonly reasonGiven: boolean;
   readonly pending: PendingCounts;
+  /** Open safety and critical problems (D-40). */
+  readonly unacknowledgedIssues: readonly string[];
   /** The losses present now, read under the job lock. */
   readonly losses: readonly Loss[];
   /** The submission ids the CEO named, in lower case. An id that is no present loss is ignored. */
@@ -208,6 +210,9 @@ export function planCancellation(
   if (status === "active" && !facts.reasonGiven) throw new RefusedError("REASON_REQUIRED");
   const { timesheet, report, expense } = facts.pending;
   if (timesheet > 0 || report > 0 || expense > 0) throw new RefusedError("PENDING_SUBMISSIONS");
+  if (facts.unacknowledgedIssues.length > 0) {
+    throw new RefusedError("ISSUE_UNACKNOWLEDGED", { issueIds: [...facts.unacknowledgedIssues] });
+  }
   if (facts.losses.length > 0) {
     // A PM is refused only after the pending count (§6.4).
     if (role === "pm") throw new RefusedError("FORBIDDEN");

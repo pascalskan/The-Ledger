@@ -538,6 +538,23 @@ describe("what Operational asks before a job is cancelled", () => {
     const waiting = await cancel();
     expect([waiting.status, waiting.body.error.code]).toEqual([422, "PENDING_SUBMISSIONS"]);
     await reject(w, shift.id);
+    const issueId = randomUUID();
+    await owner(
+      `INSERT INTO review.issue_logs
+         (company_id, issue_id, job_id, site_id, reported_by, issue_type, severity, title, description)
+       SELECT company_id, $2, job_id, site_id, $3, 'safety_hazard', 'safety', 'Gas', 'A smell of gas'
+         FROM operational.jobs WHERE job_id = $1`,
+      [w.jobId, issueId, w.worker.userId],
+    );
+    const serious = await cancel();
+    expect([serious.status, serious.body.error.code, serious.body.error.details]).toEqual([
+      422, "ISSUE_UNACKNOWLEDGED", { issueIds: [issueId] },
+    ]);
+    await owner(
+      `UPDATE review.issue_logs SET status = 'acknowledged', acknowledged_at = now(), acknowledged_by = $2
+        WHERE issue_id = $1`,
+      [issueId, w.pm.userId],
+    );
     const losing = await cancel();
     expect([losing.status, losing.body.error.code, losing.body.error.details]).toEqual([
       409, "UNRESOLVED_LOSSES", { losses: [{ submissionId: shift.id, type: "timesheet" }] },

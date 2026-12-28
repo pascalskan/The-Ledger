@@ -200,6 +200,8 @@ export interface ExpenseRepository<Unit> {
 export interface IssueRepository<Unit> {
   insertIssue(unit: Unit, issue: NewIssue): Promise<Inserted>;
   findIssue(unit: Unit, issueId: string): Promise<StoredIssue | null>;
+  /** The job's `open` safety and critical problems, oldest first (D-40). */
+  listUnacknowledgedSerious(unit: Unit, jobId: string): Promise<readonly string[]>;
 }
 
 /** The files of one owner, by position and then id. Declarations are written with their owner. */

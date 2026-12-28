@@ -35,6 +35,7 @@ export function portFakes() {
     pendingSubmissions: {
       countForJob: async () => ({ timesheet: 0, report: 0, expense: 0 }),
       lossesForJob: async () => [],
+      unacknowledgedSeriousIssues: async () => [],
     },
     shiftEnded: {
       async onShiftEnded(_uow, shift) {
