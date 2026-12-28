@@ -1968,7 +1968,7 @@ Every error response under `/api/` and `/portal/v1/` uses this envelope (BACKEND
 | `BACKEND_NOT_CONFIGURED` | 503 | Frontend-only mode (§4.6) | PS-04 |
 | `SERVICE_BUSY` | 503 | "The service is busy. Please try again." A lock wait reached the platform-set `lock_timeout` (`55P03`, on the error or in its cause chain), or every connection stayed in use for 5 seconds; nothing was written by that unit (Phase 1 §5.7). An earlier unit of the same request may have committed (a counted sign-in, a used code), so only a request that is safe to repeat is repeated by itself | PS-07 |
 
-A failed tenant-status lookup is always `500 INTERNAL_ERROR`, even when its cause is a lock timeout (Phase 1 §5.6).
+A failed tenant-status lookup is `500 INTERNAL_ERROR` whatever its cause, except a full connection pool (row 34), even when its cause is a lock timeout (Phase 1 §5.6).
 
 Modules define their own codes as `AppError`s (for example `SUBMISSION_ALREADY_APPROVED`). Codes are `UPPER_SNAKE_CASE`. Messages are British English, written for the user, and contain no input values.
 
