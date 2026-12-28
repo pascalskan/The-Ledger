@@ -4,6 +4,7 @@ import {
   boolean,
   check,
   customType,
+  date,
   foreignKey,
   index,
   integer,
@@ -15,9 +16,10 @@ import {
   unique,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 
-// The review schema, part 4.1 (Phase 4 spec §3.2 to §3.4, §3.7, §3.11a, §3.12). Every constraint
+// The review schema (Phase 4 spec §3.2 to §3.9a, §3.11, §3.11a, §3.12). Every constraint
 // is named, and every key holds company_id. The keys to tenant.companies, identity.users,
 // operational.jobs and operational.shifts are in a custom migration: a module imports no other
 // module's tables. Check expressions use plain column names, with backslashes doubled.
@@ -246,5 +248,293 @@ export const rejections = reviewSchema.table(
       "rejections_reason_check",
       sql`${textRule(sql`reason`, sql`1000`, forbiddenInLines)} AND length(reason) >= 10`,
     ),
+  ],
+);
+
+const oneToFifty = (column: SQL): SQL => sql`${column} BETWEEN 1 AND 50`;
+const toHeader = (name: string, table: { companyId: AnyPgColumn; submissionId: AnyPgColumn }) =>
+  foreignKey({
+    name,
+    columns: [table.companyId, table.submissionId],
+    foreignColumns: [submissions.companyId, submissions.submissionId],
+  }).onDelete("restrict");
+
+/** T4-4: a report's summary. */
+export const reportSubmissions = reviewSchema.table(
+  "report_submissions",
+  {
+    submissionId: uuid("submission_id").notNull(),
+    companyId: companyId(),
+    workSummary: text("work_summary").notNull(),
+  },
+  (table) => [
+    primaryKey({ name: "report_submissions_pkey", columns: [table.companyId, table.submissionId] }),
+    toHeader("report_submissions_submission_id_fkey", table),
+    check("report_submissions_summary_check", textRule(sql`work_summary`, sql`2000`, forbiddenInLines)),
+  ],
+);
+
+/** T4-5: stock used. The item has no key until Phase 4a creates its target. */
+export const reportStockLines = reviewSchema.table(
+  "report_stock_lines",
+  {
+    submissionId: uuid("submission_id").notNull(),
+    companyId: companyId(),
+    lineNo: integer("line_no").notNull(),
+    stockItemId: uuid("stock_item_id").notNull(),
+    quantity: numeric("quantity", { precision: 12, scale: 3 }).notNull(),
+    unit: text("unit").notNull(),
+    notes: text("notes"),
+  },
+  (table) => [
+    primaryKey({ name: "report_stock_lines_pkey", columns: [table.companyId, table.submissionId, table.lineNo] }),
+    toHeader("report_stock_lines_submission_id_fkey", table),
+    check("report_stock_lines_line_no_check", oneToFifty(sql`line_no`)),
+    check("report_stock_lines_quantity_check", sql`quantity > 0 AND quantity <> 'NaN'`),
+    check("report_stock_lines_unit_check", textRule(sql`unit`, sql`50`)),
+    check("report_stock_lines_notes_check", textRule(sql`notes`, sql`200`, forbiddenInLines)),
+  ],
+);
+
+/** T4-6: equipment used. The asset has no key until Phase 4a creates its target. */
+export const reportEquipmentLines = reviewSchema.table(
+  "report_equipment_lines",
+  {
+    submissionId: uuid("submission_id").notNull(),
+    companyId: companyId(),
+    lineNo: integer("line_no").notNull(),
+    assetId: uuid("asset_id").notNull(),
+    durationMinutes: integer("duration_minutes").notNull(),
+    notes: text("notes"),
+  },
+  (table) => [
+    primaryKey({ name: "report_equipment_lines_pkey", columns: [table.companyId, table.submissionId, table.lineNo] }),
+    toHeader("report_equipment_lines_submission_id_fkey", table),
+    check("report_equipment_lines_line_no_check", oneToFifty(sql`line_no`)),
+    check("report_equipment_lines_duration_check", sql`duration_minutes > 0`),
+    check("report_equipment_lines_notes_check", textRule(sql`notes`, sql`200`, forbiddenInLines)),
+  ],
+);
+
+/** T4-7: what the worker observed. A photo of one names it by its number. */
+export const reportQaObservations = reviewSchema.table(
+  "report_qa_observations",
+  {
+    submissionId: uuid("submission_id").notNull(),
+    companyId: companyId(),
+    observationNo: integer("observation_no").notNull(),
+    observationType: text("observation_type").notNull(),
+    description: text("description").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: "report_qa_observations_pkey",
+      columns: [table.companyId, table.submissionId, table.observationNo],
+    }),
+    toHeader("report_qa_observations_submission_id_fkey", table),
+    check("report_qa_observations_line_no_check", oneToFifty(sql`observation_no`)),
+    check(
+      "report_qa_observations_type_check",
+      sql`observation_type IN ('completed','incomplete','site_condition','client_asset','defect','safety')`,
+    ),
+    check("report_qa_observations_description_check", textRule(sql`description`, sql`500`, forbiddenInLines)),
+  ],
+);
+
+/** T4-10: an issue. Its lifecycle is its own: everything above `status` never changes. */
+export const issueLogs = reviewSchema.table(
+  "issue_logs",
+  {
+    issueId: uuid("issue_id").notNull(),
+    companyId: companyId(),
+    jobId: uuid("job_id").notNull(),
+    siteId: uuid("site_id").notNull(),
+    reportedBy: uuid("reported_by").notNull(),
+    issueType: text("issue_type").notNull(),
+    severity: text("severity").notNull(),
+    title: text("title").notNull(),
+    description: text("description").notNull(),
+    costRequest: boolean("cost_request").notNull().default(false),
+    capturedAt: at("captured_at"),
+    offlineQueued: boolean("offline_queued").notNull().default(false),
+    deviceId: text("device_id"),
+    assignmentRemovedAt: at("assignment_removed_at"),
+    createdAt: stamped("created_at"),
+    createdXact: xid8("created_xact").notNull().default(sql`pg_current_xact_id()`),
+    status: text("status").notNull().default("open"),
+    acknowledgedAt: at("acknowledged_at"),
+    acknowledgedBy: uuid("acknowledged_by"),
+    inProgressAt: at("in_progress_at"),
+    inProgressBy: uuid("in_progress_by"),
+    resolvedAt: at("resolved_at"),
+    resolvedBy: uuid("resolved_by"),
+    resolutionNote: text("resolution_note"),
+    closedAt: at("closed_at"),
+    closedBy: uuid("closed_by"),
+    closeReason: text("close_reason"),
+  },
+  (table) => [
+    primaryKey({ name: "issue_logs_pkey", columns: [table.companyId, table.issueId] }),
+    check(
+      "issue_logs_type_check",
+      sql`issue_type IN ('access','equipment_failure','asset_damage','scope_change','safety_hazard','materials_shortage','subcontractor_problem','client_communication','other')`,
+    ),
+    check("issue_logs_severity_check", sql`severity IN ('informational','operational','safety','critical')`),
+    check("issue_logs_title_check", textRule(sql`title`, sql`100`)),
+    check("issue_logs_description_check", textRule(sql`description`, sql`2000`, forbiddenInLines)),
+    check("issue_logs_device_id_check", textRule(sql`device_id`, sql`100`)),
+    check("issue_logs_status_check", sql`status IN ('open','acknowledged','in_progress','resolved','closed')`),
+    // Each time with its person, and the pairs each status needs (§4.2). A close from `resolved`
+    // keeps the resolution; one from `open` or `acknowledged` has none.
+    check(
+      "issue_logs_stamps_check",
+      sql`(acknowledged_at IS NULL) = (acknowledged_by IS NULL) AND (in_progress_at IS NULL) = (in_progress_by IS NULL) AND (resolved_at IS NULL) = (resolved_by IS NULL) AND (closed_at IS NULL) = (closed_by IS NULL) AND (closed_at IS NOT NULL) = (status = 'closed') AND CASE status WHEN 'open' THEN acknowledged_at IS NULL AND in_progress_at IS NULL AND resolved_at IS NULL WHEN 'acknowledged' THEN acknowledged_at IS NOT NULL AND in_progress_at IS NULL AND resolved_at IS NULL WHEN 'in_progress' THEN acknowledged_at IS NOT NULL AND in_progress_at IS NOT NULL AND resolved_at IS NULL WHEN 'resolved' THEN acknowledged_at IS NOT NULL AND resolved_at IS NOT NULL WHEN 'closed' THEN CASE WHEN resolved_at IS NULL THEN in_progress_at IS NULL ELSE acknowledged_at IS NOT NULL END END`,
+    ),
+    check(
+      "issue_logs_resolution_note_check",
+      sql`(resolution_note IS NULL OR resolved_at IS NOT NULL) AND ${textRule(sql`resolution_note`, sql`2000`, forbiddenInLines)}`,
+    ),
+    check(
+      "issue_logs_close_reason_check",
+      sql`(close_reason IS NOT NULL) = (closed_at IS NOT NULL AND resolved_at IS NULL) AND ${textRule(sql`close_reason`, sql`1000`, forbiddenInLines)} AND length(close_reason) >= 10`,
+    ),
+    index("issue_logs_company_id_created_at_idx").on(table.companyId, table.createdAt, table.issueId),
+    index("issue_logs_company_id_job_id_created_at_idx").on(
+      table.companyId,
+      table.jobId,
+      table.createdAt,
+      table.issueId,
+    ),
+    index("issue_logs_company_id_reported_by_created_at_idx").on(
+      table.companyId,
+      table.reportedBy,
+      table.createdAt,
+      table.issueId,
+    ),
+  ],
+);
+
+/** T4-8: a cost. Its receipt is a file; whether one arrived is read from there. */
+export const expenseSubmissions = reviewSchema.table(
+  "expense_submissions",
+  {
+    submissionId: uuid("submission_id").notNull(),
+    companyId: companyId(),
+    amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+    currency: text("currency").notNull().default("GBP"),
+    category: text("category").notNull(),
+    dateIncurred: date("date_incurred", { mode: "string" }).notNull(),
+    description: text("description").notNull(),
+    billableToClient: boolean("billable_to_client").notNull().default(false),
+    sourceIssueId: uuid("source_issue_id"),
+    assignmentRemovedAt: at("assignment_removed_at"),
+    receiptOverrideReason: text("receipt_override_reason"),
+  },
+  (table) => [
+    primaryKey({ name: "expense_submissions_pkey", columns: [table.companyId, table.submissionId] }),
+    toHeader("expense_submissions_submission_id_fkey", table),
+    foreignKey({
+      name: "expense_submissions_source_issue_id_fkey",
+      columns: [table.companyId, table.sourceIssueId],
+      foreignColumns: [issueLogs.companyId, issueLogs.issueId],
+    }).onDelete("restrict"),
+    check("expense_submissions_amount_check", sql`amount >= 0.01 AND amount <> 'NaN'`),
+    check("expense_submissions_currency_check", sql`currency ~ '^[A-Z]{3}$'`),
+    check(
+      "expense_submissions_category_check",
+      sql`category IN ('travel','accommodation','materials','tools_equipment','subcontractor','meals_subsistence','communication','other')`,
+    ),
+    check("expense_submissions_description_check", textRule(sql`description`, sql`500`, forbiddenInLines)),
+    check("expense_submissions_reason_check", textRule(sql`receipt_override_reason`, sql`1000`, forbiddenInLines)),
+    index("expense_submissions_company_id_source_issue_id_idx").on(
+      table.companyId,
+      table.sourceIssueId,
+      table.submissionId,
+    ),
+  ],
+);
+
+/** T4-11: a file, declared with its submission or issue; its bytes may follow, or never arrive. */
+export const files = reviewSchema.table(
+  "files",
+  {
+    fileId: uuid("file_id").notNull(),
+    companyId: companyId(),
+    submissionId: uuid("submission_id"),
+    issueId: uuid("issue_id"),
+    purpose: text("purpose").notNull(),
+    observationNo: integer("observation_no"),
+    position: integer("position").notNull(),
+    contentType: text("content_type").notNull(),
+    byteSize: integer("byte_size").notNull(),
+    storageKey: text("storage_key"),
+    copiedFromFileId: uuid("copied_from_file_id"),
+    uploadedBy: uuid("uploaded_by").notNull(),
+    createdAt: stamped("created_at"),
+    uploadedAt: at("uploaded_at"),
+    erasedAt: at("erased_at"),
+  },
+  (table) => [
+    primaryKey({ name: "files_pkey", columns: [table.companyId, table.fileId] }),
+    toHeader("files_submission_id_fkey", table),
+    foreignKey({
+      name: "files_issue_id_fkey",
+      columns: [table.companyId, table.issueId],
+      foreignColumns: [issueLogs.companyId, issueLogs.issueId],
+    }).onDelete("restrict"),
+    // A null number is not checked: only a QA photo has one.
+    foreignKey({
+      name: "files_observation_fkey",
+      columns: [table.companyId, table.submissionId, table.observationNo],
+      foreignColumns: [
+        reportQaObservations.companyId,
+        reportQaObservations.submissionId,
+        reportQaObservations.observationNo,
+      ],
+    }).onDelete("restrict"),
+    check("files_owner_check", sql`num_nonnulls(submission_id, issue_id) = 1`),
+    check(
+      "files_purpose_check",
+      sql`purpose IN ('receipt','report_photo','qa_photo','issue_photo') AND (issue_id IS NOT NULL) = (purpose = 'issue_photo')`,
+    ),
+    check(
+      "files_content_type_check",
+      sql`content_type IN ('image/jpeg','image/png') OR (content_type = 'application/pdf' AND purpose = 'receipt')`,
+    ),
+    check("files_size_check", sql`byte_size BETWEEN 1 AND 10485760`),
+    check("files_observation_check", sql`(observation_no IS NOT NULL) = (purpose = 'qa_photo')`),
+    check("files_uploaded_check", sql`(storage_key IS NULL) = (uploaded_at IS NULL)`),
+    index("files_company_id_submission_id_idx").on(table.companyId, table.submissionId, table.position, table.fileId),
+    index("files_company_id_issue_id_idx").on(table.companyId, table.issueId, table.position, table.fileId),
+    index("files_company_id_uploaded_by_created_at_idx").on(table.companyId, table.uploadedBy, table.createdAt),
+  ],
+);
+
+/** T4-12: the first refusal at each limit, by account, job and day (§4.15). */
+export const submissionLimitNotices = reviewSchema.table(
+  "submission_limit_notices",
+  {
+    noticeId: uuid("notice_id").notNull(),
+    companyId: companyId(),
+    accountId: uuid("account_id").notNull(),
+    jobId: uuid("job_id").notNull(),
+    noticeDate: date("notice_date", { mode: "string" }).notNull(),
+    limitCode: text("limit_code").notNull(),
+    firstHitAt: stamped("first_hit_at"),
+  },
+  (table) => [
+    primaryKey({ name: "submission_limit_notices_pkey", columns: [table.companyId, table.noticeId] }),
+    unique("submission_limit_notices_key").on(
+      table.companyId,
+      table.accountId,
+      table.jobId,
+      table.noticeDate,
+      table.limitCode,
+    ),
+    check(
+      "submission_limit_notices_code_check",
+      sql`limit_code IN ('items_day','items_week','job_items_day','job_items_week','files_day','files_week','bytes_day','bytes_week')`,
+    ),
+    index("submission_limit_notices_company_id_first_hit_at_idx").on(table.companyId, table.firstHitAt, table.noticeId),
   ],
 );
