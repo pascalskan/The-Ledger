@@ -20,6 +20,19 @@ Only the PM edits this file.
 
 | Job | Phase | Agent | Branch | Status | Merge SHA |
 |---|---|---|---|---|---|
+| phase-4-m3c (M3c) | 4 Review Centre | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-4-m3c | Merged — reviews complete | 476552eb |
+| phase-4-m3b (M3b) | 4 Review Centre | backend-platform-engineer | agent/backend-platform-engineer/phase-4-m3b | Merged — reviews complete | 476552eb |
+| platform-pool-busy (Phase 0 row 34) | 4 Review Centre | backend-module-engineer | agent/backend-module-engineer/platform-pool-busy | Merged — reviews complete | 476552eb |
+| phase-3-a5 (Phase 3's A5) | 4 Review Centre | backend-module-engineer (third instance) | agent/backend-module-engineer-3/phase-3-a5 | Merged — reviews complete | 476552eb |
+| phase-4-m3a (M3a) | 4 Review Centre | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-4-m3a | Merged — reviews complete | 476552eb |
+| phase-4-m2b2 (M2b2) | 4 Review Centre | backend-module-engineer | agent/backend-module-engineer/phase-4-m2b | Merged — reviews complete | 476552eb |
+| phase-4-m2c (M2c) | 4 Review Centre | backend-platform-engineer | agent/backend-platform-engineer/phase-4-m2c | Merged — reviews complete | 476552eb |
+| phase-4-m2b (M2b) | 4 Review Centre | backend-module-engineer | agent/backend-module-engineer/phase-4-m2b | Merged — reviews complete | 476552eb |
+| phase-4-review-42a2 (M2a2) | 4 Review Centre | backend-platform-engineer | agent/backend-platform-engineer/phase-4-review-42a2 | Merged — reviews complete | 476552eb |
+| phase-4-m2d (M2d, with Phase 3's A7) | 4 Review Centre | backend-module-engineer | agent/backend-module-engineer/phase-4-m2d | Merged — reviews complete | 476552eb |
+| phase-3-a6 (Phase 3's A6 and A2) | 4 Review Centre | backend-module-engineer (third instance) | agent/backend-module-engineer-3/phase-3-a6 | Merged — reviews complete | 476552eb |
+| phase-3-a4 (Phase 3's A4) | 4 Review Centre | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-3-a4 | Merged — reviews complete | 476552eb |
+| gate rows G2a, 4.2, 4.3 (M3a, M3b, M3c), A2, A4 to A7 | 4 Review Centre | backend-test-engineer (two instances) | agent/backend-test-engineer/phase-4-gate-…, agent/backend-test-engineer-2/phase-3-gate-a5 | Merged — reviewed with the jobs they test | 476552eb |
 | phase-4-review-42 (M2a) | 4 Review Centre | backend-module-engineer | agent/backend-module-engineer/phase-4-review-42 | Merged — reviews complete | bf6382e |
 | phase-3-a3-a8 (Phase 3's A3 and A8) | 4 Review Centre | backend-module-engineer (third instance) | agent/backend-module-engineer-3/phase-3-a3-a8 | Merged — reviews complete | 7ca98ca |
 | phase-4-answered-rules (M1d) | 4 Review Centre | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-4-answered-rules | Merged — reviews complete | f701f75 |
@@ -271,3 +284,28 @@ Review rounds: 1 tables against the plan; 2 security and data rules (four databa
 **PM check of A3, A8 and M2a on bf6382e, December 28, 2026.** Types and boundary scan clean, unit 2,041, whole `db` 2,063 passed. Whole `gate`: 4,305 passed and **9 failed**, in g1-00, g2-03, g2-150, g2-200 and g3-213. The laptop was short of memory (2.2 GB free) and ran several unit suites beside it. The five files alone, on cf1de97 with d39f550 (only documents and one unit test differ from bf6382e), passed: 202. So the failures are put down to load. G2-203 answered `500 INTERNAL_ERROR` four times. Probable cause, not proved: no database connection was free within the pool's 5 seconds, which the error handler does not turn into `503 SERVICE_BUSY`. To be proved and settled before the end of the phase. The whole gate runs again on the next merge.
 
 **Process.** At most about three agents beside a test run; unit runs with `--maxWorkers=4`; the PM's gate runs in parts, newest phase first.
+
+### twelve jobs in one merge — three module engineers, the platform engineer, two testers — Jobs completed
+
+Merged in 476552eb. Each job had three independent reviews on its own branch. They wait for no owner decision; the PM's rulings are in the plans and in `BACKEND_OPEN_DECISIONS.md`.
+
+| Job | Commits | What the reviews changed |
+|---|---|---|
+| A4, grace period on removal | 6c8e3e34, ec7a65dc, 16cde22a, b0616027 | An unreadable body on a removal is refused, never taken as 3 days |
+| A6 with A2, the CEO lifts limits | 76a143ae, 7ceb3e8b, a0b3b7fb, 48e3aabb | The lift covers clock-in limits too, but restarts no warning of a reviewer |
+| A7 and M2d, unacknowledged serious problems | 8e6ab622, 8b82ebe9 | A failing read changes nothing |
+| M2a2, late mark, re-entry, content pairs | f3175ba2, ef1af745, d5e61a47 | A header born rejected is refused for its missing content |
+| M2b, intake and limits | ef3930a3, cb09e707, 877ff73f | Replay before every other rule; limits counted under the account's lock |
+| M2c, the life of a problem | 3ec98b05, 084dd0c2, 80d45c76 | An unreal time in a cursor and an unread body are refused |
+| M2b2, files | 4423e16b, 2f630f43, 9305c393 | A second check after the copy; what a lost answer left behind is removed |
+| M3a, queue, open, reject, withdraw | 61788e86, 4d829dc9, 7878c7ce, fecd6108 | The twin's status in the review token; the chain's index (0045) |
+| A5, unfinished items at closing | c71553a6, 69fb4bea, 2dc553f5 | Input checked before any lock; long lists split in history |
+| M3b, worker corrections | 24689c6f, 990cbf8d, 57b4a699, 14771e8e | The break of corrected hours is bounded by the shift; a CEO's cost corrected on another job stays flagged |
+| M3c, approval | c58af913, c34d971c, fff42f80, 3b0d6ea5 | The token is compared in each type's own branch with the facts then approved; distinct record ids and exact counts from the port; a worker's correction can read a price and never write one |
+| Full connection pool | a37fd97e, 9c8127cc, bd3a5076, 4349ed4d | The error's name survives the build; only the waiting unit ran nothing, and the plan says so |
+
+**Found by the PM's runs.** One fault of the product: a full connection pool answered 500 (Phase 0 row 34). The rest were mistakes in the tests: a worker made without a pay rate (G4-127, 128); a Phase 3 row that expected every module's routes in one flat list (G3-10); 45 rows of M3a that could not start, because their helper asked for a function of M3c and used an address the registry refuses; a shift added to a closed job (G4-114); an archived person returned without Identity's own steps (G4-91); a second pending rate request for one worker (G3-183); five rows of approval at their first run (a receipt reason, a route's address, numbers read as text, a special rate set after the hours ended).
+
+**Open.** `api/intake.db.test.ts` "a file id in use takes the whole item back" failed once and has passed over 150 times since; its log was not kept, so the cause is unknown.
+
+**PM check** on 476552eb: check, build, boundary scan (832 files) and 2,254 unit tests. The database runs were made on the joined branches it consists of. On the newest, with approval and the full-pool fix: Phase 4's gate rows 623 of 628, the five then corrected and run again green (156 with G4-60 and Identity's throttle rows); the database files of the Review Centre and Operational 818; of the platform's errors, pool and tenant status 201; the gates of Phases 0 and 1 1,177. On the one before it, without M3b, M3c and the full-pool fix: Operational, Identity and tenant 1,268, the platform and scripts 614, Phase 2's gate 819, Phase 3's 2,017 and its one corrected row. One whole run on one commit follows at the end of the phase.
