@@ -383,12 +383,17 @@ describe("the job", () => {
       await seeded(w, "acknowledged"),
       await seeded(w, "resolvedDirect"),
     ];
-    await rows(
-      status === "closed"
-        ? "UPDATE operational.jobs SET status = 'closed', completed_at = now(), closed_at = now(), closed_by = $2 WHERE job_id = $1"
-        : "UPDATE operational.jobs SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2 WHERE job_id = $1",
-      [w.jobId, w.ceo.userId],
-    );
+    const move = (change: string, ...values: string[]) =>
+      rows(`UPDATE operational.jobs SET ${change} WHERE job_id = $1`, [w.jobId, ...values]);
+    if (status === "closed") {
+      // The table's trigger allows one step at a time.
+      await move("status = 'scheduled'");
+      await move("status = 'active'");
+      await move("status = 'pending_closure', completed_at = now()");
+      await move("status = 'closed', closed_at = now(), closed_by = $2", w.ceo.userId);
+    } else {
+      await move("status = 'cancelled', cancelled_at = now(), cancelled_by = $2", w.ceo.userId);
+    }
     for (const [command, issueId, body] of [
       ["acknowledge", open, undefined],
       ["close", open, { reason: REASON }],

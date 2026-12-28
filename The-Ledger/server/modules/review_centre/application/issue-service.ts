@@ -34,8 +34,17 @@ const listQuery = z.strictObject({
   limit: z.string().optional(),
   cursor: z.string().optional(),
 });
+/**
+ * A real time, so that the cast in the query cannot fail. `Date` rolls 30 February over, and takes year
+ * 0000, which PostgreSQL does not. It holds milliseconds: the text is kept to the microsecond.
+ */
+const isTime = (text: string) => {
+  const toMillisecond = `${text.slice(0, 23)}Z`;
+  const at = Date.parse(toMillisecond);
+  return !text.startsWith("0000") && !Number.isNaN(at) && new Date(at).toISOString() === toMillisecond;
+};
 const position = z.strictObject({
-  createdAt: z.string().regex(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/),
+  createdAt: z.string().regex(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/).refine(isTime),
   issueId: uuid,
 });
 

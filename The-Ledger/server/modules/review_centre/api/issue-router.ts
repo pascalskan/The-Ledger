@@ -5,7 +5,7 @@ import type { ReviewDependencies } from "../application/context";
 import { createIssueService } from "../application/issue-service";
 import { handle } from "./errors";
 import { fileRef, maybe, personRef, sendOne, sendPage, text, time } from "./responses";
-import { noBody, noQuery, routerFor } from "./router";
+import { noBody, noQuery, optionalBody, routerFor } from "./router";
 
 // The managers' routes under `/issues` (§6.2).
 
@@ -77,7 +77,7 @@ export function createIssueRouter(deps: ModuleDeps, shared: ReviewDependencies):
       managers,
       noQuery,
       handle(async (req, res) => {
-        sendOne(res, issueView, await issues[step](deps.contextOf(req), req.params.issueId, req.body));
+        sendOne(res, issueView, await issues[step](deps.contextOf(req), req.params.issueId, optionalBody(req)));
       }),
     );
   }
