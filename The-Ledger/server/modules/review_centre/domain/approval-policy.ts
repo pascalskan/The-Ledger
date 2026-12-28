@@ -1,4 +1,4 @@
-import { NotDecidedError, RefusedError } from "./errors";
+import { RefusedError } from "./errors";
 import { isAlreadyDone, planSubmissionChange, type SubmissionState } from "./submission";
 
 // Who may open, approve and reject a submission (§4.3). The only place these rules are written.
@@ -12,14 +12,27 @@ export interface Decider {
   readonly role: "ceo" | "pm" | "worker" | null;
 }
 
+/** What decides whether anyone but the sender of a re-entry could decide it (§4.16), as read. */
+export interface OnlyCeoFacts {
+  /** The company's active CEOs, read with a limit of 3: two may be the sender and `work_of`. */
+  readonly activeCeoIds: readonly string[];
+  /** The job's manager, with their status and role as Identity gives them. */
+  readonly jobManager: {
+    readonly userId: string;
+    readonly status: "invited" | "active" | "deactivated";
+    readonly role: "ceo" | "pm" | "worker";
+  };
+}
+
 export interface SubmissionToDecide extends SubmissionState {
   readonly submitterId: string;
+  /** On a re-entry, the departed person whose work it is (D-36); else null. */
+  readonly workOf: string | null;
+  /** Needed where `needsOnlyCeoFacts` holds, else null will do. */
+  readonly onlyCeoFacts: OnlyCeoFacts | null;
   readonly requiresCeo: boolean;
   /** Whether the actor manages the submission's job now (`isJobManager`, under the job lock). */
   readonly actorManagesJob: boolean;
-  /** Facts of the shift of a timesheet; null for other types. */
-  readonly recordedBy: string | null;
-  readonly pmClosedBy: string | null;
 }
 
 export type ApproverAction = "open" | "approve" | "reject";
@@ -43,18 +56,46 @@ export function assertReviewerInScope(actor: Decider, actorManagesJob: boolean):
   if (actor.role === "pm" && !actorManagesJob) throw new RefusedError("NOT_FOUND");
 }
 
-/** Rules 3 to 5. */
-function assertMayDecide(actor: Decider, row: SubmissionToDecide): void {
-  if (actor.userId === row.submitterId) throw new RefusedError("OWN_SUBMISSION");
-  if (row.requiresCeo && actor.role === "pm") throw new RefusedError("CEO_REQUIRED");
-  // Rule 5, whether a PM may decide hours they entered or closed, awaits the owner: OQ4-01.
-  if (actor.role === "pm" && (row.recordedBy === actor.userId || row.pmClosedBy === actor.userId)) {
-    throw new NotDecidedError("OQ4-01");
-  }
+/** Whether the item is the actor's own: they sent it, or it is their work entered again (D-36). */
+export function isOwn(actor: Pick<Decider, "userId">, row: Pick<SubmissionToDecide, "submitterId" | "workOf">): boolean {
+  return actor.userId === row.submitterId || actor.userId === row.workOf;
+}
+
+/** A CEO looking at a re-entry they sent themselves of another's work: the one case rule 3 may except. */
+export function needsOnlyCeoFacts(actor: Decider, row: SubmissionToDecide): boolean {
+  return actor.role === "ceo" && actor.userId === row.submitterId && row.workOf !== null && row.workOf !== actor.userId;
 }
 
 /**
- * The one order of every command: rule 1, scope, "already in that state", rules 3 to 5, then the
+ * Rule 3's one exception (D-36): that CEO decides it when no CEO who may is active, and either the
+ * item is the CEO's alone or the job's manager is not someone who may. The sender and `work_of` count
+ * as neither. Call it for the audit mark `onlyCeo` after `assertApproverAuthority` returned `proceed`.
+ */
+export function isOnlyCeoException(actor: Decider, row: SubmissionToDecide): boolean {
+  if (!needsOnlyCeoFacts(actor, row)) return false;
+  const facts = row.onlyCeoFacts;
+  // A plain Error: a fault of the caller, never an answer for the user.
+  if (facts === null) throw new Error("The only-CEO facts of a CEO's own re-entry were not read");
+  if (facts.activeCeoIds.some((userId) => !isOwn({ userId }, row))) return false;
+  if (!facts.activeCeoIds.includes(actor.userId)) throw new Error("activeCeoIds does not name the acting CEO");
+  const { userId, status, role } = facts.jobManager;
+  if (status !== "active" || role === "worker" || isOwn({ userId }, row)) return true;
+  // The manager may decide it, unless it is a CEO's alone. The two facts are read one after the
+  // other, so a manager can be a CEO whom the list does not name yet.
+  return row.requiresCeo && role !== "ceo";
+}
+
+/**
+ * Rules 3 and 4. A manager may decide hours they typed in or closed (D-32): nothing here asks who
+ * made them.
+ */
+function assertMayDecide(actor: Decider, row: SubmissionToDecide): void {
+  if (isOwn(actor, row) && !isOnlyCeoException(actor, row)) throw new RefusedError("OWN_SUBMISSION");
+  if (row.requiresCeo && actor.role === "pm") throw new RefusedError("CEO_REQUIRED");
+}
+
+/**
+ * The one order of every command: rule 1, scope, "already in that state", rules 3 and 4, then the
  * state machine. So a barred PM who repeats a decision gets `already` and is answered with the row.
  * `proceed` says the change may be written, subject to the command's other checks.
  */
@@ -70,20 +111,14 @@ export function assertApproverAuthority(
   return "proceed";
 }
 
-/**
- * Whether the viewer is a possible decider of a pending row: what a reviewer is shown. An undecided
- * case answers false, so that one row cannot break a page; the commands still throw.
- *
- * False therefore also means "undecided" (OQ4-01). It must not be read as the "could not decide" of
- * §4.2, which shows the full content.
- */
+/** Whether the viewer is a possible decider of a pending row: what a reviewer is shown. */
 export function canDecide(actor: Decider, row: SubmissionToDecide): boolean {
   if (row.status !== "pending_review") return false;
   try {
     assertReviewerInScope(actor, row.actorManagesJob);
     assertMayDecide(actor, row);
   } catch (error) {
-    if (error instanceof RefusedError || error instanceof NotDecidedError) return false;
+    if (error instanceof RefusedError) return false;
     throw error;
   }
   return true;

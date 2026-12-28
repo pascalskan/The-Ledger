@@ -291,6 +291,10 @@ describe("identity.ceoReentry: refusals are those of Identity's own routes", () 
     const before = (await unused()).length;
     const wrong = told(await act(token, { currentPassword: PASSWORD, code: recovery }));
     expect(wrong).toMatchObject({ status: 403, code: "CODE_INCORRECT" });
+    // Nor under its own name, past the types.
+    const prepared = await prepareAs(userContext(ceo));
+    const asRecovery = { currentPassword: PASSWORD, recoveryCode: recovery } as { currentPassword: string };
+    await expect(prepared.compare(fakeRequest().req, asRecovery)).rejects.toMatchObject({ code: "CODE_REQUIRED" });
     expect((await unused()).length).toBe(before);
     // Anything that is not six digits is refused without being counted: five real guesses lock.
     for (let attempt = 1; attempt <= 5; attempt += 1) {
@@ -409,6 +413,8 @@ describe("identity.ceoReentry: the password queue", () => {
     const second = fakeRequest();
     const waiting = prepared.compare(second.req, { currentPassword: PASSWORD, code: "000000" });
     const refused = expect(waiting).rejects.toBeInstanceOf(ClientGoneError);
+    // Lets the second request join the queue, so it leaves from there.
+    await new Promise(setImmediate);
     second.close();
     await refused;
     engine.release();
@@ -458,7 +464,7 @@ describe("identity.ceoReentry: at start-up", () => {
     expect(start([createIdentityModule(), tenantModule, probe])).toThrow("identity.ceoReentry");
   });
 
-  it("starts the worker, which creates the binding and cannot take the port", () => {
+  it("starts the worker, which creates the binding", () => {
     expect(start([identity(), tenantModule, { name: "probe", requiresPorts: [ceoReentryPort] }])).not.toThrow();
   });
 });
