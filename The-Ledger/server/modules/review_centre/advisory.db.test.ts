@@ -226,7 +226,7 @@ async function readSends(who: Person, path: string) {
 }
 
 /** A report of the shift a timesheet is of, as the owner. */
-async function reportFor(w: World, timesheetId: string) {
+async function reportFor(w: World, timesheetId: string, declaresPhoto = false) {
   const id = randomUUID();
   await pools.owner.inTransaction(async (client) => {
     await client.query(
@@ -240,7 +240,15 @@ async function reportFor(w: World, timesheetId: string) {
       "INSERT INTO review.report_submissions (company_id, submission_id, work_summary) VALUES ($1, $2, 'Rewired')",
       [w.companyId, id],
     );
+    if (!declaresPhoto) return;
+    await client.query(
+      `INSERT INTO review.files (company_id, file_id, submission_id, purpose, position, content_type, byte_size,
+                                 uploaded_by)
+       VALUES ($1, $2, $3, 'report_photo', 1, 'image/jpeg', 10, $4)`,
+      [w.companyId, randomUUID(), id, w.worker.userId],
+    );
   });
+  return id;
 }
 
 describe("advisory priorities (Q4-09)", () => {
@@ -259,7 +267,7 @@ describe("advisory priorities (Q4-09)", () => {
       header: { submitted_at: ago(24 * 3) },
       content: { date_incurred: "2026-03-11" },
     });
-    const bare = await expense(w, { content: { amount: "40.00", date_incurred: "2026-03-12" } });
+    const bare = await expense(w, { content: { amount: "87.65", date_incurred: "2026-03-12" } });
     const twins = [
       await expense(w, { content: { date_incurred: "2026-03-13" } }),
       await expense(w, { content: { date_incurred: "2026-03-13" } }),
@@ -283,7 +291,8 @@ describe("advisory priorities (Q4-09)", () => {
       "requiresCeo", "status", "submissionId", "submittedAt", "submitter", "type",
     ]);
     const body = JSON.stringify(res.body);
-    for (const amount of [RATE, "40.00", "12.50"]) expect(body).not.toContain(amount);
+    // Amounts no time of day can spell: their whole part is above 59.
+    for (const amount of [RATE, "87.65"]) expect(body).not.toContain(amount);
 
     // The manager is advised the same on their own jobs, and pages as the queue does.
     const walked: Advice[] = [];
@@ -303,6 +312,33 @@ describe("advisory priorities (Q4-09)", () => {
     expect(advice((await get(otherPm, "/advisory/priorities")).data)).toEqual([
       [second, "high", ["overlap"], ["hours"]],
     ]);
+  });
+
+  it("finds corrected hours, a cost the CEO rejected and a missing photo, and filters as the queue does", async () => {
+    const w = await world();
+    const reject = async (path: string) =>
+      expect((await post(w.ceo, `${path}/reject`, { reason: REASON })).status).toBe(200);
+    const first = await hours(w, 8);
+    await reject(`/timesheets/${first}`);
+    const [shift] = await owner<{ shift_id: string }>("SELECT shift_id FROM review.submissions WHERE submission_id = $1", [
+      first,
+    ]);
+    const corrected = randomUUID();
+    await ok(w.worker, "/review-centre/me/timesheets", {
+      submissionId: corrected, shiftId: shift!.shift_id, rejectedSubmissionRef: first, workedSeconds: 1800,
+      breakMinutes: 0, offlineQueued: false,
+    });
+    const dear = await expense(w, { header: { requires_ceo: true }, content: { date_incurred: "2026-03-20" } });
+    await reject(`/expenses/${dear}`);
+    const again = await expense(w, { content: { date_incurred: "2026-03-21" } });
+    const report = await reportFor(w, await hours(w, 4, { jobId: await w.job() }), true);
+
+    const rows = (await get(w.ceo, "/advisory/priorities")).data as Advice[];
+    const of = (id: string | undefined) => advice(rows.filter((row) => row.submissionId === id))[0];
+    expect(of(corrected)).toEqual([corrected, "high", ["hours_differ"], ["hours"]]);
+    expect(of(again)).toEqual([again, "high", ["uncorrected_ceo_expense"], ["related_expenses"]]);
+    expect(of(report)).toEqual([report, "low", [], ["photos"]]);
+    expect(ids((await get(w.ceo, "/advisory/priorities?type=expense")).data)).toEqual([again]);
   });
 
   it("refuses a worker, an unreal cursor time and an unknown query", async () => {
@@ -332,8 +368,8 @@ describe("advisory priorities (Q4-09)", () => {
     expect(await count()).toBe(few);
     const finished = async () => {
       const jobId = await w.job();
-      await expense(w, { header: { job_id: jobId, arrived_late: true } });
       await close(jobId);
+      await expense(w, { header: { job_id: jobId, arrived_late: true } });
     };
     await finished();
     const withOne = await count();
@@ -373,13 +409,12 @@ describe("advisory analytics (Q4-10)", () => {
     await reject(w.pm, await expense(w, { header: { job_id: passed } }));
     await reject(w.ceo, await expense(w));
     await decidedDaysAgo(w, 31, w.pm.userId);
-    await expense(w, { header: { job_id: finished, arrived_late: true } });
-    await expense(w, { header: { job_id: finished } });
     await hours(w, 6);
     await close(finished);
+    await expense(w, { header: { job_id: finished, arrived_late: true } });
     await manage(passed, otherPm.userId);
-    await expense(w, { header: { job_id: passed, arrived_late: true } });
     await close(passed);
+    await expense(w, { header: { job_id: passed, arrived_late: true } });
 
     const mine = await get(w.pm, "/advisory/analytics");
     expect([mine.status, mine.body.advisory, mine.data.pending]).toEqual([
@@ -393,8 +428,7 @@ describe("advisory analytics (Q4-10)", () => {
     expect([theirs.pending.expense, theirs.decisions.expense, theirs.medianHoursToDecision]).toEqual([1, none, null]);
 
     const all = (await get(w.ceo, "/advisory/analytics")).data;
-    // Both late costs, the ordinary row left on the closed job being in no one's queue but the company's.
-    expect(all.pending).toEqual({ timesheet: 1, report: 0, expense: 3 });
+    expect(all.pending).toEqual({ timesheet: 1, report: 0, expense: 2 });
     expect(all.decisions.expense).toEqual({ approved: 0, rejected: 4 });
   });
 
@@ -421,6 +455,12 @@ describe("advisory analytics (Q4-10)", () => {
            SELECT (jsonb_populate_record(t, jsonb_build_object('submission_id', $2::text, 'held_shift_id', h.shift_id))).*
              FROM review.timesheet_submissions AS t, review.submissions AS h
             WHERE t.submission_id = $1 AND h.submission_id = $2::uuid`,
+          [real, id],
+        );
+        await client.query(
+          `INSERT INTO review.timesheet_pricing
+           SELECT (jsonb_populate_record(p, jsonb_build_object('submission_id', $2::text))).*
+             FROM review.timesheet_pricing AS p WHERE p.submission_id = $1`,
           [real, id],
         );
       });
@@ -450,8 +490,8 @@ describe("advisory analytics (Q4-10)", () => {
       const jobId = await w.job();
       const id = await expense(w, { header: { job_id: jobId } });
       expect((await post(w.pm, `/expenses/${id}/reject`, { reason: REASON })).status).toBe(200);
-      await expense(w, { header: { job_id: jobId, arrived_late: true } });
       await close(jobId);
+      await expense(w, { header: { job_id: jobId, arrived_late: true } });
     };
     const count = () => readSends(w.pm, "/advisory/analytics");
     await finished();
