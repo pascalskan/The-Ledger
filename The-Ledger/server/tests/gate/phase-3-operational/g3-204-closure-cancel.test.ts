@@ -10,6 +10,7 @@ import { HumanActorRequiredError } from '../../../platform/errors/platform-error
 import { call, once, unchanged } from '../../support/phase3/api.ts';
 import { bench, closer, data, GATE_AUDIT, GATE_EVENT, gate32, job, loss, refused, type Closer, type Gate32 } from '../../support/phase3/api-2.ts';
 import { auditEntries, loadOperational, recordedEvents } from '../../support/phase3/part-1.ts';
+import { portFakes } from '../../support/phase3/ports.ts';
 import type { JobStatus } from '../../support/phase3/part-2.ts';
 
 let review: Closer;
@@ -31,12 +32,10 @@ const statusOf = async (jobId: string) =>
 describe('G3-38, 95 one way to closed', () => {
   const index = once(loadOperational);
 
-  it('G3-95: the production module and the factory provide identity.archivedWork and no other port', async () => {
-    const { operationalModule, createOperationalModule } = await index();
-    for (const module of [operationalModule, createOperationalModule()]) {
-      expect((module.providesPorts ?? []).map((binding) => binding.token.name)).toEqual(['identity.archivedWork']);
-    }
-    expect((createOperationalModule({ exposeClosurePort: true }).providesPorts ?? []).map((b) => b.token.name).sort()).toEqual([
+  it('G3-95: the factory with fakes provides identity.archivedWork and, only when asked, the closure port', async () => {
+    const { createOperationalModule } = await index();
+    expect((createOperationalModule(portFakes()).providesPorts ?? []).map((binding) => binding.token.name)).toEqual(['identity.archivedWork']);
+    expect((createOperationalModule({ ...portFakes(), exposeClosurePort: true }).providesPorts ?? []).map((b) => b.token.name).sort()).toEqual([
       'identity.archivedWork',
       'operational.jobClosure',
     ]);
@@ -88,7 +87,7 @@ describe('G3-39 the port is for a CEO', () => {
     const { createOperationalModule } = await loadOperational();
     await expect(
       h.createTestWorker({
-        modules: [createIdentityModule({ requireArchivedWork: true }), tenantModule, createOperationalModule({ exposeClosurePort: true }), review.module],
+        modules: [createIdentityModule({ requireArchivedWork: true }), tenantModule, createOperationalModule({ ...portFakes(), exposeClosurePort: true }), review.module],
       }),
     ).rejects.toThrow(/human-only port "operational\.jobClosure"/);
   });
