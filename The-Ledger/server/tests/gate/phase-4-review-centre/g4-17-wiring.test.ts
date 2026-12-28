@@ -30,23 +30,22 @@ afterAll(async () => {
   await h?.close();
 });
 
-/** A test-owned module that takes both ports in its router factory. */
+/** A test-owned module that takes both ports in its router factory: ports resolve only during start-up. */
 async function caller() {
   const ports = await operationalPorts();
-  let taken: ModuleDeps | undefined;
+  const take = (deps: ModuleDeps) => ({ deps, shiftEnded: deps.ports.get(ports.shiftEnded), pending: deps.ports.get(ports.pending) });
+  let taken: ReturnType<typeof take> | undefined;
   const module: ModuleRegistration = {
     name: 'gate_shift_caller',
     requiresPorts: [ports.shiftEnded, ports.pending],
     apiRouters: {
       '/__caller': (deps) => {
-        taken = deps;
-        deps.ports.get(ports.shiftEnded);
-        deps.ports.get(ports.pending);
+        taken = take(deps);
         return Router();
       },
     },
   };
-  return { module, ports, built: () => taken! };
+  return { module, taken: () => taken! };
 }
 
 /** The argument of the port for an ended shift that has no timesheet yet (Phase 3 §4.9). */
@@ -61,10 +60,8 @@ describe('G4-17 only a person calls the port', () => {
   it('G4-17: a system unit is refused by both ports, and nothing is written', async () => {
     const c = await caller();
     await reviewApp(h, { extraModules: [c.module] });
-    const deps = c.built();
+    const { deps, shiftEnded, pending } = c.taken();
     const shift = await endedShift(h, s);
-    const shiftEnded = deps.ports.get(c.ports.shiftEnded);
-    const pending = deps.ports.get(c.ports.pending);
     const system = createSystemContext(s.companyId, 'script');
     const before = await reviewState(h, s.companyId);
     const calls: Array<[string, (uow: unknown) => Promise<unknown>]> = [

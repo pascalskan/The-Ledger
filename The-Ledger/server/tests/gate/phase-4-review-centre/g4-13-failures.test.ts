@@ -99,6 +99,11 @@ async function failsThenStores(path: Path, table: string, predicate: string): Pr
   if (path.open) expect([shift?.status, shift?.ended_at]).toEqual(['in_progress', null]);
   else expect(shift).toBeUndefined();
 
+  await retryStoresOnce(path);
+}
+
+/** The same request, unbroken, sent twice: one shift, one submission with its price, one of each record. */
+async function retryStoresOnce(path: Path) {
   const trail = await mark(h, s.companyId);
   const retry = await path.send();
   expect([retry.status < 300, retry.body?.error]).toEqual([true, undefined]);
@@ -111,6 +116,7 @@ async function failsThenStores(path: Path, table: string, predicate: string): Pr
     expect([type, audit.filter((a) => a === type).length]).toEqual([type, 1]);
   }
   expect((await trail.events()).filter((e) => e.event_type === 'TimesheetSubmitted').length).toBe(1);
+  return { audit: await trail.audit(), priced: made[0]! };
 }
 
 describe('G4-13 a failed insert does not end the shift', () => {
@@ -143,11 +149,9 @@ describe('G4-119 no rate or value leaves a failed shift end', () => {
     expect([holding([res.text]).length, holding(h.logs.everything().slice(from)).length]).toEqual([0, 0]);
 
     // The control: the same request, unbroken, puts the rate in the audit trail, so the sweep finds what is there.
-    const trail = await mark(h, s.companyId);
-    expect((await made.send()).status).toBeLessThan(300);
-    expect(holding((await trail.audit()).map((e) => JSON.stringify(e.new_value))).length).toBeGreaterThan(0);
-    const [priced] = await submissionsOf(h, s.companyId, made.shiftId);
-    expect([priced!.rate, priced!.gross]).toEqual([RATE, GROSS]);
+    const { audit, priced } = await retryStoresOnce(made);
+    expect(holding(audit.map((e) => JSON.stringify(e.new_value))).length).toBeGreaterThan(0);
+    expect([priced.rate, priced.gross]).toEqual([RATE, GROSS]);
   });
 
   it('G4-119: the control for the logs: a line that holds a marker is found', () => {

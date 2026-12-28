@@ -35,7 +35,9 @@ interface Answer {
 
 function raw(method: string, path: string, body?: Buffer, headers: Record<string, string> = {}, chunked = false): Promise<Answer> {
   return new Promise((done, failed) => {
-    const sent = body === undefined || chunked ? headers : { 'Content-Length': String(body.length), ...headers };
+    // Without the header Node would add a Content-Length of its own to a body given to end().
+    const length: Record<string, string> = chunked ? { 'Transfer-Encoding': 'chunked' } : { 'Content-Length': String(body?.length ?? 0) };
+    const sent = body === undefined ? headers : { ...length, ...headers };
     let answered = false;
     const req = httpRequest({ host: '127.0.0.1', port: (server.address() as AddressInfo).port, method, path, headers: sent }, (res) => {
       answered = true;
@@ -48,6 +50,7 @@ function raw(method: string, path: string, body?: Buffer, headers: Record<string
     req.on('error', (error) => {
       if (!answered) setTimeout(() => (answered ? undefined : failed(error)), 500);
     });
+    if (chunked && req.getHeader('content-length') !== undefined) throw new Error('gate: the chunked request states a length');
     req.end(body);
   });
 }

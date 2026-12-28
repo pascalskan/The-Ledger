@@ -12,7 +12,7 @@ import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { at, reviewGate, seedScene, signIn, type Scene } from '../../support/phase4/app.ts';
 import { submissionsOf } from '../../support/phase4/seeds.ts';
 import { auditEntries } from '../../support/phase3/part-1.ts';
-import { moveJob, removeAssignment, seedAssignment, seedJob } from '../../support/phase3/part-2.ts';
+import { moveJob, seedAssignment, seedJob } from '../../support/phase3/part-2.ts';
 import { close, hand, mark, msIso, stored, worker } from '../../support/phase3/shifts.ts';
 
 let h: Harness;
@@ -224,7 +224,11 @@ describe('G4-16 flags are stored, never refusals', () => {
     // Recent, so that an end "now" is not days long.
     const body = { shiftId: randomUUID(), jobId, startedAt: await msIso(h, -3600), offlineQueued: false };
     ok(await worker.start(g, t.worker1, body), 'start');
-    await removeAssignment(h, s.companyId, assignmentId, s.ceo.userId);
+    // Ten minutes ago, after the start: an end "now" is clearly later, to the millisecond or not.
+    await h.ownerQuery(
+      `UPDATE operational.job_assignments SET removed_at = clock_timestamp() - interval '10 minutes', removed_by = $2, updated_at = now() WHERE assignment_id = $1`,
+      [assignmentId, s.ceo.userId],
+    );
     ok(await worker.end(g, t.worker1, body.shiftId, { endedAt: await msIso(h, 0), breakMinutes: 0, offlineQueued: false }), 'end');
     expect(await flags(body.shiftId)).toEqual([false, true, false]);
     expect((await one(body.shiftId)).timesheet.removed_at).not.toBeNull();
@@ -242,7 +246,10 @@ describe('G4-16 flags are stored, never refusals', () => {
     // Recent, so that an end "now" is not days long.
     const body = { shiftId: randomUUID(), jobId, startedAt: await msIso(h, -1800), offlineQueued: false };
     ok(await worker.start(g, t.worker1, body), 'start');
-    await moveJob(h, s.companyId, jobId, 'pending_closure', s.ceo.userId);
+    await h.ownerQuery(
+      `UPDATE operational.jobs SET status = 'pending_closure', completed_at = clock_timestamp() - interval '10 minutes', updated_at = now() WHERE job_id = $1`,
+      [jobId],
+    );
     ok(await worker.end(g, t.worker1, body.shiftId, { endedAt: await msIso(h, 0), breakMinutes: 0, offlineQueued: false }), 'end');
     expect(await flags(body.shiftId)).toEqual([false, false, true]);
   });

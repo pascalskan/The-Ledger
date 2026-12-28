@@ -177,7 +177,10 @@ describe('G4-08 content is written once', () => {
 
   it.each(content)('G4-08: review.%s.%s is updated by nobody: the app lacks the grant, the trigger stops the owner', async (table, column) => {
     const id = table === 'rejections' ? rejected.id : pending.id;
-    const statement = `UPDATE review.${table} SET ${column} = ${changed(table, column)} WHERE submission_id = $1`;
+    // A price is refused unless it is lowered, so each column is changed beside a reduction that alone is allowed.
+    const reduction =
+      table === 'timesheet_pricing' ? `billable_seconds = 1800, gross_value = 9.00, billable_adjustment_reason = 'Gate lower reason', ` : '';
+    const statement = `UPDATE review.${table} SET ${reduction}${column} = ${changed(table, column)} WHERE submission_id = $1`;
     byGrant(await asRole(h, 'ledger_app', statement, [id]), 'app');
     byTrigger(await trial((client) => client.query(statement, [id])), 'owner');
   });
