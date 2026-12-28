@@ -162,7 +162,6 @@ describe('G3-63 the same id, another creator or parent', () => {
     });
   });
 
-  it.todo('G3-61, G3-63 (waits for 3.4): milestones and deliverables');
 });
 
 /** 8.1 and 8.2, the types of part 3.1; every one has `jobRequired` false. */
@@ -294,7 +293,6 @@ describe('G3-66 each command and what it records', () => {
     }
   });
 
-  it.todo('G3-66 (waits for 3.4): milestone types');
 });
 
 describe('G3-67 a failed audit or outbox write', () => {
@@ -416,9 +414,4 @@ describe('G3-71 no staff name or address', () => {
       }
     }
   });
-});
-
-describe('G3-67 and G3-69 grow', () => {
-  it.todo('G3-67 (waits for 3.4): the commands of that part');
-  it.todo('G3-69 (waits for 3.4): the types and events of that part');
 });

@@ -193,5 +193,4 @@ describe('G3-109 every list, one row a page', () => {
     }
   });
 
-  it.todo('G3-109 (waits for 3.4): milestone lists');
 });
