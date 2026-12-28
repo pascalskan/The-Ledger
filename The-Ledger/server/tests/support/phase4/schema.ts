@@ -79,7 +79,7 @@ export const SCHEMA: Readonly<Record<string, Table>> = {
       { columns: 'company_id, decided_at', where: [/decided_at IS NOT NULL/] },
       { columns: 'company_id, job_id, submitter_id', where: [/submission_type/, /expense/] },
     ],
-    triggers: [...guards('submissions'), 'submissions_enforce_rules', 'submissions_rejection_pair'],
+    triggers: [...guards('submissions'), 'submissions_enforce_rules', 'submissions_rejection_pair', 'submissions_insert_rule', 'submissions_content_pair'],
   },
   timesheet_submissions: {
     columns: {
@@ -129,7 +129,7 @@ export const SCHEMA: Readonly<Record<string, Table>> = {
     },
     checks: words('rate currency source billable gross reason').map((n) => `timesheet_pricing_${n}_check`),
     indexes: [],
-    triggers: [...guards('timesheet_pricing'), 'timesheet_pricing_enforce_rules', 'timesheet_pricing_insert_rule'],
+    triggers: [...guards('timesheet_pricing'), 'timesheet_pricing_enforce_rules', 'timesheet_pricing_insert_rule', 'timesheet_pricing_approval_pair'],
   },
   rejections: {
     columns: { company_id: uuid, submission_id: uuid, reason: text, created_at: { ...time, fallback: 'clock_timestamp()' } },

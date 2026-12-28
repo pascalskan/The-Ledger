@@ -24,15 +24,29 @@ let free: SeededShift[];
 let w2Shift: SeededShift;
 let j2Shift: SeededShift;
 let bShift: SeededShift;
-/** Committed: a pending timesheet, a rejected one with its reason, one approved, one with a header only, and B's pending one. */
+/** Committed: a pending timesheet, a rejected one with its reason, one approved, a rejected expense, and B's pending one. */
 let pending: { id: string; shift: SeededShift };
 let rejected: { id: string; shift: SeededShift };
 let approved: { id: string; shift: SeededShift };
-let bare: { id: string; shift: SeededShift };
+let rejectedExpense: string;
 let bPending: { id: string; shift: SeededShift };
 
-const decide = (client: pg.PoolClient, id: string, status: 'approved' | 'rejected', by: string) =>
+const open = (client: pg.PoolClient, id: string, by: string) =>
+  client.query(`UPDATE review.submissions SET opened_at = clock_timestamp(), opened_by = $2 WHERE submission_id = $1 AND opened_at IS NULL`, [id, by]);
+
+const setStatus = (client: pg.PoolClient, id: string, status: 'approved' | 'rejected', by: string) =>
   client.query(`UPDATE review.submissions SET status = $2, decided_at = clock_timestamp(), decided_by = $3 WHERE submission_id = $1`, [id, status, by]);
+
+/** An approval is of an opened submission, so it is opened first. */
+const decide = async (client: pg.PoolClient, id: string, status: 'approved' | 'rejected', by: string) => {
+  if (status === 'approved') await open(client, id, by);
+  await setStatus(client, id, status, by);
+};
+
+const reject = async (client: pg.PoolClient, companyId: string, id: string, by: string) => {
+  await decide(client, id, 'rejected', by);
+  await insertRow(client, 'rejections', { company_id: companyId, submission_id: id, reason: 'Gate rejection reason' });
+};
 
 beforeAll(async () => {
   h = await createHarness();
@@ -55,15 +69,14 @@ beforeAll(async () => {
   };
   pending = await made(a);
   approved = await made(a, (client, id) => decide(client, id, 'approved', a.ceo.userId));
-  rejected = await made(a, async (client, id) => {
-    await decide(client, id, 'rejected', a.ceo.userId);
-    await insertRow(client, 'rejections', { company_id: a.companyId, submission_id: id, reason: 'Gate rejection reason' });
-  });
+  rejected = await made(a, (client, id) => reject(client, a.companyId, id, a.ceo.userId));
   bPending = await made(b);
-  const shift = await endedShift(h, a);
-  const header = headerOf(shift);
-  await committed(h, (client) => insertRow(client, 'submissions', header));
-  bare = { id: header.submission_id as string, shift };
+  const expense = expenseHeader(a);
+  rejectedExpense = expense.submission_id as string;
+  await committed(h, async (client) => {
+    await insertRow(client, 'submissions', expense);
+    await reject(client, a.companyId, rejectedExpense, a.ceo.userId);
+  });
 });
 afterAll(async () => {
   await h?.close();
@@ -80,6 +93,16 @@ const trial = (work: (client: pg.PoolClient) => Promise<unknown>): Promise<Outco
       return { ok: false, code: e.code, constraint: e.constraint, message: e.message };
     }
   });
+
+/** As `trial`, with the deferred rules asked at the end, as a commit would ask them. Nothing stays. */
+const atEnd = (work: (client: pg.PoolClient) => Promise<unknown>): Promise<Outcome> =>
+  trial(async (client) => {
+    await work(client);
+    await client.query('SET CONSTRAINTS ALL IMMEDIATE');
+  });
+
+/** Leaves the keys and checks alone to answer: the table's own triggers are off for this transaction. */
+const noTriggers = (client: pg.PoolClient, table: string) => client.query(`ALTER TABLE review.${table} DISABLE TRIGGER USER`);
 
 /** The same as `ledger_app`. */
 const appTrial = (work: (client: pg.PoolClient) => Promise<unknown>): Promise<Outcome> =>
@@ -124,6 +147,11 @@ describe('G4-07 what each role may write', () => {
   it('G4-07: the control: ledger_app writes a whole timesheet with the granted columns, triggers and all', async () => {
     const made = await appTrial((client) => insertTimesheet(client, a, free[0]!));
     expect(made).toEqual({ ok: true });
+    const whole = await atEnd(async (client) => {
+      await client.query('SET LOCAL ROLE ledger_app');
+      await insertTimesheet(client, a, free[0]!);
+    });
+    expect(whole).toEqual({ ok: true });
   });
 
   const WITHHELD: Array<[string, string, string]> = [
@@ -212,6 +240,10 @@ describe('G4-08 content is written once', () => {
       }),
       'opened again',
     );
+    byTrigger(
+      await appTrial(onHeader(pending.id, `status = 'withdrawn', withdrawn_at = now(), opened_at = now(), opened_by = $2`, [a.ceo.userId])),
+      'opened and withdrawn in one update',
+    );
   });
 
   it('G4-08: the database sets decided_xact to the deciding transaction', async () => {
@@ -244,10 +276,10 @@ describe('G4-09 each check of review.submissions', () => {
     ['shift', 'a timesheet without one', () => ({ shift_id: null }), timesheetHeader()],
     ['opened', 'opened_at alone', () => ({ opened_at: at }), () => expenseHeader(a)],
     ['self_open', 'opened by the sender', () => ({ opened_at: at, opened_by: a.worker1.userId }), () => expenseHeader(a)],
-    ['decided', 'approved by nobody', () => ({ status: 'approved' }), () => expenseHeader(a)],
+    ['decided', 'approved by nobody', () => ({ status: 'approved', opened_at: at, opened_by: a.ceo.userId }), () => expenseHeader(a)],
     ['decided', 'a decision on a pending row', () => ({ decided_at: at, decided_by: a.ceo.userId, decided_xact: '7' }), () => expenseHeader(a)],
-    ['decided', 'a decision with no transaction', () => ({ status: 'approved', decided_at: at, decided_by: a.ceo.userId }), () => expenseHeader(a)],
-    ['self_decision', 'decided by the sender', () => ({ status: 'approved', decided_at: at, decided_by: a.worker1.userId, decided_xact: '7' }), () => expenseHeader(a)],
+    ['decided', 'a decision with no transaction', () => ({ status: 'approved', decided_at: at, decided_by: a.ceo.userId, opened_at: at, opened_by: a.ceo.userId }), () => expenseHeader(a)],
+    ['self_decision', 'decided by the sender', () => ({ status: 'approved', decided_at: at, decided_by: a.worker1.userId, decided_xact: '7', opened_at: at, opened_by: a.ceo.userId }), () => expenseHeader(a)],
     ['withdrawn', 'withdrawn with no time', () => ({ status: 'withdrawn' }), () => expenseHeader(a)],
     ['withdrawn', 'a time on a pending row', () => ({ withdrawn_at: at }), () => expenseHeader(a)],
     ['device_id', 'an empty device', () => ({ device_id: '' }), () => expenseHeader(a)],
@@ -266,7 +298,14 @@ describe('G4-09 each check of review.submissions', () => {
 
   it('G4-09: submissions_self_ref_check refuses a row that corrects itself', async () => {
     const id = randomUUID();
-    broke(await trial(header({ submission_id: id, rejected_submission_ref: id })), '23514', 'submissions_self_ref_check');
+    broke(
+      await trial(async (client) => {
+        await noTriggers(client, 'submissions');
+        await header({ submission_id: id, rejected_submission_ref: id })(client);
+      }),
+      '23514',
+      'submissions_self_ref_check',
+    );
   });
 });
 
@@ -283,7 +322,7 @@ describe('G4-09 each key of review.submissions', () => {
 
   it('G4-09: submissions_live_shift_key: one pending or approved timesheet of a shift', async () => {
     broke(await trial(twoOfOneShift({})), '23505', 'submissions_live_shift_key');
-    const approvedFirst = { status: 'approved', decided_at: new Date(), decided_by: a.ceo.userId, decided_xact: '7' };
+    const approvedFirst = { status: 'approved', decided_at: new Date(), decided_by: a.ceo.userId, decided_xact: '7', opened_at: new Date(), opened_by: a.ceo.userId };
     broke(await trial(twoOfOneShift(approvedFirst)), '23505', 'submissions_live_shift_key');
     expect(await trial(twoOfOneShift({ status: 'withdrawn', withdrawn_at: new Date() }))).toEqual({ ok: true });
     expect(await trial(twoOfOneShift({ submission_type: 'report' }))).toEqual({ ok: true });
@@ -291,8 +330,8 @@ describe('G4-09 each key of review.submissions', () => {
 
   it('G4-09: submissions_correction_key: one correction that counts for a rejected submission', async () => {
     const two = (first: Values) => async (client: pg.PoolClient) => {
-      await insertRow(client, 'submissions', expenseHeader(a, { rejected_submission_ref: rejected.id, ...first }));
-      await insertRow(client, 'submissions', expenseHeader(a, { rejected_submission_ref: rejected.id }));
+      await insertRow(client, 'submissions', expenseHeader(a, { rejected_submission_ref: rejectedExpense, ...first }));
+      await insertRow(client, 'submissions', expenseHeader(a, { rejected_submission_ref: rejectedExpense }));
     };
     broke(await trial(two({})), '23505', 'submissions_correction_key');
     expect(await trial(two({ status: 'withdrawn', withdrawn_at: new Date() }))).toEqual({ ok: true });
@@ -302,12 +341,12 @@ describe('G4-09 each key of review.submissions', () => {
     ['submissions_job_id_fkey', () => ({ job_id: randomUUID() })],
     ['submissions_submitter_id_fkey', () => ({ submitter_id: randomUUID() })],
     ['submissions_opened_by_fkey', () => ({ opened_at: new Date(), opened_by: randomUUID() })],
-    ['submissions_decided_by_fkey', () => ({ status: 'approved', decided_at: new Date(), decided_by: randomUUID(), decided_xact: '7' })],
+    ['submissions_decided_by_fkey', () => ({ status: 'approved', decided_at: new Date(), decided_by: randomUUID(), decided_xact: '7', opened_at: new Date(), opened_by: a.ceo.userId })],
     ['submissions_rejected_ref_fkey', () => ({ rejected_submission_ref: randomUUID() })],
   ];
 
   it.each(KEYS)('G4-09: %s names a row that is there', async (name, more) => {
-    broke(await trial(header(more())), '23503', name);
+    broke(await trial(async (client) => { await noTriggers(client, 'submissions'); await header(more())(client); }), '23503', name);
   });
 
   it('G4-09: submissions_shift_id_fkey names a shift that is there', async () => {
@@ -483,12 +522,12 @@ describe('G4-10 no row of one company names a row of another', () => {
     ["B's job", 'submissions_job_id_fkey', () => ({ job_id: b.j1 })],
     ["B's sender", 'submissions_submitter_id_fkey', () => ({ submitter_id: b.worker1.userId })],
     ["B's opener", 'submissions_opened_by_fkey', () => ({ opened_at: new Date(), opened_by: b.ceo.userId })],
-    ["B's reviewer", 'submissions_decided_by_fkey', () => ({ status: 'approved', decided_at: new Date(), decided_by: b.ceo.userId, decided_xact: '7' })],
+    ["B's reviewer", 'submissions_decided_by_fkey', () => ({ status: 'approved', decided_at: new Date(), decided_by: b.ceo.userId, decided_xact: '7', opened_at: new Date(), opened_by: a.ceo.userId })],
     ["B's submission", 'submissions_rejected_ref_fkey', () => ({ rejected_submission_ref: bPending.id })],
   ];
 
   it.each(HEADERS)('G4-10: a row of A naming %s is refused by %s', async (_what, name, more) => {
-    broke(await trial(header(more())), '23503', name);
+    broke(await trial(async (client) => { await noTriggers(client, 'submissions'); await header(more())(client); }), '23503', name);
   });
 
   const SHIFTS: Array<[string, () => Values]> = [
@@ -530,16 +569,8 @@ describe('G4-10 no row of one company names a row of another', () => {
 
 describe('G4-80 decided content cannot grow or change back', () => {
   it('G4-80: no timesheet or price is added to a pending row made in an earlier unit', async () => {
-    byTrigger(await appTrial((c) => insertRow(c, 'timesheet_submissions', timesheetOf(bare.shift, bare.id))), 'timesheet');
-    // With the timesheet's rule off for this transaction, the timesheet can be added, and the price's own rule answers.
-    byTrigger(
-      await trial(async (client) => {
-        await noInsertRule(client, 'timesheet_submissions');
-        await insertRow(client, 'timesheet_submissions', timesheetOf(bare.shift, bare.id));
-        await insertRow(client, 'timesheet_pricing', pricingOf(a.companyId, bare.id, a.ceo.userId));
-      }),
-      'price',
-    );
+    byTrigger(await appTrial((c) => insertRow(c, 'timesheet_submissions', timesheetOf(pending.shift, pending.id))), 'timesheet');
+    byTrigger(await appTrial((c) => insertRow(c, 'timesheet_pricing', pricingOf(a.companyId, pending.id, a.ceo.userId))), 'price');
   });
 
   it('G4-80: no timesheet or price is added to a header decided in the same unit', async () => {
@@ -582,7 +613,12 @@ describe('G4-80 decided content cannot grow or change back', () => {
     );
 
   it('G4-80: billable seconds are lowered once, while the header is pending, and never otherwise', async () => {
-    expect(await appTrial(lower(pending.id, 1800, '9.00'))).toEqual({ ok: true });
+    const approvedWithIt = await atEnd(async (c) => {
+      await c.query('SET LOCAL ROLE ledger_app');
+      await lower(pending.id, 1800, '9.00')(c);
+      await decide(c, pending.id, 'approved', a.ceo.userId);
+    });
+    expect(approvedWithIt).toEqual({ ok: true });
     byTrigger(await appTrial(async (c) => { await lower(pending.id, 1800, '9.00')(c); await lower(pending.id, 900, '4.50')(c); }), 'a second time');
     byTrigger(
       await appTrial((c) => c.query(`UPDATE review.timesheet_pricing SET gross_value = gross_value WHERE submission_id = $1`, [pending.id])),
@@ -590,6 +626,87 @@ describe('G4-80 decided content cannot grow or change back', () => {
     );
     byTrigger(await appTrial(lower(approved.id, 1800, '9.00')), 'approved');
     byTrigger(await appTrial(lower(rejected.id, 1800, '9.00')), 'rejected');
+  });
+
+  it('G4-80: a price is lowered only inside its approval: with no decision, or with a rejection, it is refused at commit', async () => {
+    byTrigger(await atEnd(lower(pending.id, 1800, '9.00')), 'no decision');
+    byTrigger(
+      await atEnd(async (c) => {
+        await lower(pending.id, 1800, '9.00')(c);
+        await reject(c, a.companyId, pending.id, a.ceo.userId);
+      }),
+      'rejected',
+    );
+  });
+
+  it('G4-80: only an opened submission, or hours accepted late, is approved', async () => {
+    byTrigger(await atEnd((c) => setStatus(c, pending.id, 'approved', a.ceo.userId)), 'never opened');
+    byTrigger(
+      await appTrial((c) =>
+        c.query(
+          `UPDATE review.submissions SET status = 'approved', decided_at = now(), decided_by = $2, opened_at = now(), opened_by = $2 WHERE submission_id = $1`,
+          [pending.id, a.ceo.userId],
+        ),
+      ),
+      'opened and approved in one update',
+    );
+    byTrigger(
+      await appTrial(async (c) => {
+        const expense = expenseHeader(a);
+        await insertRow(c, 'submissions', expense);
+        await setStatus(c, expense.submission_id as string, 'approved', a.ceo.userId);
+      }),
+      'an expense never opened',
+    );
+    expect(await atEnd((c) => decide(c, pending.id, 'approved', a.ceo.userId))).toEqual({ ok: true });
+    const lateHours = await atEnd(async (c) => {
+      const id = await insertTimesheet(c, a, free[0]!, { timesheet: { held_shift_id: free[0]!.shiftId } });
+      await setStatus(c, id, 'approved', a.ceo.userId);
+    });
+    expect(lateHours).toEqual({ ok: true });
+  });
+
+  it('G4-80: a timesheet header without its hours and price is refused at commit; a report or expense header needs none', async () => {
+    byTrigger(await atEnd((c) => insertRow(c, 'submissions', headerOf(free[0]!))), 'header alone');
+    byTrigger(
+      await atEnd(async (c) => {
+        const h1 = headerOf(free[0]!);
+        await insertRow(c, 'submissions', h1);
+        await insertRow(c, 'timesheet_submissions', timesheetOf(free[0]!, h1.submission_id));
+      }),
+      'no price',
+    );
+    expect(await atEnd((c) => insertTimesheet(c, a, free[0]!))).toEqual({ ok: true });
+    expect(await atEnd((c) => insertRow(c, 'submissions', headerOf(free[0]!, { submission_type: 'report' })))).toEqual({ ok: true });
+    expect(await atEnd((c) => insertRow(c, 'submissions', expenseHeader(a)))).toEqual({ ok: true });
+  });
+
+  /** A correction of the rejected timesheet, whole; `more` makes one thing differ. */
+  const correction = (more: () => Values, shift: () => SeededShift = () => rejected.shift) => async (c: pg.PoolClient) => {
+    await insertTimesheet(c, a, shift(), { header: { rejected_submission_ref: rejected.id, ...more() } });
+  };
+
+  it('G4-80: a correction of a rejected row of the same type, job, sender and shift is taken', async () => {
+    expect(await atEnd(correction(() => ({})))).toEqual({ ok: true });
+    expect(await atEnd((c) => insertRow(c, 'submissions', expenseHeader(a, { rejected_submission_ref: rejectedExpense })))).toEqual({ ok: true });
+  });
+
+  const WRONG: Array<[string, () => (c: pg.PoolClient) => Promise<unknown>]> = [
+    ['a pending row', () => correction(() => ({ rejected_submission_ref: pending.id }), () => pending.shift)],
+    ['an approved row', () => correction(() => ({ rejected_submission_ref: approved.id }), () => approved.shift)],
+    ['a row of another type', () => (c) => insertRow(c, 'submissions', headerOf(rejected.shift, { submission_type: 'report', rejected_submission_ref: rejected.id }))],
+    ['a row of another shift', () => correction(() => ({}), () => free[0]!)],
+    ['a row of another job', () => (c) => insertRow(c, 'submissions', expenseHeader(a, { rejected_submission_ref: rejectedExpense, job_id: a.j2 }))],
+    ['a row of another sender', () => (c) => insertRow(c, 'submissions', expenseHeader(a, { rejected_submission_ref: rejectedExpense, submitter_id: a.worker2.userId }))],
+  ];
+
+  it.each(WRONG)('G4-80: a row that corrects %s is refused', async (_what, work) => {
+    // `pending` and `approved` hold their shift: with the live-shift index gone, only the correction rule can answer.
+    const outcome = await atEnd(async (c) => {
+      await c.query('DROP INDEX review.submissions_live_shift_key');
+      await work()(c);
+    });
+    byTrigger(outcome, 'correction');
   });
 
   /** Commits for real: the pair rules are deferred to it. */
@@ -623,7 +740,7 @@ describe('G4-80 decided content cannot grow or change back', () => {
 
   it('G4-80: neither decided_xact nor created_xact is set by hand', async () => {
     byGrant(await appTrial((c) => c.query(`UPDATE review.submissions SET decided_xact = '1'::xid8 WHERE submission_id = $1`, [pending.id])), 'app decided_xact');
-    byGrant(await appTrial((c) => c.query(`UPDATE review.submissions SET created_xact = '1'::xid8 WHERE submission_id = $1`, [bare.id])), 'app created_xact');
+    byGrant(await appTrial((c) => c.query(`UPDATE review.submissions SET created_xact = '1'::xid8 WHERE submission_id = $1`, [pending.id])), 'app created_xact');
     for (const column of ['decided_xact', 'created_xact']) {
       byTrigger(await trial((c) => c.query(`UPDATE review.submissions SET ${column} = '1'::xid8 WHERE submission_id = $1`, [pending.id])), `owner ${column}`);
     }
