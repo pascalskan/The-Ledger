@@ -461,13 +461,15 @@ describe("the closure port", () => {
 });
 
 describe("how many requests one account may make", () => {
-  const past = (c: Company, jobId: string, count: number) =>
+  /** Declined rows, asked an hour ago or, with `present`, at the database's time now. */
+  const past = (c: Company, jobId: string, count: number, present = false) =>
     h.owner(
       `INSERT INTO operational.cancellation_requests
          (company_id, request_id, job_id, reason, requested_by, requested_at, status, decided_by, decided_at)
-       SELECT $1, gen_random_uuid(), $2, 'old', $3, now() - interval '1 hour', 'declined', $4, now()
+       SELECT $1, gen_random_uuid(), $2, 'old', $3,
+              CASE WHEN $6::boolean THEN clock_timestamp() ELSE now() - interval '1 hour' END, 'declined', $4, now()
          FROM generate_series(1, $5::int)`,
-      [c.companyId, jobId, c.pm.userId, c.ceo.userId, count],
+      [c.companyId, jobId, c.pm.userId, c.ceo.userId, count, present],
     );
 
   it("counts both kinds, refuses a new id only and says how long to wait", async () => {
@@ -531,9 +533,9 @@ describe("how many requests one account may make", () => {
     await unchanged(c, "REQUEST_LIMIT", () => askRate(c.pm, ask(c, jobId)));
     await lift(c.pm.userId);
     expect((await askRate(c.pm, ask(c, jobId))).created).toBe(true);
-    // Full again at the whole figure: 1 made, 24 and 25 stored after the lift.
+    // Full again at the whole figure: 1 made, then 25 and 23 stored after the lift.
     await pastRates();
-    await past(c, jobId, 23);
+    await past(c, jobId, 23, true);
     expect((await askRate(c.pm, ask(c, jobId, { kind: "special" }))).created).toBe(true);
     await unchanged(c, "REQUEST_LIMIT", () => askCancel(c.pm, jobId));
   });

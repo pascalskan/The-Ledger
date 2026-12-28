@@ -127,6 +127,29 @@ describe("lifting an account's limits (§4.15)", () => {
     expect(h.audit(c.companyId)).toEqual([]);
   });
 
+  it("refuses the id that another CEO's lift took while its own was being written", async () => {
+    const c = await h.company();
+    const second = await h.user(c.companyId, "ceo");
+    const sent = { liftId: uuid(), userId: c.worker.userId };
+    // The other CEO's lift commits after this one's unit has found none, and before its insert.
+    const losing = createLimitLiftUseCases(
+      h.deps(),
+      {
+        ...limitLiftRepository,
+        async insertLift(uow, row) {
+          await lift(second, sent);
+          return limitLiftRepository.insertLift(uow, row);
+        },
+      },
+      reentry,
+    );
+    expect(await refusal(losing.liftLimits(h.as(c.ceo), req, sent))).toBe("ID_IN_USE");
+    expect(await rows(c.companyId)).toEqual([{ lift_id: sent.liftId, user_id: sent.userId, lifted_by: second.userId }]);
+    expect(h.audit(c.companyId).map((entry) => [entry.entryType, entry.actorId])).toEqual([
+      ["submission_limit_lifted", second.userId],
+    ]);
+  });
+
   it("answers as a repeat a lift written while its own was being checked, and only after confirm", async () => {
     const c = await h.company();
     const sent = { liftId: uuid(), userId: c.worker.userId };

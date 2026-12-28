@@ -165,9 +165,9 @@ const requestShape = {
   decisionNote: maybe,
 };
 
-/** The amount asked, never a rate in force. */
 export const limitLift = z.strictObject({ liftId: text, userId: text, liftedBy: personRef, liftedAt: time });
 
+/** The amount asked, never a rate in force. */
 export const rateRequest = z.strictObject({
   ...requestShape,
   kind: text,
