@@ -28,6 +28,7 @@ let bShift: SeededShift;
 let pending: { id: string; shift: SeededShift };
 let rejected: { id: string; shift: SeededShift };
 let approved: { id: string; shift: SeededShift };
+let oneOfEach: Record<string, string>;
 let rejectedExpense: string;
 let bPending: { id: string; shift: SeededShift };
 
@@ -77,10 +78,52 @@ beforeAll(async () => {
     await insertRow(client, 'submissions', expense);
     await reject(client, a.companyId, rejectedExpense, a.ceo.userId);
   });
+  oneOfEach = await contentRows(a, await endedShift(h, a));
 });
 afterAll(async () => {
   await h?.close();
 });
+
+/** The column that finds a row of a table; every other table is keyed by its submission. */
+const KEY: Readonly<Record<string, string>> = { issue_logs: 'issue_id', files: 'file_id', submission_limit_notices: 'notice_id' };
+
+/** One committed row in each content table of job M2a (3.5, 3.6, 3.8 to 3.9a): the row's key by table. */
+async function contentRows(scene: Scene, shift: SeededShift): Promise<Record<string, string>> {
+  const companyId = scene.companyId;
+  const worker = scene.worker1.userId;
+  const report = headerOf(shift, { submission_type: 'report' });
+  const reportId = report.submission_id as string;
+  const claim = expenseHeader(scene);
+  const claimId = claim.submission_id as string;
+  const [issueId, fileId, noticeId] = [randomUUID(), randomUUID(), randomUUID()];
+  const child = { company_id: companyId, submission_id: reportId };
+  await committed(h, async (c) => {
+    await insertRow(c, 'submissions', report);
+    await insertRow(c, 'report_submissions', { ...child, work_summary: 'Gate work summary' });
+    await insertRow(c, 'report_stock_lines', { ...child, line_no: 1, stock_item_id: randomUUID(), quantity: '1.000', unit: 'each' });
+    await insertRow(c, 'report_equipment_lines', { ...child, line_no: 1, asset_id: randomUUID(), duration_minutes: 30 });
+    await insertRow(c, 'report_qa_observations', { ...child, observation_no: 1, observation_type: 'completed', description: 'Gate observation' });
+    await insertRow(c, 'issue_logs', {
+      company_id: companyId, issue_id: issueId, job_id: scene.j1, site_id: scene.siteId, reported_by: worker, issue_type: 'access',
+      severity: 'informational', title: 'Gate issue', description: 'Gate issue description',
+    });
+    await insertRow(c, 'submissions', claim);
+    await insertRow(c, 'expense_submissions', {
+      company_id: companyId, submission_id: claimId, amount: '12.50', category: 'travel', date_incurred: '2026-01-05', description: 'Gate expense',
+    });
+    await insertRow(c, 'files', {
+      company_id: companyId, file_id: fileId, submission_id: claimId, purpose: 'receipt', position: 1, content_type: 'image/jpeg', byte_size: 100,
+      uploaded_by: worker,
+    });
+    await insertRow(c, 'submission_limit_notices', {
+      company_id: companyId, notice_id: noticeId, account_id: worker, job_id: scene.j1, notice_date: '2026-01-05', limit_code: 'items_day',
+    });
+  });
+  return {
+    report_submissions: reportId, report_stock_lines: reportId, report_equipment_lines: reportId, report_qa_observations: reportId,
+    expense_submissions: claimId, issue_logs: issueId, files: fileId, submission_limit_notices: noticeId,
+  };
+}
 
 /** One owner transaction, rolled back: what the database said. */
 const trial = (work: (client: pg.PoolClient) => Promise<unknown>): Promise<Outcome> =>
@@ -190,6 +233,7 @@ const changed = (table: string, column: string): string => {
   const type = SCHEMA[table]!.columns[column]!.type;
   if (type === 'uuid') return `gen_random_uuid()`;
   if (type === 'text') return column === 'submission_type' ? `'report'` : column === 'rate_source' ? `'job_assignment_override'` : `'Gate changed value'`;
+  if (type === 'date') return `coalesce(${column}, current_date) + 1`;
   if (type === 'boolean') return `NOT coalesce(${column}, false)`;
   if (type === 'xid8') return `'1'::xid8`;
   if (type.startsWith('timestamp')) return `coalesce(${column}, now()) + interval '1 second'`;
@@ -204,11 +248,11 @@ describe('G4-08 content is written once', () => {
   );
 
   it.each(content)('G4-08: review.%s.%s is updated by nobody: the app lacks the grant, the trigger stops the owner', async (table, column) => {
-    const id = table === 'rejections' ? rejected.id : pending.id;
+    const id = oneOfEach[table] ?? (table === 'rejections' ? rejected.id : pending.id);
     // A price is refused unless it is lowered, so each column is changed beside a reduction that alone is allowed.
     const reduction =
       table === 'timesheet_pricing' ? `billable_seconds = 1800, gross_value = 9.00, billable_adjustment_reason = 'Gate lower reason', ` : '';
-    const statement = `UPDATE review.${table} SET ${reduction}${column} = ${changed(table, column)} WHERE submission_id = $1`;
+    const statement = `UPDATE review.${table} SET ${reduction}${column} = ${changed(table, column)} WHERE ${KEY[table] ?? 'submission_id'} = $1`;
     byGrant(await asRole(h, 'ledger_app', statement, [id]), 'app');
     byTrigger(await trial((client) => client.query(statement, [id])), 'owner');
   });

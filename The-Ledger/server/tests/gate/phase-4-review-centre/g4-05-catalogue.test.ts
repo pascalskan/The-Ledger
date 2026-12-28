@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
-import { MONEY_COLUMN, MONEY_TABLES, SCHEMA, TABLE_NAMES, UNASSERTED_COLUMNS } from '../../support/phase4/schema.ts';
+import { MONEY_COLUMN, MONEY_TABLES, NOT_MONEY, SCHEMA, TABLE_NAMES, UNASSERTED_COLUMNS } from '../../support/phase4/schema.ts';
 
 let h: Harness;
 
@@ -50,10 +50,10 @@ describe('G4-05 the columns of review', () => {
     expect(described).toEqual(expected);
   });
 
-  it('G4-05: money about a timesheet is in timesheet_pricing and nowhere else', async () => {
+  it('G4-05: money is in timesheet_pricing and expense_submissions and nowhere else', async () => {
     const money = (await columns()).filter((c) => MONEY_COLUMN.test(c.name) || /^(numeric|money|double|real)/.test(c.type));
-    expect(money.filter((c) => !MONEY_TABLES.includes(c.table)).map((c) => `${c.table}.${c.name}`)).toEqual([]);
-    expect(money.map((c) => c.name)).toEqual(expect.arrayContaining(['rate', 'gross_value']));
+    expect(money.filter((c) => !MONEY_TABLES.includes(c.table) && !NOT_MONEY.includes(`${c.table}.${c.name}`)).map((c) => `${c.table}.${c.name}`)).toEqual([]);
+    expect(money.map((c) => c.name)).toEqual(expect.arrayContaining(['rate', 'gross_value', 'amount']));
   });
 });
 
