@@ -16,7 +16,7 @@ import {
 } from "./domain/codes";
 import { InvalidValueError } from "./domain/errors";
 import { expenseAmount, Money } from "./domain/money";
-import { RejectionReason as Reason } from "./domain/reason";
+import { RejectionReason } from "./domain/reason";
 import { WorkedTime } from "./domain/worked-time";
 
 const rule = (run: () => unknown): string => {
@@ -117,34 +117,34 @@ describe("WorkedTime", () => {
 
 describe("RejectionReason", () => {
   it("is 10 to 1,000 code points after trimming", () => {
-    expect(new Reason("  Wrong date  ").value).toBe("Wrong date");
-    expect(new Reason("x".repeat(1000)).value).toHaveLength(1000);
-    expect(new Reason("a" + "\u{1F600}".repeat(999)).value).toHaveLength(1999);
-    expect(rule(() => new Reason("123456789"))).toBe("reason:too_short");
+    expect(new RejectionReason("  Wrong date  ").value).toBe("Wrong date");
+    expect(new RejectionReason("x".repeat(1000)).value).toHaveLength(1000);
+    expect(new RejectionReason("a" + "\u{1F600}".repeat(999)).value).toHaveLength(1999);
+    expect(rule(() => new RejectionReason("123456789"))).toBe("reason:too_short");
     // Ten units, five code points.
-    expect(rule(() => new Reason("\u{1F600}".repeat(5)))).toBe("reason:too_short");
-    expect(rule(() => new Reason("   123456789   "))).toBe("reason:too_short");
-    expect(rule(() => new Reason("x".repeat(1001)))).toBe("reason:too_long");
-    expect(rule(() => new Reason("x".repeat(5000)))).toBe("reason:too_long");
-    expect(rule(() => new Reason("     "))).toBe("reason:required");
-    expect(rule(() => new Reason(undefined))).toBe("reason:type");
+    expect(rule(() => new RejectionReason("\u{1F600}".repeat(5)))).toBe("reason:too_short");
+    expect(rule(() => new RejectionReason("   123456789   "))).toBe("reason:too_short");
+    expect(rule(() => new RejectionReason("x".repeat(1001)))).toBe("reason:too_long");
+    expect(rule(() => new RejectionReason("x".repeat(5000)))).toBe("reason:too_long");
+    expect(rule(() => new RejectionReason("     "))).toBe("reason:required");
+    expect(rule(() => new RejectionReason(undefined))).toBe("reason:type");
   });
 
   it("holds at least one letter or number", () => {
-    expect(rule(() => new Reason("..........!!"))).toBe("reason:format");
-    expect(rule(() => new Reason("\u{1F600}".repeat(10)))).toBe("reason:format");
-    expect(new Reason("......... 7").value).toBe("......... 7");
-    expect(new Reason("\u044f".repeat(10)).value).toHaveLength(10);
+    expect(rule(() => new RejectionReason("..........!!"))).toBe("reason:format");
+    expect(rule(() => new RejectionReason("\u{1F600}".repeat(10)))).toBe("reason:format");
+    expect(new RejectionReason("......... 7").value).toBe("......... 7");
+    expect(new RejectionReason("\u044f".repeat(10)).value).toHaveLength(10);
   });
 
   it.each(["\t", "\u007f", "\u0085", "\u2028"])("refuses %j inside the text", (character) => {
-    expect(rule(() => new Reason(`before the ${character} after`))).toBe("reason:forbidden_characters");
+    expect(rule(() => new RejectionReason(`before the ${character} after`))).toBe("reason:forbidden_characters");
   });
 
   it("allows line feeds and no other control character", () => {
-    expect(new Reason("first line\nsecond").value).toBe("first line\nsecond");
-    expect(rule(() => new Reason("first line\r\nsecond"))).toBe("reason:forbidden_characters");
-    expect(rule(() => new Reason("a null\u0000 inside"))).toBe("reason:forbidden_characters");
-    expect(rule(() => new Reason("half a pair \ud800 here"))).toBe("reason:forbidden_characters");
+    expect(new RejectionReason("first line\nsecond").value).toBe("first line\nsecond");
+    expect(rule(() => new RejectionReason("first line\r\nsecond"))).toBe("reason:forbidden_characters");
+    expect(rule(() => new RejectionReason("a null\u0000 inside"))).toBe("reason:forbidden_characters");
+    expect(rule(() => new RejectionReason("half a pair \ud800 here"))).toBe("reason:forbidden_characters");
   });
 });

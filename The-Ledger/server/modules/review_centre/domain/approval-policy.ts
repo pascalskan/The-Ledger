@@ -24,8 +24,11 @@ export interface SubmissionToDecide extends SubmissionState {
 
 export type ApproverAction = "open" | "approve" | "reject";
 
+/** An actor who passed rule 1. */
+export type Reviewer = Decider & { readonly role: "ceo" | "pm" };
+
 /** Rule 1: a live human user, no causation, `ceo` or `pm`. */
-function assertHumanReviewer(actor: Decider): void {
+function assertHumanReviewer(actor: Decider): asserts actor is Reviewer {
   if (actor.kind !== "user" || actor.causationId !== null || (actor.role !== "ceo" && actor.role !== "pm")) {
     throw new RefusedError("FORBIDDEN");
   }
@@ -35,7 +38,7 @@ function assertHumanReviewer(actor: Decider): void {
  * Rules 1 and 2, which issues share: a reviewer, and for a PM a job they manage now. Outside their
  * jobs the row does not exist.
  */
-export function assertReviewerInScope(actor: Decider, actorManagesJob: boolean): void {
+export function assertReviewerInScope(actor: Decider, actorManagesJob: boolean): asserts actor is Reviewer {
   assertHumanReviewer(actor);
   if (actor.role === "pm" && !actorManagesJob) throw new RefusedError("NOT_FOUND");
 }
@@ -70,6 +73,9 @@ export function assertApproverAuthority(
 /**
  * Whether the viewer is a possible decider of a pending row: what a reviewer is shown. An undecided
  * case answers false, so that one row cannot break a page; the commands still throw.
+ *
+ * False therefore also means "undecided" (OQ4-01). It must not be read as the "could not decide" of
+ * §4.2, which shows the full content.
  */
 export function canDecide(actor: Decider, row: SubmissionToDecide): boolean {
   if (row.status !== "pending_review") return false;
