@@ -359,7 +359,7 @@ describe('G3-10 a worker and the routes of Identity and the tenant', () => {
     'POST /auth/password-reset/confirm',
   ];
 
-  it('G3-10: the app registers these routes and Operational’s, and no other', async () => {
+  it('G3-10: the app registers these routes beside Operational’s and the Review Centre’s, and no other', async () => {
     const h = rows.harness();
     const index = await loadOperational();
     // The registered Operational, whose ports Review Centre provides: with fakes of them it is not required, and refused.
@@ -370,7 +370,7 @@ describe('G3-10 a worker and the routes of Identity and the tenant', () => {
         createIdentityModule({ requireArchivedWork: providesArchivedWork(operational), provideCeoReentry: requiresCeoReentry(operational) }),
         tenantModule,
         operational,
-        // Phase 4: registered too; a route of it would be found below.
+        // Phase 4: registered too. Its routes are Phase 4's own rows.
         createReviewCentreModule(),
       ],
       emailTransport: recordingEmail().transport,
@@ -380,7 +380,7 @@ describe('G3-10 a worker and the routes of Identity and the tenant', () => {
     expect(registered.map((m) => m.name).sort()).toEqual(['identity', 'operational', 'review_centre', 'tenant']);
     const registries = built.registries!;
     const found: string[] = [];
-    for (const mounted of registries.apiRouters.filter((m) => m.module !== 'operational')) {
+    for (const mounted of registries.apiRouters.filter((m) => m.module !== 'operational' && m.module !== 'review_centre')) {
       const stack = (mounted.router as unknown as { stack: Array<{ name?: string; route?: { path: string; methods: Record<string, boolean> } }> }).stack;
       // A mounted router would hide routes; the one handler that is no route turns HEAD and OPTIONS away.
       expect(stack.filter((layer) => !layer.route && layer.name === 'router')).toEqual([]);

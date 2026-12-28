@@ -3,7 +3,7 @@ import { z } from "zod";
 import {
   buildPage,
   decodeCursor,
-  NotFoundError,
+ 
   parsePageQuery,
   ValidationError,
   type ModuleDeps,
@@ -61,10 +61,10 @@ const microsecondText = z
 const cursorKey = z.strictObject({ at: microsecondText, id: z.string().uuid() });
 const rejectBody = z.strictObject({ reason: z.unknown() });
 
-/** An id of a path: anything else names no row. */
+/** Every id of a path is a UUID, else `400` (Phase 3 §6). */
 function pathId(req: Request, name: string): string {
   const parsed = uuid.safeParse(req.params[name]);
-  if (!parsed.success) throw new NotFoundError();
+  if (!parsed.success) throw new ValidationError(undefined, { [name]: ["This is not valid."] });
   return parsed.data;
 }
 
