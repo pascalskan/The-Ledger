@@ -68,7 +68,9 @@ function answerFor(method: EffectCall['method'], input: any): unknown {
 }
 
 async function fakeEffects(): Promise<{ effects: Effects; module: ModuleRegistration }> {
-  const read = await reviewExport<(uow: unknown, id: string) => Promise<unknown>>('readApprovalForEffects');
+  // Looked up when an approval happens, so that the files which approve nothing run before M3c joins.
+  const read = async (uow: unknown, id: string) =>
+    (await reviewExport<(uow: unknown, id: string) => Promise<unknown>>('readApprovalForEffects'))(uow, id);
   const calls: EffectCall[] = [];
   const plan = new Map<string, Plan>();
   const method = (name: EffectCall['method']) => async (uow: any, input: any) => {
