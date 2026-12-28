@@ -2,16 +2,16 @@
  * G3-180, 181 and 194: the grace period a removal gives (D-34). Spec: docs/backend/phases/PHASE-3-operational.md 3.7,
  * 3.10, 4.5, 6 and 9.12. Job A4.
  *
- * Red under: graceDays ignored, the clock read twice (180); the check or the set-once trigger missing, `items_until`
+ * Red under: graceDays ignored, the clock read twice, days added as calendar days (180); the check or the set-once trigger missing, `items_until`
  * granted to INSERT (181); any removal taken and not the latest, a field added, a finished or draft job listed, another
  * order, another company's rows (194).
- *
- * Days added as calendar days are not seen here, a UTC session giving the same answer: the module's own test covers it.
  */
 import { randomUUID } from 'node:crypto';
+import pg from 'pg';
 import { describe, expect, it } from 'vitest';
+import { createHarness, type Harness } from '../../support/harness.ts';
 import { asRole, type Outcome } from '../../support/phase1/db-outcome.ts';
-import { bench, data, job, refused } from '../../support/phase3/api-2.ts';
+import { bench, data, gate32, job, refused, world32 } from '../../support/phase3/api-2.ts';
 import { call, everyRow } from '../../support/phase3/api.ts';
 import { auditEntries, recordedEvents } from '../../support/phase3/part-1.ts';
 import { moveJob, removeAssignment, seedAssignment, type JobStatus } from '../../support/phase3/part-2.ts';
@@ -42,6 +42,51 @@ describe('G3-180 the grace a removal gives', () => {
     data(await call(at.g, 'post', path(jobId, assignments[0]!), at.w.tokens.pm1, body));
     expect((await stored(at, assignments[0]!)).hours).toBe(hours);
   });
+
+  /**
+   * The zone is set session by session, the database left alone: while the row runs, each new pg connection of this
+   * process sends it before it is handed over. The app is a harness of its own, so all of its connections are new.
+   */
+  it('G3-180: graceDays 30 is exactly 720 hours where the session\'s clocks change inside the period', async () => {
+    const h = rows.harness();
+    // A POSIX zone that springs forward three days from the database's today (the days of a year counted from 0).
+    const { zone } = (await h.ownerQuery<{ zone: string }>(
+      `SELECT format('GST0GDT,%s,%s', extract(doy FROM current_date + 3)::int - 1, extract(doy FROM current_date + 180)::int - 1) AS zone`,
+    )).rows[0]!;
+    type Done = (...args: unknown[]) => void;
+    type Session = { query(sql: string): Promise<unknown> };
+    const prototype = (pg as unknown as { Client: { prototype: { connect: (this: Session, done?: Done) => unknown } } }).Client.prototype;
+    const connect = prototype.connect;
+    let other: Harness | undefined;
+    prototype.connect = function zoned(this: Session, done?: Done) {
+      const set = () => this.query(`SET TimeZone TO '${zone}'`);
+      if (done === undefined) return (connect.call(this) as Promise<unknown>).then(async (made) => (await set(), made));
+      return connect.call(this, (error: unknown, ...rest: unknown[]) => {
+        if (error) done(error, ...rest);
+        else set().then(() => done(error, ...rest), done);
+      });
+    };
+    try {
+      other = await createHarness();
+      // The control: the app's sessions took the zone, and calendar days there are an hour short.
+      const seen = await other.pools.app.withClient(async (c) => (await c.query(
+        `SELECT current_setting('TimeZone') AS zone,
+                (extract(epoch FROM (now() + make_interval(days => 30)) - now()) / 3600)::float8 AS hours`,
+      )).rows[0]);
+      expect(seen).toEqual({ zone, hours: 719 });
+      const g = await gate32(other);
+      const at = { h, g, w: await world32(h, g) };
+      const { jobId, assignments } = await twoOn(at, 'active');
+      data(await call(g, 'post', path(jobId, assignments[0]!), at.w.tokens.pm1, { graceDays: 30 }));
+      expect((await stored(at, assignments[0]!)).hours).toBe(720);
+    } finally {
+      try {
+        await other?.close();
+      } finally {
+        prototype.connect = connect;
+      }
+    }
+  }, 60_000);
 
   it('G3-180: -1, 31, a fraction, a text, null and an unknown key are refused and change nothing', async () => {
     const at = await rows.fresh();
