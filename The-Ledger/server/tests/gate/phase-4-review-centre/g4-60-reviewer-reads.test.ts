@@ -13,9 +13,9 @@
  * in a PM's queue, or late costs left out (128, 129).
  */
 import { randomUUID } from 'node:crypto';
-import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
+import { spyOnStatements } from '../../support/phase1/statement-spy.ts';
 import { call } from '../../support/phase3/api.ts';
 import type { Gate32 } from '../../support/phase3/api-2.ts';
 import { lifecycle } from '../../support/phase3/lifecycle.ts';
@@ -454,21 +454,18 @@ describe('G4-114, 115 a price only for those who could check it', () => {
   });
 });
 
-/** The statements pg sends while `work` runs: the app runs in this process. */
+/**
+ * The statements sent while `work` runs: the app runs in this process. Counted where pg sends them, since a pooled client
+ * holds its own `query` from the time it was taken (platform/db/client.ts) and a patch of the prototype's misses it.
+ */
 async function statementsOf(work: () => Promise<unknown>): Promise<number> {
-  const prototype = (pg as unknown as { Client: { prototype: { query: (...args: unknown[]) => unknown } } }).Client.prototype;
-  const real = prototype.query;
-  let count = 0;
-  prototype.query = function counted(this: unknown, ...args: unknown[]) {
-    count += 1;
-    return real.apply(this, args);
-  };
+  const spy = spyOnStatements();
   try {
     await work();
   } finally {
-    prototype.query = real;
+    spy.restore();
   }
-  return count;
+  return spy.statements.length;
 }
 
 describe('G4-128, 129 late costs and finished jobs', () => {

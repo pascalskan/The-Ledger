@@ -180,6 +180,16 @@ describe('the throttle and the queue', () => {
     await app.challenge(pm);
   }, 60_000);
 
+  /**
+   * A `503 SERVICE_BUSY` of the password queue and one of a full connection pool (Phase 0 change-log row 34) look alike to
+   * the client. Only the log line of the request tells them apart, by the name of its error. These rows are about the
+   * queue: a pool's 503 among their answers is red.
+   */
+  const poolsOwn = (answers: ReadonlyArray<{ status: number; headers: Record<string, string> }>) => {
+    const busy = new Set(h.logs.atLevel('ERROR').filter((l) => JSON.stringify(l).includes('PoolBusyError')).map((l) => (l as { requestId?: string }).requestId));
+    return answers.filter((r) => r.status === 503 && busy.has(r.headers['x-request-id'])).length;
+  };
+
   it('G2-33: one more than the queue holds is refused at once', async () => {
     const began = Date.now();
     const { latch, requests, refused } = await full();
@@ -200,6 +210,7 @@ describe('the throttle and the queue', () => {
     // the 10 s wait and is refused too (the row below), so no count of 503 is asked for here.
     const answers = await bounded(Promise.all(requests), 20_000);
     expect(answers.filter((r) => r.status !== 401 && r.status !== 503)).toEqual([]);
+    expect(poolsOwn([refused.res, ...answers])).toBe(0);
   }, 60_000);
 
   it('G2-33: one that waits over 10 seconds is refused and not counted', async () => {
@@ -215,6 +226,7 @@ describe('the throttle and the queue', () => {
     for (const [i, res] of answers.entries()) {
       if (res.status !== 401) expect([res.status, await attemptRow(h, emails[i]!)]).toEqual([503, undefined]);
     }
+    expect(poolsOwn(answers)).toBe(0);
   }, 60_000);
 
   it('G2-35: 30 reset requests are accepted, the 31st is refused without a counter, and one more after 2 seconds', async () => {

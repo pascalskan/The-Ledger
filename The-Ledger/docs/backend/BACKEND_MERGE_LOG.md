@@ -20,6 +20,8 @@ Only the PM edits this file.
 
 | Job | Phase | Agent | Branch | Status | Merge SHA |
 |---|---|---|---|---|---|
+| phase-4-review-42 (M2a) | 4 Review Centre | backend-module-engineer | agent/backend-module-engineer/phase-4-review-42 | Merged — reviews complete | bf6382e |
+| phase-3-a3-a8 (Phase 3's A3 and A8) | 4 Review Centre | backend-module-engineer (third instance) | agent/backend-module-engineer-3/phase-3-a3-a8 | Merged — reviews complete | 7ca98ca |
 | phase-4-answered-rules (M1d) | 4 Review Centre | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-4-answered-rules | Merged — reviews complete | f701f75 |
 | phase-4-ceo-reentry (Phase 3's A1) | 4 Review Centre | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-4-ceo-reentry | Merged — reviews complete | 90e5937 |
 | plans after D-32 to D-42 (Phase 3 v1.1.3, 4 v0.14.3, 4a v0.10.3, 5 v0.9.3) | 4 Review Centre | four backend-architects | agent/backend-architect/…-d32 | Merged — reviews complete; 4a and 5 stay drafts | dc13594 |
@@ -253,3 +255,19 @@ Commits 471f34b, b0bc4e9. D-32, D-36 and D-37 in the approval rules.
 PM check: types, boundary scan, unit 2,035. Merged in f701f75.
 
 **Process, December 28, 2026.** The boundary scan the engineers ran before a commit looked at two fixed folders. It now takes the folder as an argument; every merged file was scanned again and is clean. In the `db` project an engineer runs the files a change can reach; the PM runs the whole of `db` and `gate` on every merge.
+
+### phase-3-a3-a8 (A3, A8) — third module engineer — Job completed
+
+Commits 480b292, df866c5, 3fdfe3b, f7784af, 0ca1dc9; gate rows b228ad8. Only open jobs open a site (D-42); a long list of acknowledged items is split over several history entries of at most 500.
+
+Review rounds: 1 plan, money and history; 2 efficiency, tests, simplicity; 3 the last look. Findings fixed in 3fdfe3b and f7784af. Merged in 7ca98ca.
+
+### phase-4-review-42 (M2a) — module engineer — Job completed
+
+Commits 5768ad9, 7ede910; gate lists 868fc34. Migrations 0035 to 0038: the tables of reports, expenses, problems and files, their keys, grants and rules.
+
+Review rounds: 1 tables against the plan; 2 security and data rules (four database rules added in 7ede910); 3 the last look. Merged in bf6382e.
+
+**PM check of A3, A8 and M2a on bf6382e, December 28, 2026.** Types and boundary scan clean, unit 2,041, whole `db` 2,063 passed. Whole `gate`: 4,305 passed and **9 failed**, in g1-00, g2-03, g2-150, g2-200 and g3-213. The laptop was short of memory (2.2 GB free) and ran several unit suites beside it. The five files alone, on cf1de97 with d39f550 (only documents and one unit test differ from bf6382e), passed: 202. So the failures are put down to load. G2-203 answered `500 INTERNAL_ERROR` four times. Probable cause, not proved: no database connection was free within the pool's 5 seconds, which the error handler does not turn into `503 SERVICE_BUSY`. To be proved and settled before the end of the phase. The whole gate runs again on the next merge.
+
+**Process.** At most about three agents beside a test run; unit runs with `--maxWorkers=4`; the PM's gate runs in parts, newest phase first.
