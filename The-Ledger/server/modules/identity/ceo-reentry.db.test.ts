@@ -394,7 +394,9 @@ describe("identity.ceoReentry: the password queue", () => {
     // supertest sends only once it is awaited or given a callback.
     const route = createCeo(token, { currentPassword: PASSWORD, code: freshCode(ceo) }).then((answer) => answer.status);
     await engine.reached;
-    const waiting = prepared.compare(fakeRequest().req, { currentPassword: PASSWORD, code: freshCode(other) });
+    // Their step for now, not a later one: the route's code is still unchecked and the clock must not move.
+    const code = totpCode(other.secret, totpStep(new Date(Date.now() + ahead)), hmac);
+    const waiting = prepared.compare(fakeRequest().req, { currentPassword: PASSWORD, code });
     // Room for a second queue, if there were one, to start comparing.
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(compares).toBe(before + 1);
