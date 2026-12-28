@@ -8,8 +8,8 @@ import { accountNotices, namedAccounts, WARNING_THRESHOLDS, type AccountNotice }
 export async function listAccountNotices(
   warnings: WarningRepository<UnitOfWork>,
   uow: UnitOfWork,
-  /** Null for the CEO; a PM's managed jobs. */
-  managed: ReadonlySet<string> | null,
+  /** Of the jobs named, those the viewer manages; null for the CEO, who sees all. */
+  managedOf: (jobIds: readonly string[]) => Promise<ReadonlySet<string> | null>,
 ): Promise<AccountNotice[]> {
   const found = {
     onOneJob: await warnings.listWarnedOnOneJob(uow, WARNING_THRESHOLDS.onOneJob),
@@ -18,5 +18,6 @@ export async function listAccountNotices(
     notices: await warnings.listNoticedLimits(uow),
   };
   const entered = await warnings.listEnteredHours(uow, namedAccounts(found));
-  return accountNotices({ ...found, entered }, managed);
+  const rows = [...found.onOneJob, ...found.timesheets, ...found.handEntries, ...found.notices, ...entered];
+  return accountNotices({ ...found, entered }, await managedOf(rows.map((row) => row.jobId)));
 }

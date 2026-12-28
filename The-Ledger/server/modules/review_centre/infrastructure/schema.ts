@@ -89,6 +89,8 @@ export const submissions = reviewSchema.table(
     uniqueIndex("submissions_correction_key")
       .on(table.companyId, table.rejectedSubmissionRef)
       .where(sql`status <> 'withdrawn'`),
+    // A chain towards its corrections, the withdrawn ones included (§3.12).
+    index("submissions_company_id_rejected_submission_ref_idx").on(table.companyId, table.rejectedSubmissionRef),
     check("submissions_type_check", sql`submission_type IN ('timesheet','report','expense')`),
     check("submissions_status_check", sql`status IN ('pending_review','approved','rejected','withdrawn')`),
     check("submissions_shift_check", sql`(shift_id IS NOT NULL) = (submission_type <> 'expense')`),

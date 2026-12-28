@@ -317,7 +317,10 @@ describe("the queue and the history", () => {
       (await statementsDuring(pools.owner, async () => expect((await get(w.pm, "/queue")).status).toBe(200))).length;
     await expense(w);
     const one = await count();
-    for (let i = 0; i < 4; i += 1) await expense(w);
+    for (let i = 0; i < 4; i += 1) {
+      const other = await user(w.companyId, "worker");
+      await expense(w, { header: { job_id: await w.job(), submitter_id: other.userId } });
+    }
     expect(await count()).toBe(one);
     const finished = async () => {
       const jobId = await w.job();
@@ -472,6 +475,25 @@ describe("what a detail is made of", () => {
   });
 });
 
+describe("the flag of an uncorrected CEO cost", () => {
+  it.each([true, false])("after a withdrawn correction is sent again, requiring the CEO: %s", async (requiresCeo) => {
+    const w = await world();
+    const first = await expense(w, { header: { requires_ceo: true }, content: { date_incurred: "2026-02-01" } });
+    expect((await post(w.ceo, `/expenses/${first}/open`)).status).toBe(200);
+    expect((await post(w.ceo, `/expenses/${first}/reject`, { reason: REASON })).status).toBe(200);
+    const correction = { rejected_submission_ref: first, requires_ceo: true };
+    const withdrawn = await expense(w, { header: correction });
+    expect((await post(w.worker, `/me/submissions/${withdrawn}/withdraw`)).status).toBe(200);
+    await expense(w, { header: { ...correction, requires_ceo: requiresCeo } });
+    const other = await expense(w, { content: { date_incurred: "2026-04-01" } });
+
+    const flags = flagsOf((await post(w.ceo, `/expenses/${other}/open`)).data);
+    expect(ids((flags.uncorrected_ceo_expense?.rows ?? []) as { submissionId: string }[])).toEqual(
+      requiresCeo ? [] : [withdrawn],
+    );
+  });
+});
+
 describe("withdrawing", () => {
   const withdraw = (who: Person, id: string) => post(who, `/me/submissions/${id}/withdraw`);
 
@@ -505,6 +527,20 @@ describe("withdrawing", () => {
 });
 
 describe("the accounts that send unusually much", () => {
+  it("warns over a threshold, not at it: more than 50 in a day, or 100 in a week with no day over", async () => {
+    const w = await world();
+    for (let i = 0; i < 50; i += 1) await expense(w);
+    const notices = async () => (await get(w.ceo, "/queue?limit=1")).body.limitNotices;
+    expect(await notices()).toEqual([]);
+
+    // Three days more than 24 hours apart, none over 50, 51 more in all.
+    for (const daysAgo of [2, 4, 6]) {
+      const submitted_at = new Date(NOW - daysAgo * 86_400_000).toISOString();
+      for (let i = 0; i < 17; i += 1) await expense(w, { header: { submitted_at } });
+    }
+    expect(await notices()).toMatchObject([{ account: { userId: w.worker.userId }, warning: true }]);
+  });
+
   it("names them on the first page only, a PM for their own jobs, and keeps a limit of the whole account from a PM", async () => {
     const w = await world();
     const otherPm = await user(w.companyId, "pm");
@@ -516,6 +552,11 @@ describe("the accounts that send unusually much", () => {
       [w.companyId, w.worker.userId, w.jobId],
     );
 
+    await ok(w.pm, `/jobs/${w.jobId}/shifts`, {
+      shiftId: randomUUID(), workerId: w.worker.userId, startedAt: ago(3), endedAt: ago(2), breakMinutes: 0,
+      reason: "Typed in from the paper sheet",
+    });
+
     const first = await get(w.ceo, "/queue?limit=1");
     expect(first.body.limitNotices).toEqual([
       {
@@ -524,7 +565,7 @@ describe("the accounts that send unusually much", () => {
         warning: true,
         limits: ["items_day", "job_items_day"],
         handEntries: false,
-        enteredBy: [],
+        enteredBy: [{ userId: w.pm.userId, displayName: "Ada", archived: false }],
       },
     ]);
     const second = await get(w.ceo, `/queue?limit=1&cursor=${encodeURIComponent(first.body.pagination.nextCursor)}`);

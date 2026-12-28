@@ -466,8 +466,11 @@ export function createReviewReads(deps: ReviewReadDependencies) {
 
   /** The notices beside the queue's first page (§4.15), within the viewer's scope. */
   async function limitNotices(uow: UnitOfWork, actor: ReviewActor): Promise<LimitNoticeView[]> {
-    const managed = actor.role === "ceo" ? null : new Set(await deps.jobs.listManagedJobIds(uow, actor.userId));
-    const notices = await listAccountNotices(deps.warnings, uow, managed);
+    const notices = await listAccountNotices(deps.warnings, uow, async (jobIds) => {
+      if (actor.role === "ceo") return null;
+      const named = [...(await jobsOf(uow, jobIds)).values()];
+      return new Set(named.filter((job) => job.assignedPmId === actor.userId).map((job) => job.jobId));
+    });
     const jobs = await jobsOf(
       uow,
       notices.flatMap((notice) => notice.jobIds),

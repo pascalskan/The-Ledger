@@ -41,6 +41,20 @@ describe("the flags", () => {
     expect(codes({ timesheet: { ...shift, recordedBy: "w", endedAt: at(1), overlaps: [] } })).toEqual(["hours_differ"]);
   });
 
+  it("gives each fact its own code", () => {
+    const quiet: NonNullable<FlagFacts["timesheet"]> = { ...shift, endedAt: at(1), recordedBy: "w", overlaps: [], first: { ...shift.first, breakMinutes: 0 } };
+    const of = (change: Partial<NonNullable<FlagFacts["timesheet"]>>, rest: Partial<FlagFacts> = {}) =>
+      codes({ timesheet: { ...quiet, ...change }, ...rest });
+    expect(of({})).toEqual([]);
+    expect(of({ startsBeforeAssignment: true })).toEqual(["starts_before_assignment"]);
+    expect(of({ endsAfterRemoval: true })).toEqual(["ends_after_removal"]);
+    expect(of({ endsAfterCompletion: true })).toEqual(["ends_after_completion"]);
+    expect(of({ pmClosed: true })).toEqual(["pm_closed"]);
+    expect(of({ heldShiftId: "h" })).toEqual(["late_hours"]);
+    expect(of({}, { offlineQueued: true })).toEqual(["offline"]);
+    expect(of({}, { arrivedLate: true })).toEqual(["arrived_late"]);
+  });
+
   it("asks for a receipt above 25.00 only", () => {
     expect([needsReceipt("25.00"), needsReceipt("25.01")]).toEqual([false, true]);
   });

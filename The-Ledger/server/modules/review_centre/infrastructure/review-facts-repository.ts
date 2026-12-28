@@ -135,7 +135,11 @@ export const reviewFactsRepository: ReviewFactsRepository<UnitOfWork> = {
       AND ${submissions.status} IN ('rejected', 'withdrawn')
       AND NOT EXISTS (SELECT 1 FROM ${submissions} AS c
                        WHERE c.company_id = ${companyId}
-                         AND c.rejected_submission_ref = ${submissions.submissionId} AND c.status <> 'withdrawn'))`;
+                         AND c.rejected_submission_ref = ${submissions.submissionId} AND c.status <> 'withdrawn')
+      AND NOT (${submissions.status} = 'withdrawn' AND EXISTS (SELECT 1 FROM ${submissions} AS r
+                WHERE r.company_id = ${companyId}
+                  AND r.rejected_submission_ref = ${submissions.rejectedSubmissionRef}
+                  AND r.status <> 'withdrawn' AND r.requires_ceo)))`;
     const rows = await uow.tx
       .select({
         submissionId: submissions.submissionId,
@@ -152,6 +156,8 @@ export const reviewFactsRepository: ReviewFactsRepository<UnitOfWork> = {
         and(
           eq(submissions.companyId, own.companyId),
           eq(submissions.jobId, own.jobId),
+          // Also what lets the partial index of §3.12 serve this.
+          eq(submissions.submissionType, "expense"),
           ne(submissions.submissionId, own.submissionId),
         ),
       )

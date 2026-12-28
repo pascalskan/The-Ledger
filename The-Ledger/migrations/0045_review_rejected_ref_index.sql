@@ -1,0 +1,1 @@
+CREATE INDEX "submissions_company_id_rejected_submission_ref_idx" ON "review"."submissions" USING btree ("company_id","rejected_submission_ref");
