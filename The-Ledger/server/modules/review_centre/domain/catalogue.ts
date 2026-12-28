@@ -17,6 +17,11 @@ export const AUDIT_CATALOGUE = {
   expensePendingReview: { type: "expense_pending_review", jobRequired: true },
   issueExpenseLinked: { type: "issue_expense_linked", jobRequired: true },
   issueSubmitted: { type: "issue_submitted", jobRequired: true },
+  issueAcknowledged: { type: "issue_acknowledged", jobRequired: true },
+  issueInProgress: { type: "issue_in_progress", jobRequired: true },
+  issueResolved: { type: "issue_resolved", jobRequired: true },
+  issueClosed: { type: "issue_closed", jobRequired: true },
+  issueCeoClosed: { type: "issue_ceo_closed", jobRequired: true },
 } as const satisfies Record<string, Registration>;
 
 export const EVENT_CATALOGUE = {
@@ -24,4 +29,8 @@ export const EVENT_CATALOGUE = {
   reportSubmitted: { type: "ReportSubmitted", jobRequired: true },
   expenseSubmitted: { type: "ExpenseSubmitted", jobRequired: true },
   issueSubmitted: { type: "IssueSubmitted", jobRequired: true },
+  issueAcknowledged: { type: "IssueAcknowledged", jobRequired: true },
+  issueInProgress: { type: "IssueInProgress", jobRequired: true },
+  issueResolved: { type: "IssueResolved", jobRequired: true },
+  issueClosed: { type: "IssueClosed", jobRequired: true },
 } as const satisfies Record<string, Registration>;

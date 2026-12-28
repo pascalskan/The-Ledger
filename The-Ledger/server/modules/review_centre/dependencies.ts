@@ -3,9 +3,12 @@ import { getDisplayNames, getUserContexts, listActiveUsers } from "../identity";
 import type { PendingSubmissions, ShiftEnded } from "../operational";
 import {
   getJobContext,
+  getJobContexts,
   getLastRemoval,
   getLimitLiftedAt,
   getShiftRecord,
+  isJobManager,
+  listManagedJobIds,
   lockJobForSubmission,
   wasEverAssigned,
 } from "../operational";
@@ -53,6 +56,9 @@ export function createReviewDependencies(
     usageCatalogue,
     jobs: {
       lockJobForSubmission,
+      getJobContexts,
+      isJobManager,
+      listManagedJobIds,
       getJobContext,
       getShiftRecord,
       wasEverAssigned,

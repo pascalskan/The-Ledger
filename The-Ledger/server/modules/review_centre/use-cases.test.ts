@@ -101,9 +101,15 @@ describe("a shift end", () => {
       { type: "expense_pending_review", jobRequired: true },
       { type: "issue_expense_linked", jobRequired: true },
       { type: "issue_submitted", jobRequired: true },
+      ...["issue_acknowledged", "issue_in_progress", "issue_resolved", "issue_closed", "issue_ceo_closed"].map(
+        (type) => ({ type, jobRequired: true }),
+      ),
     ]);
     expect(Object.values(EVENT_CATALOGUE)).toEqual(
-      ["TimesheetSubmitted", "ReportSubmitted", "ExpenseSubmitted", "IssueSubmitted"].map((type) => ({
+      [
+        "TimesheetSubmitted", "ReportSubmitted", "ExpenseSubmitted", "IssueSubmitted",
+        "IssueAcknowledged", "IssueInProgress", "IssueResolved", "IssueClosed",
+      ].map((type) => ({
         type,
         jobRequired: true,
       })),

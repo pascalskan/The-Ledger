@@ -2,9 +2,12 @@ import { ForbiddenError, type ExecutionContext, type RunInTransaction, type Unit
 import type { getDisplayNames, getUserContexts, listActiveUsers } from "../../identity";
 import type {
   getJobContext,
+  getJobContexts,
   getLastRemoval,
   getLimitLiftedAt,
   getShiftRecord,
+  isJobManager,
+  listManagedJobIds,
   lockJobForSubmission,
   wasEverAssigned,
 } from "../../operational";
@@ -28,9 +31,12 @@ export interface Directory {
   readonly listActiveUsers: typeof listActiveUsers;
 }
 
-/** What intake asks of Operational (Phase 3 §4.9). */
+/** What the use cases ask of Operational (Phase 3 §4.9). */
 export interface Jobs {
   readonly lockJobForSubmission: typeof lockJobForSubmission;
+  readonly getJobContexts: typeof getJobContexts;
+  readonly isJobManager: typeof isJobManager;
+  readonly listManagedJobIds: typeof listManagedJobIds;
   readonly getJobContext: typeof getJobContext;
   readonly getShiftRecord: typeof getShiftRecord;
   readonly wasEverAssigned: typeof wasEverAssigned;

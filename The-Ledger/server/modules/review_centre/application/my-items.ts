@@ -133,10 +133,11 @@ export async function readMyIssue(
   actorId: string,
   issueId: string,
 ): Promise<MyIssueView> {
-  const [row] = await deps.mine.listIssues(uow, actorId, { status: null, jobId: null, issueId }, null, 1);
+  const now = await deps.intake.now(uow);
+  const [row] = await deps.mine.listIssues(uow, actorId, { status: null, now, jobId: null, issueId }, null, 1);
   if (row === undefined) throw new RefusedError("NOT_FOUND");
   const files = await deps.mine.filesOfIssues(uow, [issueId]);
-  return issueView(row, files.get(issueId) ?? [], await deps.intake.now(uow));
+  return issueView(row, files.get(issueId) ?? [], now);
 }
 
 /** Every `:param` is a UUID, else `400` (Phase 3 §6). */
@@ -188,16 +189,17 @@ export async function listMyIssues(
   const { limit, cursor: from } = parsePageQuery(query);
   const after = from === undefined ? null : decodeCursor(from, cursor);
   return deps.run(context, async (uow) => {
+    // One clock for the filter and the view, so that they agree at the border.
+    const now = await deps.intake.now(uow);
     const rows = await deps.mine.listIssues(
       uow,
       actor.userId,
-      { status: filter.status ?? null, jobId: filter.jobId ?? null },
+      { status: filter.status ?? null, now, jobId: filter.jobId ?? null },
       after,
       limit + 1,
     );
     const page = buildPage(rows, limit, (row) => ({ ...row.position }));
     const files = await deps.mine.filesOfIssues(uow, page.data.map((row) => row.issueId));
-    const now = await deps.intake.now(uow);
     return {
       data: page.data.map((row) => issueView(row, files.get(row.issueId) ?? [], now)),
       pagination: page.pagination,

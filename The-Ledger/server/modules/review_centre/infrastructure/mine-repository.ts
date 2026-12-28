@@ -1,7 +1,6 @@
-import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { UnitOfWork } from "../../../platform";
-import type { IssueStatus, IssueType, ObservationType, Severity, SubmissionStatus, SubmissionType } from "../domain/codes";
-import { RESOLVED_ISSUE_OPEN_MS } from "../domain/issue";
+import type { ObservationType, SubmissionStatus, SubmissionType } from "../domain/codes";
 import type {
   EquipmentLine,
   ExpenseContent,
@@ -15,6 +14,7 @@ import type {
   StockLine,
   StoredFile,
 } from "../domain/repositories";
+import { readsAs, toStored } from "./issue-repository";
 import {
   expenseSubmissions,
   files,
@@ -196,54 +196,24 @@ export const mineRepository: MineRepository<UnitOfWork> = {
   },
 
   async listIssues(uow, actorId, filter, after, limit) {
-    // The stored `resolved` reads as `closed` once it is more than 7 days old (domain/issue.ts).
-    const stale = sql`i.resolved_at < statement_timestamp() - make_interval(secs => ${RESOLVED_ISSUE_OPEN_MS / 1000})`;
-    const ofStatus = (status: IssueStatus): SQL => {
-      if (status === "resolved") return sql`(i.status = 'resolved' AND NOT ${stale})`;
-      if (status === "closed") return sql`(i.status = 'closed' OR (i.status = 'resolved' AND ${stale}))`;
-      return sql`i.status = ${status}`;
-    };
-    const result = await uow.tx.execute(
-      sql`SELECT i.issue_id AS "issueId", i.job_id AS "jobId", i.site_id AS "siteId", i.reported_by AS "reportedBy",
-                 i.issue_type AS "issueType", i.severity, i.title, i.description, i.cost_request AS "costRequest",
-                 i.status, i.resolution_note AS "resolutionNote", i.close_reason AS "closeReason",
-                 ${epoch(sql`i.created_at`)} AS "createdAt", ${epoch(sql`i.captured_at`)} AS "capturedAt",
-                 ${epoch(sql`i.assignment_removed_at`)} AS "assignmentRemovedAt",
-                 ${epoch(sql`i.acknowledged_at`)} AS "acknowledgedAt", i.acknowledged_by AS "acknowledgedBy",
-                 ${epoch(sql`i.in_progress_at`)} AS "inProgressAt", i.in_progress_by AS "inProgressBy",
-                 ${epoch(sql`i.resolved_at`)} AS "resolvedAt", i.resolved_by AS "resolvedBy",
-                 ${epoch(sql`i.closed_at`)} AS "closedAt", i.closed_by AS "closedBy",
-                 i.offline_queued AS "offlineQueued", i.device_id AS "deviceId",
-                 ${micros(sql`i.created_at`)} AS "at"
-            FROM ${issueLogs} AS i
-           WHERE ${all([
-             sql`i.company_id = ${uow.context.companyId}`,
-             sql`i.reported_by = ${actorId}`,
-             filter.issueId === undefined ? null : sql`i.issue_id = ${filter.issueId}`,
-             filter.status === null ? null : ofStatus(filter.status),
-             filter.jobId === null ? null : sql`i.job_id = ${filter.jobId}`,
-             after === null ? null : sql`(i.created_at, i.issue_id) < (${after.at}::timestamptz, ${after.id}::uuid)`,
-           ])}
-           ORDER BY i.created_at DESC, i.issue_id DESC
-           LIMIT ${limit}`,
-    );
-    return (result.rows as unknown as Record<string, unknown>[]).map(({ at, ...r }): MyIssueRow => {
-      const row = r as unknown as Omit<MyIssueRow, "position">;
-      return {
-        ...row,
-        issueType: r.issueType as IssueType,
-        severity: r.severity as Severity,
-        status: r.status as IssueStatus,
-        createdAt: date(r.createdAt),
-        capturedAt: optionalDate(r.capturedAt),
-        assignmentRemovedAt: optionalDate(r.assignmentRemovedAt),
-        acknowledgedAt: optionalDate(r.acknowledgedAt),
-        inProgressAt: optionalDate(r.inProgressAt),
-        resolvedAt: optionalDate(r.resolvedAt),
-        closedAt: optionalDate(r.closedAt),
-        position: { at: at as string, id: r.issueId as string },
-      };
-    });
+    const rows = await uow.tx
+      .select({ issue: issueLogs, position: sql<string>`${micros(sql`${issueLogs.createdAt}`)}` })
+      .from(issueLogs)
+      .where(
+        and(
+          eq(issueLogs.companyId, uow.context.companyId),
+          eq(issueLogs.reportedBy, actorId),
+          filter.issueId === undefined ? undefined : eq(issueLogs.issueId, filter.issueId),
+          filter.status === null ? undefined : readsAs(filter.status, filter.now),
+          filter.jobId === null ? undefined : eq(issueLogs.jobId, filter.jobId),
+          after === null
+            ? undefined
+            : sql`(${issueLogs.createdAt}, ${issueLogs.issueId}) < (${after.at}::timestamptz, ${after.id}::uuid)`,
+        ),
+      )
+      .orderBy(desc(issueLogs.createdAt), desc(issueLogs.issueId))
+      .limit(limit);
+    return rows.map((row): MyIssueRow => ({ ...toStored(row.issue), position: { at: row.position, id: row.issue.issueId } }));
   },
 
   async filesOfIssues(uow, issueIds) {
