@@ -55,6 +55,9 @@ export {
   ValidationError,
 } from "./errors/app-error";
 
+// --- file storage (D-11) ----------------------------------------------------
+export type { FileContentType, FileStorage, SignedFileUrl, StoredFileInfo } from "./files/types";
+
 // --- pagination (PA-01) -----------------------------------------------------
 export { buildPage, decodeCursor, encodeCursor, MAX_LIMIT, parsePageQuery } from "./http/pagination";
 export type { CursorKey, Page, PageQuery } from "./http/pagination";

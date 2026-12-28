@@ -175,6 +175,10 @@ export function createTestPools(
   };
 }
 
+// File storage for a test: the local-disk adapter over a folder and clock of the test's own.
+export { createTestFileStorage } from "./file-storage";
+export type { FileContentType, FileStorage, PlatformFileStorage, SignedFileUrl, StoredFileInfo } from "../files/types";
+
 // What a test needs to stand in for the e-mail service (Phase 0 §4.11.3).
 export { EmailRefused, noProviderEmailTransport, type EmailTransport, type OutgoingEmail } from "../email/transport";
 

@@ -1,5 +1,7 @@
+import { existsSync } from "node:fs";
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import os from "node:os";
+import path from "node:path";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { stubTenantModule, TEST_SESSION_IDS, withoutStatusLookup } from "./stub-tenant-module";
@@ -7,6 +9,7 @@ import {
   buildRegistries,
   createApiApp,
   createLogger,
+  createTestFileStorage,
   importAuthKeys,
   loadApiConfig,
   signPlatformToken,
@@ -53,5 +56,17 @@ describe("the testing surface builds a full-mode app by itself", () => {
     expect((await request(app).get("/api/v1/nothing").set("Authorization", `Bearer ${token}`)).status).toBe(404);
     expect((await request(app).get("/api/v1/nothing")).status).toBe(401);
     expect((await request(app).get("/api/v1/nothing").set("Authorization", `Bearer ${portal}`)).status).toBe(401);
+  });
+});
+
+// The test file storage (Phase 4 spec §6.5): the local-disk adapter with the root and clock given.
+describe("the testing surface's file storage", () => {
+  it("signs with the clock it is given, and makes nothing on disk", async () => {
+    const root = path.join(os.tmpdir(), `ledger-surface-${randomUUID()}`);
+    const storage = createTestFileStorage({ root, clock: () => 0 });
+    const key = `${randomUUID()}/files/${randomUUID()}`;
+    expect((await storage.signDownload(key, "image/png")).expiresAt).toEqual(new Date(900_000));
+    expect(await storage.inspect(key)).toBeNull();
+    expect(existsSync(root)).toBe(false);
   });
 });
