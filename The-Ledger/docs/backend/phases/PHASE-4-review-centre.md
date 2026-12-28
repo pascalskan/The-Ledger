@@ -883,7 +883,7 @@ Any failure from 8 on rolls back all of it: no approved submission without its r
 - `flags`: one entry for each flag present, sorted by `code`: `{"code":…}`, and nothing else, except:
   - `overlap`: `{"code":…,"rows":[{"id":…,"status":…}]}`, the other timesheets, those outside the viewer's scope included; never the manager;
   - `same_day_expenses`: `{"code":…,"ids":[…]}`, the other expenses' ids only, so that approving one of several costs does not make the others stale;
-  - `same_cost_other_sender`: `{"code":…,"ids":[…]}`;
+  - `same_cost_other_sender`: `{"code":…,"rows":[{"id":…,"status":…}]}`: whether the same cost is already approved changes the decision;
   - `uncorrected_ceo_expense`: `{"code":…,"ids":[…]}`.
   - the five usage flags of a report: `{"code":…,"lines":[{"lineNo":…,"id":…}]}`, the lines it applies to and their item or asset ids, sorted by `lineNo`. The suggested location, names and units are not in the token.
 - UUIDs are lower-case with hyphens. `files`, `ids` and `rows` are sorted by id.
@@ -935,7 +935,7 @@ In every case the whole unit rolls back: no decision, audit entry, event or reco
 
 **Until Phase 5.** Start-up refuses a required port with no provider, so Phase 4's registration does not require it: `createReviewCentreModule` takes the port as optional, and **without it approval is refused** (step 6). There is no stand-in that succeeds. For tests, a factory option adds the token to `requiresPorts`, and a test-owned module `bind`s the fake, so the platform's wrapper (human and role checks, adoption) runs. A fake handed straight to the factory would prove nothing. Phase 5 makes the port required, and its gate shows the only provider in the real registry is Financial Normalization.
 
-Rejection takes the locks of steps 1 to 3, then checks as UC4-09 orders: scope; `rejected` answers; rules 3 and 4; `approved` or `withdrawn` is `409`; the job is open, or the row is a late cost. It writes `rejections`, sets `rejected` and the decision columns, audits and records the event. It creates no financial record and calls no port, so it works before Phase 5.
+Rejection takes the locks of steps 1 to 3 without the worker's advisory lock (§4.12), then checks as UC4-09 orders: scope; `rejected` answers; rules 3 and 4; `approved` or `withdrawn` is `409`; the job is open, or the row is a late cost. It writes `rejections`, sets `rejected` and the decision columns, audits and records the event. It creates no financial record and calls no port, so it works before Phase 5.
 
 **One person's time approved twice** (own; the PM's preference). D-23 makes this ordinary: a timesheet is rejected, the worker is archived, a PM enters the same hours as a new shift which is approved, and the reactivated worker corrects the original. The `overlap` flag alone would let both be paid.
 
@@ -1190,7 +1190,7 @@ The timesheet warnings exist because 50 shift records, Phase 3's daily limit, ne
 - Nothing of the item is stored. It stays on the phone, and the app sends it again later, oldest first. **Track F:** if every code named is `job_items_*`, hold only that job's items and send the others.
 - **One exception to "a failed check writes nothing":** the unit inserts one notice for **each** limit the request exceeds (`ON CONFLICT DO NOTHING`), writes **one** `submission_limit_reached` for the request, naming the codes newly inserted, or none if no row was, and commits, as a blocked closure does.
 
-**What a reviewer sees.** The queue's first page carries `limitNotices`: one entry for each account that has a warning now or a notice of the last 7 days, with the jobs concerned. **A PM sees only what is in their scope:** the jobs they manage; `enteredBy` lists only people who entered timesheets on those jobs; `limits[]` holds only the `job_items_*` codes of those jobs, never an account-wide code. An entry with neither a warning nor a code in the PM's scope is left out, not shown empty; a warning is in scope when one of the rows counted is on a managed job. No entry carries a count. The CEO sees all. The queue and history take `submitterId`, and the issue list `reporterId`, to see one account's items together, within the viewer's scope. No item is marked or decided by this.
+**What a reviewer sees.** The queue's first page carries `limitNotices`: one entry for each account that has a warning now or a notice of the last 7 days, with the jobs concerned. **A PM sees only what is in their scope:** the jobs they manage; `enteredBy` lists only people who entered timesheets on those jobs; `limits[]` holds only the `job_items_*` codes of those jobs, never an account-wide code. An entry with neither a warning nor a code in the PM's scope is left out, not shown empty; a warning is in scope when one of the account's rows its query counted in the last 7 days is on a managed job, whichever of the two windows was crossed. No entry carries a count. The CEO sees all. The queue and history take `submitterId`, and the issue list `reporterId`, to see one account's items together, within the viewer's scope. No item is marked or decided by this.
 
 **What a CEO can do at once.** Archive the account (Phase 2, UC2-13): its next command is refused by `lockAndConfirm`, and its sessions end. Or end its sessions (UC2-05). Its stored items stay in the queue and are decided one at a time, so the limits also bound that work.
 
@@ -1357,7 +1357,7 @@ One unit, no lock, no write. Q4-05 calls `listManagedJobIds` with no status filt
 | Q4-04 | My submissions; one of mine | Any of the three | Own, and rows with `work_of` = the actor and status `rejected` |
 | Q4-05 | Issues; one issue | `ceo`, `pm` | Company; managed jobs |
 | Q4-06 | My issues; one of mine | Any of the three | Own |
-| Q4-07 | Download URL of a file | Any of the three | §4.4: own (submitter route), or the reviewer's scope (management route). There, a possible decider of a pending, unopened submission gets `409 OPEN_REQUIRED`. On a re-entry the author of the work reaches only their own carried files (§4.16). A file not arrived: `404` |
+| Q4-07 | Download URL of a file | Any of the three | §4.4: own (submitter route), or the reviewer's scope (management route). There, a possible decider of a pending, unopened submission gets `409 OPEN_REQUIRED`. On a re-entry the author of the work, by the submitter route, reaches only their own carried files (§4.16). A file not arrived: `404` |
 | Q4-08 | Closure preview | `ceo` | Company |
 | Q4-09 | Advisory priorities | `ceo`, `pm` | As Q4-01 |
 | Q4-10 | Advisory analytics | `ceo`, `pm` | The pending count as Q4-01. A PM's own decisions: all their managed jobs, finished ones included |
