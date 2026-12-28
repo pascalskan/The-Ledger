@@ -1,6 +1,6 @@
 # THE LEDGER — CURRENT DEVELOPMENT STATE
 
-Last updated: December 27, 2026
+Last updated: December 28, 2026
 
 The one home for "where are we today?". Keep it under 60 lines: replace what is out of date, and move
 finished detail to the phase's handoff. Earlier states are in `history/DEVELOPMENT_HISTORY.md`.
@@ -12,11 +12,12 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 | 0 Infrastructure | Built, gated on the laptop and on Replit | `docs/handoffs/backend-phase-0-handoff-2026-12-12.md` |
 | 1 Tenant (companies) | Built, gated on the laptop and on Replit | `docs/handoffs/backend-phase-1-handoff-2026-12-25.md` |
 | 2 Identity (sign-in) | Built, gated on the laptop and on Replit. Nobody can sign in until an e-mail service is chosen | `docs/handoffs/backend-phase-2-handoff-2026-12-27.md` |
-| 3 Operational (clients, sites, jobs, shifts) | **In progress.** Plan approved December 27, 2026 with changes (D-25 to D-31), now in the specification. Parts 3.1 to 3.3 (clients, sites, workers, jobs, shifts, late hours) are merged; 3.4 (milestones, deliverables) is built and reviewed, and being tested | `docs/backend/phases/PHASE-3-operational.md` |
-| 4, 4a, 5 | Draft specifications, checked against the built Phase 2 on December 27, 2026. One review round on their changes for D-18 to D-21 is still owed before each is approved. Owner questions open in each §12. Nothing built | `docs/backend/phases/` |
+| 3 Operational (clients, sites, jobs, shifts) | Built, gated on the laptop and on Replit. Shifts are not for real use before Phase 4: hours ended now get no timesheet | `docs/handoffs/backend-phase-3-handoff-2026-12-28.md` |
+| 4 Review Centre | **In progress**, on the owner's word of December 28, 2026: only the parts no answer can change (file storage, the calls between modules, a timesheet from a finished shift). Everything else waits for the ten answers | `docs/backend/phases/PHASE-4-review-centre.md` §11, §12 |
+| 4a, 5 | Draft specifications. One review round on their changes for D-18 to D-21 is still owed before each is approved. Owner questions open in each §12. Nothing built | `docs/backend/phases/` |
 | 6 to 9, Track F | Not started | `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md` |
 
-- Tests at the end of Phase 2: unit 1473, database 1353, gate 1996; Playwright 979 in frontend-only mode (over several runs, see the handoff).
+- Tests at the end of Phase 3: unit 1802, database 1821, gate 3917. Playwright, from Phase 2 (nothing in the frontend changed since): 979 in frontend-only mode (over several runs, see the handoff).
 - Job-by-job record: `docs/backend/BACKEND_MERGE_LOG.md`; closed phases in `docs/backend/merge-log/`.
 
 ## Frontend — on `main`
@@ -27,8 +28,9 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 
 ## Waiting for the owner
 
-1. Agree the text of `docs/backend/OPERATOR_IDENTITY_CHECK.md`, and choose the e-mail service (nobody can sign in without one).
-2. When to do the zod 4 upgrade. Best before sign-in is exposed.
-3. How to close the audit-trigger gap (Phase 0 OQ-20). Needed before the first production data.
-4. The roles and permissions redesign. Until it is done, do not enforce the prototype's permission keys (decision D-02).
-5. The commercial documents domain (D-07), before any invoice-document, quote, variation, credit note or payment work.
+1. The ten questions of the Phase 4 plan (§12), and one of Phase 3: may a manager with only finished jobs at a site go on opening jobs there (Phase 3 handoff §8.1)?
+2. Agree the text of `docs/backend/OPERATOR_IDENTITY_CHECK.md`, and choose the e-mail service (nobody can sign in without one).
+3. When to do the zod 4 upgrade. Best before sign-in is exposed.
+4. How to close the audit-trigger gap (Phase 0 OQ-20). Needed before the first production data.
+5. The roles and permissions redesign. Until it is done, do not enforce the prototype's permission keys (decision D-02).
+6. The commercial documents domain (D-07), before any invoice-document, quote, variation, credit note or payment work.
