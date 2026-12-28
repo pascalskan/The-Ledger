@@ -161,10 +161,18 @@ export class UnitOfWorkIntegrityError extends Error {
 /** 503 SERVICE_BUSY with `Retry-After` (Phase 0 §4.11.3, Phase 2 §5.3 and UC2-06). */
 export class ServiceBusyError extends AppError {
   readonly retryAfterSeconds = 5;
-  constructor() {
+  constructor(options?: { cause?: unknown }) {
     super("SERVICE_BUSY", 503, "The service is busy. Please try again.");
+    if (options?.cause !== undefined) this.cause = options.cause;
   }
 }
+
+/**
+ * SERVICE_BUSY because every connection of a pool stayed in use until the wait for one ran out. No
+ * statement ran, so the request may be sent again. A class of its own for the log line, which names
+ * it: the operator has to see that the pool is too small.
+ */
+export class PoolBusyError extends ServiceBusyError {}
 
 /** The client has gone while it waited: the error handler neither logs nor answers it. */
 export class ClientGoneError extends Error {
