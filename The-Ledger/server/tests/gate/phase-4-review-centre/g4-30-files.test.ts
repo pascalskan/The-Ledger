@@ -3,8 +3,8 @@
  * docs/backend/phases/PHASE-4-review-centre.md 4.12, 4.13, 5.1 (UC4-14, 15), 6.5 and 9.4. Job M2b2.
  * One company; the store is the platform's local disk under a folder of the test's own.
  *
- * Assumed, the specification leaving it open: a confirm answers 200, a repeat too. The management download route
- * (CEO and the job's PM) comes with part 4.3.
+ * A confirm answers 200 with the file's `FileRef`, and a repeat the same. The management download route (CEO and the
+ * job's PM) comes with part 4.3.
  *
  * Red under: the submitter not checked (30); the upload URL signed for the final key, the copy skipped, or its size or
  * leading bytes not read (31); two copies kept (32); the size not bound into the URL (98); the account, the decision,
@@ -90,9 +90,13 @@ async function uploaded(f: Declared, content = bytes(f.contentType, f.byteSize),
   expect((await put(to.url, content).set(to.headers ?? {})).status).toBe(204);
   return to.url;
 }
-async function arrived(f: Declared, token = tokens.w1): Promise<void> {
+/** 6.3's `FileRef` of an arrived file. */
+const fileRef = (f: Declared, purpose: 'issue_photo' | 'receipt') => ({
+  fileId: f.fileId, purpose, position: 1, contentType: f.contentType, byteSize: f.byteSize, arrived: true,
+});
+async function arrived(f: Declared, purpose: 'issue_photo' | 'receipt', token = tokens.w1): Promise<void> {
   await uploaded(f, bytes(f.contentType, f.byteSize), token);
-  sent(await confirm(token, f.fileId), 200);
+  expect(sent(await confirm(token, f.fileId), 200)).toMatchObject(fileRef(f, purpose));
 }
 
 describe('G4-30, 124 who reaches a file, and how it comes down', () => {
@@ -117,7 +121,7 @@ describe('G4-30, 124 who reaches a file, and how it comes down', () => {
   it.each([['receipt', 'application/pdf'], ['photo', 'image/png']] as const)('G4-124: an arrived %s comes down as an attachment, typed, not sniffed, not cached', async (as, type) => {
     const f = declare(type, 2000);
     await declared(f, as);
-    await arrived(f);
+    await arrived(f, as === 'photo' ? 'issue_photo' : 'receipt');
     const link = sent(await download(tokens.w1, f.fileId), 200);
     expect(Date.parse(link.expiresAt) - Date.now()).toBeGreaterThan(13 * 60_000);
     expect(Date.parse(link.expiresAt) - Date.now()).toBeLessThan(16 * 60_000);
@@ -158,13 +162,14 @@ describe('G4-31, 98 what a confirm accepts', () => {
     const f = declare();
     await declared(f);
     const url = await uploaded(f);
-    sent(await confirm(tokens.w1, f.fileId), 200);
+    const answered = sent(await confirm(tokens.w1, f.fileId), 200);
+    expect(answered).toMatchObject(fileRef(f, 'issue_photo'));
     const stored = await row(f.fileId);
     expect(stored.uploaded).toBe(true);
     expect(stored.storage_key).toMatch(new RegExp(`^${s.companyId}/files/[0-9a-f-]{36}$`));
     expect(hasIncoming(f.fileId)).toBe(false);
     expect((await put(url, bytes('image/jpeg', f.byteSize, 9))).status).toBe(204);
-    await still(h, s.companyId, async () => sent(await confirm(tokens.w1, f.fileId), 200));
+    await still(h, s.companyId, async () => expect(sent(await confirm(tokens.w1, f.fileId), 200)).toEqual(answered));
     expect(await row(f.fileId)).toEqual(stored);
     const got = await fetched(sent(await download(tokens.w1, f.fileId), 200).url);
     expect((got.body as Buffer).equals(bytes('image/jpeg', f.byteSize))).toBe(true);
@@ -289,7 +294,7 @@ describe('G4-33, 34, 128 the state is read again', () => {
     await refusedBoth(early, 'JOB_NOT_OPEN');
     const late = declare();
     await declared(late, 'receipt', jobId);
-    await arrived(late);
+    await arrived(late, 'receipt');
     expect((await row(late.fileId)).uploaded).toBe(true);
   });
 });

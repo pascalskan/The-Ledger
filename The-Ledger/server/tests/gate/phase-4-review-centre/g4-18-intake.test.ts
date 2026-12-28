@@ -332,6 +332,8 @@ describe('G4-28, 29 links and file declarations', () => {
   });
 });
 
+// G4-33's system, subscriber, script and causation contexts have no row anywhere: no command is exported, and HTTP makes
+// only a live user's context. Only the deactivation and the role change can be seen from outside.
 describe('G4-33 the account under the lock', () => {
   it.each([
     ['deactivated', `UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1`],
