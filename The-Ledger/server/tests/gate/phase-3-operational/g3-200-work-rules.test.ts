@@ -90,9 +90,9 @@ const BAD: Case[] = [
   ['jobs', 'closure notes of 4001 characters', (a) => ({ ...closed(a), closure_notes: long(4001) }), 'jobs_closure_notes_check'],
   ['jobs', 'cancelled with no time or person', () => ({ status: 'cancelled' }), 'jobs_cancelled_check'],
   ['jobs', 'a cancelling time and person on a draft', (a) => ({ cancelled_at: now(), cancelled_by: a.ceo.userId }), 'jobs_cancelled_check'],
-  ['job_assignments', 'a removal time with no person', () => ({ removed_at: now() }), 'job_assignments_removed_check'],
+  ['job_assignments', 'a removal time with no person', () => { const at = now(); return { removed_at: at, items_until: at }; }, 'job_assignments_removed_check'],
   ['job_assignments', 'a remover with no time', (a) => ({ removed_by: a.ceo.userId }), 'job_assignments_removed_check'],
-  ['job_assignments', 'a removal before the assignment', (a) => ({ removed_at: new Date(Date.now() - 86_400_000), removed_by: a.ceo.userId }), 'job_assignments_removed_check'],
+  ['job_assignments', 'a removal before the assignment', (a) => { const at = new Date(Date.now() - 86_400_000); return { removed_at: at, items_until: at, removed_by: a.ceo.userId }; }, 'job_assignments_removed_check'],
   ['job_worker_rates', 'a rate of 0', () => ({ rate: '0.00' }), 'job_worker_rates_rate_check'],
   ['job_worker_rates', 'a negative rate', () => ({ rate: '-1.00' }), 'job_worker_rates_rate_check'],
   ['job_worker_rates', 'another currency', () => ({ rate_currency: 'EUR' }), 'job_worker_rates_rate_currency_check'],
@@ -119,7 +119,7 @@ const ACCEPTED: Array<[table: Table, what: string, change: (a: WorkSeed) => Valu
   ['jobs', 'a job pending closure with its completion time', completed],
   ['jobs', 'a closed job with notes on two lines', (a) => ({ ...closed(a), closure_notes: 'a\nb' })],
   ['jobs', 'a job cancelled with no reason', cancelled],
-  ['job_assignments', 'a removed assignment', (a) => ({ removed_at: new Date(Date.now() + 60_000), removed_by: a.ceo.userId })],
+  ['job_assignments', 'a removed assignment', (a) => { const at = new Date(Date.now() + 60_000); return { removed_at: at, items_until: at, removed_by: a.ceo.userId }; }],
   ['job_worker_rates', 'a removed special rate', () => ({ rate: null })],
   ['job_worker_rates', 'a rate of one penny', () => ({ rate: '0.01' })],
   ['rate_requests', 'a special request with a note of 1000 characters on two lines', () => ({ kind: 'special', note: `${long(998)}\nb` })],
@@ -174,7 +174,7 @@ const CROSS_UPDATE: Array<[string, (a: WorkSeed) => string, (a: WorkSeed) => str
   ],
   [
     'job_assignments_removed_by_fkey',
-    (a) => `UPDATE operational.job_assignments SET removed_at = clock_timestamp(), removed_by = $1 WHERE assignment_id = '${a.assignmentId}'`,
+    (a) => `UPDATE operational.job_assignments SET removed_at = now(), items_until = now(), removed_by = $1 WHERE assignment_id = '${a.assignmentId}'`,
     (a) => a.ceo.userId, (b) => b.ceo.userId,
   ],
   [
@@ -380,7 +380,7 @@ describe('G3-103 removed_at and removed_by of an assignment are final', () => {
     const job = await seedJob(h, a.companyId, { siteId: a.siteId, clientId: a.clientId, createdBy: a.ceo.userId, assignedPmId: a.pm1.userId });
     const id = await seedAssignment(h, a.companyId, job, a.worker1.userId, a.ceo.userId);
     const where = `assignment_id = '${id}'`;
-    const set = `UPDATE operational.job_assignments SET removed_at = clock_timestamp(), removed_by = '${a.ceo.userId}' WHERE ${where}`;
+    const set = `UPDATE operational.job_assignments SET removed_at = now(), items_until = now(), removed_by = '${a.ceo.userId}' WHERE ${where}`;
     expect(await asRole(h, 'ledger_app', set)).toEqual({ ok: true });
     await removeAssignment(h, a.companyId, id, a.ceo.userId);
     for (const change of [

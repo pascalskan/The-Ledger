@@ -93,7 +93,8 @@ export async function seedAssignment(
 
 export async function removeAssignment(h: Harness, companyId: string, assignmentId: string, by: string): Promise<void> {
   await h.ownerQuery(
-    `UPDATE operational.job_assignments SET removed_at = clock_timestamp(), removed_by = $3, updated_at = now() WHERE company_id = $1 AND assignment_id = $2`,
+    `UPDATE operational.job_assignments SET removed_at = t.at, items_until = t.at + interval '72 hours', removed_by = $3, updated_at = now()
+       FROM (SELECT clock_timestamp() AS at) AS t WHERE company_id = $1 AND assignment_id = $2`,
     [companyId, assignmentId, by],
   );
 }

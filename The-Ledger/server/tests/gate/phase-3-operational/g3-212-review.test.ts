@@ -256,7 +256,7 @@ describe('G3-66 the exact entries and events of a command', () => {
     const post = async (path: string) => data(await call(g, 'post', `/jobs/${jobId}${path}`, w.tokens.pm1, {}));
     const gone = { assignmentId: assignments[1], workerId: w.worker2.userId };
     expect(await added(w, jobId, () => post(`/assignments/${assignments[1]}/remove`))).toEqual({
-      entries: [entry(w, jobId, 'job_worker_removed', 'pm', null, gone)],
+      entries: [entry(w, jobId, 'job_worker_removed', 'pm', null, { ...gone, itemsUntil: expect.any(String) })],
       events: [['WorkerRemovedFromJob', w.pm1.userId, jobId, { jobId, ...gone }]],
     });
     let completedAt = '';

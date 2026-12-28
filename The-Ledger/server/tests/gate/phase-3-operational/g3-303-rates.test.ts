@@ -119,7 +119,7 @@ describe('G3-87 removed, re-assigned and the special rate changed between', () =
     const assign = async (from: number, to?: number) => {
       const id = await seedAssignment(h, w.companyId, made.jobId, w.worker1.userId, w.ceo.userId, { assignedAt: await msIso(h, from) });
       if (to !== undefined) {
-        await h.ownerQuery(`UPDATE operational.job_assignments SET removed_at = $2, removed_by = $3 WHERE assignment_id = $1`, [id, await msIso(h, to), w.ceo.userId]);
+        await h.ownerQuery(`UPDATE operational.job_assignments SET removed_at = $2, items_until = $2, removed_by = $3 WHERE assignment_id = $1`, [id, await msIso(h, to), w.ceo.userId]);
       }
       return id;
     };
