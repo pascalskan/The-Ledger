@@ -281,7 +281,7 @@ describe('G3-73 a shift end against a PM close', () => {
 });
 
 describe('G3-81 a stress run', () => {
-  it('G3-81: a mix of starts, ends, closes, hand entries, removals and a cancellation never deadlocks', async () => {
+  it('G3-81: a mix of starts, records, ends, closes, hand entries, a cancellation and pending closure never deadlocks', async () => {
     await seededRuns('G3-81', 3, async (prng) => {
       const { h, g, w, jobId } = await scene();
       const crew = [{ userId: w.worker1.userId, token: w.tokens.worker1 }];

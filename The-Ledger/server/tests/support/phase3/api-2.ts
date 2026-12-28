@@ -97,6 +97,8 @@ export interface Closer {
   asked: { jobId: string | undefined; caught: unknown };
   /** A unit of this module for a system actor (9.1): for port refusals and public functions. */
   system<T>(companyId: string, work: (uow: UnitOfWork) => Promise<T>): Promise<T>;
+  /** A latch test holds the route's unit after `lockForClosure`, and after the port's write, before its commit. */
+  pause: ((at: 'locked' | 'closed') => Promise<void>) | undefined;
 }
 
 export const GATE_AUDIT = 'gate_review_ran';
@@ -113,6 +115,7 @@ export async function closer(): Promise<Closer> {
   const made: Closer = {
     deps: undefined,
     port: undefined,
+    pause: undefined,
     asked: { jobId: undefined, caught: undefined },
     system: (companyId, work) => made.deps!.runInTransaction(createSystemContext(companyId, 'script'), work),
     module: {
@@ -148,8 +151,10 @@ export async function closer(): Promise<Closer> {
             const data = await deps.runInTransaction(deps.contextOf(req), async (uow) => {
               await authority.lockAndConfirm(uow, ['ceo', 'pm']);
               const job = body.without === 'lock' ? undefined : await port.lockForClosure(uow, jobId);
+              if (job !== undefined) await made.pause?.('locked');
               if (body.blocked) await port.recordBlocked(uow, jobId, body.blocked);
               else await port.close(uow, jobId, body.notes ?? null, body.losses ?? []);
+              await made.pause?.('closed');
               return job ?? null;
             });
             res.json({ data });
