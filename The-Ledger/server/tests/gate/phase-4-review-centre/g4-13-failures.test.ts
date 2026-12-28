@@ -17,7 +17,8 @@ import { close, hand, mark, stored, worker } from '../../support/phase3/shifts.t
 const RATE = '7391.17';
 /** 5400 seconds at that rate: 11086.755, rounded up. */
 const GROSS = '11086.76';
-const MARKERS = [RATE, GROSS];
+// The shorter value also catches the unrounded 11086.755 and a float's 11086.7549...
+const MARKERS = [RATE, '11086.7'];
 
 let h: Harness;
 let g: Gate;
@@ -127,6 +128,15 @@ describe('G4-13 a failed insert does not end the shift', () => {
   it.each(CASES)('G4-13: review.%s refusing the row during a %s leaves the shift in progress, and the retry stores it once', async (table, path) => {
     await failsThenStores(await PATHS[path]!(), `review.${table}`, mine());
   });
+});
+
+describe('G4-13 a failure after the port returned', () => {
+  it.each(['shift end', 'PM close', 'completed record', 'hand entry'])(
+    'G4-13: the audit entry written after the timesheet fails during a %s: everything rolls back',
+    async (path) => {
+      await failsThenStores(await PATHS[path]!(), 'audit.audit_entries', `${mine()} OR entry_type <> 'shift_ended_timesheet_created'`);
+    },
+  );
 });
 
 describe('G4-119 no rate or value leaves a failed shift end', () => {

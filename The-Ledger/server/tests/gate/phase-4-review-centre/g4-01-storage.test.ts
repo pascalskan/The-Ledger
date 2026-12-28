@@ -4,18 +4,35 @@
  * The app is the harness's own (probe modules) with the test adapter of `platform/testing` over a folder and a clock of
  * the file's own. Requests are raw `http.request`: an HTTP client library would resolve `..` before it is sent.
  */
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { testFileStorage, type FileStorage } from '../../support/phase4/seams.ts';
 import { apiEnv } from '../../support/test-env.ts';
 
 const MAX = 10_485_760;
+
+/** While set, the 32 random bytes an adapter makes its HMAC key of are these, so that the test can sign as it does. */
+const KNOWN_KEY = vi.hoisted(() => ({ on: false, byte: 7 }));
+vi.mock('node:crypto', async (original) => {
+  const actual = await original<typeof import('node:crypto')>();
+  const random = ((size: number, ...rest: []) =>
+    KNOWN_KEY.on && size === 32 ? Buffer.alloc(32, KNOWN_KEY.byte) : actual.randomBytes(size, ...rest)) as typeof actual.randomBytes;
+  return { ...actual, default: { ...actual, randomBytes: random }, randomBytes: random };
+});
+
+/** A URL as 6.5 writes it, signed with the known key: for a key the adapter itself would refuse to sign. */
+function ownUrl(method: 'PUT' | 'GET', key: string, size?: number): string {
+  const e = String(Math.floor(clock() / 1000) + 900);
+  const s = size === undefined ? '' : String(size);
+  const sig = createHmac('sha256', Buffer.alloc(32, KNOWN_KEY.byte)).update(['v1', method, key, e, 'image/png', s].join('\n')).digest('hex');
+  return `/files-local/${key}?e=${e}&t=image%2Fpng${s === '' ? '' : `&s=${s}`}&sig=${sig}`;
+}
 let h: Harness;
 let box: string;
 let root: string;
@@ -102,7 +119,9 @@ beforeAll(async () => {
   root = join(box, 'root');
   mkdirSync(root);
   writeFileSync(join(box, 'sentinel.txt'), 'SENTINEL-OUTSIDE-THE-ROOT');
+  KNOWN_KEY.on = true;
   storage = testFileStorage(root, clock);
+  KNOWN_KEY.on = false;
   server = await listen((await h.buildApp({ fileStorage: storage })).app);
 });
 afterAll(async () => {
@@ -200,6 +219,51 @@ describe('G4-01 a signed URL', () => {
         const got = await raw(method, `${path}${query}`, method === 'PUT' ? Buffer.from('gate') : undefined);
         expect([path, method, got.status >= 400, got.body.includes('SENTINEL-OUTSIDE')]).toEqual([path, method, true, false]);
       }
+    }
+    expect(files(box)).toEqual(before);
+  });
+});
+
+describe('G4-01 an upload URL', () => {
+  const refusedPut = async (url: string, label: string) => {
+    const got = await raw('PUT', url, Buffer.from('gate evil'));
+    expect([label, got.status, JSON.parse(got.body.toString()).error.code]).toEqual([label, 403, 'FORBIDDEN']);
+  };
+
+  it('G4-01: a signUpload URL used at 16 minutes is refused, and nothing is written', async () => {
+    const key = incoming();
+    const signed = await storage.signUpload(key, 'image/png', 9);
+    const before = files(box);
+    try {
+      offset = 16 * 60_000;
+      await refusedPut(signed.url, 'late upload');
+    } finally {
+      offset = 0;
+    }
+    expect([await storage.inspect(key), files(box)]).toEqual([null, before]);
+  });
+
+  it('G4-01: an upload URL with another key is refused, and neither object is written', async () => {
+    const [key, other] = [incoming(), incoming()];
+    const signed = await storage.signUpload(key, 'image/png', 9);
+    await refusedPut(signed.url.replace(key, other), 'changed key');
+    expect([await storage.inspect(key), await storage.inspect(other)]).toEqual([null, null]);
+  });
+
+  it('G4-01: a key with "..", correctly signed, is still refused by the route: nothing is read or written outside', async () => {
+    // The control: this signature is the adapter's own, for a good key.
+    const made = await stored(Buffer.from('gate own'));
+    expect((await raw('GET', ownUrl('GET', made.key))).status).toBe(200);
+    const bad = [
+      `${company}/incoming/../../../sentinel.txt`, `${company}/incoming/%2e%2e/%2e%2e/%2e%2e/sentinel.txt`, '../sentinel.txt',
+      `${company}/files/../../../sentinel.txt`,
+    ];
+    const before = files(box);
+    for (const key of bad) {
+      const read = await raw('GET', ownUrl('GET', key));
+      expect([key, read.status >= 400, read.body.includes('SENTINEL-OUTSIDE')]).toEqual([key, true, false]);
+      const written = await raw('PUT', ownUrl('PUT', key, 9), Buffer.from('gate evil'));
+      expect([key, written.status >= 400]).toEqual([key, true]);
     }
     expect(files(box)).toEqual(before);
   });

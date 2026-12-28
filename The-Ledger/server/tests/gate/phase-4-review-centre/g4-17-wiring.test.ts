@@ -16,7 +16,7 @@ import { operationalPorts } from '../../support/phase4/seams.ts';
 import { endedShift, reviewState, submissionsOf } from '../../support/phase4/seeds.ts';
 import { operationalState } from '../../support/phase3/part-1.ts';
 import { moveJob, seedAssignment, seedJob } from '../../support/phase3/part-2.ts';
-import { decide, refused33, seedHeld, stored, worker } from '../../support/phase3/shifts.ts';
+import { decide, refused33, seedHeld, seedShift, stored, worker } from '../../support/phase3/shifts.ts';
 
 let h: Harness;
 let s: Scene;
@@ -118,6 +118,26 @@ describe('G4-17 start-up requires the Review Centre', () => {
 });
 
 describe('G4-120 late hours with no effects provider', () => {
+  it('G4-120: the port itself, called with lateAcceptance by a CEO on a closed job, answers 503 and writes nothing', async () => {
+    const c = await caller();
+    await reviewApp(h, { extraModules: [c.module] });
+    const { deps, shiftEnded } = c.taken();
+    const jobId = await seedJob(h, s.companyId, { clientId: s.clientId, siteId: s.siteId, createdBy: s.ceo.userId, assignedPmId: s.pm1.userId, status: 'draft' });
+    const assignmentId = await seedAssignment(h, s.companyId, jobId, s.worker1.userId, s.ceo.userId, { assignedAt: at(s, -86400) });
+    for (const status of ['scheduled', 'active'] as const) await moveJob(h, s.companyId, jobId, status, s.ceo.userId);
+    // The shift row is written first, as Operational does it (4.8).
+    const made = { companyId: s.companyId, jobId, workerId: s.worker1.userId, assignmentId, startedAt: at(s, 700_000), endedAt: at(s, 703_600) };
+    const shift = { ...made, shiftId: await seedShift(h, made) };
+    for (const status of ['pending_closure', 'closed'] as const) await moveJob(h, s.companyId, jobId, status, s.ceo.userId);
+    const input = { ...inputOf(shift), lateAcceptance: { heldShiftId: shift.shiftId, acceptedBy: s.ceo.userId, acceptedAt: new Date(), confirmedOverlaps: [] } };
+    const person = h.userContext({ role: 'ceo', companyId: s.companyId, userId: s.ceo.userId });
+    const before = await reviewState(h, s.companyId);
+    await expect(deps.runInTransaction(person, (uow) => shiftEnded.onShiftEnded(uow, input))).rejects.toMatchObject({
+      code: 'APPROVAL_UNAVAILABLE', status: 503,
+    });
+    expect(await reviewState(h, s.companyId)).toEqual(before);
+  });
+
   it('G4-120: accepting answers 503 APPROVAL_UNAVAILABLE, the record stays held, and nothing is written', async () => {
     const g: Gate = await reviewGate(h);
     const [ceo, sender] = await signIn(g, [s.ceo, s.worker1]);

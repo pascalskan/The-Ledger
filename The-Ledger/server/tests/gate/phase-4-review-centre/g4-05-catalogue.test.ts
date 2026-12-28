@@ -144,6 +144,9 @@ describe('G4-09 constraints, indexes and triggers by name', () => {
         ),
     );
     expect(missing.map((m) => m.name ?? `${m.columns} ${m.where ?? ''}`)).toEqual([]);
+    // A further unique index would refuse rows that the specification accepts.
+    const unique = [...Object.keys(SCHEMA[table]!.uniques), ...SCHEMA[table]!.indexes.filter((i) => i.unique).map((i) => i.name!)];
+    expect(sorted(found.filter((r) => r.unique).map((r) => r.name))).toEqual(sorted(unique));
   });
 
   it.each(TABLE_NAMES)('G4-09: review.%s has its triggers, enabled, with safe functions', async (table) => {

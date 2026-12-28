@@ -246,6 +246,24 @@ describe('G4-08 content is written once', () => {
     );
   });
 
+  it('G4-08: a withdrawn row is final: neither back to pending nor approved', async () => {
+    const withdraw = onHeader(pending.id, `status = 'withdrawn', withdrawn_at = now()`);
+    byTrigger(
+      await appTrial(async (c) => {
+        await withdraw(c);
+        await onHeader(pending.id, `status = 'pending_review', withdrawn_at = NULL`)(c);
+      }),
+      'back to pending',
+    );
+    byTrigger(
+      await appTrial(async (c) => {
+        await onHeader(pending.id, `status = 'withdrawn', withdrawn_at = now()`)(c);
+        await onHeader(pending.id, `status = 'approved', withdrawn_at = NULL, opened_at = now(), opened_by = $2, decided_at = now(), decided_by = $2`, [a.ceo.userId])(c);
+      }),
+      'approved',
+    );
+  });
+
   it('G4-08: the database sets decided_xact to the deciding transaction', async () => {
     const outcome = await appTrial(async (client) => {
       await decide(client, pending.id, 'approved', a.ceo.userId);
@@ -452,6 +470,7 @@ describe('G4-09 review.timesheet_pricing and review.rejections', () => {
     ['rate', 'a rate of nought', () => ({ rate: '0.00', gross_value: '0.00' })],
     ['rate', 'a negative rate', () => ({ rate: '-1.00', gross_value: '-1.00' })],
     ['rate', 'NaN', () => ({ rate: 'NaN', gross_value: 'NaN' })],
+    ['currency', 'euros (D-31)', () => ({ rate_currency: 'EUR' })],
     ['source', 'an unknown source', () => ({ rate_source: 'manual' })],
     ['billable', 'nought', () => ({ billable_seconds: 0, gross_value: '0.00', billable_adjustment_reason: 'Gate reason' })],
     ['billable', 'more than worked', () => ({ billable_seconds: 3601, gross_value: '18.01' })],
@@ -580,10 +599,15 @@ describe('G4-80 decided content cannot grow or change back', () => {
       await insertRow(client, 'submissions', h1);
       if (withSheet) await insertRow(client, 'timesheet_submissions', timesheetOf(free[0]!, id));
       await decide(client, id, 'approved', a.ceo.userId);
+      reached = 'the child';
       await then(client, id);
     };
+    let reached = 'setting up';
     byTrigger(await appTrial(decided((c, id) => insertRow(c, 'timesheet_submissions', timesheetOf(free[0]!, id)), false)), 'timesheet');
+    expect(reached).toBe('the child');
+    reached = 'setting up';
     byTrigger(await appTrial(decided((c, id) => insertRow(c, 'timesheet_pricing', pricingOf(a.companyId, id, a.ceo.userId)), true)), 'price');
+    expect(reached).toBe('the child');
   });
 
   const CHILDREN: Array<[string, () => Values]> = [
