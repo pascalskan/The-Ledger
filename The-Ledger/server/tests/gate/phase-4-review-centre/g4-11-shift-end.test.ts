@@ -108,8 +108,8 @@ async function timesheetOfShift(shiftId: string, workerId: string, trail: Awaite
   );
   expect([label, reference.rows.map((r) => r.v)]).toEqual([label, [shift.job_id, shift.job_id]]);
   const events = (await trail.events()).filter((e) => e.event_type === 'TimesheetSubmitted');
-  expect([label, events.map((e) => [e.source_module, e.source_object_id, e.job_id, e.payload])]).toEqual([
-    label, [['review_centre', id, shift.job_id, { submissionId: id, jobId: shift.job_id, submitterId: workerId, requiresCeo: false }]],
+  expect([label, events.map((e) => [e.source_module, e.source_object_type, e.source_object_id, e.job_id, e.payload])]).toEqual([
+    label, [['review_centre', 'Timesheet', id, shift.job_id, { submissionId: id, jobId: shift.job_id, submitterId: workerId, requiresCeo: false }]],
   ]);
 }
 
@@ -278,8 +278,13 @@ describe('G4-15 an override rate', () => {
 
 describe('G4-16 flags are stored, never refusals', () => {
   const flags = async (shiftId: string) => {
-    const { timesheet } = await one(shiftId);
-    return [timesheet.starts_before_assignment, timesheet.ends_after_removal, timesheet.ends_after_completion];
+    const { timesheet, header } = await one(shiftId);
+    const stored = [timesheet.starts_before_assignment, timesheet.ends_after_removal, timesheet.ends_after_completion];
+    // The audit entry says the same of each flag.
+    const entry = (await auditEntries(h, s.companyId)).find((e) => e.entry_type === 'timesheet_pending_review' && e.source_object_id === header.submission_id);
+    const said = entry?.new_value as Record<string, unknown> | undefined;
+    expect([said?.startsBeforeAssignment, said?.endsAfterRemoval, said?.endsAfterCompletion]).toEqual(stored);
+    return stored;
   };
   const newJob = async (assignedAt?: string) => {
     const jobId = await seedJob(h, s.companyId, { clientId: s.clientId, siteId: s.siteId, createdBy: s.ceo.userId, assignedPmId: s.pm1.userId, status: 'draft' });
