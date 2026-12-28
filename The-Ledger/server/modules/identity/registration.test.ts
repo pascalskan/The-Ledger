@@ -36,7 +36,8 @@ describe("identity.ceoReentry's option (Phase 5 §4.15)", () => {
   it("is off unless asked for, and the port is for a CEO alone", () => {
     expect(provided()).toEqual(["platform.userAuthority"]);
     expect(provided({ provideCeoReentry: true })).toEqual(["platform.userAuthority", "identity.ceoReentry"]);
-    // With `uses` the platform would hand the binding a new `deps`, and so a second set of dependencies.
+    // With `uses` the platform hands the binding a `deps` of its own: the lookup of the router's
+    // dependencies misses, and building new ones calls `ports.find` on closed ports, which throws.
     expect(createIdentityModule({ provideCeoReentry: true }).providesPorts!.map((port) => port.uses)).toEqual([undefined, undefined]);
     expect(ceoReentryPort).toMatchObject({ humanOnly: true, roles: ["ceo"] });
   });

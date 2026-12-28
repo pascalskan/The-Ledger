@@ -1,3 +1,4 @@
+import type { ExecutionContext } from "../../../platform";
 import type { IdentityDependencies } from "../application/context";
 import { activeCeo, ceoOf } from "../application/ceo";
 import { confirmProof, proveAgain, type Proof } from "../application/password-again";
@@ -14,11 +15,13 @@ const NO_HEADERS = { setHeader: () => undefined } as unknown as Parameters<typeo
 
 /**
  * `dependencies` is called by each method and never while the binding is created (§4.15, "at call
- * time"): it answers what the build of Identity's router made, so both use one password queue.
+ * time"): it answers what the build of Identity's router made. So the binding must declare no
+ * `uses`: the platform would give it a `deps` of its own, for which that lookup misses, and
+ * building new dependencies then calls `ports.find` on closed ports, which throws.
  */
 export function createCeoReentry(dependencies: () => IdentityDependencies): CeoReentry {
   /** What each proof handed out stands for. The hash never leaves this module. */
-  const proofs = new WeakMap<ReentryProof, { readonly userId: string; readonly proof: Proof }>();
+  const proofs = new WeakMap<ReentryProof, { readonly context: ExecutionContext; readonly proof: Proof }>();
 
   return {
     async prepare(uow) {
@@ -37,7 +40,7 @@ export function createCeoReentry(dependencies: () => IdentityDependencies): CeoR
               recovery: false,
             });
             const handle: ReentryProof = Object.freeze({});
-            proofs.set(handle, { userId, proof });
+            proofs.set(handle, { context, proof });
             return handle;
           } catch (error) {
             // `withTurn` has refused a request without its response before any refusal sets a header.
@@ -51,9 +54,10 @@ export function createCeoReentry(dependencies: () => IdentityDependencies): CeoR
       const deps = dependencies();
       const { userId } = ceoOf(uow.context);
       const held = proofs.get(handle);
-      // A fault of the calling module, not an answer for its user.
-      if (held === undefined || held.userId !== userId) {
-        throw new Error("identity.ceoReentry: this is not a proof made for the acting user");
+      // A fault of the calling module, not an answer for its user. A request has one context and
+      // its user one identity, so a proof kept for a later request, or another user's, is refused.
+      if (held === undefined || held.context !== uow.context) {
+        throw new Error("identity.ceoReentry: this is not a proof made in this request");
       }
       const facts = activeCeo(await deps.users.readSignInFacts(uow, userId));
       try {

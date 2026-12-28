@@ -64,7 +64,7 @@ export const archivedEquipmentPort = definePort<ArchivedEquipmentPort>("identity
 
 /**
  * Always `{}`: the password hash and the enrolment stay inside Identity, and only the object
- * Identity made is accepted, from the CEO it was made for.
+ * Identity made is accepted, in the request that made it.
  */
 export type ReentryProof = object;
 
@@ -81,8 +81,9 @@ export interface CeoReentry {
   /** In a short unit, closed before `compare`. */
   prepare(uow: UnitOfWork): Promise<PreparedReentry>;
   /**
-   * §4.12 step 5, in the use case's unit, before anything is written. It takes no lock: the caller
-   * already holds the lock that confirms the actor's authority there.
+   * §4.12 step 5, in the use case's unit, before anything is written. That unit runs under the
+   * same context object as `prepare`'s. It takes no lock: the caller already holds the lock that
+   * confirms the actor's authority there.
    */
   confirm(uow: UnitOfWork, proof: ReentryProof): Promise<void>;
 }

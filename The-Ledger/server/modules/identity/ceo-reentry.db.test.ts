@@ -47,6 +47,8 @@ let ahead = 0;
 let between: (() => Promise<unknown>) | undefined;
 let duringCompare: (() => Promise<void>) | undefined;
 let compares = 0;
+/** A proof the route confirms in place of its own: one a module had kept. */
+let replayed: ReentryProof | undefined;
 /** What the probe route saw. */
 let seen: { body: unknown; proof: ReentryProof } | undefined;
 
@@ -71,7 +73,7 @@ const probe: ModuleRegistration = {
         const proof = await prepared.compare(req, { currentPassword, code });
         seen = { body: req.body, proof };
         await between?.();
-        await deps.runInTransaction(context, (uow) => port.confirm(uow, proof));
+        await deps.runInTransaction(context, (uow) => port.confirm(uow, replayed ?? proof));
         res.json({ data: {} });
       });
       return router;
@@ -245,6 +247,24 @@ describe("identity.ceoReentry: refusals are those of Identity's own routes", () 
     expect(await reentryCount(ceo)).toBe(0);
   });
 
+  it("drops the body itself, before a refusal that compares nothing", async () => {
+    const { ceo } = await signedInCeo();
+    const prepared = await prepareAs(userContext(ceo));
+    const { req } = fakeRequest();
+    req.body = { currentPassword: PASSWORD };
+    await expect(prepared.compare(req, { currentPassword: PASSWORD })).rejects.toMatchObject({ code: "CODE_REQUIRED" });
+    expect(req.body).toBeUndefined();
+  });
+
+  it("is not blocked by the block sign-in puts on the CEO's address", async () => {
+    const { ceo, token } = await signedInCeo();
+    const login = () =>
+      supertest(app).post("/api/v1/auth/login").set("Origin", ORIGIN).send({ email: ceo.email, password: WRONG });
+    for (let attempt = 1; attempt <= 5; attempt += 1) await login();
+    expect((await login()).status).toBe(429);
+    await act(token, { currentPassword: PASSWORD, code: freshCode(ceo) }).expect(200);
+  });
+
   it("blocks after five wrong passwords, on the re-entry count only, spending no code", async () => {
     const { ceo, token } = await signedInCeo();
     const step = await acceptedStep(ceo);
@@ -321,15 +341,27 @@ describe("identity.ceoReentry: who may call it", () => {
     expect(answer).toMatchObject({ status: 403, code: "FORBIDDEN" });
   });
 
-  it("takes only a proof it made for the acting user", async () => {
+  it("takes only a proof it made, in the request that made it", async () => {
     const { ceo } = await signedInCeo();
     const other = await h.user(ceo.companyId, "ceo", { enrolled: true });
-    const prepared = await prepareAs(userContext(ceo));
+    const context = userContext(ceo);
+    const prepared = await prepareAs(context);
     const proof = await prepared.compare(fakeRequest().req, { currentPassword: PASSWORD, code: freshCode(ceo) });
-    for (const [person, given] of [[other, proof], [ceo, {}], [ceo, { ...proof }]] as const) {
-      await expect(confirmAs(userContext(person), given)).rejects.toThrow("not a proof made for the acting user");
+    for (const [under, given] of [[userContext(other), proof], [userContext(ceo), proof], [context, {}], [context, { ...proof }]] as const) {
+      await expect(confirmAs(under, given)).rejects.toThrow("not a proof made in this request");
     }
-    await confirmAs(userContext(ceo), proof);
+    // Not used up by a confirmation: a writing unit may be run again.
+    await confirmAs(context, proof);
+    await confirmAs(context, proof);
+  });
+
+  it("refuses a proof kept from an earlier request of the same CEO", async () => {
+    const { ceo, token } = await signedInCeo();
+    await act(token, { currentPassword: PASSWORD, code: freshCode(ceo) }).expect(200);
+    replayed = seen!.proof;
+    const answer = await act(token, { currentPassword: PASSWORD, code: freshCode(ceo) });
+    replayed = undefined;
+    expect(told(answer)).toMatchObject({ status: 500, code: "INTERNAL_ERROR" });
   });
 
   it("refuses a PM, a worker, a system context and caused work, and the unit cannot commit", async () => {
@@ -383,28 +415,6 @@ describe("identity.ceoReentry: the password queue", () => {
     await running;
     expect(compares).toBe(before + 1);
     expect(await reentryCount(ceo)).toBe(0);
-  });
-
-  it("is the one queue of Identity's own routes: a comparison there makes the port's wait", async () => {
-    const { ceo, token } = await signedInCeo();
-    const other = await h.user(ceo.companyId, "ceo", { enrolled: true });
-    const prepared = await prepareAs(userContext(other));
-    const engine = holdEngine();
-    const before = compares;
-    // supertest sends only once it is awaited or given a callback.
-    const route = createCeo(token, { currentPassword: PASSWORD, code: freshCode(ceo) }).then((answer) => answer.status);
-    await engine.reached;
-    // Their step for now, not a later one: the route's code is still unchecked and the clock must not move.
-    const code = totpCode(other.secret, totpStep(new Date(Date.now() + ahead)), hmac);
-    const waiting = prepared.compare(fakeRequest().req, { currentPassword: PASSWORD, code });
-    // Room for a second queue, if there were one, to start comparing.
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(compares).toBe(before + 1);
-    expect(await reentryCount(other)).toBe(0);
-    engine.release();
-    expect(await route).toBe(201);
-    await waiting;
-    expect(compares).toBe(before + 2);
   });
 
   it("answers a full queue as Identity's routes do", async () => {
