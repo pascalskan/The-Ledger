@@ -111,7 +111,7 @@ export async function reviewBench(h: Harness, options: BenchOptions = {}): Promi
     name: 'gate_review_caller',
     requiresPorts: [ports.shiftEnded],
     apiRouters: {
-      '/__review_caller': (deps) => {
+      '/gate-review-caller': (deps) => {
         taken = { deps, shiftEnded: deps.ports.get(ports.shiftEnded) };
         return Router();
       },
