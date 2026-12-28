@@ -5,6 +5,7 @@ import { RefusedError } from "../domain/errors";
 import type { SubmissionRepository, UnsettledSubmission } from "../domain/repositories";
 import { cleanLines } from "../domain/text-rule";
 import { actorWith, CEO_ONLY, command, type ReviewDependencies } from "./context";
+import { optionalText } from "./intake-inputs";
 import { reviewerOf, type ReviewActor } from "./review-context";
 import type { ReviewReads, Summary } from "./review-reads";
 
@@ -12,7 +13,7 @@ import type { ReviewReads, Summary } from "./review-reads";
 // takes the job's lock through Operational's port, as the unit's first lock on the job; the preview
 // takes none. Both take what is unfinished from one function.
 
-/** The route checks a request against Operational's two limits and kinds. */
+/** The route checks a request against Operational's limit on the list and its kinds. */
 export { SENT_LIST_MAX, UNFINISHED_KINDS, type UnfinishedItem } from "../../operational";
 
 export interface ClosureDependencies extends ReviewDependencies {
@@ -43,11 +44,6 @@ export interface ClosurePreview {
   readonly issues: readonly UnfinishedIssue[];
 }
 
-function closingNotes(raw: unknown): string | null {
-  if (raw === undefined || raw === null || (typeof raw === "string" && raw.trim() === "")) return null;
-  return cleanLines("notes", raw, 1, CLOSURE_NOTES_MAX);
-}
-
 const key = ({ kind, id }: UnfinishedItem) => `${kind}:${id.toLowerCase()}`;
 
 export function createClosure(deps: ClosureDependencies) {
@@ -64,8 +60,8 @@ export function createClosure(deps: ClosureDependencies) {
     };
     return {
       pending: of((row) => row.pending),
-      uncorrectedRejections: of((row) => !row.pending && row.status === "rejected"),
-      unreplacedWithdrawals: of((row) => !row.pending && row.status === "withdrawn"),
+      uncorrectedRejections: of((row) => row.status === "rejected"),
+      unreplacedWithdrawals: of((row) => row.status === "withdrawn"),
     };
   }
 
@@ -78,7 +74,7 @@ export function createClosure(deps: ClosureDependencies) {
   ): Promise<UnfinishedItem[]> {
     const lost = (status: "rejected" | "withdrawn"): UnfinishedItem[] =>
       unsettled
-        .filter((row) => !row.pending && row.status === status)
+        .filter((row) => row.status === status)
         .map((row) => ({ kind: `${status}_submission`, id: row.submissionId }));
     return [
       ...lost("rejected"),
@@ -118,7 +114,7 @@ export function createClosure(deps: ClosureDependencies) {
       actorWith(context, CEO_ONLY);
       const actor = reviewerOf(context);
       // Checked before anything is locked.
-      const notes = closingNotes(input.notes);
+      const notes = optionalText(input.notes, (value) => cleanLines("notes", value, 1, CLOSURE_NOTES_MAX));
       const named = new Set(input.acknowledged.map(key));
       return command(deps, context, CEO_ONLY, async (uow): Promise<ClosingOutcome> => {
         if ((await jobOf(uow, jobId)).status === "closed") return { outcome: "closed" };

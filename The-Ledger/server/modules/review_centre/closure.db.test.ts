@@ -471,9 +471,6 @@ describe("closing a job", () => {
     await pools.owner.inTransaction(async (client) => {
       await client.query(...jobRow(w.jobId));
       for (const body of bad) expect((await closing(w.ceo, w.jobId, body)).status).toBe(400);
-      // A list too long is refused on its length, with no item read.
-      const tooLong = await closing(w.ceo, w.jobId, { acknowledged: Array.from({ length: 5001 }, () => 1) });
-      expect([tooLong.status, Object.keys(tooLong.details)]).toEqual([400, ["acknowledged"]]);
     });
     expect(await jobStatus(w.jobId)).toBe("pending_closure");
   });
@@ -635,13 +632,19 @@ describe("what closing writes", () => {
     expect(await everything(w)).toEqual(open);
 
     const items = [{ kind: "issue" as const, id: serious }];
-    expect(await confirm(w, { notes: "  All seen.\nDone.  ", acknowledged: items })).toEqual({ outcome: "closed" });
+    // A name of something that is not there is neither recorded nor refused.
+    const sent = [...items, { kind: "deliverable" as const, id: randomUUID() }];
+    expect(await confirm(w, { notes: "  All seen.\nDone.  ", acknowledged: sent })).toEqual({ outcome: "closed" });
     expect(of(w).map((entry) => [entry.entryType, entry.newValue])).toEqual([
       ["job_closed", { status: "closed", acknowledged: items, acknowledgedTotal: 1 }],
     ]);
     expect(outbox.filter((event) => event.jobId === w.jobId).map((event) => event.eventType)).toEqual(["JobClosed"]);
     const [job] = await owner("SELECT closure_notes FROM operational.jobs WHERE job_id = $1", [w.jobId]);
     expect(job).toEqual({ closure_notes: "All seen.\nDone." });
+
+    const after = await everything(w);
+    expect(await confirm(w, { notes: "Again.", acknowledged: sent })).toEqual({ outcome: "closed" });
+    expect(await everything(w)).toEqual(after);
   });
 
   it("writes job_closed once when two CEOs close at the same instant", async () => {

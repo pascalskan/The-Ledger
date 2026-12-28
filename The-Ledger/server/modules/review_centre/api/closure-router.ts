@@ -1,16 +1,14 @@
-import type { Request, Router } from "express";
+import type { Router } from "express";
 import { z } from "zod";
 import { ValidationError, type ModuleDeps } from "../../../platform";
 import { SENT_LIST_MAX, UNFINISHED_KINDS, type ClosureUseCases } from "../application/closure";
 import { closingOutcome, closurePreview } from "./closure-responses";
 import { handle } from "./errors";
-import { pathId } from "./review-router";
 import { sendOne } from "./responses";
-import { noQuery, optionalBody, routerFor } from "./router";
+import { noQuery, optionalBody, pathId, routerFor, uuid } from "./router";
 
 // The CEO's preview of closing a job, and closing it (§6.2).
 
-const uuid = z.string().uuid().transform((id) => id.toLowerCase());
 /** The length is checked before any item is read. */
 const acknowledgedList = z
   .array(z.unknown())
