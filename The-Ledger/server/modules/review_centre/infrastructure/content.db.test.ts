@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   createSystemContext,
@@ -8,9 +9,10 @@ import {
   type TestPools,
   type UnitOfWork,
 } from "../../../platform/testing/index";
+import { EXPENSE_CATEGORIES, ISSUE_TYPES, OBSERVATION_TYPES, SEVERITIES } from "../domain/codes";
 import type { NewExpense, NewFile, NewIssue, NewReport } from "../domain/repositories";
 import { expenseRepository } from "./expense-repository";
-import { fileRepository } from "./file-repository";
+import { fileRepository, insertFiles } from "./file-repository";
 import { issueRepository } from "./issue-repository";
 import { limitNoticeRepository } from "./limit-notice-repository";
 import { reportRepository } from "./report-repository";
@@ -227,6 +229,9 @@ const file = (w: World, owner: Row, change: Row = {}): Row => ({
   byte_size: 100, uploaded_by: w.workerId, ...owner, ...change,
 });
 
+/** A final key of the company, as a confirm makes one. */
+const keyOf = (w: World) => `${w.companyId}/files/${randomUUID()}`;
+
 const TABLES = [
   "expense_submissions", "files", "issue_logs", "report_equipment_lines", "report_qa_observations",
   "report_stock_lines", "report_submissions", "submission_limit_notices",
@@ -324,6 +329,7 @@ describe("the catalogue of part 4.2", () => {
         `files_observation_fkey FOREIGN KEY (company_id, submission_id, observation_no) REFERENCES review.report_qa_observations(company_id, submission_id, observation_no) ${RESTRICT}`,
         job("issue_logs"),
         job("submission_limit_notices"),
+        `issue_logs_site_id_fkey FOREIGN KEY (company_id, site_id) REFERENCES operational.sites(company_id, site_id) ${RESTRICT}`,
         ...["reported_by", "acknowledged_by", "in_progress_by", "resolved_by", "closed_by"].map((column) =>
           user("issue_logs", column),
         ),
@@ -359,7 +365,7 @@ describe("the catalogue of part 4.2", () => {
     ).toEqual(
       [
         ...["amount", "category", "currency", "description", "reason"].map((n) => `expense_submissions_${n}`),
-        ...["content_type", "observation", "owner", "purpose", "size", "uploaded"].map((n) => `files_${n}`),
+        ...["content_type", "observation", "owner", "position", "purpose", "size", "storage_key", "uploaded"].map((n) => `files_${n}`),
         ...["close_reason", "description", "device_id", "resolution_note", "severity", "stamps", "status", "title",
           "type"].map((n) => `issue_logs_${n}`),
         ...["duration", "line_no", "notes"].map((n) => `report_equipment_lines_${n}`),
@@ -407,7 +413,7 @@ describe("the checks of a report and its lines", () => {
     ["review.report_stock_lines", "a negative quantity", { quantity: "-1" }, "quantity"],
     ["review.report_stock_lines", "a quantity that is no number", { quantity: "NaN" }, "quantity"],
     ["review.report_stock_lines", "an empty unit", { unit: "" }, "unit"],
-    ["review.report_stock_lines", "a unit of 51", { unit: "u".repeat(51) }, "unit"],
+    ["review.report_stock_lines", "a unit of 21", { unit: "u".repeat(21) }, "unit"],
     ["review.report_stock_lines", "an empty note", { notes: "" }, "notes"],
     ["review.report_stock_lines", "a note of 201", { notes: "n".repeat(201) }, "notes"],
     ["review.report_equipment_lines", "line 0", { line_no: 0 }, "line_no"],
@@ -431,7 +437,7 @@ describe("the checks of a report and its lines", () => {
     await made(w, "report", {
       content: { work_summary: long(2000) },
       also: async (query, id) => {
-        await insert(query, "review.report_stock_lines", stockLine(w, id, { line_no: 50, unit: "u".repeat(50), notes: long(200) }));
+        await insert(query, "review.report_stock_lines", stockLine(w, id, { line_no: 50, unit: "u".repeat(20), notes: long(200) }));
         await insert(query, "review.report_equipment_lines", equipmentLine(w, id, { line_no: 50, notes: long(200) }));
         await insert(query, "review.report_qa_observations", observation(w, id, { observation_no: 50, description: long(500) }));
       },
@@ -534,6 +540,52 @@ describe("the checks of an issue", () => {
     }
     await issue(w, { ...unresolved, close_reason: "1234567890" });
     await issue(w, { ...standing(w).resolved, resolution_note: "n".repeat(2000) });
+  });
+});
+
+describe("the code lists of the checks are those of the domain", () => {
+  it("takes every issue type, severity, expense category and observation type", async () => {
+    const w = await world();
+    for (const issue_type of ISSUE_TYPES) await issue(w, { issue_type });
+    for (const severity of SEVERITIES) await issue(w, { severity });
+    for (const category of EXPENSE_CATEGORIES) await made(w, "expense", { content: { category } });
+    await made(w, "report", {
+      also: async (query, id) => {
+        for (const [i, observation_type] of OBSERVATION_TYPES.entries()) {
+          await insert(query, "review.report_qa_observations", observation(w, id, { observation_no: i + 1, observation_type }));
+        }
+      },
+    });
+  });
+});
+
+describe("the text rules", () => {
+  it("takes a line feed in the long texts", async () => {
+    const w = await world();
+    const text = "First line\nsecond line";
+    await issue(w, { description: text });
+    await issue(w, { ...standing(w).resolved, resolution_note: text });
+    await issue(w, { status: "closed", ...stamps(w, "closed"), close_reason: text });
+    await made(w, "expense", { content: { description: text, receipt_override_reason: text } });
+  });
+
+  it.each<[string, number, boolean, string, (w: World, value: string) => Promise<string>]>([
+    ["a title", 100, false, "issue_logs_title_check", (w, title) => alone("review.issue_logs", issueRow(w, { title }))],
+    ["a device id", 100, false, "issue_logs_device_id_check", (w, device_id) => alone("review.issue_logs", issueRow(w, { device_id }))],
+    ["a unit", 20, false, "report_stock_lines_unit_check", async (w, unit) =>
+      (await make(w, "report", { also: (query, id) => insert(query, "review.report_stock_lines", stockLine(w, id, { unit })) })).result],
+    ["a stock note", 200, true, "report_stock_lines_notes_check", async (w, notes) =>
+      (await make(w, "report", { also: (query, id) => insert(query, "review.report_stock_lines", stockLine(w, id, { notes })) })).result],
+    ["an equipment note", 200, true, "report_equipment_lines_notes_check", async (w, notes) =>
+      (await make(w, "report", { also: (query, id) => insert(query, "review.report_equipment_lines", equipmentLine(w, id, { notes })) }))
+        .result],
+  ])("holds %s to its rule", async (_name, max, lineFeeds, constraint, write) => {
+    const w = await world();
+    const bad = [" a", "a ", "a\tb", "a\u0007b", "a\u0085b", "a\u2028b", "x".repeat(max + 1)];
+    if (!lineFeeds) bad.push("a\nb");
+    for (const value of bad) expect.soft(await write(w, value), JSON.stringify(value)).toBe(violates(constraint));
+    expect.soft(await write(w, "x".repeat(max))).toBe("accepted");
+    if (lineFeeds) expect.soft(await write(w, "a\nb")).toBe("accepted");
   });
 });
 
@@ -676,7 +728,7 @@ describe("the checks and keys of a file", () => {
     const w = await world();
     for (const change of [
       {}, { content_type: "image/png", byte_size: 10_485_760 }, { byte_size: 1 }, { purpose: "qa_photo", observation_no: 1 },
-      { purpose: "receipt", content_type: "application/pdf" }, { storage_key: "k", uploaded_at: AT },
+      { purpose: "receipt", content_type: "application/pdf" },
     ]) {
       expect.soft(await declare(w, change), JSON.stringify(change)).toBe("accepted");
     }
@@ -691,7 +743,6 @@ describe("the checks and keys of a file", () => {
     ["more than 10 MiB", { byte_size: 10_485_761 }, "size"],
     ["a number on a report photo", { observation_no: 1 }, "observation"],
     ["a QA photo with no number", { purpose: "qa_photo" }, "observation"],
-    ["a key with no time", { storage_key: "k" }, "uploaded"],
     ["a time with no key", { uploaded_at: AT }, "uploaded"],
   ])("refuses %s", async (_name, change, check) => {
     expect(await declare(await world(), change)).toBe(violates(`files_${check}_check`));
@@ -710,7 +761,8 @@ describe("the checks and keys of a file", () => {
 
   it("is only marked as arrived, once, while its owner takes it", async () => {
     const w = await world();
-    const arrive = (id: string, change: Row = { storage_key: "k", uploaded_at: AT }) =>
+    const key = keyOf(w);
+    const arrive = (id: string, change: Row = { storage_key: key, uploaded_at: AT }) =>
       update("files", "file_id", id, change);
     const once = refused("a file is only marked as arrived, and once");
     const late = refused("no file arrives for a decided submission or a closed issue");
@@ -723,9 +775,10 @@ describe("the checks and keys of a file", () => {
     };
     const first = await declared();
     expect.soft(await arrive(first.fileId, { byte_size: 5 })).toBe(once);
-    expect.soft(await arrive(first.fileId, { storage_key: "k", uploaded_at: AT, erased_at: AT })).toBe(once);
+    expect.soft(await arrive(first.fileId, { storage_key: key, uploaded_at: AT, erased_at: AT })).toBe(once);
+    expect.soft(await arrive(first.fileId, { storage_key: key })).toBe(violates("files_uploaded_check"));
     expect.soft(await arrive(first.fileId)).toBe("accepted");
-    expect.soft(await arrive(first.fileId, { storage_key: "other", uploaded_at: AT })).toBe(once);
+    expect.soft(await arrive(first.fileId, { storage_key: keyOf(w), uploaded_at: AT })).toBe(once);
     expect.soft(await arrive(first.fileId, { storage_key: null, uploaded_at: null })).toBe(once);
     const second = await declared();
     expect.soft(await changeHeader(second.reportId, withdrawn)).toBe("accepted");
@@ -864,10 +917,7 @@ describe("the repositories, as ledger_app", () => {
     ],
     equipmentLines: [{ assetId: randomUUID(), durationMinutes: 45, notes: null }],
     observations: [{ observationType: "safety", description: "Loose rail" }],
-    files: [
-      declared({ purpose: "qa_photo", observationNo: 1, position: 2 }),
-      declared({ position: 1, storageKey: "k", uploadedAt: AT, copiedFromFileId: randomUUID() }),
-    ],
+    files: [declared({ purpose: "qa_photo", observationNo: 1, position: 2 }), declared({ position: 1 })],
     ...change,
   });
   const headers = (id: string) => rows("SELECT * FROM review.submissions WHERE submission_id = $1", [id]);
@@ -971,15 +1021,190 @@ describe("the repositories, as ledger_app", () => {
     expect(await asApp(w, (uow) => limitNoticeRepository.listNotices(uow, 1))).toHaveLength(1);
   });
 
+  const issueOf = (w: World, change: Partial<NewIssue> = {}): NewIssue => ({
+    issueId: randomUUID(), jobId: w.jobId, siteId: w.siteId, reportedBy: w.workerId, issueType: "access",
+    severity: "safety", title: "Gate", description: "Locked", costRequest: false, capturedAt: null,
+    offlineQueued: false, deviceId: null, assignmentRemovedAt: null, files: [declared({ purpose: "issue_photo" })],
+    ...change,
+  });
+  const expenseOf = (w: World, change: Partial<NewExpense> = {}): NewExpense => ({
+    ...headerOf(w), amount: "1.00", currency: "GBP", category: "travel", dateIncurred: "2026-03-02",
+    description: "Bus", billableToClient: false, sourceIssueId: null, assignmentRemovedAt: null,
+    files: [declared({ purpose: "receipt" })], ...change,
+  });
+
   it("reads nothing of another company", async () => {
     const [w, other] = [await world(), await world()];
     const report = await reportOf(w);
-    await asApp(w, (uow) => reportRepository.insertReport(uow, report));
-    await asApp(other, async (uow) => {
-      expect(await reportRepository.findReport(uow, report.submissionId)).toBeNull();
-      expect(await expenseRepository.findExpense(uow, report.submissionId)).toBeNull();
-      expect(await fileRepository.listForSubmission(uow, report.submissionId)).toEqual([]);
-      expect(await limitNoticeRepository.listNotices(uow, 10)).toEqual([]);
+    const expense = expenseOf(w);
+    const reported = issueOf(w);
+    await asApp(w, async (uow) => {
+      expect(await reportRepository.insertReport(uow, report)).toBe("inserted");
+      expect(await expenseRepository.insertExpense(uow, expense)).toBe("inserted");
+      expect(await issueRepository.insertIssue(uow, reported)).toBe("inserted");
+      await limitNoticeRepository.recordNotice(uow, {
+        noticeId: randomUUID(), accountId: w.workerId, jobId: w.jobId, limitCode: "items_day",
+      });
     });
+    const read = (of: World) =>
+      asApp(of, async (uow) => [
+        await reportRepository.findReport(uow, report.submissionId),
+        await expenseRepository.findExpense(uow, expense.submissionId),
+        await issueRepository.findIssue(uow, reported.issueId),
+        await fileRepository.listForSubmission(uow, report.submissionId),
+        await fileRepository.listForIssue(uow, reported.issueId),
+        await limitNoticeRepository.listNotices(uow, 10),
+      ]);
+    expect((await read(w)).map((found) => (Array.isArray(found) ? found.length : found === null ? 0 : 1))).toEqual([
+      1, 1, 1, 2, 1, 1,
+    ]);
+    expect(await read(other)).toEqual([null, null, null, [], [], []]);
+  });
+
+  it("reads lines and observations by their numbers, whatever order they were written in", async () => {
+    const w = await world();
+    const report = await made(w, "report", {
+      also: async (query, id) => {
+        for (const n of [2, 3, 1]) {
+          await insert(query, "review.report_stock_lines", stockLine(w, id, { line_no: n, unit: `u${n}` }));
+          await insert(query, "review.report_equipment_lines", equipmentLine(w, id, { line_no: n, duration_minutes: n }));
+          await insert(query, "review.report_qa_observations", observation(w, id, { observation_no: n, description: `d${n}` }));
+        }
+      },
+    });
+    // Without this the primary key's index gives the order, asked for or not.
+    const found = (await asApp(w, async (uow) => {
+      for (const scan of ["indexscan", "indexonlyscan", "bitmapscan"]) {
+        await uow.tx.execute(sql`SELECT set_config(${`enable_${scan}`}, 'off', true)`);
+      }
+      return reportRepository.findReport(uow, report.id);
+    }))!;
+    expect(found.stockLines.map((l) => l.unit)).toEqual(["u1", "u2", "u3"]);
+    expect(found.equipmentLines.map((l) => l.durationMinutes)).toEqual([1, 2, 3]);
+    expect(found.observations.map((o) => o.description)).toEqual(["d1", "d2", "d3"]);
+  });
+
+  it("takes a position from 1", async () => {
+    const w = await world();
+    const report = await reportOf(w, { observations: [], files: [declared({ position: 0 })] });
+    expect(await attempt(() => asApp(w, (uow) => reportRepository.insertReport(uow, report)))).toBe(
+      violates("files_position_check"),
+    );
+  });
+
+  it("takes only the company's own final key for an arrived file", async () => {
+    const w = await world();
+    const report = await reportOf(w);
+    await asApp(w, (uow) => reportRepository.insertReport(uow, report));
+    const arrive = (key: string) =>
+      attempt(() =>
+        asApp(w, (uow) =>
+          uow.tx.execute(
+            sql`UPDATE review.files SET storage_key = ${key}, uploaded_at = clock_timestamp()
+                 WHERE file_id = ${report.files[0]!.fileId}`,
+          ),
+        ),
+      );
+    const id = randomUUID();
+    for (const key of [
+      "", "../../x", `${randomUUID()}/files/${id}`, `${w.companyId}/incoming/${id}`, `${w.companyId}/files/${id}\n`,
+      `${w.companyId}/files/${id.toUpperCase()}`, `${w.companyId}/files/${id}/x`, `x/${w.companyId}/files/${id}`,
+      `${w.companyId}/files/`,
+    ]) {
+      expect.soft(await arrive(key), JSON.stringify(key)).toBe(violates("files_storage_key_check"));
+    }
+    expect(await arrive(`${w.companyId}/files/${id}`)).toBe("accepted");
+  });
+
+  it("lets only the sender be the uploader", async () => {
+    const [w, other] = [await world(), await world()];
+    const refusal = refused("a file is uploaded by whoever sent its submission or issue");
+    for (const uploadedBy of [w.managerId, other.workerId]) {
+      const report = await reportOf(w, { observations: [], files: [] });
+      const reported = issueOf(w, { files: [] });
+      expect.soft(
+        await attempt(() =>
+          asApp(w, async (uow) => {
+            await reportRepository.insertReport(uow, report);
+            await insertFiles(uow, { submissionId: report.submissionId, issueId: null, uploadedBy }, [declared()]);
+          }),
+        ),
+      ).toBe(refusal);
+      expect.soft(
+        await attempt(() =>
+          asApp(w, async (uow) => {
+            await issueRepository.insertIssue(uow, reported);
+            const owner = { submissionId: null, issueId: reported.issueId, uploadedBy };
+            await insertFiles(uow, owner, [declared({ purpose: "issue_photo" })]);
+          }),
+        ),
+      ).toBe(refusal);
+    }
+  });
+
+  /** A rejected report with one arrived file and one that never arrived, and how to correct it. */
+  async function rejectedReport(w: World) {
+    const first = await reportOf(w, { observations: [], files: [declared(), declared({ position: 2 })] });
+    await asApp(w, (uow) => reportRepository.insertReport(uow, first));
+    const [arrived, absent] = first.files as [NewFile, NewFile];
+    const key = keyOf(w);
+    expect(await update("files", "file_id", arrived.fileId, { storage_key: key, uploaded_at: AT })).toBe("accepted");
+    expect(
+      await together(async (query) => {
+        await insert(query, "review.rejections", {
+          company_id: w.companyId, submission_id: first.submissionId, reason: "The times are wrong",
+        });
+        await query(...set("submissions", "submission_id", first.submissionId, {
+          status: "rejected", decided_at: AT, decided_by: w.managerId,
+        }));
+      }),
+    ).toBe("accepted");
+    const carried = (change: Partial<NewFile> = {}) =>
+      declared({ copiedFromFileId: arrived.fileId, storageKey: key, uploadedAt: AT, ...change });
+    const correct = async (files: NewFile[]) => {
+      const next = await reportOf(w, {
+        shiftId: first.shiftId, rejectedSubmissionRef: first.submissionId, observations: [], files,
+      });
+      return attempt(() => asApp(w, (uow) => reportRepository.insertReport(uow, next)));
+    };
+    return { arrived, absent, key, carried, correct };
+  }
+
+  it("bears a key exactly with a carried file, of an arrived file of the report being corrected", async () => {
+    const [w, other] = [await world(), await world()];
+    const unpaired = refused("a file is born with a key exactly when it is carried");
+    const source = refused("a carried file is an arrived file of the submission being corrected");
+    const { absent, key, carried, correct } = await rejectedReport(w);
+    const theirs = await rejectedReport(other);
+    const elsewhere = await rejectedReport(w);
+    for (const [name, file, expected] of [
+      ["a key and no source", carried({ copiedFromFileId: null }), unpaired],
+      ["a source and no key", declared({ copiedFromFileId: randomUUID() }), unpaired],
+      ["no such source", carried({ copiedFromFileId: randomUUID() }), source],
+      ["a source that never arrived", carried({ copiedFromFileId: absent.fileId }), source],
+      ["another key", carried({ storageKey: keyOf(w) }), source],
+      ["another type", carried({ contentType: "image/png" }), source],
+      ["another size", carried({ byteSize: 101 }), source],
+      ["a file of another report", carried({ copiedFromFileId: elsewhere.arrived.fileId, storageKey: elsewhere.key }), source],
+      ["a file of another company", carried({ copiedFromFileId: theirs.arrived.fileId, storageKey: theirs.key }), source],
+    ] as const) {
+      expect.soft(await correct([file]), name).toBe(expected);
+    }
+    // Carrying needs a predecessor: neither a first report nor an issue has one.
+    const fresh = await reportOf(w, { observations: [], files: [carried()] });
+    expect.soft(await attempt(() => asApp(w, (uow) => reportRepository.insertReport(uow, fresh)))).toBe(source);
+    const reported = issueOf(w, { files: [carried({ purpose: "issue_photo" })] });
+    expect.soft(await attempt(() => asApp(w, (uow) => issueRepository.insertIssue(uow, reported)))).toBe(source);
+    expect.soft(await correct([carried(), declared({ position: 2 })])).toBe("accepted");
+    expect((await rows("SELECT 1 FROM review.files WHERE storage_key = $1", [key])).length).toBe(2);
+  });
+
+  it("holds an issue to a site of the company", async () => {
+    const [w, other] = [await world(), await world()];
+    for (const siteId of [randomUUID(), other.siteId]) {
+      expect(await attempt(() => asApp(w, (uow) => issueRepository.insertIssue(uow, issueOf(w, { siteId, files: [] }))))).toBe(
+        "23503 issue_logs_site_id_fkey",
+      );
+    }
   });
 });

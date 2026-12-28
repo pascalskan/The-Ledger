@@ -572,8 +572,8 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - The "archive" is the list of decided items. Nothing is moved. The word is not used in the system, where "archived" means a person who left.
 - Declined late hours are in Operational's own list; they are put right by typing the hours in again, which waits for the CEO.
 - The worker does not see corrections on top.
-- **"Unless the company has only the CEO"** means that nobody else could decide it: no other CEO is active, and the item needs the CEO or the job's manager is not someone else who can still approve (gone, or no longer a manager). Where the job's manager could approve, they do. The entry says that the only CEO decided it.
-- **Money records from a re-entry.** The person whose work it is never asks for or decides a correction. Whoever entered it again never asks for one, and decides one only as the only active CEO, on someone else's request. So whoever entered it again can never correct it alone; where the job has no active manager to ask, a company with one CEO waits for a second.
+- **"Unless the company has only the CEO"** means that nobody else could decide it: no other CEO is active (the author, if they came back as a CEO, does not count: it is their own work), and the item needs the CEO or the job's manager is not someone else who can still approve (gone, or no longer a manager). Where the job's manager could approve, they do. The entry says that the only CEO decided it.
+- **Money records from a re-entry.** The person whose work it is never asks for or decides a correction. Whoever entered it again never asks for one, and decides one only as the only active CEO (again not counting the person whose work it is), on someone else's request. So whoever entered it again can never correct it alone; where the job has no active manager to ask, a company with one CEO waits for a second.
 - An approved cost's category, date and description are corrected through Phase 5 too, without changing the amount.
 - A returned worker sees, of a manager's rejected re-entry, only the files that came from their own item (D-38).
 
