@@ -16,6 +16,7 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import { waitForLockWaiters } from '../../support/phase1/race.ts';
 import { start } from '../../support/phase2/http.ts';
 import { holdThenCommit } from '../../support/phase2/seed.ts';
+import { call } from '../../support/phase3/api.ts';
 import { auditEntries, seedWorkerRate, seedWorkerProfile } from '../../support/phase3/part-1.ts';
 import { moveJob, seedAssignment } from '../../support/phase3/part-2.ts';
 import { at, seedScene, type Scene } from '../../support/phase4/app.ts';
@@ -88,7 +89,7 @@ describe('G4-39, 40, 41, 51 who may approve', () => {
       refusal(await approve(app, w.p1, 'timesheets', plain, { reviewToken: reviewToken(plain, w.s.pm1.userId) }), 'OPEN_REQUIRED');
     });
     sent(await approveFresh(app, w.p1, 'timesheets', plain), 200);
-    sent(await approveFresh(app, w.c, 'expenses', dear), 200);
+    sent(await approveFresh(app, w.c, 'expenses', dear, { receiptOverrideReason: 'Gate receipt reason' }), 200);
   });
 
   it('G4-39: the job\'s PM is changed while their approval waits for the job: 404, nothing approved', async () => {
@@ -438,7 +439,7 @@ describe('G4-87, 90 archived people', () => {
     await leave(x.s.pm1.userId);
     await nothing(async () => refusal(await approve(app, x.p2, 'expenses', openedByGone, { reviewToken: ANY }), 'NOT_FOUND'), x);
     sent(await approveFresh(app, x.c, 'expenses', openedByGone), 200);
-    sent(await post(app.gate, x.c, `/jobs/${x.s.j1}/pm`, { assignedPmId: x.s.pm2.userId }), 200);
+    sent(await call(app.gate, 'post', `/jobs/${x.s.j1}/pm`, x.c, { assignedPmId: x.s.pm2.userId }), 200);
     sent(await approveFresh(app, x.p2, 'expenses', other), 200);
     expect(sent(await view(app, x.p2, 'expenses', openedByGone), 200).status).toBe('approved');
   });

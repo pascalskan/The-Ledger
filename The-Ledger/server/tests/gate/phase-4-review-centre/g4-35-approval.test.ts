@@ -30,7 +30,7 @@ import type { Gate32 } from '../../support/phase3/api-2.ts';
 import { call } from '../../support/phase3/api.ts';
 import { auditEntries, recordedEvents } from '../../support/phase3/part-1.ts';
 import { moveJob } from '../../support/phase3/part-2.ts';
-import { hand, handBody } from '../../support/phase3/shifts.ts';
+import { hand, handBody, msIso } from '../../support/phase3/shifts.ts';
 import { seedScene, type Scene } from '../../support/phase4/app.ts';
 import { file, get, issue, jobIn, post, realModules, refusal, sent, still, tokenFor, type Body } from '../../support/phase4/intake.ts';
 import {
@@ -79,7 +79,7 @@ const audit = (id: string) => auditEntries(h, s.companyId, { sourceObjectId: id 
 const events = (id: string) => recordedEvents(h, s.companyId, { sourceObjectId: id });
 const pricing = async (id: string) =>
   (await h.ownerQuery<{ billable: number; gross: string }>(
-    'SELECT billable_seconds AS billable, gross_value::text AS gross FROM review.timesheet_pricing WHERE submission_id = $1', [id],
+    'SELECT billable_seconds::int AS billable, gross_value::text AS gross FROM review.timesheet_pricing WHERE submission_id = $1', [id],
   )).rows[0]!;
 /** The answer the fake gave for this item, once the approval has run. */
 function watch(id: string): () => any {
@@ -426,7 +426,10 @@ describe('G4-77 a removal and a return', () => {
     sent(await call(g, 'post', `/jobs/${s.j1}/assignments/${s.assignments.w2j1}/rate`, t.c, { rate: '27.00' }), 200);
     sent(await call(g, 'post', `/jobs/${s.j1}/assignments/${s.assignments.w2j1}/remove`, t.p1, {}), 200);
     sent(await call(g, 'post', `/jobs/${s.j1}/assignments`, t.p1, { workerId: s.worker2.userId }), 201);
-    const body = await handBody(h, s.worker2.userId);
+    // Hours that end after the rate was set: an earlier end keeps the rate of its own moment (Phase 3 G3-87).
+    const startedAt = await msIso(h, 0);
+    await new Promise((done) => setTimeout(done, 1500));
+    const body = await handBody(h, s.worker2.userId, { startedAt, endedAt: await msIso(h, 0) });
     expect((await hand(g, t.p1, s.j1, body)).status).toBe(201);
     const [row] = await submissionsOf(h, s.companyId, body.shiftId as string);
     expect(row!.rate).toBe('27.00');
