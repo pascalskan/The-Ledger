@@ -610,6 +610,35 @@ describe('G4-80 decided content cannot grow or change back', () => {
     expect(reached).toBe('the child');
   });
 
+  it('G4-80: content in a savepoint of the header\'s own transaction is accepted; in a savepoint of a later one it is not', async () => {
+    const inSavepoint = async (c: pg.PoolClient, work: () => Promise<unknown>) => {
+      await c.query('SAVEPOINT gate_part');
+      await work();
+      await c.query('RELEASE SAVEPOINT gate_part');
+    };
+    for (const headerInside of [false, true]) {
+      const outcome = await atEnd(async (c) => {
+        await c.query('SET LOCAL ROLE ledger_app');
+        const h1 = headerOf(free[0]!);
+        const header = () => insertRow(c, 'submissions', h1);
+        await (headerInside ? inSavepoint(c, header) : header());
+        await inSavepoint(c, async () => {
+          await insertRow(c, 'timesheet_submissions', timesheetOf(free[0]!, h1.submission_id));
+          await insertRow(c, 'timesheet_pricing', pricingOf(a.companyId, h1.submission_id as string, a.ceo.userId));
+        });
+      });
+      expect(outcome, `header inside a savepoint: ${headerInside}`).toEqual({ ok: true });
+    }
+    byTrigger(
+      await appTrial((c) => inSavepoint(c, () => insertRow(c, 'timesheet_submissions', timesheetOf(pending.shift, pending.id)))),
+      'timesheet, later transaction',
+    );
+    byTrigger(
+      await appTrial((c) => inSavepoint(c, () => insertRow(c, 'timesheet_pricing', pricingOf(a.companyId, pending.id, a.ceo.userId)))),
+      'price, later transaction',
+    );
+  });
+
   const CHILDREN: Array<[string, () => Values]> = [
     ['a worker who is not the sender', () => ({ worker_id: a.worker2.userId })],
     ['a held shift that is not its shift', () => ({ held_shift_id: randomUUID() })],
