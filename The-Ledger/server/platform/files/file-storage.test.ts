@@ -19,6 +19,7 @@ import {
   type ModuleDeps,
   type PlatformFileStorage,
 } from "../testing";
+import { createUrlSigner } from "./signed-url";
 
 // Phase 4 spec §6.5: the signed local URLs, the /files-local route, the disk adapter and the wiring.
 
@@ -213,6 +214,21 @@ describe("signed URLs and the route", () => {
     forbidden(await request(app).get((await other.signDownload(key, "image/jpeg")).url));
     expect(await readFile(path.join(root, key))).toEqual(Buffer.from("abcd"));
     expect((await download(app, get)).status).toBe(200);
+  });
+
+  it("has the method under the signature, apart from the parameters each method takes", () => {
+    const signer = createUrlSigner(() => now);
+    const key = incoming();
+    const below = (url: string) => url.slice("/files-local".length);
+    // A GET signature over the same parameters a PUT carries: only the method differs.
+    const get = below(signer.sign("GET", key, "image/png", 4).url);
+    expect(signer.verify("GET", get.replace("&s=4", ""))).toBeNull();
+    expect(signer.verify("PUT", get)).toBeNull();
+    expect(signer.verify("PUT", below(signer.sign("PUT", key, "image/png", 4).url))).toEqual({
+      key,
+      contentType: "image/png",
+      byteSize: 4,
+    });
   });
 
   it("refuses an expired URL, checked when the request starts", async () => {
