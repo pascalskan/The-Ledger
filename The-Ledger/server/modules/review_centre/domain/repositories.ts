@@ -204,10 +204,10 @@ export interface IssueRepository<Unit> {
   listUnacknowledgedSerious(unit: Unit, jobId: string): Promise<readonly string[]>;
   /** The database's clock, which stamps the rows: an issue reads as closed against it. */
   readClock(unit: Unit): Promise<Date>;
-  /** Takes the row `FOR NO KEY UPDATE`; false for no such issue of this company. */
-  lockIssue(unit: Unit, issueId: string): Promise<boolean>;
+  /** Takes the row `FOR NO KEY UPDATE` and reads it; null for no such issue of this company. */
+  lockIssue(unit: Unit, issueId: string): Promise<StoredIssue | null>;
   /** One step of the lifecycle, with the stamp of the status it sets. */
-  changeStatus(unit: Unit, issueId: string, change: IssueChange): Promise<void>;
+  changeStatus(unit: Unit, issueId: string, change: IssueChange): Promise<StoredIssue>;
   /** Newest first. */
   listIssues(unit: Unit, filter: IssueFilter): Promise<readonly ListedIssue[]>;
   /** The expenses that name one of these issues, by submission id. */

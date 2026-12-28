@@ -20,9 +20,18 @@ export function routerFor(deps: ModuleDeps) {
   return { router, anyone: allow("ceo", "pm", "worker"), managers: allow("ceo", "pm"), ceoOnly: allow("ceo") };
 }
 
-/** A route that takes nothing refuses anything sent. */
+/** A body that was sent and not parsed, as text or a form is: the parser leaves nothing of it. */
+function isUnread(req: Request): boolean {
+  const sent = Number(req.headers["content-length"] ?? 0) > 0 || req.headers["transfer-encoding"] !== undefined;
+  return req.body === undefined && sent;
+}
+
+/** A route that takes nothing refuses anything sent but an empty JSON object. */
 export function noBody(req: Request): void {
   const body: unknown = req.body;
+  if (isUnread(req)) {
+    throw new ValidationError(undefined, { body: ["This request takes no details."] });
+  }
   if (body !== undefined && !z.strictObject({}).safeParse(body).success) {
     throw new ValidationError(undefined, { body: ["This request takes no details."] });
   }
@@ -33,12 +42,10 @@ export function noBody(req: Request): void {
  * refused: read as absent, what it asked for would be replaced by the defaults.
  */
 export function optionalBody(req: Request): unknown {
-  const body: unknown = req.body;
-  const sent = Number(req.headers["content-length"] ?? 0) > 0 || req.headers["transfer-encoding"] !== undefined;
-  if (body === undefined && sent) {
+  if (isUnread(req)) {
     throw new ValidationError(undefined, { body: ["Send the details as JSON."] });
   }
-  return body;
+  return req.body;
 }
 
 /** Only a list takes a query: elsewhere a key is unknown, so `400`. It runs after the role check. */

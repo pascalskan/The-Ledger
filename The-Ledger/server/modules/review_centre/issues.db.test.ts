@@ -43,6 +43,7 @@ let auth: AuthKeys;
 /** What the commands asked of the user-authority port, and what it answers. */
 const asked: (readonly string[])[] = [];
 let authority: () => Promise<void> = async () => {};
+let auditFails = false;
 /** What the commands gave the audit log and the outbox. The gate reads the stored rows. */
 const appended: Parameters<UnitOfWork["audit"]["append"]>[0][] = [];
 const recorded: Parameters<UnitOfWork["events"]["record"]>[0][] = [];
@@ -64,7 +65,11 @@ beforeAll(async () => {
         const record = uow.events.record.bind(uow.events);
         // Replaced on the unit itself: the authority port knows a unit by identity.
         Object.assign(uow.audit, {
-          append: (entry: Parameters<typeof append>[0]) => (appended.push(entry), append(entry)),
+          append: (entry: Parameters<typeof append>[0]) => {
+            if (auditFails) return Promise.reject(new Error("the audit log is down"));
+            appended.push(entry);
+            return append(entry);
+          },
         });
         Object.assign(uow.events, {
           record: (event: Parameters<typeof record>[0]) => (recorded.push(event), record(event)),
@@ -168,6 +173,17 @@ async function world() {
 }
 
 type World = Awaited<ReturnType<typeof world>>;
+
+const move = (jobId: string, change: string, ...values: string[]) =>
+  rows(`UPDATE operational.jobs SET ${change} WHERE job_id = $1`, [jobId, ...values]);
+
+/** One step at a time: the table's trigger allows no other. */
+async function closeJob(jobId: string, by: string): Promise<void> {
+  await move(jobId, "status = 'scheduled'");
+  await move(jobId, "status = 'active'");
+  await move(jobId, "status = 'pending_closure', completed_at = now()");
+  await move(jobId, "status = 'closed', closed_at = now(), closed_by = $2", by);
+}
 type Person = World["ceo"] | World["pm"] | World["worker"];
 
 const as = (w: World, p: Person): ExecutionContext =>
@@ -217,9 +233,11 @@ const stored = async (issueId: string) =>
 const entries = (issueId: string) =>
   appended
     .filter((entry) => entry.sourceObjectId === issueId)
-    .map(({ entryType, previousValue, newValue, jobId, siteId }) => ({ entryType, previousValue, newValue, jobId, siteId }));
+    .map(({ sourceObjectId: _id, ...entry }) => entry);
 const events = (issueId: string) =>
-  recorded.filter((event) => event.sourceObjectId === issueId).map(({ eventType, payload }) => ({ eventType, payload }));
+  recorded
+    .filter((event) => event.sourceObjectId === issueId)
+    .map(({ eventType, sourceObjectType, jobId, payload }) => ({ eventType, sourceObjectType, jobId, payload }));
 
 /** "ok", or the refusal's code, or the field of a refused value. */
 async function outcome(work: Promise<unknown>): Promise<string> {
@@ -269,8 +287,10 @@ async function does(w: World, p: Person, state: State, command: Command, body?: 
     entryType,
     previousValue: { status: before },
     newValue: reason === undefined ? { status: to } : { status: to, reason },
+    sourceObjectType: "Issue",
     jobId: w.jobId,
     siteId: w.siteId,
+    externalReference: w.jobId,
   });
   expect(entries(issueId)).toEqual(
     reason === undefined ? [entry(`issue_${to}`)] : [entry("issue_closed"), entry("issue_ceo_closed")],
@@ -278,6 +298,8 @@ async function does(w: World, p: Person, state: State, command: Command, body?: 
   expect(events(issueId)).toEqual([
     {
       eventType: EVENTS[to],
+      sourceObjectType: "Issue",
+      jobId: w.jobId,
       payload: { issueId, jobId: w.jobId, siteId: w.siteId, reporterId: w.worker.userId, severity: "operational" },
     },
   ]);
@@ -383,19 +405,12 @@ describe("the job", () => {
       await seeded(w, "acknowledged"),
       await seeded(w, "resolvedDirect"),
     ];
-    const move = (change: string, ...values: string[]) =>
-      rows(`UPDATE operational.jobs SET ${change} WHERE job_id = $1`, [w.jobId, ...values]);
-    if (status === "closed") {
-      // The table's trigger allows one step at a time.
-      await move("status = 'scheduled'");
-      await move("status = 'active'");
-      await move("status = 'pending_closure', completed_at = now()");
-      await move("status = 'closed', closed_at = now(), closed_by = $2", w.ceo.userId);
-    } else {
-      await move("status = 'cancelled', cancelled_at = now(), cancelled_by = $2", w.ceo.userId);
-    }
+    if (status === "closed") await closeJob(w.jobId, w.ceo.userId);
+    else await move(w.jobId, "status = 'cancelled', cancelled_at = now(), cancelled_by = $2", w.ceo.userId);
     for (const [command, issueId, body] of [
       ["acknowledge", open, undefined],
+      // The job is asked about before the state: an open issue cannot be started anyway.
+      ["start", open, undefined],
       ["close", open, { reason: REASON }],
       ["start", acknowledged, undefined],
       ["resolve", acknowledged, undefined],
@@ -406,6 +421,29 @@ describe("the job", () => {
       });
     }
     expect((await run(w, w.pm, "acknowledge", acknowledged)).status).toBe("acknowledged");
+    // Scope is asked about before the stamp already set.
+    expect(await outcome(run(w, w.otherPm, "acknowledge", acknowledged))).toBe("NOT_FOUND");
+  });
+
+  it("stays in its manager's list once finished", async () => {
+    const w = await world();
+    const issueId = await seeded(w);
+    await closeJob(w.jobId, w.ceo.userId);
+    expect((await service.list(as(w, w.pm), {})).data.map((view) => view.issueId)).toEqual([issueId]);
+  });
+
+  it("has its manager read under its lock: a PM replaced while the command waits is refused", async () => {
+    const w = await world();
+    const issueId = await seeded(w);
+    let answer: Promise<string> | undefined;
+    await pools.owner.inTransaction(async (client) => {
+      await client.query("SELECT 1 FROM operational.jobs WHERE job_id = $1 FOR NO KEY UPDATE", [w.jobId]);
+      answer = outcome(run(w, w.pm, "acknowledge", issueId));
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await client.query("UPDATE operational.jobs SET assigned_pm_id = $2 WHERE job_id = $1", [w.jobId, w.otherPm.userId]);
+    });
+    expect(await answer).toBe("NOT_FOUND");
+    expect((await stored(issueId)).status).toBe("open");
   });
 
   it("is read under its lock: a cancellation committed while the command waits is seen", async () => {
@@ -428,11 +466,15 @@ describe("the job", () => {
   it("answers the second of two acknowledgements with the first's stamp", async () => {
     const w = await world();
     const issueId = await seeded(w);
-    const [first, second] = await Promise.all([
-      run(w, w.ceo, "acknowledge", issueId),
-      run(w, w.pm, "acknowledge", issueId),
-    ]);
-    expect(second.acknowledgedBy).toEqual(first.acknowledgedBy);
+    let answers: Promise<Awaited<ReturnType<typeof run>>[]> | undefined;
+    // Both wait for the issue's row, so they overlap.
+    await pools.owner.inTransaction(async (client) => {
+      await client.query("SELECT 1 FROM review.issue_logs WHERE issue_id = $1 FOR NO KEY UPDATE", [issueId]);
+      answers = Promise.all([run(w, w.ceo, "acknowledge", issueId), run(w, w.pm, "acknowledge", issueId)]);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    });
+    const [first, second] = await answers!;
+    expect(second!.acknowledgedBy).toEqual(first!.acknowledgedBy);
     expect(entries(issueId)).toHaveLength(1);
   });
 });
@@ -495,6 +537,21 @@ describe("who may", () => {
     expect(seen).toEqual([elsewhere, shut, old, young, first]);
   });
 
+  it("pages through issues of one time and of one millisecond", async () => {
+    const w = await world();
+    const same = "2026-03-02T08:06:00.000001Z";
+    const twins = [await seeded(w, "open", { createdAt: same }), await seeded(w, "open", { createdAt: same })];
+    const later = await seeded(w, "open", { createdAt: "2026-03-02T08:06:00.000002Z" });
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await service.list(as(w, w.ceo), { limit: "1", ...(cursor === undefined ? {} : { cursor }) });
+      seen.push(...page.data.map((view) => view.issueId));
+      cursor = page.pagination.nextCursor ?? undefined;
+    } while (cursor !== undefined && seen.length < 4);
+    expect(seen).toEqual([later, ...twins.sort().reverse()]);
+  });
+
   it("shows the photos, the flags, the reporter and the expenses the viewer may see", async () => {
     const w = await world();
     const theirs = await w.job(w.otherPm.userId);
@@ -544,6 +601,21 @@ describe("who may", () => {
     expect(seen.expenseSubmissionIds).toEqual([here]);
     expect((await service.get(as(w, w.ceo), issueId)).expenseSubmissionIds).toEqual([here, there].sort());
     expect((await service.get(as(w, w.ceo), await seeded(w))).flags).toEqual([]);
+  });
+});
+
+describe("a command", () => {
+  it("leaves the issue as it was when its audit entry cannot be written", async () => {
+    const w = await world();
+    const issueId = await seeded(w);
+    await unchanged(issueId, async () => {
+      auditFails = true;
+      try {
+        await expect(run(w, w.pm, "acknowledge", issueId)).rejects.toThrow("the audit log is down");
+      } finally {
+        auditFails = false;
+      }
+    });
   });
 });
 

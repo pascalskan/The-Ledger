@@ -78,19 +78,22 @@ export const issueRepository: IssueRepository<UnitOfWork> = {
   },
 
   async lockIssue(uow, issueId) {
-    const rows = await uow.tx
-      .select({ issueId: issueLogs.issueId })
+    const [row] = await uow.tx
+      .select()
       .from(issueLogs)
       .where(and(eq(issueLogs.companyId, uow.context.companyId), eq(issueLogs.issueId, issueId)))
       .for("no key update");
-    return rows.length === 1;
+    return row === undefined ? null : toStored(row);
   },
 
   async changeStatus(uow, issueId, change) {
-    await uow.tx
+    const [row] = await uow.tx
       .update(issueLogs)
       .set({ status: change.to, ...stampOf(change) })
-      .where(and(eq(issueLogs.companyId, uow.context.companyId), eq(issueLogs.issueId, issueId)));
+      .where(and(eq(issueLogs.companyId, uow.context.companyId), eq(issueLogs.issueId, issueId)))
+      .returning();
+    // The caller holds the row's lock.
+    return toStored(row!);
   },
 
   async listIssues(uow, filter) {
@@ -104,7 +107,8 @@ export const issueRepository: IssueRepository<UnitOfWork> = {
       .where(
         and(
           eq(issueLogs.companyId, uow.context.companyId),
-          filter.jobIds === null ? undefined : inArray(issueLogs.jobId, [...filter.jobIds]),
+          // One array parameter, whatever the number of jobs.
+          filter.jobIds === null ? undefined : sql`${issueLogs.jobId} = ANY(${sql.param([...filter.jobIds])}::uuid[])`,
           filter.status === null ? undefined : readsAs(filter.status, filter.now),
           filter.severity === null ? undefined : eq(issueLogs.severity, filter.severity),
           filter.reporterId === null ? undefined : eq(issueLogs.reportedBy, filter.reporterId),

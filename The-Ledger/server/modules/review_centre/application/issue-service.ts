@@ -25,7 +25,6 @@ import { issueViews, type IssueView } from "./issue-view";
 const uuid = z.string().uuid().transform((value) => value.toLowerCase());
 const resolveBody = z.strictObject({ resolutionNote: z.string().nullish() });
 const closeBody = z.strictObject({ reason: z.string().nullish() });
-const noBody = z.strictObject({});
 const listQuery = z.strictObject({
   status: z.string().optional(),
   severity: z.string().optional(),
@@ -67,7 +66,7 @@ function reviewerOf(context: ExecutionContext): Reviewer {
 }
 
 export function createIssueService(deps: ReviewDependencies) {
-  /** The issue, if it is one of this reviewer's: outside their jobs the row does not exist. */
+  /** Refuses as not found a PM who does not manage the issue's job now; a CEO has the whole company. */
   async function inScope(uow: UnitOfWork, actor: Reviewer, issue: StoredIssue): Promise<void> {
     const manages = actor.role === "pm" && (await deps.jobs.isJobManager(uow, issue.jobId, actor.userId));
     assertReviewerInScope(actor, manages);
@@ -140,22 +139,21 @@ export function createIssueService(deps: ReviewDependencies) {
       const jobStatus = await deps.jobs.lockJobForSubmission(uow, peek.jobId);
       if (jobStatus === null) throw new RefusedError("NOT_FOUND");
       await inScope(uow, actor, peek);
-      if (!(await deps.issues.lockIssue(uow, issueId))) throw new RefusedError("NOT_FOUND");
-      const issue = await found(uow, issueId);
+      const issue = await deps.issues.lockIssue(uow, issueId);
+      if (issue === null) throw new RefusedError("NOT_FOUND");
       const now = await deps.issues.readClock(uow);
       if (isIssueStepDone(issue, step, now)) return view(uow, actor, issue, now);
       if (jobStatus === "closed" || jobStatus === "cancelled") throw new RefusedError("JOB_NOT_OPEN");
       const next = { ...plan(issue, now), by: actor.userId };
-      await deps.issues.changeStatus(uow, issueId, next);
+      const changed = await deps.issues.changeStatus(uow, issueId, next);
       await record(uow, issue, next);
-      return view(uow, actor, await found(uow, issueId), now);
+      return view(uow, actor, changed, now);
     });
   }
 
   const plain = { resolutionNote: null, closeReason: null };
-  const without = (context: ExecutionContext, id: unknown, input: unknown, step: "acknowledge" | "start") => {
+  const without = (context: ExecutionContext, id: unknown, step: "acknowledge" | "start") => {
     const actor = reviewerOf(context);
-    parsed(noBody, input ?? {});
     return change(context, actor, id, step, (issue) => ({
       ...plain,
       to: planIssueChange(issue, step) as IssueChange["to"],
@@ -164,11 +162,10 @@ export function createIssueService(deps: ReviewDependencies) {
 
   return Object.freeze({
     /** UC4-10. */
-    acknowledge: async (context: ExecutionContext, id: unknown, input?: unknown) =>
-      without(context, id, input, "acknowledge"),
+    acknowledge: async (context: ExecutionContext, id: unknown) => without(context, id, "acknowledge"),
 
     /** UC4-11. */
-    start: async (context: ExecutionContext, id: unknown, input?: unknown) => without(context, id, input, "start"),
+    start: async (context: ExecutionContext, id: unknown) => without(context, id, "start"),
 
     /** UC4-12. */
     async resolve(context: ExecutionContext, id: unknown, input?: unknown): Promise<IssueView> {

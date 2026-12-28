@@ -5,7 +5,7 @@ import type { AppError, ModuleDeps } from "../../../platform";
 import type { ReviewDependencies } from "../application/context";
 import { createIssueRouter } from "./issue-router";
 
-// A body that the parser does not read is not an absent one: resolve and close would lose what it asks.
+// A body that the parser does not read is not an absent one: a command must not run without it.
 
 async function post(step: string, type?: string, body?: string) {
   let ran = 0;
@@ -40,7 +40,7 @@ async function post(step: string, type?: string, body?: string) {
   }
 }
 
-describe.each(["resolve", "close"])("POST /issues/:issueId/%s", (step) => {
+describe.each(["acknowledge", "start", "resolve", "close"])("POST /issues/:issueId/%s", (step) => {
   it.each([
     ["text/plain", "Replaced the valve."],
     ["application/x-www-form-urlencoded", "reason=duplicate"],
