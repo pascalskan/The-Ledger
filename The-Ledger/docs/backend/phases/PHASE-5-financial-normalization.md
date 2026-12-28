@@ -1,6 +1,6 @@
 # PHASE 5 — FINANCIAL NORMALIZATION MODULE
 
-Version: DRAFT v0.8.5 — follows the owner's answers to Phase 3 (D-25 to D-31)
+Version: DRAFT v0.9.1 — follows the owner's answers to Phases 3 and 4 (D-25 to D-42)
 Status: **DRAFT.** The three review rounds are done. Nothing is approved: the owner's questions (§12) are open.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-5-spec` (from `backend` @ 59cdb7e)
@@ -27,8 +27,10 @@ Every choice the sources do not settle is a question in §12, numbered `OQ5-nn`.
 | 0.8.3 | Cross-plan rulings: a PM's labour total counts only entries whose price they may see (needs Phase 4 `findPriceVisible`; OQ5-23); erasure exception for free text; no adjustment reason for a PM; held hours delay an archive's end |
 | 0.8.4 | Billable time stays in PM types (hours, not money); a PM's totals are gated in part 5.3 (G5-76); `findPriceVisible` is given by Phase 4 |
 | 0.8.5 | `confirmedOverlaps` at most 5,000, as in Phases 3 and 4 |
+| 0.9 | D-32 to D-42: late costs and re-entries make records; PM requests on finished jobs; `submitted_by`; the list for closing a job (§4.16); §4.15 built in Phase 4; a PM's total counts hours they typed; G5-77, G5-78 |
+| 0.9.1 | PM rulings: the only CEO may correct a re-entry they sent (`onlyCeo`); `UNFINISHED_ITEMS` lists everything; a known limit in the owner's notes |
 
-**Depends on** Phase 2 (approved, v0.8.9, D-22's e-mail codes for workers included) and Phase 3 (v1.0, approved, with D-25 to D-31). Unapproved: Phase 4 (draft v0.11) and Phase 4a (draft v0.9). What rests on an open answer is marked `[OQ3-nn]`, `[OQ4-nn]` or `[OQ4a-nn]` (§1.6).
+**Depends on** Phase 2 (approved, v0.8.9, D-22's e-mail codes for workers included) and Phase 3 (v1.0, approved, with D-25 to D-31). Phase 4 is approved with D-32 to D-42; what rests on them is cited by decision. Unapproved: Phase 4a (draft v0.9). What rests on an open answer is marked `[OQ3-nn]`, `[OQ4-nn]` or `[OQ4a-nn]` (§1.6).
 
 ---
 
@@ -47,6 +49,7 @@ Every choice the sources do not settle is a question in §12, numbered `OQ5-nn`.
 | S5-07 | Payroll: what is not yet exported, export by period, one CSV per class of worker (D-09), corrections after export |
 | S5-08 | Switching on Phase 4a's usage subscriber, the keys from its rows, the check for usage never applied, and the stock effect of a correction |
 | S5-09 | Financial audit types and events |
+| S5-10 | The correction requests still waiting, listed when a job closes (D-39, §4.16) |
 
 ### 1.2 Excluded
 
@@ -79,8 +82,8 @@ Also, from Phase 0 §4.10: `ledger_worker` is refused an insert into every `fina
 | 5.1 | Schema, grants, triggers | Phases 1 to 4, 4a | Nothing new |
 | 5.2 | The three effects handlers; the port becomes required; 4a's subscriber switched on; the two keys from 4a | 5.1 | **Approval.** Stock counts and asset history follow |
 | 5.3 | Record reads, mini-ledger, the unapplied-usage check | 5.2 | Job figures |
-| 5.4 | Corrections and their stock effect | 5.2, 5.3 | A wrong record can be put right |
-| 5.5 | Payroll export | 5.2, 5.4; the port `identity.ceoReentry` (§4.15), added here | Pay data, everything approved since 5.2 included |
+| 5.4 | Corrections, their stock effect and the list for closing a job (§4.16) | 5.2, 5.3 | A wrong record can be put right |
+| 5.5 | Payroll export | 5.2, 5.4; the port `identity.ceoReentry` (§4.15), built in Phase 4 | Pay data, everything approved since 5.2 included |
 
 The port is one object, so all three handlers arrive together. **Parts 5.2 to 5.4 should reach real use together:** between 5.2 and 5.4 an approval cannot be undone. No database state depends on it.
 
@@ -93,7 +96,7 @@ The port is one object, so all three handlers arrive together. **Parts 5.2 to 5.
 | Phase 0 §4.10: no `financial` privilege for `ledger_runtime` or `ledger_worker`; `*_by` only from `ctx.actor`; one owner and a `jobRequired` flag for every type | §3.8; §4.3; §7, §8 |
 | Phase 0 §4.10: the provider only through `bind`, each handler checking the approval in its own transaction; events carry no amount; functions revoked from `PUBLIC`; a detection path for a dead-lettered event with effects | §4.5; §7; §3.9; §4.8 |
 | Phase 4 §4.7: `readApprovalForEffects`, idempotence by submission, the records and `applied` returned, `ApprovalRefused` with `lineNos` | §4.5 |
-| Phase 4 §4.7: the port required, with one provider; other currencies `[OQ4-11]` | §1.4; §4.6 |
+| Phase 4 §4.7: the port required, with one provider; other currencies (D-37) | §1.4; §4.6 |
 | Phase 4a §1.5: prices from `priceUsage` only; the two usage events and audit types; the subscriber switched on | §4.5; §4.8, §8 |
 | Phase 4a §1.5: keys from `stock_movements` and `asset_usage`, each record tied to its approval, no `ledger_worker` grant, real records in its tests | §3.7, §3.9, §11.2 |
 | Phase 4a §1.5: the check for usage never applied; the stock effect of a correction (C4a-20); room for the largest quantity × unit cost | §4.8; §3.1 |
@@ -108,9 +111,12 @@ The port is one object, so all three handlers arrive together. **Parts 5.2 to 5.
 | Phase 4 `lockWorkerTime`, `findApprovedOverlaps` (for §4.7) | Given (§4.7 there): a live CEO or PM only; the list covers every job, voided records included, and throws for an unknown, foreign or non-timesheet id |
 | Phase 4 `findEnteredByActor(uow, submissionIds)` (for §4.7) | Given (§4.7 there): those of the given timesheets whose hours the unit's actor entered by hand or closed. Not used for totals |
 | Phase 4 `findPriceVisible(uow, jobId)` (for §4.6) | `uuid[]`: of the job's timesheet submissions, those whose price Phase 4 §4.4 shows the unit's user. It reads the facts in one query and applies the **same function** of `access-policy.ts`, so the rule has no second copy. Ids only, no money, no lock; a live PM or CEO; called by this module only |
-| Phases 3 and 4, late hours (D-27) | Operational holds them; when the CEO accepts, the Review Centre creates the timesheet, approves it and calls `timesheetApproved`, in one unit. It passes what any approval passes, the price at shift end included. It is the only way a record is made on a `closed` or `cancelled` job |
+| Phases 3 and 4, late hours (D-27) | Operational holds them; when the CEO accepts, the Review Centre creates the timesheet, approves it and calls `timesheetApproved`, in one unit. It passes what any approval passes, the price at shift end included. Late hours and late costs are the only ways a record is made on a `closed` or `cancelled` job |
+| Phase 4, late costs (D-35) | An ordinary expense approval; `expenseApproved` also gets `arrivedLate: boolean` (§4.5) |
+| Phase 4, a leaver's work entered again (D-36) | `review.submissions.work_of`; the effects port's `workerId` is `coalesce(work_of, submitter_id)` (§4.5) |
+| **Given to Phase 4** (D-39) | The provider of its optional port `review_centre.unfinishedCorrections` (§4.16) |
 | Phase 2 `userAuthority`, `getDisplayNames`, `getUserContexts` | Given; names and statuses are read when shown, never stored |
-| Phase 2 §4.12's password and code check, for another module | **Added by this phase** (part 5.5): the port `identity.ceoReentry` (§4.15) |
+| Phase 2 §4.12's password and code check, for another module | The port `identity.ceoReentry` (§4.15), **built in Phase 4** for the CEO's lifting of limits (D-41). This phase only requires it (part 5.5) |
 | A company time zone and pay cycle | Not given by Phase 1 and **not needed**: dates are UK dates (§4.9, own); the CEO types the period |
 | A route that answers a CSV file | No platform feature: the router sets the headers (§6.3) |
 | Writing many audit entries or events at once | **Not given** by Phase 0: one statement each (§5.2, OQ5-19) |
@@ -132,8 +138,8 @@ The port is one object, so all three handlers arrive together. **Parts 5.2 to 5.
 | OQ3-01, answered by D-25 | A PM sees every job but reads financial records of their own jobs only | — (decided) |
 | OQ3-03, answered by D-26 (OQ4-02 follows it) | A PM's labour records show hours, not the rate or the value of one record; their own job's labour total stays visible, counting only the entries whose price they may see (§4.6, OQ5-23) | — (decided; Phase 4's review of a timesheet is Phase 4's) |
 | OQ3-27 | Rates, and so payroll, are GBP | §3 currency checks (payroll's in §3.6), §4.6 and §4.9 change |
-| OQ4-01 | A PM who made the hours does not decide them | Nothing here changes: only the CEO approves a correction |
-| OQ4-11 | Other currencies are accepted, CEO only | If refused, §4.6's other-currency totals are empty |
+| OQ4-01, answered by D-32 | A PM may approve hours they typed in or closed, and sees their price | — (decided). Only the CEO approves a correction |
+| OQ4-11, answered by D-37 | Other currencies are accepted, and only the CEO approves them | — (decided) |
 | OQ4a-01 | A PM sees unit costs and equipment rates | PM views of usage records lose them |
 | OQ4a-03 | No stock-count movement | A correction movement (§4.8) is not one: it follows a record |
 
@@ -174,6 +180,7 @@ These are the CEO's figures; a manager's labour and total cost can leave entries
 | D-20 | Two-factor sign-in; password and code again |
 | D-23 | Archiving only stops sign-in; rejected work can be corrected after a return |
 | D-25, D-26, D-27, D-31 | Who sees what; only the CEO sets rates; late hours; a late shift's rate |
+| D-32, D-35, D-36, D-39, D-41 | A PM approves hours they typed; late costs; re-entry, corrections on top, PM requests on finished jobs; closing; lifting limits |
 
 ### 2.2 Domains, architecture and code
 
@@ -206,14 +213,14 @@ These are the CEO's figures; a manager's labour and total cost can leave entries
 | C5-11 | DATA: `void_records` and `adjustment_records` | One table, `correction_records`, with a kind: same columns, same rules |
 | C5-12 | DATA mini-ledger: "excludes voided and adjusted records". CORRECTION: an adjusted record is reported at its corrected value | CORRECTION |
 | C5-13 | AUTH matrix: a CEO does not "request" a correction. CORRECTION: PM or CEO | CORRECTION |
-| C5-14 | CORRECTION: a PM may request. JOB: after closure, "requested by the CEO" | JOB, the more specific: on a `closed` or `cancelled` job only the CEO. A PM's request **made while the job was open** stays decidable after closure or cancellation, and the CEO decides it: JOB speaks of requests made after closure |
+| C5-14 | CORRECTION: a PM may request. JOB as first written: after closure, "requested by the CEO" | **Decided (D-36):** a job's PM may request on a `closed` or `cancelled` job too; only the CEO approves. Both documents now say so |
 | C5-15 | STOCK: a mutation's quantity is negative. Its total cost is from the absolute value | The quantity **used** is stored positive; the usage event of 4a takes it positive |
 | C5-16 | WORKER_CLASSIFICATION 1.0: PMs never see classification. **Amended to 1.1 (owner, D-25):** a PM sees it, read only | No conflict now. PM views of a labour entry show the classification frozen on it; only the CEO sets it (Phase 3), workers never see it |
 | C5-17 | Invariant 6: no financial record without a `job_id`. A payroll record spans jobs; DOMAIN_MODEL_SUMMARY gives it a worker and a company | A payroll record has no job. Every entry in it has one. So `payroll_exported` and `payroll_export_downloaded` are `jobRequired: false` [OQ5-22] |
 | C5-18 | CORRECTION: a `PayrollRecord` is flagged `correction_pending` | Worked out when read (§4.9): nothing on an export is updated |
 | C5-19 | No event for a rejected correction, though CORRECTION notifies the PM; no audit type for a payroll export, though every financially relevant act is audited | Own types (OQ5-13). The canonical context's `export_*` types are not used: they are for informational copies of reports, while a payroll export makes records and takes entries for good |
 | C5-20 | JOB: revenue is the sum of approved invoice lines, billable expense included. EXPENSE: a pending line has not reached the client | Counted as recharged expenses and marked not yet invoiced. No margin until D-07 adds invoiced lines (§4.6, OQ5-01) |
-| C5-21 | CORRECTION RBAC: a CEO approves corrections, "Yes (all)" | **A departure**, pending OQ5-04: not on a record from the CEO's own submission (§4.3) |
+| C5-21 | CORRECTION RBAC: a CEO approves corrections, "Yes (all)" | **Decided (D-36): nobody corrects their own items**, so not a record from the CEO's own submission, or one the CEO sent for a leaver unless they are the only active CEO (§4.3) |
 | C5-22 | Phase 4a gate 2 and `INV4a-02`: a level changes only by approved usage, replenishment, transfer or write-off | **Widened** by a fifth way, the approved correction (§4.8; 4a §4.16 from part 5.4) |
 | C5-23 | CORRECTION: for a record in another currency, "conversion rate at time of correction is recorded" | Nothing is converted in v1 and no rate has a source, so none is stored; a correction stays in the record's currency |
 | C5-24 | CORRECTION: a PM may request an adjustment. D-26: only the CEO sets pay rates, and a PM's financial records show no rate | **A narrowing:** a PM's request cannot state `rate` (§4.4). A wrong past rate is corrected at the CEO's request |
@@ -249,7 +256,8 @@ A total of 0.00 is valid: a unit cost or rate may be 0. No check says `> 0` on a
 | `job_id` | `uuid` | no | FK to `operational.jobs` (invariant 6) |
 | `submission_id` | `uuid` | no | FK to `review.submissions` (invariant 1) |
 | `line_no` | `integer` | no | `records_line_no_check`: **0** for a timesheet entry, expense entry and invoice line; **1 or more** for an inventory mutation and equipment usage, the report line. Without it a second header under `line_no` 1 would pay one shift twice |
-| `worker_id` | `uuid` | no | The submitter. FK to `identity.users` |
+| `worker_id` | `uuid` | no | Whose work it is: `coalesce(work_of, submitter_id)` of the submission (D-36). FK to `identity.users` |
+| `submitted_by` | `uuid` | no | The submission's `submitter_id`: differs from `worker_id` only on a re-entry. **Set by `records_approved_only`, never inserted.** FK to `identity.users` |
 | `amount` | `numeric(30,2)` | no | ≥ 0. As first approved; never changes |
 | `currency` | `text` | no | Three capitals |
 | `status` | `text` | no | `normalized` \| `voided` \| `adjusted`; default `normalized`. **The only column that changes** (invariant 2) |
@@ -338,7 +346,7 @@ The migration of part 5.2 adds `stock_movements (company_id, source_mutation_id)
 
 | Table | `INSERT` (with `company_id`) | `UPDATE` |
 |---|---|---|
-| `records` | every column of §3.2 but `status` | `status` |
+| `records` | every column of §3.2 but `status` and `submitted_by` | `status` |
 | the five kinds | every column of §3.3 but the generated `record_type` and `inclusion_status` | none |
 | `correction_requests` | `request_id, record_id, kind, reason, new_quantity, new_worked_seconds, new_unit_value, new_amount, base_sequence, requested_by` | `status, decided_by, decided_at, decision_note` |
 | `correction_records` | every column of §3.5 but `delta`, `created_xact` | none |
@@ -351,13 +359,13 @@ Names as Phase 4a §3.10 (`<table>_pkey`, `_company_id_fkey`, `_<column>_fkey`, 
 | Trigger | Rule |
 |---|---|
 | `<table>_no_delete`, `_no_truncate` (all), `<table>_no_update` (all but `records` and `correction_requests`) | The owner included |
-| `records_approved_only` (before insert) | The submission is `approved`, its `decided_xact` is **this transaction**, its `decided_by`, `decided_at`, `job_id` and `submitter_id` equal the row's, and its type fits the record type |
+| `records_approved_only` (before insert) | The submission is `approved`, its `decided_xact` is **this transaction**, its `decided_by`, `decided_at`, `job_id` equal the row's, its `coalesce(work_of, submitter_id)` is `worker_id`, and its type fits the record type. It sets `submitted_by` to its `submitter_id` |
 | `<kind>_matches_source` (before insert, five) | The child's values, and the header's amount and currency, equal the frozen `review` rows and the formula of §3.1: hours, rate and gross from `timesheet_pricing`; the expense; the report line by `line_no`. An invoice line: its source is the billable expense entry of the same submission |
 | `records_child_present` (deferred) | A commit of a record with no row of its kind |
 | `records_status_only` (before update) | Anything but `status`; a status that is not the kind of a correction record made **in this transaction** (`voided`, `adjusted`) |
 | `payroll_record_entries_rules` (before insert) | Its payroll record's export was made in this transaction; `record_id` is a timesheet entry of that row's worker and class, is not `voided`, and has `work_date ≤ period_end`; `worked_seconds`, `billable_seconds`, `gross_value` and `correction_sequence` are the entry's **current** ones (its highest-sequence correction, else the entry and 0) |
 | `payroll_records_totals` (deferred, after insert on `payroll_records`) | A commit of a row whose `worked_seconds`, `billable_seconds`, `gross_value` or `entry_count` differ from its entries' sums and count |
-| `correction_requests_rules` (before insert or update) | A change of content; any change but `pending → approved \| rejected`; a `requested_by` or `decided_by` that is the record's `worker_id` [OQ5-04] |
+| `correction_requests_rules` (before insert or update) | A change of content; any change but `pending → approved \| rejected`; a `requested_by` or `decided_by` that is the record's `worker_id` (D-36). The `submitted_by` rule has an exception the database cannot judge, so it is code (§4.3) |
 | `correction_records_match_request` (before insert) | Its request was approved in this transaction, by `approved_by` at `approved_at`; `kind` is the request's, job and currency are the record's; `sequence` is the next; `previous_amount` is the current amount. **A row for the request's own record:** `sequence` is also `base_sequence + 1`; **a void:** amount, quantity and worked time are 0 and the unit value unchanged, with no formula; **an adjustment:** the corrected values are the request's, or the current ones where it states none, and `corrected_amount` is §3.1's formula of them (`per_use`: the rate, whatever the minutes). **A caused row:** its record is the invoice line whose `source_record_id` is the request's record, and its kind and amount are those of this request's row for its own record, which is therefore written first |
 | `correction_requests_applied` (deferred) | A commit of an approved request with no correction record for its own record; a commit that leaves the invoice line of the request's record (the line itself, or its entry's) with a current amount above its entry's (`INV5-07`); a commit that leaves any record the request corrected with a `status` other than its **highest-sequence** correction says (`voided` or `adjusted`) |
 
@@ -437,12 +445,12 @@ One file, `domain/access-policy.ts`. Every command needs a live human user with 
 |---|---|---|---|
 | Records exist | Only by the approval (Phase 4's rules decide who) | same | never |
 | Read records, job totals, corrections | All | Jobs they manage **now** (D-25), though they see every job; outside is `404` | `403` before any read |
-| Request a correction | Yes | Own jobs, job not `closed` or `cancelled` (C5-14); never a pay rate (C5-24) | no |
+| Request a correction | Yes | Jobs they manage, whatever the job's state (D-36); never a pay rate (C5-24) | no |
 | Approve or reject a correction | **Yes, only** (invariant 4) | no | no |
 | Entries not yet exported, export, download, past exports, corrections after export | Yes | no: `403` | no |
 | Usage-not-applied check | Yes | no | no |
 
-**Nobody acts on their own money** (own, OQ5-04). A request, approval or rejection on a record whose `worker_id` is the actor is `403 OWN_RECORD`, the CEO included, as Phase 3 `OWN_PAY` and Phase 4's rule against deciding one's own submission. Another CEO must do it. It covers every kind of record from the actor's submission, materials and equipment included (C5-21). **A company with one CEO cannot correct that CEO's own records** until it has a second; a PM's request on one stays `pending` until then, and blocks only further corrections of that record. The export is not such an act: it changes nothing and includes everyone. **A stated limit:** the rule compares accounts, not people. One person with two CEO accounts can get round it, and so can someone who returns after their archive ended (a new account, Phase 2 §4.14); no flag is raised.
+**Nobody corrects their own items** (D-36). A request, approval or rejection on a record whose `worker_id` is the actor is always `403 OWN_RECORD`, and so is one whose `submitted_by` is the actor **unless the actor is the only active CEO** (below), the CEO included, as Phase 3 `OWN_PAY` and Phase 4's rule against deciding one's own submission. Another CEO must do it. It covers every kind of record from the actor's submission, materials and equipment included (C5-21), and a record the actor entered again for a leaver (D-36). **The only CEO's exception** (D-36, as Phase 4 allows them to approve that re-entry): asked in the command's unit, after its locks, with the same check as Phase 4's: `listActiveUsers` with role `ceo` answers nobody but the actor. The command's audit entry then says `onlyCeo: true`. A PM who sent the re-entry never has the exception. Typing in or closing a worker's shift does not make anyone its sender. **A company with one CEO cannot correct that CEO's own records** until it has a second (records the only CEO entered again for a leaver can be corrected, by the exception); a PM's request on one stays `pending` until then, and blocks only further corrections of that record. The export is not such an act: it changes nothing and includes everyone. **A stated limit:** the rule compares accounts, not people. One person with two CEO accounts can get round it, and so can someone who returns after their archive ended (a new account, Phase 2 §4.14); no flag is raised.
 
 **`404`, not `403`** (D-25). Phase 3 answers `403` to a write on a row the PM can see and may not change. A PM cannot see another PM's financial records, though they see the job, so reading them, or asking to correct one, is `404`. `403` is for acts only the CEO may do.
 
@@ -458,7 +466,7 @@ A CEO may approve their own request (CORRECTION). A PM's request and the CEO's a
 
 Workers do not see corrections (CORRECTION). Their submission still reads `approved` after a void.
 
-**A PM and labour** (D-26). Billable time without a rate or value is hours, not money, so `billableSeconds` and a timesheet's quantities stay in the PM's types for every entry. For a timesheet entry the PM's types leave out: `originalAmount`, `currentAmount`, `current.unitValue`, `detail.rate`, `detail.rateSource` and `detail.billableAdjustmentReason` of a record; `previousAmount`, `correctedAmount`, `delta` and `correctedUnitValue` of a correction; `values.rate` of a request, one the CEO made included; `resultingAmount` of a request detail, whose nested record is the PM's. That holds for every answer a PM gets, the one to their own request included. Expense, material and equipment figures stay.
+**A PM and labour** (D-26). Billable time without a rate or value is hours, not money, so `billableSeconds` and a timesheet's quantities stay in the PM's types for every entry. For a timesheet entry the PM's types leave out: `originalAmount`, `currentAmount`, `current.unitValue`, `detail.rate`, `detail.rateSource` and `detail.billableAdjustmentReason` of a record; `previousAmount`, `correctedAmount`, `delta` and `correctedUnitValue` of a correction; `values.rate` of a request, one the CEO made included; `resultingAmount` of a request detail, whose nested record is the PM's. That holds for every answer a PM gets, the one to their own request included. Expense, material and equipment figures stay. This holds for hours the PM typed or closed too, although their timesheet shows the price (D-32): D-26's labour records show hours only.
 
 **A PM cannot send `rate`.** In a PM's request it is an unknown field, `400`, whatever its value and whoever the record is about: "changes nothing is `400`" would otherwise let them try rates until one matched.
 
@@ -470,7 +478,8 @@ The provider implements `review_centre.approvalEffects`. Each handler runs in th
 
 1. calls `readApprovalForEffects`; refuses unless it answers;
 2. reads the records of the submission: if any exist, returns them and writes nothing (idempotent by submission);
-3. inserts the records; writes audit entries and events; returns Phase 4's answer: `{ recordType, recordId }[]`, and for a report `{ records, applied }`.
+3. for an expense with `arrivedLate: false`, reads the job: `closed` or `cancelled` is a fault (`500`), nothing written (a second barrier, own);
+4. inserts the records; writes audit entries and events; returns Phase 4's answer: `{ recordType, recordId }[]`, and for a report `{ records, applied }`.
 
 | Approval | Makes | Frozen here |
 |---|---|---|
@@ -478,11 +487,18 @@ The provider implements `review_centre.approvalEffects`. Each handler runs in th
 | Expense | one `expense_entry`; if billable, one `invoice_line_item`, same amount, currency and description, `pending_inclusion` | The expense |
 | Report | one `inventory_mutation` per stock line; one `equipment_usage_record` per equipment line; none for a report without lines | From **one** `priceUsage` call for all lines: location, unit cost, cost model and rate (invariant 7). Quantity, unit and duration from the line |
 
+**Whose record** (D-36). `worker_id` is the port's `workerId`: the person whose work it is, not the manager who entered a leaver's cost or report again. Events and usage carry the same id.
+
 **A report never makes labour, expense or invoice records** (REPORT). QA observations and photos make none.
 
 **What may stop an approval here.** Only `LOCATION_NOT_AVAILABLE` from `priceUsage`, which the handler turns into `ApprovalRefused` with every `lineNos` (Phase 4a §4.6): the reviewer chose the location and can choose another. Nothing else is a business refusal. No constraint here is stricter than the source it copies (own), and totals cannot overflow (§3.1). A missing classification is a fault (`500`): every shift's worker has a profile. A lock timeout stays `503`.
 
-**Job state.** Approval is refused on a `closed` or `cancelled` job, and closure and cancellation wait for pending items, with **one exception (D-27):** hours that arrive after a job is `closed` or `cancelled` wait in Operational, and the CEO's acceptance is their approval. Phase 4 then calls `timesheetApproved` as for any other, so a `timesheet_entry` can be made on a finished job, in this way only. The handler is unchanged: it never reads the job's status, and no trigger or constraint of §3.9 does; classification is read at acceptance. The job's status does not change. Declined hours make nothing. A late expense or report is still refused. A cancelled job keeps its records (JOB_DOMAIN); voiding one is the CEO's act, and nothing forces it.
+**Job state.** Approval is refused on a `closed` or `cancelled` job, and closure and cancellation wait for pending items, with **two exceptions**, after which the job's status does not change:
+
+- **Late hours (D-27)** wait in Operational, and the CEO's acceptance is their approval. Phase 4 then calls `timesheetApproved` as for any other, so a `timesheet_entry` is made on a finished job. Classification is read at acceptance. Declined hours make nothing.
+- **Late costs (D-35)** are expense submissions marked `arrived_late`, corrected and re-entered ones included. The CEO or the job's PM approves them as any expense, within the PM's limits, and `expenseApproved` carries `arrivedLate: true`: the entry and, if billable, its invoice line are made on the finished job.
+
+A late report is refused, so no usage record is made this way. No trigger or constraint of §3.9 reads a job's status. A cancelled job keeps its records (JOB_DOMAIN); voiding one is the CEO's act, and nothing forces it.
 
 **Archive and return (D-23).** Archiving only stops the person signing in. This module consumes no user event, and no handler reads the submitter's account status or role. An archive, a reactivation and a change of role write nothing in `financial`.
 
@@ -504,13 +520,13 @@ One query, one statement, for one job (a PM's labour needs the call below first)
 | Of which not yet invoiced | lines `pending_inclusion`: today all of them (C5-20) |
 | Gross margin, margin % | `null`, with `marginUnavailableReason: 'no_invoiced_line'` |
 
-**A PM's labour** (D-26; cross-plan ruling, OQ5-23). A PM's labour total, and every total or margin that contains it, counts **only the entries whose price Phase 4 §4.4 shows that PM**; otherwise the difference before and after an approval is that entry's value. Left out are hours the PM typed or closed, late hours and the PM's own from a time as a worker. The module asks `findPriceVisible` (§1.5) once, then sums an entry only if its `submission_id` is in the answer: an allow-list, so an entry approved between the two reads is left out, never counted. `totalCost`, and any later margin, take the same labour. Beside it stands `labourLeftOut {entries, workedSeconds}`: the job's other entries that are not `voided`, with their current worked time. So two managers can see different totals for one job. The CEO's figures are whole, and the CEO's query makes no such call.
+**A PM's labour** (D-26; cross-plan ruling, OQ5-23). A PM's labour total, and every total or margin that contains it, counts **only the entries whose price Phase 4 §4.4 shows that PM**; otherwise the difference before and after an approval is that entry's value. Left out are late hours and the PM's own from a time as a worker; hours the PM typed or closed count, since the PM sees their price (D-32). The module asks `findPriceVisible` (§1.5) once, then sums an entry only if its `submission_id` is in the answer: an allow-list, so an entry approved between the two reads is left out, never counted. `totalCost`, and any later margin, take the same labour. Beside it stands `labourLeftOut {entries, workedSeconds}`: the job's other entries that are not `voided`, with their current worked time. So two managers can see different totals for one job. The CEO's figures are whole, and the CEO's query makes no such call.
 
 **No margin is computed here:** JOB_DOMAIN's margin needs invoiced revenue, and only D-07 adds an `inclusion_status` other than `pending_inclusion`, and the formula with it.
 
-A billable expense is a cost and, by the same amount, a recharge. A voided record adds 0; an adjusted one adds its corrected value. Both stay listed. Submissions not yet approved are not counted. Totals are computed when read; nothing is stored on the job, and no figure is frozen at closure, so **a finished job's labour cost rises** when the CEO accepts late hours (D-27). Held hours are not counted. They make no invoice line, and the margin stays `null`.
+A billable expense is a cost and, by the same amount, a recharge. A voided record adds 0; an adjusted one adds its corrected value. Both stay listed. Submissions not yet approved are not counted. Totals are computed when read; nothing is stored on the job, and no figure is frozen at closure, so **a finished job's costs rise** when the CEO accepts late hours (D-27), and when a late cost is approved (D-35), with its recharge if billable. Held hours and pending costs are not counted. The margin stays `null`.
 
-**Currencies** (OQ4-11, OQ5-02). The figures above are **GBP only**. Each other currency is listed apart with its expense cost and recharges, never converted and never added. A later margin is GBP only and leaves them out. Only expenses and their lines can be in another currency.
+**Currencies** (D-37, OQ5-02). The figures above are **GBP only**. Each other currency is listed apart with its expense cost and recharges, never converted and never added. A later margin is GBP only and leaves them out. Only expenses and their lines can be in another currency.
 
 ### 4.7 Corrections
 
@@ -530,7 +546,7 @@ Values not stated stay. **Equipment on a `per_use` rate:** the amount is the rat
 - **What is shown:** the worker's other **payable** timesheet entries whose shift times intersect this one's: `findApprovedOverlaps`, without those whose entry is `voided`. Payable is every entry not voided, **exported or not**.
 - **Rule:** approval must name each, by submission id, in `confirmedOverlaps`. Missing one: `409 OVERLAP_NOT_CONFIRMED`, with `details.records: [{submissionId, jobId, startedAt, endedAt}]`, nothing written. A name that is not one of them, or any name on another kind of approval: `400`.
 - **Under a lock:** every approval of a timesheet-entry adjustment takes `lockWorkerTime` (§4.13), then reads the list in a new statement. So it and a timesheet approval of the same worker, or two reinstatements, run one after the other.
-- **A CEO may confirm hours they typed themselves** (D-23), since a company may have one CEO. The bar Phase 4 puts on a PM never applies: only the CEO approves here. "Typed" means entered by hand or closed by them (D-26: no rate fact), asked through `findEnteredByActor` for the reinstated submission **and** those named. Where approval names any overlap and the CEO typed one of them, the answer and the audit entry say `confirmedOwnEntry: true`; else `false`. The request detail says it too, before they confirm.
+- **A CEO may confirm hours they typed themselves** (D-23), since a company may have one CEO. Phase 4 lets a PM do the same at approval (D-32); here only the CEO approves. "Typed" means entered by hand or closed by them (D-26: no rate fact), asked through `findEnteredByActor` for the reinstated submission **and** those named. Where approval names any overlap and the CEO typed one of them, the answer and the audit entry say `confirmedOwnEntry: true`; else `false`. The request detail says it too, before they confirm.
 - **Audit:** the confirmed ids and `confirmedOwnEntry` are in `correction_approved`.
 - **The times compared are always current.** No correction changes a shift's start or end: a request has no field for them, and the entry's `started_at` and `ended_at` are the shift's, never updated. So Phase 4 §4.7, comparing the shift times of approved timesheets, stays right after any correction. A wrong start or end is put right by a void and a new hand entry, which Phase 4 checks.
 - **Other adjustments are not asked:** they add no intersection. Of two overlapping approved timesheets, the second approver had to name the first.
@@ -555,9 +571,20 @@ So after "line to 80, expense voided, expense back to 100" the line stays 0 and 
 
 A line may be corrected alone (for example voided: not to be recharged after all), but **never above its entry's current amount**, so not at all upwards while the entry is voided: `422 ABOVE_EXPENSE`, at the request and again at approval. The check at approval is a second barrier: while a line's request waits its entry cannot be corrected, so no sequence of routes reaches it. G5-10 proves the rule at the database. If the line has its own pending request, the entry's approval is `409 CORRECTION_PENDING` (`effect` `blocked`).
 
-**Closed and cancelled jobs** accept corrections from the CEO (JOB_DOMAIN), of entries made from late hours too (D-27). The job's totals change.
+**Closed and cancelled jobs** accept requests from the CEO and the job's PM, approved by the CEO only (D-36), of records made from late hours and late costs too. The job's totals change.
 
-**Wrong job** (OQ5-06). A void removes the cost. To record it on the right job: for hours, a PM or CEO enters the shift by hand there (Phase 3), and it is approved like any other, at the rate in force then. The voided entry's submission stays `approved`, so where the times intersect the approver must name it in `confirmedOverlaps` (Phase 4 §4.7). An expense is sent again. A report follows the new shift. **If the right job is closed or cancelled,** hours typed in there wait for the CEO's acceptance (D-27), but an expense or report cannot be added. Where Phase 3 will not take the hours (the worker was never on the job), pay and cost are settled outside the Ledger. The voided shift cannot be sent again on the old job (Phase 4: one live timesheet per shift).
+**What is corrected where** (D-36). Phase 4's correction on top is a note beside a decided item: it changes no record, money or decision, and nothing here reads it.
+
+| Decided item | On top (Phase 4) | Here |
+|---|---|---|
+| A rejected submission | Yes | No record exists |
+| An approved timesheet or expense | No: `409 CORRECT_THE_RECORD` | Void or adjustment |
+| Stock and equipment lines of an approved report | No | Void or adjustment |
+| The text of an approved report | Yes | No record exists |
+
+**Neither corrects** the text of an approved timesheet or expense. An expense's category or date is put right only by voiding it and sending it again.
+
+**Wrong job** (OQ5-06). A void removes the cost. To record it on the right job: for hours, a PM or CEO enters the shift by hand there (Phase 3), and it is approved like any other, at the rate in force then. The voided entry's submission stays `approved`, so where the times intersect the approver must name it in `confirmedOverlaps` (Phase 4 §4.7). An expense is sent again. A report follows the new shift. **If the right job is closed or cancelled,** hours typed in there wait for the CEO's acceptance (D-27) and an expense sent there waits as a late cost (D-35), from a worker Phase 4 lets send it there; a report cannot be added. Where Phase 3 will not take the hours (the worker was never on the job), or a leaver's **approved** expense was on the wrong job (re-entry covers only rejected items), it is settled outside the Ledger. The voided shift cannot be sent again on the old job (Phase 4: one live timesheet per shift).
 
 **Already exported** (payroll): allowed; flagged and listed (§4.9). **A void with a hand entry on the right job puts the hours in a file twice:** the new entry is exported in full, and the old one stays in its export. Only the company's payroll system can take it back; the list of §4.9 shows it. **Already synced:** Phase 6 reacts to the events (C5-03).
 
@@ -630,9 +657,9 @@ Invariant 24: every query is tenant-scoped, every key includes `company_id`.
 
 ### 4.12 Public surface and ports
 
-`index.ts` exports the module registration and factory, and nothing else: the provider is reachable only through `bind` (Phase 0), and no other module reads records yet. Phase 6 adds what it needs.
+`index.ts` exports the module registration and factory, and nothing else: each provider is reachable only through `bind` (Phase 0), and no other module reads records yet. Phase 6 adds what it needs.
 
-Imports, all downward: `review_centre` (token, types, `ApprovalRefused`, `readApprovalForEffects`, `lockWorkerTime`, `findApprovedOverlaps`, `findEnteredByActor`, `findPriceVisible`), `inventory` (`priceUsage`, `findUnappliedUsage`), `operational` (the functions of §1.5), and Identity (`getDisplayNames`, `getUserContexts`, and the `ceoReentry` token and its types). This module requires `identity.ceoReentry` (§4.15). The `review_centre.approvalEffects` port becomes required; its only provider is this module.
+Imports, all downward: `review_centre` (token, types, `ApprovalRefused`, `readApprovalForEffects`, `lockWorkerTime`, `findApprovedOverlaps`, `findEnteredByActor`, `findPriceVisible`), `inventory` (`priceUsage`, `findUnappliedUsage`), `operational` (the functions of §1.5), and Identity (`getDisplayNames`, `getUserContexts`, and the `ceoReentry` token and its types). This module requires `identity.ceoReentry` (§4.15). The `review_centre.approvalEffects` port becomes required; its only provider is this module. It also provides `review_centre.unfinishedCorrections` (§4.16).
 
 ### 4.13 Lock order
 
@@ -651,7 +678,7 @@ After Phases 3 and 4 (… job → … → 8 submission → 9 file) and before 4a
 | Two requests on one record | Record lock and pending key: one waits |
 | Approve / approve, approve / reject | Record lock: the second finds it decided |
 | Reinstating hours / a timesheet approval, or another reinstatement, of the same worker | The worker's advisory lock: the second sees what the first made payable |
-| Request / job closure | Job lock: a PM's request is refused after closure |
+| Request / job closure | Job lock. Request first: closing lists it (§4.16). Closure first: the request is accepted all the same |
 | Export / correction | Record lock. Approval first: an export sent with the earlier figures is `409 RECORD_CHANGED`; sent again, it holds the corrected value, or not the voided entry. Export first: an approval sent with `exported: false` is `409 RECORD_CHANGED`; approved again with `true`, the correction is flagged |
 | Export / export | The second waits, then finds them exported |
 | Export / approval of hours | No shared row: a new entry is in this export's figures (`409 RECORD_CHANGED` if not as sent) or in the next export |
@@ -672,42 +699,62 @@ Authority, locks, read by id, **scope first**, then:
 
 Every insert under a caller's id is `ON CONFLICT DO NOTHING`, then read again.
 
-### 4.15 The password and a code again, to make an export (OQ5-21)
+### 4.15 The password and a code again (D-41, OQ5-21)
 
-An export cannot be undone and takes every waiting entry. A stolen CEO session must not be enough to do that (the reason of Phase 2 §4.12). So **making an export asks for the CEO's own current password and a current authenticator code**, in `currentPassword` and `code`. Corrections and downloads do not: a correction can be corrected, is audited and is seen, and a download shows pay the CEO's screens show already.
+Two acts ask the CEO for their **current password and a current authenticator code** again, in `currentPassword` and `code`: **lifting an account's limits** (D-41, Operational's route) and, proposed here, **making a payroll export** [OQ5-21]. An export cannot be undone and takes every waiting entry, and a stolen CEO session must not be enough (the reason of Phase 2 §4.12). Corrections and downloads do not ask: a correction can be corrected, is audited and is seen, and a download shows pay the CEO's screens show already. One port serves both acts. **It is built in Phase 4, as this section describes;** part 5.5 only requires it.
 
-Phase 2's mechanism, limits and codes apply unchanged (its §4.12, §4.13, §5.3). The password comes first, counted **per user** on the `reentry` count (§4.5): five wrong in 15 minutes block these checks for 15 minutes, never sign-in, and sign-in failures never block them. Only after a right password is the code checked and **spent**, in its own unit; it is accepted once, and 5 wrong codes in 15 minutes or 30 in 30 days are `429 TWO_FACTOR_LOCKED`. **A recovery code is not accepted**, and for 24 hours after the CEO replaced their authenticator using one, the answer is `403 RECOVERY_WAIT`, whatever was sent. **A request refused after that check** (`RECORD_CHANGED`, say) has used its code: the next try waits for a fresh one. No answer is `401`. **No unit is open while the password is compared.** Neither value is stored, logged, audited or put in an event, and a repeat asks for neither.
+Phase 2's mechanism, limits and codes apply unchanged (its §4.12, §4.13, §5.3). The password comes first, counted **per user** on the `reentry` count (§4.5), one count for both acts: five wrong in 15 minutes block these checks for 15 minutes, never sign-in, and sign-in failures never block them. Only after a right password is the code checked and **spent**, in its own unit; it is accepted once, and 5 wrong codes in 15 minutes or 30 in 30 days are `429 TWO_FACTOR_LOCKED`. **A recovery code is not accepted**, and for 24 hours after the CEO replaced their authenticator using one, the answer is `403 RECOVERY_WAIT`, whatever was sent. **A request refused after that check** (`RECORD_CHANGED`, say) has used its code: the next try waits for a fresh one. No answer is `401`. **No unit is open while the password is compared.** Neither value is stored, logged, audited or put in an event, and a repeat asks for neither.
 
-**The port `identity.ceoReentry`**, `{ humanOnly: true, roles: ['ceo'] }`. Identity defines it, binds it and exports the token and its types from `index.ts`; Financial imports the token and lists it in `requiresPorts`. It arrives in part 5.5's one commit. No platform file changes. It keeps the division Identity has already built (`proveAgain`, then `confirmProof`):
+**The port** is defined and bound by Identity and exported, with its types, from `index.ts`; `ApiRequest` is Identity's type of `application/context.ts`, exported with them.
+
+```ts
+export interface CeoReentry {
+  prepare(uow: UnitOfWork): Promise<PreparedReentry>;
+  confirm(uow: UnitOfWork, proof: ReentryProof): Promise<void>;
+}
+export interface PreparedReentry {
+  compare(req: ApiRequest, input: { currentPassword?: string; code?: string }): Promise<ReentryProof>;
+}
+export type ReentryProof = object; // always {}
+export const ceoReentryPort = definePort<CeoReentry>("identity.ceoReentry", { humanOnly: true, roles: ["ceo"] });
+```
+
+It keeps the division Identity has already built (`proveAgain`, then `confirmProof`):
 
 | Call | Does |
 |---|---|
-| `prepare(uow)` | In the use case's short unit: confirms an active CEO and reads their sign-in facts. Answers `{ compare(req, { currentPassword?, code? }) }`, a plain function, since every port method needs a live unit and this is called **after** the unit closes |
-| `compare(req, input)` | Phase 2 §4.12 steps 2 to 4, with `held: true, recovery: false`, in Identity's own units under the context of `prepare`'s unit. It takes the request to drop `password` and `code` from `req.body` before joining the password queue, and to leave the queue when the client has gone. Answers a proof |
-| `confirm(uow, proof)` | Step 5, in the use case's unit: the actor's facts read again. A new hold is `403 RECOVERY_WAIT`, a changed hash `403 PASSWORD_INCORRECT`, a changed enrolment `403 CODE_REQUIRED` |
+| `prepare(uow)` | In the use case's short unit: confirms an active CEO and reads their sign-in facts. Answers `compare`, a plain function, since every port method needs a live unit and this is called **after** the unit closes |
+| `compare(req, input)` | Phase 2 §4.12 steps 2 to 4, with `held: true, recovery: false`, in Identity's own units under the context of `prepare`'s unit. It takes the request to drop `req.body` before joining the password queue, and to leave the queue when the client has gone. Answers a proof |
+| `confirm(uow, proof)` | Step 5, in the use case's unit: the actor's facts read again. No longer an active CEO is `403 FORBIDDEN`, a new hold `403 RECOVERY_WAIT`, a changed hash `403 PASSWORD_INCORRECT`, a changed enrolment `403 CODE_REQUIRED` |
 
-**The proof is opaque.** Identity's holds the password hash, so the port answers an empty object and keeps the real proof, with the user's id, in a private map. An object it did not make, or another user's, is a fault. Financial never sees a hash or a secret. The platform's wrapper refuses every caller of `prepare` and `confirm` but a human CEO without causation.
+**The proof is opaque.** Identity's holds the password hash, so the port answers an empty object and keeps the real proof, with the user's id, in a private `WeakMap`. An object it did not make, or another user's, is a fault. The caller never sees a hash or a secret. The platform's wrapper refuses every caller of `prepare` and `confirm` but a human CEO without causation.
 
 **Refusals.** Identity's checks throw `RefusedError`, which only its own `toHttpError` turns into an answer; anywhere else it is a `500`. So `compare` and `confirm` pass what they catch through it: an `AppError` with the **status, code and sentence of Identity's routes**, and `compare` sets `Retry-After` on `req.res` for `429 TOO_MANY_ATTEMPTS` and `429 TWO_FACTOR_LOCKED`. A full queue's `503 SERVICE_BUSY` and a client that has gone pass unchanged: the platform's handler answers the first with `Retry-After` and the second not at all.
 
-**Financial's route** parses the whole body before `compare`, which clears it, with Identity's bounds (`currentPassword` 1 to 256, `code` at most 32, both optional), so that a missing one is Identity's `403`, not a `400`. It passes them on and keeps no other copy.
+**The caller's route** parses the whole body before `compare`, which clears it, with Identity's bounds (`currentPassword` 1 to 256, `code` at most 32, both optional), so that a missing one is Identity's `403`, not a `400`. It passes them on and keeps no other copy.
 
-**Dependencies, at call time.** A binding is made while ports are created, when `ports.find` throws, and Identity's dependencies call it; it throws after start-up too. So the binding builds nothing: each method, when called, takes `apiDependencies(deps)`, which by then holds what the build of Identity's router made with the same `deps`. It never calls `createIdentityDependencies`. The worker builds the binding, to satisfy its start-up check of required ports, and never reaches a method: Financial asks for the port only when building its router, and a human-only port cannot be taken there. The binding and the router so share one password queue and one `clock`.
+**Dependencies, at call time.** The binding **declares no `uses`**: the platform gives a binding with `uses` a new `deps` object, so `apiDependencies` would build a second set, with its own password queue. A binding is made while ports are created, when `ports.find` throws, and Identity's dependencies call it; it throws after start-up too. So the binding builds nothing: each method, when called, takes `apiDependencies(deps)`, which by then holds what the build of Identity's router made with the same `deps`. It never calls `createIdentityDependencies`. The worker builds the binding, to satisfy its start-up check of required ports, and never reaches a method: a requirer asks for the port only when building its router, and a human-only port cannot be taken there. The binding and the router so share one password queue and one `clock`.
 
-**What part 5.5 changes in Identity**, and nothing else:
+**What Phase 4 adds to Identity**, and nothing else:
 
 1. `application/ports.ts`: the token and its types.
 2. A new `api/ceo-reentry.ts`: the implementation over `ceoOf`, `activeCeo`, `readSignInFacts`, `proveAgain`, `confirmProof` and `toHttpError`, and the proof map. In `api/`, since the application layer does not import `api/errors.ts`.
 3. `index.ts`: exports the token and types; the option `provideCeoReentry`, which adds the binding.
 4. Tests of the binding.
 
-`password-again.ts`, `codes.ts`, `errors.ts`, `inputs.ts`, `dependencies.ts` and the user use cases do not change. Outside Identity, `server/modules/registry.ts` passes `provideCeoReentry: true`.
+`password-again.ts`, `codes.ts`, `errors.ts`, `inputs.ts`, `dependencies.ts` and the user use cases do not change. **The option is off by default**, as Identity's other such options are: a provided port that nobody requires stops start-up. `server/modules/registry.ts` passes `provideCeoReentry: true` in the commit that adds the first requirement, Operational's.
 
-**The option** is **off by default**, as Identity's other such options are: a provided port that nobody requires stops start-up. The real registry passes `true` from part 5.5, in the commit that adds Financial's requirement.
+UC5-07 runs a short unit (`lockAndConfirm`; a repeat of this `exportId` is answered at once, **with no password or code**; else `prepare`), then `compare(req, …)` with no unit open, then the writing unit (`lockAndConfirm`, the locks, `confirm`, the repeat check again, the write).
 
-UC5-07 therefore runs a short unit (`lockAndConfirm`; a repeat of this `exportId` is answered at once, **with no password or code**; else `prepare`), then `compare(req, …)` with no unit open, then the writing unit (`lockAndConfirm`, the locks, `confirm`, the repeat check again, the write).
+**If the owner says no to OQ5-21,** the export's use of the port, its `currentPassword` and `code` fields, their error codes and G5-64, 66, 67 and 73 go. The port stays (D-41).
 
-**If the owner says no to OQ5-21,** this section, the port and its option, the `currentPassword` and `code` fields, their error codes and G5-64, 66, 67 and 73 go.
+### 4.16 Requests waiting when a job closes (D-39)
+
+`review_centre` owns the port `review_centre.unfinishedCorrections`, `{ humanOnly: true, roles: ['ceo'] }`, and finds it optionally; this module provides it: `listForJob(uow, jobId): UnfinishedItem[]`.
+
+- It answers `{ kind: 'correction_request', id: requestId }` for each `pending` request on a record of that job, in the unit's company, in `requested_at, request_id` order. One statement, no lock.
+- A request not named at closing is `409 UNFINISHED_ITEMS` (Phase 4), which lists **everything** unfinished at that moment, the named items too: the screen replaces its list with it. A named one stays `pending` and can be decided after. Cancelling is unaffected (D-30).
+- None slips past: a request holds the job `S` until commit, closing takes the job lock that conflicts with it, and the list is read in a new statement under that lock.
 
 ---
 
@@ -732,7 +779,7 @@ No route, no second `lockAndConfirm` and no lock of their own: each runs in the 
 | ID | Use case | Checks, in order | Writes | Statements (about) |
 |---|---|---|---|---|
 | UC5-01 | `timesheetApproved` | `readApprovalForEffects` answers; records of the submission exist: return them | header, entry; `TimesheetEntryCreated`, `PayrollRecordContributed` | 7 |
-| UC5-02 | `expenseApproved` | the same | 1 or 2 headers, their rows; `ExpenseEntryCreated`, `InvoiceLineItemCreated` | 7 |
+| UC5-02 | `expenseApproved` | the same; unless `arrivedLate`, the job is not `closed` or `cancelled` (a fault) | 1 or 2 headers, their rows; `ExpenseEntryCreated`, `InvoiceLineItemCreated` | 8 |
 | UC5-03 | `reportApproved` | the same; then one `priceUsage` call; `LOCATION_NOT_AVAILABLE` → `ApprovalRefused` with its `lineNos` | headers, rows; per usage record one audit entry and one event | 5 + those of `priceUsage` + **2 per line**, at most 100 lines (OQ5-19) |
 
 `timesheetApproved` and `expenseApproved` return `{ recordType, recordId }[]`; `reportApproved` returns `{ records, applied }` (Phase 4 §4.7), `applied` from the values just frozen. A repeat in the same transaction answers the existing records and the same `applied`: every price from the records; `locationName`, which no record stores, from a `priceUsage` call with the stored locations as overrides, its prices ignored. Phase 4 answers a repeated request before the port, so only a module test reaches this.
@@ -741,7 +788,7 @@ No route, no second `lockAndConfirm` and no lock of their own: each runs in the 
 
 | ID | Use case | Who | Checks, in order | Writes | Statements (about) |
 |---|---|---|---|---|---|
-| UC5-04 | RequestCorrection | CEO, PM | scope (PM: manages the job, else `404`); not the actor's own money (`403 OWN_RECORD`); repeat by `requestId` (`409 ID_IN_USE`); PM: job not `closed` or `cancelled` (`422 JOB_NOT_OPEN`); no pending request (`409 CORRECTION_PENDING`); `baseSequence` current (`409 RECORD_CHANGED`); void of a voided record (`422 ALREADY_VOIDED`); a line's amount not above its entry's (`422 ABOVE_EXPENSE`); values fit the record type, within §4.7's limits, complete after a void, and change something (`400`) | request (`ON CONFLICT DO NOTHING`; nothing inserted and no row by this id: `409 CORRECTION_PENDING`) | 11 |
+| UC5-04 | RequestCorrection | CEO, PM | scope (PM: manages the job, else `404`); not the actor's own money (`403 OWN_RECORD`); repeat by `requestId` (`409 ID_IN_USE`); no pending request (`409 CORRECTION_PENDING`); `baseSequence` current (`409 RECORD_CHANGED`); void of a voided record (`422 ALREADY_VOIDED`); a line's amount not above its entry's (`422 ABOVE_EXPENSE`); values fit the record type, within §4.7's limits, complete after a void, and change something (`400`) | request (`ON CONFLICT DO NOTHING`; nothing inserted and no row by this id: `409 CORRECTION_PENDING`) | 11 |
 | UC5-05 | ApproveCorrection | **CEO** | request exists; `approved`: answer; `rejected` (`409 ALREADY_DECIDED`); `OWN_RECORD`; sequence, `exported` and `lineSequence` as shown (`409 RECORD_CHANGED`); the invoice line has no pending request of its own (`409 CORRECTION_PENDING`); approving a line's request, its amount not above its entry's (`422 ABOVE_EXPENSE`); `confirmedOverlaps` as §4.7 (`409 OVERLAP_NOT_CONFIRMED`, `400`) | request decided; correction record, then, in a **second insert**, the caused one; status; audit; events. Nothing relies on the order of rows within an insert | 20; a timesheet adjustment adds the lock and the overlap reads |
 | UC5-06 | RejectCorrection | **CEO** | request exists; `rejected`: answer; `approved` (`409 ALREADY_DECIDED`); `OWN_RECORD` | request; audit; event | 9 |
 | UC5-07 | ExportPayroll | **CEO** | end ≥ start and not after today in `Europe/London` (`400`); repeat by `exportId` (`409 ID_IN_USE`); the password and code (§4.15); after the locks: something to take (`409 NOTHING_TO_EXPORT`); its count and total pay are the `entryCount` and `grossValue` sent (`409 RECORD_CHANGED`) | the export; its payroll records, then their entries, each one `INSERT … SELECT` from the export set of §4.13, by its ids; the count and total checked are that set's; one audit entry | about 13, whatever the number of entries, and Identity's for the check; the payroll triggers add their own reads |
@@ -833,7 +880,7 @@ A PM filtering by a job they do not manage gets `404`.
 | `CorrectionView` | `correctionId, requestId, sequence, kind, previousAmount, correctedAmount, delta, correctedQuantity, correctedUnitValue, correctedWorkedSeconds, reason, approvedBy: PersonRef, approvedAt` |
 | Record detail | `RecordView` plus `corrections[]`, `requests[]` |
 | `RequestView` | `requestId, recordId, recordType, jobId, kind, reason, values, baseSequence, requestedBy: PersonRef, requestedAt, status, decidedBy, decidedAt, decisionNote` |
-| Request detail | `RequestView` plus `record: RecordView`, `resultingAmount`, `line`, `canDecide`; **CEO:** `exported`, `overlaps` (§4.7: for a pending adjustment of a voided timesheet entry, `{submissionId, jobId, startedAt, endedAt}[]`; else empty) and `confirmedOwnEntry` (§4.7: whether the caller typed this entry's hours or a listed one's; `false` when the list is empty). `line` is the invoice line of an expense entry under this request, `{recordId, sequence, currentAmount, effect}` (`effect`: `voided`, `set`, `lowered`, `left`, `blocked`); else `null`, a request on the line itself included, and approval then sends `lineSequence: null`. `canDecide`: the caller is a CEO, the request is `pending` and the record is not from the caller's own submission; approval can still refuse (§5.3). For a decided request `resultingAmount` and `line` are `null` |
+| Request detail | `RequestView` plus `record: RecordView`, `resultingAmount`, `line`, `canDecide`; **CEO:** `exported`, `overlaps` (§4.7: for a pending adjustment of a voided timesheet entry, `{submissionId, jobId, startedAt, endedAt}[]`; else empty) and `confirmedOwnEntry` (§4.7: whether the caller typed this entry's hours or a listed one's; `false` when the list is empty). `line` is the invoice line of an expense entry under this request, `{recordId, sequence, currentAmount, effect}` (`effect`: `voided`, `set`, `lowered`, `left`, `blocked`); else `null`, a request on the line itself included, and approval then sends `lineSequence: null`. `canDecide`: the caller is a CEO, the request is `pending` and its `worker_id` is not the caller, nor its `submitted_by` unless the caller is the only active CEO; approval can still refuse (§5.3). For a decided request `resultingAmount` and `line` are `null` |
 | Totals | `jobId, currency: "GBP", labourCost, expenseCost, materialsCost, equipmentCost, totalCost, rechargedExpenses, notYetInvoiced, margin, marginPercent, marginUnavailableReason, otherCurrencies[{currency, expenseCost, rechargedExpenses}], pendingRequests` (requests waiting for a decision); **PM only:** `labourLeftOut {entries, workedSeconds}` |
 | Not yet exported | `entryCount, grossValue, pendingRequests` over the whole selection, beside `data[{recordId, worker: PersonRef, classification, jobId, jobTitle, workDate, workedSeconds, billableSeconds, grossValue, requestWaiting}]` |
 | `ExportView` | `exportId, periodStart, periodEnd, createdBy: PersonRef, createdAt, entryCount, grossValue, pendingRequests` |
@@ -862,7 +909,7 @@ Commands answer: request and reject `RequestView`; export `ExportView`; approve 
 | `PASSWORD_REQUIRED`, `PASSWORD_INCORRECT`, `CODE_REQUIRED`, `CODE_INCORRECT`, `RECOVERY_WAIT` | 403 | UC5-07; Phase 2 §4.12 |
 | `TOO_MANY_ATTEMPTS`, `TWO_FACTOR_LOCKED` | 429 | UC5-07; Phase 2 §4.5, §4.13 |
 | `SERVICE_BUSY` | 503 | Any command: a lock wait (§4.13); UC5-07 also the password queue |
-| `JOB_NOT_OPEN`, `ALREADY_VOIDED` | 422 | UC5-04 |
+| `ALREADY_VOIDED` | 422 | UC5-04 |
 | `ABOVE_EXPENSE` | 422 | UC5-04, 05 (§4.7) |
 | `LOCATION_NOT_AVAILABLE` | 422 | UC5-03, answered by Phase 4's approve route |
 
@@ -905,6 +952,8 @@ Every type is registered to `financial_normalization` and written in the unit of
 | `adjustment_request_created` | yes | UC5-04 | `financial_record` → `correction_request` | current values → asked values; **reason** | 5.4 |
 | `correction_approved` | yes | UC5-05, one per correction record | `financial_record` → `correction_record` | amount, quantity, unit value, worked seconds, status; `requestId`; confirmed overlap ids, if any, and `confirmedOwnEntry` (§4.7) | 5.4 |
 | `correction_rejected` | yes | UC5-06 | `financial_record` → `correction_request` | request status; **note** | 5.4 |
+
+On a request, approval or rejection made under the only CEO's exception (§4.3), the entry also holds `onlyCeo: true`.
 | `payroll_record_correction_required` | yes | UC5-05 on an exported entry | `financial_record` → `correction_record` | gross as exported → gross now; `exportId`, `payrollRecordId` | 5.5 |
 | `payroll_exported`* | no (C5-17) | UC5-07 | `payroll_export` → none | — → dates, entry count, payroll record count, total gross | 5.5 |
 | `payroll_export_downloaded`* | no | UC5-08, every download | `payroll_export` → none | — → `exportId`, classification, row count | 5.5 |
@@ -934,9 +983,9 @@ Tests live in `server/tests/gate/phase-5-financial/`. `backend-test-engineer` wr
 | G5-01 | List every column of `financial` against a pinned list | Equal |
 | G5-02 | Compare every grant with §3.8; `INSERT` a withheld column as app; any access as `ledger_worker`, `ledger_runtime`, an insert into each table included (Gate 2) | Equal; **G** |
 | G5-03 | `DELETE`, `TRUNCATE` every table as app, worker, runtime and owner; the owner's `TRUNCATE … CASCADE` (D-05) | Refused; the `_no_delete` and `_no_truncate` triggers stop the owner |
-| G5-04 | `UPDATE` each content column of each table as app, then as owner; set `records.status` with no correction record; change a request's content, decide it twice (inv 2, 3); as app, a request, a decision and a correction record under the record's own worker's id (OQ5-04) | **G**; `_no_update`, `records_status_only`, `correction_requests_rules`, `correction_records_match_request` |
+| G5-04 | `UPDATE` each content column of each table as app, then as owner; set `records.status` with no correction record; change a request's content, decide it twice (inv 2, 3); as app, a request, a decision and a correction record under the record's own worker's id (D-36) | **G**; `_no_update`, `records_status_only`, `correction_requests_rules`, `correction_records_match_request` |
 | G5-05 | Every constraint and index of §3 by name or columns; break each check and key as owner | Present; **C** |
-| G5-06 | As `ledger_app`, **raw SQL**: a header and entry for a submission that is pending, rejected, unknown, or approved in an **earlier** transaction; inside an approval, another `approved_by`, `approved_at`, job or worker, and a record type that does not fit (inv 1, 6; Gate 2) | `records_approved_only` |
+| G5-06 | As `ledger_app`, **raw SQL**: a header and entry for a submission that is pending, rejected, unknown, or approved in an **earlier** transaction; inside an approval, another `approved_by`, `approved_at`, job or worker, and a record type that does not fit; on a re-entry, the sender as `worker_id`; and an insert that supplies `submitted_by` (inv 1, 6; Gate 2) | `records_approved_only`; the last, the grant |
 | G5-07 | As app, in one transaction that approves the submission. **(a)** The five wrong inserts §3.9 names. **(b)** Each other column a `_matches_source` trigger compares. **(c)** The right values. **(d)** A second timesheet, expense or invoice-line header for one submission with `line_no` 1, and a report record with 0 | (a), (b) the named trigger; (c) accepted; (d) `records_line_no_check` |
 | G5-08 | A header with no row of its kind, committed | `records_child_present` |
 | G5-09 | A row in A naming B's job, submission, user, item, location, asset, record or export (inv 24) | Foreign key, by name |
@@ -963,7 +1012,8 @@ Tests live in `server/tests/gate/phase-5-financial/`. `backend-test-engineer` wr
 | G5-25 | Count statements for reports of 1 and of 10 lines; 1 and 10 equipment lines | The difference is 2 per added line |
 | G5-68 | **D-23.** W1 has three ended shifts: two pending, one rejected. Archive W1; change the base rate; approve the first pending one, then change W1's classification. Reactivate W1 as PM (as G4-88: accept, set up the authenticator, sign in); change the rate again. Approve the second pending one; W1 corrects the rejected one; C1 approves it | Three entries, each at the rate in force when its shift ended, the first with the old classification and the later two with the new one, no `500`; the first unchanged by the return; the archive and the reactivation write no `financial` row and no event or audit entry of this module |
 | G5-71 | **D-23.** W1 submits a billable expense and a report with stock and equipment lines; archive W1; C1 approves both | The expense entry, invoice line, stock and equipment records are made as for anyone, with no `500`; the worker moves the stock level; the record reads name W1, `archived: true` |
-| G5-74 | **D-27.** Hours arrive late on a closed job and on a cancelled one; C1 accepts both and declines a third. Then: a late expense, a late report, and P1's correction request on an accepted entry. Read the totals (from part 5.3); export before and after an acceptance, with a `periodEnd` that covers both (from 5.5) | One entry each, at the rate in force when the shift ended, job status unchanged; nothing for the declined one; refused, refused, `422 JOB_NOT_OPEN`. C1's labour total rises by the entry (P1's does not, G5-75); the second export takes only the late entry, and the first and its file are unchanged |
+| G5-74 | **D-27.** Hours arrive late on a closed job and on a cancelled one; C1 accepts both and declines a third. Then: a late report, and P1's correction request on an accepted entry. Read the totals (from part 5.3); export before and after an acceptance, with a `periodEnd` that covers both (from 5.5) | One entry each, at the rate in force when the shift ended, job status unchanged; nothing for the declined one; the report refused, the request accepted. C1's labour total rises by the entry (P1's does not, G5-76); the second export takes only the late entry, and the first and its file are unchanged |
+| G5-78 | **D-35, D-36.** A billable and a non-billable late expense on a closed J1 and a cancelled J3; C1 approves the billable one, the PM the other. C1 enters again the rejected expense and report of an archived W2 on an open job, and an expense on a closed one; C2 approves. Module test: `expenseApproved` with `arrivedLate: false` and a job read answering `closed` | Entries, and a line for the billable one, on the finished jobs, status unchanged; `worker_id` W2 and `submitted_by` C1, events and usage naming W2; the module test faults and writes nothing |
 
 ### 9.4 Part 5.3: reads and figures
 
@@ -972,11 +1022,11 @@ Tests live in `server/tests/gate/phase-5-financial/`. `backend-test-engineer` wr
 | G5-26 | W1 and a portal token call every `/financial` route; sweep every worker and portal response of the app for the markers (Gate 4; inv 26) | `403` before any read; no financial value |
 | G5-27 | P1 reads J2's record, totals and list; after J1 is given to P2; PM bodies (J1 with two ordinary entries of different, non-zero value, the totals included) searched for `exported`, `payrollRecordId` and the marker rates and labour values and billable adjustment reasons, after W1's classification has been changed; P1 filters by `payrollRecordId` | `404`; follows the manager; absent (D-26), with `classification` present and as frozen at approval (D-25); `403` |
 | G5-28 | Seed rows in B; read every list and total as A's CEO; B's ids in every path and filter | Nothing of B; `404` |
-| G5-29 | Totals of a job with all five kinds, a non-billable expense, a EUR billable expense, a pending submission | For C1, §4.6 exactly, with no `labourLeftOut`; for the job's PM, who made none of the facts, the same figures with `labourLeftOut` zero; EUR apart; pending not counted; `margin` and `marginPercent` `null` with `no_invoiced_line` |
+| G5-29 | Totals of a job with all five kinds, a non-billable expense, a EUR billable expense, a pending submission | For C1, §4.6 exactly, with no `labourLeftOut`; for the job's PM, with none of the hours late or their own, the same figures with `labourLeftOut` zero; EUR apart; pending not counted; `margin` and `marginPercent` `null` with `no_invoiced_line` |
 | G5-30 | **Prototype comparison:** the work of `dj-kitchen-extract-1`, entered as §1.7 (Gate 3) | 896.00, 84.00, 1200.00, 185.00; total 2365.00; recharged 185.00; no margin, with the reason. Each other difference is a row of §10 |
 | G5-31 | Lists with page size 2, and with `limit=1` over rows of equal and of microsecond-different times; each filter; the request list with no `status`; counts for 1 and 50 rows | Every row once in §3.10's order and direction; `400`; equal statement counts |
 | G5-32 | Usage applied, dead-lettered, altered, younger than 15 minutes, B's, old rows seeded by `decided_at`; more candidates than `limit`, a page with none unapplied among them; P1 asks | Exactly the unapplied and altered, older, of A, by following `nextCursor`; `403` |
-| G5-76 | **D-26, a PM's totals.** J1 has two ordinary entries of different value, one P1 typed, one P1 closed and one of P1's own as a worker; P1 reads the totals before and after each approval. Late hours for J1 are accepted last, once it is closed. J1 passes to P2, who reads the totals. Unit test: a record whose submission the visible list does not name | P1's `labourCost` and `totalCost` equal exactly what the two ordinary entries give; each of the other four raises `labourLeftOut` entries and worked time and nothing else. C1 sees the whole. P2 sees the typed and closed ones counted, the late one not. The unnamed record is left out |
+| G5-76 | **D-26, a PM's totals.** J1 has two ordinary entries of different value, one P1 typed, one P1 closed (both approved by P1, D-32) and one of P1's own as a worker; P1 reads the totals before and after each approval. Another job of P1's, J4, is closed and late hours are accepted on it. J1 passes to P2 while open, is then closed, and late hours are accepted on it; P2 reads the totals. Unit test: a record whose submission the visible list does not name | P1's `labourCost` and `totalCost` equal exactly what the ordinary, typed and closed entries give; P1's own, and the late one on J4, raise `labourLeftOut` entries and worked time and nothing else. C1 sees the whole. P2 sees everything on J1 counted, P1's own included, but the late one. The unnamed record is left out |
 | G5-61 | **Every CEO-only route as a PM.** The test holds two lists, CEO-only and CEO-or-PM, and compares them with the routes the app registers under `/financial`, so a new route fails until it is listed; then calls each CEO-only route as P1 with good input | Every route listed; `403`; no pay, classification or export id in any body |
 
 ### 9.5 Part 5.4: corrections
@@ -987,12 +1037,12 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 |---|---|---|
 | G5-33 | **(a)** For each of the five record types, equipment **on a `per_hour` rate and, separately, on a `per_use` rate**: void; adjust; adjust again; void; adjust after the void (inv 2, 3, 5). **(b)** A `per_use` record voided, then reinstated by minutes alone; its minutes changed alone | (a) The request detail shows the resulting amount before approval; amounts by §3.1; statuses of §4.1; a chain of correction records in the record's detail; the original rows byte-identical throughout. (b) Voided, 0.00 and 0 minutes; reinstated, the rate; the change of minutes, 0.00 |
 | G5-34 | Zero, negative or out-of-range values (worked above 31 days; on an entry first approved longer than that, a change of rate alone **succeeds**); billable above worked; a value of another type; a typed total on a timesheet; no change; adjustment after a void with no quantity; a void with any value; void of a voided record | `400 VALIDATION_ERROR`, `422 ALREADY_VOIDED` |
-| G5-35 | P1 approves or rejects; P1 requests on J2; P1 and C1 request on a closed and a cancelled job; P1 requests while open, the job closes (and, separately, is cancelled), C1 approves and rejects | `403`; `404`; `422 JOB_NOT_OPEN` for P1, accepted for C1; the earlier request is decided by C1 |
-| G5-36 | C1's own timesheet, expense and report records (C1 and P1 were workers when their shifts were recorded and were promoted since, Phase 2; C2 approved them): C1 requests, approves, rejects; then C2 (C5-21) | `403 OWN_RECORD` each; C2 succeeds; a PM's request on C1's record waits. P1 requesting on that timesheet of P1's on J1: `403 OWN_RECORD` |
+| G5-35 | P1 approves or rejects; P1 requests on J2, open and then closed; P1 and C1 request on a closed and a cancelled J1, P1 once with `rate`; C1 approves and rejects; P1 requests while open, the job closes (and, separately, is cancelled), C1 decides | `403`; `404`; accepted for both, whatever the state; `rate` `400`; the CEO decides each, made before or after the closing |
+| G5-36 | C1's own timesheet, expense and report records (C1 and P1 were workers when their shifts were recorded and were promoted since, Phase 2; C2 approved them): C1 requests, approves, rejects; then C2 (C5-21) | `403 OWN_RECORD` each, the sender of a re-entry included; C2 succeeds; a PM's request on C1's record waits. With C1 the only active CEO: the re-entry's correction succeeds and its entries say `onlyCeo: true`; C1's own record is still `403`. P1 requesting on that timesheet of P1's on J1: `403 OWN_RECORD`. Also a billable expense and a report that C1 entered again for an archived W2, approved by C2, and an expense P1 entered again: the sender acts on each. Then C2 is deactivated: C1 requests and approves a correction of one of C1's re-entries, and requests one of C1's own record |
 | G5-37 | A second request while one waits; a stale `baseSequence`; approve after the invoice line was corrected since the request detail was read | `409 CORRECTION_PENDING`; `409 RECORD_CHANGED`, twice |
 | G5-38 | Resend request, approval, rejection; the request id with another value, and with another `reason`; approve a rejected one; read a decided request | `200`, nothing written, the repeated approval with the same `corrections[]`; `line` and `resultingAmount` `null`; `409 ID_IN_USE`; `409 ALREADY_DECIDED` |
 | G5-39 | Correct a billable expense (inv `INV5-07`). **(a)** Void; adjust; void then adjust. **(b)** With the line first lowered alone to 80: the entry to 90, then to 70. **(c)** Then void, then back to 100. **(d)** A line request above the entry, and one on a voided entry. **(e)** A rejected line request, then adjust the entry. **(f)** Adjust the entry with a line request pending | `effect` as each request detail shows it before approval (§4.7): (a) `voided`, `set`, `voided`, `set`; (b) `left`, `lowered`; (c) `voided`, then `left` with the line still 0; (d) `422 ABOVE_EXPENSE`; (e) `set`; (f) `409 CORRECTION_PENDING`. No state has the line above the entry |
-| G5-40 | **L:** two requests; approve against approve and against reject; a PM's request against job closure; an entry's approval against a new request on its line | One wins, the other a §6.4 code; never `500` or a deadlock |
+| G5-40 | **L:** two requests; approve against approve and against reject; an entry's approval against a new request on its line | One wins, the other a §6.4 code; never `500` or a deadlock |
 | G5-41 | Make the audit append, an event write and the second correction record of a cascade fail | Nothing changed, the request still pending |
 | G5-42 | **Table of corrections:** audit and events of request, approval, rejection, for a quantity change, a cost-only change and a timesheet | §7 and §8; `stock` set only for a changed stock quantity, signed; no reason or amount in an event |
 | G5-43 | Void a timesheet approved on the wrong job; enter it by hand on the right one and approve, naming the first in `confirmedOverlaps` | Cost leaves one job; the new entry has the rate then in force |
@@ -1002,7 +1052,8 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | G5-62 | **L:** for approve and for reject, hold the request after the request-level check; demote C1 to PM, and separately deactivate C1; release | `403`; nothing decided, recorded or audited |
 | G5-70 | Void entry A; enter the same hours by hand on another job (B) and approve it, naming A; request A's reinstatement. Read the request as C1 and as the PM; approve with no name, a wrong id, then B's. Also with B voided, a shift that only touches A's times, another worker's shift, and an adjustment of an entry not voided. Send an adjustment with `startedAt`, then `endedAt`; then change A's worked seconds. **Races**, each with two different acting users (one user's own lock would order them anyway) and records on two jobs: (1) two voided overlapping entries of one worker: hold C1's reinstatement of one before its commit, send C2's of the other and **require it to be seen waiting** on the worker's advisory lock, then release; (2) B pending again: hold C2's approval of it, naming A, before its commit, send C1's reinstatement of A with no name, **require it to be seen waiting** on that lock, then release | C1's detail lists B, the PM's has no such field; `409 OVERLAP_NOT_CONFIRMED` with B; `400`; approved, and the audit holds B's submission id. The other four: approved with no name. `startedAt` or `endedAt`: `400`, nothing written; after the change of seconds A's start, end and overlaps are the same. Race 1: the first is approved; the second waits, then `409 OVERLAP_NOT_CONFIRMED` naming the first. Race 2: B is approved; the reinstatement waits, then `409 OVERLAP_NOT_CONFIRMED` naming B |
 | G5-72 | As G5-70, C1 entering B by hand: read the request as C1; C1 approves naming B. The same with A entered by C1. Twin: C2 reads and approves. Repeat C1's approval | C1: `confirmedOwnEntry: true` in the detail, the answer and the audit entry; C2: `false` in all three; the repeat `200`, `null` |
-| G5-75 | **D-26, a PM's corrections.** J1 has an ordinary entry and one P1 typed. P1 asks to correct the hours of the ordinary one, then reads the answer, lists, request detail and record before and after C1 approves, and after C1's rate-only correction. P1 sends `rate`: the current one, then another. Then C1 corrects the typed one | No rate, value, delta or adjustment reason of an entry in any PM body outside the totals; the hours shown; both `rate` requests `400`, the same body, nothing written. In the totals (G5-76) the typed one's correction moves nothing for P1 but `labourLeftOut` |
+| G5-75 | **D-26, a PM's corrections.** J1 has an ordinary entry and one of P1's own as a worker. P1 asks to correct the hours of the ordinary one, then reads the answer, lists, request detail and record before and after C1 approves, and after C1's rate-only correction. P1 sends `rate`: the current one, then another. Then C1 corrects P1's own | No rate, value, delta or adjustment reason of an entry in any PM body outside the totals; the hours shown; both `rate` requests `400`, the same body, nothing written. In the totals (G5-76) the correction of P1's own moves nothing for P1 but `labourLeftOut` |
+| G5-77 | **D-39.** J1 has pending requests R1 (by its PM) and R2, a decided one, and there are pending ones on J2 and in B. C1 closes J1: naming nothing; naming R1 only; after C2 rejects R2, naming R1 and R2. Then C2 approves R1. Cancel a job with a pending request. **L:** a request held before commit while C1 closes, and a close held before a request | `409 UNFINISHED_ITEMS` with exactly R1 and R2 as `correction_request`, nothing written; the same whole list again, R1 included; closed, the gone one ignored, `job_closed` lists what was named; approved on the closed job. Cancelling asks nothing of it. The close waits and lists the new request; a request after the close is accepted |
 
 ### 9.6 Part 5.5: payroll
 
@@ -1024,7 +1075,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | G5-63 | **L:** the same for export (after `compare`) and for download | `403`; no export; no audit entry, no byte of file |
 | G5-64 | In order, each with a new `exportId` unless it says otherwise (§4.15): (a) export with no password; (b) no code; (c) a wrong password with a good code, five times, then C1 signs in; (d) the right one while blocked; (e) after `identity clear-block` (Phase 2 UC2-18, used as in its G2-57), a recovery code, then a wrong code; (f) the owner changes the hash, and then the authenticator's `confirmed_at`, between `compare` and the unit; then, as the owner, `changes_held_until` in the future, the right password and a good code, and, once it is set in the past, the same code; (g) a stale total with a good code, then the right total with the same code; (h) a fresh code; (i) resend (h) with neither; (j) approve a correction and download with neither; (k) wrong codes until five are counted, then a good one; (l) five failed sign-ins on C2's address, then C2 exports. Then search logs, events, audit and rows for a marker password and the codes sent | (a) `403 PASSWORD_REQUIRED`; (b) `403 CODE_REQUIRED`; (c) `403 PASSWORD_INCORRECT` each, counted on C1's `reentry` count and not on `sign_in`, the code not spent; C1 signs in; (d) `429 TOO_MANY_ATTEMPTS`; (e) `403 CODE_INCORRECT`; (f) `403 PASSWORD_INCORRECT`, `403 CODE_REQUIRED`, `403 RECOVERY_WAIT`, then `201`; (g) `409 RECORD_CHANGED`, then `403 CODE_INCORRECT`; (h) `201`; (i) `200`; (j) both succeed; (k) `429 TWO_FACTOR_LOCKED`; (l) `201`. No marker or code anywhere |
 | G5-66 | From a test module that requires the port too, call `prepare` and `confirm` as a PM and as a CEO with causation; start the real worker registry | `HumanActorRequiredError`, the unit cannot commit and no attempt is counted; the worker starts |
-| G5-67 | Start with Financial and the option unset; scan importers of the token | Start-up refuses, naming `identity.ceoReentry`; outside `identity`, only `financial_normalization` |
+| G5-67 | Start with the option unset; scan importers of the token | Start-up refuses, naming `identity.ceoReentry`; outside `identity`, only `operational` and `financial_normalization` |
 | G5-69 | **D-23.** W1 has an approved entry and a rejected timesheet. Archive W1; read the not-yet-exported list and J1's totals; export. Reactivate W1 as PM; read J1's totals; export again. W1 corrects the rejected one, C1 approves it; export. Download the first export before and after | The list names W1 with the entry, `archived: true`, and `false` after the return; J1's labour cost includes it, the same after the return. The first export holds W1's entry under their name; the second is `409 NOTHING_TO_EXPORT`; the third holds only the corrected entry. The first export's rows and figures are unchanged |
 | G5-73 | Through `POST /payroll/exports`, the CEO's answers beside those of a Phase 2 §4.12 route for the same fault: a wrong password; no code; a wrong code; five wrong passwords, then the right one; five wrong codes, then a good one; the password queue full (held engine) | The same status, code and sentence; `Retry-After` on both `429`s and on the `503`; never `500` or `401`; no export. What Financial receives from the port holds no hash |
 
@@ -1061,7 +1112,13 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | Drop the deferred status check | G5-10 |
 | Drop `lockAndConfirm` from a CEO command | G5-62, 63 |
 | Admit a PM to a CEO-only route | G5-61 |
-| Refuse a record on a finished job, or leave its entries out of an export | G5-74 |
+| Refuse a record on a finished job, or leave its entries out of an export | G5-74, G5-78 |
+| Leave hours the PM typed or closed out of their total | G5-76 |
+| Refuse a PM's request on a finished job | G5-35 |
+| Give a re-entry's records to the sender, or drop the `arrivedLate` check | G5-78 |
+| Give the sender the exception while another CEO is active, refuse the only CEO, or extend it to `worker_id` | G5-36 |
+| Compare only `worker_id` for `OWN_RECORD` | G5-36 |
+| Leave pending requests out of `listForJob`, or list decided ones or another job's | G5-77 |
 | Give a PM the CEO's type, or accept `rate` from a PM | G5-75, G5-27 |
 | Leave the classification out of a PM's view, or show the profile's current one | G5-27 |
 | Export without the password or code, accept a code twice, or ask on a repeat | G5-64 |
@@ -1077,6 +1134,11 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | D-23 | 13, 57, 68, 69, 70, 71, 72 |
 | D-25, D-26 | 27, 29, 35, 75, 76 |
 | D-27 | 74 |
+| D-32 | 70, 72, 76 |
+| D-35 | 74, 78 |
+| D-36 | 35, 36, 78 |
+| D-39 | 77 |
+| D-41 (the port; Phase 4 gates its own use) | 64, 66, 67, 73 |
 | Every trigger by behaviour | 03, 04, 06, 07, 08, 10, 11 |
 | Audit and events of every command | 24, 42, 51, 56, 59 |
 | Company isolation in every list | 28, 58; G4a-78 |
@@ -1086,9 +1148,9 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | Part | Rows | Grow later |
 |---|---|---|
 | 5.1 | G5-01–12 | — |
-| 5.2 | G5-13–25, G5-68, G5-71, G5-74 | 22; 74 (totals from 5.3, export from 5.5) |
+| 5.2 | G5-13–25, G5-68, G5-71, G5-74, G5-78 | 22; 74 (totals from 5.3, the request from 5.4, export from 5.5); 78 (totals from 5.3) |
 | 5.3 | G5-26–32, G5-61, G5-76 | 26–28, 31, 61 (correction and payroll routes) |
-| 5.4 | G5-33–45, G5-60, G5-62, G5-70, G5-72, G5-75; G4a-73–78 | 70 (B already exported, from 5.5) |
+| 5.4 | G5-33–45, G5-60, G5-62, G5-70, G5-72, G5-75, G5-77; G4a-73–78 | 70 (B already exported, from 5.5) |
 | 5.5 | G5-46–52, G5-54–59, G5-63, G5-64, G5-66, G5-67, G5-69, G5-73 | — |
 
 "Grow later" rows are extended as routes arrive.
@@ -1116,7 +1178,7 @@ The frontend does not change in this phase (D-13). Track F meets these.
 
 ## 11. COMMIT PLAN
 
-**Before any job starts:** Phases 2 to 4a are built, gated and merged into `backend` (4a from v0.6.2; Phase 4 with `findPriceVisible`, §1.5), and this document is approved. Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch. That earlier code does not exist yet, so each job first repeats §11.2's search on the merged `backend` and reports any file it must change and may not.
+**Before any job starts:** Phases 2 to 4a are built, gated and merged into `backend` (4a from v0.6.2; Phase 4 with `findPriceVisible`, `work_of`, `arrivedLate` and `identity.ceoReentry`, §1.5), and this document is approved. Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch. That earlier code does not exist yet, so each job first repeats §11.2's search on the merged `backend` and reports any file it must change and may not.
 
 ### 11.1 Jobs
 
@@ -1125,9 +1187,9 @@ The frontend does not change in this phase (D-13). Track F meets these.
 | P | `backend-platform-engineer` | `phase-5-platform` | `drizzle.config.ts` (add `financial` to `schemaFilter`) |
 | T0 | `backend-test-engineer` | `phase-5-gate-prep-0` | Earlier phases' tests under `server/tests/**` |
 | G1 to G5 | `backend-test-engineer` | `phase-5-gate-1` … `-5` | `server/tests/**` |
-| M1, M3, M5 | `backend-module-engineer` | `phase-5-financial-1`, `-3`, `-5` | `server/modules/financial_normalization/**` and its migrations; M1 and M5 also `server/modules/identity/**`, for the option and the port of §4.15; M5 also `server/modules/registry.ts` |
+| M1, M3, M5 | `backend-module-engineer` | `phase-5-financial-1`, `-3`, `-5` | `server/modules/financial_normalization/**` and its migrations |
 | M2 | `backend-module-engineer` | `phase-5-financial-2` | The same; `server/modules/review_centre/**`; `server/modules/registry.ts`. The two keys into `inventory` are custom SQL in its own migration (§3.1) |
-| M4 | `backend-module-engineer` | `phase-5-financial-4` | `financial_normalization/**`; `inventory/**` and one new migration, as 4a §11.4 |
+| M4 | `backend-module-engineer` | `phase-5-financial-4` | `financial_normalization/**`; `inventory/**` and one new migration, as 4a §11.4; for §4.16, `server/modules/review_centre/**` and the file that declares the kinds of `UnfinishedItem` |
 
 ### 11.2 What earlier tests pin
 
@@ -1143,7 +1205,7 @@ Each row is changed by the named job **before** the commit that would break it, 
 | **Phase 4:** G4-35 (no provider: `503`), any row expecting `approvalAvailable: false`, and every app that builds the Review Centre with no provider of the effects port | The port is required by default: start-up refuses | They pass the factory option that leaves it optional | T0 |
 | Phase 4a: G4a-49 and any app with a Review Centre and **no** effects provider | The same: the refusal must still name only what the row is about | The same option | T0 |
 | Lists of every module's audit or event types (Phases 3 to 4a) | New types | Narrow to the own module | T0 |
-| Phase 2: any test that pins Identity's `index.ts` exports or provided ports (found by search) | Part 5.5 adds the token and its binding | "At least" | T0 |
+| **Phase 4:** a test that lists the Review Centre's optional ports or the kinds of `UnfinishedItem` exactly (found by search) | Part 5.4 adds one of each | "At least" | T0 |
 | **Phase 3 and earlier:** `migrate.db.test.ts` | `financial` must be declared | P, first | P |
 | G1-76 | Each new table needs the single-column `company_id` key | Custom SQL in the commit that creates it | M1 |
 | Earlier `TRUNCATE` rows on tables `financial` references (jobs, users, submissions, items, locations, assets) | Those are referenced already, so their answers should not change | T0 confirms | T0 |
@@ -1158,19 +1220,19 @@ Apps that bind a fake effects port need no change: they keep `true`. M2 turns th
 | Step | Commit | Contents | Why it stays green |
 |---|---|---|---|
 | 0 | P `platform: declare the financial schema` | Job P | A declared, empty schema is allowed |
-| **5.1** | M1a `financial: domain and access policy` | §4.1 to 4.3, 4.6, 4.7 as pure code, unit tests; `createIdentityModule` accepts `provideCeoReentry` (off by default), with no effect yet | New folder; an option nothing reads |
+| **5.1** | M1a `financial: domain and access policy` | §4.1 to 4.3, 4.6, 4.7 as pure code, unit tests | New folder |
 | | M1b `financial: tables` | T5-1 to 11, grants, triggers, company keys | Not registered |
 | | G1 | §9.2 | |
-| | T0 | §11.2 | A seeded record and the option work before and after |
+| | T0 | §11.2 | A seeded record works before and after |
 | **5.2** | M2 `financial: approval effects` | UC5-01 to 03; types; the port provided **and** required; registry line; `consumeUsage`; the two keys on `inventory` tables | **The one atomic wiring commit** |
 | | G2 | §9.3 | |
 | **5.3** | M3 `financial: records and totals` | Q5-01 to 03, the usage part of Q5-09; routes | Reads only |
 | | G3 | §9.4 | |
 | **5.4** | M4a `financial: correction types` | Correction domain; the correction audit and event types registered | Nothing records them yet |
 | | M4b `inventory: stock corrections` | 4a §4.16: migration, subscriber, `findUnappliedUsage` | Its types exist |
-| | M4c `financial: corrections` | UC5-04 to 06, Q5-04, 05, the correction part of Q5-09 | Every event has its subscriber from the first one |
+| | M4c `financial: corrections` | UC5-04 to 06, Q5-04, 05, the correction part of Q5-09; §4.16: the token, the Review Centre's optional port, the kind and the binding | Every event has its subscriber from the first one; a port and its provider arrive together |
 | | G4 | §9.5, with G4a-73 to 78 | |
-| **5.5** | M5 `financial: payroll` | **One commit:** the token, its binding under the option, `true` in the real registry, the requirer, UC5-07, 08, Q5-06 to 08, `payroll_record_correction_required` | A provided port and its requirer arrive together |
+| **5.5** | M5 `financial: payroll` | **One commit:** the requirement of `identity.ceoReentry`, UC5-07, 08, Q5-06 to 08, `payroll_record_correction_required` | The port is provided since Phase 4 |
 | | G5 | §9.6 and the final column, route and type lists | |
 
 **Merge order:** P → M1 → G1 → T0 → M2 → G2 → M3 → G3 → M4 → G4 → M5 → G5 → phase gate and reviews. Nothing is pushed or merged without the PM. **5.2 to 5.4 should reach real use together** (§1.4).
@@ -1184,18 +1246,18 @@ Apps that bind a fake effects port need no change: they keep `true`. M2 turns th
 | ID | Question | Recommendation (in the text) | Other answer, and what changes |
 |---|---|---|---|
 | OQ5-01 | What does a job show before invoices exist? (§1.7, C5-20) | Costs, and recharged expenses marked "not yet invoiced". **No margin and no margin % until invoicing is designed (D-07)** | Show the margin now (recharges minus cost: a loss on nearly every job). Or define billing rates and mark-up now: a new domain definition |
-| OQ5-02 | Expenses in other currencies on a job (OQ4-11) | Listed apart, never added to pounds | The CEO types the pound value when approving: a change to Phase 4 and a column here |
+| OQ5-02 | Expenses in other currencies on a job (D-37) | Listed apart, never added to pounds | The CEO types the pound value when approving: a change to Phase 4 and a column here |
 | OQ5-03 | Lowering billable hours also lowers pay, and **the worker is not told**: Phase 4 §6.3 shows the worker the worked time and `approved`, never the billable time, value or reason; a later correction shows nowhere to them | Keep the frozen formula; show both hours in the file | Pay on worked hours: departs from TIMESHEET's `gross_value`; the entry needs two figures. Or show the worker the billable time: a change to Phase 4's worker view |
-| OQ5-04 | May anyone correct a record from their own submission (pay, expense, materials, equipment)? (C5-21) | No, the CEO included | The CEO may correct their own, flagged: §4.3's rule gets an exception |
+| OQ5-04 | May anyone correct a record from their own submission? (C5-21) | **Decided (D-36): no**, the CEO included, nor a record they entered again for a leaver unless they are the only CEO | — |
 | OQ5-05 | What a void or adjustment does to the stock count | The count follows the quantity; write off what was really used | A "goods were used" tick on the request that leaves the count alone |
 | OQ5-06 | Approved on the wrong job | Void, then enter again on the right job; no "move" button | A move correction: a new correction kind and a record made without its own submission |
 | OQ5-07 | Payroll periods and hours approved late (C5-08) | The CEO chooses the dates; an export takes everything not yet exported up to the end date | Only hours dated inside the period: late hours need their old period exported again, by hand |
 | OQ5-08 | A direct money adjustment with no submission (C5-09) | Not built | A new domain definition: who, why, on which job |
-| OQ5-09 | A corrected billable expense and its client recharge | The recharge follows it, and is never above the expense. A recharge you corrected yourself is only ever lowered to fit | Each corrected separately: the two can disagree unnoticed |
+| OQ5-09 | A corrected billable expense and its client recharge | The recharge follows it, and is never above the expense. A recharge the CEO corrected is only ever lowered to fit | Each corrected separately: the two can disagree unnoticed |
 | OQ5-10 | May corrected worked time exceed the recorded shift? | Yes, with a reason, and only the CEO approves it; billable never above worked | Cap at the recorded shift: an under-recorded shift cannot be put right here |
 | OQ5-21 | Should making a payroll export ask for the CEO's password and authenticator code? (§4.15; D-20 covers only changes to who is a CEO) | **Yes for the export; no for corrections and downloads** | Not at all: a stolen or unattended CEO session can use up every waiting entry. Or also for corrections and downloads: more prompts for acts that can be put right or show what the screens show |
 | OQ5-22 | A payroll record and a pay file name no job: one record adds up a person's hours across jobs (C5-17). Is that acceptable beside "every financial event belongs to a job"? | **Yes:** every entry in them names its job, job figures come only from entries, and an export makes no cost | One payroll record per worker, class **and job**: a new `payroll_records` key, §4.9 and a file row for each job. The export itself still spans jobs |
-| OQ5-23 | What labour total does a manager see on their own job? (D-26; §4.6) | **Only the entries whose price they may see,** with the number and hours of the others beside it | Hide labour and total cost from managers: simpler, no new function, and they cannot follow job cost. Or show everything: a manager can work out the rate of any hours from the change in the total, their own typed hours included |
+| OQ5-23 | What labour total does a manager see on their own job? (D-26; §4.6) | **Only the entries whose price they may see** (hidden: late hours and their own, D-32), with the number and hours of the others beside it | Hide labour and total cost from managers: simpler, and they cannot follow job cost. Or show everything: a manager can work out the rate behind late hours from the change in the total |
 
 ### For the PM
 
@@ -1216,28 +1278,31 @@ OQ5-11 to 20 are **decided** by the PM.
 
 ### The owner's questions in plain words
 
+"The CEO" is the CEO of the company that uses The Ledger.
+
 | Question | What we recommend, and why | The other choice, and what it costs |
 |---|---|---|
-| **1.** Until the invoicing part is designed, what should a job show? (OQ5-01) | **What it cost, and which costs you have marked to charge the client. No profit figure yet.** Your documents give no charge-out rate and no mark-up, so a profit figure now would show a loss on nearly every job, and it would not be real. It comes with the invoicing design. | Show it anyway, with a warning. Or define charge-out rates and mark-up now: profit means something sooner, but it is new design work before this can be built |
-| **2.** A job has an expense in euros. Should it count in the job's pound totals? (OQ5-02) | **Show it beside the pound totals, not inside them.** We have no exchange rate to trust. The pound totals then leave it out. | You type the pound value when approving: totals are complete, but it is more work for you and depends on your figure |
-| **3.** A manager cuts the chargeable hours on a shift. Should the worker's pay figure fall too? (OQ5-03) | **Yes, as your documents define it:** it lowers the hours accepted for pay, and the payroll file shows both the hours worked and the billable hours. **The worker is not told:** their app shows the hours they worked and "approved", not the lower figure or the reason, and a later correction is not shown to them either. Watch for this before running pay. | Pay all worked hours, which changes your written rule. Or show the worker the billable hours: a change to the worker's screen |
-| **4.** May you correct a record from your own work: your pay, your expenses, or materials and equipment you reported? (OQ5-04) | **No. Another CEO must.** (The rule stops an account, not a person: someone with two CEO accounts could still do it.) Otherwise one person could raise their own pay. If you are the only CEO, those wrong records cannot be corrected until you add a second. | Allow you, with a mark in the history: convenient, with no second pair of eyes |
-| **5.** You cancel a record of materials used. Do the items go back into stock? (OQ5-05) | **Yes, the stock count always follows what the records say was used.** If the items really are gone, you write them off, which leaves its own trace. | A tick box "they were really used": one step less, one more thing to get wrong |
-| **6.** Hours or a cost were approved on the wrong job. (OQ5-06) | **Cancel the record, then put it on the right job and approve it:** you or a manager enter the hours, the worker sends an expense again, and materials are reported on the new shift. If the right job is already closed, hours typed in there wait for you to accept them, but an expense or materials cannot be added. If the worker was never on that job, you settle outside the system. If the wrong hours were already in a pay file, they will be in two files: take them off in your payroll system. | A "move to another job" button: easier, but a new kind of correction to design and test |
-| **7.** Some hours are approved after you have already run pay for that week. (OQ5-07) | **They appear in your next pay file, with the date they were worked.** No approved hours are left out by accident. You choose the dates each time you run it: the first date is only a label; the end date decides what is taken. | Keep each period separate: you must remember to run old periods again |
-| **8.** Do you want to add or take money on a job without any worker's submission? (OQ5-08) | **Not now.** Everything financial starts with something a person sent and another approved. | We design it: another thing only you could approve, and an exception to that rule |
-| **9.** You correct an expense that is to be charged to the client. (OQ5-09) | **The client charge changes with it, and is never more than the expense,** so you never charge for a cost you cancelled. If you had changed the charge yourself, we only lower it when the expense drops below it; raising it again is your decision. | Change each by hand: they can drift apart without anyone seeing |
-| **10.** A shift was recorded too short and already approved. May you pay the extra? (OQ5-10) | **Yes, with a written reason.** If the shift is already in a pay file, the extra is in no later file: add it in your payroll system. | No: the pay figure stays short and you settle it outside |
-| **11.** Should making a pay file ask for your password and a code from your phone? (OQ5-21) | **Yes.** A pay file cannot be unmade, so someone who finds your screen open should not be able to make one. Not for corrections or downloads. A recovery code will not do. Five wrong passwords block it for 15 minutes, though you can still sign in; too many wrong codes block it too. If you replaced your phone using a recovery code, you cannot make a pay file for 24 hours. If the file is refused after your code was taken, wait for the next code. | No prompt: less typing, and an open screen is enough. A prompt everywhere: safer, and more typing |
-| **12.** A pay file adds up each person's hours across all their jobs, so its lines do not belong to one job. Your rule is that every financial event belongs to a job. Is this all right? (OQ5-22) | **Yes.** Every shift inside it still names its job, and each job's costs are worked out from the shifts, not from the pay file. The pay file records what you handed to payroll; it creates no cost. | One line per person for each job: every line has a job, but your payroll file gets longer, with several lines for one person, and it is more to build |
-| **13.** What labour cost should a manager see on their own job? Some hours' price is hidden from them: hours they typed in or closed themselves, hours you accepted late, and their own from when they were a worker. (OQ5-23) | **A total of only the hours whose price they may see,** with a note of how many entries and hours are left out. You see everything. If you later change a rate, their total moves with it, so they could work out the new rate. | **Hide labour costs from managers:** nothing to work out, but they cannot follow what a job costs. **Show everything:** one total for everybody, but a manager can work out a worker's rate from it, even for hours they typed in themselves |
+| **1.** Until the invoicing part is designed, what should a job show? (OQ5-01) | **What it cost, and which costs are marked to charge the client. No profit figure yet.** The documents give no charge-out rate and no mark-up, so a profit figure now would show a loss on nearly every job, and it would not be real. It comes with the invoicing design. | Show it anyway, with a warning. Or define charge-out rates and mark-up now: profit means something sooner, but it is new design work before this can be built |
+| **2.** A job has an expense in euros. Should it count in the job's pound totals? (OQ5-02) | **Show it beside the pound totals, not inside them.** There is no exchange rate to trust. The pound totals then leave it out. | The CEO types the pound value when approving: totals are complete, but it is more work and depends on that figure |
+| **3.** A manager cuts the chargeable hours on a shift. Should the worker's pay figure fall too? (OQ5-03) | **Yes, as the documents define it:** it lowers the hours accepted for pay, and the payroll file shows both the hours worked and the billable hours. **The worker is not told:** their app shows the hours they worked and "approved", not the lower figure or the reason, and a later correction is not shown to them either. Watch for this before running pay. | Pay all worked hours, which changes the written rule. Or show the worker the billable hours: a change to the worker's screen |
+| **4.** A record of materials used is cancelled. Do the items go back into stock? (OQ5-05) | **Yes, the stock count always follows what the records say was used.** If the items really are gone, they are written off, which leaves its own trace. | A tick box "they were really used": one step less, one more thing to get wrong |
+| **5.** Hours or a cost were approved on the wrong job. (OQ5-06) | **Cancel the record, then put it on the right job and approve it:** a manager or the CEO enters the hours, the worker sends the expense again, and materials are reported on the new shift. If the right job is already closed, the hours wait for the CEO and the expense waits for the CEO or its manager, but materials cannot be added. If the worker was never on that job, or has left and the expense had been approved, it is settled outside the system. Wrong hours already in a pay file will be in two files: take them off in the payroll system. | A "move to another job" button: easier, but a new kind of correction to design and test |
+| **6.** Some hours are approved after pay for that week has already been run. (OQ5-07) | **They appear in the next pay file, with the date they were worked.** No approved hours are left out by accident. The CEO chooses the dates each time: the first date is only a label; the end date decides what is taken. | Keep each period separate: someone must remember to run old periods again |
+| **7.** Should money be added to or taken from a job without any worker's submission? (OQ5-08) | **Not now.** Everything financial starts with something a person sent and another approved. | We design it: another thing only the CEO could approve, and an exception to that rule |
+| **8.** An expense that is to be charged to the client is corrected. (OQ5-09) | **The client charge changes with it, and is never more than the expense,** so a client is never charged for a cancelled cost. If the CEO had changed the charge alone, it is only lowered when the expense drops below it; raising it again is the CEO's decision. | Change each by hand: they can drift apart without anyone seeing |
+| **9.** A shift was recorded too short and already approved. May the CEO pay the extra? (OQ5-10) | **Yes, with a written reason.** If the shift is already in a pay file, the extra is in no later file: it is added in the payroll system. | No: the pay figure stays short and is settled outside |
+| **10.** Should making a pay file ask for the CEO's password and a code from their phone? (OQ5-21) | **Yes.** A pay file cannot be unmade, so someone who finds the CEO's screen open should not be able to make one. Not for corrections or downloads. A recovery code will not do. Five wrong passwords block it for 15 minutes, though signing in still works; too many wrong codes block it too. After replacing a phone using a recovery code, no pay file can be made for 24 hours. If the file is refused after the code was taken, wait for the next code. | No prompt: less typing, and an open screen is enough. A prompt everywhere: safer, and more typing |
+| **11.** A pay file adds up each person's hours across all their jobs, so its lines do not belong to one job. The rule is that every financial event belongs to a job. Is this all right? (OQ5-22) | **Yes.** Every shift inside it still names its job, and each job's costs are worked out from the shifts, not from the pay file. The pay file records what was handed to payroll; it creates no cost. | One line per person for each job: every line has a job, but the payroll file gets longer, with several lines for one person, and it is more to build |
+| **12.** What labour cost should a manager see on their own job? Two kinds of hours have a price that is hidden from them: hours the CEO accepted late, and their own from when they were a worker. (OQ5-23) | **A total of only the hours whose price they may see,** with a note of how many entries and hours are left out. The CEO sees everything. If the CEO later changes a rate, the manager's total moves with it, so they could work out the new rate. | **Hide labour costs from managers:** nothing to work out, but they cannot follow what a job costs. **Show everything:** one total for everybody, but a manager can work out the rate behind hours accepted late |
 
-Notes for you; nothing to decide:
+Notes; nothing to decide:
 
-- Once a pay file is made it cannot be unmade, and later files do not carry a later correction. A list shows you each one, by worker, with the old and new pay; you adjust it in your payroll system. An entry stays on the list even if a later change brings it back to the old figure (shown as a difference of 0.00), so that you can reverse anything you already adjusted.
-- Hours you accept after a job has closed are added to that job's cost, which therefore goes up, and go into your next pay file, even if their week was already paid in an earlier one.
-- A manager does not see the rate or the value of one person's hours in the job records; they see it only on a timesheet they may check. Their job totals may leave some hours out (question 13), so two managers, or a manager and you, can see different totals for one job.
+- Nobody corrects their own records (already decided). So in a company with one CEO, the CEO's own wrong records cannot be corrected until there is a second CEO. The only CEO can correct a cost they entered again for a leaver, and the history says they were the only one.
+- Known limit: a leaver's approved expense that was put on the wrong job can be cancelled, but it cannot be entered again on the right one. It is settled outside the system.
+- Once a pay file is made it cannot be unmade, and later files do not carry a later correction. A list shows each one, by worker, with the old and new pay; it is adjusted in the payroll system. An entry stays on the list even if a later change brings it back to the old figure (shown as a difference of 0.00), so that anything already adjusted can be reversed.
+- Hours accepted after a job has closed are added to that job's cost, which therefore goes up, and go into the next pay file, even if their week was already paid in an earlier one. A late cost that is approved adds to the job's cost too.
+- A manager does not see the rate or the value of one person's hours in the job records; they see it only on a timesheet they may check. Their job totals may leave some hours out (question 12), so two managers, or a manager and the CEO, can see different totals for one job.
 - The Ledger knows what was put in a file, never what was paid.
-- Download each pay file when you make it. Once a leaver's name has been removed, later downloads show "Former user". Approved hours not yet in a pay file, and late hours you have not decided, delay that removal, but not a legal erase.
+- Each pay file should be downloaded when it is made. Once a leaver's name has been removed, later downloads show "Former user". Approved hours not yet in a pay file, and late hours not yet decided, delay that removal, but not a legal erase.
 - Reasons typed on corrections can be removed from the records if a legal erase asks, but the copy in the history stays. Invoice lines already sent to a client are not changed.
 - Workers and clients never see any of these figures.
