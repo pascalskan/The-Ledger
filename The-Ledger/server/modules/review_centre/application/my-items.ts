@@ -10,11 +10,11 @@ import {
 import { ISSUE_STATUSES, SUBMISSION_STATUSES, SUBMISSION_TYPES } from "../domain/codes";
 import { RefusedError } from "../domain/errors";
 import { issueStatusAt } from "../domain/issue";
-import type { MyContents, MyIssueRow, MySubmissionRow, StoredFile } from "../domain/repositories";
+import { canCorrect } from "../domain/correction";
+import { lineageKey, type MyContents, type MyIssueRow, type MySubmissionRow, type StoredFile } from "../domain/repositories";
 import { actorWith, ANYONE, type ReviewDependencies } from "./context";
-import { canCorrect } from "./corrections";
 import { fieldsOf } from "./fields";
-import { fileRef } from "./issue-view";
+import { blocks, fileRef } from "./issue-view";
 
 // Q4-04 and Q4-06 (§5.4, §6.3): the sender's own submissions and problems. No rate, billable time,
 // value, flag, reviewer or decision time is read or answered.
@@ -71,7 +71,7 @@ function contentOf(row: MySubmissionRow, contents: MyContents) {
   };
 }
 
-function submissionView(row: MySubmissionRow, contents: MyContents) {
+function submissionView(row: MySubmissionRow, contents: MyContents, correctable: boolean) {
   return {
     ...contentOf(row, contents),
     submissionId: row.submissionId,
@@ -83,11 +83,36 @@ function submissionView(row: MySubmissionRow, contents: MyContents) {
     rejectedSubmissionRef: row.rejectedSubmissionRef,
     rejectionReason: row.rejectionReason,
     canWithdraw: canWithdraw(row),
-    canCorrect: canCorrect(),
+    canCorrect: correctable,
   };
 }
 
 export type MySubmissionView = ReturnType<typeof submissionView>;
+
+/** The views of a page, with whether each can be corrected now, its facts read by set. */
+async function submissionViews(
+  deps: ReviewDependencies,
+  uow: UnitOfWork,
+  rows: readonly MySubmissionRow[],
+): Promise<MySubmissionView[]> {
+  const contents = await deps.mine.contentsOf(uow, rows);
+  const { lineages, corrected } = await deps.mine.correctionFacts(uow, rows);
+  const jobStatus = new Map<string, string>();
+  for (const block of blocks([...new Set(rows.map((row) => row.jobId))])) {
+    for (const job of await deps.jobs.getJobContexts(uow, block)) jobStatus.set(job.jobId, job.status);
+  }
+  return rows.map((row) =>
+    submissionView(
+      row,
+      contents,
+      canCorrect(row, {
+        jobStatus: jobStatus.get(row.jobId)!,
+        lineage: row.shiftId === null ? null : (lineages.get(lineageKey(row.shiftId, row.type)) ?? null),
+        corrected: corrected.has(row.submissionId),
+      }),
+    ),
+  );
+}
 
 function issueView(row: MyIssueRow, files: readonly StoredFile[], now: Date) {
   return {
@@ -116,7 +141,7 @@ export async function readMySubmission(
   const none = { type: null, status: null, jobId: null, submissionId };
   const [row] = await deps.mine.listSubmissions(uow, actorId, none, null, 1);
   if (row === undefined) throw new RefusedError("NOT_FOUND");
-  return submissionView(row, await deps.mine.contentsOf(uow, [row]));
+  return (await submissionViews(deps, uow, [row]))[0]!;
 }
 
 export async function readMyIssue(
@@ -166,8 +191,7 @@ export async function listMySubmissions(
       limit + 1,
     );
     const page = buildPage(rows, limit, (row) => ({ ...row.position }));
-    const contents = await deps.mine.contentsOf(uow, page.data);
-    return { data: page.data.map((row) => submissionView(row, contents)), pagination: page.pagination };
+    return { data: await submissionViews(deps, uow, page.data), pagination: page.pagination };
   });
 }
 

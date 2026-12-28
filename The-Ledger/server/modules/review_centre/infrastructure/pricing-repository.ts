@@ -3,7 +3,8 @@ import type { UnitOfWork } from "../../../platform";
 import type { PricingRepository } from "../domain/repositories";
 import { timesheetPricing } from "./schema";
 
-// The one read of a timesheet's price (§4.4). Only the reviewer's view and the approval are given it.
+// The one read of a timesheet's price (§4.4). Only the reviewer's view, the approval and a correction,
+// which copies it and answers none of it, are given it.
 
 export const pricingRepository: PricingRepository<UnitOfWork> = {
   async findPrice(uow, submissionId) {

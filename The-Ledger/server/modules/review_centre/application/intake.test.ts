@@ -53,11 +53,12 @@ function world({ status = "active", stored = 0 }: Options = {}) {
       getLimitLiftedAt: note("lift", null),
       getShiftRecord: note("shift", { jobId: JOB, workerId: ME, endedAt: new Date() }),
       getJobContext: note("context", { siteId: "site" }),
+      getJobContexts: note("jobs", [{ jobId: JOB, status }]),
     },
     intake: {
       now: note("now", new Date("2026-03-02T10:00:00Z")),
       findHeader: note("replay", null),
-      reportsOfShift: note("lineage", { live: false, latestRejected: null }),
+      lineageOfShift: note("lineage", { live: false, latestRejected: null, latest: null }),
       countedFor: note("count", {
         items: Array.from({ length: stored }, () => ({ at: new Date("2026-03-02T09:00:00Z"), jobId: JOB })),
         files: [],
@@ -72,6 +73,7 @@ function world({ status = "active", stored = 0 }: Options = {}) {
     notices: { recordNotice: note("notice", true) },
     mine: {
       listSubmissions: note("view", [row]),
+      correctionFacts: note("correctable", { lineages: new Map(), corrected: new Set() }),
       contentsOf: note("contents", {
         timesheets: new Map(), reports: new Map(), files: new Map(),
         expenses: new Map([[ID, { amount: "600.00" }]]),
@@ -102,7 +104,7 @@ describe("an intake", () => {
   it("locks the user and the job, reads the id, then judges and writes a cost", async () => {
     const { deps, calls, audit, events } = world();
     await submitExpense(deps, context, { ...expense, sourceIssueId: undefined });
-    expect(calls).toEqual(["user", "job", "assigned", "replay", "removal", "now", "lift", "count", "now", "insert", "view", "contents"]);
+    expect(calls).toEqual(["user", "job", "assigned", "replay", "removal", "now", "lift", "count", "now", "insert", "view", "contents", "correctable", "jobs"]);
     expect(types(audit)).toEqual(["expense_submitted", "expense_pending_review", "submission_pending_review"]);
     expect(audit[0]).toMatchObject({
       sourceObjectType: "Expense", sourceObjectId: ID, jobId: JOB, externalReference: JOB,
@@ -200,7 +202,8 @@ describe("an intake", () => {
   // The database's own index would refuse the insert too: this pins the order, before the reference rule.
   it("says a shift has its report before anything about references", async () => {
     const { deps, calls } = world();
-    Object.assign(deps.intake, { reportsOfShift: async () => ({ live: true, latestRejected: ID }) });
+    Object.assign(deps.intake, { lineageOfShift: async () => ({ live: true, latestRejected: ID, latest: null }) });
+    Object.assign(deps, { reviews: { lockHeader: async () => null } });
     await expect(submitReport(deps, context, report)).rejects.toMatchObject({ code: "REPORT_EXISTS" });
     expect(calls).not.toContain("insert");
   });

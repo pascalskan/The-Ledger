@@ -60,6 +60,7 @@ const FIELDS: Readonly<Record<FieldName, true>> = {
   severity: true,
   submissionType: true,
   workedSeconds: true,
+  breakMinutes: true,
   dateIncurred: true,
   description: true,
   deviceId: true,

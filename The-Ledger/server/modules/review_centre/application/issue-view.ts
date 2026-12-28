@@ -48,7 +48,7 @@ export interface IssueView {
   readonly flags: readonly { readonly code: SubmissionFlag }[];
 }
 
-function blocks<T>(items: readonly T[]): T[][] {
+export function blocks<T>(items: readonly T[]): T[][] {
   const result: T[][] = [];
   for (let start = 0; start < items.length; start += MAX_LIMIT) result.push(items.slice(start, start + MAX_LIMIT));
   return result;
