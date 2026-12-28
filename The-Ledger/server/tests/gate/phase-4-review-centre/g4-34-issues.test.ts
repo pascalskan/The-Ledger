@@ -95,6 +95,9 @@ async function does(token: string, actor: string, state: State, command: Command
   const to = TO[command];
   const data = sent(await run(token, issueId, command, body), 200, `${state} ${command}`);
   expect([data.issueId, data.status]).toEqual([issueId, to]);
+  // `IssueView`'s stamps: the table's columns in camel case.
+  const stamp = to === 'in_progress' ? 'inProgress' : to;
+  expect(Object.keys(data)).toEqual(expect.arrayContaining([`${stamp}At`, `${stamp}By`]));
   const stored = await row(issueId);
   expect([stored.status, stored[`${to}_by`]]).toEqual([to, actor]);
   const ceoClose = command === 'close' && (state === 'open' || state === 'acknowledged');
