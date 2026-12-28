@@ -102,6 +102,8 @@ export interface BuildAppOptions {
   readonly emailTransport?: EmailTransport;
   /** In place of the password threads (Phase 2 §9.1). */
   readonly passwordEngine?: PasswordEngine;
+  /** A test adapter of Phase 4 §6.5 in place of the default one. */
+  readonly fileStorage?: object;
 }
 
 export interface TestWorker {
@@ -197,6 +199,8 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
       appOrigin: config.appOrigin,
       emailTransport: appOptions.emailTransport ?? noProviderEmailTransport,
       ...(appOptions.passwordEngine === undefined ? {} : { passwordEngine: appOptions.passwordEngine }),
+      // typed late: the option arrives with Phase 4's platform job
+      ...((appOptions.fileStorage === undefined ? {} : { fileStorage: appOptions.fileStorage }) as object),
     });
     const app = createApiApp({ config, logger: appLogger, db, auth: appAuth, registries });
     return { app, config, registries, logger: appLogger };
