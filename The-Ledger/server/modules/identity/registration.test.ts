@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createIdentityModule } from "./index";
+import { ceoReentryBounds, ceoReentryPort, createIdentityModule } from "./index";
 
 describe("the identity registration (§7.1, §8)", () => {
   const registration = createIdentityModule();
@@ -26,5 +26,27 @@ describe("the identity registration (§7.1, §8)", () => {
     );
     const all = [...(registration.auditEntryTypes ?? []), ...(registration.producesEvents ?? [])];
     expect(all.every((entry) => entry.jobRequired === false)).toBe(true);
+  });
+});
+
+describe("identity.ceoReentry's option (Phase 5 §4.15)", () => {
+  const provided = (options?: Parameters<typeof createIdentityModule>[0]) =>
+    createIdentityModule(options).providesPorts!.map((port) => port.token.name);
+
+  it("is off unless asked for, and the port is for a CEO alone", () => {
+    expect(provided()).toEqual(["platform.userAuthority"]);
+    expect(provided({ provideCeoReentry: true })).toEqual(["platform.userAuthority", "identity.ceoReentry"]);
+    // With `uses` the platform would hand the binding a new `deps`, and so a second set of dependencies.
+    expect(createIdentityModule({ provideCeoReentry: true }).providesPorts!.map((port) => port.uses)).toEqual([undefined, undefined]);
+    expect(ceoReentryPort).toMatchObject({ humanOnly: true, roles: ["ceo"] });
+  });
+
+  it("bounds the two values as Identity's own routes do, each optional", () => {
+    const { currentPassword, code } = ceoReentryBounds;
+    expect([currentPassword.safeParse(undefined).success, code.safeParse(undefined).success]).toEqual([true, true]);
+    expect([currentPassword.safeParse("x".repeat(256)).success, code.safeParse("1".repeat(32)).success]).toEqual([true, true]);
+    for (const bad of [currentPassword.safeParse(""), currentPassword.safeParse("x".repeat(257)), code.safeParse("1".repeat(33))]) {
+      expect(bad.success).toBe(false);
+    }
   });
 });
