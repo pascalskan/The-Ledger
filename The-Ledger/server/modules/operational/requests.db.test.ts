@@ -217,7 +217,7 @@ describe("approving a rate", () => {
     const sent = ask(c, jobId);
     await askRate(c.pm, sent);
     const body = await shown(c, sent);
-    await h.owner("UPDATE operational.job_assignments SET removed_at = now(), removed_by = $2 WHERE job_id = $1", [
+    await h.owner("UPDATE operational.job_assignments SET removed_at = now(), removed_by = $2, items_until = now() WHERE job_id = $1", [
       jobId,
       c.ceo.userId,
     ]);
