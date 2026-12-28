@@ -1366,3 +1366,134 @@ describe("a correction of a report", () => {
     expect([res.status, res.body.error?.code]).toEqual([409, "REPORT_EXISTS"]);
   });
 });
+
+// Re-entry (§4.16): a departed person's rejected report or cost entered again by a manager.
+
+const leave = (who: Person) =>
+  owner("UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1", [who.userId]);
+const comeBack = (who: Person) =>
+  owner("UPDATE identity.users SET status = 'active', deactivated_at = NULL WHERE user_id = $1", [who.userId]);
+const detail = async (who: Person, kind: "reports" | "expenses", id: unknown) =>
+  (await call(who, "get", `/review-centre/${kind}/${id}`)).body.data as Record<string, unknown>;
+const mine = async (who: Person) => (await read(who, "/submissions")).data as Record<string, any>[];
+const download = async (who: Person, fileId: string) => (await call(who, "get", `/review-centre/me/files/${fileId}`)).status;
+
+describe("a re-entry", () => {
+  async function rejectedCost(w: World, change: Body = {}, jobId = w.jobId): Promise<string> {
+    const sent = expense(jobId, change);
+    await taken(w.worker, "expenses", sent);
+    await reject(w, "expenses", sent.submissionId);
+    return sent.submissionId as string;
+  }
+  const again = (jobId: string, ref: string, change: Body = {}) => expense(jobId, { rejectedSubmissionRef: ref, ...change });
+
+  it("is taken from the job's manager once the author has left, past any grace, and once", async () => {
+    const w = await world();
+    const otherPm = await user(w.companyId, "pm");
+    const [cost, moving] = [await rejectedCost(w), await rejectedCost(w)];
+    const elsewhere = await w.job();
+    const before = await stored(w);
+    expect(await refusedWith(send(w.pm, "expenses", again(w.jobId, cost)))).toEqual([422, "CORRECTION_NOT_ALLOWED"]);
+    expect((await detail(w.pm, "expenses", cost)).canReenter).toBe(false);
+    await remove(w.jobId, w.worker, w.pm, 0);
+    await leave(w.worker);
+    expect((await detail(w.pm, "expenses", cost)).canReenter).toBe(true);
+    for (const who of [otherPm, w.other]) {
+      expect(await refusedWith(send(who, "expenses", again(w.jobId, cost)))).toEqual([404, "NOT_FOUND"]);
+    }
+    expect(await stored(w)).toEqual(before);
+
+    const sent = again(w.jobId, cost);
+    const made = await taken(w.pm, "expenses", sent);
+    expect(made).toMatchObject({ rejectedSubmissionRef: cost, canCorrect: false });
+    const [row] = await owner(
+      `SELECT work_of, submitter_id, requires_ceo FROM review.submissions WHERE submission_id = $1`,
+      [sent.submissionId],
+    );
+    expect(row).toEqual({ work_of: w.worker.userId, submitter_id: w.pm.userId, requires_ceo: false });
+    const [entry] = await owner(
+      `SELECT new_value->>'workOf' AS "workOf" FROM audit.audit_entries
+        WHERE source_object_id = $1 AND entry_type = 'expense_resubmitted'`,
+      [sent.submissionId],
+    );
+    expect(entry).toEqual({ workOf: w.worker.userId });
+    expect(await taken(w.pm, "expenses", sent, 200)).toEqual(made);
+    expect((await detail(w.pm, "expenses", cost)).canReenter).toBe(false);
+    expect(await refusedWith(send(w.pm, "expenses", again(w.jobId, cost)))).toEqual([409, "CORRECTION_EXISTS"]);
+    await comeBack(w.worker);
+    expect(await refusedWith(send(w.worker, "expenses", again(w.jobId, cost)))).toEqual([409, "CORRECTION_EXISTS"]);
+    expect((await mine(w.worker)).map((m) => [m.submissionId, m.canCorrect])).toEqual(
+      expect.arrayContaining([[cost, false], [moving, true]]),
+    );
+    expect((await mine(w.worker)).map((m) => m.submissionId)).not.toContain(sent.submissionId);
+
+    // Moved: a job the author never had is not found; on the closed one it is a late cost.
+    await leave(w.worker);
+    const never = randomUUID();
+    await ok(w.ceo, "/jobs", {
+      jobId: never, siteId: w.siteId, clientId: (await owner<{ id: string }>("SELECT client_id AS id FROM operational.jobs WHERE job_id = $1", [w.jobId]))[0]!.id,
+      title: "Other", assignedPmId: w.pm.userId, scheduledDate: "2031-03-01",
+    });
+    expect(await refusedWith(send(w.pm, "expenses", again(never, moving)))).toEqual([404, "NOT_FOUND"]);
+    await move(w.jobId, "closed");
+    const lateOne = again(w.jobId, moving);
+    await taken(w.pm, "expenses", lateOne);
+    expect(await late(lateOne.submissionId)).toBe(true);
+    expect(elsewhere).toBeDefined();
+  });
+
+  it("is the only CEO's to decide when nobody else could, on open and reject", async () => {
+    const w = await world();
+    const [plain, billable] = [await rejectedCost(w), await rejectedCost(w, { billableToClient: true })];
+    await leave(w.worker);
+    const forPm = again(w.jobId, plain);
+    const forCeo = again(w.jobId, billable, { billableToClient: true });
+    await taken(w.ceo, "expenses", forPm);
+    await taken(w.ceo, "expenses", forCeo);
+    const open = (who: Person, id: unknown) => call(who, "post", `/review-centre/expenses/${id}/open`, {});
+    expect(await refusedWith(open(w.ceo, forPm.submissionId))).toEqual([403, "OWN_SUBMISSION"]);
+    await reject(w, "expenses", forCeo.submissionId);
+    const entries = await owner<{ onlyCeo: string | null }>(
+      `SELECT new_value->>'onlyCeo' AS "onlyCeo" FROM audit.audit_entries
+        WHERE source_object_id = $1 AND entry_type IN ('expense_rejected', 'submission_rejected')`,
+      [forCeo.submissionId],
+    );
+    expect(entries).toEqual([{ onlyCeo: "true" }, { onlyCeo: "true" }]);
+  });
+
+  it("shows a returned author their rejected report with their own files only, to read and carry", async () => {
+    const w = await world();
+    const shiftId = await shiftOf(w, w.worker, w.jobId);
+    const picture = photo();
+    const written = report(shiftId, { photos: [picture] });
+    await taken(w.worker, "reports", written);
+    await arrive(w, picture.fileId);
+    await reject(w, "reports", written.submissionId);
+    const ref = { rejectedSubmissionRef: written.submissionId };
+    expect(await refusedWith(send(w.pm, "reports", report(shiftId, ref)))).toEqual([422, "CORRECTION_NOT_ALLOWED"]);
+    await leave(w.worker);
+    expect(await refusedWith(send(w.pm, "reports", report(shiftId)))).toEqual([404, "SHIFT_NOT_FOUND"]);
+    const carried = { fileId: randomUUID(), copiedFromFileId: picture.fileId };
+    const theirs = photo();
+    const first = report(shiftId, { ...ref, photos: [carried, theirs] });
+    await taken(w.pm, "reports", first);
+    await arrive(w, theirs.fileId);
+    await comeBack(w.worker);
+    // Pending: not listed, and none of its files is read.
+    expect((await mine(w.worker)).map((m) => m.submissionId)).not.toContain(first.submissionId);
+    expect(await download(w.worker, carried.fileId)).toBe(404);
+    await reject(w, "reports", first.submissionId);
+
+    const shown = (await mine(w.worker)).find((m) => m.submissionId === first.submissionId)!;
+    expect([shown.status, shown.canCorrect, shown.canWithdraw]).toEqual(["rejected", true, false]);
+    expect(shown.photos.map((p: { fileId: string }) => p.fileId)).toEqual([carried.fileId]);
+    expect([await download(w.worker, carried.fileId), await download(w.worker, theirs.fileId)]).toEqual([200, 404]);
+    expect(await download(w.other, carried.fileId)).toBe(404);
+    expect((await call(w.worker, "post", `/review-centre/me/files/${carried.fileId}/upload`, {})).status).toBe(404);
+    const next = (copiedFromFileId: string) => ({
+      rejectedSubmissionRef: first.submissionId, photos: [{ fileId: randomUUID(), copiedFromFileId }],
+    });
+    expect(await refusedWith(send(w.worker, "reports", report(shiftId, next(theirs.fileId))))).toEqual([404, "NOT_FOUND"]);
+    await taken(w.worker, "reports", report(shiftId, next(carried.fileId)));
+  });
+});

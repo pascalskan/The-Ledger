@@ -89,13 +89,36 @@ function submissionView(row: MySubmissionRow, contents: MyContents, correctable:
 
 export type MySubmissionView = ReturnType<typeof submissionView>;
 
+/**
+ * Of an entry a manager made of the actor's work, only the files that came from the actor: a photo the
+ * manager took may show where the manager was (§4.16, D-38).
+ */
+async function ownFilesOnly(
+  deps: ReviewDependencies,
+  uow: UnitOfWork,
+  actorId: string,
+  rows: readonly MySubmissionRow[],
+  contents: MyContents,
+): Promise<MyContents> {
+  const entered = rows.filter((row) => row.submitterId !== actorId);
+  const ids = entered.flatMap((row) => contents.files.get(row.submissionId) ?? []).map((file) => file.fileId);
+  if (ids.length === 0) return contents;
+  const mine = await deps.files.fromSender(uow, ids, actorId);
+  const files = new Map(contents.files);
+  for (const { submissionId } of entered) {
+    files.set(submissionId, (files.get(submissionId) ?? []).filter((file) => mine.has(file.fileId)));
+  }
+  return { ...contents, files };
+}
+
 /** The views of a page, with whether each can be corrected now, its facts read by set. */
 async function submissionViews(
   deps: ReviewDependencies,
   uow: UnitOfWork,
+  actorId: string,
   rows: readonly MySubmissionRow[],
 ): Promise<MySubmissionView[]> {
-  const contents = await deps.mine.contentsOf(uow, rows);
+  const contents = await ownFilesOnly(deps, uow, actorId, rows, await deps.mine.contentsOf(uow, rows));
   const { lineages, corrected } = await deps.mine.correctionFacts(uow, rows);
   const jobStatus = new Map<string, string>();
   for (const block of blocks([...new Set(rows.map((row) => row.jobId))])) {
@@ -106,6 +129,7 @@ async function submissionViews(
       row,
       contents,
       canCorrect(row, {
+        ownWork: row.authorId === actorId,
         jobStatus: jobStatus.get(row.jobId)!,
         lineage: row.shiftId === null ? null : (lineages.get(lineageKey(row.shiftId, row.type)) ?? null),
         corrected: corrected.has(row.submissionId),
@@ -141,7 +165,7 @@ export async function readMySubmission(
   const none = { type: null, status: null, jobId: null, submissionId };
   const [row] = await deps.mine.listSubmissions(uow, actorId, none, null, 1);
   if (row === undefined) throw new RefusedError("NOT_FOUND");
-  return (await submissionViews(deps, uow, [row]))[0]!;
+  return (await submissionViews(deps, uow, actorId, [row]))[0]!;
 }
 
 export async function readMyIssue(
@@ -191,7 +215,7 @@ export async function listMySubmissions(
       limit + 1,
     );
     const page = buildPage(rows, limit, (row) => ({ ...row.position }));
-    return { data: await submissionViews(deps, uow, page.data), pagination: page.pagination };
+    return { data: await submissionViews(deps, uow, actor.userId, page.data), pagination: page.pagination };
   });
 }
 

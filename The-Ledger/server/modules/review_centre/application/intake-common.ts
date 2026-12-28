@@ -28,10 +28,10 @@ export async function admitted(
   deps: ReviewDependencies,
   uow: UnitOfWork,
   jobId: string,
-  actor: Actor,
+  authorId: string,
   firstTime = true,
 ): Promise<{ readonly now: Date; readonly removedAt: Date | null }> {
-  const removal = await deps.jobs.getLastRemoval(uow, jobId, actor.userId);
+  const removal = await deps.jobs.getLastRemoval(uow, jobId, authorId);
   const now = await deps.intake.now(uow);
   if (firstTime) assertWithinGrace(removal, now);
   return { now, removedAt: removal?.removedAt ?? null };
@@ -85,15 +85,27 @@ export async function overLimit(
   };
 }
 
-/** The files to store: a carried one is filled from the row being corrected, else 404. */
+/**
+ * The files to store: a carried one is filled from the row being corrected, else 404. From a manager's
+ * entry of their work, the author carries only what came from them (§4.16).
+ */
 export async function carriedFiles(
   deps: ReviewDependencies,
   uow: UnitOfWork,
+  actorId: string,
   ref: string | null,
   declared: readonly NewFile[],
 ): Promise<readonly NewFile[]> {
   const carries = declared.some((file) => file.copiedFromFileId !== null);
-  const sources = carries && ref !== null ? await deps.files.listForSubmission(uow, ref) : [];
+  let sources = carries && ref !== null ? await deps.files.listForSubmission(uow, ref) : [];
+  if (sources.length > 0 && (await deps.reviews.findHeader(uow, ref!))?.workOf === actorId) {
+    const own = await deps.files.fromSender(
+      uow,
+      sources.map((file) => file.fileId),
+      actorId,
+    );
+    sources = sources.filter((file) => own.has(file.fileId));
+  }
   const files = fillCarried(declared, sources);
   if (files === null) throw new RefusedError("NOT_FOUND");
   return files;

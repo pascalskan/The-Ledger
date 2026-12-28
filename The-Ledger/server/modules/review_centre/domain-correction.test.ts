@@ -58,8 +58,8 @@ describe("canCorrect", () => {
     type: SubmissionType,
     status: SubmissionStatus,
     lineage: Lineage | null,
-    { jobStatus = "active", corrected = false, submissionId = "a" } = {},
-  ) => canCorrect({ submissionId, type, status }, { jobStatus, lineage, corrected });
+    { jobStatus = "active", corrected = false, submissionId = "a", ownWork = true } = {},
+  ) => canCorrect({ submissionId, type, status }, { ownWork, jobStatus, lineage, corrected });
 
   it("holds of a rejected cost with no counting correction, on a finished job too", () => {
     for (const jobStatus of ["scheduled", "active", "closed", "cancelled"]) {
@@ -69,6 +69,10 @@ describe("canCorrect", () => {
     for (const status of ["pending_review", "approved", "withdrawn"] as const) {
       expect(can("expense", status, null)).toBe(false);
     }
+  });
+
+  it("holds of nothing that is another's work", () => {
+    expect(can("expense", "rejected", null, { ownWork: false })).toBe(false);
   });
 
   it.each(["timesheet", "report"] as const)("holds of a %s only for the row that would be replaced", (type) => {

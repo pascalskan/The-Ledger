@@ -308,6 +308,11 @@ export interface FileRepository<Unit> {
   listForIssue(unit: Unit, issueId: string): Promise<readonly StoredFile[]>;
   /** The files of these issues, each issue's by position and then id. */
   listForIssues(unit: Unit, issueIds: readonly string[]): Promise<readonly StoredFile[]>;
+  /**
+   * Those of these files that came from this sender: the file, or the one its chain of carried copies
+   * ends at, is of a submission they sent (§4.16).
+   */
+  fromSender(unit: Unit, fileIds: readonly string[], senderId: string): Promise<ReadonlySet<string>>;
 }
 
 export type LimitCode =
@@ -385,6 +390,9 @@ export interface MySubmissionRow {
   readonly rejectedSubmissionRef: string | null;
   readonly rejectionReason: string | null;
   readonly position: Position;
+  readonly submitterId: string;
+  /** Whose work it is: the sender, or the departed person a manager entered it for. */
+  readonly authorId: string;
 }
 
 export const lineageKey = (shiftId: string, type: SubmissionType): string => `${shiftId}:${type}`;

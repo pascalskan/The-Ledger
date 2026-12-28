@@ -51,9 +51,9 @@ export async function canReenterNow(
   uow: UnitOfWork,
   viewer: Actor,
   row: SubmissionHeader,
-  job: { readonly assignedPmId: string; readonly status: string },
 ): Promise<boolean> {
   if (row.type === "timesheet" || row.status !== "rejected") return false;
+  const job = (await deps.jobs.getJobContext(uow, row.jobId))!;
   return canReenter(row, {
     mayEnter: viewer.role === "ceo" || job.assignedPmId === viewer.userId,
     authorLeft: await hasLeft(deps, uow, authorOf(row)),

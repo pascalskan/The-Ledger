@@ -49,6 +49,18 @@ async function ownFile(deps: FileDependencies, uow: UnitOfWork, actorId: string,
   return found;
 }
 
+/**
+ * The author of the work, of a rejected entry a manager made of it: the files that came from them,
+ * for reading only (§4.16). Uploading and confirming stay the sender's.
+ */
+async function authorMayRead(deps: FileDependencies, uow: UnitOfWork, actorId: string, found: OwnedFile) {
+  const { submissionId, fileId } = found.file;
+  if (submissionId === null) return false;
+  const row = await deps.reviews.findHeader(uow, submissionId);
+  if (row?.workOf !== actorId || row.status !== "rejected") return false;
+  return (await deps.files.fromSender(uow, [fileId], actorId)).has(fileId);
+}
+
 async function assertOpen(deps: FileDependencies, uow: UnitOfWork, found: OwnedFile, status: string | null) {
   if (status === null) throw new RefusedError("NOT_FOUND");
   // Only a problem's state depends on the time; for a submission it is not read.
@@ -172,7 +184,10 @@ export async function downloadLink(deps: FileDependencies, context: ExecutionCon
   const fileId = knownFileId(id);
   // A query: one unit, no lock (§5.5).
   const file = await deps.run(context, async (uow) => {
-    const found = await ownFile(deps, uow, actor.userId, fileId);
+    const found = await deps.uploads.findFile(uow, fileId);
+    if (found === null || (found.ownerId !== actor.userId && !(await authorMayRead(deps, uow, actor.userId, found)))) {
+      throw new RefusedError("NOT_FOUND");
+    }
     if (found.file.storageKey === null) throw new RefusedError("NOT_FOUND");
     return found.file;
   });
