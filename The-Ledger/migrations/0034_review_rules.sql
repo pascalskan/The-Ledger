@@ -35,8 +35,17 @@ BEGIN
     RAISE EXCEPTION 'a submission is opened once'
       USING ERRCODE = 'insufficient_privilege';
   END IF;
-  IF NEW.status = 'withdrawn' AND OLD.opened_at IS NOT NULL THEN
+  -- Opening and withdrawing in one update is refused too.
+  IF NEW.status = 'withdrawn' AND (OLD.opened_at IS NOT NULL OR NEW.opened_at IS NOT NULL) THEN
     RAISE EXCEPTION 'an opened submission cannot be withdrawn'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  -- Approval follows an opening; the one exception is late hours, accepted unopened (section 4.7).
+  IF NEW.status = 'approved' AND OLD.opened_at IS NULL AND NOT EXISTS (
+      SELECT 1 FROM review.timesheet_submissions AS t
+       WHERE t.company_id = OLD.company_id AND t.submission_id = OLD.submission_id AND t.held_shift_id IS NOT NULL
+    ) THEN
+    RAISE EXCEPTION 'an unopened submission cannot be approved'
       USING ERRCODE = 'insufficient_privilege';
   END IF;
   IF NEW.status IN ('approved', 'rejected') THEN
@@ -133,6 +142,56 @@ BEGIN
   RETURN NULL;
 END $$;
 --> statement-breakpoint
+-- A correction continues the rejected row of the same work. The job is not compared: an expense may
+-- be corrected onto another job (section 4.5), and the shift's key fixes the job of the other types.
+-- OQ4-33 would later replace this rule.
+CREATE FUNCTION review.enforce_correction_lineage() RETURNS trigger LANGUAGE plpgsql
+  SET search_path = pg_catalog AS $$
+BEGIN
+  IF NEW.rejected_submission_ref IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM review.submissions AS p
+       WHERE p.company_id = NEW.company_id AND p.submission_id = NEW.rejected_submission_ref
+         AND p.status = 'rejected'
+         AND p.submission_type = NEW.submission_type
+         AND p.submitter_id = NEW.submitter_id
+         AND p.shift_id IS NOT DISTINCT FROM NEW.shift_id
+    ) THEN
+    RAISE EXCEPTION 'a correction names a rejected submission of the same work'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN NEW;
+END $$;
+--> statement-breakpoint
+-- A timesheet header never commits without its hours and price (the price's key holds the hours).
+CREATE FUNCTION review.enforce_timesheet_is_priced() RETURNS trigger LANGUAGE plpgsql
+  SET search_path = pg_catalog AS $$
+BEGIN
+  IF NEW.submission_type = 'timesheet' AND NOT EXISTS (
+      SELECT 1 FROM review.timesheet_pricing AS p
+       WHERE p.company_id = NEW.company_id AND p.submission_id = NEW.submission_id
+    ) THEN
+    RAISE EXCEPTION 'a timesheet needs its hours and price'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN NULL;
+END $$;
+--> statement-breakpoint
+-- A price is lowered only inside its approval. Asked at commit, so that an approval by another
+-- session, committed or not, does not serve.
+CREATE FUNCTION review.enforce_pricing_is_approved() RETURNS trigger LANGUAGE plpgsql
+  SET search_path = pg_catalog AS $$
+BEGIN
+  IF NOT EXISTS (
+      SELECT 1 FROM review.submissions AS h
+       WHERE h.company_id = NEW.company_id AND h.submission_id = NEW.submission_id
+         AND h.status = 'approved' AND h.decided_xact = pg_catalog.pg_current_xact_id()
+    ) THEN
+    RAISE EXCEPTION 'a price is lowered only inside its approval'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN NULL;
+END $$;
+--> statement-breakpoint
 REVOKE EXECUTE ON FUNCTION review.refuse_delete() FROM PUBLIC;
 --> statement-breakpoint
 REVOKE EXECUTE ON FUNCTION review.refuse_update() FROM PUBLIC;
@@ -149,8 +208,23 @@ REVOKE EXECUTE ON FUNCTION review.enforce_rejected_has_reason() FROM PUBLIC;
 --> statement-breakpoint
 REVOKE EXECUTE ON FUNCTION review.enforce_reason_is_rejected() FROM PUBLIC;
 --> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION review.enforce_correction_lineage() FROM PUBLIC;
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION review.enforce_timesheet_is_priced() FROM PUBLIC;
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION review.enforce_pricing_is_approved() FROM PUBLIC;
+--> statement-breakpoint
 CREATE TRIGGER submissions_enforce_rules BEFORE UPDATE ON review.submissions
   FOR EACH ROW EXECUTE FUNCTION review.enforce_submission_rules();
+--> statement-breakpoint
+CREATE TRIGGER submissions_insert_rule BEFORE INSERT ON review.submissions
+  FOR EACH ROW EXECUTE FUNCTION review.enforce_correction_lineage();
+--> statement-breakpoint
+CREATE CONSTRAINT TRIGGER submissions_content_pair AFTER INSERT ON review.submissions
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION review.enforce_timesheet_is_priced();
+--> statement-breakpoint
+CREATE CONSTRAINT TRIGGER timesheet_pricing_approval_pair AFTER UPDATE ON review.timesheet_pricing
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION review.enforce_pricing_is_approved();
 --> statement-breakpoint
 CREATE TRIGGER timesheet_submissions_insert_rule BEFORE INSERT ON review.timesheet_submissions
   FOR EACH ROW EXECUTE FUNCTION review.enforce_timesheet_insert();
