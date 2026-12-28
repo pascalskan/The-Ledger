@@ -1194,7 +1194,7 @@ The timesheet warnings exist because 50 shift records, Phase 3's daily limit, ne
 
 **What a CEO can do at once.** Archive the account (Phase 2, UC2-13): its next command is refused by `lockAndConfirm`, and its sessions end. Or end its sessions (UC2-05). Its stored items stay in the queue and are decided one at a time, so the limits also bound that work.
 
-**Lifting (D-41).** The CEO may lift the limits of one account, their own included, with password and code. Operational stores the lift and owns the route. This module reads `getLimitLiftedAt(uow, userId)`, and the **refusing** counts (items, files, bytes) take only rows stored after the latest lift; the limits themselves go on. **The warnings do not read it:** they are information, not limits, and count everything in their window. A notice is one for each account, job, day and code (§3.9a), so a second refusal of the same kind on the day of a lift writes no new notice or audit entry. **Track F:** after a lift the app may send at once, without waiting for `Retry-After`.
+**Lifting (D-41).** The CEO may lift the limits of one account, their own included, with password and code. Operational stores the lift and owns the route. This module reads `getLimitLiftedAt(uow, userId)`, and the **refusing** counts (items, files, bytes) take only rows stored after the latest lift; the limits themselves go on. The answer is a `Date`, cut to the millisecond, so a row stored less than a millisecond before the lift may still count: one item too many, never one too few, and accepted. **The warnings do not read it:** they are information, not limits, and count everything in their window. A notice is one for each account, job, day and code (§3.9a), so a second refusal of the same kind on the day of a lift writes no new notice or audit entry. **Track F:** after a lift the app may send at once, without waiting for `Retry-After`.
 
 **Known limits.** A thief who uses up a limit makes the real worker wait, up to a week, a reactivation included, unless the CEO lifts the limits; a manager can type in a blocked worker's hours. Until someone acts, the most one account can put in front of reviewers, timesheets included, is:
 
@@ -1412,13 +1412,13 @@ A `status=closed` filter on issues includes `resolved` issues past 7 days; `stat
 
 ### 6.3 Response shapes
 
-`PersonRef` is `{userId, displayName, archived}`. The ids of an answer are deduplicated and asked of Identity in batches of at most 200. `archived` is status `deactivated`, read with `getUserContexts` as Phase 3 §4.12, so a reviewer sees before rejecting that the author cannot correct. `FileRef` is `{fileId, purpose, position, observationNo, contentType, byteSize, arrived}`. `UnfinishedItem` is `{kind, id}` (§4.9). `ItemCorrection` is `{correctionId, submissionId, correctionNo, correctedBy: PersonRef, correctedAt, reason, changes[{field, lineNo, previous, value}]}`. `Flag` is `{code, …}` with the codes of §4.5; `overlap` adds `{jobId, startedAt, endedAt, status, managerId, submissionId?}` per other shift, the expense flags `{submissionId, status, requiresCeo}` per other expense, and the usage flags `lines[{lineNo, id}]`.
+`PersonRef` is `{userId, displayName, archived}`. The ids of an answer are deduplicated and asked of Identity in batches of at most 200. `archived` is status `deactivated`, read with `getUserContexts` as Phase 3 §4.12, so a reviewer sees before rejecting that the author cannot correct. `FileRef` is `{fileId, purpose, position, observationNo, contentType, byteSize, arrived}`. `UnfinishedItem` is `{kind, id}` (§4.9). `ItemCorrection` is `{correctionId, submissionId, correctionNo, correctedBy: PersonRef, correctedAt, reason, changes[{field, lineNo, previous, value}]}`. `Flag` is `{code, …}` with the codes of §4.5, one entry for each code. `overlap` adds `rows[{jobId, startedAt, endedAt, status, managerId, submissionId?}]`, one for each other shift; `same_day_expenses`, `same_cost_other_sender` and `uncorrected_ceo_expense` add `rows[{submissionId, status, requiresCeo}]`, one for each other expense; the usage flags add `lines[{lineNo, id}]`. The others are the code alone.
 
 **Management.**
 
 | Type | Fields |
 |---|---|
-| `QueueItem` | `submissionId, type, job{jobId,title}, submitter: PersonRef, enteredFor: PersonRef\|null, submittedAt, status, requiresCeo, arrivedLate, opened, isCorrection, canDecide`. The queue answer also has `approvalAvailable` and `limitNotices: [{account: PersonRef, jobs: [{jobId, title}], warning, limits[], handEntries, enteredBy: PersonRef[]}]` (`handEntries`: the account is named for what they entered for others) (§4.15) |
+| `QueueItem` | `submissionId, type, job{jobId,title}, submitter: PersonRef, enteredFor: PersonRef\|null, submittedAt, status, requiresCeo, arrivedLate, opened, isCorrection, canDecide`. The queue answer also has `approvalAvailable` and `limitNotices: [{account: PersonRef, jobs: [{jobId, title}], warning: boolean, limits: code[], handEntries: boolean, enteredBy: PersonRef[]}]`, beside `data` and only on the first page (`warning`: over a warning threshold now; `handEntries`: the account is named for what they entered for others) (§4.15) |
 | `Summary` (history) | `QueueItem` without `canDecide`, plus `decidedAt, decidedBy: PersonRef\|null, correctionCount` |
 | Detail, not yet opened | `Summary` fields, `openRequired: true`, `canDecide: true`. Nothing else |
 | Detail, common | `Summary` fields, `openRequired: false`, `canDecide, canApprove, canReenter, reviewToken, openedBy, capturedAt, offlineQueued, flags[], rejectionReason, corrections: ItemCorrection[], chain[{submissionId, status, submittedAt}], chainHasHidden`. `canReenter`: §4.16's checks would pass for this viewer now. The chain leaves out entries on jobs outside the viewer's scope, and `chainHasHidden` says there are some |
@@ -1441,7 +1441,7 @@ A `status=closed` filter on issues includes `resolved` issues past 7 days; `stat
 | `POST /me/timesheets`, `/me/reports`, `/me/expenses`, `/me/submissions/…/withdraw` | `MySubmission` |
 | `POST /me/issues` | `MyIssue` |
 | `POST /me/files/…/upload` | Upload (below) |
-| `POST /me/files/…/confirm` | `FileRef` |
+| `POST /me/files/…/confirm` | `200` `FileRef`, a repeat the same |
 | `POST …/open`, `/approve`, `/reject` | The type's detail, `openRequired: false`. `POST /reports/…/approve` adds `applied` (§4.7), or `applied: null` on a repeat |
 | `POST /issues/…/acknowledge`, `/start`, `/resolve`, `/close` | `IssueView` |
 | `POST /submissions/…/corrections` | `ItemCorrection` (`201`; `200` on a repeat) |
