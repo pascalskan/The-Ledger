@@ -1,8 +1,8 @@
 # THE LEDGER — BACKEND AUTHENTICATION & AUTHORIZATION ARCHITECTURE
 
-Version: 2.4
+Version: 2.5
 Status: AUTHORITATIVE
-Date: December 26, 2026
+Date: December 28, 2026
 Authority: Backend Architecture Refinement Pass
 
 ---
@@ -17,6 +17,7 @@ Authority: Backend Architecture Refinement Pass
 | 2.2 | October 20, 2026 | Owner-approved decisions applied (BACKEND_OPEN_DECISIONS.md, October 20, 2026): doctrine roles stored as a relation; custom roles stored but not enforced (D-02) |
 | 2.3 | December 26, 2026 | Two-factor sign-in is part of Phase 2 and required for CEOs and project managers (D-20); archived accounts and reactivation (D-19) |
 | 2.4 | December 26, 2026 | Workers have a second step too: a one-time code by e-mail (D-22). The Phase 2 specification has the detail |
+| 2.5 | December 28, 2026 | The owner's Phase 4 answers (D-32 to D-42) in the permission tables |
 
 ---
 
@@ -169,7 +170,8 @@ Business-rule-level authorization enforced in use cases.
 
 Examples:
 - A PM may only approve submissions for jobs they are assigned to
-- A PM may only approve expenses ≤ £500 and non-billable
+- A PM may only approve expenses ≤ £500, non-billable and in pounds (D-37)
+- A PM may approve hours they typed in or closed (D-32); nobody approves or corrects their own items (D-36)
 - Only CEO may approve financial record corrections
 - Only CEO may provision portal accounts
 - Only CEO may retire assets
@@ -231,18 +233,23 @@ There is no static permission table in v1. Permissions are derived from role + c
 | Cancel active job, or one that loses work | Yes | No (may request) | No | No |
 | Set a pay rate | Yes | No (may request) | No | No |
 | Accept or decline late hours | Yes | No | No | No |
+| Accept or decline late costs (D-35) | Yes | Yes, as any expense | No | No |
+| Enter a leaver's rejected cost or report again (D-36) | Yes | Yes | No | No |
+| Correct a decided item on top (D-36) | Yes | Yes | No | No |
+| Close a job financially | Yes | No | No | No |
+| Lift an account's submission limits (D-41) | Yes | No | No | No |
 | Assign worker to job | Yes | Yes | No | No |
 | Submit timesheet | No | No | Yes | No |
 | Submit expense | No | No | Yes | No |
 | Submit report | No | No | Yes | No |
 | Submit issue | No | No | Yes | No |
 | Approve timesheet (own jobs) | Yes | Yes | No | No |
-| Approve expense ≤500 non-billable (own jobs) | Yes | Yes | No | No |
-| Approve expense >500 or billable | Yes | No | No | No |
+| Approve expense ≤£500, non-billable, in pounds (own jobs) | Yes | Yes | No | No |
+| Approve expense >£500, billable or in another currency | Yes | No | No | No |
 | Approve report (own jobs) | Yes | Yes | No | No |
 | Reject any submission | Yes | Yes (own jobs) | No | No |
 | Approve financial correction (void/adjust) | Yes | No | No | No |
-| Request financial correction | No | Yes | No | No |
+| Request financial correction | Yes | Yes (finished jobs included) | No | No |
 | View financial records | Yes | Yes (own jobs) | No | Invoice/summary only |
 | Configure accounting provider | Yes | No | No | No |
 | Provision portal account | Yes | No | No | No |
@@ -290,8 +297,8 @@ The Review Centre enforces the approval authority model from the frozen domain:
 |---|---|---|
 | Worker Report | CEO, PM (own jobs) | Worker, Client |
 | Timesheet | CEO, PM (own jobs) | Worker, Client |
-| Expense ≤ £500, non-billable | CEO, PM (own jobs) | Worker, Client |
-| Expense > £500 or billable | CEO only | PM, Worker, Client |
+| Expense ≤ £500, non-billable, in pounds | CEO, PM (own jobs) | Worker, Client |
+| Expense > £500, billable or in another currency | CEO only | PM, Worker, Client |
 | Financial Record Correction | CEO only | PM, Worker, Client |
 | Job Financial Closure | CEO only | PM, Worker, Client |
 
@@ -307,7 +314,8 @@ Approval actions are gated at both the route level and application level:
 - Application: `ApproveSubmissionUseCase` calls `assertApproverAuthority(actorId, submissionId)` which checks:
   - Actor has the required role for this submission type
   - If PM: actor is assigned to the job the submission belongs to
-  - If expense: amount and billable flag checked against PM approval threshold
+  - If expense: amount, currency and billable flag checked against the PM's authority
+  - Nobody approves their own submission, or one they entered again for a leaver unless they are the only CEO (D-36)
 
 ---
 

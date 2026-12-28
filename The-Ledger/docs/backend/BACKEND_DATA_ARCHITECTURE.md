@@ -1,6 +1,6 @@
 # THE LEDGER — BACKEND DATA ARCHITECTURE
 
-Version: 2.2
+Version: 2.3
 Status: AUTHORITATIVE
 Date: June 4, 2026
 Authority: Backend Architecture Refinement Pass
@@ -15,6 +15,7 @@ Authority: Backend Architecture Refinement Pass
 | 2.0 | June 4, 2026 | Refinement pass: `tenant` schema added (Company extracted from `identity`); `financial_intelligence` schema added; `notification` schema extracted from `intelligence`; aggregate ownership table updated; total 13 schemas |
 | 2.1 | October 20, 2026 | Reconciliation pass: change log schema count corrected to 13; notification source of truth points at `notification.notification_records` |
 | 2.2 | October 20, 2026 | Owner-approved decisions applied (BACKEND_OPEN_DECISIONS.md, October 20, 2026): identity role aggregates (D-02), no hard deletes (D-05), closure transaction (D-06), commercial documents pending (D-07), portal conversations and job milestones/deliverables (D-08) |
+| 2.3 | December 28, 2026 | What the closing transaction checks (D-39, D-40) |
 
 ---
 
@@ -253,7 +254,7 @@ Each of the following operations must complete as a single ACID transaction:
 5. **Approve correction (CEO)**: Correction record status update + financial record status update + audit entry + outbox event
 6. **Start/end shift**: Shift state update + audit entry [+ timesheet creation on shift end]
 7. **Job status transition**: Job status update + audit entry
-   - Financial closure (D-06): job row lock + pending-submission check in `review` + job status update + audit entries + `JobClosed` outbox event, one transaction run by the Review Centre's closure use case
+   - Financial closure (D-06): job row lock + checks in `review` (nothing pending, no unacknowledged safety or critical problem, everything else unfinished named; D-39, D-40) + job status update + audit entries + `JobClosed` outbox event, one transaction run by the Review Centre's closure use case
 8. **Worker assignment**: Assignment record + conflict check + audit entry
 9. **Portal provisioning (CEO)**: Portal account creation + audit entry
 10. **Sync record creation**: Sync record + queued record reference + audit entry
