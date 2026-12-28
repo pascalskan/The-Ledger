@@ -1258,18 +1258,31 @@ describe("a correction of a cost", () => {
     expect(await stored(w)).toEqual(before);
 
     const elsewhere = await w.job();
-    for (const [jobId, hidden] of [[w.jobId, false], [elsewhere, true]] as const) {
+    const listed = async (submissionId: unknown): Promise<string[]> => {
+      const { flags } = (await call(w.ceo, "post", `/review-centre/expenses/${submissionId}/open`, {})).body.data as {
+        flags: { code: string; rows?: { submissionId: string }[] }[];
+      };
+      return flags.find((f) => f.code === "uncorrected_ceo_expense")?.rows?.map((r) => r.submissionId) ?? [];
+    };
+    for (const [jobId, named] of [[w.jobId, false], [elsewhere, true]] as const) {
       const dear = await rejected(w, { amount: "600.00" });
       const token = expense(jobId, { rejectedSubmissionRef: dear.id, amount: "1.00" });
       await taken(w.worker, "expenses", token);
       const fresh = expense(w.jobId, { amount: "400.00" });
       await taken(w.worker, "expenses", fresh);
-      const { flags } = (await call(w.ceo, "post", `/review-centre/expenses/${fresh.submissionId}/open`, {})).body.data as {
-        flags: { code: string; rows?: { submissionId: string }[] }[];
-      };
-      const named = flags.find((f) => f.code === "uncorrected_ceo_expense")?.rows?.map((r) => r.submissionId) ?? [];
-      expect([jobId, named.includes(dear.id)]).toEqual([jobId, hidden]);
+      expect([jobId, (await listed(fresh.submissionId)).includes(dear.id)]).toEqual([jobId, named]);
     }
+
+    // Corrected here and withdrawn, then corrected onto another job: the second does not answer for
+    // the first here.
+    const dear = await rejected(w, { amount: "600.00" });
+    const here = expense(w.jobId, { rejectedSubmissionRef: dear.id });
+    await taken(w.worker, "expenses", here);
+    await withdraw(w.worker, here.submissionId);
+    await taken(w.worker, "expenses", expense(elsewhere, { rejectedSubmissionRef: dear.id }));
+    const fresh = expense(w.jobId, { amount: "400.00" });
+    await taken(w.worker, "expenses", fresh);
+    expect(await listed(fresh.submissionId)).toEqual(expect.arrayContaining([dear.id, here.submissionId]));
   });
 
   it("onto another job locks the job it leaves too", async () => {
