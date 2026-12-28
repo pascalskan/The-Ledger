@@ -32,4 +32,16 @@ describe("the development server's file access", () => {
     expect(allowed("client/src/main.tsx")).toBe(true);
     expect(allowed("node_modules/.vite/deps/react.js")).toBe(true);
   }, 60_000);
+
+  it("keeps running when it refuses a file, and stops on any other error as before", () => {
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { error } = passed[0]!.customLogger!;
+    error('The request id "C:\\app\\.data\\files\\x" is outside of Vite serving allow list.');
+    expect(exit).not.toHaveBeenCalled();
+    error("Pre-transform error: is outside of Vite serving allow list.");
+    expect(exit).toHaveBeenCalledWith(1);
+    exit.mockRestore();
+    quiet.mockRestore();
+  });
 });

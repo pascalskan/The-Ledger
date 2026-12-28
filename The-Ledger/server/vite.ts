@@ -8,6 +8,9 @@ import { nanoid } from "nanoid";
 
 const viteLogger = createLogger();
 
+/** The whole of what Vite logs when `server.fs` refuses a request. */
+const REFUSED_FILE = /^The request id "[^\n]*" is outside of Vite serving allow list\.$/;
+
 export async function setupVite(server: Server, app: Express) {
   const serverOptions = {
     middlewareMode: true,
@@ -23,7 +26,8 @@ export async function setupVite(server: Server, app: Express) {
       ...viteLogger,
       error: (msg, options) => {
         viteLogger.error(msg, options);
-        process.exit(1);
+        // A refused file request (403) is logged as an error too: it must not stop the server.
+        if (!REFUSED_FILE.test(msg)) process.exit(1);
       },
     },
     server: serverOptions,
