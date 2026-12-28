@@ -30,8 +30,10 @@ const dated = (list: ItemList, value: string | null) => Object.fromEntries(list.
 
 describe('G3-94 each command, for both lists', () => {
   it.each(BOTH)('G3-94: a %s is added with and without its optional fields, read back, on every open job status', async (_name, list) => {
+    // One world for the four: four would not fit the time a row has on a cold start.
+    const { h, g, w } = await rows.fresh();
     for (const status of ['draft', 'scheduled', 'active', 'pending_closure'] as const) {
-      const { h, g, w, jobId } = await scene(status);
+      const { jobId } = await jobFor(h, w, { status });
       const bare = itemBody(list);
       const full = itemBody(list, { title: 'Gate full', description: 'Gate two\nlines', status: list.statuses.at(-1), ...dated(list, DAY1) });
       for (const [body, description, dates] of [[bare, null, null], [full, 'Gate two\nlines', DAY1]] as const) {
@@ -156,7 +158,7 @@ describe('G3-94 each command, for both lists', () => {
       for (const path of [`/jobs/gate/${list.path}`, `/jobs/${jobId}/${list.path}/gate/remove`]) {
         refused(await call(g, 'post', path, w.tokens.pm1, path.endsWith('remove') ? undefined : itemBody(list)), 'VALIDATION_ERROR', path);
       }
-      for (const query of ['?include=removed', '?limit=0', '?limit=101', '?cursor=gate', '?status=x']) {
+      for (const query of ['?include=removed', '?limit=0', '?limit=201', '?cursor=gate', '?status=x']) {
         refused(await items.list(g, w.tokens.pm1, list, jobId, query), 'VALIDATION_ERROR', query);
       }
     });
