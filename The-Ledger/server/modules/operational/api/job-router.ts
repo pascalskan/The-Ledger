@@ -22,7 +22,7 @@ import type { WorkerShiftUseCases } from "../application/worker-shift-service";
 import type { WorkerJobUseCases } from "../application/worker-job-service";
 import { handle } from "./errors";
 import * as shape from "./responses";
-import { noBody, noQuery, routerFor } from "./router";
+import { noBody, noQuery, optionalBody, routerFor } from "./router";
 
 // `/api/v1/jobs` with their assignments and shifts, `/schedule`, and a worker's own `/me/jobs` and
 // `/me/shifts` (§6.1), under the rules at the head of `router.ts`.
@@ -148,7 +148,7 @@ export function createJobRouter(deps: ModuleDeps, routes: JobRoutes): Router {
     noQuery,
     handle(async (req, res) => {
       const { jobId, assignmentId } = req.params;
-      const removed = await assignments.removeWorker(context(req), jobId, assignmentId, req.body);
+      const removed = await assignments.removeWorker(context(req), jobId, assignmentId, optionalBody(req));
       shape.sendOne(res, assignmentShape(req), removed);
     }),
   );

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { isAssignableWorker, isCurrent, parseAssignmentId, planAssignment, planRemoval } from "./domain/assignment";
+import {
+  isAssignableWorker,
+  isCurrent,
+  parseAssignmentId,
+  parseGraceDays,
+  planAssignment,
+  planRemoval,
+} from "./domain/assignment";
 import { addDays, type CalendarDate } from "./domain/calendar-date";
 import { checkOverride, countsForConflicts, findClashes, indicatorClashes, type Holding } from "./domain/conflicts";
 import { InvalidValueError, RefusedError } from "./domain/errors";
@@ -228,5 +235,15 @@ describe("the schedule window", () => {
       withOverdue: true,
     });
     expect(scheduleBounds(window, day("2026-03-13")).withOverdue).toBe(false);
+  });
+});
+
+describe("the grace period of a removal (D-34)", () => {
+  it.each([[undefined, 3], [0, 0], [30, 30]])("takes %s as %s days", (raw, days) => {
+    expect(parseGraceDays(raw)).toBe(days);
+  });
+
+  it.each([31, -1, 1.5, "3", null, Number.NaN])("refuses %s", (raw) => {
+    expect(() => parseGraceDays(raw)).toThrow(InvalidValueError);
   });
 });

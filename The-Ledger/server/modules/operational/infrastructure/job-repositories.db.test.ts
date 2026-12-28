@@ -441,6 +441,9 @@ describe("assignments", () => {
       open: [],
     };
     expect(await read(w.strangerScope)).toEqual(nothing);
+    const grace = (scope: World["workerScope"]) => w.in((uow) => assignments.listGraceJobs(uow, scope, null, 10));
+    expect(await grace(w.strangerScope)).toEqual([]);
+    for (const scope of [w.ceoScope, w.pmScope]) await expect(grace(scope)).rejects.toThrow("a worker's own");
     await expect(w.in((uow) => assignments.removeAssignment(uow, w.workerScope, mine, w.worker, 3))).rejects.toThrow(
       "A worker removes no assignment",
     );
@@ -451,6 +454,7 @@ describe("assignments", () => {
       (uow: UnitOfWork) => assignments.findCurrentAssignment(uow, elsewhere, held, w.worker),
       (uow: UnitOfWork) => assignments.wasEverAssigned(uow, elsewhere, held, w.worker),
       (uow: UnitOfWork) => assignments.findLastRemoval(uow, elsewhere, held, w.worker),
+      (uow: UnitOfWork) => assignments.listGraceJobs(uow, elsewhere, null, 10),
       (uow: UnitOfWork) => assignments.listAssignments(uow, elsewhere, held, null, 10),
       (uow: UnitOfWork) => assignments.listCrews(uow, elsewhere, [held]),
       (uow: UnitOfWork) => assignments.listHoldings(uow, elsewhere, [w.worker], parseJobDates("2026-03-01", "2026-03-31")),

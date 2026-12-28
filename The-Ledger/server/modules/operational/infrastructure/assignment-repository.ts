@@ -187,24 +187,24 @@ export const assignmentRepository: AssignmentRepository<UnitOfWork> = {
     if (scope.assignments !== "all") throw new Error("A worker removes no assignment");
     // One reading of the clock for both times, so that the period is exactly the days asked for.
     const rows = await uow.tx
-        .update(jobAssignments)
-        .set({
-          removedAt: sql`removal.at`,
-          removedBy,
-          itemsUntil: sql`removal.at + make_interval(hours => ${24 * graceDays}::int)`,
-          updatedAt: sql`removal.at`,
-        })
-        .from(sql`(SELECT clock_timestamp() AS at) AS removal`)
-        .where(
-          tenantWhere(
-            jobAssignments,
-            uow.context,
-            assignmentsIn(uow, scope),
-            eq(jobAssignments.assignmentId, assignmentId),
-            current,
-          ),
-        )
-        .returning({ itemsUntil: jobAssignments.itemsUntil });
+      .update(jobAssignments)
+      .set({
+        removedAt: sql`removal.at`,
+        removedBy,
+        itemsUntil: sql`removal.at + make_interval(hours => ${24 * graceDays}::int)`,
+        updatedAt: sql`removal.at`,
+      })
+      .from(sql`(SELECT clock_timestamp() AS at) AS removal`)
+      .where(
+        tenantWhere(
+          jobAssignments,
+          uow.context,
+          assignmentsIn(uow, scope),
+          eq(jobAssignments.assignmentId, assignmentId),
+          current,
+        ),
+      )
+      .returning({ itemsUntil: jobAssignments.itemsUntil });
     onlyRow(rows);
     return rows[0].itemsUntil!;
   },
