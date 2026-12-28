@@ -147,9 +147,9 @@ export function createJobRouter(deps: ModuleDeps, routes: JobRoutes): Router {
     managers,
     noQuery,
     handle(async (req, res) => {
-      noBody(req);
       const { jobId, assignmentId } = req.params;
-      shape.sendOne(res, assignmentShape(req), await assignments.removeWorker(context(req), jobId, assignmentId));
+      const removed = await assignments.removeWorker(context(req), jobId, assignmentId, req.body);
+      shape.sendOne(res, assignmentShape(req), removed);
     }),
   );
   router.post(
@@ -219,6 +219,13 @@ export function addWorkerJobRoutes(
     workerOnly,
     handle(async (req, res) =>
       shape.sendPage(res, shape.workerJob, await workerJobs.listMyJobs(deps.contextOf(req), req.query)),
+    ),
+  );
+  router.get(
+    "/me/grace-jobs",
+    workerOnly,
+    handle(async (req, res) =>
+      shape.sendPage(res, shape.graceJob, await workerJobs.listMyGraceJobs(deps.contextOf(req), req.query)),
     ),
   );
   router.get(

@@ -38,6 +38,7 @@ export type FieldName =
   | "email"
   | "endedAt"
   | "from"
+  | "graceDays"
   | "issuedDate"
   | "jobId"
   | "kind"

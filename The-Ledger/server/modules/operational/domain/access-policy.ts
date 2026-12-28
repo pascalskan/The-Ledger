@@ -14,6 +14,12 @@ export type ActorRole = "ceo" | "pm" | "worker";
 /** The jobs a worker sees among those they hold a current assignment on (§4.3). */
 export const HELD_JOB_STATUSES = SCHEDULE_STATUSES;
 
+/**
+ * The jobs a worker taken off them may still name, by title, while their grace period runs (§4.3,
+ * Q3-25). The repository reads only the caller's own removals.
+ */
+export const GRACE_JOB_STATUSES = ["scheduled", "active", "pending_closure"] as const;
+
 /** Those of them whose site's access notes and contacts a worker is given: the work is not finished. */
 export const SITE_DETAIL_STATUSES = ["scheduled", "active"] as const;
 

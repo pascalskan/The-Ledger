@@ -41,6 +41,7 @@ export { jobClosurePort, pendingSubmissionsPort, shiftEndedPort, type JobClosure
 export type { LateAcceptance, ShiftEnded, ShiftEndedInput };
 export type { ShiftRecordAnswer } from "./application/shift-record";
 export type { OpenShift } from "./domain/shift-records";
+export type { LastRemoval } from "./domain/assignment";
 export type { JobStatus, Loss, PendingCounts } from "./domain/job";
 export type { JobContextRecord } from "./domain/job-records";
 export type { SiteContextRecord } from "./domain/records";
