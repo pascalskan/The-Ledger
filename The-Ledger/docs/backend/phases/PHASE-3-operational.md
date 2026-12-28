@@ -655,7 +655,7 @@ No rate of any kind, `rateCurrency` included, is in any PM type (D-26). `classif
 
 **Remove:** any time the worker has no shift in progress on the job (SCHEDULING constraint 4), except the last worker of a `scheduled` job (OQ3-12). Audit `job_worker_removed`, event `WorkerRemovedFromJob`.
 
-**Grace period** (D-34). Whoever removes may send `graceDays`, a whole number from 0 to 30; absent, 3. One statement reads the database clock once and writes both times: `removed_at = t`, `items_until = t + make_interval(hours => 24 * graceDays)`, so a day is 24 hours whatever the time zone. It is never changed: a repeat on a removed assignment answers the stored row and ignores `graceDays` (own). Re-assigning makes a new row, and the latest removal counts. Closing, cancelling and completing a job remove nobody, so they start no grace period. The Review Centre alone refuses by it (Phase 4). **Migration:** rows removed earlier get `removed_at + interval '72 hours'`.
+**Grace period** (D-34). Whoever removes may send `graceDays`, a whole number from 0 to 30; absent, 3. One statement reads the database clock once and writes both times: `removed_at = t`, `items_until = t + make_interval(hours => 24 * graceDays)`, so a day is 24 hours whatever the time zone. It is never changed: a repeat on a removed assignment answers the stored row and ignores a valid `graceDays`; an invalid one is still `400` (own). A body that was sent but could not be read as JSON is `400`, never "no body": the period could not be put right afterwards. Re-assigning makes a new row, and the latest removal counts. Closing, cancelling and completing a job remove nobody, so they start no grace period. The Review Centre alone refuses by it (Phase 4). **Migration:** rows removed earlier get `removed_at + interval '72 hours'`.
 
 **Special rate** (D-26): CEO only, set from a current assignment of a job that is not `closed` or `cancelled`, and not the actor's own (below). It adds a row for the job and worker (§3.5), `job_assignment_rate_changed`, and changes no past shift (TIMESHEET constraint 5).
 
@@ -1733,7 +1733,9 @@ With the real Review Centre and stored issues, Phase 4's gate has the rows for D
 | Skip the losses check, or ask before the job lock | G3-117, 118 |
 | Let a PM acknowledge losses | G3-119 |
 | Count a `closed` job for the site rule | G3-179 |
-| Ignore `graceDays`, or read the clock twice, or add days in place of hours | G3-180, 182 |
+| Ignore `graceDays` | G3-180 |
+| Add days in place of hours | G3-182 for the migration; a module test in a time zone with a clock change for the command |
+| Read the clock twice | G3-180, where the two readings differ by a microsecond or more |
 | Take any removal and not the latest for the grace list, or add a field to it | G3-194 |
 | Write the whole list in one entry | G3-184, 193 |
 | Return completed milestones, or skip pending requests, in `unfinishedForJob` | G3-183 |
