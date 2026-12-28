@@ -37,10 +37,12 @@ export class JobDescription {
   }
 }
 
+export const CLOSURE_NOTES_MAX = 4000;
+
 export class ClosureNotes {
   readonly value: string;
   constructor(raw: unknown) {
-    this.value = cleanText("closureNotes", raw, { max: 4000, multiline: true });
+    this.value = cleanText("closureNotes", raw, { max: CLOSURE_NOTES_MAX, multiline: true });
     Object.freeze(this);
   }
 }

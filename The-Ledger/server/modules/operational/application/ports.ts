@@ -8,7 +8,7 @@ import type { RateSource } from "../domain/special-rate";
 /** Implemented by the Review Centre; all three are asked on every cancellation (UC3-23). */
 export interface PendingSubmissions {
   countForJob(uow: UnitOfWork, jobId: string): Promise<PendingCounts>;
-  /** What cancelling or closing would lose for good. */
+  /** What cancelling would lose for good. */
   lossesForJob(uow: UnitOfWork, jobId: string): Promise<readonly Loss[]>;
   /** The ids of open safety and critical problems: cancelling waits for them (D-40). */
   unacknowledgedSeriousIssues(uow: UnitOfWork, jobId: string): Promise<readonly string[]>;

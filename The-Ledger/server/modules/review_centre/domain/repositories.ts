@@ -56,7 +56,7 @@ export interface UnsettledSubmission {
 }
 
 export interface SubmissionRepository<Unit> {
-  /** The pending rows and the losses of §4.9 step 3, oldest first, from one statement. No lock. */
+  /** The pending rows and the losses of §4.9 step 5, oldest first, from one statement. No lock. */
   listUnsettled(unit: Unit, jobId: string): Promise<readonly UnsettledSubmission[]>;
 }
 
