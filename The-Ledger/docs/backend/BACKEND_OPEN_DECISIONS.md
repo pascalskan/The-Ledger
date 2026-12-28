@@ -541,7 +541,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - A worker who is on the job again has no limit. After several removals the latest one counts.
 - **Only first-time costs and problems.** Correcting a rejected cost that was sent in time is not refused, and hours and reports follow from the shift, not from the assignment.
 - It applies on a finished job too: a late cost (D-35) from someone whose grace period is over is refused.
-- While it runs, the worker's app can still name the job, by its title only.
+- While it runs, and until the job is closed or cancelled, the worker's app can still name the job, by its title only.
 
 ---
 
