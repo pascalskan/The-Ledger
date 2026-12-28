@@ -19,6 +19,7 @@ import {
   type AuthKeys,
   type TestPools,
 } from "../../../platform/testing/index";
+import { AppError } from "../../../platform";
 import { createIdentityModule } from "../../identity";
 import { operationalModule } from "../../operational";
 import { tenantModule } from "../../tenant";
@@ -42,6 +43,11 @@ let auth: AuthKeys;
 /** The store's folder, and what a test lets happen between a confirm's copy and its locks. */
 let root: string;
 let beforeInspect: () => Promise<unknown> = async () => {};
+/** As the adapter refuses in production: nowhere to keep a file. */
+let storeRefuses = false;
+const refuse = () => {
+  if (storeRefuses) throw new AppError("FILES_UNAVAILABLE", 503, "File storage is not available.");
+};
 
 beforeAll(async () => {
   pools = createTestPools();
@@ -64,7 +70,13 @@ beforeAll(async () => {
   root = mkdtempSync(path.join(os.tmpdir(), "ledger-files-"));
   const disk = createTestFileStorage({ root });
   const registries = buildRegistries({
-    fileStorage: { ...disk, inspect: async (key) => (await beforeInspect(), disk.inspect(key)) },
+    fileStorage: {
+      ...disk,
+      signUpload: async (...args) => (refuse(), disk.signUpload(...args)),
+      signDownload: async (...args) => (refuse(), disk.signDownload(...args)),
+      copy: async (...args) => (refuse(), disk.copy(...args)),
+      inspect: async (key) => (await beforeInspect(), disk.inspect(key)),
+    },
     modules: [
       createIdentityModule({ provideCeoReentry: true }),
       tenantModule,
@@ -687,6 +699,124 @@ describe("a file", () => {
     const lateCost = await receiptOf(w, jobId);
     await put(w.worker, lateCost.fileId, JPEG);
     expect((await ask(w.worker, lateCost.fileId, "confirm")).status).toBe(200);
+  });
+
+  /** A problem with its photo declared. */
+  const problemOf = async (w: World) => {
+    const declared = photo();
+    const body = issue(w.jobId, { photos: [declared] });
+    await taken(w.worker, "issues", body);
+    return { fileId: declared.fileId, issueId: body.issueId as string };
+  };
+  type Change = [string, unknown[]];
+  const decided = (w: World, submissionId: string): Change[] => [
+    ["UPDATE review.submissions SET opened_at = now(), opened_by = $2 WHERE submission_id = $1", [submissionId, w.ceo.userId]],
+    [
+      "UPDATE review.submissions SET status = 'approved', decided_at = now(), decided_by = $2 WHERE submission_id = $1",
+      [submissionId, w.ceo.userId],
+    ],
+  ];
+  const dismissed = (w: World, issueId: string): Change[] => [
+    [
+      `UPDATE review.issue_logs SET status = 'closed', closed_at = now(), closed_by = $2, close_reason = 'Duplicate'
+        WHERE issue_id = $1`,
+      [issueId, w.ceo.userId],
+    ],
+  ];
+  const resolvedLongAgo = (w: World, issueId: string): Change[] =>
+    ["acknowledged", "resolved"].map((step) => [
+      `UPDATE review.issue_logs SET status = '${step}', ${step}_at = now() - interval '8 days', ${step}_by = $2
+        WHERE issue_id = $1`,
+      [issueId, w.ceo.userId],
+    ]);
+  const finished = (w: World): Change[] => [
+    [
+      "UPDATE operational.jobs SET status = 'closed', closed_at = now(), closed_by = $2, updated_at = now() WHERE job_id = $1",
+      [w.jobId, w.ceo.userId],
+    ],
+  ];
+  const deactivated = (w: World): Change[] => [
+    ["UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1", [w.worker.userId]],
+  ];
+  const apply = async (changes: Change[]) => {
+    for (const [text, values] of changes) await owner(text, values);
+  };
+
+  it.each([
+    ["the job is closed", "cost", finished, [422, "JOB_NOT_OPEN"], false],
+    ["the problem is closed", "problem", dismissed, [422, "UPLOAD_CLOSED"], false],
+    ["the problem passes 7 days", "problem", resolvedLongAgo, [422, "UPLOAD_CLOSED"], false],
+    ["the account is deactivated", "cost", deactivated, [403, "FORBIDDEN"], true],
+  ] as const)("is refused where %s between the copy and the locks", async (_name, kind, change, answer, incomingStays) => {
+    const w = await world();
+    await move(w.jobId, "pending_closure");
+    const item = kind === "cost" ? await receiptOf(w) : await problemOf(w);
+    await put(w.worker, item.fileId, JPEG);
+    const changes = change(w, "issueId" in item ? item.issueId : "");
+    beforeInspect = () => apply(changes);
+    try {
+      expect(await code(ask(w.worker, item.fileId, "confirm"))).toEqual(answer);
+    } finally {
+      beforeInspect = async () => {};
+    }
+    expect([objects(w.companyId, "files"), objects(w.companyId, "incoming")]).toEqual([
+      [],
+      incomingStays ? [item.fileId] : [],
+    ]);
+    expect(await row(item.fileId)).toEqual({ storage_key: null, uploaded: false });
+  });
+
+  /** Makes the changes in a transaction that stays open until the request is seen waiting on it. */
+  async function whileHeld<T>(changes: Change[], request: () => Promise<T>): Promise<T> {
+    const { answer } = await pools.owner.inTransaction(async (client) => {
+      for (const [text, values] of changes) await client.query(text, values);
+      const { pid } = (await client.query("SELECT pg_backend_pid() AS pid")).rows[0] as { pid: number };
+      const answer = request();
+      let waiting = false;
+      for (let tries = 0; tries < 100 && !waiting; tries += 1) {
+        await new Promise((done) => setTimeout(done, 30));
+        waiting = (await owner("SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))", [pid])).length > 0;
+      }
+      expect(waiting).toBe(true);
+      return { answer };
+    });
+    return answer;
+  }
+
+  it("waits for a decision, a problem's closing and a job's closure held open, and then is refused", async () => {
+    const w = await world();
+    await move(w.jobId, "pending_closure");
+    const cost = await receiptOf(w);
+    const problem = await problemOf(w);
+    const other = await problemOf(w);
+    for (const { fileId } of [cost, problem, other]) await put(w.worker, fileId, JPEG);
+    const confirm = (fileId: string) => () => code(ask(w.worker, fileId, "confirm"));
+    expect(await whileHeld(decided(w, cost.submissionId), confirm(cost.fileId))).toEqual([422, "UPLOAD_CLOSED"]);
+    expect(await whileHeld(dismissed(w, problem.issueId), confirm(problem.fileId))).toEqual([422, "UPLOAD_CLOSED"]);
+    expect(await whileHeld(finished(w), confirm(other.fileId))).toEqual([422, "JOB_NOT_OPEN"]);
+    expect(objects(w.companyId, "files")).toEqual([]);
+  });
+
+  it("takes a problem's photo, and answers 503 on all three routes where the store refuses", async () => {
+    const w = await world();
+    const { fileId } = await problemOf(w);
+    await put(w.worker, fileId, JPEG);
+    storeRefuses = true;
+    try {
+      expect(await code(ask(w.worker, fileId, "upload"))).toEqual([503, "FILES_UNAVAILABLE"]);
+      expect(await code(ask(w.worker, fileId, "confirm"))).toEqual([503, "FILES_UNAVAILABLE"]);
+      expect(objects(w.companyId, "incoming")).toEqual([fileId]);
+    } finally {
+      storeRefuses = false;
+    }
+    expect((await ask(w.worker, fileId, "confirm")).status).toBe(200);
+    storeRefuses = true;
+    try {
+      const res = await call(w.worker, "get", `/review-centre/me/files/${fileId}`);
+      expect([res.status, res.body.error.code]).toEqual([503, "FILES_UNAVAILABLE"]);
+    } finally {
+      storeRefuses = false;
+    }
   });
 
   it("takes no body, query or other id", async () => {

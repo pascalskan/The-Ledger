@@ -54,7 +54,7 @@ function blocks<T>(items: readonly T[]): T[][] {
   return result;
 }
 
-const fileRef = (f: StoredFile): FileRef => ({
+export const fileRef = (f: StoredFile): FileRef => ({
   fileId: f.fileId,
   purpose: f.purpose,
   position: f.position,

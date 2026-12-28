@@ -14,6 +14,7 @@ import type { MyContents, MyIssueRow, MySubmissionRow, StoredFile } from "../dom
 import { actorWith, ANYONE, type ReviewDependencies } from "./context";
 import { canCorrect } from "./corrections";
 import { fieldsOf } from "./fields";
+import { fileRef } from "./issue-view";
 
 // Q4-04 and Q4-06 (§5.4, §6.3): the sender's own submissions and problems. No rate, billable time,
 // value, flag, reviewer or decision time is read or answered.
@@ -42,16 +43,7 @@ const issueQuery = z.strictObject({
   ...paging,
 });
 
-const fileRefs = (files: readonly StoredFile[]) =>
-  files.map((f) => ({
-    fileId: f.fileId,
-    purpose: f.purpose,
-    position: f.position,
-    observationNo: f.observationNo,
-    contentType: f.contentType,
-    byteSize: f.byteSize,
-    arrived: f.storageKey !== null,
-  }));
+const fileRefs = (files: readonly StoredFile[]) => files.map(fileRef);
 
 /** Whether withdrawing would change it: pending and not yet opened (§4.2). */
 function canWithdraw(row: MySubmissionRow): boolean {

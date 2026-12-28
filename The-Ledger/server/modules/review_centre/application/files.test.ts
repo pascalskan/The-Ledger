@@ -32,7 +32,7 @@ const owned = (change: { storageKey?: string | null; status?: string } = {}) =>
   }) as unknown as OwnedFile;
 
 /** Stands in for the store and the database, and records what was done to them in order. */
-function world(options: { reads?: OwnedFile[]; copies?: boolean; head?: number[]; fails?: "inspect" | "work" | "commit" } = {}) {
+function world(options: { reads?: OwnedFile[]; copies?: boolean; head?: number[]; fails?: "inspect" | "work" | "commit"; deleteFails?: boolean } = {}) {
   const done: string[] = [];
   const reads = options.reads ?? [owned()];
   const name = (key: string) => (key.includes("/incoming/") ? "incoming" : "copy");
@@ -64,9 +64,12 @@ function world(options: { reads?: OwnedFile[]; copies?: boolean; head?: number[]
         if (options.fails === "inspect") throw new Error("the store fails");
         return { byteSize: 4, head: new Uint8Array(options.head ?? [0xff, 0xd8, 0xff, 0xe0]) };
       },
-      delete: async (key: string) => void done.push(`delete ${name(key)}`),
+      delete: async (key: string) => {
+        if (options.deleteFails) throw new Error("the store fails");
+        done.push(`delete ${name(key)}`);
+      },
     },
-    logger: { warn: () => {} },
+    logger: { warn: () => void done.push("warned") },
   } as unknown as FileDependencies;
   return { done, run: () => confirmUpload(deps, context, FILE) };
 }
@@ -84,10 +87,16 @@ describe("confirming an upload", () => {
     expect(w.done).toEqual(["copy", "lock", "mark", "delete incoming"]);
   });
 
-  it("writes and copies nothing for a file that has arrived", async () => {
+  it("writes and copies nothing for a file that has arrived, and drops a left incoming object", async () => {
     const w = world({ reads: [owned({ storageKey: "k" })] });
     expect(await w.run()).toMatchObject({ arrived: true });
-    expect(w.done).toEqual([]);
+    expect(w.done).toEqual(["delete incoming"]);
+  });
+
+  it("is not failed by a delete that fails", async () => {
+    const w = world({ deleteFails: true });
+    expect(await w.run()).toMatchObject({ fileId: FILE, arrived: true });
+    expect(w.done).toEqual(["copy", "lock", "mark", "warned"]);
   });
 
   it("deletes its copy when another confirm won", async () => {

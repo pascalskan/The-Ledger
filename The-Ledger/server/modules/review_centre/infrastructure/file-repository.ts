@@ -31,6 +31,11 @@ export async function insertFiles(
   return result.rowCount === declared.length;
 }
 
+/** A row as the domain reads it: without the company and the erasure mark. */
+export function toStoredFile({ companyId: _company, erasedAt: _erased, purpose, ...row }: typeof files.$inferSelect): StoredFile {
+  return { ...row, purpose: purpose as FilePurpose };
+}
+
 /** The files of the owners a condition names, by position and then id. */
 export async function listFilesWhere(uow: UnitOfWork, ofOwner: SQL): Promise<readonly StoredFile[]> {
   const rows = await uow.tx
@@ -38,10 +43,7 @@ export async function listFilesWhere(uow: UnitOfWork, ofOwner: SQL): Promise<rea
     .from(files)
     .where(and(eq(files.companyId, uow.context.companyId), ofOwner))
     .orderBy(asc(files.position), asc(files.fileId));
-  return rows.map(({ companyId: _company, erasedAt: _erased, purpose, ...row }) => ({
-    ...row,
-    purpose: purpose as FilePurpose,
-  }));
+  return rows.map(toStoredFile);
 }
 
 export const fileRepository: FileRepository<UnitOfWork> = {
