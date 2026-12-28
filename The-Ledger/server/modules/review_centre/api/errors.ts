@@ -51,6 +51,7 @@ const REFUSALS: Readonly<Record<RefusalCode, readonly [status: number, message: 
 const FIELDS: Readonly<Record<FieldName, true>> = {
   amount: true,
   category: true,
+  changes: true,
   currency: true,
   issueStatus: true,
   issueType: true,

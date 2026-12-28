@@ -1626,3 +1626,130 @@ describe("a re-entry", () => {
     await taken(w.worker, "reports", report(shiftId, next(twice.fileId)));
   });
 });
+
+describe("a correction on top", () => {
+  const detail = async (who: Person, type: string, id: unknown) =>
+    (await call(who, "get", `/review-centre/${type}/${id}`)).body.data;
+  const note = (changes: Body[], after = 0, more: Body = {}): Body => ({
+    correctionId: randomUUID(), afterCorrectionNo: after, reason: "The ticket says otherwise", changes, ...more,
+  });
+  const correct = (who: Person, id: unknown, body: Body) =>
+    call(who, "post", `/review-centre/submissions/${id}/corrections`, body);
+  const answered = async (answer: ReturnType<typeof correct>) => {
+    const res = await answer;
+    return [res.status, res.body.error?.code];
+  };
+
+  it("numbers each, takes the last value as previous, shows the reviewer alone and counts them", async () => {
+    const w = await world();
+    const sent = expense(w.jobId);
+    await taken(w.worker, "expenses", sent);
+    const id = sent.submissionId;
+    await reject(w, "expenses", id);
+    await move(w.jobId, "closed");
+    const before = await detail(w.pm, "expenses", id);
+    const first = note([{ field: "amount", value: "13" }]);
+    const made = await correct(w.pm, id, first);
+    expect([made.status, made.body.data.correctionNo, made.body.data.changes]).toEqual([
+      201, 1, [{ field: "amount", lineNo: null, previous: "12.50", value: "13.00" }],
+    ]);
+    const second = await correct(w.ceo, id, note([{ field: "amount", value: "14" }], 1));
+    expect([second.status, second.body.data.changes[0].previous]).toEqual([201, "13.00"]);
+    expect(await answered(correct(w.pm, id, first))).toEqual([200, undefined]);
+    expect(await answered(correct(w.pm, id, { ...first, reason: "Another reason altogether" }))).toEqual([
+      409, "SUBMISSION_KEY_REUSED",
+    ]);
+
+    const after = await detail(w.pm, "expenses", id);
+    expect(after.corrections.map((c: Body) => c.correctionNo)).toEqual([1, 2]);
+    expect([after.status, after.amount, after.flags, after.reviewToken]).toEqual([
+      before.status, before.amount, before.flags, before.reviewToken,
+    ]);
+    const history = (await call(w.ceo, "get", `/review-centre/submissions?status=decided&jobId=${w.jobId}`)).body.data;
+    expect(history.map((row: Body) => [row.submissionId, row.correctionCount])).toEqual([[id, 2]]);
+    const theirs = JSON.stringify([await read(w.worker, "/submissions"), await read(w.worker, `/submissions/${id}`)]);
+    expect([theirs.includes("The ticket"), theirs.includes("14.00"), theirs.includes("correction")]).toEqual([
+      false, false, false,
+    ]);
+  });
+
+  it("takes the fields of hours and of a report, a line's among them, and of an approved report its text alone", async () => {
+    const w = await world();
+    const shiftId = await shiftOf(w, w.worker, w.jobId);
+    const written = report(shiftId, {
+      observations: [{ type: "completed", description: "Seen", photos: [] }],
+    });
+    await taken(w.worker, "reports", written);
+    await reject(w, "reports", written.submissionId);
+    const made = await correct(w.ceo, written.submissionId, note([
+      { field: "workSummary", value: "Refitted" },
+      { field: "observations.type", lineNo: 1, value: "defect" },
+    ]));
+    expect([made.status, made.body.data.changes.map((c: Body) => c.previous)]).toEqual([201, ["Done", "completed"]]);
+    expect(await answered(correct(w.ceo, written.submissionId, note([{ field: "stockLines.quantity", lineNo: 1, value: "3" }], 1)))).toEqual([
+      400, "VALIDATION_ERROR",
+    ]);
+    await owner("ALTER TABLE review.submissions DISABLE TRIGGER USER");
+    try {
+      await owner(
+        "UPDATE review.submissions SET status = 'approved', opened_at = now(), opened_by = $2, decided_at = now(), decided_by = $2 WHERE submission_id = $1",
+        [written.submissionId, w.ceo.userId],
+      );
+    } finally {
+      await owner("ALTER TABLE review.submissions ENABLE TRIGGER USER");
+    }
+    expect(await answered(correct(w.ceo, written.submissionId, note([{ field: "stockLines.notes", lineNo: 1, value: "x" }], 1)))).toEqual([
+      409, "CORRECT_THE_RECORD",
+    ]);
+    expect(await answered(correct(w.ceo, written.submissionId, note([{ field: "workSummary", value: "Rewired" }], 1)))).toEqual([
+      201, undefined,
+    ]);
+  });
+
+  it("refuses in its order: scope, the sender's own, an undecided item, a number that is not the last", async () => {
+    const w = await world();
+    const stranger = await user(w.companyId, "pm");
+    const [sent, waiting, mineToo] = [expense(w.jobId), expense(w.jobId), expense(w.jobId)];
+    await taken(w.worker, "expenses", sent);
+    await taken(w.worker, "expenses", waiting);
+    await reject(w, "expenses", sent.submissionId);
+    const change = [{ field: "description", value: "Bus" }];
+    expect(await answered(correct(stranger, sent.submissionId, note(change)))).toEqual([404, "NOT_FOUND"]);
+    expect(await answered(correct(w.worker, sent.submissionId, note(change)))).toEqual([403, "FORBIDDEN"]);
+    expect(await answered(correct(w.pm, randomUUID(), note(change)))).toEqual([404, "NOT_FOUND"]);
+    expect(await answered(correct(w.pm, waiting.submissionId, note(change)))).toEqual([422, "CORRECTION_NOT_ALLOWED"]);
+    expect(await answered(correct(w.pm, sent.submissionId, note(change, 1)))).toEqual([409, "CONTENT_CHANGED"]);
+    await ok(w.pm, `/jobs/${w.jobId}/assignments`, { workerId: w.pm.userId });
+    await taken(w.pm, "expenses", mineToo);
+    await reject(w, "expenses", mineToo.submissionId);
+    expect(await answered(correct(w.pm, mineToo.submissionId, note(change)))).toEqual([403, "OWN_SUBMISSION"]);
+    expect(await owner("SELECT 1 FROM review.item_corrections WHERE company_id = $1", [w.companyId])).toEqual([]);
+  });
+
+  it("numbers one at a time under the header's lock, and the id of another item is used", async () => {
+    const w = await world();
+    const [one, two] = [expense(w.jobId), expense(w.jobId)];
+    for (const sent of [one, two]) {
+      await taken(w.worker, "expenses", sent);
+      await reject(w, "expenses", sent.submissionId);
+    }
+    const stored = (id: unknown, correctionId: string) => async (query: Query) => {
+      await query(
+        `INSERT INTO review.item_corrections (company_id, correction_id, submission_id, correction_no, corrected_by, reason, changes)
+         VALUES ($1, $2, $3, 1, $4, 'The ticket says otherwise', '[{"field":"description","lineNo":null,"previous":"Parking","value":"Bus"}]')`,
+        [w.companyId, correctionId, id, w.ceo.userId],
+      );
+    };
+    const res = await whileHeld(
+      locked("review.submissions", "submission_id", one.submissionId),
+      () => correct(w.pm, one.submissionId, note([{ field: "amount", value: "13" }])),
+      stored(one.submissionId, randomUUID()),
+    );
+    expect([res.status, res.body.error?.code]).toEqual([409, "CONTENT_CHANGED"]);
+    const used = randomUUID();
+    await stored(two.submissionId, used)(async (text, values) => owner(text, values));
+    expect(await answered(correct(w.pm, one.submissionId, note([{ field: "amount", value: "13" }], 1, { correctionId: used })))).toEqual([
+      409, "SUBMISSION_KEY_REUSED",
+    ]);
+  });
+});

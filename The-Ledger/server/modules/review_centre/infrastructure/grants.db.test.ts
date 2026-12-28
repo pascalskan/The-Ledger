@@ -99,6 +99,11 @@ const TABLES = [
     update: words("storage_key uploaded_at"),
   },
   {
+    table: "item_corrections",
+    insert: words("company_id correction_id submission_id correction_no corrected_by reason changes"),
+    update: [] as string[],
+  },
+  {
     table: "submission_limit_notices",
     insert: words("company_id notice_id account_id job_id notice_date limit_code"),
     update: [] as string[],

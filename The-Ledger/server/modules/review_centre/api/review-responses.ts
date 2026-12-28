@@ -24,6 +24,17 @@ export const historyItem = summary.extend({ correctionCount: whole });
 
 export const download = z.strictObject({ url: text, expiresAt: time });
 
+const value = z.union([text, z.number(), z.boolean(), z.null()]);
+export const itemCorrection = z.strictObject({
+  correctionId: text,
+  submissionId: text,
+  correctionNo: whole,
+  correctedBy: personRef,
+  correctedAt: time,
+  reason: text,
+  changes: z.array(z.strictObject({ field: text, lineNo: whole.nullable(), previous: value, value })),
+});
+
 const code = z.enum(SUBMISSION_FLAGS);
 const flag = z.union([
   z.strictObject({ code }),
@@ -67,7 +78,7 @@ const common = {
   offlineQueued: z.boolean(),
   flags: z.array(flag),
   rejectionReason: maybe,
-  corrections: z.array(z.never()),
+  corrections: z.array(itemCorrection),
   chain: z.array(z.strictObject({ submissionId: text, status: text, submittedAt: time })),
   chainHasHidden: z.boolean(),
 };

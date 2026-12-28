@@ -1,4 +1,5 @@
 import type { FileOwnerState } from "./files";
+import type { ItemChange } from "./item-correction";
 import type { Lineage } from "./correction";
 import type {
   ExpenseCategory,
@@ -570,6 +571,29 @@ export interface ReviewRepository<Unit> {
   findApprovedHere(unit: Unit, submissionId: string, actorId: string): Promise<ApprovedHere | null>;
   /** Of those given, the ones with a waiting submission they sent or whose work it is. No lock. */
   listSubmittersInReview(unit: Unit, userIds: readonly string[]): Promise<readonly string[]>;
+}
+
+export interface NewItemCorrection {
+  readonly correctionId: string;
+  readonly submissionId: string;
+  readonly correctionNo: number;
+  readonly correctedBy: string;
+  readonly reason: string;
+  readonly changes: readonly ItemChange[];
+}
+
+export interface StoredItemCorrection extends NewItemCorrection {
+  readonly correctedAt: Date;
+}
+
+export interface ItemCorrectionRepository<Unit> {
+  find(unit: Unit, correctionId: string): Promise<StoredItemCorrection | null>;
+  /** By `correctionNo`. */
+  listOf(unit: Unit, submissionId: string): Promise<readonly StoredItemCorrection[]>;
+  /** By set: an item with none is absent. */
+  countOf(unit: Unit, submissionIds: readonly string[]): Promise<ReadonlyMap<string, number>>;
+  /** False where the company has the id already: nothing is written then, and no error is raised. */
+  insert(unit: Unit, correction: NewItemCorrection): Promise<boolean>;
 }
 
 /** What a reviewer is told of a timesheet's hours. No money: that is the pricing repository's. */
