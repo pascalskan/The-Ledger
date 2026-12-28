@@ -509,13 +509,14 @@ describe("overlaps of held hours (§6.3)", () => {
     const made: ShiftId[] = [];
     for (const [from, to] of spans.slice(0, 4)) made.push(await shift(w, { from, to }));
     made.push(await shift(w, { from: 11, to: 14 }));
-    // An open one that starts before the record ends; another worker's and a declined one are left out.
+    // An open one that starts before the record ends; another worker's is left out, a declined one is not.
     const open = await shift(w, { from: 13, to: null });
     await shift(w, { from: 11, to: 14, workerId: w.mate });
     await finish(w, w.otherJob);
     const same = await hold(w, { from: 10, to: 14 });
     const other = await hold(w, { from: 12, to: 16 });
-    await decline(w, await hold(w, { from: 10, to: 14 }));
+    const declined = await hold(w, { from: 10, to: 14 });
+    await decline(w, declined);
 
     const found = await inUnit(w.companyId, (uow) => held.listOverlaps(uow, w.ceo, same));
     const target = { startedAt: at(10), endedAt: at(14) };
@@ -523,6 +524,7 @@ describe("overlaps of held hours (§6.3)", () => {
       ...spans.map(([from, to], i) => ({ id: made[i]!, startedAt: at(from), endedAt: to === null ? null : at(to) })),
       { id: open, startedAt: at(13), endedAt: null },
       { id: other, startedAt: at(12), endedAt: at(16) },
+      { id: declined, startedAt: at(10), endedAt: at(14) },
     ].filter((span) => spansOverlap(target, span));
     expect(found.truncated).toBe(false);
     expect(found.overlaps.map((row) => row.shiftId).sort()).toEqual(expected.map((span) => span.id).sort());
@@ -531,6 +533,7 @@ describe("overlaps of held hours (§6.3)", () => {
     );
     expect(found.overlaps.find((row) => row.shiftId === open)).toMatchObject({ status: "in_progress", endedAt: null });
     expect(found.overlaps.find((row) => row.shiftId === other)).toMatchObject({ status: "held", jobId: w.otherJob });
+    expect(found.overlaps.find((row) => row.shiftId === declined)).toMatchObject({ status: "declined" });
   });
 
   it("are at most 200, the newest, and say there are more", async () => {

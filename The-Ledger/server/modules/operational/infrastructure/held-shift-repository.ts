@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { AssignmentId } from "../domain/assignment";
 import type { HeldStatus } from "../domain/held-hours";
@@ -236,7 +236,8 @@ export const heldShiftRepository: HeldShiftRepository<UnitOfWork> = {
               uow.context,
               shiftsIn(uow, scope, heldShifts.workerId),
               eq(heldShifts.workerId, me(heldShifts.workerId)),
-              stillHeld,
+              // Declined ones too: hours refused before are shown (an accepted one is among the shifts).
+              inArray(heldShifts.status, ["held", "declined"]),
               sql`${heldShifts.shiftId} <> ${shiftId}`,
               sql`${heldShifts.startedAt} < ${me(heldShifts.endedAt)}`,
               sql`${heldShifts.endedAt} > ${me(heldShifts.startedAt)}`,

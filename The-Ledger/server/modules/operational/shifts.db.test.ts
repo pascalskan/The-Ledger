@@ -334,6 +334,21 @@ describe("held hours", () => {
     expect((await completed(c.worker, jobId, shiftId, from, to)).shift.late).toBe("accepted");
   });
 
+  it("show the CEO the declined record of the same hours, asking nothing of it", async () => {
+    const c = await w.company();
+    const jobId = await finished(c);
+    const [first, again, startedAt, endedAt] = [uuid(), uuid(), ago(4), ago(2)];
+    await enter(c.pm, jobId, c.worker.userId, first, startedAt, endedAt);
+    await held().declineHeldHours(h.as(c.ceo), first, { reason: "Not on site" });
+    await enter(c.pm, jobId, c.worker.userId, again, startedAt, endedAt);
+
+    const detail = await held().getHeldHours(h.as(c.ceo), again);
+    expect(detail).toMatchObject({ overlaps: [{ shiftId: first, status: "declined" }] });
+    // Never the record itself, a declined one's included.
+    expect(await held().getHeldHours(h.as(c.ceo), first)).toMatchObject({ overlaps: [{ shiftId: again, status: "held" }] });
+    expect(await held().acceptHeldHours(h.as(c.ceo), again, { reason: "Checked" })).toMatchObject({ status: "accepted" });
+  });
+
   it("typed by a PM are declined with the reason the worker then reads", async () => {
     const c = await w.company();
     const jobId = await finished(c);
