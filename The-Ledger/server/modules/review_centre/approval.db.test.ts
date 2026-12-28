@@ -583,7 +583,8 @@ describe("late hours", () => {
     expect((await call(w.worker, "post", "/workers/me/shifts", sent)).status).toBeLessThan(300);
     return sent.shiftId;
   }
-  const accept = (w: World, shiftId: string, body: object = {}) => call(w.ceo, "post", `/held-hours/${shiftId}/accept`, body);
+  const accept = (w: World, shiftId: string, body: object = {}) =>
+    call(w.ceo, "post", `/held-hours/${shiftId}/accept`, { reason: REASON, ...body });
   const heldStatus = async (shiftId: string) =>
     (await owner<{ status: string }>("SELECT status FROM operational.held_shifts WHERE shift_id = $1", [shiftId]))[0]!
       .status;
@@ -641,9 +642,9 @@ describe("late hours", () => {
     (await owner("SELECT 1 FROM review.submissions WHERE shift_id = $1", [shiftId])).length;
 
   it.each([
-    ["the worker sent", false],
-    ["the CEO typed", true],
-  ])("mark the approval's entry for hours %s, and accepting again adds nothing", async (_name, typed) => {
+    ["the worker sent", false, ["starts_before_assignment", "late_hours"]],
+    ["the CEO typed", true, ["starts_before_assignment", "manual_entry", "pm_closed", "late_hours", "reviewer_involved"]],
+  ])("mark the approval's entry for hours %s, and accepting again adds nothing", async (_name, typed, flags) => {
     const w = await world();
     const shiftId = typed ? await heldTyped(w, 6) : await held(w, 6);
     const sent = await statementsDuring(pools.owner, async () =>
@@ -656,7 +657,7 @@ describe("late hours", () => {
       [shiftId],
     )) as [{ decided_at: Date }];
     expect(JSON.parse(entry.values[12] as string)).toMatchObject({
-      flags: ["late_hours"],
+      flags,
       heldShiftId: shiftId,
       acceptedAt: decided_at.toISOString(),
       acceptedOwnEntry: typed,
@@ -673,8 +674,8 @@ describe("late hours", () => {
     const w = await world();
     const shiftId = await held(w, 6);
     const other = await user(w.companyId, "ceo");
-    const first = await signedIn(w.ceo, "post", `/held-hours/${shiftId}/accept`, {});
-    const then = await signedIn(other, "post", `/held-hours/${shiftId}/${second}`, second === "accept" ? {} : { reason: REASON });
+    const first = await signedIn(w.ceo, "post", `/held-hours/${shiftId}/accept`, { reason: REASON });
+    const then = await signedIn(other, "post", `/held-hours/${shiftId}/${second}`, { reason: REASON });
     let sent!: Promise<Awaited<ReturnType<typeof first>>[]>;
     await pools.owner.inTransaction(async (client) => {
       await client.query("SELECT 1 FROM operational.held_shifts WHERE shift_id = $1 FOR UPDATE", [shiftId]);
