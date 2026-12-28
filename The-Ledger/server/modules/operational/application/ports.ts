@@ -1,4 +1,4 @@
-import { AppError, definePort, type UnitOfWork } from "../../../platform";
+import { definePort, type UnitOfWork } from "../../../platform";
 import type { Loss, PendingCounts } from "../domain/job";
 import type { JobContextRecord } from "../domain/job-records";
 import type { RateSource } from "../domain/special-rate";
@@ -12,10 +12,9 @@ export interface PendingSubmissions {
   lossesForJob(uow: UnitOfWork, jobId: string): Promise<readonly Loss[]>;
 }
 
-/** True while no submission exists: what the module is built with until Phase 4. */
-export const noPendingSubmissions: PendingSubmissions = Object.freeze({
-  countForJob: async () => ({ timesheet: 0, report: 0, expense: 0 }),
-  lossesForJob: async () => [],
+export const pendingSubmissionsPort = definePort<PendingSubmissions>("operational.pendingSubmissions", {
+  humanOnly: true,
+  roles: ["ceo", "pm"],
 });
 
 /** Set only when the CEO accepts held hours (§4.14): Phase 4 then makes and approves the timesheet. */
@@ -54,24 +53,16 @@ export interface ShiftEndedInput {
 }
 
 /**
- * Implemented by the Review Centre (Phase 4). Called in the unit of every shift end, after the row is
- * written as `ended`; a refusal rolls the end back. Gives the timesheet's id, or null with none.
+ * Implemented by the Review Centre. Called in the unit of every shift end, after the row is written
+ * as `ended`; a refusal rolls the end back. Gives the timesheet's id: hours never end without one.
  */
 export interface ShiftEnded {
-  onShiftEnded(uow: UnitOfWork, shift: ShiftEndedInput): Promise<string | null>;
+  onShiftEnded(uow: UnitOfWork, shift: ShiftEndedInput): Promise<string>;
 }
 
-/**
- * What the module is built with until Phase 4: no timesheet. A late acceptance is refused, so that
- * held hours wait and none reads `accepted` without pay following.
- */
-export const noTimesheets: ShiftEnded = Object.freeze({
-  onShiftEnded: async (_uow: UnitOfWork, shift: ShiftEndedInput) => {
-    if (shift.lateAcceptance !== null) {
-      throw new AppError("APPROVAL_UNAVAILABLE", 503, "Late hours cannot be accepted until approvals are available.");
-    }
-    return null;
-  },
+export const shiftEndedPort = definePort<ShiftEnded>("operational.shiftEnded", {
+  humanOnly: true,
+  roles: ["ceo", "pm", "worker"],
 });
 
 /** Implemented here, required by the Review Centre, run inside its unit (§5.4): the one way to `closed`. */

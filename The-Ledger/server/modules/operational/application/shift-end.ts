@@ -97,19 +97,16 @@ export function createShiftEnd(
       rateSetBy: price.setBy,
       lateAcceptance,
     });
-    // Hours are never accepted without their pay: the unit rolls back.
-    if (lateAcceptance !== null && timesheetId === null) {
-      throw new Error("A late acceptance has a timesheet");
-    }
+    // Hours are never ended without their pay: the unit rolls back.
+    if (!timesheetId) throw new Error("A shift end has a timesheet");
 
     const job = alreadyRead.job ?? (await deps.jobs.findJob(uow, scope, shift.jobId))!;
     await uow.audit.append({
       ...entityOfShift(job, shiftId),
       entryType: AUDIT_TYPES.shiftEndedTimesheetCreated,
       newValue: { endedAt: endedAt.toISOString(), breakMinutes: shift.breakMinutes, pmClosed: shift.pmClosed },
-      ...(timesheetId === null
-        ? { metadata: { timesheet: "not_created_before_phase_4" } }
-        : { destinationObjectType: "Timesheet", destinationObjectId: timesheetId }),
+      destinationObjectType: "Timesheet",
+      destinationObjectId: timesheetId,
       ...(lateAcceptance === null ? {} : { metadata: { recordedBy: shift.recordedBy } }),
     });
     await uow.events.record({

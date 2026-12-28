@@ -17,8 +17,8 @@ import {
 } from "../../platform/testing/index";
 import { createIdentityModule } from "../identity";
 import { tenantModule } from "../tenant";
-import { operationalModule } from "./index";
-import { operationalHarness, type Person } from "./use-case-harness.test";
+import { createOperationalModule } from "./index";
+import { operationalHarness, portFakes, type Person } from "./use-case-harness.test";
 
 // The routes of §6 over HTTP, on the registration the API builds and as ledger_app.
 
@@ -46,7 +46,7 @@ beforeAll(async () => {
   auth = await importAuthKeys(config);
   const logger = createLogger({ service: "api", level: "fatal" });
   const registries = buildRegistries({
-    modules: [createIdentityModule(), tenantModule, operationalModule],
+    modules: [createIdentityModule(), tenantModule, createOperationalModule(portFakes())],
     process: "api",
     pool: pools.app,
     logger,

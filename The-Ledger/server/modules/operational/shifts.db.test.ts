@@ -5,7 +5,7 @@ import { createHeldHoursUseCases } from "./application/held-hours-service";
 import { createHeldDetail } from "./application/held-hours-view";
 import { createJobClosure } from "./application/job-closure";
 import * as jobService from "./application/job-service";
-import { noTimesheets, type ShiftEnded, type ShiftEndedInput } from "./application/ports";
+import type { ShiftEnded, ShiftEndedInput } from "./application/ports";
 import { createArchivedWork } from "./application/reactivation-view";
 import { createShiftEnd } from "./application/shift-end";
 import { createRequestUseCases } from "./application/request-service";
@@ -23,7 +23,7 @@ import { shiftRepository } from "./infrastructure/shift-repository";
 import { siteRepository } from "./infrastructure/site-repository";
 import { listOpenShifts } from "./index";
 import { jobWorld, on } from "./jobs-fixture.test";
-import { operationalHarness, refusal, uuid, type Person } from "./use-case-harness.test";
+import { operationalHarness, portFakes, refusal, uuid, type Person } from "./use-case-harness.test";
 
 // UC3-29 to 33, 44 and 45 with their races, against the real database.
 
@@ -31,13 +31,12 @@ const h = operationalHarness();
 const w = jobWorld(h);
 type Company = Awaited<ReturnType<typeof w.company>>;
 
-const port = { calls: [] as ShiftEndedInput[], failing: false };
+const port = { calls: [] as ShiftEndedInput[], failing: false, answered: "" };
 const timesheets: ShiftEnded = {
   async onShiftEnded(_uow, shift) {
     if (port.failing) throw new Error("planted port failure");
     port.calls.push(shift);
-    // A late acceptance always has a timesheet (§4.9).
-    return shift.lateAcceptance === null ? null : uuid();
+    return (port.answered = uuid());
   },
 };
 const limited: string[] = [];
@@ -131,6 +130,10 @@ describe("a worker's shift", () => {
     port.failing = true;
     await unchanged(c, "Error", () => end(c.worker, shiftId, ago(1)));
     port.failing = false;
+    // Hours never end without a timesheet: no id is a fault.
+    const none = intake({ onShiftEnded: async () => null as unknown as string });
+    const sent = { endedAt: ago(1), breakMinutes: 0, offlineQueued: false };
+    await unchanged(c, "Error", () => createWorkerShiftUseCases(none).endShift(h.as(c.worker), shiftId, sent));
 
     const ended = ago(1);
     const answer = await end(c.worker, shiftId, ended);
@@ -150,6 +153,9 @@ describe("a worker's shift", () => {
       lateAcceptance: null,
     });
     expect(entryTypes(c, shiftId)).toEqual(["shift_started", "shift_ended_timesheet_created"]);
+    const entry = h.audit(c.companyId).find((e) => e.sourceObjectId === shiftId && e.entryType === "shift_ended_timesheet_created");
+    expect(entry).toMatchObject({ destinationObjectType: "Timesheet", destinationObjectId: port.answered });
+    expect(entry).not.toHaveProperty("metadata");
     expect(JSON.stringify([h.audit(c.companyId).filter((e) => e.sourceObjectId === shiftId), h.events(c.companyId)])).not.toContain("7391");
     const after = await state(c);
     await end(c.worker, shiftId, ended);
@@ -275,11 +281,13 @@ describe("held hours", () => {
     expect(detail).toMatchObject({ rate: "7391.17", value: "11086.76", jobStatus: "closed", overlaps: [] });
 
     const accept = (hook?: ShiftEnded) => held(hook).acceptHeldHours(h.as(c.ceo), shiftId, { reason: "Checked" });
-    await unchanged(c, "APPROVAL_UNAVAILABLE", () => accept(noTimesheets));
+    await unchanged(c, "APPROVAL_UNAVAILABLE", () => accept(portFakes().shiftEnded));
     port.failing = true;
     await unchanged(c, "Error", () => accept());
     port.failing = false;
-    await unchanged(c, "Error", () => accept({ onShiftEnded: async () => null }));
+    // No id is a fault, at an acceptance as at any shift end.
+    const none = { onShiftEnded: async () => null as unknown as string };
+    await unchanged(c, "Error", () => accept(none));
     await unchanged(c, "FORBIDDEN", () => held().acceptHeldHours(h.as(c.pm), shiftId, { reason: "No" }));
 
     const other = uuid();
