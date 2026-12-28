@@ -18,7 +18,7 @@ import type { AppliedReport, ApprovalEffects, ApprovedSubmission, FinancialRecor
 import { command, MANAGERS, type ReviewDependencies } from "./context";
 import { reviewerOf, type ReviewActor } from "./review-context";
 import type { ReviewReads, SubmissionDetail } from "./review-reads";
-import { arrivedFileIds, flagsAndToken, gatherExpense, gatherReport, gatherTimesheet } from "./submission-facts";
+import { arrivedFileIds, flagsAndToken, gatherExpense, gatherReport, gatherTimesheet, type Gathered } from "./submission-facts";
 import { lockSubmission, ruledRow, sourceOf } from "./submission-lock";
 
 // UC4-08 (§4.7): approval, the one transaction in which a submission becomes a money record. The
@@ -75,15 +75,33 @@ const appliedShape = z.strictObject({
 /** An answer of the port that does not hold: a plain error that names no value of it. */
 const wrongAnswer = (what: string) => new Error(`The approval effects port answered without ${what}`);
 
-/** The records of an answer, which must hold at least so many of each type named. */
+/** The records of an answer, each a different one, with at least so many of each type named. */
 function checkedRecords(answer: unknown, atLeast: Readonly<Record<string, number>>): readonly FinancialRecordRef[] {
   const parsed = recordRefs.safeParse(answer);
   if (!parsed.success) throw wrongAnswer("a list of records");
   const records = parsed.data as FinancialRecordRef[];
+  if (new Set(records.map((record) => record.recordId.toLowerCase())).size !== records.length) {
+    throw wrongAnswer("records that differ");
+  }
   for (const [type, count] of Object.entries(atLeast)) {
     if (records.filter((record) => record.recordType === type).length < count) throw wrongAnswer(type);
   }
   return records;
+}
+
+const LINE_RECORDS = ["inventory_mutation", "equipment_usage_record"] as const;
+
+/** A report has one record for each of its lines and no more; without lines it points at none. */
+function checkedReportRecords(answer: unknown, stockCount: number, equipmentCount: number): Records {
+  const counts = { inventory_mutation: stockCount, equipment_usage_record: equipmentCount };
+  const records = checkedRecords(answer, counts);
+  for (const type of LINE_RECORDS) {
+    if (records.filter((record) => record.recordType === type).length > counts[type]) {
+      throw wrongAnswer("one record for each line");
+    }
+  }
+  const lineRecord = records.find((record) => (LINE_RECORDS as readonly string[]).includes(record.recordType));
+  return { records, destination: lineRecord ?? null };
 }
 
 type LocationOverride = { readonly lineNo: number; readonly locationId: string };
@@ -195,7 +213,8 @@ function common(header: SubmissionHeader, flags: readonly Flag[], files: readonl
 
 export interface TimesheetInputs {
   readonly billableSeconds: number | null;
-  readonly reason: string | null;
+  /** As sent: its value is asked after the overlaps (§4.7 step 7). */
+  readonly reason: string | null | undefined;
   /** In lower case, each once. */
   readonly confirmedOverlaps: readonly string[];
 }
@@ -227,19 +246,20 @@ export function createTimesheetApproval(deps: TimesheetApprovalDependencies) {
     if (overlaps.some((other) => !named.has(other.submissionId))) {
       throw new RefusedError("OVERLAP_NOT_CONFIRMED", { records: overlaps });
     }
+    const reason = reasonOf("billableAdjustmentReason", inputs.reason);
 
     const facts = (await deps.reviewFacts.findTimesheet(uow, submissionId))!;
     const before = (await deps.pricing.findPrice(uow, submissionId))!;
     const billable = inputs.billableSeconds ?? facts.workedSeconds;
     if (billable > facts.workedSeconds) throw new RefusedError("BILLABLE_OUT_OF_RANGE");
     const lower = billable < facts.workedSeconds;
-    if (lower && inputs.reason === null) throw new RefusedError("REASON_REQUIRED");
-    if (!lower && inputs.reason !== null) {
+    if (lower && reason === null) throw new RefusedError("REASON_REQUIRED");
+    if (!lower && reason !== null) {
       throw new ValidationError(undefined, {
         billableAdjustmentReason: ["Give a reason only when billing less than was worked."],
       });
     }
-    if (lower) await deps.pricing.adjustBillable(uow, submissionId, billable, inputs.reason!);
+    if (lower) await deps.pricing.adjustBillable(uow, submissionId, billable, reason!);
     // Read back: the gross value is the database's.
     const price = lower ? (await deps.pricing.findPrice(uow, submissionId))! : before;
 
@@ -253,7 +273,7 @@ export function createTimesheetApproval(deps: TimesheetApprovalDependencies) {
         newValue: {
           billableSeconds: price.billableSeconds,
           grossValue: price.grossValue,
-          reason: inputs.reason!,
+          reason: reason!,
         },
       });
     }
@@ -342,8 +362,15 @@ function parsedBody<T extends SubmissionType>(type: T, input: unknown): z.infer<
 }
 
 /** A blank reason counts as not given. */
-const reasonOf = (raw: string | null | undefined) =>
-  raw == null || raw.trim() === "" ? null : new ApprovalReason(raw).value;
+const reasonOf = (field: ConstructorParameters<typeof ApprovalReason>[0], raw: string | null | undefined) =>
+  raw == null || raw.trim() === "" ? null : new ApprovalReason(field, raw).value;
+
+/** The flags of what the reviewer was shown, or a refusal where it has changed since. */
+function shownFlags(header: SubmissionHeader, viewerId: string, gathered: Gathered, reviewToken: string) {
+  const { flags, token } = flagsAndToken(header, viewerId, gathered);
+  if (token !== reviewToken) throw new RefusedError("CONTENT_CHANGED");
+  return flags;
+}
 
 export interface ApprovalDependencies extends ReviewDependencies {
   readonly pricing: PricingRepository<UnitOfWork>;
@@ -362,30 +389,38 @@ export function createApproval(deps: ApprovalDependencies) {
     return type === "report" ? { ...detail, applied } : detail;
   }
 
-  /** The inputs of one approval, checked for their shape, and what writes them and calls the port. */
+  /**
+   * The inputs of one approval, checked for their shape, and what compares the token, writes them and
+   * calls the port. A type's content is read once: what the token covered is what is approved.
+   */
   function prepare(effects: ApprovalEffects, type: SubmissionType, body: unknown) {
-    type Checked = { readonly flags: readonly Flag[]; readonly onlyCeo: boolean };
-    type Run = (uow: UnitOfWork, approval: Approval, checked: Checked) => Promise<AppliedReport | null>;
+    type Asked = { readonly viewerId: string; readonly onlyCeo: boolean };
+    type Run = (uow: UnitOfWork, approval: Approval, asked: Asked) => Promise<AppliedReport | null>;
 
     if (type === "timesheet") {
       const sent = parsedBody("timesheet", body);
       const inputs: TimesheetInputs = {
         billableSeconds: sent.billableSeconds ?? null,
-        reason: reasonOf(sent.billableAdjustmentReason),
+        reason: sent.billableAdjustmentReason,
         confirmedOverlaps: [...new Set(sent.confirmedOverlaps)],
       };
-      const run: Run = async (uow, approval, checked) => {
-        await createTimesheetApproval({ ...deps, effects })(uow, approval, checked, inputs);
+      const run: Run = async (uow, approval, { viewerId, onlyCeo }) => {
+        const gathered = await gatherTimesheet(deps, uow, approval.header);
+        const flags = shownFlags(approval.header, viewerId, gathered, sent.reviewToken);
+        await createTimesheetApproval({ ...deps, effects })(uow, approval, { flags, onlyCeo }, inputs);
         return null;
       };
-      return { run };
+      return run;
     }
 
     if (type === "report") {
-      const overrides = parsedBody("report", body).stockLocations ?? [];
-      const run: Run = async (uow, approval, checked) => {
+      const sent = parsedBody("report", body);
+      const overrides = sent.stockLocations ?? [];
+      const run: Run = async (uow, approval, { viewerId, onlyCeo }) => {
         const { header } = approval;
-        const { report, files } = await gatherReport(deps, uow, header);
+        const gathered = await gatherReport(deps, uow, header);
+        const flags = shownFlags(header, viewerId, gathered, sent.reviewToken);
+        const { report, files } = gathered;
         if (overrides.some((override) => override.lineNo > report.stockLines.length)) {
           throw new ValidationError(undefined, { stockLocations: ["The report does not have that line."] });
         }
@@ -414,28 +449,28 @@ export function createApproval(deps: ApprovalDependencies) {
                 })),
               }),
             );
-            const records = checkedRecords(made?.records, {
-              inventory_mutation: report.stockLines.length,
-              equipment_usage_record: report.equipmentLines.length,
-            });
+            const records = checkedReportRecords(made?.records, report.stockLines.length, report.equipmentLines.length);
             applied = checkedApplied(made.applied, report.stockLines.length, report.equipmentLines.length, overrides);
-            return { records, destination: records[0] ?? null };
+            return records;
           },
           {
-            ...common(header, checked.flags, arrivedFileIds(files), checked.onlyCeo),
+            ...common(header, flags, arrivedFileIds(files), onlyCeo),
             stockLocations: overrides.map(({ lineNo, locationId }) => ({ lineNo, locationId })),
           },
           [],
         );
         return applied;
       };
-      return { run };
+      return run;
     }
 
-    const reason = reasonOf(parsedBody("expense", body).receiptOverrideReason);
-    const run: Run = async (uow, approval, checked) => {
+    const sent = parsedBody("expense", body);
+    const run: Run = async (uow, approval, { viewerId, onlyCeo }) => {
       const { header } = approval;
-      const { expense, receipt, files } = await gatherExpense(deps, uow, header);
+      const gathered = await gatherExpense(deps, uow, header);
+      const flags = shownFlags(header, viewerId, gathered, sent.reviewToken);
+      const { expense, receipt, files } = gathered;
+      const reason = reasonOf("receiptOverrideReason", sent.receiptOverrideReason);
       const arrived = receipt !== null && receipt.uploadedAt !== null;
       const missing = needsReceipt(expense.amount) && !arrived;
       if (missing && reason === null) throw new RefusedError("RECEIPT_REASON_REQUIRED");
@@ -477,7 +512,7 @@ export function createApproval(deps: ApprovalDependencies) {
           return { records, destination: records.find((record) => record.recordType === "expense_entry")! };
         },
         {
-          ...common(header, checked.flags, arrivedFileIds(files), checked.onlyCeo),
+          ...common(header, flags, arrivedFileIds(files), onlyCeo),
           ...amounts,
           billableToClient: expense.billableToClient,
         },
@@ -485,12 +520,7 @@ export function createApproval(deps: ApprovalDependencies) {
       );
       return null;
     };
-    return { run };
-  }
-
-  async function gather(uow: UnitOfWork, header: SubmissionHeader) {
-    if (header.type === "timesheet") return gatherTimesheet(deps, uow, header);
-    return header.type === "report" ? gatherReport(deps, uow, header) : gatherExpense(deps, uow, header);
+    return run;
   }
 
   return Object.freeze({
@@ -503,7 +533,7 @@ export function createApproval(deps: ApprovalDependencies) {
     ): Promise<ApprovalAnswer> {
       const actor = reviewerOf(context);
       // The shape is checked before any row is read; what a value may be is asked in step 7.
-      const sent = parsedBody(type, body);
+      parsedBody(type, body);
       return command(deps, context, MANAGERS, async (uow) => {
         const { header, jobStatus } = await lockSubmission(deps, uow, submissionId, { workerTime: true });
         const row = await ruledRow(deps, uow, actor, type, header);
@@ -516,12 +546,10 @@ export function createApproval(deps: ApprovalDependencies) {
         if (deps.effects === null) throw new RefusedError("APPROVAL_UNAVAILABLE");
         // No timesheet with held hours waits for this route: it is approved as it is accepted.
         assertOpenedForApproval(header.openedAt, header.heldShiftId);
-        const { flags, token } = flagsAndToken(header, actor.userId, await gather(uow, header));
-        if (token !== sent.reviewToken) throw new RefusedError("CONTENT_CHANGED");
-        const applied = await prepare(deps.effects, type, body).run(
+        const applied = await prepare(deps.effects, type, body)(
           uow,
           { header, approvedBy: actor.userId, at: null },
-          { flags, onlyCeo: isOnlyCeoException(actor, row) },
+          { viewerId: actor.userId, onlyCeo: isOnlyCeoException(actor, row) },
         );
         return answer(uow, actor, type, submissionId, applied);
       });

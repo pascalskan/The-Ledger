@@ -20,7 +20,7 @@ export async function jobsOf(jobs: Pick<Jobs, "getJobContexts">, uow: UnitOfWork
   return new Map<string, (typeof contexts)[number]>(contexts.map((job) => [job.jobId, job]));
 }
 
-interface Gathered {
+export interface Gathered {
   readonly flagFacts: Partial<FlagFacts>;
   /** The usage flags of a report, which are not made from the header. */
   readonly usage: readonly Flag[];

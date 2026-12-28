@@ -23,6 +23,8 @@ export type FieldName =
   | "issueType"
   | "observationType"
   | "reason"
+  | "receiptOverrideReason"
+  | "billableAdjustmentReason"
   | "resolutionNote"
   | "severity"
   | "submissionType"

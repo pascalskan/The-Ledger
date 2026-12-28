@@ -21,8 +21,9 @@ export class RejectionReason {
 /** Why an approval bills less than was worked, or takes a cost without its receipt (§4.7). */
 export class ApprovalReason {
   readonly value: string;
-  constructor(raw: unknown) {
-    this.value = cleanLines("reason", raw, 1, 1000);
+  /** `field` is the request's own, which a refusal names. */
+  constructor(field: "receiptOverrideReason" | "billableAdjustmentReason", raw: unknown) {
+    this.value = cleanLines(field, raw, 1, 1000);
     Object.freeze(this);
   }
 }

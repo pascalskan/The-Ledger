@@ -20,6 +20,8 @@ interface Setup {
   readonly entered?: readonly string[];
   readonly expense?: Record<string, unknown>;
   readonly answer?: (made: unknown) => unknown;
+  /** A report of words only. */
+  readonly noLines?: boolean;
 }
 
 function world(setup: Setup = {}) {
@@ -107,11 +109,11 @@ function world(setup: Setup = {}) {
     reports: {
       findReport: async () => ({
         workSummary: "x", observations: [],
-        stockLines: [{ stockItemId: "i", quantity: "2.000", unit: "m", notes: null }],
-        equipmentLines: [{ assetId: "a", durationMinutes: 5, notes: null }],
+        stockLines: setup.noLines ? [] : [{ stockItemId: "i", quantity: "2.000", unit: "m", notes: null }],
+        equipmentLines: setup.noLines ? [] : [{ assetId: "a", durationMinutes: 5, notes: null }],
       }),
     },
-    usageCatalogue: { describeUsage: async () => ({ stock: [], assets: [] }) },
+    usageCatalogue: { describeUsage: async () => (written.push("described"), { stock: [], assets: [] }) },
     reads: {
       inScope: async () => ({ assignedPmId: "m" }),
       detailOf: async () => ({ status: header.status }),
@@ -122,10 +124,14 @@ function world(setup: Setup = {}) {
         take(input, [record("expense_entry"), record("invoice_line_item")]),
       reportApproved: async (_u: unknown, input: unknown) =>
         take(input, {
-          records: [record("inventory_mutation"), record("equipment_usage_record")],
+          records: setup.noLines ? [] : [record("inventory_mutation"), record("equipment_usage_record")],
           applied: {
-            stockLines: [{ lineNo: 1, locationId: OTHER, locationName: "Store", unitCost: "1.00", currency: "GBP" }],
-            equipmentLines: [{ lineNo: 1, costModel: "per_hour", costRate: "2.00", currency: "GBP" }],
+            stockLines: setup.noLines
+              ? []
+              : [{ lineNo: 1, locationId: OTHER, locationName: "Store", unitCost: "1.00", currency: "GBP" }],
+            equipmentLines: setup.noLines
+              ? []
+              : [{ lineNo: 1, costModel: "per_hour", costRate: "2.00", currency: "GBP" }],
           },
         }),
     },
@@ -221,6 +227,33 @@ describe("approving a cost", () => {
   });
 });
 
+describe("a report", () => {
+  it("is described once, and without lines points at no record", async () => {
+    const other = { recordType: "note", recordId: OTHER };
+    const w = world({ type: "report", noLines: true, answer: (made) => ({ ...(made as object), records: [other] }) });
+    await w.approve();
+    // Once for the token the test asks for first, and once by the approval.
+    expect(w.written.filter((entry) => entry === "described")).toHaveLength(2);
+    const entry = w.written.find((made) => (made as { entryType?: string }).entryType === "report_approved");
+    expect(entry).toMatchObject({ metadata: { records: [other] } });
+    expect(entry).not.toHaveProperty("destinationObjectId");
+  });
+});
+
+describe("a reason", () => {
+  const long = "x".repeat(1001);
+
+  it("is judged after the overlaps, and names the field it was sent in", async () => {
+    const hours = { billableSeconds: 1800, billableAdjustmentReason: long };
+    await expect(world({ overlaps: [OTHER] }).approve(hours)).rejects.toMatchObject({ code: "OVERLAP_NOT_CONFIRMED" });
+    await expect(world().approve(hours)).rejects.toMatchObject({ field: "billableAdjustmentReason" });
+    const cost = world({ type: "expense", expense: { amount: "25.01" } });
+    await expect(cost.approve({ receiptOverrideReason: long })).rejects.toMatchObject({
+      field: "receiptOverrideReason",
+    });
+  });
+});
+
 describe("the port's answer", () => {
   const applied = (change: Record<string, unknown>) => (made: unknown) => {
     const answer = made as { records: unknown[]; applied: Record<string, unknown> };
@@ -236,6 +269,14 @@ describe("the port's answer", () => {
     ["a line twice", "report", applied({ stockLines: [line, line] })],
     ["a line that is not there", "report", applied({ stockLines: [{ ...line, lineNo: 2 }] })],
     ["an amount as a number", "report", applied({ stockLines: [{ ...line, unitCost: 1 }] })],
+    ["one record for two lines", "report", (made: unknown) => {
+      const { records, applied } = made as { records: { recordId: string }[]; applied: unknown };
+      return { records: records.map((one) => ({ ...one, recordId: OTHER })), applied };
+    }],
+    ["more records than lines", "report", (made: unknown) => {
+      const { records, applied } = made as { records: object[]; applied: unknown };
+      return { records: [...records, { recordType: "inventory_mutation", recordId: ID }], applied };
+    }],
   ] as const)("is a plain fault with %s", async (_name, type, answer) => {
     const failed = await world({ type, answer }).approve().catch((error: unknown) => error);
     expect(failed).toBeInstanceOf(Error);
