@@ -119,6 +119,18 @@ const TABLES: Table[] = [
     "company_id shift_id assignment_id job_id worker_id started_at ended_at break_minutes notes device_id offline_queued recorded_by entry_reason",
     "status decided_by decided_at decision_reason updated_at",
   ),
+  table(
+    "job_milestones",
+    "milestone_id company_id job_id title description status target_date completed_date removed_at removed_by created_by created_at updated_at",
+    "company_id milestone_id job_id title description status target_date completed_date created_by",
+    "title description status target_date completed_date removed_at removed_by updated_at",
+  ),
+  table(
+    "job_deliverables",
+    "deliverable_id company_id job_id title description status issued_date removed_at removed_by created_by created_at updated_at",
+    "company_id deliverable_id job_id title description status issued_date created_by",
+    "title description status issued_date removed_at removed_by updated_at",
+  ),
 ];
 
 // A privilege is checked before any row is touched, so these probes change nothing. A permitted

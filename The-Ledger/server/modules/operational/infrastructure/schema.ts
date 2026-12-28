@@ -757,3 +757,68 @@ export const heldShifts = operationalSchema.table(
       .where(sql`status = 'held'`),
   ],
 );
+
+/** T3-11 (D-08). Both tables may be shown to a client later, so neither is for internal notes. */
+export const jobMilestones = operationalSchema.table(
+  "job_milestones",
+  {
+    itemId: uuid("milestone_id").notNull(),
+    companyId: companyId(),
+    jobId: uuid("job_id").notNull(),
+    title: text("title").notNull(),
+    description: text("description"),
+    status: text("status").notNull(),
+    targetDate: date("target_date"),
+    completedDate: date("completed_date"),
+    removedAt: at("removed_at"),
+    removedBy: uuid("removed_by"),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: stamped("created_at"),
+    updatedAt: stamped("updated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "job_milestones_pkey", columns: [table.companyId, table.itemId] }),
+    foreignKey({
+      name: "job_milestones_job_id_fkey",
+      columns: [table.companyId, table.jobId],
+      foreignColumns: [jobs.companyId, jobs.jobId],
+    }).onDelete("restrict"),
+    check("job_milestones_title_check", textRule(sql`title`, sql`200`)),
+    check("job_milestones_description_check", textRule(sql`description`, sql`4000`, forbiddenInLines)),
+    check("job_milestones_status_check", sql`status IN ('upcoming','in_progress','completed','delayed')`),
+    check("job_milestones_removed_check", sql`(removed_at IS NULL) = (removed_by IS NULL)`),
+    index("job_milestones_company_id_job_id_milestone_id_idx").on(table.companyId, table.jobId, table.itemId),
+  ],
+);
+
+/** T3-12 (D-08). "Approved" is a label: no approval in the doctrine's sense (OQ3-25). */
+export const jobDeliverables = operationalSchema.table(
+  "job_deliverables",
+  {
+    itemId: uuid("deliverable_id").notNull(),
+    companyId: companyId(),
+    jobId: uuid("job_id").notNull(),
+    title: text("title").notNull(),
+    description: text("description"),
+    status: text("status").notNull(),
+    issuedDate: date("issued_date"),
+    removedAt: at("removed_at"),
+    removedBy: uuid("removed_by"),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: stamped("created_at"),
+    updatedAt: stamped("updated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "job_deliverables_pkey", columns: [table.companyId, table.itemId] }),
+    foreignKey({
+      name: "job_deliverables_job_id_fkey",
+      columns: [table.companyId, table.jobId],
+      foreignColumns: [jobs.companyId, jobs.jobId],
+    }).onDelete("restrict"),
+    check("job_deliverables_title_check", textRule(sql`title`, sql`200`)),
+    check("job_deliverables_description_check", textRule(sql`description`, sql`4000`, forbiddenInLines)),
+    check("job_deliverables_status_check", sql`status IN ('pending','submitted','approved')`),
+    check("job_deliverables_removed_check", sql`(removed_at IS NULL) = (removed_by IS NULL)`),
+    index("job_deliverables_company_id_job_id_deliverable_id_idx").on(table.companyId, table.jobId, table.itemId),
+  ],
+);

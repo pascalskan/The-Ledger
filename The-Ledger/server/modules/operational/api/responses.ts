@@ -58,6 +58,10 @@ export const site = z.strictObject({
 /** The single-site read alone carries the contacts. */
 export const siteWithContacts = site.extend({ contacts: z.array(siteContact) });
 
+const jobItem = { jobId: text, title: text, description: maybe, status: text, removedAt: time.nullable() };
+export const milestone = z.strictObject({ milestoneId: text, ...jobItem, targetDate: maybe, completedDate: maybe });
+export const deliverable = z.strictObject({ deliverableId: text, ...jobItem, issuedDate: maybe });
+
 const workerOfPm = z.strictObject({
   userId: text,
   displayName: text,

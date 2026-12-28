@@ -331,6 +331,114 @@ describe("assignments", () => {
     expect(await w.in((uow) => assignments.listCrews(uow, w.strangerScope, [jobId]))).toEqual([]);
   });
 
+  it("gives a worker, on every read, their own current assignments on jobs of a held status alone", async () => {
+    const w = await world();
+    const [held, waiting, removedFrom, draft, closed] = [await job(w), await job(w), await job(w), await job(w), await job(w)];
+    const mine = await assign(w, held);
+    const other = await assign(w, held, w.mate);
+    const late = await assign(w, waiting);
+    const removed = await assign(w, removedFrom);
+    const onDraft = await assign(w, draft);
+    const onClosed = await assign(w, closed);
+    await w.in((uow) => assignments.removeAssignment(uow, w.ceoScope, removed, w.ceo));
+    for (const jobId of [held, removedFrom]) await move(w, jobId, "scheduled");
+    for (const jobId of [waiting, closed]) await move(w, jobId, "scheduled", "active", "pending_closure");
+    await owner(
+      "UPDATE operational.jobs SET status = 'closed', closed_at = now(), closed_by = assigned_pm_id WHERE job_id = $1",
+      [closed],
+    );
+    const jobIds = [held, waiting, removedFrom, draft, closed];
+    const pairs = [
+      [held, w.worker],
+      [held, w.mate],
+      [waiting, w.worker],
+      [removedFrom, w.worker],
+      [draft, w.worker],
+      [closed, w.worker],
+    ] as const;
+    const read = (scope: World["workerScope"]) =>
+      w.in(async (uow) => {
+        const found: unknown[] = [];
+        const current: unknown[] = [];
+        const listed: unknown[] = [];
+        const ever: boolean[] = [];
+        const removals: (Date | null)[] = [];
+        for (const id of [mine, other, late, removed, onDraft, onClosed]) {
+          found.push((await assignments.findAssignment(uow, scope, id))?.assignmentId ?? null);
+        }
+        for (const [jobId, workerId] of pairs) {
+          current.push((await assignments.findCurrentAssignment(uow, scope, jobId, workerId))?.assignmentId ?? null);
+          ever.push(await assignments.wasEverAssigned(uow, scope, jobId, workerId));
+          removals.push(await assignments.findLastRemoval(uow, scope, jobId, workerId));
+        }
+        for (const jobId of jobIds) {
+          listed.push(...(await assignments.listAssignments(uow, scope, jobId, null, 10)).map((a) => a.assignmentId));
+        }
+        const crews = await assignments.listCrews(uow, scope, jobIds);
+        const holdings = await assignments.listHoldings(
+          uow,
+          scope,
+          [w.worker, w.mate],
+          parseJobDates("2026-03-01", "2026-03-31"),
+        );
+        const open = [
+          ...(await assignments.listOpenAssignments(uow, scope, w.worker, 10)),
+          ...(await assignments.listOpenAssignments(uow, scope, w.mate, 10)),
+        ];
+        return {
+          found,
+          current,
+          ever,
+          removals,
+          listed: listed.sort(),
+          crews: crews.map((a) => a.assignmentId).sort(),
+          holdings: holdings.map((a) => `${a.jobId} ${a.workerId}`).sort(),
+          open: open.map((a) => a.assignmentId).sort(),
+        };
+      });
+
+    const own = [mine, late].sort();
+    expect(await read(w.workerScope)).toEqual({
+      found: [mine, null, late, null, null, null],
+      current: [mine, null, late, null, null, null],
+      ever: [true, false, true, false, false, false],
+      removals: [null, null, null, null, null, null],
+      listed: own,
+      crews: own,
+      // A job waiting for closure holds nobody's days.
+      holdings: [`${held} ${w.worker}`],
+      open: own,
+    });
+    const nothing = {
+      found: [null, null, null, null, null, null],
+      current: [null, null, null, null, null, null],
+      ever: [false, false, false, false, false, false],
+      removals: [null, null, null, null, null, null],
+      listed: [],
+      crews: [],
+      holdings: [],
+      open: [],
+    };
+    expect(await read(w.strangerScope)).toEqual(nothing);
+    await expect(w.in((uow) => assignments.removeAssignment(uow, w.workerScope, mine, w.worker))).rejects.toThrow(
+      "A worker removes no assignment",
+    );
+
+    const elsewhere = scopeOf({ role: "worker", userId: w.worker, companyId: randomUUID() });
+    for (const call of [
+      (uow: UnitOfWork) => assignments.findAssignment(uow, elsewhere, mine),
+      (uow: UnitOfWork) => assignments.findCurrentAssignment(uow, elsewhere, held, w.worker),
+      (uow: UnitOfWork) => assignments.wasEverAssigned(uow, elsewhere, held, w.worker),
+      (uow: UnitOfWork) => assignments.findLastRemoval(uow, elsewhere, held, w.worker),
+      (uow: UnitOfWork) => assignments.listAssignments(uow, elsewhere, held, null, 10),
+      (uow: UnitOfWork) => assignments.listCrews(uow, elsewhere, [held]),
+      (uow: UnitOfWork) => assignments.listHoldings(uow, elsewhere, [w.worker], parseJobDates("2026-03-01", "2026-03-31")),
+      (uow: UnitOfWork) => assignments.listOpenAssignments(uow, elsewhere, w.worker, 10),
+    ]) {
+      await expect(w.in<unknown>(call)).rejects.toThrow("another company");
+    }
+  });
+
   it("finds the holdings that share a day, on draft, scheduled and active jobs only", async () => {
     const w = await world();
     const long = await job(w, "2026-01-01", "2026-12-31");
