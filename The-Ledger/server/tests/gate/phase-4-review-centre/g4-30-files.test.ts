@@ -217,16 +217,20 @@ describe('G4-32 two confirms at once', () => {
     const together: FileStorage = {
       ...app.storage,
       copy: async (from: string, to: string) => {
+        const copied = await app.storage.copy(from, to);
         inCopy += 1;
-        // Waits for the second, but not for ever: a product that copies under the file's lock never brings two here.
+        // Neither goes on to commit, and so to delete the incoming object, before the other has its copy too. Not for
+        // ever: a product that copies under the file's lock never brings two here.
         for (let i = 0; i < 40 && inCopy < 2; i += 1) await new Promise((done) => setTimeout(done, 50));
-        return app.storage.copy(from, to);
+        return copied;
       },
     };
     const both = await intakeGate(h, { store: { root: app.root, storage: together } });
     const before = kept();
     const got = await Promise.all([1, 2].map(() => start(confirm(tokens.w1, f.fileId, both))));
     expect(got.map((r) => r.status)).toEqual([200, 200]);
+    // Both made a copy, so one of the two had to be deleted.
+    expect(inCopy).toBe(2);
     const added = kept().filter((key) => !before.includes(key));
     expect(added).toEqual([(await row(f.fileId)).storage_key]);
     expect(hasIncoming(f.fileId)).toBe(false);
@@ -243,7 +247,13 @@ describe('G4-33, 34, 128 the state is read again', () => {
     expect([kept(), hasIncoming(f.fileId)]).toEqual([before, false]);
   };
 
-  it('G4-33: a sender deactivated while the confirm waits for their row is 403; the incoming object stays', async () => {
+  const DEACTIVATED = `UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1`;
+  const OTHER_ROLE = `UPDATE identity.user_roles SET role = 'pm' WHERE user_id = $1`;
+
+  it.each([
+    ['upload', 'deactivated', DEACTIVATED], ['upload', 'given another role', OTHER_ROLE],
+    ['confirm', 'deactivated', DEACTIVATED], ['confirm', 'given another role', OTHER_ROLE],
+  ] as const)('G4-33: on %s, a sender %s while the request waits for their row is 403; the incoming object stays', async (route, _how, change) => {
     const hand = await newHand(h, s);
     const f = declare();
     await declared(f, 'photo', s.j1, hand.token);
@@ -253,14 +263,15 @@ describe('G4-33, 34, 128 the state is read again', () => {
       const held = await holdThenCommit(h, LOCK_GUARD_AND_USER, [hand.user.userId]);
       let answer: Promise<Response>;
       try {
-        answer = start(confirm(hand.token, f.fileId));
+        answer = start((route === 'upload' ? upload : confirm)(hand.token, f.fileId));
         await waitForLockWaiters(h, 1);
-        await held.commit([`UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1`, [hand.user.userId]]);
+        await held.commit([change, [hand.user.userId]]);
       } finally {
         await held.release();
       }
       expect((await answer).status).toBe(403);
     });
+    expect(await row(f.fileId)).toEqual({ storage_key: null, uploaded: false });
     expect([kept(), hasIncoming(f.fileId)]).toEqual([before, true]);
   });
 
