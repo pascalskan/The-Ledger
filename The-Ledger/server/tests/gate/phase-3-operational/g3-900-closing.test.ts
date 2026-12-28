@@ -3,7 +3,7 @@
  * docs/backend/phases/PHASE-3-operational.md 4.5, 4.9, 4.10, 9.
  */
 import { randomUUID } from 'node:crypto';
-import type { Response } from 'supertest';
+import request, { type Response } from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { createIdentityModule } from '../../../modules/identity/index.ts';
 import { tenantModule } from '../../../modules/tenant/index.ts';
@@ -316,7 +316,9 @@ describe('G3-10 a worker and the routes of Identity and the tenant', () => {
     note('password-reset/confirm bad', await g.post('/password-reset/confirm', bad));
     const out = await g.post('/refresh/logout', undefined, { cookie: sessionOf(refreshed).cookie });
     note('logout', out);
-    note('health', await call(g, 'get', '/health', token));
+    const health = await request(g.app).get('/health').set('Authorization', `Bearer ${token}`);
+    note('health', health);
+    expect(health.status).toBe(200);
     await look('POST /auth/sessions/revoke-all', '/auth/sessions/revoke-all', token, bad);
     expect([signedIn.status, refreshed.status, out.status, answers.at(-1)!.status]).toEqual([200, 200, 204, 204]);
     expect(answers.filter((a) => a.status >= 500 || a.status === 429).map((a) => [a.name, a.status])).toEqual([['login/code/resend', 429]]);
@@ -362,7 +364,6 @@ describe('G3-81 a stress run over shared workers', () => {
     const b = await open('active', 200, [...crew].reverse());
     const c = await open('draft', 300, []);
     const d = await open('draft', 400, []);
-    const f = await open('active', 500, crew.slice(0, 2));
     const spareSite = await seedSite(h, w.companyId, w.clientId, w.ceo.userId, { assignedPmId: w.pm1.userId });
     const spareClient = await seedClient(h, w.companyId, w.ceo.userId);
     const clientSite = await seedSite(h, w.companyId, spareClient, w.ceo.userId, { assignedPmId: w.pm1.userId });
@@ -379,7 +380,7 @@ describe('G3-81 a stress run over shared workers', () => {
       await h.ownerQuery(`UPDATE operational.jobs SET status = 'pending_closure', completed_at = clock_timestamp() WHERE job_id = $1`, [q]);
       return { p, q, to: on + 1 };
     };
-    return { ...at, crew, a, b, c, d, f, spareSite, spareClient, clientSite, pair, nextCeo, runner: r };
+    return { ...at, crew, a, b, c, d, open, spareSite, spareClient, clientSite, pair, nextCeo, runner: r };
   }
 
   type Scene = Awaited<ReturnType<typeof scene>>;
@@ -400,7 +401,9 @@ describe('G3-81 a stress run over shared workers', () => {
 
   async function run(seed: number, succeeded: Set<string>) {
     const s = await scene();
-    const { h, g, w, crew, a, b, c, d, f, spareSite, spareClient, clientSite } = s;
+    const { h, g, w, crew, a, b, c, d, spareSite, spareClient, clientSite } = s;
+    /** The jobs cancelled or sent to closure, with the day each was made on. */
+    const ending = new Map<string, number>();
     const prng = createPrng(seed);
     const all: Sent[] = [];
     const lockForSubmission = s.runner.index.lockJobForSubmission as (uow: unknown, jobId: string) => Promise<unknown>;
@@ -426,6 +429,10 @@ describe('G3-81 a stress run over shared workers', () => {
       const removable = await seedAssignment(h, w.companyId, d, crew[wave % 3]!.userId, w.ceo.userId);
       const joining = await addWorker(h, w);
       const archived = await seedSite(h, w.companyId, w.clientId, w.ceo.userId, { assignedPmId: w.pm1.userId });
+      // Two active jobs of their own with two workers each, to be cancelled and sent to closure under their starts.
+      const toCancel = await s.open('active', 7000 + wave * 2, crew.slice(0, 2));
+      const toClose = await s.open('active', 7001 + wave * 2, crew.slice(2, 4));
+      ending.set(toCancel, 7000 + wave * 2).set(toClose, 7001 + wave * 2);
       const onArchived = () => post('/jobs', newJob(w, { siteId: archived, scheduledDate: day(3000 + wave) }));
 
       const ops: Array<[string, () => PromiseLike<{ status: number; body?: any }>]> = [
@@ -436,6 +443,8 @@ describe('G3-81 a stress run over shared workers', () => {
         ['assign', () => post(`/jobs/${c}/assignments`, { workerId: crew[wave]!.userId })],
         ['dates', dates(c, 2000 + wave)],
         // Nothing else in the run can refuse these two.
+        ['assign for certain', () => post(`/jobs/${d}/assignments`, { workerId: joining.userId })],
+        // The same pair from a second account: one assignment and one entry.
         ['assign for certain', () => post(`/jobs/${d}/assignments`, { workerId: joining.userId })],
         ['remove for certain', () => post(`/jobs/${d}/assignments/${removable}/remove`)],
         ['remove', () => post(`/jobs/${a}/assignments/${randomUUID()}/remove`)],
@@ -448,9 +457,9 @@ describe('G3-81 a stress run over shared workers', () => {
         ['create on the archived', onArchived],
         ['pm change', () => post(`/jobs/${a}/pm`, { assignedPmId: wave % 2 ? w.pm1.userId : w.pm2.userId })],
         ['pm change', () => post(`/jobs/${b}/pm`, { assignedPmId: wave % 2 ? w.pm1.userId : w.pm2.userId })],
-        ['pending closure', () => post(`/jobs/${f}/pending-closure`)],
-        ...(wave === WAVES - 1 ? [['cancel', () => post(`/jobs/${f}/cancel`, { reason: 'Gate stop' })] as [string, () => PromiseLike<Response>]] : []),
-        ...[a, b, f].map((jobId): [string, () => PromiseLike<{ status: number }>] => [
+        ['pending closure', () => post(`/jobs/${toClose}/pending-closure`)],
+        ['cancel', () => post(`/jobs/${toCancel}/cancel`, { reason: 'Gate stop' })],
+        ...[a, b, toCancel, toClose].map((jobId): [string, () => PromiseLike<{ status: number }>] => [
           'intake',
           () => s.runner.unit('identity', w.ceo, (uow) => lockForSubmission(uow, jobId)).then(() => ({ status: 200 })),
         ]),
@@ -483,7 +492,7 @@ describe('G3-81 a stress run over shared workers', () => {
         ops.push(['remove', () => post(`/jobs/${c}/assignments/${last}/remove`)]);
       }
       for (const [i, person] of crew.slice(0, 5).entries()) {
-        const jobId = i < 2 && prng.next() < 0.5 ? f : a;
+        const jobId = i < 4 && prng.next() < 0.5 ? (i < 2 ? toCancel : toClose) : a;
         const startNow = await startBody(h, jobId);
         const record = await completedBody(h, i % 2 ? a : b);
         const entry = await handBody(h, person.userId);
@@ -539,12 +548,12 @@ describe('G3-81 a stress run over shared workers', () => {
 
     // The entries, one to one with the changes. The seed wrote none.
     const entries = await auditEntries(h, w.companyId);
-    for (const jobId of [a, b, c, d, f]) {
+    for (const jobId of [a, b, c, d, ...ending.keys()]) {
       const of = (type: string) => entries.filter((e) => e.entry_type === type && e.job_id === jobId);
       const made = await q<{ assignment_id: string; assigned_at: string; removed: boolean }>(
         s, `SELECT assignment_id, removed_at IS NOT NULL AS removed FROM operational.job_assignments WHERE job_id = $1`, [jobId],
       );
-      const seeded = jobId === a || jobId === b ? 6 : jobId === f ? 2 : jobId === d ? WAVES : 0;
+      const seeded = jobId === a || jobId === b ? 6 : ending.has(jobId) ? 2 : jobId === d ? WAVES : 0;
       expect([jobId, of('job_worker_assigned').length]).toEqual([jobId, made.length - seeded]);
       expect([jobId, of('job_worker_removed').length]).toEqual([jobId, made.filter((m) => m.removed).length]);
       const [row] = await q<{ status: string; pm: string; from: string }>(
@@ -552,7 +561,7 @@ describe('G3-81 a stress run over shared workers', () => {
       );
       const seededStatus = jobId === c || jobId === d ? 'draft' : 'active';
       await chain(s, jobId, ['job_pending_closure', 'job_reopened', 'job_cancelled', 'job_activated', 'job_scheduled'], 'status', seededStatus, row!.status);
-      await chain(s, jobId, ['job_schedule_updated'], 'scheduledDate', home.get(jobId) ?? day(jobId === c ? 300 : jobId === d ? 400 : 500), row!.from);
+      await chain(s, jobId, ['job_schedule_updated'], 'scheduledDate', home.get(jobId) ?? day(ending.get(jobId) ?? (jobId === c ? 300 : 400)), row!.from);
       await chain(s, jobId, ['job_pm_reassigned'], 'assignedPmId', seededPm, row!.pm);
     }
     const [site] = await q<{ status: string }>(s, `SELECT status FROM operational.sites WHERE site_id = $1`, [spareSite]);
@@ -579,7 +588,7 @@ describe('G3-81 a stress run over shared workers', () => {
     const succeeded = new Set<string>();
     await seededRuns('G3-81-closing', 3, async (prng) => run(Math.floor(prng.next() * 2 ** 31), succeeded));
     // The run is of commands that do things: each of these got through at least once.
-    const needed = ['dates', 'reopen', 'assign', 'remove', 'start', 'record', 'hand entry', 'create job', 'create site', 'site status', 'client status', 'pm change', 'intake', 'pending closure', 'archive'];
+    const needed = ['dates', 'reopen', 'assign', 'remove', 'start', 'record', 'hand entry', 'create job', 'create site', 'site status', 'client status', 'pm change', 'intake', 'pending closure', 'cancel', 'archive'];
     expect(needed.filter((label) => !succeeded.has(label))).toEqual([]);
   }, 300_000);
 });
