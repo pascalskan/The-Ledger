@@ -57,6 +57,7 @@ export {
 
 // --- file storage (D-11) ----------------------------------------------------
 export type { FileContentType, FileStorage, SignedFileUrl, StoredFileInfo } from "./files/types";
+export { incomingFileKey, MAX_FILE_BYTES, storedFileKey } from "./files/keys";
 
 // --- pagination (PA-01) -----------------------------------------------------
 export { buildPage, decodeCursor, encodeCursor, MAX_LIMIT, parsePageQuery } from "./http/pagination";

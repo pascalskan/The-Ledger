@@ -1,10 +1,10 @@
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { createServer, request as httpRequest, type ClientRequest, type IncomingMessage, type Server } from "node:http";
+import { mkdir, mkdtemp, open as openFile, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { Agent, createServer, request as httpRequest, type ClientRequest, type IncomingMessage, type Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import type { Express } from "express";
+import express, { type Express } from "express";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubTenantModule, withoutStatusLookup } from "../testing/stub-tenant-module";
@@ -19,9 +19,22 @@ import {
   type ModuleDeps,
   type PlatformFileStorage,
 } from "../testing";
+import { incomingFileKey, MAX_FILE_BYTES, storedFileKey } from "../index";
 import { createUrlSigner } from "./signed-url";
 
 // Phase 4 spec §6.5: the signed local URLs, the /files-local route, the disk adapter and the wiring.
+
+// Codes the next renames fail with, for the retry's tests. Empty: the real call.
+const renameFaults = vi.hoisted(() => [] as string[]);
+vi.mock("node:fs/promises", async (importActual) => {
+  const actual = await importActual<typeof import("node:fs/promises")>();
+  const rename: typeof actual.rename = async (from, to) => {
+    const code = renameFaults.shift();
+    if (code !== undefined) throw Object.assign(new Error(`${code}: ${String(to)}`), { code });
+    return actual.rename(from, to);
+  };
+  return { ...actual, default: { ...actual, rename }, rename };
+});
 
 const TEN_MIB = 10 * 1024 * 1024;
 const company = randomUUID();
@@ -33,6 +46,7 @@ let root: string;
 let now: number;
 let lines: string[];
 let servers: Server[];
+let agents: Agent[];
 
 beforeEach(async () => {
   base = await mkdtemp(path.join(os.tmpdir(), "ledger-files-"));
@@ -40,10 +54,13 @@ beforeEach(async () => {
   now = 1_800_000_000_000;
   lines = [];
   servers = [];
+  renameFaults.length = 0;
+  agents = [];
 });
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  for (const agent of agents) agent.destroy();
   for (const server of servers) {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -120,11 +137,16 @@ const download = (app: Express, url: string) =>
       res.on("end", () => done(null, Buffer.concat(chunks)));
     });
 
-/** A raw request the test writes and ends as it likes. */
+/**
+ * A raw request the test writes and ends as it likes. It asks to keep the connection, so that a
+ * `Connection: close` in the answer is the server's own.
+ */
 function open(port: number, url: string, headers: Record<string, string | number> = {}) {
   let sent!: ClientRequest;
   const answer = new Promise<IncomingMessage & { text: string }>((resolve, reject) => {
-    sent = httpRequest({ port, host: "127.0.0.1", method: "PUT", path: url, headers, agent: false }, (res) => {
+    const agent = new Agent({ keepAlive: true });
+    agents.push(agent);
+    sent = httpRequest({ port, host: "127.0.0.1", method: "PUT", path: url, headers, agent }, (res) => {
       let text = "";
       res.on("data", (chunk: Buffer) => (text += chunk.toString()));
       res.on("end", () => resolve(Object.assign(res, { text })));
@@ -143,7 +165,7 @@ const waitFor = async (condition: () => boolean) => {
 
 const forbidden = (response: request.Response) => {
   expect(response.status).toBe(403);
-  if (response.body?.error !== undefined) expect(response.body.error.code).toBe("FORBIDDEN");
+  expect(response.body?.error?.code).toBe("FORBIDDEN");
 };
 
 describe("signed URLs and the route", () => {
@@ -278,17 +300,23 @@ describe("signed URLs and the route", () => {
       await expect(storage.inspect(key), key).rejects.toThrow("the key is not in the accepted form");
       await expect(storage.delete(key), key).rejects.toThrow("the key is not in the accepted form");
     }
-    const query = (await storage.signDownload(final(), "image/jpeg")).url.split("?")[1]!;
-    for (const key of [
+    // Signed correctly, so only the key's form refuses them.
+    const signer = createUrlSigner(() => now);
+    const encoded = [
       `${company}/incoming/%2e%2e`,
       `${company}%5cincoming%5c${id}`,
       `${company}%2Fincoming%2F${id}`,
       `${company}/incoming/%E0%A4%A`,
       `${company}/incoming/${id}::$DATA`,
-      `${company}/incoming/${id}.`,
-    ]) {
-      forbidden(await request(app).get(`/files-local/${key}?${query}`));
+    ];
+    for (const key of [...bad, ...encoded]) {
+      const url = signer.sign("GET", key, "image/jpeg").url.slice("/files-local".length);
+      expect(signer.verify("GET", url), key).toBeNull();
     }
+    const good = signer.sign("GET", final(), "image/jpeg").url.slice("/files-local".length);
+    expect(signer.verify("GET", good)).not.toBeNull();
+    const query = good.split("?")[1]!;
+    for (const key of encoded) forbidden(await request(app).get(`/files-local/${key}?${query}`));
     expect(existsSync(path.join(base, "data"))).toBe(false);
   });
 
@@ -322,14 +350,67 @@ describe("uploads", () => {
   });
 
   it("refuses a Content-Length that differs from the signed size before reading", async () => {
-    const { storage, app } = await setup();
+    const { storage, app, listen } = await setup();
     const { url } = await storage.signUpload(incoming(), "image/jpeg", 4);
-    const over = await request(app).put(url).send(Buffer.from("abcde"));
-    expect([over.status, over.body.error.code, over.headers.connection]).toEqual([413, "PAYLOAD_TOO_LARGE", "close"]);
-    const under = await request(app).put(url).send(Buffer.from("abc"));
-    expect([under.status, under.headers.connection]).toEqual([400, "close"]);
+    const port = await listen();
+    for (const [declared, status] of [[5, 413], [3, 400]] as const) {
+      const { sent, answer } = open(port, url, { "Content-Length": declared });
+      sent.write("ab"); // never ended: the answer does not wait for the body
+      const response = await answer;
+      expect([response.statusCode, response.headers.connection]).toEqual([status, "close"]);
+      sent.destroy();
+    }
     expect((await request(app).put(url)).status).toBe(400);
     expect(existsSync(path.join(base, "data"))).toBe(false);
+  });
+
+  it("keeps the connection of an upload it accepts", async () => {
+    const { storage, listen } = await setup();
+    const { url } = await storage.signUpload(incoming(), "image/jpeg", 4);
+    const { sent, answer } = open(await listen(), url, { "Content-Length": 4 });
+    sent.end("abcd");
+    const response = await answer;
+    expect([response.statusCode, response.headers.connection]).toEqual([204, "keep-alive"]);
+  });
+
+  it("answers a refused upload at once, though its body never ends", async () => {
+    const { listen } = await setup();
+    const { sent, answer } = open(await listen(), `/files-local/${incoming()}?e=1&t=image%2Fjpeg&s=4&sig=${"0".repeat(64)}`);
+    sent.write("abcd");
+    const response = await answer;
+    expect([response.statusCode, response.headers.connection]).toEqual([403, "close"]);
+    sent.destroy();
+  });
+
+  it("takes an upload that began before its URL expired and ended after", async () => {
+    const { storage, listen } = await setup();
+    const key = incoming();
+    const { url } = await storage.signUpload(key, "image/jpeg", 8);
+    const { sent, answer } = open(await listen(), url, { "Content-Length": 8 });
+    sent.write("abcd");
+    await waitFor(() => filesUnder(root).length === 1);
+    now += 60 * 60_000;
+    sent.end("efgh");
+    expect((await answer).statusCode).toBe(204);
+    expect(await readFile(path.join(root, key), "utf8")).toBe("abcdefgh");
+  });
+
+  it("retries a rename Windows refuses for a moment, and gives up with no part left", async () => {
+    const { put } = await setup();
+    const key = incoming();
+    renameFaults.push("EPERM", "EACCES", "EBUSY");
+    expect((await put(key, Buffer.from("abcd"))).status).toBe(204);
+    expect(renameFaults).toEqual([]);
+
+    renameFaults.push(...Array<string>(100).fill("EPERM"));
+    const failed = await put(incoming(), Buffer.from("abcd"));
+    expect(failed.status).toBe(500);
+    expect(filesUnder(root)).toEqual([key]);
+
+    renameFaults.length = 0;
+    renameFaults.push("ENOSPC");
+    expect((await put(incoming(), Buffer.from("abcd"))).status).toBe(500);
+    expect(renameFaults).toEqual([]);
   });
 
   it("refuses a Content-Encoding other than identity", async () => {
@@ -384,17 +465,17 @@ describe("uploads", () => {
     expect(lines.filter((line) => line.includes('"level":"ERROR"'))).toEqual([]);
   });
 
-  it("ends two uploads to one key with one whole file", async () => {
+  it("ends several uploads to one key, all at once, with one whole file", async () => {
     const { storage, listen } = await setup();
     const port = await listen();
     for (let round = 0; round < 5; round += 1) {
       const key = incoming();
-      const bodies = [Buffer.alloc(200_000, "a"), Buffer.alloc(200_000, "b")];
+      const bodies = [..."abcdefgh"].map((letter) => Buffer.alloc(200_000, letter));
       const { url } = await storage.signUpload(key, "image/jpeg", 200_000);
       const uploads = bodies.map(() => open(port, url, { "Content-Length": 200_000 }));
       uploads.forEach(({ sent }, i) => sent.write(bodies[i]!.subarray(0, 100_000)));
       uploads.forEach(({ sent }, i) => sent.end(bodies[i]!.subarray(100_000)));
-      expect((await Promise.all(uploads.map(async (u) => (await u.answer).statusCode)))).toEqual([204, 204]);
+      expect((await Promise.all(uploads.map(async (u) => (await u.answer).statusCode)))).toEqual(bodies.map(() => 204));
       const stored = await readFile(path.join(root, key));
       expect(bodies.some((body) => body.equals(stored))).toBe(true);
     }
@@ -426,6 +507,93 @@ describe("copy, inspect, delete and download", () => {
     expect(await storage.inspect(to)).toBeNull();
     await expect(storage.delete(to)).resolves.toBeUndefined();
     expect(filesUnder(root)).toEqual([from]);
+  });
+
+  /** The route behind a step of the test's own, on a server, with the errors it passes on. */
+  async function routeAfter(storage: PlatformFileStorage, before: express.RequestHandler) {
+    const errors: unknown[] = [];
+    const app = express();
+    app.use("/files-local", before, storage.route, ((error, _req, res, _next) => {
+      errors.push(error);
+      res.end();
+    }) as express.ErrorRequestHandler);
+    const server = createServer(app);
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    return { errors, origin: `http://127.0.0.1:${(server.address() as { port: number }).port}` };
+  }
+
+  /** Every handle the adapter reads from, to see that each is closed again. */
+  async function watchHandles(failRead?: string) {
+    const probe = await openFile(path.join(base, "probe"), "w");
+    const prototype = Object.getPrototypeOf(probe) as { createReadStream: (...args: unknown[]) => unknown; read: () => unknown };
+    await probe.close();
+    const handles: { fd: number }[] = [];
+    const original = prototype.createReadStream;
+    vi.spyOn(prototype, "createReadStream").mockImplementation(function (this: { fd: number }, ...args: unknown[]) {
+      handles.push(this);
+      return original.apply(this, args);
+    });
+    if (failRead !== undefined) {
+      vi.spyOn(prototype, "read").mockImplementation(async () => {
+        throw Object.assign(new Error(`${failRead}: ${root}`), { code: failRead });
+      });
+    }
+    return handles;
+  }
+
+  it("closes the handle of a download whose client left before it began", async () => {
+    const { storage, put } = await setup();
+    const key = incoming();
+    await put(key, Buffer.from("abcd"));
+    const { errors, origin } = await routeAfter(storage, (_req, res, next) => {
+      res.destroy();
+      next();
+    });
+    const handles = await watchHandles();
+    await expect(fetch(origin + (await storage.signDownload(key, "image/jpeg")).url)).rejects.toThrow();
+    await waitFor(() => errors.length === 1 && handles.length === 1 && handles[0]!.fd === -1);
+    expect(errors[0]).toMatchObject({ name: "ClientGoneError" });
+  });
+
+  it("passes on a disk read error as its own, and closes the handle", async () => {
+    const { storage, put } = await setup();
+    const key = incoming();
+    await put(key, Buffer.from("abcd"));
+    const { errors, origin } = await routeAfter(storage, (_req, _res, next) => next());
+    const handles = await watchHandles("EIO");
+    await fetch(origin + (await storage.signDownload(key, "image/jpeg")).url)
+      .then((response) => response.arrayBuffer())
+      .catch(() => undefined);
+    await waitFor(() => errors.length === 1 && handles[0]!.fd === -1);
+    expect(errors[0]).toMatchObject({ name: "FileStorageError", message: "File storage: the object could not be read" });
+    expect((errors[0] as Error).cause).toBeUndefined();
+  });
+
+  it("sends no CORS header, to a preflight either", async () => {
+    const { storage, app, put } = await setup();
+    const key = incoming();
+    await put(key, Buffer.from("abcd"));
+    const get = (await storage.signDownload(key, "image/jpeg")).url;
+    const responses = [
+      await download(app, get).set("Origin", "https://elsewhere.example"),
+      await request(app).options(get).set("Origin", "https://elsewhere.example").set("Access-Control-Request-Method", "PUT"),
+    ];
+    expect(responses.map((r) => r.status)).toEqual([200, 403]);
+    for (const response of responses) {
+      expect(Object.keys(response.headers).filter((name) => name.startsWith("access-control-"))).toEqual([]);
+    }
+  });
+
+  it("builds a key of each kind, and refuses a part that is no lower-case UUID", () => {
+    const id = randomUUID();
+    expect(incomingFileKey(company, id)).toBe(`${company}/incoming/${id}`);
+    expect(storedFileKey(company, id)).toBe(`${company}/files/${id}`);
+    for (const part of ["..", "x", id.toUpperCase(), `${id}/x`]) {
+      expect(() => incomingFileKey(company, part)).toThrow("File storage:");
+      expect(() => storedFileKey(part, id)).toThrow("File storage:");
+    }
+    expect(MAX_FILE_BYTES).toBe(TEN_MIB);
   });
 
   it("refuses a folder or a target that is a junction to elsewhere", async () => {
