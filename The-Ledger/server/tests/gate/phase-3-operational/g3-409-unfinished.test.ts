@@ -57,13 +57,14 @@ async function seedEverything(h: Harness, w: World32, jobId: string): Promise<Un
   await seedRateRequest(h, c, { requestId: pending[1], kind: 'special', jobId, workerId: w.worker1.userId, requestedBy: w.pm1.userId });
   await seedRateRequest(h, c, { requestId: pending[2], kind: 'special', jobId, workerId: w.worker2.userId, requestedBy: w.pm1.userId });
   expected.push(...of('rate_request', pending));
+  // The decided ones are PM2's: PM1's are still pending, and one requester holds one pending request of a kind.
   for (const status of ['declined', 'withdrawn'] as const) {
-    const id = await seedRateRequest(h, c, { jobId, workerId: w.worker1.userId, requestedBy: w.pm1.userId });
+    const id = await seedRateRequest(h, c, { jobId, workerId: w.worker1.userId, requestedBy: w.pm2.userId });
     await decideRequest(h, 'rate_requests', c, id, status, w.ceo.userId);
   }
   const jobRateId = await seedJobRate(h, c, jobId, w.worker1.userId, w.ceo.userId, '31.00');
   for (const [kind, column, value] of [['normal', 'rate_id', w.rateId], ['special', 'job_rate_id', jobRateId]] as const) {
-    const id = await seedRateRequest(h, c, { kind, jobId, workerId: w.worker1.userId, requestedBy: w.pm1.userId });
+    const id = await seedRateRequest(h, c, { kind, jobId, workerId: w.worker1.userId, requestedBy: w.pm2.userId });
     await h.ownerQuery(
       `UPDATE operational.rate_requests SET status = 'approved', decided_by = $3, decided_at = now(), ${column} = $4, updated_at = now()
         WHERE company_id = $1 AND request_id = $2`,
