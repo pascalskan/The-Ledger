@@ -33,25 +33,38 @@ interface Answer {
   readonly body: Buffer;
 }
 
-function raw(method: string, path: string, body?: Buffer, headers: Record<string, string> = {}, chunked = false): Promise<Answer> {
+/**
+ * `framing`: `length` states a Content-Length; `chunked` states none. `unfinished` leaves the request open after what it
+ * sends: a server that refuses and closes on a client still writing can reset the connection before the answer is read,
+ * so a refused upload is given exactly what the server reads before it refuses, and no more.
+ */
+function raw(
+  method: string,
+  path: string,
+  body?: Buffer,
+  headers: Record<string, string> = {},
+  framing: 'length' | 'chunked' = 'length',
+  unfinished?: { declared?: number },
+): Promise<Answer> {
   return new Promise((done, failed) => {
     // Without the header Node would add a Content-Length of its own to a body given to end().
-    const length: Record<string, string> = chunked ? { 'Transfer-Encoding': 'chunked' } : { 'Content-Length': String(body?.length ?? 0) };
-    const sent = body === undefined ? headers : { ...length, ...headers };
-    let answered = false;
+    const stated: Record<string, string> =
+      framing === 'chunked' ? { 'Transfer-Encoding': 'chunked' } : { 'Content-Length': String(unfinished?.declared ?? body?.length ?? 0) };
+    const sent = body === undefined && unfinished === undefined ? headers : { ...stated, ...headers };
     const req = httpRequest({ host: '127.0.0.1', port: (server.address() as AddressInfo).port, method, path, headers: sent }, (res) => {
-      answered = true;
       const parts: Buffer[] = [];
       res.on('data', (part: Buffer) => parts.push(part));
-      res.on('end', () => done({ status: res.statusCode!, headers: res.headers, body: Buffer.concat(parts) }));
+      res.on('end', () => {
+        done({ status: res.statusCode!, headers: res.headers, body: Buffer.concat(parts) });
+        if (unfinished !== undefined) req.destroy();
+      });
       res.on('error', failed);
     });
-    // A refusal may close the connection while the body is still being written: the answer is what counts.
-    req.on('error', (error) => {
-      if (!answered) setTimeout(() => (answered ? undefined : failed(error)), 500);
-    });
-    if (chunked && req.getHeader('content-length') !== undefined) throw new Error('gate: the chunked request states a length');
-    req.end(body);
+    req.on('error', failed);
+    if (framing === 'chunked' && req.getHeader('content-length') !== undefined) throw new Error('gate: the chunked request states a length');
+    if (unfinished === undefined) req.end(body);
+    else if (body === undefined) req.flushHeaders();
+    else req.write(body);
   });
 }
 
@@ -193,13 +206,17 @@ describe('G4-01 a signed URL', () => {
 });
 
 describe('G4-02 the size of an upload', () => {
-  const tooMany = async (chunked: boolean) => {
+  const tooMany = async (framing: 'length' | 'chunked') => {
     const key = incoming();
     const signed = await storage.signUpload(key, 'application/pdf', MAX);
-    const got = await raw('PUT', signed.url, Buffer.alloc(MAX + 1, 1), {}, chunked);
-    expect([chunked, got.status]).toEqual([chunked, 413]);
+    // With a length, the headers alone are refused; without one, the bytes are counted and the last is one too many.
+    const got =
+      framing === 'length'
+        ? await raw('PUT', signed.url, undefined, {}, framing, { declared: MAX + 1 })
+        : await raw('PUT', signed.url, Buffer.alloc(MAX + 1, 1), {}, framing, {});
+    expect([framing, got.status]).toEqual([framing, 413]);
     expect(await storage.inspect(key)).toBeNull();
-    expect(Object.keys(files(root)).filter((name) => name.endsWith('.part'))).toEqual([]);
+    await expect.poll(() => Object.keys(files(root)).filter((name) => name.endsWith('.part'))).toEqual([]);
   };
 
   it('G4-02: exactly 10,485,760 bytes are stored', async () => {
@@ -210,8 +227,8 @@ describe('G4-02 the size of an upload', () => {
   });
 
   it('G4-02: one byte more is refused, with a Content-Length and without one, and leaves nothing', async () => {
-    await tooMany(false);
-    await tooMany(true);
+    await tooMany('length');
+    await tooMany('chunked');
   });
 
   it('G4-02: a URL for more than 10,485,760 bytes is not signed', async () => {
