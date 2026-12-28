@@ -2,9 +2,11 @@
  * G3-180, 181 and 194: the grace period a removal gives (D-34). Spec: docs/backend/phases/PHASE-3-operational.md 3.7,
  * 3.10, 4.5, 6 and 9.12. Job A4.
  *
- * Red under: graceDays ignored, the clock read twice, days added as calendar days (180); the check or the set-once
- * trigger missing, `items_until` granted to INSERT (181); any removal taken and not the latest, a field added, a finished
- * or draft job listed, another order (194).
+ * Red under: graceDays ignored, the clock read twice (180); the check or the set-once trigger missing, `items_until`
+ * granted to INSERT (181); any removal taken and not the latest, a field added, a finished or draft job listed, another
+ * order, another company's rows (194).
+ *
+ * Days added as calendar days are not seen here, a UTC session giving the same answer: the module's own test covers it.
  */
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
@@ -192,6 +194,15 @@ describe('G3-194 my grace jobs', () => {
       )).rows[0]!;
       expect(row).toEqual({ jobId: row.jobId, title: truth.title, itemsUntil: truth.items_until.toISOString() });
     }
+  });
+
+  it('G3-194: company B\'s removed worker sees their own grace job and none of A\'s, and A\'s none of B\'s', async () => {
+    const a = await rows.fresh();
+    const b = await rows.fresh();
+    const inA = await left(a, 'active');
+    const inB = await left(b, 'active');
+    expect((await listed(a)).map((r) => r.jobId)).toEqual([inA.jobId]);
+    expect((await listed(b)).map((r) => r.jobId)).toEqual([inB.jobId]);
   });
 
   it('G3-194: earliest end first, page by page; a manager is refused', async () => {
