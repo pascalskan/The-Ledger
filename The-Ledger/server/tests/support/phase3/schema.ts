@@ -194,6 +194,21 @@ export const SCHEMA: Readonly<Record<string, Table>> = {
     triggers: triggers('previous_addresses', 'previous_addresses_no_update'),
     immutable: ['company_id', 'address_id', 'client_id', 'site_id', 'billing_address', ...ADDRESS, 'replaced_by', 'replaced_at'],
   },
+  limit_lifts: {
+    columns: { company_id: uuid, lift_id: uuid, user_id: uuid, lifted_by: uuid, lifted_at: c(TZ, false, { fallback: 'clock_timestamp()' }) },
+    insert: ['company_id', 'lift_id', 'user_id', 'lifted_by'],
+    update: [],
+    keys: {
+      limit_lifts_pkey: pk('company_id', 'lift_id'),
+      limit_lifts_company_id_fkey: companyFk,
+      limit_lifts_user_id_fkey: userFk('user_id'),
+      limit_lifts_lifted_by_fkey: userFk('lifted_by'),
+    },
+    checks: [],
+    indexes: ['company_id, user_id, lifted_at'],
+    triggers: triggers('limit_lifts', 'limit_lifts_no_update'),
+    immutable: ['company_id', 'lift_id', 'user_id', 'lifted_by', 'lifted_at'],
+  },
   jobs: {
     columns: {
       company_id: uuid, job_id: uuid, client_id: uuid, site_id: uuid, title: text, description: textN,
@@ -225,11 +240,11 @@ export const SCHEMA: Readonly<Record<string, Table>> = {
   job_assignments: {
     columns: {
       company_id: uuid, assignment_id: uuid, job_id: uuid, worker_id: uuid, assigned_by: uuid,
-      assigned_at: c(TZ, false, { fallback: 'clock_timestamp()' }), removed_by: uuidN, removed_at: atN, updated_at: stamp,
+      assigned_at: c(TZ, false, { fallback: 'clock_timestamp()' }), removed_by: uuidN, removed_at: atN, updated_at: stamp, items_until: atN,
       // 3.1 item 4 gives these to a table with a caller-made id; an assignment's is the server's.
     },
     insert: words('company_id,assignment_id,job_id,worker_id,assigned_by'),
-    update: words('removed_at,removed_by,updated_at'),
+    update: words('removed_at,removed_by,updated_at,items_until'),
     keys: {
       job_assignments_pkey: pk('company_id', 'assignment_id'),
       job_assignments_shift_key: 'UNIQUE (company_id, assignment_id, job_id, worker_id)',
@@ -239,11 +254,12 @@ export const SCHEMA: Readonly<Record<string, Table>> = {
       job_assignments_assigned_by_fkey: userFk('assigned_by'),
       job_assignments_removed_by_fkey: userFk('removed_by'),
     },
-    checks: checksOf('job_assignments', 'removed'),
+    checks: checksOf('job_assignments', 'removed', 'items_until'),
     indexes: ['company_id, job_id, worker_id'],
     partial: [
       { name: 'job_assignments_current_key', columns: 'company_id, job_id, worker_id', unique: true, where: [/removed_at IS NULL/] },
       { columns: 'company_id, worker_id', unique: false, where: [/removed_at IS NULL/] },
+      { name: 'job_assignments_company_id_worker_id_items_until_job_id_idx', columns: 'company_id, worker_id, items_until, job_id', unique: false, where: [/removed_at IS NOT NULL/] },
     ],
     triggers: triggers('job_assignments'),
     immutable: ['company_id', 'assignment_id', 'job_id', 'worker_id', 'assigned_by', 'assigned_at'],

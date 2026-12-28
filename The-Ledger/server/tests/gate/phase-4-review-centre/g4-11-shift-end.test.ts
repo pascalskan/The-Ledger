@@ -301,7 +301,7 @@ describe('G4-16 flags are stored, never refusals', () => {
   };
   const remove = (assignmentId: string) =>
     h.ownerQuery(
-      `UPDATE operational.job_assignments SET removed_at = clock_timestamp() - interval '10 minutes', removed_by = $2, updated_at = now() WHERE assignment_id = $1`,
+      `UPDATE operational.job_assignments SET removed_at = now() - interval '10 minutes', items_until = now() - interval '10 minutes', removed_by = $2, updated_at = now() WHERE assignment_id = $1`,
       [assignmentId, s.ceo.userId],
     );
   const complete = (jobId: string) =>

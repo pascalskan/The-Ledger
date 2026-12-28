@@ -1,5 +1,5 @@
 import { userAuthorityPort, type ModuleDeps, type UnitOfWork } from "../../platform";
-import { getDisplayNames, getUserContext, getUserContexts, listActiveUsers } from "../identity";
+import { getDisplayNames, getUserContext, getUserContexts, listActiveUsers, type CeoReentry } from "../identity";
 import { createAssignmentRateUseCases } from "./application/assignment-rate-service";
 import { createAssignmentUseCases } from "./application/assignment-service";
 import { createAssignmentViews } from "./application/assignment-view";
@@ -9,6 +9,7 @@ import type { OperationalDependencies } from "./application/context";
 import { createJobClosure } from "./application/job-closure";
 import type { JobClosure, PendingSubmissions, ShiftEnded } from "./application/ports";
 import { createJobItemUseCases } from "./application/job-item-service";
+import { createLimitLiftUseCases } from "./application/limit-lift-service";
 import { createLimitLog, type LimitLog } from "./application/limit-log";
 import { createOwnProfileUseCases } from "./application/own-profile-service";
 import { createProfileUseCases } from "./application/profile-service";
@@ -29,6 +30,7 @@ import { clientRepository } from "./infrastructure/client-repository";
 import { deliverableRepository, milestoneRepository } from "./infrastructure/job-item-repository";
 import { heldShiftRepository } from "./infrastructure/held-shift-repository";
 import { jobRepository } from "./infrastructure/job-repository";
+import { limitLiftRepository } from "./infrastructure/lift-repository";
 import { previousAddressRepository } from "./infrastructure/previous-address-repository";
 import { pmProfileRepository, workerProfileRepository } from "./infrastructure/profile-repository";
 import { rateRepository } from "./infrastructure/rate-repository";
@@ -129,6 +131,10 @@ export function createWorkerUseCases(
     shifts: createWorkerShiftUseCases(shiftIntake(shared, shiftEnded, shiftLimitLog)),
   });
 }
+
+/** The limit lifts' own route: the only one given the CEO's password and code check. */
+export const createLimitLifts = (deps: ModuleDeps, pendingSubmissions: PendingSubmissions, reentry: CeoReentry) =>
+  createLimitLiftUseCases(createSharedDependencies(deps, pendingSubmissions), limitLiftRepository, reentry);
 
 /** `getShiftRecord`, which no router reaches. */
 export const createShiftRecordProvider = () =>

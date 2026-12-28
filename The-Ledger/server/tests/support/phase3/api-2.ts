@@ -325,8 +325,8 @@ export const VIEWS_32 = {
   ),
   scheduleEntry: words('jobId title status scheduledDate scheduledEndDate overdue siteId siteName siteAddress assignedPm crew conflicts'),
   clash: words('workerId jobId title siteName scheduledDate scheduledEndDate assignedPm'),
-  assignmentForCeo: words('assignmentId jobId worker assignedAt removedAt overrideRate rateCurrency'),
-  assignmentForPm: words('assignmentId jobId worker assignedAt removedAt'),
+  assignmentForCeo: words('assignmentId jobId worker assignedAt removedAt itemsUntil overrideRate rateCurrency'),
+  assignmentForPm: words('assignmentId jobId worker assignedAt removedAt itemsUntil'),
   rateRequest: words('requestId kind jobId jobTitle worker amount currency note requestedBy requestedAt status blocker decidedBy decidedAt decisionNote'),
   cancellationRequest: words('requestId jobId jobTitle reason requestedBy requestedAt status blocker decidedBy decidedAt decisionNote'),
   workerJob: words('jobId title status scheduledDate scheduledEndDate overdue siteAddress accessNotes siteContacts'),
@@ -409,6 +409,7 @@ export const ROUTES_32: readonly Route32[] = [
   route('post', '/cancellation-requests/:requestId/withdraw', pmOnly, (w) => `/cancellation-requests/${w.cancellationRequestId}/withdraw`),
   route('get', '/workers/me/jobs', ['worker'], () => `/workers/me/jobs?from=${day(0)}&to=${day(30)}`),
   route('get', '/workers/me/jobs/:jobId', ['worker'], (w) => `/workers/me/jobs/${w.jobs.scheduled}`),
+  route('get', '/workers/me/grace-jobs', ['worker'], () => '/workers/me/grace-jobs'),
 ];
 
 export const nameOf32 = (r: Route32): string => `${r.method.toUpperCase()} ${r.path}`;

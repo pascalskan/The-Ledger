@@ -22,6 +22,8 @@ let otherClient: string;
 let archivedSite: string;
 /** A client's previous address of A: undefined until M1c-0 makes the table. */
 let addressId: string | undefined;
+/** A lift of A's worker2: undefined until A6 makes the table. */
+let liftId: string | undefined;
 /** A's and B's rows of part 3.2: undefined until M2a makes the tables. */
 let work: WorkSeed | undefined;
 
@@ -34,6 +36,12 @@ beforeAll(async () => {
   // Not in the seed: without the table only the rows about it may fail.
   if ((await h.ownerQuery("SELECT to_regclass('operational.previous_addresses') AS found")).rows[0]!.found !== null) {
     addressId = await seedPreviousAddress(h, a.companyId, a.ceo.userId, { clientId: a.clientId });
+  }
+  if ((await h.ownerQuery("SELECT to_regclass('operational.limit_lifts') AS found")).rows[0]!.found !== null) {
+    liftId = randomUUID();
+    await h.ownerQuery('INSERT INTO operational.limit_lifts (company_id, lift_id, user_id, lifted_by) VALUES ($1, $2, $3, $4)', [
+      a.companyId, liftId, a.worker2.userId, a.ceo.userId,
+    ]);
   }
   otherClient = await seedClient(h, a.companyId, a.ceo.userId);
   archivedSite = await seedSite(h, a.companyId, a.clientId, a.ceo.userId);
@@ -68,6 +76,7 @@ const good: Record<string, () => Values> = {
   previous_addresses: () => ({
     company_id: a.companyId, address_id: randomUUID(), client_id: a.clientId, billing_address: 'Gate Old Billing 2', replaced_by: a.ceo.userId,
   }),
+  limit_lifts: () => ({ company_id: a.companyId, lift_id: randomUUID(), user_id: a.worker1.userId, lifted_by: a.ceo.userId }),
   jobs: () => ({
     company_id: a.companyId, job_id: randomUUID(), client_id: a.clientId, site_id: a.siteId, title: 'Gate job', assigned_pm_id: a.pm1.userId,
     scheduled_date: '2026-03-01', created_by: a.ceo.userId,
@@ -106,6 +115,7 @@ const row = (table: string): string => {
     pm_profiles: ['user_id', a.pm1.userId],
     worker_rates: ['rate_id', a.rateId],
     previous_addresses: ['address_id', addressId ?? randomUUID()],
+    limit_lifts: ['lift_id', liftId ?? randomUUID()],
     jobs: ['job_id', work?.jobId ?? randomUUID()],
     job_assignments: ['assignment_id', work?.assignmentId ?? randomUUID()],
     job_worker_rates: ['job_rate_id', work?.jobRateId ?? randomUUID()],
@@ -140,7 +150,7 @@ describe('G3-02 nothing is deleted', () => {
 const another = (table: string, column: string): string => {
   if (table === 'sites' && column === 'client_id') return `'${otherClient}'`;
   if (column === 'seq') return 'DEFAULT';
-  if (['created_at', 'set_at', 'replaced_at', 'assigned_at', 'requested_at'].includes(column)) return "now() - interval '1 day'";
+  if (['created_at', 'set_at', 'replaced_at', 'assigned_at', 'requested_at', 'lifted_at'].includes(column)) return "now() - interval '1 day'";
   if (column === 'rate' || column === 'amount') return `${column} + 1`;
   if (column === 'rate_currency' || column === 'currency') return "'EUR'";
   if (column === 'kind') return "'special'";
@@ -199,6 +209,8 @@ const CROSS: Array<[string, string, string, () => string]> = [
   ['worker_rates_set_by_fkey', 'worker_rates', 'set_by', () => b.ceo.userId],
   ['previous_addresses_client_id_fkey', 'previous_addresses', 'client_id', () => b.clientId],
   ['previous_addresses_replaced_by_fkey', 'previous_addresses', 'replaced_by', () => b.ceo.userId],
+  ['limit_lifts_user_id_fkey', 'limit_lifts', 'user_id', () => b.worker1.userId],
+  ['limit_lifts_lifted_by_fkey', 'limit_lifts', 'lifted_by', () => b.ceo.userId],
 ];
 
 describe('G3-05 a row of A cannot name a row of B', () => {
@@ -239,6 +251,13 @@ describe('G3-07 the same caller-made id in two companies', () => {
     if (key.rows[0]!.def.includes('company_id')) await seedWorkerRate(h, b.companyId, b.worker1.userId, b.ceo.userId, { rateId });
     const both = await h.ownerQuery<{ n: number }>('SELECT count(*)::int AS n FROM operational.sites WHERE site_id = $1', [siteId]);
     expect(both.rows[0]!.n).toBe(2);
+  });
+
+  it('G3-07: company B inserts a limit lift under the id A used', async () => {
+    const id = randomUUID();
+    for (const company of [a, b]) {
+      expect(await insert('limit_lifts', { company_id: company.companyId, lift_id: id, user_id: company.worker1.userId, lifted_by: company.ceo.userId })).toEqual({ ok: true });
+    }
   });
 
   it('G3-07: no unique index over a caller-made id leaves the company out', async () => {

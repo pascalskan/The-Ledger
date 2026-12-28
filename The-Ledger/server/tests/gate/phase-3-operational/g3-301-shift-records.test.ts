@@ -426,9 +426,9 @@ describe('G3-34, 84 to 86, 88 which assignment a record belongs to', () => {
   it('G3-86: a hand entry after a removal takes the most recent assignment', async () => {
     const { h, g, w, jobId } = await startOpen();
     const old = await seedAssignment(h, w.companyId, jobId, w.worker2.userId, w.ceo.userId, { assignedAt: await msIso(h, -200_000) });
-    await h.ownerQuery(`UPDATE operational.job_assignments SET removed_at = clock_timestamp() - interval '150000 seconds', removed_by = $2 WHERE assignment_id = $1`, [old, w.ceo.userId]);
+    await h.ownerQuery(`UPDATE operational.job_assignments SET removed_at = now() - interval '150000 seconds', items_until = now() - interval '150000 seconds', removed_by = $2 WHERE assignment_id = $1`, [old, w.ceo.userId]);
     const late = await seedAssignment(h, w.companyId, jobId, w.worker2.userId, w.ceo.userId, { assignedAt: await msIso(h, -100_000) });
-    await h.ownerQuery(`UPDATE operational.job_assignments SET removed_at = clock_timestamp() - interval '40000 seconds', removed_by = $2 WHERE assignment_id = $1`, [late, w.ceo.userId]);
+    await h.ownerQuery(`UPDATE operational.job_assignments SET removed_at = now() - interval '40000 seconds', items_until = now() - interval '40000 seconds', removed_by = $2 WHERE assignment_id = $1`, [late, w.ceo.userId]);
     // Starts after both removals: neither contains it, and none is current.
     const body = await handBody(h, w.worker2.userId);
     data(await hand(g, w.tokens.pm1, jobId, body), 201);

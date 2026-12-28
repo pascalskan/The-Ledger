@@ -22,7 +22,7 @@ import type { WorkerShiftUseCases } from "../application/worker-shift-service";
 import type { WorkerJobUseCases } from "../application/worker-job-service";
 import { handle } from "./errors";
 import * as shape from "./responses";
-import { noBody, noQuery, routerFor } from "./router";
+import { noBody, noQuery, optionalBody, routerFor } from "./router";
 
 // `/api/v1/jobs` with their assignments and shifts, `/schedule`, and a worker's own `/me/jobs` and
 // `/me/shifts` (§6.1), under the rules at the head of `router.ts`.
@@ -147,9 +147,9 @@ export function createJobRouter(deps: ModuleDeps, routes: JobRoutes): Router {
     managers,
     noQuery,
     handle(async (req, res) => {
-      noBody(req);
       const { jobId, assignmentId } = req.params;
-      shape.sendOne(res, assignmentShape(req), await assignments.removeWorker(context(req), jobId, assignmentId));
+      const removed = await assignments.removeWorker(context(req), jobId, assignmentId, optionalBody(req));
+      shape.sendOne(res, assignmentShape(req), removed);
     }),
   );
   router.post(
@@ -219,6 +219,13 @@ export function addWorkerJobRoutes(
     workerOnly,
     handle(async (req, res) =>
       shape.sendPage(res, shape.workerJob, await workerJobs.listMyJobs(deps.contextOf(req), req.query)),
+    ),
+  );
+  router.get(
+    "/me/grace-jobs",
+    workerOnly,
+    handle(async (req, res) =>
+      shape.sendPage(res, shape.graceJob, await workerJobs.listMyGraceJobs(deps.contextOf(req), req.query)),
     ),
   );
   router.get(

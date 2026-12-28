@@ -134,6 +134,7 @@ const assignmentOfPm = z.strictObject({
   worker: personRef,
   assignedAt: time,
   removedAt: time.nullable(),
+  itemsUntil: time.nullable(),
 });
 const assignmentOfCeo = assignmentOfPm.extend({ overrideRate: maybe, rateCurrency: maybe });
 
@@ -152,6 +153,8 @@ export const workerJob = z.strictObject({
   siteContacts: z.array(z.strictObject({ kind: text, name: text, role: maybe, phone: maybe, email: maybe })),
 });
 
+export const graceJob = z.strictObject({ jobId: text, title: text, itemsUntil: time });
+
 const requestShape = {
   requestId: text,
   jobId: text,
@@ -164,6 +167,8 @@ const requestShape = {
   decidedAt: time.nullable(),
   decisionNote: maybe,
 };
+
+export const limitLift = z.strictObject({ liftId: text, userId: text, liftedBy: personRef, liftedAt: time });
 
 /** The amount asked, never a rate in force. */
 export const rateRequest = z.strictObject({

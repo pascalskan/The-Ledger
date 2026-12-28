@@ -15,9 +15,10 @@ import type { JobViewRecord } from "../domain/job-records";
 import { parseScheduleWindow, scheduleBounds } from "../domain/schedule";
 import type { AddressFields } from "../domain/site";
 import { actorWith, type Actor, type OperationalDependencies, WORKERS } from "./context";
-import { fieldsOf } from "./inputs";
+import { fieldsOf, pageQuery } from "./inputs";
 import { datesOf, jobCursor } from "./job-common";
 import { myJobsQuery } from "./job-inputs";
+import { graceCursor } from "./shift-cursor";
 
 // Q3-15 and 16: a worker's own jobs. Their view and reads are their own (§4.4): this factory is given
 // no rate repository, or anything that closes over one. No description, client or site name, person,
@@ -33,6 +34,13 @@ export interface WorkerJobView {
   readonly siteAddress: AddressFields;
   readonly accessNotes: string | null;
   readonly siteContacts: SiteDetails["contacts"];
+}
+
+/** Q3-25: a job the worker was taken off, while costs and problems are still accepted. Nothing else. */
+export interface GraceJobView {
+  readonly jobId: string;
+  readonly title: string;
+  readonly itemsUntil: Date;
 }
 
 async function workerViews(
@@ -82,6 +90,22 @@ export function createWorkerJobUseCases(deps: OperationalDependencies) {
         );
         const page = buildPage(rows, limit, ({ scheduledDate, jobId }) => ({ scheduledDate, jobId }));
         return { data: await workerViews(deps, uow, actor, page.data, today), pagination: page.pagination };
+      });
+    },
+
+    async listMyGraceJobs(
+      context: ExecutionContext,
+      query: Readonly<Record<string, unknown>>,
+    ): Promise<Page<GraceJobView>> {
+      const actor = actorWith(context, WORKERS);
+      fieldsOf(pageQuery, query);
+      const { limit, cursor } = parsePageQuery(query);
+      const after = cursor === undefined ? null : decodeCursor(cursor, graceCursor);
+      return deps.run(context, async (uow) => {
+        const rows = await deps.assignments.listGraceJobs(uow, actor.scope, after, limit + 1);
+        const page = buildPage(rows, limit, ({ position }) => ({ ...position }));
+        const data = page.data.map(({ jobId, title, itemsUntil }) => ({ jobId, title, itemsUntil }));
+        return { data, pagination: page.pagination };
       });
     },
 

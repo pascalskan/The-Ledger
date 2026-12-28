@@ -46,7 +46,7 @@ beforeAll(async () => {
   auth = await importAuthKeys(config);
   const logger = createLogger({ service: "api", level: "fatal" });
   const registries = buildRegistries({
-    modules: [createIdentityModule(), tenantModule, createOperationalModule(portFakes())],
+    modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, createOperationalModule(portFakes())],
     process: "api",
     pool: pools.app,
     logger,
@@ -234,6 +234,38 @@ describe("the routes end to end", () => {
     expect(await code(call(c.ceo, "post", `/workers/managers/${c.worker.userId}`, { profileLabel: null }))).toEqual([
       422,
       "NOT_ELIGIBLE",
+    ]);
+  });
+});
+
+describe("POST /limit-lifts (§4.15)", () => {
+  it("is the CEO's, and asks Identity's own check, whose refusal is its own", async () => {
+    const c = await h.company();
+    const sent = { liftId: randomUUID(), userId: c.worker.userId };
+    const answer = async (who: Person, body: object) => {
+      const res = await call(who, "post", "/limit-lifts", body);
+      return [res.status, res.body.error?.code];
+    };
+    expect(await answer(c.pm, {})).toEqual([403, "FORBIDDEN"]);
+    expect(await answer(c.ceo, { ...sent, liftId: "7" })).toEqual([400, "VALIDATION_ERROR"]);
+    expect(await answer(c.ceo, { ...sent, userId: randomUUID() })).toEqual([404, "NOT_FOUND"]);
+    expect(await answer(c.ceo, sent)).toEqual([403, "PASSWORD_REQUIRED"]);
+    expect(await h.owner("SELECT 1 FROM operational.limit_lifts WHERE company_id = $1", [c.companyId])).toEqual([]);
+
+    // A lift already made answers a repeat with no password.
+    await h.owner(
+      "INSERT INTO operational.limit_lifts (company_id, lift_id, user_id, lifted_by) VALUES ($1, $2, $3, $4)",
+      [c.companyId, sent.liftId, sent.userId, c.ceo.userId],
+    );
+    const res = await call(c.ceo, "post", "/limit-lifts", sent);
+    expect([res.status, res.body.data]).toEqual([
+      200,
+      {
+        liftId: sent.liftId,
+        userId: c.worker.userId,
+        liftedBy: { userId: c.ceo.userId, displayName: "Ada", archived: false },
+        liftedAt: expect.any(String),
+      },
     ]);
   });
 });

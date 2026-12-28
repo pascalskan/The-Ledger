@@ -17,6 +17,8 @@ import { DeviceId, parseShiftId, ShiftNotes, ShiftReason, type ShiftId } from ".
 import type { NewHeldRecord, NewShift, ShiftPosition } from "../domain/shift-repositories";
 import { parseAssignmentId, type AssignmentId } from "../domain/assignment";
 import { heldShiftRepository as held } from "./held-shift-repository";
+import { parseLiftId } from "../domain/ids";
+import { limitLiftRepository as lifts } from "./lift-repository";
 import { shiftRepository as shifts } from "./shift-repository";
 
 // Part 3.3's repositories inside real units of work, as ledger_app: scopes, paging, the writes and the
@@ -294,7 +296,7 @@ describe("a shift", () => {
 describe("a record command's reads", () => {
   it("reach a finished job and a removed assignment, for one's own", async () => {
     const w = await world();
-    await owner("UPDATE operational.job_assignments SET removed_at = clock_timestamp(), removed_by = $2 WHERE job_id = $1", [
+    await owner("UPDATE operational.job_assignments SET removed_at = clock_timestamp(), removed_by = $2, items_until = clock_timestamp() WHERE job_id = $1", [
       w.jobId, w.manager,
     ]);
     const shiftId = await shift(w, { from: 1, to: 2 });
@@ -428,6 +430,69 @@ describe("the counts for the record limits (§4.6)", () => {
     for (const time of times) expect(now.getTime() - time.getTime()).toBeLessThan(60_000);
     expect(times.every((time) => time <= now)).toBe(true);
     expect((await read("own", w.manager)).now).toBeInstanceOf(Date);
+  });
+
+  it("take only what was received after the account's latest limit lift (D-41)", async () => {
+    const w = await world();
+    const count = async (kind: "own" | "hand", userId: UserId) =>
+      (await inUnit(w.companyId, (uow) => shifts.listRecordTimes(uow, w.ceo, { kind, userId }, 60_000))).times.length;
+    const lift = (userId = w.worker) =>
+      inUnit(w.companyId, (uow) =>
+        lifts.insertLift(uow, { liftId: parseLiftId(randomUUID()), userId, liftedBy: w.manager }),
+      );
+    const typed = () =>
+      shift(w, { from: 11, to: 12, recordedBy: w.manager }, { pmClose: { by: w.manager, reason: new ShiftReason("Typed") } });
+    await finish(w, w.otherJob);
+    await shift(w, { from: 1, to: 2 });
+    await hold(w, { from: 5, to: 6 });
+    await shift(w, { from: 3, to: 4, workerId: w.mate });
+    expect(await lift()).toBe(true);
+    expect([await count("own", w.worker), await count("own", w.mate)]).toEqual([0, 1]);
+    await shift(w, { from: 7, to: 8 });
+    await hold(w, { from: 9, to: 10 });
+    expect(await count("own", w.worker)).toBe(2);
+    await lift();
+    expect(await count("own", w.worker)).toBe(0);
+    // Hours typed by hand count against who typed them, and go by that account's lifts.
+    await typed();
+    expect(await count("hand", w.manager)).toBe(1);
+    await lift(w.manager);
+    expect(await count("hand", w.manager)).toBe(0);
+    await typed();
+    expect(await count("hand", w.manager)).toBe(1);
+  });
+
+  it("compare a lift and a record to the microsecond, the record of the lift's own not counted", async () => {
+    const w = await world();
+    const [second] = await owner<{ t: string }>(
+      `SELECT to_char((date_trunc('second', clock_timestamp()) - interval '1 second') AT TIME ZONE 'UTC',
+         'YYYY-MM-DD"T"HH24:MI:SS') AS t`,
+    );
+    const moment = (microseconds: string) => `${second!.t}.${microseconds}Z`;
+    await owner(
+      "INSERT INTO operational.limit_lifts (company_id, lift_id, user_id, lifted_by, lifted_at) VALUES ($1, $2, $3, $4, $5)",
+      [w.companyId, randomUUID(), w.worker, w.manager, moment("000500")],
+    );
+    const received = async (microseconds: string) => {
+      const shiftId = randomUUID();
+      await owner("INSERT INTO operational.shift_keys (company_id, shift_id) VALUES ($1, $2)", [w.companyId, shiftId]);
+      await owner(
+        `INSERT INTO operational.shifts (company_id, shift_id, assignment_id, job_id, worker_id, status, started_at,
+           ended_at, offline_queued, start_received_at, end_received_at, recorded_by)
+         VALUES ($1, $2, $3, $4, $5, 'ended', $6, $7, false, $8, $8, $5)`,
+        [w.companyId, shiftId, w.assignments.get(`${w.jobId} ${w.worker}`), w.jobId, w.worker, at(1), at(2), moment(microseconds)],
+      );
+    };
+    const count = async () =>
+      (await inUnit(w.companyId, (uow) => shifts.listRecordTimes(uow, w.ceo, { kind: "own", userId: w.worker }, 60_000)))
+        .times.length;
+    // Earlier in the lift's own millisecond, then the very microsecond: neither counts.
+    await received("000100");
+    await received("000500");
+    expect(await count()).toBe(0);
+    // Later in that millisecond: counted.
+    await received("000900");
+    expect(await count()).toBe(1);
   });
 });
 

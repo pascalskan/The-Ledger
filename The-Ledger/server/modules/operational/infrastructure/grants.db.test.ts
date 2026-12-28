@@ -84,9 +84,9 @@ const TABLES: Table[] = [
   ),
   table(
     "job_assignments",
-    "assignment_id company_id job_id worker_id assigned_by assigned_at removed_by removed_at updated_at",
+    "assignment_id company_id job_id worker_id assigned_by assigned_at removed_by removed_at items_until updated_at",
     "company_id assignment_id job_id worker_id assigned_by",
-    "removed_at removed_by updated_at",
+    "removed_at removed_by items_until updated_at",
   ),
   table(
     "job_worker_rates",
@@ -107,6 +107,7 @@ const TABLES: Table[] = [
     "status decided_by decided_at decision_note updated_at",
   ),
   table("shift_keys", "company_id shift_id", "company_id shift_id", ""),
+  table("limit_lifts", "lift_id company_id user_id lifted_by lifted_at", "company_id lift_id user_id lifted_by", ""),
   table(
     "shifts",
     "shift_id company_id assignment_id job_id worker_id status started_at ended_at break_minutes notes device_id offline_queued start_received_at end_received_at pm_closed pm_closed_by pm_close_reason recorded_by created_at updated_at",

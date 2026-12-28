@@ -274,6 +274,27 @@
       "when": 1798470192801,
       "tag": "0038_review_content_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1798475354496,
+      "tag": "0039_operational_grace_period",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798478076321,
+      "tag": "0040_operational_limit_lifts",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798478083737,
+      "tag": "0041_operational_limit_lift_access",
+      "breakpoints": true
     }
   ]
 }

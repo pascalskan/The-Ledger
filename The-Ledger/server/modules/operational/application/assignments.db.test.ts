@@ -15,8 +15,17 @@ async function unchanged(c: Company, expected: string, work: () => Promise<unkno
   expect(await w.state(c)).toEqual(before);
 }
 
-const remove = (who: Company["ceo"], c: Company, jobId: string, assignmentId: string) =>
-  w.assignments().removeWorker(h.as(who), jobId, assignmentId);
+const remove = (who: Company["ceo"], c: Company, jobId: string, assignmentId: string, body?: unknown) =>
+  w.assignments().removeWorker(h.as(who), jobId, assignmentId, body);
+
+/** Compared in the database, to the microsecond. */
+const periodIs = async (assignmentId: string, hours: number) =>
+  (
+    await h.owner<{ exact: boolean }>(
+      "SELECT items_until = removed_at + make_interval(hours => $2::int) AS exact FROM operational.job_assignments WHERE assignment_id = $1",
+      [assignmentId, hours],
+    )
+  )[0]!.exact;
 
 describe("assigning a worker", () => {
   it("writes one assignment, its entry and event; again answers it; a PM's view has no rate", async () => {
@@ -28,7 +37,7 @@ describe("assigning a worker", () => {
       created: true,
       assignment: {
         assignmentId, jobId, worker: { userId: c.worker.userId, displayName: "Ada", archived: false },
-        assignedAt: expect.any(Date), removedAt: null,
+        assignedAt: expect.any(Date), removedAt: null, itemsUntil: null,
       },
     });
     expect(h.audit(c.companyId).at(-1)).toMatchObject({
@@ -75,7 +84,7 @@ describe("assigning a worker", () => {
     const removed = await remove(c.pm, c, jobId, one);
     expect(removed.removedAt).toBeInstanceOf(Date);
     expect(h.audit(c.companyId).at(-1)).toMatchObject({
-      entryType: "job_worker_removed", newValue: { assignmentId: one, workerId: c.worker.userId },
+      entryType: "job_worker_removed", newValue: { assignmentId: one, workerId: c.worker.userId, itemsUntil: removed.itemsUntil!.toISOString() },
     });
     expect(h.events(c.companyId).at(-1)!.eventType).toBe("WorkerRemovedFromJob");
     const before = await w.state(c);
@@ -85,7 +94,89 @@ describe("assigning a worker", () => {
     const list = await w.assignments().listAssignments(h.as(c.pm), jobId, { limit: "1" });
     const rest = await w.assignments().listAssignments(h.as(c.pm), jobId, { cursor: list.pagination.nextCursor! });
     expect([...list.data, ...rest.data].map((a) => a.assignmentId).sort()).toEqual([one, two].sort());
-    expect(Object.keys(list.data[0]!).sort()).toEqual(["assignedAt", "assignmentId", "jobId", "removedAt", "worker"]);
+    expect(Object.keys(list.data[0]!).sort()).toEqual(["assignedAt", "assignmentId", "itemsUntil", "jobId", "removedAt", "worker"]);
+  });
+});
+
+describe("the grace period (D-34)", () => {
+  it("is 3 days unless said, from 0 to 30 whole days of 24 hours, and is never changed", async () => {
+    const c = await w.company();
+    const jobId = await w.job(c);
+    const assigned = async () => (await w.assign(c.pm, jobId, c.worker.userId)).assignment.assignmentId;
+    for (const [body, hours] of [[undefined, 72], [{}, 72], [{ graceDays: 0 }, 0], [{ graceDays: 3 }, 72], [{ graceDays: 30 }, 720]] as const) {
+      const id = await assigned();
+      await remove(c.pm, c, jobId, id, body);
+      expect([body, await periodIs(id, hours)]).toEqual([body, true]);
+    }
+    const id = await assigned();
+    for (const graceDays of [-1, 31, 1.5, "3", null]) {
+      await unchanged(c, "InvalidValueError graceDays out_of_range", () => remove(c.pm, c, jobId, id, { graceDays }));
+    }
+    await unchanged(c, "VALIDATION_ERROR", () => remove(c.pm, c, jobId, id, { days: 1 }));
+    await unchanged(c, "VALIDATION_ERROR", () => remove(c.pm, c, jobId, id, null));
+    const removed = await remove(c.pm, c, jobId, id, { graceDays: 30 });
+    const before = await w.state(c);
+    expect(await remove(c.pm, c, jobId, id, { graceDays: 1 })).toEqual(removed);
+    expect(await w.state(c)).toEqual(before);
+  });
+
+  it("lists a worker's own removed jobs while their latest period runs, by end and job, and nothing else", async () => {
+    const c = await w.company();
+    let day = 9;
+    const make = async (...statuses: Parameters<typeof w.force>[1][]) => {
+      const jobId = await w.job(c, { title: "Rewire", scheduledDate: on(++day) });
+      const { assignmentId } = (await w.assign(c.pm, jobId, c.worker.userId)).assignment;
+      const mate = (await w.assign(c.pm, jobId, c.worker2.userId)).assignment.assignmentId;
+      if (statuses.length > 0) await w.force(jobId, ...statuses);
+      return { jobId, assignmentId, mate };
+    };
+    const gone = async (graceDays: number | undefined, ...statuses: Parameters<typeof w.force>[1][]) => {
+      const made = await make(...statuses);
+      await remove(c.pm, c, made.jobId, made.assignmentId, graceDays === undefined ? {} : { graceDays });
+      return made;
+    };
+    const scheduled = await gone(1, "scheduled");
+    const active = await gone(2, "scheduled", "active");
+    const waiting = await gone(5, "scheduled", "active", "pending_closure");
+    await gone(3); // a draft
+    await gone(0, "scheduled"); // already over
+    const closed = await gone(3, "scheduled");
+    await w.force(closed.jobId, "active", "pending_closure", "closed");
+    // Back on it: nothing. Then removed again with no period: the earlier one does not count.
+    const back = await gone(9, "scheduled");
+    const again = (await w.assign(c.pm, back.jobId, c.worker.userId)).assignment.assignmentId;
+    const other = await make("scheduled");
+    await remove(c.pm, c, other.jobId, other.mate);
+
+    const grace = (query = {}) => w.createWorkerJobUseCases(h.deps()).listMyGraceJobs(h.as(c.worker), query);
+    const all = [scheduled.jobId, active.jobId, waiting.jobId];
+    const page = await grace();
+    expect(page.data.map((row) => row.jobId)).toEqual(all);
+    expect(page.data[0]).toEqual({ jobId: scheduled.jobId, title: "Rewire", itemsUntil: expect.any(Date) });
+    await remove(c.pm, c, back.jobId, again, { graceDays: 0 });
+    expect((await grace()).data.map((row) => row.jobId)).toEqual(all);
+
+    // Two that end at the same moment are told apart by their job.
+    const twins = [await make("scheduled"), await make("scheduled")];
+    await h.owner(
+      `UPDATE operational.job_assignments SET removed_at = clock_timestamp(), removed_by = $2,
+         items_until = date_trunc('second', clock_timestamp()) + interval '4 days' WHERE assignment_id = ANY($1::uuid[])`,
+      [twins.map((t) => t.assignmentId), c.pm.userId],
+    );
+    const paged: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const next: Awaited<ReturnType<typeof grace>> = await grace({ limit: "1", ...(cursor === null ? {} : { cursor }) });
+      paged.push(...next.data.map((row) => row.jobId));
+      cursor = next.pagination.nextCursor;
+    } while (cursor !== null);
+    expect(paged).toEqual([scheduled.jobId, active.jobId, ...twins.map((t) => t.jobId).sort(), waiting.jobId]);
+
+    const elsewhere = await w.company();
+    expect((await w.createWorkerJobUseCases(h.deps()).listMyGraceJobs(h.as(elsewhere.worker), {})).data).toEqual([]);
+    for (const who of [c.pm, c.ceo]) {
+      expect(await refusal(w.createWorkerJobUseCases(h.deps()).listMyGraceJobs(h.as(who), {}))).toBe("FORBIDDEN");
+    }
   });
 });
 

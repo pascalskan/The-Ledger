@@ -67,17 +67,23 @@ export interface OperationalAppOptions extends Omit<IdentityAppOptions, 'modules
 export const providesArchivedWork = (module: ModuleRegistration): boolean =>
   (module.providesPorts ?? []).some((binding) => binding.token.name === 'identity.archivedWork');
 
+/** From job A6 Operational requires `identity.ceoReentry`: Identity binds it only when asked, and refuses it unrequired. */
+export const requiresCeoReentry = (module: ModuleRegistration): boolean =>
+  (module.requiresPorts ?? []).some((token) => token.name === 'identity.ceoReentry');
+
 export async function operationalApp(h: Harness, options: OperationalAppOptions = {}): Promise<IdentityApp> {
   const index = await loadOperational();
   const { operational: given = {}, extraModules = [], requireArchivedWork: asked, ...rest } = options;
   const operational = { ...portFakes(), ...given };
-  const requireArchivedWork = asked ?? providesArchivedWork(index.createOperationalModule(operational));
+  const built = index.createOperationalModule(operational);
+  const requireArchivedWork = asked ?? providesArchivedWork(built);
+  const provideCeoReentry = requiresCeoReentry(built);
   const clock: GateClock = options.clock ?? gateClock();
   return identityApp(h, {
     ...rest,
     clock,
     modules: () => [
-      createIdentityModule({ clock: clock.now, requireArchivedWork }),
+      createIdentityModule({ clock: clock.now, requireArchivedWork, provideCeoReentry }),
       tenantModule,
       index.createOperationalModule(operational),
       ...extraModules,

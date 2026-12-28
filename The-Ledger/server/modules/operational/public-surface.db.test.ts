@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { UnitOfWork } from "../../platform/testing/index";
 import { createClient } from "./application/client-service";
 import { createSite } from "./application/site-service";
-import { getSiteContexts, getWorkerClassification, lockSiteForUse } from "./index";
+import { getLimitLiftedAt, getSiteContexts, getWorkerClassification, lockSiteForUse } from "./index";
 import { operationalHarness, uuid, type Person } from "./use-case-harness.test";
 
 // The functions of §4.9 that other modules call, inside a unit, as ledger_app.
@@ -73,5 +73,22 @@ describe("the classification function", () => {
     expect(await read(c.ceo, id)).toBe("contractor");
     expect(await read(c.ceo, c.pm.userId)).toBeNull();
     expect(await read(b.ceo, id)).toBeNull();
+  });
+});
+
+describe("the latest limit lift (D-41)", () => {
+  it("is the company's own account's latest, and null for none and for an id that is no user's", async () => {
+    const [a, b] = [await h.company(), await h.company()];
+    for (const at of ["2026-01-02T03:04:05.006Z", "2026-02-02T03:04:05.006Z"]) {
+      await h.owner(
+        "INSERT INTO operational.limit_lifts (company_id, lift_id, user_id, lifted_by, lifted_at) VALUES ($1, $2, $3, $4, $5)",
+        [a.companyId, uuid(), a.worker.userId, a.ceo.userId, at],
+      );
+    }
+    await inUnit(a.pm, async (uow) => {
+      expect(await getLimitLiftedAt(uow, a.worker.userId)).toEqual(new Date("2026-02-02T03:04:05.006Z"));
+      for (const id of [a.pm.userId, uuid(), "nonsense"]) expect(await getLimitLiftedAt(uow, id)).toBeNull();
+    });
+    await inUnit(b.ceo, async (uow) => expect(await getLimitLiftedAt(uow, a.worker.userId)).toBeNull());
   });
 });
