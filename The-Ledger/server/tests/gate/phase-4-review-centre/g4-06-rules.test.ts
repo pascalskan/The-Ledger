@@ -13,7 +13,7 @@ import { asRole, type Outcome } from '../../support/phase1/db-outcome.ts';
 import { seedScene, type Scene } from '../../support/phase4/app.ts';
 import { SCHEMA, TABLE_NAMES } from '../../support/phase4/schema.ts';
 import {
-  committed, endedShift, expenseHeader, headerOf, insertRow, insertTimesheet, pricingOf, reviewState, timesheetOf, type SeededShift, type Values,
+  committed, endedShift, expenseHeader, headerOf, insertRow, insertTimesheet, insertWithContent, pricingOf, reviewState, timesheetOf, type SeededShift, type Values,
 } from '../../support/phase4/seeds.ts';
 
 let h: Harness;
@@ -75,7 +75,7 @@ beforeAll(async () => {
   const expense = expenseHeader(a);
   rejectedExpense = expense.submission_id as string;
   await committed(h, async (client) => {
-    await insertRow(client, 'submissions', expense);
+    await insertWithContent(client, expense);
     await reject(client, a.companyId, rejectedExpense, a.ceo.userId);
   });
   oneOfEach = await contentRows(a, await endedShift(h, a));
@@ -201,6 +201,7 @@ describe('G4-07 what each role may write', () => {
     ...['status', 'submitted_at', 'created_xact', 'opened_at', 'opened_by', 'decided_at', 'decided_by', 'decided_xact', 'withdrawn_at'].map(
       (c): [string, string, string] => ['submissions', c, c === 'status' ? `'pending_review'` : 'DEFAULT'],
     ),
+    ['submissions', 'author_id', 'DEFAULT'],
     ['rejections', 'created_at', 'DEFAULT'],
     ['timesheet_pricing', 'billable_adjustment_reason', 'NULL'],
   ];
@@ -243,7 +244,7 @@ const changed = (table: string, column: string): string => {
 describe('G4-08 content is written once', () => {
   const content = TABLE_NAMES.flatMap((table) =>
     Object.keys(SCHEMA[table]!.columns)
-      .filter((column) => !SCHEMA[table]!.update.includes(column) && column !== 'decided_xact')
+      .filter((column) => !SCHEMA[table]!.update.includes(column) && !['decided_xact', 'author_id'].includes(column)) // author_id: generated, G4-05
       .map((column): [string, string] => [table, column]),
   );
 
@@ -347,10 +348,23 @@ describe('G4-09 each check of review.submissions', () => {
     ['device_id', 'an empty device', () => ({ device_id: '' }), () => expenseHeader(a)],
     ['device_id', '101 characters', () => ({ device_id: 'd'.repeat(101) }), () => expenseHeader(a)],
     ['device_id', 'a control character', () => ({ device_id: 'gate\u0007device' }), () => expenseHeader(a)],
+    ['arrived_late', 'a late mark on a timesheet', () => ({ arrived_late: true }), timesheetHeader()],
+    ['self_open', 'opened by the person whose work it is', () => ({ submitter_id: a.pm1.userId, work_of: a.worker1.userId, rejected_submission_ref: rejectedExpense, opened_at: at, opened_by: a.worker1.userId }), () => expenseHeader(a)],
+    ['self_decision', 'decided by the person whose work it is', () => ({ submitter_id: a.pm1.userId, work_of: a.worker1.userId, rejected_submission_ref: rejectedExpense, status: 'approved', decided_at: at, decided_by: a.worker1.userId, decided_xact: '7', opened_at: at, opened_by: a.ceo.userId }), () => expenseHeader(a)],
   ];
 
   it.each(CASES)('G4-09: submissions_%s_check refuses %s', async (check, _label, more, base) => {
     broke(await trial(header(more(), base)), '23514', `submissions_${check}_check`);
+  });
+
+  const WORK_OF: Array<[string, () => Values]> = [
+    ['work_of equal to the sender', () => expenseHeader(a, { work_of: a.worker1.userId, rejected_submission_ref: rejectedExpense })],
+    ['work_of on a timesheet', () => headerOf(free[0]!, { submitter_id: a.pm1.userId, work_of: a.worker1.userId, rejected_submission_ref: rejected.id })],
+    ['work_of with no reference', () => expenseHeader(a, { work_of: a.worker2.userId })],
+  ];
+
+  it.each(WORK_OF)('G4-09: submissions_work_of_check refuses %s', async (_label, row) => {
+    broke(await trial(async (client) => { await noTriggers(client, 'submissions'); await insertRow(client, 'submissions', row()); }), '23514', 'submissions_work_of_check');
   });
 
   it('G4-09: the control: each base header is accepted, and a device of 100 characters', async () => {
@@ -405,6 +419,7 @@ describe('G4-09 each key of review.submissions', () => {
     ['submissions_opened_by_fkey', () => ({ opened_at: new Date(), opened_by: randomUUID() })],
     ['submissions_decided_by_fkey', () => ({ status: 'approved', decided_at: new Date(), decided_by: randomUUID(), decided_xact: '7', opened_at: new Date(), opened_by: a.ceo.userId })],
     ['submissions_rejected_ref_fkey', () => ({ rejected_submission_ref: randomUUID() })],
+    ['submissions_work_of_fkey', () => ({ work_of: randomUUID(), rejected_submission_ref: rejectedExpense })],
   ];
 
   it.each(KEYS)('G4-09: %s names a row that is there', async (name, more) => {
@@ -587,6 +602,7 @@ describe('G4-10 no row of one company names a row of another', () => {
     ["B's opener", 'submissions_opened_by_fkey', () => ({ opened_at: new Date(), opened_by: b.ceo.userId })],
     ["B's reviewer", 'submissions_decided_by_fkey', () => ({ status: 'approved', decided_at: new Date(), decided_by: b.ceo.userId, decided_xact: '7', opened_at: new Date(), opened_by: a.ceo.userId })],
     ["B's submission", 'submissions_rejected_ref_fkey', () => ({ rejected_submission_ref: bPending.id })],
+    ["B's author", 'submissions_work_of_fkey', () => ({ work_of: b.worker1.userId, rejected_submission_ref: rejectedExpense })],
   ];
 
   it.each(HEADERS)('G4-10: a row of A naming %s is refused by %s', async (_what, name, more) => {
@@ -603,6 +619,17 @@ describe('G4-10 no row of one company names a row of another', () => {
 
   it.each(SHIFTS)('G4-10: a timesheet naming %s is refused by submissions_shift_id_fkey', async (_what, more) => {
     broke(await trial(header(more(), timesheetHeader())), '23503', 'submissions_shift_id_fkey');
+  });
+
+  it('G4-10: the shift key is held against the author: a report entered for another on w1\'s shift is refused', async () => {
+    const report = (author: string) => async (client: pg.PoolClient) => {
+      await noTriggers(client, 'submissions');
+      await insertRow(client, 'submissions', headerOf(free[0]!, {
+        submission_type: 'report', submitter_id: a.pm1.userId, work_of: author, rejected_submission_ref: rejected.id,
+      }));
+    };
+    expect(await trial(report(a.worker1.userId))).toEqual({ ok: true });
+    broke(await trial(report(a.worker2.userId)), '23503', 'submissions_shift_id_fkey');
   });
 
   it("G4-10: a price set by B's person, a worker or recorder of B and B's submissions are refused by their keys", async () => {
@@ -763,7 +790,7 @@ describe('G4-80 decided content cannot grow or change back', () => {
     expect(lateHours).toEqual({ ok: true });
   });
 
-  it('G4-80: a timesheet header without its hours and price is refused at commit; a report or expense header needs none', async () => {
+  it('G4-80: a timesheet header without its hours and price is refused at commit', async () => {
     byTrigger(await atEnd((c) => insertRow(c, 'submissions', headerOf(free[0]!))), 'header alone');
     byTrigger(
       await atEnd(async (c) => {
@@ -774,8 +801,6 @@ describe('G4-80 decided content cannot grow or change back', () => {
       'no price',
     );
     expect(await atEnd((c) => insertTimesheet(c, a, free[0]!))).toEqual({ ok: true });
-    expect(await atEnd((c) => insertRow(c, 'submissions', headerOf(free[0]!, { submission_type: 'report' })))).toEqual({ ok: true });
-    expect(await atEnd((c) => insertRow(c, 'submissions', expenseHeader(a)))).toEqual({ ok: true });
   });
 
   /** A correction of the rejected timesheet, whole; `more` makes one thing differ. */
@@ -787,16 +812,16 @@ describe('G4-80 decided content cannot grow or change back', () => {
     expect(await atEnd(correction(() => ({})))).toEqual({ ok: true });
     for (const jobId of [a.j1, a.j2]) {
       const expense = expenseHeader(a, { rejected_submission_ref: rejectedExpense, job_id: jobId });
-      expect(await atEnd((c) => insertRow(c, 'submissions', expense)), jobId).toEqual({ ok: true });
+      expect(await atEnd((c) => insertWithContent(c, expense)), jobId).toEqual({ ok: true });
     }
   });
 
   const WRONG: Array<[string, () => (c: pg.PoolClient) => Promise<unknown>]> = [
     ['a pending row', () => correction(() => ({ rejected_submission_ref: pending.id }), () => pending.shift)],
     ['an approved row', () => correction(() => ({ rejected_submission_ref: approved.id }), () => approved.shift)],
-    ['a row of another type', () => (c) => insertRow(c, 'submissions', headerOf(rejected.shift, { submission_type: 'report', rejected_submission_ref: rejected.id }))],
+    ['a row of another type', () => (c) => insertWithContent(c, headerOf(rejected.shift, { submission_type: 'report', rejected_submission_ref: rejected.id }))],
     ['a row of another shift', () => correction(() => ({}), () => free[0]!)],
-    ['a row of another sender', () => (c) => insertRow(c, 'submissions', expenseHeader(a, { rejected_submission_ref: rejectedExpense, submitter_id: a.worker2.userId }))],
+    ['a row of another sender', () => (c) => insertWithContent(c, expenseHeader(a, { rejected_submission_ref: rejectedExpense, submitter_id: a.worker2.userId }))],
   ];
 
   it.each(WRONG)('G4-80: a row that corrects %s is refused', async (_what, work) => {
