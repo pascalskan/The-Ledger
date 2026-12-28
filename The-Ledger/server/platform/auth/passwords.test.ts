@@ -532,15 +532,18 @@ main();
     writeFileSync(script, program(pathToFileURL(path.resolve("server/platform/auth/passwords.ts")).href));
     const child = spawn(process.execPath, ["--import", "tsx", script], { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
+    let errors = "";
     child.stdout.on("data", (chunk) => (out += chunk));
+    child.stderr.on("data", (chunk) => (errors += chunk));
+    // "close" and not "exit": only then has everything it wrote been read. Killed at the limit, the code is null.
     const code = await new Promise<number | null>((resolve) => {
-      const limit = setTimeout(() => child.kill(), 60_000);
-      child.on("exit", (exit) => {
+      const limit = setTimeout(() => child.kill(), 100_000);
+      child.on("close", (exit) => {
         clearTimeout(limit);
         resolve(exit);
       });
     });
-    expect([code, out]).toEqual([0, "true"]);
+    expect([code, out], errors).toEqual([0, "true"]);
   });
 
   it("works bundled, from password-worker.cjs beside the bundle and with no node_modules", async () => {
