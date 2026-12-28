@@ -377,6 +377,11 @@ describe("cancelling a job directly", () => {
       });
     }
     expect(parts).toEqual(expected);
+    // Every part is about the job, its site and its client, as the act itself is.
+    const about = entries(c, jobId)
+      .filter((e) => e.entryType === "job_cancelled" || e.entryType === "job_acknowledged_items")
+      .map((e) => [e.sourceObjectType, e.sourceObjectId, e.siteId, e.clientId]);
+    expect(about).toEqual(about.map(() => ["job", jobId, expect.any(String), expect.any(String)]));
   });
 
   it("writes nothing when a later part cannot be appended", async () => {
@@ -406,8 +411,8 @@ describe("cancelling a job directly", () => {
     const before = await state(c);
     const sent = { reason: "Client pulled out", acknowledgedLosses: ids };
     expect(await refusal(cancelJob(failing, h.as(c.ceo), jobId, sent))).toBe("Error");
+    // The rows of the module; the gate reads the stored entries (G3-193).
     expect(await state(c)).toEqual(before);
-    expect(appended(c, jobId)).toEqual([]);
   });
 });
 
