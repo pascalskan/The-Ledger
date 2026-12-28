@@ -1109,7 +1109,7 @@ Phase 3's order, extended: acting user `NKU` → … → job → (worker profile
 | Cancel active job / intake | Job lock; the port counts after it |
 | Upload confirmed / decision | Submission lock: bytes arriving after the decision are refused |
 
-**Statements** (estimates, not measured): a shift end adds 7; an approval takes 15 to 17, a timesheet's 2 more (the worker lock, the overlaps); a report intake about 27 to 31, an expense about 22, an issue about 20, the limit counts and the answer included (counted in M2b's code); the queue's first page about 5 more for notices and warnings.
+**Statements** (estimates, not measured): a shift end adds 7; an approval takes (measured over HTTP with a fake effects port, the 4 of the signed request and `BEGIN`/`COMMIT` included) 40 for a timesheet, 45 for a report, 31 for an expense, whatever the history's length; a report intake about 27 to 31, an expense about 22, an issue about 20, the limit counts and the answer included (counted in M2b's code); the queue's first page about 5 more for notices and warnings.
 
 ### 4.13 Files (D-11)
 
