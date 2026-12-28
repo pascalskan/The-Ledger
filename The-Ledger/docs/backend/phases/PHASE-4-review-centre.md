@@ -1934,7 +1934,7 @@ Phase 3's A3 (only open jobs open a site, D-42) needs nothing from this module a
 | | G2 | Part 4.2 | |
 | **4.3** | M3a `review: queue, open, reject, withdraw` | `access-policy.ts`; one application function that reads the only-CEO facts for the queue, the detail, open and reject (a rejection says `onlyCeo: true`); the `reviewToken` builder; the effects port token, in `optionalPorts`; UC4-06, 07, 09, Q4-01 to 03 with the PM's late rows, Q4-07 (management route); flags `reviewer_involved`, `arrived_late`, `entered_for`; account filters, `limitNotices`, warnings; `submittersInReview`, `describeUsage`, `suggestStockLocations`, usage flags; the index of a chain (§3.12) | Its migration comes after A5's 0044 |
 | | M3b `review: corrections` | UC4-02 with the ceiling; references in UC4-03, 04; the limits on UC4-02 | |
-| | M3b2 `review: re-entry` | §4.16; `canReenter`; the only-CEO exception tested on open and reject | |
+| | M3b2 `review: re-entry` | §4.16; `canReenter`; the only-CEO exception tested on open and reject; a returned author downloads the files carried from their own item (Q4-07) | |
 | | M3c `review: approval and the effects port` | As before, with the only-CEO exception (M3a's function reads its facts; tested here on approval), `approverEnteredHours`, `arrivedLate`, the author as `workerId`; `ApprovalRefused`, `applied`, `lockWorkerTime`, overlaps | The port is not required in production |
 | | M3d `review: late hours and public functions` | §4.7's late path, `uses` on `shiftEnded`; public exports, `findPriceVisible` | |
 | | M3e `review: corrections on top` | T4-13 and its migration, UC4-17, `status=decided`, `correctionCount` | Merged with its `schema.ts` entries (§11.2) |
