@@ -543,7 +543,7 @@ No other change exists; in particular `pending_closure → cancelled` is refused
 | PM close | CEO, PM of the job; never their own shift (§4.5) | Shift in progress; end time and reason | `shift_pm_closed` | `ShiftEnded` |
 | Hand-entered record (OQ3-16) | CEO, PM of the job; never for themselves | As a completed record; reason | `shift_recorded_manually` | `ShiftEnded` |
 
-**Every path that ends a shift** writes `shift_ended_timesheet_created`. Before Phase 4 no timesheet exists: the entry's destination type and id are both `null` and its metadata says `timesheet: not_created_before_phase_4`. From Phase 4 the destination is the timesheet (OQ3-07).
+**Every path that ends a shift** writes `shift_ended_timesheet_created`. Before Phase 4 no timesheet exists: the entry's destination type and id are both `null` and its metadata says `timesheet: not_created_before_phase_4`. From Phase 4, since December 28, 2026, the destination is the timesheet (OQ3-07).
 
 | Path | Audit entries | Event |
 |---|---|---|
@@ -761,8 +761,9 @@ Events are the roadmap's list and nothing else; their payloads are ids, statuses
 - **A blocked closure returns a result and commits.** It does not throw: that would roll back `job_closure_blocked`.
 - **A departure from Phase 0 §4.9**, whose example for this very case is a direct downward call to `transitionJobStatus`. The port adds the platform's people-and-CEO check and keeps the function off `index.ts` (accepted by the PM; wording recorded under D-06 in BACKEND_OPEN_DECISIONS). `registry/types.ts` describes a provided port as "defined elsewhere"; the start-up checks do not require that, but it is a use the platform has not had (OQ3-09).
 - **No other way to `closed`.** `index.ts` exports no function that sets it, there is no route, and no general `transitionJobStatus`. `exposeClosurePort` is off by default (G3-95). Phase 4's registry test pins that only `review_centre` requires `operational.jobClosure`. This narrows the public surface SERVICE_ARCHITECTURE lists (OQ3-09).
+- **Since December 28, 2026** (Phase 4 job M1c) Operational requires `operational.pendingSubmissions` and `operational.shiftEnded`, which the Review Centre provides; the placeholders are gone, every shift end returns a timesheet's id, and an acceptance of held hours still answers `503`. The closure port follows in Phase 4 part 4.4. The rest of this point is how it was before.
 - **Before Phase 4 exists** none of the three is registered. The platform has `optionalPorts` and `ports.find`, but no module yet requires the closure port or provides the other two, so this phase does not use them. The use cases take the last two as arguments; Phase 3 passes "nothing pending", "no losses" (an empty list) and "no timesheet", which are true while no submission exists; the `shiftEnded` placeholder **refuses** a call with `lateAcceptance` (`503 APPROVAL_UNAVAILABLE`, nothing written), so held hours wait and nothing reads `accepted` without pay following. Phase 4 replaces them with the ports, adds the registrations, and its gate proves no placeholder remains. Shifts ended before then have no timesheet and never get one: **part 3.3 must not be used for real work before Phase 4** (OQ3-30).
-- **The module is built by a factory**, `createOperationalModule({ pendingSubmissions?, shiftEnded?, exposeClosurePort? })`, exported from `index.ts` beside `operationalModule`, which is the factory with no argument: placeholders, `identity.archivedWork` provided (from part 3.2), and the closure port not provided. Tests pass fakes (a failing one included) and bind the closure port to a test-owned requirer (as Identity's factory does, Phase 2 §9.1).
+- **The module is built by a factory**, `createOperationalModule({ pendingSubmissions?, shiftEnded?, exposeClosurePort? })`, exported from `index.ts` beside `operationalModule`, which is the factory with no argument: the two ports of the Review Centre required, `identity.archivedWork` provided (from part 3.2), and the closure port not provided. Tests pass fakes (a failing one included) and bind the closure port to a test-owned requirer (as Identity's factory does, Phase 2 §9.1).
 - **A port's refusal** is the platform's `AppError` (exported by `server/platform`: status, code, message, `details`), thrown by the implementation. Operational catches and maps nothing: its router passes the error to the platform's error handler, and a mapper of the module's own passes an `AppError` through unchanged.
 - **No amount in a refusal.** `message` and `details` of an `AppError` of this port, and the message of any other error it throws, hold no rate or value: the first reach the worker or PM who ended the shift, the second the log. Phase 4 has a gate row for it.
 - **An acceptance has a timesheet.** A `null` answer to a call with `lateAcceptance` is an error and rolls the unit back.
@@ -1263,7 +1264,7 @@ Platform envelope. `details` carries only what is listed. `401`, a suspended ten
 | `ALREADY_DECIDED` | 409 | Another decision on a decided held record |
 | `OVERLAP_NOT_CONFIRMED` | 409 | From the port, on accept (§4.9). `details`: `{ records }` |
 | `OWN_SUBMISSION` | 403 | From the port, on accept |
-| `APPROVAL_UNAVAILABLE` | 503 | From the port, on accept, until Phase 5 exists; from the production placeholder before Phase 4 |
+| `APPROVAL_UNAVAILABLE` | 503 | From the port, on accept, until Phase 5 exists; from the Review Centre until then |
 | `REQUEST_LIMIT` | 429 | A new request over a limit of §4.13. `Retry-After`; `details`: `{ retryAfterSeconds }` |
 | `SHIFT_LIMIT` | 429 | A new shift record, the worker's own or a hand entry, over a limit of §4.6. `Retry-After`; `details`: `{ retryAfterSeconds }` |
 
@@ -1484,7 +1485,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 | G3-56 | Completed record for the open shift | Ends it once; port called once |
 | G3-57 | First start, completed record and hand entry on a `scheduled` job; on `draft` | `active`, `job_activated`, `JobActivated` once; `INVALID_TRANSITION` |
 | G3-58 | Start on `pending_closure` with a start after, and before, `completed_at` | `INVALID_TRANSITION`; accepted |
-| G3-59 | For each path of §4.2's table | Exactly those entries and events; before Phase 4 both destination fields `null` |
+| G3-59 | For each path of §4.2's table | Exactly those entries and events. Its row for "no timesheet yet" went with Phase 4 (G4-11, G4-120) |
 | G3-60 | A worker route sends `pmClosed`, `rate`, `workerId`, `recordedBy` | `400` |
 
 ### 9.9 Creating twice

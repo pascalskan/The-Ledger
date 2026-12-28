@@ -12,12 +12,12 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 | 0 Infrastructure | Built, gated on the laptop and on Replit | `docs/handoffs/backend-phase-0-handoff-2026-12-12.md` |
 | 1 Tenant (companies) | Built, gated on the laptop and on Replit | `docs/handoffs/backend-phase-1-handoff-2026-12-25.md` |
 | 2 Identity (sign-in) | Built, gated on the laptop and on Replit. Nobody can sign in until an e-mail service is chosen | `docs/handoffs/backend-phase-2-handoff-2026-12-27.md` |
-| 3 Operational (clients, sites, jobs, shifts) | Built, gated on the laptop and on Replit. Shifts are not for real use before Phase 4: hours ended now get no timesheet | `docs/handoffs/backend-phase-3-handoff-2026-12-28.md` |
-| 4 Review Centre | **In progress**, on the owner's word of December 28, 2026: only the parts no answer can change (file storage, the calls between modules, a timesheet from a finished shift). Everything else waits for the ten answers | `docs/backend/phases/PHASE-4-review-centre.md` §11, §12 |
+| 3 Operational (clients, sites, jobs, shifts) | Built, gated on the laptop and on Replit. Shifts are not for real use before Phase 4 is finished | `docs/handoffs/backend-phase-3-handoff-2026-12-28.md` |
+| 4 Review Centre | **Stopped for the owner's ten answers.** Built and gated: file storage, calls between modules, a pending timesheet from every finished shift. Nothing can be opened or approved yet | `docs/handoffs/backend-phase-4-part-1-handoff-2026-12-28.md`; questions: `docs/backend/phases/PHASE-4-review-centre.md` §12 |
 | 4a, 5 | Draft specifications. One review round on their changes for D-18 to D-21 is still owed before each is approved. Owner questions open in each §12. Nothing built | `docs/backend/phases/` |
 | 6 to 9, Track F | Not started | `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md` |
 
-- Tests at the end of Phase 3: unit 1802, database 1821, gate 3917. Playwright, from Phase 2 (nothing in the frontend changed since): 979 in frontend-only mode (over several runs, see the handoff).
+- Tests now: unit 1966, database 1933, gate 4180 (Replit, December 28, 2026; one timing row, G0-15, failed once on the laptop, see the merge log). Playwright, from Phase 2 (nothing in the frontend changed since): 979 in frontend-only mode (over several runs, see the handoff).
 - Job-by-job record: `docs/backend/BACKEND_MERGE_LOG.md`; closed phases in `docs/backend/merge-log/`.
 
 ## Frontend — on `main`

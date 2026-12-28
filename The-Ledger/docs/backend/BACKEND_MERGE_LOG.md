@@ -20,11 +20,11 @@ Only the PM edits this file.
 
 | Job | Phase | Agent | Branch | Status | Merge SHA |
 |---|---|---|---|---|---|
-| phase-4-platform (P1) | 4 Review Centre | backend-platform-engineer | agent/backend-platform-engineer/phase-4-platform | In review | |
-| phase-4-ports (P2) | 4 Review Centre | backend-platform-engineer | agent/backend-platform-engineer/phase-4-ports | Open | |
+| phase-4-platform (P1) | 4 Review Centre | backend-platform-engineer | agent/backend-platform-engineer/phase-4-platform | Merged — reviews complete | 37e7d5c |
+| phase-4-ports (P2) | 4 Review Centre | backend-platform-engineer | agent/backend-platform-engineer/phase-4-ports | Merged — reviews complete | 37e7d5c, 05c325a |
 | phase-4-gate-t0 (T0) | 4 Review Centre | backend-test-engineer | agent/backend-test-engineer/phase-4-gate-prep | Merged | 0ee1059 |
-| phase-4-review-41 (M1a, M1b, M1c) | 4 Review Centre | backend-module-engineer | agent/backend-module-engineer/phase-4-review-41 | M1a and M1b in review; M1c open | |
-| phase-4-gate-41 (G0, G1) | 4 Review Centre | backend-test-engineer | agent/backend-test-engineer/phase-4-gate-41 | Open | |
+| phase-4-review-41 (M1a, M1b, M1c) | 4 Review Centre | backend-module-engineer | agent/backend-module-engineer/phase-4-review-41 | Merged — reviews complete | 6347e45 |
+| phase-4-gate-41 (G0, G1) | 4 Review Centre | backend-test-engineer | agent/backend-test-engineer/phase-4-gate-41 | Merged — reviewed | 6347e45 |
 | phase-4-spec-v0.13 | 4 Review Centre | backend-architect | agent/backend-architect/phase-4-spec | Merged as a draft; ten questions for the owner in its §12 | a105470, 1d6ac54, 3d8fe20 |
 | phase-2-platform (P) | 2 Identity | backend-platform-engineer (new instance) | agent/backend-platform-engineer/phase-2-platform | Merged — reviews complete | 8daabae |
 | phase-2-spec-v0.8 | 2 Identity | backend-architect | agent/backend-architect/phase-2-amendments | Merged — v0.8.5, under the owner's approval of Dec 26, 2026 | 60570ba |
@@ -116,6 +116,29 @@ Follow-ups: <anything deferred, with owner>
 ---
 
 ## ENTRIES
+
+### phase-4, parts 4.0 and 4.1 (P1, P2, T0, M1a, M1b, M1c, G0, G1) — platform, module and test engineers — Merged, December 28, 2026
+
+On the owner's word of December 28, 2026: build what needs no answer, then stop. **M2 and everything after it wait for the ten answers of `phases/PHASE-4-review-centre.md` §12.** Specification: v0.13.2, a draft. The PM read every commit.
+
+| Job | What | Reviews (independent Sonnet reviewers) | Points answered in |
+|---|---|---|---|
+| P1 | File storage: signed links, a local folder in development, refused in production until Phase 9 | 3: security, wiring, fixes. No blocker | 2431d29, b65718a, ff4064a, 5a30e28 |
+| P2 | A port's implementation may use other ports (§4.17) | 3: security, plan, last read. No blocker or major | cfcaf76, 5a30e28, 35d1991 |
+| T0 | Phase 3's gate builds every app with both port fakes | Its run: Phase 3's gate passed, and with a simulated M1c only G3-59 failed | 014e5e8 |
+| M1a | Domain rules without storage; unanswered rules refuse to answer | 3 | 8cbe566, 5b03ef4, 4241801 |
+| M1b | Schema `review`, migrations 0031 to 0034 | 3. 2 majors, both gaps of the plan: a price could be lowered without an approval, an unopened row approved | 4241801 (plan v0.13.2) |
+| M1c | Every shift end writes a pending timesheet with its price, in its own transaction | 3: money, security, efficiency and tests. No fault in the product; 2 majors about tests | ea8691b |
+| G0, G1 | Rows G4-01 to 17, 80, 119, 120 | 1 on strength: 2 blockers and 4 majors in the rows | ef1f316, a6d7c6c, b4cb829 |
+
+Mutations: every one named in §9.7 for these rows gives a failing row. One green by nature: a logged event-write error holds only ids.
+PM rulings: whoever calls a port lets its ordinary errors through (§4.17); a correction is compared by type, person and shift, not by job (§4.5); flags are compared to the millisecond; a failed shift end is `500`.
+Changed for Phase 3: `operationalModule` requires `operational.pendingSubmissions` and `operational.shiftEnded`; the placeholders, the marker `not_created_before_phase_4` and row G3-59 are gone. Accepting late hours still answers `503`.
+Public surface: `createReviewCentreModule`; `fileStorage`, `incomingFileKey`, `storedFileKey`, `MAX_FILE_BYTES` from the platform; `bind(token, create, { uses })`. No route yet.
+For the next jobs: validate a file's key, type and size before calling `FileStorage`; named-column `INSERT`s only; M3d takes `approvalEffects` with `find`; G3-10 will need the module's routes from M2 on.
+Whole run on the merged branch: 6347e45, December 28, 2026.
+- **Replit** (The-Ledger-main, `ledger_test`): check, build and bundle scan pass; unit 1,966; db 1,933; gate 4,180 passed, 0 failed, 2 expected fail, 13 skipped, 2 todo. Test roles' passwords cleared, temporary checkout removed, `heliumdb` still empty.
+- **Laptop**: check pass, unit 1,966, db 1,933, gate 4,179 passed and **1 failed**: G0-15 (retry times of the outbox, Phase 0). Phase 4 did not change that code; the row passed in the test engineer's whole run on a4ac0d4, on Replit, and in 8 repeats of its file. The message of the failed run was not kept, so the cause is **not known**; a pause or clock step of the local database is a guess. `.pm-verify.sh` now keeps its logs when something fails. If it comes back, investigate.
 
 ### phases 3, 4, 4a and 5, D-22 and D-23 — backend-architect — Merged as drafts, December 26, 2026
 
