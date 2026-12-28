@@ -152,8 +152,23 @@ describe('e-mailed codes', () => {
     const user = await worker();
     const challenge = await seedChallenge(h, user);
     const answers = await Promise.all(Array.from({ length: 20 }, () => submit(challenge.token, '999999')));
-    const tally = answers.map((r) => `${r.status} ${r.body.error?.code}`).sort();
-    expect(tally).toEqual([...Array(5).fill('403 CODE_INCORRECT'), ...Array(15).fill('429 TOO_MANY_ATTEMPTS')]);
+    // Twenty at once may find no free connection, which is `503 SERVICE_BUSY` (Phase 0 change-log row 34): the request
+    // got no further, though an earlier unit of it may have counted. That one answer is let through, known by the error
+    // named in its own log line. Any other 503, a lock wait's too, is red. What the row proves holds either way: no more
+    // than five guesses are judged or counted, and the fifth is the last.
+    const busy = new Set(h.logs.atLevel('ERROR').filter((l) => JSON.stringify(l).includes('PoolBusyError')).map((l) => (l as { requestId?: string }).requestId));
+    const judged = answers
+      .filter((r) => !(r.status === 503 && busy.has(r.headers['x-request-id'])))
+      .map((r) => `${r.status} ${r.body.error?.code}`);
+    const wrong = judged.filter((t) => t === '403 CODE_INCORRECT').length;
+    expect(judged.filter((t) => t !== '403 CODE_INCORRECT' && t !== '429 TOO_MANY_ATTEMPTS')).toEqual([]);
+    const { failures } = await emailRecords(h, user.userId);
+    expect(wrong).toBeLessThanOrEqual(Number(failures));
+    expect(failures).toBeLessThanOrEqual(5);
+    // With nothing busy it is exactly five and fifteen.
+    if (judged.length === 20) expect([wrong, failures]).toEqual([5, 5]);
+    for (let i = Number(failures); i < 5; i += 1) expectError(await submit(challenge.token, '999999'), 'CODE_INCORRECT');
+    locked(await submit(challenge.token, '999999'));
     expect((await emailRecords(h, user.userId)).failures).toBe(5);
   });
 
