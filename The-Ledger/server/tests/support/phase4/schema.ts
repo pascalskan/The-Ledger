@@ -1,6 +1,6 @@
 /**
- * Schema `review` as the specification pins it: PHASE-4-review-centre.md 3.2 to 3.4, 3.7, 3.10 to 3.12, 3.11a.
- * Part 4.1 only. A later part EXTENDS these lists (G4-05 to 10): one entry per table, and nothing else to change.
+ * Schema `review` as the specification pins it: PHASE-4-review-centre.md 3.2 to 3.12, 3.11a.
+ * Part 4.1 and job M2a. A later part EXTENDS these lists (G4-05 to 10): one entry per table, and nothing else to change.
  */
 
 export interface Column {
@@ -45,7 +45,7 @@ const header = ['company_id, submission_id', 'review.submissions', 'company_id, 
 const guards = (table: string) => [`${table}_no_delete`, `${table}_no_truncate`];
 const PENDING = [/status/, /pending_review/];
 
-export const SCHEMA: Readonly<Record<string, Table>> = {
+const PART_41: Readonly<Record<string, Table>> = {
   submissions: {
     columns: {
       company_id: uuid, submission_id: uuid, submission_type: text, job_id: uuid, submitter_id: uuid, shift_id: opt(uuid),
@@ -143,11 +143,161 @@ export const SCHEMA: Readonly<Record<string, Table>> = {
   },
 };
 
+// ---------------------------------------------------------------------------
+// Job M2a: T4-4 to T4-8 and T4-10 to T4-12 (3.5, 3.6, 3.8 to 3.12)
+// ---------------------------------------------------------------------------
+
+const integer = { type: 'integer' } as const;
+const no = { ...flag, fallback: 'false' } as const;
+const now = { ...time, fallback: 'clock_timestamp()' } as const;
+const companyKey = (table: string) => ({ [`${table}_company_id_fkey`]: company.company_id });
+const insertOf = (columns: Readonly<Record<string, Column>>, ...withheld: string[]) => Object.keys(columns).filter((c) => !withheld.includes(c));
+const checksOf = (table: string, list: string) => words(list).map((n) => `${table}_${n}_check`);
+
+/** A child of a report: written once, with its submission, and keyed by a number within it. */
+function reportChild(table: string, columns: Record<string, Column>, number: string | null, checks: string): Table {
+  const all = { company_id: uuid, submission_id: uuid, ...columns };
+  return {
+    columns: all,
+    insert: insertOf(all),
+    update: [],
+    uniques: { [`${table}_pkey`]: ['company_id, submission_id', ...(number === null ? [] : [number])].join(', ') },
+    foreign: { ...companyKey(table), [`${table}_submission_id_fkey`]: header },
+    checks: checksOf(table, checks),
+    indexes: [],
+    triggers: [...guards(table), `${table}_no_update`, `${table}_insert_rule`],
+  };
+}
+
+const expense = {
+  company_id: uuid, submission_id: uuid, amount: { type: 'numeric(12,2)' }, currency: { ...text, fallback: "'GBP'::text" }, category: text,
+  date_incurred: { type: 'date' }, description: text, billable_to_client: no, source_issue_id: opt(uuid), assignment_removed_at: opt(time),
+  receipt_override_reason: opt(text),
+};
+const issue = {
+  company_id: uuid, issue_id: uuid, job_id: uuid, site_id: uuid, reported_by: uuid, issue_type: text, severity: text, title: text,
+  description: text, cost_request: no, captured_at: opt(time), offline_queued: no, device_id: opt(text), assignment_removed_at: opt(time),
+  created_at: now, created_xact: { type: 'xid8', fallback: 'pg_current_xact_id()' }, status: { ...text, fallback: "'open'::text" },
+  acknowledged_at: opt(time), acknowledged_by: opt(uuid), in_progress_at: opt(time), in_progress_by: opt(uuid), resolved_at: opt(time),
+  resolved_by: opt(uuid), resolution_note: opt(text), closed_at: opt(time), closed_by: opt(uuid), close_reason: opt(text),
+};
+const issueStamps = words(
+  'status acknowledged_at acknowledged_by in_progress_at in_progress_by resolved_at resolved_by resolution_note closed_at closed_by close_reason',
+);
+const file = {
+  company_id: uuid, file_id: uuid, submission_id: opt(uuid), issue_id: opt(uuid), purpose: text, observation_no: opt(integer), position: integer,
+  content_type: text, byte_size: integer, storage_key: opt(text), copied_from_file_id: opt(uuid), uploaded_by: uuid, created_at: now,
+  uploaded_at: opt(time), erased_at: opt(time),
+};
+const notice = {
+  company_id: uuid, notice_id: uuid, account_id: uuid, job_id: uuid, notice_date: { type: 'date' }, limit_code: text, first_hit_at: now,
+};
+const jobKey = ['company_id, job_id', 'operational.jobs', 'company_id, job_id'] as const;
+const issueKey = ['company_id, issue_id', 'review.issue_logs', 'company_id, issue_id'] as const;
+
+const CONTENT: Readonly<Record<string, Table>> = {
+  report_submissions: reportChild('report_submissions', { work_summary: text }, null, 'summary'),
+  report_stock_lines: reportChild(
+    'report_stock_lines',
+    { line_no: integer, stock_item_id: uuid, quantity: { type: 'numeric(12,3)' }, unit: text, notes: opt(text) },
+    'line_no',
+    'line_no quantity unit notes',
+  ),
+  report_equipment_lines: reportChild(
+    'report_equipment_lines',
+    { line_no: integer, asset_id: uuid, duration_minutes: integer, notes: opt(text) },
+    'line_no',
+    'line_no duration notes',
+  ),
+  report_qa_observations: reportChild(
+    'report_qa_observations',
+    { observation_no: integer, observation_type: text, description: text },
+    'observation_no',
+    'line_no type description',
+  ),
+  expense_submissions: {
+    columns: expense,
+    insert: insertOf(expense, 'receipt_override_reason'),
+    update: ['receipt_override_reason'],
+    uniques: { expense_submissions_pkey: 'company_id, submission_id' },
+    foreign: {
+      ...companyKey('expense_submissions'),
+      expense_submissions_submission_id_fkey: header,
+      expense_submissions_source_issue_id_fkey: ['company_id, source_issue_id', 'review.issue_logs', 'company_id, issue_id'],
+    },
+    checks: checksOf('expense_submissions', 'amount currency category description reason'),
+    indexes: [{ columns: 'company_id, source_issue_id, submission_id' }],
+    triggers: [...guards('expense_submissions'), 'expense_submissions_enforce_rules', 'expense_submissions_insert_rule', 'expense_submissions_approval_pair'],
+  },
+  issue_logs: {
+    columns: issue,
+    insert: insertOf(issue, 'created_at', 'created_xact', ...issueStamps),
+    update: issueStamps,
+    uniques: { issue_logs_pkey: 'company_id, issue_id' },
+    foreign: {
+      ...companyKey('issue_logs'),
+      issue_logs_job_id_fkey: jobKey,
+      issue_logs_site_id_fkey: ['company_id, site_id', 'operational.sites', 'company_id, site_id'],
+      ...Object.fromEntries(words('reported_by acknowledged_by in_progress_by resolved_by closed_by').map((c) => [`issue_logs_${c}_fkey`, user(c)])),
+    },
+    checks: checksOf('issue_logs', 'type severity title description status stamps resolution_note close_reason device_id'),
+    indexes: [
+      { columns: 'company_id, created_at, issue_id' },
+      { columns: 'company_id, job_id, created_at, issue_id' },
+      { columns: 'company_id, reported_by, created_at, issue_id' },
+    ],
+    triggers: [...guards('issue_logs'), 'issue_logs_enforce_rules'],
+  },
+  files: {
+    columns: file,
+    insert: insertOf(file, 'created_at', 'erased_at'),
+    update: ['storage_key', 'uploaded_at'],
+    uniques: { files_pkey: 'company_id, file_id' },
+    foreign: {
+      ...companyKey('files'),
+      files_submission_id_fkey: header,
+      files_issue_id_fkey: issueKey,
+      files_observation_fkey: [
+        'company_id, submission_id, observation_no', 'review.report_qa_observations', 'company_id, submission_id, observation_no',
+      ],
+      files_uploaded_by_fkey: user('uploaded_by'),
+    },
+    checks: checksOf('files', 'owner purpose content_type size observation uploaded storage_key position'),
+    indexes: [
+      { columns: 'company_id, submission_id, position, file_id' },
+      { columns: 'company_id, issue_id, position, file_id' },
+      { columns: 'company_id, uploaded_by, created_at' },
+    ],
+    triggers: [...guards('files'), 'files_enforce_rules', 'files_insert_rule'],
+  },
+  submission_limit_notices: {
+    columns: notice,
+    insert: insertOf(notice, 'first_hit_at'),
+    update: [],
+    uniques: {
+      submission_limit_notices_pkey: 'company_id, notice_id',
+      submission_limit_notices_key: 'company_id, account_id, job_id, notice_date, limit_code',
+    },
+    foreign: {
+      ...companyKey('submission_limit_notices'),
+      submission_limit_notices_job_id_fkey: jobKey,
+      submission_limit_notices_account_id_fkey: user('account_id'),
+    },
+    checks: ['submission_limit_notices_code_check'],
+    indexes: [{ columns: 'company_id, first_hit_at, notice_id' }],
+    triggers: [...guards('submission_limit_notices'), 'submission_limit_notices_no_update'],
+  },
+};
+
 /** Left open by OQ4-33: neither its presence nor its absence is a finding. */
 export const UNASSERTED_COLUMNS: readonly string[] = ['work_of'];
 
+export const SCHEMA: Readonly<Record<string, Table>> = { ...PART_41, ...CONTENT };
+
 export const TABLE_NAMES: readonly string[] = Object.keys(SCHEMA);
 
-/** The only table that may hold money about a timesheet (3.4). A later part adds its expense tables here. */
-export const MONEY_TABLES: readonly string[] = ['timesheet_pricing'];
+/** The only tables that may hold money: a timesheet's price (3.4) and an expense's amount (3.6). */
+export const MONEY_TABLES: readonly string[] = ['timesheet_pricing', 'expense_submissions'];
+/** Columns that the money pattern or a numeric type catches and that are not money (3.5, 3.8). */
+export const NOT_MONEY: readonly string[] = ['report_stock_lines.quantity', 'issue_logs.cost_request'];
 export const MONEY_COLUMN = /(^|_)(rate|amount|price|cost|revenue|margin|pay|wage|salary|value|total|gross|budget|estimate|fee)(_|$)/;
