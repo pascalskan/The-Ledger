@@ -1100,10 +1100,11 @@ The built platform refuses `deps.ports.get` while implementations are created (P
 | Rule | |
 |---|---|
 | Order | Implementations are created targets first, as `uses` gives it. Start-up refuses a cycle, a port using itself included, and names the ports |
-| In `create(deps)` | `deps.ports.get` and `find` return, for a token in this binding's `uses`, the target's wrapped implementation itself (human check, roles, adoption, and for `userAuthority` its guard). Any other token is refused as today, and every token once `create` has returned. Each binding gets its own `deps.ports` |
+| In `create(deps)` | `deps.ports.get` and `find` return, for a token in this binding's `uses`, the target's wrapped implementation itself (human check, roles, adoption, and for `userAuthority` its guard). Any other token is refused as today, and every token once `create` has returned. As everywhere, `get` wants the token in `requiresPorts`; one that is only in `optionalPorts` comes from `find`. Each binding gets its own `deps.ports` |
 | Declared twice | A token in `uses` must also be in the module's `requiresPorts` or `optionalPorts`, else start-up refuses. `find` gives `undefined` where nothing provides it |
 | Human-only ports | A binding whose own token is not `humanOnly` may not use a `humanOnly` one: refused at start-up in **both** processes. In the worker a `humanOnly` binding may, and nothing there can call it; subscribers are refused as today |
 | Script runtime | Unchanged: it creates no implementation |
+| Ordinary errors | A port's caller lets them through. Only a human or role refusal, a failed SQL statement and a failed audit or event write undo the unit even when caught; any other error, caught and dropped, would commit what the port wrote before it. M3d's tests make `approvalEffects` throw after a write and find nothing stored (G4-111) |
 
 **What changes in the platform** (all of it, checked against `build-registries.ts`):
 
