@@ -172,8 +172,8 @@ describe('G3-184 what closing records', () => {
     for (const [label, items] of cases) {
       await unchanged(h, [w.companyId], async () => {
         const res = await close(items);
-        // The port's error is the module's own; the test route maps none of it.
-        expect([label, res.status, (review.refusal as Error | undefined)?.name]).toEqual([label, 500, 'InvalidValueError']);
+        // The port gives its refusals as the platform's errors, for a caller in another module (§4.9).
+        expect([label, res.status, (review.refusal as Error | undefined)?.name]).toEqual([label, 400, 'ValidationError']);
       });
     }
   });
