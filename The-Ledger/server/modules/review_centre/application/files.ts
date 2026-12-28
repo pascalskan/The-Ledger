@@ -16,8 +16,10 @@ import { actorWith, ANYONE, command, type ReviewDependencies } from "./context";
 import { fieldsOf } from "./fields";
 import { fileRef } from "./issue-view";
 
-// UC4-14, UC4-15 and the sender's side of Q4-07 (§4.13). A file is reached by the sender of its
-// submission or problem and by no one else here: anyone else is answered as for no file.
+// UC4-14, UC4-15 and the sender's side of Q4-07 (§4.13). A file is uploaded and confirmed by the
+// sender of its submission or problem alone. It is read by the sender and, of a rejected entry a
+// manager made of their work, by the author for the files that came from them (§4.16). Anyone else is
+// answered as for no file.
 
 export interface FileDependencies extends ReviewDependencies {
   readonly storage: FileStorage;

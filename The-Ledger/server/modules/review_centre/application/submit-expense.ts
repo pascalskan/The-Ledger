@@ -109,8 +109,9 @@ export async function submitExpense(
 }
 
 /**
- * The cost the reference names: one whose work is the actor's, or for a CEO or PM another's, which
- * they may be entering again.
+ * The cost the reference names: one whose work is the actor's, or another's that they may be
+ * entering again, a CEO any and a PM one of a job they manage. Any other answers as an unknown one,
+ * so that the answers tell nothing of it.
  */
 async function referencedCost(
   deps: ReviewDependencies,
@@ -120,7 +121,7 @@ async function referencedCost(
 ): Promise<SubmissionHeader | null> {
   const header = await deps.reviews.findHeader(uow, ref);
   if (header?.type !== "expense") return null;
-  return authorOf(header) === actor.userId || actor.role !== "worker" ? header : null;
+  return authorOf(header) === actor.userId || (await mayReenter(deps, uow, actor, [header.jobId])) ? header : null;
 }
 
 /** The row being entered again, under its lock, with §4.16's checks of it. */

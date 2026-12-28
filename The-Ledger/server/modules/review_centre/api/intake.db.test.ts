@@ -1371,8 +1371,11 @@ describe("a correction of a report", () => {
 
 const leave = (who: Person) =>
   owner("UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1", [who.userId]);
-const comeBack = (who: Person) =>
-  owner("UPDATE identity.users SET status = 'active', deactivated_at = NULL WHERE user_id = $1", [who.userId]);
+// An archived account returns as `invited` and is active once it has a password again.
+const comeBack = async (who: Person) => {
+  await owner("UPDATE identity.users SET status = 'invited', deactivated_at = NULL WHERE user_id = $1", [who.userId]);
+  await owner("UPDATE identity.users SET status = 'active' WHERE user_id = $1", [who.userId]);
+};
 const detail = async (who: Person, kind: "reports" | "expenses", id: unknown) =>
   (await call(who, "get", `/review-centre/${kind}/${id}`)).body.data as Record<string, unknown>;
 const mine = async (who: Person) => (await read(who, "/submissions")).data as Record<string, any>[];
@@ -1491,6 +1494,20 @@ describe("a re-entry", () => {
     }
   });
 
+  it("answers a PM of another job the same for a real cost as for an unknown one", async () => {
+    const w = await world();
+    const cost = await rejectedCost(w);
+    // Once a worker of the job, now a PM who manages none of it, past their own grace period.
+    await owner("UPDATE identity.user_roles SET role = 'pm' WHERE user_id = $1", [w.other.userId]);
+    const who: Person = { ...w.other, role: "pm" };
+    await remove(w.jobId, who, w.pm, 0);
+    const answer = async (ref: string) => {
+      const res = await send(who, "expenses", again(w.jobId, ref));
+      return [res.status, res.body.error.code, res.body.error.message, res.body.error.details];
+    };
+    expect(await answer(cost)).toEqual(await answer(randomUUID()));
+  });
+
   it("takes no row that is pending, approved or withdrawn", async () => {
     const w = await world();
     const rows = [expense(w.jobId), expense(w.jobId), expense(w.jobId)] as const;
@@ -1518,7 +1535,7 @@ describe("a re-entry", () => {
     const second = await user(w.companyId, "pm");
     const elsewhere = await w.job();
     const cost = await rejectedCost(w);
-    await ok(w.ceo, `/jobs/${elsewhere}/pm`, { assignedPmId: second.userId });
+    await ok(w.ceo, `/jobs/${elsewhere}/pm`, { assignedPmId: second.userId }, 200);
     await leave(w.worker);
     // One manages only the job it leaves, the other only the job it goes to.
     for (const who of [w.pm, second]) {
