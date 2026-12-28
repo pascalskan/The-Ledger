@@ -1148,7 +1148,7 @@ The threat: someone holds a worker's account and floods a project with work for 
 |---|---|
 | Report, expense or issue sent, original or correction | 1 item |
 | Timesheet correction or replacement | 1 item |
-| Withdraw and send again; reject, correct, withdraw, correct again | Each new row is 1 item; **withdrawn and rejected rows stay counted** (each withdrawn expense is also a loss to acknowledge at closure) |
+| Withdraw and send again; reject, correct, withdraw, correct again | Each new row is 1 item; **withdrawn and rejected rows stay counted** (each withdrawn expense is also an unfinished item to confirm at closure) |
 | Files declared in any of these | Files and declared bytes; a carried file adds none |
 | Timesheet made at shift end | **Never refused and counted towards no limit** (§4.8); counted for the warning. Phase 3 limits the shift records |
 | A replay of a stored item | Nothing |
@@ -1404,7 +1404,7 @@ One namespace, `/api/v1/review-centre`, owned by this module (`/jobs` and `/work
 | `POST /submissions/:submissionId/corrections` | UC4-17 | `correctionId, afterCorrectionNo, reason, changes[{field, lineNo?, value}]` (1 to 50) |
 | `GET /files/:fileId` | Q4-07 | |
 | `GET /jobs/:jobId/closure` (CEO) | Q4-08 | |
-| `POST /jobs/:jobId/closure` (CEO) | UC4-16 | `notes?` (≤ the limit of Operational's closure notes), `acknowledged?: [{kind, id}]` (at most 5,000; `kind` from Operational's list) |
+| `POST /jobs/:jobId/closure` (CEO) | UC4-16 | `notes?` (≤ the limit of Operational's closure notes; blank counts as none), `acknowledged?: [{kind, id}]` (at most 5,000; `kind` from Operational's list; an id is lower-cased before it is compared). Both are checked before anything is locked. The two limits and the kinds are Operational's exports |
 | `GET /advisory/priorities`, `/advisory/analytics` | Q4-09, 10 | |
 
 There is no batch route and no route that changes a submission's content: a correction on top stands beside it.
@@ -1994,7 +1994,7 @@ Phase 3's A3 (only open jobs open a site, D-42) needs nothing from this module a
 | OQ4-27 | Where does the removal time come from? | `getLastRemoval` | In Phase 3 v1.0 |
 | OQ4-28 | A file arriving after its submission | No audit entry; the approval entry lists the files | — |
 | OQ4-29 | How does the module get `FileStorage`? | `deps.fileStorage` | — |
-| OQ4-30 | Closure audits the acknowledged losses | `close` takes them | Phase 3 has it |
+| OQ4-30 | Closure audits the confirmed items | `close` takes them | Phase 3 has it |
 | OQ4-31 | The limit values and that every role is limited (D-22) | §4.15's table, for every role | PM's ruling |
 
 ### Notes for the owner
