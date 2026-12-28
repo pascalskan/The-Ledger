@@ -524,6 +524,7 @@ describe("the closure port", () => {
     await item("deliverable", "approved");
     await item("deliverable", "pending", jobId, true);
     await item("deliverable", "pending", other);
+    await ask2("rate", "pending", other, "special");
     const rates = [await ask2("rate", "pending"), await ask2("rate", "pending", jobId, "special")];
     const cancellations = [await ask2("cancellation", "pending")];
     for (const status of ["approved", "declined", "withdrawn"]) {
@@ -544,6 +545,9 @@ describe("the closure port", () => {
     expect(found.map((one) => UNFINISHED_KINDS.indexOf(one.kind))).toEqual(
       found.map((one) => UNFINISHED_KINDS.indexOf(one.kind)).sort((a, b) => a - b),
     );
+    // A read on a job already closed answers its list still.
+    await w.force(jobId, "pending_closure", "closed");
+    expect(await list()).toEqual(found);
     // Another company's job is no job of this one's, and only a CEO asks.
     const b = await w.company();
     await unchanged(c, "NOT_FOUND", () => run(b.ceo, (port, uow) => port.unfinishedForJob(uow, jobId)));
@@ -551,6 +555,19 @@ describe("the closure port", () => {
       await unchanged(c, "NOT_FOUND", () => run(c.ceo, (port, uow) => port.unfinishedForJob(uow, id)));
     }
     await unchanged(c, "FORBIDDEN", () => run(c.pm, (port, uow) => port.unfinishedForJob(uow, jobId)));
+  });
+
+  it("records of an item its kind and its id in lower case, and nothing else", async () => {
+    const c = await w.company();
+    const jobId = await scene(c, "active", "pending_closure");
+    const id = uuid();
+    const sent = [{ kind: "issue", id: id.toUpperCase(), note: "7391.17" }] as unknown as UnfinishedItem[];
+    await run(c.ceo, (port, uow) => port.close(uow, jobId, null, sent));
+    expect(entries(c, jobId).at(-1)!.newValue).toStrictEqual({
+      status: "closed",
+      acknowledged: [{ kind: "issue", id }],
+      acknowledgedTotal: 1,
+    });
   });
 
   it("records more than 500 confirmed items across several entries", async () => {

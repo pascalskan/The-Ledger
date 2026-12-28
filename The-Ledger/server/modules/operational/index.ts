@@ -46,6 +46,8 @@ export type { ShiftRecordAnswer } from "./application/shift-record";
 export type { OpenShift } from "./domain/shift-records";
 export type { LastRemoval } from "./domain/assignment";
 export { UNFINISHED_KINDS } from "./domain/job";
+export { CLOSURE_NOTES_MAX } from "./domain/job";
+export { SENT_LIST_MAX } from "./application/inputs";
 export type { JobStatus, Loss, PendingCounts, UnfinishedItem, UnfinishedKind } from "./domain/job";
 export type { JobContextRecord } from "./domain/job-records";
 export type { SiteContextRecord } from "./domain/records";

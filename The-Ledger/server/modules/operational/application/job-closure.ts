@@ -13,8 +13,9 @@ import { knownJobId } from "./known-ids";
 import { shiftInProgress } from "./open-shifts";
 import type { JobClosure } from "./ports";
 
-// UC3-28, behind `operational.jobClosure` (§5.4). Each method takes the job's lock and checks the
-// state itself, so none depends on having been preceded, and nothing is kept between calls.
+// UC3-28, behind `operational.jobClosure` (§5.4). `lockForClosure`, `close` and `recordBlocked` each take
+// the job's lock and check the state themselves. `unfinishedForJob` does neither: its list holds only
+// after `lockForClosure`. Nothing is kept between calls.
 
 /**
  * The ids of one kind that a job has unfinished. A function and not a repository, so that the rate
