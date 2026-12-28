@@ -541,6 +541,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - A worker who is on the job again has no limit. After several removals the latest one counts.
 - **Only first-time costs and problems.** Correcting a rejected cost that was sent in time is not refused, and hours and reports follow from the shift, not from the assignment.
 - It applies on a finished job too: a late cost (D-35) from someone whose grace period is over is refused.
+- While it runs, the worker's app can still name the job, by its title only.
 
 ---
 
@@ -571,6 +572,10 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - The "archive" is the list of decided items. Nothing is moved. The word is not used in the system, where "archived" means a person who left.
 - Declined late hours are in Operational's own list; they are put right by typing the hours in again, which waits for the CEO.
 - The worker does not see corrections on top.
+- **"Unless the company has only the CEO"** means that nobody else could decide it: no other CEO is active, and the item needs the CEO or the job has no other active manager. Where the job's manager could approve, they do. The entry says that the only CEO decided it.
+- **Money records from a re-entry.** The person whose work it is never asks for or decides a correction. Whoever entered it again never asks for one, and decides one only as the only active CEO, on someone else's request. So it always takes two people; a company with one CEO and no manager waits for a second.
+- An approved cost's category, date and description are corrected through Phase 5 too, without changing the amount.
+- A returned worker sees, of a manager's rejected re-entry, only the files that came from their own item (D-38).
 
 ---
 
@@ -611,6 +616,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 
 **Design rulings (PM).**
 - One lift covers every limit of that account, clocking in and hours typed in included. What was sent before it no longer counts; the limits themselves go on.
+- Reviewers' warnings are information, not limits: a lift does not restart them.
 - The password and code check planned for payroll exports (Phase 5 §4.15) is built now and used by both.
 
 ---
