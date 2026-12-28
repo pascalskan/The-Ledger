@@ -1,6 +1,6 @@
 /**
  * Schema `review` as the specification pins it: PHASE-4-review-centre.md 3.2 to 3.12, 3.11a.
- * Part 4.1 and job M2a. A later part EXTENDS these lists (G4-05 to 10): one entry per table, and nothing else to change.
+ * Part 4.1, job M2a and job M2a2 (3.11b). A later part EXTENDS these lists (G4-05 to 10): one entry per table, and nothing else to change.
  */
 
 export interface Column {
@@ -52,21 +52,23 @@ const PART_41: Readonly<Record<string, Table>> = {
       status: { ...text, fallback: "'pending_review'::text" }, requires_ceo: flag, rejected_submission_ref: opt(uuid), captured_at: opt(time),
       offline_queued: { ...flag, fallback: 'false' }, device_id: opt(text), submitted_at: { ...time, fallback: 'clock_timestamp()' },
       created_xact: { type: 'xid8', fallback: 'pg_current_xact_id()' }, opened_at: opt(time), opened_by: opt(uuid), decided_at: opt(time),
-      decided_by: opt(uuid), decided_xact: opt({ type: 'xid8' }), withdrawn_at: opt(time),
+      decided_by: opt(uuid), decided_xact: opt({ type: 'xid8' }), withdrawn_at: opt(time), arrived_late: { ...flag, fallback: 'false' },
+      work_of: opt(uuid), author_id: { ...uuid, fallback: 'COALESCE(work_of, submitter_id)' },
     },
-    insert: words('company_id submission_id submission_type job_id submitter_id shift_id requires_ceo rejected_submission_ref captured_at offline_queued device_id'),
+    insert: words('company_id submission_id submission_type job_id submitter_id shift_id requires_ceo rejected_submission_ref captured_at offline_queued device_id arrived_late work_of'),
     update: words('status opened_at opened_by decided_at decided_by withdrawn_at'),
     uniques: { submissions_pkey: 'company_id, submission_id' },
     foreign: {
       submissions_company_id_fkey: company.company_id,
       submissions_job_id_fkey: ['company_id, job_id', 'operational.jobs', 'company_id, job_id'],
-      submissions_shift_id_fkey: ['company_id, shift_id, job_id, submitter_id', 'operational.shifts', 'company_id, shift_id, job_id, worker_id'],
+      submissions_shift_id_fkey: ['company_id, shift_id, job_id, author_id', 'operational.shifts', 'company_id, shift_id, job_id, worker_id'],
       submissions_rejected_ref_fkey: ['company_id, rejected_submission_ref', 'review.submissions', 'company_id, submission_id'],
       submissions_submitter_id_fkey: user('submitter_id'),
       submissions_opened_by_fkey: user('opened_by'),
       submissions_decided_by_fkey: user('decided_by'),
+      submissions_work_of_fkey: user('work_of'),
     },
-    checks: words('type status shift opened self_open decided self_decision withdrawn self_ref device_id').map((n) => `submissions_${n}_check`),
+    checks: words('type status shift opened self_open decided self_decision withdrawn self_ref device_id arrived_late work_of').map((n) => `submissions_${n}_check`),
     indexes: [
       { name: 'submissions_live_shift_key', unique: true, columns: 'company_id, submission_type, shift_id', where: [/shift_id IS NOT NULL/, /pending_review/, /approved/] },
       { name: 'submissions_correction_key', unique: true, columns: 'company_id, rejected_submission_ref', where: [/status/, /withdrawn/] },
@@ -77,7 +79,9 @@ const PART_41: Readonly<Record<string, Table>> = {
       { columns: 'company_id, submitter_id, submitted_at, submission_id' },
       { columns: 'company_id, shift_id, submission_type, submitted_at, submission_id' },
       { columns: 'company_id, decided_at', where: [/decided_at IS NOT NULL/] },
-      { columns: 'company_id, job_id, submitter_id', where: [/submission_type/, /expense/] },
+      { name: 'submissions_company_id_job_id_author_id_idx', columns: 'company_id, job_id, author_id', where: [/submission_type/, /expense/] },
+      { name: 'submissions_company_id_work_of_submitted_at_idx', columns: 'company_id, work_of, submitted_at, submission_id', where: [/work_of IS NOT NULL/] },
+      { name: 'submissions_company_id_job_id_late_pending_idx', columns: 'company_id, job_id', where: [/pending_review/, /arrived_late/] },
     ],
     triggers: [...guards('submissions'), 'submissions_enforce_rules', 'submissions_rejection_pair', 'submissions_insert_rule', 'submissions_content_pair'],
   },
@@ -289,8 +293,8 @@ const CONTENT: Readonly<Record<string, Table>> = {
   },
 };
 
-/** Left open by OQ4-33: neither its presence nor its absence is a finding. */
-export const UNASSERTED_COLUMNS: readonly string[] = ['work_of'];
+/** Columns whose presence and absence are both no finding. None since job M2a2 (3.11b). */
+export const UNASSERTED_COLUMNS: readonly string[] = [];
 
 export const SCHEMA: Readonly<Record<string, Table>> = { ...PART_41, ...CONTENT };
 
