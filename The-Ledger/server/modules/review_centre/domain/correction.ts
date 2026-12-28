@@ -1,5 +1,5 @@
 import type { SubmissionStatus, SubmissionType } from "./codes";
-import { RefusedError } from "./errors";
+import { InvalidValueError, RefusedError } from "./errors";
 
 // The rules of a correction (§4.5) that need no store.
 
@@ -9,6 +9,17 @@ export const MAX_CORRECTED_SECONDS = 57_600;
 export function assertWithinCeiling(workedSeconds: number, clockedSeconds: number): void {
   const maxSeconds = Math.max(MAX_CORRECTED_SECONDS, clockedSeconds);
   if (workedSeconds > maxSeconds) throw new RefusedError("HOURS_ABOVE_LIMIT", { maxSeconds });
+}
+
+/**
+ * A break is shorter than 16 hours, or than the shift from start to end when that is longer: a
+ * corrected shift may be longer than the clocked one, so the clocked time alone is no bound.
+ */
+export function assertBreakWithin(breakMinutes: number, startedAt: Date, endedAt: Date): void {
+  const longest = Math.max(MAX_CORRECTED_SECONDS, (endedAt.getTime() - startedAt.getTime()) / 1000);
+  if (breakMinutes * 60 >= longest) {
+    throw new InvalidValueError("breakMinutes", "out_of_range", "The break is as long as the whole shift or longer.");
+  }
 }
 
 export interface ShiftSubmission {

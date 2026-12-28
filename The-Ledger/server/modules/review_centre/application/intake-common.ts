@@ -3,11 +3,12 @@ import type { UnitOfWork } from "../../../platform";
 import { AUDIT_CATALOGUE } from "../domain/catalogue";
 import { RefusedError } from "../domain/errors";
 import { assertWithinGrace, isJobLimit } from "../domain/intake";
+import { fillCarried } from "../domain/files";
 import { exceededLimits } from "../domain/limits";
 import type { NewFile } from "../domain/repositories";
 import type { Actor, ReviewDependencies } from "./context";
 
-// What the three intakes share (§4.5, §4.15).
+// What the intakes and corrections share (§4.5, §4.13, §4.15).
 
 export type Refused = Readonly<Record<string, unknown>>;
 
@@ -82,4 +83,18 @@ export async function overLimit(
     limits: exceeded.map((e) => e.code),
     ...(exceeded.some((e) => isJobLimit(e.code)) ? { jobId } : {}),
   };
+}
+
+/** The files to store: a carried one is filled from the row being corrected, else 404. */
+export async function carriedFiles(
+  deps: ReviewDependencies,
+  uow: UnitOfWork,
+  ref: string | null,
+  declared: readonly NewFile[],
+): Promise<readonly NewFile[]> {
+  const carries = declared.some((file) => file.copiedFromFileId !== null);
+  const sources = carries && ref !== null ? await deps.files.listForSubmission(uow, ref) : [];
+  const files = fillCarried(declared, sources);
+  if (files === null) throw new RefusedError("NOT_FOUND");
+  return files;
 }

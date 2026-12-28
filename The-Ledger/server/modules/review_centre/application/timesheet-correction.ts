@@ -1,6 +1,6 @@
 import type { ExecutionContext, UnitOfWork } from "../../../platform";
 import { EVENT_CATALOGUE } from "../domain/catalogue";
-import { assertWithinCeiling } from "../domain/correction";
+import { assertBreakWithin, assertWithinCeiling } from "../domain/correction";
 import { RefusedError } from "../domain/errors";
 import { intakeJobState } from "../domain/intake";
 import { requiresCeo } from "../domain/requires-ceo";
@@ -66,6 +66,7 @@ export async function submitTimesheet(
       input.workedSeconds,
       originalWorkedTime(shift.startedAt, shift.endedAt, shift.breakMinutes).seconds,
     );
+    assertBreakWithin(input.breakMinutes, shift.startedAt, shift.endedAt);
     const details = await overLimit(deps, uow, actor.userId, jobId, []);
     if (details !== null) return { kind: "limited", details };
 

@@ -1,7 +1,8 @@
 import { and, eq, sql, type SQL } from "drizzle-orm";
-import { tenantValues, type UnitOfWork } from "../../../platform";
+import type { UnitOfWork } from "../../../platform";
 import type { TimesheetRepository } from "../domain/repositories";
-import { submissions, timesheetPricing, timesheetSubmissions } from "./schema";
+import { insertHeader } from "./header";
+import { timesheetPricing, timesheetSubmissions } from "./schema";
 
 // T4-1 to T4-3, at shift end and at a correction. Inserts are SQL templates because the grants are column by column.
 
@@ -11,29 +12,21 @@ const grossValueOf = (rate: string, billableSeconds: number): SQL =>
 
 export const timesheetRepository: TimesheetRepository<UnitOfWork> = {
   async insertTimesheet(uow, t) {
-    const header = tenantValues(submissions, uow.context, {
+    const stored = await insertHeader(uow, "timesheet", t.shiftId, {
       submissionId: t.submissionId,
-      submissionType: "timesheet",
       jobId: t.jobId,
       submitterId: t.workerId,
-      shiftId: t.shiftId,
       requiresCeo: t.requiresCeo,
       rejectedSubmissionRef: t.rejectedSubmissionRef,
+      capturedAt: t.capturedAt,
       offlineQueued: t.offlineQueued,
       deviceId: t.deviceId,
+      arrivedLate: false,
+      workOf: null,
     });
-    const { companyId } = header;
+    if (!stored) return false;
+    const { companyId } = uow.context;
     const at = (moment: Date | null) => moment?.toISOString() ?? null;
-    const result = await uow.tx.execute(
-      sql`INSERT INTO ${submissions}
-            (company_id, submission_id, submission_type, job_id, submitter_id, shift_id, requires_ceo,
-             rejected_submission_ref, captured_at, offline_queued, device_id)
-          VALUES (${companyId}, ${header.submissionId}, ${header.submissionType}, ${header.jobId}, ${header.submitterId},
-                  ${header.shiftId}, ${header.requiresCeo}, ${header.rejectedSubmissionRef}, ${at(t.capturedAt)},
-                  ${header.offlineQueued}, ${header.deviceId})
-          ON CONFLICT DO NOTHING`,
-    );
-    if (result.rowCount !== 1) return false;
     await uow.tx.execute(
       sql`INSERT INTO ${timesheetSubmissions}
             (company_id, submission_id, worker_id, assignment_id, started_at, ended_at, break_minutes, worked_seconds,

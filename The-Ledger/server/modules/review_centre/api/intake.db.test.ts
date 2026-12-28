@@ -223,12 +223,12 @@ const report = (shiftId: string, change: Body = {}): Body => ({
 });
 const photo = (fileId: string = randomUUID()) => ({ fileId, contentType: "image/jpeg", byteSize: 1000 });
 
-async function shiftOf(w: World, who: Person, jobId: string, ended = true, hoursAgo = 1): Promise<string> {
+async function shiftOf(w: World, who: Person, jobId: string, ended = true, hours = 1, breakMinutes = 0): Promise<string> {
   const shiftId = randomUUID();
   const now = Math.floor(Date.now() / 1000) * 1000;
   const at = (hours: number) => new Date(now - hours * 3_600_000).toISOString();
-  const whole = ended ? { endedAt: at(hoursAgo), breakMinutes: 0 } : {};
-  await ok(who, "/workers/me/shifts", { shiftId, jobId, startedAt: at(hoursAgo + 1), offlineQueued: false, ...whole });
+  const whole = ended ? { endedAt: at(1), breakMinutes } : {};
+  await ok(who, "/workers/me/shifts", { shiftId, jobId, startedAt: at(hours + 1), offlineQueued: false, ...whole });
   return shiftId;
 }
 
@@ -843,27 +843,92 @@ const header = async (id: unknown) =>
 const rowsOfShift = async (shiftId: string) =>
   (await owner("SELECT 1 FROM review.submissions WHERE shift_id = $1", [shiftId])).length;
 
+type Query = (text: string, values: unknown[]) => Promise<unknown>;
+
 /**
- * Starts `request` while the owner holds the row `lock` names, shows that it waits, runs `meanwhile`
- * in the holder's transaction and lets it commit.
+ * Starts `request` while the owner's open transaction has run `hold`, waits until the database shows
+ * it blocked by that transaction, runs `meanwhile` in it and lets it commit.
  */
 async function whileHeld(
-  lock: { readonly table: string; readonly column: string; readonly id: unknown },
+  hold: (query: Query) => Promise<void>,
   request: () => ReturnType<typeof send>,
-  meanwhile: (query: (text: string, values: unknown[]) => Promise<unknown>) => Promise<void> = async () => {},
+  meanwhile: (query: Query) => Promise<void> = async () => {},
 ) {
   let answer: ReturnType<typeof send> | undefined;
-  let settled = false;
   await pools.owner.inTransaction(async (client) => {
-    await client.query(`SELECT 1 FROM ${lock.table} WHERE ${lock.column} = $1 FOR NO KEY UPDATE`, [lock.id]);
+    const query: Query = (text, values) => client.query(text, values);
+    await hold(query);
+    const { pid } = (await client.query("SELECT pg_backend_pid() AS pid")).rows[0] as { pid: number };
     answer = request();
-    void answer.then(() => (settled = true));
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    expect(settled, "waits for the lock").toBe(false);
-    await meanwhile((text, values) => client.query(text, values));
+    // Sends it now: a supertest request starts when it is awaited.
+    void answer.then(
+      () => {},
+      () => {},
+    );
+    let waiting = false;
+    for (let tries = 0; tries < 300 && !waiting; tries += 1) {
+      await new Promise((done) => setTimeout(done, 30));
+      waiting = (await owner("SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))", [pid])).length > 0;
+    }
+    expect(waiting, "waits for the holder").toBe(true);
+    await meanwhile(query);
   });
   return answer!;
 }
+
+const locked = (table: string, column: string, id: unknown) => async (query: Query) => {
+  await query(`SELECT 1 FROM ${table} WHERE ${column} = $1 FOR NO KEY UPDATE`, [id]);
+};
+/** Whether another transaction holds the job's row. */
+const jobIsLocked = (jobId: string): Promise<boolean> =>
+  owner("SELECT 1 FROM operational.jobs WHERE job_id = $1 FOR NO KEY UPDATE NOWAIT", [jobId]).then(
+    () => false,
+    (error: { code?: string }) => {
+      if (error.code !== "55P03") throw error;
+      return true;
+    },
+  );
+
+/** A correction of the hours `first` stated, stored as the route would store it. */
+const insertHours = (first: string, id: unknown) => async (query: Query) => {
+  await query(
+    `INSERT INTO review.submissions (company_id, submission_id, submission_type, job_id, submitter_id, shift_id,
+       requires_ceo, rejected_submission_ref)
+     SELECT company_id, $2, submission_type, job_id, submitter_id, shift_id, requires_ceo, submission_id
+       FROM review.submissions WHERE submission_id = $1`,
+    [first, id],
+  );
+  const facts = `worker_id, assignment_id, started_at, ended_at, recorded_by, start_received_at, end_received_at,
+    pm_closed, starts_before_assignment, ends_after_removal, ends_after_completion`;
+  await query(
+    `INSERT INTO review.timesheet_submissions (company_id, submission_id, break_minutes, worked_seconds, notes, ${facts})
+     SELECT company_id, $2, 10, 3000, NULL, ${facts} FROM review.timesheet_submissions WHERE submission_id = $1`,
+    [first, id],
+  );
+  const price = "rate, rate_currency, rate_source, rate_set_by";
+  await query(
+    `INSERT INTO review.timesheet_pricing (company_id, submission_id, worked_seconds, billable_seconds, gross_value, ${price})
+     SELECT company_id, $2, 3000, 3000, round(rate * 3000 / 3600, 2), ${price}
+       FROM review.timesheet_pricing WHERE submission_id = $1`,
+    [first, id],
+  );
+};
+/** A correction of the cost `first`, stored with the content of `expense()`'s defaults. */
+const insertCost = (first: string, id: unknown) => async (query: Query) => {
+  await query(
+    `INSERT INTO review.submissions (company_id, submission_id, submission_type, job_id, submitter_id,
+       requires_ceo, rejected_submission_ref)
+     SELECT company_id, $2, submission_type, job_id, submitter_id, requires_ceo, submission_id
+       FROM review.submissions WHERE submission_id = $1`,
+    [first, id],
+  );
+  const content = "amount, currency, category, date_incurred, description, billable_to_client";
+  await query(
+    `INSERT INTO review.expense_submissions (company_id, submission_id, ${content})
+     SELECT company_id, $2, ${content} FROM review.expense_submissions WHERE submission_id = $1`,
+    [first, id],
+  );
+};
 
 describe("a correction of hours", () => {
   it("copies the shift and the price from the rejected row, and shows the sender no money", async () => {
@@ -949,9 +1014,14 @@ describe("a correction of hours", () => {
     const shiftId = await shiftOf(w, w.worker, w.jobId);
     const first = await timesheetOf(shiftId);
     await reject(w, "timesheets", first);
-    await move(w.jobId, "cancelled");
-    expect(await canCorrect(w.worker, first)).toBe(false);
-    expect(await refusedWith(correctHours(w.worker, hours(shiftId, { rejectedSubmissionRef: first })))).toEqual([
+    const stored = hours(shiftId, { rejectedSubmissionRef: first });
+    expect((await correctHours(w.worker, stored)).status).toBe(201);
+    await reject(w, "timesheets", stored.submissionId);
+    await move(w.jobId, "closed");
+    // A repeat is answered before the job's state is looked at.
+    expect((await correctHours(w.worker, stored)).status).toBe(200);
+    expect(await canCorrect(w.worker, stored.submissionId)).toBe(false);
+    expect(await refusedWith(correctHours(w.worker, hours(shiftId, { rejectedSubmissionRef: stored.submissionId })))).toEqual([
       422, "JOB_NOT_OPEN",
     ]);
   });
@@ -970,39 +1040,78 @@ describe("a correction of hours", () => {
     expect(await rowsOfShift(shiftId)).toBe(1);
   });
 
+  it("sets the ceiling by the shift's own break, and takes a break shorter than the shift", async () => {
+    const w = await world();
+    // 20 hours with an hour's break: 68,400 seconds clocked.
+    const shiftId = await shiftOf(w, w.worker, w.jobId, true, 20, 60);
+    const first = await timesheetOf(shiftId);
+    await reject(w, "timesheets", first);
+    const ref = { rejectedSubmissionRef: first };
+    const over = await correctHours(w.worker, hours(shiftId, { ...ref, workedSeconds: 72_000 }));
+    expect([over.body.error.code, over.body.error.details]).toEqual(["HOURS_ABOVE_LIMIT", { maxSeconds: 68_400 }]);
+    expect(await refusedWith(correctHours(w.worker, hours(shiftId, { ...ref, breakMinutes: 1200 })))).toEqual([
+      400,
+      "VALIDATION_ERROR",
+    ]);
+    expect((await correctHours(w.worker, hours(shiftId, { ...ref, breakMinutes: 1199, workedSeconds: 68_400 }))).status).toBe(201);
+  });
+
+  it("copies how the shift was closed, its removal and its flags", async () => {
+    const w = await world();
+    const shiftId = await shiftOf(w, w.worker, w.jobId);
+    const first = await timesheetOf(shiftId);
+    await pools.owner.inTransaction(async (client) => {
+      await client.query("ALTER TABLE review.timesheet_submissions DISABLE TRIGGER USER");
+      await client.query(
+        `UPDATE review.timesheet_submissions
+            SET pm_closed = true, pm_closed_by = $2, pm_close_reason = 'Left early', removed_at = '2026-03-02T09:00:00Z',
+                starts_before_assignment = true, ends_after_removal = true, ends_after_completion = true
+          WHERE submission_id = $1`,
+        [first, w.pm.userId],
+      );
+      await client.query("ALTER TABLE review.timesheet_submissions ENABLE TRIGGER USER");
+    });
+    await reject(w, "timesheets", first);
+    const sent = hours(shiftId, { rejectedSubmissionRef: first });
+    expect((await correctHours(w.worker, sent)).status).toBe(201);
+    const [copy] = await owner(
+      `SELECT pm_closed, pm_closed_by, pm_close_reason, removed_at, starts_before_assignment, ends_after_removal,
+              ends_after_completion
+         FROM review.timesheet_submissions WHERE submission_id = $1`,
+      [sent.submissionId],
+    );
+    expect(copy).toEqual({
+      pm_closed: true, pm_closed_by: w.pm.userId, pm_close_reason: "Left early",
+      removed_at: new Date("2026-03-02T09:00:00Z"), starts_before_assignment: true, ends_after_removal: true,
+      ends_after_completion: true,
+    });
+  });
+
   it("waits for the rejected row's lock, and sees what was stored while it waited", async () => {
     const w = await world();
     const shiftId = await shiftOf(w, w.worker, w.jobId);
     const first = await timesheetOf(shiftId);
     await reject(w, "timesheets", first);
-    const id = randomUUID();
     const res = await whileHeld(
-      { table: "review.submissions", column: "submission_id", id: first },
+      locked("review.submissions", "submission_id", first),
       () => correctHours(w.worker, hours(shiftId, { rejectedSubmissionRef: first })),
-      async (query) => {
-        await query(
-          `INSERT INTO review.submissions (company_id, submission_id, submission_type, job_id, submitter_id, shift_id,
-             requires_ceo, rejected_submission_ref)
-           SELECT company_id, $2, submission_type, job_id, submitter_id, shift_id, requires_ceo, submission_id
-             FROM review.submissions WHERE submission_id = $1`,
-          [first, id],
-        );
-        const facts = `worker_id, assignment_id, started_at, ended_at, break_minutes, worked_seconds, recorded_by,
-          start_received_at, end_received_at, pm_closed, starts_before_assignment, ends_after_removal, ends_after_completion`;
-        await query(
-          `INSERT INTO review.timesheet_submissions (company_id, submission_id, ${facts})
-           SELECT company_id, $2, ${facts} FROM review.timesheet_submissions WHERE submission_id = $1`,
-          [first, id],
-        );
-        const price = "worked_seconds, rate, rate_currency, rate_source, rate_set_by, billable_seconds, gross_value";
-        await query(
-          `INSERT INTO review.timesheet_pricing (company_id, submission_id, ${price})
-           SELECT company_id, $2, ${price} FROM review.timesheet_pricing WHERE submission_id = $1`,
-          [first, id],
-        );
-      },
+      insertHours(first, randomUUID()),
     );
     expect([res.status, res.body.error?.code]).toEqual([409, "TIMESHEET_EXISTS"]);
+  });
+
+  it("meets a row stored but not yet committed at its insert: a repeat is answered, another refused", async () => {
+    const w = await world();
+    for (const [sameId, expected] of [[true, [200, undefined]], [false, [409, "TIMESHEET_EXISTS"]]] as const) {
+      const shiftId = await shiftOf(w, sameId ? w.worker : w.other, w.jobId);
+      const who = sameId ? w.worker : w.other;
+      const first = await timesheetOf(shiftId);
+      await reject(w, "timesheets", first);
+      const sent = hours(shiftId, { rejectedSubmissionRef: first });
+      const res = await whileHeld(insertHours(first, sameId ? sent.submissionId : randomUUID()), () => correctHours(who, sent));
+      expect([res.status, res.body.error?.code]).toEqual(expected);
+      expect(await rowsOfShift(shiftId)).toBe(2);
+    }
   });
 
   it("answers the same item sent twice at once with one row", async () => {
@@ -1096,11 +1205,78 @@ describe("a correction of a cost", () => {
     expect(await header(moved.submissionId)).toMatchObject({ arrived_late: false, job_id: moved.jobId });
   });
 
+  it("onto another job locks both jobs, the lower id first", async () => {
+    const w = await world();
+    const elsewhere = await w.job();
+    const [low, high] = [w.jobId, elsewhere].sort() as [string, string];
+    // Once from the lower id to the higher, and once back.
+    for (const [from, to] of [[low, high], [high, low]] as const) {
+      const sent = expense(from);
+      await taken(w.worker, "expenses", sent);
+      await reject(w, "expenses", sent.submissionId);
+      const res = await whileHeld(
+        locked("operational.jobs", "job_id", high),
+        () => send(w.worker, "expenses", expense(to, { rejectedSubmissionRef: sent.submissionId })),
+        async () => expect(await jobIsLocked(low)).toBe(true),
+      );
+      expect(res.status).toBe(201);
+    }
+  });
+
+  it("meets a correction not yet committed at its insert: a repeat is answered, another refused", async () => {
+    const w = await world();
+    for (const [sameId, expected] of [[true, [200, undefined]], [false, [409, "CORRECTION_EXISTS"]]] as const) {
+      const first = await rejected(w, { receipt: undefined });
+      const sent = expense(w.jobId, { rejectedSubmissionRef: first.id });
+      // With no receipt and the stored content, so that the repeat is equal.
+      const res = await whileHeld(insertCost(first.id, sameId ? sent.submissionId : randomUUID()), () =>
+        send(w.worker, "expenses", sent),
+      );
+      expect([res.status, res.body.error?.code]).toEqual(expected);
+    }
+  });
+
+  it("refuses a reference to an approved or a withdrawn cost, and keeps a moved one from hiding a CEO cost here", async () => {
+    const w = await world();
+    const approved = expense(w.jobId);
+    const gone = expense(w.jobId);
+    await taken(w.worker, "expenses", approved);
+    await taken(w.worker, "expenses", gone);
+    await ok(w.ceo, `/review-centre/expenses/${approved.submissionId}/open`, {}, 200);
+    await owner(
+      `UPDATE review.submissions SET status = 'approved', decided_by = $2, decided_at = now() WHERE submission_id = $1`,
+      [approved.submissionId, w.ceo.userId],
+    );
+    await withdraw(w.worker, gone.submissionId);
+    const before = await stored(w);
+    for (const ref of [approved.submissionId, gone.submissionId]) {
+      expect(await refusedWith(send(w.worker, "expenses", expense(w.jobId, { rejectedSubmissionRef: ref })))).toEqual([
+        422,
+        "CORRECTION_NOT_ALLOWED",
+      ]);
+    }
+    expect(await stored(w)).toEqual(before);
+
+    const elsewhere = await w.job();
+    for (const [jobId, hidden] of [[w.jobId, false], [elsewhere, true]] as const) {
+      const dear = await rejected(w, { amount: "600.00" });
+      const token = expense(jobId, { rejectedSubmissionRef: dear.id, amount: "1.00" });
+      await taken(w.worker, "expenses", token);
+      const fresh = expense(w.jobId, { amount: "400.00" });
+      await taken(w.worker, "expenses", fresh);
+      const { flags } = (await call(w.ceo, "post", `/review-centre/expenses/${fresh.submissionId}/open`, {})).body.data as {
+        flags: { code: string; rows?: { submissionId: string }[] }[];
+      };
+      const named = flags.find((f) => f.code === "uncorrected_ceo_expense")?.rows?.map((r) => r.submissionId) ?? [];
+      expect([jobId, named.includes(dear.id)]).toEqual([jobId, hidden]);
+    }
+  });
+
   it("onto another job locks the job it leaves too", async () => {
     const w = await world();
     const first = await rejected(w);
     const elsewhere = await w.job();
-    const res = await whileHeld({ table: "operational.jobs", column: "job_id", id: w.jobId }, () =>
+    const res = await whileHeld(locked("operational.jobs", "job_id", w.jobId), () =>
       send(w.worker, "expenses", expense(elsewhere, { rejectedSubmissionRef: first.id })),
     );
     expect(res.status).toBe(201);
@@ -1109,25 +1285,10 @@ describe("a correction of a cost", () => {
   it("waits for the rejected row's lock, and sees a correction stored while it waited", async () => {
     const w = await world();
     const first = await rejected(w);
-    const id = randomUUID();
     const res = await whileHeld(
-      { table: "review.submissions", column: "submission_id", id: first.id },
+      locked("review.submissions", "submission_id", first.id),
       () => send(w.worker, "expenses", expense(w.jobId, { rejectedSubmissionRef: first.id })),
-      async (query) => {
-        await query(
-          `INSERT INTO review.submissions (company_id, submission_id, submission_type, job_id, submitter_id,
-             requires_ceo, rejected_submission_ref)
-           SELECT company_id, $2, submission_type, job_id, submitter_id, requires_ceo, submission_id
-             FROM review.submissions WHERE submission_id = $1`,
-          [first.id, id],
-        );
-        const content = "amount, currency, category, date_incurred, description, billable_to_client";
-        await query(
-          `INSERT INTO review.expense_submissions (company_id, submission_id, ${content})
-           SELECT company_id, $2, ${content} FROM review.expense_submissions WHERE submission_id = $1`,
-          [first.id, id],
-        );
-      },
+      insertCost(first.id, randomUUID()),
     );
     expect([res.status, res.body.error?.code]).toEqual([409, "CORRECTION_EXISTS"]);
   });
@@ -1149,6 +1310,9 @@ describe("a correction of a report", () => {
       ...ref, observations: [{ type: "defect", description: "Crack", photos: [again()] }],
     });
     expect(await refusedWith(send(w.worker, "reports", misplaced))).toEqual([404, "NOT_FOUND"]);
+    // Carried and new files count together towards a report's ten.
+    const eleven = report(shiftId, { ...ref, photos: [again(), ...Array.from({ length: 10 }, () => photo())] });
+    expect(await refusedWith(send(w.worker, "reports", eleven))).toEqual([400, "VALIDATION_ERROR"]);
     const carried = again();
     const sent = report(shiftId, { ...ref, workSummary: "Done properly", photos: [carried, photo()] });
     const made = await taken(w.worker, "reports", sent);
@@ -1169,7 +1333,7 @@ describe("a correction of a report", () => {
     await reject(w, "reports", first.submissionId);
     const id = randomUUID();
     const res = await whileHeld(
-      { table: "review.submissions", column: "submission_id", id: first.submissionId },
+      locked("review.submissions", "submission_id", first.submissionId),
       () => send(w.worker, "reports", report(shiftId, { rejectedSubmissionRef: first.submissionId })),
       async (query) => {
         await query(

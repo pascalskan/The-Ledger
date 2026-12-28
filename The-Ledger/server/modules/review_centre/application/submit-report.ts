@@ -1,13 +1,12 @@
 import type { ExecutionContext, UnitOfWork } from "../../../platform";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "../domain/catalogue";
 import { RefusedError } from "../domain/errors";
-import { fillCarried } from "../domain/files";
 import { intakeJobState, reportFingerprint } from "../domain/intake";
 import { requiresCeo } from "../domain/requires-ceo";
-import type { NewFile, NewReport, StockLine, StoredHeader } from "../domain/repositories";
+import type { NewReport, StockLine, StoredHeader } from "../domain/repositories";
 import { actorWith, ANYONE, command, type Actor, type ReviewDependencies } from "./context";
 import { appendResubmitted } from "./correction-entries";
-import { keyReused, overLimit, type IntakeResult } from "./intake-common";
+import { carriedFiles, keyReused, overLimit, type IntakeResult } from "./intake-common";
 import { parseReport } from "./intake-inputs";
 import { readMySubmission, type MySubmissionView } from "./my-items";
 
@@ -96,20 +95,6 @@ export async function submitReport(
     await record(uow, report);
     return stored(true);
   });
-}
-
-/** The files to store: a carried one is filled from the row being corrected, else 404. */
-async function carriedFiles(
-  deps: ReviewDependencies,
-  uow: UnitOfWork,
-  ref: string | null,
-  declared: readonly NewFile[],
-): Promise<readonly NewFile[]> {
-  const carries = declared.some((file) => file.copiedFromFileId !== null);
-  const sources = carries && ref !== null ? await deps.files.listForSubmission(uow, ref) : [];
-  const files = fillCarried(declared, sources);
-  if (files === null) throw new RefusedError("NOT_FOUND");
-  return files;
 }
 
 /**

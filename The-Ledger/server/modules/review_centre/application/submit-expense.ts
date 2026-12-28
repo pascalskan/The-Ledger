@@ -1,13 +1,12 @@
 import type { ExecutionContext, UnitOfWork } from "../../../platform";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "../domain/catalogue";
 import { RefusedError } from "../domain/errors";
-import { fillCarried } from "../domain/files";
 import { assertDateIncurred, expenseFingerprint, intakeJobState } from "../domain/intake";
 import { requiresCeo } from "../domain/requires-ceo";
-import type { NewExpense, NewFile, StoredHeader, SubmissionHeader } from "../domain/repositories";
+import type { NewExpense, StoredHeader, SubmissionHeader } from "../domain/repositories";
 import { actorWith, ANYONE, command, type Actor, type ReviewDependencies } from "./context";
 import { appendResubmitted } from "./correction-entries";
-import { admitted, keyReused, overLimit, type IntakeResult } from "./intake-common";
+import { carriedFiles, admitted, keyReused, overLimit, type IntakeResult } from "./intake-common";
 import { parseExpense } from "./intake-inputs";
 import { readMySubmission, type MySubmissionView } from "./my-items";
 
@@ -138,20 +137,6 @@ async function correctable(
   if (header.status !== "rejected") throw new RefusedError("CORRECTION_NOT_ALLOWED");
   if (await deps.intake.hasCorrection(uow, ref)) throw new RefusedError("CORRECTION_EXISTS");
   return header;
-}
-
-/** The files to store: a carried one is filled from the row being corrected, else 404. */
-async function carriedFiles(
-  deps: ReviewDependencies,
-  uow: UnitOfWork,
-  ref: string | null,
-  declared: readonly NewFile[],
-): Promise<readonly NewFile[]> {
-  const carries = declared.some((file) => file.copiedFromFileId !== null);
-  const sources = carries && ref !== null ? await deps.files.listForSubmission(uow, ref) : [];
-  const files = fillCarried(declared, sources);
-  if (files === null) throw new RefusedError("NOT_FOUND");
-  return files;
 }
 
 /** A repeat: the same sender and the same content, or 409 (§4.5). */

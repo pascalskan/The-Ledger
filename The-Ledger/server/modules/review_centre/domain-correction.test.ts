@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertWithinCeiling, canCorrect, lineageOf, type Lineage, type ShiftSubmission } from "./domain/correction";
+import { assertBreakWithin, assertWithinCeiling, canCorrect, lineageOf, type Lineage, type ShiftSubmission } from "./domain/correction";
 import type { SubmissionStatus, SubmissionType } from "./domain/codes";
 import { fillCarried } from "./domain/files";
 import { expenseFingerprint } from "./domain/intake";
@@ -23,6 +23,19 @@ describe("the ceiling of a correction's hours (D-33)", () => {
     expect(refusal(() => assertWithinCeiling(57_601, 100))).toEqual(["HOURS_ABOVE_LIMIT", { maxSeconds: 57_600 }]);
     expect(refusal(() => assertWithinCeiling(70_000, 70_000))).toBeNull();
     expect(refusal(() => assertWithinCeiling(70_001, 70_000))).toEqual(["HOURS_ABOVE_LIMIT", { maxSeconds: 70_000 }]);
+  });
+});
+
+describe("the break of a correction", () => {
+  const refusedAt = (breakMinutes: number, hours: number) =>
+    refusal(() => assertBreakWithin(breakMinutes, new Date(0), new Date(hours * 3_600_000)));
+
+  it("is shorter than 16 hours, or than a longer shift from start to end", () => {
+    expect(refusedAt(959, 1)).toBeNull();
+    expect(refusedAt(960, 1)).not.toBeNull();
+    expect(refusedAt(1199, 20)).toBeNull();
+    expect(refusedAt(1200, 20)).not.toBeNull();
+    expect(refusedAt(2_000_000_000, 1)).not.toBeNull();
   });
 });
 

@@ -22,7 +22,7 @@ const context = {
 
 const price = { rate: "7391.17", rateCurrency: "GBP", rateSource: "worker_profile", rateSetBy: "c" };
 
-function world({ previousJob = JOB, live = false } = {}) {
+function world({ previousJob = JOB, live = false, shiftHours = 8 } = {}) {
   const calls: string[] = [];
   const audit: Record<string, unknown>[] = [];
   const events: Record<string, unknown>[] = [];
@@ -59,7 +59,7 @@ function world({ previousJob = JOB, live = false } = {}) {
       getLimitLiftedAt: note("lift", null),
       getShiftRecord: note("shift", {
         jobId: JOB, workerId: ME, startedAt: new Date("2026-03-01T08:00:00Z"),
-        endedAt: new Date("2026-03-01T16:00:00Z"), breakMinutes: 30,
+        endedAt: new Date(Date.parse("2026-03-01T08:00:00Z") + shiftHours * 3_600_000), breakMinutes: 30,
       }),
       getJobContexts: note("jobs", [{ jobId: JOB, status: "active" }]),
     },
@@ -133,6 +133,26 @@ describe("a correction of hours (UC4-02)", () => {
     expect(JSON.stringify([audit, events])).not.toContain("MARKER");
   });
 
+  it("takes a long shift's own clocked time and not a second more", async () => {
+    // 20 hours less the 30 minutes of break the shift itself recorded.
+    const clocked = 70_200;
+    const over = world({ shiftHours: 20 });
+    await expect(submitTimesheet(over.deps, context, { ...timesheet, workedSeconds: clocked + 1 })).rejects.toMatchObject({
+      code: "HOURS_ABOVE_LIMIT", details: { maxSeconds: clocked },
+    });
+    const at = world({ shiftHours: 20 });
+    await submitTimesheet(at.deps, context, { ...timesheet, workedSeconds: clocked });
+    expect(at.written[0]).toMatchObject({ workedSeconds: clocked });
+  });
+
+  it("refuses a break as long as the shift may be, as a fault of that field", async () => {
+    const { deps, written } = world();
+    await expect(submitTimesheet(deps, context, { ...timesheet, breakMinutes: 960 })).rejects.toMatchObject({
+      field: "breakMinutes",
+    });
+    expect(written).toEqual([]);
+  });
+
   it("writes nothing while one of the shift's timesheets is live", async () => {
     const { deps, written } = world({ live: true });
     await expect(submitTimesheet(deps, context, timesheet)).rejects.toMatchObject({ code: "TIMESHEET_EXISTS" });
@@ -158,6 +178,13 @@ describe("a correction of a cost", () => {
       eventType: "ExpenseResubmitted", payload: { rejectedSubmissionRef: REF, workOf: null },
     });
     expect(JSON.stringify([audit, events])).not.toContain("MARKER");
+  });
+
+  it("locks in id order when the new job's id is the lower one", async () => {
+    const { deps, calls } = world({ previousJob: "99999999-9999-4999-8999-999999999999" });
+    Object.assign(deps.jobs, { getLastRemoval: async () => null });
+    await submitExpense(deps, context, expense);
+    expect(calls.filter((name) => name.startsWith("job "))).toEqual(["job 5", "job 9"]);
   });
 
   it("is not held by the grace period on its own job, and names no job it left", async () => {
