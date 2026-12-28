@@ -13,7 +13,7 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 | 1 Tenant (companies) | Built, gated on the laptop and on Replit | `docs/handoffs/backend-phase-1-handoff-2026-12-25.md` |
 | 2 Identity (sign-in) | Built, gated on the laptop and on Replit. Nobody can sign in until an e-mail service is chosen | `docs/handoffs/backend-phase-2-handoff-2026-12-27.md` |
 | 3 Operational (clients, sites, jobs, shifts) | Built, gated on the laptop and on Replit. Shifts are not for real use before Phase 4 is finished | `docs/handoffs/backend-phase-3-handoff-2026-12-28.md` |
-| 4 Review Centre | **Stopped for the owner's ten answers.** Built and gated: file storage, calls between modules, a pending timesheet from every finished shift. Nothing can be opened or approved yet | `docs/handoffs/backend-phase-4-part-1-handoff-2026-12-28.md`; questions: `docs/backend/phases/PHASE-4-review-centre.md` §12 |
+| 4 Review Centre | **Being built.** The owner approved the plan on December 28, 2026 with answers (D-32 to D-42), which also change built Phase 3 rules. Built and gated: file storage, calls between modules, a pending timesheet from every finished shift. Nothing can be opened or approved yet | `docs/handoffs/backend-phase-4-part-1-handoff-2026-12-28.md`; plan: `docs/backend/phases/PHASE-4-review-centre.md` |
 | 4a, 5 | Draft specifications. One review round on their changes for D-18 to D-21 is still owed before each is approved. Owner questions open in each §12. Nothing built | `docs/backend/phases/` |
 | 6 to 9, Track F | Not started | `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md` |
 
@@ -28,9 +28,8 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 
 ## Waiting for the owner
 
-1. The ten questions of the Phase 4 plan (§12), and one of Phase 3: may a manager with only finished jobs at a site go on opening jobs there (Phase 3 handoff §8.1)?
-2. Agree the text of `docs/backend/OPERATOR_IDENTITY_CHECK.md`, and choose the e-mail service (nobody can sign in without one).
-3. When to do the zod 4 upgrade. Best before sign-in is exposed.
-4. How to close the audit-trigger gap (Phase 0 OQ-20). Needed before the first production data.
-5. The roles and permissions redesign. Until it is done, do not enforce the prototype's permission keys (decision D-02).
-6. The commercial documents domain (D-07), before any invoice-document, quote, variation, credit note or payment work.
+1. Agree the text of `docs/backend/OPERATOR_IDENTITY_CHECK.md`, and choose the e-mail service (nobody can sign in without one).
+2. When to do the zod 4 upgrade. Best before sign-in is exposed.
+3. How to close the audit-trigger gap (Phase 0 OQ-20). Needed before the first production data.
+4. The roles and permissions redesign. Until it is done, do not enforce the prototype's permission keys (decision D-02).
+5. The commercial documents domain (D-07), before any invoice-document, quote, variation, credit note or payment work.

@@ -1,6 +1,6 @@
 # THE LEDGER — BACKEND IMPLEMENTATION ROADMAP
 
-Version: 2.4
+Version: 2.5
 Status: AUTHORITATIVE — all decisions in BACKEND_OPEN_DECISIONS.md approved (October 20, 2026)
 Date: October 20, 2026
 Authority: Backend Documentation Reconciliation Pass
@@ -17,6 +17,7 @@ Authority: Backend Documentation Reconciliation Pass
 | 2.2 | October 20, 2026 | Phases 4 and 5: approval creates financial records in the same transaction through an approval-effects port (D-17) |
 | 2.3 | December 26, 2026 | One instance per company (D-18): Phase 2 makes provisioning refuse a second company; Track O added. Archive and reactivation in Phase 2, archive period and erase in Phase 9 (D-19). Two-factor sign-in in Phase 2 (D-20) |
 | 2.4 | December 26, 2026 | Phase 2 approved. Workers get a code by e-mail and Phase 4 limits submissions (D-22); archiving only stops sign-in (D-23); Phase 9 and Track O items named by Phase 2 added |
+| 2.5 | December 28, 2026 | Phase 4 approved with D-32 to D-42: Phases 3, 4, 4a and 5 amended |
 
 ---
 
@@ -205,6 +206,8 @@ Future    Document Intelligence Module — not part of v1
 - Worker rate model: profile base rate plus a job override, set by the CEO only; a PM requests (TIMESHEET_DOMAIN.md, D-26)
 - Requests to the CEO: a pay rate, and a cancellation the PM may not do alone (D-26, D-30)
 - Held late hours, decided by the CEO (D-27); a separate, erasable list of old addresses (D-29)
+- A grace period set when a worker is taken off a job (D-34); only open jobs let a PM open jobs at a site (D-42)
+- The CEO lifts an account's limits, with password and code (D-41)
 - Worker assignment with date-level conflict detection and audited override (SCHEDULING_DOMAIN.md)
 - Schedule view as a projection of jobs and assignments (no separate schedule entity)
 - Shift start and end; single in-progress shift per worker; `pm_closed` for unreachable workers; `ShiftEnded` triggers timesheet creation in Phase 4
@@ -219,6 +222,7 @@ Future    Document Intelligence Module — not part of v1
 - A worker response never contains a financial field (test)
 - A PM reads every job, cannot change another PM's, and never sees a pay rate (test)
 - A request or late hours change nothing before the CEO's decision (test)
+- A job with an unacknowledged safety or critical problem cannot be cancelled (D-40, test)
 
 **Unlocks:** Phase 4, Phase 4a, Phase 6a
 
@@ -235,15 +239,17 @@ Future    Document Intelligence Module — not part of v1
 - Timesheet creation from `ShiftEnded` (no standalone timesheets)
 - Report, expense and issue intake; offline queue replay is idempotent (client-generated submission key)
 - Typed submissions with a unified review queue query (per D-04)
-- Approval authority: PM own jobs; expense > £500 or billable is CEO-only; `assertApproverAuthority()`
+- Approval authority: PM own jobs, hours they typed or closed included, with a warning (D-32); expense > £500, billable or in another currency is CEO-only (D-37); nobody approves their own; `assertApproverAuthority()`
 - Approval requires an authenticated human user; `assertAutomationCannotApprove()` refuses any system or automation actor
 - Approval-effects port (D-17): approval, financial records (via the port), audit entries and the approval event in one transaction; Review Centre never imports Financial Normalization
-- Rejection: mandatory reason, frozen after rejection, never deleted; resubmission with `rejected_submission_ref`; correction window closes when the job closes
+- Rejection: mandatory reason, frozen after rejection, never deleted; resubmission with `rejected_submission_ref`; correction window closes when the job closes, except for costs
+- Late costs wait on a finished job for the CEO or its manager (D-35); costs and problems after the grace period are refused (D-34)
+- A leaver's rejected cost or report entered again; corrections on top of decided items, which never move money (D-36)
 - Withdrawal before the reviewer opens the submission only
 - Report approval is all-or-nothing (invariant 12)
 - Issue lifecycle (acknowledgement, not approval)
 - Accepted late hours become a timesheet approved by that CEO, in one transaction (D-27)
-- `ConfirmJobFinancialClosure` (CEO only) with job row lock and pending-submission check (per D-06)
+- `ConfirmJobFinancialClosure` (CEO only) with job row lock and pending-submission check (per D-06); everything else unfinished is confirmed by name (D-39), and an unacknowledged safety or critical problem blocks (D-40)
 - Advisory review intelligence read models (priority, recommendations, analytics), labelled advisory, with no write path to approval
 - File upload via the `FileStorage` interface (per D-11)
 - All Expense, Timesheet, Report, Rejection and Issue domain audit entry types
@@ -254,6 +260,8 @@ Future    Document Intelligence Module — not part of v1
 - Approval by a system actor, a worker or a PM outside the job is refused (test)
 - Approval of an already-approved submission is a no-op returning current state (test)
 - A job cannot close while a submission is pending, including under concurrent intake (test)
+- A job cannot close while something unfinished on it has not been confirmed (test)
+- A correction on top changes no decision, money or record (test)
 
 **Unlocks:** Phase 5
 
@@ -272,6 +280,7 @@ Future    Document Intelligence Module — not part of v1
 - Asset register and lifecycle `available → assigned → in_use → maintenance → retired` (retired is terminal, CEO-only)
 - Asset assignment exclusivity (one active job at a time)
 - Asset cost model (per hour or per use)
+- Equipment still on a job is confirmed when it closes (D-39)
 - Low stock alert event
 - Stock level updates from `InventoryMutationCreated` (consumer completed in Phase 5)
 - Equipment and Asset reconciled into one Asset register (the prototype has both)
@@ -298,7 +307,7 @@ Future    Document Intelligence Module — not part of v1
 - Expense → `ExpenseEntry`; billable expense → `InvoiceLineItem (pending_inclusion)`
 - Report → one `InventoryMutation` per stock line (unit cost frozen) and one `EquipmentUsageRecord` per equipment line (cost rate frozen)
 - Payroll record contributions by worker, period and classification; generic CSV export per segment (per D-09)
-- Void and adjustment requests (PM may request) and CEO-only approval; append-only correction records; original record `status` is the only field that changes
+- Void and adjustment requests (a PM may request on own jobs, finished ones included, D-36) and CEO-only approval; nobody corrects their own items; append-only correction records; original record `status` is the only field that changes
 - Job mini-ledger query, net of corrections
 - Repository exposes no content-update methods for financial records
 - Financial Record Correction domain audit entry types
