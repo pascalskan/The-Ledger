@@ -61,7 +61,7 @@ const insertText = (table: string, row: Row) => {
 const insert = (query: Query, table: string, row: Row) => query(insertText(table, row), Object.values(row));
 
 async function add(table: string, row: Row): Promise<void> {
-  expect(await outcome(insertText(table, row), Object.values(row)), table).toBe("accepted");
+  expect.soft(await outcome(insertText(table, row), Object.values(row)), table).toBe("accepted");
 }
 
 const START = new Date("2026-03-02T08:00:00Z");
@@ -239,7 +239,7 @@ const PART_4_1 = `(${TABLES.map((name) => `'review.${name}'::regclass`).join(","
 
 describe("the catalogue of part 4.1", () => {
   it("has these tables and no other", async () => {
-    expect(await lines(`SELECT tablename AS line FROM pg_tables WHERE schemaname = 'review' ORDER BY 1`)).toEqual(TABLES);
+    expect.soft(await lines(`SELECT tablename AS line FROM pg_tables WHERE schemaname = 'review' ORDER BY 1`)).toEqual(TABLES);
   });
 
   it("has the specified columns, types, nulls and defaults", async () => {
@@ -435,7 +435,6 @@ const refused = (message: string) => `42501 ${message}`;
 
 describe("the checks of the header", () => {
   it.each<[string, Row, string]>([
-    ["an unknown type", { submission_type: "issue" }, "submissions_type_check"],
     ["an unknown status", { status: "open" }, "submissions_status_check"],
     ["a time of opening alone", { opened_at: START }, "submissions_opened_check"],
     ["approved with no decision", { status: "approved" }, "submissions_decided_check"],
@@ -447,7 +446,7 @@ describe("the checks of the header", () => {
     ["a line feed in a device id", { device_id: "a\nb" }, "submissions_device_id_check"],
   ])("refuses %s", async (_name, change, constraint) => {
     const w = await world();
-    expect((await headerOnly(w, null, change)).result).toBe(violates(constraint));
+    expect.soft((await headerOnly(w, null, change)).result).toBe(violates(constraint));
   });
 
   it("holds the people, the decision and the reference to each other", async () => {
@@ -466,21 +465,23 @@ describe("the checks of the header", () => {
       [{ submission_id: id, rejected_submission_ref: id }, "submissions_self_ref_check"],
     ];
     for (const [change, constraint] of cases) {
-      expect((await headerOnly(w, null, change)).result, constraint).toBe(violates(constraint));
+      expect.soft((await headerOnly(w, null, change)).result, constraint).toBe(violates(constraint));
     }
-    expect((await headerOnly(w, null, decided)).result).toBe("accepted");
-    expect((await headerOnly(w, null, { device_id: "d".repeat(100) })).result).toBe("accepted");
+    expect.soft((await headerOnly(w, null, decided)).result).toBe("accepted");
+    expect.soft((await headerOnly(w, null, { device_id: "d".repeat(100) })).result).toBe("accepted");
   });
 
   it("gives a shift exactly to a timesheet and a report", async () => {
     const w = await world();
     const shiftId = await shift(w);
-    expect((await headerOnly(w, shiftId, { submission_type: "expense" })).result).toBe(violates("submissions_shift_check"));
+    // With a shift, so that only the type is at fault.
+    expect.soft((await headerOnly(w, shiftId, { submission_type: "issue" })).result).toBe(violates("submissions_type_check"));
+    expect.soft((await headerOnly(w, shiftId, { submission_type: "expense" })).result).toBe(violates("submissions_shift_check"));
     for (const submission_type of ["timesheet", "report"]) {
-      expect((await headerOnly(w, null, { submission_type })).result).toBe(violates("submissions_shift_check"));
-      expect((await headerOnly(w, shiftId, { submission_type })).result).toBe("accepted");
+      expect.soft((await headerOnly(w, null, { submission_type })).result).toBe(violates("submissions_shift_check"));
+      expect.soft((await headerOnly(w, shiftId, { submission_type })).result).toBe("accepted");
     }
-    expect((await headerOnly(w, null)).result).toBe("accepted");
+    expect.soft((await headerOnly(w, null)).result).toBe("accepted");
   });
 });
 
@@ -500,7 +501,7 @@ describe("the checks of a timesheet and its price", () => {
   ])("refuses %s", async (_name, change, check) => {
     const w = await world();
     const named = change.pm_closed_by === "manager" ? { ...change, pm_closed_by: w.managerId } : change;
-    expect((await submit(w, { sheet: named })).result).toBe(violates(`timesheet_submissions_${check}_check`));
+    expect.soft((await submit(w, { sheet: named })).result).toBe(violates(`timesheet_submissions_${check}_check`));
   });
 
   it("is no stricter than the shift: seconds, a long break, a note of 2,000 lines and a manager's close", async () => {
@@ -529,7 +530,7 @@ describe("the checks of a timesheet and its price", () => {
     ["a tab in a reason", { billable_seconds: 3600, gross_value: "12.50", billable_adjustment_reason: "a\tb" }, "reason"],
   ])("refuses %s", async (_name, change, check) => {
     const w = await world();
-    expect((await submit(w, { price: change })).result).toBe(violates(`timesheet_pricing_${check}_check`));
+    expect.soft((await submit(w, { price: change })).result).toBe(violates(`timesheet_pricing_${check}_check`));
   });
 
   it("takes a lowered price with its reason, of 1,000 characters in lines", async () => {
@@ -550,13 +551,13 @@ describe("the checks of a rejection", () => {
   ])("refuses %s", async (_name, reason, expected) => {
     const w = await world();
     const { id } = await submitted(w);
-    expect(await reject(w, id, reason)).toContain(expected);
+    expect.soft(await reject(w, id, reason)).toContain(expected);
   });
 
   it("takes 10 and 1,000 characters, in lines", async () => {
     const w = await world();
     for (const reason of ["ten chars!", `a\n${"r".repeat(998)}`]) {
-      expect(await reject(w, (await submitted(w)).id, reason)).toBe("accepted");
+      expect.soft(await reject(w, (await submitted(w)).id, reason)).toBe("accepted");
     }
   });
 });
@@ -566,39 +567,39 @@ describe("the keys, across two companies", () => {
     const [w, other] = [await world(), await world()];
     const theirs = await shift(other);
     const fk = (name: string) => `23503 ${name}_fkey`;
-    expect((await headerOnly(w, null, { job_id: other.jobId })).result).toBe(fk("submissions_job_id"));
-    expect((await headerOnly(w, null, { submitter_id: other.workerId })).result).toBe(fk("submissions_submitter_id"));
-    expect((await headerOnly(w, null, { opened_at: START, opened_by: other.managerId })).result).toBe(
+    expect.soft((await headerOnly(w, null, { job_id: other.jobId })).result).toBe(fk("submissions_job_id"));
+    expect.soft((await headerOnly(w, null, { submitter_id: other.workerId })).result).toBe(fk("submissions_submitter_id"));
+    expect.soft((await headerOnly(w, null, { opened_at: START, opened_by: other.managerId })).result).toBe(
       fk("submissions_opened_by"),
     );
     const decided = { status: "approved", decided_at: START, decided_by: other.managerId, decided_xact: "1" };
-    expect((await headerOnly(w, null, decided)).result).toBe(fk("submissions_decided_by"));
-    expect((await headerOnly(w, theirs)).result).toBe(fk("submissions_shift_id"));
-    expect((await submit(w, { sheet: { recorded_by: other.managerId } })).result).toBe(fk("timesheet_submissions_recorded_by"));
+    expect.soft((await headerOnly(w, null, decided)).result).toBe(fk("submissions_decided_by"));
+    expect.soft((await headerOnly(w, theirs)).result).toBe(fk("submissions_shift_id"));
+    expect.soft((await submit(w, { sheet: { recorded_by: other.managerId } })).result).toBe(fk("timesheet_submissions_recorded_by"));
     const closed = { pm_closed: true, pm_closed_by: other.managerId, pm_close_reason: "Forgot" };
-    expect((await submit(w, { sheet: closed })).result).toBe(fk("timesheet_submissions_pm_closed_by"));
-    expect((await submit(w, { price: { rate_set_by: other.managerId } })).result).toBe(fk("timesheet_pricing_rate_set_by"));
+    expect.soft((await submit(w, { sheet: closed })).result).toBe(fk("timesheet_submissions_pm_closed_by"));
+    expect.soft((await submit(w, { price: { rate_set_by: other.managerId } })).result).toBe(fk("timesheet_pricing_rate_set_by"));
   });
 
   it("holds a shift to the sender and the job it was worked on", async () => {
     const w = await world();
     const elsewhere = await w.job();
     const shiftId = await shift(w);
-    expect((await headerOnly(w, shiftId, { submitter_id: w.otherId })).result).toBe("23503 submissions_shift_id_fkey");
-    expect((await headerOnly(w, shiftId, { job_id: elsewhere.jobId })).result).toBe("23503 submissions_shift_id_fkey");
+    expect.soft((await headerOnly(w, shiftId, { submitter_id: w.otherId })).result).toBe("23503 submissions_shift_id_fkey");
+    expect.soft((await headerOnly(w, shiftId, { job_id: elsewhere.jobId })).result).toBe("23503 submissions_shift_id_fkey");
   });
 
   it("holds a reference, a rejection and a price to the company's own submission", async () => {
     const [w, other] = [await world(), await world()];
     const theirs = (await submitted(other)).id;
-    expect((await headerOnly(w, null, { rejected_submission_ref: theirs })).result).toBe("23503 submissions_rejected_ref_fkey");
-    expect(await outcome(insertText("review.rejections", reasonRow(w, theirs)), Object.values(reasonRow(w, theirs)))).toBe(
+    expect.soft((await headerOnly(w, null, { rejected_submission_ref: theirs })).result).toBe("23503 submissions_rejected_ref_fkey");
+    expect.soft(await outcome(insertText("review.rejections", reasonRow(w, theirs)), Object.values(reasonRow(w, theirs)))).toBe(
       "23503 rejections_submission_id_fkey",
     );
     // A price with no timesheet, and one whose copy of the worked time is not the timesheet's.
     const id = randomUUID();
     const shiftId = await shift(w);
-    for (const rows of [[price(w, id)], [sheet(w, id), price(w, id, { worked_seconds: 27001 })]]) {
+    for (const rows of [[price(w, id)], [sheet(w, id), price(w, id, { worked_seconds: 27001, billable_seconds: 27001 })]]) {
       const result = await together(async (query) => {
         await insert(query, "review.submissions", header(w, id, shiftId));
         if (rows.length === 2) await insert(query, "review.timesheet_submissions", rows[0]!);
@@ -616,17 +617,17 @@ describe("the keys, across two companies", () => {
     await add("operational.shift_keys", key);
     await add("operational.shifts", row);
     await submitted(other, { id, shiftId: theirShift });
-    expect((await headerOnly(w, null, { submission_id: id })).result).toBe("23505 submissions_pkey");
+    expect.soft((await headerOnly(w, null, { submission_id: id })).result).toBe("23505 submissions_pkey");
   });
 
   it("allows one live timesheet and one live report for a shift", async () => {
     const w = await world();
     const first = await submitted(w);
     const again = () => submit(w, { shiftId: first.shiftId });
-    expect((await again()).result).toBe("23505 submissions_live_shift_key");
-    expect((await headerOnly(w, first.shiftId, { submission_type: "report" })).result).toBe("accepted");
-    expect(await update("submissions", first.id, approved(w))).toBe("accepted");
-    expect((await again()).result).toBe("23505 submissions_live_shift_key");
+    expect.soft((await again()).result).toBe("23505 submissions_live_shift_key");
+    expect.soft((await headerOnly(w, first.shiftId, { submission_type: "report" })).result).toBe("accepted");
+    expect.soft(await update("submissions", first.id, approved(w))).toBe("accepted");
+    expect.soft((await again()).result).toBe("23505 submissions_live_shift_key");
 
     for (const end of ["rejected", "withdrawn"]) {
       const gone = await submitted(w);
@@ -638,13 +639,13 @@ describe("the keys, across two companies", () => {
   it("allows one correction that counts for a rejection", async () => {
     const w = await world();
     const first = await submitted(w);
-    expect(await reject(w, first.id)).toBe("accepted");
+    expect.soft(await reject(w, first.id)).toBe("accepted");
     const correction = () => headerOnly(w, null, { rejected_submission_ref: first.id });
     const one = await correction();
     expect(one.result).toBe("accepted");
-    expect((await correction()).result).toBe("23505 submissions_correction_key");
-    expect(await update("submissions", one.id, withdrawn())).toBe("accepted");
-    expect((await correction()).result).toBe("accepted");
+    expect.soft((await correction()).result).toBe("23505 submissions_correction_key");
+    expect.soft(await update("submissions", one.id, withdrawn())).toBe("accepted");
+    expect.soft((await correction()).result).toBe("accepted");
   });
 
   it("accepts held hours once, whatever became of the first", async () => {
@@ -652,8 +653,8 @@ describe("the keys, across two companies", () => {
     const shiftId = await shift(w);
     const late = { shiftId, sheet: { held_shift_id: shiftId } };
     const first = await submitted(w, late);
-    expect(await reject(w, first.id)).toBe("accepted");
-    expect((await submit(w, late)).result).toBe("23505 timesheet_submissions_held_shift_key");
+    expect.soft(await reject(w, first.id)).toBe("accepted");
+    expect.soft((await submit(w, late)).result).toBe("23505 timesheet_submissions_held_shift_key");
   });
 });
 
@@ -663,11 +664,11 @@ describe("the header's rules", () => {
     const done = refused("a decided or withdrawn submission cannot change");
     for (const end of ["approved", "rejected", "withdrawn"]) {
       const { id } = await submitted(w);
-      if (end === "approved") expect(await update("submissions", id, approved(w))).toBe("accepted");
-      if (end === "rejected") expect(await reject(w, id)).toBe("accepted");
-      if (end === "withdrawn") expect(await update("submissions", id, withdrawn())).toBe("accepted");
+      if (end === "approved") expect.soft(await update("submissions", id, approved(w))).toBe("accepted");
+      if (end === "rejected") expect.soft(await reject(w, id)).toBe("accepted");
+      if (end === "withdrawn") expect.soft(await update("submissions", id, withdrawn())).toBe("accepted");
       for (const change of [{ status: "pending_review" }, opened(w), { device_id: "x" }, { status: end }]) {
-        expect(await update("submissions", id, change), end).toBe(done);
+        expect.soft(await update("submissions", id, change), end).toBe(done);
       }
     }
   });
@@ -692,7 +693,7 @@ describe("the header's rules", () => {
       created_xact: "1",
     };
     for (const [column, value] of Object.entries(changes)) {
-      expect(await update("submissions", id, { [column]: value }), column).toBe(
+      expect.soft(await update("submissions", id, { [column]: value }), column).toBe(
         refused("the content of a submission cannot change"),
       );
     }
@@ -701,18 +702,18 @@ describe("the header's rules", () => {
   it("is opened once, and then cannot be withdrawn", async () => {
     const w = await world();
     const { id } = await submitted(w);
-    expect(await update("submissions", id, opened(w))).toBe("accepted");
+    expect.soft(await update("submissions", id, opened(w))).toBe("accepted");
     for (const change of [{ opened_at: START }, { opened_by: w.otherId }, { opened_at: null, opened_by: null }]) {
-      expect(await update("submissions", id, change)).toBe(refused("a submission is opened once"));
+      expect.soft(await update("submissions", id, change)).toBe(refused("a submission is opened once"));
     }
-    expect(await update("submissions", id, withdrawn())).toBe(refused("an opened submission cannot be withdrawn"));
-    expect(await update("submissions", id, approved(w))).toBe("accepted");
+    expect.soft(await update("submissions", id, withdrawn())).toBe(refused("an opened submission cannot be withdrawn"));
+    expect.soft(await update("submissions", id, approved(w))).toBe("accepted");
   });
 
   it("names the deciding transaction itself", async () => {
     const w = await world();
     const pending = (await submitted(w)).id;
-    expect(await update("submissions", pending, { decided_xact: "1" })).toBe(refused("only a decision names its transaction"));
+    expect.soft(await update("submissions", pending, { decided_xact: "1" })).toBe(refused("only a decision names its transaction"));
     for (const decide of [approved, rejected]) {
       const { id } = await submitted(w);
       let ids: unknown;
@@ -743,13 +744,13 @@ describe("the price's one change", () => {
   it("lowers billable time once, while pending", async () => {
     const w = await world();
     const { id } = await submitted(w);
-    expect(await update("timesheet_pricing", id, { billable_adjustment_reason: "x" })).toBe(once);
-    expect(await update("timesheet_pricing", id, { billable_seconds: 27000 })).toBe(once);
-    expect(await update("timesheet_pricing", id, lowered(30000, "104.17"))).toBe(once);
-    expect(await update("timesheet_pricing", id, { billable_seconds: null })).toBe(once);
-    expect(await update("timesheet_pricing", id, lowered(3600, "12.50"))).toBe("accepted");
-    expect(await update("timesheet_pricing", id, lowered(1800, "6.25"))).toBe(once);
-    expect(await update("timesheet_pricing", id, lowered(27000, "93.75"))).toBe(once);
+    expect.soft(await update("timesheet_pricing", id, { billable_adjustment_reason: "x" })).toBe(once);
+    expect.soft(await update("timesheet_pricing", id, { billable_seconds: 27000 })).toBe(once);
+    expect.soft(await update("timesheet_pricing", id, lowered(30000, "104.17"))).toBe(once);
+    expect.soft(await update("timesheet_pricing", id, { billable_seconds: null })).toBe(once);
+    expect.soft(await update("timesheet_pricing", id, lowered(3600, "12.50"))).toBe("accepted");
+    expect.soft(await update("timesheet_pricing", id, lowered(1800, "6.25"))).toBe(once);
+    expect.soft(await update("timesheet_pricing", id, lowered(27000, "93.75"))).toBe(once);
   });
 
   it("changes nothing else", async () => {
@@ -765,7 +766,7 @@ describe("the price's one change", () => {
       rate_set_by: w.otherId,
     };
     for (const [column, value] of Object.entries(frozen)) {
-      expect(await update("timesheet_pricing", id, { ...lowered(3600, "12.50"), [column]: value }), column).toBe(
+      expect.soft(await update("timesheet_pricing", id, { ...lowered(3600, "12.50"), [column]: value }), column).toBe(
         refused("the frozen price cannot change"),
       );
     }
@@ -778,7 +779,7 @@ describe("the price's one change", () => {
       if (end === "approved") await update("submissions", id, approved(w));
       if (end === "rejected") await reject(w, id);
       if (end === "withdrawn") await update("submissions", id, withdrawn());
-      expect(await update("timesheet_pricing", id, lowered(3600, "12.50")), end).toBe(
+      expect.soft(await update("timesheet_pricing", id, lowered(3600, "12.50")), end).toBe(
         refused("the price of a decided or withdrawn submission cannot change"),
       );
     }
@@ -793,7 +794,7 @@ describe("content is written with its new header", () => {
     const w = await world();
     const shiftId = await shift(w);
     const alone = sheet(w, randomUUID());
-    expect(await outcome(insertText("review.timesheet_submissions", alone), Object.values(alone))).toBe(hours);
+    expect.soft(await outcome(insertText("review.timesheet_submissions", alone), Object.values(alone))).toBe(hours);
     const cases: Changes[] = [
       { header: { submission_type: "report" } },
       { header: { status: "approved", decided_at: START, decided_by: w.managerId, decided_xact: "1" } },
@@ -801,14 +802,14 @@ describe("content is written with its new header", () => {
       { sheet: { worker_id: w.otherId } },
       { sheet: { held_shift_id: randomUUID() } },
     ];
-    for (const changes of cases) expect((await submit(w, { shiftId, ...changes })).result).toBe(hours);
+    for (const changes of cases) expect.soft((await submit(w, { shiftId, ...changes })).result).toBe(hours);
   });
 
   it("refuses hours and a price added in a later transaction", async () => {
     const w = await world();
     const { id } = await headerOnly(w, await shift(w));
     const facts = sheet(w, id);
-    expect(await outcome(insertText("review.timesheet_submissions", facts), Object.values(facts))).toBe(hours);
+    expect.soft(await outcome(insertText("review.timesheet_submissions", facts), Object.values(facts))).toBe(hours);
 
     const second = randomUUID();
     const shiftId = await shift(w);
@@ -819,7 +820,7 @@ describe("content is written with its new header", () => {
       }),
     ).toBe("accepted");
     const money = price(w, second);
-    expect(await outcome(insertText("review.timesheet_pricing", money), Object.values(money))).toBe(priced);
+    expect.soft(await outcome(insertText("review.timesheet_pricing", money), Object.values(money))).toBe(priced);
   });
 
   it("refuses a price once the header is decided, in the same transaction", async () => {
@@ -843,9 +844,9 @@ describe("a rejection and its reason go together", () => {
   it("refuses either alone at commit, and takes them in either order", async () => {
     const w = await world();
     const { id } = await submitted(w);
-    expect(await update("submissions", id, rejected(w))).toBe(needs);
+    expect.soft(await update("submissions", id, rejected(w))).toBe(needs);
     const row = reasonRow(w, id);
-    expect(await outcome(insertText("review.rejections", row), Object.values(row))).toBe(
+    expect.soft(await outcome(insertText("review.rejections", row), Object.values(row))).toBe(
       refused("only a rejected submission has a reason"),
     );
     expect(
@@ -859,7 +860,7 @@ describe("a rejection and its reason go together", () => {
   it("refuses a header born rejected without one", async () => {
     const w = await world();
     const born = { status: "rejected", decided_at: START, decided_by: w.managerId, decided_xact: "1" };
-    expect((await headerOnly(w, null, born)).result).toBe(needs);
+    expect.soft((await headerOnly(w, null, born)).result).toBe(needs);
   });
 });
 
@@ -867,20 +868,20 @@ describe("rows that stay as written", () => {
   it("changes no timesheet and no rejection", async () => {
     const w = await world();
     const { id } = await submitted(w);
-    expect(await update("timesheet_submissions", id, { notes: "x" })).toBe(
+    expect.soft(await update("timesheet_submissions", id, { notes: "x" })).toBe(
       refused("rows of review.timesheet_submissions never change"),
     );
-    expect(await reject(w, id)).toBe("accepted");
-    expect(await update("rejections", id, { reason: "Another reason" })).toBe(refused("rows of review.rejections never change"));
+    expect.soft(await reject(w, id)).toBe("accepted");
+    expect.soft(await update("rejections", id, { reason: "Another reason" })).toBe(refused("rows of review.rejections never change"));
   });
 
   it.each(TABLES)("deletes and truncates nothing from %s, for the owner too", async (table) => {
     const w = await world();
     const { id } = await submitted(w);
-    expect(await reject(w, id)).toBe("accepted");
+    expect.soft(await reject(w, id)).toBe("accepted");
     const never = refused(`rows of review.${table} are never deleted`);
-    expect(await outcome(`DELETE FROM review.${table} WHERE submission_id = $1`, [id])).toBe(never);
-    expect(await outcome(`TRUNCATE review.${table} CASCADE`)).toBe(never);
+    expect.soft(await outcome(`DELETE FROM review.${table} WHERE submission_id = $1`, [id])).toBe(never);
+    expect.soft(await outcome(`TRUNCATE review.${table} CASCADE`)).toBe(never);
   });
 });
 
@@ -932,7 +933,7 @@ describe("what the use cases do, as ledger_app", () => {
       await appSubmit(uow, w, id, shiftId);
       await appSet(uow, "submissions", id, approved(w));
     });
-    expect(await statusOf(id)).toEqual(["approved"]);
+    expect.soft(await statusOf(id)).toEqual(["approved"]);
   });
 
   it("opens, lowers the billable time and approves", async () => {
@@ -948,7 +949,7 @@ describe("what the use cases do, as ledger_app", () => {
       });
       await appSet(uow, "submissions", id, approved(w));
     });
-    expect(await statusOf(id)).toEqual(["approved"]);
+    expect.soft(await statusOf(id)).toEqual(["approved"]);
   });
 
   it("rejects with a reason, and withdraws", async () => {
@@ -970,7 +971,7 @@ describe("what the use cases do, as ledger_app", () => {
     const [id, shiftId] = [randomUUID(), await shift(w)];
     await asApp(w, (uow) => appSubmit(uow, w, id, shiftId));
     await asApp(w, (uow) => appSet(uow, "submissions", id, opened(w)));
-    expect(await attempt(() => asApp(w, (uow) => appSet(uow, "submissions", id, withdrawn())))).toBe(
+    expect.soft(await attempt(() => asApp(w, (uow) => appSet(uow, "submissions", id, withdrawn())))).toBe(
       refused("an opened submission cannot be withdrawn"),
     );
   });
@@ -983,7 +984,7 @@ describe("the database proofs of §3.11a", () => {
     for (const [rate, gross] of [["0.01", "0.01"], ["10.01", "5.01"]] as const) {
       const [id, shiftId] = [randomUUID(), await shift(w)];
       await asApp(w, (uow) => appSubmit(uow, w, id, shiftId, rate, 1800));
-      expect(await rows("SELECT gross_value FROM review.timesheet_pricing WHERE submission_id = $1", [id])).toEqual([
+      expect.soft(await rows("SELECT gross_value FROM review.timesheet_pricing WHERE submission_id = $1", [id])).toEqual([
         { gross_value: gross },
       ]);
     }
@@ -1012,7 +1013,7 @@ describe("the database proofs of §3.11a", () => {
     expect(refusalOf(caught)).toBe(refused("a rejected submission needs its reason"));
     // Not an AppError, a lock timeout or a body fault, so the error handler answers 500.
     expect(caught).not.toBeInstanceOf(AppError);
-    expect(await statusOf(id)).toEqual([]);
-    expect(await rows("SELECT 1 FROM operational.shifts WHERE shift_id = $1", [shiftId])).toEqual([]);
+    expect.soft(await statusOf(id)).toEqual([]);
+    expect.soft(await rows("SELECT 1 FROM operational.shifts WHERE shift_id = $1", [shiftId])).toEqual([]);
   });
 });
