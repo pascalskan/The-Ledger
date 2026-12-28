@@ -369,12 +369,13 @@ function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolea
       throw new RegistryError(`The port "${name}" is required by "${requirers.join('", "')}" but no module provides it`);
     }
   }
+  // Before the next refusal: a used port its module forgot to list is named for what it is.
+  checkUses(modules);
   for (const [name, { module }] of provided) {
     if (!required.has(name) && !optional.has(name)) {
       throw new RegistryError(`Module "${module}" provides the port "${name}", which no module requires`);
     }
   }
-  checkUses(modules);
   return { required, provided, tokens, order: creationOrder(provided) };
 }
 

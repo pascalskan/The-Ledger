@@ -865,6 +865,20 @@ describe("a port implementation that uses other ports", () => {
     );
   });
 
+  it("names a used port its module forgot to list, though no other module lists it either", () => {
+    expectRegistryError(
+      () =>
+        build([
+          provider({ name: "first", provides: one, uses: [two], requires: [] }),
+          provider({ name: "second", provides: two }),
+          consumer(one),
+        ]),
+      '"one.run"',
+      '"two.run"',
+      "neither",
+    );
+  });
+
   it("gives an optional used port from find, undefined where nothing provides it, and never from get", () => {
     const found: unknown[] = [];
     const first = (create: (deps: ModuleDeps) => void) =>
