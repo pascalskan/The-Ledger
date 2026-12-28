@@ -7,7 +7,7 @@ import { createShiftEnded, type ShiftTimesheetDependencies } from "./application
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import { RefusedError } from "./domain/errors";
 
-// UC4-01 and the two answers to Operational, with no database: ports.db.test.ts has the real chain.
+// UC4-01 and the three answers to Operational, with no database: ports.db.test.ts has the real chain.
 
 const shift: ShiftEndedInput = {
   shiftId: "s", jobId: "j", assignmentId: "a", assignedAt: new Date("2026-03-01T00:00:00Z"), workerId: "w",
@@ -99,7 +99,7 @@ describe("a shift end", () => {
   });
 });
 
-describe("the two answers to Operational", () => {
+describe("the three answers to Operational", () => {
   const port = createPendingSubmissions(
     {
       listUnsettled: async () => [

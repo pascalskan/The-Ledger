@@ -25,7 +25,7 @@ import { createPendingSubmissionsProvider, createShiftEndedProvider } from "./de
 import { createReviewCentreModule } from "./index";
 
 // Part 4.1 against the real database and through real HTTP: what every way of ending a shift writes
-// (UC4-01), that a failure leaves the shift open, and the two answers Operational asks for (§4.8).
+// (UC4-01), that a failure leaves the shift open, and the three answers Operational asks for (§4.8).
 
 /** A rate nothing else holds, so that a search of answers and logs for it means something. */
 const RATE = "7391.17";
