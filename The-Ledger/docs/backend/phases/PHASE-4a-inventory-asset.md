@@ -1,9 +1,9 @@
 # PHASE 4a — INVENTORY & ASSET MODULE
 
-Version: 0.9 (DRAFT): the cross-plan review of D-25; see the change table below
+Version: 0.10 (DRAFT): the owner's Phase 4 answers (D-32 to D-42); see the change table below
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
-Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
+Branch: `agent/backend-architect/phase-4a-amend-d32` (from `backend`)
 
 | Version | What changed |
 |---|---|
@@ -16,10 +16,11 @@ Branch: `agent/backend-architect/phase-4a-spec` (from `backend`)
 | 0.7.5 | The assignment view names a worker holder (`worker`) |
 | 0.8 | D-25: a PM sees every job and worker and changes only their own, refused `403`; D-26 and D-27 noted; OQ3-01 answered |
 | 0.9 | Another PM's job use is hidden again; repeats before the change right; OQ4a-25 and 26 to the owner |
+| 0.10 | D-39: equipment still on a job is confirmed at closing (§4.6, F4a-7); D-36: usage of a re-entered report is the author's; gate rows G4a-85 to 87 |
 
 Every choice the sources do not settle is a question in §12, numbered `OQ4a-nn`. The text describes the recommended answer. Where sources disagree, or this draft departs from one, §2.3 says so (`C4a-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
-**Depends on other specifications.** The owner approved Phase 2 on December 26, 2026 (v0.7.3); its current text is v0.8.9, with the e-mailed codes for workers (D-22), and its code is in `backend`. The owner approved Phase 3 on December 27, 2026; its text with those changes (D-25 to D-31) is v1.0. Phase 4 (draft v0.11) and Phase 5 (draft v0.8.2) wait for the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
+**Depends on other specifications.** The owner approved Phase 2 on December 26, 2026 (v0.7.3); its current text is v0.8.9, with the e-mailed codes for workers (D-22), and its code is in `backend`. The owner approved Phase 3 on December 27, 2026; its text with those changes (D-25 to D-31) is v1.0. The owner approved the Phase 4 plan (v0.13.2) on December 28, 2026; D-32 to D-42 are its answers. Phase 5 (draft v0.8.5) waits for the owner. What rests on an open answer is marked `[OQ2-nn]`, `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
 
 ---
 
@@ -41,6 +42,7 @@ Every choice the sources do not settle is a question in §12, numbered `OQ4a-nn`
 | S4a-10 | The `review_centre.usageCatalogue` port and the foreign keys on the report lines |
 | S4a-11 | Stock and Asset audit types and events |
 | S4a-12 | What an archived person still holds, shown to the CEO before reactivation (D-19; §4.6) |
+| S4a-13 | The equipment still on a job, shown to the CEO when closing it (D-39; §4.6) |
 
 ### 1.2 Excluded
 
@@ -66,11 +68,11 @@ Doctrines to verify: Approval, Audit, Job Attribution, automation never approves
 | Part | Holds | Needs the code of |
 |---|---|---|
 | 4a.1 | Catalogue, locations, levels, movements by people, alerts | Phases 1 to 3 |
-| 4a.2 | Assets, assignments, maintenance, retirement | Phases 1 to 3 |
+| 4a.2 | Assets, assignments, maintenance, retirement; what closing a job shows | Phases 1 to 4 |
 | 4a.3 | The `usageCatalogue` port and the two foreign keys | Phase 4 |
 | 4a.4 | The usage subscriber, **off** in the real registry | Phase 4 |
 
-The roadmap says 4a depends on Phase 3 only. Parts 4a.3 and 4a.4 also need Phase 4.
+The roadmap says 4a depends on Phase 3 only. The closing list of 4a.2 (job M2c), and parts 4a.3 and 4a.4, also need Phase 4.
 
 **Who changes a stock level, and when**
 
@@ -108,7 +110,7 @@ So until Phase 5 the levels leave out all usage reported so far; the opening cou
 | `getSiteContexts(uow, siteIds)` | The same fields for one page, no lock | Flags and scope on lists |
 | `listOpenShifts(uow, { jobIds, workerIds })` | `{ shiftId, jobId, workerId }[]` for shifts in progress on any of those jobs or by any of those workers; at most 200 ids each | `in_use` (§4.9), for a page in one query |
 
-**Given by Phase 4 v0.11** (§4.6, §4.7; this job does not edit it): intake refuses only an unknown id (C4-30); the five usage flags, in the review token; `describeUsage` and `suggestStockLocations`; `stockLocations` on a report approval; `ApprovalRefused`; and `reportApproved` returning `{ records, applied }`, shown in the approval's answer.
+**Given by Phase 4** (approved at v0.13.2, amended for D-32 to D-42) (§4.6, §4.7; this job does not edit it): intake refuses only an unknown id (C4-30); the five usage flags, in the review token; `describeUsage` and `suggestStockLocations`; `stockLocations` on a report approval; `ApprovalRefused`; and `reportApproved` returning `{ records, applied }`, shown in the approval's answer. For D-39, the closing screen and `UnfinishedItem = { kind, id }`; this phase adds the kind `asset_assignment` and the port `review_centre.unfinishedAssets` (§4.6).
 
 **Obligations this specification puts on Phase 5:**
 
@@ -134,6 +136,7 @@ So until Phase 5 the levels leave out all usage reported so far; the opening cou
 | OQ3-27 (stands with Phase 3's approval) | Money is GBP | — |
 | OQ4-13 | Lines are refused until this phase | — |
 | OQ4-23 | A module's folder name may differ from its schema | Not needed here: both are `inventory` |
+| D-36 (answers OQ4-33) | A departed worker's rejected report may be entered again by the CEO or the job's manager. The usage is the worker's (§4.6) | — |
 
 ---
 
@@ -151,6 +154,8 @@ So until Phase 5 the levels leave out all usage reported so far; the opening cou
 | D-23 | Archiving only stops the person signing in (§4.10) |
 | D-25 | A PM sees everything and changes only their own; pay rates excepted (D-26) |
 | D-27 | Late hours accepted by the CEO make a shift on a closed job, and no report or usage |
+| D-36 | Re-entry of a leaver's work; corrections on top move no money |
+| D-39 | Closing a job confirms everything unfinished, equipment still assigned included |
 
 ### 2.2 Domains, architecture and code
 
@@ -549,6 +554,19 @@ The names and shapes are Phase 4 §4.6's. No method returns money: intake runs a
 
 An unknown id is refused (`422 USAGE_NOT_AVAILABLE`); with no hard delete that is a fault in the client. Anything known is accepted and flagged as Phase 4 §4.5 says: ASSET does not make assignment a condition of use.
 
+**Whose use it is.** In `describeUsage`, `suggestStockLocations` and `priceUsage`, and in the usage events, `workerId` is the person whose work the report is: `coalesce(work_of, submitter_id)` (Phase 4). For a report entered again for a departed worker (D-36), the flags compare with that worker's assignments, open or overlapping the shift, and the suggested van is theirs. The manager who sent it counts for nothing here (own). The resolve methods run as the sender and judge the company only. A correction on top (D-36) changes no level and no usage.
+
+**`review_centre.unfinishedAssets`** (the token is the Review Centre's, built here; provided here; D-39). `humanOnly`, roles `['ceo']`:
+
+| Method | Answer |
+|---|---|
+| `listForJob(uow, jobId)` | `{ kind: 'asset_assignment', id }` for every **open** assignment whose target is that job, `id` being the `assignmentId`, ordered by `asset_id`. An unknown job, or another company's: `[]` |
+
+- Only job assignments count (own). Equipment a worker holds, or stationed at the site, is not assigned to the job.
+- One statement, on the open-job index of §3.12. It writes nothing and locks nothing: the caller holds the job lock, which assigning to the job takes too.
+- The Review Centre finds the port in `optionalPorts`, so a missing provider stops nothing and closing would leave equipment out; G4a-85 therefore checks the production registry. The screen names each item from `GET /assets?jobId=` (§6.2), whose rows carry the `assignmentId`.
+- **Confirming returns nothing.** After closing, the assignment stays open and is listed `job_over`, until the CEO or the job's PM returns it or the next assignment ends it (ASSET: assigned until returned). Cancelling asks for no such confirmation (D-30).
+
 **`identity.archivedEquipment`** (defined by Identity, Phase 2 §4.14; provided here). `describe(uow, userId)` answers, with no money:
 
 | List | Holds | Entry |
@@ -638,11 +656,11 @@ An asset held by a worker is available on all that worker's jobs; an asset stati
 
 ### 4.10 When jobs, sites, vans and people change
 
-Nothing here blocks a job or a site, and nothing is returned or moved automatically: nobody has confirmed where the thing is.
+Nothing here blocks a site, or a job beyond the confirmation at closing (D-39), and nothing is returned or moved automatically: nobody has confirmed where the thing is.
 
 | Change | What happens |
 |---|---|
-| A job is closed or cancelled with assets on it | They stay assigned, listed as `job_over`. The CEO or that job's PM returns them; the next assignment ends the old one. No subscriber |
+| A job is closed or cancelled with assets on it | Closing shows them and the CEO confirms each one (D-39, §4.6). Either way they stay assigned, listed as `job_over`. The CEO or that job's PM returns them; the next assignment ends the old one. No subscriber |
 | A job changes PM | The new PM holds the assignment's rights |
 | A site becomes inactive | Nothing |
 | A site is archived | SITE_DOMAIN's condition is about jobs only. Its store takes nothing in; transfer out and write-off work. The store and its stationed assets are listed as `site_archived`. An approval still waiting does not draw on it (§4.5); usage already recorded against it applies |
@@ -651,7 +669,7 @@ Nothing here blocks a job or a site, and nothing is returned or moved automatica
 | A worker is archived or changes role | Their equipment and van are listed as `holder_inactive`, each in its own list. Nothing is moved or cleared. Reactivated as a worker, they hold both again; in another role, both stay listed until returned or cleared. The reactivation check shows them (§4.6). Their late reports are still accepted by Phase 4 |
 | An item is discontinued, an asset retired | Waiting reports are still approved and priced |
 
-**Use that never reaches the count.** A report that is rejected, withdrawn or refused, and not sent again, takes nothing off. Stock is corrected by a stock count: a write-off or a receipt of the difference (§4.4).
+**Use that never reaches the count.** A report that is rejected, withdrawn or refused, and not sent or entered again (D-36), takes nothing off. Stock is corrected by a stock count: a write-off or a receipt of the difference (§4.4). A late cost on a finished job (D-35) is an expense: it carries no usage.
 
 **Archiving a person only stops them signing in (D-23).**
 
@@ -713,7 +731,7 @@ After every level of Phases 3 and 4 (and Phase 5's records): **10 asset `NKU` �
 | End an assignment | site `S` or job `S` of its target (read without a lock first), asset `NKU` |
 | Replenish, transfer, write off | site `S` for each site store, ascending; item `S`, **or `NKU` from the start for a transfer and for a replenishment with `updateCatalogueCost`**; locations `S`; then the level or both levels `NKU`, to check quantity and status rules |
 | Usage subscriber | only the level row, through the trigger |
-| `priceUsage`, the port | none |
+| `priceUsage`, `usageCatalogue`, `unfinishedAssets`, `archivedEquipment` | none of their own |
 
 | Pair | Outcome |
 |---|---|
@@ -725,7 +743,8 @@ After every level of Phases 3 and 4 (and Phase 5's records): **10 asset `NKU` �
 | Two cost changes, or a cost change and a replenishment that updates the cost | Item `NKU`: the second sees the first |
 | Write off / usage | Level row: whichever is second applies to the new figure; usage may take it below zero |
 | Assign / retire or maintenance | Asset lock |
-| Assign / close the job | Job lock: refused, or the asset is then listed `job_over` |
+| Assign / close or cancel the job | Job lock. The assignment is refused (`JOB_NOT_OPEN`); or closing answers `409 UNFINISHED_ITEMS` unless it was named; or, after a cancellation, the asset is listed `job_over` |
+| Return or maintain / close the job | An item named that has gone is ignored |
 | Assign / archive the person | Not locked against: an assignment that slips through is listed `holder_inactive` |
 
 **Why a transfer takes the item `NKU`.** A level row that does not yet exist cannot be locked. With `S`, a transfer B→A could hold level B, a replenishment create level A, and a transfer A→B then hold A and wait for B while the first one's insert waits for A. Only a transfer touches two levels of an item in one unit; every other path, a usage event included, touches one, so no other path has this hole. A transfer still inserts its two rows in ascending location id.
@@ -845,11 +864,12 @@ Each runs in the caller's unit, writes nothing and reads by set: one statement p
 | ID | Function | Caller | Checks |
 |---|---|---|---|
 | F4a-1 | `resolveStock`, `resolveAssets` | Review intake (any of the three roles) | none; company scope |
-| F4a-2 | `describeUsage` | Review detail (CEO, PM) | none of its own: the caller has decided who may see the submission |
+| F4a-2 | `describeUsage` | Review detail (CEO, PM) | none of its own: the caller has decided who may see the submission. `workerId` is whose work it is (§4.6) |
 | F4a-3 | `suggestStockLocations` | Review detail | same |
 | F4a-4 | `priceUsage` | Financial Normalization | live CEO or PM, no causation; every override, all refused lines named (§4.6) |
 | F4a-5 | `findUnappliedUsage` | Phase 5's check | company scope; at most 200 entries in each list; returns ids only |
 | F4a-6 | `identity.archivedEquipment.describe` (§4.6) | Identity's reactivation check | `humanOnly`, roles `ceo` (Phase 2 §4.14); company scope |
+| F4a-7 | `review_centre.unfinishedAssets.listForJob` (§4.6) | Closing a job and its preview | `humanOnly`, roles `ceo`; company scope |
 
 ### 5.6 Queries
 
@@ -1112,7 +1132,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-30 | As owner insert a second open assignment | `asset_assignments_open_key` |
 | G4a-31 | Move with `replaces`; with a `replaces` already ended; assign over a closed job's assignment; over an open job's without `replaces` | Moved; `409 ASSIGNMENT_CHANGED`; old ended `job_over`; `409` |
 | G4a-32 | P1 assigns to J2, to S2, to an unknown job; ends or moves P2's job assignment, open or already ended; moves with a `replaces` of P2's that has ended; assigns to any worker; returns a deactivated worker's equipment; assigns over P2's finished job's, on one asset without `replaces` and on another naming it; P1 assigns to J1, J1 passes to P2, and P1, then P2, sends the same request | `403`; `403`; `404`; `403`; `403`, not `409`; `201`; `200`; `201` both; `200` with nothing written, then `409 ID_IN_USE` |
-| G4a-33 | Assign to a draft, pending-closure, closed, cancelled job, a deactivated user, a PM, an archived site; assign against closing the job (L) | Draft accepted, the rest refused; refused, or listed `job_over` |
+| G4a-33 | Assign to a draft, pending-closure, closed, cancelled job, a deactivated user, a PM, an archived site; assign against closing the job, and against cancelling it (L) | Draft accepted, the rest refused. Against closing: refused (`JOB_NOT_OPEN`), or closing answers `409 UNFINISHED_ITEMS`. Against cancelling: refused, or listed `job_over` |
 | G4a-34 | Maintenance on an assigned asset, one of them P1's on P2's job; assign during it; start twice; P1, then P2, completes that one; the CEO starts on another of P2's and P1 completes it; complete twice | Assignment ended `maintenance`, P1 in the audit; `422`; `409` or `200`; `403 NOT_YOUR_ASSIGNMENT`, `200`; `403`; `200` |
 | G4a-35 | Retire assigned; retire in maintenance; every new change to a retired asset; repeats on it (retire, the rate in force, the same edit); `UPDATE` it as owner (Inv 32). Deactivate a van that is an asset's place | `409 ASSIGNMENT_OPEN`; record completed; `422`; `200`, nothing written; trigger. `locationInactive` true |
 | G4a-36 | As owner: `assigned` with no open row, `available` with one, `maintenance` with no record | Refused at commit |
@@ -1122,6 +1142,8 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-81 | The check for an archived person who holds nothing, and for one with 201 open assignments. The port called directly for B's user, and as a PM, a worker and a system context | Both lists empty; 200 entries and `truncated`; no money in any answer. B's user: empty lists; the other three refused |
 | G4a-82 | W1 holds an asset and a van with stock. Read every `inventory` table as the owner; C1 archives W1; the real worker delivers; read; reactivate; deliver; read | The three reads are equal |
 | G4a-83 | W1 holds three assets and a van with stock. While W1 is archived: P1 returns one, C1 moves one to W2, P1 transfers stock out of the van. Reactivate W1 as a worker; W1 reads the catalogue, C1 the assignments by `workerId` and the reactivation lists | Each command succeeds. W1 is `mine` on the third asset only, listed once; the other two show ended, in history only; the van is theirs with the reduced level. From 4a.3: W2's report on J1 naming the third asset is accepted |
+| G4a-85 | J1 holds two assets by job assignment and one ended one; a crew worker holds one, S1 has one, J2 has one. C1 closes J1 naming nothing, then one, then both. A second job: name an item, return the asset, close. List the production registry's providers | `409 UNFINISHED_ITEMS` listing exactly the two, then the one missing; nothing written. Closed, `job_closed` lists both; both assignments still open and `job_over`; no `inventory` row changed. The second closes. Inventory provides `review_centre.unfinishedAssets` there |
+| G4a-86 | The port called as a PM, a worker and a system context, for B's job and an unknown one. C1 cancels a job holding an asset | Refused; `[]`; cancelled with no asset named, listed `job_over` |
 | G4a-37 | Start and end shifts on a job-held and a worker-held asset; a completed record; a shift never ended; return, move, maintain, retire while `in_use`; a site-held asset during a shift | `in_use` and back; return, move and maintain succeed, `shiftOpen` true; retire `409 ASSIGNMENT_OPEN`; site asset stays `assigned` |
 | G4a-38 | W1 holds an asset (worker assignment) and works on J2; P1 lists, reads, returns it | `in_use`; no shift in any answer; returned |
 | G4a-39 | P1 reads an asset on J2, its history and usage, and the assets of `jobId=J2` | Assignment with job, title and worker; usage without job, worker or submission; the filter answers |
@@ -1146,6 +1168,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-49 | Start with `reviewCentreModule` and no inventory | Refused, naming `review_centre.usageCatalogue` |
 | G4a-50 | Each port method for 50 lines: count statements, sweep the answers | One per kind; no money |
 | G4a-84 | W1 holds a van with the item in it; J1's site has no store. W1's report on J1 is left pending and W1 is archived. The fake port calls `priceUsage` at approval: once with the van still W1's; once, on a second such report, after C1 has given the van to W2 | Both approved; `applied` names W1's van, then the default depot (the stated limit of §4.5) |
+| G4a-87 | W1's report on J1, naming an asset W1 held at the shift and an item in W1's van, is rejected; W1 is archived; P1 enters it again; C1 opens and approves it, with the fake port calling `priceUsage` | The asset is not flagged as unassigned; the van suggested and applied is W1's |
 
 ### 9.5 Part 4a.4: approved usage
 
@@ -1195,6 +1218,10 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | Count an `invited` account as not a live worker | G4a-79 |
 | End or clear what an archived person holds, on `UserDeactivated` | G4a-82 |
 | Count ended assignments in `mine` | G4a-83 |
+| `listForJob` returns ended, worker or site assignments | G4a-85 |
+| Closing ends the job assignments | G4a-85 |
+| Do not provide `unfinishedAssets` in the production registry | G4a-85 (its registry check) |
+| Pass the sender, not the author, as `workerId` for a re-entry | G4a-87 |
 | Skip step 3 of §4.5 for an archived worker | G4a-84 |
 | List closed places as below threshold | G4a-24 |
 | Narrow `quantity_available` to `numeric(15,3)` | G4a-56 |
@@ -1214,14 +1241,15 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | Price visibility | 23, 61 |
 | Audit and events of every command; isolation of lists | 62, 63; 65, 70 |
 | Masking; contexts; triggers; functions | 64; 66; 67, 68; 69 |
+| D-39 at closing; D-36 re-entry | 85, 86; 87 |
 
 ### 9.8 Rows by part
 
 | Part | Rows | Grow later |
 |---|---|---|
 | 4a.1 | 01–27, 62, 64, 65, 67, 69, 71 | 01–06 (equipment tables), 11, 12, 27, 65, 69 |
-| 4a.2 | 28–41, 61, 63, 66, 68, 72, 79–83 | 37, 79, 83 |
-| 4a.3 | 42–50, 84 | — |
+| 4a.2 | 28–41, 61, 63, 66, 68, 72, 79–83, 85, 86 | 37, 79, 83 |
+| 4a.3 | 42–50, 84, 87 | — |
 | 4a.4 | 51–60, 70 | — |
 | Phase 5 part 5.4, not in 4a's gate | 73–78 | — |
 
@@ -1269,16 +1297,17 @@ The frontend does not change in this phase (D-13). Track F meets these.
 
 ## 11. COMMIT PLAN
 
-**Before any job starts:** Phases 2 to 4 are built, gated and merged into `backend`, Phase 3 with v1.0 and Phase 4 with v0.11; this document is approved. Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch. Phase 2's code is in `backend`; that of Phases 3 and 4 does not exist yet, so each job first repeats §11.2's search on the merged `backend` and reports any file it must change and may not.
+**Before any job starts:** Phases 2 to 4 are built, gated and merged into `backend`, Phases 3 and 4 with their amendments for D-32 to D-42; this document is approved. Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch. Phase 2's code is in `backend`; that of Phases 3 and 4 does not exist yet, so each job first repeats §11.2's search on the merged `backend` and reports any file it must change and may not.
 
 ### 11.1 Jobs
 
 | Job | Agent | Branch `agent/<agent>/…` | Files it may change |
 |---|---|---|---|
 | P | `backend-platform-engineer` | `phase-4a-platform` | `drizzle.config.ts` (add `inventory`) |
+| T0a | `backend-test-engineer` | `phase-4a-gate-prep-closing` | Phase 4 tests under `server/tests/**` |
 | T0 | `backend-test-engineer` | `phase-4a-gate-prep` | Phase 4 tests under `server/tests/**` |
 | G1 to G4 | `backend-test-engineer` | `phase-4a-gate-1` … `-4` | `server/tests/**` |
-| M1 to M4 | `backend-module-engineer` | `phase-4a-inventory-1` … `-4` | `server/modules/inventory/**` and its migrations; M1 one line in `server/modules/registry.ts`, M2 the `requireArchivedEquipment` flag there; M3 also `server/modules/review_centre/**` |
+| M1 to M4 | `backend-module-engineer` | `phase-4a-inventory-1` … `-4` | `server/modules/inventory/**` and its migrations; M1 one line in `server/modules/registry.ts`, M2 the `requireArchivedEquipment` flag there; M2c and M3 also `server/modules/review_centre/**`, and M2c `server/modules/operational/**` only where a schema lists the item kinds |
 
 The platform needs no new feature.
 
@@ -1293,6 +1322,7 @@ The platform needs no new feature.
 | G4-27's default-catalogue half | The production default goes | It runs with that fake |
 | The Review Centre's registration and registry port tests | A new required port | M3 |
 | G4-09 or any exact list of constraints on the report line tables | Two new foreign keys | T0 narrows to "at least" |
+| Phase 4 rows that pin the Review Centre's optional ports or the kinds of `UnfinishedItem`. G4-70 (registry: providers and requirers) is one to check; the closing rows of the D-39 amendment are not written yet | A port and a kind are added | T0a, before M2c |
 | The review column list (G4-05), grants, triggers | Unchanged | — |
 
 **Phase 3's and earlier.**
@@ -1323,6 +1353,8 @@ The platform needs no new feature.
 | | G1 | §9.2 | After M1c |
 | **4a.2** | M2a `inventory: asset tables` | T4a-7 to 12 | New tables |
 | | M2b `inventory: equipment` | UC4a-13 to 21, Q4a-08 to 10, 12 and 13; `/assets`; F4a-6, with `requireArchivedEquipment: true` in the real registry | Provider and requirement arrive in one commit; Inventory is registered since M1c |
+| | T0a (`backend-test-engineer`) | §11.2, the rows M2c changes | Passes before and after |
+| | M2c `inventory, review: equipment on closing` | The token in `review_centre`, in its `optionalPorts`, asked by the closing and its preview; the kind `asset_assignment`; F4a-7 | Provider and caller arrive in one commit |
 | | G2 | §9.3 | |
 | **4a.3** | T0 | §11.2 | A real seed and a fake catalogue work before and after |
 | | M3 `inventory: the usage catalogue port` | F4a-1 to 4; `review_centre.usageCatalogue` required, its default removed from production; the two foreign keys | **Atomic wiring commit** |
@@ -1332,7 +1364,7 @@ The platform needs no new feature.
 
 The factory `createReviewCentreModule({ usageCatalogue })` still switches the requirement off for a test, as it does in Phase 4.
 
-**Merge order:** P1 → M1 → G1 → M2 → G2 → T0 → M3 → G3 → M4 → G4 → phase gate and reviews. A gate job may be written while the next module job runs. Nothing is pushed or merged without the PM.
+**Merge order:** P1 → M1 → G1 → M2a, M2b → T0a → M2c → G2 → T0 → M3 → G3 → M4 → G4 → phase gate and reviews. A gate job may be written while the next module job runs. Nothing is pushed or merged without the PM.
 
 ### 11.4 The correction movement: Phase 5 part 5.4
 
@@ -1353,7 +1385,7 @@ Part 5.4's `backend-module-engineer` job builds §4.16; for this it may change `
 | OQ4a-03 | A count is wrong. Is a separate "stock count" correction wanted? | No: a receipt of the difference, or a CEO write-off with a reason | A fifth movement kind, a new use case and audit type; the roadmap gate's wording widens |
 | OQ4a-04 | The documents name no history entry for editing an item, a store or equipment, changing a price, or stationing equipment at a site (C4a-19) | Approve the seven types marked `*` | Those changes are not built. With no depot possible there is no stock item, count or usage: **the stock part stops altogether** |
 | OQ4a-25 | May a manager see materials and equipment use on other managers' jobs? | No: quantity and date only, with no job, worker or report. Which job, site or person holds equipment stays visible | Yes: the masking of §4.11 and the `404` filter go; a manager can then work out another job's material costs |
-| OQ4a-26 | May a manager move goods at another manager's site, take back or repair equipment another has placed? | Yes, as §4.3 lists: the company owns it, and every act carries the manager's name | Only their own side: each of those acts is refused `403` outside it, so a broken or stranded item waits for the other manager or you |
+| OQ4a-26 | May a manager move goods at another manager's site, take back or repair equipment another has placed? | Yes, as §4.3 lists: the company owns it, and every act carries the manager's name | Only their own side: each of those acts is refused `403` outside it, so a broken or stranded item waits for the other manager or the CEO |
 
 ### Decided by the PM
 
@@ -1367,7 +1399,7 @@ The PM accepted the recommendations for OQ4a-05 to 24.
 | OQ4a-08 | A transfer or write-off above the count | Refused |
 | OQ4a-09 | One open assignment of any kind (C4a-16) | Yes |
 | OQ4a-10 | `in_use` computed, and blocking nothing (C4a-10, 11) | Yes |
-| OQ4a-11 | Closing a job or archiving a site with things still there | Not blocked; listed (§4.10) |
+| OQ4a-11 | Closing a job or archiving a site with things still there | Listed, not blocked, for a site and a cancellation. Closing a job asks the CEO to confirm each assignment: Decided (D-39) |
 | OQ4a-12 | A write-off has no job (C4a-03) | Follow STOCK; narrow Phase 0's wording, as OQ3-33 |
 | OQ4a-13 | Default depot, one store per site, a van's holder, "above 0" (C4a-06, 07) | §4.5 |
 | OQ4a-14 | Subscriber built but off until Phase 5 | Yes (§4.7) |
@@ -1386,17 +1418,17 @@ The PM accepted the recommendations for OQ4a-05 to 24.
 
 | Question | What we recommend, and why | The other choice, and what it costs |
 |---|---|---|
-| **1.** Who may see and set what things cost? (OQ4a-01) | **You and your managers see prices. Managers may add stock items and change unit prices; only you add equipment and set what it costs you per hour or per use.** Your documents already let a manager update a price when stock arrives. The risk: a manager could raise a price and then approve a report on their own job, or lower one before you write stock off. Nobody is asked first; you get a list of recent price changes, with who made each, and a write-off shows the price used. | Two other choices. **Only you:** managers see no costs at all, not even when approving, and a manager's receipt takes the price already set. The cost: every supplier price change waits for you, and reports approved meanwhile use the old price. **Managers also add equipment and set its cost:** less waiting for you; the cost is that more people can change what a job is shown to cost. |
-| **2.** A worker's report arrives late and lists an item you have since stopped using, or equipment since retired or in repair. (OQ4a-02) | **Accept it and warn the checker.** They used it. | Refuse it, if the thing was already out of use on the day of the visit. The cost: the worker's whole report is refused until they remove the line, and what was used goes unrecorded and uncharged to the job. |
-| **3.** The shelf does not match the system. (OQ4a-03) | **No new feature.** Extra stock is entered as a receipt, with a unit cost as if it had been bought; a note is required only when that cost is 0 or the count shows below 0. Missing stock is written off by you, with the reason. A manager cannot write off, but **could hide missing goods** by moving them to a van on paper, even a made-up one, or by entering a receipt that never happened. Every such entry has their name on it, and you can list them. | A separate "stock count" screen. The cost: more to build and test, and one more way to change a count that someone has to be trusted with. |
-| **4.** Your documents name no history entry for some changes, such as a price change. May we add them? (OQ4a-04) | **Yes.** A price change that leaves no history breaks your audit rule. | No. The cost: **there is no stock system at all** (no depot could be recorded, so no items or counts). Equipment could still be added and given to jobs and workers, but not edited, re-priced or kept at a site. |
-| **5.** May a manager see materials and equipment use on other managers' jobs? (OQ4a-25) | **No.** They see how much left a store and when, and where each piece of equipment is now, but not which job or worker used what. What a job used is part of its report, and with the price it is money, which you kept to each manager's own jobs. | Yes. Simpler to follow stock; the cost is that a manager can work out what another's job spent on materials. |
-| **6.** May a manager act on goods and equipment on another manager's side? (OQ4a-26) | **Yes:** move stock into or out of any site store, take back equipment left on a finished job or held by a person, and book a broken item into repair, which takes it off whoever has it. The goods and equipment belong to the company, and every such act is recorded with the manager's name. | Stricter: only their own sites and jobs. The cost: stock or broken equipment waits until the other manager, or you, acts. |
+| **1.** Who may see and set what things cost? (OQ4a-01) | **The CEO and managers see prices. Managers may add stock items and change unit prices; only the CEO adds equipment and sets what it costs per hour or per use.** The frozen documents already let a manager update a price when stock arrives. The risk: a manager could raise a price and then approve a report on their own job, or lower one before the CEO writes stock off. Nobody is asked first; the CEO gets a list of recent price changes, with who made each, and a write-off shows the price used. | Two other choices. **Only the CEO:** managers see no costs at all, not even when approving, and a manager's receipt takes the price already set. The cost: every supplier price change waits for the CEO, and reports approved meanwhile use the old price. **Managers also add equipment and set its cost:** less waiting for the CEO; the cost is that more people can change what a job is shown to cost. |
+| **2.** A worker's report arrives late and lists an item the company has since stopped using, or equipment since retired or in repair. (OQ4a-02) | **Accept it and warn the checker.** They used it. | Refuse it, if the thing was already out of use on the day of the visit. The cost: the worker's whole report is refused until they remove the line, and what was used goes unrecorded and uncharged to the job. |
+| **3.** The shelf does not match the system. (OQ4a-03) | **No new feature.** Extra stock is entered as a receipt, with a unit cost as if it had been bought; a note is required only when that cost is 0 or the count shows below 0. Missing stock is written off by the CEO, with the reason. A manager cannot write off, but **could hide missing goods** by moving them to a van on paper, even a made-up one, or by entering a receipt that never happened. Every such entry has their name on it, and the CEO can list them. | A separate "stock count" screen. The cost: more to build and test, and one more way to change a count that someone has to be trusted with. |
+| **4.** The frozen documents name no history entry for some changes, such as a price change. May we add them? (OQ4a-04) | **Yes.** A price change that leaves no history breaks the audit rule. | No. The cost: **there is no stock system at all** (no depot could be recorded, so no items or counts). Equipment could still be added and given to jobs and workers, but not edited, re-priced or kept at a site. |
+| **5.** May a manager see materials and equipment use on other managers' jobs? (OQ4a-25) | **No.** They see how much left a store and when, and where each piece of equipment is now, but not which job or worker used what. What a job used is part of its report, and with the price it is money, which is kept to each manager's own jobs (D-25). | Yes. Simpler to follow stock; the cost is that a manager can work out what another's job spent on materials. |
+| **6.** May a manager act on goods and equipment on another manager's side? (OQ4a-26) | **Yes:** move stock into or out of any site store, take back equipment left on a finished job or held by a person, and book a broken item into repair, which takes it off whoever has it. The goods and equipment belong to the company, and every such act is recorded with the manager's name. | Stricter: only their own sites and jobs. The cost: stock or broken equipment waits until the other manager, or the CEO, acts. |
 
-Notes for you; nothing to decide:
+Notes; nothing to decide:
 
-- Stock counts go down only when a report is approved, and approval starts with the money records (Phase 5). **Make your opening stock count after that, in this order:** approve or reject every waiting report; wait until the counts have changed; then, for each item and place, enter as a receipt the figure counted **minus** the figure shown (shown −5, counted 20: enter 25), with a note. Where you count less than shown, write the difference off. A report arriving later for work done before the count takes its goods off again; enter them back.
-- Approving a report never fails because a count is wrong. The count goes below zero and you are shown it.
-- A report approved late is priced at the price on the day of approval, as your documents say.
-- Equipment on a closed job is not marked returned by itself. It is listed until someone says it is back.
+- Stock counts go down only when a report is approved, and approval starts with the money records (Phase 5). **Make the opening stock count after that, in this order:** approve or reject every waiting report; wait until the counts have changed; then, for each item and place, enter as a receipt the figure counted **minus** the figure shown (shown −5, counted 20: enter 25), with a note. Where the count is less than shown, write the difference off. A report arriving later for work done before the count takes its goods off again; enter them back.
+- Approving a report never fails because a count is wrong. The count goes below zero and it is shown.
+- A report approved late is priced at the price on the day of approval, as the frozen documents say.
+- Closing a job shows the equipment still assigned to it, and the CEO confirms each piece. It is not marked returned by that: it is listed until someone says it is back.
 - A manager can see where equipment is now, but not which job or worker used goods on another manager's job (question 5).
