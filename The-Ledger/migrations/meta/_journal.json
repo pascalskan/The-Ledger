@@ -246,6 +246,20 @@
       "when": 1798424923169,
       "tag": "0034_review_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798473968822,
+      "tag": "0035_operational_limit_lift_table",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798473978879,
+      "tag": "0036_operational_limit_lift_access",
+      "breakpoints": true
     }
   ]
 }
