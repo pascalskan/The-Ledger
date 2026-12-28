@@ -1056,10 +1056,10 @@ describe("a rejection and its reason go together", () => {
     ).toBe("accepted");
   });
 
-  it("refuses a header born rejected without one", async () => {
+  it("gets no header born rejected: a decided row can be given no content", async () => {
     const w = await world();
     const born = { status: "rejected", decided_at: START, decided_by: w.managerId, decided_xact: "1" };
-    expect.soft((await headerOnly(w, null, born)).result).toBe(needs);
+    expect.soft((await headerOnly(w, null, born)).result).toBe(refused("an expense needs its content"));
   });
 });
 
