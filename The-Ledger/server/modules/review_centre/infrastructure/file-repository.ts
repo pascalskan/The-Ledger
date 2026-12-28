@@ -31,7 +31,8 @@ export async function insertFiles(
   return result.rowCount === declared.length;
 }
 
-async function listWhere(uow: UnitOfWork, ofOwner: SQL): Promise<readonly StoredFile[]> {
+/** The files of the owners a condition names, by position and then id. */
+export async function listFilesWhere(uow: UnitOfWork, ofOwner: SQL): Promise<readonly StoredFile[]> {
   const rows = await uow.tx
     .select()
     .from(files)
@@ -44,8 +45,8 @@ async function listWhere(uow: UnitOfWork, ofOwner: SQL): Promise<readonly Stored
 }
 
 export const fileRepository: FileRepository<UnitOfWork> = {
-  listForSubmission: (uow, submissionId) => listWhere(uow, eq(files.submissionId, submissionId)),
-  listForIssue: (uow, issueId) => listWhere(uow, eq(files.issueId, issueId)),
+  listForSubmission: (uow, submissionId) => listFilesWhere(uow, eq(files.submissionId, submissionId)),
+  listForIssue: (uow, issueId) => listFilesWhere(uow, eq(files.issueId, issueId)),
   listForIssues: async (uow, issueIds) =>
-    issueIds.length === 0 ? [] : listWhere(uow, inArray(files.issueId, [...issueIds])),
+    issueIds.length === 0 ? [] : listFilesWhere(uow, inArray(files.issueId, [...issueIds])),
 };

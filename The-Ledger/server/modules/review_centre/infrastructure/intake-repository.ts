@@ -3,13 +3,10 @@ import type { UnitOfWork } from "../../../platform";
 import { LIMIT_HISTORY_DAYS } from "../domain/limits";
 import type { IntakeRepository, StoredHeader } from "../domain/repositories";
 import { files, issueLogs, submissions } from "./schema";
+import { date, epoch } from "./sql-time";
 
 // What intake reads before it writes (§4.5, §4.15). Each read is a new statement after the locks, so
 // it sees what the request that held them before has committed.
-
-// Times come back as milliseconds since 1970: the driver's own timestamp text is not relied on.
-const epoch = (column: SQL) => sql`(extract(epoch FROM ${column}) * 1000)::float8`;
-const date = (value: unknown) => new Date(Number(value));
 
 export const intakeRepository: IntakeRepository<UnitOfWork> = {
   async now(uow) {

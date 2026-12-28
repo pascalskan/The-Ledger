@@ -204,4 +204,20 @@ describe("an intake", () => {
     await expect(submitReport(deps, context, report)).rejects.toMatchObject({ code: "REPORT_EXISTS" });
     expect(calls).not.toContain("insert");
   });
+
+  it("reads an ended shift once, and one still open again under the job's lock", async () => {
+    const ended = world();
+    ended.deps.mine.listSubmissions = async () => [{ type: "expense", submissionId: ID } as never];
+    await submitReport(ended.deps, context, report);
+    expect(ended.calls.filter((name) => name === "shift")).toHaveLength(1);
+    // Open at the first read, ended by the time the job is locked: the second read is what counts.
+    const ending = world();
+    ending.deps.mine.listSubmissions = ended.deps.mine.listSubmissions;
+    let reads = 0;
+    Object.assign(ending.deps.jobs, {
+      getShiftRecord: async () => ({ jobId: JOB, workerId: ME, endedAt: (reads += 1) === 1 ? null : new Date() }),
+    });
+    await submitReport(ending.deps, context, report);
+    expect(reads).toBe(2);
+  });
 });

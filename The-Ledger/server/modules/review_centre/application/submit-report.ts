@@ -29,11 +29,13 @@ export async function submitReport(
       if (shift === null || shift.workerId !== actor.userId) throw new RefusedError("SHIFT_NOT_FOUND");
       return shift;
     };
-    // Read once for the job to lock, and again under the lock.
-    const { jobId } = await own();
+    // Read for the job to lock. An ended shift stays ended on its job, so that read stands; one still
+    // open may have ended since, and is read again under the lock.
+    const first = await own();
+    const { jobId } = first;
     const status = await deps.jobs.lockJobForSubmission(uow, jobId);
     if (status === null) throw new RefusedError("SHIFT_NOT_FOUND");
-    const shift = await own();
+    const shift = first.endedAt !== null ? first : await own();
     const stored = async (created: boolean): Promise<IntakeResult<MySubmissionView>> => ({
       kind: "stored",
       created,

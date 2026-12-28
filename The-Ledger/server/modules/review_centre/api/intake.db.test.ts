@@ -456,6 +456,30 @@ describe("the limits", () => {
     await taken(w.worker, "expenses", expense(await w.job()));
   });
 
+  it("hold a report's photos to the file limit, and store nothing of it", async () => {
+    const w = await world();
+    const shiftId = await shiftOf(w, w.worker, w.jobId);
+    // 299 files declared today, on a problem of its own, as the database asks: with their owner.
+    const issueId = randomUUID();
+    await pools.owner.inTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO review.issue_logs (company_id, issue_id, job_id, site_id, reported_by, issue_type, severity, title, description)
+         VALUES ($1, $2, $3, $4, $5, 'access', 'operational', 'Seeded', 'Seeded')`,
+        [w.companyId, issueId, w.jobId, w.siteId, w.worker.userId],
+      );
+      await client.query(
+        `INSERT INTO review.files (company_id, file_id, issue_id, purpose, position, content_type, byte_size, uploaded_by)
+         SELECT $1, gen_random_uuid(), $2, 'issue_photo', n, 'image/jpeg', 100, $3 FROM generate_series(1, 299) AS n`,
+        [w.companyId, issueId, w.worker.userId],
+      );
+    });
+    const before = await stored(w);
+    const res = await send(w.worker, "reports", report(shiftId, { photos: [photo(), photo()] }));
+    expect([res.status, res.body.error.details?.limits]).toEqual([429, ["files_day"]]);
+    expect(await stored(w)).toEqual(before);
+    await taken(w.worker, "reports", report(shiftId, { photos: [photo()] }));
+  });
+
   it("do not count the timesheet of a shift end", async () => {
     const w = await world();
     await bulkIssues(w, w.worker, w.jobId, 79);

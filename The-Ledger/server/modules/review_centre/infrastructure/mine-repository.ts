@@ -1,40 +1,23 @@
-import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { UnitOfWork } from "../../../platform";
-import type { ObservationType, SubmissionStatus, SubmissionType } from "../domain/codes";
+import type { SubmissionStatus, SubmissionType } from "../domain/codes";
 import type {
-  EquipmentLine,
   ExpenseContent,
-  FilePurpose,
   MineRepository,
   MyIssueRow,
   MySubmissionRow,
   MyTimesheet,
-  Observation,
-  ReportContent,
-  StockLine,
-  StoredFile,
 } from "../domain/repositories";
+import { expensesByIds } from "./expense-repository";
+import { fileRepository, listFilesWhere } from "./file-repository";
 import { readsAs, toStored } from "./issue-repository";
-import {
-  expenseSubmissions,
-  files,
-  issueLogs,
-  rejections,
-  reportEquipmentLines,
-  reportQaObservations,
-  reportStockLines,
-  reportSubmissions,
-  submissions,
-  timesheetSubmissions,
-} from "./schema";
+import { reportsByIds } from "./report-repository";
+import { files, issueLogs, rejections, submissions, timesheetSubmissions } from "./schema";
+import { date, epoch, micros, optionalDate } from "./sql-time";
 
 // The sender's own rows (Q4-04, Q4-06), newest first by the order of §3.12. A page's content and files
 // are read by set, one statement for each table. Nothing of a timesheet's price is read here.
 
-const micros = (column: SQL) => sql`to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-const epoch = (column: SQL) => sql`(extract(epoch FROM ${column}) * 1000)::float8`;
-const date = (value: unknown) => new Date(Number(value));
-const optionalDate = (value: unknown) => (value === null ? null : date(value));
 const all = (conditions: readonly (SQL | null)[]) =>
   sql.join(conditions.filter((c): c is SQL => c !== null), sql` AND `);
 
@@ -48,78 +31,10 @@ function byId<T>(rows: readonly T[], idOf: (row: T) => string): Map<string, T[]>
   return grouped;
 }
 
-async function filesWhere(uow: UnitOfWork, column: typeof files.submissionId | typeof files.issueId, ids: readonly string[]) {
-  if (ids.length === 0) return [] as StoredFile[];
-  const rows = await uow.tx
-    .select()
-    .from(files)
-    .where(and(eq(files.companyId, uow.context.companyId), inArray(column, [...ids])))
-    .orderBy(asc(files.position), asc(files.fileId));
-  return rows.map(({ companyId: _company, erasedAt: _erased, purpose, ...row }) => ({
-    ...row,
-    purpose: purpose as FilePurpose,
-  }));
-}
-
-async function reportsOf(uow: UnitOfWork, ids: readonly string[]): Promise<Map<string, ReportContent>> {
-  if (ids.length === 0) return new Map();
-  const { companyId } = uow.context;
-  const of = [...ids];
-  const reports = await uow.tx
-    .select({ submissionId: reportSubmissions.submissionId, workSummary: reportSubmissions.workSummary })
-    .from(reportSubmissions)
-    .where(and(eq(reportSubmissions.companyId, companyId), inArray(reportSubmissions.submissionId, of)));
-  const stock = await uow.tx
-    .select()
-    .from(reportStockLines)
-    .where(and(eq(reportStockLines.companyId, companyId), inArray(reportStockLines.submissionId, of)))
-    .orderBy(asc(reportStockLines.lineNo));
-  const equipment = await uow.tx
-    .select()
-    .from(reportEquipmentLines)
-    .where(and(eq(reportEquipmentLines.companyId, companyId), inArray(reportEquipmentLines.submissionId, of)))
-    .orderBy(asc(reportEquipmentLines.lineNo));
-  const observations = await uow.tx
-    .select()
-    .from(reportQaObservations)
-    .where(and(eq(reportQaObservations.companyId, companyId), inArray(reportQaObservations.submissionId, of)))
-    .orderBy(asc(reportQaObservations.observationNo));
-  const stockBy = byId(stock, (l) => l.submissionId);
-  const equipmentBy = byId(equipment, (l) => l.submissionId);
-  const observationBy = byId(observations, (o) => o.submissionId);
-  return new Map(
-    reports.map((r) => [
-      r.submissionId,
-      {
-        workSummary: r.workSummary,
-        stockLines: (stockBy.get(r.submissionId) ?? []).map(
-          (l): StockLine => ({ stockItemId: l.stockItemId, quantity: l.quantity, unit: l.unit, notes: l.notes }),
-        ),
-        equipmentLines: (equipmentBy.get(r.submissionId) ?? []).map(
-          (l): EquipmentLine => ({ assetId: l.assetId, durationMinutes: l.durationMinutes, notes: l.notes }),
-        ),
-        observations: (observationBy.get(r.submissionId) ?? []).map(
-          (o): Observation => ({ observationType: o.observationType as ObservationType, description: o.description }),
-        ),
-      },
-    ]),
-  );
-}
-
+/** The sender's expenses without the reviewer's override reason, which is not theirs to see. */
 async function expensesOf(uow: UnitOfWork, ids: readonly string[]): Promise<Map<string, ExpenseContent>> {
-  if (ids.length === 0) return new Map();
-  const rows = await uow.tx
-    .select()
-    .from(expenseSubmissions)
-    .where(
-      and(eq(expenseSubmissions.companyId, uow.context.companyId), inArray(expenseSubmissions.submissionId, [...ids])),
-    );
-  return new Map(
-    rows.map(({ companyId: _company, submissionId, category, receiptOverrideReason: _reason, ...rest }) => [
-      submissionId,
-      { ...rest, category: category as ExpenseContent["category"] },
-    ]),
-  );
+  const stored = await expensesByIds(uow, ids);
+  return new Map([...stored].map(([id, { receiptOverrideReason: _reason, ...expense }]) => [id, expense]));
 }
 
 async function timesheetsOf(uow: UnitOfWork, ids: readonly string[]): Promise<Map<string, MyTimesheet>> {
@@ -145,26 +60,35 @@ async function timesheetsOf(uow: UnitOfWork, ids: readonly string[]): Promise<Ma
 }
 
 export const mineRepository: MineRepository<UnitOfWork> = {
+  // Own rows and re-entries of the actor's work are read as two branches, each on the index that gives
+  // its order (§3.12): one condition with OR has none, and a long history would be sorted for every
+  // page. No row is in both, since `work_of` is never the submitter.
   async listSubmissions(uow, actorId, filter, after, limit) {
+    const branch = (whose: SQL) =>
+      sql`(SELECT submission_id, submission_type, job_id, shift_id, status, opened_at, submitted_at,
+                  rejected_submission_ref, company_id
+             FROM ${submissions}
+            WHERE ${all([
+              sql`company_id = ${uow.context.companyId}`,
+              whose,
+              filter.submissionId === undefined ? null : sql`submission_id = ${filter.submissionId}`,
+              filter.type === null ? null : sql`submission_type = ${filter.type}`,
+              filter.status === null ? null : sql`status = ${filter.status}`,
+              filter.jobId === null ? null : sql`job_id = ${filter.jobId}`,
+              after === null ? null : sql`(submitted_at, submission_id) < (${after.at}::timestamptz, ${after.id}::uuid)`,
+            ])}
+            ORDER BY submitted_at DESC, submission_id DESC
+            LIMIT ${limit})`;
     const result = await uow.tx.execute(
       sql`SELECT s.submission_id AS "submissionId", s.submission_type AS "type", s.job_id AS "jobId",
                  s.shift_id AS "shiftId", s.status, ${epoch(sql`s.opened_at`)} AS "openedAt",
                  ${epoch(sql`s.submitted_at`)} AS "submittedAt",
                  s.rejected_submission_ref AS "rejectedSubmissionRef", r.reason AS "rejectionReason",
                  ${micros(sql`s.submitted_at`)} AS "at"
-            FROM ${submissions} AS s
+            FROM (${branch(sql`submitter_id = ${actorId}`)}
+                   UNION ALL
+                  ${branch(sql`work_of = ${actorId} AND status = 'rejected'`)}) AS s
             LEFT JOIN ${rejections} AS r ON r.company_id = s.company_id AND r.submission_id = s.submission_id
-           WHERE ${all([
-             sql`s.company_id = ${uow.context.companyId}`,
-             sql`(s.submitter_id = ${actorId} OR (s.work_of = ${actorId} AND s.status = 'rejected'))`,
-             filter.submissionId === undefined ? null : sql`s.submission_id = ${filter.submissionId}`,
-             filter.type === null ? null : sql`s.submission_type = ${filter.type}`,
-             filter.status === null ? null : sql`s.status = ${filter.status}`,
-             filter.jobId === null ? null : sql`s.job_id = ${filter.jobId}`,
-             after === null
-               ? null
-               : sql`(s.submitted_at, s.submission_id) < (${after.at}::timestamptz, ${after.id}::uuid)`,
-           ])}
            ORDER BY s.submitted_at DESC, s.submission_id DESC
            LIMIT ${limit}`,
     );
@@ -186,10 +110,11 @@ export const mineRepository: MineRepository<UnitOfWork> = {
 
   async contentsOf(uow, rows) {
     const idsOf = (type: SubmissionType) => rows.filter((r) => r.type === type).map((r) => r.submissionId);
-    const declared = await filesWhere(uow, files.submissionId, rows.map((r) => r.submissionId));
+    const ids = rows.map((r) => r.submissionId);
+    const declared = ids.length === 0 ? [] : await listFilesWhere(uow, inArray(files.submissionId, ids));
     return {
       timesheets: await timesheetsOf(uow, idsOf("timesheet")),
-      reports: await reportsOf(uow, idsOf("report")),
+      reports: await reportsByIds(uow, idsOf("report")),
       expenses: await expensesOf(uow, idsOf("expense")),
       files: byId(declared, (f) => f.submissionId!),
     };
@@ -217,6 +142,6 @@ export const mineRepository: MineRepository<UnitOfWork> = {
   },
 
   async filesOfIssues(uow, issueIds) {
-    return byId(await filesWhere(uow, files.issueId, issueIds), (f) => f.issueId!);
+    return byId(await fileRepository.listForIssues(uow, issueIds), (f) => f.issueId!);
   },
 };

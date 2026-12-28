@@ -1,12 +1,55 @@
-import { and, asc, eq, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { UnitOfWork } from "../../../platform";
 import type { ObservationType } from "../domain/codes";
-import type { ReportRepository } from "../domain/repositories";
+import type { ReportContent, ReportRepository } from "../domain/repositories";
 import { insertFiles } from "./file-repository";
 import { insertHeader } from "./header";
 import { reportEquipmentLines, reportQaObservations, reportStockLines, reportSubmissions } from "./schema";
 
 // T4-4 to T4-7 with their header and files: all written in the header's transaction.
+
+/** The content of these reports, one statement for each table. An id that is no report is absent. */
+export async function reportsByIds(uow: UnitOfWork, ids: readonly string[]): Promise<Map<string, ReportContent>> {
+  if (ids.length === 0) return new Map();
+  const { companyId } = uow.context;
+  const of = [...ids];
+  const reports = await uow.tx
+    .select({ submissionId: reportSubmissions.submissionId, workSummary: reportSubmissions.workSummary })
+    .from(reportSubmissions)
+    .where(and(eq(reportSubmissions.companyId, companyId), inArray(reportSubmissions.submissionId, of)));
+  const stock = await uow.tx
+    .select()
+    .from(reportStockLines)
+    .where(and(eq(reportStockLines.companyId, companyId), inArray(reportStockLines.submissionId, of)))
+    .orderBy(asc(reportStockLines.lineNo));
+  const equipment = await uow.tx
+    .select()
+    .from(reportEquipmentLines)
+    .where(and(eq(reportEquipmentLines.companyId, companyId), inArray(reportEquipmentLines.submissionId, of)))
+    .orderBy(asc(reportEquipmentLines.lineNo));
+  const observations = await uow.tx
+    .select()
+    .from(reportQaObservations)
+    .where(and(eq(reportQaObservations.companyId, companyId), inArray(reportQaObservations.submissionId, of)))
+    .orderBy(asc(reportQaObservations.observationNo));
+  return new Map(
+    reports.map((r) => [
+      r.submissionId,
+      {
+        workSummary: r.workSummary,
+        stockLines: stock
+          .filter((l) => l.submissionId === r.submissionId)
+          .map((l) => ({ stockItemId: l.stockItemId, quantity: l.quantity, unit: l.unit, notes: l.notes })),
+        equipmentLines: equipment
+          .filter((l) => l.submissionId === r.submissionId)
+          .map((l) => ({ assetId: l.assetId, durationMinutes: l.durationMinutes, notes: l.notes })),
+        observations: observations
+          .filter((o) => o.submissionId === r.submissionId)
+          .map((o) => ({ observationType: o.observationType as ObservationType, description: o.description })),
+      },
+    ]),
+  );
+}
 
 export const reportRepository: ReportRepository<UnitOfWork> = {
   async insertReport(uow, r) {
@@ -45,44 +88,6 @@ export const reportRepository: ReportRepository<UnitOfWork> = {
   },
 
   async findReport(uow, submissionId) {
-    const { companyId } = uow.context;
-    const [report] = await uow.tx
-      .select({ workSummary: reportSubmissions.workSummary })
-      .from(reportSubmissions)
-      .where(and(eq(reportSubmissions.companyId, companyId), eq(reportSubmissions.submissionId, submissionId)));
-    if (report === undefined) return null;
-    const stockLines = await uow.tx
-      .select({
-        stockItemId: reportStockLines.stockItemId,
-        quantity: reportStockLines.quantity,
-        unit: reportStockLines.unit,
-        notes: reportStockLines.notes,
-      })
-      .from(reportStockLines)
-      .where(and(eq(reportStockLines.companyId, companyId), eq(reportStockLines.submissionId, submissionId)))
-      .orderBy(asc(reportStockLines.lineNo));
-    const equipmentLines = await uow.tx
-      .select({
-        assetId: reportEquipmentLines.assetId,
-        durationMinutes: reportEquipmentLines.durationMinutes,
-        notes: reportEquipmentLines.notes,
-      })
-      .from(reportEquipmentLines)
-      .where(and(eq(reportEquipmentLines.companyId, companyId), eq(reportEquipmentLines.submissionId, submissionId)))
-      .orderBy(asc(reportEquipmentLines.lineNo));
-    const observations = await uow.tx
-      .select({
-        observationType: reportQaObservations.observationType,
-        description: reportQaObservations.description,
-      })
-      .from(reportQaObservations)
-      .where(and(eq(reportQaObservations.companyId, companyId), eq(reportQaObservations.submissionId, submissionId)))
-      .orderBy(asc(reportQaObservations.observationNo));
-    return {
-      workSummary: report.workSummary,
-      stockLines,
-      equipmentLines,
-      observations: observations.map((o) => ({ ...o, observationType: o.observationType as ObservationType })),
-    };
+    return (await reportsByIds(uow, [submissionId])).get(submissionId) ?? null;
   },
 };
