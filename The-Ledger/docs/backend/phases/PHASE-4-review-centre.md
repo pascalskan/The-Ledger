@@ -1,12 +1,13 @@
 # PHASE 4 — REVIEW CENTRE MODULE
 
-Version: v0.14.1 — a lift leaves the warnings alone; the serious-problem job before intake
+Version: v0.14.2 — cross-plan and database reviews: the only CEO, a re-entry's files, merge needs
 Status: **Approved by the owner on December 28, 2026** (v0.13.2, with answers: D-32 to D-42). This version writes the answers in. Its changes are reviewed as usual and need the owner again only if they raise a new question (§12).
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4-amend-d32` (from `backend` at 4fb181c; parts 4.0 and 4.1 are built)
 
 | Version | What changed |
 |---|---|
+| v0.14.2 | Only-CEO exception narrowed; a re-entry's files; database check on self-decision of a re-entry; finished jobs not handed over in G4-114, 118, 129; tests that merge with their job |
 | v0.14.1 | A lift does not restart the warnings; M2d (Phase 3's A7) before M2b; Phase 3's jobs named A1 to A8; grace jobs route cited |
 | v0.14.0 | D-32 to D-42: rule 5 gone; late costs; grace period; re-entry and `work_of`; corrections on top; closing confirms everything unfinished; serious problems block; limit lift; jobs M1d, M2a2, M3b2, M3e; G4-126 to 133 |
 | v0.13.2 | Stricter database rules: a price is lowered only inside its approval, an unopened row is approved only for late hours, a correction names a rejected row of the same work, no timesheet header without its price; unanswered rules refuse to answer; a failed shift end is 500 (G4-13) |
@@ -147,7 +148,7 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 | *new* `operational.jobClosure`: `unfinishedForJob(uow, jobId)` → `UnfinishedItem[]` for Operational's own kinds; `close(uow, jobId, notes, acknowledged)`, and `job_closed` lists them. `UnfinishedItem = { kind, id }`: one list of kinds, in Operational's exported type | §4.9 |
 | *new* `pendingSubmissions.unacknowledgedSeriousIssues(uow, jobId)` → ids, a method this module implements and Operational's cancel calls | D-40 (§4.8) |
 | *new* `getLimitLiftedAt(uow, userId)` → `Date` or `null` | The latest lift of an account's limits (§4.15) |
-| Identity's `listActiveUsers(uow, { roles: ['ceo'], limit: 2 })` and `getUserContexts` (both built) | Whether another CEO is active; whether an author has left (§4.16) |
+| Identity's `listActiveUsers(uow, { roles: ['ceo'], limit: 2 })` and `getUserContexts` (both built) | Whether another CEO is active; whether an author has left; whether the job's PM is active (§4.16) |
 | Only the CEO cancels a job that has losses; a PM asks (D-30) | §4.9, C4-29 |
 
 ### 1.6 Open answers of earlier phases that this draft rests on
@@ -546,6 +547,9 @@ The database cannot see whether a CEO is the only active one; the domain checks 
 |---|---|
 | `review.enforce_submission_rules` | `mutable` is `'{status,opened_at,opened_by,decided_at,decided_by,decided_xact,withdrawn_at,author_id}'`. A `BEFORE` trigger does not see a generated column's new value, so without this every open and decision is refused. `author_id` cannot change anyway: both of its sources are compared |
 | `review.enforce_correction_lineage` | The line `AND p.submitter_id = NEW.submitter_id` becomes `AND p.author_id = coalesce(NEW.work_of, NEW.submitter_id)`. Never `NEW.author_id` |
+| `review.enforce_submission_rules`, second change | On a row with `work_of`, refuse an update that **sets** `opened_by` or `decided_by` to `submitter_id` unless `identity.user_roles` gives that user, in the row's company, the role `ceo` |
+
+**Reading Identity's roles from a review trigger** is allowed (own): a trigger that reaches another schema is custom SQL, it writes nothing there, it runs as the caller (no `SECURITY DEFINER`), and `ledger_app` holds `SELECT` on `identity.user_roles` and `USAGE` on its schema through `ledger_runtime` (migration 0010). The function matches `company_id` itself. It sees the role, not the status, and not whether another CEO is active: those stay the domain's.
 
 **Content pairs.** Drop the trigger `submissions_content_pair` and the function `review.enforce_timesheet_is_priced`, then:
 
@@ -689,7 +693,7 @@ An issue: `open → acknowledged → in_progress → resolved → closed`.
 |---|---|---|
 | 1 | A live human user, no causation; role `ceo` or `pm`, confirmed by `lockAndConfirm` | `403` |
 | 2 | Scope: a PM manages the submission's job **now** (`isJobManager`, under the job lock) | `404` |
-| 3 | **Never your own submission**: neither `submitter_id` nor `work_of`, the CEO included. One exception (D-36): the sender of a re-entry who is a CEO, when no other CEO is active (§4.16) | `403 OWN_SUBMISSION` |
+| 3 | **Never your own submission**: neither `submitter_id` nor `work_of`, the CEO included. One exception (D-36): the sender of a re-entry who is a CEO, when nobody else could decide it (§4.16) | `403 OWN_SUBMISSION` |
 | 4 | `requires_ceo` and the actor is a PM | `403 CEO_REQUIRED` |
 
 **A manager's own entry (D-32).** A PM may decide hours they typed in or closed on their own jobs, and so may the CEO; nobody decides their own. The reviewer sees the flag `reviewer_involved`, which is in the review token, so an approval made without having been shown it is `409 CONTENT_CHANGED`. The approval entry records `approverEnteredHours` (§4.7).
@@ -749,7 +753,7 @@ They still see the hours, the status, the flags and the content. One function in
 
 **Grace period (D-34).** Set at the removal, in Operational: 0 to 30 days of 24 hours, 3 by default, never changed. A **first-time** expense or issue is `422 GRACE_PERIOD_ENDED` when the database clock is past the `itemsUntil` of `getLastRemoval`; `null` (assigned now, or never removed) sets no limit, and the latest removal counts. The server's arrival time counts, never the phone's. It comes after the replay answer and before the job's state, so it holds for a late cost too. Not refused: a correction of a rejected expense that stays on its job, a re-entry, a report, hours, a file of an item already stored. A correction moved to another job is first-time for that job. Closing, cancelling and completing a job set no removal, so they start no grace period. The worker's list of jobs still inside a grace period is Operational's `GET /workers/me/grace-jobs` (`jobId, title, itemsUntil`; Phase 3 v1.1.1 §6.2, Q3-25); **Track F** offers those jobs in the forms for a new cost or problem. Phase 3's job A4 builds the period and the route, before M2b (§11.3).
 
-**Stated limits.** On an open job the way out after a refusal is to assign the worker again; on a finished job there is none. A worker who withdraws an expense after the grace period cannot send it again (**Track F** warns). A worker still assigned when a job closes may send late costs without a time limit; each waits for a decision.
+**Stated limits.** On an open job the way out after a refusal is to assign the worker again (a `pending_closure` job refuses that: reopen it first); on a finished job there is none. A worker who withdraws an expense after the grace period cannot send it again (**Track F** warns). A worker still assigned when a job closes may send late costs without a time limit; each waits for a decision.
 
 **Submission keys.** The client makes the id before it first queues the item and keeps it through every retry. Ids are one space for the three types.
 
@@ -821,7 +825,7 @@ They still see the hours, the status, the flags and the content. One function in
 
 **The last five** come from `describeUsage` (§4.6), whose `workerId` is the author. Each states the stock or equipment lines it applies to. A status flag and an assignment flag are independent: a retired asset that nobody holds has both. **They are on the report's detail and in its token only.** The queue and the advisory read models do not carry them.
 
-**Read by set.** For a page, each flag is one query for the whole page, never one for each row. So are `canDecide` in the queue (the managers from `getJobContexts`, the hours facts in one query) and `canCorrect` in My submissions (job states, live rows and corrections).
+**Read by set.** For a page, each flag is one query for the whole page, never one for each row. So are `canDecide` in the queue (the managers from `getJobContexts`, the hours facts in one query; for a CEO's own re-entry, the other CEOs once and the managers' status by `getUserContexts`) and `canCorrect` in My submissions (job states, live rows and corrections).
 
 ### 4.6 Stock and equipment: the usage catalogue
 
@@ -957,6 +961,7 @@ Rejection takes the locks of steps 1 to 3, then checks as UC4-09 orders: scope; 
 - **What Operational passes** is the ordinary shift record. It creates the shift row first (the composite key of §3.2) and takes job `S` before worker rows. No path that holds `lockWorkerTime` waits for an Operational row, so there is no cycle.
 - **Who holds what.** Operational's router gets `shiftEnded`. This module's **implementation** of it gets `platform.userAuthority` and `review_centre.approvalEffects`, declared as its `uses` (§4.17); its routers get their own as before. The **timesheet** approval is built in both places by one factory, taking only `userAuthority` and `approvalEffects`; the usage catalogue is an argument of report approval alone, built for the routers. No module variable carries a port from one to the other.
 - **Nothing reopens.** The job stays `closed` or `cancelled`. The submission limits do not apply (Phase 3 counts the held record). It is never pending, so it is not in the queue and blocks nothing (invariant 29). It is `approved`, so no resubmission corrects it; Phase 5's corrections apply.
+- **The CEO's own entry (D-32).** The acceptance is made from Operational's list and stores no flag. **Track F:** the accept screen warns when the held record's `recordedBy` is the viewer.
 - **With `lateAcceptance: null` on a `closed` or `cancelled` job** the call is a fault (own): late hours never make a pending row.
 - **Only hours.** A report for that shift is still `422 JOB_NOT_OPEN`, as are issues and corrections of reports and hours. A cost waits as a late cost (D-35).
 
@@ -1211,10 +1216,10 @@ Archiving stops the person signing in and nothing else. Here:
 - It is an ordinary `POST /me/reports` or `/me/expenses` in the manager's own name. A **report** is a re-entry when the shift is not the sender's own: it then needs a `rejectedSubmissionRef` of that shift, else `404 SHIFT_NOT_FOUND`; on the sender's own shift the reference rule of §4.5 applies. An **expense** is a re-entry when the row that `rejectedSubmissionRef` names has another author. No field of the request changes. The server sets `work_of` to that author.
 - **Checks,** in order: the sender is a CEO, or a PM who manages that row's job now and the new row's job, else `404`; the replay rule; the row is `rejected` (`422 CORRECTION_NOT_ALLOWED`); its author has left, meaning status `deactivated` (archived, or the archive ended), else `422 CORRECTION_NOT_ALLOWED`; it has no counting correction (`409 CORRECTION_EXISTS`). Then the job state of §4.5: an expense may be a late cost; a report needs an open job. No grace period. An expense moved to another job needs `wasEverAssigned` of the **author**. A report keeps the shift.
 - It is a new item for approval. `requires_ceo` is inherited, so a PM should enter a CEO-only one. The original stays rejected. The receipt or photos may be carried forward; uploads are the sender's. Limits count against the sender.
-- **Who decides:** neither the sender nor `work_of`. **One exception, the only CEO:** `listActiveUsers(uow, { roles: ['ceo'], limit: 2 })`, read in the same unit after the sender's user lock, answers nobody but the actor. That CEO may open, approve or reject their own re-entry, and the approval or rejection entry says `onlyCeo: true`. **Stated limit:** an invited CEO who accepts their link between the check and the commit is not seen; that is as if they had accepted just after.
+- **Who decides:** neither the sender nor `work_of`. **One exception, the only CEO,** who sent it, and only when **nobody else could decide**: (a) no other CEO is active, **and** (b) the item requires the CEO, or the job's PM is the sender, is `work_of`, or is not active. Otherwise the job's PM decides it: someone else approves it. (a) is `listActiveUsers(uow, { roles: ['ceo'], limit: 2 })` answering nobody but the actor, read after the sender's user lock; (b) reads the job under its lock, which fixes who the PM is, and the PM's status by `getUserContexts`. Where the exception holds, that CEO may open, approve or reject the re-entry, and the approval or rejection entry says `onlyCeo: true`. **Stated limit:** an invited CEO who accepts their link between the check and the commit is not seen; that is as if they had accepted just after.
 - The records at approval are the author's, an expense's repayment included. The flags compare with the author's other items. The assignment flag is the author's.
 - It is the rejection's one counting correction: a returned author gets `409 CORRECTION_EXISTS`. If it is rejected in turn, the returned author may correct it, or, while they are away, a manager may enter it again.
-- The author sees their own rejected row, with `canCorrect: false` while the re-entry counts, and not the re-entry while it is pending, approved or withdrawn. **A rejected re-entry appears in their list** (own): the `MySubmission` shape, with the reason and `canCorrect`, no manager's name, `canWithdraw: false`. Its files are listed, readable and may be carried forward; uploading stays the sender's. So a returned author can correct it.
+- The author sees their own rejected row, with `canCorrect: false` while the re-entry counts, and not the re-entry while it is pending, approved or withdrawn. **A rejected re-entry appears in their list** (own): the `MySubmission` shape, with the reason and `canCorrect`, no manager's name, `canWithdraw: false`. **Its files (D-38):** only those carried from the author's own row are listed to them, readable and may be carried forward: the chain of `copiedFromFileId` ends at a file of a row they sent. A file the manager uploaded is not listed, and is `404` to download or carry, since a photo may show where the manager was. Uploading stays the sender's. So a returned author can correct it.
 - The author's status is read without a lock: a reactivation at the same instant may let one re-entry through. The one-correction key still holds.
 - A departed worker's rejected report can be entered again only while the job is open. Closing shows it first (§4.9).
 
@@ -1298,7 +1303,7 @@ Body shape errors (`400 VALIDATION_ERROR`) are raised before the unit opens, exc
 
 **Phase 3 calls.** The job `S` lock is `lockJobForSubmission`, which also gives the job's status (`null`: `404`). UC4-02 and 03 read a shift's owner and times with `getShiftRecord`, where an open shift has `endedAt = null`. UC4-04 and 05 use `wasEverAssigned` and `getLastRemoval` (`removedAt`, `itemsUntil`); UC4-05 takes the site from `getJobContext`. Each table is written with one multi-row insert; file rows in ascending `file_id`, so two requests naming the same ids cannot deadlock.
 
-**Files in a submission** (UC4-03 to 05): counts and types of §4.13 (`400`). A new file id is unused (`409 FILE_ID_IN_USE`). A carried file names `copiedFromFileId`: an arrived file of the row in `rejectedSubmissionRef` (`404`), with the same purpose; type, size and key are copied from it.
+**Files in a submission** (UC4-03 to 05): counts and types of §4.13 (`400`). A new file id is unused (`409 FILE_ID_IN_USE`). A carried file names `copiedFromFileId`: an arrived file of the row in `rejectedSubmissionRef` (`404`), with the same purpose; type, size and key are copied from it. From a rejected re-entry, the author of the work may carry only the files that came from their own row (§4.16), else `404`.
 
 A new row answers `201`; a repeat answers `200`.
 
@@ -1347,10 +1352,10 @@ One unit, no lock, no write. Q4-05 calls `listManagedJobIds` with no status filt
 | Q4-04 | My submissions; one of mine | Any of the three | Own, and rows with `work_of` = the actor and status `rejected` |
 | Q4-05 | Issues; one issue | `ceo`, `pm` | Company; managed jobs |
 | Q4-06 | My issues; one of mine | Any of the three | Own |
-| Q4-07 | Download URL of a file | Any of the three | §4.4: own (submitter route), or the reviewer's scope (management route). There, a possible decider of a pending, unopened submission gets `409 OPEN_REQUIRED`. A file not arrived: `404` |
+| Q4-07 | Download URL of a file | Any of the three | §4.4: own (submitter route), or the reviewer's scope (management route). There, a possible decider of a pending, unopened submission gets `409 OPEN_REQUIRED`. On a re-entry the author of the work reaches only their own carried files (§4.16). A file not arrived: `404` |
 | Q4-08 | Closure preview | `ceo` | Company |
 | Q4-09 | Advisory priorities | `ceo`, `pm` | As Q4-01 |
-| Q4-10 | Advisory analytics | `ceo`, `pm` | As Q4-01 |
+| Q4-10 | Advisory analytics | `ceo`, `pm` | The pending count as Q4-01. A PM's own decisions: all their managed jobs, finished ones included |
 
 ---
 
@@ -1624,7 +1629,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-124 | Download an arrived receipt and photo by the signed URL | `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, the signed type, `Cache-Control: no-store` |
 | G4-133 | **D-41.** At each limit of §4.15: the CEO lifts (a lift made through Operational's route); send again; up to the limit again; a second refusal of one kind on the day of the lift; read the warnings | Accepted; counted from the lift; `429`, no second notice or audit entry; the warnings still count what came before the lift |
 | G4-76 | A report for a shift that a PM closed, and for one a PM entered by hand | `201` both |
-| G4-126 | **§3.11b.** As app, at commit: a report header and an expense header with no row of their own; `arrived_late` on a report; `work_of` equal to the sender, on a timesheet, with no reference; a correction of another author's row; `opened_by` and `decided_by` equal to `work_of`; the same as the sender with `work_of` null. Then open, approve, reject and withdraw good rows | Each refused, by name or trigger; the good ones succeed |
+| G4-126 | **§3.11b.** As app, at commit: a report header and an expense header with no row of their own; `arrived_late` on a report; `work_of` equal to the sender, on a timesheet, with no reference; a correction of another author's row; `opened_by` and `decided_by` equal to `work_of`; the same as the sender with `work_of` null; on a re-entry, each set to a sender who is not a CEO. Then open, approve, reject and withdraw good rows, a CEO deciding their own re-entry among them | Each refused, by name or trigger; the good ones succeed |
 | G4-127 | **D-34.** W1 removed with `graceDays` 0, 3, 30 (removal times seeded as owner): a first-time expense and issue before and after `itemsUntil`; a replay after it; a correction on the same job and one moved to another; a report and a timesheet correction; assigned again; removed twice; `captured_at` inside the period, arriving after | `201` with `assignment_ended` inside; `422 GRACE_PERIOD_ENDED` after, nothing stored; `200`; `201`; `422`; accepted; no limit; the latest counts; `422` |
 | G4-128 | **D-35.** On a `closed` and on a `cancelled` job: an expense, a correction of a rejected one, a correction moved from a finished job to an open one and the reverse, a report, an issue; upload the receipt; the CEO and the PM find them, open, approve (fake records `arrivedLate`), reject, withdraw; a billable one as PM; the item limits | `201` with `arrived_late` (`false` on the open job); `422 JOB_NOT_OPEN` for report and issue; stored; decided, the job unchanged, `arrivedLate: true`; `403 CEO_REQUIRED`; counted |
 
@@ -1695,20 +1700,20 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-106 | A job with an archived worker's rejected report and expense; the queue and detail; others finish the job and the CEO closes it | `archived: true` on the author; closed, both named in `acknowledged`; the rows stay rejected |
 | G4-107 | **Weekly limits:** default values; the owner seeds rows 2 to 6 days old, under the daily figure and at the weekly one, for items, items on a job, files and bytes; send one more of each | `429` naming the `*_week` code; `Retry-After` until the oldest leave 7 days |
 | G4-108 | W2 sends a cost; W1's rejected one with the same date and amount is corrected; other amount, other job, rejected twin | `same_cost_other_sender` on both sides, in the token; none for the other three |
-| G4-109 | **D-36 re-entry.** An archived worker's rejected report and expense: P1 enters them again; P2, a worker and company B's CEO try; before the worker is archived; for a rejected timesheet; twice. P1 and the person in `work_of` (returned as PM) try to decide; C1 approves. With one active CEO, C1 enters one again and opens and approves it; again with C2 active. A report on a closed job, an expense on one; an expense moved to a job the author never had; one rejected again, then entered again, then the returned author | Accepted with `work_of`, `entered_for`, `requiresCeo` inherited; `404`; `422 CORRECTION_NOT_ALLOWED`; `404`; `409 CORRECTION_EXISTS`. `403 OWN_SUBMISSION` twice; records name the author. Approved with `onlyCeo: true`; `403` with C2. `422 JOB_NOT_OPEN`; a late cost; `404`; accepted each time, and the author's own correction refused while one counts (`409`). The returned author's list shows a rejected re-entry, no pending or approved one, and their correction of it is accepted |
+| G4-109 | **D-36 re-entry.** An archived worker's rejected report and expense: P1 enters them again; P2, a worker and company B's CEO try; before the worker is archived; for a rejected timesheet; twice. P1 and the person in `work_of` (returned as PM) try to decide; C1 approves. With one active CEO and an active PM on the job, C1 enters again a £300 cost and tries to decide it, then the PM does; the same with a billable one; again with C2 active. A report on a closed job, an expense on one; an expense moved to a job the author never had; one rejected again with a carried receipt and a file the manager uploaded, then entered again, then the returned author | Accepted with `work_of`, `entered_for`, `requiresCeo` inherited; `404`; `422 CORRECTION_NOT_ALLOWED`; `404`; `409 CORRECTION_EXISTS`. `403 OWN_SUBMISSION` twice; records name the author. £300: `403` for C1, the PM approves; billable: C1 approves, `onlyCeo: true`; `403` with C2. `422 JOB_NOT_OPEN`; a late cost; `404`; accepted each time. The returned author's list shows a rejected re-entry, no pending or approved one; the carried file is listed and may be carried, the manager's is not listed and is `404`; their correction is accepted, and their own correction was refused while one counted (`409`) |
 | G4-110 | **Late hours:** held hours on a `closed` and on a `cancelled` job, accepted through the port in a test unit that also writes a row of its own; typed by C1 and accepted by C1; typed by C2; W1 at the item limit; fake effects port | Approved by the acceptor, `opened_at` empty, `late_hours`; both pending entries, `timesheet_approved` with `heldShiftId`, `acceptedAt`, `acceptedOwnEntry` `true` then `false`; `TimesheetSubmitted` then `TimesheetApproved`; the job unchanged; not in the queue; no limit |
 | G4-111 | As G4-110, refused: a PM's unit; `acceptedBy` another CEO; an `active` job; the CEO's own hours; no provider; the port throws; answers short; `lateAcceptance: null` on the closed job | `403`; `500`; `500`; `403 OWN_SUBMISSION`; `503`; rethrown; `500`; `500`. Each leaves no timesheet, record, audit or event, and the test unit's own row is gone |
 | G4-112 | A late acceptance overlapping an approved timesheet: without names, with a wrong one, with the right one. **Race:** hold an ordinary approval of an overlapping one before commit, accept, **require it to be seen waiting**, release | `409 OVERLAP_NOT_CONFIRMED` naming it, nothing left; `400`; approved, `timesheet_overlap_confirmed`. The acceptance waits, then `409 OVERLAP_NOT_CONFIRMED` |
 | G4-113 | After an acceptance: correct the timesheet; a report for the shift; an expense on the job; approve again; close-preview and `lossesForJob` | `422 JOB_NOT_OPEN` twice; `201`, a late cost; `200`, the stored row; the hours are not a loss |
-| G4-114 | P1 reads a late timesheet and an ordinary one on J1: detail, history, open, repeated approve; C1 reads both; P2 reads; J1 then given to P2 | Late: `pricing: null` for P1 and for P2 as new manager, all of it for C1; ordinary: rate shown; `404` for the other PM |
+| G4-114 | J1, P1's, `closed`, with an ordinary timesheet and a late one: P1 reads detail, history, open, repeated approve; C1 reads both; P2 reads. J2 passed from P1 to P2 while open, then `closed`, then late hours accepted: P2 reads an ordinary and the late one; P1 reads | Late: `pricing: null` for P1 on J1 and for P2 on J2, all of it for C1; ordinary: rate shown; `404` for the other PM |
 | G4-115 | P1 hand-enters a one-minute shift for W1 and closes W1's open shift; P1 reads each: detail, history, `open`, `approve`, a repeat, the overlap details of another; then one of P1's own from a time as a worker, and a late one | Rate and value shown for the typed and closed ones (D-32), with `reviewer_involved`; `pricing: null` for P1's own and the late one everywhere, and no rate or value in any refusal |
 | G4-116 | **The real chain:** the real tenant, identity, Operational and Review Centre modules and a fake effects provider bound by a test module; a CEO posts Operational's accept for a held record on a closed job; then with the fake throwing; then the production wiring with no provider; the worker registry build | `timesheet_approved` under `review_centre`, the fake's audit under its module, one actor; record `accepted`. Throwing: record still `held`, no shift, timesheet or entry. No provider: `503 APPROVAL_UNAVAILABLE`, the same. The worker starts |
 | G4-117 | Approve a pending item that is not a late cost on a job the owner has set `closed`, and one set `cancelled` | `422 JOB_NOT_OPEN`; nothing written |
-| G4-118 | **`findPriceVisible`:** on J1, timesheets P1 typed, P1 closed, accepted late, P1's own from a time as a worker, and ordinary ones, one of them pending; ask as P1, C1, P2; J1 then given to P2; another company's and an unknown job; a worker, system and subscriber context; scan importers | P1: all but the late one and P1's own; C1: all; P2 before: `[]`, after: all but late ones; `[]`; refused; Financial Normalization only. P1's detail shows a price for exactly the listed ids |
+| G4-118 | **`findPriceVisible`:** on J1, P1's and open: timesheets P1 typed, P1 closed, P1's own from a time as a worker, and ordinary ones, one of them pending. On J3, P1's and `closed`: an ordinary one and one accepted late. Ask as P1, C1, P2. Then J1 passed to P2 while open, the pending one decided, `closed`, late hours accepted; ask again. Another company's and an unknown job; a worker, system and subscriber context; scan importers | P1: all on J1 but P1's own, and on J3 all but the late one; C1: all; P2 before: `[]`, after: all of J1 but the late one; `[]`; refused; Financial Normalization only. A PM's detail shows a price for exactly the listed ids |
 | G4-121 | A late acceptance whose times intersect, on two jobs, a rejected and a withdrawn timesheet of the worker; a third, rejected, has a **pending** correction of its shift; a fourth, rejected, an **approved** one: without names; with them | `409 OVERLAP_NOT_CONFIRMED` naming the first two and the approved correction, not the pending one or what either correction replaced; nothing left; accepted, and `timesheet_overlap_confirmed` lists the three |
 | G4-122 | On every submission route: W2 with W1's, and company B's worker, PM and CEO with company A's, as a path id, `shiftId`, `jobId`, `sourceIssueId`, `copiedFromFileId` or an expense's `rejectedSubmissionRef` (tenant separation). A report's or timesheet's reference and a reused `submissionId` are G4-53 and G4-23 | `404` each (`SHIFT_NOT_FOUND`, `ISSUE_NOT_FOUND` for a shift or an issue); S |
 | G4-123 | A PM opens a CEO-only expense; its sender then withdraws it | `403 CEO_REQUIRED`; `opened_at` null; withdrawn |
-| G4-129 | P1 manages open J1 and closed J3 with pending late costs, and many closed jobs without; J3 then given to P2; queue, priorities and analytics | J3's rows for P1, then for P2 only; no ordinary row of a finished job; the statements do not grow with the closed jobs |
+| G4-129 | P1 manages open J1 and `closed` J3 with pending late costs, and many closed jobs without; J4 is passed from P1 to P2 while open, then `closed`, then a late cost arrives; queue, priorities and analytics | P1: J3's late rows, none of J4's; P2: J4's; no ordinary row of a finished job; P1's own decisions still counted for their finished jobs; the statements do not grow with the closed jobs |
 | G4-130 | **Corrections on top.** For each type and status, each field of §4.16a's table, then: an approved timesheet and expense; a stock line of an approved report; a pending and a withdrawn item; the sender; `work_of`; the only CEO on their own; P2; a worker; a finished job; a line's item; an unknown line; a value equal to the current one; two corrections in turn | Stored with the server's `previous`; `409 CORRECT_THE_RECORD` three times; `422 CORRECTION_NOT_ALLOWED`; `403` three times; `404`; `403`; accepted; `400` three times; the second's `previous` is the first's value. No status, price, flag, record or `reviewToken` of the item changes; no worker route shows it; the history with `status=decided` counts them |
 | G4-131 | Two managers correct one item at once with the same `afterCorrectionNo`; resend one; reuse its id with another reason; as app `UPDATE`, `DELETE`, insert on a pending row, by the sender, on an approved expense | One; `409 CONTENT_CHANGED`; `200`; `409 SUBMISSION_KEY_REUSED`; refused each |
 
@@ -1777,7 +1782,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | Admit a finished job without reading `arrived_late` | G4-117 |
 | Set `arrived_late` outside the job lock; leave finished jobs out of a PM's queue | G4-64; G4-129 |
 | Leave `author_id` out of the trigger's mutable list; drop the content trigger's expense branch | G4-126 |
-| Let `work_of` or the sender decide; give the records to the sender; skip the only-CEO read | G4-109 |
+| Let `work_of` or the sender decide; give the records to the sender; skip the only-CEO read or its PM half; show the author a file the manager uploaded | G4-109 |
 | Trust the client's `previous`; let a correction on top change the item | G4-130 |
 | Answer only the unnamed items; skip a kind | G4-66 |
 | Skip the serious-problem check on one path | G4-132 |
@@ -1814,8 +1819,8 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 |---|---|---|
 | 4.0 | 01–04 | — |
 | 4.1 | 05–17, 80, 119, 120 | 05–10, 80, 119 |
-| 4.2 | 18–34, 76, 93–95, 98, 100, 107, 122, 124, 126–128, 132, 133 | 23, 30, 33, 122, 128 (decisions, in 4.3), 132 (closing, in 4.4), 133 (warnings, in 4.3), 127 (corrections, in 4.3) |
-| 4.3 | 35–62, 73–75, 77–79, 81–92, 96, 97, 99, 101–105, 108–118, 121, 123, 129–131 | 58, 59 (the advisory half lands in 4.4), 113 (its close preview, in 4.4), 60, 61, 90, 91 (closure and priorities land in 4.4) |
+| 4.2 | 18–34, 76, 93–95, 98, 100, 107, 122, 124, 126–128, 132, 133 | 23, 30, 33, 122, 128 (decisions, corrections and withdrawal, in 4.3), 132 (closing, in 4.4), 133 (warnings, in 4.3), 127 (corrections, in 4.3) |
+| 4.3 | 35–62, 73–75, 77–79, 81–92, 96, 97, 99, 101–105, 108–118, 121, 123, 129–131 | 58, 59 (the advisory half lands in 4.4), 113 (its close preview, in 4.4), 129 (priorities and analytics, in 4.4), 60, 61, 90, 91 (closure and priorities land in 4.4) |
 | 4.4 | 63–72, 106, 125 | — |
 
 "Grow later" rows are extended as tables, routes and types arrive; only the last part asserts final lists. In a row, a half that needs a later command (approval, a management route) lands with that part. A `closed` or `cancelled` job before part 4.4 is seeded as the owner.
@@ -1842,7 +1847,7 @@ The frontend does not change in this phase (D-13). Track F meets these.
 | A queued item is retried until it is accepted | A queued report of an ended account is final (§4.5) | D-19 |
 | A queued item is sent as soon as possible | On `429` it waits for `Retry-After`, then sends oldest first; a limit on one job holds only that job's items | D-22 |
 | A queued cost is dropped or refused once its job closes | It is sent all the same and waits as a late cost | D-35 |
-| A removed worker's queued cost or problem is kept for retry | `GRACE_PERIOD_ENDED` is final; the worker is told to speak to their manager | D-34 |
+| A removed worker's queued cost or problem is kept for retry | `GRACE_PERIOD_ENDED`: kept, not retried by itself; may be sent again after the worker is assigned again. The worker is told to speak to their manager | D-34 |
 
 ---
 
@@ -1891,6 +1896,12 @@ Files named here were read on the merged `backend` (4fb181c). Each job searches 
 | Phase 3 catalogue rows (G3-66, 67) | Audit and event types | If they assert the whole catalogue of all modules, T0 narrows them to `operational` |
 | `review_centre/domain-approval-policy.test.ts` ("rule 5, undecided"), `domain-requires-ceo.test.ts` (another currency) | `NotDecidedError` | M1d |
 | `server/tests/support/phase4/schema.ts`: review columns, insert list, shift key, `UNASSERTED_COLUMNS` (`work_of`), the expense-author index; any G4 row or helper that commits a report or expense header without its row | The schema of part 4.1 | G2a, merged with M2a2; `UNASSERTED_COLUMNS` empties |
+
+| `support/phase4/schema.ts`, `TABLE_NAMES` and `SCHEMA` (G4-05, 07, 09 compare for equality; G4-06 loops it) | The tables, columns, grants, keys, checks, indexes and triggers of `review` | The entries for M2a's tables merge **with M2a** (`MONEY_TABLES` and G4-05's money assertion with them: the expense amount and line quantities are numeric), and those for M3e's table **with M3e**, as G2a does with M2a2: else the gate is red until G2, and again until G3 |
+| `review_centre/infrastructure/schema.db.test.ts`: columns, the shift key (about line 343) and the new `work_of` key, the expense index (367) and two new ones, two new checks (about 390), the function `enforce_timesheet_is_priced` (437); every case that expects a report or expense header alone to be `accepted` (about 484–502, 646, 659–667). The trigger keeps its name (405). `grants.db.test.ts`: the insert columns | The schema of part 4.1 | M2a2, in its own commit |
+| `review_centre/use-cases.test.ts` (about line 103): the hand-made repository given to `createPendingSubmissions` | `listUnsettled` alone | M2d: extends it with what the new method reads |
+
+| `review_centre` module tests: the table list and the function list in `schema.db.test.ts` (about 248, 427); the exact `AUDIT_CATALOGUE` and `EVENT_CATALOGUE` in `use-cases.test.ts` (about 94–98); `ports.db.test.ts` (about 547, providers made without dependencies) | What part 4.1 built | Each job in its own commit: M2a and M3e the lists; M2b and later the catalogues; M3d the providers |
 | Phase 3 gate rows of `close`, `getLastRemoval` | Their old shapes | Phase 3's jobs |
 
 ### 11.3 Order
@@ -1906,14 +1917,14 @@ Files named here were read on the merged `backend` (4fb181c). Each job searches 
 | P3-close = **A8, then A5** | Long acknowledged lists in the history; the list of `UnfinishedItem` kinds, `unfinishedForJob`, the new shape of `close` | M4a |
 | P3-serious = **A7** | The method on `pendingSubmissions` and the refusal in cancel and request approval. **A7 and M2d are one commit,** straight after M2a and before M2b | M2b |
 
-Phase 3's A3 (only open jobs open a site, D-42) needs nothing from this module.
+Phase 3's A3 (only open jobs open a site, D-42) needs nothing from this module and merges at any point.
 
 | Step | Commit | Contents | Why it stays green |
 |---|---|---|---|
 | done | P1, T0, M1a, M1b, P2, M1c, G0, G1 | Part 4.0 and 4.1 | — |
-| **4.2** | M2a `review: report, expense, issue and file tables` | T4-4 to 8, 10, 11, 12 | Being built |
+| **4.2** | M2a `review: report, expense, issue and file tables` | T4-4 to 8, 10, 11, 12 | Merged with its `schema.ts` entries (§11.2) |
 | | M2d = A7 `review, operational: serious problems` | `unacknowledgedSeriousIssues` and the cancel refusals. **Straight after M2a, before M2b:** no issue can be stored while cancelling ignores it | Both modules in one commit |
-| | M1d `review: answered rules` | D-32 and D-37 in the domain: rule 5 and `SEPARATION_OF_DUTIES` gone, `requires_ceo`, rule 3 with `work_of` and the only CEO as inputs. Beside M2a | Unit tests change with it |
+| | M1d `review: answered rules` | D-32 and D-37 in the domain: rule 5 and `SEPARATION_OF_DUTIES` gone, `requires_ceo`, rule 3 with `work_of` and the only-CEO facts (another active CEO; the job's PM) as inputs. Beside M2a | Unit tests change with it |
 | | M2a2 `review: late mark, re-entry and content pairs` | §3.11b; the repository reads `author_id`. After M2a, **before any intake** | The new columns have defaults |
 | | G2a | The rows of §11.2 for M2a2 | Merged with M2a2 |
 | | M2b `review: intake and limits` | UC4-03 to 05 with late costs and the grace period; Q4-04, Q4-06; `usageCatalogue`; limits and lifts (§4.15). After M2d, M1d, M2a2, A4, A6 | |
@@ -1925,13 +1936,13 @@ Phase 3's A3 (only open jobs open a site, D-42) needs nothing from this module.
 | | M3b2 `review: re-entry` | §4.16; `canReenter` | |
 | | M3c `review: approval and the effects port` | As before, with the only-CEO exception, `approverEnteredHours`, `arrivedLate`, the author as `workerId`; `ApprovalRefused`, `applied`, `lockWorkerTime`, overlaps | The port is not required in production |
 | | M3d `review: late hours and public functions` | §4.7's late path, `uses` on `shiftEnded`; public exports, `findPriceVisible` | |
-| | M3e `review: corrections on top` | T4-13 and its migration, UC4-17, `status=decided`, `correctionCount` | |
+| | M3e `review: corrections on top` | T4-13 and its migration, UC4-17, `status=decided`, `correctionCount` | Merged with its `schema.ts` entries (§11.2) |
 | | G3 | Part 4.3 | |
 | **4.4** | M4a `review: financial closure` | UC4-16, Q4-08; requires `jobClosure`; `operationalModule` provides it (`exposeClosurePort: true`). After A8 and A5 | Atomic. Factories with fakes keep the option off |
 | | M4b `review: advisory read models` | Q4-09, 10 | |
 | | G4 | Part 4.4; the final column, route, type and port lists, written so that 4a's and 5's additions pass ("at least") | |
 
-**Merge order:** M2a → M2d (A7) → M1d → M2a2 with G2a → A4, A1, A2, A6 → M2b → M2b2 → M2c → G2 → M3a → M3b → M3b2 → M3c → M3d → M3e → G3 → A8, A5 → M4a → M4b → G4 → phase gate and reviews. Nothing is pushed or merged without the PM.
+**Merge order:** M2a → M2d (A7) → M1d → M2a2 with G2a → A4, A1, A2, A6 → M2b → M2b2 → M2c → G2 → M3a → M3b → M3b2 → M3c → M3d → M3e → G3 → A8 → A5 → M4a → M4b → G4 → phase gate and reviews. M2a and M3e each merge with their `schema.ts` entries; Phase 3's A3 at any point. Nothing is pushed or merged without the PM.
 
 **Not for real work before Phase 5:** approvals answer `503`, and a job with a pending submission cannot close (§1.4).
 
@@ -1993,7 +2004,7 @@ Nothing here needs a decision.
 - Nothing can be approved until the money records (Phase 5) are built. Hours and costs can be sent and checked before then. A job with a waiting item cannot close until the item is decided.
 - A manager who types in a worker's hours can approve them alone, and then sees that worker's pay rate (D-32).
 - A worker still on a job when it closes can send a cost for it at any time afterwards; it waits for a decision.
-- A worker taken off a job that has since closed, whose grace period is over, has no way to record a cost. On an open job, adding them again lets it through.
+- A worker taken off a job that has since closed, whose grace period is over, has no way to record a cost. On an open job, adding them again lets it through; a job waiting to be closed must be reopened first.
 - Lifting one account's limits leaves the reviewers' unusual-activity warnings as they are.
 - A report rejected for a worker who has since left can be entered again only before the job closes.
 - Reports cannot list stock or equipment used until those lists exist (Phase 4a).
