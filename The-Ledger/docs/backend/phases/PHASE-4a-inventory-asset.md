@@ -1,6 +1,6 @@
 # PHASE 4a — INVENTORY & ASSET MODULE
 
-Version: 0.10 (DRAFT): the owner's Phase 4 answers (D-32 to D-42); see the change table below
+Version: 0.10.1 (DRAFT): the owner's Phase 4 answers (D-32 to D-42); see the change table below
 Status: **DRAFT.** Nothing is approved.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4a-amend-d32` (from `backend`)
@@ -17,6 +17,7 @@ Branch: `agent/backend-architect/phase-4a-amend-d32` (from `backend`)
 | 0.8 | D-25: a PM sees every job and worker and changes only their own, refused `403`; D-26 and D-27 noted; OQ3-01 answered |
 | 0.9 | Another PM's job use is hidden again; repeats before the change right; OQ4a-25 and 26 to the owner |
 | 0.10 | D-39: equipment still on a job is confirmed at closing (§4.6, F4a-7); D-36: usage of a re-entered report is the author's; gate rows G4a-85 to 87 |
+| 0.10.1 | `requireUnfinishedAssets`: a missing provider stops start-up |
 
 Every choice the sources do not settle is a question in §12, numbered `OQ4a-nn`. The text describes the recommended answer. Where sources disagree, or this draft departs from one, §2.3 says so (`C4a-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
@@ -110,7 +111,7 @@ So until Phase 5 the levels leave out all usage reported so far; the opening cou
 | `getSiteContexts(uow, siteIds)` | The same fields for one page, no lock | Flags and scope on lists |
 | `listOpenShifts(uow, { jobIds, workerIds })` | `{ shiftId, jobId, workerId }[]` for shifts in progress on any of those jobs or by any of those workers; at most 200 ids each | `in_use` (§4.9), for a page in one query |
 
-**Given by Phase 4** (approved at v0.13.2, amended for D-32 to D-42) (§4.6, §4.7; this job does not edit it): intake refuses only an unknown id (C4-30); the five usage flags, in the review token; `describeUsage` and `suggestStockLocations`; `stockLocations` on a report approval; `ApprovalRefused`; and `reportApproved` returning `{ records, applied }`, shown in the approval's answer. For D-39, the closing screen and `UnfinishedItem = { kind, id }`; this phase adds the kind `asset_assignment` and the port `review_centre.unfinishedAssets` (§4.6).
+**Given by Phase 4** (approved at v0.13.2, amended for D-32 to D-42) (§4.6, §4.7; this job does not edit it): intake refuses only an unknown id (C4-30); the five usage flags, in the review token; `describeUsage` and `suggestStockLocations`; `stockLocations` on a report approval; `ApprovalRefused`; and `reportApproved` returning `{ records, applied }`, shown in the approval's answer. For D-39, the closing screen and `UnfinishedItem = { kind, id }`; this phase adds, to Operational's exported list of kinds, the kind `asset_assignment` and the port `review_centre.unfinishedAssets` (§4.6).
 
 **Obligations this specification puts on Phase 5:**
 
@@ -554,7 +555,7 @@ The names and shapes are Phase 4 §4.6's. No method returns money: intake runs a
 
 An unknown id is refused (`422 USAGE_NOT_AVAILABLE`); with no hard delete that is a fault in the client. Anything known is accepted and flagged as Phase 4 §4.5 says: ASSET does not make assignment a condition of use.
 
-**Whose use it is.** In `describeUsage`, `suggestStockLocations` and `priceUsage`, and in the usage events, `workerId` is the person whose work the report is: `coalesce(work_of, submitter_id)` (Phase 4). For a report entered again for a departed worker (D-36), the flags compare with that worker's assignments, open or overlapping the shift, and the suggested van is theirs. The manager who sent it counts for nothing here (own). The resolve methods run as the sender and judge the company only. A correction on top (D-36) changes no level and no usage.
+**Whose use it is.** In `describeUsage`, `suggestStockLocations` and `priceUsage`, and in the usage events, `workerId` is the person whose work the report is: `coalesce(work_of, submitter_id)` (Phase 4). For a report entered again for a departed worker (D-36), the flags compare with that worker's assignments, open or overlapping the shift, and the suggested van is theirs. The manager who sent it counts for nothing here (own). The resolve methods run as the sender and judge the company only. A correction on top never changes a line's item or asset, so it needs no resolve call. A correction on top (D-36) changes no level and no usage.
 
 **`review_centre.unfinishedAssets`** (the token is the Review Centre's, built here; provided here; D-39). `humanOnly`, roles `['ceo']`:
 
@@ -564,7 +565,7 @@ An unknown id is refused (`422 USAGE_NOT_AVAILABLE`); with no hard delete that i
 
 - Only job assignments count (own). Equipment a worker holds, or stationed at the site, is not assigned to the job.
 - One statement, on the open-job index of §3.12. It writes nothing and locks nothing: the caller holds the job lock, which assigning to the job takes too.
-- The Review Centre finds the port in `optionalPorts`, so a missing provider stops nothing and closing would leave equipment out; G4a-85 therefore checks the production registry. The screen names each item from `GET /assets?jobId=` (§6.2), whose rows carry the `assignmentId`.
+- The Review Centre finds the port in `optionalPorts`. Its factory takes `requireUnfinishedAssets`, off in Phase 4; M2c switches it on in `server/modules/registry.ts`, as `requireArchivedEquipment` is: a missing provider then stops start-up. The screen names each item from `GET /assets?jobId=` (§6.2), whose rows carry the `assignmentId`.
 - **Confirming returns nothing.** After closing, the assignment stays open and is listed `job_over`, until the CEO or the job's PM returns it or the next assignment ends it (ASSET: assigned until returned). Cancelling asks for no such confirmation (D-30).
 
 **`identity.archivedEquipment`** (defined by Identity, Phase 2 §4.14; provided here). `describe(uow, userId)` answers, with no money:
@@ -1077,7 +1078,7 @@ Until OQ4a-04 is answered the `*` types cannot be registered (§12 says what tha
 
 Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` writes them from this document. Phase 3 §9.1 applies with its refusal words: **T** (a twin differing in one fact succeeds), exact status and code, **S** (rows, audit and events unchanged), **C** (SQLSTATE and constraint name), **G** (`42501` as the named role), **L** (hold the request after the earlier check, change the fact). Every refusal implies **S** and **T**. The gate includes every earlier phase.
 
-**Seams.** The app registers the real tenant, identity, Operational, Review Centre and Inventory modules, with Phase 4's fake effects port. From part 4a.2 it sets `requireArchivedEquipment` (§4.6). With the real Identity module it needs `TWO_FACTOR_KEYS`, and every role signs in in two steps (the app's code for a CEO or PM, an e-mailed code for a worker, Phase 2 §4.15): use `seedUser` and `signInAs` of `server/tests/support/users.ts`, which make the session directly. For usage: `createInventoryModule({ consumeUsage: true })` and a test-owned module that registers the two event types and records them; the **real** outbox worker delivers as `ledger_worker`. Test files import a module's `index.ts` only.
+**Seams.** The app registers the real tenant, identity, Operational, Review Centre and Inventory modules, with Phase 4's fake effects port. From part 4a.2 it sets `requireArchivedEquipment` and `requireUnfinishedAssets` (§4.6). With the real Identity module it needs `TWO_FACTOR_KEYS`, and every role signs in in two steps (the app's code for a CEO or PM, an e-mailed code for a worker, Phase 2 §4.15): use `seedUser` and `signInAs` of `server/tests/support/users.ts`, which make the session directly. For usage: `createInventoryModule({ consumeUsage: true })` and a test-owned module that registers the two event types and records them; the **real** outbox worker delivers as `ledger_worker`. Test files import a module's `index.ts` only.
 
 **Seeding as the owner.** The triggers stop the owner too. A level is seeded only through movements. An item needs its cost row, an asset its rate, a transfer both legs, a status its assignment or maintenance row, a cost row its movement, each in one transaction.
 
@@ -1142,7 +1143,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-81 | The check for an archived person who holds nothing, and for one with 201 open assignments. The port called directly for B's user, and as a PM, a worker and a system context | Both lists empty; 200 entries and `truncated`; no money in any answer. B's user: empty lists; the other three refused |
 | G4a-82 | W1 holds an asset and a van with stock. Read every `inventory` table as the owner; C1 archives W1; the real worker delivers; read; reactivate; deliver; read | The three reads are equal |
 | G4a-83 | W1 holds three assets and a van with stock. While W1 is archived: P1 returns one, C1 moves one to W2, P1 transfers stock out of the van. Reactivate W1 as a worker; W1 reads the catalogue, C1 the assignments by `workerId` and the reactivation lists | Each command succeeds. W1 is `mine` on the third asset only, listed once; the other two show ended, in history only; the van is theirs with the reduced level. From 4a.3: W2's report on J1 naming the third asset is accepted |
-| G4a-85 | J1 holds two assets by job assignment and one ended one; a crew worker holds one, S1 has one, J2 has one. C1 closes J1 naming nothing, then one, then both. A second job: name an item, return the asset, close. List the production registry's providers | `409 UNFINISHED_ITEMS` listing exactly the two, then the one missing; nothing written. Closed, `job_closed` lists both; both assignments still open and `job_over`; no `inventory` row changed. The second closes. Inventory provides `review_centre.unfinishedAssets` there |
+| G4a-85 | J1 holds two assets by job assignment and one ended one; a crew worker holds one, S1 has one, J2 has one. C1 closes J1 naming nothing, then one, then both. A second job: name an item, return the asset, close. Start with `requireUnfinishedAssets` and no Inventory provider; build the production registry | `409 UNFINISHED_ITEMS` listing exactly the two, then the one missing; nothing written. Closed, `job_closed` lists both; both assignments still open and `job_over`; no `inventory` row changed. The second closes. Start-up is refused, naming the port. The production registry requires it and Inventory provides it |
 | G4a-86 | The port called as a PM, a worker and a system context, for B's job and an unknown one. C1 cancels a job holding an asset | Refused; `[]`; cancelled with no asset named, listed `job_over` |
 | G4a-37 | Start and end shifts on a job-held and a worker-held asset; a completed record; a shift never ended; return, move, maintain, retire while `in_use`; a site-held asset during a shift | `in_use` and back; return, move and maintain succeed, `shiftOpen` true; retire `409 ASSIGNMENT_OPEN`; site asset stays `assigned` |
 | G4a-38 | W1 holds an asset (worker assignment) and works on J2; P1 lists, reads, returns it | `in_use`; no shift in any answer; returned |
@@ -1220,7 +1221,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | Count ended assignments in `mine` | G4a-83 |
 | `listForJob` returns ended, worker or site assignments | G4a-85 |
 | Closing ends the job assignments | G4a-85 |
-| Do not provide `unfinishedAssets` in the production registry | G4a-85 (its registry check) |
+| Leave `requireUnfinishedAssets` off in the production registry | G4a-85 |
 | Pass the sender, not the author, as `workerId` for a re-entry | G4a-87 |
 | Skip step 3 of §4.5 for an archived worker | G4a-84 |
 | List closed places as below threshold | G4a-24 |
@@ -1307,7 +1308,7 @@ The frontend does not change in this phase (D-13). Track F meets these.
 | T0a | `backend-test-engineer` | `phase-4a-gate-prep-closing` | Phase 4 tests under `server/tests/**` |
 | T0 | `backend-test-engineer` | `phase-4a-gate-prep` | Phase 4 tests under `server/tests/**` |
 | G1 to G4 | `backend-test-engineer` | `phase-4a-gate-1` … `-4` | `server/tests/**` |
-| M1 to M4 | `backend-module-engineer` | `phase-4a-inventory-1` … `-4` | `server/modules/inventory/**` and its migrations; M1 one line in `server/modules/registry.ts`, M2 the `requireArchivedEquipment` flag there; M2c and M3 also `server/modules/review_centre/**`, and M2c `server/modules/operational/**` only where a schema lists the item kinds |
+| M1 to M4 | `backend-module-engineer` | `phase-4a-inventory-1` … `-4` | `server/modules/inventory/**` and its migrations; M1 one line in `server/modules/registry.ts`, M2 the `requireArchivedEquipment` flag there; M2c and M3 also `server/modules/review_centre/**`; M2c also the `requireUnfinishedAssets` flag in `server/modules/registry.ts` and, in `server/modules/operational/**`, the exported list of `UnfinishedItem` kinds |
 
 The platform needs no new feature.
 
@@ -1322,7 +1323,7 @@ The platform needs no new feature.
 | G4-27's default-catalogue half | The production default goes | It runs with that fake |
 | The Review Centre's registration and registry port tests | A new required port | M3 |
 | G4-09 or any exact list of constraints on the report line tables | Two new foreign keys | T0 narrows to "at least" |
-| Phase 4 rows that pin the Review Centre's optional ports or the kinds of `UnfinishedItem`. G4-70 (registry: providers and requirers) is one to check; the closing rows of the D-39 amendment are not written yet | A port and a kind are added | T0a, before M2c |
+| Phase 4 rows that pin the Review Centre's optional ports, its factory options, or Operational's list of `UnfinishedItem` kinds. G4-70 (registry: providers and requirers) is one to check; the closing rows of the D-39 amendment are not written yet | A port, an option and a kind are added | T0a, before M2c |
 | The review column list (G4-05), grants, triggers | Unchanged | — |
 
 **Phase 3's and earlier.**
@@ -1354,7 +1355,7 @@ The platform needs no new feature.
 | **4a.2** | M2a `inventory: asset tables` | T4a-7 to 12 | New tables |
 | | M2b `inventory: equipment` | UC4a-13 to 21, Q4a-08 to 10, 12 and 13; `/assets`; F4a-6, with `requireArchivedEquipment: true` in the real registry | Provider and requirement arrive in one commit; Inventory is registered since M1c |
 | | T0a (`backend-test-engineer`) | §11.2, the rows M2c changes | Passes before and after |
-| | M2c `inventory, review: equipment on closing` | The token in `review_centre`, in its `optionalPorts`, asked by the closing and its preview; the kind `asset_assignment`; F4a-7 | Provider and caller arrive in one commit |
+| | M2c `inventory, review: equipment on closing` | The token in `review_centre`, in its `optionalPorts`, asked by the closing and its preview; `requireUnfinishedAssets`, on in `server/modules/registry.ts`; the kind `asset_assignment` in Operational's list; F4a-7 | Provider, caller and requirement arrive in one commit |
 | | G2 | §9.3 | |
 | **4a.3** | T0 | §11.2 | A real seed and a fake catalogue work before and after |
 | | M3 `inventory: the usage catalogue port` | F4a-1 to 4; `review_centre.usageCatalogue` required, its default removed from production; the two foreign keys | **Atomic wiring commit** |
