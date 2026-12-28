@@ -42,7 +42,9 @@ export interface PortBinding<T> {
 export interface Ports {
   /**
    * The implementation of a port the calling module lists in `requiresPorts`. It works only
-   * while the module's routers or subscribers are being built; before and after, it throws.
+   * while the module's routers or subscribers are being built; before and after, it throws. One
+   * exception (Phase 4 spec §4.17): the `deps.ports` of a binding with `uses` gives those ports
+   * while its own `create` runs, and nothing afterwards.
    */
   get<T>(token: PortToken<T>): T;
   /**

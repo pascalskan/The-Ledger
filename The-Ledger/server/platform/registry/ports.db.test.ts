@@ -353,4 +353,50 @@ describe("a chain of three ports, each implementation using the next", () => {
   it("starts in the worker too", () => {
     expect(() => chain("worker")).not.toThrow();
   });
+
+  it("in the worker, a used target a module keeps still refuses subscriber work", async () => {
+    let entered = false;
+    let leaked: StepPort | undefined;
+    const holder = definePort<StepPort>("chain_one.hold", { humanOnly: true });
+    const built = buildRegistries({
+      modules: [
+        { name: "chain_caller", requiresPorts: [holder] },
+        {
+          name: "chain_one",
+          requiresPorts: [third],
+          providesPorts: [
+            bind(holder, (deps) => ((leaked = deps.ports.get(third)), { step: async () => [] }), { uses: [third] }),
+          ],
+        },
+        {
+          name: "chain_three",
+          providesPorts: [
+            bind(third, () => ({
+              async step(uow: UnitOfWork, note: string) {
+                entered = true;
+                await uow.tx.execute(sql`INSERT INTO uow_probe.probe_state (id, company_id, value) VALUES (${randomUUID()}, ${uow.context.companyId}, ${note})`);
+                return [];
+              },
+            })),
+          ],
+        },
+        stubTenantModule(),
+      ],
+      process: "worker",
+      pool: pools.worker,
+      logger: createLogger({ service: "api", level: "fatal" }),
+      nodeEnv: "test",
+    });
+    const note = randomUUID();
+    const subscriber = createExecutionContext({
+      companyId: toCompanyId(company),
+      actor: { kind: "system", component: "chain_one.subscriber" },
+      causation: { eventId: randomUUID(), humanActorId: randomUUID() },
+    });
+    await expect(built.runner.forModule("chain_one")(subscriber, (uow) => leaked!.step(uow, note))).rejects.toMatchObject({
+      name: "HumanActorRequiredError",
+    });
+    expect(entered).toBe(false);
+    expect((await rowsFor(note)).state).toBe(0);
+  });
 });
