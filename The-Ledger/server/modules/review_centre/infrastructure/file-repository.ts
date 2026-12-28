@@ -13,7 +13,9 @@ export async function insertFiles(
   declared: readonly NewFile[],
 ): Promise<boolean> {
   if (declared.length === 0) return true;
-  const rows = declared.map(
+  // In one order for everyone, so two requests that name the same ids cannot deadlock (§5.1).
+  const ordered = [...declared].sort((a, b) => a.fileId.localeCompare(b.fileId));
+  const rows = ordered.map(
     (f) =>
       sql`(${uow.context.companyId}, ${f.fileId}, ${owner.submissionId}, ${owner.issueId}, ${f.purpose},
            ${f.observationNo}, ${f.position}, ${f.contentType}, ${f.byteSize}, ${f.storageKey},

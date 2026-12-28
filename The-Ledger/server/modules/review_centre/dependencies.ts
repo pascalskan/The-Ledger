@@ -1,13 +1,26 @@
 import { userAuthorityPort, type ModuleDeps } from "../../platform";
 import { getDisplayNames, getUserContexts, listActiveUsers } from "../identity";
 import type { PendingSubmissions, ShiftEnded } from "../operational";
-import { getJobContext } from "../operational";
+import {
+  getJobContext,
+  getLastRemoval,
+  getLimitLiftedAt,
+  getShiftRecord,
+  lockJobForSubmission,
+  wasEverAssigned,
+} from "../operational";
 import { asPort } from "./api/errors";
 import type { ReviewDependencies } from "./application/context";
 import { createPendingSubmissions } from "./application/pending-submissions";
 import { createShiftEnded } from "./application/shift-timesheet";
 import { noUsageCatalogue, type UsageCatalogue } from "./application/usage-catalogue";
+import { expenseRepository } from "./infrastructure/expense-repository";
+import { fileRepository } from "./infrastructure/file-repository";
+import { intakeRepository } from "./infrastructure/intake-repository";
 import { issueRepository } from "./infrastructure/issue-repository";
+import { limitNoticeRepository } from "./infrastructure/limit-notice-repository";
+import { mineRepository } from "./infrastructure/mine-repository";
+import { reportRepository } from "./infrastructure/report-repository";
 import { submissionRepository } from "./infrastructure/submission-repository";
 import { timesheetRepository } from "./infrastructure/timesheet-repository";
 
@@ -38,5 +51,20 @@ export function createReviewDependencies(
     authority: deps.ports.get(userAuthorityPort),
     users: { getDisplayNames, getUserContexts, listActiveUsers },
     usageCatalogue,
+    jobs: {
+      lockJobForSubmission,
+      getJobContext,
+      getShiftRecord,
+      wasEverAssigned,
+      getLastRemoval,
+      getLimitLiftedAt,
+    },
+    intake: intakeRepository,
+    reports: reportRepository,
+    expenses: expenseRepository,
+    issues: issueRepository,
+    files: fileRepository,
+    notices: limitNoticeRepository,
+    mine: mineRepository,
   } satisfies ReviewDependencies);
 }

@@ -58,6 +58,13 @@ const FIELDS: Readonly<Record<FieldName, true>> = {
   severity: true,
   submissionType: true,
   workedSeconds: true,
+  dateIncurred: true,
+  description: true,
+  deviceId: true,
+  notes: true,
+  quantity: true,
+  title: true,
+  workSummary: true,
 };
 
 /**

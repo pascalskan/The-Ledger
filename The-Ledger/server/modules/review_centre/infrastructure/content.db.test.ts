@@ -905,7 +905,7 @@ describe("the repositories, as ledger_app", () => {
   });
   const headerOf = (w: World) => ({
     submissionId: randomUUID(), jobId: w.jobId, submitterId: w.workerId, requiresCeo: false, rejectedSubmissionRef: null,
-    capturedAt: AT, offlineQueued: true, deviceId: "phone",
+    capturedAt: AT, offlineQueued: true, deviceId: "phone", arrivedLate: false, workOf: null,
   });
   const reportOf = async (w: World, change: Partial<NewReport> = {}): Promise<NewReport> => ({
     ...headerOf(w),

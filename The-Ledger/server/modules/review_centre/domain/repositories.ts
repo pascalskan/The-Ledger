@@ -4,8 +4,10 @@ import type {
   IssueType,
   ObservationType,
   Severity,
+  SubmissionStatus,
   SubmissionType,
 } from "./codes";
+import type { CountedFile, CountedItem } from "./limits";
 import type { StoredFlags } from "./shift-timesheet";
 
 // What the use cases need of the store. Rows are of the company of the unit's context.
@@ -94,6 +96,10 @@ export interface NewHeader {
   readonly capturedAt: Date | null;
   readonly offlineQueued: boolean;
   readonly deviceId: string | null;
+  /** A cost sent after its job was closed or cancelled (D-35). Required: a forgotten one is silent. */
+  readonly arrivedLate: boolean;
+  /** Whose work it is when the sender is not the author: a re-entry only (M3b2). */
+  readonly workOf: string | null;
 }
 
 export interface StockLine {
@@ -231,8 +237,105 @@ export interface LimitNotice {
 }
 
 export interface LimitNoticeRepository<Unit> {
-  /** One row for an account, job, day and limit, however many refusals follow. */
-  recordNotice(unit: Unit, notice: Pick<LimitNotice, "noticeId" | "accountId" | "jobId" | "limitCode">): Promise<void>;
+  /** One row for an account, job, day and limit, however many refusals follow. True when it is new. */
+  recordNotice(unit: Unit, notice: Pick<LimitNotice, "noticeId" | "accountId" | "jobId" | "limitCode">): Promise<boolean>;
   /** Newest first. */
   listNotices(unit: Unit, limit: number): Promise<readonly LimitNotice[]>;
+}
+
+// Part 4.2's intake (§4.5, §4.15) and the sender's own lists (Q4-04, Q4-06).
+
+/** What a repeated id and a lineage rule need of a submission's header. */
+export interface StoredHeader {
+  readonly submissionId: string;
+  readonly type: SubmissionType;
+  readonly jobId: string;
+  readonly submitterId: string;
+  readonly shiftId: string | null;
+  readonly rejectedSubmissionRef: string | null;
+}
+
+export interface IntakeRepository<Unit> {
+  /** The database's `clock_timestamp()`, read after the locks. */
+  now(unit: Unit): Promise<Date>;
+  findHeader(unit: Unit, submissionId: string): Promise<StoredHeader | null>;
+  /** The shift's reports: whether one is live, and the latest rejected one. */
+  reportsOfShift(unit: Unit, shiftId: string): Promise<{ readonly live: boolean; readonly latestRejected: string | null }>;
+  /**
+   * What counts towards the account's limits (§4.15) in the last 7 days, after `liftedAt`: its items,
+   * a timesheet only when it follows another of its shift, and the files it declared itself.
+   */
+  countedFor(
+    unit: Unit,
+    accountId: string,
+    liftedAt: Date | null,
+  ): Promise<{ readonly items: readonly CountedItem[]; readonly files: readonly CountedFile[] }>;
+}
+
+/** A sort position: the time to the microsecond, as text, and the id. */
+export interface Position {
+  readonly at: string;
+  readonly id: string;
+}
+
+export interface MySubmissionRow {
+  readonly submissionId: string;
+  readonly type: SubmissionType;
+  readonly jobId: string;
+  readonly shiftId: string | null;
+  readonly status: SubmissionStatus;
+  readonly openedAt: Date | null;
+  readonly submittedAt: Date;
+  readonly rejectedSubmissionRef: string | null;
+  readonly rejectionReason: string | null;
+  readonly position: Position;
+}
+
+export interface MyFilter {
+  readonly type: SubmissionType | null;
+  readonly status: SubmissionStatus | null;
+  readonly jobId: string | null;
+}
+
+export interface MyTimesheet {
+  readonly startedAt: Date;
+  readonly endedAt: Date;
+  readonly breakMinutes: number;
+  readonly workedSeconds: number;
+  readonly notes: string | null;
+  readonly pmClosed: boolean;
+}
+
+/** The content of a page's rows, each type read with one set of statements. No money but an expense's own. */
+export interface MyContents {
+  readonly timesheets: ReadonlyMap<string, MyTimesheet>;
+  readonly reports: ReadonlyMap<string, ReportContent>;
+  readonly expenses: ReadonlyMap<string, ExpenseContent>;
+  readonly files: ReadonlyMap<string, readonly StoredFile[]>;
+}
+
+export interface MyIssueRow extends Omit<StoredIssue, "status"> {
+  readonly status: IssueStatus;
+  readonly position: Position;
+}
+
+export interface MineRepository<Unit> {
+  /** The actor's own rows, and rejected ones that are their work (`work_of`), newest first. */
+  listSubmissions(
+    unit: Unit,
+    actorId: string,
+    filter: MyFilter & { readonly submissionId?: string },
+    after: Position | null,
+    limit: number,
+  ): Promise<readonly MySubmissionRow[]>;
+  contentsOf(unit: Unit, rows: readonly MySubmissionRow[]): Promise<MyContents>;
+  /** The actor's own, newest first. A `resolved` one past 7 days counts as `closed`. */
+  listIssues(
+    unit: Unit,
+    actorId: string,
+    filter: { readonly status: IssueStatus | null; readonly jobId: string | null; readonly issueId?: string },
+    after: Position | null,
+    limit: number,
+  ): Promise<readonly MyIssueRow[]>;
+  filesOfIssues(unit: Unit, issueIds: readonly string[]): Promise<ReadonlyMap<string, readonly StoredFile[]>>;
 }
