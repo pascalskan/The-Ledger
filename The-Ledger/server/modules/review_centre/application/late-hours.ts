@@ -8,7 +8,8 @@ import { flagsAndToken, gatherTimesheet } from "./submission-facts";
 
 // Late hours (§4.7, D-27): hours of a closed or cancelled job, which Operational held until the CEO
 // accepted them. Accepting is the approval, made in Operational's own unit: a failure here, the
-// effects port's included, rolls back the whole acceptance.
+// effects port's included, rolls back the whole acceptance. The pricing repository is only handed
+// through to the approval: nothing here reads a price.
 
 export interface LateHoursDependencies
   extends Pick<ReviewDependencies, "authority" | "reviews" | "reviewFacts" | "workerTime"> {
@@ -43,8 +44,7 @@ export function createLateAcceptance(deps: LateHoursDependencies) {
       // Refused hours that nothing replaced are named too: typing them again must not pay them unseen.
       const refused = gathered.flagFacts.timesheet.overlaps
         .filter((other) => other.status === "rejected" || other.status === "withdrawn")
-        .map(({ submissionId: id, jobId, startedAt, endedAt }) => ({ submissionId: id!, jobId, startedAt, endedAt }));
-      const own = await deps.workerTime.findEnteredByActor(uow, actor.userId, [submissionId]);
+        .map(({ submissionId: id, jobId, startedAt, endedAt }) => ({ submissionId: id, jobId, startedAt, endedAt }));
       // No open, no token and no billable reduction: what the CEO saw is the held record.
       await createTimesheetApproval({ ...deps, effects })(
         uow,
@@ -57,11 +57,7 @@ export function createLateAcceptance(deps: LateHoursDependencies) {
         },
         {
           overlaps: refused,
-          entry: {
-            heldShiftId: late.heldShiftId,
-            acceptedAt: late.acceptedAt.toISOString(),
-            acceptedOwnEntry: own.length > 0,
-          },
+          entry: { heldShiftId: late.heldShiftId, acceptedAt: late.acceptedAt.toISOString() },
         },
       );
     };

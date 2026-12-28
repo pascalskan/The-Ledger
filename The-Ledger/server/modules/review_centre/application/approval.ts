@@ -292,6 +292,7 @@ export function createTimesheetApproval(deps: TimesheetApprovalDependencies) {
       });
     }
 
+    const approverEnteredHours = await entered([submissionId]);
     await decide(
       deps,
       uow,
@@ -324,8 +325,9 @@ export function createTimesheetApproval(deps: TimesheetApprovalDependencies) {
         rate: price.rate,
         rateCurrency: price.rateCurrency,
         grossValue: price.grossValue,
-        approverEnteredHours: await entered([submissionId]),
-        ...late?.entry,
+        approverEnteredHours,
+        // Who accepts late hours is who approves them: one answer serves both marks.
+        ...(late === undefined ? {} : { ...late.entry, acceptedOwnEntry: approverEnteredHours }),
       },
       further,
     );

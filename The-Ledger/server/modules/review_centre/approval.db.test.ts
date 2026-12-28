@@ -381,12 +381,12 @@ async function report(w: World) {
 type Client = { query: (text: string, values?: unknown[]) => Promise<unknown> };
 
 /** Until some backend of this database waits for a lock: the request under test is then really held. */
-async function blocked(): Promise<void> {
+async function blocked(waiting = 1): Promise<void> {
   for (let tries = 0; tries < 200; tries += 1) {
     const [{ n }] = (await owner<{ n: number }>(
       "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
     )) as [{ n: number }];
-    if (n > 0) return;
+    if (n >= waiting) return;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   throw new Error("nothing was held");
@@ -618,21 +618,75 @@ describe("late hours", () => {
     const named = without.body.error.details.records.map((r: { submissionId: string }) => r.submissionId);
     expect(named.sort()).toEqual([rejected, approvedOne].sort());
 
-    const sent = await statementsDuring(pools.owner, async () =>
-      expect((await accept(w, shiftId, { confirmedOverlaps: named })).status).toBeLessThan(300),
-    );
+    expect((await accept(w, shiftId, { confirmedOverlaps: named })).status).toBeLessThan(300);
     const row = (await made(shiftId))!;
     expect([row.status, row.opened_at, await heldStatus(shiftId)]).toEqual(["approved", null, "accepted"]);
     expect(callsFor(row.submission_id)[0]!.input).toMatchObject({
       approvedBy: w.ceo.userId, workerId: w.worker.userId, billableSeconds: 3600, rate: RATE,
     });
-    const values = JSON.stringify(sent.flatMap((statement) => statement.values));
-    for (const mark of ["heldShiftId", "acceptedAt", "acceptedOwnEntry", "late_hours", "TimesheetApproved"]) {
-      expect([mark, values.includes(mark)]).toEqual([mark, true]);
-    }
     // The manager is shown no price of late hours.
     expect(await price(w.ceo, w.jobId)).toEqual([row.submission_id]);
     expect(await price(w.pm, w.jobId)).toEqual([]);
+  });
+
+  /** The same hours, typed by the CEO on the closed job. */
+  async function heldTyped(w: World, hoursAgo: number) {
+    await close(w.jobId);
+    const { shiftId, startedAt, endedAt } = completed(w, { startedAt: ago(hoursAgo), endedAt: ago(hoursAgo - 1) });
+    const sent = { shiftId, workerId: w.worker.userId, startedAt, endedAt, breakMinutes: 0, reason: REASON };
+    expect((await call(w.ceo, "post", `/jobs/${w.jobId}/shifts`, sent)).status).toBeLessThan(300);
+    return shiftId;
+  }
+  const timesheetsOf = async (shiftId: string) =>
+    (await owner("SELECT 1 FROM review.submissions WHERE shift_id = $1", [shiftId])).length;
+
+  it.each([
+    ["the worker sent", false],
+    ["the CEO typed", true],
+  ])("mark the approval's entry for hours %s, and accepting again adds nothing", async (_name, typed) => {
+    const w = await world();
+    const shiftId = typed ? await heldTyped(w, 6) : await held(w, 6);
+    const sent = await statementsDuring(pools.owner, async () =>
+      expect((await accept(w, shiftId)).status).toBe(200),
+    );
+    // The writer's values: the type is the second, the new value the thirteenth, the metadata the fifteenth.
+    const entry = sent.find((statement) => statement.values[1] === "timesheet_approved")!;
+    const [{ decided_at }] = (await owner<{ decided_at: Date }>(
+      "SELECT decided_at FROM operational.held_shifts WHERE shift_id = $1",
+      [shiftId],
+    )) as [{ decided_at: Date }];
+    expect(JSON.parse(entry.values[12] as string)).toMatchObject({
+      flags: ["late_hours"],
+      heldShiftId: shiftId,
+      acceptedAt: decided_at.toISOString(),
+      acceptedOwnEntry: typed,
+      approverEnteredHours: typed,
+    });
+    expect(String(entry.values[14])).not.toMatch(/heldShiftId|acceptedAt|acceptedOwnEntry|late_hours/);
+    expect(calls).toHaveLength(1);
+
+    expect((await accept(w, shiftId)).status).toBe(200);
+    expect([await timesheetsOf(shiftId), calls.length]).toEqual([1, 1]);
+  });
+
+  it.each(["accept", "decline"])("have one outcome when an accept meets another CEO's %s", async (second) => {
+    const w = await world();
+    const shiftId = await held(w, 6);
+    const other = await user(w.companyId, "ceo");
+    const first = await signedIn(w.ceo, "post", `/held-hours/${shiftId}/accept`, {});
+    const then = await signedIn(other, "post", `/held-hours/${shiftId}/${second}`, second === "accept" ? {} : { reason: REASON });
+    let sent!: Promise<Awaited<ReturnType<typeof first>>[]>;
+    await pools.owner.inTransaction(async (client) => {
+      await client.query("SELECT 1 FROM operational.held_shifts WHERE shift_id = $1 FOR UPDATE", [shiftId]);
+      sent = Promise.all([first(), then()]);
+      sent.catch(() => undefined);
+      await blocked(2);
+    });
+    const answers = (await sent).map((res) => [res.status, res.body.error?.code]);
+    expect(answers.sort()).toEqual([[200, undefined], [409, "ALREADY_DECIDED"]]);
+    const made = (await heldStatus(shiftId)) === "accepted" ? 1 : 0;
+    expect([await timesheetsOf(shiftId), calls.length]).toEqual([made, made]);
+    if (second === "accept") expect(made).toBe(1);
   });
 
   it("stay held without a provider of the port, or when the port fails", async () => {
