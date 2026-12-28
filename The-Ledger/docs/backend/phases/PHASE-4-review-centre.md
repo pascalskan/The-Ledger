@@ -1,12 +1,13 @@
 # PHASE 4 — REVIEW CENTRE MODULE
 
-Version: v0.14.3 — last review round: a manager made a worker; index names; tidying
+Version: v0.14.4 — the review of job M2a: database rules for files and an issue's site
 Status: **Approved by the owner on December 28, 2026** (v0.13.2, with answers: D-32 to D-42). This version writes the answers in. Its changes are reviewed as usual and need the owner again only if they raise a new question (§12).
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4-amend-d32` (from `backend` at 4fb181c; parts 4.0 and 4.1 are built)
 
 | Version | What changed |
 |---|---|
+| v0.14.4 | Files: the form of the key, who uploaded, what a carried file must match (§3.9, §3.11); `issue_logs` site key; unit 1 to 20; names the built tables use |
 | v0.14.3 | The only CEO decides where the job's PM no longer has the role; `ports.db.test.ts` and index names in M2a2; Phase 3 v1.1.3 and Phase 5 v0.9.3 |
 | v0.14.2 | Only-CEO exception narrowed; a re-entry's files; database check on self-decision of a re-entry; finished jobs not handed over in G4-114, 118, 129; tests that merge with their job |
 | v0.14.1 | A lift does not restart the warnings; M2d (Phase 3's A7) before M2b; Phase 3's jobs named A1 to A8; grace jobs route cited |
@@ -326,7 +327,7 @@ All immutable; all PK with `company_id`; all FK to the header.
 | Table | Columns | Rules |
 |---|---|---|
 | `report_submissions` | `submission_id`, `work_summary` | 1–2000 |
-| `report_stock_lines` | `submission_id`, `line_no`, `stock_item_id`, `quantity numeric(12,3)`, `unit`, `notes` | PK `(…, submission_id, line_no)`; 1–50 lines; quantity > 0; `unit` from the catalogue, never the client (§4.6); notes ≤ 200 |
+| `report_stock_lines` | `submission_id`, `line_no`, `stock_item_id`, `quantity numeric(12,3)`, `unit`, `notes` | PK `(…, submission_id, line_no)`; 1–50 lines; quantity > 0; `unit` from the catalogue, never the client (§4.6), 1 to 20 characters as Phase 4a; notes ≤ 200 |
 | `report_equipment_lines` | `submission_id`, `line_no`, `asset_id`, `duration_minutes`, `notes` | PK `(…, submission_id, line_no)`; 1–50; duration > 0; notes ≤ 200 |
 | `report_qa_observations` | `submission_id`, `observation_no`, `observation_type`, `description` | PK `(…, submission_id, observation_no)`; 1–50; `observation_type` is `completed`, `incomplete`, `site_condition`, `client_asset`, `defect` or `safety` (REPORT_DOMAIN); description 1–500 |
 
@@ -402,7 +403,7 @@ A file is declared **with** its submission or issue, so none is ever without an 
 | `submission_id`, `issue_id` | `uuid` | yes | Exactly one is set. FK |
 | `purpose` | `text` | no | `receipt`, `report_photo`, `qa_photo`, `issue_photo`; fits the owner's type |
 | `observation_no` | `integer` | yes | Exactly for `qa_photo` |
-| `position` | `integer` | no | Order within owner and purpose |
+| `position` | `integer` | no | Order within owner and purpose, from 1 |
 | `content_type` | `text` | no | OQ4-16 |
 | `byte_size` | `integer` | no | 1 to 10,485,760 |
 | `storage_key` | `text` | yes | `<company_id>/files/<uuid>`, made by the server at confirm; no upload URL is ever signed for it (§4.13). Not unique (a correction reuses it) |
@@ -456,12 +457,12 @@ Every table has `<table>_pkey`, `<table>_company_id_fkey` and `<table>_<column>_
 | `submissions` | `submissions_live_shift_key`, `submissions_correction_key` (both partial); `_job_id_fkey`, `_shift_id_fkey`, `_rejected_ref_fkey` | `_type_check`, `_status_check`, `_shift_check`, `_opened_check`, `_decided_check`, `_withdrawn_check`, `_self_decision_check`, `_self_open_check`, `_self_ref_check`, `_device_id_check` |
 | `timesheet_submissions` | `_submission_id_fkey` | `_worked_key`, `timesheet_submissions_held_shift_key` (`(company_id, held_shift_id)`); `_interval_check`, `_break_check` (≥ 0), `_worked_check`, `_notes_check`, `_pm_closed_check` |
 | `timesheet_pricing` | `_submission_id_fkey` (three columns) | `_rate_check`, `_currency_check`, `_source_check`, `_billable_check` (1 to worked), `_gross_check` (the formula), `_reason_check` |
-| report tables | `_submission_id_fkey` | `_summary_check`, `_quantity_check`, `_duration_check`, `_notes_check`, `_type_check`, `_description_check`, `_line_no_check` |
+| report tables | `_submission_id_fkey` | `_summary_check`, `_quantity_check`, `_unit_check`, `_duration_check`, `_notes_check`, `_type_check`, `_description_check`, `_line_no_check` |
 | `expense_submissions` | `_submission_id_fkey`, `_source_issue_id_fkey` | `_amount_check`, `_currency_check`, `_category_check`, `_description_check`, `_reason_check` |
 | `rejections` | `_submission_id_fkey` | `_reason_check` |
 | `submission_limit_notices` | `submission_limit_notices_key` (the unique rule), `_job_id_fkey`, `_account_id_fkey` | `_code_check` |
-| `issue_logs` | `_job_id_fkey` | `_type_check`, `_severity_check`, `_title_check`, `_description_check`, `_status_check`, `_stamps_check` (each pair together, and the pairs the status needs), `_close_reason_check` |
-| `files` | `_submission_id_fkey`, `_issue_id_fkey`, `_observation_fkey` (`(company_id, submission_id, observation_no)` to `report_qa_observations`; a null number is not checked) | `_owner_check`, `_purpose_check`, `_content_type_check`, `_size_check`, `_observation_check`, `_uploaded_check` (both or neither) |
+| `issue_logs` | `_job_id_fkey`, `_site_id_fkey` (`(company_id, site_id)` to `operational.sites`) | `_type_check`, `_severity_check`, `_title_check`, `_description_check`, `_status_check`, `_stamps_check` (each pair together, and the pairs the status needs), `_resolution_note_check`, `_close_reason_check`, `_device_id_check` |
+| `files` | `_submission_id_fkey`, `_issue_id_fkey`, `_observation_fkey` (`(company_id, submission_id, observation_no)` to `report_qa_observations`; a null number is not checked) | `_owner_check`, `_purpose_check`, `_content_type_check`, `_size_check`, `_observation_check`, `_uploaded_check` (both or neither), `_storage_key_check` (null, or `<the row's company_id>/files/<lower-case uuid>` and nothing else), `_position_check` (at least 1) |
 
 **Triggers**, all SQLSTATE `42501`, functions with a fixed `search_path` and no `PUBLIC` execute:
 
@@ -472,11 +473,13 @@ Every table has `<table>_pkey`, `<table>_company_id_fkey` and `<table>_<column>_
 | `submissions_enforce_rules` | Any update of a row whose status is not `pending_review`; a change of an immutable column; a change of `opened_at` or `opened_by` once set; a status change outside §4.2. On a change to `approved` or `rejected` it **sets** `decided_xact` |
 | `timesheet_pricing_enforce_rules`, `expense_submissions_enforce_rules` | Their update unless the header is `pending_review`; any other column; **a second change, or a lowered price whose header is not approved in the same transaction**: pricing changes only from `billable_seconds = worked_seconds` to a lower value, the override reason only from null |
 | `<child>_insert_rule` on the timesheet, pricing, report, line, observation, expense and file tables | An insert unless the owning submission is `pending_review` (for an issue's photo, the issue is `open`) and its `created_xact` is the current transaction: **decided content cannot grow** |
+| The same on `files`, besides | An `uploaded_by` that is not the header's `submitter_id` or the issue's `reported_by`. A file born with a `storage_key` but no `copied_from_file_id`, or the reverse. A `copied_from_file_id` on an issue's file, or one that is not an arrived file of the header's `rejected_submission_ref` with the same `storage_key`, `content_type` and `byte_size` |
+| `expense_submissions_approval_pair` (deferred to commit) | An override reason on a header that is not `approved` |
 | `submissions_insert_rule` | A correction of anything but a `rejected` row of the same type, author and shift (§3.11b) |
 | `submissions_content_pair` (deferred to commit) | A timesheet header without its hours and price; a report or expense header without its row (§3.11b) |
 | `submissions_rejection_pair`, `rejections_pair` (constraint triggers, deferred to commit) | A `rejected` header without its `rejections` row, and a `rejections` row whose header is not `rejected` |
 | `issue_logs_enforce_rules` | A change of an immutable column or of a stamp once set; a status change outside §4.2; any update of a `closed` row |
-| `files_enforce_rules` | Any change but `storage_key` and `uploaded_at` from null; that change when the submission is not `pending_review`, or the issue is `closed` |
+| `files_enforce_rules` | Any change but `storage_key` and `uploaded_at` from null; that change when the submission is not `pending_review`, or the issue is `closed`. The later erasure command replaces it to set `erased_at` |
 
 A table rule cannot see whether the header says `approved` with effects created; §4.7 carries that. Nor can `files_purpose_check` see the header's type: **the use case enforces** that a `receipt` belongs only to an expense, and a photo purpose to its own owner type. The issue trigger cannot see the 7 days of §4.2: the use case refuses an upload on a `resolved` issue past them.
 
