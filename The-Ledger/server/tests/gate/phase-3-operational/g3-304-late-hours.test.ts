@@ -412,7 +412,7 @@ describe('G3-173 the flags of a held record', () => {
 });
 
 describe('G3-174 what a held record overlaps', () => {
-  it('G3-174: the worker\'s ended and open shifts and other held records that intersect, once each, never itself, declined, touching or another\'s', async () => {
+  it('G3-174: the worker\'s ended and open shifts and other held records that intersect, a declined record as `declined`, once each, never itself, touching or another\'s', async () => {
     const { h, g, w } = await rows.fresh();
     const at = (seconds: number) => shifted(base, seconds);
     const base = await msIso(h, -20_000);
@@ -423,7 +423,7 @@ describe('G3-174 what a held record overlaps', () => {
     const identical = await seedHeld(h, { ...closed, startedAt: at(1000), endedAt: at(2000) });
     const inside = await seedHeld(h, { ...finished(w, 'cancelled'), startedAt: at(1100), endedAt: at(1200) });
     const openShift = await seedShift(h, { ...active, startedAt: at(1900), endedAt: null });
-    // Not listed: touching on either side, declined, another worker's, open from the end on.
+    // Not listed: touching on either side, another worker's, open from the end on. A declined record is listed (1.1.4).
     await seedShift(h, { ...active, startedAt: at(0), endedAt: at(1000) });
     await seedShift(h, { ...active, startedAt: at(2000), endedAt: at(3000) });
     const declined = await seedHeld(h, { ...closed, startedAt: at(1000), endedAt: at(2000) });
@@ -436,7 +436,10 @@ describe('G3-174 what a held record overlaps', () => {
     for (const o of got.overlaps) keys33(o, 'overlap');
     const list = () => got.overlaps.map((o: any) => [o.shiftId, o.status, o.endedAt === null]).sort();
     expect(list()).toEqual(
-      [[endedShift, 'ended', false], [identical, 'held', false], [inside, 'held', false], [openShift, 'in_progress', true]].sort(),
+      [
+        [endedShift, 'ended', false], [identical, 'held', false], [inside, 'held', false], [openShift, 'in_progress', true],
+        [declined, 'declined', false],
+      ].sort(),
     );
     expect(got.overlapsTruncated).toBe(false);
     expect(got.overlaps.map((o: any) => o.recordedBy.userId)).toEqual(got.overlaps.map(() => w.worker1.userId));
@@ -446,6 +449,33 @@ describe('G3-174 what a held record overlaps', () => {
     data(await decide(g, w.tokens.ceo, identical, 'accept'));
     got = await read();
     expect(got.overlaps.filter((o: any) => o.shiftId === identical).map((o: any) => o.status)).toEqual(['ended']);
+  });
+
+  it('G3-174: hours the CEO declined and a PM types again are held beside the declined record, shown; accepting names nothing for it', async () => {
+    const { h, g, w } = await rows.fresh();
+    const times = { startedAt: await msIso(h, -20_000), endedAt: await msIso(h, -19_000) };
+    const typed = async () => {
+      const entry = await handBody(h, w.worker1.userId, times);
+      data(await hand(g, w.tokens.pm1, w.jobs.closed, entry), 201);
+      return entry.shiftId;
+    };
+    const refused = await typed();
+    data(await decide(g, w.tokens.ceo, refused, 'decline'));
+    const again = await typed();
+    const got = data(await call(g, 'get', `/held-hours/${again}`, w.tokens.ceo));
+    keys33(got, 'heldDetail');
+    expect(got.overlaps.map((o: any) => [o.shiftId, o.status, instant(o.startedAt), instant(o.endedAt), o.recordedBy.userId])).toEqual([
+      [refused, 'declined', instant(times.startedAt), instant(times.endedAt), w.pm1.userId],
+    ]);
+
+    const calls = g.ender.calls.length;
+    const accepted = data(await decide(g, w.tokens.ceo, again, 'accept', { reason: 'Gate yes' }));
+    expect(accepted.status).toBe('accepted');
+    // Nothing had to be confirmed: the port is handed no name.
+    expect(g.ender.calls.length).toBe(calls + 1);
+    expect([...g.ender.calls.at(-1)!.input.lateAcceptance.confirmedOverlaps]).toEqual([]);
+    expect((await stored(h, 'held_shifts', w.companyId, refused))?.status).toBe('declined');
+    expect(await stored(h, 'shifts', w.companyId, refused)).toBeUndefined();
   });
 
   it('G3-174: an open shift that starts where the held record ends is not an overlap; one a millisecond earlier is', async () => {
