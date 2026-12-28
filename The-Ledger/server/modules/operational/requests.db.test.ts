@@ -261,6 +261,11 @@ describe("asking to cancel a job, and the decision", () => {
     const jobId = await scene(c);
     await unchanged(c, "REQUEST_NOT_NEEDED", () => askCancel(c.pm, jobId));
     await unchanged(c, "FORBIDDEN", () => askCancel(c.otherPm, jobId));
+    // A problem is no loss: the PM can acknowledge it and cancel their own draft (§4.13).
+    const draft = await w.job(c, { scheduledDate: on((day += 1)) });
+    review.issues = [uuid()];
+    await unchanged(c, "REQUEST_NOT_NEEDED", () => askCancel(c.pm, draft));
+    review.issues = [];
     review.losses = [{ submissionId: uuid(), type: "report" }];
     const id = uuid();
     expect((await askCancel(c.pm, jobId, id)).created).toBe(true);

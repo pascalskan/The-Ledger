@@ -85,6 +85,7 @@ export type CancellationRequestRead = CancellationRequestView & {
     readonly shiftsInProgress: number;
     readonly losses: readonly { readonly submissionId: string; readonly type: string }[];
     readonly pending: { readonly timesheet: number; readonly report: number; readonly expense: number };
+    readonly unacknowledgedIssues: readonly string[];
   };
 };
 

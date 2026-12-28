@@ -320,6 +320,7 @@ const DETAILS_33: Partial<Record<keyof typeof REFUSALS_33, string>> = {
   OVERLAP_NOT_CONFIRMED: 'records',
   SCHEDULING_CONFLICT: 'clashes',
   UNRESOLVED_LOSSES: 'losses',
+  ISSUE_UNACKNOWLEDGED: 'issueIds',
   REQUEST_BLOCKED: 'blocker',
 };
 
