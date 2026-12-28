@@ -1,6 +1,6 @@
 # THE LEDGER — BACKEND DOMAIN ARCHITECTURE
 
-Version: 2.4
+Version: 2.5
 Status: AUTHORITATIVE
 Date: June 4, 2026
 Authority: Backend Architecture Refinement Pass
@@ -17,6 +17,7 @@ Authority: Backend Architecture Refinement Pass
 | 2.2 | October 20, 2026 | Owner-approved decisions applied (BACKEND_OPEN_DECISIONS.md, October 20, 2026): worker outcome notices (D-01), job closure via the Review Centre (D-06), portal conversations and job milestones/deliverables (D-08) |
 | 2.3 | October 20, 2026 | Financial Normalization runs inside the approval transaction instead of consuming approval events (D-17) |
 | 2.4 | December 26, 2026 | Phase 2 approved: the provisioning script creates the first CEO, not a subscriber; three Identity events added |
+| 2.5 | December 28, 2026 | The owner's Phase 4 answers (D-32 to D-42): late costs, corrections on top, what closing confirms |
 
 ---
 
@@ -122,8 +123,8 @@ Company (Tenant) has a distinct lifecycle (active/suspended/terminated), subscri
 - Control job lifecycle (draft → scheduled → active → pending_closure → closed / cancelled)
 - Manage shift start/end lifecycle
 - Enforce worker assignment and scheduling conflict detection
-- Enforce: closed jobs accept no new submissions; hours that arrive late are held for the CEO (D-27)
-- Enforce: job cannot close financially with pending submissions (checked by the Review Centre's `ConfirmJobFinancialClosure` use case under a job row lock — D-06)
+- Enforce: closed jobs accept no new submissions, with two exceptions: hours that arrive late are held for the CEO (D-27), and late costs wait in the Review Centre (D-35)
+- Enforce: job cannot close financially with pending submissions (checked by the Review Centre's `ConfirmJobFinancialClosure` use case under a job row lock — D-06), nor with an unacknowledged safety or critical problem, nor before everything else unfinished is confirmed (D-39, D-40)
 
 **Source of Truth for:** Operational reality — what jobs exist, who is assigned, what sites exist, what clients exist
 
@@ -148,6 +149,7 @@ Company (Tenant) has a distinct lifecycle (active/suspended/terminated), subscri
 - IssueLog
 - Rejection Record
 - Resubmission Reference
+- Correction on top of a decided item (D-36)
 
 **Responsibilities:**
 - Accept all worker submissions (timesheet, report, expense, issue)
@@ -155,6 +157,7 @@ Company (Tenant) has a distinct lifecycle (active/suspended/terminated), subscri
 - Route submissions to PM or CEO based on approval authority model
 - Enforce rejection doctrine: mandatory reason, immutable after rejection, permanent retention
 - Produce correction submission with `rejected_submission_ref`
+- Keep corrections on top of decided items: append-only, moving no money and changing no decision (D-36)
 - Enforce: automation may never approve
 - Enforce: withdrawal only before reviewer opens
 
@@ -166,6 +169,7 @@ Company (Tenant) has a distinct lifecycle (active/suspended/terminated), subscri
 - `ExpenseSubmitted`, `ExpenseApproved`, `ExpenseRejected`, `ExpenseResubmitted`
 - `IssueSubmitted`, `IssueAcknowledged`, `IssueInProgress`, `IssueResolved`, `IssueClosed`
 - `TimesheetWithdrawn`, `ReportWithdrawn`, `ExpenseWithdrawn`
+- `SubmissionCorrected`
 
 **Consumes Events:**
 - `JobClosed` (from Operational Core) — to close correction windows

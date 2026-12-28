@@ -1,6 +1,6 @@
 # THE LEDGER — BACKEND EVENT ARCHITECTURE
 
-Version: 2.2
+Version: 2.3
 Status: AUTHORITATIVE
 Date: June 4, 2026
 Authority: Backend Architecture Refinement Pass
@@ -15,6 +15,7 @@ Authority: Backend Architecture Refinement Pass
 | 2.0 | June 4, 2026 | Refinement pass: Tenant Module events added; Financial Intelligence Module events added; Notification Centre events formalised as distinct sub-section; subscriber registry updated |
 | 2.1 | October 20, 2026 | Financial Normalization no longer subscribes to approval events; it runs inside the approval transaction (D-17) |
 | 2.2 | December 26, 2026 | Phase 2 approved: `UserReactivated`, `TwoFactorChanged` and `PasswordLinkRequested` added; Identity no longer subscribes to `TenantProvisioned` or `TenantReactivated` (nothing has to be restored). No module reacts to `UserDeactivated` by changing work (D-23) |
+| 2.3 | December 28, 2026 | `SubmissionCorrected` added (D-36) |
 
 ---
 
@@ -197,6 +198,7 @@ Outbox record marked delivered
 | `ExpenseRejected` | Review Centre | Intelligence (notification to worker) |
 | `ExpenseResubmitted` | Review Centre | Intelligence |
 | `ExpenseWithdrawn` | Review Centre | Intelligence |
+| `SubmissionCorrected` | Review Centre | Intelligence (a correction on top of a decided item; it moves no money, D-36) |
 | `IssueSubmitted` | Review Centre | Intelligence (notification to PM) |
 | `IssueAcknowledged` | Review Centre | Intelligence |
 | `IssueInProgress` | Review Centre | Intelligence |
