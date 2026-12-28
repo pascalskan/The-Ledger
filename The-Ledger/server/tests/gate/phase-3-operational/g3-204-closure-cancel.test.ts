@@ -160,6 +160,7 @@ describe('G3-42, 117, 119 what stops a cancellation', () => {
     expect(data(await cancel(g, w.tokens.ceo, jobId)).cancellationReason).toBe('Gate reason');
     const [entry] = await auditEntries(h, w.companyId, { type: 'job_cancelled', sourceObjectId: jobId });
     expect(JSON.stringify([entry!.new_value, entry!.metadata])).toContain('Gate reason');
+    expect(entry!.new_value).toMatchObject({ acknowledgedTotal: 0 });
   });
 
   it.each(['draft', 'scheduled', 'active'] as const)('G3-117: every loss of a %s job is named, pending items first', async (status) => {
@@ -182,6 +183,8 @@ describe('G3-42, 117, 119 what stops a cancellation', () => {
     const [entry] = await auditEntries(h, w.companyId, { type: 'job_cancelled', sourceObjectId: jobId });
     const written = JSON.stringify([entry!.new_value, entry!.metadata]);
     expect([...ids, junk].filter((id) => written.includes(id))).toEqual(ids);
+    // The total counts the losses acknowledged, not what was sent.
+    expect(entry!.new_value).toMatchObject({ acknowledgedTotal: ids.length });
     expect(g.reviewer.asked.filter((a) => a.jobId === jobId).map((a) => a.method)).toEqual(expect.arrayContaining(['countForJob', 'lossesForJob']));
   });
 
