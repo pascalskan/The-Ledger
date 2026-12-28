@@ -165,7 +165,7 @@ export function operationalHarness() {
     hold: Statement,
     works: readonly (() => Promise<unknown>)[],
     meanwhile: readonly Statement[] = [],
-    end: "COMMIT" | "ROLLBACK" = "COMMIT",
+    end: "commit" | "roll back" = "commit",
   ): Promise<string[]> {
     const waiting = async (holder: number, count: number) => {
       for (let tries = 0; tries < 200; tries += 1) {
@@ -184,10 +184,11 @@ export function operationalHarness() {
       }
       throw new Error("Nothing came to wait");
     };
-    return pools.owner.withClient(async (client) => {
-      const outcomes: Promise<string>[] = [];
-      await client.query("BEGIN");
-      try {
+    const outcomes: Promise<string>[] = [];
+    /** Thrown to give up what was held, once every work waits behind it. */
+    const givenUp = new Error("the holder rolls back");
+    try {
+      await pools.owner.inTransaction(async (client) => {
         const holder = (await client.query("SELECT pg_backend_pid() AS pid")).rows[0] as { pid: number };
         await client.query(hold[0], hold[1]);
         for (const work of works) {
@@ -195,14 +196,15 @@ export function operationalHarness() {
           await waiting(holder.pid, outcomes.length);
         }
         for (const [sql, values] of meanwhile) await client.query(sql, values);
-        await client.query(end);
-      } catch (error) {
-        await client.query("ROLLBACK");
+        if (end === "roll back") throw givenUp;
+      });
+    } catch (error) {
+      if (error !== givenUp) {
         const ended = await Promise.all(outcomes);
         throw new Error(`${(error as Error).message}; the works ended: ${ended.join(", ") || "none"}`, { cause: error });
       }
-      return Promise.all(outcomes);
-    });
+    }
+    return Promise.all(outcomes);
   }
 
   const as = (person: Person): ExecutionContext =>

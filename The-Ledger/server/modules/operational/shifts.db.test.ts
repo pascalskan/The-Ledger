@@ -721,7 +721,7 @@ describe("races", () => {
       ["INSERT INTO operational.shift_keys (company_id, shift_id) VALUES ($1, $2)", [c.companyId, shiftId]],
       [() => start(c.worker, jobId, shiftId), () => start(c.worker2, jobId, shiftId)],
       [],
-      "ROLLBACK",
+      "roll back",
     );
     expect(outcome.sort()).toEqual(["SHIFT_KEY_REUSED", "accepted"]);
     expect(await shiftRows(c)).toHaveLength(1);

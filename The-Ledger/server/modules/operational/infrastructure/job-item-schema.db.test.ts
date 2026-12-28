@@ -26,14 +26,14 @@ afterAll(async () => {
   await pools.end();
 });
 
-async function rows<T = Record<string, unknown>>(sql: string, values: unknown[] = [], pool = pools.owner): Promise<T[]> {
+async function rows<T = Record<string, unknown>>(sql: string, values: unknown[] = [], pool: TestPools["app"] = pools.owner): Promise<T[]> {
   return pool.withClient(async (client) => (await client.query(sql, values)).rows as T[]);
 }
 
 const lines = async (sql: string) => (await rows<{ line: string }>(sql)).map((row) => row.line);
 
 /** The SQLSTATE and constraint that refused the statement, or "accepted". */
-async function outcome(sql: string, values: unknown[] = [], pool = pools.owner): Promise<string> {
+async function outcome(sql: string, values: unknown[] = [], pool: TestPools["app"] = pools.owner): Promise<string> {
   try {
     await rows(sql, values, pool);
     return "accepted";
@@ -45,7 +45,7 @@ async function outcome(sql: string, values: unknown[] = [], pool = pools.owner):
 
 type Row = Record<string, unknown>;
 
-const insert = (table: string, row: Row, pool = pools.owner) =>
+const insert = (table: string, row: Row, pool: TestPools["app"] = pools.owner) =>
   outcome(
     `INSERT INTO operational.${table} (${Object.keys(row).join(", ")})
      VALUES (${Object.keys(row).map((_, i) => `$${i + 1}`).join(", ")})`,
