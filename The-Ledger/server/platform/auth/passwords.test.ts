@@ -373,7 +373,8 @@ describe("the queue", () => {
     await start();
     await start();
     expect(messages().filter((m) => m === "password_threads_slow")).toHaveLength(1);
-    void passwords.withTurn(undefined, (turn) => turn.compare("p", "h"));
+    // Never answered: on a loaded host its 30 seconds can end while the file still runs.
+    void passwords.withTurn(undefined, (turn) => turn.compare("p", "h")).catch(() => undefined);
     await settle();
     const waiting = Array.from({ length: 20 }, () => passwords.withTurn(undefined, async () => undefined));
     for (const one of waiting) one.catch(() => undefined);
@@ -452,7 +453,8 @@ describe("the queue", () => {
   it("drops a waiter whose response closes: no work, and its place is free", async () => {
     const { engine, held } = heldEngine(1, 1000);
     const { passwords } = service({ engine });
-    void passwords.withTurn(undefined, (turn) => turn.compare("p", "h"));
+    // Never answered: on a loaded host its 30 seconds can end while the file still runs.
+    void passwords.withTurn(undefined, (turn) => turn.compare("p", "h")).catch(() => undefined);
     await settle();
     const gone = fakeRequest();
     const work = vi.fn(async () => undefined);
@@ -478,7 +480,8 @@ describe("the queue", () => {
     const work = vi.fn(async () => undefined);
     await expect(passwords.withTurn(closed.req, work)).rejects.toBeInstanceOf(ClientGoneError);
     expect(work).not.toHaveBeenCalled();
-    void passwords.withTurn(undefined, (turn) => turn.compare("p", "h"));
+    // Never answered: on a loaded host its 30 seconds can end while the file still runs.
+    void passwords.withTurn(undefined, (turn) => turn.compare("p", "h")).catch(() => undefined);
     await settle();
     const noRequest = passwords.withTurn(undefined, async () => "served");
     held[0]!(true);
@@ -529,15 +532,18 @@ main();
     writeFileSync(script, program(pathToFileURL(path.resolve("server/platform/auth/passwords.ts")).href));
     const child = spawn(process.execPath, ["--import", "tsx", script], { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
+    let errors = "";
     child.stdout.on("data", (chunk) => (out += chunk));
+    child.stderr.on("data", (chunk) => (errors += chunk));
+    // "close" and not "exit": only then has everything it wrote been read. Killed at the limit, the code is null.
     const code = await new Promise<number | null>((resolve) => {
-      const limit = setTimeout(() => child.kill(), 60_000);
-      child.on("exit", (exit) => {
+      const limit = setTimeout(() => child.kill(), 100_000);
+      child.on("close", (exit) => {
         clearTimeout(limit);
         resolve(exit);
       });
     });
-    expect([code, out]).toEqual([0, "true"]);
+    expect([code, out], errors).toEqual([0, "true"]);
   });
 
   it("works bundled, from password-worker.cjs beside the bundle and with no node_modules", async () => {
