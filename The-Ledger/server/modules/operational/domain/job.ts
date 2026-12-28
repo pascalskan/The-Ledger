@@ -196,7 +196,7 @@ export type UnfinishedKind = (typeof UNFINISHED_KINDS)[number];
 /** A type, not an interface: it goes into an audit value as it is. */
 export type UnfinishedItem = { readonly kind: UnfinishedKind; readonly id: string };
 
-/** A submission that cancelling or closing would lose for good (§4.9). */
+/** A submission that cancelling would lose for good (§4.9). */
 export interface Loss {
   readonly submissionId: string;
   readonly type: string;

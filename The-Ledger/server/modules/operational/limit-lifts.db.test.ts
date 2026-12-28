@@ -137,7 +137,11 @@ describe("lifting an account's limits (§4.15)", () => {
       {
         ...limitLiftRepository,
         async insertLift(uow, row) {
-          await lift(second, sent);
+          // As owner: a second unit cannot open inside this one.
+          await h.owner(
+            "INSERT INTO operational.limit_lifts (company_id, lift_id, user_id, lifted_by) VALUES ($1, $2, $3, $4)",
+            [c.companyId, sent.liftId, sent.userId, second.userId],
+          );
           return limitLiftRepository.insertLift(uow, row);
         },
       },
@@ -145,9 +149,8 @@ describe("lifting an account's limits (§4.15)", () => {
     );
     expect(await refusal(losing.liftLimits(h.as(c.ceo), req, sent))).toBe("ID_IN_USE");
     expect(await rows(c.companyId)).toEqual([{ lift_id: sent.liftId, user_id: sent.userId, lifted_by: second.userId }]);
-    expect(h.audit(c.companyId).map((entry) => [entry.entryType, entry.actorId])).toEqual([
-      ["submission_limit_lifted", second.userId],
-    ]);
+    // The other row was written as owner, so it has no entry; the loser wrote none.
+    expect(h.audit(c.companyId)).toEqual([]);
   });
 
   it("answers as a repeat a lift written while its own was being checked, and only after confirm", async () => {
