@@ -20,6 +20,9 @@ Only the PM edits this file.
 
 | Job | Phase | Agent | Branch | Status | Merge SHA |
 |---|---|---|---|---|---|
+| phase-4-answered-rules (M1d) | 4 Review Centre | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-4-answered-rules | Merged — reviews complete | f701f75 |
+| phase-4-ceo-reentry (Phase 3's A1) | 4 Review Centre | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-4-ceo-reentry | Merged — reviews complete | 90e5937 |
+| plans after D-32 to D-42 (Phase 3 v1.1.3, 4 v0.14.3, 4a v0.10.3, 5 v0.9.3) | 4 Review Centre | four backend-architects | agent/backend-architect/…-d32 | Merged — reviews complete; 4a and 5 stay drafts | dc13594 |
 | phase-4-platform (P1) | 4 Review Centre | backend-platform-engineer | agent/backend-platform-engineer/phase-4-platform | Merged — reviews complete | 37e7d5c |
 | phase-4-ports (P2) | 4 Review Centre | backend-platform-engineer | agent/backend-platform-engineer/phase-4-ports | Merged — reviews complete | 37e7d5c, 05c325a |
 | phase-4-gate-t0 (T0) | 4 Review Centre | backend-test-engineer | agent/backend-test-engineer/phase-4-gate-prep | Merged | 0ee1059 |
@@ -221,3 +224,32 @@ Review rounds
 
 After the reviews: b23fda0 (v0.6, for Phase 4a), merged in 0a9af08. A report line is refused only for an unknown id (follows the owner's OQ4a-02); five flags for the reviewer, in the review token; names, status and a suggested location in the detail; `stockLocations` on approval; `ApprovalRefused` separates a refusal by the effects port from a fault. Read and accepted by the PM. Then a2e9ba6 (v0.7), merged in 779c88c: the answer to a report approval carries `applied`, the locations and prices really used, checked line by line and stored nowhere in this module.
 
+### plans after D-32 to D-42 — four architects — Job completed
+
+The owner approved Phase 4 on December 28, 2026 with eleven answers (D-32 to D-42). Four architects amended the plans at the same time against one contract; three review rounds followed (consistency between the plans, money and authority, the last look). No finding blocked building. PM rulings are in `BACKEND_OPEN_DECISIONS.md` under each decision. Merged in dc13594.
+
+### phase-4-ceo-reentry (A1) — second module engineer — Job completed
+
+Commits 8e5211c, 334b0be, 104984a. The CEO's password and code as a port for another module (Phase 5 §4.15), off until Operational requires it.
+
+| Round | Focus | Findings | Result |
+|---|---|---|---|
+| 1 | Security | No must-fix: a proof is bound to the request's context; the body dropped before the queue; two tests | 104984a |
+| 2 | Behaviour and tests | No must-fix. Three tests could not fail as named | Fixed by the PM in the merge |
+| 3 | Efficiency, races | No must-fix; one sentence of the plan | Fixed in the plan |
+
+PM check: types, boundary scan, unit 1,968, the port's 21 database tests. Merged in 90e5937.
+
+### phase-4-answered-rules (M1d) — second module engineer — Job completed
+
+Commits 471f34b, b0bc4e9. D-32, D-36 and D-37 in the approval rules.
+
+| Round | Focus | Findings | Result |
+|---|---|---|---|
+| 1 | Authority against the plan (full truth table) | No too-wide permission. A failed lookup could look like permission | b0bc4e9 derives the answer from the facts as read |
+| 2 | Use by later jobs | Plan fault: an author who came back as a CEO blocked the only CEO, so an item waited for a third CEO | Plan v0.14.5 (091d1d5); b0bc4e9 |
+| 3 | The last look | No must-fix. Two facts read one after the other could contradict each other and open the exception | Fixed by the PM in the merge |
+
+PM check: types, boundary scan, unit 2,035. Merged in f701f75.
+
+**Process, December 28, 2026.** The boundary scan the engineers ran before a commit looked at two fixed folders. It now takes the folder as an argument; every merged file was scanned again and is clean. In the `db` project an engineer runs the files a change can reach; the PM runs the whole of `db` and `gate` on every merge.

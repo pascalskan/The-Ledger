@@ -55,6 +55,54 @@ const TABLES = [
     ),
     update: [] as string[],
   },
+  {
+    table: "report_submissions",
+    insert: words("company_id submission_id work_summary"),
+    update: [] as string[],
+  },
+  {
+    table: "report_stock_lines",
+    insert: words("company_id submission_id line_no stock_item_id quantity unit notes"),
+    update: [] as string[],
+  },
+  {
+    table: "report_equipment_lines",
+    insert: words("company_id submission_id line_no asset_id duration_minutes notes"),
+    update: [] as string[],
+  },
+  {
+    table: "report_qa_observations",
+    insert: words("company_id submission_id observation_no observation_type description"),
+    update: [] as string[],
+  },
+  {
+    table: "expense_submissions",
+    insert: words(
+      "company_id submission_id amount currency category date_incurred description billable_to_client source_issue_id assignment_removed_at",
+    ),
+    update: words("receipt_override_reason"),
+  },
+  {
+    table: "issue_logs",
+    insert: words(
+      "company_id issue_id job_id site_id reported_by issue_type severity title description cost_request captured_at offline_queued device_id assignment_removed_at",
+    ),
+    update: words(
+      "status acknowledged_at acknowledged_by in_progress_at in_progress_by resolved_at resolved_by resolution_note closed_at closed_by close_reason",
+    ),
+  },
+  {
+    table: "files",
+    insert: words(
+      "company_id file_id submission_id issue_id purpose observation_no position content_type byte_size storage_key copied_from_file_id uploaded_by uploaded_at",
+    ),
+    update: words("storage_key uploaded_at"),
+  },
+  {
+    table: "submission_limit_notices",
+    insert: words("company_id notice_id account_id job_id notice_date limit_code"),
+    update: [] as string[],
+  },
 ];
 
 const ROLES = ["ledger_app", "ledger_worker", "ledger_runtime"];
@@ -77,7 +125,7 @@ describe("the privileges of the review schema", () => {
            FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a LEFT JOIN pg_roles r ON r.oid = a.grantee
           WHERE c.relnamespace = 'review'::regnamespace AND a.grantee <> c.relowner ORDER BY 1`,
       ),
-    ).toEqual(TABLES.map((t) => `${t.table} ledger_app SELECT`));
+    ).toEqual(TABLES.map((t) => `${t.table} ledger_app SELECT`).sort());
   });
 
   it("gives exactly the columns of §3.10, to ledger_app", async () => {
@@ -109,6 +157,25 @@ describe("the privileges of the review schema", () => {
     for (const { table } of TABLES) {
       expect(await outcome(pools.worker, `SELECT 1 FROM review.${table}`), table).toBe("42501");
       expect(await outcome(pools.worker, `INSERT INTO review.${table} DEFAULT VALUES`), table).toBe("42501");
+    }
+  });
+
+  it("refuses ledger_app the columns of part 4.2 that the database alone writes, or a later command", async () => {
+    for (const statement of [
+      "INSERT INTO review.issue_logs (status) VALUES (DEFAULT)",
+      "INSERT INTO review.issue_logs (created_at) VALUES (DEFAULT)",
+      "INSERT INTO review.issue_logs (created_xact) VALUES (DEFAULT)",
+      "INSERT INTO review.expense_submissions (receipt_override_reason) VALUES (NULL)",
+      "INSERT INTO review.files (created_at) VALUES (DEFAULT)",
+      "INSERT INTO review.files (erased_at) VALUES (NULL)",
+      "INSERT INTO review.submission_limit_notices (first_hit_at) VALUES (DEFAULT)",
+      "UPDATE review.issue_logs SET title = 'x'",
+      "UPDATE review.files SET erased_at = NULL",
+      "UPDATE review.expense_submissions SET amount = 1",
+      "UPDATE review.report_submissions SET work_summary = 'x'",
+      "UPDATE review.submission_limit_notices SET limit_code = 'items_day'",
+    ]) {
+      expect(await outcome(pools.app, statement), statement).toBe("42501");
     }
   });
 

@@ -1074,7 +1074,7 @@ UC3-28 is the four methods of `operational.jobClosure` (§4.9), run inside the *
 |---|---|
 | `lockForClosure(uow, jobId)` | Locks the job `NKU`. Unknown: `404`. Not `pending_closure`: refused. A shift in progress: refused. Returns the job context |
 | `unfinishedForJob(uow, jobId)` | A read (§4.9): the unfinished milestones, deliverables and pending requests |
-| `close(uow, jobId, notes, acknowledged)` | Under the same lock: state checked again; sets `closed`, `closed_at`, `closed_by`, `closure_notes`; `job_closed` (with the items given, possibly none), `JobClosed`. Operational records them and checks nothing: Phase 4 compares under this lock. A `closed` or `cancelled` job, so a second call: `JOB_NOT_OPEN` |
+| `close(uow, jobId, notes, acknowledged)` | Under the same lock: state checked again; sets `closed`, `closed_at`, `closed_by`, `closure_notes`; `job_closed` (with the items given, possibly none; past 500 the rest in `job_acknowledged_items`, §4.9), `JobClosed`. Operational records them and checks nothing: Phase 4 compares under this lock. A `closed` or `cancelled` job, so a second call: `JOB_NOT_OPEN` |
 | `recordBlocked(uow, jobId, counts)` | `job_closure_blocked` with the counts; changes no row |
 
 `close` and `recordBlocked` **take the job lock and check the state and open shifts again themselves**, so neither depends on having been preceded. No note is kept between calls: each port call gets a new view of the unit (`adoptUnit`). That the pending count is made after `lockForClosure` is Phase 4's obligation.
