@@ -32,6 +32,14 @@ export const AUDIT_CATALOGUE = {
   expenseResubmitted: { type: "expense_resubmitted", jobRequired: true },
   submissionCorrectionCreated: { type: "submission_correction_created", jobRequired: true },
   submissionResubmitted: { type: "submission_resubmitted", jobRequired: true },
+  timesheetApproved: { type: "timesheet_approved", jobRequired: true },
+  reportApproved: { type: "report_approved", jobRequired: true },
+  expenseApproved: { type: "expense_approved", jobRequired: true },
+  submissionApproved: { type: "submission_approved", jobRequired: true },
+  timesheetBillableHoursAdjusted: { type: "timesheet_billable_hours_adjusted", jobRequired: true },
+  timesheetOverlapConfirmed: { type: "timesheet_overlap_confirmed", jobRequired: true },
+  expenseReceiptOverride: { type: "expense_receipt_override", jobRequired: true },
+  expenseBillableApproved: { type: "expense_billable_approved", jobRequired: true },
 } as const satisfies Record<string, Registration>;
 
 export const EVENT_CATALOGUE = {
@@ -52,4 +60,7 @@ export const EVENT_CATALOGUE = {
   timesheetResubmitted: { type: "TimesheetResubmitted", jobRequired: true },
   reportResubmitted: { type: "ReportResubmitted", jobRequired: true },
   expenseResubmitted: { type: "ExpenseResubmitted", jobRequired: true },
+  timesheetApproved: { type: "TimesheetApproved", jobRequired: true },
+  reportApproved: { type: "ReportApproved", jobRequired: true },
+  expenseApproved: { type: "ExpenseApproved", jobRequired: true },
 } as const satisfies Record<string, Registration>;

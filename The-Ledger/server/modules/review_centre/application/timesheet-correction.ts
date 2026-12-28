@@ -19,7 +19,8 @@ import { appendPendingReview } from "./shift-timesheet";
 
 export interface TimesheetCorrectionDependencies extends ReviewDependencies {
   readonly timesheets: TimesheetRepository<UnitOfWork>;
-  readonly pricing: PricingRepository<UnitOfWork>;
+  /** The read alone: a worker's correction has no way to write a price. */
+  readonly pricing: Pick<PricingRepository<UnitOfWork>, "findPrice">;
 }
 
 type Input = ReturnType<typeof parseTimesheet>;

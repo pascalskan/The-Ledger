@@ -22,6 +22,7 @@ import type {
   ReviewFactsRepository,
   ReviewRepository,
   WarningRepository,
+  WorkerTimeRepository,
 } from "../domain/repositories";
 import type { UsageCatalogue } from "./usage-catalogue";
 
@@ -63,6 +64,7 @@ export interface ReviewDependencies {
   readonly warnings: WarningRepository<UnitOfWork>;
   readonly notices: LimitNoticeRepository<UnitOfWork>;
   readonly mine: MineRepository<UnitOfWork>;
+  readonly workerTime: WorkerTimeRepository<UnitOfWork>;
 }
 
 export type ActorRole = "ceo" | "pm" | "worker";

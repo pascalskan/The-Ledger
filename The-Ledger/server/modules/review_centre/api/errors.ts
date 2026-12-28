@@ -56,6 +56,8 @@ const FIELDS: Readonly<Record<FieldName, true>> = {
   issueType: true,
   observationType: true,
   reason: true,
+  receiptOverrideReason: true,
+  billableAdjustmentReason: true,
   resolutionNote: true,
   severity: true,
   submissionType: true,
