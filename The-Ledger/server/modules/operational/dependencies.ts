@@ -7,13 +7,7 @@ import { createHeldHoursUseCases } from "./application/held-hours-service";
 import { createHeldDetail } from "./application/held-hours-view";
 import type { OperationalDependencies } from "./application/context";
 import { createJobClosure } from "./application/job-closure";
-import {
-  noPendingSubmissions,
-  noTimesheets,
-  type JobClosure,
-  type PendingSubmissions,
-  type ShiftEnded,
-} from "./application/ports";
+import type { JobClosure, PendingSubmissions, ShiftEnded } from "./application/ports";
 import { createJobItemUseCases } from "./application/job-item-service";
 import { createLimitLog, type LimitLog } from "./application/limit-log";
 import { createOwnProfileUseCases } from "./application/own-profile-service";
@@ -48,7 +42,7 @@ import { siteContactRepository, siteRepository } from "./infrastructure/site-rep
 /** Called while the routers are built: only then can a port be found. */
 export function createSharedDependencies(
   deps: ModuleDeps,
-  pendingSubmissions: PendingSubmissions = noPendingSubmissions,
+  pendingSubmissions: PendingSubmissions,
 ): OperationalDependencies {
   return Object.freeze({
     run: deps.runInTransaction,
@@ -86,12 +80,17 @@ const shiftIntake = (shared: OperationalDependencies, hook: ShiftEnded, limitLog
   limitLog,
 });
 
+/** What the Review Centre answers: no default, so that nothing can end a shift without it. */
+export interface ReviewPorts {
+  readonly pendingSubmissions: PendingSubmissions;
+  readonly shiftEnded: ShiftEnded;
+}
+
 /** Everything the routers call. */
 export function createOperationalUseCases(
   deps: ModuleDeps,
-  pendingSubmissions?: PendingSubmissions,
+  { pendingSubmissions, shiftEnded }: ReviewPorts,
   requestLimitLog: LimitLog = createRequestLimitLog(deps),
-  shiftEnded: ShiftEnded = noTimesheets,
   shiftLimitLog: LimitLog = createShiftLimitLog(deps),
 ) {
   const shared = createSharedDependencies(deps, pendingSubmissions);
@@ -120,10 +119,10 @@ export function createOperationalUseCases(
  */
 export function createWorkerUseCases(
   deps: ModuleDeps,
-  shiftEnded: ShiftEnded = noTimesheets,
+  { pendingSubmissions, shiftEnded }: ReviewPorts,
   shiftLimitLog: LimitLog = createShiftLimitLog(deps),
 ) {
-  const shared = createSharedDependencies(deps);
+  const shared = createSharedDependencies(deps, pendingSubmissions);
   return Object.freeze({
     jobs: createWorkerJobUseCases(shared),
     shiftQueries: createWorkerShiftQueries(shared),

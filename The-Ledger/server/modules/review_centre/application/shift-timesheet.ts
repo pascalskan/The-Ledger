@@ -1,0 +1,108 @@
+import { randomUUID } from "node:crypto";
+import { AppError, type UnitOfWork } from "../../../platform";
+import type { ShiftEnded, ShiftEndedInput } from "../../operational";
+import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "../domain/catalogue";
+import { requiresCeo } from "../domain/requires-ceo";
+import type { NewTimesheet, TimesheetRepository } from "../domain/repositories";
+import { originalWorkedTime, storedFlags } from "../domain/shift-timesheet";
+
+// UC4-01: the timesheet of a shift, made in the shift end's own unit and under its locks. It takes no
+// lock and, with no late acceptance, refuses nothing for a business reason (§4.8).
+
+export interface ShiftTimesheetDependencies {
+  readonly timesheets: TimesheetRepository<UnitOfWork>;
+  readonly jobs: {
+    getJobContext(
+      uow: UnitOfWork,
+      jobId: string,
+    ): Promise<{ readonly status: string; readonly completedAt: Date | null } | null>;
+  };
+}
+
+export function createShiftEnded(deps: ShiftTimesheetDependencies): ShiftEnded {
+  return {
+    async onShiftEnded(uow: UnitOfWork, shift: ShiftEndedInput): Promise<string> {
+      // Accepting late hours approves them, which is not built: nothing is read or written.
+      if (shift.lateAcceptance !== null) {
+        throw new AppError("APPROVAL_UNAVAILABLE", 503, "Late hours cannot be accepted until approvals are available.");
+      }
+      const job = await deps.jobs.getJobContext(uow, shift.jobId);
+      if (job === null) throw new Error("A shift belongs to a job");
+      // Such a job's hours are held and end only by a late acceptance: otherwise a fault (§4.7).
+      if (job.status === "closed" || job.status === "cancelled") {
+        throw new Error("Hours of a closed or cancelled job end only by a late acceptance");
+      }
+
+      const timesheet: NewTimesheet = {
+        submissionId: randomUUID(),
+        jobId: shift.jobId,
+        workerId: shift.workerId,
+        shiftId: shift.shiftId,
+        offlineQueued: shift.offlineQueued,
+        deviceId: shift.deviceId,
+        assignmentId: shift.assignmentId,
+        startedAt: shift.startedAt,
+        endedAt: shift.endedAt,
+        breakMinutes: shift.breakMinutes,
+        workedSeconds: originalWorkedTime(shift.startedAt, shift.endedAt, shift.breakMinutes).seconds,
+        notes: shift.notes,
+        pmClosed: shift.pmClosed,
+        pmClosedBy: shift.pmClosedBy,
+        pmCloseReason: shift.pmCloseReason,
+        recordedBy: shift.recordedBy,
+        startReceivedAt: shift.startReceivedAt,
+        endReceivedAt: shift.endReceivedAt,
+        removedAt: shift.removedAt,
+        rate: shift.rate,
+        rateCurrency: shift.rateCurrency,
+        rateSource: shift.rateSource,
+        rateSetBy: shift.rateSetBy,
+        requiresCeo: requiresCeo({ type: "timesheet" }),
+        ...storedFlags({ ...shift, completedAt: job.completedAt }),
+      };
+      await deps.timesheets.insertTimesheet(uow, timesheet);
+      await record(uow, timesheet);
+      return timesheet.submissionId;
+    },
+  };
+}
+
+/** The two entries and the event of a new timesheet (§7, §8). Neither carries a note or a reason. */
+async function record(uow: UnitOfWork, t: NewTimesheet): Promise<void> {
+  const source = {
+    sourceObjectType: "Timesheet",
+    sourceObjectId: t.submissionId,
+    jobId: t.jobId,
+    externalReference: t.jobId,
+  };
+  await uow.audit.append({
+    ...source,
+    entryType: AUDIT_CATALOGUE.timesheetPendingReview.type,
+    newValue: {
+      status: "pending_review",
+      startedAt: t.startedAt.toISOString(),
+      endedAt: t.endedAt.toISOString(),
+      breakMinutes: t.breakMinutes,
+      workedSeconds: t.workedSeconds,
+      rate: t.rate,
+      rateCurrency: t.rateCurrency,
+      rateSource: t.rateSource,
+      pmClosed: t.pmClosed,
+      startsBeforeAssignment: t.startsBeforeAssignment,
+      endsAfterRemoval: t.endsAfterRemoval,
+      endsAfterCompletion: t.endsAfterCompletion,
+    },
+  });
+  await uow.audit.append({
+    ...source,
+    entryType: AUDIT_CATALOGUE.submissionPendingReview.type,
+    newValue: { status: "pending_review", submissionType: "timesheet", requiresCeo: t.requiresCeo },
+  });
+  await uow.events.record({
+    eventType: EVENT_CATALOGUE.timesheetSubmitted.type,
+    sourceObjectType: "Timesheet",
+    sourceObjectId: t.submissionId,
+    jobId: t.jobId,
+    payload: { submissionId: t.submissionId, jobId: t.jobId, submitterId: t.workerId, requiresCeo: t.requiresCeo },
+  });
+}

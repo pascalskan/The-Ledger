@@ -1,0 +1,55 @@
+import type { SubmissionStatus } from "./codes";
+import { RefusedError } from "./errors";
+
+// The state machine of a submission (§4.2): pending_review to approved, rejected or withdrawn, the
+// last three final. "Under review" is not a status: it is `openedAt` set. Who may act is not here:
+// approval-policy.ts holds that for open, approve and reject; withdrawal is the submitter's own.
+
+export type SubmissionAction = "open" | "approve" | "reject" | "withdraw";
+
+export interface SubmissionState {
+  readonly status: SubmissionStatus;
+  readonly openedAt: Date | null;
+}
+
+export type SubmissionChange =
+  /** The row is as asked: answer with it and write nothing. */
+  | { readonly kind: "already" }
+  /** Write this status; `open` keeps pending_review and sets `openedAt`. */
+  | { readonly kind: "change"; readonly to: SubmissionStatus };
+
+/** Whether the request is for a state the row already has. For `open`, any final row too. */
+export function isAlreadyDone(action: SubmissionAction, state: SubmissionState): boolean {
+  switch (action) {
+    case "open":
+      return state.openedAt !== null || state.status !== "pending_review";
+    case "approve":
+      return state.status === "approved";
+    case "reject":
+      return state.status === "rejected";
+    case "withdraw":
+      return state.status === "withdrawn";
+  }
+}
+
+const RESULT: Record<SubmissionAction, SubmissionStatus> = {
+  open: "pending_review",
+  approve: "approved",
+  reject: "rejected",
+  withdraw: "withdrawn",
+};
+
+export function planSubmissionChange(action: SubmissionAction, state: SubmissionState): SubmissionChange {
+  if (isAlreadyDone(action, state)) return { kind: "already" };
+  if (state.status !== "pending_review") throw new RefusedError("ALREADY_DECIDED");
+  if (action === "withdraw" && state.openedAt !== null) throw new RefusedError("REVIEW_STARTED");
+  return { kind: "change", to: RESULT[action] };
+}
+
+/**
+ * Approving needs an open first (§4.7 step 7). The one exception is a late acceptance, a timesheet
+ * with `heldShiftId` set. Apart from the state change, because other checks of §4.7 come between.
+ */
+export function assertOpenedForApproval(openedAt: Date | null, heldShiftId: string | null): void {
+  if (openedAt === null && heldShiftId === null) throw new RefusedError("OPEN_REQUIRED");
+}

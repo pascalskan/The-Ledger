@@ -1,0 +1,139 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createTestPools, type DbPool, type TestPools } from "../../../platform/testing/index";
+
+// §3.10: what each runtime role can really do, tried as that role, and the complete privilege list
+// of the schema. Only ledger_app holds anything.
+
+let pools: TestPools;
+beforeAll(() => {
+  pools = createTestPools();
+});
+afterAll(async () => {
+  await pools.end();
+});
+
+/** The SQLSTATE that refused the statement, or "ok". */
+async function outcome(pool: DbPool, sql: string): Promise<string> {
+  try {
+    await pool.withClient((client) => client.query(sql));
+    return "ok";
+  } catch (error) {
+    return (error as { code: string }).code;
+  }
+}
+
+async function lines(sql: string): Promise<string[]> {
+  return pools.owner.withClient(async (client) => (await client.query(sql)).rows.map((row) => (row as { line: string }).line));
+}
+
+const words = (list: string) => list.split(" ").filter(Boolean).sort();
+
+const TABLES = [
+  {
+    table: "rejections",
+    insert: words("company_id submission_id reason"),
+    update: [] as string[],
+  },
+  {
+    table: "submissions",
+    insert: words(
+      "company_id submission_id submission_type job_id submitter_id shift_id requires_ceo rejected_submission_ref captured_at offline_queued device_id",
+    ),
+    update: words("status opened_at opened_by decided_at decided_by withdrawn_at"),
+  },
+  {
+    table: "timesheet_pricing",
+    insert: words(
+      "company_id submission_id worked_seconds rate rate_currency rate_source rate_set_by billable_seconds gross_value",
+    ),
+    update: words("billable_seconds gross_value billable_adjustment_reason"),
+  },
+  {
+    table: "timesheet_submissions",
+    insert: words(
+      "company_id submission_id worker_id assignment_id started_at ended_at break_minutes worked_seconds notes pm_closed pm_closed_by pm_close_reason recorded_by start_received_at end_received_at removed_at held_shift_id starts_before_assignment ends_after_removal ends_after_completion",
+    ),
+    update: [] as string[],
+  },
+];
+
+const ROLES = ["ledger_app", "ledger_worker", "ledger_runtime"];
+
+describe("the privileges of the review schema", () => {
+  it("gives the schema's use to ledger_app alone", async () => {
+    expect(
+      await lines(
+        `SELECT COALESCE(r.rolname, 'PUBLIC') || ' ' || a.privilege_type AS line
+           FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a LEFT JOIN pg_roles r ON r.oid = a.grantee
+          WHERE n.nspname = 'review' AND a.grantee <> n.nspowner ORDER BY 1`,
+      ),
+    ).toEqual(["ledger_app USAGE"]);
+  });
+
+  it("gives SELECT on every table to ledger_app, and no other table privilege to anyone", async () => {
+    expect(
+      await lines(
+        `SELECT c.relname || ' ' || COALESCE(r.rolname, 'PUBLIC') || ' ' || a.privilege_type AS line
+           FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a LEFT JOIN pg_roles r ON r.oid = a.grantee
+          WHERE c.relnamespace = 'review'::regnamespace AND a.grantee <> c.relowner ORDER BY 1`,
+      ),
+    ).toEqual(TABLES.map((t) => `${t.table} ledger_app SELECT`));
+  });
+
+  it("gives exactly the columns of §3.10, to ledger_app", async () => {
+    const actual = await lines(
+      `SELECT c.relname || ' ' || COALESCE(r.rolname, 'PUBLIC') || ' ' || x.privilege_type || ' ' || a.attname AS line
+         FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+        CROSS JOIN LATERAL aclexplode(a.attacl) x LEFT JOIN pg_roles r ON r.oid = x.grantee
+        WHERE c.relnamespace = 'review'::regnamespace`,
+    );
+    const expected = TABLES.flatMap((t) => [
+      ...t.insert.map((column) => `${t.table} ledger_app INSERT ${column}`),
+      ...t.update.map((column) => `${t.table} ledger_app UPDATE ${column}`),
+    ]);
+    expect([...actual].sort()).toEqual(expected.sort());
+  });
+
+  it.each(ROLES)("lets %s delete and truncate nothing", async (role) => {
+    for (const { table } of TABLES) {
+      expect(
+        await lines(
+          `SELECT concat(has_table_privilege('${role}', 'review.${table}', 'DELETE'), ' ',
+                         has_table_privilege('${role}', 'review.${table}', 'TRUNCATE')) AS line`,
+        ),
+      ).toEqual(["f f"]);
+    }
+  });
+
+  it("refuses the worker everything, tried as the worker", async () => {
+    for (const { table } of TABLES) {
+      expect(await outcome(pools.worker, `SELECT 1 FROM review.${table}`), table).toBe("42501");
+      expect(await outcome(pools.worker, `INSERT INTO review.${table} DEFAULT VALUES`), table).toBe("42501");
+    }
+  });
+
+  it("refuses ledger_app a column it does not hold, tried as ledger_app", async () => {
+    for (const { table } of TABLES) {
+      expect(await outcome(pools.app, `SELECT 1 FROM review.${table}`), table).toBe("ok");
+      expect(await outcome(pools.app, `DELETE FROM review.${table}`), table).toBe("42501");
+      expect(await outcome(pools.app, `TRUNCATE review.${table} CASCADE`), table).toBe("42501");
+    }
+    // Naming a withheld column needs its privilege, even with DEFAULT: a row is born pending.
+    for (const column of ["status", "submitted_at", "created_xact", "decided_xact", "opened_at"]) {
+      expect(await outcome(pools.app, `INSERT INTO review.submissions (${column}) VALUES (DEFAULT)`), column).toBe("42501");
+    }
+    expect(await outcome(pools.app, "INSERT INTO review.rejections (created_at) VALUES (DEFAULT)")).toBe("42501");
+    expect(await outcome(pools.app, "INSERT INTO review.timesheet_pricing (billable_adjustment_reason) VALUES (NULL)")).toBe(
+      "42501",
+    );
+    for (const sql of [
+      "UPDATE review.submissions SET requires_ceo = false",
+      "UPDATE review.submissions SET decided_xact = NULL",
+      "UPDATE review.timesheet_pricing SET rate = 1",
+      "UPDATE review.timesheet_submissions SET notes = NULL",
+      "UPDATE review.rejections SET reason = 'x'",
+    ]) {
+      expect(await outcome(pools.app, sql), sql).toBe("42501");
+    }
+  });
+});
