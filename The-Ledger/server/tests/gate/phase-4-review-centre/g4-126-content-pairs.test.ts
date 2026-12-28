@@ -1,9 +1,13 @@
 /**
  * G4-126: the late mark, a re-entry and the content pairs, as `ledger_app`, at commit. Spec:
- * docs/backend/phases/PHASE-4-review-centre.md 3.11b, 4.16 and 9.2. Jobs G2a and M2a2.
+ * docs/backend/phases/PHASE-4-review-centre.md 3.11b, 4.16 and 9.4. Jobs G2a and M2a2.
  *
  * Every trial is one transaction that asks the deferred rules at its end and is then rolled back. A refusal by a trigger
  * also asks that it is not "permission denied"; a refusal by a check or key names it.
+ *
+ * Red under: no expense (or report) branch in the content trigger (pairs); no arrived_late check; no work_of check, or
+ * `author_id` / `p.submitter_id` left in the lineage rule (re-entry); no self_open / self_decision change, or no CEO
+ * rule for `submitter_id` on a re-entry (who opens and decides); `author_id` missing from the mutable list (good rows).
  */
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -110,6 +114,26 @@ describe('G4-126 a re-entry', () => {
     byTrigger(await app((c) => sent(c, expenseHeader(a, { submitter_id: a.pm1.userId, work_of: a.worker2.userId, rejected_submission_ref: rejectedExpense }))), 'for another');
     // The sender's own name does not make the row theirs: the author is w1.
     byTrigger(await app((c) => sent(c, expenseHeader(a, { submitter_id: a.pm1.userId, rejected_submission_ref: rejectedExpense }))), 'no work_of');
+  });
+
+  it('G4-126: a rejected re-entry is corrected by the returned author, or entered again; not taken over by its sender', async () => {
+    for (const [label, header, accepted] of [
+      ['the author', () => expenseHeader(a), true],
+      ['entered again', () => expenseHeader(a, { submitter_id: a.pm1.userId, work_of: a.worker1.userId }), true],
+      ['the sender as own', () => expenseHeader(a, { submitter_id: a.pm1.userId }), false],
+    ] as Array<[string, () => Values, boolean]>) {
+      let reached = 'the rejected re-entry';
+      const outcome = await app(async (c) => {
+        const first = await sent(c, reentry(() => a.pm1.userId)());
+        await open(c, first, a.ceo.userId);
+        await reject(c, first, a.ceo.userId);
+        reached = 'the correction';
+        await sent(c, { ...header(), rejected_submission_ref: first });
+      });
+      expect([label, reached]).toEqual([label, 'the correction']);
+      if (accepted) expect([label, outcome]).toEqual([label, { ok: true }]);
+      else byTrigger(outcome, label);
+    }
   });
 
   it('G4-126: opened_by and decided_by are never work_of, nor the sender of an ordinary row', async () => {
