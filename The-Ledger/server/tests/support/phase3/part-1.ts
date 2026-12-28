@@ -20,6 +20,7 @@ import type { Harness } from '../harness.ts';
 import { freshCompany } from '../phase1/companies.ts';
 import { gateClock, type GateClock } from '../phase2/clock.ts';
 import { identityApp, type IdentityApp, type IdentityAppOptions } from '../phase2/identity-app.ts';
+import { portFakes } from './ports.ts';
 import { seedUser, type SeededUser } from '../users.ts';
 
 // ---------------------------------------------------------------------------
@@ -54,7 +55,7 @@ export async function loadOperational(): Promise<OperationalIndex> {
 // ---------------------------------------------------------------------------
 
 export interface OperationalAppOptions extends Omit<IdentityAppOptions, 'modules'> {
-  /** Fakes and the closure port for the factory. */
+  /** Fakes and the closure port for the factory, over `portFakes()`. A port given as `undefined` gets no fake. */
   readonly operational?: OperationalFactoryOptions;
   /** Default: true when the module provides `identity.archivedWork` (from part 3.2, 11.3). */
   readonly requireArchivedWork?: boolean;
@@ -68,7 +69,8 @@ export const providesArchivedWork = (module: ModuleRegistration): boolean =>
 
 export async function operationalApp(h: Harness, options: OperationalAppOptions = {}): Promise<IdentityApp> {
   const index = await loadOperational();
-  const { operational = {}, extraModules = [], requireArchivedWork: asked, ...rest } = options;
+  const { operational: given = {}, extraModules = [], requireArchivedWork: asked, ...rest } = options;
+  const operational = { ...portFakes(), ...given };
   const requireArchivedWork = asked ?? providesArchivedWork(index.createOperationalModule(operational));
   const clock: GateClock = options.clock ?? gateClock();
   return identityApp(h, {

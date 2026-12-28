@@ -227,14 +227,14 @@ export interface Gate33 extends Gate32 {
   readonly ender: Ender;
 }
 
-/** The real modules with both fakes. `placeholder: true` leaves `shiftEnded` to the production factory's own. */
+/** The real modules with both fakes. `placeholder: true` leaves `shiftEnded` to the production factory's own (G3-59). */
 export async function gate33(
   h: Harness,
   options: Omit<OperationalAppOptions, 'operational'> & { operational?: OperationalFactoryOptions; placeholder?: boolean } = {},
 ): Promise<Gate33> {
   const ender = fakeShiftEnded();
   const { placeholder = false, operational, ...rest } = options;
-  const gate = await gate32(h, { ...rest, operational: { ...(placeholder ? {} : { shiftEnded: ender.port }), ...operational } });
+  const gate = await gate32(h, { ...rest, operational: { shiftEnded: placeholder ? undefined : ender.port, ...operational } });
   return Object.assign(gate, { ender });
 }
 
