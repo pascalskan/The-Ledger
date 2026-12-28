@@ -2,16 +2,12 @@ import { z } from "zod";
 import {
   buildPage,
   decodeCursor,
-  ForbiddenError,
   parsePageQuery,
   ValidationError,
   type ExecutionContext,
   type Page,
-  type RunInTransaction,
   type UnitOfWork,
-  type UserAuthorityPort,
 } from "../../../platform";
-import type { isJobManager, listManagedJobIds, lockJobForSubmission } from "../../operational";
 import { assertReviewerInScope, type Decider, type Reviewer } from "../domain/approval-policy";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "../domain/catalogue";
 import { ISSUE_STATUSES, SEVERITIES } from "../domain/codes";
@@ -20,22 +16,11 @@ import { isIssueStepDone, planIssueChange, planIssueClose, type IssueStep } from
 import { ResolutionNote } from "../domain/reason";
 import type { IssueChange, IssuePosition, StoredIssue } from "../domain/repositories";
 import { parseCode } from "../domain/text-rule";
-import { issueViews, type IssueView, type IssueViewDependencies } from "./issue-view";
+import { actorWith, command, MANAGERS, type ReviewDependencies } from "./context";
+import { issueViews, type IssueView } from "./issue-view";
 
 // UC4-10 to 13 and Q4-05 (§4.2, §5.3, §5.5). Each command is one unit: the acting user, the job
 // shared, the issue; then scope, the stamp already set, the job open, the state.
-
-export interface IssueDependencies extends IssueViewDependencies {
-  readonly run: RunInTransaction;
-  readonly authority: UserAuthorityPort;
-  readonly jobs: IssueViewDependencies["jobs"] & {
-    readonly lockJobForSubmission: typeof lockJobForSubmission;
-    readonly isJobManager: typeof isJobManager;
-    readonly listManagedJobIds: typeof listManagedJobIds;
-  };
-}
-
-const REVIEWERS = ["ceo", "pm"] as const;
 
 const uuid = z.string().uuid().transform((value) => value.toLowerCase());
 const resolveBody = z.strictObject({ resolutionNote: z.string().nullish() });
@@ -54,22 +39,25 @@ const position = z.strictObject({
   issueId: uuid,
 });
 
-function parsed<Output, Input>(schema: z.ZodType<Output, z.ZodTypeDef, Input>, input: unknown): Output {
+function parsed<Output, Input>(
+  schema: z.ZodType<Output, z.ZodTypeDef, Input>,
+  input: unknown,
+  name = "body",
+): Output {
   const result = schema.safeParse(input);
   if (result.success) return result.data;
   const details: Record<string, string[]> = {};
-  for (const issue of result.error.issues) details[issue.path.join(".") || "body"] = [issue.message];
+  for (const issue of result.error.issues) details[issue.path.join(".") || name] = [issue.message];
   throw new ValidationError(undefined, details);
 }
 
 /** The signed-in reviewer, or 403: decided before any row is read. */
 function reviewerOf(context: ExecutionContext): Reviewer {
-  const { actor, causation } = context;
-  if (actor.kind !== "user" || causation !== null || actor.role === "worker") throw new ForbiddenError();
-  return { kind: actor.kind, causationId: null, userId: actor.userId, role: actor.role } satisfies Decider;
+  const { userId, role } = actorWith(context, MANAGERS);
+  return { kind: "user", causationId: null, userId, role: role as "ceo" | "pm" } satisfies Decider;
 }
 
-export function createIssueService(deps: IssueDependencies) {
+export function createIssueService(deps: ReviewDependencies) {
   /** The issue, if it is one of this reviewer's: outside their jobs the row does not exist. */
   async function inScope(uow: UnitOfWork, actor: Reviewer, issue: StoredIssue): Promise<void> {
     const manages = actor.role === "pm" && (await deps.jobs.isJobManager(uow, issue.jobId, actor.userId));
@@ -129,16 +117,15 @@ export function createIssueService(deps: IssueDependencies) {
     });
   }
 
-  function command(
+  function change(
     context: ExecutionContext,
     actor: Reviewer,
     id: unknown,
     step: IssueStep,
     plan: (issue: StoredIssue, now: Date) => Omit<IssueChange, "by">,
   ): Promise<IssueView> {
-    const issueId = parsed(uuid, id);
-    return deps.run(context, async (uow) => {
-      await deps.authority.lockAndConfirm(uow, REVIEWERS);
+    const issueId = parsed(uuid, id, "issueId");
+    return command(deps, context, MANAGERS, async (uow) => {
       // Read without a lock to find the job, which never changes (§4.12).
       const peek = await found(uow, issueId);
       const jobStatus = await deps.jobs.lockJobForSubmission(uow, peek.jobId);
@@ -149,9 +136,9 @@ export function createIssueService(deps: IssueDependencies) {
       const now = await deps.issues.readClock(uow);
       if (isIssueStepDone(issue, step, now)) return view(uow, actor, issue, now);
       if (jobStatus === "closed" || jobStatus === "cancelled") throw new RefusedError("JOB_NOT_OPEN");
-      const change = { ...plan(issue, now), by: actor.userId };
-      await deps.issues.changeStatus(uow, issueId, change);
-      await record(uow, issue, change);
+      const next = { ...plan(issue, now), by: actor.userId };
+      await deps.issues.changeStatus(uow, issueId, next);
+      await record(uow, issue, next);
       return view(uow, actor, await found(uow, issueId), now);
     });
   }
@@ -160,7 +147,7 @@ export function createIssueService(deps: IssueDependencies) {
   const without = (context: ExecutionContext, id: unknown, input: unknown, step: "acknowledge" | "start") => {
     const actor = reviewerOf(context);
     parsed(noBody, input ?? {});
-    return command(context, actor, id, step, (issue) => ({
+    return change(context, actor, id, step, (issue) => ({
       ...plain,
       to: planIssueChange(issue, step) as IssueChange["to"],
     }));
@@ -180,7 +167,7 @@ export function createIssueService(deps: IssueDependencies) {
       const raw = parsed(resolveBody, input ?? {}).resolutionNote;
       // A blank note counts as not given.
       const note = raw == null || raw.trim() === "" ? null : new ResolutionNote(raw).value;
-      return command(context, actor, id, "resolve", (issue) => ({
+      return change(context, actor, id, "resolve", (issue) => ({
         ...plain,
         to: planIssueChange(issue, "resolve") as IssueChange["to"],
         resolutionNote: note,
@@ -191,17 +178,17 @@ export function createIssueService(deps: IssueDependencies) {
     async close(context: ExecutionContext, id: unknown, input?: unknown): Promise<IssueView> {
       const actor = reviewerOf(context);
       const { reason } = parsed(closeBody, input ?? {});
-      return command(context, actor, id, "close", (issue, now) => ({
+      return change(context, actor, id, "close", (issue, now) => ({
         ...plain,
         to: "closed",
-        closeReason: planIssueClose(issue, actor.role as "ceo" | "pm", reason, now)?.value ?? null,
+        closeReason: planIssueClose(issue, actor.role, reason, now)?.value ?? null,
       }));
     },
 
     /** Q4-05, one issue. */
     async get(context: ExecutionContext, id: unknown): Promise<IssueView> {
       const actor = reviewerOf(context);
-      const issueId = parsed(uuid, id);
+      const issueId = parsed(uuid, id, "issueId");
       return deps.run(context, async (uow) => {
         const issue = await found(uow, issueId);
         await inScope(uow, actor, issue);
@@ -212,7 +199,7 @@ export function createIssueService(deps: IssueDependencies) {
     /** Q4-05, newest first. A job or reporter outside the reviewer's scope gives an empty page. */
     async list(context: ExecutionContext, query: Readonly<Record<string, unknown>>): Promise<Page<IssueView>> {
       const actor = reviewerOf(context);
-      const fields = parsed(listQuery, query);
+      const fields = parsed(listQuery, query, "query");
       const status = fields.status === undefined ? null : parseCode("issueStatus", fields.status, ISSUE_STATUSES);
       const severity = fields.severity === undefined ? null : parseCode("severity", fields.severity, SEVERITIES);
       const { limit, cursor } = parsePageQuery(query);

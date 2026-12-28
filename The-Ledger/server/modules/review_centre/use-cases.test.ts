@@ -94,8 +94,16 @@ describe("a shift end", () => {
     expect(Object.values(AUDIT_CATALOGUE)).toEqual([
       { type: "timesheet_pending_review", jobRequired: true },
       { type: "submission_pending_review", jobRequired: true },
+      ...["issue_acknowledged", "issue_in_progress", "issue_resolved", "issue_closed", "issue_ceo_closed"].map(
+        (type) => ({ type, jobRequired: true }),
+      ),
     ]);
-    expect(Object.values(EVENT_CATALOGUE)).toEqual([{ type: "TimesheetSubmitted", jobRequired: true }]);
+    expect(Object.values(EVENT_CATALOGUE)).toEqual(
+      ["TimesheetSubmitted", "IssueAcknowledged", "IssueInProgress", "IssueResolved", "IssueClosed"].map((type) => ({
+        type,
+        jobRequired: true,
+      })),
+    );
   });
 });
 

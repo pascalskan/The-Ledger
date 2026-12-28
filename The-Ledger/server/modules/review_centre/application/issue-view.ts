@@ -1,17 +1,11 @@
 import { MAX_LIMIT, type UnitOfWork } from "../../../platform";
-import type { getDisplayNames, getUserContexts } from "../../identity";
-import type { getJobContexts } from "../../operational";
 import type { IssueStatus, IssueType, Severity, SubmissionFlag } from "../domain/codes";
 import { issueStatusAt } from "../domain/issue";
-import type { FilePurpose, FileRepository, IssueRepository, StoredFile, StoredIssue } from "../domain/repositories";
+import type { FilePurpose, StoredFile, StoredIssue } from "../domain/repositories";
+import type { ReviewDependencies } from "./context";
+import { personRefs, type PersonRef } from "./people";
 
 // `IssueView` (§6.3), built for a page at a time: each of its reads is one set for the whole page.
-
-export interface PersonRef {
-  readonly userId: string;
-  readonly displayName: string;
-  readonly archived: boolean;
-}
 
 export interface FileRef {
   readonly fileId: string;
@@ -54,38 +48,10 @@ export interface IssueView {
   readonly flags: readonly { readonly code: SubmissionFlag }[];
 }
 
-export interface IssueViewDependencies {
-  readonly issues: IssueRepository<UnitOfWork>;
-  readonly files: FileRepository<UnitOfWork>;
-  readonly jobs: { readonly getJobContexts: typeof getJobContexts };
-  readonly users: {
-    readonly getUserContexts: typeof getUserContexts;
-    readonly getDisplayNames: typeof getDisplayNames;
-  };
-}
-
 function blocks<T>(items: readonly T[]): T[][] {
   const result: T[][] = [];
   for (let start = 0; start < items.length; start += MAX_LIMIT) result.push(items.slice(start, start + MAX_LIMIT));
   return result;
-}
-
-async function people(deps: IssueViewDependencies, uow: UnitOfWork, userIds: readonly (string | null)[]) {
-  const ids = [...new Set(userIds.filter((id): id is string => id !== null))];
-  const names = new Map<string, string>();
-  const archived = new Set<string>();
-  for (const block of blocks(ids)) {
-    for (const { userId, displayName } of await deps.users.getDisplayNames(uow, block)) names.set(userId, displayName);
-    for (const record of await deps.users.getUserContexts(uow, block)) {
-      if (record.status === "deactivated") archived.add(record.userId);
-    }
-  }
-  return (userId: string): PersonRef => {
-    const displayName = names.get(userId);
-    // Every user a row names is one of the company's: the composite key says so.
-    if (displayName === undefined) throw new Error("A row names a user Identity does not know");
-    return { userId, displayName, archived: archived.has(userId) };
-  };
 }
 
 const fileRef = (f: StoredFile): FileRef => ({
@@ -103,7 +69,7 @@ const fileRef = (f: StoredFile): FileRef => ({
  * an issue they are shown those on jobs they manage now; null shows the CEO all.
  */
 export async function issueViews(
-  deps: IssueViewDependencies,
+  deps: ReviewDependencies,
   uow: UnitOfWork,
   issues: readonly StoredIssue[],
   managerId: string | null,
@@ -116,8 +82,8 @@ export async function issueViews(
   for (const block of blocks([...new Set([...issues, ...links].map((row) => row.jobId))])) {
     for (const job of await deps.jobs.getJobContexts(uow, block)) jobs.set(job.jobId, job);
   }
-  const person = await people(
-    deps,
+  const person = await personRefs(
+    deps.users,
     uow,
     issues.flatMap((i) => [i.reportedBy, i.acknowledgedBy, i.inProgressBy, i.resolvedBy, i.closedBy]),
   );
