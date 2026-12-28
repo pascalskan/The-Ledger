@@ -11,20 +11,24 @@ const grossValueOf = (rate: string, billableSeconds: number): SQL =>
 
 export const timesheetRepository: TimesheetRepository<UnitOfWork> = {
   async insertTimesheet(uow, t) {
-    const { companyId } = tenantValues(submissions, uow.context, {
+    const header = tenantValues(submissions, uow.context, {
       submissionId: t.submissionId,
       submissionType: "timesheet",
       jobId: t.jobId,
       submitterId: t.workerId,
-      requiresCeo: false,
+      shiftId: t.shiftId,
+      requiresCeo: t.requiresCeo,
+      offlineQueued: t.offlineQueued,
+      deviceId: t.deviceId,
     });
+    const { companyId } = header;
     const at = (moment: Date | null) => moment?.toISOString() ?? null;
     await uow.tx.execute(
       sql`INSERT INTO ${submissions}
             (company_id, submission_id, submission_type, job_id, submitter_id, shift_id, requires_ceo,
              rejected_submission_ref, captured_at, offline_queued, device_id)
-          VALUES (${companyId}, ${t.submissionId}, 'timesheet', ${t.jobId}, ${t.workerId}, ${t.shiftId}, false,
-                  NULL, NULL, ${t.offlineQueued}, ${t.deviceId})`,
+          VALUES (${companyId}, ${header.submissionId}, ${header.submissionType}, ${header.jobId}, ${header.submitterId},
+                  ${header.shiftId}, ${header.requiresCeo}, NULL, NULL, ${header.offlineQueued}, ${header.deviceId})`,
     );
     await uow.tx.execute(
       sql`INSERT INTO ${timesheetSubmissions}
