@@ -1325,7 +1325,7 @@ UC4-02 to 05 also apply the limits of §4.15, after their other row checks and b
 | UC4-09 | Reject | `ceo`, `pm` | job `S`, submission `NKU` | Scope; `rejected` answers; rules 3 and 4; `approved` or `withdrawn`, `409 ALREADY_DECIDED`; job open, or a late cost | `rejections`, `status`, `decided_*` |
 | UC4-17 | Correct on top (§4.16a) | `ceo`, `pm` | job `S`, submission `NKU` | §4.16a, in its order | `item_corrections` |
 
-A type in the path that is not the row's type is `404`. A repeat of UC4-08 answers with the stored row whatever inputs it carries.
+A type in the path that is not the row's type is `404`. A repeat of UC4-08 answers with the stored row whatever well-formed inputs it carries.
 
 ### 5.3 Issues
 
