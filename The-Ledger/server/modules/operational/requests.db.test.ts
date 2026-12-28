@@ -22,8 +22,10 @@ type Company = Awaited<ReturnType<typeof w.company>>;
 
 const review = {
   losses: [] as Loss[],
+  issues: [] as string[],
   pending: { timesheet: 0, report: 0, expense: 0 } as PendingCounts,
   failing: false,
+  failingIssues: false,
 };
 const pendingSubmissions: PendingSubmissions = {
   async countForJob() {
@@ -32,6 +34,10 @@ const pendingSubmissions: PendingSubmissions = {
   async lossesForJob() {
     if (review.failing) throw new Error("planted port failure");
     return review.losses;
+  },
+  async unacknowledgedSeriousIssues() {
+    if (review.failingIssues) throw new Error("planted port failure");
+    return review.issues;
   },
 };
 const limited: string[] = [];
@@ -43,8 +49,10 @@ let day = 0;
 /** A scheduled job of the PM's with the first worker on it. */
 async function scene(c: Company, ...statuses: Parameters<typeof w.force>[1][]) {
   review.losses = [];
+  review.issues = [];
   review.pending = { timesheet: 0, report: 0, expense: 0 };
   review.failing = false;
+  review.failingIssues = false;
   const jobId = await w.job(c, { scheduledDate: on((day += 1)) });
   await w.assign(c.pm, jobId, c.worker.userId);
   await w.force(jobId, "scheduled", ...statuses);
@@ -253,6 +261,11 @@ describe("asking to cancel a job, and the decision", () => {
     const jobId = await scene(c);
     await unchanged(c, "REQUEST_NOT_NEEDED", () => askCancel(c.pm, jobId));
     await unchanged(c, "FORBIDDEN", () => askCancel(c.otherPm, jobId));
+    // A problem is no loss: the PM can acknowledge it and cancel their own draft (§4.13).
+    const draft = await w.job(c, { scheduledDate: on((day += 1)) });
+    review.issues = [uuid()];
+    await unchanged(c, "REQUEST_NOT_NEEDED", () => askCancel(c.pm, draft));
+    review.issues = [];
     review.losses = [{ submissionId: uuid(), type: "report" }];
     const id = uuid();
     expect((await askCancel(c.pm, jobId, id)).created).toBe(true);
@@ -277,11 +290,21 @@ describe("asking to cancel a job, and the decision", () => {
     review.pending = { timesheet: 0, report: 1, expense: 0 };
     await unchanged(c, "PENDING_SUBMISSIONS", approve({ acknowledgedLosses: [loss.submissionId] }));
     review.pending = { timesheet: 0, report: 0, expense: 0 };
+    review.issues = [uuid()];
+    await unchanged(c, "ISSUE_UNACKNOWLEDGED", approve({ acknowledgedLosses: [loss.submissionId] }));
+    await unchanged(c, "ISSUE_UNACKNOWLEDGED", approve({}));
+    expect((await requests().getCancellationRequest(h.as(c.ceo), id)).current).toMatchObject({
+      unacknowledgedIssues: review.issues,
+    });
+    review.issues = [];
     review.failing = true;
     await unchanged(c, "Error", approve({ acknowledgedLosses: [loss.submissionId] }));
     review.failing = false;
+    review.failingIssues = true;
+    await unchanged(c, "Error", approve({ acknowledgedLosses: [loss.submissionId] }));
+    review.failingIssues = false;
     const read = await requests().getCancellationRequest(h.as(c.ceo), id);
-    expect(read.current).toEqual({ jobStatus: "active", shiftsInProgress: 0, losses: [loss], pending: review.pending });
+    expect(read.current).toEqual({ jobStatus: "active", shiftsInProgress: 0, losses: [loss], pending: review.pending, unacknowledgedIssues: [] });
     expect(await requests().getCancellationRequest(h.as(c.pm), id)).not.toHaveProperty("current");
 
     const events = h.events(c.companyId).length;
@@ -335,6 +358,13 @@ describe("cancelling a job directly", () => {
     await unchanged(c, "FORBIDDEN", cancel(c.pm, { acknowledgedLosses: [loss.submissionId] }));
     await unchanged(c, "UNRESOLVED_LOSSES", cancel(c.ceo, { acknowledgedLosses: [uuid()] }));
     review.losses = [];
+    review.issues = [uuid()];
+    await unchanged(c, "ISSUE_UNACKNOWLEDGED", cancel(c.pm));
+    await unchanged(c, "ISSUE_UNACKNOWLEDGED", cancel(c.ceo));
+    review.issues = [];
+    review.failingIssues = true;
+    await unchanged(c, "Error", cancel(c.pm));
+    review.failingIssues = false;
     await unchanged(c, "FORBIDDEN", cancel(c.otherPm));
     expect((await cancel(c.pm)()).status).toBe("cancelled");
     const before = await state(c);

@@ -18,6 +18,7 @@ const REFUSALS: Readonly<Record<RefusalCode, readonly [status: number, message: 
   SITE_NOT_ACTIVE: [422, "A job can only be opened at an active site."],
   SHIFT_IN_PROGRESS: [422, "A shift is still in progress."],
   PENDING_SUBMISSIONS: [422, "Items are still waiting for review."],
+  ISSUE_UNACKNOWLEDGED: [422, "A safety or critical problem on this job has not been acknowledged."],
   REASON_REQUIRED: [422, "Give a reason."],
   NO_ASSIGNED_WORKER: [422, "Assign a worker first."],
   LAST_WORKER: [422, "A scheduled job keeps at least one worker."],

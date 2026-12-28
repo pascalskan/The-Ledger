@@ -7,7 +7,7 @@ import { createShiftEnded, type ShiftTimesheetDependencies } from "./application
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import { RefusedError } from "./domain/errors";
 
-// UC4-01 and the two answers to Operational, with no database: ports.db.test.ts has the real chain.
+// UC4-01 and the three answers to Operational, with no database: ports.db.test.ts has the real chain.
 
 const shift: ShiftEndedInput = {
   shiftId: "s", jobId: "j", assignmentId: "a", assignedAt: new Date("2026-03-01T00:00:00Z"), workerId: "w",
@@ -99,20 +99,24 @@ describe("a shift end", () => {
   });
 });
 
-describe("the two answers to Operational", () => {
-  const port = createPendingSubmissions({
-    listUnsettled: async () => [
-      { submissionId: "1", type: "timesheet", pending: true },
-      { submissionId: "2", type: "timesheet", pending: true },
-      { submissionId: "3", type: "expense", pending: true },
-      { submissionId: "4", type: "report", pending: false },
-    ],
-  });
+describe("the three answers to Operational", () => {
+  const port = createPendingSubmissions(
+    {
+      listUnsettled: async () => [
+        { submissionId: "1", type: "timesheet", pending: true },
+        { submissionId: "2", type: "timesheet", pending: true },
+        { submissionId: "3", type: "expense", pending: true },
+        { submissionId: "4", type: "report", pending: false },
+      ],
+    },
+    { listUnacknowledgedSerious: async (_uow, jobId) => [`issue of ${jobId}`] },
+  );
   const uow = {} as UnitOfWork;
 
-  it("counts the waiting by type, and lists only the losses", async () => {
+  it("counts the waiting by type, lists only the losses, and passes the problems on", async () => {
     expect(await port.countForJob(uow, "j")).toEqual({ timesheet: 2, report: 0, expense: 1 });
     expect(await port.lossesForJob(uow, "j")).toEqual([{ submissionId: "4", type: "report" }]);
+    expect(await port.unacknowledgedSeriousIssues(uow, "j")).toEqual(["issue of j"]);
   });
 });
 

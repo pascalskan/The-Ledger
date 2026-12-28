@@ -99,7 +99,7 @@ async function world() {
   await add("operational.job_assignments", {
     company_id: companyId, assignment_id: assignmentId, job_id: jobId, worker_id: workerId, assigned_by: managerId,
   });
-  return { companyId, managerId, workerId, jobId, siteId, assignmentId };
+  return { companyId, managerId, workerId, clientId, jobId, siteId, assignmentId };
 }
 
 type World = Awaited<ReturnType<typeof world>>;
@@ -1059,6 +1059,28 @@ describe("the repositories, as ledger_app", () => {
       1, 1, 1, 2, 1, 1,
     ]);
     expect(await read(other)).toEqual([null, null, null, [], [], []]);
+  });
+
+  it("lists a job's open safety and critical problems, oldest first, and no other (D-40)", async () => {
+    const [w, other] = [await world(), await world()];
+    const elsewhere = randomUUID();
+    await add("operational.jobs", {
+      company_id: w.companyId, job_id: elsewhere, client_id: w.clientId, site_id: w.siteId, title: "Other",
+      assigned_pm_id: w.managerId, scheduled_date: "2026-03-01", created_by: w.managerId,
+    });
+    const at = (minute: number) => new Date(AT.getTime() + minute * 60_000);
+    const later = await issue(w, { severity: "safety", created_at: at(2) });
+    const first = await issue(w, { severity: "critical", created_at: at(1) });
+    await issue(w, { severity: "operational" });
+    await issue(w, { severity: "informational" });
+    for (const status of STATUSES.filter((s) => s !== "open")) {
+      await issue(w, { severity: "critical", ...standing(w)[status] });
+    }
+    await issue(w, { severity: "safety", job_id: elsewhere });
+    const read = (of: World, jobId: string) =>
+      asApp(of, (uow) => issueRepository.listUnacknowledgedSerious(uow, jobId));
+    expect(await read(w, w.jobId)).toEqual([first, later]);
+    expect(await read(other, w.jobId)).toEqual([]);
   });
 
   it("takes a position from 1", async () => {

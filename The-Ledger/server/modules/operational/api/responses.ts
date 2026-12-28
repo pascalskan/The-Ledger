@@ -197,6 +197,7 @@ export const cancellationRequestForCeo = cancellationRequest.extend({
     shiftsInProgress: count,
     losses: z.array(z.strictObject({ submissionId: text, type: text })),
     pending: z.strictObject({ timesheet: count, report: count, expense: count }),
+    unacknowledgedIssues: z.array(text),
   }),
 });
 

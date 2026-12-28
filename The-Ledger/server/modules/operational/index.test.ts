@@ -28,6 +28,7 @@ describe("the ports the module requires", () => {
   const pendingSubmissions = {
     countForJob: async () => ({ timesheet: 0, report: 0, expense: 0 }),
     lossesForJob: async () => [],
+    unacknowledgedSeriousIssues: async () => [],
   };
   const shiftEnded = { onShiftEnded: async () => "id" };
 

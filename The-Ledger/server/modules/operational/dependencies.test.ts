@@ -11,7 +11,7 @@ describe("createSharedDependencies", () => {
       ports: { get: () => ({}), find: () => undefined },
       runInTransaction: async () => undefined,
     } as unknown as ModuleDeps,
-    { countForJob: async () => ({ timesheet: 0, report: 0, expense: 0 }), lossesForJob: async () => [] },
+    { countForJob: async () => ({ timesheet: 0, report: 0, expense: 0 }), lossesForJob: async () => [], unacknowledgedSeriousIssues: async () => [] },
   );
 
   it("holds exactly these members", () => {

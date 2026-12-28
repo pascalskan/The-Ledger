@@ -3,6 +3,7 @@ import { getJobContext } from "../operational";
 import { asPort } from "./api/errors";
 import { createPendingSubmissions } from "./application/pending-submissions";
 import { createShiftEnded } from "./application/shift-timesheet";
+import { issueRepository } from "./infrastructure/issue-repository";
 import { submissionRepository } from "./infrastructure/submission-repository";
 import { timesheetRepository } from "./infrastructure/timesheet-repository";
 
@@ -15,6 +16,10 @@ export function createShiftEndedProvider(): ShiftEnded {
 }
 
 export function createPendingSubmissionsProvider(): PendingSubmissions {
-  const port = createPendingSubmissions(submissionRepository);
-  return Object.freeze({ countForJob: asPort(port.countForJob), lossesForJob: asPort(port.lossesForJob) });
+  const port = createPendingSubmissions(submissionRepository, issueRepository);
+  return Object.freeze({
+    countForJob: asPort(port.countForJob),
+    lossesForJob: asPort(port.lossesForJob),
+    unacknowledgedSeriousIssues: asPort(port.unacknowledgedSeriousIssues),
+  });
 }

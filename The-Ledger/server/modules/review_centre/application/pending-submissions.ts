@@ -1,10 +1,14 @@
 import type { UnitOfWork } from "../../../platform";
 import type { PendingSubmissions } from "../../operational";
-import type { SubmissionRepository } from "../domain/repositories";
+import type { IssueRepository, SubmissionRepository } from "../domain/repositories";
 
-// What Operational asks before a job is cancelled (§4.8, §4.9): both answers from one list.
+// What Operational asks before a job is cancelled (§4.8, §4.9): counts and losses from one list, and
+// the problems nobody has acknowledged.
 
-export function createPendingSubmissions(submissions: SubmissionRepository<UnitOfWork>): PendingSubmissions {
+export function createPendingSubmissions(
+  submissions: SubmissionRepository<UnitOfWork>,
+  issues: Pick<IssueRepository<UnitOfWork>, "listUnacknowledgedSerious">,
+): PendingSubmissions {
   return {
     async countForJob(uow, jobId) {
       const counts = { timesheet: 0, report: 0, expense: 0 };
@@ -16,5 +20,6 @@ export function createPendingSubmissions(submissions: SubmissionRepository<UnitO
         .filter((row) => !row.pending)
         .map(({ submissionId, type }) => ({ submissionId, type }));
     },
+    unacknowledgedSeriousIssues: (uow, jobId) => issues.listUnacknowledgedSerious(uow, jobId),
   };
 }
