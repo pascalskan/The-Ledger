@@ -688,7 +688,7 @@ They still see the hours, the status, the flags and the content. One function in
 
 | Flag | On | Rule | Stored or computed |
 |---|---|---|---|
-| `starts_before_assignment` | timesheet | `started_at < assigned_at` | stored at creation |
+| `starts_before_assignment` | timesheet | `started_at < assigned_at`, compared and stored to the millisecond, like the other two and `removed_at` | stored at creation |
 | `ends_after_removal` | timesheet | removed, and `ended_at > removed_at` | stored |
 | `ends_after_completion` | timesheet | `ended_at > completed_at` as read at creation (reopening clears it) | stored |
 | `under_one_minute` | timesheet | times less than 60 s apart | computed |
