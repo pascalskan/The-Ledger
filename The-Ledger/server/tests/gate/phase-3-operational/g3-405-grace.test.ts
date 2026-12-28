@@ -7,6 +7,7 @@
  * order, another company's rows (194).
  */
 import { randomUUID } from 'node:crypto';
+import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { asRole, type Outcome } from '../../support/phase1/db-outcome.ts';
@@ -43,19 +44,28 @@ describe('G3-180 the grace a removal gives', () => {
   });
 
   /**
-   * The zone is set on the test database itself, as its owner, and reset whatever happens: the app is a harness of its
-   * own, so that each of its connections is opened after the change.
+   * The zone is set session by session, the database left alone: while the row runs, each new pg connection of this
+   * process sends it before it is handed over. The app is a harness of its own, so all of its connections are new.
    */
   it('G3-180: graceDays 30 is exactly 720 hours where the session\'s clocks change inside the period', async () => {
     const h = rows.harness();
-    const first = async <T>(sql: string) => (await h.ownerQuery(sql)).rows[0] as T;
     // A POSIX zone that springs forward three days from the database's today (the days of a year counted from 0).
-    const { name, zone } = await first<{ name: string; zone: string }>(
-      `SELECT quote_ident(current_database()) AS name,
-              format('GST0GDT,%s,%s', extract(doy FROM current_date + 3)::int - 1, extract(doy FROM current_date + 180)::int - 1) AS zone`,
-    );
+    const { zone } = (await h.ownerQuery<{ zone: string }>(
+      `SELECT format('GST0GDT,%s,%s', extract(doy FROM current_date + 3)::int - 1, extract(doy FROM current_date + 180)::int - 1) AS zone`,
+    )).rows[0]!;
+    type Done = (...args: unknown[]) => void;
+    type Session = { query(sql: string): Promise<unknown> };
+    const prototype = (pg as unknown as { Client: { prototype: { connect: (this: Session, done?: Done) => unknown } } }).Client.prototype;
+    const connect = prototype.connect;
     let other: Harness | undefined;
-    await h.ownerQuery(`ALTER DATABASE ${name} SET TimeZone = '${zone}'`);
+    prototype.connect = function zoned(this: Session, done?: Done) {
+      const set = () => this.query(`SET TimeZone TO '${zone}'`);
+      if (done === undefined) return (connect.call(this) as Promise<unknown>).then(async (made) => (await set(), made));
+      return connect.call(this, (error: unknown, ...rest: unknown[]) => {
+        if (error) done(error, ...rest);
+        else set().then(() => done(error, ...rest), done);
+      });
+    };
     try {
       other = await createHarness();
       // The control: the app's sessions took the zone, and calendar days there are an hour short.
@@ -73,7 +83,7 @@ describe('G3-180 the grace a removal gives', () => {
       try {
         await other?.close();
       } finally {
-        await h.ownerQuery(`ALTER DATABASE ${name} RESET TimeZone`);
+        prototype.connect = connect;
       }
     }
   }, 60_000);
