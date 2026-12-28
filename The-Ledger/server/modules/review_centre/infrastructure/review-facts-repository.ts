@@ -4,6 +4,7 @@ import type { UnitOfWork } from "../../../platform";
 import type { SubmissionStatus } from "../domain/codes";
 import type { ReviewFactsRepository, TimesheetFacts } from "../domain/repositories";
 import { expenseSubmissions, submissions, timesheetSubmissions } from "./schema";
+import { intersects } from "./worker-time-repository";
 
 // The facts the flags and a timesheet's detail are made of (§4.5). No price is read here.
 
@@ -93,7 +94,7 @@ export const reviewFactsRepository: ReviewFactsRepository<UnitOfWork> = {
         and(
           eq(hours.companyId, companyId),
           eq(hours.workerId, own.workerId),
-          sql`${hours.endedAt} > ${own.startedAt.toISOString()} AND ${hours.startedAt} < ${own.endedAt.toISOString()}`,
+          intersects(hours.startedAt, hours.endedAt, own.startedAt, own.endedAt),
           ne(header.shiftId, own.shiftId),
         ),
       );
@@ -104,6 +105,7 @@ export const reviewFactsRepository: ReviewFactsRepository<UnitOfWork> = {
         status: submissions.status,
         startedAt: timesheetSubmissions.startedAt,
         endedAt: timesheetSubmissions.endedAt,
+        intersects: intersects(timesheetSubmissions.startedAt, timesheetSubmissions.endedAt, own.startedAt, own.endedAt),
       })
       .from(submissions)
       .innerJoin(timesheetSubmissions, headerOfFacts)
@@ -116,9 +118,9 @@ export const reviewFactsRepository: ReviewFactsRepository<UnitOfWork> = {
       )
       .orderBy(submissions.shiftId, desc(submissions.submittedAt), desc(submissions.submissionId));
     return latest
-      .filter((row) => row.startedAt < own.endedAt && own.startedAt < row.endedAt)
+      .filter((row) => row.intersects)
       .sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime() || (a.submissionId < b.submissionId ? -1 : 1))
-      .map((row) => ({ ...row, status: row.status as SubmissionStatus }));
+      .map(({ intersects: _, ...row }) => ({ ...row, status: row.status as SubmissionStatus }));
   },
 
   async listRelatedExpenses(uow, submissionId) {

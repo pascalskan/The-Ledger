@@ -443,6 +443,8 @@ describe("what a detail is made of", () => {
     expect(Object.keys(flags.overlap!.rows![0]!).sort()).toEqual(["endedAt", "jobId", "managerId", "startedAt", "status"]);
     expect(flags.overlap!.rows![0]).toMatchObject({ jobId: theirJob, managerId: otherPm.userId });
     expect([ids(opened.chain), opened.chainHasHidden]).toEqual([[first, second], false]);
+    expect(opened.firstHours).toEqual({ submissionId: first, workedSeconds: 3600, breakMinutes: 0 });
+    expect((await get(w.pm, `/timesheets/${first}`)).data.firstHours).toBeNull();
 
     const elsewhere = await expense(w, { header: { job_id: theirJob } });
     expect((await post(w.ceo, `/expenses/${elsewhere}/reject`, { reason: REASON })).status).toBe(200);

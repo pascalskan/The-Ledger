@@ -109,12 +109,23 @@ describe("a shift end", () => {
       ...["issue_acknowledged", "issue_in_progress", "issue_resolved", "issue_closed", "issue_ceo_closed"].map(
         (type) => ({ type, jobRequired: true }),
       ),
+      ...[
+        "timesheet_approved",
+        "report_approved",
+        "expense_approved",
+        "submission_approved",
+        "timesheet_billable_hours_adjusted",
+        "timesheet_overlap_confirmed",
+        "expense_receipt_override",
+        "expense_billable_approved",
+      ].map((type) => ({ type, jobRequired: true })),
     ]);
     expect(Object.values(EVENT_CATALOGUE)).toEqual(
       [
         "TimesheetSubmitted", "TimesheetRejected", "ReportRejected", "ExpenseRejected", "TimesheetWithdrawn",
         "ReportWithdrawn", "ExpenseWithdrawn", "ReportSubmitted", "ExpenseSubmitted", "IssueSubmitted",
         "IssueAcknowledged", "IssueInProgress", "IssueResolved", "IssueClosed",
+        "TimesheetApproved", "ReportApproved", "ExpenseApproved",
       ].map((type) => ({
         type,
         jobRequired: true,

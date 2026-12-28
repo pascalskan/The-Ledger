@@ -18,6 +18,15 @@ export class RejectionReason {
   }
 }
 
+/** Why an approval bills less than was worked, or takes a cost without its receipt (§4.7). */
+export class ApprovalReason {
+  readonly value: string;
+  constructor(raw: unknown) {
+    this.value = cleanLines("reason", raw, 1, 1000);
+    Object.freeze(this);
+  }
+}
+
 /** The note a reviewer may add on resolving an issue (§3.8), shown to the worker. */
 export class ResolutionNote {
   readonly value: string;

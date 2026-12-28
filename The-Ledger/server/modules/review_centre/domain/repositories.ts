@@ -44,6 +44,23 @@ export interface NewTimesheet extends StoredFlags {
   readonly requiresCeo: boolean;
 }
 
+/** An approved timesheet of the same worker whose time meets another's (§4.7). */
+export interface ApprovedOverlap {
+  readonly submissionId: string;
+  readonly jobId: string;
+  readonly startedAt: Date;
+  readonly endedAt: Date;
+}
+
+export interface WorkerTimeRepository<Unit> {
+  /** Held to the end of the unit. After the job's lock and before any submission's. */
+  lockWorkerTime(unit: Unit, workerId: string): Promise<void>;
+  /** Of that timesheet's worker, by start. Throws for a submission that is no timesheet. */
+  findApprovedOverlaps(unit: Unit, submissionId: string): Promise<readonly ApprovedOverlap[]>;
+  /** Those of the timesheets whose hours the actor typed or closed. Throws for an unknown one. */
+  findEnteredByActor(unit: Unit, actorId: string, submissionIds: readonly string[]): Promise<readonly string[]>;
+}
+
 export interface TimesheetRepository<Unit> {
   /**
    * Writes the header, the facts and the price: there is no way to write one without the others. All
@@ -204,6 +221,8 @@ export interface ReportRepository<Unit> {
 export interface ExpenseRepository<Unit> {
   insertExpense(unit: Unit, expense: NewExpense): Promise<Inserted>;
   findExpense(unit: Unit, submissionId: string): Promise<StoredExpense | null>;
+  /** Why a cost was approved without its receipt. Written while the row still waits. */
+  setReceiptOverride(unit: Unit, submissionId: string, reason: string): Promise<void>;
 }
 
 export interface IssueRepository<Unit> {
@@ -475,6 +494,18 @@ export interface ReviewedFile {
   readonly storageKey: string | null;
 }
 
+/** What a handler of the effects port may rely on (§4.7). */
+export interface ApprovedHere {
+  readonly submissionId: string;
+  readonly type: SubmissionType;
+  readonly jobId: string;
+  /** The author: `work_of` where set, else the sender. */
+  readonly workerId: string;
+  readonly approvedBy: string;
+  readonly approvedAt: Date;
+  readonly arrivedLate: boolean;
+}
+
 export interface ReviewRepository<Unit> {
   findFile(unit: Unit, fileId: string): Promise<ReviewedFile | null>;
   findHeader(unit: Unit, submissionId: string): Promise<SubmissionHeader | null>;
@@ -490,6 +521,10 @@ export interface ReviewRepository<Unit> {
   markOpened(unit: Unit, submissionId: string, openedBy: string): Promise<void>;
   markRejected(unit: Unit, submissionId: string, decidedBy: string, reason: string): Promise<void>;
   markWithdrawn(unit: Unit, submissionId: string): Promise<void>;
+  /** Approved by this actor at `at`, or now for null. Answers the time of the decision. */
+  markApproved(unit: Unit, submissionId: string, decidedBy: string, at: Date | null): Promise<Date>;
+  /** The row only if this actor approved it in this unit of work, else null. */
+  findApprovedHere(unit: Unit, submissionId: string, actorId: string): Promise<ApprovedHere | null>;
   /** Of those given, the ones with a waiting submission they sent or whose work it is. No lock. */
   listSubmittersInReview(unit: Unit, userIds: readonly string[]): Promise<readonly string[]>;
 }
@@ -555,6 +590,8 @@ export interface TimesheetPrice {
 
 export interface PricingRepository<Unit> {
   findPrice(unit: Unit, submissionId: string): Promise<TimesheetPrice | null>;
+  /** Bills less than was worked, at approval. The database computes the value from the frozen rate. */
+  adjustBillable(unit: Unit, submissionId: string, billableSeconds: number, reason: string): Promise<void>;
 }
 
 /** What the queue's warnings are made of (§4.15): the last 7 days of the company's rows. No lock. */

@@ -8,40 +8,27 @@ import type {
   ChainEntry,
   ListedJobs,
   PricingRepository,
-  StoredExpense,
   StoredFile,
   SubmissionHeader,
-  TimesheetFacts,
-  TimesheetPrice,
 } from "../domain/repositories";
-import {
-  flagsForViewer,
-  submissionFlags,
-  usageFlags,
-  type Flag,
-  type OverlapRow,
-  type RelatedExpenseFlag,
-  type RelatedExpenseRow,
-} from "../domain/review-flags";
+import { flagsForViewer } from "../domain/review-flags";
 import type { ReviewDependencies } from "./context";
 import { listAccountNotices } from "./limit-notices";
 import { personRefs, type PersonRef } from "./people";
 import { rowsToDecide, reviewerOf, type ManagedHeader, type ReviewActor } from "./review-context";
-import { reviewToken } from "./review-token";
+import { flagsAndToken, gatherExpense, gatherReport, gatherTimesheet, jobsOf } from "./submission-facts";
 
 // What a CEO or a PM reads of submissions (§5.5, §6.3): one unit, no lock, no write. The price of a
 // timesheet is read here and only for a viewer who may see it (§4.4).
 
 /** The jobs a PM's queue is drawn from: those still running. */
 const OPEN_JOBS = ["scheduled", "active", "pending_closure"] as const;
-/** The most jobs Operational is asked about at once. */
-const JOBS_AT_ONCE = 200;
 
 // The codes a route checks a request and an answer against: `api/` does not read `domain/`.
 export { SUBMISSION_FLAGS, SUBMISSION_STATUSES, SUBMISSION_TYPES, type SubmissionType } from "../domain/codes";
 
 export interface ReviewReadDependencies extends ReviewDependencies {
-  readonly pricing: PricingRepository<UnitOfWork>;
+  readonly pricing: Pick<PricingRepository<UnitOfWork>, "findPrice">;
   readonly storage: Pick<FileStorage, "signDownload">;
   /** Whether the approval port is provided. */
   readonly approvalAvailable: boolean;
@@ -155,23 +142,13 @@ const fileView = (file: StoredFile): FileView => ({
 });
 
 export function createReviewReads(deps: ReviewReadDependencies) {
-  /** The jobs named, by id. */
-  async function jobsOf(uow: UnitOfWork, jobIds: readonly string[]) {
-    const ids = [...new Set(jobIds)];
-    const contexts = [];
-    for (let from = 0; from < ids.length; from += JOBS_AT_ONCE) {
-      contexts.push(...(await deps.jobs.getJobContexts(uow, ids.slice(from, from + JOBS_AT_ONCE))));
-    }
-    return new Map<string, (typeof contexts)[number]>(contexts.map((job) => [job.jobId, job]));
-  }
-
   /** The jobs of a PM's pending set (§5.5): those running, and those with a late cost waiting. */
   async function pendingJobs(uow: UnitOfWork, actor: ReviewActor): Promise<ListedJobs> {
     if (actor.role === "ceo") return { kind: "company" };
     const running = await deps.jobs.listManagedJobIds(uow, actor.userId, OPEN_JOBS);
     const known = new Set(running);
     const late = (await deps.reviews.listLateJobIds(uow)).filter((id) => !known.has(id));
-    const lateOnly = [...(await jobsOf(uow, late)).values()]
+    const lateOnly = [...(await jobsOf(deps.jobs, uow, late)).values()]
       .filter((job) => job.assignedPmId === actor.userId)
       .map((job) => job.jobId);
     return { kind: "jobs", all: running, lateOnly };
@@ -183,6 +160,7 @@ export function createReviewReads(deps: ReviewReadDependencies) {
     headers: readonly SubmissionHeader[],
   ): Promise<Listed[]> {
     const jobs = await jobsOf(
+      deps.jobs,
       uow,
       headers.map((header) => header.jobId),
     );
@@ -219,21 +197,9 @@ export function createReviewReads(deps: ReviewReadDependencies) {
   }
 
   async function timesheetParts(uow: UnitOfWork, actor: ReviewActor, header: SubmissionHeader) {
-    const facts = (await deps.reviewFacts.findTimesheet(uow, header.submissionId))!;
-    const first = (await deps.reviewFacts.findFirstHours(uow, header.shiftId!))!;
-    const others = await deps.reviewFacts.listIntersecting(uow, header.submissionId);
-    const jobs = await jobsOf(
-      uow,
-      others.map((other) => other.jobId),
-    );
-    const overlaps: OverlapRow[] = others.map((other) => ({
-      jobId: other.jobId,
-      startedAt: other.startedAt,
-      endedAt: other.endedAt,
-      status: other.status,
-      managerId: jobs.get(other.jobId)!.assignedPmId,
-      submissionId: other.submissionId,
-    }));
+    const gathered = await gatherTimesheet(deps, uow, header);
+    const { facts } = gathered;
+    const { first } = gathered.flagFacts.timesheet;
     const pricing = seesTimesheetPrice(actor, header)
       ? await deps.pricing.findPrice(uow, header.submissionId)
       : null;
@@ -245,6 +211,11 @@ export function createReviewReads(deps: ReviewReadDependencies) {
         endedAt: facts.endedAt,
         breakMinutes: facts.breakMinutes,
         workedSeconds: facts.workedSeconds,
+        // What the hours were before, where this row is not the shift's first.
+        firstHours:
+          first.submissionId === header.submissionId
+            ? null
+            : { submissionId: first.submissionId, workedSeconds: first.workedSeconds, breakMinutes: first.breakMinutes },
         notes: facts.notes,
         pmClosed: facts.pmClosed,
         pmClosedBy: facts.pmClosedBy === null ? null : person(facts.pmClosedBy),
@@ -256,23 +227,12 @@ export function createReviewReads(deps: ReviewReadDependencies) {
         heldShiftId: facts.heldShiftId,
       }),
     };
-    return { flagFacts: { timesheet: { ...facts, first, overlaps } }, usage: [], content, files: [] as readonly StoredFile[] };
+    return { ...gathered, content };
   }
 
   async function reportParts(uow: UnitOfWork, header: SubmissionHeader) {
-    const report = (await deps.reports.findReport(uow, header.submissionId))!;
-    const files = await deps.files.listForSubmission(uow, header.submissionId);
-    const shift = (await deps.jobs.getShiftRecord(uow, header.shiftId!))!;
-    const workerId = header.workOf ?? header.submitterId;
-    const stockItemIds = report.stockLines.map((line) => line.stockItemId);
-    const described = await deps.usageCatalogue.describeUsage(uow, {
-      jobId: header.jobId,
-      workerId,
-      from: shift.startedAt,
-      to: shift.endedAt ?? shift.startedAt,
-      stockItemIds,
-      assetIds: report.equipmentLines.map((line) => line.assetId),
-    });
+    const gathered = await gatherReport(deps, uow, header);
+    const { report, shift, workerId, stockItemIds, described, files } = gathered;
     const locations = await deps.usageCatalogue.suggestStockLocations(uow, { jobId: header.jobId, workerId, stockItemIds });
     const stock = new Map(described.stock.map((item) => [item.id, item]));
     const assets = new Map(described.assets.map((asset) => [asset.id, asset]));
@@ -316,47 +276,17 @@ export function createReviewReads(deps: ReviewReadDependencies) {
       photos: photos.filter((photo) => photo.purpose === "report_photo"),
     };
     const content: Content = { people: [], fields: () => fields };
-    return {
-      flagFacts: { filesMissing: files.some((file) => file.uploadedAt === null) },
-      usage: usageFlags(
-        report.stockLines.map((line, i) => ({ lineNo: i + 1, id: line.stockItemId })),
-        report.equipmentLines.map((line, i) => ({ lineNo: i + 1, id: line.assetId })),
-        described.stock,
-        described.assets,
-      ),
-      content,
-      files,
-    };
+    return { ...gathered, content };
   }
 
   async function expenseParts(uow: UnitOfWork, header: SubmissionHeader) {
-    const expense = (await deps.expenses.findExpense(uow, header.submissionId))!;
-    const files = await deps.files.listForSubmission(uow, header.submissionId);
-    const related = await deps.reviewFacts.listRelatedExpenses(uow, header.submissionId);
-    const rows = (test: (other: (typeof related)[number]) => boolean): RelatedExpenseRow[] =>
-      related.filter(test).map(({ submissionId, status, requiresCeo }) => ({ submissionId, status, requiresCeo }));
-    const receipt = files.find((file) => file.purpose === "receipt") ?? null;
-    const byFlag: Record<RelatedExpenseFlag, RelatedExpenseRow[]> = {
-      same_day_expenses: rows((other) => other.sameDay),
-      same_cost_other_sender: rows((other) => other.sameCost),
-      uncorrected_ceo_expense: rows((other) => other.uncorrectedCeo),
+    const gathered = await gatherExpense(deps, uow, header);
+    const { expense, receipt } = gathered;
+    const content: Content = {
+      people: [],
+      fields: () => ({ ...expense, receipt: receipt === null ? null : fileView(receipt) }),
     };
-    return {
-      flagFacts: {
-        expense: {
-          amount: expense.amount,
-          receiptArrived: files.some((file) => file.purpose === "receipt" && file.uploadedAt !== null),
-          assignmentRemovedAt: expense.assignmentRemovedAt,
-          related: byFlag,
-        },
-      },
-      usage: [],
-      content: {
-        people: [],
-        fields: () => ({ ...expense, receipt: receipt === null ? null : fileView(receipt) }),
-      } satisfies Content,
-      files,
-    };
+    return { ...gathered, content };
   }
 
   const summaryOf = (row: Listed, person: (userId: string) => PersonRef): Summary => {
@@ -404,21 +334,9 @@ export function createReviewReads(deps: ReviewReadDependencies) {
         : header.type === "report"
           ? await reportParts(uow, header)
           : await expenseParts(uow, header);
-    const flags: Flag[] = [
-      ...submissionFlags({
-        type: header.type,
-        submissionId: header.submissionId,
-        viewerId: actor.userId,
-        offlineQueued: header.offlineQueued,
-        arrivedLate: header.arrivedLate,
-        workOf: header.workOf,
-        isCorrection: header.rejectedSubmissionRef !== null,
-        ...parts.flagFacts,
-      }),
-      ...parts.usage,
-    ];
+    const { flags, token } = flagsAndToken(header, actor.userId, parts);
     const chain = await deps.reviews.listChain(uow, header.submissionId);
-    const chainJobs = await jobsOf(uow, [
+    const chainJobs = await jobsOf(deps.jobs, uow, [
       ...chain.map((entry) => entry.jobId),
       ...flags.flatMap((flag) => (flag.code === "overlap" ? flag.rows.map((overlap) => overlap.jobId) : [])),
     ]);
@@ -434,12 +352,7 @@ export function createReviewReads(deps: ReviewReadDependencies) {
       canApprove: row!.canDecide && deps.approvalAvailable,
       // Entering a departed worker's rejected item again is not built.
       canReenter: false,
-      reviewToken: reviewToken({
-        submissionId: header.submissionId,
-        viewerId: actor.userId,
-        arrivedFileIds: parts.files.filter((file) => file.uploadedAt !== null).map((file) => file.fileId),
-        flags,
-      }),
+      reviewToken: token,
       openedBy: header.openedBy === null ? null : person(header.openedBy),
       capturedAt: header.capturedAt,
       offlineQueued: header.offlineQueued,
@@ -468,10 +381,11 @@ export function createReviewReads(deps: ReviewReadDependencies) {
   async function limitNotices(uow: UnitOfWork, actor: ReviewActor): Promise<LimitNoticeView[]> {
     const notices = await listAccountNotices(deps.warnings, uow, async (jobIds) => {
       if (actor.role === "ceo") return null;
-      const named = [...(await jobsOf(uow, jobIds)).values()];
+      const named = [...(await jobsOf(deps.jobs, uow, jobIds)).values()];
       return new Set(named.filter((job) => job.assignedPmId === actor.userId).map((job) => job.jobId));
     });
     const jobs = await jobsOf(
+      deps.jobs,
       uow,
       notices.flatMap((notice) => notice.jobIds),
     );

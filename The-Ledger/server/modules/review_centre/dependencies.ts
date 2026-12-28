@@ -15,6 +15,7 @@ import {
 import { asPort } from "./api/errors";
 import { approvalEffectsPort } from "./application/approval-effects";
 import type { ReviewDependencies } from "./application/context";
+import { createApproval } from "./application/approval";
 import type { FileDependencies } from "./application/files";
 import { createReviewCommands } from "./application/review-commands";
 import { createReviewReads } from "./application/review-reads";
@@ -35,6 +36,7 @@ import { submissionRepository } from "./infrastructure/submission-repository";
 import { timesheetRepository } from "./infrastructure/timesheet-repository";
 import { uploadRepository } from "./infrastructure/upload-repository";
 import { warningRepository } from "./infrastructure/warning-repository";
+import { workerTimeRepository } from "./infrastructure/worker-time-repository";
 
 // The providers of the two ports of Operational that this module implements. Neither uses a port, so
 // neither takes the platform's dependencies: both are also made in the worker.
@@ -84,6 +86,7 @@ export function createReviewDependencies(
     warnings: warningRepository,
     notices: limitNoticeRepository,
     mine: mineRepository,
+    workerTime: workerTimeRepository,
   } satisfies ReviewDependencies);
 }
 
@@ -97,12 +100,17 @@ export function createFileDependencies(deps: ModuleDeps, shared: ReviewDependenc
  * here and to nothing else of the routes (§4.4).
  */
 export function createReviewUseCases(deps: ModuleDeps, shared: ReviewDependencies) {
-  const reading = {
+  const effects = deps.ports.find(approvalEffectsPort) ?? null;
+  const reads = createReviewReads({
     ...shared,
     pricing: pricingRepository,
     storage: deps.fileStorage,
-    approvalAvailable: deps.ports.find(approvalEffectsPort) !== undefined,
-  };
-  const reads = createReviewReads(reading);
-  return Object.freeze({ reads, commands: createReviewCommands({ ...shared, reads }) });
+    approvalAvailable: effects !== null,
+  });
+  return Object.freeze({
+    reads,
+    // Open and reject are given no price.
+    commands: createReviewCommands({ ...shared, reads }),
+    approval: createApproval({ ...shared, reads, pricing: pricingRepository, effects }),
+  });
 }
