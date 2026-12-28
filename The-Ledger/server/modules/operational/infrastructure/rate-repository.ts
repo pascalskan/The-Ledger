@@ -274,6 +274,23 @@ export const rateRepository: RateRepository<UnitOfWork> = {
     return rows.length === 1;
   },
 
+  async listPendingRateRequestIds(uow, scope, jobId) {
+    const rows = await uow.tx
+      .select({ requestId: rateRequests.requestId })
+      .from(rateRequests)
+      .where(
+        tenantWhere(
+          rateRequests,
+          uow.context,
+          requestsIn(uow, scope, rateRequests.requestedBy),
+          eq(rateRequests.jobId, jobId),
+          eq(rateRequests.status, "pending"),
+        ),
+      )
+      .orderBy(asc(rateRequests.requestId));
+    return rows.map((row) => row.requestId as RequestId);
+  },
+
   async listRateRequestTimes(uow, scope, requestedBy, since) {
     const rows = await uow.tx
       .select({ requestedAt: rateRequests.requestedAt })

@@ -3,8 +3,8 @@ import { createAssignmentRateUseCases } from "./application/assignment-rate-serv
 import { createAssignmentViews } from "./application/assignment-view";
 import { createHeldHoursUseCases } from "./application/held-hours-service";
 import { createHeldDetail } from "./application/held-hours-view";
-import { createJobClosure } from "./application/job-closure";
 import * as jobService from "./application/job-service";
+import { createJobClosureProvider } from "./dependencies";
 import type { ShiftEnded, ShiftEndedInput } from "./application/ports";
 import { createArchivedWork } from "./application/reactivation-view";
 import { createShiftEnd } from "./application/shift-end";
@@ -658,7 +658,7 @@ describe("races", () => {
     const c = await w.company();
     const jobId = await scene(c, "active", "pending_closure");
     const shiftId = uuid();
-    const closure = createJobClosure(jobRepository, shiftRepository);
+    const closure = createJobClosureProvider();
     const record = () => completed(c.worker, jobId, shiftId, ago(48), ago(47));
     const closing = () => h.deps().run(h.as(c.ceo), (uow) => closure.close(uow, jobId, null, []));
     const outcome = await atTheJob(c, jobId, recordFirst ? record : closing, recordFirst ? closing : record);
@@ -670,7 +670,7 @@ describe("races", () => {
   it.each([true, false])("a start against closure (start first: %s)", async (startFirst) => {
     const c = await w.company();
     const jobId = await scene(c, "active", "pending_closure");
-    const closure = createJobClosure(jobRepository, shiftRepository);
+    const closure = createJobClosureProvider();
     const a = () => start(c.worker, jobId, uuid(), ago(48));
     const b = () => h.deps().run(h.as(c.ceo), (uow) => closure.close(uow, jobId, null, []));
     const outcome = await atTheJob(c, jobId, startFirst ? a : b, startFirst ? b : a);

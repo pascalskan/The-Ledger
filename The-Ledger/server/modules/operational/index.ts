@@ -45,7 +45,8 @@ export type { LateAcceptance, ShiftEnded, ShiftEndedInput };
 export type { ShiftRecordAnswer } from "./application/shift-record";
 export type { OpenShift } from "./domain/shift-records";
 export type { LastRemoval } from "./domain/assignment";
-export type { JobStatus, Loss, PendingCounts } from "./domain/job";
+export { UNFINISHED_KINDS } from "./domain/job";
+export type { JobStatus, Loss, PendingCounts, UnfinishedItem, UnfinishedKind } from "./domain/job";
 export type { JobContextRecord } from "./domain/job-records";
 export type { SiteContextRecord } from "./domain/records";
 export type { SiteStatus } from "./domain/site";
@@ -95,6 +96,7 @@ function jobClosureProvider(): JobClosure {
   const port = createJobClosureProvider();
   return Object.freeze({
     lockForClosure: asPort(port.lockForClosure),
+    unfinishedForJob: asPort(port.unfinishedForJob),
     close: asPort(port.close),
     recordBlocked: asPort(port.recordBlocked),
   });
