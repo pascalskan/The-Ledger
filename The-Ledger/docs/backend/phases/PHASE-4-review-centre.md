@@ -1,12 +1,13 @@
 # PHASE 4 — REVIEW CENTRE MODULE
 
-Version: v0.14.0 — the owner's Phase 4 answers, D-32 to D-42
+Version: v0.14.1 — a lift leaves the warnings alone; the serious-problem job before intake
 Status: **Approved by the owner on December 28, 2026** (v0.13.2, with answers: D-32 to D-42). This version writes the answers in. Its changes are reviewed as usual and need the owner again only if they raise a new question (§12).
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4-amend-d32` (from `backend` at 4fb181c; parts 4.0 and 4.1 are built)
 
 | Version | What changed |
 |---|---|
+| v0.14.1 | A lift does not restart the warnings; M2d (Phase 3's A7) before M2b; Phase 3's jobs named A1 to A8; grace jobs route cited |
 | v0.14.0 | D-32 to D-42: rule 5 gone; late costs; grace period; re-entry and `work_of`; corrections on top; closing confirms everything unfinished; serious problems block; limit lift; jobs M1d, M2a2, M3b2, M3e; G4-126 to 133 |
 | v0.13.2 | Stricter database rules: a price is lowered only inside its approval, an unopened row is approved only for late hours, a correction names a rejected row of the same work, no timesheet header without its price; unanswered rules refuse to answer; a failed shift end is 500 (G4-13) |
 | v0.13.1 | Exact nulls, casts and the withdraw refusal for M1b; where the ports come from and the seal of a binding's view; late overlaps name the latest row of a shift; G4-122 starts in 4.2; cost requests at closure; the owner's table reworded |
@@ -746,7 +747,7 @@ They still see the hours, the status, the flags and the content. One function in
 
 **Assignment.** An original expense or issue needs one thing: the sender has been assigned to the job at some time (`wasEverAssigned`; else `404`). It is then accepted, whatever the device says about time, unless the grace period is over. Every new expense or issue row, **corrections included**, sets `assignment_removed_at` afresh from `getLastRemoval` of the author: if they are not assigned now, `removedAt` is stored, and the reviewer sees the warning flag `assignment_ended` with that time beside `captured_at` ("not given" if absent). No test uses `captured_at`: a phone with a wrong clock must not lose a real cost (C4-09). A report needs no assignment test: the ended shift of the sender is the proof. A correction needs no assignment test, except onto another job.
 
-**Grace period (D-34).** Set at the removal, in Operational: 0 to 30 days of 24 hours, 3 by default, never changed. A **first-time** expense or issue is `422 GRACE_PERIOD_ENDED` when the database clock is past the `itemsUntil` of `getLastRemoval`; `null` (assigned now, or never removed) sets no limit, and the latest removal counts. The server's arrival time counts, never the phone's. It comes after the replay answer and before the job's state, so it holds for a late cost too. Not refused: a correction of a rejected expense that stays on its job, a re-entry, a report, hours, a file of an item already stored. A correction moved to another job is first-time for that job. Closing, cancelling and completing a job set no removal, so they start no grace period.
+**Grace period (D-34).** Set at the removal, in Operational: 0 to 30 days of 24 hours, 3 by default, never changed. A **first-time** expense or issue is `422 GRACE_PERIOD_ENDED` when the database clock is past the `itemsUntil` of `getLastRemoval`; `null` (assigned now, or never removed) sets no limit, and the latest removal counts. The server's arrival time counts, never the phone's. It comes after the replay answer and before the job's state, so it holds for a late cost too. Not refused: a correction of a rejected expense that stays on its job, a re-entry, a report, hours, a file of an item already stored. A correction moved to another job is first-time for that job. Closing, cancelling and completing a job set no removal, so they start no grace period. The worker's list of jobs still inside a grace period is Operational's `GET /workers/me/grace-jobs` (`jobId, title, itemsUntil`; Phase 3 v1.1.1 §6.2, Q3-25); **Track F** offers those jobs in the forms for a new cost or problem. Phase 3's job A4 builds the period and the route, before M2b (§11.3).
 
 **Stated limits.** On an open job the way out after a refusal is to assign the worker again; on a finished job there is none. A worker who withdraws an expense after the grace period cannot send it again (**Track F** warns). A worker still assigned when a job closes may send late costs without a time limit; each waits for a decision.
 
@@ -1183,7 +1184,7 @@ The timesheet warnings exist because 50 shift records, Phase 3's daily limit, ne
 
 **What a CEO can do at once.** Archive the account (Phase 2, UC2-13): its next command is refused by `lockAndConfirm`, and its sessions end. Or end its sessions (UC2-05). Its stored items stay in the queue and are decided one at a time, so the limits also bound that work.
 
-**Lifting (D-41).** The CEO may lift the limits of one account, their own included, with password and code. Operational stores the lift and owns the route. This module reads `getLimitLiftedAt(uow, userId)`, and **every count** here (items, files, bytes and warnings) takes only rows stored after the latest lift; the limits themselves go on. Warnings read it only for the accounts that would be warned, and count those again. A notice is one for each account, job, day and code (§3.9a), so a second refusal of the same kind on the day of a lift writes no new notice or audit entry. **Track F:** after a lift the app may send at once, without waiting for `Retry-After`.
+**Lifting (D-41).** The CEO may lift the limits of one account, their own included, with password and code. Operational stores the lift and owns the route. This module reads `getLimitLiftedAt(uow, userId)`, and the **refusing** counts (items, files, bytes) take only rows stored after the latest lift; the limits themselves go on. **The warnings do not read it:** they are information, not limits, and count everything in their window. A notice is one for each account, job, day and code (§3.9a), so a second refusal of the same kind on the day of a lift writes no new notice or audit entry. **Track F:** after a lift the app may send at once, without waiting for `Retry-After`.
 
 **Known limits.** A thief who uses up a limit makes the real worker wait, up to a week, a reactivation included, unless the CEO lifts the limits; a manager can type in a blocked worker's hours. Until someone acts, the most one account can put in front of reviewers, timesheets included, is:
 
@@ -1621,7 +1622,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-33 | Every command as system, subscriber, script and causation context; `lockAndConfirm` after deactivation and after a role change (Inv 8) | `403`; S |
 | G4-34 | Issue: each (status, command) pair, both roles; P2 on J1; a closed job; resolved 6 and 8 days ago; upload to the 8-day one | §4.2; `404`; `422 JOB_NOT_OPEN`; `resolved`, then `closed` with nothing written; `422 UPLOAD_CLOSED` |
 | G4-124 | Download an arrived receipt and photo by the signed URL | `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, the signed type, `Cache-Control: no-store` |
-| G4-133 | **D-41.** At each limit of §4.15: the CEO lifts (a lift made through Operational's route); send again; up to the limit again; a second refusal of one kind on the day of the lift; read the warnings | Accepted; counted from the lift; `429`, no second notice or audit entry; warnings count from the lift |
+| G4-133 | **D-41.** At each limit of §4.15: the CEO lifts (a lift made through Operational's route); send again; up to the limit again; a second refusal of one kind on the day of the lift; read the warnings | Accepted; counted from the lift; `429`, no second notice or audit entry; the warnings still count what came before the lift |
 | G4-76 | A report for a shift that a PM closed, and for one a PM entered by hand | `201` both |
 | G4-126 | **§3.11b.** As app, at commit: a report header and an expense header with no row of their own; `arrived_late` on a report; `work_of` equal to the sender, on a timesheet, with no reference; a correction of another author's row; `opened_by` and `decided_by` equal to `work_of`; the same as the sender with `work_of` null. Then open, approve, reject and withdraw good rows | Each refused, by name or trigger; the good ones succeed |
 | G4-127 | **D-34.** W1 removed with `graceDays` 0, 3, 30 (removal times seeded as owner): a first-time expense and issue before and after `itemsUntil`; a replay after it; a correction on the same job and one moved to another; a report and a timesheet correction; assigned again; removed twice; `captured_at` inside the period, arriving after | `201` with `assignment_ended` inside; `422 GRACE_PERIOD_ENDED` after, nothing stored; `200`; `201`; `422`; accepted; no limit; the latest counts; `422` |
@@ -1780,7 +1781,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | Trust the client's `previous`; let a correction on top change the item | G4-130 |
 | Answer only the unnamed items; skip a kind | G4-66 |
 | Skip the serious-problem check on one path | G4-132 |
-| Count rows from before a lift | G4-133 |
+| Count rows from before a lift in a limit; leave them out of a warning | G4-133 |
 
 ### 9.8 Coverage
 
@@ -1896,26 +1897,28 @@ Files named here were read on the merged `backend` (4fb181c). Each job searches 
 
 **The wiring rule.** Start-up refuses a required port with no provider and a provided port with no requirer. So each port is switched on in **one commit** that changes both modules, and a port's shape changes in one commit across both.
 
-**Phase 3 jobs this plan waits for** (its own plan names and splits them):
+**Phase 3 jobs this plan waits for** (Phase 3 v1.1.1 §11.5, jobs A1 to A8; migrations of both phases are generated in one serial order):
 
 | Here | Gives | Needed by |
 |---|---|---|
-| P3-grace | `items_until`, `graceDays`, `getLastRemoval` → `{ removedAt, itemsUntil }` | M2b |
-| P3-lift | `limit_lifts`, its route, `getLimitLiftedAt`, `identity.ceoReentry` | M2b |
-| P3-close | The list of `UnfinishedItem` kinds, `unfinishedForJob`, the new shape of `close` | M4a |
-| P3-serious | The method on `pendingSubmissions` and the refusal in cancel and request approval; the same commit as M2d | M2d |
+| P3-grace = **A4** | `items_until`, `graceDays`, `getLastRemoval` → `{ removedAt, itemsUntil }`, `GET /workers/me/grace-jobs` | M2b |
+| P3-lift = **A1, A2, A6** | `identity.ceoReentry` and its test support; `limit_lifts`, its route, `getLimitLiftedAt` | M2b |
+| P3-close = **A8, then A5** | Long acknowledged lists in the history; the list of `UnfinishedItem` kinds, `unfinishedForJob`, the new shape of `close` | M4a |
+| P3-serious = **A7** | The method on `pendingSubmissions` and the refusal in cancel and request approval. **A7 and M2d are one commit,** straight after M2a and before M2b | M2b |
+
+Phase 3's A3 (only open jobs open a site, D-42) needs nothing from this module.
 
 | Step | Commit | Contents | Why it stays green |
 |---|---|---|---|
 | done | P1, T0, M1a, M1b, P2, M1c, G0, G1 | Part 4.0 and 4.1 | — |
 | **4.2** | M2a `review: report, expense, issue and file tables` | T4-4 to 8, 10, 11, 12 | Being built |
+| | M2d = A7 `review, operational: serious problems` | `unacknowledgedSeriousIssues` and the cancel refusals. **Straight after M2a, before M2b:** no issue can be stored while cancelling ignores it | Both modules in one commit |
 | | M1d `review: answered rules` | D-32 and D-37 in the domain: rule 5 and `SEPARATION_OF_DUTIES` gone, `requires_ceo`, rule 3 with `work_of` and the only CEO as inputs. Beside M2a | Unit tests change with it |
 | | M2a2 `review: late mark, re-entry and content pairs` | §3.11b; the repository reads `author_id`. After M2a, **before any intake** | The new columns have defaults |
 | | G2a | The rows of §11.2 for M2a2 | Merged with M2a2 |
-| | M2b `review: intake and limits` | UC4-03 to 05 with late costs and the grace period; Q4-04, Q4-06; `usageCatalogue`; limits and lifts (§4.15). After M1d, M2a2, P3-grace, P3-lift | |
+| | M2b `review: intake and limits` | UC4-03 to 05 with late costs and the grace period; Q4-04, Q4-06; `usageCatalogue`; limits and lifts (§4.15). After M2d, M1d, M2a2, A4, A6 | |
 | | M2b2 `review: files` | UC4-14, 15, late costs included; Q4-07 (submitter route) | |
 | | M2c `review: issue lifecycle` | UC4-10 to 13, Q4-05 | |
-| | M2d `review, operational: serious problems` | `unacknowledgedSeriousIssues`, with P3-serious | Both modules in one commit |
 | | G2 | Part 4.2 | |
 | **4.3** | M3a `review: queue, open, reject, withdraw` | `access-policy.ts`; the `reviewToken` builder; the effects port token, in `optionalPorts`; UC4-06, 07, 09, Q4-01 to 03 with the PM's late rows, Q4-07 (management route); flags `reviewer_involved`, `arrived_late`, `entered_for`; account filters, `limitNotices`, warnings; `submittersInReview`, `describeUsage`, `suggestStockLocations`, usage flags | |
 | | M3b `review: corrections` | UC4-02 with the ceiling; references in UC4-03, 04; the limits on UC4-02 | |
@@ -1924,11 +1927,11 @@ Files named here were read on the merged `backend` (4fb181c). Each job searches 
 | | M3d `review: late hours and public functions` | §4.7's late path, `uses` on `shiftEnded`; public exports, `findPriceVisible` | |
 | | M3e `review: corrections on top` | T4-13 and its migration, UC4-17, `status=decided`, `correctionCount` | |
 | | G3 | Part 4.3 | |
-| **4.4** | M4a `review: financial closure` | UC4-16, Q4-08; requires `jobClosure`; `operationalModule` provides it (`exposeClosurePort: true`). After P3-close | Atomic. Factories with fakes keep the option off |
+| **4.4** | M4a `review: financial closure` | UC4-16, Q4-08; requires `jobClosure`; `operationalModule` provides it (`exposeClosurePort: true`). After A8 and A5 | Atomic. Factories with fakes keep the option off |
 | | M4b `review: advisory read models` | Q4-09, 10 | |
 | | G4 | Part 4.4; the final column, route, type and port lists, written so that 4a's and 5's additions pass ("at least") | |
 
-**Merge order:** M2a → M1d → M2a2 with G2a → P3-grace, P3-lift → M2b → M2b2 → M2c → M2d → G2 → M3a → M3b → M3b2 → M3c → M3d → M3e → G3 → P3-close → M4a → M4b → G4 → phase gate and reviews. Nothing is pushed or merged without the PM.
+**Merge order:** M2a → M2d (A7) → M1d → M2a2 with G2a → A4, A1, A2, A6 → M2b → M2b2 → M2c → G2 → M3a → M3b → M3b2 → M3c → M3d → M3e → G3 → A8, A5 → M4a → M4b → G4 → phase gate and reviews. Nothing is pushed or merged without the PM.
 
 **Not for real work before Phase 5:** approvals answer `503`, and a job with a pending submission cannot close (§1.4).
 
@@ -1991,7 +1994,7 @@ Nothing here needs a decision.
 - A manager who types in a worker's hours can approve them alone, and then sees that worker's pay rate (D-32).
 - A worker still on a job when it closes can send a cost for it at any time afterwards; it waits for a decision.
 - A worker taken off a job that has since closed, whose grace period is over, has no way to record a cost. On an open job, adding them again lets it through.
-- Lifting one account's limits also restarts the reviewers' unusual-activity warnings for it.
+- Lifting one account's limits leaves the reviewers' unusual-activity warnings as they are.
 - A report rejected for a worker who has since left can be entered again only before the job closes.
 - Reports cannot list stock or equipment used until those lists exist (Phase 4a).
 - The reason the CEO gives for closing a problem report as invalid is kept in the permanent history too.
