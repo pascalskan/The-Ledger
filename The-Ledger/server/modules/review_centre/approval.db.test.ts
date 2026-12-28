@@ -3,6 +3,7 @@ import os from "node:os";
 import supertest from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { AppError, bind, type ModuleRegistration, type UnitOfWork } from "../../platform";
+import { statementsDuring } from "../../scripts/tenant-statement-spy";
 import {
   buildRegistries,
   createApiApp,
@@ -570,6 +571,65 @@ describe("approving a cost and a report", () => {
     }
     plans.clear();
     expect((await send()).status).toBe(200);
+  });
+});
+
+describe("approving what was sent again", () => {
+  /** Rejected, and then sent by the worker again through the route. The new submission's id. */
+  async function sentAgain(w: World, kind: Kind, first: string, body: Record<string, unknown>) {
+    expect((await post(w.ceo, `/${KIND[kind]}/${first}/reject`, { reason: "The details are wrong." })).status).toBe(200);
+    const submissionId = randomUUID();
+    await ok(w.worker, `/review-centre/me/${KIND[kind]}`, {
+      submissionId, rejectedSubmissionRef: first, offlineQueued: false, ...body,
+    });
+    return submissionId;
+  }
+
+  /** Approves it, and gives the detail shown beforehand with the approval entries written. */
+  async function approved(w: World, kind: Kind, id: string) {
+    const shown = (await post(w.pm, `/${KIND[kind]}/${id}/open`)).data;
+    const send = await signedIn(w.pm, "post", `/review-centre/${KIND[kind]}/${id}/approve`, {
+      reviewToken: shown.reviewToken,
+    });
+    const sent = await statementsDuring(pools.owner, async () => expect((await send()).status).toBe(200));
+    const entries = sent.flatMap((statement) => statement.values).filter((value) => /^[a-z]+_approved$/.test(String(value)));
+    return { flags: (shown.flags as { code: string }[]).map((flag) => flag.code), chain: shown.chain, entries };
+  }
+
+  const shiftOf = async (id: string) =>
+    (await owner<{ shift_id: string }>("SELECT shift_id FROM review.submissions WHERE submission_id = $1", [id]))[0]!
+      .shift_id;
+
+  it("says so of hours, a cost and a report, and keeps the price of the hours", async () => {
+    const w = await world();
+    const first = await hours(w, 6);
+    const shiftId = await shiftOf(first);
+    const again = await sentAgain(w, "timesheet", first, { shiftId, workedSeconds: 1800, breakMinutes: 0 });
+    const timesheet = await approved(w, "timesheet", again);
+    expect(timesheet.flags).toContain("resubmission");
+    expect(timesheet.chain).toMatchObject([{ submissionId: first }, { submissionId: again }]);
+    expect(timesheet.entries).toEqual(["timesheet_approved", "submission_approved"]);
+    expect(callsFor(again)[0]!.input).toMatchObject({ rate: RATE, workedSeconds: 1800, grossValue: "3695.59" });
+
+    const cost = await sentAgain(w, "expense", await expense(w), {
+      jobId: w.jobId, amount: "12.00", category: "travel", dateIncurred: "2026-03-02", description: "Train",
+      billableToClient: false,
+    });
+    const spent = await approved(w, "expense", cost);
+    expect([spent.flags.includes("resubmission"), spent.chain.length, spent.entries]).toEqual([
+      true, 2, ["expense_approved", "submission_approved"],
+    ]);
+
+    const written = await report(w);
+    const reportShift = await shiftOf(written);
+    const rewritten = await sentAgain(w, "report", written, {
+      shiftId: reportShift, workSummary: "Rewired the board", stockLines: [], equipmentLines: [], observations: [],
+      photos: [],
+    });
+    const described = await approved(w, "report", rewritten);
+    expect([described.flags.includes("resubmission"), described.chain.length, described.entries]).toEqual([
+      true, 2, ["report_approved", "submission_approved"],
+    ]);
   });
 });
 

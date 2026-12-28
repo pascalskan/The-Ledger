@@ -29,6 +29,7 @@ export type FieldName =
   | "severity"
   | "submissionType"
   | "workedSeconds"
+  | "breakMinutes"
   | "notes"
   | "quantity"
   | "title"

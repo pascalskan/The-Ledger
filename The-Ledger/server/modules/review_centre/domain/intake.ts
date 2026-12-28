@@ -53,7 +53,12 @@ type FileFacts = Pick<NewFile, "fileId" | "purpose" | "observationNo" | "content
 
 const filesContent = (files: readonly FileFacts[]) =>
   files
-    .map((f) => [f.fileId, f.purpose, f.observationNo, f.contentType, f.byteSize, f.copiedFromFileId])
+    // The type and size of a carried file are the source's, which the sender does not state.
+    .map((f) =>
+      f.copiedFromFileId === null
+        ? [f.fileId, f.purpose, f.observationNo, f.contentType, f.byteSize, null]
+        : [f.fileId, f.purpose, f.observationNo, null, null, f.copiedFromFileId],
+    )
     .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
 
 export interface ReportFacts {

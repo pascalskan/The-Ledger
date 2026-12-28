@@ -53,11 +53,11 @@ async function seedEverything(h: Harness, w: World32, jobId: string): Promise<Un
 
   // Pending: a normal and a special rate request, and one blocked because worker2 is not assigned to the job.
   const pending = uids('b', 3).reverse();
-  await seedRateRequest(h, c, { requestId: pending[0], kind: 'normal', jobId, workerId: w.worker1.userId, requestedBy: w.pm1.userId });
   await seedRateRequest(h, c, { requestId: pending[1], kind: 'special', jobId, workerId: w.worker1.userId, requestedBy: w.pm1.userId });
   await seedRateRequest(h, c, { requestId: pending[2], kind: 'special', jobId, workerId: w.worker2.userId, requestedBy: w.pm1.userId });
   expected.push(...of('rate_request', pending));
-  // The decided ones are PM2's: PM1's are still pending, and one requester holds one pending request of a kind.
+  // One requester holds one pending request of a kind for a worker. PM1's normal one is the world's own, on another job,
+  // so the decided ones are PM2's, and PM2's pending one is made after them.
   for (const status of ['declined', 'withdrawn'] as const) {
     const id = await seedRateRequest(h, c, { jobId, workerId: w.worker1.userId, requestedBy: w.pm2.userId });
     await decideRequest(h, 'rate_requests', c, id, status, w.ceo.userId);
@@ -71,6 +71,7 @@ async function seedEverything(h: Harness, w: World32, jobId: string): Promise<Un
       [c, id, w.ceo.userId, value],
     );
   }
+  await seedRateRequest(h, c, { requestId: pending[0], kind: 'normal', jobId, workerId: w.worker1.userId, requestedBy: w.pm2.userId });
 
   const asked = uids('a', 2).reverse();
   await seedCancellationRequest(h, c, { requestId: asked[0], jobId, requestedBy: w.pm1.userId });

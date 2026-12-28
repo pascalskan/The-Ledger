@@ -39,7 +39,7 @@ export async function submitIssue(
 
     const { removedAt } = await admitted(deps, uow, jobId, actor);
     intakeJobState("issue", status);
-    // A problem corrects nothing, so it has no row to carry a file from: for good, not until M3b.
+    // A problem corrects nothing, so it has no row to carry a file from.
     if (input.files.some((file) => file.copiedFromFileId !== null)) throw new RefusedError("NOT_FOUND");
     const details = await overLimit(deps, uow, actor.userId, jobId, input.files);
     if (details !== null) return { kind: "limited", details };

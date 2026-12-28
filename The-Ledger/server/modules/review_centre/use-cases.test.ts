@@ -26,7 +26,7 @@ describe("a shift end", () => {
       return "id";
     };
     const deps: ShiftTimesheetDependencies = {
-      timesheets: { insertTimesheet: async (_uow, row) => void calls.push(["insert", row]) },
+      timesheets: { insertTimesheet: async (_uow, row) => (calls.push(["insert", row]), true) },
       jobs: {
         getJobContext: async () => {
           calls.push(["job", null]);
@@ -110,6 +110,8 @@ describe("a shift end", () => {
         (type) => ({ type, jobRequired: true }),
       ),
       ...[
+        "timesheet_resubmitted", "report_resubmitted", "expense_resubmitted", "submission_correction_created",
+        "submission_resubmitted",
         "timesheet_approved",
         "report_approved",
         "expense_approved",
@@ -124,7 +126,8 @@ describe("a shift end", () => {
       [
         "TimesheetSubmitted", "TimesheetRejected", "ReportRejected", "ExpenseRejected", "TimesheetWithdrawn",
         "ReportWithdrawn", "ExpenseWithdrawn", "ReportSubmitted", "ExpenseSubmitted", "IssueSubmitted",
-        "IssueAcknowledged", "IssueInProgress", "IssueResolved", "IssueClosed",
+        "IssueAcknowledged", "IssueInProgress", "IssueResolved", "IssueClosed", "TimesheetResubmitted",
+        "ReportResubmitted", "ExpenseResubmitted",
         "TimesheetApproved", "ReportApproved", "ExpenseApproved",
       ].map((type) => ({
         type,

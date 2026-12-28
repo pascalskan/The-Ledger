@@ -1,5 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { UnitOfWork } from "../../../platform";
+import { lineageOf, type ShiftSubmission } from "../domain/correction";
 import { LIMIT_HISTORY_DAYS } from "../domain/limits";
 import type { IntakeRepository, StoredHeader } from "../domain/repositories";
 import { files, issueLogs, submissions } from "./schema";
@@ -25,18 +26,24 @@ export const intakeRepository: IntakeRepository<UnitOfWork> = {
     return (result.rows[0] as unknown as StoredHeader | undefined) ?? null;
   },
 
-  async reportsOfShift(uow, shiftId) {
+  async lineageOfShift(uow, shiftId, type) {
     const result = await uow.tx.execute(
       sql`SELECT submission_id AS "submissionId", status
             FROM ${submissions}
-           WHERE company_id = ${uow.context.companyId} AND shift_id = ${shiftId} AND submission_type = 'report'
+           WHERE company_id = ${uow.context.companyId} AND shift_id = ${shiftId} AND submission_type = ${type}
            ORDER BY submitted_at DESC, submission_id DESC`,
     );
-    const reports = result.rows as unknown as { submissionId: string; status: string }[];
-    return {
-      live: reports.some((r) => r.status === "pending_review" || r.status === "approved"),
-      latestRejected: reports.find((r) => r.status === "rejected")?.submissionId ?? null,
-    };
+    return lineageOf(result.rows as unknown as ShiftSubmission[]);
+  },
+
+  async hasCorrection(uow, submissionId) {
+    const result = await uow.tx.execute(
+      sql`SELECT 1 FROM ${submissions}
+           WHERE company_id = ${uow.context.companyId} AND rejected_submission_ref = ${submissionId}
+             AND status <> 'withdrawn'
+           LIMIT 1`,
+    );
+    return result.rows.length > 0;
   },
 
   async countedFor(uow, accountId, liftedAt) {

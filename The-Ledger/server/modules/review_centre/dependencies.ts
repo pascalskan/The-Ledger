@@ -1,4 +1,4 @@
-import { userAuthorityPort, type ModuleDeps } from "../../platform";
+import { userAuthorityPort, type ExecutionContext, type ModuleDeps } from "../../platform";
 import { getDisplayNames, getUserContexts, listActiveUsers } from "../identity";
 import type { PendingSubmissions, ShiftEnded } from "../operational";
 import {
@@ -20,6 +20,7 @@ import type { FileDependencies } from "./application/files";
 import { createReviewCommands } from "./application/review-commands";
 import { createReviewReads } from "./application/review-reads";
 import { createPendingSubmissions } from "./application/pending-submissions";
+import { submitTimesheet } from "./application/timesheet-correction";
 import { createShiftEnded } from "./application/shift-timesheet";
 import { noUsageCatalogue, type UsageCatalogue } from "./application/usage-catalogue";
 import { expenseRepository } from "./infrastructure/expense-repository";
@@ -90,6 +91,13 @@ export function createReviewDependencies(
   } satisfies ReviewDependencies);
 }
 
+/** UC4-02: the one route that copies a price. */
+export function createTimesheetCorrection(shared: ReviewDependencies) {
+  const pricing = { findPrice: pricingRepository.findPrice };
+  const deps = { ...shared, timesheets: timesheetRepository, pricing };
+  return (context: ExecutionContext, body: unknown) => submitTimesheet(deps, context, body);
+}
+
 /** What the file use cases take beside the shared set: the store, and a log for a delete that fails. */
 export function createFileDependencies(deps: ModuleDeps, shared: ReviewDependencies): FileDependencies {
   return Object.freeze({ ...shared, storage: deps.fileStorage, uploads: uploadRepository, logger: deps.logger });
@@ -97,7 +105,8 @@ export function createFileDependencies(deps: ModuleDeps, shared: ReviewDependenc
 
 /**
  * The reading and deciding of submissions. The price of a timesheet is handed here to the reviewer's
- * view and to the approval, and to nothing else of the routes (§4.4).
+ * view and to the approval, and its read alone to a worker's correction above: to nothing else of the
+ * routes (§4.4).
  */
 export function createReviewUseCases(deps: ModuleDeps, shared: ReviewDependencies) {
   const effects = deps.ports.find(approvalEffectsPort) ?? null;
