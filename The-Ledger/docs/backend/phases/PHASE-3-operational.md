@@ -1734,7 +1734,7 @@ With the real Review Centre and stored issues, Phase 4's gate has the rows for D
 | Let a PM acknowledge losses | G3-119 |
 | Count a `closed` job for the site rule | G3-179 |
 | Ignore `graceDays` | G3-180 |
-| Add days in place of hours | G3-182 for the migration; a module test in a time zone with a clock change for the command |
+| Add days in place of hours | G3-182 for the migration; G3-180 for the command, with one removal in a database whose time zone changes its clock within the period |
 | Read the clock twice | G3-180, where the two readings differ by a microsecond or more |
 | Take any removal and not the latest for the grace list, or add a field to it | G3-194 |
 | Write the whole list in one entry | G3-184, 193 |
