@@ -30,6 +30,8 @@ Only the PM edits this file.
 | phase-3-gate-31 (G1) | 3 Operational | backend-test-engineer | agent/backend-test-engineer/phase-3-gate-31-fixes | Merged — reviewed | e2f61a2 |
 | phase-3-operational-32 (M2) | 3 Operational | backend-module-engineer (second instance) | agent/backend-module-engineer/phase-3-operational-32 | Merged — reviews complete | 051453b |
 | phase-3-gate-31, continued (G2) | 3 Operational | backend-test-engineer | agent/backend-test-engineer/phase-3-gate-31 | Merged — reviewed | eeb1a4a |
+| phase-3-operational-33 (M3) | 3 Operational | backend-module-engineer | agent/backend-module-engineer/phase-3-operational-33 | Merged — reviews complete | 3512c7e |
+| phase-3-gate-33 (G3) | 3 Operational | backend-test-engineer (second instance) | agent/backend-test-engineer-2/phase-3-gate-33 | Merged — reviewed | aa48c49 |
 | phase-3-spec-v1.0 | 3, 4, 4a, 5 | backend-architect (four instances) | agent/backend-architect/phase-{3,4,4a,5}-spec | Phase 3 v1.0 merged (approved); Phases 4, 4a and 5 merged as drafts | 50de012, d9764a2 and two after 2c75c22 |
 | phase-3-spec-v0.9.7 | 3 Operational | backend-architect | agent/backend-architect/phase-3-spec | Merged; approved by the owner December 27, 2026 with changes (D-25 to D-31) | 619bcaa |
 | phase-4-spec-v0.9 | 4 Review Centre | backend-architect | agent/backend-architect/phase-4-spec | Merged as a draft | d3590a9 |
@@ -106,6 +108,21 @@ Follow-ups: <anything deferred, with owner>
 
 ## ENTRIES
 
+### phase-3-operational-33 (M3) and G3 — module engineer, second test engineer — Merged, December 28, 2026
+
+Part 3.3: shifts, a manager's hand entries, late (held) hours. Module 0fbff2b and cff833a, gate 00384bd and 6d466fc. Specification: `phases/PHASE-3-operational.md` v1.0.9. The PM read every commit.
+
+| Round | By | Result |
+|---|---|---|
+| 1 and 2, correctness and security | Two independent Sonnet reviewers; no blocker | 98690a8 |
+| 3, fixes, efficiency and tests | Third reviewer; no blocker | 0fbff2b |
+| Gate | Fourth reviewer: 6 blockers and 10 majors in the rows, none in the module | f3c232c, 0a2af05, c95e10d |
+
+Verification on merge (laptop): on aa48c49 check and build pass, unit 1,801, db 1,713, gate 3,704 passed, 4 failed, 2 expected fail, 13 skipped, 11 todo. Three of the four had one cause: a module test wrote BEGIN and COMMIT, which rule 10 forbids (cff833a: the owner's test pool gets `inTransaction`). The fourth, G2-222, gave up before the shared outbox's backlog was through (6d466fc: a test's own rows go first). Then, with both merged, the module's database tests (361) and the whole gate of phases 0 to 2 (1,996) passed. The whole gate was not repeated: only test code had changed. Not yet run on Replit.
+Mutations: 29 of 29 give a failing row; 20 more, broken by hand, fail in the module's own tests.
+Public surface: routes `/jobs/:jobId/shifts`, `/workers/me/shifts`, `/held-hours`; `listOpenShifts`, `getShiftRecord` and the `onShiftEnded` hook; migrations 0023 to 0026.
+Rulings: late hours of a removed worker on a closed or cancelled job are held, not refused; late hours cannot be accepted before Phases 4 and 5 exist (503); a time with a year below 100 is refused.
+
 ### phase-3-operational-32 (M2) and G2 — module engineer (second instance), test engineer — Merged, December 27, 2026
 
 Part 3.2: jobs, assignment, schedule, special rates, cancellation, requests to the CEO. Module 57bd18a, gate bfe7c19 and d1d885a. Specification: `phases/PHASE-3-operational.md` v1.0.9. The PM read every commit.
@@ -119,7 +136,7 @@ Part 3.2: jobs, assignment, schedule, special rates, cancellation, requests to t
 A fault the PM missed in reading and the gate found: `overrideConflicts` had no place in the error map of 541e1bd, so a refusal on it answered 500. 57bd18a gives every field a type, so a field without a place no longer compiles.
 Verification on merge (eeb1a4a, laptop): check and build pass; unit 1,800; db 1,629; gate 3,310 passed, 2 failed, 2 expected fail, 13 skipped, 19 todo. The two are the start-up rows of G2-172 (Phase 2), which give the process a fixed time; alone the file passes (37 of 37), and the rows are changed to wait for the event. Not yet run on Replit.
 Mutations of G2: 47 changes that break a rule, each by hand on 57bd18a: all give a failing row. Five more changed nothing a caller can see and were replaced by corrected ones.
-Public surface: routes `/jobs` (with assignments), `/schedule`, `/me/jobs`, `/rate-requests`, `/cancellation-requests`; functions of §4.9 for jobs and assignments; the closure port.
+Public surface: routes `/jobs` (with assignments), `/schedule`, `/workers/me/jobs`, `/rate-requests`, `/cancellation-requests`; functions of §4.9 for jobs and assignments; the closure port.
 Follow-ups: a test of a worker's scope on assignments, which no route of this part reads (with part 3.4).
 
 ### phase-3-operational-31 (M1) and phase-3-gate-31 (G1) — module engineer, test engineer — Merged, December 27, 2026
