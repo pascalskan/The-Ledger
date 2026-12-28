@@ -442,8 +442,7 @@ describe("assignments", () => {
     };
     expect(await read(w.strangerScope)).toEqual(nothing);
     const grace = (scope: World["workerScope"]) => w.in((uow) => assignments.listGraceJobs(uow, scope, null, 10));
-    expect(await grace(w.strangerScope)).toEqual([]);
-    for (const scope of [w.ceoScope, w.pmScope]) await expect(grace(scope)).rejects.toThrow("a worker's own");
+    for (const scope of [w.ceoScope, w.pmScope, w.strangerScope]) await expect(grace(scope)).rejects.toThrow("a worker's own");
     await expect(w.in((uow) => assignments.removeAssignment(uow, w.workerScope, mine, w.worker, 3))).rejects.toThrow(
       "A worker removes no assignment",
     );
