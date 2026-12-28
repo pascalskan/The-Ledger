@@ -1454,7 +1454,7 @@ Tests live in `server/tests/gate/phase-3-operational/`, written by `backend-test
 |---|---|---|
 | G3-37 | Every (status, command) pair, both roles | Only §4.2's succeed; a command for the state already held answers `200` and writes nothing; others are `INVALID_TRANSITION`, or `JOB_NOT_OPEN` on `closed` and `cancelled` |
 | G3-38 | Look for any way to `closed`: routes, exports of `index.ts`, the production registry's ports | None |
-| G3-39 | `close` as PM, system, subscriber or script context | Port refuses; unit poisoned |
+| G3-39 | `close` as PM, system or subscriber context (a script is wired to no port at all) | Port refuses; unit poisoned |
 | G3-40 | `close` with two ids, then with none (two jobs; the audit values are read); `close` on `closed` (a second call), on `active`, on an unknown job; `recordBlocked` outside `pending_closure` | `job_closed` lists exactly the ids given, or none; `JOB_NOT_OPEN`; `INVALID_TRANSITION`; `NOT_FOUND`; as `close`; S |
 | G3-41 | A blocked closure | Commits `job_closure_blocked`; job unchanged |
 | G3-42 | Cancel `draft`, `scheduled` and `active` jobs with the fake reporting one pending of each kind in turn; cancel `active` with no reason | `PENDING_SUBMISSIONS`, S; `REASON_REQUIRED` |
