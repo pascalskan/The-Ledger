@@ -206,6 +206,7 @@ describe('G3-194 my grace jobs', () => {
     await left(at, 'draft');
     for (const to of ['closed', 'cancelled'] as const) {
       const gone = await left(at, to === 'closed' ? 'active' : 'scheduled');
+      if (to === 'closed') await moveJob(h, w.companyId, gone.jobId, 'pending_closure', w.ceo.userId);
       await moveJob(h, w.companyId, gone.jobId, to, w.ceo.userId);
     }
     // Past its end: removed 100 hours ago with 72 hours.
