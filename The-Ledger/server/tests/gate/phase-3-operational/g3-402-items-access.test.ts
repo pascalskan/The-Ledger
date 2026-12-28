@@ -111,6 +111,24 @@ describe('G3-12 a worker on the job', () => {
   });
 });
 
+describe('G3-12 the role is judged before what was sent', () => {
+  it('G3-12: a worker is 403, never 400, with a bad query, body or id on any of the eight routes', async () => {
+    const at = await scene();
+    const { g, w, jobId } = at;
+    const answers: unknown[] = [];
+    for (const r of ROUTES_34) {
+      const good = r.path.replace(':jobId', jobId).replace(':itemId', randomUUID());
+      const bad = r.path.replace(':jobId', 'gate').replace(':itemId', 'gate');
+      for (const path of [`${good}?x=1`, good, bad]) {
+        const res = await call(g, r.method, path, w.tokens.worker1, r.method === 'get' ? undefined : { gate: 1 });
+        answers.push([r.method, r.path, res.status]);
+      }
+    }
+    expect(answers).toHaveLength(24);
+    expect(answers.filter((a) => (a as unknown[])[2] !== 403)).toEqual([]);
+  });
+});
+
 describe('G3-19, 26 ids that are not under this job or not in this company', () => {
   it.each(BOTH)('G3-19: a %s of another job, an unknown one, or one of the other list is 404 under this job and writes nothing', async (_name, list) => {
     const at = await scene();
