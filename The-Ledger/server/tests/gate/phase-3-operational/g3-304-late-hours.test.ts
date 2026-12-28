@@ -8,7 +8,7 @@ import { call, unchanged } from '../../support/phase3/api.ts';
 import { addUser, data } from '../../support/phase3/api-2.ts';
 import { removeAssignment, seedAssignment } from '../../support/phase3/part-2.ts';
 import {
-  bench33, close, completedBody, decide, finished, gate33, hand, handBody, instant, job, jobRow, keys33, mark, msIso, PORT_FIELDS, portRefusal, profile,
+  bench33, close, completedBody, decide, finished, hand, handBody, instant, job, jobRow, keys33, mark, msIso, PORT_FIELDS, portRefusal, profile,
   refused33, seedHeld, seedShift, shifted, startBody, stored, textOf, worker,
 } from '../../support/phase3/shifts.ts';
 import type { World32 } from '../../support/phase3/api-2.ts';
@@ -221,16 +221,20 @@ describe('G3-160 the port refuses an acceptance', () => {
     }
   });
 
-  it('G3-160, 126: the production factory answers 503 APPROVAL_UNAVAILABLE and writes nothing', async () => {
-    const h = rows.harness();
-    const { w } = await rows.fresh();
-    const g = await gate33(h, { placeholder: true });
-    const { worker1, ceo } = w.tokens;
-    const body = await completedBody(h, w.jobs.closed);
-    data(await worker.start(g, worker1, body), 201);
-    await unchanged(h, [w.companyId], async () => refused33(await decide(g, ceo, body.shiftId, 'accept'), 'APPROVAL_UNAVAILABLE'));
-    // A decline needs no timesheet.
-    data(await decide(g, ceo, body.shiftId, 'decline'));
+  it('G3-160, 126: while approval is unavailable an acceptance is 503 and writes nothing, and a decline still works', async () => {
+    const { h, g, w } = await rows.fresh();
+    // The app is shared by the file: the fake is restored whatever happens.
+    g.ender.failure = portRefusal('APPROVAL_UNAVAILABLE', 503);
+    try {
+      const { worker1, ceo } = w.tokens;
+      const body = await completedBody(h, w.jobs.closed);
+      data(await worker.start(g, worker1, body), 201);
+      await unchanged(h, [w.companyId], async () => refused33(await decide(g, ceo, body.shiftId, 'accept'), 'APPROVAL_UNAVAILABLE'));
+      // A decline needs no timesheet.
+      data(await decide(g, ceo, body.shiftId, 'decline'));
+    } finally {
+      g.ender.failure = undefined;
+    }
   });
 });
 
