@@ -10,6 +10,11 @@ interface Registration {
 export const AUDIT_CATALOGUE = {
   timesheetPendingReview: { type: "timesheet_pending_review", jobRequired: true },
   submissionPendingReview: { type: "submission_pending_review", jobRequired: true },
+  timesheetRejected: { type: "timesheet_rejected", jobRequired: true },
+  reportRejected: { type: "report_rejected", jobRequired: true },
+  expenseRejected: { type: "expense_rejected", jobRequired: true },
+  submissionRejected: { type: "submission_rejected", jobRequired: true },
+  submissionWithdrawn: { type: "submission_withdrawn", jobRequired: true },
   submissionLimitReached: { type: "submission_limit_reached", jobRequired: true },
   reportSubmitted: { type: "report_submitted", jobRequired: true },
   reportPendingReview: { type: "report_pending_review", jobRequired: true },
@@ -26,6 +31,12 @@ export const AUDIT_CATALOGUE = {
 
 export const EVENT_CATALOGUE = {
   timesheetSubmitted: { type: "TimesheetSubmitted", jobRequired: true },
+  timesheetRejected: { type: "TimesheetRejected", jobRequired: true },
+  reportRejected: { type: "ReportRejected", jobRequired: true },
+  expenseRejected: { type: "ExpenseRejected", jobRequired: true },
+  timesheetWithdrawn: { type: "TimesheetWithdrawn", jobRequired: true },
+  reportWithdrawn: { type: "ReportWithdrawn", jobRequired: true },
+  expenseWithdrawn: { type: "ExpenseWithdrawn", jobRequired: true },
   reportSubmitted: { type: "ReportSubmitted", jobRequired: true },
   expenseSubmitted: { type: "ExpenseSubmitted", jobRequired: true },
   issueSubmitted: { type: "IssueSubmitted", jobRequired: true },

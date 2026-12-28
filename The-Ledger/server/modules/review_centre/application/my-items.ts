@@ -133,7 +133,7 @@ export async function readMyIssue(
 }
 
 /** Every `:param` is a UUID, else `400` (Phase 3 §6). */
-const knownId = (field: "submissionId" | "issueId", raw: unknown): string =>
+export const knownId = (field: "submissionId" | "issueId", raw: unknown): string =>
   fieldsOf(z.object({ [field]: uuid }), { [field]: raw })[field]!.toLowerCase();
 
 export async function getMySubmission(deps: ReviewDependencies, context: ExecutionContext, id: unknown) {

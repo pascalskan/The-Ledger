@@ -8,10 +8,11 @@ import { RefusedError } from "../application/refusals";
 import { submitExpense } from "../application/submit-expense";
 import { submitIssue } from "../application/submit-issue";
 import { submitReport } from "../application/submit-report";
+import { withdrawSubmission } from "../application/withdraw-submission";
 import { handle } from "./errors";
 import { myIssue, mySubmission } from "./my-responses";
 import { sendOne, sendPage } from "./responses";
-import { noQuery, routerFor } from "./router";
+import { noBody, noQuery, routerFor } from "./router";
 
 // The submitter's own routes, under `/me` (§6.1): the signed-in person only, whatever their role.
 
@@ -52,6 +53,15 @@ export function createSubmitterRouter(deps: ModuleDeps, shared: ReviewDependenci
     handle(async (req, res) =>
       sendOne(res, mySubmission, await getMySubmission(shared, context(req), req.params.submissionId)),
     ),
+  );
+  router.post(
+    "/me/submissions/:submissionId/withdraw",
+    anyone,
+    noQuery,
+    handle(async (req, res) => {
+      noBody(req);
+      sendOne(res, mySubmission, await withdrawSubmission(shared, context(req), req.params.submissionId));
+    }),
   );
   router.get(
     "/me/issues",

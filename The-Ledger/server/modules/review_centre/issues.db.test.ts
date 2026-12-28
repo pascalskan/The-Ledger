@@ -43,6 +43,9 @@ import { createReviewCentreModule } from "./index";
 import { expenseRepository } from "./infrastructure/expense-repository";
 import { fileRepository } from "./infrastructure/file-repository";
 import { intakeRepository } from "./infrastructure/intake-repository";
+import { reviewFactsRepository } from "./infrastructure/review-facts-repository";
+import { reviewRepository } from "./infrastructure/review-repository";
+import { warningRepository } from "./infrastructure/warning-repository";
 import { issueRepository } from "./infrastructure/issue-repository";
 import { limitNoticeRepository } from "./infrastructure/limit-notice-repository";
 import { mineRepository } from "./infrastructure/mine-repository";
@@ -102,6 +105,9 @@ beforeAll(async () => {
     users: { getDisplayNames, getUserContexts, listActiveUsers },
     usageCatalogue: noUsageCatalogue,
     issues: issueRepository,
+    reviews: reviewRepository,
+    reviewFacts: reviewFactsRepository,
+    warnings: warningRepository,
     files: fileRepository,
     jobs: {
       getJobContexts,

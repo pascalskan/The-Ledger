@@ -1,10 +1,13 @@
 import { NotFoundError, type UnitOfWork } from "../../../platform";
 import { AUDIT_TYPES, EVENT_TYPES } from "../domain/catalogue";
-import { ClosureNotes, planClosure } from "../domain/job";
+import { ClosureNotes, planClosure, type UnfinishedItem, type UnfinishedKind } from "../domain/job";
+import type { Scope } from "../domain/access-policy";
+import type { JobId } from "../domain/job-ids";
 import type { ShiftRepository } from "../domain/shift-repositories";
 import type { JobRepository } from "../domain/job-repositories";
+import { appendAcknowledgedEntry } from "./acknowledged-entry";
 import { actorWith, CEO_ONLY, type Actor } from "./context";
-import { parseLossIds } from "./inputs";
+import { parseUnfinishedItems } from "./inputs";
 import { entityOf } from "./job-common";
 import { knownJobId } from "./known-ids";
 import { shiftInProgress } from "./open-shifts";
@@ -13,7 +16,21 @@ import type { JobClosure } from "./ports";
 // UC3-28, behind `operational.jobClosure` (§5.4). Each method takes the job's lock and checks the
 // state itself, so none depends on having been preceded, and nothing is kept between calls.
 
-export function createJobClosure(jobs: JobRepository<UnitOfWork>, shifts: ShiftRepository<UnitOfWork>): JobClosure {
+/**
+ * The ids of one kind that a job has unfinished. A function and not a repository, so that the rate
+ * repository stays where §4.4 lets it go.
+ */
+export type UnfinishedSource = readonly [
+  UnfinishedKind,
+  (uow: UnitOfWork, scope: Scope, jobId: JobId) => Promise<readonly string[]>,
+];
+
+export function createJobClosure(
+  jobs: JobRepository<UnitOfWork>,
+  shifts: ShiftRepository<UnitOfWork>,
+  /** In the order of `UNFINISHED_KINDS`, which is the order of the list. */
+  sources: readonly UnfinishedSource[],
+): JobClosure {
   /** The job under its lock, if it may be closed now. */
   async function closable(uow: UnitOfWork, id: string) {
     const actor: Actor = actorWith(uow.context, CEO_ONLY);
@@ -32,21 +49,37 @@ export function createJobClosure(jobs: JobRepository<UnitOfWork>, shifts: ShiftR
       return context!;
     },
 
-    async close(uow: UnitOfWork, id: string, notes: string | null, acknowledgedLosses: readonly string[]) {
+    async unfinishedForJob(uow: UnitOfWork, id: string) {
+      const actor: Actor = actorWith(uow.context, CEO_ONLY);
+      const jobId = knownJobId(id);
+      if (jobId === null || (await jobs.findJob(uow, actor.scope, jobId)) === null) throw new NotFoundError();
+      const unfinished: UnfinishedItem[] = [];
+      // One after another: one unit, one connection.
+      for (const [kind, list] of sources) {
+        for (const itemId of await list(uow, actor.scope, jobId)) unfinished.push({ kind, id: itemId });
+      }
+      return unfinished;
+    },
+
+    async close(uow: UnitOfWork, id: string, notes: string | null, acknowledged: readonly UnfinishedItem[]) {
       const closingNotes = notes === null ? null : new ClosureNotes(notes);
       // These go into the history for good.
-      const losses = parseLossIds(acknowledgedLosses);
+      const items = parseUnfinishedItems(acknowledged);
       const { actor, job } = await closable(uow, id);
       await jobs.closeJob(uow, actor.scope, job.jobId, actor.userId, closingNotes);
       const after = (await jobs.findJob(uow, actor.scope, job.jobId))!;
       const about = entityOf(job);
-      // Recorded and not checked: the Review Centre checks the losses under this lock.
-      await uow.audit.append({
-        ...about,
-        entryType: AUDIT_TYPES.jobClosed,
-        previousValue: { status: job.status },
-        newValue: { status: after.status, acknowledgedLosses: losses },
-      });
+      // Recorded and not checked: the Review Centre compares them with what there is, under this lock.
+      await appendAcknowledgedEntry(
+        uow,
+        job,
+        {
+          entryType: AUDIT_TYPES.jobClosed,
+          previousValue: { status: job.status },
+          newValue: { status: after.status },
+        },
+        items,
+      );
       await uow.events.record({
         eventType: EVENT_TYPES.jobClosed,
         sourceObjectType: about.sourceObjectType,

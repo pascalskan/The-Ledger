@@ -189,6 +189,7 @@ describe("the catalogue of part 3.2", () => {
     );
     const pending = "WHERE (status = 'pending'::text)";
     expect(actual).toEqual([
+      `cancellation_requests_company_id_job_id_pending_idx (company_id, job_id) ${pending}`,
       `cancellation_requests_company_id_requested_at_request_id_idx (company_id, requested_at, request_id)`,
       `cancellation_requests_company_id_requested_by_requested_at_idx (company_id, requested_by, requested_at, request_id)`,
       `cancellation_requests_pending_key unique (company_id, requested_by, job_id) ${pending}`,
@@ -209,6 +210,7 @@ describe("the catalogue of part 3.2", () => {
       `jobs_company_id_site_id_scheduled_date_idx (company_id, site_id, scheduled_date, job_id)`,
       `jobs_company_id_status_scheduled_date_idx (company_id, status, scheduled_date, job_id)`,
       `jobs_pkey unique (company_id, job_id)`,
+      `rate_requests_company_id_job_id_pending_idx (company_id, job_id) ${pending}`,
       `rate_requests_company_id_requested_at_request_id_idx (company_id, requested_at, request_id)`,
       `rate_requests_company_id_requested_by_requested_at_idx (company_id, requested_by, requested_at, request_id)`,
       expect.stringContaining("rate_requests_pending_normal_key unique (company_id, requested_by, worker_id) WHERE"),

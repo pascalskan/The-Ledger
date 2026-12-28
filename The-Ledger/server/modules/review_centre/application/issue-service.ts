@@ -8,7 +8,8 @@ import {
   type Page,
   type UnitOfWork,
 } from "../../../platform";
-import { assertReviewerInScope, type Decider, type Reviewer } from "../domain/approval-policy";
+import { assertIssueInScope, listedIssueJobs } from "../domain/access-policy";
+import { type Decider, type Reviewer } from "../domain/approval-policy";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "../domain/catalogue";
 import { ISSUE_STATUSES, SEVERITIES } from "../domain/codes";
 import { RefusedError } from "../domain/errors";
@@ -69,7 +70,7 @@ export function createIssueService(deps: ReviewDependencies) {
   /** Refuses as not found a PM who does not manage the issue's job now; a CEO has the whole company. */
   async function inScope(uow: UnitOfWork, actor: Reviewer, issue: StoredIssue): Promise<void> {
     const manages = actor.role === "pm" && (await deps.jobs.isJobManager(uow, issue.jobId, actor.userId));
-    assertReviewerInScope(actor, manages);
+    assertIssueInScope(actor, manages);
   }
 
   async function found(uow: UnitOfWork, issueId: string): Promise<StoredIssue> {
@@ -211,12 +212,8 @@ export function createIssueService(deps: ReviewDependencies) {
       const { limit, cursor } = parsePageQuery(query);
       const after: IssuePosition | null = cursor === undefined ? null : decodeCursor(cursor, position);
       return deps.run(context, async (uow) => {
-        const asked = fields.jobId === undefined ? null : [fields.jobId];
-        let jobIds: readonly string[] | null = asked;
-        if (actor.role === "pm") {
-          const managed = await deps.jobs.listManagedJobIds(uow, actor.userId);
-          jobIds = asked === null ? managed : asked.filter((jobId) => managed.includes(jobId));
-        }
+        const managed = actor.role === "pm" ? await deps.jobs.listManagedJobIds(uow, actor.userId) : [];
+        const jobIds = listedIssueJobs(actor, fields.jobId ?? null, managed);
         const now = await deps.issues.readClock(uow);
         const rows = await deps.issues.listIssues(uow, {
           jobIds,

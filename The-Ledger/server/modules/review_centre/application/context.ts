@@ -19,6 +19,9 @@ import type {
   LimitNoticeRepository,
   MineRepository,
   ReportRepository,
+  ReviewFactsRepository,
+  ReviewRepository,
+  WarningRepository,
 } from "../domain/repositories";
 import type { UsageCatalogue } from "./usage-catalogue";
 
@@ -49,12 +52,15 @@ export interface ReviewDependencies {
   readonly authority: UserAuthorityPort;
   readonly users: Directory;
   readonly usageCatalogue: UsageCatalogue;
+  readonly reviews: ReviewRepository<UnitOfWork>;
+  readonly reviewFacts: ReviewFactsRepository<UnitOfWork>;
   readonly jobs: Jobs;
   readonly intake: IntakeRepository<UnitOfWork>;
   readonly reports: ReportRepository<UnitOfWork>;
   readonly expenses: ExpenseRepository<UnitOfWork>;
   readonly issues: IssueRepository<UnitOfWork>;
   readonly files: FileRepository<UnitOfWork>;
+  readonly warnings: WarningRepository<UnitOfWork>;
   readonly notices: LimitNoticeRepository<UnitOfWork>;
   readonly mine: MineRepository<UnitOfWork>;
 }

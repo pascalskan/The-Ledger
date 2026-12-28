@@ -161,7 +161,13 @@ export function createArchivedWorkProvider() {
 
 /** The provider of `operational.jobClosure`, which no router reaches. */
 export function createJobClosureProvider(): JobClosure {
-  return createJobClosure(jobRepository, shiftRepository);
+  // In the order of `UNFINISHED_KINDS`. Of the money, only the ids of pending requests are handed over.
+  return createJobClosure(jobRepository, shiftRepository, [
+    ["milestone", (uow, scope, jobId) => milestoneRepository.listUnfinishedIds(uow, scope, jobId)],
+    ["deliverable", (uow, scope, jobId) => deliverableRepository.listUnfinishedIds(uow, scope, jobId)],
+    ["rate_request", (uow, scope, jobId) => rateRepository.listPendingRateRequestIds(uow, scope, jobId)],
+    ["cancellation_request", (uow, scope, jobId) => cancellationRequestRepository.listPendingIds(uow, scope, jobId)],
+  ]);
 }
 
 export type OperationalUseCases = ReturnType<typeof createOperationalUseCases>;

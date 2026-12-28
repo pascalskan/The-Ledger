@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { SENT_LIST_MAX } from "./application/inputs";
-import { createJobClosure } from "./application/job-closure";
-import { shiftRepository } from "./infrastructure/shift-repository";
+import { createJobClosureProvider } from "./dependencies";
 import { createOperationalModule, jobClosurePort } from "./index";
-import { jobRepository } from "./infrastructure/job-repository";
 import { rateRepository } from "./infrastructure/rate-repository";
 import { jobWorld, on } from "./jobs-fixture.test";
 import { operationalHarness, refusal, uuid, type Person } from "./use-case-harness.test";
@@ -12,7 +10,7 @@ import type { PendingSubmissions } from "./application/ports";
 import { createRequestUseCases } from "./application/request-service";
 import { createWorkerRateUseCases } from "./application/worker-rate-service";
 import { createWorkerViews } from "./application/worker-view";
-import type { Loss, PendingCounts } from "./domain/job";
+import { UNFINISHED_KINDS, type Loss, type PendingCounts, type UnfinishedItem } from "./domain/job";
 
 // UC3-23, 28 and 40 to 43, with the races of §4.13, against the real database.
 
@@ -447,41 +445,124 @@ describe("cancelling a job directly", () => {
 });
 
 describe("the closure port", () => {
-  const closure = createJobClosure(jobRepository, shiftRepository);
+  const closure = createJobClosureProvider();
   const run = <T>(who: Person, work: (port: typeof closure, uow: Parameters<typeof closure.close>[0]) => Promise<T>) =>
     h.deps().run(h.as(who), (uow) => work(closure, uow));
 
   it("closes a completed job once, recording what it was given", async () => {
     const c = await w.company();
     const jobId = await scene(c, "active", "pending_closure");
-    const ids = [uuid()];
+    const items: UnfinishedItem[] = [{ kind: "issue", id: uuid() }];
     const events = h.events(c.companyId).length;
     await run(c.ceo, async (port, uow) => {
       expect(await port.lockForClosure(uow, jobId)).toMatchObject({ jobId, status: "pending_closure" });
       await port.recordBlocked(uow, jobId, { timesheet: 1, report: 0, expense: 2 });
-      await port.close(uow, jobId, "Done", ids);
+      await port.close(uow, jobId, "Done", items);
     });
     expect(await getJob(h.deps(), h.as(c.ceo), jobId)).toMatchObject({ status: "closed", closureNotes: "Done" });
     expect(entries(c, jobId).slice(-2).map((e) => [e.entryType, e.newValue])).toEqual([
       ["job_closure_blocked", { timesheet: 1, report: 0, expense: 2 }],
-      ["job_closed", { status: "closed", acknowledgedLosses: ids }],
+      ["job_closed", { status: "closed", acknowledged: items, acknowledgedTotal: 1 }],
     ]);
     expect(h.events(c.companyId).slice(events).map((e) => e.eventType)).toEqual(["JobClosed"]);
     await unchanged(c, "JOB_NOT_OPEN", () => run(c.ceo, (port, uow) => port.close(uow, jobId, null, [])));
   });
 
-  it("refuses, through the module's port, notes too long and loss ids that are not ids or too many", async () => {
+  it("refuses, through the module's port, notes too long and items that are not items or too many", async () => {
     const c = await w.company();
     const jobId = await scene(c, "active", "pending_closure");
     const binding = createOperationalModule({ exposeClosurePort: true }).providesPorts!.find(
       (port) => port.token.name === jobClosurePort.name,
     )!;
     const port = binding.create(undefined as never) as typeof closure;
-    const close = (notes: string | null, ids: readonly string[]) => () =>
-      h.deps().run(h.as(c.ceo), (uow) => port.close(uow, jobId, notes, ids));
+    const close = (notes: string | null, items: readonly unknown[]) => () =>
+      h.deps().run(h.as(c.ceo), (uow) => port.close(uow, jobId, notes, items as UnfinishedItem[]));
     await unchanged(c, "VALIDATION_ERROR", close("x".repeat(4001), []));
-    await unchanged(c, "VALIDATION_ERROR", close(null, ["7391.17"]));
-    await unchanged(c, "VALIDATION_ERROR", close(null, Array.from({ length: SENT_LIST_MAX + 1 }, () => uuid())));
+    for (const item of [null, "7391.17", { kind: "issue", id: "7391.17" }, { kind: "invoice", id: uuid() }, { id: uuid() }]) {
+      await unchanged(c, "VALIDATION_ERROR", close(null, [item]));
+    }
+    const tooMany = Array.from({ length: SENT_LIST_MAX + 1 }, () => ({ kind: "issue", id: uuid() }));
+    await unchanged(c, "VALIDATION_ERROR", close(null, tooMany));
+  });
+
+  it("lists the job's unfinished milestones, deliverables and pending requests, by kind and then id (D-39)", async () => {
+    const c = await w.company();
+    const [jobId, other] = [await scene(c, "active"), await scene(c, "active")];
+    const list = () => run(c.ceo, (port, uow) => port.unfinishedForJob(uow, jobId));
+    expect(await list()).toEqual([]);
+
+    const item = async (table: "milestone" | "deliverable", status: string, on = jobId, removed = false) => {
+      const id = uuid();
+      await h.owner(
+        `INSERT INTO operational.job_${table}s (company_id, ${table}_id, job_id, title, status, created_by, removed_at, removed_by)
+         VALUES ($1, $2, $3, 'Item', $4, $5, CASE WHEN $6::boolean THEN now() END, CASE WHEN $6::boolean THEN $5::uuid END)`,
+        [c.companyId, id, on, status, c.ceo.userId, removed],
+      );
+      return id;
+    };
+    const ask2 = async (table: "rate" | "cancellation", status: string, on = jobId, kind = "normal") => {
+      const id = uuid();
+      const decided = status === "pending" ? null : c.ceo.userId;
+      const [columns, values] =
+        table === "rate"
+          ? ["kind, worker_id, amount, currency", `'${kind}', '${c.worker.userId}', 1, 'GBP'`]
+          : ["reason", "'Why'"];
+      await h.owner(
+        `INSERT INTO operational.${table}_requests
+           (company_id, request_id, job_id, requested_by, status, decided_by, decided_at, ${columns})
+         VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $6::uuid IS NULL THEN NULL ELSE now() END, ${values})`,
+        [c.companyId, id, on, table === "rate" && kind === "special" ? c.otherPm.userId : c.pm.userId, status, decided],
+      );
+      return id;
+    };
+
+    const milestones = [await item("milestone", "upcoming"), await item("milestone", "in_progress"), await item("milestone", "delayed")];
+    await item("milestone", "completed");
+    await item("milestone", "upcoming", jobId, true);
+    await item("milestone", "upcoming", other);
+    const deliverables = [await item("deliverable", "pending"), await item("deliverable", "submitted")];
+    await item("deliverable", "approved");
+    await item("deliverable", "pending", jobId, true);
+    await item("deliverable", "pending", other);
+    const rates = [await ask2("rate", "pending"), await ask2("rate", "pending", jobId, "special")];
+    const cancellations = [await ask2("cancellation", "pending")];
+    for (const status of ["approved", "declined", "withdrawn"]) {
+      await ask2("cancellation", status);
+      // An approved rate request names the row it wrote, which these have not.
+      if (status !== "approved") await ask2("rate", status);
+    }
+    await ask2("cancellation", "pending", other);
+
+    const of = (kind: string, ids: string[]) => [...ids].sort().map((id) => ({ kind, id }));
+    const found = await list();
+    expect(found).toEqual([
+      ...of("milestone", milestones),
+      ...of("deliverable", deliverables),
+      ...of("rate_request", rates),
+      ...of("cancellation_request", cancellations),
+    ]);
+    expect(found.map((one) => UNFINISHED_KINDS.indexOf(one.kind))).toEqual(
+      found.map((one) => UNFINISHED_KINDS.indexOf(one.kind)).sort((a, b) => a - b),
+    );
+    // Another company's job is no job of this one's, and only a CEO asks.
+    const b = await w.company();
+    await unchanged(c, "NOT_FOUND", () => run(b.ceo, (port, uow) => port.unfinishedForJob(uow, jobId)));
+    for (const id of [uuid(), "not-an-id"]) {
+      await unchanged(c, "NOT_FOUND", () => run(c.ceo, (port, uow) => port.unfinishedForJob(uow, id)));
+    }
+    await unchanged(c, "FORBIDDEN", () => run(c.pm, (port, uow) => port.unfinishedForJob(uow, jobId)));
+  });
+
+  it("records more than 500 confirmed items across several entries", async () => {
+    const c = await w.company();
+    const jobId = await scene(c, "active", "pending_closure");
+    const items: UnfinishedItem[] = Array.from({ length: 501 }, () => ({ kind: "milestone", id: uuid() }));
+    const before = h.audit(c.companyId).length;
+    await run(c.ceo, (port, uow) => port.close(uow, jobId, null, items));
+    expect(h.audit(c.companyId).slice(before).map((e) => [e.entryType, e.jobId, e.newValue])).toEqual([
+      ["job_closed", jobId, { status: "closed", acknowledged: items.slice(0, 500), acknowledgedTotal: 501 }],
+      ["job_acknowledged_items", jobId, { of: "job_closed", part: 2, items: items.slice(500) }],
+    ]);
   });
 
   it("refuses a job that is not completed, an unknown one and anyone but a CEO", async () => {

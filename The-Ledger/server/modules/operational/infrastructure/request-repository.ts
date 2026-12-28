@@ -1,4 +1,4 @@
-import { desc, eq, gte, sql } from "drizzle-orm";
+import { asc, desc, eq, gte, sql } from "drizzle-orm";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { UserId } from "../domain/ids";
 import type { JobId } from "../domain/job-ids";
@@ -116,6 +116,23 @@ export const cancellationRequestRepository: CancellationRequestRepository<UnitOf
       )
       .limit(1);
     return rows.length === 1;
+  },
+
+  async listPendingIds(uow, scope, jobId) {
+    const rows = await uow.tx
+      .select({ requestId: cancellationRequests.requestId })
+      .from(cancellationRequests)
+      .where(
+        tenantWhere(
+          cancellationRequests,
+          uow.context,
+          requestsIn(uow, scope, cancellationRequests.requestedBy),
+          eq(cancellationRequests.jobId, jobId),
+          eq(cancellationRequests.status, "pending"),
+        ),
+      )
+      .orderBy(asc(cancellationRequests.requestId));
+    return rows.map((row) => row.requestId as RequestId);
   },
 
   async readClock(uow) {

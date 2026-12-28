@@ -1,5 +1,5 @@
 import { definePort, type UnitOfWork } from "../../../platform";
-import type { Loss, PendingCounts } from "../domain/job";
+import type { Loss, PendingCounts, UnfinishedItem } from "../domain/job";
 import type { JobContextRecord } from "../domain/job-records";
 import type { RateSource } from "../domain/special-rate";
 
@@ -70,7 +70,13 @@ export const shiftEndedPort = definePort<ShiftEnded>("operational.shiftEnded", {
 /** Implemented here, required by the Review Centre, run inside its unit (§5.4): the one way to `closed`. */
 export interface JobClosure {
   lockForClosure(uow: UnitOfWork, jobId: string): Promise<JobContextRecord>;
-  close(uow: UnitOfWork, jobId: string, notes: string | null, acknowledgedLosses: readonly string[]): Promise<void>;
+  /**
+   * This module's unfinished milestones, deliverables and pending requests, by kind, then id (§4.9). A
+   * read: no lock and no check of the job's state. The closing unit asks after `lockForClosure`.
+   */
+  unfinishedForJob(uow: UnitOfWork, jobId: string): Promise<UnfinishedItem[]>;
+  /** Records what the CEO confirmed and checks none of it: the Review Centre compares. */
+  close(uow: UnitOfWork, jobId: string, notes: string | null, acknowledged: readonly UnfinishedItem[]): Promise<void>;
   recordBlocked(uow: UnitOfWork, jobId: string, pendingCounts: PendingCounts): Promise<void>;
 }
 

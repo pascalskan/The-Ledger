@@ -9,6 +9,8 @@ import type {
   SubmissionType,
 } from "./codes";
 import type { CountedFile, CountedItem } from "./limits";
+import type { FirstHours } from "./review-flags";
+import type { EnteredHours, NoticedLimit, Warned, WarningThreshold } from "./warnings";
 import type { StoredFlags } from "./shift-timesheet";
 
 // What the use cases need of the store. Rows are of the company of the unit's context.
@@ -412,4 +414,159 @@ export interface UploadRepository<Unit> {
   lockFile(unit: Unit, file: StoredFile): Promise<void>;
   /** Names the checked object and stamps the arrival, once. */
   markArrived(unit: Unit, fileId: string, storageKey: string): Promise<void>;
+}
+
+// Part 4.3: what a reviewer reads, and the writes of a decision.
+
+/** A header as read. `position` is `submittedAt` in full, for a cursor. */
+export interface SubmissionHeader {
+  readonly submissionId: string;
+  readonly type: SubmissionType;
+  readonly jobId: string;
+  readonly submitterId: string;
+  readonly shiftId: string | null;
+  readonly status: SubmissionStatus;
+  readonly requiresCeo: boolean;
+  readonly rejectedSubmissionRef: string | null;
+  readonly capturedAt: Date | null;
+  readonly offlineQueued: boolean;
+  readonly submittedAt: Date;
+  readonly position: string;
+  readonly openedAt: Date | null;
+  readonly openedBy: string | null;
+  readonly decidedAt: Date | null;
+  readonly decidedBy: string | null;
+  readonly withdrawnAt: Date | null;
+  readonly arrivedLate: boolean;
+  readonly workOf: string | null;
+  /** A timesheet of hours accepted late; else null. */
+  readonly heldShiftId: string | null;
+}
+
+/** The rows of a list: of the company, or only those on the jobs of one or both lists. */
+export type ListedJobs =
+  | { readonly kind: "company" }
+  | { readonly kind: "jobs"; readonly all: readonly string[]; readonly lateOnly: readonly string[] };
+
+export interface SubmissionPage {
+  readonly jobs: ListedJobs;
+  readonly statuses: readonly SubmissionStatus[] | null;
+  readonly type: SubmissionType | null;
+  readonly jobId: string | null;
+  readonly submitterId: string | null;
+  readonly order: "oldest" | "newest";
+  readonly after: { readonly position: string; readonly id: string } | null;
+  readonly limit: number;
+}
+
+export interface ChainEntry {
+  readonly submissionId: string;
+  readonly jobId: string;
+  readonly status: SubmissionStatus;
+  readonly submittedAt: Date;
+}
+
+/** What a download needs of a file. */
+export interface ReviewedFile {
+  readonly submissionId: string | null;
+  readonly issueId: string | null;
+  readonly contentType: string;
+  /** Null until the file has arrived. */
+  readonly storageKey: string | null;
+}
+
+export interface ReviewRepository<Unit> {
+  findFile(unit: Unit, fileId: string): Promise<ReviewedFile | null>;
+  findHeader(unit: Unit, submissionId: string): Promise<SubmissionHeader | null>;
+  /** `FOR NO KEY UPDATE` on the header, read after the job's lock (§4.12). */
+  lockHeader(unit: Unit, submissionId: string): Promise<SubmissionHeader | null>;
+  /** By `submittedAt` and then id. */
+  listPage(unit: Unit, page: SubmissionPage): Promise<readonly SubmissionHeader[]>;
+  /** The jobs of the company's pending late costs, each once. */
+  listLateJobIds(unit: Unit): Promise<readonly string[]>;
+  /** The submission with every entry it corrects and every entry that corrects it, oldest first. */
+  listChain(unit: Unit, submissionId: string): Promise<readonly ChainEntry[]>;
+  findRejectionReason(unit: Unit, submissionId: string): Promise<string | null>;
+  markOpened(unit: Unit, submissionId: string, openedBy: string): Promise<void>;
+  markRejected(unit: Unit, submissionId: string, decidedBy: string, reason: string): Promise<void>;
+  markWithdrawn(unit: Unit, submissionId: string): Promise<void>;
+  /** Of those given, the ones with a waiting submission they sent or whose work it is. No lock. */
+  listSubmittersInReview(unit: Unit, userIds: readonly string[]): Promise<readonly string[]>;
+}
+
+/** What a reviewer is told of a timesheet's hours. No money: that is the pricing repository's. */
+export interface TimesheetFacts {
+  readonly submissionId: string;
+  readonly workerId: string;
+  readonly startedAt: Date;
+  readonly endedAt: Date;
+  readonly breakMinutes: number;
+  readonly workedSeconds: number;
+  readonly notes: string | null;
+  readonly pmClosed: boolean;
+  readonly pmClosedBy: string | null;
+  readonly pmCloseReason: string | null;
+  readonly recordedBy: string;
+  readonly startReceivedAt: Date;
+  readonly endReceivedAt: Date | null;
+  readonly heldShiftId: string | null;
+  readonly startsBeforeAssignment: boolean;
+  readonly endsAfterRemoval: boolean;
+  readonly endsAfterCompletion: boolean;
+}
+
+/** The latest timesheet of another shift of the same worker whose times intersect. */
+export interface IntersectingShift {
+  readonly submissionId: string;
+  readonly jobId: string;
+  readonly status: SubmissionStatus;
+  readonly startedAt: Date;
+  readonly endedAt: Date;
+}
+
+/** Another expense of the same job that one or more of the flags of §4.5 names. */
+export interface RelatedExpense {
+  readonly submissionId: string;
+  readonly status: SubmissionStatus;
+  readonly requiresCeo: boolean;
+  readonly sameDay: boolean;
+  readonly sameCost: boolean;
+  readonly uncorrectedCeo: boolean;
+}
+
+export interface ReviewFactsRepository<Unit> {
+  findTimesheet(unit: Unit, submissionId: string): Promise<TimesheetFacts | null>;
+  /** The shift's first timesheet. */
+  findFirstHours(unit: Unit, shiftId: string): Promise<FirstHours | null>;
+  listIntersecting(unit: Unit, submissionId: string): Promise<readonly IntersectingShift[]>;
+  listRelatedExpenses(unit: Unit, submissionId: string): Promise<readonly RelatedExpense[]>;
+}
+
+/** A timesheet's frozen price. Decimal text. */
+export interface TimesheetPrice {
+  readonly rate: string;
+  readonly rateCurrency: string;
+  readonly rateSource: string;
+  readonly rateSetBy: string;
+  readonly billableSeconds: number;
+  readonly grossValue: string;
+  readonly billableAdjustmentReason: string | null;
+}
+
+export interface PricingRepository<Unit> {
+  findPrice(unit: Unit, submissionId: string): Promise<TimesheetPrice | null>;
+}
+
+/** What the queue's warnings are made of (§4.15): the last 7 days of the company's rows. No lock. */
+export interface WarningRepository<Unit> {
+  /** Accounts over the threshold on one job, counting submissions and problems. */
+  listWarnedOnOneJob(unit: Unit, threshold: WarningThreshold): Promise<readonly Warned[]>;
+  /** People with more timesheets than the threshold. */
+  listWarnedTimesheets(unit: Unit, threshold: WarningThreshold): Promise<readonly Warned[]>;
+  /** Managers who entered more hours than the threshold: first timesheets of a shift, not their own. */
+  listWarnedHandEntries(unit: Unit, threshold: WarningThreshold): Promise<readonly Warned[]>;
+  /** The limit notices of the last 7 days. */
+  listNoticedLimits(unit: Unit): Promise<readonly NoticedLimit[]>;
+  /** Who entered hours for the workers named, in the last 7 days. */
+  listEnteredHours(unit: Unit, workerIds: readonly string[]): Promise<readonly EnteredHours[]>;
 }

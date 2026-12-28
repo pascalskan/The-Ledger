@@ -42,6 +42,7 @@ const REFUSALS: Readonly<Record<RefusalCode, readonly [status: number, message: 
 /** Every field a domain value may be refused for: the type makes a name left out fail to compile. */
 const FIELDS: Readonly<Record<FieldName, true>> = {
   accessNotes: true,
+  acknowledged: true,
   acknowledgedLosses: true,
   amount: true,
   "address.city": true,

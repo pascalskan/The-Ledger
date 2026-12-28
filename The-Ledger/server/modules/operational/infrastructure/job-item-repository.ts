@@ -1,4 +1,4 @@
-import { asc, eq, gt, sql, type SQL } from "drizzle-orm";
+import { asc, eq, gt, isNull, ne, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { Scope } from "../domain/access-policy";
@@ -105,6 +105,24 @@ function repository<K extends JobItemKind>(kind: K): JobItemRepository<UnitOfWor
         .orderBy(asc(table.itemId))
         .limit(limit);
       return rows.map(toRecord);
+    },
+
+    async listUnfinishedIds(uow, scope, jobId) {
+      const rows = await uow.tx
+        .select({ itemId: table.itemId })
+        .from(table)
+        .where(
+          tenantWhere(
+            table,
+            uow.context,
+            itemsIn(uow, scope),
+            eq(table.jobId, jobId),
+            ne(table.status, JOB_ITEMS[kind].finished),
+            isNull(table.removedAt),
+          ),
+        )
+        .orderBy(asc(table.itemId));
+      return rows.map((row) => row.itemId as JobItemId);
     },
 
     async insert(uow, item) {
