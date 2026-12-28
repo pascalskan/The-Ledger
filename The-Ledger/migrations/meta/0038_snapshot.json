@@ -1,6 +1,6 @@
 {
-  "id": "63842f81-1849-4455-8930-5b77e71b669b",
-  "prevId": "b8543282-debc-4446-a08e-ffd95cdcb574",
+  "id": "02ff699d-2ae2-4a9b-bcb5-48f5e2ac6112",
+  "prevId": "97840e1c-5b29-4582-b999-d85c37ee497e",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -6247,6 +6247,14 @@
         "files_uploaded_check": {
           "name": "files_uploaded_check",
           "value": "(storage_key IS NULL) = (uploaded_at IS NULL)"
+        },
+        "files_storage_key_check": {
+          "name": "files_storage_key_check",
+          "value": "storage_key ~ ('^' || company_id::text || '/files/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')"
+        },
+        "files_position_check": {
+          "name": "files_position_check",
+          "value": "position >= 1"
         }
       },
       "isRLSEnabled": false
@@ -6897,7 +6905,7 @@
         },
         "report_stock_lines_unit_check": {
           "name": "report_stock_lines_unit_check",
-          "value": "length(unit) BETWEEN 1 AND 50 AND unit = btrim(unit) AND unit !~ '[\\u0001-\\u001f\\u007f-\\u009f\\u2028\\u2029]'"
+          "value": "length(unit) BETWEEN 1 AND 20 AND unit = btrim(unit) AND unit !~ '[\\u0001-\\u001f\\u007f-\\u009f\\u2028\\u2029]'"
         },
         "report_stock_lines_notes_check": {
           "name": "report_stock_lines_notes_check",

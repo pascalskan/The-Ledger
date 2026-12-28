@@ -291,7 +291,7 @@ export const reportStockLines = reviewSchema.table(
     toHeader("report_stock_lines_submission_id_fkey", table),
     check("report_stock_lines_line_no_check", oneToFifty(sql`line_no`)),
     check("report_stock_lines_quantity_check", sql`quantity > 0 AND quantity <> 'NaN'`),
-    check("report_stock_lines_unit_check", textRule(sql`unit`, sql`50`)),
+    check("report_stock_lines_unit_check", textRule(sql`unit`, sql`20`)),
     check("report_stock_lines_notes_check", textRule(sql`notes`, sql`200`, forbiddenInLines)),
   ],
 );
@@ -504,6 +504,13 @@ export const files = reviewSchema.table(
     check("files_size_check", sql`byte_size BETWEEN 1 AND 10485760`),
     check("files_observation_check", sql`(observation_no IS NOT NULL) = (purpose = 'qa_photo')`),
     check("files_uploaded_check", sql`(storage_key IS NULL) = (uploaded_at IS NULL)`),
+    // The company's own final key and nothing after it: never an incoming one, which a signed upload
+    // URL could still write to.
+    check(
+      "files_storage_key_check",
+      sql`storage_key ~ ('^' || company_id::text || '/files/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')`,
+    ),
+    check("files_position_check", sql`position >= 1`),
     index("files_company_id_submission_id_idx").on(table.companyId, table.submissionId, table.position, table.fileId),
     index("files_company_id_issue_id_idx").on(table.companyId, table.issueId, table.position, table.fileId),
     index("files_company_id_uploaded_by_created_at_idx").on(table.companyId, table.uploadedBy, table.createdAt),

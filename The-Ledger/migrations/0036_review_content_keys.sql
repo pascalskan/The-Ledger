@@ -28,6 +28,9 @@ ALTER TABLE review.submission_limit_notices ADD CONSTRAINT submission_limit_noti
 ALTER TABLE review.issue_logs ADD CONSTRAINT issue_logs_job_id_fkey
   FOREIGN KEY (company_id, job_id) REFERENCES operational.jobs(company_id, job_id) ON DELETE RESTRICT;
 --> statement-breakpoint
+ALTER TABLE review.issue_logs ADD CONSTRAINT issue_logs_site_id_fkey
+  FOREIGN KEY (company_id, site_id) REFERENCES operational.sites(company_id, site_id) ON DELETE RESTRICT;
+--> statement-breakpoint
 ALTER TABLE review.submission_limit_notices ADD CONSTRAINT submission_limit_notices_job_id_fkey
   FOREIGN KEY (company_id, job_id) REFERENCES operational.jobs(company_id, job_id) ON DELETE RESTRICT;
 --> statement-breakpoint

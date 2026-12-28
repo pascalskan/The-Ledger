@@ -1,5 +1,5 @@
 {
-  "id": "0643e680-af86-4ab0-98f0-60ea84381d5a",
+  "id": "35240068-71c9-4a99-9dad-e4f39add3057",
   "prevId": "35d1f12c-41e8-4be0-9ccc-6f21e45820b0",
   "version": "7",
   "dialect": "postgresql",
@@ -6247,6 +6247,14 @@
         "files_uploaded_check": {
           "name": "files_uploaded_check",
           "value": "(storage_key IS NULL) = (uploaded_at IS NULL)"
+        },
+        "files_storage_key_check": {
+          "name": "files_storage_key_check",
+          "value": "storage_key ~ ('^' || company_id::text || '/files/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')"
+        },
+        "files_position_check": {
+          "name": "files_position_check",
+          "value": "position >= 1"
         }
       },
       "isRLSEnabled": false
@@ -6897,7 +6905,7 @@
         },
         "report_stock_lines_unit_check": {
           "name": "report_stock_lines_unit_check",
-          "value": "length(unit) BETWEEN 1 AND 50 AND unit = btrim(unit) AND unit !~ '[\\u0001-\\u001f\\u007f-\\u009f\\u2028\\u2029]'"
+          "value": "length(unit) BETWEEN 1 AND 20 AND unit = btrim(unit) AND unit !~ '[\\u0001-\\u001f\\u007f-\\u009f\\u2028\\u2029]'"
         },
         "report_stock_lines_notes_check": {
           "name": "report_stock_lines_notes_check",

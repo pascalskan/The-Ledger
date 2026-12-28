@@ -40,7 +40,9 @@ CREATE TABLE "review"."files" (
 	CONSTRAINT "files_content_type_check" CHECK (content_type IN ('image/jpeg','image/png') OR (content_type = 'application/pdf' AND purpose = 'receipt')),
 	CONSTRAINT "files_size_check" CHECK (byte_size BETWEEN 1 AND 10485760),
 	CONSTRAINT "files_observation_check" CHECK ((observation_no IS NOT NULL) = (purpose = 'qa_photo')),
-	CONSTRAINT "files_uploaded_check" CHECK ((storage_key IS NULL) = (uploaded_at IS NULL))
+	CONSTRAINT "files_uploaded_check" CHECK ((storage_key IS NULL) = (uploaded_at IS NULL)),
+	CONSTRAINT "files_storage_key_check" CHECK (storage_key ~ ('^' || company_id::text || '/files/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')),
+	CONSTRAINT "files_position_check" CHECK (position >= 1)
 );
 --> statement-breakpoint
 CREATE TABLE "review"."issue_logs" (
@@ -119,7 +121,7 @@ CREATE TABLE "review"."report_stock_lines" (
 	CONSTRAINT "report_stock_lines_pkey" PRIMARY KEY("company_id","submission_id","line_no"),
 	CONSTRAINT "report_stock_lines_line_no_check" CHECK (line_no BETWEEN 1 AND 50),
 	CONSTRAINT "report_stock_lines_quantity_check" CHECK (quantity > 0 AND quantity <> 'NaN'),
-	CONSTRAINT "report_stock_lines_unit_check" CHECK (length(unit) BETWEEN 1 AND 50 AND unit = btrim(unit) AND unit !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'),
+	CONSTRAINT "report_stock_lines_unit_check" CHECK (length(unit) BETWEEN 1 AND 20 AND unit = btrim(unit) AND unit !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'),
 	CONSTRAINT "report_stock_lines_notes_check" CHECK (length(notes) BETWEEN 1 AND 200 AND notes = btrim(notes) AND notes !~ '[\u0001-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]')
 );
 --> statement-breakpoint
