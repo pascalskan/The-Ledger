@@ -1,0 +1,179 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { ExecutionContext, FileContentType, FileStorage, ModuleDeps, UnitOfWork } from "../../../platform";
+import { RefusedError } from "../domain/errors";
+import { assertUploadOpen, isDeclaredContent } from "../domain/files";
+import type { OwnedFile, StoredFile, UploadRepository } from "../domain/repositories";
+import { actorWith, ANYONE, command, type ReviewDependencies } from "./context";
+import { fieldsOf } from "./fields";
+
+// UC4-14, UC4-15 and the sender's side of Q4-07 (§4.13). A file is reached by the sender of its
+// submission or problem and by no one else here: anyone else is answered as for no file.
+
+export interface FileDependencies extends ReviewDependencies {
+  readonly storage: FileStorage;
+  readonly uploads: UploadRepository<UnitOfWork>;
+  readonly logger: ModuleDeps["logger"];
+}
+
+export type UploadAnswer =
+  | { readonly arrived: true }
+  | {
+      readonly arrived: false;
+      readonly url: string;
+      readonly method: "PUT";
+      readonly headers: Readonly<Record<string, string>>;
+      readonly expiresAt: Date;
+    };
+
+const uuid = z.strictObject({ fileId: z.string().uuid() });
+/** In lower case: a key is built from it. */
+const knownFileId = (value: unknown) => fieldsOf(uuid, { fileId: value }).fileId.toLowerCase();
+
+const incomingKey = (companyId: string, fileId: string) => `${companyId.toLowerCase()}/incoming/${fileId}`;
+const finalKey = (companyId: string) => `${companyId.toLowerCase()}/files/${randomUUID()}`;
+
+/** A refusal that the next try would meet again. */
+const isFinal = (error: unknown) =>
+  error instanceof RefusedError && (error.code === "UPLOAD_CLOSED" || error.code === "JOB_NOT_OPEN");
+
+async function ownFile(deps: FileDependencies, uow: UnitOfWork, actorId: string, fileId: string): Promise<OwnedFile> {
+  const found = await deps.uploads.findFile(uow, fileId);
+  if (found === null || found.ownerId !== actorId) throw new RefusedError("NOT_FOUND");
+  return found;
+}
+
+async function assertOpen(deps: FileDependencies, uow: UnitOfWork, found: OwnedFile, status: string | null) {
+  if (status === null) throw new RefusedError("NOT_FOUND");
+  assertUploadOpen(found.owner, status, await deps.issues.readClock(uow));
+}
+
+/** `FileRef` of §6.3, for a file that has arrived. */
+const arrivedRef = (file: StoredFile) => ({
+  fileId: file.fileId,
+  purpose: file.purpose,
+  position: file.position,
+  observationNo: file.observationNo,
+  contentType: file.contentType,
+  byteSize: file.byteSize,
+  arrived: true,
+});
+
+/**
+ * Deletes an object that is no longer wanted. A failure changes no answer: the object is one that no
+ * row names, left to the clean-up of Phase 9.
+ */
+async function discard(deps: FileDependencies, context: ExecutionContext, fileId: string, key: string) {
+  try {
+    await deps.storage.delete(key);
+  } catch (error) {
+    const problem = error instanceof Error ? error.name : "unknown";
+    deps.logger.warn({ companyId: context.companyId, fileId, problem }, "file_object_not_deleted");
+  }
+}
+
+export async function requestUpload(
+  deps: FileDependencies,
+  context: ExecutionContext,
+  id: unknown,
+): Promise<UploadAnswer> {
+  const actor = actorWith(context, ANYONE);
+  const fileId = knownFileId(id);
+  const wanted = await command(deps, context, ANYONE, async (uow) => {
+    const found = await ownFile(deps, uow, actor.userId, fileId);
+    if (found.file.storageKey !== null) return null;
+    const job = await deps.jobs.getJobContext(uow, found.jobId);
+    await assertOpen(deps, uow, found, job?.status ?? null);
+    return found.file;
+  });
+  if (wanted === null) return { arrived: true };
+  const contentType = wanted.contentType as FileContentType;
+  const signed = await deps.storage.signUpload(incomingKey(context.companyId, fileId), contentType, wanted.byteSize);
+  return {
+    arrived: false,
+    url: signed.url,
+    method: "PUT",
+    headers: { "Content-Type": contentType },
+    expiresAt: signed.expiresAt,
+  };
+}
+
+/**
+ * The incoming object is copied to a new key and the copy is checked, outside any unit: a URL that is
+ * still valid can change the incoming object only. Then one unit takes the locks, reads the state
+ * again and names the copy. The copy is deleted unless that unit named it; where the commit itself
+ * fails it is kept, since the row may name it. The incoming object is deleted only after a commit or
+ * a final refusal, because the phone sends the confirm again.
+ */
+export async function confirmUpload(deps: FileDependencies, context: ExecutionContext, id: unknown) {
+  const actor = actorWith(context, ANYONE);
+  const fileId = knownFileId(id);
+  const incoming = incomingKey(context.companyId, fileId);
+  const dropIncoming = () => discard(deps, context, fileId, incoming);
+  const read = () =>
+    command(deps, context, ANYONE, async (uow) => {
+      const found = await ownFile(deps, uow, actor.userId, fileId);
+      if (found.file.storageKey === null) {
+        const job = await deps.jobs.getJobContext(uow, found.jobId);
+        await assertOpen(deps, uow, found, job?.status ?? null);
+      }
+      return found.file;
+    });
+
+  try {
+    const declared = await read();
+    if (declared.storageKey !== null) return arrivedRef(declared);
+
+    const copy = finalKey(context.companyId);
+    if (!(await deps.storage.copy(incoming, copy))) {
+      // Another confirm may have taken it since the read.
+      const again = await read();
+      if (again.storageKey !== null) return arrivedRef(again);
+      throw new RefusedError("UPLOAD_MISSING");
+    }
+
+    // Whether the copy stays: set by the unit that names it, taken back where its work fails.
+    let kept = false;
+    try {
+      const stored = await deps.storage.inspect(copy);
+      // A copy just made and not found is a fault of the store, not of the file.
+      if (stored === null) throw new Error("The copy of an upload is not there");
+      if (!isDeclaredContent(declared.contentType, declared.byteSize, stored)) {
+        await dropIncoming();
+        throw new RefusedError("UPLOAD_MISMATCH");
+      }
+      const file = await command(deps, context, ANYONE, async (uow) => {
+        const { jobId } = await ownFile(deps, uow, actor.userId, fileId);
+        const status = await deps.jobs.lockJobForSubmission(uow, jobId);
+        await deps.uploads.lockFile(uow, declared);
+        const found = await ownFile(deps, uow, actor.userId, fileId);
+        // Another confirm won: answered as it stands.
+        if (found.file.storageKey !== null) return found.file;
+        await assertOpen(deps, uow, found, status);
+        await deps.uploads.markArrived(uow, fileId, copy);
+        // The last statement of the work: only the commit is left, and one that fails may have happened.
+        kept = true;
+        return found.file;
+      });
+      await dropIncoming();
+      return arrivedRef(file);
+    } finally {
+      if (!kept) await discard(deps, context, fileId, copy);
+    }
+  } catch (error) {
+    if (isFinal(error)) await dropIncoming();
+    throw error;
+  }
+}
+
+export async function downloadLink(deps: FileDependencies, context: ExecutionContext, id: unknown) {
+  const actor = actorWith(context, ANYONE);
+  const fileId = knownFileId(id);
+  const file = await command(deps, context, ANYONE, async (uow) => {
+    const found = await ownFile(deps, uow, actor.userId, fileId);
+    if (found.file.storageKey === null) throw new RefusedError("NOT_FOUND");
+    return found.file;
+  });
+  const signed = await deps.storage.signDownload(file.storageKey!, file.contentType as FileContentType);
+  return { url: signed.url, expiresAt: signed.expiresAt };
+}

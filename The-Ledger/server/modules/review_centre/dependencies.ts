@@ -14,6 +14,7 @@ import {
 } from "../operational";
 import { asPort } from "./api/errors";
 import type { ReviewDependencies } from "./application/context";
+import type { FileDependencies } from "./application/files";
 import { createPendingSubmissions } from "./application/pending-submissions";
 import { createShiftEnded } from "./application/shift-timesheet";
 import { noUsageCatalogue, type UsageCatalogue } from "./application/usage-catalogue";
@@ -26,6 +27,7 @@ import { mineRepository } from "./infrastructure/mine-repository";
 import { reportRepository } from "./infrastructure/report-repository";
 import { submissionRepository } from "./infrastructure/submission-repository";
 import { timesheetRepository } from "./infrastructure/timesheet-repository";
+import { uploadRepository } from "./infrastructure/upload-repository";
 
 // The providers of the two ports of Operational that this module implements. Neither uses a port, so
 // neither takes the platform's dependencies: both are also made in the worker.
@@ -73,4 +75,9 @@ export function createReviewDependencies(
     notices: limitNoticeRepository,
     mine: mineRepository,
   } satisfies ReviewDependencies);
+}
+
+/** What the file use cases take beside the shared set: the store, and a log for a delete that fails. */
+export function createFileDependencies(deps: ModuleDeps, shared: ReviewDependencies): FileDependencies {
+  return Object.freeze({ ...shared, storage: deps.fileStorage, uploads: uploadRepository, logger: deps.logger });
 }

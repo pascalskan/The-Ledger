@@ -1,3 +1,4 @@
+import type { FileOwnerState } from "./files";
 import type {
   ExpenseCategory,
   IssueStatus,
@@ -392,4 +393,23 @@ export interface MineRepository<Unit> {
     limit: number,
   ): Promise<readonly MyIssueRow[]>;
   filesOfIssues(unit: Unit, issueIds: readonly string[]): Promise<ReadonlyMap<string, readonly StoredFile[]>>;
+}
+
+// UC4-14, UC4-15 and Q4-07: a declared file with what it belongs to.
+
+export interface OwnedFile {
+  readonly file: StoredFile;
+  /** The submitter of its submission, or the reporter of its problem. */
+  readonly ownerId: string;
+  readonly jobId: string;
+  readonly owner: FileOwnerState;
+}
+
+export interface UploadRepository<Unit> {
+  /** Null for no such file of this company. No lock. */
+  findFile(unit: Unit, fileId: string): Promise<OwnedFile | null>;
+  /** The submission or problem, then the file, both `FOR NO KEY UPDATE` (§4.12, levels 8 and 9). */
+  lockFile(unit: Unit, file: StoredFile): Promise<void>;
+  /** Names the checked object and stamps the arrival, once. */
+  markArrived(unit: Unit, fileId: string, storageKey: string): Promise<void>;
 }

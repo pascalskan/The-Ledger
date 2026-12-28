@@ -1,5 +1,7 @@
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import os from "node:os";
+import path from "node:path";
 import supertest from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -12,6 +14,7 @@ import {
   noProviderEmailTransport,
   readTestDatabaseInputs,
   seedCompanies,
+  createTestFileStorage,
   signPlatformToken,
   type AuthKeys,
   type TestPools,
@@ -36,6 +39,10 @@ let pools: TestPools;
 let app: ReturnType<typeof createApiApp>;
 let auth: AuthKeys;
 
+/** The store's folder, and what a test lets happen between a confirm's copy and its locks. */
+let root: string;
+let beforeInspect: () => Promise<unknown> = async () => {};
+
 beforeAll(async () => {
   pools = createTestPools();
   const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
@@ -54,7 +61,10 @@ beforeAll(async () => {
   if (config.mode !== "full") throw new Error("the API tests need full mode");
   auth = await importAuthKeys(config);
   const logger = createLogger({ service: "api", level: "fatal" });
+  root = mkdtempSync(path.join(os.tmpdir(), "ledger-files-"));
+  const disk = createTestFileStorage({ root });
   const registries = buildRegistries({
+    fileStorage: { ...disk, inspect: async (key) => (await beforeInspect(), disk.inspect(key)) },
     modules: [
       createIdentityModule({ provideCeoReentry: true }),
       tenantModule,
@@ -75,6 +85,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await pools.end();
+  rmSync(root, { recursive: true, force: true });
 });
 
 type Role = "ceo" | "pm" | "worker";
@@ -569,5 +580,126 @@ describe("the sender's own lists", () => {
     ]);
     expect((await read(w.worker, `/issues/${problem.issueId}`)).data.status).toBe("closed");
     expect((await call(w.other, "get", `/review-centre/me/issues/${problem.issueId}`)).status).toBe(404);
+  });
+});
+
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(996, 1)]);
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(992, 1)]);
+
+describe("a file", () => {
+  const ask = (who: Person, fileId: string, step: "upload" | "confirm") =>
+    call(who, "post", `/review-centre/me/files/${fileId}/${step}`);
+  const code = async (answer: ReturnType<typeof ask>) => {
+    const res = await answer;
+    return [res.status, res.body.error?.code];
+  };
+  const put = async (who: Person, fileId: string, bytes: Buffer) => {
+    const to = (await ask(who, fileId, "upload")).body.data;
+    expect([to.arrived, to.method]).toEqual([false, "PUT"]);
+    expect((await supertest(app).put(to.url).set(to.headers).send(bytes)).status).toBe(204);
+  };
+  const objects = (companyId: string, place: "incoming" | "files") => {
+    try {
+      return readdirSync(path.join(root, companyId, place));
+    } catch {
+      return [];
+    }
+  };
+  const row = async (fileId: string) =>
+    (await owner("SELECT storage_key, uploaded_at IS NOT NULL AS uploaded FROM review.files WHERE file_id = $1", [fileId]))[0];
+  /** A cost with its receipt declared. */
+  const receiptOf = async (w: World, jobId = w.jobId) => {
+    const receipt = photo();
+    const body = expense(jobId, { receipt });
+    await taken(w.worker, "expenses", body);
+    return { fileId: receipt.fileId, submissionId: body.submissionId as string };
+  };
+
+  it("goes up, is confirmed once and comes down, for its sender only", async () => {
+    const w = await world();
+    const { fileId } = await receiptOf(w);
+    expect(await code(ask(w.worker, fileId, "confirm"))).toEqual([422, "UPLOAD_MISSING"]);
+    await put(w.worker, fileId, JPEG);
+    for (const who of [w.other, w.pm, w.ceo]) {
+      expect(await code(ask(who, fileId, "upload"))).toEqual([404, "NOT_FOUND"]);
+      expect(await code(ask(who, fileId, "confirm"))).toEqual([404, "NOT_FOUND"]);
+    }
+    expect((await call(w.worker, "get", `/review-centre/me/files/${fileId}`)).status).toBe(404);
+
+    const answers = await Promise.all([ask(w.worker, fileId, "confirm"), ask(w.worker, fileId.toUpperCase(), "confirm")]);
+    const ref = { fileId, purpose: "receipt", position: 1, observationNo: null, contentType: "image/jpeg", byteSize: 1000, arrived: true };
+    expect(answers.map((res) => [res.status, res.body.data])).toEqual([[200, ref], [200, ref]]);
+    const kept = objects(w.companyId, "files");
+    expect([kept.length, objects(w.companyId, "incoming")]).toEqual([1, []]);
+    expect(await row(fileId)).toEqual({ storage_key: `${w.companyId}/files/${kept[0]}`, uploaded: true });
+    expect((await ask(w.worker, fileId, "upload")).body.data).toEqual({ arrived: true });
+
+    for (const who of [w.other, w.pm]) {
+      expect((await call(who, "get", `/review-centre/me/files/${fileId}`)).status).toBe(404);
+    }
+    const link = (await read(w.worker, `/files/${fileId}`)).data;
+    const got = await supertest(app).get(link.url).buffer(true);
+    expect([got.status, got.headers["content-type"], got.body]).toEqual([200, "image/jpeg", JPEG]);
+  });
+
+  it("that is not as declared is refused, and neither object is left", async () => {
+    const w = await world();
+    const { fileId } = await receiptOf(w);
+    await put(w.worker, fileId, Buffer.concat([PNG, Buffer.alloc(1000 - PNG.length)]));
+    expect(await code(ask(w.worker, fileId, "confirm"))).toEqual([422, "UPLOAD_MISMATCH"]);
+    expect([objects(w.companyId, "files"), objects(w.companyId, "incoming")]).toEqual([[], []]);
+    expect(await row(fileId)).toEqual({ storage_key: null, uploaded: false });
+  });
+
+  it("is refused where its cost was decided between the copy and the locks", async () => {
+    const w = await world();
+    const { fileId, submissionId } = await receiptOf(w);
+    await put(w.worker, fileId, JPEG);
+    beforeInspect = async () => {
+      await owner("UPDATE review.submissions SET opened_at = now(), opened_by = $2 WHERE submission_id = $1", [
+        submissionId, w.ceo.userId,
+      ]);
+      await owner("UPDATE review.submissions SET status = 'approved', decided_at = now(), decided_by = $2 WHERE submission_id = $1", [
+        submissionId, w.ceo.userId,
+      ]);
+    };
+    try {
+      expect(await code(ask(w.worker, fileId, "confirm"))).toEqual([422, "UPLOAD_CLOSED"]);
+    } finally {
+      beforeInspect = async () => {};
+    }
+    expect([objects(w.companyId, "files"), objects(w.companyId, "incoming")]).toEqual([[], []]);
+    expect(await code(ask(w.worker, fileId, "upload"))).toEqual([422, "UPLOAD_CLOSED"]);
+  });
+
+  it("of a finished job is taken for a late cost only", async () => {
+    const w = await world();
+    const jobId = await w.job("active");
+    const early = await receiptOf(w, jobId);
+    const reported = issue(jobId, { photos: [photo()] });
+    await taken(w.worker, "issues", reported);
+    await move(jobId, "closed");
+    const photoId = (reported.photos as { fileId: string }[])[0]!.fileId;
+    for (const fileId of [early.fileId, photoId]) {
+      expect(await code(ask(w.worker, fileId, "upload"))).toEqual([422, "JOB_NOT_OPEN"]);
+      expect(await code(ask(w.worker, fileId, "confirm"))).toEqual([422, "JOB_NOT_OPEN"]);
+    }
+    const lateCost = await receiptOf(w, jobId);
+    await put(w.worker, lateCost.fileId, JPEG);
+    expect((await ask(w.worker, lateCost.fileId, "confirm")).status).toBe(200);
+  });
+
+  it("takes no body, query or other id", async () => {
+    const w = await world();
+    const { fileId } = await receiptOf(w);
+    const statuses = async (answers: ReturnType<typeof ask>[]) => (await Promise.all(answers)).map((res) => res.status);
+    expect(
+      await statuses([
+        call(w.worker, "post", `/review-centre/me/files/${fileId}/upload`, { byteSize: 1 }),
+        call(w.worker, "post", `/review-centre/me/files/${fileId}/confirm?x=1`),
+        ask(w.worker, "not-a-file", "upload"),
+        ask(w.worker, randomUUID(), "confirm"),
+      ]),
+    ).toEqual([400, 400, 400, 404]);
   });
 });
