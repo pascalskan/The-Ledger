@@ -395,6 +395,7 @@ describe("the catalogue of part 4.1", () => {
       "submissions_company_id_job_id_late_pending_idx (company_id, job_id) WHERE ((status = 'pending_review'::text) AND arrived_late)",
       "submissions_company_id_job_id_submitted_at_idx (company_id, job_id, submitted_at, submission_id)",
       `submissions_company_id_job_id_submitted_at_pending_idx (company_id, job_id, submitted_at, submission_id) ${pending}`,
+      "submissions_company_id_rejected_submission_ref_idx (company_id, rejected_submission_ref)",
       "submissions_company_id_shift_id_type_idx (company_id, shift_id, submission_type, submitted_at, submission_id)",
       "submissions_company_id_submitted_at_idx (company_id, submitted_at, submission_id)",
       `submissions_company_id_submitted_at_pending_idx (company_id, submitted_at, submission_id) ${pending}`,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accountNotices, type NoticeFacts } from "./domain/warnings";
+import { accountNotices, WARNING_THRESHOLDS, type NoticeFacts } from "./domain/warnings";
 
 const none: NoticeFacts = { onOneJob: [], timesheets: [], handEntries: [], notices: [], entered: [] };
 
@@ -19,6 +19,14 @@ describe("the accounts the queue names", () => {
       { workerId: "w", enteredBy: "b", jobId: "j2" },
     ],
   };
+
+  it("has the figures of §4.15", () => {
+    expect(WARNING_THRESHOLDS).toEqual({
+      onOneJob: { day: 50, week: 100 },
+      timesheets: { day: 30, week: 60 },
+      handEntries: { day: 100, week: 200 },
+    });
+  });
 
   it("shows the CEO every warning, code and enterer", () => {
     expect(accountNotices(facts, null)).toEqual([

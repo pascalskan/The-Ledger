@@ -472,6 +472,13 @@ describe("what a detail is made of", () => {
     expect(await warned(1)).toEqual([{ accountId: w.pm.userId, jobId: w.jobId }]);
     // Two typed and one of the worker's own: the threshold is passed only by counting that one.
     expect(await warned(2)).toEqual([]);
+
+    // Over a week's figure, never at it: two entered by the PM, three timesheets of the worker.
+    const inWeek = (query: "listWarnedHandEntries" | "listWarnedTimesheets", week: number) =>
+      inUnit<readonly unknown[]>(w.companyId, (uow) => warningRepository[query](uow, { day: 1000, week } as never));
+    expect([await inWeek("listWarnedHandEntries", 2), await inWeek("listWarnedTimesheets", 3)]).toEqual([[], []]);
+    expect((await inWeek("listWarnedHandEntries", 1)).length).toBe(1);
+    expect((await inWeek("listWarnedTimesheets", 2)).length).toBe(1);
   });
 });
 
@@ -491,6 +498,23 @@ describe("the flag of an uncorrected CEO cost", () => {
     expect(ids((flags.uncorrected_ceo_expense?.rows ?? []) as { submissionId: string }[])).toEqual(
       requiresCeo ? [] : [withdrawn],
     );
+  });
+});
+
+describe("a rejected correction that nothing has corrected", () => {
+  it("keeps the flag of an uncorrected CEO cost", async () => {
+    const w = await world();
+    const rejected = async (header: Record<string, unknown>) => {
+      const id = await expense(w, { header: { requires_ceo: true, ...header }, content: { date_incurred: "2026-02-01" } });
+      expect((await post(w.ceo, `/expenses/${id}/open`)).status).toBe(200);
+      expect((await post(w.ceo, `/expenses/${id}/reject`, { reason: REASON })).status).toBe(200);
+      return id;
+    };
+    const correction = await rejected({ rejected_submission_ref: await rejected({}) });
+    const other = await expense(w, { content: { date_incurred: "2026-04-01" } });
+
+    const flags = flagsOf((await post(w.ceo, `/expenses/${other}/open`)).data);
+    expect(ids(flags.uncorrected_ceo_expense!.rows as { submissionId: string }[])).toEqual([correction]);
   });
 });
 
@@ -533,11 +557,15 @@ describe("the accounts that send unusually much", () => {
     const notices = async () => (await get(w.ceo, "/queue?limit=1")).body.limitNotices;
     expect(await notices()).toEqual([]);
 
-    // Three days more than 24 hours apart, none over 50, 51 more in all.
-    for (const daysAgo of [2, 4, 6]) {
-      const submitted_at = new Date(NOW - daysAgo * 86_400_000).toISOString();
-      for (let i = 0; i < 17; i += 1) await expense(w, { header: { submitted_at } });
-    }
+    // Days more than 24 hours apart, none over 50: exactly 100 in the week, then 101.
+    const daysAgo = async (days: number, count: number) => {
+      const submitted_at = new Date(NOW - days * 86_400_000).toISOString();
+      for (let i = 0; i < count; i += 1) await expense(w, { header: { submitted_at } });
+    };
+    await daysAgo(2, 25);
+    await daysAgo(4, 25);
+    expect(await notices()).toEqual([]);
+    await daysAgo(6, 1);
     expect(await notices()).toMatchObject([{ account: { userId: w.worker.userId }, warning: true }]);
   });
 
@@ -597,7 +625,7 @@ describe("a submission as a reviewer sees it", () => {
     // A repeat by another writes nothing: the first opener stands.
     expect((await post(w.ceo, `/timesheets/${id}/open`)).data.openedBy.userId).toBe(w.pm.userId);
     expect((await get(w.pm, `/expenses/${id}`)).code).toBe("NOT_FOUND");
-    expect((await get(w.pm, "/timesheets/nothing")).code).toBe("NOT_FOUND");
+    expect((await get(w.pm, "/timesheets/nothing")).status).toBe(400);
     expect((await post(w.pm, `/timesheets/${id}/open`, { status: "approved" })).status).toBe(400);
     const otherPm = await user(w.companyId, "pm");
     expect((await get(otherPm, `/timesheets/${id}`)).code).toBe("NOT_FOUND");
