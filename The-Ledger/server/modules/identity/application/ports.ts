@@ -1,8 +1,10 @@
 import { definePort, type UnitOfWork } from "../../../platform";
+import type { ApiRequest } from "./context";
 
-// The two ports Identity defines and does not implement (§4.14): what a CEO is shown to check
-// before reactivating someone. They inform and block nothing. Rates are pay data: the answer goes
-// to the CEO's screen and nowhere else, never to a log, an event or an audit entry.
+// Identity's ports. The first two it defines and does not implement (§4.14): what a CEO is shown to
+// check before reactivating someone. They inform and block nothing. Rates are pay data: the answer
+// goes to the CEO's screen and nowhere else, never to a log, an event or an audit entry. The third
+// it implements itself (api/ceo-reentry.ts).
 
 export interface PortList<T> {
   readonly items: readonly T[];
@@ -59,3 +61,32 @@ export const archivedEquipmentPort = definePort<ArchivedEquipmentPort>("identity
   humanOnly: true,
   roles: ["ceo"],
 });
+
+/**
+ * Always `{}`: the password hash and the enrolment stay inside Identity, and only the object
+ * Identity made is accepted, in the request that made it.
+ */
+export type ReentryProof = object;
+
+export interface PreparedReentry {
+  /**
+   * Phase 2 §4.12 steps 2 to 4, to be called with no unit open. Drops `req.body` before anything
+   * else, so the caller copies both values out of it first. Refusals are the `AppError`s of
+   * Identity's own routes; a recovery code is not accepted.
+   */
+  compare(req: ApiRequest, input: { currentPassword?: string; code?: string }): Promise<ReentryProof>;
+}
+
+export interface CeoReentry {
+  /** In a short unit, closed before `compare`. */
+  prepare(uow: UnitOfWork): Promise<PreparedReentry>;
+  /**
+   * §4.12 step 5, in the use case's unit, before anything is written. That unit runs under the
+   * same context object as `prepare`'s. It takes no lock: the caller already holds the lock that
+   * confirms the actor's authority there.
+   */
+  confirm(uow: UnitOfWork, proof: ReentryProof): Promise<void>;
+}
+
+/** The CEO's own password and authenticator code again, for another module (Phase 5 §4.15). */
+export const ceoReentryPort = definePort<CeoReentry>("identity.ceoReentry", { humanOnly: true, roles: ["ceo"] });
