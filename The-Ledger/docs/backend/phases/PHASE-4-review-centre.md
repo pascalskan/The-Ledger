@@ -1032,7 +1032,7 @@ The production `operationalModule` requires the first two and provides the third
 | `correction_request` | `review_centre.unfinishedCorrections` (5) | |
 
    Any one not named in the request's `acknowledged` is `409 UNFINISHED_ITEMS`, whose `details.items` lists **everything** unfinished at that moment, named or not; nothing is written. A name that is no longer there is ignored. So something that appears after the list was shown stops the closing until it is confirmed too.
-6. `close(jobId, notes, acknowledged)`, with the items present and named. Operational writes `job_closed`, listing them, and `JobClosed`.
+6. `close(jobId, notes, acknowledged)`, with the items present and named. Operational writes `job_closed`, listing them (past 500 the rest in `job_acknowledged_items`), and `JobClosed`.
 
 The two later ports are each `listForJob(uow, jobId): UnfinishedItem[]`, `{ humanOnly: true, roles: ['ceo'] }`. The phase that provides one adds, in one commit: its token in this module, `optionalPorts`, a factory option (`requireUnfinishedAssets`, `requireUnfinishedCorrections`) switched on in the registry so that a missing provider stops start-up, the call here and in the preview, and its kind in Operational's exported type. There is no second list of kinds.
 
