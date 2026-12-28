@@ -10,6 +10,8 @@ import * as jobSurface from "./application/job-surface";
 import * as surface from "./application/public-surface";
 import {
   jobClosurePort,
+  pendingSubmissionsPort,
+  shiftEndedPort,
   type JobClosure,
   type LateAcceptance,
   type PendingSubmissions,
@@ -35,7 +37,7 @@ import { workerProfileRepository } from "./infrastructure/profile-repository";
 // The operational module's public surface (Phase 3 spec §4.9). No command is exported here, and no
 // function returns a rate.
 
-export { jobClosurePort, type JobClosure, type PendingSubmissions };
+export { jobClosurePort, pendingSubmissionsPort, shiftEndedPort, type JobClosure, type PendingSubmissions };
 export type { LateAcceptance, ShiftEnded, ShiftEndedInput };
 export type { ShiftRecordAnswer } from "./application/shift-record";
 export type { OpenShift } from "./domain/shift-records";
@@ -74,9 +76,9 @@ export const listOpenShifts = (
 ) => surface.listOpenShifts({ shifts: shiftRepository }, uow, of);
 
 export interface OperationalOptions {
-  /** The Review Centre's answers; "nothing pending, no losses" until Phase 4. */
+  /** A fake for tests. Without one the module requires `operational.pendingSubmissions`. */
   readonly pendingSubmissions?: PendingSubmissions;
-  /** The Review Centre's timesheets; none, and a late acceptance refused, until Phase 4. */
+  /** A fake for tests. Without one the module requires `operational.shiftEnded`. */
   readonly shiftEnded?: ShiftEnded;
   /** Provides `operational.jobClosure`. Off until the Review Centre requires it (§4.9). */
   readonly exposeClosurePort?: boolean;
@@ -96,12 +98,16 @@ export function createOperationalModule(options: OperationalOptions = {}): Modul
   let requestLimitLog: ReturnType<typeof createRequestLimitLog> | undefined;
   let shiftLimitLog: ReturnType<typeof createShiftLimitLog> | undefined;
   const shiftLog = (deps: ModuleDeps) => (shiftLimitLog ??= createShiftLimitLog(deps));
+  // A port can be taken only while the routers are built, so this is called inside their factories.
+  const reviewPorts = (deps: ModuleDeps) => ({
+    pendingSubmissions: options.pendingSubmissions ?? deps.ports.get(pendingSubmissionsPort),
+    shiftEnded: options.shiftEnded ?? deps.ports.get(shiftEndedPort),
+  });
   const useCases = (deps: ModuleDeps) =>
     createOperationalUseCases(
       deps,
-      options.pendingSubmissions,
+      reviewPorts(deps),
       (requestLimitLog ??= createRequestLimitLog(deps)),
-      options.shiftEnded,
       shiftLog(deps),
     );
   const router =
@@ -112,7 +118,11 @@ export function createOperationalModule(options: OperationalOptions = {}): Modul
     name: "operational",
     auditEntryTypes: Object.values(AUDIT_CATALOGUE),
     producesEvents: Object.values(EVENT_CATALOGUE),
-    requiresPorts: [userAuthorityPort],
+    requiresPorts: [
+      userAuthorityPort,
+      ...(options.pendingSubmissions === undefined ? [pendingSubmissionsPort] : []),
+      ...(options.shiftEnded === undefined ? [shiftEndedPort] : []),
+    ],
     providesPorts: [
       bind(archivedWorkPort, createArchivedWorkProvider),
       ...(options.exposeClosurePort === true ? [bind(jobClosurePort, jobClosureProvider)] : []),
@@ -123,7 +133,7 @@ export function createOperationalModule(options: OperationalOptions = {}): Modul
       "/workers": (deps) => {
         const routes = routerFor(deps);
         // A worker's jobs have a factory of use cases of their own (§4.4).
-        const worker = createWorkerUseCases(deps, options.shiftEnded, shiftLog(deps));
+        const worker = createWorkerUseCases(deps, reviewPorts(deps), shiftLog(deps));
         addWorkerJobRoutes(deps, routes, worker.jobs);
         addWorkerShiftRoutes(deps, routes, worker.shiftQueries, worker.shifts);
         return createWorkerRouter(deps, useCases(deps), routes);

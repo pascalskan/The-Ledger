@@ -6,10 +6,13 @@ import { rateRepository } from "./infrastructure/rate-repository";
 // §4.4: what every use case receives holds no pay rates.
 
 describe("createSharedDependencies", () => {
-  const shared = createSharedDependencies({
-    ports: { get: () => ({}), find: () => undefined },
-    runInTransaction: async () => undefined,
-  } as unknown as ModuleDeps);
+  const shared = createSharedDependencies(
+    {
+      ports: { get: () => ({}), find: () => undefined },
+      runInTransaction: async () => undefined,
+    } as unknown as ModuleDeps,
+    { countForJob: async () => ({ timesheet: 0, report: 0, expense: 0 }), lossesForJob: async () => [] },
+  );
 
   it("holds exactly these members", () => {
     expect(Object.keys(shared).sort()).toEqual([

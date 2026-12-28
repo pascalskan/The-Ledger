@@ -17,9 +17,9 @@ import {
 } from "../../platform/testing/index";
 import { createIdentityModule } from "../identity";
 import { tenantModule } from "../tenant";
-import { operationalModule } from "./index";
+import { createOperationalModule } from "./index";
 import { jobWorld, on } from "./jobs-fixture.test";
-import { operationalHarness, uuid, type Person } from "./use-case-harness.test";
+import { operationalHarness, portFakes, uuid, type Person } from "./use-case-harness.test";
 
 // The routes of part 3.3 over HTTP: who is let in, the shape of each answer, and a bad value's `400`.
 
@@ -48,7 +48,7 @@ beforeAll(async () => {
   auth = await importAuthKeys(config);
   const logger = createLogger({ service: "api", level: "fatal" });
   const registries = buildRegistries({
-    modules: [createIdentityModule(), tenantModule, operationalModule],
+    modules: [createIdentityModule(), tenantModule, createOperationalModule(portFakes())],
     process: "api",
     pool: pools.app,
     logger,
@@ -123,7 +123,7 @@ describe("the routes of shifts and held hours", () => {
     expect(await ok(c.pm, "get", "/held-hours?status=held")).toHaveLength(1);
     expect(Object.keys(await ok(c.pm, "get", `/held-hours/${late}`))).not.toContain("rate");
     expect(await ok(c.ceo, "get", `/held-hours/${late}`)).toMatchObject({ rate: "7391.17" });
-    // Before Phase 4 nothing accepts them.
+    // The fake refuses an acceptance, as the Review Centre does until approvals exist.
     const accept = await call(c.ceo, "post", `/held-hours/${late}/accept`, { reason: "Yes" });
     expect([accept.status, accept.body.error.code]).toEqual([503, "APPROVAL_UNAVAILABLE"]);
     expect(await ok(c.ceo, "post", `/held-hours/${late}/decline`, { reason: "No" })).toMatchObject({

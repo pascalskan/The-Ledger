@@ -1,0 +1,118 @@
+import { describe, expect, it } from "vitest";
+import { AppError, type UnitOfWork } from "../../platform";
+import type { ShiftEndedInput } from "../operational";
+import { toHttpError } from "./api/errors";
+import { createPendingSubmissions } from "./application/pending-submissions";
+import { createShiftEnded, type ShiftTimesheetDependencies } from "./application/shift-timesheet";
+import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
+import { RefusedError } from "./domain/errors";
+
+// UC4-01 and the two answers to Operational, with no database: ports.db.test.ts has the real chain.
+
+const shift: ShiftEndedInput = {
+  shiftId: "s", jobId: "j", assignmentId: "a", assignedAt: new Date("2026-03-01T00:00:00Z"), workerId: "w",
+  startedAt: new Date("2026-03-02T08:00:00Z"), endedAt: new Date("2026-03-02T09:00:00Z"), breakMinutes: 0,
+  notes: "Gate code 7", deviceId: null, offlineQueued: false, startReceivedAt: new Date("2026-03-02T08:00:00Z"),
+  endReceivedAt: new Date("2026-03-02T09:00:00Z"), pmClosed: true, pmClosedBy: "p", pmCloseReason: "Left early",
+  recordedBy: "w", removedAt: null, rate: "7391.17", rateCurrency: "GBP", rateSource: "worker_profile",
+  rateSetBy: "c", lateAcceptance: null,
+};
+
+describe("a shift end", () => {
+  const world = (job: { completedAt: Date | null } | null = { completedAt: null }) => {
+    const calls: [string, unknown][] = [];
+    const note = (name: string) => async (value?: unknown) => {
+      calls.push([name, value]);
+      return "id";
+    };
+    const deps: ShiftTimesheetDependencies = {
+      timesheets: { insertTimesheet: async (_uow, row) => void calls.push(["insert", row]) },
+      jobs: {
+        getJobContext: async () => {
+          calls.push(["job", null]);
+          return job;
+        },
+      },
+    };
+    const uow = { audit: { append: note("audit") }, events: { record: note("event") } } as unknown as UnitOfWork;
+    return { calls, run: (input: ShiftEndedInput) => createShiftEnded(deps).onShiftEnded(uow, input) };
+  };
+
+  it("reads the job, writes the timesheet, then two entries and one event, and answers its id", async () => {
+    const { calls, run } = world();
+    const id = await run(shift);
+    expect(calls.map(([name]) => name)).toEqual(["job", "insert", "audit", "audit", "event"]);
+    expect(calls[1]![1]).toMatchObject({ submissionId: id, workedSeconds: 3600, rate: "7391.17" });
+    const about = { sourceObjectType: "Timesheet", sourceObjectId: id, jobId: "j", externalReference: "j" };
+    expect(calls[2]![1]).toEqual({
+      ...about,
+      entryType: "timesheet_pending_review",
+      newValue: {
+        status: "pending_review", startedAt: "2026-03-02T08:00:00.000Z", endedAt: "2026-03-02T09:00:00.000Z",
+        breakMinutes: 0, workedSeconds: 3600, rate: "7391.17", rateCurrency: "GBP", rateSource: "worker_profile",
+        pmClosed: true, startsBeforeAssignment: false, endsAfterRemoval: false, endsAfterCompletion: false,
+      },
+    });
+    expect(calls[3]![1]).toEqual({
+      ...about,
+      entryType: "submission_pending_review",
+      newValue: { status: "pending_review", submissionType: "timesheet", requiresCeo: false },
+    });
+    expect(calls[4]![1]).toEqual({
+      eventType: "TimesheetSubmitted", sourceObjectType: "Timesheet", sourceObjectId: id, jobId: "j",
+      payload: { submissionId: id, jobId: "j", submitterId: "w", requiresCeo: false },
+    });
+    // Neither a note nor a reason reaches an entry or the event.
+    expect(JSON.stringify(calls.slice(2))).not.toMatch(/Gate code|Left early/);
+    expect(JSON.stringify(calls[4])).not.toContain("7391");
+  });
+
+  it("refuses a late acceptance before anything is read", async () => {
+    const { calls, run } = world();
+    const late = { heldShiftId: "s", acceptedBy: "c", acceptedAt: new Date(), confirmedOverlaps: [] };
+    await expect(run({ ...shift, lateAcceptance: late })).rejects.toMatchObject({ code: "APPROVAL_UNAVAILABLE", status: 503 });
+    expect(calls).toEqual([]);
+  });
+
+  it("is a fault, not a refusal, without its job", async () => {
+    const { calls, run } = world(null);
+    const failure = await run(shift).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(AppError);
+    expect(calls.map(([name]) => name)).toEqual(["job"]);
+  });
+
+  it("registers exactly the types of part 4.1, each about a job", () => {
+    expect(Object.values(AUDIT_CATALOGUE)).toEqual([
+      { type: "timesheet_pending_review", jobRequired: true },
+      { type: "submission_pending_review", jobRequired: true },
+    ]);
+    expect(Object.values(EVENT_CATALOGUE)).toEqual([{ type: "TimesheetSubmitted", jobRequired: true }]);
+  });
+});
+
+describe("the two answers to Operational", () => {
+  const port = createPendingSubmissions({
+    listUnsettled: async () => [
+      { submissionId: "1", type: "timesheet", pending: true },
+      { submissionId: "2", type: "timesheet", pending: true },
+      { submissionId: "3", type: "expense", pending: true },
+      { submissionId: "4", type: "report", pending: false },
+    ],
+  });
+  const uow = {} as UnitOfWork;
+
+  it("counts the waiting by type, and lists only the losses", async () => {
+    expect(await port.countForJob(uow, "j")).toEqual({ timesheet: 2, report: 0, expense: 1 });
+    expect(await port.lossesForJob(uow, "j")).toEqual([{ submissionId: "4", type: "report" }]);
+  });
+});
+
+describe("the refusals of the domain at a port", () => {
+  it("become the platform's errors, and nothing else is changed", () => {
+    expect(toHttpError(new RefusedError("OWN_SUBMISSION"))).toMatchObject({ code: "OWN_SUBMISSION", status: 403 });
+    expect(toHttpError(new RefusedError("ALREADY_DECIDED"))).toMatchObject({ code: "ALREADY_DECIDED", status: 409 });
+    const fault = new Error("fault");
+    expect(toHttpError(fault)).toBe(fault);
+  });
+});

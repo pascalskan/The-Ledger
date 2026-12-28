@@ -89,6 +89,30 @@ describe('G3-74 cancel against a start', () => {
   });
 });
 
+describe('G3-43, 81 a start against the declaration of pending closure', () => {
+  const declare = (g: Parameters<typeof call>[0], token: string, jobId: string) => call(g, 'post', `/jobs/${jobId}/pending-closure`, token, {});
+
+  it('G3-43: the start first: the declaration waits and is SHIFT_IN_PROGRESS', async () => {
+    const { h, g, w, jobId } = await scene();
+    const body = await startBody(h, jobId);
+    const [a, b] = await inTurn(LOCK_JOB, jobId, [() => worker.start(g, w.tokens.worker1, body), () => declare(g, w.tokens.ceo, jobId)]);
+    expect([outcome(a!), outcome(b!)]).toEqual([[201, undefined], [422, 'SHIFT_IN_PROGRESS']]);
+    expect([await jobStatus(jobId), await openCount(w.companyId)]).toEqual(['active', 1]);
+  });
+
+  // 5.5: on a job pending closure a start is taken where it began before the declaration, and refused where it did not.
+  it.each([
+    ['one begun before it is taken', -600, [201, undefined], 1],
+    ['one begun after it is INVALID_TRANSITION', 120, [422, 'INVALID_TRANSITION'], 0],
+  ] as const)('G3-43: declared first: a start waiting for the job: %s', async (_name, seconds, expected, open) => {
+    const { h, g, w, jobId } = await scene();
+    const body = await startBody(h, jobId, { startedAt: await msIso(h, seconds) });
+    const [a, b] = await inTurn(LOCK_JOB, jobId, [() => declare(g, w.tokens.ceo, jobId), () => worker.start(g, w.tokens.worker1, body)]);
+    expect([outcome(a!), outcome(b!)]).toEqual([[200, undefined], expected]);
+    expect([await jobStatus(jobId), await openCount(w.companyId)]).toEqual(['pending_closure', open]);
+  });
+});
+
 describe('G3-77 closure against a start and a completed record', () => {
   async function pending() {
     const at = await scene();

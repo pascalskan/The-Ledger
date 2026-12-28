@@ -17,9 +17,9 @@ import {
 } from "../../platform/testing/index";
 import { createIdentityModule } from "../identity";
 import { tenantModule } from "../tenant";
-import { operationalModule } from "./index";
+import { createOperationalModule } from "./index";
 import { jobWorld, on } from "./jobs-fixture.test";
-import { operationalHarness, uuid, type Person } from "./use-case-harness.test";
+import { operationalHarness, portFakes, uuid, type Person } from "./use-case-harness.test";
 
 // The routes of part 3.2 over HTTP: who is let in, the shape of each answer, and a bad value's `400`.
 
@@ -48,7 +48,7 @@ beforeAll(async () => {
   auth = await importAuthKeys(config);
   const logger = createLogger({ service: "api", level: "fatal" });
   const registries = buildRegistries({
-    modules: [createIdentityModule(), tenantModule, operationalModule],
+    modules: [createIdentityModule(), tenantModule, createOperationalModule(portFakes())],
     process: "api",
     pool: pools.app,
     logger,

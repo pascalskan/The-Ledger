@@ -104,21 +104,6 @@ describe('G3-59 the start and the end of a shift: the stored row, the view, the 
     expect(await typesOf(trail)).toEqual({ audit: ['shift_ended_timesheet_created', 'shift_started'], events: ['ShiftEnded'] });
     expect(g.ender.calls.at(-1)!.input).toMatchObject({ shiftId: body.shiftId, pmClosed: false });
   });
-
-  it('G3-59: before Phase 4 the production placeholder leaves both destination fields null and says so', async () => {
-    const h = rows.harness();
-    const g = await gate33(h, { placeholder: true });
-    const { w } = await rows.fresh();
-    const { jobId } = await jobFor(h, w);
-    const body = await completedBody(h, jobId);
-    // The session of the first app serves the second: a second sign-in at once would be refused.
-    const token = w.tokens.worker1;
-    const trail = await mark(h, w.companyId);
-    data(await worker.start(g, token, body), 201);
-    const ended = (await trail.audit()).find((e) => e.entry_type === 'shift_ended_timesheet_created')!;
-    expect([ended.destination_object_type, ended.destination_object_id]).toEqual([null, null]);
-    expect(ended.metadata.timesheet).toBe('not_created_before_phase_4');
-  });
 });
 
 describe('G3-57 and 58 which job states take a record', () => {

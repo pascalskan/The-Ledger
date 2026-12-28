@@ -14,6 +14,7 @@ import {
   type TestPools,
   type UnitOfWork,
 } from "../../platform/testing/index";
+import { AppError } from "../../platform";
 import { createIdentityModule } from "../identity";
 import { tenantModule } from "../tenant";
 import type { OperationalDependencies } from "./application/context";
@@ -21,11 +22,30 @@ import { createProfileUseCases } from "./application/profile-service";
 import { createWorkerRateUseCases } from "./application/worker-rate-service";
 import { createWorkerViews } from "./application/worker-view";
 import { createSharedDependencies } from "./dependencies";
+import type { ShiftEnded } from "./application/ports";
 import { rateRepository } from "./infrastructure/rate-repository";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 
 // What the use-case tests share: the module's real dependencies as the platform builds them, the
 // real Identity and Tenant beside it, and users seeded as the owner.
+
+/** Both of the Review Centre's ports: nothing waits, every shift gets a timesheet, none is accepted late. */
+export function portFakes() {
+  return {
+    pendingSubmissions: {
+      countForJob: async () => ({ timesheet: 0, report: 0, expense: 0 }),
+      lossesForJob: async () => [],
+    },
+    shiftEnded: {
+      async onShiftEnded(_uow, shift) {
+        if (shift.lateAcceptance !== null) {
+          throw new AppError("APPROVAL_UNAVAILABLE", 503, "Approvals are not available.");
+        }
+        return randomUUID();
+      },
+    } satisfies ShiftEnded as ShiftEnded,
+  };
+}
 
 export type Role = "ceo" | "pm" | "worker";
 export type Person = { readonly companyId: string; readonly userId: string; readonly role: Role };
@@ -54,7 +74,7 @@ export function operationalHarness() {
           requiresPorts: [userAuthorityPort],
           apiRouters: {
             "/__operational": (given) => {
-              made = createSharedDependencies(given);
+              made = createSharedDependencies(given, portFakes().pendingSubmissions);
               return Router();
             },
           },
