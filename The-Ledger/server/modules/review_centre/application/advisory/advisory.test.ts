@@ -76,6 +76,8 @@ describe("advisory priorities (Q4-09)", () => {
       listFiles: async () =>
         new Map([
           ["r", [{ purpose: "report_photo", uploadedAt: null }]],
+          // Declared and never arrived: still missing.
+          ["e", [{ purpose: "receipt", uploadedAt: null }]],
           ["f", [{ purpose: "receipt", uploadedAt: NOW }]],
         ]),
       listRelatedExpenses: async () =>
