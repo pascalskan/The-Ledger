@@ -110,7 +110,10 @@ describe('G4-127 the grace period', () => {
 describe('G4-128 a late cost is stored on a finished job', () => {
   it.each(['closed', 'cancelled'] as const)('G4-128: on a %s job an expense is stored arrived_late; a report and an issue are not; the limits count it', async (status) => {
     const hand = await newHand(h, s);
-    const { jobId, assignments } = await jobIn(h, s, status, [hand.user.userId]);
+    let shiftId = '';
+    const { jobId } = await jobIn(h, s, status, [hand.user.userId], async (made) => {
+      shiftId = await shiftOn(h, s, made.jobId, hand.user.userId, made.assignments[0]!);
+    });
     const late = expense(jobId);
     const open = expense(s.j1);
     sent(await send(hand, '/me/expenses', late));
@@ -119,7 +122,6 @@ describe('G4-128 a late cost is stored on a finished job', () => {
       'SELECT submission_id AS id, arrived_late FROM review.submissions WHERE submission_id = ANY($1::uuid[])', [[late.submissionId, open.submissionId]],
     );
     expect(Object.fromEntries(flags.rows.map((r) => [r.id, r.arrived_late]))).toEqual({ [late.submissionId as string]: true, [open.submissionId as string]: false });
-    const shiftId = await shiftOn(h, s, jobId, hand.user.userId, assignments[0]!);
     await still(h, s.companyId, async () => {
       refusal(await send(hand, '/me/reports', report(shiftId)), 'JOB_NOT_OPEN');
       refusal(await send(hand, '/me/issues', issue(jobId)), 'JOB_NOT_OPEN');

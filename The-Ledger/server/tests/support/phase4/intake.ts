@@ -19,7 +19,7 @@ import { client as identityClient, type Gate } from '../phase2/http.ts';
 import { identityApp } from '../phase2/identity-app.ts';
 import { call } from '../phase3/api.ts';
 import { loadOperational, seedWorkerProfile } from '../phase3/part-1.ts';
-import { moveJob, seedAssignment, seedJob, type JobStatus } from '../phase3/part-2.ts';
+import { seedAssignment, seedJob, type JobStatus, walkJob } from '../phase3/part-2.ts';
 import { seedShift, shifted, msIso } from '../phase3/shifts.ts';
 import { seedUser, signInAs, type SeededUser } from '../users.ts';
 import { at, type Scene } from './app.ts';
@@ -91,13 +91,22 @@ export async function newHand(h: Harness, s: Scene): Promise<Hand> {
 }
 
 /** A job of PM1 in this state, with these people assigned before it got there. */
-export async function jobIn(h: Harness, s: Scene, status: JobStatus, userIds: readonly string[]): Promise<{ jobId: string; assignments: string[] }> {
+export async function jobIn(
+  h: Harness,
+  s: Scene,
+  status: JobStatus,
+  userIds: readonly string[],
+  /** Run while the job is `active`, before it goes further: where a shift of a finished job is made. */
+  whileActive?: (made: { jobId: string; assignments: string[] }) => Promise<unknown>,
+): Promise<{ jobId: string; assignments: string[] }> {
   const jobId = await seedJob(h, s.companyId, { clientId: s.clientId, siteId: s.siteId, createdBy: s.ceo.userId, assignedPmId: s.pm1.userId, status: 'draft' });
   const assignments: string[] = [];
   for (const userId of userIds) assignments.push(await seedAssignment(h, s.companyId, jobId, userId, s.ceo.userId, { assignedAt: at(s, -30 * 86400) }));
-  const path: JobStatus[] = ['draft', 'scheduled', 'active', 'pending_closure', 'closed'];
-  const through = status === 'cancelled' ? ['cancelled' as const] : path.slice(1, path.indexOf(status) + 1);
-  for (const next of through) await moveJob(h, s.companyId, jobId, next, s.ceo.userId);
+  if (whileActive !== undefined) {
+    await walkJob(h, s.companyId, jobId, 'active', s.ceo.userId);
+    await whileActive({ jobId, assignments });
+  }
+  await walkJob(h, s.companyId, jobId, status, s.ceo.userId);
   return { jobId, assignments };
 }
 

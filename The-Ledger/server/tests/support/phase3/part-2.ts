@@ -63,6 +63,21 @@ export async function moveJob(h: Harness, companyId: string, jobId: string, to: 
   await h.ownerQuery(`UPDATE operational.jobs SET ${change[to]}, updated_at = now() WHERE company_id = $1 AND job_id = $2`, values);
 }
 
+/**
+ * Walks a job from the status it has to `to`, one allowed step at a time (the database refuses a jump). `cancelled` is
+ * reached from `active` at the latest. A shift goes in while the job is not yet closed or cancelled.
+ */
+export async function walkJob(h: Harness, companyId: string, jobId: string, to: JobStatus, by: string): Promise<void> {
+  const found = await h.ownerQuery<{ status: JobStatus }>('SELECT status FROM operational.jobs WHERE company_id = $1 AND job_id = $2', [companyId, jobId]);
+  const from = found.rows[0]!.status;
+  if (to === 'cancelled') {
+    if (from === 'pending_closure') await moveJob(h, companyId, jobId, 'active', by);
+    await moveJob(h, companyId, jobId, 'cancelled', by);
+    return;
+  }
+  for (const next of PATH.slice(PATH.indexOf(from) + 1, PATH.indexOf(to) + 1)) await moveJob(h, companyId, jobId, next, by);
+}
+
 export async function seedJob(h: Harness, companyId: string, values: JobValues): Promise<string> {
   const jobId = values.jobId ?? randomUUID();
   await row(h, 'jobs', {

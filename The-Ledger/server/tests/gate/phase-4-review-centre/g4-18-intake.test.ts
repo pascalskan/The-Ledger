@@ -108,13 +108,18 @@ describe('G4-20 each intake on a job in each state', () => {
     ['closed', 201, 'JOB_NOT_OPEN'], ['cancelled', 201, 'JOB_NOT_OPEN'],
   ];
   it.each(EXPECTED)('G4-20: %s', async (status, forExpense, forIssue) => {
-    const { jobId, assignments } = await jobIn(h, s, status, [s.worker1.userId]);
+    const finishing = status === 'closed' || status === 'cancelled' || status === 'pending_closure';
+    let shiftId = '';
+    // The shift goes in while the job is active: none is added to a finished one.
+    const ended = async (made: { jobId: string; assignments: string[] }) => {
+      shiftId = await shiftOn(h, s, made.jobId, s.worker1.userId, made.assignments[0]!);
+    };
+    const { jobId } = await jobIn(h, s, status, [s.worker1.userId], finishing ? ended : undefined);
     for (const [path, body, wanted] of [['/me/expenses', expense(jobId), forExpense], ['/me/issues', issue(jobId), forIssue]] as const) {
       if (typeof wanted === 'number') sent(await send(path, tokens.w1, body), wanted, path);
       else await still(h, s.companyId, async () => refusal(await send(path, tokens.w1, body), wanted, path));
     }
-    if (status === 'closed' || status === 'cancelled' || status === 'pending_closure') {
-      const shiftId = await shiftOn(h, s, jobId, s.worker1.userId, assignments[0]!);
+    if (finishing) {
       const answer = await send('/me/reports', tokens.w1, report(shiftId));
       if (status === 'pending_closure') sent(answer);
       else refusal(answer, 'JOB_NOT_OPEN');
