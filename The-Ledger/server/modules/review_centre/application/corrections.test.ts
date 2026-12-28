@@ -246,6 +246,8 @@ describe("a re-entry (§4.16)", () => {
     const here = entering(type, { status: "active" });
     await expect(send(here)).rejects.toMatchObject({ code: "CORRECTION_NOT_ALLOWED" });
     const stranger = entering(type, { manages: false });
+    // To them the reference is an unknown one.
+    Object.assign(stranger.deps.jobs, { getLastRemoval: async () => null });
     await expect(send(stranger)).rejects.toMatchObject({ code: type === "report" ? "SHIFT_NOT_FOUND" : "NOT_FOUND" });
     expect([here.written, stranger.written]).toEqual([[], []]);
   });
