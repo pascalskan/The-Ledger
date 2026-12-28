@@ -367,7 +367,19 @@ describe('G3-81 a stress run over shared workers', () => {
     const spareClient = await seedClient(h, w.companyId, w.ceo.userId);
     const clientSite = await seedSite(h, w.companyId, spareClient, w.ceo.userId, { assignedPmId: w.pm1.userId });
     const r = await operationalRunner(h);
-    return { ...at, crew, a, b, c, d, f, spareSite, spareClient, clientSite, runner: r };
+    // A command locks its own sender first (4.10): from one account the commands would only queue behind each other.
+    const ceos = [w.tokens.ceo];
+    for (let i = 0; i < 7; i += 1) ceos.push((await addUser(h, g, w.companyId, 'ceo')).token);
+    let turn = 0;
+    const nextCeo = () => ceos[turn++ % ceos.length]!;
+    /** An active job and one waiting to be reopened, on two days of their own, with the whole crew in opposite orders. */
+    const pair = async (on: number) => {
+      const p = await open('active', on, crew);
+      const q = await open('active', on + 1, [...crew].reverse());
+      await h.ownerQuery(`UPDATE operational.jobs SET status = 'pending_closure', completed_at = clock_timestamp() WHERE job_id = $1`, [q]);
+      return { p, q, to: on + 1 };
+    };
+    return { ...at, crew, a, b, c, d, f, spareSite, spareClient, clientSite, pair, nextCeo, runner: r };
   }
 
   type Scene = Awaited<ReturnType<typeof scene>>;
@@ -390,10 +402,9 @@ describe('G3-81 a stress run over shared workers', () => {
     const s = await scene();
     const { h, g, w, crew, a, b, c, d, f, spareSite, spareClient, clientSite } = s;
     const prng = createPrng(seed);
-    const ceo = w.tokens.ceo;
     const all: Sent[] = [];
     const lockForSubmission = s.runner.index.lockJobForSubmission as (uow: unknown, jobId: string) => Promise<unknown>;
-    const post = (path: string, body: unknown = {}, token = ceo) => call(g, 'post', path, token, body);
+    const post = (path: string, body: unknown = {}) => call(g, 'post', path, s.nextCeo(), body);
     const dates = (jobId: string, on: number) => () => post(`/jobs/${jobId}/dates`, { scheduledDate: day(on), scheduledEndDate: null });
     const home = new Map([[a, day(100)], [b, day(200)]]);
     const seededPm = w.pm1.userId;
@@ -444,6 +455,22 @@ describe('G3-81 a stress run over shared workers', () => {
           () => s.runner.unit('identity', w.ceo, (uow) => lockForSubmission(uow, jobId)).then(() => ({ status: 200 })),
         ]),
       ];
+      // Moving P onto Q's day and reopening Q: either alone is free, so exactly one of each two must be refused.
+      const pairs: Array<Array<Promise<Sent>>> = [];
+      // Each pair is sent back to back, wherever it falls among the others.
+      const together: Array<typeof ops> = [];
+      for (let i = 0; i < 4; i += 1) {
+        const { p, q: other, to } = await s.pair(6000 + wave * 8 + i * 2);
+        const answers: Array<Promise<Sent>> = [];
+        const keep = (label: string, op: () => ReturnType<typeof call>) => () => {
+          const answer = op().then((res) => ({ label, status: res.status, code: res.body?.error?.code as string | undefined }));
+          answers.push(answer);
+          return answer.then(({ status, code }) => ({ status, body: { error: { code } } }));
+        };
+        const two: typeof ops = [['pair dates', keep('pair dates', dates(p, to))], ['pair reopen', keep('pair reopen', () => post(`/jobs/${other}/reopen`))]];
+        together.push(prng.next() < 0.5 ? two : two.reverse());
+        pairs.push(answers);
+      }
       // A removal on A of one of the shared workers, who is not sent a record this wave.
       const leaving = (await q<{ assignment_id: string }>(
         s,
@@ -466,11 +493,14 @@ describe('G3-81 a stress run over shared workers', () => {
             return res;
           })],
           ['record', () => worker.start(g, person.token, record)],
-          ['hand entry', () => hand(g, ceo, i % 2 ? b : a, entry)],
+          ['hand entry', () => hand(g, s.nextCeo(), i % 2 ? b : a, entry)],
         );
       }
 
-      const order = ops.map((op) => [prng.next(), op] as const).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
+      const order = [...ops.map((op) => [op]), ...together]
+        .map((group) => [prng.next(), group] as const)
+        .sort((x, y) => x[0] - y[0])
+        .flatMap((x) => x[1]);
       const got = await Promise.all(order.map(async ([label, op]): Promise<Sent> => {
         const res = await op();
         return { label, status: res.status, code: res.body?.error?.code };
@@ -478,6 +508,10 @@ describe('G3-81 a stress run over shared workers', () => {
       all.push(...got);
       expect(got.filter((r) => r.status >= 500)).toEqual([]);
       expect(got.filter((r) => r.label.endsWith('for certain') && r.status > 201)).toEqual([]);
+      for (const two of pairs) {
+        const answers = await Promise.all(two);
+        expect(answers.map((r) => `${r.status} ${r.code ?? ''}`).sort()).toEqual(['200 ', '409 SCHEDULING_CONFLICT']);
+      }
       lastOnC = (await q<{ assignment_id: string }>(
         s, `SELECT assignment_id FROM operational.job_assignments WHERE job_id = $1 AND removed_at IS NULL LIMIT 1`, [c],
       ))[0]?.assignment_id;
