@@ -146,7 +146,7 @@ describe("an empty or correct registration", () => {
         },
       }),
     ]);
-    expect(Object.keys(seen).sort()).toEqual(["adopt", "contextOf", "logger", "nodeEnv", "ports", "runInTransaction", "sessionIdOf"]);
+    expect(Object.keys(seen).sort()).toEqual(["adopt", "contextOf", "fileStorage", "logger", "nodeEnv", "ports", "runInTransaction", "sessionIdOf"]);
     expect(seen.nodeEnv).toBe("test");
   });
 });

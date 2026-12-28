@@ -8,6 +8,8 @@ import { isVitest, type Env, type NodeEnv, type TwoFactorKey } from "../config";
 import { withOriginCheck } from "../http/origin-check";
 import { createEmailCapability } from "../email/email-capability";
 import type { EmailTransport } from "../email/transport";
+import { defaultFileStorage } from "../files/default-storage";
+import type { PlatformFileStorage } from "../files/types";
 import { contextOf, sessionIdOf } from "../context/request-store";
 import type { DbPool } from "../db/client";
 import {
@@ -69,6 +71,8 @@ export interface BuildRegistriesOptions {
   /** APP_ORIGIN and what sends: both needed, in the API and the worker, if a module declares `email`. */
   readonly appOrigin?: string;
   readonly emailTransport?: EmailTransport;
+  /** The API only; a worker or script always gets the refusing one. Default: by `nodeEnv` (§6.5). */
+  readonly fileStorage?: PlatformFileStorage;
   /** Default: the real process environment. Injectable so the Vitest-only rule can be tested. */
   readonly env?: Env;
 }
@@ -103,6 +107,8 @@ export interface Registries {
   readonly runner: UnitOfWorkRunner;
   readonly auditCatalogue: TypeCatalogue;
   readonly eventCatalogue: TypeCatalogue;
+  /** The same object as every module's `deps.fileStorage`; `createApiApp` mounts its route. */
+  readonly fileStorage: PlatformFileStorage;
   /** API process only. */
   readonly apiRouters: readonly MountedRouter[];
   readonly portalRouters: readonly MountedRouter[];
@@ -340,6 +346,9 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
     ...(options.defaultLockTimeoutMs === undefined ? {} : { defaultLockTimeoutMs: options.defaultLockTimeoutMs }),
   });
 
+  const fileStorage =
+    (options.process === "api" ? options.fileStorage : undefined) ?? defaultFileStorage(options.process, nodeEnv);
+
   const noPlatformPorts = (): never => {
     throw new RegistryError("A script runtime wires no port implementation: platform ports are not available");
   };
@@ -351,6 +360,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
       runner,
       auditCatalogue: catalogues.audit,
       eventCatalogue: catalogues.event,
+      fileStorage,
       apiRouters: Object.freeze([]),
       portalRouters: Object.freeze([]),
       publicRoutes: Object.freeze([]),
@@ -454,6 +464,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
       logger: logger.child({ module: module.name }),
       ports,
       nodeEnv,
+      fileStorage,
     });
   };
 
@@ -533,6 +544,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
     runner,
     auditCatalogue: catalogues.audit,
     eventCatalogue: catalogues.event,
+    fileStorage,
     apiRouters: Object.freeze(apiRouters),
     portalRouters: Object.freeze(portalRouters),
     publicRoutes: Object.freeze(publicRoutes),

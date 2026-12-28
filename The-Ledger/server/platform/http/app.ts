@@ -8,6 +8,8 @@ import type { DbPool } from "../db/client";
 import { noProviderEmailTransport, type EmailTransport } from "../email/transport";
 import { sendErrorEnvelope } from "../errors/error-envelope";
 import { createErrorHandler } from "../errors/error-handler";
+import { ROUTE_PREFIX as FILES_PREFIX } from "../files/signed-url";
+import type { PlatformFileStorage } from "../files/types";
 import { buildRegistries, type Registries } from "../registry/build-registries";
 import type { ModuleRegistration } from "../registry/types";
 import { createTenantStatusCache } from "../tenant-status/tenant-status-cache";
@@ -35,6 +37,8 @@ export interface CreateApiAppOptions {
   readonly registries?: Registries;
   /** Used only when the registries are built here. Default: no provider. */
   readonly emailTransport?: EmailTransport;
+  /** Used only when the registries are built here; giving both throws. */
+  readonly fileStorage?: PlatformFileStorage;
 }
 
 // JSON only, 1 MB (BACKEND_API_ARCHITECTURE.md, API Security Standards). Mounted on
@@ -51,6 +55,7 @@ const NOT_CONFIGURED: RequestHandler = (_req, res) => {
  *
  *   1. request ID and context     2. request logger
  *   3. GET /health
+ *      /files-local  signed file URLs: no parser and no token, the signature is the permission
  *   4. /api/v1       parser, public routes, platform-token auth (with the tenant-status check),
  *                    module routers, not-found, errors
  *   5. /api          anything else under /api: not-found (or 503 in frontend-only mode)
@@ -63,7 +68,11 @@ const NOT_CONFIGURED: RequestHandler = (_req, res) => {
  * so that gate tests can build the same app. It opens no socket and, in
  * frontend-only mode, no database connection.
  */
-export function createApiApp({ config, logger, db, auth, modules, registries, emailTransport }: CreateApiAppOptions): Express {
+export function createApiApp(options: CreateApiAppOptions): Express {
+  const { config, logger, db, auth, modules, registries, emailTransport, fileStorage } = options;
+  if (registries !== undefined && fileStorage !== undefined) {
+    throw new Error("Give fileStorage to buildRegistries: these registries already hold one");
+  }
   const app = express();
   app.disable("x-powered-by"); // for the whole app, frontend included
   // trust proxy stays false: Phase 0 reads no client address or protocol (RP-07).
@@ -82,6 +91,7 @@ export function createApiApp({ config, logger, db, auth, modules, registries, em
     );
     app.use("/api", securityHeaders, NOT_CONFIGURED);
     app.use("/portal/v1", securityHeaders, NOT_CONFIGURED);
+    app.use(FILES_PREFIX, securityHeaders, NOT_CONFIGURED);
     return app;
   }
 
@@ -102,7 +112,11 @@ export function createApiApp({ config, logger, db, auth, modules, registries, em
       ...(config.passwordThreads === undefined ? {} : { passwordThreads: config.passwordThreads }),
       appOrigin: config.appOrigin,
       emailTransport: emailTransport ?? noProviderEmailTransport,
+      ...(fileStorage === undefined ? {} : { fileStorage }),
     });
+
+  // Its own not-found, so that no /files-local path reaches the frontend's catch-all.
+  app.use(FILES_PREFIX, securityHeaders, wired.fileStorage.route, notFoundHandler, errorHandler);
 
   // PA-02: one status cache per API process, shared by both surfaces.
   const checkTenant = createTenantStatusCheck(

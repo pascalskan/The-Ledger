@@ -17,3 +17,6 @@ test-results/
 !.env.example
 client/.env*
 !client/.env.example
+
+# Files stored by the local-disk adapter in development (Phase 4 spec 6.5).
+.data/
