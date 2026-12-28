@@ -44,6 +44,8 @@ beforeAll(async () => {
       PORTAL_JWT_SECRET: randomBytes(48).toString("base64"),
       APP_ORIGIN: "http://localhost:5000",
       TWO_FACTOR_KEYS: `k1:${randomBytes(32).toString("base64")}`,
+      // Every request looks the company up: a count then does not turn on how long the test has run.
+      TENANT_STATUS_CACHE_MS: "0",
     },
     { appDir: os.tmpdir() },
   );
@@ -216,6 +218,31 @@ async function sentBy(who: Person, path: string) {
 }
 const writes = /^\s*(insert|update|delete|truncate)\b/i;
 
+/** The statements of one read, none of them a write. */
+async function readSends(who: Person, path: string) {
+  const sent = await sentBy(who, path);
+  expect(sent.filter((statement) => writes.test(statement.text))).toEqual([]);
+  return sent.length;
+}
+
+/** A report of the shift a timesheet is of, as the owner. */
+async function reportFor(w: World, timesheetId: string) {
+  const id = randomUUID();
+  await pools.owner.inTransaction(async (client) => {
+    await client.query(
+      `INSERT INTO review.submissions (company_id, submission_id, submission_type, job_id, submitter_id, shift_id,
+                                       requires_ceo)
+       SELECT company_id, $2, 'report', job_id, submitter_id, shift_id, false
+         FROM review.submissions WHERE submission_id = $1`,
+      [timesheetId, id],
+    );
+    await client.query(
+      "INSERT INTO review.report_submissions (company_id, submission_id, work_summary) VALUES ($1, $2, 'Rewired')",
+      [w.companyId, id],
+    );
+  });
+}
+
 describe("advisory priorities (Q4-09)", () => {
   it("advises on the queue's rows in the queue's order, by the facts of the whole page", async () => {
     const w = await world();
@@ -293,23 +320,16 @@ describe("advisory priorities (Q4-09)", () => {
 
   it("writes nothing and asks no more statements for more rows or more closed jobs", async () => {
     const w = await world();
-    const count = async () => {
-      const sent = await sentBy(w.pm, "/advisory/priorities?limit=100");
-      expect(sent.filter((statement) => writes.test(statement.text))).toEqual([]);
-      return sent.length;
-    };
-    await hours(w, 4);
+    const count = () => readSends(w.pm, "/advisory/priorities?limit=100");
+    // One row of each type: a type brings its own reads, and a row none.
+    await reportFor(w, await hours(w, 4));
     await expense(w);
     const few = await count();
     for (let i = 0; i < 4; i += 1) {
-      await hours(w, 30 + 2 * i, { jobId: await w.job() });
+      await reportFor(w, await hours(w, 30 + 2 * i, { jobId: await w.job() }));
       await expense(w, { header: { job_id: await w.job() } });
     }
-    const many = await count();
-    if (many !== few) {
-      console.log((await sentBy(w.pm, "/advisory/priorities?limit=100")).map((s) => s.text.replace(/\s+/g, " ").slice(0, 90)).join("\n"));
-    }
-    expect(many).toBe(few);
+    expect(await count()).toBe(few);
     const finished = async () => {
       const jobId = await w.job();
       await expense(w, { header: { job_id: jobId, arrived_late: true } });
@@ -385,23 +405,25 @@ describe("advisory analytics (Q4-10)", () => {
       // The facts of a real timesheet under a new header, with the shift it was held as.
       const real = await hours(w, hoursAgo);
       const id = randomUUID();
+      await owner("UPDATE review.submissions SET status = 'withdrawn', withdrawn_at = now() WHERE submission_id = $1", [
+        real,
+      ]);
       await pools.owner.inTransaction(async (client) => {
         await client.query(
           `INSERT INTO review.submissions (company_id, submission_id, submission_type, job_id, submitter_id, shift_id,
                                            requires_ceo)
-           VALUES ($1, $2, 'timesheet', $3, $4, $5, false)`,
-          [w.companyId, id, w.jobId, w.worker.userId, randomUUID()],
+           SELECT $1, $2, 'timesheet', job_id, submitter_id, shift_id, false
+             FROM review.submissions WHERE submission_id = $3`,
+          [w.companyId, id, real],
         );
         await client.query(
           `INSERT INTO review.timesheet_submissions
-           SELECT (jsonb_populate_record(t, jsonb_build_object('submission_id', $2::text, 'held_shift_id', $3::text))).*
-             FROM review.timesheet_submissions AS t WHERE submission_id = $1`,
-          [real, id, randomUUID()],
+           SELECT (jsonb_populate_record(t, jsonb_build_object('submission_id', $2::text, 'held_shift_id', h.shift_id))).*
+             FROM review.timesheet_submissions AS t, review.submissions AS h
+            WHERE t.submission_id = $1 AND h.submission_id = $2::uuid`,
+          [real, id],
         );
       });
-      await owner("UPDATE review.submissions SET status = 'withdrawn', withdrawn_at = now() WHERE submission_id = $1", [
-        real,
-      ]);
       await owner("UPDATE review.submissions SET opened_at = now(), opened_by = $2 WHERE submission_id = $1", [
         id, w.ceo.userId,
       ]);
@@ -431,11 +453,7 @@ describe("advisory analytics (Q4-10)", () => {
       await expense(w, { header: { job_id: jobId, arrived_late: true } });
       await close(jobId);
     };
-    const count = async () => {
-      const sent = await sentBy(w.pm, "/advisory/analytics");
-      expect(sent.filter((statement) => writes.test(statement.text))).toEqual([]);
-      return sent.length;
-    };
+    const count = () => readSends(w.pm, "/advisory/analytics");
     await finished();
     const one = await count();
     for (let i = 0; i < 4; i += 1) await finished();
