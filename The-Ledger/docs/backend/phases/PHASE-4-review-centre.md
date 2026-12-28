@@ -1328,14 +1328,14 @@ A type in the path that is not the row's type is `404`. A repeat of UC4-08 answe
 
 ### 5.3 Issues
 
-All `ceo` or `pm`; locks job `S`, issue `NKU`; checks: scope (`404`); the stamp already set answers (§4.2); job open (`422 JOB_NOT_OPEN`); the state of the table in §4.2 (`422 INVALID_TRANSITION`).
+All `ceo` or `pm`; locks job `S`, issue `NKU`; checks: scope (`404`); the stamp already set answers (§4.2); job open (`422 JOB_NOT_OPEN`); the state of the table in §4.2 (`422 INVALID_TRANSITION`). A manager may handle a problem they reported themselves: rule 3 of §4.3 is for submissions, handling a problem moves no money, and a job often has one manager.
 
 | ID | Use case | Further checks | Writes |
 |---|---|---|---|
 | UC4-10 | Acknowledge | — | `status`, `acknowledged_*` |
 | UC4-11 | Mark in progress | — | `status`, `in_progress_*` |
 | UC4-12 | Resolve | `resolutionNote` ≤ 2000 | `status`, `resolved_*`, note |
-| UC4-13 | Close | From `resolved`: `reason` must be absent (`400`). From `open` or `acknowledged`: a PM is `403`; `reason` required (`422 REASON_REQUIRED`). From `in_progress`: `422 INVALID_TRANSITION` | `status`, `closed_*`, reason |
+| UC4-13 | Close | From `resolved`: `reason` must be absent or blank (`400`). From `open` or `acknowledged`: a PM is `403`; `reason` required (`422 REASON_REQUIRED`). From `in_progress`: `422 INVALID_TRANSITION` | `status`, `closed_*`, reason |
 
 ### 5.4 Files and closure
 
