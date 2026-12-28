@@ -14,6 +14,7 @@ import type {
 import { flagsForViewer } from "../domain/review-flags";
 import type { ReviewDependencies } from "./context";
 import { listAccountNotices } from "./limit-notices";
+import { canReenterNow } from "./re-entry";
 import { personRefs, type PersonRef } from "./people";
 import { rowsToDecide, reviewerOf, type ManagedHeader, type ReviewActor } from "./review-context";
 import { flagsAndToken, gatherExpense, gatherReport, gatherTimesheet, jobsOf } from "./submission-facts";
@@ -350,8 +351,7 @@ export function createReviewReads(deps: ReviewReadDependencies) {
       openRequired: false,
       canDecide: row!.canDecide,
       canApprove: row!.canDecide && deps.approvalAvailable,
-      // Entering a departed worker's rejected item again is not built.
-      canReenter: false,
+      canReenter: await canReenterNow(deps, uow, actor, header),
       reviewToken: token,
       openedBy: header.openedBy === null ? null : person(header.openedBy),
       capturedAt: header.capturedAt,

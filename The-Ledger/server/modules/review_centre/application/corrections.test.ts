@@ -209,3 +209,46 @@ describe("a correction of a report", () => {
     expect(events[0]).toMatchObject({ eventType: "ReportResubmitted", payload: { workOf: null } });
   });
 });
+
+describe("a re-entry (§4.16)", () => {
+  const AUTHOR = "77777777-7777-4777-8777-777777777777";
+  const manager = { ...context, actor: { kind: "user", userId: ME, role: "pm" } } as unknown as ExecutionContext;
+
+  /** The referenced row is another's, its author gone or here, the sender a PM of the job or not. */
+  function entering(type: "report" | "expense", { status = "deactivated", manages = true } = {}) {
+    const made = world();
+    const row = {
+      submissionId: REF, type, jobId: JOB, shiftId: SHIFT, submitterId: AUTHOR, workOf: null, status: "rejected",
+      requiresCeo: false,
+    };
+    Object.assign(made.deps.reviews, { findHeader: async () => row, lockHeader: async () => row });
+    Object.assign(made.deps.jobs, {
+      isJobManager: async () => manages,
+      getShiftRecord: async () => ({
+        jobId: JOB, workerId: AUTHOR, startedAt: new Date(0), endedAt: new Date(1000), breakMinutes: 0,
+      }),
+    });
+    Object.assign(made.deps, { users: { getUserContexts: async () => [{ userId: AUTHOR, status, role: "worker" }] } });
+    return made;
+  }
+
+  it.each(["report", "expense"] as const)("stores a %s as the departed author's work, and says whose", async (type) => {
+    const { deps, written, audit, events } = entering(type);
+    await (type === "report" ? submitReport(deps, manager, report) : submitExpense(deps, manager, expense));
+    expect(written[0]).toMatchObject({ submitterId: ME, workOf: AUTHOR, rejectedSubmissionRef: REF });
+    expect(audit[0]).toMatchObject({ entryType: `${type}_resubmitted`, newValue: { workOf: AUTHOR } });
+    expect(events[0]).toMatchObject({ payload: { submitterId: ME, workOf: AUTHOR } });
+  });
+
+  it.each(["report", "expense"] as const)("takes no %s while its author is here, nor from another's manager", async (type) => {
+    const send = (made: ReturnType<typeof entering>) =>
+      type === "report" ? submitReport(made.deps, manager, report) : submitExpense(made.deps, manager, expense);
+    const here = entering(type, { status: "active" });
+    await expect(send(here)).rejects.toMatchObject({ code: "CORRECTION_NOT_ALLOWED" });
+    const stranger = entering(type, { manages: false });
+    // To them the reference is an unknown one.
+    Object.assign(stranger.deps.jobs, { getLastRemoval: async () => null });
+    await expect(send(stranger)).rejects.toMatchObject({ code: type === "report" ? "SHIFT_NOT_FOUND" : "NOT_FOUND" });
+    expect([here.written, stranger.written]).toEqual([[], []]);
+  });
+});
