@@ -185,7 +185,7 @@ describe('G3-42, 117, 119 what stops a cancellation', () => {
     expect([...ids, junk].filter((id) => written.includes(id))).toEqual(ids);
     // The total counts the losses acknowledged, not what was sent.
     expect(entry!.new_value).toMatchObject({ acknowledgedTotal: ids.length });
-    expect(g.reviewer.asked.filter((a) => a.jobId === jobId).map((a) => a.method)).toEqual(expect.arrayContaining(['countForJob', 'lossesForJob']));
+    expect(g.reviewer.asked.filter((a) => a.jobId === jobId).map((a) => a.method)).toEqual(expect.arrayContaining(['countForJob', 'lossesForJob', 'unacknowledgedSeriousIssues']));
   });
 
   it.each(['draft', 'scheduled'] as const)('G3-119: a PM does not cancel a %s job with losses; with none they do', async (status) => {

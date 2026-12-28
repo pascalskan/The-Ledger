@@ -68,6 +68,7 @@ describe('G4-17 only a person calls the port', () => {
       ['onShiftEnded', (uow) => shiftEnded.onShiftEnded(uow, inputOf(shift))],
       ['countForJob', (uow) => pending.countForJob(uow, s.j1)],
       ['lossesForJob', (uow) => pending.lossesForJob(uow, s.j1)],
+      ['unacknowledgedSeriousIssues', (uow) => pending.unacknowledgedSeriousIssues(uow, s.j1)],
     ];
     for (const [name, call] of calls) {
       await expect(deps.runInTransaction(system, call), name).rejects.toMatchObject({ name: 'HumanActorRequiredError' });

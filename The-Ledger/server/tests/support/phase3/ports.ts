@@ -5,12 +5,13 @@
  */
 import { randomUUID } from 'node:crypto';
 
-/** Nothing pending, no losses, and a timesheet id for every ended shift. */
+/** Nothing pending, no losses, no serious issue, and a timesheet id for every ended shift. */
 export function portFakes() {
   return {
     pendingSubmissions: {
       countForJob: async () => ({ timesheet: 0, report: 0, expense: 0 }),
       lossesForJob: async () => [],
+      unacknowledgedSeriousIssues: async () => [],
     },
     shiftEnded: { onShiftEnded: async () => randomUUID() },
   };
