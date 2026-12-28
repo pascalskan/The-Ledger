@@ -131,22 +131,15 @@ async function decideWithShift(w: World, row: Row, status: string): Promise<stri
   const change = decided(w, status);
   const changed = Object.keys(change);
   try {
-    await pools.owner.withClient(async (client) => {
-      await client.query("BEGIN");
-      try {
-        await client.query(
-          `INSERT INTO operational.shifts (${columns.join(", ")}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(", ")})`,
-          Object.values(row),
-        );
-        await client.query(
-          `UPDATE operational.held_shifts SET ${changed.map((c, i) => `${c} = $${i + 2}`).join(", ")} WHERE shift_id = $1`,
-          [row.shift_id, ...Object.values(change)],
-        );
-        await client.query("COMMIT");
-      } catch (error) {
-        await client.query("ROLLBACK");
-        throw error;
-      }
+    await pools.owner.inTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO operational.shifts (${columns.join(", ")}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(", ")})`,
+        Object.values(row),
+      );
+      await client.query(
+        `UPDATE operational.held_shifts SET ${changed.map((c, i) => `${c} = $${i + 2}`).join(", ")} WHERE shift_id = $1`,
+        [row.shift_id, ...Object.values(change)],
+      );
     });
     return "accepted";
   } catch (error) {
