@@ -7,7 +7,7 @@ import { buildRegistries, type BuildRegistriesOptions, type ProcessKind } from "
 import { tenantStatusPort, userAuthorityPort } from "./platform-ports";
 import { bind, definePort, type PortToken, type Ports } from "./ports";
 import { RegistryError } from "./registry-error";
-import type { ModuleRegistration } from "./types";
+import type { ModuleDeps, ModuleRegistration } from "./types";
 import { stubStatusPort, stubTenantModule, stubUserAuthority } from "../testing/stub-tenant-module";
 
 // PS-15, PS-16 and the namespace rules of section 4.8 (G0-41), without a database: no
@@ -146,7 +146,7 @@ describe("an empty or correct registration", () => {
         },
       }),
     ]);
-    expect(Object.keys(seen).sort()).toEqual(["adopt", "contextOf", "logger", "nodeEnv", "ports", "runInTransaction", "sessionIdOf"]);
+    expect(Object.keys(seen).sort()).toEqual(["adopt", "contextOf", "fileStorage", "logger", "nodeEnv", "ports", "runInTransaction", "sessionIdOf"]);
     expect(seen.nodeEnv).toBe("test");
   });
 });
@@ -717,5 +717,319 @@ describe("capability declarations", () => {
       () => build([{ name: "identity", capabilities: ["toString" as "auth"] }], process),
       "unknown capability",
     );
+  });
+});
+
+// Phase 4 spec §4.17: a port implementation may use the ports its binding lists in `uses`.
+describe("a port implementation that uses other ports", () => {
+  type AnyPort = { run(uow: unknown): Promise<void> };
+  const token = (name: string, options: { humanOnly?: boolean } = {}) => definePort<AnyPort>(name, options);
+  const one = token("one.run");
+  const two = token("two.run");
+  const three = token("three.run");
+  const four = token("four.run");
+  const impl = (): AnyPort => ({ run: async () => undefined });
+
+  /** A module that provides `provides`, using `uses`, and lists in `requires` and `optional` what it may. */
+  interface Spec {
+    name: string;
+    provides: PortToken<AnyPort>;
+    uses?: PortToken<unknown>[];
+    requires?: PortToken<AnyPort>[];
+    optional?: PortToken<AnyPort>[];
+    create?: (deps: ModuleDeps) => void;
+  }
+  const provider = ({ name, provides, uses, requires, optional, create }: Spec): ModuleRegistration => ({
+    name,
+    requiresPorts: requires ?? (uses as PortToken<AnyPort>[] | undefined) ?? [],
+    optionalPorts: optional ?? [],
+    providesPorts: [bind(provides, (deps) => (create?.(deps), impl()), uses === undefined ? {} : { uses })],
+  });
+  /** Requires the ports no other module in the test does, so that none is "provided but not required". */
+  const consumer = (...requires: PortToken<AnyPort>[]): ModuleRegistration => ({ name: "consumer", requiresPorts: requires });
+
+  it("leaves a binding without uses as it was: the module's own deps, and no new member", () => {
+    expect("uses" in bind(one, impl)).toBe(false);
+    expect("uses" in bind(one, impl, { uses: [] })).toBe(false);
+    let atCreate: ModuleDeps | undefined;
+    let atRouter: ModuleDeps | undefined;
+    build([
+      {
+        ...provider({ name: "first", provides: one, create: (deps) => (atCreate = deps) }),
+        apiRouters: { "/__first": (deps) => ((atRouter = deps), router()) },
+      },
+      consumer(one),
+    ]);
+    expect(atCreate).toBe(atRouter);
+  });
+
+  it("creates a used port first, and otherwise keeps the order the providers are listed in", () => {
+    const made: string[] = [];
+    const note = (name: string) => () => void made.push(name);
+    build([
+      provider({ name: "first", provides: one, uses: [three], create: note("one") }),
+      provider({ name: "second", provides: two, create: note("two") }),
+      provider({ name: "third", provides: three, uses: [four], create: note("three") }),
+      provider({ name: "fourth", provides: four, create: note("four") }),
+      consumer(one, two),
+    ]);
+    expect(made).toEqual(["four", "three", "one", "two"]);
+  });
+
+  it.each(["api", "worker"] as const)("%s: gives create the very implementation a module gets, from get and find", (process) => {
+    const seen: unknown[] = [];
+    let atModule: unknown;
+    let platform: unknown;
+    const registries = build(
+      [
+        provider({
+          name: "first",
+          provides: one,
+          uses: [two, userAuthorityPort],
+          create: (deps) => seen.push(deps.ports.get(two), deps.ports.find(two), deps.ports.get(userAuthorityPort)),
+        }),
+        provider({ name: "second", provides: two }),
+        {
+          name: "consumer",
+          requiresPorts: [one, two],
+          apiRouters: { "/__consumer": (deps) => ((atModule = deps.ports.get(two)), router()) },
+          subscribers: (deps) => ((atModule = deps.ports.get(two)), []),
+        },
+      ],
+      process,
+    );
+    platform = registries.platformPorts.userAuthority();
+    expect(seen[0]).toBe(atModule);
+    expect(seen[1]).toBe(atModule);
+    expect(seen[2]).toBe(platform);
+    expect(platform).not.toBe(stubUserAuthority); // the wrapped and guarded one
+  });
+
+  it("refuses a token the binding does not list, with the message of before", () => {
+    for (const ask of ["get", "find"] as const) {
+      expectRegistryError(
+        () =>
+          build([
+            provider({
+              name: "first",
+              provides: one,
+              uses: [two],
+              requires: [two, three],
+              create: (deps) => deps.ports[ask](three),
+            }),
+            provider({ name: "second", provides: two }),
+            provider({ name: "third", provides: three }),
+            consumer(one),
+          ]),
+        '"first"',
+        '"three.run"',
+        "implementations cannot depend on other ports",
+      );
+    }
+  });
+
+  it("refuses a look-alike of a used port, in uses and in create", () => {
+    const lookAlike = token("two.run");
+    const second = provider({ name: "second", provides: two });
+    expectRegistryError(
+      () => build([provider({ name: "first", provides: one, uses: [lookAlike], requires: [two] }), second, consumer(one)]),
+      '"two.run"',
+      "more than one token",
+    );
+    expectRegistryError(
+      () =>
+        build([
+          provider({ name: "first", provides: one, uses: [two], create: (deps) => deps.ports.get(lookAlike) }),
+          second,
+          consumer(one),
+        ]),
+      "not the registered one",
+    );
+  });
+
+  it.each(["api", "worker"] as const)("%s: refuses a used port in neither of the module's lists, by name", (process) => {
+    expectRegistryError(
+      () =>
+        build(
+          [
+            provider({ name: "first", provides: one, uses: [two], requires: [] }),
+            provider({ name: "second", provides: two }),
+            consumer(one, two),
+          ],
+          process,
+        ),
+      '"one.run"',
+      '"first"',
+      '"two.run"',
+      "neither",
+    );
+  });
+
+  it("gives an optional used port from find, undefined where nothing provides it, and never from get", () => {
+    const found: unknown[] = [];
+    const first = (create: (deps: ModuleDeps) => void) =>
+      provider({ name: "first", provides: one, uses: [two], requires: [], optional: [two], create });
+    build([first((deps) => found.push(deps.ports.find(two))), consumer(one)]);
+    build([first((deps) => found.push(deps.ports.find(two))), provider({ name: "second", provides: two }), consumer(one)]);
+    expect(found[0]).toBeUndefined();
+    expect(Object.keys(found[1] as object)).toEqual(["run"]);
+    for (const others of [[], [provider({ name: "second", provides: two })]]) {
+      expectRegistryError(
+        () => build([first((deps) => deps.ports.get(two)), ...others, consumer(one)]),
+        '"two.run"',
+        "not in its requiresPorts",
+      );
+    }
+  });
+
+  const hidden = token("hidden.run", { humanOnly: true });
+  const guardedUser = token("guarded.run", { humanOnly: true });
+
+  it.each(["api", "worker"] as const)("%s: a port that is not human-only may not use a human-only one", (process) => {
+    expectRegistryError(
+      () =>
+        build(
+          [
+            provider({ name: "first", provides: one, uses: [hidden] }),
+            provider({ name: "second", provides: hidden }),
+            consumer(one),
+          ],
+          process,
+        ),
+      '"one.run"',
+      '"hidden.run"',
+      "human-only",
+    );
+  });
+
+  it.each(["api", "worker"] as const)("%s: a human-only port may use a human-only one", (process) => {
+    let got: unknown;
+    build(
+      [
+        provider({ name: "first", provides: guardedUser, uses: [hidden], create: (deps) => (got = deps.ports.get(hidden)) }),
+        provider({ name: "second", provides: hidden }),
+        consumer(guardedUser),
+      ],
+      process,
+    );
+    expect(Object.keys(got as object)).toEqual(["run"]);
+  });
+
+  it("no subscriber reaches a human-only port, its own module's deps and a kept view included", () => {
+    let kept: Ports | undefined;
+    const module = (ask: (ports: Ports) => void): ModuleRegistration => ({
+      ...provider({ name: "first", provides: guardedUser, uses: [hidden], create: (deps) => (kept = deps.ports) }),
+      subscribers: (deps) => (ask(deps.ports), []),
+    });
+    const second = provider({ name: "second", provides: hidden });
+    const consumers = consumer(guardedUser);
+    for (const ask of [(p: Ports) => p.get(hidden), (p: Ports) => p.find(hidden)]) {
+      expectRegistryError(() => build([module(ask), second, consumers], "worker"), "human-only port", "in the worker");
+    }
+    for (const ask of [() => kept!.get(hidden), () => kept!.find(hidden)]) {
+      expectRegistryError(() => build([module(ask), second, consumers], "worker"), "after its implementation was created");
+    }
+  });
+
+  it("closes a binding's view when its create returns or throws", () => {
+    let kept: Ports | undefined;
+    const keeper = (extra: (deps: ModuleDeps) => void = () => undefined) =>
+      provider({ name: "first", provides: one, uses: [two], create: (deps) => ((kept = deps.ports), extra(deps)) });
+    const second = provider({ name: "second", provides: two });
+    const refused = () => {
+      for (const ask of ["get", "find"] as const) {
+        expectRegistryError(() => kept![ask](two), "after its implementation was created");
+      }
+    };
+    build([keeper(), second, consumer(one)]);
+    refused();
+    // While a later implementation is created, and while routers are built.
+    let later = 0;
+    build([
+      keeper(),
+      second,
+      provider({ name: "third", provides: three, create: () => (refused(), (later += 1)) }),
+      { ...consumer(one, three), apiRouters: { "/__consumer": () => (refused(), (later += 1), router()) } },
+    ]);
+    expect(later).toBe(2);
+    kept = undefined;
+    expect(() =>
+      build([
+        keeper(() => {
+          throw new Error("create failed");
+        }),
+        second,
+        consumer(one),
+      ]),
+    ).toThrow("create failed");
+    refused();
+  });
+
+  it("gives each binding its own frozen ports, over the module's one set of deps", () => {
+    const atCreate: ModuleDeps[] = [];
+    let atRouter: ModuleDeps | undefined;
+    const record = (deps: ModuleDeps) => void atCreate.push(deps);
+    build(
+      [
+        {
+          name: "identity",
+          capabilities: ["auth"],
+          requiresPorts: [three],
+          providesPorts: [
+            bind(one, (deps) => (record(deps), impl()), { uses: [three] }),
+            bind(two, (deps) => (record(deps), impl()), { uses: [three] }),
+          ],
+          apiRouters: { "/__identity": (deps) => ((atRouter = deps), router()) },
+        },
+        provider({ name: "third", provides: three }),
+        consumer(one, two),
+      ],
+      "api",
+      capabilityInputs,
+    );
+    expect(atRouter!.auth).toBeDefined();
+    for (const deps of atCreate) {
+      expect(deps).not.toBe(atRouter);
+      expect(Object.isFrozen(deps)).toBe(true);
+      expect(Object.isFrozen(deps.ports)).toBe(true);
+      expect(deps.ports).not.toBe(atRouter!.ports);
+      expect(deps.auth).toBe(atRouter!.auth);
+      expect(deps.runInTransaction).toBe(atRouter!.runInTransaction);
+      expect(deps.logger).toBe(atRouter!.logger);
+    }
+    expect(atCreate[0]!.ports).not.toBe(atCreate[1]!.ports);
+  });
+
+  it.each([
+    ["itself", [["one.run", "one.run"]], '"one.run" -> "one.run"'],
+    ["two ports", [["one.run", "two.run"], ["two.run", "one.run"]], '"one.run" -> "two.run" -> "one.run"'],
+    [
+      "three modules",
+      [["one.run", "two.run"], ["two.run", "three.run"], ["three.run", "one.run"]],
+      '"one.run" -> "two.run" -> "three.run" -> "one.run"',
+    ],
+  ] as const)("refuses a cycle through %s, naming the ports, before any create", (_label, edges, message) => {
+    const tokens = new Map([one, two, three].map((t) => [t.name, t] as const));
+    const create = vi.fn();
+    for (const process of ["api", "worker"] as const) {
+      expectRegistryError(
+        () =>
+          build(
+            edges.map(([from, to], i) =>
+              provider({ name: `module_${"abc"[i]}`, provides: tokens.get(from)!, uses: [tokens.get(to)!], create }),
+            ),
+            process,
+          ),
+        "cycle",
+        message,
+      );
+    }
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("a script creates nothing and checks no uses", () => {
+    const create = vi.fn();
+    build([provider({ name: "first", provides: one, uses: [one], requires: [], create })], "script");
+    expect(create).not.toHaveBeenCalled();
   });
 });

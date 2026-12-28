@@ -252,3 +252,164 @@ describe("the wrapped implementation", () => {
     await expect(pending).rejects.toBeDefined();
   });
 });
+
+// Phase 4 spec §4.17: implementations that use ports, three deep, all in the caller's one unit.
+describe("a chain of three ports, each implementation using the next", () => {
+  interface StepPort {
+    step(uow: UnitOfWork, note: string): Promise<string[]>;
+  }
+  const first = definePort<StepPort>("chain_one.step", { humanOnly: true });
+  const second = definePort<StepPort>("chain_two.step", { humanOnly: true });
+  const third = definePort<StepPort>("chain_three.step", { humanOnly: true, roles: ["ceo"] });
+
+  const record = async (uow: UnitOfWork, entryType: string, note: string) => {
+    await uow.tx.execute(sql`INSERT INTO uow_probe.probe_state (id, company_id, value) VALUES (${randomUUID()}, ${uow.context.companyId}, ${note})`);
+    return uow.audit.append({ entryType, sourceObjectType: "probe", sourceObjectId: randomUUID() });
+  };
+  /** A link writes its module's entry, then calls the next; `swallow` hides what the next one throws. */
+  const link = (name: string, provides: typeof first, next: typeof first | undefined, swallow: boolean): ModuleRegistration => ({
+    name,
+    auditEntryTypes: [{ type: `${name}_done`, jobRequired: false }],
+    requiresPorts: next === undefined ? [] : [next],
+    providesPorts: [
+      bind(
+        provides,
+        (deps) => {
+          const target = next === undefined ? undefined : deps.ports.get(next);
+          return {
+            async step(uow: UnitOfWork, note: string): Promise<string[]> {
+              const own = await record(uow, `${name}_done`, note);
+              if (target === undefined) {
+                if (note.startsWith("fail")) throw new Error("the deepest implementation failed");
+                return [own];
+              }
+              if (!swallow) return [own, ...(await target.step(uow, note))];
+              return [own, ...(await target.step(uow, note).catch(() => []))];
+            },
+          };
+        },
+        next === undefined ? {} : { uses: [next] },
+      ),
+    ],
+  });
+
+  const chain = (process: "api" | "worker", swallow = false) => {
+    let got: StepPort | undefined;
+    const caller: ModuleRegistration = {
+      name: "chain_caller",
+      requiresPorts: [first],
+      apiRouters: { "/__chain": (deps) => ((got = deps.ports.get(first)), Router()) },
+    };
+    const built = buildRegistries({
+      modules: [
+        caller,
+        link("chain_one", first, second, false),
+        link("chain_two", second, third, swallow),
+        link("chain_three", third, undefined, false),
+        stubTenantModule(),
+      ],
+      process,
+      pool: process === "api" ? pools.app : pools.worker,
+      logger: createLogger({ service: "api", level: "fatal" }),
+      nodeEnv: "test",
+    });
+    return { run: built.runner.forModule("chain_caller"), port: () => got! };
+  };
+
+  const entries = (ids: string[]) =>
+    pools.owner.withClient(
+      async (client) =>
+        (await client.query("SELECT actor_id, actor_role, causation_event_id, entry_type FROM audit.audit_entries WHERE audit_id = ANY($1) ORDER BY entry_type", [ids])).rows,
+    );
+
+  const chainEntries = () =>
+    pools.owner.withClient(
+      async (client) =>
+        (await client.query("SELECT count(*)::int AS n FROM audit.audit_entries WHERE company_id = $1 AND starts_with(entry_type, 'chain_')", [company])).rows[0].n as number,
+    );
+
+  it("writes each module's entry under its own catalogue, with the actor unchanged", async () => {
+    const { run, port } = chain("api");
+    const ctx = user("ceo");
+    const note = randomUUID();
+    const ids = await run(ctx, (uow) => port().step(uow, note));
+    const actor = { actor_id: (ctx.actor as { userId: string }).userId, actor_role: "ceo", causation_event_id: null };
+    expect(await entries(ids)).toEqual([
+      { ...actor, entry_type: "chain_one_done" },
+      { ...actor, entry_type: "chain_three_done" },
+      { ...actor, entry_type: "chain_two_done" },
+    ]);
+    expect((await rowsFor(note)).state).toBe(3);
+  });
+
+  it("an error in the deepest rolls back everything", async () => {
+    const { run, port } = chain("api");
+    const note = `fail ${randomUUID()}`;
+    const before = await chainEntries();
+    await expect(run(user("ceo"), (uow) => port().step(uow, note))).rejects.toThrow("the deepest implementation failed");
+    expect((await rowsFor(note)).state).toBe(0);
+    expect(await chainEntries()).toBe(before);
+  });
+
+  it("a human refusal in the deepest poisons the unit, even when the implementation above catches it", async () => {
+    const { run, port } = chain("api", true);
+    const note = randomUUID();
+    const before = await chainEntries();
+    await expect(run(user("pm"), (uow) => port().step(uow, note))).rejects.toMatchObject({
+      name: "HumanActorRequiredError",
+      message: expect.stringContaining("rolled back because a human-only call was refused"),
+    });
+    expect((await rowsFor(note)).state).toBe(0);
+    expect(await chainEntries()).toBe(before);
+  });
+
+  it("starts in the worker too", () => {
+    expect(() => chain("worker")).not.toThrow();
+  });
+
+  it("in the worker, a used target a module keeps still refuses subscriber work", async () => {
+    let entered = false;
+    let leaked: StepPort | undefined;
+    const holder = definePort<StepPort>("chain_one.hold", { humanOnly: true });
+    const built = buildRegistries({
+      modules: [
+        { name: "chain_caller", requiresPorts: [holder] },
+        {
+          name: "chain_one",
+          requiresPorts: [third],
+          providesPorts: [
+            bind(holder, (deps) => ((leaked = deps.ports.get(third)), { step: async () => [] }), { uses: [third] }),
+          ],
+        },
+        {
+          name: "chain_three",
+          providesPorts: [
+            bind(third, () => ({
+              async step(uow: UnitOfWork, note: string) {
+                entered = true;
+                await uow.tx.execute(sql`INSERT INTO uow_probe.probe_state (id, company_id, value) VALUES (${randomUUID()}, ${uow.context.companyId}, ${note})`);
+                return [];
+              },
+            })),
+          ],
+        },
+        stubTenantModule(),
+      ],
+      process: "worker",
+      pool: pools.worker,
+      logger: createLogger({ service: "api", level: "fatal" }),
+      nodeEnv: "test",
+    });
+    const note = randomUUID();
+    const subscriber = createExecutionContext({
+      companyId: toCompanyId(company),
+      actor: { kind: "system", component: "chain_one.subscriber" },
+      causation: { eventId: randomUUID(), humanActorId: randomUUID() },
+    });
+    await expect(built.runner.forModule("chain_one")(subscriber, (uow) => leaked!.step(uow, note))).rejects.toMatchObject({
+      name: "HumanActorRequiredError",
+    });
+    expect(entered).toBe(false);
+    expect((await rowsFor(note)).state).toBe(0);
+  });
+});

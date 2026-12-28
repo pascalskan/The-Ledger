@@ -1,4 +1,5 @@
 import type { RequestHandler, Request, Router } from "express";
+import type { FileStorage } from "../files/types";
 import type { Logger } from "pino";
 import type { NodeEnv } from "../config";
 import type { ExecutionContext } from "../context/execution-context";
@@ -79,6 +80,8 @@ export interface ModuleDeps {
   readonly logger: Logger;
   readonly ports: Ports;
   readonly nodeEnv: NodeEnv;
+  /** D-11, Phase 4 spec §6.5: the process's file storage. It refuses every call in the worker and in production. */
+  readonly fileStorage: FileStorage;
   /** Set only for a module that declared `auth`, in the API. Built from commit P3a. */
   readonly auth?: AuthCapability;
   /** Set only for a module that declared `email`, in the API and the worker. Built from commit P3b. */
