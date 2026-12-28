@@ -8,7 +8,8 @@ const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 function entry(flag: Flag): object {
   const { code } = flag;
-  if (flag.code === "overlap") {
+  // Whether the twin is approved by now changes the decision (§4.7), as an overlap's status does.
+  if (flag.code === "overlap" || flag.code === "same_cost_other_sender") {
     const rows = flag.rows.map((row) => ({ id: row.submissionId, status: row.status }));
     return { code, rows: rows.sort((a, b) => byText(a.id, b.id)) };
   }

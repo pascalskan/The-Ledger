@@ -167,7 +167,7 @@ export interface NamedAsset extends NamedStock {
 }
 
 /**
- * The five flags of a report's lines (ง4.5), from what the catalogue says of the items and assets now.
+ * The five flags of a report's lines (ยง4.5), from what the catalogue says of the items and assets now.
  * A status flag and an assignment flag are independent.
  */
 export function usageFlags(

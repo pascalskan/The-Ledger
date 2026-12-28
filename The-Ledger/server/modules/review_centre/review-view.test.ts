@@ -101,6 +101,18 @@ describe("the review token", () => {
     ).toBe(createHash("sha256").update(text).digest("hex"));
   });
 
+  it("changes with the status of the same cost's twin, and not with a same-day expense's", () => {
+    const token = (code: "same_day_expenses" | "same_cost_other_sender", status: "pending_review" | "approved") =>
+      reviewToken({
+        submissionId: "s",
+        viewerId: "v",
+        arrivedFileIds: [],
+        flags: [{ code, rows: [{ submissionId: "a", status, requiresCeo: false }] }],
+      });
+    expect(token("same_cost_other_sender", "approved")).not.toBe(token("same_cost_other_sender", "pending_review"));
+    expect(token("same_day_expenses", "approved")).toBe(token("same_day_expenses", "pending_review"));
+  });
+
   it("names related expenses by id and usage flags by line", () => {
     const flags = [
       { code: "same_day_expenses" as const, rows: [
