@@ -1568,6 +1568,17 @@ describe("a re-entry", () => {
     expect([res.status, res.body.error.code]).toEqual([429, "SUBMISSION_LIMIT_REACHED"]);
   });
 
+  it("says a report can be entered again only while the job is open", async () => {
+    const w = await world();
+    const written = report(await shiftOf(w, w.worker, w.jobId));
+    await taken(w.worker, "reports", written);
+    await reject(w, "reports", written.submissionId);
+    await leave(w.worker);
+    expect((await detail(w.ceo, "reports", written.submissionId)).canReenter).toBe(true);
+    await move(w.jobId, "closed");
+    expect((await detail(w.ceo, "reports", written.submissionId)).canReenter).toBe(false);
+  });
+
   it("shows a returned author their rejected report with their own files only, to read and carry", async () => {
     const w = await world();
     const shiftId = await shiftOf(w, w.worker, w.jobId);
@@ -1579,15 +1590,6 @@ describe("a re-entry", () => {
     const ref = { rejectedSubmissionRef: written.submissionId };
     expect(await refusedWith(send(w.pm, "reports", report(shiftId, ref)))).toEqual([422, "CORRECTION_NOT_ALLOWED"]);
     await leave(w.worker);
-    expect((await detail(w.ceo, "reports", written.submissionId)).canReenter).toBe(true);
-    await move(w.jobId, "closed");
-    expect((await detail(w.ceo, "reports", written.submissionId)).canReenter).toBe(false);
-    // Opened again as the owner, whom no command stops: the rest of the test needs an open job.
-    await owner(
-      `UPDATE operational.jobs SET status = 'active', completed_at = NULL, closed_at = NULL, closed_by = NULL
-        WHERE job_id = $1`,
-      [w.jobId],
-    );
     expect(await refusedWith(send(w.pm, "reports", report(shiftId)))).toEqual([404, "SHIFT_NOT_FOUND"]);
     const carried = { fileId: randomUUID(), copiedFromFileId: picture.fileId };
     const theirs = photo();
