@@ -13,6 +13,7 @@ import type { Response } from 'supertest';
 import { expect } from 'vitest';
 import { createIdentityModule } from '../../../modules/identity/index.ts';
 import { tenantModule } from '../../../modules/tenant/index.ts';
+import type { ModuleRegistration } from '../../../platform/testing/index.ts';
 import type { Harness } from '../harness.ts';
 import { gateClock } from '../phase2/clock.ts';
 import { client as identityClient, type Gate } from '../phase2/http.ts';
@@ -29,6 +30,9 @@ import { committed, reviewState } from './seeds.ts';
 export interface IntakeOptions {
   readonly usageCatalogue?: unknown;
   readonly env?: Record<string, string | undefined>;
+  /** More options of the Review Centre's factory, and test-owned modules beside the four (part 4.3). */
+  readonly review?: Record<string, unknown>;
+  readonly extraModules?: readonly ModuleRegistration[];
   /** Another app of the same file: the same folder and store. */
   readonly store?: { root: string; storage: FileStorage };
 }
@@ -42,9 +46,10 @@ export interface IntakeGate {
 
 export async function intakeGate(h: Harness, options: IntakeOptions = {}): Promise<IntakeGate> {
   const operational = await loadOperational();
-  const review = (await loadReview()).createReviewCentreModule(
-    options.usageCatalogue === undefined ? {} : { usageCatalogue: options.usageCatalogue },
-  );
+  const review = (await loadReview()).createReviewCentreModule({
+    ...options.review,
+    ...(options.usageCatalogue === undefined ? {} : { usageCatalogue: options.usageCatalogue }),
+  });
   const root = options.store?.root ?? mkdtempSync(join(tmpdir(), 'ledger-gate-intake-'));
   const storage = options.store?.storage ?? testFileStorage(root);
   const clock = gateClock();
@@ -59,6 +64,7 @@ export async function intakeGate(h: Harness, options: IntakeOptions = {}): Promi
       tenantModule,
       operational.operationalModule,
       review,
+      ...(options.extraModules ?? []),
     ],
   });
   return { gate: identityClient(app), root, storage, close: () => rmSync(root, { recursive: true, force: true }) };
@@ -159,6 +165,10 @@ export const REFUSALS_4 = {
   REPORT_EXISTS: 409, TIMESHEET_EXISTS: 409, JOB_NOT_OPEN: 422, JOB_NOT_ACTIVE: 422, SHIFT_NOT_ENDED: 422, USAGE_NOT_AVAILABLE: 422,
   GRACE_PERIOD_ENDED: 422, INVALID_TRANSITION: 422, REASON_REQUIRED: 422, ISSUE_UNACKNOWLEDGED: 422, UPLOAD_CLOSED: 422, UPLOAD_MISSING: 422,
   UPLOAD_MISMATCH: 422, SUBMISSION_LIMIT_REACHED: 429,
+  // Part 4.3 (6.4).
+  OWN_SUBMISSION: 403, CEO_REQUIRED: 403, ALREADY_DECIDED: 409, REVIEW_STARTED: 409, OPEN_REQUIRED: 409, CONTENT_CHANGED: 409,
+  OVERLAP_NOT_CONFIRMED: 409, CORRECTION_EXISTS: 409, CORRECT_THE_RECORD: 409, CORRECTION_REQUIRED: 422, CORRECTION_NOT_ALLOWED: 422,
+  HOURS_ABOVE_LIMIT: 422, RECEIPT_REASON_REQUIRED: 422, BILLABLE_OUT_OF_RANGE: 422, LOCATION_NOT_AVAILABLE: 422, APPROVAL_UNAVAILABLE: 503,
 } as const;
 
 /** The exact status and code, and no data. Answers `details`. */
