@@ -1,0 +1,121 @@
+import { describe, expect, it } from "vitest";
+import {
+  assertApproverAuthority,
+  canDecide,
+  type ApproverAction,
+  type Decider,
+  type SubmissionToDecide,
+} from "./domain/approval-policy";
+import { RefusedError } from "./domain/errors";
+
+const PM: Decider = { kind: "user", causationId: null, userId: "pm-1", role: "pm" };
+const CEO: Decider = { kind: "user", causationId: null, userId: "ceo-1", role: "ceo" };
+const AT = new Date("2026-03-01T10:00:00Z");
+const ACTIONS: readonly ApproverAction[] = ["open", "approve", "reject"];
+
+const row = (over: Partial<SubmissionToDecide> = {}): SubmissionToDecide => ({
+  status: "pending_review",
+  openedAt: null,
+  submitterId: "worker-1",
+  requiresCeo: false,
+  actorManagesJob: true,
+  recordedBy: null,
+  pmClosedBy: null,
+  ...over,
+});
+
+const outcome = (action: ApproverAction, actor: Decider, over: Partial<SubmissionToDecide> = {}) => {
+  try {
+    return assertApproverAuthority(action, actor, row(over));
+  } catch (error) {
+    if (error instanceof RefusedError) return error.code;
+    throw error;
+  }
+};
+
+const every = (actor: Decider, over: Partial<SubmissionToDecide> = {}) => [
+  ...ACTIONS.map((action) => outcome(action, actor, over)),
+  canDecide(actor, row(over)),
+];
+
+const allow = ["proceed", "proceed", "proceed", true];
+const refuse = (code: string) => [code, code, code, false];
+
+describe("who may open, approve and reject", () => {
+  it("lets the CEO and the job's PM decide another's pending row", () => {
+    expect(every(PM)).toEqual(allow);
+    expect(every(CEO)).toEqual(allow);
+    expect(every(CEO, { actorManagesJob: false, requiresCeo: true })).toEqual(allow);
+  });
+
+  it("rule 1: refuses a worker, an unconfirmed user and automation", () => {
+    for (const actor of [
+      { ...PM, role: "worker" as const },
+      { ...PM, role: null },
+      { ...CEO, kind: "system" },
+      { ...CEO, causationId: "an-event" },
+    ]) {
+      expect(every(actor)).toEqual(refuse("FORBIDDEN"));
+    }
+  });
+
+  it("rule 2: hides a job the PM does not manage now", () => {
+    expect(every(PM, { actorManagesJob: false })).toEqual(refuse("NOT_FOUND"));
+  });
+
+  it("rule 3: never your own, the CEO included", () => {
+    expect(every(PM, { submitterId: PM.userId })).toEqual(refuse("OWN_SUBMISSION"));
+    expect(every(CEO, { submitterId: CEO.userId })).toEqual(refuse("OWN_SUBMISSION"));
+  });
+
+  it("rule 4: a CEO-only row is not a PM's", () => {
+    expect(every(PM, { requiresCeo: true })).toEqual(refuse("CEO_REQUIRED"));
+  });
+});
+
+describe("which refusal wins", () => {
+  it("rule 1 before everything", () => {
+    const worker = { ...PM, role: "worker" as const };
+    expect(every(worker, { submitterId: worker.userId })).toEqual(refuse("FORBIDDEN"));
+    expect(every(worker, { actorManagesJob: false })).toEqual(refuse("FORBIDDEN"));
+    expect(outcome("approve", worker, { status: "approved" })).toBe("FORBIDDEN");
+  });
+
+  it("scope before already, own and CEO-only", () => {
+    const outside = { actorManagesJob: false };
+    expect(outcome("approve", PM, { ...outside, status: "approved" })).toBe("NOT_FOUND");
+    expect(every(PM, { ...outside, submitterId: PM.userId })).toEqual(refuse("NOT_FOUND"));
+    expect(every(PM, { ...outside, requiresCeo: true })).toEqual(refuse("NOT_FOUND"));
+  });
+
+  it("own before CEO-only", () => {
+    expect(every(PM, { submitterId: PM.userId, requiresCeo: true })).toEqual(refuse("OWN_SUBMISSION"));
+  });
+
+  it("already in that state before rules 3 and 4: a barred PM who repeats gets the row", () => {
+    const barred = { requiresCeo: true, submitterId: PM.userId };
+    expect(outcome("approve", PM, { ...barred, status: "approved" })).toBe("already");
+    expect(outcome("reject", PM, { ...barred, status: "rejected" })).toBe("already");
+    expect(outcome("open", PM, { ...barred, openedAt: AT })).toBe("already");
+    expect(outcome("open", PM, { ...barred, status: "withdrawn" })).toBe("already");
+  });
+
+  it("rules 3 and 4 before a row decided the other way", () => {
+    expect(outcome("reject", PM, { status: "approved", requiresCeo: true })).toBe("CEO_REQUIRED");
+    expect(outcome("approve", CEO, { status: "rejected", submitterId: CEO.userId })).toBe("OWN_SUBMISSION");
+  });
+
+  it("leaves a row decided the other way to the state machine", () => {
+    expect(outcome("approve", PM, { status: "rejected" })).toBe("proceed");
+    expect(outcome("reject", PM, { status: "withdrawn" })).toBe("proceed");
+  });
+});
+
+describe("canDecide", () => {
+  it("speaks of pending rows only", () => {
+    for (const status of ["approved", "rejected", "withdrawn"] as const) {
+      expect(canDecide(CEO, row({ status }))).toBe(false);
+    }
+    expect(canDecide(CEO, row({ openedAt: AT }))).toBe(true);
+  });
+});
