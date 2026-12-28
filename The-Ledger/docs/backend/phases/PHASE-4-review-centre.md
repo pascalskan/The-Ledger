@@ -903,7 +903,7 @@ So one item's token approves no other. It is **not a secret**: a client that kno
 
 `timesheetApproved` and `expenseApproved` return `{ recordType, recordId }[]`. `reportApproved` returns `{ records, applied }`: `records` is that list; `applied` is below. **The approval checks the answer** before it goes on:
 
-| Approval | The answer must hold at least |
+| Approval | The answer must hold at least, no record twice; for a report exactly |
 |---|---|
 | Timesheet | one `timesheet_entry` |
 | Expense | one `expense_entry`; if billable, one `invoice_line_item` as well (EXPENSE, Billable Expenses) |
