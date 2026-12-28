@@ -45,7 +45,7 @@ const LARGEST_EXPENSE_MINOR = 999_999_999_999n;
 export function expenseAmount(amount: unknown, currency: unknown): Money {
   const money = new Money(amount, currency);
   if (money.minor < 1n || money.minor > LARGEST_EXPENSE_MINOR) {
-    throw new InvalidValueError("amount", "out_of_range", "Enter an amount more than zero.");
+    throw new InvalidValueError("amount", "out_of_range", "Enter an amount from 0.01 to 9999999999.99.");
   }
   return money;
 }
