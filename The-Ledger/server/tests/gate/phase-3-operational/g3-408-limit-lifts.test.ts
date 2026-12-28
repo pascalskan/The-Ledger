@@ -31,7 +31,7 @@ import { loadOperational } from '../../support/phase3/part-1.ts';
 import { portFakes } from '../../support/phase3/ports.ts';
 import { operationalRunner } from '../../support/phase3/runner.ts';
 import {
-  bench33, completedBody, hand, handBody, jobFor, many, refused33, seedAssignment, who, worker, type Gate33,
+  bench33, completedBody, finished, hand, handBody, jobFor, many, refused33, seedAssignment, who, worker, type Gate33,
 } from '../../support/phase3/shifts.ts';
 import type { Harness } from '../../support/harness.ts';
 
@@ -81,7 +81,7 @@ describe('G3-187 a lift starts every count again', () => {
     // Both windows full: a lift that only one of them heeds refuses the next record.
     for (const age of [HOUR, THREE_DAYS]) {
       await many(h, 'shifts', mine, 40, age);
-      await many(h, 'held_shifts', mine, 10, age);
+      await many(h, 'held_shifts', finished(w), 10, age);
     }
     await many(h, 'shifts', second, 50, HOUR);
     refused33(await record(s), 'SHIFT_LIMIT');
@@ -89,7 +89,7 @@ describe('G3-187 a lift starts every count again', () => {
     data(await lift(g, w.tokens.ceo, w.worker1.userId), 201);
     data(await record(s), 201);
     await many(h, 'shifts', mine, 40, 0);
-    await many(h, 'held_shifts', mine, 8, 0);
+    await many(h, 'held_shifts', finished(w), 8, 0);
     data(await record(s), 201);
     await unchanged(h, [w.companyId], async () => refused33(await record(s), 'SHIFT_LIMIT'));
     await unchanged(h, [w.companyId], async () => refused33(await record(s, token2), 'SHIFT_LIMIT'));
