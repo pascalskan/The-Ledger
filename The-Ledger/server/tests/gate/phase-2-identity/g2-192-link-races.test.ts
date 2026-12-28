@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createHarness, type Harness, type TestWorker } from '../../support/harness.ts';
 import { bounded } from '../../support/latch.ts';
-import { drainOutbox } from '../../support/outbox-helpers.ts';
+import { drainOutbox, putFirst } from '../../support/outbox-helpers.ts';
 import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { expectError, gateApp, start, type Gate } from '../../support/phase2/http.ts';
 import { identityWorker } from '../../support/phase2/identity-app.ts';
@@ -46,6 +46,7 @@ describe('link races', () => {
     const earlier = await seedLinkToken(h, user, { purpose: 'reset' });
     await make();
     const latch = gate.email.hold();
+    await putFirst(h, { companyId: user.companyId });
     const run = worker.worker.runOnce();
     let setupToken: string;
     try {
@@ -133,6 +134,7 @@ describe('link races', () => {
     try {
       setting = start(setPassword(first));
       await waitForLockWaiters(h, 1);
+      await putFirst(h, { companyId: user.companyId });
       delivering = worker.worker.runOnce();
       await waitForLockWaiters(h, 2);
     } finally {

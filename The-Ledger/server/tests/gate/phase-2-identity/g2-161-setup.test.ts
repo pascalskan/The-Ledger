@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { TEST_APP_ORIGIN } from '../../support/keys.ts';
 import { waitForLockWaiters } from '../../support/phase1/race.ts';
-import { drainOutbox } from '../../support/outbox-helpers.ts';
+import { drainOutbox, putFirst } from '../../support/outbox-helpers.ts';
 import { expectError, gateApp, sessionOf, start, type Gate } from '../../support/phase2/http.ts';
 import { identityWorker } from '../../support/phase2/identity-app.ts';
 import {
@@ -223,6 +223,7 @@ describe('two-factor set-up', () => {
       .set('X-Forwarded-Proto', 'http');
     expect(res.body.data).toEqual({ next: 'set_up_by_email' });
     const worker = await identityWorker(h, gate.email);
+    await putFirst(h, { companyId: user.companyId });
     for (let i = 0; i < 30 && !gate.email.sent.some((m) => m.to === user.email); i += 1) await worker.worker.runOnce();
     await worker.stop();
     const sent = gate.email.sent.find((m) => m.to === user.email);

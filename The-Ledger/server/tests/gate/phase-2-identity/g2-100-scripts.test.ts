@@ -14,7 +14,7 @@ import { tenantModule } from '../../../modules/tenant/index.ts';
 import { createScriptLogger, openScriptRuntime } from '../../../platform/system/index.ts';
 import { createSystemContext } from '../../../platform/testing/index.ts';
 import { defaultAppRoot } from '../../support/boundary-scanner.ts';
-import { drainOutbox } from '../../support/outbox-helpers.ts';
+import { drainOutbox, putFirst } from '../../support/outbox-helpers.ts';
 import { createHarness, type Harness, type TestWorker } from '../../support/harness.ts';
 import { createLogCapture } from '../../support/log-capture.ts';
 import { PROCESS_START_BOUND_MS, PROCESS_TEST_TIMEOUT_MS } from '../../support/latch.ts';
@@ -618,6 +618,7 @@ describe('the operator scripts', () => {
       `SELECT 1 FROM intelligence.event_outbox WHERE company_id = $1 AND status = 'failed' AND last_error IS NOT NULL`, [old.companyId])).rowCount;
     gate.email.mode = 'fail';
     try {
+      await putFirst(h, { companyId: old.companyId });
       for (let i = 0; i < 20 && (await failed()) === 0; i += 1) await worker.worker.runOnce();
     } finally {
       gate.email.mode = 'accept';

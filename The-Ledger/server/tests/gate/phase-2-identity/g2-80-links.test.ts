@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createHarness, type Harness, type TestWorker } from '../../support/harness.ts';
 import { TEST_APP_ORIGIN } from '../../support/keys.ts';
 import { bounded, pollUntil } from '../../support/latch.ts';
-import { drainOutbox, waitUntilDue } from '../../support/outbox-helpers.ts';
+import { drainOutbox, putFirst, waitUntilDue } from '../../support/outbox-helpers.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { lifecycle } from '../../support/phase1/tenant-script.ts';
 import type { RecordingEmail } from '../../support/phase2/email.ts';
@@ -181,6 +181,7 @@ describe('links', () => {
       };
       const late = how === 'rejects after the time limit' ? gate.email.hold(60_000) : undefined;
       try {
+        await putFirst(h, { companyId: user.companyId });
         await bounded(worker.worker.runOnce(), 45_000, 'the failing send');
         const row = await outbox(user.companyId);
         expect(row.status).toBe('failed');
@@ -207,6 +208,7 @@ describe('links', () => {
   /** Runs `during` while the worker's send to the user is held. */
   const whileSending = async (user: SeededUser, during: () => Promise<void>): Promise<void> => {
     const latch = gate.email.hold();
+    await putFirst(h, { companyId: user.companyId });
     const run = worker.worker.runOnce();
     let sendOver = false;
     void run.then(() => (sendOver = true), () => (sendOver = true));
