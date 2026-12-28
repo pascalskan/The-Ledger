@@ -37,10 +37,12 @@ export class JobDescription {
   }
 }
 
+export const CLOSURE_NOTES_MAX = 4000;
+
 export class ClosureNotes {
   readonly value: string;
   constructor(raw: unknown) {
-    this.value = cleanText("closureNotes", raw, { max: 4000, multiline: true });
+    this.value = cleanText("closureNotes", raw, { max: CLOSURE_NOTES_MAX, multiline: true });
     Object.freeze(this);
   }
 }
@@ -177,7 +179,26 @@ export interface PendingCounts {
   readonly expense: number;
 }
 
-/** A submission that cancelling or closing would lose for good (§4.9). */
+/**
+ * What closing a job asks the CEO to confirm, by kind, in the order it is listed (D-39, §4.9). The one
+ * list: the type and `close`'s parser come from it, and no other module keeps one.
+ */
+export const UNFINISHED_KINDS = [
+  "rejected_submission",
+  "withdrawn_submission",
+  "issue",
+  "milestone",
+  "deliverable",
+  "rate_request",
+  "cancellation_request",
+] as const;
+
+export type UnfinishedKind = (typeof UNFINISHED_KINDS)[number];
+
+/** A type, not an interface: it goes into an audit value as it is. */
+export type UnfinishedItem = { readonly kind: UnfinishedKind; readonly id: string };
+
+/** A submission that cancelling would lose for good (§4.9). */
 export interface Loss {
   readonly submissionId: string;
   readonly type: string;
@@ -187,6 +208,8 @@ export interface CancellationFacts {
   readonly shiftInProgress: boolean;
   readonly reasonGiven: boolean;
   readonly pending: PendingCounts;
+  /** Open safety and critical problems (D-40). */
+  readonly unacknowledgedIssues: readonly string[];
   /** The losses present now, read under the job lock. */
   readonly losses: readonly Loss[];
   /** The submission ids the CEO named, in lower case. An id that is no present loss is ignored. */
@@ -208,6 +231,9 @@ export function planCancellation(
   if (status === "active" && !facts.reasonGiven) throw new RefusedError("REASON_REQUIRED");
   const { timesheet, report, expense } = facts.pending;
   if (timesheet > 0 || report > 0 || expense > 0) throw new RefusedError("PENDING_SUBMISSIONS");
+  if (facts.unacknowledgedIssues.length > 0) {
+    throw new RefusedError("ISSUE_UNACKNOWLEDGED", { issueIds: [...facts.unacknowledgedIssues] });
+  }
   if (facts.losses.length > 0) {
     // A PM is refused only after the pending count (§6.4).
     if (role === "pm") throw new RefusedError("FORBIDDEN");

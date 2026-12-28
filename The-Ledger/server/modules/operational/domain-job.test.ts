@@ -144,6 +144,7 @@ const facts: CancellationFacts = {
   shiftInProgress: false,
   reasonGiven: true,
   pending: { timesheet: 0, report: 0, expense: 0 },
+  unacknowledgedIssues: [],
   losses: [],
   acknowledgedLosses: [],
 };
@@ -254,6 +255,23 @@ describe("cancelling (UC3-23)", () => {
     expect(cancel("pm", "draft", { pending, losses: [loss] })).toBe("PENDING_SUBMISSIONS");
     expect(cancel("pm", "draft", { losses: [loss] })).toBe("FORBIDDEN");
     expect(cancel("ceo", "draft", { losses: [loss] })).toBe("UNRESOLVED_LOSSES");
+  });
+
+  it("refuses a serious problem nobody acknowledged, after the pending and before the losses (D-40)", () => {
+    const unacknowledgedIssues = ["i1", "i2"];
+    for (const [role, status] of [["ceo", "draft"], ["ceo", "scheduled"], ["ceo", "active"], ["pm", "draft"]] as const) {
+      expect(cancel(role, status, { unacknowledgedIssues })).toBe("ISSUE_UNACKNOWLEDGED");
+      expect(cancel(role, status, { unacknowledgedIssues, losses: [loss] })).toBe("ISSUE_UNACKNOWLEDGED");
+      expect(cancel(role, status, { unacknowledgedIssues, pending })).toBe("PENDING_SUBMISSIONS");
+    }
+    let details: unknown;
+    try {
+      planCancellation("ceo", "draft", { ...facts, unacknowledgedIssues });
+    } catch (error) {
+      details = (error as RefusedError).details;
+    }
+    expect(details).toEqual({ issueIds: ["i1", "i2"] });
+    expect(cancel("ceo", "cancelled", { unacknowledgedIssues })).toBe("same");
   });
 
   it("refuses a PM any loss, acknowledged or not", () => {

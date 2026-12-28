@@ -1,4 +1,6 @@
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { request as httpRequest, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import supertest from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -48,7 +50,7 @@ beforeAll(async () => {
   auth = await importAuthKeys(config);
   const logger = createLogger({ service: "api", level: "fatal" });
   const registries = buildRegistries({
-    modules: [createIdentityModule(), tenantModule, createOperationalModule(portFakes())],
+    modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, createOperationalModule(portFakes())],
     process: "api",
     pool: pools.app,
     logger,
@@ -67,7 +69,7 @@ afterAll(async () => {
 
 type Method = "get" | "post" | "patch";
 
-async function call(who: Person, method: Method, path: string, body?: object) {
+async function tokenOf(who: Person) {
   // The API asks Identity whether the token's session is still live.
   const sid = randomUUID();
   await h.owner(
@@ -75,13 +77,74 @@ async function call(who: Person, method: Method, path: string, body?: object) {
      SELECT $1, $2, $3, lifecycle_version, now() + interval '1 hour' FROM tenant.companies WHERE company_id = $2`,
     [sid, who.companyId, who.userId],
   );
-  const token = await signPlatformToken(
+  return signPlatformToken(
     { sub: who.userId, company_id: who.companyId, role: who.role, email: "x@example.invalid", sid },
     auth.platform,
   );
+}
+
+async function call(who: Person, method: Method, path: string, body?: object) {
+  const token = await tokenOf(who);
   const request = supertest(app)[method](`/api/v1${path}`).set("Authorization", `Bearer ${token}`);
   return body === undefined ? request : request.send(body);
 }
+
+/** A POST with exactly these headers: supertest always states a length. */
+async function post(server: Server, who: Person, path: string, headers: Record<string, string>, body?: string) {
+  const token = await tokenOf(who);
+  return new Promise<{ status: number; body: string }>((resolve, reject) => {
+    const sent = httpRequest(
+      {
+        port: (server.address() as AddressInfo).port,
+        method: "POST",
+        path: `/api/v1${path}`,
+        headers: { ...headers, Authorization: `Bearer ${token}` },
+      },
+      (res) => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => (text += chunk));
+        res.on("end", () => resolve({ status: res.statusCode!, body: text }));
+      },
+    );
+    sent.on("error", reject);
+    // With no body and no such header, neither goes on the wire.
+    if (body === undefined && headers["Content-Length"] === undefined) {
+      sent.removeHeader("content-length");
+      sent.removeHeader("transfer-encoding");
+    }
+    sent.end(body);
+  });
+}
+
+describe("removing a worker over HTTP", () => {
+  it("refuses a body that is not JSON, with nothing written, and takes an absent or empty one", async () => {
+    const c = await w.company();
+    const jobId = await w.job(c);
+    const assigned = async () => (await w.assign(c.pm, jobId, c.worker.userId)).assignment.assignmentId;
+    const server = app.listen(0);
+    try {
+      const path = `/jobs/${jobId}/assignments/${await assigned()}/remove`;
+      const before = await w.state(c);
+      for (const [type, body] of [
+        ["text/plain", '{"graceDays":0}'],
+        ["application/x-www-form-urlencoded", "graceDays=0"],
+      ] as const) {
+        for (const framing of [["Content-Length", String(body.length)], ["Transfer-Encoding", "chunked"]] as const) {
+          const res = await post(server, c.pm, path, { "Content-Type": type, [framing[0]]: framing[1] }, body);
+          expect([type, res.status]).toEqual([type, 400]);
+          expect(res.body).toContain("Send the details as JSON.");
+        }
+      }
+      expect(await w.state(c)).toEqual(before);
+      expect((await post(server, c.pm, path, {})).status).toBe(200);
+      const next = `/jobs/${jobId}/assignments/${await assigned()}/remove`;
+      expect((await post(server, c.pm, next, { "Content-Length": "0" })).status).toBe(200);
+    } finally {
+      server.close();
+    }
+  });
+});
 
 describe("the routes of jobs, the schedule and a worker's jobs", () => {
   it("answer each role with its own shape", async () => {

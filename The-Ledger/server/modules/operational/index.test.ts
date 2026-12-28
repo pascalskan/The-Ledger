@@ -28,16 +28,19 @@ describe("the ports the module requires", () => {
   const pendingSubmissions = {
     countForJob: async () => ({ timesheet: 0, report: 0, expense: 0 }),
     lossesForJob: async () => [],
+    unacknowledgedSeriousIssues: async () => [],
   };
   const shiftEnded = { onShiftEnded: async () => "id" };
 
   it("requires the Review Centre's two, each unless a fake is given", () => {
     const [user, pending, ended] = ["platform.userAuthority", pendingSubmissionsPort.name, shiftEndedPort.name];
-    expect((operationalModule.requiresPorts ?? []).map((token) => token.name)).toEqual([user, pending, ended]);
-    expect(required({ pendingSubmissions })).toEqual([user, ended]);
-    expect(required({ shiftEnded })).toEqual([user, pending]);
-    expect(required({ pendingSubmissions, shiftEnded })).toEqual([user]);
-    expect(required({ pendingSubmissions: undefined, shiftEnded: undefined })).toEqual([user, pending, ended]);
+    // Required whatever the options are: no fake stands in for it.
+    const reentry = "identity.ceoReentry";
+    expect((operationalModule.requiresPorts ?? []).map((token) => token.name)).toEqual([user, reentry, pending, ended]);
+    expect(required({ pendingSubmissions })).toEqual([user, reentry, ended]);
+    expect(required({ shiftEnded })).toEqual([user, reentry, pending]);
+    expect(required({ pendingSubmissions, shiftEnded })).toEqual([user, reentry]);
+    expect(required({ pendingSubmissions: undefined, shiftEnded: undefined })).toEqual([user, reentry, pending, ended]);
   });
 
   it("asks them of people only, in the roles that call them", () => {

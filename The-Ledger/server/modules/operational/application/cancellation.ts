@@ -30,14 +30,16 @@ export async function cancelLockedJob(
     shiftInProgress: await shiftInProgress(deps.shifts, uow, actor.scope, job.jobId),
     reasonGiven: reason !== null,
     pending: { timesheet: 0, report: 0, expense: 0 },
+    unacknowledgedIssues: [],
     losses: [],
     acknowledgedLosses,
   };
   // What the job itself refuses comes before the Review Centre is asked.
   if (!planCancellation(actor.role, job.status, facts).changed) return false;
   const pending = await deps.pendingSubmissions.countForJob(uow, job.jobId);
+  const unacknowledgedIssues = await deps.pendingSubmissions.unacknowledgedSeriousIssues(uow, job.jobId);
   const losses = await deps.pendingSubmissions.lossesForJob(uow, job.jobId);
-  planCancellation(actor.role, job.status, { ...facts, pending, losses });
+  planCancellation(actor.role, job.status, { ...facts, pending, unacknowledgedIssues, losses });
 
   await deps.jobs.setJobStatus(uow, actor.scope, job.jobId, {
     status: "cancelled",

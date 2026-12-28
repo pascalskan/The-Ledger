@@ -1,9 +1,10 @@
-import { desc, eq, gte, sql } from "drizzle-orm";
+import { asc, desc, eq, gte, sql } from "drizzle-orm";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { UserId } from "../domain/ids";
 import type { JobId } from "../domain/job-ids";
 import type { CancellationRequestRepository } from "../domain/request-repositories";
 import type { CancellationRequestRecord, RequestId, RequestStatus } from "../domain/requests";
+import { afterLatestLift } from "./lift-repository";
 import { requestsIn } from "./job-scoped";
 import { cancellationRequests } from "./schema";
 import { onlyRow } from "./scoped";
@@ -117,6 +118,23 @@ export const cancellationRequestRepository: CancellationRequestRepository<UnitOf
     return rows.length === 1;
   },
 
+  async listPendingIds(uow, scope, jobId) {
+    const rows = await uow.tx
+      .select({ requestId: cancellationRequests.requestId })
+      .from(cancellationRequests)
+      .where(
+        tenantWhere(
+          cancellationRequests,
+          uow.context,
+          requestsIn(uow, scope, cancellationRequests.requestedBy),
+          eq(cancellationRequests.jobId, jobId),
+          eq(cancellationRequests.status, "pending"),
+        ),
+      )
+      .orderBy(asc(cancellationRequests.requestId));
+    return rows.map((row) => row.requestId as RequestId);
+  },
+
   async readClock(uow) {
     // Milliseconds, so that no driver setting decides how a timestamp is read.
     const result = await uow.tx.execute(sql`SELECT (extract(epoch FROM clock_timestamp()) * 1000)::float8 AS ms`);
@@ -134,6 +152,7 @@ export const cancellationRequestRepository: CancellationRequestRepository<UnitOf
           requestsIn(uow, scope, cancellationRequests.requestedBy),
           eq(cancellationRequests.requestedBy, requestedBy),
           gte(cancellationRequests.requestedAt, since),
+          afterLatestLift(uow, cancellationRequests.requestedAt, requestedBy),
         ),
       );
     return rows.map((row) => row.requestedAt);

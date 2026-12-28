@@ -370,7 +370,7 @@ async function timeline(h: Harness, w: World32, status: 'closed' | 'cancelled') 
   const assignedAt = await msIso(h, -10_000);
   const removedAt = await msIso(h, -5000);
   const assignmentId = await seedAssignment(h, w.companyId, made.jobId, w.worker1.userId, w.ceo.userId, { assignedAt });
-  await h.ownerQuery('UPDATE operational.job_assignments SET removed_at = $2, removed_by = $3 WHERE assignment_id = $1', [assignmentId, removedAt, w.ceo.userId]);
+  await h.ownerQuery('UPDATE operational.job_assignments SET removed_at = $2, items_until = $2, removed_by = $3 WHERE assignment_id = $1', [assignmentId, removedAt, w.ceo.userId]);
   const completedAt = status === 'closed' ? await msIso(h, -7000) : null;
   const move = (set: string, values: unknown[] = []) => h.ownerQuery(`UPDATE operational.jobs SET ${set} WHERE job_id = $1`, [made.jobId, ...values]);
   await move(`status = 'scheduled'`);

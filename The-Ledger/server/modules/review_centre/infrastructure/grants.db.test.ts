@@ -37,7 +37,7 @@ const TABLES = [
   {
     table: "submissions",
     insert: words(
-      "company_id submission_id submission_type job_id submitter_id shift_id requires_ceo rejected_submission_ref captured_at offline_queued device_id",
+      "company_id submission_id submission_type job_id submitter_id shift_id requires_ceo rejected_submission_ref captured_at offline_queued device_id arrived_late work_of",
     ),
     update: words("status opened_at opened_by decided_at decided_by withdrawn_at"),
   },
@@ -186,7 +186,7 @@ describe("the privileges of the review schema", () => {
       expect(await outcome(pools.app, `TRUNCATE review.${table} CASCADE`), table).toBe("42501");
     }
     // Naming a withheld column needs its privilege, even with DEFAULT: a row is born pending.
-    for (const column of ["status", "submitted_at", "created_xact", "decided_xact", "opened_at"]) {
+    for (const column of ["status", "submitted_at", "created_xact", "decided_xact", "opened_at", "author_id"]) {
       expect(await outcome(pools.app, `INSERT INTO review.submissions (${column}) VALUES (DEFAULT)`), column).toBe("42501");
     }
     expect(await outcome(pools.app, "INSERT INTO review.rejections (created_at) VALUES (DEFAULT)")).toBe("42501");

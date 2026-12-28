@@ -21,6 +21,7 @@ export const AUDIT_CATALOGUE = {
   workerRateChanged: { type: "worker_rate_changed", jobRequired: false },
   workerProfileUpdated: { type: "worker_profile_updated", jobRequired: false },
   pmProfileUpdated: { type: "pm_profile_updated", jobRequired: false },
+  submissionLimitLifted: { type: "submission_limit_lifted", jobRequired: false },
   jobCreated: { type: "job_created", jobRequired: true },
   jobCreatedAtSite: { type: "job_created_at_site", jobRequired: true },
   jobUpdated: { type: "job_updated", jobRequired: true },

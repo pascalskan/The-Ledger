@@ -16,6 +16,15 @@ const FORBIDDEN_IN_LINES = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029
 // With the `u` flag a surrogate pair is one code point, so this matches only an unpaired one.
 const UNPAIRED_SURROGATE = /\p{Surrogate}/u;
 
+/** The trimmed value of a one-line field: no line feed either. */
+export function cleanLine(field: FieldName, raw: unknown, min: number, max: number): string {
+  const value = cleanLines(field, raw, min, max);
+  if (value.includes("\n")) {
+    throw new InvalidValueError(field, "forbidden_characters", "This text contains characters that are not allowed.");
+  }
+  return value;
+}
+
 /** The trimmed value of a multi-line field, its length counted in code points as PostgreSQL does. */
 export function cleanLines(field: FieldName, raw: unknown, min: number, max: number): string {
   if (typeof raw !== "string") throw new InvalidValueError(field, "type", "Enter text.");

@@ -18,6 +18,7 @@ const REFUSALS: Readonly<Record<RefusalCode, readonly [status: number, message: 
   SITE_NOT_ACTIVE: [422, "A job can only be opened at an active site."],
   SHIFT_IN_PROGRESS: [422, "A shift is still in progress."],
   PENDING_SUBMISSIONS: [422, "Items are still waiting for review."],
+  ISSUE_UNACKNOWLEDGED: [422, "A safety or critical problem on this job has not been acknowledged."],
   REASON_REQUIRED: [422, "Give a reason."],
   NO_ASSIGNED_WORKER: [422, "Assign a worker first."],
   LAST_WORKER: [422, "A scheduled job keeps at least one worker."],
@@ -41,6 +42,7 @@ const REFUSALS: Readonly<Record<RefusalCode, readonly [status: number, message: 
 /** Every field a domain value may be refused for: the type makes a name left out fail to compile. */
 const FIELDS: Readonly<Record<FieldName, true>> = {
   accessNotes: true,
+  acknowledged: true,
   acknowledgedLosses: true,
   amount: true,
   "address.city": true,
@@ -64,10 +66,12 @@ const FIELDS: Readonly<Record<FieldName, true>> = {
   email: true,
   endedAt: true,
   from: true,
+  graceDays: true,
   issuedDate: true,
   jobId: true,
   kind: true,
   latitude: true,
+  liftId: true,
   longitude: true,
   milestoneId: true,
   name: true,

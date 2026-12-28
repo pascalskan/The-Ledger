@@ -203,7 +203,7 @@ describe("jobs", () => {
     const [held, draft, removed, notHeld] = [await job(w), await job(w), await job(w), await job(w)];
     for (const jobId of [held, draft]) await assign(w, jobId);
     const gone = await assign(w, removed);
-    await w.in((uow) => assignments.removeAssignment(uow, w.ceoScope, gone, w.ceo));
+    await w.in((uow) => assignments.removeAssignment(uow, w.ceoScope, gone, w.ceo, 3));
     await assign(w, notHeld, w.mate);
     for (const jobId of [held, removed, notHeld]) await move(w, jobId, "scheduled");
 
@@ -306,11 +306,12 @@ describe("assignments", () => {
 
     await w.in(async (uow) => {
       await assignments.lockAssignment(uow, mine);
-      await assignments.removeAssignment(uow, w.pmScope, mine, w.pm);
+      await assignments.removeAssignment(uow, w.pmScope, mine, w.pm, 3);
     });
-    await expect(w.in((uow) => assignments.removeAssignment(uow, w.pmScope, mine, w.pm))).rejects.toThrow(/wrote 0/);
-    const removedAt = await lastRemoval(w.worker);
-    expect(removedAt).toBeInstanceOf(Date);
+    await expect(w.in((uow) => assignments.removeAssignment(uow, w.pmScope, mine, w.pm, 3))).rejects.toThrow(/wrote 0/);
+    const last = await lastRemoval(w.worker);
+    expect(last).toEqual({ removedAt: expect.any(Date), itemsUntil: expect.any(Date) });
+    const { removedAt } = last!;
     expect(await lastRemoval(w.ceo)).toBeNull();
 
     await w.in(async (uow) => {
@@ -360,7 +361,7 @@ describe("assignments", () => {
     const removed = await assign(w, removedFrom);
     const onDraft = await assign(w, draft);
     const onClosed = await assign(w, closed);
-    await w.in((uow) => assignments.removeAssignment(uow, w.ceoScope, removed, w.ceo));
+    await w.in((uow) => assignments.removeAssignment(uow, w.ceoScope, removed, w.ceo, 3));
     for (const jobId of [held, removedFrom]) await move(w, jobId, "scheduled");
     for (const jobId of [waiting, closed]) await move(w, jobId, "scheduled", "active", "pending_closure");
     await owner(
@@ -382,7 +383,7 @@ describe("assignments", () => {
         const current: unknown[] = [];
         const listed: unknown[] = [];
         const ever: boolean[] = [];
-        const removals: (Date | null)[] = [];
+        const removals: unknown[] = [];
         for (const id of [mine, other, late, removed, onDraft, onClosed]) {
           found.push((await assignments.findAssignment(uow, scope, id))?.assignmentId ?? null);
         }
@@ -440,7 +441,9 @@ describe("assignments", () => {
       open: [],
     };
     expect(await read(w.strangerScope)).toEqual(nothing);
-    await expect(w.in((uow) => assignments.removeAssignment(uow, w.workerScope, mine, w.worker))).rejects.toThrow(
+    const grace = (scope: World["workerScope"]) => w.in((uow) => assignments.listGraceJobs(uow, scope, null, 10));
+    for (const scope of [w.ceoScope, w.pmScope, w.strangerScope]) await expect(grace(scope)).rejects.toThrow("a worker's own");
+    await expect(w.in((uow) => assignments.removeAssignment(uow, w.workerScope, mine, w.worker, 3))).rejects.toThrow(
       "A worker removes no assignment",
     );
 
@@ -450,6 +453,7 @@ describe("assignments", () => {
       (uow: UnitOfWork) => assignments.findCurrentAssignment(uow, elsewhere, held, w.worker),
       (uow: UnitOfWork) => assignments.wasEverAssigned(uow, elsewhere, held, w.worker),
       (uow: UnitOfWork) => assignments.findLastRemoval(uow, elsewhere, held, w.worker),
+      (uow: UnitOfWork) => assignments.listGraceJobs(uow, elsewhere, null, 10),
       (uow: UnitOfWork) => assignments.listAssignments(uow, elsewhere, held, null, 10),
       (uow: UnitOfWork) => assignments.listCrews(uow, elsewhere, [held]),
       (uow: UnitOfWork) => assignments.listHoldings(uow, elsewhere, [w.worker], parseJobDates("2026-03-01", "2026-03-31")),

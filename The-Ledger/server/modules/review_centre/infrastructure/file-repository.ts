@@ -1,4 +1,4 @@
-import { and, asc, eq, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { UnitOfWork } from "../../../platform";
 import type { FilePurpose, FileRepository, NewFile, StoredFile } from "../domain/repositories";
 import { files } from "./schema";
@@ -13,7 +13,9 @@ export async function insertFiles(
   declared: readonly NewFile[],
 ): Promise<boolean> {
   if (declared.length === 0) return true;
-  const rows = declared.map(
+  // In one order for everyone, so two requests that name the same ids cannot deadlock (§5.1).
+  const ordered = [...declared].sort((a, b) => a.fileId.localeCompare(b.fileId));
+  const rows = ordered.map(
     (f) =>
       sql`(${uow.context.companyId}, ${f.fileId}, ${owner.submissionId}, ${owner.issueId}, ${f.purpose},
            ${f.observationNo}, ${f.position}, ${f.contentType}, ${f.byteSize}, ${f.storageKey},
@@ -29,19 +31,24 @@ export async function insertFiles(
   return result.rowCount === declared.length;
 }
 
-async function listWhere(uow: UnitOfWork, ofOwner: SQL): Promise<readonly StoredFile[]> {
+/** A row as the domain reads it: without the company and the erasure mark. */
+export function toStoredFile({ companyId: _company, erasedAt: _erased, purpose, ...row }: typeof files.$inferSelect): StoredFile {
+  return { ...row, purpose: purpose as FilePurpose };
+}
+
+/** The files of the owners a condition names, by position and then id. */
+export async function listFilesWhere(uow: UnitOfWork, ofOwner: SQL): Promise<readonly StoredFile[]> {
   const rows = await uow.tx
     .select()
     .from(files)
     .where(and(eq(files.companyId, uow.context.companyId), ofOwner))
     .orderBy(asc(files.position), asc(files.fileId));
-  return rows.map(({ companyId: _company, erasedAt: _erased, purpose, ...row }) => ({
-    ...row,
-    purpose: purpose as FilePurpose,
-  }));
+  return rows.map(toStoredFile);
 }
 
 export const fileRepository: FileRepository<UnitOfWork> = {
-  listForSubmission: (uow, submissionId) => listWhere(uow, eq(files.submissionId, submissionId)),
-  listForIssue: (uow, issueId) => listWhere(uow, eq(files.issueId, issueId)),
+  listForSubmission: (uow, submissionId) => listFilesWhere(uow, eq(files.submissionId, submissionId)),
+  listForIssue: (uow, issueId) => listFilesWhere(uow, eq(files.issueId, issueId)),
+  listForIssues: async (uow, issueIds) =>
+    issueIds.length === 0 ? [] : listFilesWhere(uow, inArray(files.issueId, [...issueIds])),
 };

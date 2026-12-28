@@ -121,7 +121,9 @@ describe("the public functions", () => {
     await w.assignments().removeWorker(h.as(c.pm), jobId, assignmentId);
     await unit(c, async (uow) => {
       expect(await surface.wasEverAssigned(uow, jobId, c.worker.userId)).toBe(true);
-      expect(await surface.getLastRemoval(uow, jobId, c.worker.userId)).toBeInstanceOf(Date);
+      expect(await surface.getLastRemoval(uow, jobId, c.worker.userId)).toEqual({
+        removedAt: expect.any(Date), itemsUntil: expect.any(Date),
+      });
     });
   });
 

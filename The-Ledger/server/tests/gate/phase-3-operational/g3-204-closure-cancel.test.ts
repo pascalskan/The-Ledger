@@ -9,7 +9,7 @@ import { tenantModule } from '../../../modules/tenant/index.ts';
 import { HumanActorRequiredError } from '../../../platform/errors/platform-errors.ts';
 import { call, once, unchanged } from '../../support/phase3/api.ts';
 import { bench, closer, data, GATE_AUDIT, GATE_EVENT, gate32, job, loss, refused, type Closer, type Gate32 } from '../../support/phase3/api-2.ts';
-import { auditEntries, loadOperational, recordedEvents } from '../../support/phase3/part-1.ts';
+import { auditEntries, loadOperational, recordedEvents, requiresCeoReentry } from '../../support/phase3/part-1.ts';
 import { portFakes } from '../../support/phase3/ports.ts';
 import type { JobStatus } from '../../support/phase3/part-2.ts';
 
@@ -85,32 +85,40 @@ describe('G3-39 the port is for a CEO', () => {
   it('G3-39: a subscriber is refused: a worker with one that requires the port is not built', async () => {
     const { h } = await make('pending_closure');
     const { createOperationalModule } = await loadOperational();
+    const operational = createOperationalModule({ ...portFakes(), exposeClosurePort: true });
+    const identity = createIdentityModule({ requireArchivedWork: true, provideCeoReentry: requiresCeoReentry(operational) });
     await expect(
       h.createTestWorker({
-        modules: [createIdentityModule({ requireArchivedWork: true }), tenantModule, createOperationalModule({ ...portFakes(), exposeClosurePort: true }), review.module],
+        modules: [identity, tenantModule, operational, review.module],
       }),
     ).rejects.toThrow(/human-only port "operational\.jobClosure"/);
   });
 });
 
 describe('G3-40, 41 closing and a blocked closure', () => {
-  it('G3-40: the entry lists exactly the submission ids given, or none; the job holds who, when and the notes', async () => {
-    const ids = [randomUUID(), randomUUID()];
-    for (const losses of [ids, []]) {
+  it('G3-40: the entry lists exactly the items given, one of each kind, or none; the job holds who, when and the notes', async () => {
+    const { UNFINISHED_KINDS } = (await loadOperational()) as unknown as { UNFINISHED_KINDS?: readonly string[] };
+    // The list of 4.9, in its order. A later phase that adds a kind changes this literal with it.
+    expect(UNFINISHED_KINDS).toEqual([
+      'rejected_submission', 'withdrawn_submission', 'issue', 'milestone', 'deliverable', 'rate_request', 'cancellation_request',
+    ]);
+    const one = UNFINISHED_KINDS!.map((kind) => ({ kind, id: randomUUID() }));
+    for (const acknowledged of [one, []]) {
       const { h, g, w, jobId } = await make('pending_closure');
-      const locked = data(await close(g, w.tokens.ceo, jobId, { notes: 'Gate notes\nsecond line', losses }));
+      const locked = data(await close(g, w.tokens.ceo, jobId, { notes: 'Gate notes\nsecond line', acknowledged }));
       expect(locked).toMatchObject({ jobId });
       expect(await statusOf(jobId)).toMatchObject({ status: 'closed', closed_by: w.ceo.userId, closure_notes: 'Gate notes\nsecond line' });
       const entries = await auditEntries(h, w.companyId, { type: 'job_closed', sourceObjectId: jobId });
       expect(entries.length).toBe(1);
-      const written = JSON.stringify([entries[0]!.new_value, entries[0]!.metadata]);
-      expect(ids.filter((id) => written.includes(id))).toEqual(losses);
+      expect(entries[0]!.new_value).toEqual({ status: 'closed', acknowledged, acknowledgedTotal: acknowledged.length });
+      expect((await auditEntries(h, w.companyId, { type: 'job_acknowledged_items' })).filter((e) => e.job_id === jobId)).toEqual([]);
       const events = await recordedEvents(h, w.companyId, { sourceObjectId: jobId });
       expect(events.map((e) => e.event_type)).toEqual(['JobClosed']);
       expect(Object.keys(events[0]!.payload).sort()).toEqual(['clientId', 'closedAt', 'jobId', 'siteId']);
       await unchanged(h, [w.companyId], async () => {
         refused(await close(g, w.tokens.ceo, jobId, { without: 'lock' }), 'JOB_NOT_OPEN');
-        refused(await close(g, w.tokens.ceo, jobId), 'JOB_NOT_OPEN');
+        refused(await close(g, w.tokens.ceo, jobId, { acknowledged }), 'JOB_NOT_OPEN');
+        refused(await close(g, w.tokens.ceo, jobId, { without: 'lock', blocked: { timesheet: 1, report: 0, expense: 0 } }), 'JOB_NOT_OPEN');
       });
     }
   });
@@ -185,7 +193,7 @@ describe('G3-42, 117, 119 what stops a cancellation', () => {
     expect([...ids, junk].filter((id) => written.includes(id))).toEqual(ids);
     // The total counts the losses acknowledged, not what was sent.
     expect(entry!.new_value).toMatchObject({ acknowledgedTotal: ids.length });
-    expect(g.reviewer.asked.filter((a) => a.jobId === jobId).map((a) => a.method)).toEqual(expect.arrayContaining(['countForJob', 'lossesForJob']));
+    expect(g.reviewer.asked.filter((a) => a.jobId === jobId).map((a) => a.method)).toEqual(expect.arrayContaining(['countForJob', 'lossesForJob', 'unacknowledgedSeriousIssues']));
   });
 
   it.each(['draft', 'scheduled'] as const)('G3-119: a PM does not cancel a %s job with losses; with none they do', async (status) => {

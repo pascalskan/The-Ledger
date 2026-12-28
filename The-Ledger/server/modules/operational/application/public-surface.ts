@@ -4,6 +4,7 @@ import { isUuid, parseSiteId, parseUserId } from "../domain/ids";
 import type { SiteContextRecord } from "../domain/records";
 import type { SiteRepository, WorkerProfileRepository } from "../domain/repositories";
 import type { JobId } from "../domain/job-ids";
+import type { LimitLiftRepository } from "../domain/lift-repository";
 import type { OpenShift } from "../domain/shift-records";
 import { OPEN_SHIFT_IDS_MAX, type ShiftRepository } from "../domain/shift-repositories";
 import type { Classification } from "../domain/worker";
@@ -67,4 +68,14 @@ export async function getWorkerClassification(
   if (!isUuid(workerId)) return null;
   const profile = await deps.workers.findWorkerProfile(uow, scopeOfUnit(uow), parseUserId("workerId", workerId));
   return profile?.classification ?? null;
+}
+
+/** When the account's limits were last lifted (D-41); null for no lift, and for an id that is no user's. */
+export async function getLimitLiftedAt(
+  deps: { readonly lifts: LimitLiftRepository<UnitOfWork> },
+  uow: UnitOfWork,
+  userId: string,
+): Promise<Date | null> {
+  if (!isUuid(userId)) return null;
+  return deps.lifts.readLiftedAt(uow, scopeOfUnit(uow), parseUserId("userId", userId));
 }

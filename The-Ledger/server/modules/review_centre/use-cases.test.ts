@@ -7,7 +7,7 @@ import { createShiftEnded, type ShiftTimesheetDependencies } from "./application
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import { RefusedError } from "./domain/errors";
 
-// UC4-01 and the two answers to Operational, with no database: ports.db.test.ts has the real chain.
+// UC4-01 and the three answers to Operational, with no database: ports.db.test.ts has the real chain.
 
 const shift: ShiftEndedInput = {
   shiftId: "s", jobId: "j", assignmentId: "a", assignedAt: new Date("2026-03-01T00:00:00Z"), workerId: "w",
@@ -26,7 +26,7 @@ describe("a shift end", () => {
       return "id";
     };
     const deps: ShiftTimesheetDependencies = {
-      timesheets: { insertTimesheet: async (_uow, row) => void calls.push(["insert", row]) },
+      timesheets: { insertTimesheet: async (_uow, row) => (calls.push(["insert", row]), true) },
       jobs: {
         getJobContext: async () => {
           calls.push(["job", null]);
@@ -90,29 +90,71 @@ describe("a shift end", () => {
     expect(calls.map(([name]) => name)).toEqual(["job"]);
   });
 
-  it("registers exactly the types of part 4.1, each about a job", () => {
+  it("registers exactly its types, each about a job", () => {
     expect(Object.values(AUDIT_CATALOGUE)).toEqual([
       { type: "timesheet_pending_review", jobRequired: true },
       { type: "submission_pending_review", jobRequired: true },
+      { type: "timesheet_rejected", jobRequired: true },
+      { type: "report_rejected", jobRequired: true },
+      { type: "expense_rejected", jobRequired: true },
+      { type: "submission_rejected", jobRequired: true },
+      { type: "submission_withdrawn", jobRequired: true },
+      { type: "submission_limit_reached", jobRequired: true },
+      { type: "report_submitted", jobRequired: true },
+      { type: "report_pending_review", jobRequired: true },
+      { type: "expense_submitted", jobRequired: true },
+      { type: "expense_pending_review", jobRequired: true },
+      { type: "issue_expense_linked", jobRequired: true },
+      { type: "issue_submitted", jobRequired: true },
+      ...["issue_acknowledged", "issue_in_progress", "issue_resolved", "issue_closed", "issue_ceo_closed"].map(
+        (type) => ({ type, jobRequired: true }),
+      ),
+      ...[
+        "timesheet_resubmitted", "report_resubmitted", "expense_resubmitted", "submission_correction_created",
+        "submission_resubmitted",
+        "timesheet_approved",
+        "report_approved",
+        "expense_approved",
+        "submission_approved",
+        "timesheet_billable_hours_adjusted",
+        "timesheet_overlap_confirmed",
+        "expense_receipt_override",
+        "expense_billable_approved",
+      ].map((type) => ({ type, jobRequired: true })),
     ]);
-    expect(Object.values(EVENT_CATALOGUE)).toEqual([{ type: "TimesheetSubmitted", jobRequired: true }]);
+    expect(Object.values(EVENT_CATALOGUE)).toEqual(
+      [
+        "TimesheetSubmitted", "TimesheetRejected", "ReportRejected", "ExpenseRejected", "TimesheetWithdrawn",
+        "ReportWithdrawn", "ExpenseWithdrawn", "ReportSubmitted", "ExpenseSubmitted", "IssueSubmitted",
+        "IssueAcknowledged", "IssueInProgress", "IssueResolved", "IssueClosed", "TimesheetResubmitted",
+        "ReportResubmitted", "ExpenseResubmitted",
+        "TimesheetApproved", "ReportApproved", "ExpenseApproved",
+      ].map((type) => ({
+        type,
+        jobRequired: true,
+      })),
+    );
   });
 });
 
-describe("the two answers to Operational", () => {
-  const port = createPendingSubmissions({
-    listUnsettled: async () => [
-      { submissionId: "1", type: "timesheet", pending: true },
-      { submissionId: "2", type: "timesheet", pending: true },
-      { submissionId: "3", type: "expense", pending: true },
-      { submissionId: "4", type: "report", pending: false },
-    ],
-  });
+describe("the three answers to Operational", () => {
+  const port = createPendingSubmissions(
+    {
+      listUnsettled: async () => [
+        { submissionId: "1", type: "timesheet", pending: true },
+        { submissionId: "2", type: "timesheet", pending: true },
+        { submissionId: "3", type: "expense", pending: true },
+        { submissionId: "4", type: "report", pending: false },
+      ],
+    },
+    { listUnacknowledgedSerious: async (_uow, jobId) => [`issue of ${jobId}`] },
+  );
   const uow = {} as UnitOfWork;
 
-  it("counts the waiting by type, and lists only the losses", async () => {
+  it("counts the waiting by type, lists only the losses, and passes the problems on", async () => {
     expect(await port.countForJob(uow, "j")).toEqual({ timesheet: 2, report: 0, expense: 1 });
     expect(await port.lossesForJob(uow, "j")).toEqual([{ submissionId: "4", type: "report" }]);
+    expect(await port.unacknowledgedSeriousIssues(uow, "j")).toEqual(["issue of j"]);
   });
 });
 

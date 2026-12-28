@@ -5,6 +5,7 @@ import type { JobId } from "../domain/job-ids";
 import { Rate, RATE_CURRENCY, type BaseRate } from "../domain/rate";
 import { BASE_RATE_WORKERS_MAX, type RateRepository } from "../domain/rate-repository";
 import type { RateRequestKind, RateRequestRecord, RequestId, RequestStatus } from "../domain/requests";
+import { afterLatestLift } from "./lift-repository";
 import { requestsIn } from "./job-scoped";
 import { jobWorkerRates, rateRequests, workerRates } from "./schema";
 import { anyOf, onlyRow } from "./scoped";
@@ -273,6 +274,23 @@ export const rateRepository: RateRepository<UnitOfWork> = {
     return rows.length === 1;
   },
 
+  async listPendingRateRequestIds(uow, scope, jobId) {
+    const rows = await uow.tx
+      .select({ requestId: rateRequests.requestId })
+      .from(rateRequests)
+      .where(
+        tenantWhere(
+          rateRequests,
+          uow.context,
+          requestsIn(uow, scope, rateRequests.requestedBy),
+          eq(rateRequests.jobId, jobId),
+          eq(rateRequests.status, "pending"),
+        ),
+      )
+      .orderBy(asc(rateRequests.requestId));
+    return rows.map((row) => row.requestId as RequestId);
+  },
+
   async listRateRequestTimes(uow, scope, requestedBy, since) {
     const rows = await uow.tx
       .select({ requestedAt: rateRequests.requestedAt })
@@ -284,6 +302,7 @@ export const rateRepository: RateRepository<UnitOfWork> = {
           requestsIn(uow, scope, rateRequests.requestedBy),
           eq(rateRequests.requestedBy, requestedBy),
           gte(rateRequests.requestedAt, since),
+          afterLatestLift(uow, rateRequests.requestedAt, requestedBy),
         ),
       );
     return rows.map((row) => row.requestedAt);

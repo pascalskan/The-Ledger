@@ -442,9 +442,12 @@ describe('G3-154, 175 approving a cancellation', () => {
     data(await askCancel(s, body), 201);
     s.g.reviewer.losses.set(s.jobId, [found]);
     s.g.reviewer.pending.set(s.jobId, { timesheet: 2, report: 1, expense: 0 });
+    const issue = randomUUID();
+    s.g.reviewer.issues.set(s.jobId, [issue]);
     const view = await read(s.g, s.w.tokens.ceo, 'cancellation-requests', body.requestId);
     keys(view, 'cancellationRequest', ['current']);
-    expect(view.current).toMatchObject({ jobStatus: 'active', losses: [found], pending: { timesheet: 2, report: 1, expense: 0 } });
+    expect(view.current).toMatchObject({ jobStatus: 'active', losses: [found], pending: { timesheet: 2, report: 1, expense: 0 }, unacknowledgedIssues: [issue] });
+    expect(Object.keys(view.current).sort()).toEqual(['jobStatus', 'losses', 'pending', 'shiftsInProgress', 'unacknowledgedIssues']);
     keys(await read(s.g, s.pm.token, 'cancellation-requests', body.requestId), 'cancellationRequest');
   });
 });

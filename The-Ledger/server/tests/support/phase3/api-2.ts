@@ -47,11 +47,13 @@ export interface Reviewer {
   readonly port: {
     countForJob(uow: UnitOfWork, jobId: string): Promise<Pending>;
     lossesForJob(uow: UnitOfWork, jobId: string): Promise<Loss[]>;
+    unacknowledgedSeriousIssues(uow: UnitOfWork, jobId: string): Promise<string[]>;
   };
   /** Read when asked, never cached. */
   readonly pending: Map<string, Pending>;
   readonly losses: Map<string, Loss[]>;
-  readonly asked: Array<{ method: 'countForJob' | 'lossesForJob'; jobId: string }>;
+  readonly issues: Map<string, string[]>;
+  readonly asked: Array<{ method: 'countForJob' | 'lossesForJob' | 'unacknowledgedSeriousIssues'; jobId: string }>;
   /** Runs before an answer is read: a latch test holds the unit here. */
   before: ((jobId: string) => Promise<void>) | undefined;
 }
@@ -60,6 +62,7 @@ export function fakeReviewer(): Reviewer {
   const reviewer: Reviewer = {
     pending: new Map(),
     losses: new Map(),
+    issues: new Map(),
     asked: [],
     before: undefined,
     port: {
@@ -73,6 +76,11 @@ export function fakeReviewer(): Reviewer {
         await reviewer.before?.(jobId);
         return reviewer.losses.get(jobId) ?? [];
       },
+      async unacknowledgedSeriousIssues(_uow, jobId) {
+        reviewer.asked.push({ method: 'unacknowledgedSeriousIssues', jobId });
+        await reviewer.before?.(jobId);
+        return reviewer.issues.get(jobId) ?? [];
+      },
     },
   };
   return reviewer;
@@ -82,9 +90,16 @@ export function fakeReviewer(): Reviewer {
 // The test-owned module: requires the closure port, and runs units for public functions
 // ---------------------------------------------------------------------------
 
+/** D-39 (4.9). `kind` is a plain string here: the list of kinds is the module's (`UNFINISHED_KINDS`). */
+export interface UnfinishedItem {
+  readonly kind: string;
+  readonly id: string;
+}
+
 export interface ClosurePort {
   lockForClosure(uow: UnitOfWork, jobId: string): Promise<Record<string, unknown>>;
-  close(uow: UnitOfWork, jobId: string, notes: string | null, acknowledgedLosses: readonly string[]): Promise<unknown>;
+  unfinishedForJob(uow: UnitOfWork, jobId: string): Promise<readonly UnfinishedItem[]>;
+  close(uow: UnitOfWork, jobId: string, notes: string | null, acknowledged: readonly UnfinishedItem[]): Promise<unknown>;
   recordBlocked(uow: UnitOfWork, jobId: string, pendingCounts: Pending): Promise<unknown>;
 }
 
@@ -97,6 +112,10 @@ export interface Closer {
   asked: { jobId: string | undefined; caught: unknown };
   /** A unit of this module for a system actor (9.1): for port refusals and public functions. */
   system<T>(companyId: string, work: (uow: UnitOfWork) => Promise<T>): Promise<T>;
+  /** What `POST /__close` passes to `close` for a job, in process (a long list is not a request body). */
+  readonly acknowledged: Map<string, readonly UnfinishedItem[]>;
+  /** What the port last threw inside a route of this module. */
+  refusal: unknown;
   /** A latch test holds the route's unit after `lockForClosure`, and after the port's write, before its commit. */
   pause: ((at: 'locked' | 'closed') => Promise<void>) | undefined;
 }
@@ -105,8 +124,9 @@ export const GATE_AUDIT = 'gate_review_ran';
 export const GATE_EVENT = 'GateReviewAsked';
 
 /**
- * `POST /api/v1/__close/:jobId` (`{ notes?, losses?, blocked?, without? }`): one unit of the signed-in user that
+ * `POST /api/v1/__close/:jobId` (`{ notes?, acknowledged?, blocked?, without? }`): one unit of the signed-in user that
  * confirms them as Phase 4 must, locks, and closes or records the block. `without: 'lock'` leaves `lockForClosure` out.
+ * `GET /api/v1/__close/:jobId` answers `unfinishedForJob` after the lock, or without it (`?without=lock`).
  */
 export async function closer(): Promise<Closer> {
   const index = await loadOperational();
@@ -116,6 +136,8 @@ export async function closer(): Promise<Closer> {
     deps: undefined,
     port: undefined,
     pause: undefined,
+    acknowledged: new Map(),
+    refusal: undefined,
     asked: { jobId: undefined, caught: undefined },
     system: (companyId, work) => made.deps!.runInTransaction(createSystemContext(companyId, 'script'), work),
     module: {
@@ -145,15 +167,30 @@ export async function closer(): Promise<Closer> {
           const port = (made.port = deps.ports.get(token));
           const authority = deps.ports.get(userAuthorityPort);
           const router = Router();
+          router.get('/:jobId', async (req, res) => {
+            const jobId = req.params.jobId!;
+            const data = await deps.runInTransaction(deps.contextOf(req), async (uow) => {
+              await authority.lockAndConfirm(uow, ['ceo', 'pm']);
+              if (req.query.without !== 'lock') await port.lockForClosure(uow, jobId);
+              return port.unfinishedForJob(uow, jobId);
+            });
+            res.json({ data });
+          });
           router.post('/:jobId', async (req, res) => {
             const jobId = req.params.jobId!;
-            const body = (req.body ?? {}) as { notes?: string; losses?: string[]; blocked?: Pending; without?: 'lock' };
+            const body = (req.body ?? {}) as { notes?: string; acknowledged?: UnfinishedItem[]; blocked?: Pending; without?: 'lock' };
             const data = await deps.runInTransaction(deps.contextOf(req), async (uow) => {
               await authority.lockAndConfirm(uow, ['ceo', 'pm']);
               const job = body.without === 'lock' ? undefined : await port.lockForClosure(uow, jobId);
               if (job !== undefined) await made.pause?.('locked');
               if (body.blocked) await port.recordBlocked(uow, jobId, body.blocked);
-              else await port.close(uow, jobId, body.notes ?? null, body.losses ?? []);
+              else {
+                const items = made.acknowledged.get(jobId) ?? body.acknowledged ?? [];
+                await port.close(uow, jobId, body.notes ?? null, items).catch((error: unknown) => {
+                  made.refusal = error;
+                  throw error;
+                });
+              }
               await made.pause?.('closed');
               return job ?? null;
             });
@@ -278,6 +315,7 @@ export const REFUSALS_32 = {
   SITE_NOT_ACTIVE: 422,
   SITE_HAS_OPEN_JOBS: 422,
   PENDING_SUBMISSIONS: 422,
+  ISSUE_UNACKNOWLEDGED: 422,
   REASON_REQUIRED: 422,
   NO_ASSIGNED_WORKER: 422,
   LAST_WORKER: 422,
@@ -295,6 +333,7 @@ export const REFUSALS_32 = {
 const DETAILS: Partial<Record<keyof typeof REFUSALS_32, string>> = {
   SCHEDULING_CONFLICT: 'clashes',
   UNRESOLVED_LOSSES: 'losses',
+  ISSUE_UNACKNOWLEDGED: 'issueIds',
   REQUEST_BLOCKED: 'blocker',
   REQUEST_LIMIT: 'retryAfterSeconds',
 };
@@ -325,8 +364,8 @@ export const VIEWS_32 = {
   ),
   scheduleEntry: words('jobId title status scheduledDate scheduledEndDate overdue siteId siteName siteAddress assignedPm crew conflicts'),
   clash: words('workerId jobId title siteName scheduledDate scheduledEndDate assignedPm'),
-  assignmentForCeo: words('assignmentId jobId worker assignedAt removedAt overrideRate rateCurrency'),
-  assignmentForPm: words('assignmentId jobId worker assignedAt removedAt'),
+  assignmentForCeo: words('assignmentId jobId worker assignedAt removedAt itemsUntil overrideRate rateCurrency'),
+  assignmentForPm: words('assignmentId jobId worker assignedAt removedAt itemsUntil'),
   rateRequest: words('requestId kind jobId jobTitle worker amount currency note requestedBy requestedAt status blocker decidedBy decidedAt decisionNote'),
   cancellationRequest: words('requestId jobId jobTitle reason requestedBy requestedAt status blocker decidedBy decidedAt decisionNote'),
   workerJob: words('jobId title status scheduledDate scheduledEndDate overdue siteAddress accessNotes siteContacts'),
@@ -409,6 +448,7 @@ export const ROUTES_32: readonly Route32[] = [
   route('post', '/cancellation-requests/:requestId/withdraw', pmOnly, (w) => `/cancellation-requests/${w.cancellationRequestId}/withdraw`),
   route('get', '/workers/me/jobs', ['worker'], () => `/workers/me/jobs?from=${day(0)}&to=${day(30)}`),
   route('get', '/workers/me/jobs/:jobId', ['worker'], (w) => `/workers/me/jobs/${w.jobs.scheduled}`),
+  route('get', '/workers/me/grace-jobs', ['worker'], () => '/workers/me/grace-jobs'),
 ];
 
 export const nameOf32 = (r: Route32): string => `${r.method.toUpperCase()} ${r.path}`;

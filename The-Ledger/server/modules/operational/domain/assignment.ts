@@ -2,7 +2,7 @@ import type { ActorRole } from "./access-policy";
 import { parseUserId, type UserId } from "./ids";
 import { requireManager, requireOpen, requireStatus, type JobStatus } from "./job";
 import type { JobId } from "./job-ids";
-import { RefusedError } from "./errors";
+import { InvalidValueError, RefusedError } from "./errors";
 
 // Assignments of workers to jobs (§3.7, §4.5, §5.3). A row is history: it is current until it is
 // removed, and assigning again makes a new row. It carries no rate (§4.4).
@@ -22,6 +22,26 @@ export interface AssignmentRecord {
   /** Null while the assignment is current. */
   readonly removedAt: Date | null;
   readonly removedBy: UserId | null;
+  /** The end of the grace period (D-34): set with `removedAt`. */
+  readonly itemsUntil: Date | null;
+}
+
+export interface LastRemoval {
+  readonly removedAt: Date;
+  readonly itemsUntil: Date;
+}
+
+/** The grace period a removal gives, in days of 24 hours (D-34, §4.5). */
+export const GRACE_DAYS_DEFAULT = 3;
+export const GRACE_DAYS_MAX = 30;
+
+/** Absent is the default; `null`, text and fractions are refused. */
+export function parseGraceDays(raw: unknown): number {
+  if (raw === undefined) return GRACE_DAYS_DEFAULT;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 0 || raw > GRACE_DAYS_MAX) {
+    throw new InvalidValueError("graceDays", "out_of_range", `Enter a whole number of days from 0 to ${GRACE_DAYS_MAX}.`);
+  }
+  return raw;
 }
 
 export const isCurrent = (assignment: Pick<AssignmentRecord, "removedAt">): boolean =>

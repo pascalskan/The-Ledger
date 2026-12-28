@@ -8,7 +8,14 @@ import {
   type UnitOfWork,
 } from "../../../platform";
 import { z } from "zod";
-import { isAssignableWorker, parseAssignmentId, planAssignment, planRemoval, type AssignmentId } from "../domain/assignment";
+import {
+  isAssignableWorker,
+  parseAssignmentId,
+  parseGraceDays,
+  planAssignment,
+  planRemoval,
+  type AssignmentId,
+} from "../domain/assignment";
 import type { AssignmentPosition } from "../domain/assignment-repositories";
 import { AUDIT_TYPES, EVENT_TYPES } from "../domain/catalogue";
 import { parseUserId } from "../domain/ids";
@@ -18,7 +25,7 @@ import { overriddenClashes, recordOverride } from "./clashes";
 import { actorWith, command, MANAGERS, type Actor, type OperationalDependencies } from "./context";
 import { fieldsOf, pageQuery } from "./inputs";
 import { datesOf, entityOf, lockedJob, namedPairs, readJob } from "./job-common";
-import { assignBody } from "./job-inputs";
+import { assignBody, removeBody } from "./job-inputs";
 import { shiftInProgress } from "./open-shifts";
 
 // UC3-25 and 26, Q3-11: who is on a job. No rate is read or written here: the views do that, for a
@@ -112,10 +119,12 @@ export function createAssignmentUseCases(deps: OperationalDependencies, views: A
       });
     },
 
-    async removeWorker(context: ExecutionContext, id: unknown, child: unknown): Promise<AssignmentView> {
+    async removeWorker(context: ExecutionContext, id: unknown, child: unknown, input?: unknown): Promise<AssignmentView> {
       const actor = actorWith(context, MANAGERS);
       const jobId = parseJobId(id);
       const assignmentId = parseAssignmentId(child);
+      // Judged on a repeat too, which then ignores it: the period is never changed.
+      const graceDays = parseGraceDays(fieldsOf(removeBody, input === undefined ? {} : input).graceDays);
       return command(deps, context, MANAGERS, async (uow) => {
         const job = await lockedJob(deps, uow, actor, jobId);
         // Read without a lock for the worker, whose profile is locked before the assignment (§4.10).
@@ -130,12 +139,18 @@ export function createAssignmentUseCases(deps: OperationalDependencies, views: A
           currentAssignments: crew.length,
         });
         if (!changed) return viewOf(uow, actor, jobId, assignmentId);
-        await deps.assignments.removeAssignment(uow, actor.scope, assignmentId, actor.userId);
+        const itemsUntil = await deps.assignments.removeAssignment(
+          uow,
+          actor.scope,
+          assignmentId,
+          actor.userId,
+          graceDays,
+        );
         const about = entityOf(job);
         await uow.audit.append({
           ...about,
           entryType: AUDIT_TYPES.jobWorkerRemoved,
-          newValue: { assignmentId, workerId },
+          newValue: { assignmentId, workerId, itemsUntil: itemsUntil.toISOString() },
         });
         await uow.events.record({
           eventType: EVENT_TYPES.workerRemovedFromJob,

@@ -1,10 +1,43 @@
+import { userAuthorityPort, type ExecutionContext, type ModuleDeps } from "../../platform";
+import { getDisplayNames, getUserContexts, listActiveUsers } from "../identity";
 import type { PendingSubmissions, ShiftEnded } from "../operational";
-import { getJobContext } from "../operational";
+import {
+  getJobContext,
+  getJobContexts,
+  getLastRemoval,
+  getLimitLiftedAt,
+  getShiftRecord,
+  isJobManager,
+  listManagedJobIds,
+  lockJobForSubmission,
+  wasEverAssigned,
+} from "../operational";
 import { asPort } from "./api/errors";
+import { approvalEffectsPort } from "./application/approval-effects";
+import type { ReviewDependencies } from "./application/context";
+import { createApproval } from "./application/approval";
+import type { FileDependencies } from "./application/files";
+import { createReviewCommands } from "./application/review-commands";
+import { createReviewReads } from "./application/review-reads";
 import { createPendingSubmissions } from "./application/pending-submissions";
+import { submitTimesheet } from "./application/timesheet-correction";
 import { createShiftEnded } from "./application/shift-timesheet";
+import { noUsageCatalogue, type UsageCatalogue } from "./application/usage-catalogue";
+import { expenseRepository } from "./infrastructure/expense-repository";
+import { fileRepository } from "./infrastructure/file-repository";
+import { intakeRepository } from "./infrastructure/intake-repository";
+import { issueRepository } from "./infrastructure/issue-repository";
+import { limitNoticeRepository } from "./infrastructure/limit-notice-repository";
+import { mineRepository } from "./infrastructure/mine-repository";
+import { pricingRepository } from "./infrastructure/pricing-repository";
+import { reportRepository } from "./infrastructure/report-repository";
+import { reviewFactsRepository } from "./infrastructure/review-facts-repository";
+import { reviewRepository } from "./infrastructure/review-repository";
 import { submissionRepository } from "./infrastructure/submission-repository";
 import { timesheetRepository } from "./infrastructure/timesheet-repository";
+import { uploadRepository } from "./infrastructure/upload-repository";
+import { warningRepository } from "./infrastructure/warning-repository";
+import { workerTimeRepository } from "./infrastructure/worker-time-repository";
 
 // The providers of the two ports of Operational that this module implements. Neither uses a port, so
 // neither takes the platform's dependencies: both are also made in the worker.
@@ -15,6 +48,78 @@ export function createShiftEndedProvider(): ShiftEnded {
 }
 
 export function createPendingSubmissionsProvider(): PendingSubmissions {
-  const port = createPendingSubmissions(submissionRepository);
-  return Object.freeze({ countForJob: asPort(port.countForJob), lossesForJob: asPort(port.lossesForJob) });
+  const port = createPendingSubmissions(submissionRepository, issueRepository);
+  return Object.freeze({
+    countForJob: asPort(port.countForJob),
+    lossesForJob: asPort(port.lossesForJob),
+    unacknowledgedSeriousIssues: asPort(port.unacknowledgedSeriousIssues),
+  });
+}
+
+/** What the use cases of the routes are given. Called while the routers are built. */
+export function createReviewDependencies(
+  deps: ModuleDeps,
+  usageCatalogue: UsageCatalogue = noUsageCatalogue,
+): ReviewDependencies {
+  return Object.freeze({
+    run: deps.runInTransaction,
+    authority: deps.ports.get(userAuthorityPort),
+    users: { getDisplayNames, getUserContexts, listActiveUsers },
+    usageCatalogue,
+    reviews: reviewRepository,
+    reviewFacts: reviewFactsRepository,
+    jobs: {
+      lockJobForSubmission,
+      getJobContexts,
+      isJobManager,
+      listManagedJobIds,
+      getJobContext,
+      getShiftRecord,
+      wasEverAssigned,
+      getLastRemoval,
+      getLimitLiftedAt,
+    },
+    intake: intakeRepository,
+    reports: reportRepository,
+    expenses: expenseRepository,
+    issues: issueRepository,
+    files: fileRepository,
+    warnings: warningRepository,
+    notices: limitNoticeRepository,
+    mine: mineRepository,
+    workerTime: workerTimeRepository,
+  } satisfies ReviewDependencies);
+}
+
+/** UC4-02: the one route that copies a price. */
+export function createTimesheetCorrection(shared: ReviewDependencies) {
+  const pricing = { findPrice: pricingRepository.findPrice };
+  const deps = { ...shared, timesheets: timesheetRepository, pricing };
+  return (context: ExecutionContext, body: unknown) => submitTimesheet(deps, context, body);
+}
+
+/** What the file use cases take beside the shared set: the store, and a log for a delete that fails. */
+export function createFileDependencies(deps: ModuleDeps, shared: ReviewDependencies): FileDependencies {
+  return Object.freeze({ ...shared, storage: deps.fileStorage, uploads: uploadRepository, logger: deps.logger });
+}
+
+/**
+ * The reading and deciding of submissions. The price of a timesheet is handed here to the reviewer's
+ * view and to the approval, and its read alone to a worker's correction above: to nothing else of the
+ * routes (§4.4).
+ */
+export function createReviewUseCases(deps: ModuleDeps, shared: ReviewDependencies) {
+  const effects = deps.ports.find(approvalEffectsPort) ?? null;
+  const reads = createReviewReads({
+    ...shared,
+    pricing: pricingRepository,
+    storage: deps.fileStorage,
+    approvalAvailable: effects !== null,
+  });
+  return Object.freeze({
+    reads,
+    // Open and reject are given no price.
+    commands: createReviewCommands({ ...shared, reads }),
+    approval: createApproval({ ...shared, reads, pricing: pricingRepository, effects }),
+  });
 }

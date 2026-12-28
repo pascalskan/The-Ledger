@@ -17,3 +17,22 @@ export class RejectionReason {
     Object.freeze(this);
   }
 }
+
+/** Why an approval bills less than was worked, or takes a cost without its receipt (§4.7). */
+export class ApprovalReason {
+  readonly value: string;
+  /** `field` is the request's own, which a refusal names. */
+  constructor(field: "receiptOverrideReason" | "billableAdjustmentReason", raw: unknown) {
+    this.value = cleanLines(field, raw, 1, 1000);
+    Object.freeze(this);
+  }
+}
+
+/** The note a reviewer may add on resolving an issue (§3.8), shown to the worker. */
+export class ResolutionNote {
+  readonly value: string;
+  constructor(raw: unknown) {
+    this.value = cleanLines("resolutionNote", raw, 1, 2000);
+    Object.freeze(this);
+  }
+}

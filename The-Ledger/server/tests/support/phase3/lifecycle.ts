@@ -3,6 +3,7 @@
  * password is set, and the old session is gone).
  */
 import { expect } from 'vitest';
+import type { ModuleRegistration } from '../../../platform/testing/index.ts';
 import type { Harness, TestWorker } from '../harness.ts';
 import { createIdentityModule } from '../../../modules/identity/index.ts';
 import { tenantModule } from '../../../modules/tenant/index.ts';
@@ -11,7 +12,7 @@ import { again, deliver } from '../phase2/users-api.ts';
 import type { SeededUser } from '../users.ts';
 import { call, expectStatus } from './api.ts';
 import type { Gate32 } from './api-2.ts';
-import { loadOperational, providesArchivedWork } from './part-1.ts';
+import { loadOperational, providesArchivedWork, requiresCeoReentry } from './part-1.ts';
 import { portFakes } from './ports.ts';
 
 export const NEW_PASSWORD = 'a password chosen after the return';
@@ -25,13 +26,21 @@ export interface Lifecycle {
   runOutbox(): Promise<void>;
 }
 
-export function lifecycle(h: Harness, g: Gate32, companyId: string, ceoToken: string): Lifecycle {
+/** `modules`: the worker's, for a later phase whose subscribers must run too. */
+export function lifecycle(
+  h: Harness, g: Gate32, companyId: string, ceoToken: string, modules?: () => Promise<ModuleRegistration[]>,
+): Lifecycle {
   let outbox: Promise<TestWorker> | undefined;
   // With the Operational module, so that a subscriber of its own would run.
   const build = async (): Promise<TestWorker> => {
+    if (modules !== undefined) return h.createTestWorker({ modules: await modules(), emailTransport: g.email.transport });
     const module = (await loadOperational()).createOperationalModule(portFakes());
     return h.createTestWorker({
-      modules: [createIdentityModule({ requireArchivedWork: providesArchivedWork(module), clock: g.clock.now }), tenantModule, module],
+      modules: [
+        createIdentityModule({ requireArchivedWork: providesArchivedWork(module), provideCeoReentry: requiresCeoReentry(module), clock: g.clock.now }),
+        tenantModule,
+        module,
+      ],
       emailTransport: g.email.transport,
     });
   };

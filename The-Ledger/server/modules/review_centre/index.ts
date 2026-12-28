@@ -1,15 +1,81 @@
-import { bind, type ModuleRegistration } from "../../platform";
+import { Router } from "express";
+import { bind, userAuthorityPort, type ModuleRegistration, type UnitOfWork } from "../../platform";
 import { pendingSubmissionsPort, shiftEndedPort } from "../operational";
-import { createPendingSubmissionsProvider, createShiftEndedProvider } from "./dependencies";
+import { createFilesRouter } from "./api/files-router";
+import { createIssueRouter } from "./api/issue-router";
+import { createReviewRouter } from "./api/review-router";
+import { createSubmitterRouter } from "./api/submitter-router";
+import { approvalEffectsPort } from "./application/approval-effects";
+import { createReadApprovalForEffects } from "./application/approval-read";
+import type { UsageCatalogue } from "./application/usage-catalogue";
+import {
+  createFileDependencies,
+  createPendingSubmissionsProvider,
+  createReviewDependencies,
+  createReviewUseCases,
+  createShiftEndedProvider,
+  createTimesheetCorrection,
+} from "./dependencies";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
+import { reviewRepository } from "./infrastructure/review-repository";
 
 // The Review Centre's public surface (Phase 4 spec §4.8).
 
-export function createReviewCentreModule(): ModuleRegistration {
+export type {
+  DescribedUsage,
+  ResolvedAsset,
+  ResolvedStock,
+  StockLocationSuggestion,
+  UsageCatalogue,
+  UsageQuery,
+} from "./application/usage-catalogue";
+
+export { approvalEffectsPort };
+export { ApprovalRefused } from "./application/approval";
+export type { ApprovedHere } from "./domain/repositories";
+export type {
+  AppliedReport,
+  ApprovalEffects,
+  ApprovedExpense,
+  ApprovedReport,
+  ApprovedSubmission,
+  ApprovedTimesheet,
+  FinancialRecordRef,
+} from "./application/approval-effects";
+
+/** For a handler of the port: the approval this unit made, or an error (§4.7). */
+export const readApprovalForEffects = createReadApprovalForEffects(reviewRepository);
+
+/** Of the users given, those with a submission waiting that they sent or whose work it is. No lock. */
+export const submittersInReview = (uow: UnitOfWork, userIds: readonly string[]) =>
+  reviewRepository.listSubmittersInReview(uow, userIds);
+
+export interface ReviewCentreOptions {
+  /** The catalogue and register (§4.6). Without one no stock item or asset is known. */
+  readonly usageCatalogue?: UsageCatalogue;
+  /** Require the approval port, for tests that bind a provider. Without it approval is refused. */
+  readonly requireApprovalEffects?: boolean;
+}
+
+export function createReviewCentreModule(options: ReviewCentreOptions = {}): ModuleRegistration {
   return {
     name: "review_centre",
     auditEntryTypes: Object.values(AUDIT_CATALOGUE),
     producesEvents: Object.values(EVENT_CATALOGUE),
+    requiresPorts: [userAuthorityPort, ...(options.requireApprovalEffects ? [approvalEffectsPort] : [])],
+    optionalPorts: options.requireApprovalEffects ? [] : [approvalEffectsPort],
+    apiRouters: {
+      "/review-centre": (deps) => {
+        // A port can be taken only while the routers are built, so this is done inside the factory.
+        const shared = createReviewDependencies(deps, options.usageCatalogue);
+        return Router().use(
+          createSubmitterRouter(deps, shared, createTimesheetCorrection(shared)),
+          createFilesRouter(deps, createFileDependencies(deps, shared)),
+          createIssueRouter(deps, shared),
+          createReviewRouter(deps, createReviewUseCases(deps, shared)),
+        );
+      },
+    },
     providesPorts: [
       bind(shiftEndedPort, createShiftEndedProvider),
       bind(pendingSubmissionsPort, createPendingSubmissionsProvider),

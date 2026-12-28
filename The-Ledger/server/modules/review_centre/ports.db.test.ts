@@ -25,7 +25,7 @@ import { createPendingSubmissionsProvider, createShiftEndedProvider } from "./de
 import { createReviewCentreModule } from "./index";
 
 // Part 4.1 against the real database and through real HTTP: what every way of ending a shift writes
-// (UC4-01), that a failure leaves the shift open, and the two answers Operational asks for (§4.8).
+// (UC4-01), that a failure leaves the shift open, and the three answers Operational asks for (§4.8).
 
 /** A rate nothing else holds, so that a search of answers and logs for it means something. */
 const RATE = "7391.17";
@@ -54,7 +54,7 @@ beforeAll(async () => {
   auth = await importAuthKeys(config);
   const logger = createLogger({ service: "api", level: "debug", destination: { write: (line) => void logged.push(line) } });
   const registries = buildRegistries({
-    modules: [createIdentityModule(), tenantModule, operationalModule, createReviewCentreModule()],
+    modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, operationalModule, createReviewCentreModule()],
     process: "api",
     pool: pools.app,
     logger,
@@ -421,7 +421,7 @@ describe("what Operational asks before a job is cancelled", () => {
     runner = createUnitOfWorkRunner({ pool: pools.app });
   });
 
-  /** A header as the owner: an expense, or a report of a shift. */
+  /** A header as the owner, with its own row: an expense, or a report of a shift. */
   async function header(w: World, change: Record<string, unknown>) {
     const id = randomUUID();
     const row = {
@@ -429,10 +429,19 @@ describe("what Operational asks before a job is cancelled", () => {
       submitter_id: w.worker.userId, requires_ceo: false, ...change,
     };
     const columns = Object.keys(row);
-    await owner(
-      `INSERT INTO review.submissions (${columns.join(", ")}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(", ")})`,
-      Object.values(row),
-    );
+    await pools.owner.inTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO review.submissions (${columns.join(", ")}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(", ")})`,
+        Object.values(row),
+      );
+      await client.query(
+        row.submission_type === "report"
+          ? "INSERT INTO review.report_submissions (company_id, submission_id, work_summary) VALUES ($1, $2, 'Rewired')"
+          : `INSERT INTO review.expense_submissions (company_id, submission_id, amount, category, date_incurred, description)
+             VALUES ($1, $2, '12.50', 'travel', '2026-03-02', 'Bus')`,
+        [w.companyId, id],
+      );
+    });
     return id;
   }
 
@@ -538,6 +547,23 @@ describe("what Operational asks before a job is cancelled", () => {
     const waiting = await cancel();
     expect([waiting.status, waiting.body.error.code]).toEqual([422, "PENDING_SUBMISSIONS"]);
     await reject(w, shift.id);
+    const issueId = randomUUID();
+    await owner(
+      `INSERT INTO review.issue_logs
+         (company_id, issue_id, job_id, site_id, reported_by, issue_type, severity, title, description)
+       SELECT company_id, $2, job_id, site_id, $3, 'safety_hazard', 'safety', 'Gas', 'A smell of gas'
+         FROM operational.jobs WHERE job_id = $1`,
+      [w.jobId, issueId, w.worker.userId],
+    );
+    const serious = await cancel();
+    expect([serious.status, serious.body.error.code, serious.body.error.details]).toEqual([
+      422, "ISSUE_UNACKNOWLEDGED", { issueIds: [issueId] },
+    ]);
+    await owner(
+      `UPDATE review.issue_logs SET status = 'acknowledged', acknowledged_at = now(), acknowledged_by = $2
+        WHERE issue_id = $1`,
+      [issueId, w.pm.userId],
+    );
     const losing = await cancel();
     expect([losing.status, losing.body.error.code, losing.body.error.details]).toEqual([
       409, "UNRESOLVED_LOSSES", { losses: [{ submissionId: shift.id, type: "timesheet" }] },

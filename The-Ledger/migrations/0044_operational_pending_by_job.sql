@@ -1,0 +1,2 @@
+CREATE INDEX "cancellation_requests_company_id_job_id_pending_idx" ON "operational"."cancellation_requests" USING btree ("company_id","job_id") WHERE status = 'pending';--> statement-breakpoint
+CREATE INDEX "rate_requests_company_id_job_id_pending_idx" ON "operational"."rate_requests" USING btree ("company_id","job_id") WHERE status = 'pending';

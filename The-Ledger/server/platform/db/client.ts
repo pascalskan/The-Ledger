@@ -2,6 +2,7 @@ import pg from "pg";
 import type { Logger } from "pino";
 import { isVitest, type PoolSettings } from "../config";
 import { TestDatabaseGuardError } from "../config/test-database";
+import { PoolBusyError } from "../errors/platform-errors";
 
 // Phase 0 spec §3.5 (runtime role self-check, R2-10, R3-03, R3-12), §4.6 (RP-03).
 //
@@ -260,6 +261,26 @@ function buildPool(settings: PoolSettings, max: number | undefined, queryTimeout
   });
 }
 
+/**
+ * The pool's checkout. A wait that ran out while every connection was in use is a busy service
+ * (PoolBusyError, with pg-pool's own error as its cause). It is told by the pool's state and not by
+ * the error's text: a connection attempt that fails or times out leaves its place unused, so a
+ * database that cannot be reached is passed on as it came.
+ */
+function checkoutOf(pool: pg.Pool): () => Promise<pg.PoolClient> {
+  let inUse = 0;
+  pool.on("acquire", () => (inUse += 1));
+  pool.on("release", () => (inUse -= 1));
+  return async () => {
+    try {
+      return await pool.connect();
+    } catch (error) {
+      if (inUse >= pool.options.max! && !pool.ending) throw new PoolBusyError({ cause: error });
+      throw error;
+    }
+  };
+}
+
 /** Under Vitest a pool may only name a `_test` database. Refused before connecting. */
 function refuseNonTestDatabaseUnderVitest(settings: PoolSettings): void {
   if (isVitest() && !settings.database.endsWith("_test")) {
@@ -404,6 +425,7 @@ export function createRuntimePool(options: CreateRuntimePoolOptions): DbPool {
   refuseNonTestDatabaseUnderVitest(settings);
   const pool = buildPool(settings, options.max, options.queryTimeoutMs ?? CLIENT_QUERY_TIMEOUT_MS);
   attachPoolErrorLogging(pool, logger, expectedRole);
+  const checkout = checkoutOf(pool);
 
   const verified = new WeakSet<pg.PoolClient>();
   const testDatabaseOnly = isVitest();
@@ -451,7 +473,7 @@ export function createRuntimePool(options: CreateRuntimePoolOptions): DbPool {
   return {
     role: expectedRole,
     async withClient<T>(fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {
-      const client = await pool.connect();
+      const client = await checkout();
       const watch = watchClient(client, logger, expectedRole);
       let refusal: Error | undefined;
       if (!verified.has(client)) {
@@ -503,13 +525,14 @@ export function createOwnerPool(options: CreatePoolOptions): DbPool {
   refuseNonTestDatabaseUnderVitest(settings);
   const pool = buildPool(settings, options.max ?? 4);
   attachPoolErrorLogging(pool, logger, settings.user);
+  const checkout = checkoutOf(pool);
   const testDatabaseOnly = isVitest();
   const checked = new WeakSet<pg.PoolClient>();
 
   return {
     role: settings.user,
     async withClient<T>(fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {
-      const client = await pool.connect();
+      const client = await checkout();
       const watch = watchClient(client, logger, settings.user);
       if (!checked.has(client)) {
         try {

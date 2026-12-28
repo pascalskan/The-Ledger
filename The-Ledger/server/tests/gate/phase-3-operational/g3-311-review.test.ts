@@ -201,7 +201,7 @@ describe('G3-84 which assignment, again', () => {
     const boundary = await msIso(h, -5000);
     const assign = async (from: string, to?: string) => {
       const id = await seedAssignment(h, w.companyId, made.jobId, w.worker1.userId, w.ceo.userId, { assignedAt: from });
-      if (to !== undefined) await h.ownerQuery('UPDATE operational.job_assignments SET removed_at = $2, removed_by = $3 WHERE assignment_id = $1', [id, to, w.ceo.userId]);
+      if (to !== undefined) await h.ownerQuery('UPDATE operational.job_assignments SET removed_at = $2, items_until = $2, removed_by = $3 WHERE assignment_id = $1', [id, to, w.ceo.userId]);
       return id;
     };
     const first = await assign(await msIso(h, -20_000), boundary);

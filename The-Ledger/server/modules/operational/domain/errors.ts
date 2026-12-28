@@ -15,6 +15,7 @@ export type InvalidValueRule =
  */
 export type FieldName =
   | "accessNotes"
+  | "acknowledged"
   | "acknowledgedLosses"
   | "amount"
   | "address.city"
@@ -38,10 +39,12 @@ export type FieldName =
   | "email"
   | "endedAt"
   | "from"
+  | "graceDays"
   | "issuedDate"
   | "jobId"
   | "kind"
   | "latitude"
+  | "liftId"
   | "longitude"
   | "milestoneId"
   | "name"
@@ -103,6 +106,7 @@ export type RefusalCode =
   | "SITE_HAS_OPEN_JOBS"
   | "SHIFT_IN_PROGRESS"
   | "PENDING_SUBMISSIONS"
+  | "ISSUE_UNACKNOWLEDGED"
   | "REASON_REQUIRED"
   | "NO_ASSIGNED_WORKER"
   | "LAST_WORKER"

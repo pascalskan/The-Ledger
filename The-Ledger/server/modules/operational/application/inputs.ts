@@ -2,6 +2,8 @@ import { z } from "zod";
 import { ValidationError } from "../../../platform";
 import { InvalidValueError, type FieldName } from "../domain/errors";
 import { parseUserId } from "../domain/ids";
+import { UNFINISHED_KINDS, type UnfinishedItem, type UnfinishedKind } from "../domain/job";
+import { parseCode } from "../domain/text-rule";
 
 // The bodies and queries of part 3.1 (§6.1): strict, so an unknown key is refused. Only the shape is
 // checked here; the rules of a value are the domain's. In a change, a field left out is kept and
@@ -120,6 +122,20 @@ export function parseSentIds(field: FieldName, raw: readonly unknown[]): string[
 
 /** The loss ids a caller has acknowledged. */
 export const parseLossIds = (raw: readonly unknown[]): string[] => parseSentIds("acknowledgedLosses", raw);
+
+/** What the CEO confirmed at closing: at most `SENT_LIST_MAX`, each a known kind and a UUID, and nothing else kept. */
+export function parseUnfinishedItems(raw: readonly unknown[]): UnfinishedItem[] {
+  if (raw.length > SENT_LIST_MAX) {
+    throw new InvalidValueError("acknowledged", "too_long", `Name at most ${SENT_LIST_MAX} items.`);
+  }
+  return raw.map((item) => {
+    const named = (item ?? {}) as { readonly kind?: unknown; readonly id?: unknown };
+    return {
+      kind: parseCode<UnfinishedKind>("acknowledged", named.kind, UNFINISHED_KINDS),
+      id: parseUserId("acknowledged", named.id) as string,
+    };
+  });
+}
 
 /** A copy that holds nothing else, or `400`. Only a field of the schema is named; no value is echoed. */
 export function fieldsOf<S extends z.ZodTypeAny>(schema: S, input: unknown): z.output<S> {

@@ -253,6 +253,31 @@ export const bench33 = (make: (h: Harness) => Promise<Gate33> = (h) => gate33(h)
   };
 };
 
+/** `n` records of one kind, received `age` seconds ago, or at the instant `age` when it is text, typed by `by` (default the worker). */
+export async function many(h: Harness, kind: 'shifts' | 'held_shifts', at: Who, n: number, age: number | string, by: string = at.workerId): Promise<string[]> {
+  const ids = Array.from({ length: n }, () => randomUUID());
+  await h.ownerQuery('INSERT INTO operational.shift_keys (company_id, shift_id) SELECT $1, x FROM unnest($2::uuid[]) AS x', [at.companyId, ids]);
+  const common = [at.companyId, ids, at.assignmentId, at.jobId, at.workerId, by, age];
+  const received = typeof age === 'string' ? '$7::timestamptz' : 'clock_timestamp() - make_interval(secs => $7)';
+  if (kind === 'shifts') {
+    await h.ownerQuery(
+      `INSERT INTO operational.shifts (company_id, shift_id, assignment_id, job_id, worker_id, status, started_at, ended_at, offline_queued,
+         start_received_at, end_received_at, recorded_by)
+       SELECT $1, x, $3, $4, $5, 'ended', ${received} - interval '1 hour', ${received}, false, ${received}, ${received}, $6 FROM unnest($2::uuid[]) AS x`,
+      common,
+    );
+  } else {
+    await h.ownerQuery(
+      `INSERT INTO operational.held_shifts (company_id, shift_id, assignment_id, job_id, worker_id, started_at, ended_at, offline_queued,
+         received_at, recorded_by, entry_reason)
+       SELECT $1, x, $3, $4, $5, ${received} - interval '1 hour', ${received}, false, ${received}, $6, CASE WHEN $6::uuid <> $5::uuid THEN 'gate' END
+         FROM unnest($2::uuid[]) AS x`,
+      common,
+    );
+  }
+  return ids;
+}
+
 /** A job of the seeded site, `active` unless said, with these workers assigned. */
 export async function jobFor(h: Harness, w: World32, values: Parameters<typeof job>[2] = {}) {
   return job(h, w, { status: 'active', workers: [w.worker1.userId], ...values });
@@ -320,6 +345,7 @@ const DETAILS_33: Partial<Record<keyof typeof REFUSALS_33, string>> = {
   OVERLAP_NOT_CONFIRMED: 'records',
   SCHEDULING_CONFLICT: 'clashes',
   UNRESOLVED_LOSSES: 'losses',
+  ISSUE_UNACKNOWLEDGED: 'issueIds',
   REQUEST_BLOCKED: 'blocker',
 };
 

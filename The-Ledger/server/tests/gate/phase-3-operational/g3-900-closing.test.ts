@@ -20,7 +20,7 @@ import { holdThenCommit, LOCK_GUARD_AND_USER } from '../../support/phase2/seed.t
 import { apiEnv } from '../../support/test-env.ts';
 import { call, newSite, ROUTES, tokenOf, unchanged, type Method } from '../../support/phase3/api.ts';
 import { addUser, addWorker, closer, data, job, newJob, refused, ROUTES_32, type Closer } from '../../support/phase3/api-2.ts';
-import { auditEntries, loadOperational, providesArchivedWork, recordedEvents, seedSite, seedClient } from '../../support/phase3/part-1.ts';
+import { auditEntries, loadOperational, providesArchivedWork, recordedEvents, requiresCeoReentry, seedSite, seedClient } from '../../support/phase3/part-1.ts';
 import { day, seedAssignment, seedJobRate } from '../../support/phase3/part-2.ts';
 import { operationalRunner } from '../../support/phase3/runner.ts';
 import {
@@ -320,6 +320,7 @@ describe('G3-12 a worker and the management routes of 3.1 to 3.3', () => {
     ...ROUTES.filter((r) => !r.roles.includes('worker')),
     ...ROUTES_32.filter((r) => !r.roles.includes('worker')),
     ...ROUTES_33.filter((r) => !r.roles.includes('worker')),
+    { method: 'post' as const, path: '/limit-lifts' },
   ];
 
   it('G3-12: a worker is 403, never 400, with a bad query, body or id on any of them', async () => {
@@ -358,7 +359,7 @@ describe('G3-10 a worker and the routes of Identity and the tenant', () => {
     'POST /auth/password-reset/confirm',
   ];
 
-  it('G3-10: the app registers these routes and Operational’s, and no other', async () => {
+  it('G3-10: the app registers these routes beside Operational’s and the Review Centre’s, and no other', async () => {
     const h = rows.harness();
     const index = await loadOperational();
     // The registered Operational, whose ports Review Centre provides: with fakes of them it is not required, and refused.
@@ -366,10 +367,10 @@ describe('G3-10 a worker and the routes of Identity and the tenant', () => {
     const built = await h.buildApp({
       env: apiEnv(),
       modules: [
-        createIdentityModule({ requireArchivedWork: providesArchivedWork(operational) }),
+        createIdentityModule({ requireArchivedWork: providesArchivedWork(operational), provideCeoReentry: requiresCeoReentry(operational) }),
         tenantModule,
         operational,
-        // Phase 4: registered too; a route of it would be found below.
+        // Phase 4: registered too. Its routes are Phase 4's own rows.
         createReviewCentreModule(),
       ],
       emailTransport: recordingEmail().transport,
@@ -379,7 +380,7 @@ describe('G3-10 a worker and the routes of Identity and the tenant', () => {
     expect(registered.map((m) => m.name).sort()).toEqual(['identity', 'operational', 'review_centre', 'tenant']);
     const registries = built.registries!;
     const found: string[] = [];
-    for (const mounted of registries.apiRouters.filter((m) => m.module !== 'operational')) {
+    for (const mounted of registries.apiRouters.filter((m) => m.module !== 'operational' && m.module !== 'review_centre')) {
       const stack = (mounted.router as unknown as { stack: Array<{ name?: string; route?: { path: string; methods: Record<string, boolean> } }> }).stack;
       // A mounted router would hide routes; the one handler that is no route turns HEAD and OPTIONS away.
       expect(stack.filter((layer) => !layer.route && layer.name === 'router')).toEqual([]);

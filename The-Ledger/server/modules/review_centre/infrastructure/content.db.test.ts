@@ -13,8 +13,10 @@ import { EXPENSE_CATEGORIES, ISSUE_TYPES, OBSERVATION_TYPES, SEVERITIES } from "
 import type { NewExpense, NewFile, NewIssue, NewReport } from "../domain/repositories";
 import { expenseRepository } from "./expense-repository";
 import { fileRepository, insertFiles } from "./file-repository";
+import { issueStatusAt, RESOLVED_ISSUE_OPEN_MS } from "../domain/issue";
 import { issueRepository } from "./issue-repository";
 import { limitNoticeRepository } from "./limit-notice-repository";
+import { mineRepository } from "./mine-repository";
 import { reportRepository } from "./report-repository";
 
 // The catalogue, checks, keys and triggers of part 4.2's tables (§3.5, §3.6, §3.8 to §3.9a, §3.11,
@@ -99,7 +101,7 @@ async function world() {
   await add("operational.job_assignments", {
     company_id: companyId, assignment_id: assignmentId, job_id: jobId, worker_id: workerId, assigned_by: managerId,
   });
-  return { companyId, managerId, workerId, jobId, siteId, assignmentId };
+  return { companyId, managerId, workerId, clientId, jobId, siteId, assignmentId };
 }
 
 type World = Awaited<ReturnType<typeof world>>;
@@ -905,7 +907,7 @@ describe("the repositories, as ledger_app", () => {
   });
   const headerOf = (w: World) => ({
     submissionId: randomUUID(), jobId: w.jobId, submitterId: w.workerId, requiresCeo: false, rejectedSubmissionRef: null,
-    capturedAt: AT, offlineQueued: true, deviceId: "phone",
+    capturedAt: AT, offlineQueued: true, deviceId: "phone", arrivedLate: false, workOf: null,
   });
   const reportOf = async (w: World, change: Partial<NewReport> = {}): Promise<NewReport> => ({
     ...headerOf(w),
@@ -1059,6 +1061,52 @@ describe("the repositories, as ledger_app", () => {
       1, 1, 1, 2, 1, 1,
     ]);
     expect(await read(other)).toEqual([null, null, null, [], [], []]);
+  });
+
+  it("lists a job's open safety and critical problems, oldest first, and no other (D-40)", async () => {
+    const [w, other] = [await world(), await world()];
+    const elsewhere = randomUUID();
+    await add("operational.jobs", {
+      company_id: w.companyId, job_id: elsewhere, client_id: w.clientId, site_id: w.siteId, title: "Other",
+      assigned_pm_id: w.managerId, scheduled_date: "2026-03-01", created_by: w.managerId,
+    });
+    const at = (minute: number) => new Date(AT.getTime() + minute * 60_000);
+    const later = await issue(w, { severity: "safety", created_at: at(2) });
+    const first = await issue(w, { severity: "critical", created_at: at(1) });
+    await issue(w, { severity: "operational" });
+    await issue(w, { severity: "informational" });
+    for (const status of STATUSES.filter((s) => s !== "open")) {
+      await issue(w, { severity: "critical", ...standing(w)[status] });
+    }
+    await issue(w, { severity: "safety", job_id: elsewhere });
+    const read = (of: World, jobId: string) =>
+      asApp(of, (uow) => issueRepository.listUnacknowledgedSerious(uow, jobId));
+    expect(await read(w, w.jobId)).toEqual([first, later]);
+    expect(await read(other, w.jobId)).toEqual([]);
+  });
+
+  it("filters the sender's problems by the status their view reads at the same clock, at the border", async () => {
+    const w = await world();
+    // Microseconds past the millisecond: the domain does not see them, so the filter must not either.
+    const resolvedAt = "2026-03-02T09:00:00.123999Z";
+    const issueId = await issue(w, { ...standing(w).resolved, resolved_at: resolvedAt });
+    const border = new Date("2026-03-02T09:00:00.123Z").getTime() + RESOLVED_ISSUE_OPEN_MS;
+    for (const [now, reads] of [
+      [new Date(border), "resolved"],
+      [new Date(border + 1), "closed"],
+    ] as const) {
+      const listed = (status: "resolved" | "closed" | null) =>
+        asApp(w, (uow) =>
+          mineRepository.listIssues(uow, w.workerId, { status, now, jobId: null }, null, 5),
+        ).then((found) => found.map((row) => row.issueId));
+      const [row] = await asApp(w, (uow) =>
+        mineRepository.listIssues(uow, w.workerId, { status: null, now, jobId: null }, null, 5),
+      );
+      expect(issueStatusAt(row!, now)).toBe(reads);
+      expect([await listed("resolved"), await listed("closed")]).toEqual(
+        reads === "resolved" ? [[issueId], []] : [[], [issueId]],
+      );
+    }
   });
 
   it("takes a position from 1", async () => {

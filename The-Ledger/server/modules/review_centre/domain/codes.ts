@@ -65,6 +65,8 @@ export const SUBMISSION_FLAGS = [
   "offline",
   "late_hours",
   "reviewer_involved",
+  "arrived_late",
+  "entered_for",
   "receipt_missing",
   "files_missing",
   "assignment_ended",
