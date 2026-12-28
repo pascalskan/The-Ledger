@@ -205,7 +205,7 @@ const expenseBody = (jobId: string) => ({
 });
 async function expense(w: World) {
   const body = expenseBody(w.jobId);
-  await ok(w.worker, review("/expenses"), body);
+  await ok(w.worker, review("/me/expenses"), body);
   return body.submissionId;
 }
 const reject = async (w: World, id: string) =>
@@ -228,7 +228,7 @@ async function issue(w: World, severity: string, steps: readonly string[] = []) 
   return issueId;
 }
 const milestone = (w: World, milestoneId: string = randomUUID()) =>
-  send(w.ceo, `/jobs/${w.jobId}/milestones`, { milestoneId, title: "Second fix" });
+  send(w.ceo, `/jobs/${w.jobId}/milestones`, { milestoneId, title: "Second fix", status: "upcoming" });
 
 const jobStatus = async (jobId: string) =>
   (await owner<{ status: string }>("SELECT status FROM operational.jobs WHERE job_id = $1", [jobId]))[0]!.status;
@@ -378,18 +378,31 @@ describe("closing a job", () => {
     ]);
     const shiftId = timed!.shift_id;
     const report = randomUUID();
-    await ok(w.worker, review("/reports"), {
+    await ok(w.worker, review("/me/reports"), {
       submissionId: report, shiftId, workSummary: "Cleaned", stockLines: [], equipmentLines: [], observations: [],
       photos: [], offlineQueued: false,
     });
     await completeJob(w.jobId);
     for (const [path, id] of [["timesheets", timesheet], ["timesheets", reported], ["reports", report]] as const) {
-      expect((await send(w.ceo, review(`/${path}/${id}/reject`), { reason: "Wrong" })).status).toBe(200);
+      expect((await send(w.ceo, review(`/${path}/${id}/reject`), { reason: "The times are wrong." })).status).toBe(200);
     }
+    // Seeded as the owner: the routes take no correction until they are built.
     const corrected = async (of: string) => {
-      const body = { ...expenseBody(w.jobId), rejectedSubmissionRef: of };
-      await ok(w.worker, review("/expenses"), body);
-      return body.submissionId;
+      const id = randomUUID();
+      await pools.owner.inTransaction(async (client) => {
+        await client.query(
+          `INSERT INTO review.submissions (company_id, submission_id, submission_type, job_id, submitter_id,
+                                           requires_ceo, rejected_submission_ref)
+           VALUES ($1, $2, 'expense', $3, $4, false, $5)`,
+          [w.companyId, id, w.jobId, w.worker.userId, of],
+        );
+        await client.query(
+          `INSERT INTO review.expense_submissions (company_id, submission_id, amount, category, date_incurred, description)
+           VALUES ($1, $2, '12.50', 'travel', '2026-03-02', 'Parking')`,
+          [w.companyId, id],
+        );
+      });
+      return id;
     };
     // A correction that was rejected in turn counts, so the first is not listed; a withdrawn one does not.
     const first = await expense(w);
@@ -413,11 +426,17 @@ describe("closing a job", () => {
   });
 
   it("lists a deliverable and the requests nobody has decided", async () => {
-    const w = await completed4closing();
+    const w = await world();
     const [deliverableId, rate, cancellation] = [randomUUID(), randomUUID(), randomUUID()];
-    await ok(w.ceo, `/jobs/${w.jobId}/deliverables`, { deliverableId, title: "Report" });
+    // Its PM may cancel a job that has not started: only a started one needs a request.
+    await owner("UPDATE operational.jobs SET status = 'active', updated_at = now() WHERE job_id = $1", [w.jobId]);
+    await ok(w.ceo, `/jobs/${w.jobId}/deliverables`, { deliverableId, title: "Report", status: "pending" });
     await ok(w.pm, "/rate-requests", { requestId: rate, kind: "normal", jobId: w.jobId, workerId: w.worker.userId, amount: "9" });
     await ok(w.pm, "/cancellation-requests", { requestId: cancellation, jobId: w.jobId, reason: "Client pulled out" });
+    // A cancellation is asked for before the work is completed.
+    await owner("UPDATE operational.jobs SET status = 'pending_closure', completed_at = now(), updated_at = now() WHERE job_id = $1", [
+      w.jobId,
+    ]);
     const items = [
       { kind: "deliverable", id: deliverableId },
       { kind: "rate_request", id: rate },
@@ -444,6 +463,7 @@ describe("closing a job", () => {
 
   it("refuses a CEO demoted while the closing waits on their account", async () => {
     const w = await completed4closing();
+    await user(w.companyId, "ceo"); // A company keeps at least one.
     const before = await state(w);
     const [refused] = await behind(
       ["SELECT 1 FROM identity.users WHERE user_id = $1 FOR NO KEY UPDATE", [w.ceo.userId]],
@@ -503,7 +523,7 @@ describe("closing against what happens at the same instant", () => {
   it.each([true, false])("counts an expense sent first, and takes one sent after as late (expense first: %s)", async (first) => {
     const w = await completed4closing();
     const body = expenseBody(w.jobId);
-    const send1 = () => send(w.worker, review("/expenses"), body);
+    const send1 = () => send(w.worker, review("/me/expenses"), body);
     const close = () => closing(w.ceo, w.jobId);
     const [a, b] = await behindTheJob(w.jobId, first ? [send1, close] : [close, send1]);
     const [sent, closed] = first ? [a!, b!] : [b!, a!];
