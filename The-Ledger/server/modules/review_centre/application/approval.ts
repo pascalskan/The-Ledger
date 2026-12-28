@@ -392,8 +392,8 @@ export function createApproval(deps: ApprovalDependencies) {
 
   /**
    * Checks the shape of one approval's inputs, before any row is read, and gives what compares the
-   * token, writes them and calls the port. A type's content is read once there: what the token
-   * covered is what is approved.
+   * token, writes them and calls the port. A report or a cost is read once there, so what the token
+   * covered is what is approved; a timesheet's facts are read again under the same locks.
    */
   function prepare(type: SubmissionType, body: unknown) {
     type Asked = { readonly viewerId: string; readonly onlyCeo: boolean; readonly effects: ApprovalEffects };

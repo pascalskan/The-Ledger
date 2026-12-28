@@ -39,7 +39,6 @@ async function findTimesheet(uow: UnitOfWork, submissionId: string): Promise<Tim
   return row ?? null;
 }
 
-/** A timesheet's header joined to its facts. */
 export const reviewFactsRepository: ReviewFactsRepository<UnitOfWork> = {
   findTimesheet,
 

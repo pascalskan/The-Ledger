@@ -140,7 +140,7 @@ function world(setup: Setup = {}) {
   } as unknown as ApprovalDependencies;
 
   const context = { actor: { kind: "user", ...actor }, causation: null } as unknown as ExecutionContext;
-  /** Approves with the token the rules make of these facts, found by asking once with a wrong one. */
+  /** Approves with the token the detail would give of these facts, unless the body names another. */
   async function approve(body: Record<string, unknown> = {}) {
     const approval = createApproval(deps);
     if (tokenSeen === "") {
@@ -312,7 +312,24 @@ describe("a reason", () => {
   });
 });
 
+describe("a stale review token", () => {
+  it.each(["timesheet", "report", "expense"] as const)("stops the approval of a %s before the port", async (type) => {
+    const w = world({ type });
+    await expect(w.approve({ reviewToken: "x" })).rejects.toMatchObject({ code: "CONTENT_CHANGED" });
+    expect(w.given).toEqual([]);
+  });
+});
+
 describe("the port's answer", () => {
+  it("is a fault for a cost billed to the client without its invoice line", async () => {
+    const w = world({
+      type: "expense",
+      expense: { billableToClient: true },
+      answer: () => [{ recordType: "expense_entry", recordId: OTHER }],
+    });
+    await expect(w.approve()).rejects.toThrow("invoice_line_item");
+  });
+
   const applied = (change: Record<string, unknown>) => (made: unknown) => {
     const answer = made as { records: unknown[]; applied: Record<string, unknown> };
     return { ...answer, applied: { ...answer.applied, ...change } };

@@ -487,6 +487,9 @@ describe("approving hours", () => {
     expect(without.body.error.details.records).toMatchObject([{ submissionId: first, jobId: w.jobId }]);
     const named = await approve(w.pm, "timesheet", second, { reviewToken, confirmedOverlaps: [first.toUpperCase()] });
     expect([named.status, named.data.status]).toEqual([200, "approved"]);
+    // Hours that begin as those end only touch them.
+    const after = await hours(w, 5, { jobId: otherJob });
+    expect((await approveFresh(w.pm, "timesheet", after)).status).toBe(200);
   });
 
   it("is refused on a finished job, and keeps the price of the day after a new rate", async () => {

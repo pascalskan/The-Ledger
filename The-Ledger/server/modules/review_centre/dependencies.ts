@@ -96,8 +96,8 @@ export function createFileDependencies(deps: ModuleDeps, shared: ReviewDependenc
 }
 
 /**
- * The reading and deciding of submissions. The price of a timesheet is handed to the reviewer's view
- * here and to nothing else of the routes (§4.4).
+ * The reading and deciding of submissions. The price of a timesheet is handed here to the reviewer's
+ * view and to the approval, and to nothing else of the routes (§4.4).
  */
 export function createReviewUseCases(deps: ModuleDeps, shared: ReviewDependencies) {
   const effects = deps.ports.find(approvalEffectsPort) ?? null;
