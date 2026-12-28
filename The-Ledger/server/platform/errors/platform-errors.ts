@@ -82,9 +82,10 @@ export class HumanActorRequiredError extends Error {
 }
 
 /**
- * The tenant-status lookup of the token middleware failed, whatever the cause (Phase 1 section
- * 5.6): the request fails closed with a generic 500. The error handler tests for this class before
- * it looks at any cause, so a lock timeout or another mapped error cannot change the response.
+ * The tenant-status lookup of the token middleware failed (Phase 1 section 5.6): the request fails
+ * closed, with a 503 where the cause is a PoolBusyError and a generic 500 for any other. The error
+ * handler tests for this class before it looks at any cause, so a lock timeout or another mapped
+ * error cannot change the response.
  */
 export class TenantStatusLookupError extends Error {
   constructor(options: { cause: unknown }) {
@@ -95,8 +96,7 @@ export class TenantStatusLookupError extends Error {
 
 /**
  * The user authority check of the token middleware could not be made: no provider, a failed read,
- * or an answer that cannot be judged (Phase 0 §4.11.5). A generic 500, whatever the cause, as for
- * TenantStatusLookupError.
+ * or an answer that cannot be judged (Phase 0 §4.11.5). Answered as TenantStatusLookupError is.
  */
 export class UserAuthorityCheckError extends Error {
   constructor(options: { cause: unknown }) {

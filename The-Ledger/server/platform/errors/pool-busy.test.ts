@@ -86,11 +86,10 @@ describe("a failed status lookup or authority check", () => {
   };
 
   it.each([TenantStatusLookupError, UserAuthorityCheckError])(
-    "is 503 for a wait for a connection, at whatever depth of %o, and 500 for any other cause",
+    "of %o is 503 where its cause is a wait for a connection, and 500 for any other cause",
     async (Failure) => {
       const busy = [503, "SERVICE_BUSY", "5"];
       expect(await answer(new Failure({ cause: new PoolBusyError() }))).toEqual(busy);
-      expect(await answer(new Failure({ cause: new Error("wrapped", { cause: new PoolBusyError() }) }))).toEqual(busy);
       const lockTimeout = Object.assign(new Error("lock"), { code: "55P03" });
       for (const cause of [new ServiceBusyError(), lockTimeout, new Error("timeout exceeded when trying to connect")]) {
         expect(await answer(new Failure({ cause }))).toEqual([500, "INTERNAL_ERROR", undefined]);

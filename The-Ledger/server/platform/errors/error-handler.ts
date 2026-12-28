@@ -46,14 +46,6 @@ function isLockTimeout(error: unknown, depth = 0): boolean {
   return depth < 3 && isLockTimeout((error as { cause?: unknown }).cause, depth + 1);
 }
 
-/** The PoolBusyError on the error's cause chain, up to three levels down. No other cause is looked for. */
-function poolBusyCause(error: unknown, depth = 0): PoolBusyError | undefined {
-  if (!isErrorObject(error)) return undefined;
-  const cause = (error as { cause?: unknown }).cause;
-  if (cause instanceof PoolBusyError) return cause;
-  return depth < 2 ? poolBusyCause(cause, depth + 1) : undefined;
-}
-
 const INTERNAL_ERROR: Described = {
   status: 500,
   code: "INTERNAL_ERROR",
@@ -67,8 +59,7 @@ function describe(error: unknown): Described {
   // holds (fail closed), but for one: where no connection was free for it, nothing was asked, and
   // the request is refused as SERVICE_BUSY.
   if (error instanceof TenantStatusLookupError || error instanceof UserAuthorityCheckError) {
-    const busy = poolBusyCause(error);
-    return busy === undefined ? INTERNAL_ERROR : describe(busy);
+    return error.cause instanceof PoolBusyError ? describe(error.cause) : INTERNAL_ERROR;
   }
   if (error instanceof AppError) {
     return {
