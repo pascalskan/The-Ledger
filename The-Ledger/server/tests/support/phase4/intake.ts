@@ -18,7 +18,7 @@ import { gateClock } from '../phase2/clock.ts';
 import { client as identityClient, type Gate } from '../phase2/http.ts';
 import { identityApp } from '../phase2/identity-app.ts';
 import { call } from '../phase3/api.ts';
-import { loadOperational, seedWorkerProfile } from '../phase3/part-1.ts';
+import { loadOperational, seedWorkerProfile, seedWorkerRate } from '../phase3/part-1.ts';
 import { seedAssignment, seedJob, type JobStatus, walkJob } from '../phase3/part-2.ts';
 import { seedShift, shifted, msIso } from '../phase3/shifts.ts';
 import { seedUser, signInAs, type SeededUser } from '../users.ts';
@@ -84,6 +84,8 @@ export interface Hand {
 export async function newHand(h: Harness, s: Scene): Promise<Hand> {
   const user = await seedUser(h, { companyId: s.companyId, role: 'worker' });
   await seedWorkerProfile(h, s.companyId, user.userId, s.ceo.userId);
+  // A profile never exists without its first rate (Phase 3 §3.5).
+  await seedWorkerRate(h, s.companyId, user.userId, s.ceo.userId);
   const assignedAt = at(s, -30 * 86400);
   const onJ1 = await seedAssignment(h, s.companyId, s.j1, user.userId, s.ceo.userId, { assignedAt });
   const onJ2 = await seedAssignment(h, s.companyId, s.j2, user.userId, s.ceo.userId, { assignedAt });
