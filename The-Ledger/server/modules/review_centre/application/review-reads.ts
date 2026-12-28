@@ -494,6 +494,11 @@ export function createReviewReads(deps: ReviewReadDependencies) {
     detailOf,
     inScope,
 
+    /** The rows given as the lists show them, in the caller's unit: closing answers with these (§6.3). */
+    async summariesOf(uow: UnitOfWork, actor: ReviewActor, headers: readonly SubmissionHeader[]): Promise<Summary[]> {
+      return (await placed<Summary>(uow, await listed(uow, actor, headers), summaryOf)).map((row) => row.item);
+    },
+
     /** Q4-01: pending submissions, oldest first. One row more than asked for says there is a next page. */
     queue(context: ExecutionContext, filters: ListFilters) {
       const actor = reviewerOf(context);

@@ -9,7 +9,8 @@ export const submissionRepository: SubmissionRepository<UnitOfWork> = {
   // expense has no shift, so no live row ever replaces it: every withdrawn expense is a loss.
   async listUnsettled(uow, jobId) {
     const result = await uow.tx.execute(
-      sql`SELECT s.submission_id AS "submissionId", s.submission_type AS "type", s.status = 'pending_review' AS "pending"
+      sql`SELECT s.submission_id AS "submissionId", s.submission_type AS "type", s.status = 'pending_review' AS "pending",
+                 s.status
             FROM ${submissions} AS s
            WHERE s.company_id = ${uow.context.companyId} AND s.job_id = ${jobId}
              AND (s.status = 'pending_review'

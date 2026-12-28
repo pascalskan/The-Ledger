@@ -58,6 +58,8 @@ export interface UnsettledSubmission {
   readonly type: SubmissionType;
   /** True while it waits for review; false for a loss. */
   readonly pending: boolean;
+  /** `pending_review`, or the `rejected` or `withdrawn` of a loss: closing lists the two apart. */
+  readonly status: SubmissionStatus;
 }
 
 export interface SubmissionRepository<Unit> {

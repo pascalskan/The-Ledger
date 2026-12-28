@@ -127,10 +127,10 @@ describe("the three answers to Operational", () => {
   const port = createPendingSubmissions(
     {
       listUnsettled: async () => [
-        { submissionId: "1", type: "timesheet", pending: true },
-        { submissionId: "2", type: "timesheet", pending: true },
-        { submissionId: "3", type: "expense", pending: true },
-        { submissionId: "4", type: "report", pending: false },
+        { submissionId: "1", type: "timesheet", pending: true, status: "pending_review" },
+        { submissionId: "2", type: "timesheet", pending: true, status: "pending_review" },
+        { submissionId: "3", type: "expense", pending: true, status: "pending_review" },
+        { submissionId: "4", type: "report", pending: false, status: "rejected" },
       ],
     },
     { listUnacknowledgedSerious: async (_uow, jobId) => [`issue of ${jobId}`] },
