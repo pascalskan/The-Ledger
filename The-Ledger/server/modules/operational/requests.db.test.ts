@@ -381,7 +381,7 @@ describe("cancelling a job directly", () => {
     const about = entries(c, jobId)
       .filter((e) => e.entryType === "job_cancelled" || e.entryType === "job_acknowledged_items")
       .map((e) => [e.sourceObjectType, e.sourceObjectId, e.siteId, e.clientId]);
-    expect(about).toEqual(about.map(() => ["Job", jobId, expect.any(String), expect.any(String)]));
+    expect(about).toEqual(about.map(() => ["Job", jobId, c.siteId, c.clientId]));
   });
 
   it("writes nothing when a later part cannot be appended", async () => {
