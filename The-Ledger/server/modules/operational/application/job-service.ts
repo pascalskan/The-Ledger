@@ -77,16 +77,15 @@ export async function createJob(
     const site = await deps.sites.findSite(uow, actor.scope, job.siteId);
     const own = site !== null && site.clientId === job.clientId ? site : null;
     const client = own === null ? null : await deps.clients.findClient(uow, actor.scope, job.clientId);
-    const hasJobOfActor =
+    const hasOpenJobOfActor =
       own !== null &&
       actor.role === "pm" &&
-      (await deps.jobs.listJobs(uow, actor.scope, { siteId: job.siteId, assignedPmId: actor.userId }, null, 1))
-        .length > 0;
+      (await deps.jobs.hasOpenJobManagedBy(uow, actor.scope, job.siteId, actor.userId));
     const manager = await deps.users.getUserContext(uow, job.assignedPmId);
     planCreation(actor.role, {
       site: client === null ? null : own,
       mayOpenHere:
-        own !== null && mayOpenJobAtSite(actor.scope, { assignedPmId: own.assignedPmId, hasJobOfActor }),
+        own !== null && mayOpenJobAtSite(actor.scope, { assignedPmId: own.assignedPmId, hasOpenJobOfActor }),
       clientStatus: client?.status ?? "inactive",
       // A user nobody knows is `404`, after the refusals that come first.
       managerEligible: manager === null || isEligibleManager(manager),

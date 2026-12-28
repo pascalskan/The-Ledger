@@ -521,7 +521,7 @@ describe("failures once the runtime is open", () => {
       void owner(
         `SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
           WHERE datname = current_database() AND usename = 'ledger_app' AND state = 'idle in transaction'`,
-      ).then(commit.send);
+      ).then(commit.send, commit.send);
     });
     expect(status).toBe("active");
   });

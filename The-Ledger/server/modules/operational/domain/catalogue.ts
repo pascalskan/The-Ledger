@@ -38,6 +38,7 @@ export const AUDIT_CATALOGUE = {
   jobMilestoneChanged: { type: "job_milestone_changed", jobRequired: true },
   jobDeliverableChanged: { type: "job_deliverable_changed", jobRequired: true },
   jobClosureBlocked: { type: "job_closure_blocked", jobRequired: true },
+  jobAcknowledgedItems: { type: "job_acknowledged_items", jobRequired: true },
   rateRequested: { type: "rate_requested", jobRequired: true },
   rateRequestApproved: { type: "rate_request_approved", jobRequired: true },
   rateRequestDeclined: { type: "rate_request_declined", jobRequired: true },

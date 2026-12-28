@@ -102,13 +102,13 @@ export function mayChangeJob(scope: Scope, job: { readonly assignedPmId: UserId 
 }
 
 /**
- * Opening a job is a change: a PM may at a site assigned to them or where they already have a job, in
- * any status; the CEO at any site.
+ * Opening a job is a change: a PM may at a site assigned to them or where they manage a job that is
+ * still open, neither closed nor cancelled (D-42); the CEO at any site.
  */
 export function mayOpenJobAtSite(
   scope: Scope,
-  site: { readonly assignedPmId: UserId | null; readonly hasJobOfActor: boolean },
+  site: { readonly assignedPmId: UserId | null; readonly hasOpenJobOfActor: boolean },
 ): boolean {
   if (scope.role === "ceo") return true;
-  return scope.role === "pm" && (site.assignedPmId === scope.userId || site.hasJobOfActor);
+  return scope.role === "pm" && (site.assignedPmId === scope.userId || site.hasOpenJobOfActor);
 }

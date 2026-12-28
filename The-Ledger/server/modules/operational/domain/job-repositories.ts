@@ -95,6 +95,11 @@ export interface JobRepository<Unit> {
   closeJob(unit: Unit, scope: Scope, jobId: JobId, closedBy: UserId, notes: ClosureNotes | null): Promise<void>;
   /** For the archive of a site (UC3-08): any job in a status other than closed and cancelled. */
   hasOpenJobAtSite(unit: Unit, scope: Scope, siteId: SiteId): Promise<boolean>;
+  /**
+   * Whether the user manages a job at the site in a status other than closed and cancelled: what
+   * lets a PM open another there (§4.3, D-42).
+   */
+  hasOpenJobManagedBy(unit: Unit, scope: Scope, siteId: SiteId, userId: UserId): Promise<boolean>;
   /** For one page of ids, in no particular order. Unknown ids are absent. */
   readJobContexts(unit: Unit, scope: Scope, jobIds: readonly JobId[]): Promise<JobContextRecord[]>;
   /**
