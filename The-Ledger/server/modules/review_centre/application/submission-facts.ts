@@ -4,8 +4,8 @@ import type { StoredFile, SubmissionHeader } from "../domain/repositories";
 import type { Jobs, ReviewDependencies } from "./context";
 import { reviewToken } from "./review-token";
 
-// What a submission's flags and review token are made of (§4.5, §4.7), read once for the detail and
-// for the approval. No price is read here.
+// What a submission's flags and review token are made of (§4.5, §4.7), gathered the same way for the
+// detail and for the approval. No price is read here.
 
 /** `getJobContexts` takes at most this many jobs. */
 const JOBS_AT_ONCE = 200;

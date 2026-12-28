@@ -20,6 +20,8 @@ interface Setup {
   readonly entered?: readonly string[];
   readonly expense?: Record<string, unknown>;
   readonly answer?: (made: unknown) => unknown;
+  /** The files of the submission. */
+  readonly files?: readonly Record<string, unknown>[];
   /** A report of words only. */
   readonly noLines?: boolean;
 }
@@ -105,7 +107,7 @@ function world(setup: Setup = {}) {
       findExpense: async () => expense,
       setReceiptOverride: async (_u: unknown, _id: string, reason: string) => void written.push(["override", reason]),
     },
-    files: { listForSubmission: async () => [] },
+    files: { listForSubmission: async () => setup.files ?? [] },
     reports: {
       findReport: async () => ({
         workSummary: "x", observations: [],
@@ -152,6 +154,12 @@ function world(setup: Setup = {}) {
 }
 
 const status = (value: string) => ({ status: value });
+const entryOf = (written: unknown[], type: string) =>
+  written.find((made) => (made as { entryType?: string }).entryType === type) as { newValue: unknown };
+const BASE = { submissionId: ID, jobId: "j", workerId: "w", approvedBy: "m", approvedAt: hour };
+const file = (fileId: string, purpose: string, arrived: boolean) => ({
+  fileId, purpose, uploadedAt: arrived ? at : null,
+});
 
 describe("approving hours", () => {
   it("writes the header, the entries of a lowered and confirmed approval, and one event", async () => {
@@ -224,6 +232,56 @@ describe("approving a cost", () => {
         newValue: { amount: "25.01", currency: "GBP" },
       },
     ]);
+  });
+});
+
+describe("what the port is given and the entry says", () => {
+  it("is the whole of the hours", async () => {
+    const w = world();
+    await w.approve();
+    expect(w.given).toEqual([
+      {
+        ...BASE, shiftId: "s", startedAt: at, endedAt: hour, breakMinutes: 0, workedSeconds: 3600,
+        billableSeconds: 3600, rate: "18.00", rateCurrency: "GBP", rateSource: "worker", grossValue: "18.00",
+        billableAdjustmentReason: null, pmClosed: false,
+      },
+    ]);
+  });
+
+  it("is the whole of a cost", async () => {
+    const w = world({
+      type: "expense",
+      header: { arrivedLate: true },
+      expense: { billableToClient: true, sourceIssueId: OTHER, amount: "40.00" },
+      files: [file(OTHER, "receipt", true)],
+    });
+    await w.approve();
+    expect(w.given).toEqual([
+      {
+        ...BASE, amount: "40.00", currency: "GBP", category: "travel", dateIncurred: "2026-03-02",
+        description: "Bus", billableToClient: true, sourceIssueId: OTHER, receiptFileId: OTHER,
+        receiptOverrideReason: null, arrivedLate: true,
+      },
+    ]);
+    expect(entryOf(w.written, "expense_approved").newValue).toEqual({
+      status: "approved", flags: ["arrived_late"], arrivedFileIds: [OTHER], amount: "40.00", currency: "GBP",
+      billableToClient: true,
+    });
+  });
+
+  it("is the whole of a report", async () => {
+    const w = world({ type: "report", files: [file(OTHER, "report_photo", true), file(ID, "report_photo", false)] });
+    await w.approve();
+    expect(w.given).toEqual([
+      {
+        ...BASE, shiftId: "s",
+        stockLines: [{ lineNo: 1, stockItemId: "i", quantity: "2.000", unit: "m", locationId: null }],
+        equipmentLines: [{ lineNo: 1, assetId: "a", durationMinutes: 5 }],
+      },
+    ]);
+    expect(entryOf(w.written, "report_approved").newValue).toEqual({
+      status: "approved", flags: ["files_missing"], arrivedFileIds: [OTHER], stockLocations: [],
+    });
   });
 });
 

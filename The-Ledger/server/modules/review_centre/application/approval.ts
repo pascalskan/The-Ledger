@@ -220,14 +220,15 @@ export interface TimesheetInputs {
 }
 
 export interface TimesheetApprovalDependencies
-  extends Pick<ReviewDependencies, "reviews" | "reviewFacts" | "jobs" | "workerTime"> {
+  extends Pick<ReviewDependencies, "reviews" | "reviewFacts" | "workerTime"> {
   readonly pricing: PricingRepository<UnitOfWork>;
   readonly effects: ApprovalEffects;
 }
 
 /**
  * The approval of hours, from the overlap confirmation on. The caller holds the job, the worker's
- * time and the header, and has checked who may decide. A late acceptance uses it too.
+ * time and the header, and has checked who may decide. A late acceptance (M3d) is to come through
+ * here, and will need its own values in the approval entry.
  */
 export function createTimesheetApproval(deps: TimesheetApprovalDependencies) {
   return async function approveTimesheet(
@@ -390,11 +391,12 @@ export function createApproval(deps: ApprovalDependencies) {
   }
 
   /**
-   * The inputs of one approval, checked for their shape, and what compares the token, writes them and
-   * calls the port. A type's content is read once: what the token covered is what is approved.
+   * Checks the shape of one approval's inputs, before any row is read, and gives what compares the
+   * token, writes them and calls the port. A type's content is read once there: what the token
+   * covered is what is approved.
    */
-  function prepare(effects: ApprovalEffects, type: SubmissionType, body: unknown) {
-    type Asked = { readonly viewerId: string; readonly onlyCeo: boolean };
+  function prepare(type: SubmissionType, body: unknown) {
+    type Asked = { readonly viewerId: string; readonly onlyCeo: boolean; readonly effects: ApprovalEffects };
     type Run = (uow: UnitOfWork, approval: Approval, asked: Asked) => Promise<AppliedReport | null>;
 
     if (type === "timesheet") {
@@ -404,7 +406,7 @@ export function createApproval(deps: ApprovalDependencies) {
         reason: sent.billableAdjustmentReason,
         confirmedOverlaps: [...new Set(sent.confirmedOverlaps)],
       };
-      const run: Run = async (uow, approval, { viewerId, onlyCeo }) => {
+      const run: Run = async (uow, approval, { viewerId, onlyCeo, effects }) => {
         const gathered = await gatherTimesheet(deps, uow, approval.header);
         const flags = shownFlags(approval.header, viewerId, gathered, sent.reviewToken);
         await createTimesheetApproval({ ...deps, effects })(uow, approval, { flags, onlyCeo }, inputs);
@@ -416,7 +418,7 @@ export function createApproval(deps: ApprovalDependencies) {
     if (type === "report") {
       const sent = parsedBody("report", body);
       const overrides = sent.stockLocations ?? [];
-      const run: Run = async (uow, approval, { viewerId, onlyCeo }) => {
+      const run: Run = async (uow, approval, { viewerId, onlyCeo, effects }) => {
         const { header } = approval;
         const gathered = await gatherReport(deps, uow, header);
         const flags = shownFlags(header, viewerId, gathered, sent.reviewToken);
@@ -465,7 +467,7 @@ export function createApproval(deps: ApprovalDependencies) {
     }
 
     const sent = parsedBody("expense", body);
-    const run: Run = async (uow, approval, { viewerId, onlyCeo }) => {
+    const run: Run = async (uow, approval, { viewerId, onlyCeo, effects }) => {
       const { header } = approval;
       const gathered = await gatherExpense(deps, uow, header);
       const flags = shownFlags(header, viewerId, gathered, sent.reviewToken);
@@ -532,8 +534,8 @@ export function createApproval(deps: ApprovalDependencies) {
       body: unknown,
     ): Promise<ApprovalAnswer> {
       const actor = reviewerOf(context);
-      // The shape is checked before any row is read; what a value may be is asked in step 7.
-      parsedBody(type, body);
+      // The shape is checked here; what a value may be is asked in step 7.
+      const run = prepare(type, body);
       return command(deps, context, MANAGERS, async (uow) => {
         const { header, jobStatus } = await lockSubmission(deps, uow, submissionId, { workerTime: true });
         const row = await ruledRow(deps, uow, actor, type, header);
@@ -546,10 +548,10 @@ export function createApproval(deps: ApprovalDependencies) {
         if (deps.effects === null) throw new RefusedError("APPROVAL_UNAVAILABLE");
         // No timesheet with held hours waits for this route: it is approved as it is accepted.
         assertOpenedForApproval(header.openedAt, header.heldShiftId);
-        const applied = await prepare(deps.effects, type, body)(
+        const applied = await run(
           uow,
           { header, approvedBy: actor.userId, at: null },
-          { viewerId: actor.userId, onlyCeo: isOnlyCeoException(actor, row) },
+          { viewerId: actor.userId, onlyCeo: isOnlyCeoException(actor, row), effects: deps.effects },
         );
         return answer(uow, actor, type, submissionId, applied);
       });

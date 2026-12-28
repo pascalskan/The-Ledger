@@ -4,7 +4,7 @@ import type { UnitOfWork } from "../../../platform";
 import type { SubmissionStatus } from "../domain/codes";
 import type { ReviewFactsRepository, TimesheetFacts } from "../domain/repositories";
 import { expenseSubmissions, submissions, timesheetSubmissions } from "./schema";
-import { intersects } from "./worker-time-repository";
+import { headerOfFacts, intersects } from "./worker-time-repository";
 
 // The facts the flags and a timesheet's detail are made of (§4.5). No price is read here.
 
@@ -40,11 +40,6 @@ async function findTimesheet(uow: UnitOfWork, submissionId: string): Promise<Tim
 }
 
 /** A timesheet's header joined to its facts. */
-const headerOfFacts = and(
-  eq(submissions.companyId, timesheetSubmissions.companyId),
-  eq(submissions.submissionId, timesheetSubmissions.submissionId),
-);
-
 export const reviewFactsRepository: ReviewFactsRepository<UnitOfWork> = {
   findTimesheet,
 

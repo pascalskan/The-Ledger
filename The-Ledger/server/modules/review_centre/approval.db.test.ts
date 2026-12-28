@@ -391,13 +391,18 @@ async function blocked(): Promise<void> {
 }
 
 /** Sends the request while the owner holds what `change` took, and commits once the request waits. */
-async function whileHeld<T>(change: (client: Client) => Promise<unknown>, request: () => Promise<T>): Promise<T> {
+async function whileHeld<T>(
+  change: (client: Client) => Promise<unknown>,
+  request: () => Promise<T>,
+  meanwhile?: (client: Client) => Promise<unknown>,
+): Promise<T> {
   let sent!: Promise<T>;
   await pools.owner.inTransaction(async (client) => {
     await change(client);
     sent = request();
     sent.catch(() => undefined);
     await blocked();
+    await meanwhile?.(client);
   });
   return sent;
 }
@@ -494,6 +499,8 @@ describe("approving hours", () => {
     const laterToken = await opened(w.ceo, "timesheet", later);
     await close(w.jobId);
     expect((await approve(w.ceo, "timesheet", later, { reviewToken: laterToken })).code).toBe("JOB_NOT_OPEN");
+    const repeat = await approve(w.pm, "timesheet", id, { reviewToken });
+    expect([repeat.status, repeat.data.status]).toEqual([200, "approved"]);
   });
 });
 
@@ -507,6 +514,16 @@ describe("approving a cost and a report", () => {
     expect((await approveFresh(w.pm, "expense", dear, why)).status).toBe(200);
     expect((await approveFresh(w.pm, "expense", small)).status).toBe(200);
     expect(callsFor(dear)[0]!.input).toMatchObject({ amount: "25.01", receiptFileId: null, ...why });
+  });
+
+  it("asks the same of a receipt that was declared and never arrived", async () => {
+    const w = await world();
+    const { id } = await withReceipt(w, false);
+    const reviewToken = await opened(w.ceo, "expense", id);
+    expect((await approve(w.ceo, "expense", id, { reviewToken })).code).toBe("RECEIPT_REASON_REQUIRED");
+    const why = { receiptOverrideReason: "The photo never came" };
+    expect((await approve(w.ceo, "expense", id, { reviewToken, ...why })).status).toBe(200);
+    expect(callsFor(id)[0]!.input).toMatchObject({ receiptFileId: null, ...why });
   });
 
   it("gives the port the report's lines with the chosen place, and says what was applied once", async () => {
@@ -615,6 +632,80 @@ describe("approval against what happens at the same moment", () => {
       () => approve(w.ceo, "expense", id, { reviewToken, receiptOverrideReason: "The machine printed none" }),
     );
     expect([res.code, calls.length]).toEqual(["CONTENT_CHANGED", 0]);
+  });
+
+  it("locks the worker's time before the row", async () => {
+    const w = await world();
+    const id = await hours(w, 6);
+    const reviewToken = await opened(w.pm, "timesheet", id);
+    const res = await whileHeld(
+      (client) =>
+        client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+          `review.worker_time:${w.companyId}:${w.worker.userId}`.toLowerCase(),
+        ]),
+      () => approve(w.pm, "timesheet", id, { reviewToken }),
+      // The approval waits for the worker's time and holds no lock on the row yet.
+      (client) => client.query("SELECT 1 FROM review.submissions WHERE submission_id = $1 FOR UPDATE NOWAIT", [id]),
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("answers the second of two approvers with the row the first approved", async () => {
+    const w = await world();
+    const id = await expense(w);
+    const tokens = [await opened(w.pm, "expense", id), await opened(w.ceo, "expense", id)];
+    let release!: () => void;
+    let reached!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const inPort = new Promise<void>((resolve) => (reached = resolve));
+    plans.set(id, (answer) => {
+      reached();
+      return held.then(() => answer);
+    });
+    const one = approve(w.pm, "expense", id, { reviewToken: tokens[0] });
+    await inPort;
+    const two = approve(w.ceo, "expense", id, { reviewToken: tokens[1] });
+    await blocked();
+    release();
+    const [first, second] = [await one, await two];
+    expect([first.status, second.status, second.data.decidedBy.userId]).toEqual([200, 200, w.pm.userId]);
+    expect(callsFor(id)).toHaveLength(1);
+  });
+
+  it("finds the job closed while it waited", async () => {
+    const w = await world();
+    const id = await expense(w);
+    const reviewToken = await opened(w.ceo, "expense", id);
+    const res = await whileHeld(
+      async (client) => {
+        for (const change of [
+          "status = 'active'",
+          "status = 'pending_closure', completed_at = now()",
+          "status = 'closed', closed_at = now(), closed_by = created_by",
+        ]) {
+          await client.query(`UPDATE operational.jobs SET ${change}, updated_at = now() WHERE job_id = $1`, [w.jobId]);
+        }
+      },
+      () => approve(w.ceo, "expense", id, { reviewToken }),
+    );
+    expect([res.code, (await row(id)).status, calls.length]).toEqual(["JOB_NOT_OPEN", "pending_review", 0]);
+  });
+
+  it("is refused to an approver archived while it waited", async () => {
+    const w = await world();
+    const id = await expense(w);
+    const reviewToken = await opened(w.pm, "expense", id);
+    const send = await signedIn(w.pm, "post", `/review-centre/expenses/${id}/approve`, { reviewToken });
+    const res = await whileHeld(
+      async (client) => {
+        await client.query("SELECT 1 FROM identity.users WHERE user_id = $1 FOR UPDATE", [w.pm.userId]);
+        await client.query("UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1", [
+          w.pm.userId,
+        ]);
+      },
+      async () => await send(),
+    );
+    expect([[401, 403].includes(res.status), (await row(id)).status, calls.length]).toEqual([true, "pending_review", 0]);
   });
 
   it("is refused to a reviewer whose role changed while it waited", async () => {

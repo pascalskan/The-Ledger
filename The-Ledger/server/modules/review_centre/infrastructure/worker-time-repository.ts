@@ -6,14 +6,19 @@ import { submissions, timesheetSubmissions } from "./schema";
 // One worker's time (§4.7): the lock that makes two approvals of overlapping hours take turns, and
 // the two reads that ask what an approval, and later Phase 5, has to know of them.
 
-/** Each starts before the other ends, or both are identical. The one copy of the rule in SQL. */
+/**
+ * Each starts before the other ends, or both are identical. The one copy of the rule in SQL. The two
+ * plain bounds say nothing more, and let an index on the times bound its scan.
+ */
 export const intersects = (started: SQLWrapper, ended: SQLWrapper, from: Date, to: Date): SQL<boolean> =>
-  sql<boolean>`((${started} < ${to.toISOString()} AND ${ended} > ${from.toISOString()})
-    OR (${started} = ${from.toISOString()} AND ${ended} = ${to.toISOString()}))`;
+  sql<boolean>`(${ended} >= ${from.toISOString()} AND ${started} <= ${to.toISOString()}
+    AND ((${started} < ${to.toISOString()} AND ${ended} > ${from.toISOString()})
+      OR (${started} = ${from.toISOString()} AND ${ended} = ${to.toISOString()})))`;
 
 const ofCompany = (uow: UnitOfWork) => eq(timesheetSubmissions.companyId, uow.context.companyId);
 
-const headerOfFacts = and(
+/** How a header and its hours are joined. */
+export const headerOfFacts = and(
   eq(submissions.companyId, timesheetSubmissions.companyId),
   eq(submissions.submissionId, timesheetSubmissions.submissionId),
 );
