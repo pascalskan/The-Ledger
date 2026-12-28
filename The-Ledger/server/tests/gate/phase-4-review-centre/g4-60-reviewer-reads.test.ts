@@ -80,7 +80,6 @@ const flagsOf = (data: any): Record<string, any> => {
   return Object.fromEntries(data.flags.map((f: any) => [f.code, f]));
 };
 const archive = (userId: string) => h.ownerQuery(`UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1`, [userId]);
-const reactivate = (userId: string) => h.ownerQuery(`UPDATE identity.users SET status = 'active', deactivated_at = NULL WHERE user_id = $1`, [userId]);
 
 describe('G4-58 a worker sees no money and no reviewer', () => {
   it('G4-58: no submitter answer, error or event payload holds the rate or a reviewer\'s field', async () => {
@@ -275,11 +274,13 @@ describe('G4-89 to 92 archiving', () => {
     const own = async () => sent(await get(app.gate, w.w1, '/me/submissions'), 200);
     const [before, mine] = [await read(), await own()];
     expect(before[0]!.map((r: any) => r[0])).toEqual([pending]);
-    await archive(w.s.worker1.userId);
+    const people = lifecycle(h, app.gate as Gate32, w.s.companyId, w.c, () => realModules({}, app.gate.clock.now));
+    await people.archive(w.s.worker1.userId);
     expect(await read()).toEqual(before);
-    await reactivate(w.s.worker1.userId);
+    await people.reactivate(w.s.worker1.userId, 'worker');
     expect(await read()).toEqual(before);
-    w.w1 = await tokenFor(h, w.s.worker1);
+    w.w1 = await people.comeBack(w.s.worker1, 'worker');
+    expect(await read()).toEqual(before);
     expect(await own()).toEqual(mine);
   });
 
@@ -416,8 +417,9 @@ describe('G4-114, 115 a price only for those who could check it', () => {
     for (const [job, pm, away] of [['j1', w.p1, w.p2], ['j2', w.p2, w.p1]] as const) {
       const plain = await timesheet(h, w.s, { job });
       await ownerDecide(h, w.s.companyId, plain.id, 'approved', w.s.ceo.userId);
-      for (const next of ['pending_closure', 'closed'] as const) await moveJob(h, w.s.companyId, w.s[job], next, w.s.ceo.userId);
+      // Late hours are accepted before the job closes: no shift is added to a closed one.
       const held = await late(w.s, { job });
+      for (const next of ['pending_closure', 'closed'] as const) await moveJob(h, w.s.companyId, w.s[job], next, w.s.ceo.userId);
       expect(await priced(pm, plain.id)).toEqual(shown);
       expect(await priced(pm, held.id)).toBeNull();
       for (const id of [plain.id, held.id]) {
