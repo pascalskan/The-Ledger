@@ -1,29 +1,23 @@
 import type { Request, Router } from "express";
 import { z } from "zod";
-import { NotFoundError, ValidationError, type ModuleDeps } from "../../../platform";
+import { ValidationError, type ModuleDeps } from "../../../platform";
 import { SENT_LIST_MAX, UNFINISHED_KINDS, type ClosureUseCases } from "../application/closure";
 import { closingOutcome, closurePreview } from "./closure-responses";
 import { handle } from "./errors";
+import { pathId } from "./review-router";
 import { sendOne } from "./responses";
 import { noQuery, optionalBody, routerFor } from "./router";
 
 // The CEO's preview of closing a job, and closing it (§6.2).
 
 const uuid = z.string().uuid().transform((id) => id.toLowerCase());
+/** The length is checked before any item is read. */
+const acknowledgedList = z
+  .array(z.unknown())
+  .max(SENT_LIST_MAX)
+  .pipe(z.array(z.strictObject({ kind: z.enum(UNFINISHED_KINDS), id: uuid })));
 // The notes' rule is the use case's, which checks it before any lock.
-const closingBody = z.strictObject({
-  notes: z.unknown(),
-  acknowledged: z
-    .array(z.strictObject({ kind: z.enum(UNFINISHED_KINDS), id: uuid }))
-    .max(SENT_LIST_MAX)
-    .default([]),
-});
-
-function jobId(req: Request): string {
-  const parsed = uuid.safeParse(req.params.jobId);
-  if (!parsed.success) throw new NotFoundError();
-  return parsed.data;
-}
+const closingBody = z.strictObject({ notes: z.unknown(), acknowledged: acknowledgedList.default([]) });
 
 function closingInput(body: unknown) {
   const parsed = closingBody.safeParse(body ?? {});
@@ -44,7 +38,7 @@ export function createClosureRouter(deps: ModuleDeps, closure: ClosureUseCases):
     ceoOnly,
     noQuery,
     handle(async (req, res) => {
-      sendOne(res, closurePreview, await closure.preview(deps.contextOf(req), jobId(req)));
+      sendOne(res, closurePreview, await closure.preview(deps.contextOf(req), pathId(req, "jobId")));
     }),
   );
 
@@ -53,7 +47,7 @@ export function createClosureRouter(deps: ModuleDeps, closure: ClosureUseCases):
     ceoOnly,
     noQuery,
     handle(async (req, res) => {
-      const id = jobId(req);
+      const id = pathId(req, "jobId");
       const { notes, acknowledged } = closingInput(optionalBody(req));
       sendOne(res, closingOutcome, await closure.confirm(deps.contextOf(req), id, { notes, acknowledged }));
     }),

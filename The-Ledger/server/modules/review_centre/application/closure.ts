@@ -15,9 +15,6 @@ import type { ReviewReads, Summary } from "./review-reads";
 /** The route checks a request against Operational's two limits and kinds. */
 export { SENT_LIST_MAX, UNFINISHED_KINDS, type UnfinishedItem } from "../../operational";
 
-/** More rows of one job than there can ever be: a preview lists every one (§6.4). */
-const EVERY_ROW = 1_000_000;
-
 export interface ClosureDependencies extends ReviewDependencies {
   readonly closure: JobClosure;
   readonly submissions: SubmissionRepository<UnitOfWork>;
@@ -54,32 +51,13 @@ function closingNotes(raw: unknown): string | null {
 const key = ({ kind, id }: UnfinishedItem) => `${kind}:${id.toLowerCase()}`;
 
 export function createClosure(deps: ClosureDependencies) {
-  /** The job's rows that are pending or lost by closing, as the lists show them, by id. */
-  async function summaries(
-    uow: UnitOfWork,
-    actor: ReviewActor,
-    jobId: string,
-    unsettled: readonly UnsettledSubmission[],
-  ) {
-    const wanted = new Set(unsettled.map((row) => row.submissionId));
-    const headers =
-      wanted.size === 0
-        ? []
-        : await deps.reviews.listPage(uow, {
-            jobs: { kind: "company" },
-            statuses: ["pending_review", "rejected", "withdrawn"],
-            order: "oldest",
-            type: null,
-            jobId,
-            submitterId: null,
-            after: null,
-            limit: EVERY_ROW,
-          });
-    const shown = await deps.reads.summariesOf(
+  /** The rows given, of those pending or lost by closing, as the lists show them. */
+  async function summaries(uow: UnitOfWork, actor: ReviewActor, unsettled: readonly UnsettledSubmission[]) {
+    const headers = await deps.reviews.listHeaders(
       uow,
-      actor,
-      headers.filter((header) => wanted.has(header.submissionId)),
+      unsettled.map((row) => row.submissionId),
     );
+    const shown = await deps.reads.summariesOf(uow, actor, headers);
     const of = (test: (row: UnsettledSubmission) => boolean): Summary[] => {
       const ids = new Set(unsettled.filter(test).map((row) => row.submissionId));
       return shown.filter((row) => ids.has(row.submissionId));
@@ -127,7 +105,7 @@ export function createClosure(deps: ClosureDependencies) {
         const issues = await deps.closing.listUnfinishedIssues(uow, jobId);
         const unacknowledgedIssueIds = await deps.issues.listUnacknowledgedSerious(uow, jobId);
         const unfinished = await everything(uow, jobId, unsettled, issues);
-        const shown = await summaries(uow, actor, jobId, unsettled);
+        const shown = await summaries(uow, actor, unsettled);
         return { jobStatus: job.status, ...shown, unacknowledgedIssueIds, unfinished, issues };
       });
     },
@@ -153,7 +131,7 @@ export function createClosure(deps: ClosureDependencies) {
           const counts = { timesheet: 0, report: 0, expense: 0 };
           for (const row of pending) counts[row.type] += 1;
           await deps.closure.recordBlocked(uow, jobId, counts);
-          return { outcome: "blocked", pending: (await summaries(uow, actor, jobId, pending)).pending };
+          return { outcome: "blocked", pending: (await summaries(uow, actor, pending)).pending };
         }
 
         const issueIds = await deps.issues.listUnacknowledgedSerious(uow, jobId);

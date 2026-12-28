@@ -4,25 +4,38 @@ import supertest from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   buildRegistries,
+  buildTypeCatalogue,
   createApiApp,
+  createExecutionContext,
   createLogger,
   createTestPools,
+  createUnitOfWorkRunner,
   importAuthKeys,
   loadApiConfig,
   noProviderEmailTransport,
   readTestDatabaseInputs,
   seedCompanies,
   signPlatformToken,
+  toCompanyId,
   type AuthKeys,
   type TestPools,
+  type UnitOfWork,
 } from "../../platform/testing/index";
-import { createIdentityModule } from "../identity";
-import { operationalModule } from "../operational";
+import { createIdentityModule, getDisplayNames, getUserContexts, listActiveUsers } from "../identity";
+import { getJobContext, getJobContexts, jobClosurePort, operationalModule, type JobClosure } from "../operational";
 import { tenantModule } from "../tenant";
+import { createClosure, type ClosingInput } from "./application/closure";
+import { createReviewReads } from "./application/review-reads";
+import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import { createReviewCentreModule } from "./index";
+import { closureRepository } from "./infrastructure/closure-repository";
+import { issueRepository } from "./infrastructure/issue-repository";
+import { reviewRepository } from "./infrastructure/review-repository";
+import { submissionRepository } from "./infrastructure/submission-repository";
 
-// Part 4.4, closing a job (UC4-16, Q4-08, §4.9), through real HTTP against the real database: what
-// blocks, what must be named, and the races with a held job row.
+// Part 4.4, closing a job (UC4-16, Q4-08, §4.9), against the real database: through real HTTP, what
+// blocks, what must be named and the races with a held row; through the use case, what is written to
+// the history and the outbox.
 
 /** A rate nothing else holds. */
 const RATE = "7391.17";
@@ -145,6 +158,17 @@ const completed = (w: World, change: Record<string, unknown> = {}) => ({
 });
 
 
+/** A shift of the worker ended through the real routes, and its timesheet. */
+async function hours(w: World, hoursAgo: number) {
+  const sent = completed(w, { startedAt: ago(hoursAgo), endedAt: ago(hoursAgo - 1) });
+  await ok(w.worker, "/workers/me/shifts", sent);
+  const [row] = await owner<{ submission_id: string }>(
+    "SELECT submission_id FROM review.submissions WHERE shift_id = $1 AND submission_type = 'timesheet'",
+    [sent.shiftId],
+  );
+  return row!.submission_id;
+}
+
 type Kinded = { readonly kind: string; readonly id: string };
 const review = (path: string) => `/review-centre${path}`;
 const send = async (who: Person, path: string, body?: object) => {
@@ -215,19 +239,26 @@ const state = async (w: World) => [
   await owner("SELECT * FROM review.issue_logs WHERE company_id = $1 ORDER BY issue_id", [w.companyId]),
 ];
 
-/** Holds the job's row, starts each work behind it, each seen to wait before the next, then lets go. */
-async function behindTheJob<T>(jobId: string, works: readonly (() => Promise<T>)[]): Promise<T[]> {
+type Statement = readonly [text: string, values: unknown[]];
+/**
+ * Holds a row, starts each work behind it, each seen to wait before the next, writes `meanwhile` as
+ * the holder, and lets go.
+ */
+async function behind<T>(held: Statement, works: readonly (() => Promise<T>)[], meanwhile: readonly Statement[] = []) {
   const started: Promise<T>[] = [];
   await pools.owner.inTransaction(async (client) => {
     const [holder] = (await client.query("SELECT pg_backend_pid() AS pid")).rows as { pid: number }[];
-    await client.query("SELECT 1 FROM operational.jobs WHERE job_id = $1 FOR NO KEY UPDATE", [jobId]);
+    await client.query(...held);
     for (const work of works) {
       started.push(work());
       await waiting(holder!.pid, started.length);
     }
+    for (const statement of meanwhile) await client.query(...statement);
   });
   return Promise.all(started);
 }
+const jobRow = (jobId: string): Statement => ["SELECT 1 FROM operational.jobs WHERE job_id = $1 FOR NO KEY UPDATE", [jobId]];
+const behindTheJob = <T>(jobId: string, works: readonly (() => Promise<T>)[]) => behind(jobRow(jobId), works);
 async function waiting(holder: number, count: number) {
   for (let tries = 0; tries < 300; tries += 1) {
     const [row] = await owner<{ n: string }>(
@@ -328,6 +359,101 @@ describe("closing a job", () => {
     expect((await closing(w.ceo, w.jobId, { acknowledged: [{ kind: "issue", id: serious }] })).data).toEqual({ outcome: "closed" });
   });
 
+  it("shows what waits and the serious problem at once, and answers blocked first", async () => {
+    const w = await completed4closing();
+    const waitingOne = await expense(w);
+    const serious = await issue(w, "safety");
+    const shown = (await preview(w.ceo, w.jobId)).data;
+    expect(shown.pending.map((row: { submissionId: string }) => row.submissionId)).toEqual([waitingOne]);
+    expect(shown.unacknowledgedIssueIds).toEqual([serious]);
+    expect((await closing(w.ceo, w.jobId)).data.outcome).toBe("blocked");
+  });
+
+  it("lists timesheets and reports, and a rejection only without a correction that counts", async () => {
+    const w = await world();
+    const timesheet = await hours(w, 5);
+    const reported = await hours(w, 3);
+    const [timed] = await owner<{ shift_id: string }>("SELECT shift_id FROM review.submissions WHERE submission_id = $1", [
+      reported,
+    ]);
+    const shiftId = timed!.shift_id;
+    const report = randomUUID();
+    await ok(w.worker, review("/reports"), {
+      submissionId: report, shiftId, workSummary: "Cleaned", stockLines: [], equipmentLines: [], observations: [],
+      photos: [], offlineQueued: false,
+    });
+    await completeJob(w.jobId);
+    for (const [path, id] of [["timesheets", timesheet], ["timesheets", reported], ["reports", report]] as const) {
+      expect((await send(w.ceo, review(`/${path}/${id}/reject`), { reason: "Wrong" })).status).toBe(200);
+    }
+    const corrected = async (of: string) => {
+      const body = { ...expenseBody(w.jobId), rejectedSubmissionRef: of };
+      await ok(w.worker, review("/expenses"), body);
+      return body.submissionId;
+    };
+    // A correction that was rejected in turn counts, so the first is not listed; a withdrawn one does not.
+    const first = await expense(w);
+    await reject(w, first);
+    const second = await corrected(first);
+    await reject(w, second);
+    const third = await expense(w);
+    await reject(w, third);
+    const fourth = await corrected(third);
+    expect((await withdraw(w, fourth)).status).toBe(200);
+
+    const shown = await preview(w.ceo, w.jobId);
+    const listed = shown.data.unfinished as Kinded[];
+    const of = (kind: string) => listed.filter((item) => item.kind === kind).map((item) => item.id).sort();
+    expect(of("rejected_submission")).toEqual([timesheet, reported, report, second, third].sort());
+    expect(of("withdrawn_submission")).toEqual([fourth]);
+    expect(listed).toHaveLength(6);
+    expect((await closing(w.ceo, w.jobId, { acknowledged: listed })).data).toEqual({ outcome: "closed" });
+    // No pay value in an answer or in a log.
+    expect(JSON.stringify(shown.data) + logged.join("")).not.toContain(RATE);
+  });
+
+  it("lists a deliverable and the requests nobody has decided", async () => {
+    const w = await completed4closing();
+    const [deliverableId, rate, cancellation] = [randomUUID(), randomUUID(), randomUUID()];
+    await ok(w.ceo, `/jobs/${w.jobId}/deliverables`, { deliverableId, title: "Report" });
+    await ok(w.pm, "/rate-requests", { requestId: rate, kind: "normal", jobId: w.jobId, workerId: w.worker.userId, amount: "9" });
+    await ok(w.pm, "/cancellation-requests", { requestId: cancellation, jobId: w.jobId, reason: "Client pulled out" });
+    const items = [
+      { kind: "deliverable", id: deliverableId },
+      { kind: "rate_request", id: rate },
+      { kind: "cancellation_request", id: cancellation },
+    ];
+    expect((await closing(w.ceo, w.jobId)).details).toEqual({ items });
+    expect((await closing(w.ceo, w.jobId, { acknowledged: items })).data).toEqual({ outcome: "closed" });
+  });
+
+  it("passes on the refusals of a cancelled job and of a shift in progress", async () => {
+    const [cancelled, open] = [await world(), await world()];
+    await owner(
+      `UPDATE operational.jobs SET status = 'cancelled', cancelled_at = now(), cancelled_by = created_by,
+         cancellation_reason = 'No', updated_at = now() WHERE job_id = $1`,
+      [cancelled.jobId],
+    );
+    expect((await closing(cancelled.ceo, cancelled.jobId)).code).toBe("JOB_NOT_OPEN");
+    await ok(open.worker, "/workers/me/shifts", {
+      shiftId: randomUUID(), jobId: open.jobId, startedAt: ago(1), offlineQueued: false,
+    });
+    await completeJob(open.jobId);
+    expect((await closing(open.ceo, open.jobId)).code).toBe("SHIFT_IN_PROGRESS");
+  });
+
+  it("refuses a CEO demoted while the closing waits on their account", async () => {
+    const w = await completed4closing();
+    const before = await state(w);
+    const [refused] = await behind(
+      ["SELECT 1 FROM identity.users WHERE user_id = $1 FOR NO KEY UPDATE", [w.ceo.userId]],
+      [() => closing(w.ceo, w.jobId)],
+      [["UPDATE identity.user_roles SET role = 'pm' WHERE user_id = $1", [w.ceo.userId]]],
+    );
+    expect(refused!.status).toBe(403);
+    expect(await state(w)).toEqual(before);
+  });
+
   it("checks what is sent before it locks anything", async () => {
     const w = await completed4closing();
     const id = randomUUID();
@@ -341,10 +467,13 @@ describe("closing a job", () => {
       { notes: 7 },
       { why: "x" },
     ];
-    // With the job's row held: a request that reached the lock would not come back.
+    // With the job's row held: a request that reached the lock would wait 5 s and fail otherwise.
     await pools.owner.inTransaction(async (client) => {
-      await client.query("SELECT 1 FROM operational.jobs WHERE job_id = $1 FOR NO KEY UPDATE", [w.jobId]);
+      await client.query(...jobRow(w.jobId));
       for (const body of bad) expect((await closing(w.ceo, w.jobId, body)).status).toBe(400);
+      // A list too long is refused on its length, with no item read.
+      const tooLong = await closing(w.ceo, w.jobId, { acknowledged: Array.from({ length: 5001 }, () => 1) });
+      expect([tooLong.status, Object.keys(tooLong.details)]).toEqual([400, ["acknowledged"]]);
     });
     expect(await jobStatus(w.jobId)).toBe("pending_closure");
   });
@@ -355,7 +484,9 @@ describe("closing a job", () => {
       expect((await closing(who, w.jobId)).status).toBe(403);
       expect((await preview(who, w.jobId)).status).toBe(403);
     }
-    for (const id of [randomUUID(), b.jobId, "nothing"]) {
+    expect((await closing(w.ceo, "nothing")).status).toBe(400);
+    expect((await preview(w.ceo, "nothing")).status).toBe(400);
+    for (const id of [randomUUID(), b.jobId]) {
       expect((await closing(w.ceo, id)).code).toBe("NOT_FOUND");
       expect((await preview(w.ceo, id)).code).toBe("NOT_FOUND");
     }
@@ -408,5 +539,122 @@ describe("closing against what happens at the same instant", () => {
       expect([closed.code, closed.details]).toEqual(["UNFINISHED_ITEMS", { items: [{ kind: "withdrawn_submission", id }] }]);
     } else expect(closed.data.outcome).toBe("blocked");
     expect(await jobStatus(w.jobId)).toBe("pending_closure");
+  });
+});
+
+describe("what closing writes", () => {
+  type Entry = Parameters<UnitOfWork["audit"]["append"]>[0];
+  type Recorded = Parameters<UnitOfWork["events"]["record"]>[0];
+  /** What the units that committed wrote: of the Review Centre's own and of Operational's port. */
+  const history: Entry[] = [];
+  const outbox: Recorded[] = [];
+
+  function useCase() {
+    const runner = createUnitOfWorkRunner({
+      pool: pools.app,
+      auditCatalogue: buildTypeCatalogue("audit entry type", [
+        { module: "review_centre", types: [...Object.values(AUDIT_CATALOGUE), ...operationalModule.auditEntryTypes!] },
+      ]),
+      eventCatalogue: buildTypeCatalogue("event type", [
+        { module: "review_centre", types: [...Object.values(EVENT_CATALOGUE), ...operationalModule.producesEvents!] },
+      ]),
+    }).forModule("review_centre");
+    const port = operationalModule
+      .providesPorts!.find((binding) => binding.token.name === jobClosurePort.name)!
+      .create(undefined as never) as JobClosure;
+    const shared = {
+      run: (context: Parameters<typeof runner>[0], work: (uow: UnitOfWork) => Promise<unknown>) => {
+        const [entries, events]: [Entry[], Recorded[]] = [[], []];
+        return runner(context, (uow) => {
+          const append = uow.audit.append.bind(uow.audit);
+          const record = uow.events.record.bind(uow.events);
+          Object.assign(uow.audit, { append: (entry: Entry) => (entries.push(entry), append(entry)) });
+          Object.assign(uow.events, { record: (event: Recorded) => (events.push(event), record(event)) });
+          return work(uow);
+        }).then((result) => {
+          history.push(...entries);
+          outbox.push(...events);
+          return result;
+        });
+      },
+      authority: { lockAndConfirm: async () => {} },
+      users: { getDisplayNames, getUserContexts, listActiveUsers },
+      jobs: { getJobContext, getJobContexts },
+      reviews: reviewRepository,
+      issues: issueRepository,
+      submissions: submissionRepository,
+      closing: closureRepository,
+      closure: port,
+    } as unknown as Parameters<typeof createReviewReads>[0];
+    const reads = createReviewReads(shared);
+    const closure = createClosure({ ...shared, reads } as unknown as Parameters<typeof createClosure>[0]);
+    return (w: World, input: Partial<ClosingInput> = {}, who: Person = w.ceo) =>
+      closure.confirm(
+        createExecutionContext({
+          companyId: toCompanyId(w.companyId),
+          actor: { kind: "user", userId: who.userId, role: who.role },
+        }),
+        w.jobId,
+        { notes: undefined, acknowledged: [], ...input },
+      );
+  }
+  const of = (w: World) => history.filter((entry) => entry.jobId === w.jobId);
+  const everything = async (w: World) => [
+    await state(w),
+    of(w),
+    outbox.filter((event) => event.jobId === w.jobId),
+  ];
+
+  it("commits the blocked attempt with what waits of each kind", async () => {
+    const w = await world();
+    await hours(w, 5);
+    await completeJob(w.jobId);
+    await expense(w);
+    await expense(w);
+    await issue(w, "critical");
+    const before = of(w).length;
+    expect((await useCase()(w)).outcome).toBe("blocked");
+    expect(of(w).slice(before).map((entry) => [entry.entryType, entry.newValue])).toEqual([
+      ["job_closure_blocked", { timesheet: 1, report: 0, expense: 2 }],
+    ]);
+  });
+
+  it("writes nothing for a refusal, and the notes, the items and one event for a closing", async () => {
+    const w = await completed4closing();
+    const confirm = useCase();
+    const serious = await issue(w, "critical");
+    const untouched = await everything(w);
+    await expect(confirm(w)).rejects.toMatchObject({ code: "ISSUE_UNACKNOWLEDGED" });
+    expect(await everything(w)).toEqual(untouched);
+    await owner("UPDATE review.issue_logs SET status = 'acknowledged', acknowledged_at = now(), acknowledged_by = $2 WHERE issue_id = $1", [
+      serious,
+      w.ceo.userId,
+    ]);
+    const open = await everything(w);
+    await expect(confirm(w)).rejects.toMatchObject({ code: "UNFINISHED_ITEMS" });
+    expect(await everything(w)).toEqual(open);
+
+    const items = [{ kind: "issue" as const, id: serious }];
+    expect(await confirm(w, { notes: "  All seen.\nDone.  ", acknowledged: items })).toEqual({ outcome: "closed" });
+    expect(of(w).map((entry) => [entry.entryType, entry.newValue])).toEqual([
+      ["job_closed", { status: "closed", acknowledged: items, acknowledgedTotal: 1 }],
+    ]);
+    expect(outbox.filter((event) => event.jobId === w.jobId).map((event) => event.eventType)).toEqual(["JobClosed"]);
+    const [job] = await owner("SELECT closure_notes FROM operational.jobs WHERE job_id = $1", [w.jobId]);
+    expect(job).toEqual({ closure_notes: "All seen.\nDone." });
+  });
+
+  it("writes job_closed once when two CEOs close at the same instant", async () => {
+    const w = await completed4closing();
+    const second = await user(w.companyId, "ceo");
+    const confirm = useCase();
+    const code = (work: Promise<{ outcome: string }>) =>
+      work.then((done) => done.outcome, (error: { code?: string }) => error.code ?? "?");
+    expect(await behindTheJob(w.jobId, [() => code(confirm(w)), () => code(confirm(w, {}, second))])).toEqual([
+      "closed",
+      "JOB_NOT_OPEN",
+    ]);
+    expect(of(w).map((entry) => entry.entryType)).toEqual(["job_closed"]);
+    expect(outbox.filter((event) => event.jobId === w.jobId)).toHaveLength(1);
   });
 });

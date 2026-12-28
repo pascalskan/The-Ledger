@@ -62,7 +62,7 @@ const cursorKey = z.strictObject({ at: microsecondText, id: z.string().uuid() })
 const rejectBody = z.strictObject({ reason: z.unknown() });
 
 /** Every id of a path is a UUID, else `400` (Phase 3 §6). */
-function pathId(req: Request, name: string): string {
+export function pathId(req: Request, name: string): string {
   const parsed = uuid.safeParse(req.params[name]);
   if (!parsed.success) throw new ValidationError(undefined, { [name]: ["This is not valid."] });
   return parsed.data;
