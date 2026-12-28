@@ -1,15 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { AppError, type UnitOfWork } from "../../../platform";
+import type { UnitOfWork } from "../../../platform";
 import type { ShiftEnded, ShiftEndedInput } from "../../operational";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "../domain/catalogue";
 import { requiresCeo } from "../domain/requires-ceo";
 import type { NewTimesheet, TimesheetRepository } from "../domain/repositories";
 import { originalWorkedTime, storedFlags } from "../domain/shift-timesheet";
+import type { createLateAcceptance } from "./late-hours";
 
-// UC4-01: the timesheet of a shift, made in the shift end's own unit and under its locks. It takes no
-// lock and, with no late acceptance, refuses nothing for a business reason (§4.8).
+// UC4-01: the timesheet of a shift, made in the shift end's own unit and under its locks. With no late
+// acceptance it takes no lock and refuses nothing for a business reason (§4.8); with one it also
+// approves (§4.7).
 
 export interface ShiftTimesheetDependencies {
+  readonly admitLate: ReturnType<typeof createLateAcceptance>;
   readonly timesheets: Pick<TimesheetRepository<UnitOfWork>, "insertTimesheet">;
   readonly jobs: {
     getJobContext(
@@ -22,19 +25,18 @@ export interface ShiftTimesheetDependencies {
 export function createShiftEnded(deps: ShiftTimesheetDependencies): ShiftEnded {
   return {
     async onShiftEnded(uow: UnitOfWork, shift: ShiftEndedInput): Promise<string> {
-      // Accepting late hours approves them, which is not built: nothing is read or written.
-      if (shift.lateAcceptance !== null) {
-        throw new AppError("APPROVAL_UNAVAILABLE", 503, "Late hours cannot be accepted until approvals are available.");
-      }
+      const late = shift.lateAcceptance;
+      const approve = late === null ? null : await deps.admitLate(uow, shift, late);
       const job = await deps.jobs.getJobContext(uow, shift.jobId);
       if (job === null) throw new Error("A shift belongs to a job");
-      // Such a job's hours are held and end only by a late acceptance: otherwise a fault (§4.7).
-      if (job.status === "closed" || job.status === "cancelled") {
-        throw new Error("Hours of a closed or cancelled job end only by a late acceptance");
+      // Such a job's hours are held and end only by a late acceptance, and no other job's do (§4.7).
+      if ((job.status === "closed" || job.status === "cancelled") !== (late !== null)) {
+        throw new Error("Late hours are those of a closed or cancelled job, and no others are");
       }
 
       const timesheet: NewTimesheet = {
         submissionId: randomUUID(),
+        heldShiftId: late?.heldShiftId ?? null,
         jobId: shift.jobId,
         workerId: shift.workerId,
         shiftId: shift.shiftId,
@@ -66,6 +68,7 @@ export function createShiftEnded(deps: ShiftTimesheetDependencies): ShiftEnded {
         throw new Error("A shift end's timesheet was refused by a uniqueness rule");
       }
       await record(uow, timesheet);
+      if (approve !== null) await approve(timesheet.submissionId);
       return timesheet.submissionId;
     },
   };

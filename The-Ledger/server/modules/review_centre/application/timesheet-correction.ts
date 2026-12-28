@@ -76,6 +76,7 @@ export async function submitTimesheet(
     if (facts === null || price === null) throw new Error("A timesheet has its facts and its price");
     const timesheet: NewTimesheet = {
       ...facts,
+      heldShiftId: null,
       submissionId,
       jobId,
       workerId: actor.userId,

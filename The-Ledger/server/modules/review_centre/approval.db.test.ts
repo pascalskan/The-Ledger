@@ -29,6 +29,7 @@ import {
   approvalEffectsPort,
   ApprovalRefused,
   createReviewCentreModule,
+  findPriceVisible,
   readApprovalForEffects,
   type ApprovalEffects,
   type UsageCatalogue,
@@ -571,6 +572,88 @@ describe("approving a cost and a report", () => {
     }
     plans.clear();
     expect((await send()).status).toBe(200);
+  });
+});
+
+describe("late hours", () => {
+  /** A shift of the worker ended after the job was closed, which Operational holds. Its id. */
+  async function held(w: World, hoursAgo: number) {
+    await close(w.jobId);
+    const sent = completed(w, { startedAt: ago(hoursAgo), endedAt: ago(hoursAgo - 1) });
+    expect((await call(w.worker, "post", "/workers/me/shifts", sent)).status).toBeLessThan(300);
+    return sent.shiftId;
+  }
+  const accept = (w: World, shiftId: string, body: object = {}) => call(w.ceo, "post", `/held-hours/${shiftId}/accept`, body);
+  const heldStatus = async (shiftId: string) =>
+    (await owner<{ status: string }>("SELECT status FROM operational.held_shifts WHERE shift_id = $1", [shiftId]))[0]!
+      .status;
+  const made = async (shiftId: string) =>
+    (await owner<{ submission_id: string; status: string; opened_at: Date | null }>(
+      "SELECT submission_id, status, opened_at FROM review.submissions WHERE shift_id = $1",
+      [shiftId],
+    ))[0];
+  const price = (who: Person, jobId: string) =>
+    createUnitOfWorkRunner({ pool: pools.app }).run(
+      "review_centre",
+      createExecutionContext({
+        companyId: toCompanyId(who.companyId),
+        actor: { kind: "user", userId: who.userId, role: who.role },
+      }),
+      (uow) => findPriceVisible(uow, jobId),
+    );
+
+  it("are approved as they are accepted, once every refused or approved overlap is named", async () => {
+    const w = await world();
+    const [second, third] = [await w.job(), await w.job()];
+    const rejected = await hours(w, 6, { jobId: second });
+    expect((await post(w.ceo, `/timesheets/${rejected}/reject`, { reason: REASON })).status).toBe(200);
+    const approvedOne = await hours(w, 6, { jobId: third });
+    expect((await approveFresh(w.ceo, "timesheet", approvedOne)).status).toBe(200);
+    const shiftId = await held(w, 6);
+
+    const without = await accept(w, shiftId);
+    expect([without.status, without.body.error.code, await heldStatus(shiftId)]).toEqual([
+      409, "OVERLAP_NOT_CONFIRMED", "held",
+    ]);
+    const named = without.body.error.details.records.map((r: { submissionId: string }) => r.submissionId);
+    expect(named.sort()).toEqual([rejected, approvedOne].sort());
+
+    const sent = await statementsDuring(pools.owner, async () =>
+      expect((await accept(w, shiftId, { confirmedOverlaps: named })).status).toBeLessThan(300),
+    );
+    const row = (await made(shiftId))!;
+    expect([row.status, row.opened_at, await heldStatus(shiftId)]).toEqual(["approved", null, "accepted"]);
+    expect(callsFor(row.submission_id)[0]!.input).toMatchObject({
+      approvedBy: w.ceo.userId, workerId: w.worker.userId, billableSeconds: 3600, rate: RATE,
+    });
+    const values = JSON.stringify(sent.flatMap((statement) => statement.values));
+    for (const mark of ["heldShiftId", "acceptedAt", "acceptedOwnEntry", "late_hours", "TimesheetApproved"]) {
+      expect([mark, values.includes(mark)]).toEqual([mark, true]);
+    }
+    // The manager is shown no price of late hours.
+    expect(await price(w.ceo, w.jobId)).toEqual([row.submission_id]);
+    expect(await price(w.pm, w.jobId)).toEqual([]);
+  });
+
+  it("stay held without a provider of the port, or when the port fails", async () => {
+    const w = await world();
+    const shiftId = await held(w, 6);
+    const real = app;
+    app = bare;
+    const without = await accept(w, shiftId);
+    app = real;
+    expect([without.status, without.body.error.code]).toEqual([503, "APPROVAL_UNAVAILABLE"]);
+    const failing = async () => {
+      // The submission's id is made inside the accept, so the plan is every call's.
+      const real = effects.timesheetApproved;
+      effects.timesheetApproved = async () => {
+        throw new Error("down");
+      };
+      const res = await accept(w, shiftId);
+      effects.timesheetApproved = real;
+      return res.status;
+    };
+    expect([await failing(), await heldStatus(shiftId), await made(shiftId)]).toEqual([500, "held", undefined]);
   });
 });
 

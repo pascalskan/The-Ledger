@@ -28,7 +28,7 @@ export interface Gathered {
 }
 
 export async function gatherTimesheet(
-  deps: Pick<ReviewDependencies, "reviewFacts" | "jobs">,
+  deps: Pick<ReviewDependencies, "reviewFacts"> & { readonly jobs: Pick<Jobs, "getJobContexts"> },
   uow: UnitOfWork,
   header: SubmissionHeader,
 ) {
