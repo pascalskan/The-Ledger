@@ -1,4 +1,4 @@
-import { RefusedError } from "./errors";
+import { NotDecidedError, RefusedError } from "./errors";
 import { isAlreadyDone, type SubmissionState } from "./submission";
 
 // Who may open, approve and reject a submission (§4.3). The only place these rules are written.
@@ -17,7 +17,7 @@ export interface SubmissionToDecide extends SubmissionState {
   readonly requiresCeo: boolean;
   /** Whether the actor manages the submission's job now (`isJobManager`, under the job lock). */
   readonly actorManagesJob: boolean;
-  /** Facts of the shift of a timesheet; null for other types. No rule reads them yet. */
+  /** Facts of the shift of a timesheet; null for other types. */
   readonly recordedBy: string | null;
   readonly pmClosedBy: string | null;
 }
@@ -40,7 +40,10 @@ function assertInScope(actor: Decider, row: SubmissionToDecide): void {
 function assertMayDecide(actor: Decider, row: SubmissionToDecide): void {
   if (actor.userId === row.submitterId) throw new RefusedError("OWN_SUBMISSION");
   if (row.requiresCeo && actor.role === "pm") throw new RefusedError("CEO_REQUIRED");
-  // Rule 5 (a PM and hours they entered or closed) is not built: awaiting the owner, OQ4-01.
+  // Rule 5, whether a PM may decide hours they entered or closed, awaits the owner: OQ4-01.
+  if (actor.role === "pm" && (row.recordedBy === actor.userId || row.pmClosedBy === actor.userId)) {
+    throw new NotDecidedError("OQ4-01");
+  }
 }
 
 /**

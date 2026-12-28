@@ -6,7 +6,7 @@ import {
   type Decider,
   type SubmissionToDecide,
 } from "./domain/approval-policy";
-import { RefusedError } from "./domain/errors";
+import { NotDecidedError, RefusedError } from "./domain/errors";
 
 const PM: Decider = { kind: "user", causationId: null, userId: "pm-1", role: "pm" };
 const CEO: Decider = { kind: "user", causationId: null, userId: "ceo-1", role: "ceo" };
@@ -70,6 +70,29 @@ describe("who may open, approve and reject", () => {
 
   it("rule 4: a CEO-only row is not a PM's", () => {
     expect(every(PM, { requiresCeo: true })).toEqual(refuse("CEO_REQUIRED"));
+  });
+});
+
+describe("rule 5, undecided (OQ4-01)", () => {
+  const MADE = [{ recordedBy: PM.userId }, { pmClosedBy: PM.userId }] as const;
+
+  it.each(MADE)("answers neither way for a PM who made the hours: %o", (made) => {
+    for (const action of ACTIONS) {
+      expect(() => assertApproverAuthority(action, PM, row(made))).toThrow(NotDecidedError);
+    }
+    expect(() => canDecide(PM, row(made))).toThrow(NotDecidedError);
+  });
+
+  it("does not concern a CEO, nor a PM who made none of the facts", () => {
+    expect(every(CEO, { recordedBy: CEO.userId, pmClosedBy: CEO.userId })).toEqual(allow);
+    expect(every(PM, { recordedBy: "worker-1", pmClosedBy: "pm-2" })).toEqual(allow);
+  });
+
+  it.each(MADE)("yields to scope and to rules 3 and 4: %o", (made) => {
+    expect(every(PM, { ...made, actorManagesJob: false })).toEqual(refuse("NOT_FOUND"));
+    expect(every(PM, { ...made, submitterId: PM.userId })).toEqual(refuse("OWN_SUBMISSION"));
+    expect(every(PM, { ...made, requiresCeo: true })).toEqual(refuse("CEO_REQUIRED"));
+    expect(outcome("approve", PM, { ...made, status: "approved" })).toBe("already");
   });
 });
 
