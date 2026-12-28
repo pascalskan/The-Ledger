@@ -1,0 +1,158 @@
+/**
+ * G4-13 and G4-119: a shift end that cannot make its timesheet. Spec: docs/backend/phases/PHASE-4-review-centre.md 4.8
+ * and 9.3. Jobs M1b and M1c.
+ *
+ * The failures are constraints the owner adds, scoped to this file's company, so that PostgreSQL's own DETAIL holds the
+ * whole refused row, rate included: a revoked privilege would give an error with nothing to leak.
+ */
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHarness, type Harness } from '../../support/harness.ts';
+import type { Gate } from '../../support/phase2/http.ts';
+import { at, reviewGate, seedScene, signIn, type Scene } from '../../support/phase4/app.ts';
+import { reviewState, submissionsOf } from '../../support/phase4/seeds.ts';
+import { operationalState } from '../../support/phase3/part-1.ts';
+import { close, hand, mark, stored, worker } from '../../support/phase3/shifts.ts';
+
+const RATE = '7391.17';
+/** 5400 seconds at that rate: 11086.755, rounded up. */
+const GROSS = '11086.76';
+const MARKERS = [RATE, GROSS];
+
+let h: Harness;
+let g: Gate;
+let s: Scene;
+let t: { pm1: string; worker1: string };
+
+beforeAll(async () => {
+  h = await createHarness();
+  await h.fixtures();
+  g = await reviewGate(h);
+  s = await seedScene(h, { rate1: RATE });
+  const [pm1, worker1] = await signIn(g, [s.pm1, s.worker1]);
+  t = { pm1: pm1!, worker1: worker1! };
+});
+afterAll(async () => {
+  await h?.close();
+});
+
+async function broken<T>(table: string, predicate: string, work: () => Promise<T>): Promise<T> {
+  await h.ownerQuery(`ALTER TABLE ${table} ADD CONSTRAINT gate_forced_failure CHECK (${predicate}) NOT VALID`);
+  try {
+    return await work();
+  } finally {
+    await h.ownerQuery(`ALTER TABLE ${table} DROP CONSTRAINT gate_forced_failure`);
+  }
+}
+const mine = () => `company_id <> '${s.companyId}'::uuid`;
+
+let slot = 0;
+const stretch = () => {
+  const from = (slot += 1) * 10_000;
+  return { startedAt: at(s, from), endedAt: at(s, from + 5400) };
+};
+
+interface Path {
+  readonly shiftId: string;
+  /** The request that ends the shift, sent again as it is by a retry. */
+  send(): PromiseLike<{ status: number; body: any; text: string }>;
+  /** True when a shift is in progress before the end. */
+  readonly open: boolean;
+}
+
+const PATHS: Record<string, () => Promise<Path>> = {
+  'shift end': async () => {
+    const { startedAt, endedAt } = stretch();
+    const shiftId = randomUUID();
+    expect((await worker.start(g, t.worker1, { shiftId, jobId: s.j1, startedAt, offlineQueued: false })).status).toBeLessThan(300);
+    const body = { endedAt, breakMinutes: 0, offlineQueued: false };
+    return { shiftId, open: true, send: () => worker.end(g, t.worker1, shiftId, body) };
+  },
+  'completed record': async () => {
+    const body = { shiftId: randomUUID(), jobId: s.j1, ...stretch(), breakMinutes: 0, offlineQueued: false };
+    return { shiftId: body.shiftId, open: false, send: () => worker.start(g, t.worker1, body) };
+  },
+  'hand entry': async () => {
+    const body = { shiftId: randomUUID(), workerId: s.worker1.userId, ...stretch(), breakMinutes: 0, reason: 'Gate hand reason' };
+    return { shiftId: body.shiftId, open: false, send: () => hand(g, t.pm1, s.j1, body) };
+  },
+  'PM close': async () => {
+    const { startedAt, endedAt } = stretch();
+    const shiftId = randomUUID();
+    expect((await worker.start(g, t.worker1, { shiftId, jobId: s.j1, startedAt, offlineQueued: false })).status).toBeLessThan(300);
+    const body = { endedAt, breakMinutes: 0, reason: 'Gate close reason' };
+    return { shiftId, open: true, send: () => close(g, t.pm1, s.j1, shiftId, body) };
+  },
+};
+
+const state = async () => ({ operational: await operationalState(h, s.companyId), review: await reviewState(h, s.companyId) });
+
+/** Nothing stored by the failed end; the same request afterwards is stored once. */
+async function failsThenStores(path: Path, table: string, predicate: string): Promise<void> {
+  const before = await state();
+  await broken(table, predicate, async () => {
+    const res = await path.send();
+    expect([table, res.status]).toEqual([table, 500]);
+  });
+  expect(await state()).toEqual(before);
+  const shift = await stored(h, 'shifts', s.companyId, path.shiftId);
+  if (path.open) expect([shift?.status, shift?.ended_at]).toEqual(['in_progress', null]);
+  else expect(shift).toBeUndefined();
+
+  const trail = await mark(h, s.companyId);
+  const retry = await path.send();
+  expect([retry.status < 300, retry.body?.error]).toEqual([true, undefined]);
+  expect((await path.send()).status).toBeLessThan(300);
+  expect((await stored(h, 'shifts', s.companyId, path.shiftId))?.status).toBe('ended');
+  const made = await submissionsOf(h, s.companyId, path.shiftId);
+  expect([made.length, made[0]?.timesheet !== null, made[0]?.pricing !== null]).toEqual([1, true, true]);
+  const audit = (await trail.audit()).map((e) => e.entry_type);
+  for (const type of ['shift_ended_timesheet_created', 'timesheet_pending_review', 'submission_pending_review']) {
+    expect([type, audit.filter((a) => a === type).length]).toEqual([type, 1]);
+  }
+  expect((await trail.events()).filter((e) => e.event_type === 'TimesheetSubmitted').length).toBe(1);
+}
+
+describe('G4-13 a failed insert does not end the shift', () => {
+  const CASES: Array<[string, string]> = ['submissions', 'timesheet_submissions', 'timesheet_pricing'].flatMap((table) =>
+    ['shift end', 'PM close'].map((path): [string, string] => [table, path]),
+  );
+
+  it.each(CASES)('G4-13: review.%s refusing the row during a %s leaves the shift in progress, and the retry stores it once', async (table, path) => {
+    await failsThenStores(await PATHS[path]!(), `review.${table}`, mine());
+  });
+});
+
+describe('G4-119 no rate or value leaves a failed shift end', () => {
+  const FAILURES: Array<[string, string, () => string]> = [
+    ['the pricing insert', 'review.timesheet_pricing', mine],
+    ['the audit write', 'audit.audit_entries', () => `${mine()} OR entry_type <> 'timesheet_pending_review'`],
+    ['the event write', 'intelligence.event_outbox', () => `${mine()} OR event_type <> 'TimesheetSubmitted'`],
+  ];
+  const CASES = Object.keys(PATHS).flatMap((path) => FAILURES.map(([failure, table, predicate]) => [path, failure, table, predicate] as const));
+  const holding = (texts: readonly string[]) => texts.filter((text) => MARKERS.some((m) => text.includes(m)));
+
+  it.each(CASES)('G4-119: %s with %s failing stores nothing, and no answer, log or audit row holds the rate or the value', async (path, _failure, table, predicate) => {
+    const made = await PATHS[path]!();
+    const before = await state();
+    const from = h.logs.everything().length;
+    const res = await broken(table, predicate(), async () => made.send());
+    expect(res.status).toBe(500);
+    expect(await state()).toEqual(before);
+    // Counts, never the text: a failure must not print what it found.
+    expect([holding([res.text]).length, holding(h.logs.everything().slice(from)).length]).toEqual([0, 0]);
+
+    // The control: the same request, unbroken, puts the rate in the audit trail, so the sweep finds what is there.
+    const trail = await mark(h, s.companyId);
+    expect((await made.send()).status).toBeLessThan(300);
+    expect(holding((await trail.audit()).map((e) => JSON.stringify(e.new_value))).length).toBeGreaterThan(0);
+    const [priced] = await submissionsOf(h, s.companyId, made.shiftId);
+    expect([priced!.rate, priced!.gross]).toEqual([RATE, GROSS]);
+  });
+
+  it('G4-119: the control for the logs: a line that holds a marker is found', () => {
+    const from = h.logs.everything().length;
+    h.logger.info({ gate: GROSS }, 'gate control line');
+    expect(holding(h.logs.everything().slice(from)).length).toBe(1);
+  });
+});
