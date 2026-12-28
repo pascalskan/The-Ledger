@@ -194,6 +194,21 @@ export const SCHEMA: Readonly<Record<string, Table>> = {
     triggers: triggers('previous_addresses', 'previous_addresses_no_update'),
     immutable: ['company_id', 'address_id', 'client_id', 'site_id', 'billing_address', ...ADDRESS, 'replaced_by', 'replaced_at'],
   },
+  limit_lifts: {
+    columns: { company_id: uuid, lift_id: uuid, user_id: uuid, lifted_by: uuid, lifted_at: c(TZ, false, { fallback: 'clock_timestamp()' }) },
+    insert: ['company_id', 'lift_id', 'user_id', 'lifted_by'],
+    update: [],
+    keys: {
+      limit_lifts_pkey: pk('company_id', 'lift_id'),
+      limit_lifts_company_id_fkey: companyFk,
+      limit_lifts_user_id_fkey: userFk('user_id'),
+      limit_lifts_lifted_by_fkey: userFk('lifted_by'),
+    },
+    checks: [],
+    indexes: ['company_id, user_id, lifted_at'],
+    triggers: triggers('limit_lifts', 'limit_lifts_no_update'),
+    immutable: ['company_id', 'lift_id', 'user_id', 'lifted_by', 'lifted_at'],
+  },
   jobs: {
     columns: {
       company_id: uuid, job_id: uuid, client_id: uuid, site_id: uuid, title: text, description: textN,

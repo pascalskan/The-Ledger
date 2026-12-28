@@ -10,7 +10,7 @@ import { holdThenCommit, LOCK_USER } from '../../support/phase2/seed.ts';
 import { unchanged } from '../../support/phase3/api.ts';
 import { addUser, data } from '../../support/phase3/api-2.ts';
 import {
-  bench33, close, completedBody, endBody, finished, hand, handBody, jobFor, refused33, seedAssignment, seedDecision, startBody, who, worker, type Who,
+  bench33, close, completedBody, endBody, finished, hand, handBody, jobFor, many, refused33, seedAssignment, seedDecision, startBody, who, worker, type Who,
 } from '../../support/phase3/shifts.ts';
 import type { Harness } from '../../support/harness.ts';
 
@@ -33,31 +33,6 @@ async function bothWaiting(h: Harness, userId: string, sends: Array<() => Return
 }
 const HOUR = 3600;
 const DAY = 86_400;
-
-/** `n` records of one kind, received `age` seconds ago, typed by `by` (default the worker). */
-async function many(h: Harness, kind: 'shifts' | 'held_shifts', at: Who, n: number, age: number, by: string = at.workerId): Promise<string[]> {
-  const ids = Array.from({ length: n }, () => randomUUID());
-  await h.ownerQuery('INSERT INTO operational.shift_keys (company_id, shift_id) SELECT $1, x FROM unnest($2::uuid[]) AS x', [at.companyId, ids]);
-  const common = [at.companyId, ids, at.assignmentId, at.jobId, at.workerId, by, age];
-  const received = `clock_timestamp() - make_interval(secs => $7)`;
-  if (kind === 'shifts') {
-    await h.ownerQuery(
-      `INSERT INTO operational.shifts (company_id, shift_id, assignment_id, job_id, worker_id, status, started_at, ended_at, offline_queued,
-         start_received_at, end_received_at, recorded_by)
-       SELECT $1, x, $3, $4, $5, 'ended', ${received} - interval '1 hour', ${received}, false, ${received}, ${received}, $6 FROM unnest($2::uuid[]) AS x`,
-      common,
-    );
-  } else {
-    await h.ownerQuery(
-      `INSERT INTO operational.held_shifts (company_id, shift_id, assignment_id, job_id, worker_id, started_at, ended_at, offline_queued,
-         received_at, recorded_by, entry_reason)
-       SELECT $1, x, $3, $4, $5, ${received} - interval '1 hour', ${received}, false, ${received}, $6, CASE WHEN $6::uuid <> $5::uuid THEN 'gate' END
-         FROM unnest($2::uuid[]) AS x`,
-      common,
-    );
-  }
-  return ids;
-}
 
 /** `429 SHIFT_LIMIT` with equal header and detail, about `about` seconds. */
 function limited(res: { status: number; body: any; headers: Record<string, string> }, about: number | 'minimum'): void {
