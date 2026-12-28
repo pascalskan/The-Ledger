@@ -1,4 +1,4 @@
-import { and, asc, eq, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { UnitOfWork } from "../../../platform";
 import type { FilePurpose, FileRepository, NewFile, StoredFile } from "../domain/repositories";
 import { files } from "./schema";
@@ -44,4 +44,6 @@ async function listWhere(uow: UnitOfWork, ofOwner: SQL): Promise<readonly Stored
 export const fileRepository: FileRepository<UnitOfWork> = {
   listForSubmission: (uow, submissionId) => listWhere(uow, eq(files.submissionId, submissionId)),
   listForIssue: (uow, issueId) => listWhere(uow, eq(files.issueId, issueId)),
+  listForIssues: async (uow, issueIds) =>
+    issueIds.length === 0 ? [] : listWhere(uow, inArray(files.issueId, [...issueIds])),
 };

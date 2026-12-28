@@ -17,3 +17,12 @@ export class RejectionReason {
     Object.freeze(this);
   }
 }
+
+/** The note a reviewer may add on resolving an issue (§3.8), shown to the worker. */
+export class ResolutionNote {
+  readonly value: string;
+  constructor(raw: unknown) {
+    this.value = cleanLines("resolutionNote", raw, 1, 2000);
+    Object.freeze(this);
+  }
+}

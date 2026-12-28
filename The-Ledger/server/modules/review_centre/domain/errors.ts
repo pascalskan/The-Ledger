@@ -16,9 +16,11 @@ export type FieldName =
   | "amount"
   | "category"
   | "currency"
+  | "issueStatus"
   | "issueType"
   | "observationType"
   | "reason"
+  | "resolutionNote"
   | "severity"
   | "submissionType"
   | "workedSeconds";
@@ -43,7 +45,8 @@ export type RefusalCode =
   | "REVIEW_STARTED"
   | "OPEN_REQUIRED"
   | "INVALID_TRANSITION"
-  | "REASON_REQUIRED";
+  | "REASON_REQUIRED"
+  | "JOB_NOT_OPEN";
 
 export class RefusedError extends Error {
   override readonly name = "RefusedError";

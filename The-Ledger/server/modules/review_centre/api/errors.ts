@@ -14,6 +14,7 @@ const REFUSALS: Readonly<Record<RefusalCode, readonly [status: number, message: 
   OPEN_REQUIRED: [409, "Open it before approving."],
   INVALID_TRANSITION: [422, "This cannot be done in its current state."],
   REASON_REQUIRED: [422, "Give a reason."],
+  JOB_NOT_OPEN: [422, "The job is not open."],
 };
 
 /**
