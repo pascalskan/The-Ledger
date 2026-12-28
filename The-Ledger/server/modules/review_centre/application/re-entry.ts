@@ -41,7 +41,7 @@ export async function assertMayBeEntered(
   if (await deps.intake.hasCorrection(uow, row.submissionId)) throw new RefusedError("CORRECTION_EXISTS");
 }
 
-/** For the detail of one row in the viewer's scope. Reads nothing for a row that cannot be entered. */
+/** For the detail of one row in the viewer's scope. Reads nothing for hours or a row not rejected. */
 export async function canReenterNow(
   deps: ReviewDependencies,
   uow: UnitOfWork,
