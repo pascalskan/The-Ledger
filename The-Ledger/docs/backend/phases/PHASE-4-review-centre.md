@@ -606,6 +606,7 @@ No list sorts by a name. Every sort ends with an id.
 | A worker's own submissions | Same | `submissions (company_id, submitter_id, submitted_at, submission_id)` |
 | Re-entries of a person's work (Q4-04) | Same | `submissions (company_id, work_of, submitted_at, submission_id) WHERE work_of IS NOT NULL` |
 | By shift (latest rejected, replay) | Same | `submissions (company_id, shift_id, submission_type, submitted_at, submission_id)` |
+| A chain, towards its corrections (detail, open, reject; withdrawn ones included, which `submissions_correction_key` leaves out) | — | `submissions (company_id, rejected_submission_ref)`, job M3a |
 | Overlap (§4.5), a look-up | `ended_at, started_at, submission_id` | `timesheet_submissions (company_id, worker_id, ended_at, started_at, submission_id)` |
 | Issues: company, job, reporter | `created_at, issue_id`, newest first | `issue_logs (company_id, created_at, issue_id)`, `(company_id, job_id, created_at, issue_id)`, `(company_id, reported_by, created_at, issue_id)` |
 | Expenses of an issue | `submission_id` | `expense_submissions (company_id, source_issue_id, submission_id)` |
@@ -818,7 +819,7 @@ They still see the hours, the status, the flags and the content. One function in
 | `assignment_ended` | expense, issue | `assignment_removed_at` is set | stored |
 | `same_day_expenses` | expense | another expense of this author on the job with the same `date_incurred`, **in any status**; each with its status and `requiresCeo` | computed |
 | `same_cost_other_sender` | expense | **another** author's `pending_review` or `approved` expense on the job with the same `date_incurred`, amount and currency (a colleague sends it, then the returned author corrects the original) | computed |
-| `uncorrected_ceo_expense` | expense | this author has another expense on this job that required the CEO, is `rejected` or `withdrawn`, and has no counting correction | computed |
+| `uncorrected_ceo_expense` | expense | this author has another expense on this job that required the CEO, is `rejected` or `withdrawn`, and has no counting correction. A withdrawn correction also counts as corrected when another counting correction of the same rejected expense requires the CEO (it was withdrawn and sent again) | computed |
 | `resubmission` | all | has a reference; the chain is shown | computed |
 | `item_discontinued` | report | a stock line's item is `discontinued` | computed, detail only |
 | `asset_retired` | report | an equipment line's asset is `retired` | computed, detail only |
@@ -1931,7 +1932,7 @@ Phase 3's A3 (only open jobs open a site, D-42) needs nothing from this module a
 | | M2b2 `review: files` | UC4-14, 15, late costs included; Q4-07 (submitter route) | |
 | | M2c `review: issue lifecycle` | UC4-10 to 13, Q4-05 | |
 | | G2 | Part 4.2 | |
-| **4.3** | M3a `review: queue, open, reject, withdraw` | `access-policy.ts`; one application function that reads the only-CEO facts for the queue, the detail, open and reject (a rejection says `onlyCeo: true`); the `reviewToken` builder; the effects port token, in `optionalPorts`; UC4-06, 07, 09, Q4-01 to 03 with the PM's late rows, Q4-07 (management route); flags `reviewer_involved`, `arrived_late`, `entered_for`; account filters, `limitNotices`, warnings; `submittersInReview`, `describeUsage`, `suggestStockLocations`, usage flags | |
+| **4.3** | M3a `review: queue, open, reject, withdraw` | `access-policy.ts`; one application function that reads the only-CEO facts for the queue, the detail, open and reject (a rejection says `onlyCeo: true`); the `reviewToken` builder; the effects port token, in `optionalPorts`; UC4-06, 07, 09, Q4-01 to 03 with the PM's late rows, Q4-07 (management route); flags `reviewer_involved`, `arrived_late`, `entered_for`; account filters, `limitNotices`, warnings; `submittersInReview`, `describeUsage`, `suggestStockLocations`, usage flags; the index of a chain (§3.12) | Its migration comes after A5's 0044 |
 | | M3b `review: corrections` | UC4-02 with the ceiling; references in UC4-03, 04; the limits on UC4-02 | |
 | | M3b2 `review: re-entry` | §4.16; `canReenter`; the only-CEO exception tested on open and reject | |
 | | M3c `review: approval and the effects port` | As before, with the only-CEO exception (M3a's function reads its facts; tested here on approval), `approverEnteredHours`, `arrivedLate`, the author as `workerId`; `ApprovalRefused`, `applied`, `lockWorkerTime`, overlaps | The port is not required in production |
