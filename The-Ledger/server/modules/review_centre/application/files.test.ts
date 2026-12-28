@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { ExecutionContext } from "../../../platform";
 import type { OwnedFile } from "../domain/repositories";
-import { confirmUpload, type FileDependencies } from "./files";
+import { confirmUpload, downloadLink, type FileDependencies } from "./files";
 
 const COMPANY = randomUUID();
 const ME = randomUUID();
@@ -71,7 +71,7 @@ function world(options: { reads?: OwnedFile[]; copies?: boolean; head?: number[]
     },
     logger: { warn: () => void done.push("warned") },
   } as unknown as FileDependencies;
-  return { done, run: () => confirmUpload(deps, context, FILE) };
+  return { done, deps, run: () => confirmUpload(deps, context, FILE) };
 }
 
 const code = (answer: Promise<unknown>) =>
@@ -79,6 +79,20 @@ const code = (answer: Promise<unknown>) =>
     () => "stored",
     (error: { code?: string; message: string }) => error.code ?? error.message,
   );
+
+describe("a download link", () => {
+  it("is a query: it confirms no account and takes no lock", async () => {
+    const w = world({ reads: [owned({ storageKey: "k" })] });
+    const refuse = async () => {
+      throw new Error("a lock was taken");
+    };
+    Object.assign(w.deps.authority, { lockAndConfirm: refuse });
+    Object.assign(w.deps.uploads, { lockFile: refuse });
+    Object.assign(w.deps.jobs, { lockJobForSubmission: refuse });
+    Object.assign(w.deps.storage, { signDownload: async () => ({ url: "/u", expiresAt: new Date(0) }) });
+    expect(await downloadLink(w.deps, context, FILE)).toEqual({ url: "/u", expiresAt: new Date(0) });
+  });
+});
 
 describe("confirming an upload", () => {
   it("names the copy under the locks, then deletes the incoming object", async () => {

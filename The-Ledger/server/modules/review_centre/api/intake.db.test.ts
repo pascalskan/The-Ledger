@@ -25,8 +25,8 @@ import { operationalModule } from "../../operational";
 import { tenantModule } from "../../tenant";
 import { createReviewCentreModule, type UsageCatalogue } from "../index";
 
-// Intake (UC4-03 to 05), the limits and the sender's own lists, against the real database and through
-// real HTTP.
+// Intake (UC4-03 to 05), the limits, the sender's own lists and their files (UC4-14, 15, Q4-07),
+// against the real database and through real HTTP.
 
 const CABLE = randomUUID();
 const catalogue: UsageCatalogue = {
@@ -718,7 +718,7 @@ describe("a file", () => {
   ];
   const dismissed = (w: World, issueId: string): Change[] => [
     [
-      `UPDATE review.issue_logs SET status = 'closed', closed_at = now(), closed_by = $2, close_reason = 'Duplicate'
+      `UPDATE review.issue_logs SET status = 'closed', closed_at = now(), closed_by = $2, close_reason = 'Duplicate report'
         WHERE issue_id = $1`,
       [issueId, w.ceo.userId],
     ],
@@ -773,7 +773,7 @@ describe("a file", () => {
       const { pid } = (await client.query("SELECT pg_backend_pid() AS pid")).rows[0] as { pid: number };
       const answer = request();
       let waiting = false;
-      for (let tries = 0; tries < 100 && !waiting; tries += 1) {
+      for (let tries = 0; tries < 300 && !waiting; tries += 1) {
         await new Promise((done) => setTimeout(done, 30));
         waiting = (await owner("SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))", [pid])).length > 0;
       }

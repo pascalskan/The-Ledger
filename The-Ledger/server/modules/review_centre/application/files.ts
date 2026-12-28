@@ -1,6 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { ExecutionContext, FileContentType, FileStorage, ModuleDeps, UnitOfWork } from "../../../platform";
+import {
+  incomingFileKey,
+  storedFileKey,
+  type ExecutionContext,
+  type FileContentType,
+  type FileStorage,
+  type ModuleDeps,
+  type UnitOfWork,
+} from "../../../platform";
 import { RefusedError } from "../domain/errors";
 import { assertUploadOpen, isDeclaredContent } from "../domain/files";
 import type { OwnedFile, StoredFile, UploadRepository } from "../domain/repositories";
@@ -31,9 +39,6 @@ const uuid = z.strictObject({ fileId: z.string().uuid() });
 /** In lower case: a key is built from it. */
 const knownFileId = (value: unknown) => fieldsOf(uuid, { fileId: value }).fileId.toLowerCase();
 
-const incomingKey = (companyId: string, fileId: string) => `${companyId.toLowerCase()}/incoming/${fileId}`;
-const finalKey = (companyId: string) => `${companyId.toLowerCase()}/files/${randomUUID()}`;
-
 /** A refusal that the next try would meet again. */
 const isFinal = (error: unknown) =>
   error instanceof RefusedError && (error.code === "UPLOAD_CLOSED" || error.code === "JOB_NOT_OPEN");
@@ -46,7 +51,9 @@ async function ownFile(deps: FileDependencies, uow: UnitOfWork, actorId: string,
 
 async function assertOpen(deps: FileDependencies, uow: UnitOfWork, found: OwnedFile, status: string | null) {
   if (status === null) throw new RefusedError("NOT_FOUND");
-  assertUploadOpen(found.owner, status, await deps.issues.readClock(uow));
+  // Only a problem's state depends on the time; for a submission it is not read.
+  const now = found.owner.kind === "issue" ? await deps.issues.readClock(uow) : new Date();
+  assertUploadOpen(found.owner, status, now);
 }
 
 /** `FileRef` of a file that has arrived, also where the row was read before this confirm named it. */
@@ -81,7 +88,7 @@ export async function requestUpload(
   });
   if (wanted === null) return { arrived: true };
   const contentType = wanted.contentType as FileContentType;
-  const signed = await deps.storage.signUpload(incomingKey(context.companyId, fileId), contentType, wanted.byteSize);
+  const signed = await deps.storage.signUpload(incomingFileKey(context.companyId, fileId), contentType, wanted.byteSize);
   return {
     arrived: false,
     url: signed.url,
@@ -101,7 +108,7 @@ export async function requestUpload(
 export async function confirmUpload(deps: FileDependencies, context: ExecutionContext, id: unknown) {
   const actor = actorWith(context, ANYONE);
   const fileId = knownFileId(id);
-  const incoming = incomingKey(context.companyId, fileId);
+  const incoming = incomingFileKey(context.companyId, fileId);
   const dropIncoming = () => discard(deps, context, fileId, incoming);
   const read = () =>
     command(deps, context, ANYONE, async (uow) => {
@@ -110,23 +117,24 @@ export async function confirmUpload(deps: FileDependencies, context: ExecutionCo
         const job = await deps.jobs.getJobContext(uow, found.jobId);
         await assertOpen(deps, uow, found, job?.status ?? null);
       }
-      return found.file;
+      return found;
     });
 
   try {
-    const declared = await read();
+    const { file: declared, jobId } = await read();
     // A lost answer can leave the incoming object behind: the repeat drops it.
     if (declared.storageKey !== null) return dropIncoming().then(() => arrivedRef(declared));
 
-    const copy = finalKey(context.companyId);
+    const copy = storedFileKey(context.companyId, randomUUID());
     if (!(await deps.storage.copy(incoming, copy))) {
       // Another confirm may have taken it since the read.
-      const again = await read();
+      const { file: again } = await read();
       if (again.storageKey !== null) return arrivedRef(again);
       throw new RefusedError("UPLOAD_MISSING");
     }
 
-    // Whether the copy stays: set by the unit that names it, taken back where its work fails.
+    // Whether the copy stays. Set as the last statement of the unit that names it: a unit whose work
+    // fails leaves it unset, and one whose commit fails keeps the copy, which the row may name.
     let kept = false;
     try {
       const stored = await deps.storage.inspect(copy);
@@ -137,7 +145,6 @@ export async function confirmUpload(deps: FileDependencies, context: ExecutionCo
         throw new RefusedError("UPLOAD_MISMATCH");
       }
       const file = await command(deps, context, ANYONE, async (uow) => {
-        const { jobId } = await ownFile(deps, uow, actor.userId, fileId);
         const status = await deps.jobs.lockJobForSubmission(uow, jobId);
         await deps.uploads.lockFile(uow, declared);
         const found = await ownFile(deps, uow, actor.userId, fileId);
