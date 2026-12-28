@@ -58,6 +58,24 @@ describe("a database that cannot be reached", () => {
   });
 });
 
+describe("the log line of a full pool", () => {
+  it("names PoolBusyError whatever the class is called in the build", async () => {
+    const lines: string[] = [];
+    const captured = createLogger({
+      service: "api",
+      level: "debug",
+      destination: { write: (chunk: string) => void lines.push(chunk) },
+    });
+    // What a minifier does: the same class under another name.
+    class Mangled extends PoolBusyError {}
+    const app = express();
+    app.get("/x", (_req, _res, next) => next(new Mangled()));
+    app.use(createErrorHandler(captured));
+    await supertest(app).get("/x");
+    expect(lines.join("")).toContain('"name":"PoolBusyError"');
+  });
+});
+
 describe("a failed status lookup or authority check", () => {
   const answer = async (error: Error) => {
     const app = express();

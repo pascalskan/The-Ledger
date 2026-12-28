@@ -168,11 +168,17 @@ export class ServiceBusyError extends AppError {
 }
 
 /**
- * SERVICE_BUSY because every connection of a pool stayed in use until the wait for one ran out. No
- * statement ran, so the request may be sent again. A class of its own for the log line, which names
- * it: the operator has to see that the pool is too small.
+ * SERVICE_BUSY because every connection of a pool stayed in use until the wait for one ran out. The
+ * unit that waited ran no statement; an earlier unit of the same request may have committed. A class
+ * of its own for the log line, which names it: the operator has to see that the pool is too small.
  */
-export class PoolBusyError extends ServiceBusyError {}
+export class PoolBusyError extends ServiceBusyError {
+  constructor(options?: { cause?: unknown }) {
+    super(options);
+    // As text: the production build minifies, and the class's own name does not survive it.
+    this.name = "PoolBusyError";
+  }
+}
 
 /** The client has gone while it waited: the error handler neither logs nor answers it. */
 export class ClientGoneError extends Error {

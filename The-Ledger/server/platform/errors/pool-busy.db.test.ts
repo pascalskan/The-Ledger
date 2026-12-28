@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import os from "node:os";
 import { sql } from "drizzle-orm";
 import express, { Router } from "express";
+import pg from "pg";
 import supertest from "supertest";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { importAuthKeys } from "../auth/keys";
 import { signPlatformToken } from "../auth/jwt";
 import { loadApiConfig } from "../config";
@@ -18,6 +19,7 @@ import type { ModuleRegistration } from "../registry/types";
 import { readTestDatabaseInputs, testDatabase } from "../testing/index";
 import { testKeyEnv } from "../testing/test-env";
 import { createErrorHandler } from "./error-handler";
+import { ServiceBusyError } from "./platform-errors";
 
 // A request that waits for a connection while every one is in use, against the installed pg-pool.
 // Nothing of it has run, so it is told to come again. Each case takes the pool's 5 seconds.
@@ -93,6 +95,48 @@ describe("every connection in use", () => {
     },
     30_000,
   );
+});
+
+describe("a failure to connect that is not a full pool", () => {
+  const two = () =>
+    createRuntimePool({ settings: testDatabase().app, logger: capture().logger, expectedRole: "ledger_app", max: 2 });
+  const failureOf = (pool: DbPool) =>
+    pool.withClient(async () => undefined).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+  it("with a connection still free, after one was used and given back", async () => {
+    const pool = two();
+    const refused = new Error("the database refused the connection");
+    try {
+      await pool.withClient(async () => undefined);
+      await whileHeld(pool, async () => {
+        const connect = vi.spyOn(pg.Client.prototype, "connect").mockImplementationOnce(function (done: unknown) {
+          process.nextTick(done as (error: Error) => void, refused);
+        });
+        try {
+          expect(await failureOf(pool)).toBe(refused);
+        } finally {
+          connect.mockRestore();
+        }
+      });
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it("asked of a pool that is ending, though every connection is in use", async () => {
+    const pool = POOLS.runtime(capture().logger);
+    let ended: Promise<void> | undefined;
+    await whileHeld(pool, async () => {
+      ended = pool.end();
+      const failure = await failureOf(pool);
+      expect(failure).toBeInstanceOf(Error);
+      expect(failure).not.toBeInstanceOf(ServiceBusyError);
+    });
+    await ended;
+  });
 });
 
 // Every signed request asks the database twice before its route: the company's status, then the
