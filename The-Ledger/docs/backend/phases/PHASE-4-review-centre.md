@@ -1343,7 +1343,7 @@ All `ceo` or `pm`; locks job `S`, issue `NKU`; checks: scope (`404`); the stamp 
 | ID | Use case | Who and scope | Checks and effects |
 |---|---|---|---|
 | UC4-14 | Ask for an upload URL | Any of the three; own | The file's owner row is own, else `404`; already arrived: answers `arrived: true`, no URL; decided or withdrawn submission, `closed` issue or `resolved` one past 7 days, `422 UPLOAD_CLOSED`; job `closed` or `cancelled` and not a late cost, `422 JOB_NOT_OPEN`; storage unavailable, `503 FILES_UNAVAILABLE`. Writes nothing |
-| UC4-15 | Confirm an upload | Same | §4.13. Nothing in the incoming place, `422 UPLOAD_MISSING`; size or leading bytes differ, `422 UPLOAD_MISMATCH`; then locks (job `S`, owner `NKU`, file `NKU`), checks the owner and the job again, writes `storage_key`, `uploaded_at`. An arrived file answers with no write |
+| UC4-15 | Confirm an upload | Same | §4.13. Nothing in the incoming place, `422 UPLOAD_MISSING`; size or leading bytes differ, `422 UPLOAD_MISMATCH`; then locks (job `S`, owner `NKU`, file `NKU`), checks the owner and the job again, writes `storage_key`, `uploaded_at`. An arrived file answers with no write, and drops an incoming object that a lost answer left |
 | UC4-16 | Confirm financial closure | `ceo` | `lockAndConfirm`; job exists (`404`); a job already `closed` (read by `getJobContext`) answers `closed` and writes nothing, so a lost reply is safe. Of two closes at once, the loser gets `422 JOB_NOT_OPEN` and its resend answers `closed`. Two closes at once come from two CEOs (one CEO's own lock serialises them). Then §4.9 steps 2 to 6. The port's refusals pass through: `INVALID_TRANSITION` (not `pending_closure`), `SHIFT_IN_PROGRESS`, `JOB_NOT_OPEN` (cancelled); `ISSUE_UNACKNOWLEDGED`, `UNFINISHED_ITEMS` |
 
 ### 5.5 Queries
@@ -1825,7 +1825,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 |---|---|---|
 | 4.0 | 01–04 | — |
 | 4.1 | 05–17, 80, 119, 120 | 05–10, 80, 119 |
-| 4.2 | 18–34, 76, 93–95, 98, 100, 107, 122, 124, 126–128, 132, 133 | 23, 30, 33, 122, 128 (decisions, corrections and withdrawal, in 4.3), 132 (closing, in 4.4), 133 (warnings, in 4.3), 127 (corrections, in 4.3) |
+| 4.2 | 18–34, 76, 93–95, 98, 100, 107, 122, 124, 126–128, 132, 133 | 23, 30, 33, 98 (carried files, in 4.3), 122, 128 (decisions, corrections and withdrawal, in 4.3), 132 (closing, in 4.4), 133 (warnings, in 4.3), 127 (corrections, in 4.3) |
 | 4.3 | 35–62, 73–75, 77–79, 81–92, 96, 97, 99, 101–105, 108–118, 121, 123, 129–131 | 58, 59 (the advisory half lands in 4.4), 113 (its close preview, in 4.4), 129 (priorities and analytics, in 4.4), 60, 61, 90, 91 (closure and priorities land in 4.4) |
 | 4.4 | 63–72, 106, 125 | — |
 
