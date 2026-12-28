@@ -1,4 +1,4 @@
-import { userAuthorityPort, type ModuleDeps } from "../../platform";
+import { userAuthorityPort, type ExecutionContext, type ModuleDeps } from "../../platform";
 import { getDisplayNames, getUserContexts, listActiveUsers } from "../identity";
 import { jobClosurePort, type PendingSubmissions, type ShiftEnded } from "../operational";
 import {
@@ -16,10 +16,12 @@ import { asPort } from "./api/errors";
 import { approvalEffectsPort } from "./application/approval-effects";
 import { createClosure } from "./application/closure";
 import type { ReviewDependencies } from "./application/context";
+import { createApproval } from "./application/approval";
 import type { FileDependencies } from "./application/files";
 import { createReviewCommands } from "./application/review-commands";
 import { createReviewReads } from "./application/review-reads";
 import { createPendingSubmissions } from "./application/pending-submissions";
+import { submitTimesheet } from "./application/timesheet-correction";
 import { createShiftEnded } from "./application/shift-timesheet";
 import { noUsageCatalogue, type UsageCatalogue } from "./application/usage-catalogue";
 import { closureRepository } from "./infrastructure/closure-repository";
@@ -37,6 +39,7 @@ import { submissionRepository } from "./infrastructure/submission-repository";
 import { timesheetRepository } from "./infrastructure/timesheet-repository";
 import { uploadRepository } from "./infrastructure/upload-repository";
 import { warningRepository } from "./infrastructure/warning-repository";
+import { workerTimeRepository } from "./infrastructure/worker-time-repository";
 
 // The providers of the two ports of Operational that this module implements. Neither uses a port, so
 // neither takes the platform's dependencies: both are also made in the worker.
@@ -86,7 +89,15 @@ export function createReviewDependencies(
     warnings: warningRepository,
     notices: limitNoticeRepository,
     mine: mineRepository,
+    workerTime: workerTimeRepository,
   } satisfies ReviewDependencies);
+}
+
+/** UC4-02: the one route that copies a price. */
+export function createTimesheetCorrection(shared: ReviewDependencies) {
+  const pricing = { findPrice: pricingRepository.findPrice };
+  const deps = { ...shared, timesheets: timesheetRepository, pricing };
+  return (context: ExecutionContext, body: unknown) => submitTimesheet(deps, context, body);
 }
 
 /** What the file use cases take beside the shared set: the store, and a log for a delete that fails. */
@@ -95,18 +106,24 @@ export function createFileDependencies(deps: ModuleDeps, shared: ReviewDependenc
 }
 
 /**
- * The reading and deciding of submissions. The price of a timesheet is handed to the reviewer's view
- * here and to nothing else of the routes (§4.4).
+ * The reading and deciding of submissions. The price of a timesheet is handed here to the reviewer's
+ * view and to the approval, and its read alone to a worker's correction above: to nothing else of the
+ * routes (§4.4).
  */
 export function createReviewUseCases(deps: ModuleDeps, shared: ReviewDependencies) {
-  const reading = {
+  const effects = deps.ports.find(approvalEffectsPort) ?? null;
+  const reads = createReviewReads({
     ...shared,
     pricing: pricingRepository,
     storage: deps.fileStorage,
-    approvalAvailable: deps.ports.find(approvalEffectsPort) !== undefined,
-  };
-  const reads = createReviewReads(reading);
-  return Object.freeze({ reads, commands: createReviewCommands({ ...shared, reads }) });
+    approvalAvailable: effects !== null,
+  });
+  return Object.freeze({
+    reads,
+    // Open and reject are given no price.
+    commands: createReviewCommands({ ...shared, reads }),
+    approval: createApproval({ ...shared, reads, pricing: pricingRepository, effects }),
+  });
 }
 
 /** Previewing and confirming a job's financial closure, the only use of Operational's closure port (§4.9). */

@@ -82,9 +82,10 @@ export class HumanActorRequiredError extends Error {
 }
 
 /**
- * The tenant-status lookup of the token middleware failed, whatever the cause (Phase 1 section
- * 5.6): the request fails closed with a generic 500. The error handler tests for this class before
- * it looks at any cause, so a lock timeout or another mapped error cannot change the response.
+ * The tenant-status lookup of the token middleware failed (Phase 1 section 5.6): the request fails
+ * closed, with a 503 where the cause is a PoolBusyError and a generic 500 for any other. The error
+ * handler tests for this class before it looks at any cause, so a lock timeout or another mapped
+ * error cannot change the response.
  */
 export class TenantStatusLookupError extends Error {
   constructor(options: { cause: unknown }) {
@@ -95,8 +96,7 @@ export class TenantStatusLookupError extends Error {
 
 /**
  * The user authority check of the token middleware could not be made: no provider, a failed read,
- * or an answer that cannot be judged (Phase 0 §4.11.5). A generic 500, whatever the cause, as for
- * TenantStatusLookupError.
+ * or an answer that cannot be judged (Phase 0 §4.11.5). Answered as TenantStatusLookupError is.
  */
 export class UserAuthorityCheckError extends Error {
   constructor(options: { cause: unknown }) {
@@ -161,8 +161,22 @@ export class UnitOfWorkIntegrityError extends Error {
 /** 503 SERVICE_BUSY with `Retry-After` (Phase 0 §4.11.3, Phase 2 §5.3 and UC2-06). */
 export class ServiceBusyError extends AppError {
   readonly retryAfterSeconds = 5;
-  constructor() {
+  constructor(options?: { cause?: unknown }) {
     super("SERVICE_BUSY", 503, "The service is busy. Please try again.");
+    if (options?.cause !== undefined) this.cause = options.cause;
+  }
+}
+
+/**
+ * SERVICE_BUSY because every connection of a pool stayed in use until the wait for one ran out. The
+ * unit that waited ran no statement; an earlier unit of the same request may have committed. A class
+ * of its own for the log line, which names it: the operator has to see that the pool is too small.
+ */
+export class PoolBusyError extends ServiceBusyError {
+  constructor(options?: { cause?: unknown }) {
+    super(options);
+    // As text: the production build minifies, and the class's own name does not survive it.
+    this.name = "PoolBusyError";
   }
 }
 

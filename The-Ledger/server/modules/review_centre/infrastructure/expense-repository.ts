@@ -43,4 +43,16 @@ export const expenseRepository: ExpenseRepository<UnitOfWork> = {
   async findExpense(uow, submissionId) {
     return (await expensesByIds(uow, [submissionId])).get(submissionId) ?? null;
   },
+
+  async setReceiptOverride(uow, submissionId, reason) {
+    await uow.tx
+      .update(expenseSubmissions)
+      .set({ receiptOverrideReason: reason })
+      .where(
+        and(
+          eq(expenseSubmissions.companyId, uow.context.companyId),
+          eq(expenseSubmissions.submissionId, submissionId),
+        ),
+      );
+  },
 };

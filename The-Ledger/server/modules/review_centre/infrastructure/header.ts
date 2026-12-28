@@ -4,13 +4,12 @@ import type { NewHeader } from "../domain/repositories";
 import { submissions } from "./schema";
 
 /**
- * The header of a report or an expense, named column by column as the grants are. False when the id
- * or another uniqueness rule refused it: nothing is written then, and no error is raised (§4.5). A
- * timesheet's header is made with its price, in timesheet-repository.ts.
+ * The header of a submission, named column by column as the grants are. False when the id or another
+ * uniqueness rule refused it: nothing is written then, and no error is raised (§4.5).
  */
 export async function insertHeader(
   uow: UnitOfWork,
-  submissionType: "report" | "expense",
+  submissionType: "timesheet" | "report" | "expense",
   shiftId: string | null,
   h: NewHeader,
 ): Promise<boolean> {

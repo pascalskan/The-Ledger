@@ -202,6 +202,40 @@ export const reviewRepository: ReviewRepository<UnitOfWork> = {
       .where(byId(uow, submissionId));
   },
 
+  async markApproved(uow, submissionId, decidedBy, at) {
+    const [row] = await uow.tx
+      .update(submissions)
+      .set({ status: "approved", decidedAt: at ?? sql`clock_timestamp()`, decidedBy })
+      .where(byId(uow, submissionId))
+      .returning({ decidedAt: submissions.decidedAt });
+    if (!row?.decidedAt) throw new Error("No submission was approved");
+    return row.decidedAt;
+  },
+
+  async findApprovedHere(uow, submissionId, actorId) {
+    const [row] = await uow.tx
+      .select({
+        submissionId: submissions.submissionId,
+        type: submissions.submissionType,
+        jobId: submissions.jobId,
+        workerId: submissions.authorId,
+        approvedBy: submissions.decidedBy,
+        approvedAt: submissions.decidedAt,
+        arrivedLate: submissions.arrivedLate,
+      })
+      .from(submissions)
+      .where(
+        and(
+          byId(uow, submissionId),
+          eq(submissions.status, "approved"),
+          eq(submissions.decidedBy, actorId),
+          sql`${submissions.decidedXact} = pg_current_xact_id()`,
+        ),
+      );
+    if (row === undefined) return null;
+    return { ...row, type: row.type as SubmissionType, approvedBy: row.approvedBy!, approvedAt: row.approvedAt! };
+  },
+
   async listSubmittersInReview(uow, userIds) {
     if (userIds.length === 0) return [];
     const ids = [...userIds];

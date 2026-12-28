@@ -8,10 +8,11 @@ import {
 } from "../domain/codes";
 import { expenseAmount, stockQuantity } from "../domain/money";
 import type { FilePurpose, NewFile } from "../domain/repositories";
+import { WorkedTime } from "../domain/worked-time";
 import { cleanLine, cleanLines } from "../domain/text-rule";
 import { fieldsOf } from "./fields";
 
-// The bodies of UC4-03 to 05 (§6.1) and the values as they will be stored, so that a repeat compares
+// The bodies of UC4-02 to 05 (§6.1) and the values as they will be stored, so that a repeat compares
 // equal to its row. Shape, counts and types are `400`, before any row is read (§3.5, §4.13).
 
 const MAX_BYTES = 10_485_760;
@@ -106,6 +107,29 @@ function declaredFiles(groups: readonly Group[]): NewFile[] {
     }
   }
   return rows;
+}
+
+const timesheetBody = z.strictObject({
+  submissionId: uuid,
+  shiftId: uuid,
+  rejectedSubmissionRef: optionalUuid,
+  workedSeconds: z.unknown(),
+  breakMinutes: z.number().int().min(0).max(2_147_483_647),
+  notes: z.unknown().optional(),
+  ...sentFrom,
+});
+
+export function parseTimesheet(raw: unknown) {
+  const body = fieldsOf(timesheetBody, raw);
+  return {
+    submissionId: body.submissionId,
+    shiftId: body.shiftId,
+    rejectedSubmissionRef: body.rejectedSubmissionRef,
+    workedSeconds: new WorkedTime(body.workedSeconds).seconds,
+    breakMinutes: body.breakMinutes,
+    notes: optionalText(body.notes, (value) => cleanLines("notes", value, 1, 2000)),
+    ...envelope(body),
+  };
 }
 
 const reportBody = z.strictObject({

@@ -814,7 +814,7 @@ This is a platform addition; the platform engineer designs the code. Phase 1 fix
 | `suspended` | `403 TENANT_SUSPENDED`, "This account is suspended." | no |
 | `terminated` | `403 TENANT_TERMINATED`, "This account has been closed." | no |
 | no company (`null`) | `401 UNAUTHENTICATED` (a validly signed token that names nothing is treated as invalid; BACKEND_AUTH_ARCHITECTURE.md says 403 for a suspended account, not for a missing one) | no |
-| lookup failed | `500 INTERNAL_ERROR` — **fail closed**; the request is never let through | no |
+| lookup failed | `500 INTERNAL_ERROR`, or `503 SERVICE_BUSY` when no connection came free (Phase 0, row 34) — **fail closed**; the request is never let through | no |
 
 5. **Nothing else changes.** Token verification, claims, header handling and the other 401 paths are as in Phase 0. The two new error codes join the platform table of Phase 0 §6.3.
 6. **The worker's delivery is policy-driven (PA-06).** The worker never refuses to *deliver* an event because of tenant status: `TenantSuspended` and every other event is delivered for a suspended tenant, to every subscriber that declared `tenantStatusPolicy: 'any'` (Phase 2's revocation subscriber depends on it). Subscribers that declared `active_only` are not called for an inactive tenant (§5.8).

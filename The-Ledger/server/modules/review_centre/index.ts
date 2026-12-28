@@ -7,6 +7,7 @@ import { createIssueRouter } from "./api/issue-router";
 import { createReviewRouter } from "./api/review-router";
 import { createSubmitterRouter } from "./api/submitter-router";
 import { approvalEffectsPort } from "./application/approval-effects";
+import { createReadApprovalForEffects } from "./application/approval-read";
 import type { UsageCatalogue } from "./application/usage-catalogue";
 import {
   createClosureUseCases,
@@ -15,6 +16,7 @@ import {
   createReviewDependencies,
   createReviewUseCases,
   createShiftEndedProvider,
+  createTimesheetCorrection,
 } from "./dependencies";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import { reviewRepository } from "./infrastructure/review-repository";
@@ -31,6 +33,8 @@ export type {
 } from "./application/usage-catalogue";
 
 export { approvalEffectsPort };
+export { ApprovalRefused } from "./application/approval";
+export type { ApprovedHere } from "./domain/repositories";
 export type {
   AppliedReport,
   ApprovalEffects,
@@ -40,6 +44,9 @@ export type {
   ApprovedTimesheet,
   FinancialRecordRef,
 } from "./application/approval-effects";
+
+/** For a handler of the port: the approval this unit made, or an error (§4.7). */
+export const readApprovalForEffects = createReadApprovalForEffects(reviewRepository);
 
 /** Of the users given, those with a submission waiting that they sent or whose work it is. No lock. */
 export const submittersInReview = (uow: UnitOfWork, userIds: readonly string[]) =>
@@ -65,7 +72,7 @@ export function createReviewCentreModule(options: ReviewCentreOptions = {}): Mod
         const shared = createReviewDependencies(deps, options.usageCatalogue);
         const review = createReviewUseCases(deps, shared);
         return Router().use(
-          createSubmitterRouter(deps, shared),
+          createSubmitterRouter(deps, shared, createTimesheetCorrection(shared)),
           createFilesRouter(deps, createFileDependencies(deps, shared)),
           createIssueRouter(deps, shared),
           createReviewRouter(deps, review),

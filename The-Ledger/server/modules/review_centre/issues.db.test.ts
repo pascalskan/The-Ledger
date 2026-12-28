@@ -46,6 +46,7 @@ import { intakeRepository } from "./infrastructure/intake-repository";
 import { reviewFactsRepository } from "./infrastructure/review-facts-repository";
 import { reviewRepository } from "./infrastructure/review-repository";
 import { warningRepository } from "./infrastructure/warning-repository";
+import { workerTimeRepository } from "./infrastructure/worker-time-repository";
 import { issueRepository } from "./infrastructure/issue-repository";
 import { limitNoticeRepository } from "./infrastructure/limit-notice-repository";
 import { mineRepository } from "./infrastructure/mine-repository";
@@ -125,6 +126,7 @@ beforeAll(async () => {
     expenses: expenseRepository,
     notices: limitNoticeRepository,
     mine: mineRepository,
+    workerTime: workerTimeRepository,
   });
 
   const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });

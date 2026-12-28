@@ -8,6 +8,7 @@ import {
   ValidationError,
   type ModuleDeps,
 } from "../../../platform";
+import type { ApprovalCommands } from "../application/approval";
 import type { ReviewCommands } from "../application/review-commands";
 import {
   SUBMISSION_STATUSES,
@@ -18,7 +19,7 @@ import {
   type SubmissionType,
 } from "../application/review-reads";
 import { handle } from "./errors";
-import { download, detailSchema, historyItem, limitNotice, queueItem } from "./review-responses";
+import { approvalSchema, download, detailSchema, historyItem, limitNotice, queueItem } from "./review-responses";
 import { sendOne } from "./responses";
 import { noBody, noQuery, routerFor, pathId, uuid } from "./router";
 
@@ -27,6 +28,7 @@ import { noBody, noQuery, routerFor, pathId, uuid } from "./router";
 export interface ReviewUseCases {
   readonly reads: ReviewReads;
   readonly commands: ReviewCommands;
+  readonly approval: ApprovalCommands;
 }
 
 /** A type's place in the paths. */
@@ -95,7 +97,7 @@ function pageOf<Item>(rows: readonly Placed<Item>[], limit: number) {
   return { data: page.data.map((row) => row.item), pagination: page.pagination };
 }
 
-export function createReviewRouter(deps: ModuleDeps, { reads, commands }: ReviewUseCases): Router {
+export function createReviewRouter(deps: ModuleDeps, { reads, commands, approval }: ReviewUseCases): Router {
   const { router, managers } = routerFor(deps);
 
   router.get(
@@ -140,6 +142,16 @@ export function createReviewRouter(deps: ModuleDeps, { reads, commands }: Review
         noBody(req);
         const detail = await commands.open(deps.contextOf(req), type, pathId(req, "submissionId"));
         sendOne(res, detailSchema(detail), detail);
+      }),
+    );
+    router.post(
+      `/${path}/:submissionId/approve`,
+      managers,
+      noQuery,
+      handle(async (req, res) => {
+        const id = pathId(req, "submissionId");
+        const detail = await approval.approve(deps.contextOf(req), type, id, req.body);
+        sendOne(res, approvalSchema(detail), detail);
       }),
     );
     router.post(
