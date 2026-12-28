@@ -179,7 +179,9 @@ describe('G4-31, 98 what a confirm accepts', () => {
     const f = declare();
     await declared(f);
     const to = sent(await upload(tokens.w1, f.fileId), 200);
-    expect((await put(to.url, bytes('image/jpeg', f.byteSize + 1))).status).toBe(413);
+    // Refused before the body is read, so the connection can be reset before the answer arrives; 204 never.
+    const answer = await put(to.url, bytes('image/jpeg', f.byteSize + 1)).then((r) => r.status, (e: { code?: string }) => e.code);
+    expect([413, 'ECONNRESET', 'EPIPE']).toContain(answer);
     expect(hasIncoming(f.fileId)).toBe(false);
     refusal(await confirm(tokens.w1, f.fileId), 'UPLOAD_MISSING');
   });
