@@ -41,7 +41,7 @@ const removedAtOf = async (body: Body) =>
       : 'SELECT assignment_removed_at AS at FROM review.issue_logs WHERE issue_id = $1',
     [body.issueId ?? body.submissionId],
   )).rows[0]!.at;
-const again = (hand: Hand) => seedAssignment(h, s.companyId, s.j1, hand.user.userId, s.ceo.userId, { assignedAt: at(s, 0) });
+const again = (hand: Hand) => seedAssignment(h, s.companyId, s.j1, hand.user.userId, s.ceo.userId, { assignedAt: at(s, 8 * 86400) });
 
 async function taken(hand: Hand, removed: Date | null, more: Body = {}, jobId: string = s.j1): Promise<void> {
   for (const [path, body] of costAndProblem(jobId, more)) {

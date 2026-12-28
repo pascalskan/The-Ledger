@@ -332,8 +332,11 @@ describe('G4-33 the account under the lock', () => {
     ['deactivated', `UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1`],
     ['given another role', `UPDATE identity.user_roles SET role = 'pm' WHERE user_id = $1`],
   ])('G4-33: a sender %s while the request waits for their row is 403 on each intake, and nothing is written', async (_how, change) => {
-    for (const [path, make] of [['/me/expenses', () => expense(s.j1)], ['/me/issues', () => issue(s.j1)]] as const) {
+    for (const kind of ['expenses', 'issues', 'reports'] as const) {
       const hand = await newHand(h, s);
+      const shiftId = await shiftOn(h, s, s.j1, hand.user.userId, hand.onJ1);
+      const path = `/me/${kind}`;
+      const make = () => (kind === 'expenses' ? expense(s.j1) : kind === 'issues' ? issue(s.j1) : report(shiftId));
       await still(h, s.companyId, async () => {
         const row = await holdThenCommit(h, LOCK_GUARD_AND_USER, [hand.user.userId]);
         let answer: Promise<Response>;
