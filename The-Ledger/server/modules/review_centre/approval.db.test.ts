@@ -95,8 +95,11 @@ const effects: ApprovalEffects = {
     }),
 };
 
+/** What a port writes before it fails. */
+const EFFECT_ENTRY = "test_effect_written";
 const finance: ModuleRegistration = {
   name: "financial_normalization",
+  auditEntryTypes: [{ type: EFFECT_ENTRY, jobRequired: false }],
   providesPorts: [bind(approvalEffectsPort, () => effects)],
 };
 
@@ -670,27 +673,67 @@ describe("late hours", () => {
     expect([await timesheetsOf(shiftId), calls.length]).toEqual([1, 1]);
   });
 
-  it.each(["accept", "decline"])("have one outcome when an accept meets another CEO's %s", async (second) => {
+  it.each([
+    ["accept", "accept", false],
+    ["accept", "accept", true],
+    ["accept", "decline", false],
+    ["decline", "accept", false],
+  ])("go to whoever asked first: %s, then %s (the other CEO first: %s)", async (one, two, swapped) => {
     const w = await world();
     const shiftId = await held(w, 6);
     const other = await user(w.companyId, "ceo");
-    const first = await signedIn(w.ceo, "post", `/held-hours/${shiftId}/accept`, { reason: REASON });
-    const then = await signedIn(other, "post", `/held-hours/${shiftId}/${second}`, { reason: REASON });
-    let sent!: Promise<Awaited<ReturnType<typeof first>>[]>;
+    const [leader, follower] = swapped ? [other, w.ceo] : [w.ceo, other];
+    const path = (verb: string) => `/held-hours/${shiftId}/${verb}`;
+    const first = await signedIn(leader, "post", path(one), { reason: REASON });
+    const then = await signedIn(follower, "post", path(two), { reason: REASON });
+    let sentFirst!: ReturnType<typeof first>;
+    let sentThen!: ReturnType<typeof then>;
     await pools.owner.inTransaction(async (client) => {
       await client.query("SELECT 1 FROM operational.held_shifts WHERE shift_id = $1 FOR UPDATE", [shiftId]);
-      sent = Promise.all([first(), then()]);
-      sent.catch(() => undefined);
+      // `then` sends a request: the first waits before the second is sent.
+      sentFirst = Promise.resolve(first()) as unknown as ReturnType<typeof first>;
+      await blocked(1);
+      sentThen = Promise.resolve(then()) as unknown as ReturnType<typeof then>;
       await blocked(2);
     });
-    const answers = (await sent).map((res) => [res.status, res.body.error?.code]);
-    expect(answers.sort()).toEqual([[200, undefined], [409, "ALREADY_DECIDED"]]);
-    const made = (await heldStatus(shiftId)) === "accepted" ? 1 : 0;
-    expect([await timesheetsOf(shiftId), calls.length]).toEqual([made, made]);
-    if (second === "accept") expect(made).toBe(1);
+    const [won, lost] = [await sentFirst, await sentThen];
+    expect([won.status, lost.status, lost.body.error?.code]).toEqual([200, 409, "ALREADY_DECIDED"]);
+    const [decided] = await owner<{ status: string; decided_by: string }>(
+      "SELECT status, decided_by FROM operational.held_shifts WHERE shift_id = $1",
+      [shiftId],
+    );
+    const accepted = one === "accept";
+    expect(decided).toEqual({ status: accepted ? "accepted" : "declined", decided_by: leader.userId });
+    expect([await timesheetsOf(shiftId), calls.length]).toEqual(accepted ? [1, 1] : [0, 0]);
+    if (accepted) expect(calls[0]!.input).toMatchObject({ approvedBy: leader.userId });
   });
 
-  it("stay held without a provider of the port, or when the port fails", async () => {
+  it("wait for an approval of overlapping hours, then name it", async () => {
+    const w = await world();
+    const otherJob = await w.job();
+    const approving = await hours(w, 6, { jobId: otherJob });
+    const shiftId = await held(w, 6);
+    const reviewToken = await opened(w.ceo, "timesheet", approving);
+    let release!: () => void;
+    let reached!: () => void;
+    const holding = new Promise<void>((resolve) => (release = resolve));
+    const inPort = new Promise<void>((resolve) => (reached = resolve));
+    plans.set(approving, (answer) => {
+      reached();
+      return holding.then(() => answer);
+    });
+    const one = approve(w.ceo, "timesheet", approving, { reviewToken });
+    await inPort;
+    const two = accept(w, shiftId);
+    await blocked();
+    release();
+    const refused = await two;
+    expect([(await one).status, refused.status, refused.body.error?.code]).toEqual([200, 409, "OVERLAP_NOT_CONFIRMED"]);
+    expect(refused.body.error.details.records).toMatchObject([{ submissionId: approving }]);
+    expect([await heldStatus(shiftId), await timesheetsOf(shiftId)]).toEqual(["held", 0]);
+  });
+
+  it("stay held without a provider of the port", async () => {
     const w = await world();
     const shiftId = await held(w, 6);
     const real = app;
@@ -698,17 +741,61 @@ describe("late hours", () => {
     const without = await accept(w, shiftId);
     app = real;
     expect([without.status, without.body.error.code]).toEqual([503, "APPROVAL_UNAVAILABLE"]);
-    const failing = async () => {
-      // The submission's id is made inside the accept, so the plan is every call's.
-      const real = effects.timesheetApproved;
-      effects.timesheetApproved = async () => {
-        throw new Error("down");
-      };
-      const res = await accept(w, shiftId);
-      effects.timesheetApproved = real;
-      return res.status;
+    expect([await heldStatus(shiftId), await timesheetsOf(shiftId)]).toEqual(["held", 0]);
+  });
+
+  /**
+   * The acceptance fails after it has written, and leaves nothing: no row in either module, and the
+   * transaction which wrote its audit entries and events is undone.
+   */
+  async function leavesNothing(w: World, shiftId: string, intercept?: Parameters<typeof statementsDuring>[2]) {
+    const sent = await statementsDuring(
+      pools.owner,
+      async () => expect((await accept(w, shiftId)).status).toBe(500),
+      intercept,
+    );
+    const written = sent.findIndex((statement) => statement.values[1] === "timesheet_pending_review");
+    expect(written).toBeGreaterThan(-1);
+    const ended = sent
+      .slice(written)
+      .find((statement) => statement.connection === sent[written]!.connection && /^(COMMIT|ROLLBACK)/.test(statement.text));
+    expect(ended?.text).toMatch(/^ROLLBACK/);
+    const count = async (from: string, id: string) => (await owner(`SELECT 1 FROM ${from} = $1`, [id])).length;
+    expect([
+      await heldStatus(shiftId),
+      await count("operational.shifts WHERE shift_id", shiftId),
+      await timesheetsOf(shiftId),
+      await count("review.timesheet_pricing WHERE company_id", w.companyId),
+    ]).toEqual(["held", 0, 0, 0]);
+  }
+
+  it("leave nothing when the port fails after writing, or the audit write fails, and are accepted afterwards", async () => {
+    const w = await world();
+    const shiftId = await held(w, 6);
+    const real = effects.timesheetApproved;
+    let wrote = false;
+    effects.timesheetApproved = async (uow) => {
+      await uow.audit.append({
+        entryType: EFFECT_ENTRY, sourceObjectType: "Timesheet", sourceObjectId: shiftId, jobId: w.jobId,
+      });
+      wrote = true;
+      throw new Error("down");
     };
-    expect([await failing(), await heldStatus(shiftId), await made(shiftId)]).toEqual([500, "held", undefined]);
+    try {
+      await leavesNothing(w, shiftId);
+    } finally {
+      effects.timesheetApproved = real;
+    }
+    expect(wrote).toBe(true);
+
+    await leavesNothing(w, shiftId, (statement) => {
+      if (statement.values[1] !== "timesheet_approved") return false;
+      statement.loseReply(new Error("the audit log is down"));
+      return true;
+    });
+
+    expect((await accept(w, shiftId)).status).toBe(200);
+    expect(await timesheetsOf(shiftId)).toBe(1);
   });
 });
 
