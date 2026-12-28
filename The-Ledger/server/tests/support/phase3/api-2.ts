@@ -90,9 +90,16 @@ export function fakeReviewer(): Reviewer {
 // The test-owned module: requires the closure port, and runs units for public functions
 // ---------------------------------------------------------------------------
 
+/** D-39 (4.9). `kind` is a plain string here: the list of kinds is the module's (`UNFINISHED_KINDS`). */
+export interface UnfinishedItem {
+  readonly kind: string;
+  readonly id: string;
+}
+
 export interface ClosurePort {
   lockForClosure(uow: UnitOfWork, jobId: string): Promise<Record<string, unknown>>;
-  close(uow: UnitOfWork, jobId: string, notes: string | null, acknowledgedLosses: readonly string[]): Promise<unknown>;
+  unfinishedForJob(uow: UnitOfWork, jobId: string): Promise<readonly UnfinishedItem[]>;
+  close(uow: UnitOfWork, jobId: string, notes: string | null, acknowledged: readonly UnfinishedItem[]): Promise<unknown>;
   recordBlocked(uow: UnitOfWork, jobId: string, pendingCounts: Pending): Promise<unknown>;
 }
 
@@ -105,6 +112,10 @@ export interface Closer {
   asked: { jobId: string | undefined; caught: unknown };
   /** A unit of this module for a system actor (9.1): for port refusals and public functions. */
   system<T>(companyId: string, work: (uow: UnitOfWork) => Promise<T>): Promise<T>;
+  /** What `POST /__close` passes to `close` for a job, in process (a long list is not a request body). */
+  readonly acknowledged: Map<string, readonly UnfinishedItem[]>;
+  /** What the port last threw inside a route of this module. */
+  refusal: unknown;
   /** A latch test holds the route's unit after `lockForClosure`, and after the port's write, before its commit. */
   pause: ((at: 'locked' | 'closed') => Promise<void>) | undefined;
 }
@@ -113,8 +124,9 @@ export const GATE_AUDIT = 'gate_review_ran';
 export const GATE_EVENT = 'GateReviewAsked';
 
 /**
- * `POST /api/v1/__close/:jobId` (`{ notes?, losses?, blocked?, without? }`): one unit of the signed-in user that
+ * `POST /api/v1/__close/:jobId` (`{ notes?, acknowledged?, blocked?, without? }`): one unit of the signed-in user that
  * confirms them as Phase 4 must, locks, and closes or records the block. `without: 'lock'` leaves `lockForClosure` out.
+ * `GET /api/v1/__close/:jobId` answers `unfinishedForJob` after the lock, or without it (`?without=lock`).
  */
 export async function closer(): Promise<Closer> {
   const index = await loadOperational();
@@ -124,6 +136,8 @@ export async function closer(): Promise<Closer> {
     deps: undefined,
     port: undefined,
     pause: undefined,
+    acknowledged: new Map(),
+    refusal: undefined,
     asked: { jobId: undefined, caught: undefined },
     system: (companyId, work) => made.deps!.runInTransaction(createSystemContext(companyId, 'script'), work),
     module: {
@@ -153,15 +167,30 @@ export async function closer(): Promise<Closer> {
           const port = (made.port = deps.ports.get(token));
           const authority = deps.ports.get(userAuthorityPort);
           const router = Router();
+          router.get('/:jobId', async (req, res) => {
+            const jobId = req.params.jobId!;
+            const data = await deps.runInTransaction(deps.contextOf(req), async (uow) => {
+              await authority.lockAndConfirm(uow, ['ceo', 'pm']);
+              if (req.query.without !== 'lock') await port.lockForClosure(uow, jobId);
+              return port.unfinishedForJob(uow, jobId);
+            });
+            res.json({ data });
+          });
           router.post('/:jobId', async (req, res) => {
             const jobId = req.params.jobId!;
-            const body = (req.body ?? {}) as { notes?: string; losses?: string[]; blocked?: Pending; without?: 'lock' };
+            const body = (req.body ?? {}) as { notes?: string; acknowledged?: UnfinishedItem[]; blocked?: Pending; without?: 'lock' };
             const data = await deps.runInTransaction(deps.contextOf(req), async (uow) => {
               await authority.lockAndConfirm(uow, ['ceo', 'pm']);
               const job = body.without === 'lock' ? undefined : await port.lockForClosure(uow, jobId);
               if (job !== undefined) await made.pause?.('locked');
               if (body.blocked) await port.recordBlocked(uow, jobId, body.blocked);
-              else await port.close(uow, jobId, body.notes ?? null, body.losses ?? []);
+              else {
+                const items = made.acknowledged.get(jobId) ?? body.acknowledged ?? [];
+                await port.close(uow, jobId, body.notes ?? null, items).catch((error: unknown) => {
+                  made.refusal = error;
+                  throw error;
+                });
+              }
               await made.pause?.('closed');
               return job ?? null;
             });

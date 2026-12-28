@@ -309,6 +309,8 @@ export const SCHEMA: Readonly<Record<string, Table>> = {
       { name: 'rate_requests_pending_normal_key', columns: 'company_id, requested_by, worker_id', unique: true, where: [/'pending'/, /'normal'/] },
       { name: 'rate_requests_pending_special_key', columns: 'company_id, requested_by, job_id, worker_id', unique: true, where: [/'pending'/, /'special'/] },
       { columns: 'company_id, requested_at, request_id', unique: false, where: [/'pending'/] },
+      // Job A5 (3.13). The whole predicate: a blocked request stays `pending` and both kinds are read.
+      { name: 'rate_requests_company_id_job_id_pending_idx', columns: 'company_id, job_id', unique: false, where: [/^\(status = 'pending'::text\)$/] },
     ],
     triggers: triggers('rate_requests'),
     immutable: ['company_id', 'request_id', 'kind', 'job_id', 'worker_id', 'amount', 'currency', 'note', 'requested_by', 'requested_at', 'created_at'],
@@ -333,6 +335,7 @@ export const SCHEMA: Readonly<Record<string, Table>> = {
     partial: [
       { name: 'cancellation_requests_pending_key', columns: 'company_id, requested_by, job_id', unique: true, where: [/'pending'/] },
       { columns: 'company_id, requested_at, request_id', unique: false, where: [/'pending'/] },
+      { name: 'cancellation_requests_company_id_job_id_pending_idx', columns: 'company_id, job_id', unique: false, where: [/^\(status = 'pending'::text\)$/] },
     ],
     triggers: triggers('cancellation_requests'),
     immutable: ['company_id', 'request_id', 'job_id', 'reason', 'requested_by', 'requested_at', 'created_at'],
