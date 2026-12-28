@@ -3,17 +3,16 @@ import type { SubmissionFlag } from "./codes";
 // Advice on one waiting submission (§6.3): how soon to look, why, and what to look at. It decides
 // nothing, enters no token and holds no amount.
 
-export type PriorityBand = "high" | "medium" | "low";
+export const PRIORITY_BANDS = ["high", "medium", "low"] as const;
+export type PriorityBand = (typeof PRIORITY_BANDS)[number];
 
 const HIGH_FLAGS = ["receipt_missing", "overlap", "hours_differ", "uncorrected_ceo_expense"] as const;
 
-export type PriorityReason =
-  | "requires_ceo"
-  | (typeof HIGH_FLAGS)[number]
-  | "waiting_over_5_days"
-  | "waiting_over_2_days";
+export const PRIORITY_REASONS = ["requires_ceo", ...HIGH_FLAGS, "waiting_over_5_days", "waiting_over_2_days"] as const;
+export type PriorityReason = (typeof PRIORITY_REASONS)[number];
 
-export type PriorityCheck = "receipt" | "hours" | "related_expenses" | "photos";
+export const PRIORITY_CHECKS = ["receipt", "hours", "related_expenses", "photos"] as const;
+export type PriorityCheck = (typeof PRIORITY_CHECKS)[number];
 
 const CHECKS: readonly { readonly check: PriorityCheck; readonly flags: readonly SubmissionFlag[] }[] = [
   { check: "receipt", flags: ["receipt_missing"] },

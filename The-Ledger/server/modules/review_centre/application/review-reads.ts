@@ -404,19 +404,27 @@ export function createReviewReads(deps: ReviewReadDependencies) {
     }));
   }
 
+  /** The queue's rows with their headers, for the queue and for the advice on it (§5.5). */
+  async function queuePage(uow: UnitOfWork, actor: ReviewActor, filters: ListFilters) {
+    const rows = await list(uow, actor, await pendingJobs(uow, actor), ["pending_review"], "oldest", filters);
+    const items = await placed<QueueItem>(uow, rows, (row, person) => ({
+      ...entryOf(row, person),
+      canDecide: row.canDecide,
+    }));
+    return items.map((item, i) => ({ ...item, header: rows[i]!.header }));
+  }
+
   return Object.freeze({
     detailOf,
     inScope,
+    pendingJobs,
+    queuePage,
 
     /** Q4-01: pending submissions, oldest first. One row more than asked for says there is a next page. */
     queue(context: ExecutionContext, filters: ListFilters) {
       const actor = reviewerOf(context);
       return deps.run(context, async (uow) => {
-        const rows = await list(uow, actor, await pendingJobs(uow, actor), ["pending_review"], "oldest", filters);
-        const items = await placed<QueueItem>(uow, rows, (row, person) => ({
-          ...entryOf(row, person),
-          canDecide: row.canDecide,
-        }));
+        const items = (await queuePage(uow, actor, filters)).map(({ key, item }) => ({ key, item }));
         return {
           items,
           approvalAvailable: deps.approvalAvailable,

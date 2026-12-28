@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ExecutionContext, RunInTransaction, UnitOfWork } from "../../../../platform";
+import type { PageFacts } from "../../domain/advisory-reads";
 import type { SubmissionHeader, TimesheetFacts } from "../../domain/repositories";
 import { createAnalytics, type AnalyticsDependencies } from "./analytics";
-import type { PageFacts } from "./facts";
 import { createPriorities, type QueueRow } from "./priorities";
 
 const PM = "11111111-1111-1111-1111-111111111111";
@@ -46,7 +46,7 @@ const hours = {
   pmClosedBy: null,
 } as TimesheetFacts;
 
-function facts(over: Partial<PageFacts> = {}) {
+function facts(over: Partial<PageFacts<UnitOfWork>> = {}) {
   const none = async () => new Map<string, never>();
   const spies = {
     findTimesheets: vi.fn(over.findTimesheets ?? none),
@@ -125,7 +125,7 @@ function analyticsDeps(decided: readonly string[], managed: readonly string[]) {
     listDecidedJobIds: vi.fn(async () => decided),
     summariseDecisions: vi.fn(async () => ({
       counts: [{ type: "report" as const, outcome: "rejected" as const, count: 3 }],
-      medianHours: 5,
+      medianHours: 5.26,
     })),
     readClock: vi.fn(async () => NOW),
   };
@@ -150,7 +150,7 @@ describe("advisory analytics (Q4-10)", () => {
         report: { approved: 0, rejected: 3 },
         expense: { approved: 0, rejected: 0 },
       },
-      medianHoursToDecision: 5,
+      medianHoursToDecision: 5.3,
     });
     expect(deps.analytics.summariseDecisions).toHaveBeenCalledWith(expect.anything(), { since, decidedBy: null }, null);
     expect(deps.analytics.listDecidedJobIds).not.toHaveBeenCalled();

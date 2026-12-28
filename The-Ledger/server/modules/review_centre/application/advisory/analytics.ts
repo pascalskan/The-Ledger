@@ -1,5 +1,6 @@
 import type { ExecutionContext, RunInTransaction, UnitOfWork } from "../../../../platform";
 import type { SubmissionType } from "../../domain/codes";
+import type { AnalyticsRepository, DecisionCount, DecisionScope } from "../../domain/advisory-reads";
 import type { ListedJobs } from "../../domain/repositories";
 import { reviewerOf, type ReviewActor } from "../review-context";
 
@@ -9,38 +10,13 @@ import { reviewerOf, type ReviewActor } from "../review-context";
 /** 30 days of 24 hours. */
 const WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
-export interface DecisionScope {
-  readonly since: Date;
-  /** Null for every decision of the company. */
-  readonly decidedBy: string | null;
-}
-
-export interface DecisionCount {
-  readonly type: SubmissionType;
-  readonly outcome: "approved" | "rejected";
-  readonly count: number;
-}
-
-export interface AnalyticsRepository {
-  countPending(uow: UnitOfWork, jobs: ListedJobs): Promise<ReadonlyMap<SubmissionType, number>>;
-  /** The jobs of the decisions, so that only those are asked who manages them. */
-  listDecidedJobIds(uow: UnitOfWork, scope: DecisionScope): Promise<readonly string[]>;
-  /** `jobIds` null for every job. The median is null where there is no decision. */
-  summariseDecisions(
-    uow: UnitOfWork,
-    scope: DecisionScope,
-    jobIds: readonly string[] | null,
-  ): Promise<{ readonly counts: readonly DecisionCount[]; readonly medianHours: number | null }>;
-  readClock(uow: UnitOfWork): Promise<Date>;
-}
-
 export interface AnalyticsDependencies {
   readonly run: RunInTransaction;
   /** The jobs of the queue (§5.5): the company, or a PM's pending set. */
   readonly pendingJobs: (uow: UnitOfWork, actor: ReviewActor) => Promise<ListedJobs>;
   /** Of the jobs given, those this user manages now. */
   readonly managedAmong: (uow: UnitOfWork, userId: string, jobIds: readonly string[]) => Promise<readonly string[]>;
-  readonly analytics: AnalyticsRepository;
+  readonly analytics: AnalyticsRepository<UnitOfWork>;
 }
 
 export interface Analytics {
@@ -82,7 +58,8 @@ export function createAnalytics(deps: AnalyticsDependencies) {
             expense: pending.get("expense") ?? 0,
           },
           decisions: { timesheet: decided("timesheet"), report: decided("report"), expense: decided("expense") },
-          medianHoursToDecision: medianHours,
+          // To one decimal.
+          medianHoursToDecision: medianHours === null ? null : Math.round(medianHours * 10) / 10,
         };
       });
     },

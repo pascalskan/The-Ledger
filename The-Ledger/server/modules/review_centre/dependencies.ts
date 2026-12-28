@@ -15,14 +15,18 @@ import {
 import { asPort } from "./api/errors";
 import { approvalEffectsPort } from "./application/approval-effects";
 import type { ReviewDependencies } from "./application/context";
+import { createAnalytics } from "./application/advisory/analytics";
+import { createPriorities } from "./application/advisory/priorities";
 import { createApproval } from "./application/approval";
 import type { FileDependencies } from "./application/files";
 import { createReviewCommands } from "./application/review-commands";
-import { createReviewReads } from "./application/review-reads";
+import { createReviewReads, type ReviewReads } from "./application/review-reads";
+import { jobsOf } from "./application/submission-facts";
 import { createPendingSubmissions } from "./application/pending-submissions";
 import { submitTimesheet } from "./application/timesheet-correction";
 import { createShiftEnded } from "./application/shift-timesheet";
 import { noUsageCatalogue, type UsageCatalogue } from "./application/usage-catalogue";
+import { analyticsRepository, pageFactsRepository } from "./infrastructure/advisory-repository";
 import { expenseRepository } from "./infrastructure/expense-repository";
 import { fileRepository } from "./infrastructure/file-repository";
 import { intakeRepository } from "./infrastructure/intake-repository";
@@ -121,5 +125,21 @@ export function createReviewUseCases(deps: ModuleDeps, shared: ReviewDependencie
     // Open and reject are given no price.
     commands: createReviewCommands({ ...shared, reads }),
     approval: createApproval({ ...shared, reads, pricing: pricingRepository, effects }),
+  });
+}
+
+/** The advice and the counts: given the queue's own page and scope, and no price. */
+export function createAdvisory(shared: ReviewDependencies, reads: Pick<ReviewReads, "queuePage" | "pendingJobs">) {
+  return Object.freeze({
+    ...createPriorities({ run: shared.run, queuePage: reads.queuePage, facts: pageFactsRepository }),
+    ...createAnalytics({
+      run: shared.run,
+      pendingJobs: reads.pendingJobs,
+      managedAmong: async (uow, userId, jobIds) =>
+        [...(await jobsOf(shared.jobs, uow, jobIds)).values()]
+          .filter((job) => job.assignedPmId === userId)
+          .map((job) => job.jobId),
+      analytics: analyticsRepository,
+    }),
   });
 }

@@ -46,7 +46,7 @@ const listQuery = {
   jobId: uuid.optional(),
   submitterId: uuid.optional(),
 };
-const queueQuery = z.strictObject(listQuery);
+export const queueQuery = z.strictObject(listQuery);
 const historyQuery = z.strictObject({
   ...listQuery,
   status: z.enum([...SUBMISSION_STATUSES, "decided"]).optional(),
@@ -70,7 +70,7 @@ function pathId(req: Request, name: string): string {
   return parsed.data;
 }
 
-function parsed<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, value: unknown): T {
+export function parsed<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, value: unknown): T {
   const result = schema.safeParse(value);
   if (!result.success) {
     const details: Record<string, string[]> = {};
@@ -84,7 +84,7 @@ function parsed<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, value: unknown):
 }
 
 /** The filters and place of a list, from a query already checked. */
-function filtersOf(
+export function filtersOf(
   query: Readonly<Record<string, unknown>>,
   { type, jobId, submitterId }: { type?: SubmissionType; jobId?: string; submitterId?: string },
 ): ListFilters {
@@ -100,7 +100,7 @@ function filtersOf(
 }
 
 /** One page of the rows read, one more than it having been asked for. */
-function pageOf<Item>(rows: readonly Placed<Item>[], limit: number) {
+export function pageOf<Item>(rows: readonly Placed<Item>[], limit: number) {
   const page = buildPage(rows, limit, ({ key }) => ({ at: key.position, id: key.id }));
   return { data: page.data.map((row) => row.item), pagination: page.pagination };
 }
@@ -188,14 +188,14 @@ export function createReviewRouter(deps: ModuleDeps, { reads, commands, approval
 }
 
 /** A body that does not fit its schema is a fault of ours, so a `500`. */
-function shaped(schema: z.ZodTypeAny, value: unknown): unknown {
+export function shaped(schema: z.ZodTypeAny, value: unknown): unknown {
   const result = schema.safeParse(value);
   if (!result.success) throw new Error("A response does not fit its schema");
   return result.data;
 }
 
 /** A page with what a list says beside its rows, each row passing its schema. */
-function sendList(
+export function sendList(
   res: Response,
   schema: z.ZodTypeAny,
   page: { readonly data: readonly unknown[]; readonly pagination: object },

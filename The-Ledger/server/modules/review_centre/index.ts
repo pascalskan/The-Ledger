@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { bind, userAuthorityPort, type ModuleRegistration, type UnitOfWork } from "../../platform";
 import { pendingSubmissionsPort, shiftEndedPort } from "../operational";
+import { createAdvisoryRouter } from "./api/advisory-router";
 import { createFilesRouter } from "./api/files-router";
 import { createIssueRouter } from "./api/issue-router";
 import { createReviewRouter } from "./api/review-router";
@@ -9,6 +10,7 @@ import { approvalEffectsPort } from "./application/approval-effects";
 import { createReadApprovalForEffects } from "./application/approval-read";
 import type { UsageCatalogue } from "./application/usage-catalogue";
 import {
+  createAdvisory,
   createFileDependencies,
   createPendingSubmissionsProvider,
   createReviewDependencies,
@@ -68,11 +70,13 @@ export function createReviewCentreModule(options: ReviewCentreOptions = {}): Mod
       "/review-centre": (deps) => {
         // A port can be taken only while the routers are built, so this is done inside the factory.
         const shared = createReviewDependencies(deps, options.usageCatalogue);
+        const review = createReviewUseCases(deps, shared);
         return Router().use(
           createSubmitterRouter(deps, shared, createTimesheetCorrection(shared)),
           createFilesRouter(deps, createFileDependencies(deps, shared)),
           createIssueRouter(deps, shared),
-          createReviewRouter(deps, createReviewUseCases(deps, shared)),
+          createReviewRouter(deps, review),
+          createAdvisoryRouter(deps, createAdvisory(shared, review.reads)),
         );
       },
     },

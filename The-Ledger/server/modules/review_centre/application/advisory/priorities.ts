@@ -1,11 +1,12 @@
 import type { ExecutionContext, RunInTransaction, UnitOfWork } from "../../../../platform";
 import { priorityOf, type Priority } from "../../domain/advisory";
+import type { PageFacts } from "../../domain/advisory-reads";
 import type { SubmissionFlag } from "../../domain/codes";
 import type { SubmissionHeader } from "../../domain/repositories";
-import { RELATED_EXPENSE_FLAGS, submissionFlags, type OverlapRow } from "../../domain/review-flags";
+import { submissionFlags } from "../../domain/review-flags";
 import { reviewerOf, type ReviewActor } from "../review-context";
 import type { ListFilters, Placed, QueueItem } from "../review-reads";
-import type { PageFacts } from "./facts";
+import { expenseFlagFacts, reportFlagFacts, timesheetFlagFacts } from "../submission-facts";
 
 // Q4-09: the queue's page in the queue's order, each row with its advice (§4.14, §6.3). One unit,
 // no lock, no write, and no price is read.
@@ -19,14 +20,17 @@ export interface PriorityDependencies {
   readonly run: RunInTransaction;
   /** The queue's own page: its scope, order, filters and `canDecide`, one row over the limit. */
   readonly queuePage: (uow: UnitOfWork, actor: ReviewActor, filters: ListFilters) => Promise<readonly QueueRow[]>;
-  readonly facts: PageFacts;
+  readonly facts: PageFacts<UnitOfWork>;
 }
 
 export type PriorityItem = QueueItem & Priority;
 
+// The words a route checks an answer against: `api/` does not read `domain/`.
+export { PRIORITY_BANDS, PRIORITY_CHECKS, PRIORITY_REASONS } from "../../domain/advisory";
+
 /** The flag codes of each row: the rules of §4.5 on facts read once for the whole page. */
 async function flagsOfPage(
-  facts: PageFacts,
+  facts: PageFacts<UnitOfWork>,
   uow: UnitOfWork,
   viewerId: string,
   headers: readonly SubmissionHeader[],
@@ -42,7 +46,7 @@ async function flagsOfPage(
   const firstHours = await facts.findFirstHours(uow, shiftIds);
   const intersecting = await facts.listIntersecting(uow, timesheetIds);
   const expenses = await facts.findExpenses(uow, expenseIds);
-  const related = await facts.listRelatedExpenses(uow, expenseIds);
+  const related = await facts.listRelatedExpenses(uow, expenseIds, { sameAuthorOnly: true });
   const files = await facts.listFiles(uow, [...reportIds, ...expenseIds]);
 
   return new Map(
@@ -51,11 +55,6 @@ async function flagsOfPage(
       const timesheet = timesheets.get(id);
       const expense = expenses.get(id);
       const owned = files.get(id) ?? [];
-      const others = related.get(id) ?? [];
-      const rows = (test: (other: (typeof others)[number]) => boolean) =>
-        others.filter(test).map(({ submissionId, status, requiresCeo }) => ({ submissionId, status, requiresCeo }));
-      // No code depends on an overlapping row's manager: only that there is one.
-      const overlaps: OverlapRow[] = (intersecting.get(id) ?? []).map((other) => ({ ...other, managerId: "" }));
       const flags = submissionFlags({
         type: header.type,
         submissionId: id,
@@ -64,30 +63,12 @@ async function flagsOfPage(
         arrivedLate: header.arrivedLate,
         workOf: header.workOf,
         isCorrection: header.rejectedSubmissionRef !== null,
+        // No code depends on an overlapping row's manager, so none is read.
         ...(timesheet === undefined
           ? {}
-          : { timesheet: { ...timesheet, first: firstHours.get(header.shiftId!)!, overlaps } }),
-        ...(expense === undefined
-          ? {}
-          : {
-              expense: {
-                amount: expense.amount,
-                receiptArrived: owned.some((file) => file.purpose === "receipt" && file.uploadedAt !== null),
-                assignmentRemovedAt: expense.assignmentRemovedAt,
-                related: Object.fromEntries(
-                  RELATED_EXPENSE_FLAGS.map((code) => [
-                    code,
-                    code === "same_day_expenses"
-                      ? rows((other) => other.sameDay)
-                      : code === "uncorrected_ceo_expense"
-                        ? rows((other) => other.uncorrectedCeo)
-                        : // Another sender's cost is no part of the advice.
-                          [],
-                  ]),
-                ) as Record<(typeof RELATED_EXPENSE_FLAGS)[number], ReturnType<typeof rows>>,
-              },
-            }),
-        ...(header.type === "report" ? { filesMissing: owned.some((file) => file.uploadedAt === null) } : {}),
+          : timesheetFlagFacts(timesheet, firstHours.get(header.shiftId!)!, intersecting.get(id) ?? [], () => "")),
+        ...(expense === undefined ? {} : expenseFlagFacts(expense, owned, related.get(id) ?? [])),
+        ...(header.type === "report" ? reportFlagFacts(owned) : {}),
       });
       return [id, new Set<SubmissionFlag>(flags.map((flag) => flag.code))];
     }),
