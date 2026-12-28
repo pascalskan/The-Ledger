@@ -1,4 +1,5 @@
 import type { FileOwnerState } from "./files";
+import type { Lineage } from "./correction";
 import type {
   ExpenseCategory,
   IssueStatus,
@@ -34,8 +35,10 @@ export interface NewTimesheet extends StoredFlags {
   readonly pmCloseReason: string | null;
   readonly recordedBy: string;
   readonly startReceivedAt: Date;
-  readonly endReceivedAt: Date;
+  readonly endReceivedAt: Date | null;
   readonly removedAt: Date | null;
+  readonly rejectedSubmissionRef: string | null;
+  readonly capturedAt: Date | null;
   /** Decimal text, frozen with the submission. */
   readonly rate: string;
   readonly rateCurrency: string;
@@ -44,12 +47,32 @@ export interface NewTimesheet extends StoredFlags {
   readonly requiresCeo: boolean;
 }
 
+/** The facts of the shift that a correction copies from the submission it replaces (§4.5). */
+export type CopiedShiftFacts = Pick<
+  NewTimesheet,
+  | "assignmentId"
+  | "startedAt"
+  | "endedAt"
+  | "pmClosed"
+  | "pmClosedBy"
+  | "pmCloseReason"
+  | "recordedBy"
+  | "startReceivedAt"
+  | "endReceivedAt"
+  | "removedAt"
+  | "startsBeforeAssignment"
+  | "endsAfterRemoval"
+  | "endsAfterCompletion"
+>;
+
 export interface TimesheetRepository<Unit> {
   /**
    * Writes the header, the facts and the price: there is no way to write one without the others. All
-   * the worked time is billable, and the database computes the value.
+   * the worked time is billable, and the database computes the value. False when the id or another
+   * uniqueness rule refused the header: nothing is written then.
    */
-  insertTimesheet(unit: Unit, timesheet: NewTimesheet): Promise<void>;
+  insertTimesheet(unit: Unit, timesheet: NewTimesheet): Promise<boolean>;
+  findShiftFacts(unit: Unit, submissionId: string): Promise<CopiedShiftFacts | null>;
 }
 
 /** A submission of a job that keeps it from closing: waiting, or lost for good by closing. */
@@ -311,8 +334,10 @@ export interface IntakeRepository<Unit> {
   /** The database's `clock_timestamp()`, read after the locks. */
   now(unit: Unit): Promise<Date>;
   findHeader(unit: Unit, submissionId: string): Promise<StoredHeader | null>;
-  /** The shift's reports: whether one is live, and the latest rejected one. */
-  reportsOfShift(unit: Unit, shiftId: string): Promise<{ readonly live: boolean; readonly latestRejected: string | null }>;
+  /** The shift's submissions of one type. */
+  lineageOfShift(unit: Unit, shiftId: string, type: "timesheet" | "report"): Promise<Lineage>;
+  /** Whether a correction of this submission that was not withdrawn is stored. */
+  hasCorrection(unit: Unit, submissionId: string): Promise<boolean>;
   /**
    * What counts towards the account's limits (§4.15) in the last 7 days, after `liftedAt`: its items,
    * a timesheet only when it follows another of its shift, and the files it declared itself.
@@ -342,6 +367,8 @@ export interface MySubmissionRow {
   readonly rejectionReason: string | null;
   readonly position: Position;
 }
+
+export const lineageKey = (shiftId: string, type: SubmissionType): string => `${shiftId}:${type}`;
 
 export interface MyFilter {
   readonly type: SubmissionType | null;
@@ -381,6 +408,14 @@ export interface MineRepository<Unit> {
     limit: number,
   ): Promise<readonly MySubmissionRow[]>;
   contentsOf(unit: Unit, rows: readonly MySubmissionRow[]): Promise<MyContents>;
+  /**
+   * For a page's rows: the lineage of each shift, by `lineageKey`, and which rows have a correction
+   * that was not withdrawn. Read by set.
+   */
+  correctionFacts(
+    unit: Unit,
+    rows: readonly MySubmissionRow[],
+  ): Promise<{ readonly lineages: ReadonlyMap<string, Lineage>; readonly corrected: ReadonlySet<string> }>;
   /** The actor's own, newest first. The status is read at `now`, as the answer's is. */
   listIssues(
     unit: Unit,

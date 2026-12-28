@@ -41,10 +41,11 @@ function world(change: Partial<SubmissionHeader> = {}, { jobStatus = "closed", c
     run: (_context: ExecutionContext, work: (unit: unknown) => Promise<unknown>) => work(uow),
     authority: { lockAndConfirm: async () => undefined },
     users,
-    jobs: { lockJobForSubmission: async () => jobStatus },
+    jobs: { lockJobForSubmission: async () => jobStatus, getJobContexts: async () => [{ jobId: header.jobId, status: jobStatus }] },
     mine: {
       listSubmissions: async () => [{ ...header }],
       contentsOf: async () => ({ expenses: new Map([[S, {}]]), files: new Map() }),
+      correctionFacts: async () => ({ lineages: new Map(), corrected: new Set() }),
     },
     reads: { inScope: async () => ({ assignedPmId: "m" }), detailOf: async () => ({ answered: true }) },
     reviews: {

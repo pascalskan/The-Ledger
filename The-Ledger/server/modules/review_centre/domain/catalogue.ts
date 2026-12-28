@@ -27,6 +27,11 @@ export const AUDIT_CATALOGUE = {
   issueResolved: { type: "issue_resolved", jobRequired: true },
   issueClosed: { type: "issue_closed", jobRequired: true },
   issueCeoClosed: { type: "issue_ceo_closed", jobRequired: true },
+  timesheetResubmitted: { type: "timesheet_resubmitted", jobRequired: true },
+  reportResubmitted: { type: "report_resubmitted", jobRequired: true },
+  expenseResubmitted: { type: "expense_resubmitted", jobRequired: true },
+  submissionCorrectionCreated: { type: "submission_correction_created", jobRequired: true },
+  submissionResubmitted: { type: "submission_resubmitted", jobRequired: true },
 } as const satisfies Record<string, Registration>;
 
 export const EVENT_CATALOGUE = {
@@ -44,4 +49,7 @@ export const EVENT_CATALOGUE = {
   issueInProgress: { type: "IssueInProgress", jobRequired: true },
   issueResolved: { type: "IssueResolved", jobRequired: true },
   issueClosed: { type: "IssueClosed", jobRequired: true },
+  timesheetResubmitted: { type: "TimesheetResubmitted", jobRequired: true },
+  reportResubmitted: { type: "ReportResubmitted", jobRequired: true },
+  expenseResubmitted: { type: "ExpenseResubmitted", jobRequired: true },
 } as const satisfies Record<string, Registration>;

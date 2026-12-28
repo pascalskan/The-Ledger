@@ -13,6 +13,7 @@ import {
   createReviewDependencies,
   createReviewUseCases,
   createShiftEndedProvider,
+  createTimesheetCorrection,
 } from "./dependencies";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import { reviewRepository } from "./infrastructure/review-repository";
@@ -62,7 +63,7 @@ export function createReviewCentreModule(options: ReviewCentreOptions = {}): Mod
         // A port can be taken only while the routers are built, so this is done inside the factory.
         const shared = createReviewDependencies(deps, options.usageCatalogue);
         return Router().use(
-          createSubmitterRouter(deps, shared),
+          createSubmitterRouter(deps, shared, createTimesheetCorrection(shared)),
           createFilesRouter(deps, createFileDependencies(deps, shared)),
           createIssueRouter(deps, shared),
           createReviewRouter(deps, createReviewUseCases(deps, shared)),

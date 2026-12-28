@@ -20,17 +20,19 @@ export const keyReused = () => new RefusedError("SUBMISSION_KEY_REUSED");
 
 /**
  * The grace period of a first-time cost or problem (D-34), after the replay answer and before the
- * job's state. Answers the sender's removal, which the new row carries.
+ * job's state. A correction that stays on its job is not first-time. Answers the sender's removal,
+ * which every new row carries.
  */
 export async function admitted(
   deps: ReviewDependencies,
   uow: UnitOfWork,
   jobId: string,
   actor: Actor,
+  firstTime = true,
 ): Promise<{ readonly now: Date; readonly removedAt: Date | null }> {
   const removal = await deps.jobs.getLastRemoval(uow, jobId, actor.userId);
   const now = await deps.intake.now(uow);
-  assertWithinGrace(removal, now);
+  if (firstTime) assertWithinGrace(removal, now);
   return { now, removedAt: removal?.removedAt ?? null };
 }
 

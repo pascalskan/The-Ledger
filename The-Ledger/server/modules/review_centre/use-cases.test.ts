@@ -26,7 +26,7 @@ describe("a shift end", () => {
       return "id";
     };
     const deps: ShiftTimesheetDependencies = {
-      timesheets: { insertTimesheet: async (_uow, row) => void calls.push(["insert", row]) },
+      timesheets: { insertTimesheet: async (_uow, row) => (calls.push(["insert", row]), true) },
       jobs: {
         getJobContext: async () => {
           calls.push(["job", null]);
@@ -109,12 +109,17 @@ describe("a shift end", () => {
       ...["issue_acknowledged", "issue_in_progress", "issue_resolved", "issue_closed", "issue_ceo_closed"].map(
         (type) => ({ type, jobRequired: true }),
       ),
+      ...[
+        "timesheet_resubmitted", "report_resubmitted", "expense_resubmitted", "submission_correction_created",
+        "submission_resubmitted",
+      ].map((type) => ({ type, jobRequired: true })),
     ]);
     expect(Object.values(EVENT_CATALOGUE)).toEqual(
       [
         "TimesheetSubmitted", "TimesheetRejected", "ReportRejected", "ExpenseRejected", "TimesheetWithdrawn",
         "ReportWithdrawn", "ExpenseWithdrawn", "ReportSubmitted", "ExpenseSubmitted", "IssueSubmitted",
-        "IssueAcknowledged", "IssueInProgress", "IssueResolved", "IssueClosed",
+        "IssueAcknowledged", "IssueInProgress", "IssueResolved", "IssueClosed", "TimesheetResubmitted",
+        "ReportResubmitted", "ExpenseResubmitted",
       ].map((type) => ({
         type,
         jobRequired: true,

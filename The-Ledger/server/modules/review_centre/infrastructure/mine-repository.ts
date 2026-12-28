@@ -1,12 +1,14 @@
 import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { UnitOfWork } from "../../../platform";
 import type { SubmissionStatus, SubmissionType } from "../domain/codes";
-import type {
-  ExpenseContent,
-  MineRepository,
-  MyIssueRow,
-  MySubmissionRow,
-  MyTimesheet,
+import { lineageOf, type ShiftSubmission } from "../domain/correction";
+import {
+  lineageKey,
+  type ExpenseContent,
+  type MineRepository,
+  type MyIssueRow,
+  type MySubmissionRow,
+  type MyTimesheet,
 } from "../domain/repositories";
 import { expensesByIds } from "./expense-repository";
 import { fileRepository, listFilesWhere } from "./file-repository";
@@ -117,6 +119,39 @@ export const mineRepository: MineRepository<UnitOfWork> = {
       reports: await reportsByIds(uow, idsOf("report")),
       expenses: await expensesOf(uow, idsOf("expense")),
       files: byId(declared, (f) => f.submissionId!),
+    };
+  },
+
+  async correctionFacts(uow, rows) {
+    const { companyId } = uow.context;
+    const shiftIds = [...new Set(rows.flatMap((r) => (r.shiftId === null ? [] : [r.shiftId])))];
+    const grouped = new Map<string, ShiftSubmission[]>();
+    if (shiftIds.length > 0) {
+      const result = await uow.tx.execute(
+        sql`SELECT shift_id AS "shiftId", submission_type AS "type", submission_id AS "submissionId", status
+              FROM ${submissions}
+             WHERE company_id = ${companyId} AND shift_id = ANY(${sql.param(shiftIds)}::uuid[])
+             ORDER BY submitted_at DESC, submission_id DESC`,
+      );
+      for (const row of result.rows as unknown as (ShiftSubmission & { shiftId: string; type: SubmissionType })[]) {
+        const key = lineageKey(row.shiftId, row.type);
+        grouped.set(key, [...(grouped.get(key) ?? []), row]);
+      }
+    }
+    const ids = rows.filter((r) => r.type === "expense").map((r) => r.submissionId);
+    const corrected =
+      ids.length === 0
+        ? []
+        : (
+            await uow.tx.execute(
+              sql`SELECT DISTINCT rejected_submission_ref AS "id" FROM ${submissions}
+                   WHERE company_id = ${companyId} AND rejected_submission_ref = ANY(${sql.param(ids)}::uuid[])
+                     AND status <> 'withdrawn'`,
+            )
+          ).rows;
+    return {
+      lineages: new Map([...grouped].map(([key, found]) => [key, lineageOf(found)])),
+      corrected: new Set((corrected as unknown as { id: string }[]).map((r) => r.id)),
     };
   },
 

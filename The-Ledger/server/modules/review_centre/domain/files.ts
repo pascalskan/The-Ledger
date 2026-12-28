@@ -1,5 +1,6 @@
 import { RefusedError } from "./errors";
 import { issueStatusAt, type IssueState } from "./issue";
+import type { NewFile, StoredFile } from "./repositories";
 
 // When a declared file may still arrive, and what may be stored as it (§4.13, UC4-14, UC4-15).
 
@@ -34,4 +35,23 @@ export function isDeclaredContent(
 ): boolean {
   const leading = LEADING[contentType];
   return leading !== undefined && found.byteSize === byteSize && leading.every((byte, i) => found.head[i] === byte);
+}
+
+/**
+ * A carried file is an arrived one of the submission being corrected, with the same purpose; its type,
+ * size and stored object are the source's (§4.13). Null when one names no such file.
+ */
+export function fillCarried(declared: readonly NewFile[], sources: readonly StoredFile[]): NewFile[] | null {
+  const filled: NewFile[] = [];
+  for (const file of declared) {
+    if (file.copiedFromFileId === null) {
+      filled.push(file);
+      continue;
+    }
+    const source = sources.find((s) => s.fileId === file.copiedFromFileId && s.purpose === file.purpose);
+    if (source === undefined || source.storageKey === null || source.uploadedAt === null) return null;
+    const { contentType, byteSize, storageKey, uploadedAt } = source;
+    filled.push({ ...file, contentType, byteSize, storageKey, uploadedAt });
+  }
+  return filled;
 }
