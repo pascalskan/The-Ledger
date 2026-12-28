@@ -1,8 +1,17 @@
 import { userAuthorityPort, type ModuleDeps } from "../../platform";
-import { getJobContexts, getShiftRecord, listManagedJobIds, lockJobForSubmission } from "../operational";
 import { getDisplayNames, getUserContexts, listActiveUsers } from "../identity";
 import type { PendingSubmissions, ShiftEnded } from "../operational";
-import { getJobContext } from "../operational";
+import {
+  getJobContext,
+  getJobContexts,
+  getLastRemoval,
+  getLimitLiftedAt,
+  getShiftRecord,
+  isJobManager,
+  listManagedJobIds,
+  lockJobForSubmission,
+  wasEverAssigned,
+} from "../operational";
 import { asPort } from "./api/errors";
 import { approvalEffectsPort } from "./application/approval-effects";
 import type { ReviewDependencies } from "./application/context";
@@ -13,7 +22,10 @@ import { createShiftEnded } from "./application/shift-timesheet";
 import { noUsageCatalogue, type UsageCatalogue } from "./application/usage-catalogue";
 import { expenseRepository } from "./infrastructure/expense-repository";
 import { fileRepository } from "./infrastructure/file-repository";
+import { intakeRepository } from "./infrastructure/intake-repository";
 import { issueRepository } from "./infrastructure/issue-repository";
+import { limitNoticeRepository } from "./infrastructure/limit-notice-repository";
+import { mineRepository } from "./infrastructure/mine-repository";
 import { pricingRepository } from "./infrastructure/pricing-repository";
 import { reportRepository } from "./infrastructure/report-repository";
 import { reviewFactsRepository } from "./infrastructure/review-facts-repository";
@@ -51,11 +63,25 @@ export function createReviewDependencies(
     usageCatalogue,
     reviews: reviewRepository,
     reviewFacts: reviewFactsRepository,
+    jobs: {
+      lockJobForSubmission,
+      getJobContexts,
+      isJobManager,
+      listManagedJobIds,
+      getJobContext,
+      getShiftRecord,
+      wasEverAssigned,
+      getLastRemoval,
+      getLimitLiftedAt,
+    },
+    intake: intakeRepository,
     reports: reportRepository,
     expenses: expenseRepository,
     issues: issueRepository,
     files: fileRepository,
     warnings: warningRepository,
+    notices: limitNoticeRepository,
+    mine: mineRepository,
   } satisfies ReviewDependencies);
 }
 
@@ -66,12 +92,10 @@ export function createReviewDependencies(
 export function createReviewUseCases(deps: ModuleDeps, shared: ReviewDependencies) {
   const reading = {
     ...shared,
-    jobs: { getJobContext, getJobContexts, listManagedJobIds },
-    shifts: { getShiftRecord },
     pricing: pricingRepository,
     storage: deps.fileStorage,
     approvalAvailable: deps.ports.find(approvalEffectsPort) !== undefined,
   };
   const reads = createReviewReads(reading);
-  return Object.freeze({ reads, commands: createReviewCommands({ ...shared, lockJobForSubmission, reads }) });
+  return Object.freeze({ reads, commands: createReviewCommands({ ...shared, reads }) });
 }

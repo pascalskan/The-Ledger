@@ -99,16 +99,27 @@ describe("a shift end", () => {
       { type: "expense_rejected", jobRequired: true },
       { type: "submission_rejected", jobRequired: true },
       { type: "submission_withdrawn", jobRequired: true },
+      { type: "submission_limit_reached", jobRequired: true },
+      { type: "report_submitted", jobRequired: true },
+      { type: "report_pending_review", jobRequired: true },
+      { type: "expense_submitted", jobRequired: true },
+      { type: "expense_pending_review", jobRequired: true },
+      { type: "issue_expense_linked", jobRequired: true },
+      { type: "issue_submitted", jobRequired: true },
+      ...["issue_acknowledged", "issue_in_progress", "issue_resolved", "issue_closed", "issue_ceo_closed"].map(
+        (type) => ({ type, jobRequired: true }),
+      ),
     ]);
-    expect(Object.values(EVENT_CATALOGUE).map(({ type }) => type)).toEqual([
-      "TimesheetSubmitted",
-      "TimesheetRejected",
-      "ReportRejected",
-      "ExpenseRejected",
-      "TimesheetWithdrawn",
-      "ReportWithdrawn",
-      "ExpenseWithdrawn",
-    ]);
+    expect(Object.values(EVENT_CATALOGUE)).toEqual(
+      [
+        "TimesheetSubmitted", "TimesheetRejected", "ReportRejected", "ExpenseRejected", "TimesheetWithdrawn",
+        "ReportWithdrawn", "ExpenseWithdrawn", "ReportSubmitted", "ExpenseSubmitted", "IssueSubmitted",
+        "IssueAcknowledged", "IssueInProgress", "IssueResolved", "IssueClosed",
+      ].map((type) => ({
+        type,
+        jobRequired: true,
+      })),
+    );
   });
 });
 

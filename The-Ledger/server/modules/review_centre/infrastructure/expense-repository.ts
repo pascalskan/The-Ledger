@@ -1,12 +1,29 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { UnitOfWork } from "../../../platform";
 import type { ExpenseCategory } from "../domain/codes";
-import type { ExpenseRepository } from "../domain/repositories";
+import type { ExpenseRepository, StoredExpense } from "../domain/repositories";
 import { insertFiles } from "./file-repository";
 import { insertHeader } from "./header";
 import { expenseSubmissions } from "./schema";
 
 // T4-8 with its header and receipt: all written in the header's transaction.
+
+/** The content of these expenses. An id that is no expense is absent. */
+export async function expensesByIds(uow: UnitOfWork, ids: readonly string[]): Promise<Map<string, StoredExpense>> {
+  if (ids.length === 0) return new Map();
+  const rows = await uow.tx
+    .select()
+    .from(expenseSubmissions)
+    .where(
+      and(eq(expenseSubmissions.companyId, uow.context.companyId), inArray(expenseSubmissions.submissionId, [...ids])),
+    );
+  return new Map(
+    rows.map(({ companyId: _company, submissionId, category, ...rest }) => [
+      submissionId,
+      { ...rest, category: category as ExpenseCategory },
+    ]),
+  );
+}
 
 export const expenseRepository: ExpenseRepository<UnitOfWork> = {
   async insertExpense(uow, e) {
@@ -24,17 +41,6 @@ export const expenseRepository: ExpenseRepository<UnitOfWork> = {
   },
 
   async findExpense(uow, submissionId) {
-    const [row] = await uow.tx
-      .select()
-      .from(expenseSubmissions)
-      .where(
-        and(
-          eq(expenseSubmissions.companyId, uow.context.companyId),
-          eq(expenseSubmissions.submissionId, submissionId),
-        ),
-      );
-    if (row === undefined) return null;
-    const { companyId: _company, submissionId: _id, category, ...rest } = row;
-    return { ...rest, category: category as ExpenseCategory };
+    return (await expensesByIds(uow, [submissionId])).get(submissionId) ?? null;
   },
 };

@@ -13,8 +13,10 @@ import { EXPENSE_CATEGORIES, ISSUE_TYPES, OBSERVATION_TYPES, SEVERITIES } from "
 import type { NewExpense, NewFile, NewIssue, NewReport } from "../domain/repositories";
 import { expenseRepository } from "./expense-repository";
 import { fileRepository, insertFiles } from "./file-repository";
+import { issueStatusAt, RESOLVED_ISSUE_OPEN_MS } from "../domain/issue";
 import { issueRepository } from "./issue-repository";
 import { limitNoticeRepository } from "./limit-notice-repository";
+import { mineRepository } from "./mine-repository";
 import { reportRepository } from "./report-repository";
 
 // The catalogue, checks, keys and triggers of part 4.2's tables (§3.5, §3.6, §3.8 to §3.9a, §3.11,
@@ -905,7 +907,7 @@ describe("the repositories, as ledger_app", () => {
   });
   const headerOf = (w: World) => ({
     submissionId: randomUUID(), jobId: w.jobId, submitterId: w.workerId, requiresCeo: false, rejectedSubmissionRef: null,
-    capturedAt: AT, offlineQueued: true, deviceId: "phone",
+    capturedAt: AT, offlineQueued: true, deviceId: "phone", arrivedLate: false, workOf: null,
   });
   const reportOf = async (w: World, change: Partial<NewReport> = {}): Promise<NewReport> => ({
     ...headerOf(w),
@@ -1081,6 +1083,30 @@ describe("the repositories, as ledger_app", () => {
       asApp(of, (uow) => issueRepository.listUnacknowledgedSerious(uow, jobId));
     expect(await read(w, w.jobId)).toEqual([first, later]);
     expect(await read(other, w.jobId)).toEqual([]);
+  });
+
+  it("filters the sender's problems by the status their view reads at the same clock, at the border", async () => {
+    const w = await world();
+    // Microseconds past the millisecond: the domain does not see them, so the filter must not either.
+    const resolvedAt = "2026-03-02T09:00:00.123999Z";
+    const issueId = await issue(w, { ...standing(w).resolved, resolved_at: resolvedAt });
+    const border = new Date("2026-03-02T09:00:00.123Z").getTime() + RESOLVED_ISSUE_OPEN_MS;
+    for (const [now, reads] of [
+      [new Date(border), "resolved"],
+      [new Date(border + 1), "closed"],
+    ] as const) {
+      const listed = (status: "resolved" | "closed" | null) =>
+        asApp(w, (uow) =>
+          mineRepository.listIssues(uow, w.workerId, { status, now, jobId: null }, null, 5),
+        ).then((found) => found.map((row) => row.issueId));
+      const [row] = await asApp(w, (uow) =>
+        mineRepository.listIssues(uow, w.workerId, { status: null, now, jobId: null }, null, 5),
+      );
+      expect(issueStatusAt(row!, now)).toBe(reads);
+      expect([await listed("resolved"), await listed("closed")]).toEqual(
+        reads === "resolved" ? [[issueId], []] : [[], [issueId]],
+      );
+    }
   });
 
   it("takes a position from 1", async () => {

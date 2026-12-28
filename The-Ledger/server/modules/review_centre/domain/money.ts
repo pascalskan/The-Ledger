@@ -38,6 +38,19 @@ export class Money {
   }
 }
 
+// numeric(12,3) of a stock line.
+const QUANTITY = /^(\d{1,9})(?:\.(\d{1,3}))?$/;
+
+/** A quantity of stock: decimal text above nothing, canonical with three decimals as the column returns it. */
+export function stockQuantity(raw: unknown): string {
+  const match = typeof raw === "string" ? QUANTITY.exec(raw) : null;
+  const value = match === null ? "" : `${match[1]!.replace(/^0+(?=\d)/, "")}.${(match[2] ?? "").padEnd(3, "0")}`;
+  if (match === null || /^0\.000$/.test(value)) {
+    throw new InvalidValueError("quantity", "out_of_range", "Enter a quantity above 0, with at most three decimals.");
+  }
+  return value;
+}
+
 // numeric(12,2) and at least 0.01 (invariant 19).
 const LARGEST_EXPENSE_MINOR = 999_999_999_999n;
 

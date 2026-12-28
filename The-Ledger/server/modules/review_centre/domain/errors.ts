@@ -16,12 +16,21 @@ export type FieldName =
   | "amount"
   | "category"
   | "currency"
+  | "dateIncurred"
+  | "description"
+  | "deviceId"
+  | "issueStatus"
   | "issueType"
   | "observationType"
   | "reason"
+  | "resolutionNote"
   | "severity"
   | "submissionType"
-  | "workedSeconds";
+  | "workedSeconds"
+  | "notes"
+  | "quantity"
+  | "title"
+  | "workSummary";
 
 export class InvalidValueError extends Error {
   override readonly name = "InvalidValueError";

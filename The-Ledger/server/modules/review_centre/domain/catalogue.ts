@@ -1,5 +1,6 @@
 // The audit entry types and event types this module owns (Phase 4 spec §7, §8), those of part 4.1.
 // The use cases name them from here, so a type cannot be written that was not registered.
+// Part 4.2's intake follows those of part 4.1.
 
 interface Registration {
   readonly type: string;
@@ -14,6 +15,18 @@ export const AUDIT_CATALOGUE = {
   expenseRejected: { type: "expense_rejected", jobRequired: true },
   submissionRejected: { type: "submission_rejected", jobRequired: true },
   submissionWithdrawn: { type: "submission_withdrawn", jobRequired: true },
+  submissionLimitReached: { type: "submission_limit_reached", jobRequired: true },
+  reportSubmitted: { type: "report_submitted", jobRequired: true },
+  reportPendingReview: { type: "report_pending_review", jobRequired: true },
+  expenseSubmitted: { type: "expense_submitted", jobRequired: true },
+  expensePendingReview: { type: "expense_pending_review", jobRequired: true },
+  issueExpenseLinked: { type: "issue_expense_linked", jobRequired: true },
+  issueSubmitted: { type: "issue_submitted", jobRequired: true },
+  issueAcknowledged: { type: "issue_acknowledged", jobRequired: true },
+  issueInProgress: { type: "issue_in_progress", jobRequired: true },
+  issueResolved: { type: "issue_resolved", jobRequired: true },
+  issueClosed: { type: "issue_closed", jobRequired: true },
+  issueCeoClosed: { type: "issue_ceo_closed", jobRequired: true },
 } as const satisfies Record<string, Registration>;
 
 export const EVENT_CATALOGUE = {
@@ -24,4 +37,11 @@ export const EVENT_CATALOGUE = {
   timesheetWithdrawn: { type: "TimesheetWithdrawn", jobRequired: true },
   reportWithdrawn: { type: "ReportWithdrawn", jobRequired: true },
   expenseWithdrawn: { type: "ExpenseWithdrawn", jobRequired: true },
+  reportSubmitted: { type: "ReportSubmitted", jobRequired: true },
+  expenseSubmitted: { type: "ExpenseSubmitted", jobRequired: true },
+  issueSubmitted: { type: "IssueSubmitted", jobRequired: true },
+  issueAcknowledged: { type: "IssueAcknowledged", jobRequired: true },
+  issueInProgress: { type: "IssueInProgress", jobRequired: true },
+  issueResolved: { type: "IssueResolved", jobRequired: true },
+  issueClosed: { type: "IssueClosed", jobRequired: true },
 } as const satisfies Record<string, Registration>;

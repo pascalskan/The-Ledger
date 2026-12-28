@@ -1,15 +1,29 @@
 import { ForbiddenError, type ExecutionContext, type RunInTransaction, type UnitOfWork, type UserAuthorityPort } from "../../../platform";
 import type { getDisplayNames, getUserContexts, listActiveUsers } from "../../identity";
-import type { UsageCatalogue } from "./usage-catalogue";
+import type {
+  getJobContext,
+  getJobContexts,
+  getLastRemoval,
+  getLimitLiftedAt,
+  getShiftRecord,
+  isJobManager,
+  listManagedJobIds,
+  lockJobForSubmission,
+  wasEverAssigned,
+} from "../../operational";
 import type {
   ExpenseRepository,
   FileRepository,
+  IntakeRepository,
   IssueRepository,
+  LimitNoticeRepository,
+  MineRepository,
   ReportRepository,
   ReviewFactsRepository,
   ReviewRepository,
   WarningRepository,
 } from "../domain/repositories";
+import type { UsageCatalogue } from "./usage-catalogue";
 
 // What every use case of the module shares. A job's use case adds the repositories it needs, and
 // their line in `dependencies.ts`.
@@ -20,6 +34,19 @@ export interface Directory {
   readonly listActiveUsers: typeof listActiveUsers;
 }
 
+/** What the use cases ask of Operational (Phase 3 §4.9). */
+export interface Jobs {
+  readonly lockJobForSubmission: typeof lockJobForSubmission;
+  readonly getJobContexts: typeof getJobContexts;
+  readonly isJobManager: typeof isJobManager;
+  readonly listManagedJobIds: typeof listManagedJobIds;
+  readonly getJobContext: typeof getJobContext;
+  readonly getShiftRecord: typeof getShiftRecord;
+  readonly wasEverAssigned: typeof wasEverAssigned;
+  readonly getLastRemoval: typeof getLastRemoval;
+  readonly getLimitLiftedAt: typeof getLimitLiftedAt;
+}
+
 export interface ReviewDependencies {
   readonly run: RunInTransaction;
   readonly authority: UserAuthorityPort;
@@ -27,11 +54,15 @@ export interface ReviewDependencies {
   readonly usageCatalogue: UsageCatalogue;
   readonly reviews: ReviewRepository<UnitOfWork>;
   readonly reviewFacts: ReviewFactsRepository<UnitOfWork>;
+  readonly jobs: Jobs;
+  readonly intake: IntakeRepository<UnitOfWork>;
   readonly reports: ReportRepository<UnitOfWork>;
   readonly expenses: ExpenseRepository<UnitOfWork>;
   readonly issues: IssueRepository<UnitOfWork>;
   readonly files: FileRepository<UnitOfWork>;
   readonly warnings: WarningRepository<UnitOfWork>;
+  readonly notices: LimitNoticeRepository<UnitOfWork>;
+  readonly mine: MineRepository<UnitOfWork>;
 }
 
 export type ActorRole = "ceo" | "pm" | "worker";

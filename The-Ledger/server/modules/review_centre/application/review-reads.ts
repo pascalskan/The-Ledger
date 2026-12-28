@@ -41,12 +41,6 @@ const JOBS_AT_ONCE = 200;
 export { SUBMISSION_FLAGS, SUBMISSION_STATUSES, SUBMISSION_TYPES, type SubmissionType } from "../domain/codes";
 
 export interface ReviewReadDependencies extends ReviewDependencies {
-  readonly jobs: {
-    readonly getJobContext: typeof getJobContext;
-    readonly getJobContexts: typeof getJobContexts;
-    readonly listManagedJobIds: typeof listManagedJobIds;
-  };
-  readonly shifts: { readonly getShiftRecord: typeof getShiftRecord };
   readonly pricing: PricingRepository<UnitOfWork>;
   readonly storage: Pick<FileStorage, "signDownload">;
   /** Whether the approval port is provided. */
@@ -268,7 +262,7 @@ export function createReviewReads(deps: ReviewReadDependencies) {
   async function reportParts(uow: UnitOfWork, header: SubmissionHeader) {
     const report = (await deps.reports.findReport(uow, header.submissionId))!;
     const files = await deps.files.listForSubmission(uow, header.submissionId);
-    const shift = (await deps.shifts.getShiftRecord(uow, header.shiftId!))!;
+    const shift = (await deps.jobs.getShiftRecord(uow, header.shiftId!))!;
     const workerId = header.workOf ?? header.submitterId;
     const stockItemIds = report.stockLines.map((line) => line.stockItemId);
     const described = await deps.usageCatalogue.describeUsage(uow, {

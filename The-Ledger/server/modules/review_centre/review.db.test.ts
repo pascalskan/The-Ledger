@@ -472,6 +472,38 @@ describe("what a detail is made of", () => {
   });
 });
 
+describe("withdrawing", () => {
+  const withdraw = (who: Person, id: string) => post(who, `/me/submissions/${id}/withdraw`);
+
+  it("answers the sender with their own view, repeats as it is, and then leaves nothing to decide", async () => {
+    const w = await world();
+    const id = await expense(w);
+    const withdrawnAt = async () =>
+      (
+        await owner<{ at: Date }>("SELECT withdrawn_at AS at FROM review.submissions WHERE submission_id = $1", [id])
+      )[0]!.at;
+
+    const first = await withdraw(w.worker, id);
+    expect([first.status, first.data.status, first.data.canWithdraw]).toEqual([200, "withdrawn", false]);
+    expect(Object.keys(first.data)).not.toContain("flags");
+    const once = await withdrawnAt();
+    const again = await withdraw(w.worker, id);
+    expect([again.status, again.data.status, await withdrawnAt()]).toEqual([200, "withdrawn", once]);
+    expect(ids((await get(w.ceo, "/queue")).data)).not.toContain(id);
+  });
+
+  it("is not found for anyone else, and refused once opened or decided", async () => {
+    const w = await world();
+    const id = await expense(w);
+    for (const who of [w.pm, w.ceo]) expect((await withdraw(who, id)).status).toBe(404);
+
+    expect((await post(w.ceo, `/expenses/${id}/open`)).status).toBe(200);
+    expect((await withdraw(w.worker, id)).code).toBe("REVIEW_STARTED");
+    expect((await post(w.ceo, `/expenses/${id}/reject`, { reason: REASON })).status).toBe(200);
+    expect((await withdraw(w.worker, id)).code).toBe("ALREADY_DECIDED");
+  });
+});
+
 describe("the accounts that send unusually much", () => {
   it("names them on the first page only, a PM for their own jobs, and keeps a limit of the whole account from a PM", async () => {
     const w = await world();

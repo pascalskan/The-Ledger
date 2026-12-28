@@ -52,12 +52,21 @@ const FIELDS: Readonly<Record<FieldName, true>> = {
   amount: true,
   category: true,
   currency: true,
+  issueStatus: true,
   issueType: true,
   observationType: true,
   reason: true,
+  resolutionNote: true,
   severity: true,
   submissionType: true,
   workedSeconds: true,
+  dateIncurred: true,
+  description: true,
+  deviceId: true,
+  notes: true,
+  quantity: true,
+  title: true,
+  workSummary: true,
 };
 
 /**

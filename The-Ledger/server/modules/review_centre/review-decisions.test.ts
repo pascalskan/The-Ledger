@@ -1,19 +1,22 @@
 import { describe, expect, it } from "vitest";
 import type { ExecutionContext } from "../../platform";
 import { createReviewCommands, type ReviewCommandDependencies } from "./application/review-commands";
+import { withdrawSubmission } from "./application/withdraw-submission";
 import { rowsToDecide, type ReviewActor } from "./application/review-context";
 import { canDecide } from "./domain/approval-policy";
 import type { SubmissionHeader } from "./domain/repositories";
 
 // What a rejection and a withdrawal write, whom they refuse, and the only-CEO facts of §4.16. The
-// withdrawal has no route yet.
+// withdrawal answers as the sender reads the item.
 
 const context = (userId: string) =>
   ({ actor: { kind: "user", userId, role: "worker" }, causation: null }) as unknown as ExecutionContext;
 
+const S = "0b9d9d2e-6a0f-4f53-9a0a-000000000001";
+
 function world(change: Partial<SubmissionHeader> = {}, { jobStatus = "closed", ceos = ["c"] } = {}) {
   let header = {
-    submissionId: "s", type: "expense", jobId: "j", submitterId: "w", status: "pending_review", openedAt: null,
+    submissionId: S, type: "expense", jobId: "j", submitterId: "w", status: "pending_review", openedAt: null,
     requiresCeo: false, arrivedLate: false, workOf: null, ...change,
   } as unknown as SubmissionHeader;
   const written: unknown[] = [];
@@ -34,11 +37,15 @@ function world(change: Partial<SubmissionHeader> = {}, { jobStatus = "closed", c
       read.push("managers"), ids.map((userId) => ({ userId, role: "pm", status: "active" }))
     ),
   };
-  const commands = createReviewCommands({
+  const deps = {
     run: (_context: ExecutionContext, work: (unit: unknown) => Promise<unknown>) => work(uow),
     authority: { lockAndConfirm: async () => undefined },
     users,
-    lockJobForSubmission: async () => jobStatus,
+    jobs: { lockJobForSubmission: async () => jobStatus },
+    mine: {
+      listSubmissions: async () => [{ ...header }],
+      contentsOf: async () => ({ expenses: new Map([[S, {}]]), files: new Map() }),
+    },
     reads: { inScope: async () => ({ assignedPmId: "m" }), detailOf: async () => ({ answered: true }) },
     reviews: {
       findHeader: async () => header,
@@ -52,14 +59,16 @@ function world(change: Partial<SubmissionHeader> = {}, { jobStatus = "closed", c
         written.push(["row", by, reason]);
       },
     },
-  } as unknown as ReviewCommandDependencies);
-  return { commands, written, read, users, uow };
+  } as unknown as ReviewCommandDependencies;
+  const commands = createReviewCommands(deps);
+  const withdraw = (as: ExecutionContext) => withdrawSubmission(deps, as, S);
+  return { commands, withdraw, written, read, users, uow };
 }
 
 const manager = (userId: string, role: "ceo" | "pm") =>
   ({ actor: { kind: "user", userId, role }, causation: null }) as unknown as ExecutionContext;
 const REASON = "The receipt is not ours.";
-const reject = (w: ReturnType<typeof world>, as: ExecutionContext) => w.commands.reject(as, "expense", "s", REASON);
+const reject = (w: ReturnType<typeof world>, as: ExecutionContext) => w.commands.reject(as, "expense", S, REASON);
 
 describe("rejecting", () => {
   it("writes the row with its reason, two entries and one event; a repeat writes nothing", async () => {
@@ -70,7 +79,7 @@ describe("rejecting", () => {
       ["row", "m", REASON],
       ["expense_rejected", value],
       ["submission_rejected", value],
-      ["ExpenseRejected", { submissionId: "s", jobId: "j", submitterId: "w", requiresCeo: false, rejectedBy: "m" }],
+      ["ExpenseRejected", { submissionId: S, jobId: "j", submitterId: "w", requiresCeo: false, rejectedBy: "m" }],
     ]);
     w.written.length = 0;
     await reject(w, manager("c", "ceo"));
@@ -118,31 +127,31 @@ describe("rejecting", () => {
 
 describe("withdrawing", () => {
   it("writes the row, one entry and one event for the sender, whatever the job's state", async () => {
-    const { commands, written } = world();
-    expect((await commands.withdraw(context("w"), "s")).status).toBe("withdrawn");
+    const { withdraw, written } = world();
+    expect((await withdraw(context("w"))).status).toBe("withdrawn");
     expect(written).toEqual([
       "row",
       ["submission_withdrawn", { status: "withdrawn" }],
-      ["ExpenseWithdrawn", { submissionId: "s", jobId: "j", submitterId: "w" }],
+      ["ExpenseWithdrawn", { submissionId: S, jobId: "j", submitterId: "w" }],
     ]);
     written.length = 0;
-    expect((await commands.withdraw(context("w"), "s")).status).toBe("withdrawn");
+    expect((await withdraw(context("w"))).status).toBe("withdrawn");
     expect(written).toEqual([]);
   });
 
   it("does not exist for anyone else, the person whose work it is included", async () => {
-    const { commands, written } = world({ workOf: "author" });
+    const { withdraw, written } = world({ workOf: "author" });
     for (const userId of ["other", "author"]) {
-      await expect(commands.withdraw(context(userId), "s")).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(withdraw(context(userId))).rejects.toMatchObject({ code: "NOT_FOUND" });
     }
     expect(written).toEqual([]);
   });
 
   it("is refused once a review has started or a decision is made", async () => {
-    await expect(world({ openedAt: new Date() }).commands.withdraw(context("w"), "s")).rejects.toMatchObject({
+    await expect(world({ openedAt: new Date() }).withdraw(context("w"))).rejects.toMatchObject({
       code: "REVIEW_STARTED",
     });
-    await expect(world({ status: "rejected" }).commands.withdraw(context("w"), "s")).rejects.toMatchObject({
+    await expect(world({ status: "rejected" }).withdraw(context("w"))).rejects.toMatchObject({
       code: "ALREADY_DECIDED",
     });
   });
