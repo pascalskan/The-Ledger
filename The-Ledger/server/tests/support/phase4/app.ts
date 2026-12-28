@@ -11,7 +11,7 @@ import { client as identityClient, type Gate } from '../phase2/http.ts';
 import { identityApp, type IdentityApp } from '../phase2/identity-app.ts';
 import { tokenOf } from '../phase3/api.ts';
 import {
-  loadOperational, seedClient, seedOperationalUsers, seedSite, seedWorkerProfile, seedWorkerRate, type OperationalUsers,
+  loadOperational, requiresCeoReentry, seedClient, seedOperationalUsers, seedSite, seedWorkerProfile, seedWorkerRate, type OperationalUsers,
 } from '../phase3/part-1.ts';
 import { moveJob, seedAssignment, seedJob } from '../phase3/part-2.ts';
 import { msIso } from '../phase3/shifts.ts';
@@ -29,7 +29,11 @@ export async function reviewModules(options: ReviewAppOptions = {}): Promise<(cl
   const operational = await loadOperational();
   const review = options.review === false ? undefined : (await loadReview()).createReviewCentreModule();
   return (clock) => [
-    createIdentityModule({ requireArchivedWork: true, ...(clock === undefined ? {} : { clock }) }),
+    createIdentityModule({
+      requireArchivedWork: true,
+      provideCeoReentry: requiresCeoReentry(operational.operationalModule),
+      ...(clock === undefined ? {} : { clock }),
+    }),
     tenantModule,
     operational.operationalModule,
     ...(review === undefined ? [] : [review]),

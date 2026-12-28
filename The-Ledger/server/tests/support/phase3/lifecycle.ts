@@ -11,7 +11,7 @@ import { again, deliver } from '../phase2/users-api.ts';
 import type { SeededUser } from '../users.ts';
 import { call, expectStatus } from './api.ts';
 import type { Gate32 } from './api-2.ts';
-import { loadOperational, providesArchivedWork } from './part-1.ts';
+import { loadOperational, providesArchivedWork, requiresCeoReentry } from './part-1.ts';
 import { portFakes } from './ports.ts';
 
 export const NEW_PASSWORD = 'a password chosen after the return';
@@ -31,7 +31,11 @@ export function lifecycle(h: Harness, g: Gate32, companyId: string, ceoToken: st
   const build = async (): Promise<TestWorker> => {
     const module = (await loadOperational()).createOperationalModule(portFakes());
     return h.createTestWorker({
-      modules: [createIdentityModule({ requireArchivedWork: providesArchivedWork(module), clock: g.clock.now }), tenantModule, module],
+      modules: [
+        createIdentityModule({ requireArchivedWork: providesArchivedWork(module), provideCeoReentry: requiresCeoReentry(module), clock: g.clock.now }),
+        tenantModule,
+        module,
+      ],
       emailTransport: g.email.transport,
     });
   };

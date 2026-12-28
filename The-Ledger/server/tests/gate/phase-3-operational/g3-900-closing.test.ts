@@ -20,7 +20,7 @@ import { holdThenCommit, LOCK_GUARD_AND_USER } from '../../support/phase2/seed.t
 import { apiEnv } from '../../support/test-env.ts';
 import { call, newSite, ROUTES, tokenOf, unchanged, type Method } from '../../support/phase3/api.ts';
 import { addUser, addWorker, closer, data, job, newJob, refused, ROUTES_32, type Closer } from '../../support/phase3/api-2.ts';
-import { auditEntries, loadOperational, providesArchivedWork, recordedEvents, seedSite, seedClient } from '../../support/phase3/part-1.ts';
+import { auditEntries, loadOperational, providesArchivedWork, recordedEvents, requiresCeoReentry, seedSite, seedClient } from '../../support/phase3/part-1.ts';
 import { day, seedAssignment, seedJobRate } from '../../support/phase3/part-2.ts';
 import { operationalRunner } from '../../support/phase3/runner.ts';
 import {
@@ -366,7 +366,7 @@ describe('G3-10 a worker and the routes of Identity and the tenant', () => {
     const built = await h.buildApp({
       env: apiEnv(),
       modules: [
-        createIdentityModule({ requireArchivedWork: providesArchivedWork(operational) }),
+        createIdentityModule({ requireArchivedWork: providesArchivedWork(operational), provideCeoReentry: requiresCeoReentry(operational) }),
         tenantModule,
         operational,
         // Phase 4: registered too; a route of it would be found below.
