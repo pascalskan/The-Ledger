@@ -6,6 +6,7 @@ import {
   issueStatusAt,
   planIssueChange,
   planIssueClose,
+  RESOLVED_ISSUE_OPEN_MS,
   type IssueState,
   type IssueStep,
 } from "./domain/issue";
@@ -72,7 +73,7 @@ describe("acknowledge, start and resolve", () => {
 describe("close", () => {
   const close = (state: IssueState, role: "ceo" | "pm", reason?: unknown, now = NOW) => {
     if (isIssueStepDone(state, "close", now)) return "already";
-    return attempt(() => planIssueClose(state, role, reason)?.value ?? "closed");
+    return attempt(() => planIssueClose(state, role, reason, now)?.value ?? "closed");
   };
   const REASON = "Raised twice by mistake";
 
@@ -80,6 +81,7 @@ describe("close", () => {
     for (const role of ["ceo", "pm"] as const) {
       expect(close(HISTORIES.resolved, role)).toBe("closed");
       expect(close(HISTORIES.resolved, role, null)).toBe("closed");
+      expect(close(HISTORIES.resolved, role, " ")).toBe("closed");
       expect(close(HISTORIES.resolved, role, REASON)).toBe("reason:not_allowed");
     }
   });
@@ -87,6 +89,7 @@ describe("close", () => {
   it.each(["open", "acknowledged"] as const)("closes from %s for the CEO only, with a reason", (from) => {
     expect(close(HISTORIES[from], "ceo", REASON)).toBe(REASON);
     expect(close(HISTORIES[from], "ceo")).toBe("REASON_REQUIRED");
+    for (const blank of [null, "", "   ", "\n"]) expect(close(HISTORIES[from], "ceo", blank)).toBe("REASON_REQUIRED");
     expect(close(HISTORIES[from], "ceo", "too short")).toBe("reason:too_short");
     // The role is checked before the reason.
     expect(close(HISTORIES[from], "pm", REASON)).toBe("FORBIDDEN");
@@ -105,6 +108,12 @@ describe("close", () => {
 });
 
 describe("the closure derived after 7 days", () => {
+  it("is never written, even by a caller who did not ask whether close is done", () => {
+    expect(() => planIssueClose(HISTORIES.resolved, "ceo", null, after(SEVEN_DAYS + 1))).toThrow("INVALID_TRANSITION");
+    expect(planIssueClose(HISTORIES.resolved, "ceo", null, after(SEVEN_DAYS))).toBeNull();
+    expect(RESOLVED_ISSUE_OPEN_MS).toBe(SEVEN_DAYS);
+  });
+
   it("is for a resolved issue more than 7 days old", () => {
     expect(issueStatusAt(HISTORIES.resolved, after(SEVEN_DAYS))).toBe("resolved");
     expect(issueStatusAt(HISTORIES.resolved, after(SEVEN_DAYS + 1))).toBe("closed");

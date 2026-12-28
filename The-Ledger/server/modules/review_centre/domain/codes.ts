@@ -1,4 +1,4 @@
-import { InvalidValueError, type FieldName } from "./errors";
+import { parseCode } from "./text-rule";
 
 // The fixed code lists of the Review Centre (Phase 4 spec §3, §4.1, §4.5), as the domain documents
 // state them.
@@ -79,13 +79,6 @@ export const SUBMISSION_FLAGS = [
   "asset_elsewhere",
 ] as const;
 export type SubmissionFlag = (typeof SUBMISSION_FLAGS)[number];
-
-/** One of a fixed list of codes, matched exactly: not trimmed and not case-folded. */
-function parseCode<Code extends string>(field: FieldName, raw: unknown, codes: readonly Code[]): Code {
-  const code = codes.find((candidate) => candidate === raw);
-  if (code === undefined) throw new InvalidValueError(field, "format", "Choose one of the options.");
-  return code;
-}
 
 export const parseSubmissionType = (raw: unknown): SubmissionType =>
   parseCode("submissionType", raw, SUBMISSION_TYPES);

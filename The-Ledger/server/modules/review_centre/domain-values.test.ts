@@ -16,7 +16,7 @@ import {
 } from "./domain/codes";
 import { InvalidValueError } from "./domain/errors";
 import { expenseAmount, Money } from "./domain/money";
-import { CloseReason, RejectionReason } from "./domain/reason";
+import { RejectionReason as Reason } from "./domain/reason";
 import { WorkedTime } from "./domain/worked-time";
 
 const rule = (run: () => unknown): string => {
@@ -35,8 +35,25 @@ describe("code lists", () => {
     expect(SUBMISSION_STATUSES).toEqual(["pending_review", "approved", "rejected", "withdrawn"]);
     expect(ISSUE_STATUSES).toEqual(["open", "acknowledged", "in_progress", "resolved", "closed"]);
     expect(SEVERITIES).toEqual(["informational", "operational", "safety", "critical"]);
-    expect([EXPENSE_CATEGORIES.length, ISSUE_TYPES.length, OBSERVATION_TYPES.length]).toEqual([8, 9, 6]);
-    expect(new Set(SUBMISSION_FLAGS).size).toBe(23);
+    expect(ISSUE_TYPES).toEqual([
+      "access", "equipment_failure", "asset_damage", "scope_change", "safety_hazard",
+      "materials_shortage", "subcontractor_problem", "client_communication", "other",
+    ]);
+    expect(EXPENSE_CATEGORIES).toEqual([
+      "travel", "accommodation", "materials", "tools_equipment", "subcontractor",
+      "meals_subsistence", "communication", "other",
+    ]);
+    expect(OBSERVATION_TYPES).toEqual([
+      "completed", "incomplete", "site_condition", "client_asset", "defect", "safety",
+    ]);
+    expect(SUBMISSION_FLAGS).toEqual([
+      "starts_before_assignment", "ends_after_removal", "ends_after_completion", "under_one_minute",
+      "overlap", "hours_differ", "manual_entry", "pm_closed", "offline", "late_hours",
+      "reviewer_involved", "receipt_missing", "files_missing", "assignment_ended",
+      "same_day_expenses", "same_cost_other_sender", "uncorrected_ceo_expense", "resubmission",
+      "item_discontinued", "asset_retired", "asset_in_maintenance", "asset_not_assigned",
+      "asset_elsewhere",
+    ]);
   });
 
   it.each([
@@ -98,14 +115,11 @@ describe("WorkedTime", () => {
   });
 });
 
-describe.each([
-  ["RejectionReason", RejectionReason],
-  ["CloseReason", CloseReason],
-])("%s", (_name, Reason) => {
+describe("RejectionReason", () => {
   it("is 10 to 1,000 code points after trimming", () => {
     expect(new Reason("  Wrong date  ").value).toBe("Wrong date");
     expect(new Reason("x".repeat(1000)).value).toHaveLength(1000);
-    expect(new Reason("\u{1F600}".repeat(1000)).value).toHaveLength(2000);
+    expect(new Reason("a" + "\u{1F600}".repeat(999)).value).toHaveLength(1999);
     expect(rule(() => new Reason("123456789"))).toBe("reason:too_short");
     // Ten units, five code points.
     expect(rule(() => new Reason("\u{1F600}".repeat(5)))).toBe("reason:too_short");
@@ -114,6 +128,17 @@ describe.each([
     expect(rule(() => new Reason("x".repeat(5000)))).toBe("reason:too_long");
     expect(rule(() => new Reason("     "))).toBe("reason:required");
     expect(rule(() => new Reason(undefined))).toBe("reason:type");
+  });
+
+  it("holds at least one letter or number", () => {
+    expect(rule(() => new Reason("..........!!"))).toBe("reason:format");
+    expect(rule(() => new Reason("\u{1F600}".repeat(10)))).toBe("reason:format");
+    expect(new Reason("......... 7").value).toBe("......... 7");
+    expect(new Reason("\u044f".repeat(10)).value).toHaveLength(10);
+  });
+
+  it.each(["\t", "\u007f", "\u0085", "\u2028"])("refuses %j inside the text", (character) => {
+    expect(rule(() => new Reason(`before the ${character} after`))).toBe("reason:forbidden_characters");
   });
 
   it("allows line feeds and no other control character", () => {

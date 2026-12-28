@@ -4,6 +4,13 @@ import { InvalidValueError, type FieldName } from "./errors";
 // text rule and domain code may import nothing outside this folder (Phase 0 §4.8 rule 3), so the
 // module holds its own, as the other modules do.
 
+/** One of a fixed list of codes, matched exactly: not trimmed and not case-folded. */
+export function parseCode<Code extends string>(field: FieldName, raw: unknown, codes: readonly Code[]): Code {
+  const code = codes.find((candidate) => candidate === raw);
+  if (code === undefined) throw new InvalidValueError(field, "format", "Choose one of the options.");
+  return code;
+}
+
 // NUL, the C0 and C1 controls, U+2028 and U+2029; a line feed (U+000A) is allowed.
 const FORBIDDEN_IN_LINES = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/;
 // With the `u` flag a surrogate pair is one code point, so this matches only an unpaired one.

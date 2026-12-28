@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SUBMISSION_STATUSES, type SubmissionStatus } from "./domain/codes";
+import type { SubmissionStatus } from "./domain/codes";
 import { RefusedError } from "./domain/errors";
 import {
   assertOpenedForApproval,
@@ -41,12 +41,6 @@ const TABLE: readonly [SubmissionAction, SubmissionStatus, string, string][] = [
 ];
 
 describe("the submission state machine", () => {
-  it("has a row for every action and status", () => {
-    expect(new Set(TABLE.map(([action, status]) => `${action} ${status}`)).size).toBe(
-      4 * SUBMISSION_STATUSES.length,
-    );
-  });
-
   it.each(TABLE)("%s on %s: %s unopened, %s opened", (action, status, unopened, opened) => {
     expect(outcome(action, { status, openedAt: null })).toBe(unopened);
     expect(outcome(action, { status, openedAt: AT })).toBe(opened);

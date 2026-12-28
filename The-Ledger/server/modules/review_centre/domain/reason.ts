@@ -1,20 +1,19 @@
+import { InvalidValueError } from "./errors";
 import { cleanLines } from "./text-rule";
 
-// The reasons a reviewer writes: 10 to 1,000 characters after trimming (§3.7, §3.8).
+const LETTER_OR_NUMBER = /[\p{L}\p{N}]/u;
 
+/**
+ * A reason a reviewer writes, for a rejection (§3.7) or for the CEO's close of an issue (§3.8):
+ * 10 to 1,000 characters after trimming, and at least one letter or number among them.
+ */
 export class RejectionReason {
   readonly value: string;
   constructor(raw: unknown) {
     this.value = cleanLines("reason", raw, 10, 1000);
-    Object.freeze(this);
-  }
-}
-
-/** Why the CEO closed an issue as invalid or duplicate. */
-export class CloseReason {
-  readonly value: string;
-  constructor(raw: unknown) {
-    this.value = cleanLines("reason", raw, 10, 1000);
+    if (!LETTER_OR_NUMBER.test(this.value)) {
+      throw new InvalidValueError("reason", "format", "Write the reason in words.");
+    }
     Object.freeze(this);
   }
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   assertApproverAuthority,
+  assertReviewerInScope,
   canDecide,
   type ApproverAction,
   type Decider,
@@ -80,7 +81,7 @@ describe("rule 5, undecided (OQ4-01)", () => {
     for (const action of ACTIONS) {
       expect(() => assertApproverAuthority(action, PM, row(made))).toThrow(NotDecidedError);
     }
-    expect(() => canDecide(PM, row(made))).toThrow(NotDecidedError);
+    expect(canDecide(PM, row(made))).toBe(false);
   });
 
   it("does not concern a CEO, nor a PM who made none of the facts", () => {
@@ -130,9 +131,20 @@ describe("which refusal wins", () => {
     expect(outcome("approve", CEO, { status: "rejected", submitterId: CEO.userId })).toBe("OWN_SUBMISSION");
   });
 
-  it("leaves a row decided the other way to the state machine", () => {
-    expect(outcome("approve", PM, { status: "rejected" })).toBe("proceed");
-    expect(outcome("reject", PM, { status: "withdrawn" })).toBe("proceed");
+  it("ends with the state machine: a row decided the other way is refused", () => {
+    expect(outcome("approve", PM, { status: "rejected" })).toBe("ALREADY_DECIDED");
+    expect(outcome("approve", CEO, { status: "withdrawn" })).toBe("ALREADY_DECIDED");
+    expect(outcome("reject", PM, { status: "approved" })).toBe("ALREADY_DECIDED");
+    expect(outcome("reject", PM, { status: "withdrawn" })).toBe("ALREADY_DECIDED");
+  });
+});
+
+describe("rules 1 and 2 alone", () => {
+  it("passes a CEO anywhere and a PM on their own job", () => {
+    expect(() => assertReviewerInScope(CEO, false)).not.toThrow();
+    expect(() => assertReviewerInScope(PM, true)).not.toThrow();
+    expect(() => assertReviewerInScope(PM, false)).toThrow("NOT_FOUND");
+    expect(() => assertReviewerInScope({ ...PM, role: "worker" }, true)).toThrow("FORBIDDEN");
   });
 });
 
