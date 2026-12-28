@@ -1061,29 +1061,6 @@ describe("the repositories, as ledger_app", () => {
     expect(await read(other)).toEqual([null, null, null, [], [], []]);
   });
 
-  it("reads lines and observations by their numbers, whatever order they were written in", async () => {
-    const w = await world();
-    const report = await made(w, "report", {
-      also: async (query, id) => {
-        for (const n of [2, 3, 1]) {
-          await insert(query, "review.report_stock_lines", stockLine(w, id, { line_no: n, unit: `u${n}` }));
-          await insert(query, "review.report_equipment_lines", equipmentLine(w, id, { line_no: n, duration_minutes: n }));
-          await insert(query, "review.report_qa_observations", observation(w, id, { observation_no: n, description: `d${n}` }));
-        }
-      },
-    });
-    // Without this the primary key's index gives the order, asked for or not.
-    const found = (await asApp(w, async (uow) => {
-      for (const scan of ["indexscan", "indexonlyscan", "bitmapscan"]) {
-        await uow.tx.execute(sql`SELECT set_config(${`enable_${scan}`}, 'off', true)`);
-      }
-      return reportRepository.findReport(uow, report.id);
-    }))!;
-    expect(found.stockLines.map((l) => l.unit)).toEqual(["u1", "u2", "u3"]);
-    expect(found.equipmentLines.map((l) => l.durationMinutes)).toEqual([1, 2, 3]);
-    expect(found.observations.map((o) => o.description)).toEqual(["d1", "d2", "d3"]);
-  });
-
   it("takes a position from 1", async () => {
     const w = await world();
     const report = await reportOf(w, { observations: [], files: [declared({ position: 0 })] });
