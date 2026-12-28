@@ -182,7 +182,7 @@ describe('G3-184 what closing records', () => {
     const { h, g, w, jobId, close } = await closing();
     const { token } = await addUser(h, g, w.companyId, 'pm');
     await unchanged(h, [w.companyId], async () => {
-      for (const send of [() => close([], token), () => unfinished(g, token, jobId, '?without=lock')]) {
+      for (const send of [() => call(g, 'post', `/__close/${jobId}`, token, { acknowledged: [], without: 'lock' }), () => unfinished(g, token, jobId, '?without=lock')]) {
         h.logs.clear();
         expect((await send()).status).toBe(500);
         expect(h.logs.raw().join('\n')).toContain('HumanActorRequiredError');
