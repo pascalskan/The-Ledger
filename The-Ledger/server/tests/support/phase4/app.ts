@@ -77,17 +77,18 @@ export async function seedScene(h: Harness, options: SceneOptions = {}): Promise
   const jobFor = (assignedPmId: string) => seedJob(h, companyId, { clientId, siteId, createdBy: ceo.userId, assignedPmId, status: 'draft' });
   const j1 = await jobFor(pm1.userId);
   const j2 = await jobFor(pm2.userId);
+  const rates = [[worker1.userId, options.rate1 ?? '18.00'], [worker2.userId, options.rate2 ?? '20.00']] as const;
+  for (const [workerId, rate] of rates) {
+    await seedWorkerProfile(h, companyId, workerId, ceo.userId);
+    await seedWorkerRate(h, companyId, workerId, ceo.userId, { rate, setAt: new Date(assignedAt) });
+  }
+  // An assignment names a worker profile, so the profiles come first.
   const assign = (jobId: string, workerId: string) => seedAssignment(h, companyId, jobId, workerId, ceo.userId, { assignedAt });
   const assignments = { w1j1: await assign(j1, worker1.userId), w2j1: await assign(j1, worker2.userId), w1j2: await assign(j2, worker1.userId) };
   for (const jobId of [j1, j2]) {
     for (const status of ['scheduled', 'active'] as const) {
       await moveJob(h, companyId, jobId, status, ceo.userId);
     }
-  }
-  const rates = [[worker1.userId, options.rate1 ?? '18.00'], [worker2.userId, options.rate2 ?? '20.00']] as const;
-  for (const [workerId, rate] of rates) {
-    await seedWorkerProfile(h, companyId, workerId, ceo.userId);
-    await seedWorkerRate(h, companyId, workerId, ceo.userId, { rate, setAt: new Date(assignedAt) });
   }
   return { ...users, clientId, siteId, j1, j2, assignments, base };
 }

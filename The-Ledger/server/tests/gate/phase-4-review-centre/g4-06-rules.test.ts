@@ -686,9 +686,12 @@ describe('G4-80 decided content cannot grow or change back', () => {
     await insertTimesheet(c, a, shift(), { header: { rejected_submission_ref: rejected.id, ...more() } });
   };
 
-  it('G4-80: a correction of a rejected row of the same type, job, sender and shift is taken', async () => {
+  it('G4-80: a correction of a rejected row of the same type, sender and shift is taken, an expense on another job too', async () => {
     expect(await atEnd(correction(() => ({})))).toEqual({ ok: true });
-    expect(await atEnd((c) => insertRow(c, 'submissions', expenseHeader(a, { rejected_submission_ref: rejectedExpense })))).toEqual({ ok: true });
+    for (const jobId of [a.j1, a.j2]) {
+      const expense = expenseHeader(a, { rejected_submission_ref: rejectedExpense, job_id: jobId });
+      expect(await atEnd((c) => insertRow(c, 'submissions', expense)), jobId).toEqual({ ok: true });
+    }
   });
 
   const WRONG: Array<[string, () => (c: pg.PoolClient) => Promise<unknown>]> = [
@@ -696,7 +699,6 @@ describe('G4-80 decided content cannot grow or change back', () => {
     ['an approved row', () => correction(() => ({ rejected_submission_ref: approved.id }), () => approved.shift)],
     ['a row of another type', () => (c) => insertRow(c, 'submissions', headerOf(rejected.shift, { submission_type: 'report', rejected_submission_ref: rejected.id }))],
     ['a row of another shift', () => correction(() => ({}), () => free[0]!)],
-    ['a row of another job', () => (c) => insertRow(c, 'submissions', expenseHeader(a, { rejected_submission_ref: rejectedExpense, job_id: a.j2 }))],
     ['a row of another sender', () => (c) => insertRow(c, 'submissions', expenseHeader(a, { rejected_submission_ref: rejectedExpense, submitter_id: a.worker2.userId }))],
   ];
 
