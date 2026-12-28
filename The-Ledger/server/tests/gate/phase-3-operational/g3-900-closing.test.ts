@@ -22,7 +22,6 @@ import { call, newSite, ROUTES, tokenOf, unchanged, type Method } from '../../su
 import { addUser, addWorker, closer, data, job, newJob, refused, ROUTES_32, type Closer } from '../../support/phase3/api-2.ts';
 import { auditEntries, loadOperational, providesArchivedWork, recordedEvents, seedSite, seedClient } from '../../support/phase3/part-1.ts';
 import { day, seedAssignment, seedJobRate } from '../../support/phase3/part-2.ts';
-import { portFakes } from '../../support/phase3/ports.ts';
 import { operationalRunner } from '../../support/phase3/runner.ts';
 import {
   bench33, close, completedBody, endBody, gate33, hand, handBody, msIso, seedShift, startBody, stored, who, worker, ROUTES_33,
@@ -362,7 +361,8 @@ describe('G3-10 a worker and the routes of Identity and the tenant', () => {
   it('G3-10: the app registers these routes and Operational’s, and no other', async () => {
     const h = rows.harness();
     const index = await loadOperational();
-    const operational = index.createOperationalModule(portFakes());
+    // The registered Operational, whose ports Review Centre provides: with fakes of them it is not required, and refused.
+    const operational = index.operationalModule;
     const built = await h.buildApp({
       env: apiEnv(),
       modules: [
