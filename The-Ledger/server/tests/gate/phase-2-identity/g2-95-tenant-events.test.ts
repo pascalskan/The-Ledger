@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { tenantModule } from '../../../modules/tenant/index.ts';
 import { createHarness, type Harness, type TestWorker } from '../../support/harness.ts';
 import { pollUntil } from '../../support/latch.ts';
-import { drainOutbox, runUntilIdle } from '../../support/outbox-helpers.ts';
+import { drainOutbox, putFirst, runUntilIdle } from '../../support/outbox-helpers.ts';
 import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
 import { lifecycle } from '../../support/phase1/tenant-script.ts';
 import { expectError, gateApp, refreshCookie, start, type Gate } from '../../support/phase2/http.ts';
@@ -149,6 +149,7 @@ describe('tenant events', () => {
     let refreshed: ReturnType<typeof start> | undefined;
     try {
       if (order === 'the subscriber first') {
+        await putFirst(h, { companyId: user.companyId });
         run = worker.worker.runOnce();
         await waitForLockWaiters(h, 1);
         refreshed = start(gate.refresh(session.refreshToken));
@@ -157,6 +158,7 @@ describe('tenant events', () => {
         refreshed = start(gate.refresh(session.refreshToken));
         await waitForLockWaiters(h, 1);
         await lifecycle('suspend', user.companyId);
+        await putFirst(h, { companyId: user.companyId });
         run = worker.worker.runOnce();
         await waitForLockWaiters(h, 2);
       }

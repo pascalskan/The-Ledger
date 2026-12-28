@@ -18,6 +18,7 @@ import {
 import { identityArgs, ok } from '../../support/phase2/identity-script.ts';
 import { ageEmailCodeSend, attemptRow, setAttemptRow } from '../../support/phase2/state.ts';
 import { FIXTURE_PASSWORD, signInAs, type SeededUser } from '../../support/users.ts';
+import { putFirst } from '../../support/outbox-helpers.ts';
 
 describe('e-mailed codes', () => {
   let h: Harness;
@@ -607,6 +608,7 @@ describe('e-mailed codes', () => {
     await byCeo(user, 'deactivate', undefined);
     await byCeo(user, 'reactivate', { role: 'worker' }, true);
     const delivery = await identityWorker(h, gate.email);
+    await putFirst(h, { companyId: user.companyId });
     for (let i = 0; i < 30 && messagesTo(user).length === 0; i += 1) await delivery.worker.runOnce();
     await delivery.stop();
     const fresh = 'another fixture password';

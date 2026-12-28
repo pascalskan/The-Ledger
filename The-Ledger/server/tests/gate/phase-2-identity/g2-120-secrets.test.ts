@@ -15,7 +15,7 @@ import { createLogger } from '../../../platform/testing/index.ts';
 import { defaultAppRoot } from '../../support/boundary-scanner.ts';
 import { createHarness, type Harness, type TestWorker } from '../../support/harness.ts';
 import { TEST_TWO_FACTOR_KEY } from '../../support/keys.ts';
-import { drainOutbox } from '../../support/outbox-helpers.ts';
+import { drainOutbox, putFirst } from '../../support/outbox-helpers.ts';
 import { createLogCapture, discardCapture, forbidInLogs } from '../../support/log-capture.ts';
 import { withRevoked } from '../../support/phase1/revoke.ts';
 import { gateApp, refreshCookie, type Gate } from '../../support/phase2/http.ts';
@@ -143,6 +143,7 @@ describe('secrets', () => {
       const quoted = `${message.to} ${'link' in message ? message.link : message.code} ${NAME}`;
       return Object.assign(new Error(quoted, { cause: new Error(quoted) }), { name: quoted, code: quoted });
     };
+    await putFirst(h, { companyId: actor.companyId });
     await worker.worker.runOnce();
     gate.email.mode = 'accept';
     await h.ownerQuery(`UPDATE intelligence.event_outbox SET next_attempt_at = now() WHERE company_id = $1 AND status = 'failed'`, [actor.companyId]);

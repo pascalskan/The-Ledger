@@ -95,9 +95,24 @@ export async function makeDue(h: Harness, eventId: string): Promise<void> {
   await h.ownerQuery(`UPDATE intelligence.event_outbox SET next_attempt_at = now() WHERE event_id = $1`, [eventId]);
 }
 
+/**
+ * A whole run shares one outbox, claimed oldest first, so a bounded number of cycles can end before it reaches a row of
+ * the running test. This makes the due rows named the oldest, keeping their order among themselves. A row that waits for
+ * a later time (a backoff, a row postponed by the test) is left as it is.
+ */
+export async function putFirst(h: Harness, rows: { companyId: string } | { eventIds: readonly string[] }): Promise<void> {
+  const [where, value] = 'companyId' in rows ? ['company_id = $1', rows.companyId] : ['event_id = ANY($1::uuid[])', rows.eventIds];
+  await h.ownerQuery(
+    `UPDATE intelligence.event_outbox SET next_attempt_at = next_attempt_at - interval '1 day'
+      WHERE ${where} AND status = 'pending' AND next_attempt_at <= now()`,
+    [value],
+  );
+}
+
 /** Runs `worker.runOnce()` on every worker concurrently, repeatedly, until none of `eventIds` is pending or processing. */
 export async function runUntilIdle(workers: readonly TestWorker[], h: Harness, eventIds: readonly string[], maxCycles = 20): Promise<number> {
   let claimed = 0;
+  await putFirst(h, { eventIds });
   for (let cycle = 0; cycle < maxCycles; cycle++) {
     const results = await bounded(Promise.all(workers.map((w) => w.worker.runOnce())), CYCLE_BOUND_MS, 'worker cycle');
     claimed += results.reduce((n, r) => n + r.claimed, 0);
