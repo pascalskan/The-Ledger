@@ -419,6 +419,7 @@ describe('G3-154, 175 approving a cancellation', () => {
     const [entry] = await auditEntries(s.h, s.w.companyId, { type: 'job_cancelled', sourceObjectId: s.jobId });
     expect([entry!.actor_id, entry!.metadata.cancellationRequestId]).toEqual([s.w.ceo.userId, body.requestId]);
     expect(JSON.stringify(entry!.new_value)).toContain('Gate asked reason');
+    expect(entry!.new_value).toMatchObject({ acknowledgedTotal: 2 });
     expect((await auditEntries(s.h, s.w.companyId, { type: 'job_cancellation_approved', sourceObjectId: body.requestId })).length).toBe(1);
   });
 
@@ -431,6 +432,7 @@ describe('G3-154, 175 approving a cancellation', () => {
     const [entry] = await auditEntries(s.h, s.w.companyId, { type: 'job_cancelled', sourceObjectId: s.jobId });
     expect(JSON.stringify(entry!.new_value)).toContain('Gate CEO reason');
     expect(JSON.stringify(entry!.new_value)).not.toContain('Gate asked reason');
+    expect(entry!.new_value).toMatchObject({ acknowledgedTotal: 0 });
   });
 
   it('G3-175: the CEO\'s read of a pending one carries the job\'s state, the losses and the counts; the PM\'s does not', async () => {
