@@ -5,8 +5,8 @@ import { intakeJobState, reportFingerprint } from "../domain/intake";
 import { requiresCeo } from "../domain/requires-ceo";
 import type { NewReport, StockLine, StoredHeader } from "../domain/repositories";
 import { actorWith, ANYONE, command, type Actor, type ReviewDependencies } from "./context";
-import { refuseCorrectionUntilM3b } from "./corrections";
-import { keyReused, overLimit, type IntakeResult } from "./intake-common";
+import { appendResubmitted } from "./correction-entries";
+import { carriedFiles, keyReused, overLimit, type IntakeResult } from "./intake-common";
 import { parseReport } from "./intake-inputs";
 import { readMySubmission, type MySubmissionView } from "./my-items";
 
@@ -49,13 +49,19 @@ export async function submitReport(
 
     intakeJobState("report", status);
     if (shift.endedAt === null) throw new RefusedError("SHIFT_NOT_ENDED");
-    const reports = await deps.intake.reportsOfShift(uow, shiftId);
+    let reports = await deps.intake.lineageOfShift(uow, shiftId, "report");
+    const ref = input.rejectedSubmissionRef;
+    if (ref !== null && ref === reports.latestRejected) {
+      // The predecessor's lock (§4.12), and the shift's rows read again under it.
+      await deps.reviews.lockHeader(uow, ref);
+      reports = await deps.intake.lineageOfShift(uow, shiftId, "report");
+    }
     if (reports.live) throw new RefusedError("REPORT_EXISTS");
     if (input.rejectedSubmissionRef !== reports.latestRejected) {
       throw new RefusedError("CORRECTION_REQUIRED", { rejectedSubmissionId: reports.latestRejected });
     }
-    refuseCorrectionUntilM3b(input);
     const stockLines = await knownLines(deps, uow, input);
+    const files = await carriedFiles(deps, uow, ref, input.files);
     const details = await overLimit(deps, uow, actor.userId, jobId, input.files);
     if (details !== null) return { kind: "limited", details };
 
@@ -75,7 +81,7 @@ export async function submitReport(
       stockLines,
       equipmentLines: input.equipmentLines,
       observations: input.observations,
-      files: input.files,
+      files,
     };
     const inserted = await deps.reports.insertReport(uow, report);
     if (inserted === "file_id_taken") throw new RefusedError("FILE_ID_IN_USE");
@@ -134,16 +140,18 @@ async function record(uow: UnitOfWork, r: NewReport): Promise<void> {
     jobId: r.jobId,
     externalReference: r.jobId,
   };
-  await uow.audit.append({
-    ...source,
-    entryType: AUDIT_CATALOGUE.reportSubmitted.type,
-    newValue: {
-      shiftId: r.shiftId,
-      stockLines: r.stockLines.length,
-      equipmentLines: r.equipmentLines.length,
-      observations: r.observations.length,
-    },
-  });
+  const submitted = {
+    shiftId: r.shiftId,
+    stockLines: r.stockLines.length,
+    equipmentLines: r.equipmentLines.length,
+    observations: r.observations.length,
+  };
+  const ref = r.rejectedSubmissionRef;
+  if (ref === null) {
+    await uow.audit.append({ ...source, entryType: AUDIT_CATALOGUE.reportSubmitted.type, newValue: submitted });
+  } else {
+    await appendResubmitted(uow, { ...source, sourceObjectType: "Report" }, "report", ref, submitted);
+  }
   await uow.audit.append({
     ...source,
     entryType: AUDIT_CATALOGUE.reportPendingReview.type,
@@ -154,11 +162,17 @@ async function record(uow: UnitOfWork, r: NewReport): Promise<void> {
     entryType: AUDIT_CATALOGUE.submissionPendingReview.type,
     newValue: { status: "pending_review", submissionType: "report", requiresCeo: r.requiresCeo },
   });
+  const payload = {
+    submissionId: r.submissionId,
+    jobId: r.jobId,
+    submitterId: r.submitterId,
+    requiresCeo: r.requiresCeo,
+  };
   await uow.events.record({
-    eventType: EVENT_CATALOGUE.reportSubmitted.type,
+    eventType: EVENT_CATALOGUE[ref === null ? "reportSubmitted" : "reportResubmitted"].type,
     sourceObjectType: "Report",
     sourceObjectId: r.submissionId,
     jobId: r.jobId,
-    payload: { submissionId: r.submissionId, jobId: r.jobId, submitterId: r.submitterId, requiresCeo: r.requiresCeo },
+    payload: ref === null ? payload : { ...payload, rejectedSubmissionRef: ref, workOf: r.workOf },
   });
 }

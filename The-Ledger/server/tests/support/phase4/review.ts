@@ -68,7 +68,9 @@ function answerFor(method: EffectCall['method'], input: any): unknown {
 }
 
 async function fakeEffects(): Promise<{ effects: Effects; module: ModuleRegistration }> {
-  const read = await reviewExport<(uow: unknown, id: string) => Promise<unknown>>('readApprovalForEffects');
+  // Looked up when an approval happens, so that the files which approve nothing run before M3c joins.
+  const read = async (uow: unknown, id: string) =>
+    (await reviewExport<(uow: unknown, id: string) => Promise<unknown>>('readApprovalForEffects'))(uow, id);
   const calls: EffectCall[] = [];
   const plan = new Map<string, Plan>();
   const method = (name: EffectCall['method']) => async (uow: any, input: any) => {
@@ -76,7 +78,8 @@ async function fakeEffects(): Promise<{ effects: Effects; module: ModuleRegistra
     // The fake's own row: an audit entry of its module, which a rolled-back approval must take with it.
     await uow.audit.append({ entryType: 'gate_effect_made', sourceObjectType: 'GateRecord', sourceObjectId: input.submissionId, jobId: input.jobId });
     const answer = answerFor(name, input);
-    const planned = plan.get(input.submissionId);
+    // By job where the id is not yet known (late hours through the real accept).
+    const planned = plan.get(input.submissionId) ?? plan.get(input.jobId);
     return planned === undefined ? answer : planned(answer, input);
   };
   const impl = { timesheetApproved: method('timesheetApproved'), reportApproved: method('reportApproved'), expenseApproved: method('expenseApproved') };
@@ -109,7 +112,7 @@ export async function reviewBench(h: Harness, options: BenchOptions = {}): Promi
     name: 'gate_review_caller',
     requiresPorts: [ports.shiftEnded],
     apiRouters: {
-      '/__review_caller': (deps) => {
+      '/gate-review-caller': (deps) => {
         taken = { deps, shiftEnded: deps.ports.get(ports.shiftEnded) };
         return Router();
       },
@@ -180,6 +183,8 @@ export interface TimesheetSeed {
   readonly closedBy?: string;
   /** Seconds after the scene's base; one hour long unless `seconds` says otherwise. */
   readonly start?: number;
+  /** The break of the shift and of the timesheet made from it. */
+  readonly breakMinutes?: number;
   readonly seconds?: number;
   /** Accepted late (D-27): `held_shift_id` is the shift's own id. */
   readonly held?: true;
@@ -206,7 +211,7 @@ export async function timesheet(h: Harness, s: Scene, v: TimesheetSeed = {}): Pr
     companyId: s.companyId, jobId: v.jobId ?? s[job], workerId: worker.userId, assignmentId, startedAt, endedAt: shifted(startedAt, seconds),
   };
   const shiftId = await seedShift(h, {
-    ...made, ...(v.by === undefined ? {} : { recordedBy: v.by }),
+    ...made, ...(v.by === undefined ? {} : { recordedBy: v.by }), ...(v.breakMinutes === undefined ? {} : { breakMinutes: v.breakMinutes }),
     ...(v.closedBy === undefined ? {} : { pmClosedBy: v.closedBy, pmCloseReason: 'Gate close reason' }),
   });
   const shift: SeededShift = { ...made, shiftId };
@@ -216,6 +221,7 @@ export async function timesheet(h: Harness, s: Scene, v: TimesheetSeed = {}): Pr
       ...(v.header === undefined ? {} : { header: v.header }),
       timesheet: {
         worked_seconds: seconds, recorded_by: v.by ?? worker.userId,
+        ...(v.breakMinutes === undefined ? {} : { break_minutes: v.breakMinutes }),
         ...(v.closedBy === undefined ? {} : { pm_closed: true, pm_closed_by: v.closedBy, pm_close_reason: 'Gate close reason' }),
         ...(v.held ? { held_shift_id: shiftId } : {}),
         ...v.timesheet,

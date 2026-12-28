@@ -79,6 +79,7 @@ const timesheet = z.strictObject({
   endedAt: time,
   breakMinutes: whole,
   workedSeconds: whole,
+  firstHours: z.strictObject({ submissionId: text, workedSeconds: whole, breakMinutes: whole }).nullable(),
   notes: maybe,
   pmClosed: z.boolean(),
   pmClosedBy: personRef.nullable(),
@@ -154,3 +155,15 @@ const OPENED = { timesheet, report, expense } as const;
 /** The schema of a detail: the summary alone until a possible decider opens it (§4.2). */
 export const detailSchema = (value: { readonly openRequired: boolean; readonly type: keyof typeof OPENED }) =>
   value.openRequired ? unopened : OPENED[value.type];
+
+/** What the approved report's lines were priced at: in the answer of an approval and nowhere else. */
+const applied = z.strictObject({
+  stockLines: z.array(
+    z.strictObject({ lineNo: whole, locationId: text, locationName: text, unitCost: text, currency: text }),
+  ),
+  equipmentLines: z.array(z.strictObject({ lineNo: whole, costModel: text, costRate: text, currency: text })),
+});
+const approvedReport = report.extend({ applied: applied.nullable() });
+
+export const approvalSchema = (value: Parameters<typeof detailSchema>[0]) =>
+  !value.openRequired && value.type === "report" ? approvedReport : detailSchema(value);

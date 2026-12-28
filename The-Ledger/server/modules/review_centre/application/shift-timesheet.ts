@@ -10,7 +10,7 @@ import { originalWorkedTime, storedFlags } from "../domain/shift-timesheet";
 // lock and, with no late acceptance, refuses nothing for a business reason (§4.8).
 
 export interface ShiftTimesheetDependencies {
-  readonly timesheets: TimesheetRepository<UnitOfWork>;
+  readonly timesheets: Pick<TimesheetRepository<UnitOfWork>, "insertTimesheet">;
   readonly jobs: {
     getJobContext(
       uow: UnitOfWork,
@@ -53,6 +53,8 @@ export function createShiftEnded(deps: ShiftTimesheetDependencies): ShiftEnded {
         startReceivedAt: shift.startReceivedAt,
         endReceivedAt: shift.endReceivedAt,
         removedAt: shift.removedAt,
+        rejectedSubmissionRef: null,
+        capturedAt: null,
         rate: shift.rate,
         rateCurrency: shift.rateCurrency,
         rateSource: shift.rateSource,
@@ -60,21 +62,25 @@ export function createShiftEnded(deps: ShiftTimesheetDependencies): ShiftEnded {
         requiresCeo: requiresCeo({ type: "timesheet" }),
         ...storedFlags({ ...shift, completedAt: job.completedAt }),
       };
-      await deps.timesheets.insertTimesheet(uow, timesheet);
+      if (!(await deps.timesheets.insertTimesheet(uow, timesheet))) {
+        throw new Error("A shift end's timesheet was refused by a uniqueness rule");
+      }
       await record(uow, timesheet);
       return timesheet.submissionId;
     },
   };
 }
 
-/** The two entries and the event of a new timesheet (§7, §8). Neither carries a note or a reason. */
-async function record(uow: UnitOfWork, t: NewTimesheet): Promise<void> {
-  const source = {
-    sourceObjectType: "Timesheet",
-    sourceObjectId: t.submissionId,
-    jobId: t.jobId,
-    externalReference: t.jobId,
-  };
+const sourceOfTimesheet = (t: NewTimesheet) => ({
+  sourceObjectType: "Timesheet" as const,
+  sourceObjectId: t.submissionId,
+  jobId: t.jobId,
+  externalReference: t.jobId,
+});
+
+/** The two entries of a timesheet that waits for review (§8). Neither carries a note or a reason. */
+export async function appendPendingReview(uow: UnitOfWork, t: NewTimesheet): Promise<void> {
+  const source = sourceOfTimesheet(t);
   await uow.audit.append({
     ...source,
     entryType: AUDIT_CATALOGUE.timesheetPendingReview.type,
@@ -98,6 +104,11 @@ async function record(uow: UnitOfWork, t: NewTimesheet): Promise<void> {
     entryType: AUDIT_CATALOGUE.submissionPendingReview.type,
     newValue: { status: "pending_review", submissionType: "timesheet", requiresCeo: t.requiresCeo },
   });
+}
+
+/** The entries and the event of a new timesheet (§7, §8). */
+async function record(uow: UnitOfWork, t: NewTimesheet): Promise<void> {
+  await appendPendingReview(uow, t);
   await uow.events.record({
     eventType: EVENT_CATALOGUE.timesheetSubmitted.type,
     sourceObjectType: "Timesheet",

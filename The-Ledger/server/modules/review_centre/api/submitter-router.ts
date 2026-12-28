@@ -16,7 +16,11 @@ import { noBody, noQuery, routerFor } from "./router";
 
 // The submitter's own routes, under `/me` (§6.1): the signed-in person only, whatever their role.
 
-export function createSubmitterRouter(deps: ModuleDeps, shared: ReviewDependencies): Router {
+export function createSubmitterRouter(
+  deps: ModuleDeps,
+  shared: ReviewDependencies,
+  submitTimesheet: (context: ExecutionContext, body: unknown) => Promise<IntakeResult<unknown>>,
+): Router {
   const { router, anyone } = routerFor(deps);
   const context = (req: Request) => deps.contextOf(req);
 
@@ -37,6 +41,7 @@ export function createSubmitterRouter(deps: ModuleDeps, shared: ReviewDependenci
       }),
     );
   }
+  intake("/me/timesheets", mySubmission, (_shared, from, body) => submitTimesheet(from, body));
   intake("/me/reports", mySubmission, submitReport);
   intake("/me/expenses", mySubmission, submitExpense);
   intake("/me/issues", myIssue, submitIssue);
