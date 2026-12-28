@@ -29,6 +29,8 @@ export interface IdentityAppOptions {
   readonly db?: BuildAppOptions['db'];
   readonly email?: RecordingEmail;
   readonly engine?: GatePasswordEngine;
+  /** Phase 4's file store; left out, the harness's default. */
+  readonly fileStorage?: object;
   readonly clock?: GateClock;
   /** Changes the module list: a wrapped binding, a probe or a fake provider. */
   readonly modules?: (modules: ModuleRegistration[]) => ModuleRegistration[];
@@ -44,6 +46,7 @@ export async function identityApp(h: Harness, options: IdentityAppOptions = {}):
     modules: (options.modules ?? ((m) => m))(identityModules(clock)),
     emailTransport: email.transport,
     passwordEngine: engine,
+    ...(options.fileStorage === undefined ? {} : { fileStorage: options.fileStorage }),
   });
   return { app: built.app, email, engine, clock };
 }

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { beforeEach, describe, expect, it } from "vitest";
 import { AppError } from "../../platform";
 import type { ApiRequest, CeoReentry, ReentryProof } from "../identity";
@@ -131,13 +132,15 @@ describe("lifting an account's limits (§4.15)", () => {
     const c = await h.company();
     const second = await h.user(c.companyId, "ceo");
     const sent = { liftId: uuid(), userId: c.worker.userId };
-    // The other CEO's lift commits after this one's unit has found none, and before its insert.
+    // The other CEO's lift commits after this one's unit has found none, and before its insert. It is
+    // another request, so it runs outside this one's unit.
+    const outside = AsyncLocalStorage.snapshot();
     const losing = createLimitLiftUseCases(
       h.deps(),
       {
         ...limitLiftRepository,
         async insertLift(uow, row) {
-          await lift(second, sent);
+          await outside(() => lift(second, sent));
           return limitLiftRepository.insertLift(uow, row);
         },
       },
