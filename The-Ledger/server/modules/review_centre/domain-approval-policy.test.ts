@@ -79,6 +79,8 @@ describe("which refusal wins", () => {
     expect(every(worker, { submitterId: worker.userId })).toEqual(refuse("FORBIDDEN"));
     expect(every(worker, { actorManagesJob: false })).toEqual(refuse("FORBIDDEN"));
     expect(outcome("approve", worker, { status: "approved" })).toBe("FORBIDDEN");
+    // A PM's automation on a job outside their scope: rule 1, not the 404 of rule 2.
+    expect(every({ ...PM, causationId: "an-event" }, { actorManagesJob: false })).toEqual(refuse("FORBIDDEN"));
   });
 
   it("scope before already, own and CEO-only", () => {
