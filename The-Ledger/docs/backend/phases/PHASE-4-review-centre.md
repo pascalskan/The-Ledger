@@ -1,12 +1,13 @@
 # PHASE 4 — REVIEW CENTRE MODULE
 
-Version: DRAFT v0.11.4 — review rounds 1 (correctness), 2 (security and doctrine) and 3 (efficiency and wording) applied, then the four changes Phase 4a needs and what a report approval shows, then leavers (D-19), then submission limits (D-22) and archiving (D-23)
-Status: **DRAFT.** Nothing is approved. v0.2 was accepted by the PM.
+Version: DRAFT v0.12.0 — pass 1 of the reviews of v0.11.4, checked against the built Phases 2 and 3: what tonight's jobs read (§11)
+Status: **DRAFT.** The document as a whole is not approved. On the owner's instruction of December 28, 2026, the PM allows P1, T0, part 4.1 and P2 to be built (§11).
 Author: `backend-architect`
-Branch: `agent/backend-architect/phase-4-spec` (from `backend` @ 79c1c73)
+Branch: `agent/backend-architect/phase-4-spec` (from `backend`; checked against the built code at 9facef6)
 
 | Version | What changed |
 |---|---|
+| v0.12.0 | Tonight's jobs, against the built code: what T0 and M1c change; how `FileStorage` is wired and §6.5 in full; the platform changes of §4.17; `bigint` seconds; part 4.1 exactly (§3.11a); no rate in a shift-end refusal; built object names; G4-119, G4-120; order of work |
 | v0.11.4 | From the built Phase 3: M1c adds the two port tokens in Operational (§4.8); `shiftEnded` always answers an id, by its type; `acknowledgedLosses` at most 5,000; a gate row that late hours stay `503` until Phase 5 |
 | v0.11.3 | Phase 3 v1.0.7: `confirmedOverlaps` at most 5,000; **obligation:** no error or `details` of `onShiftEnded` holds a rate or value, and a call with `lateAcceptance` always answers a timesheet id, each with a gate row |
 | v0.11.2 | `findPriceVisible` for Phase 5 v0.8.3 (§4.7, G4-118) |
@@ -27,7 +28,7 @@ Branch: `agent/backend-architect/phase-4-spec` (from `backend` @ 79c1c73)
 
 Every choice the sources do not settle is a question in §12, numbered `OQ4-nn`. The text describes the recommended answer. Where sources disagree, §2.3 lists the disagreement (`C4-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
-**Depends on unapproved specifications.** Phase 3 is approved with D-25 to D-31 and cited at v1.0. Phase 5 is at draft v0.7.8. Phase 2 is approved by the owner and cited at v0.8.9. What rests on an open answer is marked `[OQ2-nn]` or `[OQ4a-nn]` (§1.6). The changes for stock and equipment rest on the Phase 4a draft (`agent/backend-architect/phase-4a-spec`), also unapproved.
+**What this rests on.** Phases 2 and 3 are built and merged into `backend`. Still unapproved: Phases 4a and 5. Phase 3 is approved with D-25 to D-31. Phase 5 is at draft v0.7.8. Phase 2 is approved and cited at v0.8.9. What rests on an open answer is marked `[OQ2-nn]` or `[OQ4a-nn]` (§1.6). The changes for stock and equipment rest on the Phase 4a draft (`agent/backend-architect/phase-4a-spec`), also unapproved.
 
 ---
 
@@ -107,7 +108,7 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 
 **Phase 2 (identity), v0.8.9, approved:** `getUserContexts` (status, at most 200 ids a call), `platform.userAuthority.lockAndConfirm` (the acting user, `FOR NO KEY UPDATE`), `getDisplayNames`, `identity.users` with `UNIQUE (company_id, user_id)`.
 
-**Phase 3 (operational), v1.0, approved.** Every obligation its §1.5 puts on Phase 4, mapped:
+**Phase 3 (operational), approved (v1.0.10) and built.** Every obligation its §1.5 puts on Phase 4, mapped:
 
 | Obligation | Met in |
 |---|---|
@@ -270,7 +271,7 @@ PK `(company_id, submission_id)`, FK to the header. All immutable. Also `UNIQUE 
 | `assignment_id` | `uuid` | no | From the shift |
 | `started_at`, `ended_at` | `timestamptz` | no | From the shift; never edited |
 | `break_minutes` | `integer` | no | ≥ 0 |
-| `worked_seconds` | `integer` | no | ≥ 1. Original: the duration **rounded up** to a whole second, less the break. Correction: as the worker states |
+| `worked_seconds` | `bigint` | no | ≥ 1. Original: the duration **rounded up** to a whole second, less the break. Correction: as the worker states |
 | `notes` | `text` | yes | The limit of `operational.shifts.notes` |
 | `pm_closed` | `boolean` | no | |
 | `pm_closed_by`, `pm_close_reason` | | yes | Present exactly when `pm_closed` |
@@ -288,12 +289,12 @@ PK `(company_id, submission_id)`, FK to the header. All immutable. Also `UNIQUE 
 
 | Column | Type | Null | Rules |
 |---|---|---|---|
-| `worked_seconds` | `integer` | no | A copy the foreign key keeps true, so that the checks below can see it. Immutable |
+| `worked_seconds` | `bigint` | no | A copy the foreign key keeps true, so that the checks below can see it. Immutable |
 | `rate` | `numeric(10,2)` | no | > 0. Frozen (TIMESHEET constraint 5) |
 | `rate_currency` | `text` | no | `GBP` (D-31) |
 | `rate_source` | `text` | no | `worker_profile` \| `job_assignment_override` |
 | `rate_set_by` | `uuid` | no | As handed over |
-| `billable_seconds` | `integer` | no | 1 to `worked_seconds`; starts equal |
+| `billable_seconds` | `bigint` | no | 1 to `worked_seconds`; starts equal |
 | `gross_value` | `numeric(20,2)` | no | `round(rate × billable_seconds / 3600, 2)`, half away from zero (§12, notes) |
 | `billable_adjustment_reason` | `text` | yes | 1–1000. Required exactly when `billable_seconds < worked_seconds` |
 
@@ -441,6 +442,40 @@ Every table has `<table>_pkey`, `<table>_company_id_fkey` and `<table>_<column>_
 
 A table rule cannot see whether the header says `approved` with effects created; §4.7 carries that. Nor can `files_purpose_check` see the header's type: **the use case enforces** that a `receipt` belongs only to an expense, and a photo purpose to its own owner type. The issue trigger cannot see the 7 days of §4.2: the use case refuses an upload on a `resolved` issue past them.
 
+### 3.11a Part 4.1, exactly (job M1b)
+
+Files: `review_centre/infrastructure/schema.ts` and migrations as Phase 3 made its own (generated tables; custom SQL for keys, grants and rules). The schema gets `GRANT USAGE ON SCHEMA review TO ledger_app` and nothing for another role. Each table has `<table>_pkey` on `(company_id, submission_id)` and `<table>_company_id_fkey` to `tenant.companies`. Columns, types and nulls are those of §3.2 to §3.4 and §3.7. The "text rule" below is Operational's (`textRule` with its two forbidden character sets), copied: a module cannot import it.
+
+| Table | Exact checks (names are `<table>_<name>`) |
+|---|---|
+| `submissions` | `type_check`: `submission_type IN ('timesheet','report','expense')`. `status_check`: the four states. `shift_check`: `(shift_id IS NOT NULL) = (submission_type <> 'expense')`. `opened_check`: `(opened_at IS NULL) = (opened_by IS NULL)`. `self_open_check`: `opened_by <> submitter_id`. `decided_check`: `(decided_at IS NULL) = (decided_by IS NULL) AND (decided_at IS NOT NULL) = (status IN ('approved','rejected')) AND (decided_xact IS NULL) = (decided_at IS NULL)`. `self_decision_check`: `decided_by <> submitter_id`. `withdrawn_check`: `(withdrawn_at IS NOT NULL) = (status = 'withdrawn')`. `self_ref_check`: `rejected_submission_ref <> submission_id`. `device_id_check`: text rule, 100 |
+| `timesheet_submissions` | `interval_check`: `ended_at > started_at`, as `shifts_interval_check`. `break_check`: `break_minutes >= 0` **only**. `worked_check`: `worked_seconds >= 1` **only** (a correction may claim other times, OQ4-09). `notes_check`: text rule in lines, 2000. `pm_closed_check`: `pm_closed = (pm_closed_by IS NOT NULL) AND pm_closed = (pm_close_reason IS NOT NULL)` |
+| `timesheet_pricing` | `rate_check`: `rate > 0 AND rate <> 'NaN'`. `currency_check`: `'GBP'` (D-31). `source_check`: the two values. `billable_check`: `billable_seconds BETWEEN 1 AND worked_seconds`. `gross_check`: `gross_value = round(rate * billable_seconds / 3600, 2)`. `reason_check`: `(billable_adjustment_reason IS NOT NULL) = (billable_seconds < worked_seconds)`, and the text rule in lines, 1000 |
+| `rejections` | `reason_check`: the text rule in lines, and `length(reason) BETWEEN 10 AND 1000` |
+
+**Keys.** `submissions`: `_job_id_fkey` to `operational.jobs`; `_shift_id_fkey` `(company_id, shift_id, job_id, submitter_id)` to `operational.shifts (company_id, shift_id, job_id, worker_id)`; `_rejected_ref_fkey` to itself; `_submitter_id_fkey`, `_opened_by_fkey`, `_decided_by_fkey` to `identity.users`; the partial unique `submissions_live_shift_key` and `_correction_key` (§3.2). `timesheet_submissions`: `_submission_id_fkey`; `_worker_id_fkey`, `_pm_closed_by_fkey`, `_recorded_by_fkey` to `identity.users`; `_worked_key` unique `(company_id, submission_id, worked_seconds)`; `_held_shift_key` unique `(company_id, held_shift_id)`. No key on `assignment_id`: the shift's key holds the row to its shift (own). `timesheet_pricing`: `_submission_id_fkey` `(company_id, submission_id, worked_seconds)` to `_worked_key`; `_rate_set_by_fkey`. `rejections`: `_submission_id_fkey`. Indexes: every row of §3.12 that names these two submission tables.
+
+**Triggers on these four tables** (§3.11: `42501`, `SET search_path = pg_catalog`, `REVOKE EXECUTE ... FROM PUBLIC`):
+
+| Trigger | Exactly |
+|---|---|
+| `<table>_no_delete` (row, before), `<table>_no_truncate` (statement) | Always refuse |
+| `submissions_enforce_rules`, before update | Refuse if `OLD.status <> 'pending_review'`; if any column but `status`, `opened_at`, `opened_by`, `decided_at`, `decided_by`, `decided_xact`, `withdrawn_at` differs; if `opened_at` or `opened_by` was set and differs. When the status becomes `approved` or `rejected`, set `NEW.decided_xact := pg_current_xact_id()`; otherwise `decided_xact` must not differ |
+| `timesheet_submissions_no_update`, `rejections_no_update` | Always refuse |
+| `timesheet_pricing_enforce_rules`, before update | Refuse unless the header is `pending_review`, only the three columns of §3.10 differ, `OLD.billable_seconds = OLD.worked_seconds` and `NEW.billable_seconds` is lower |
+| `timesheet_submissions_insert_rule`, before insert | The header exists, is `pending_review`, is a `timesheet`, has `created_xact = pg_current_xact_id()`; `worker_id` equals its `submitter_id`; `held_shift_id` is null or equals its `shift_id` |
+| `timesheet_pricing_insert_rule`, before insert | The header is `pending_review` and was made in this transaction |
+| `submissions_rejection_pair`, after insert or update, deferred | A `rejected` header has its `rejections` row |
+| `rejections_pair`, after insert, deferred | The header is `rejected` |
+
+**In Drizzle and the repository.** `created_xact` and `decided_xact` are a `customType` whose `dataType` is `xid8`; `created_xact` defaults to `pg_current_xact_id()`. The three seconds columns are `bigint(..., { mode: "number" })`; raw `execute` returns them as text. An insert names **only** the columns of §3.10: naming a withheld column, even with `DEFAULT`, needs its privilege (Phase 3 §3.10 shows the pattern). `gross_value` is computed in SQL with the check's own expression, never in JavaScript.
+
+**Times.** Device times have at most milliseconds (`parseInstant`, `operational/domain/shift.ts`), so a `Date` carries `started_at` and `ended_at` exactly and the interval cannot collapse. The received times lose microseconds; nothing here compares them.
+
+**Prove on the database first:** `drizzle-kit generate` writes the `xid8` column and its default as intended; the four-column key to `operational.shifts` is accepted; a deferred trigger's refusal at commit rolls back the whole shift end and reaches the caller as a `500`; `ledger_app` fires the triggers without `EXECUTE`; the gross check agrees with the insert at a half penny.
+
+**`work_of` (OQ4-33) is left out.** If the owner says yes, a later migration adds the column and also replaces `submissions_shift_id_fkey` (the shift is `work_of`'s, not the sender's) and `submissions_self_decision_check`. M1b leaves out nothing else.
+
 ### 3.12 Indexes and sort keys
 
 No list sorts by a name. Every sort ends with an id.
@@ -470,13 +505,13 @@ Rejection history follows `rejected_submission_ref`, oldest first; a chain is re
 
 | Columns | Note |
 |---|---|
-| `notes`, `pm_close_reason`, `device_id` (header and timesheet) | As in Phase 3 |
+| `notes`, `pm_close_reason` (timesheet), `device_id` (header) | As in Phase 3 |
 | `work_summary`, line `notes`, QA `description`, expense `description` | Free text; can name anyone |
 | `rejections.reason`, `billable_adjustment_reason`, `receipt_override_reason`, `issue_logs.close_reason` | Also copied to the permanent audit log (C4-13; ISSUE's close entry) |
 | `issue_logs.title`, `description`, `resolution_note` | Free text; safety issues can name injured people |
 | Stored file objects, **and anything left at an `incoming/` key** | Photos and receipts: faces, names, card digits, location data inside the image |
 
-**`device_id` at the end of an archive.** `device_id` of `submissions`, `timesheet_submissions` and `issue_logs` is a copy of the phone's, so it is also overwritten with `NULL` when an archive ends (Phase 2 §4.14), as Phase 3 §3.11 does for shifts, not only on erasure. **Phase 9 obligation:** its migration grants that one column and opens a narrow exception, to `NULL` only, in `submissions_enforce_rules`, `timesheet_submissions_no_update` and `issue_logs_enforce_rules`; the end of the archive calls this module beside Operational (Phase 3 §1.5). Not built now.
+**`device_id` at the end of an archive.** `device_id` of `submissions` and `issue_logs` is a copy of the phone's, so it is also overwritten with `NULL` when an archive ends (Phase 2 §4.14), as Phase 3 §3.11 does for shifts, not only on erasure. **Phase 9 obligation:** its migration grants that one column and opens a narrow exception, to `NULL` only, in `submissions_enforce_rules` and `issue_logs_enforce_rules`; the end of the archive calls this module beside Operational (Phase 3 §1.5). Not built now.
 
 **Frozen history against erasure.** The triggers freeze these for every role. The later erasure command (Phase 9, D-19; it does not wait for the archive to end) needs one narrow exception, in its own migration, for exactly the text columns above, `files.erased_at`, and the deletion of the stored object and of its `incoming/` key. Ids, amounts, dates, statuses and lineage are never erased. Audit copies stay. Ending an archive changes nothing in `review`. A rejected submission keeps its row: invariants 10 and 11 are about the record, and overwriting a person's details is a lawful exception; the owner is told of it (§12, notes).
 
@@ -549,6 +584,8 @@ An issue: `open → acknowledged → in_progress → resolved → closed`.
 Rule 5 reads **the facts of the shift**, not the office held. A PM who later becomes the job's manager, and made none of those facts, may approve. Who set the rate does not count: only a CEO sets one (D-26). A correction copies the facts (§4.5), so the PM who made one stays barred from every correction of that shift, whoever manages the job by then.
 
 The CEO is exempt from rule 5: a company with one CEO would otherwise stop. The CEO sees the same facts as a flag, and the approval entry records them.
+
+**Not built until answered.** M1a writes rules 1 to 4 and leaves rule 5 out (OQ4-01), and writes `requires_ceo` without its "not in GBP" part (OQ4-11). The text here stays the recommendation.
 
 **`requires_ceo`** is computed once, at intake, by one domain function. True for an expense that is billable, **or** over £500.00 (so £500.00 is a PM's and £500.01 is not), **or** not in GBP (OQ4-11), **or** corrects a submission that required the CEO (OQ4-10). False for timesheets and reports. It never changes: the content never changes.
 
@@ -829,9 +866,13 @@ Rejection takes the locks of steps 1 to 3, then checks as UC4-09 orders: scope; 
 
 Operational calls `shiftEnded` after the shift row is written: the composite key of §3.2 needs it.
 
+**From its input** (`ShiftEndedInput`): `deviceId` and `offlineQueued` go to the **header's** `device_id` and `offline_queued`; the timesheet table has no such columns. An original timesheet's `captured_at` is null. `submitter_id` and `worker_id` are `workerId`.
+
+**Refusals and errors.** The implementation turns its own domain refusals into `AppError`s, in its own wrapper like Operational's `asPort` (which is internal to that module). Otherwise a caller answers `500` for them. Database errors pass unchanged; the platform logs no statement or value of them. **No message or `details` of any error it throws holds a rate or a value**, and an error that is no `AppError` has its message logged as written, so it holds no input value either (G4-119).
+
 **Who holds what.** `shiftEnded` is bound with `uses: [platform.userAuthority, review_centre.approvalEffects]` (§4.17), from part 4.3; only the late path calls them. The module lists `userAuthority` in `requiresPorts` and, until Phase 5, `approvalEffects` in `optionalPorts`, so `find` gives nothing and approval answers `503`. The test option and Phase 5 move it to `requiresPorts`. The other two ports use none.
 
-**What Phase 3 left.** Operational exports the interfaces of the first two ports and the token of the third only. M1c adds and exports `pendingSubmissionsPort` and `shiftEndedPort` (both for people only) in Operational, lists them in `requiresPorts`, and the module then takes them from `deps.ports` instead of the factory options. Its `shiftEnded` type narrows from "id or `null`" to an id, a `null` is a fault for every shift, and the marker `not_created_before_phase_4` goes. A gate row shows that accepting late hours answers `503` and writes nothing as long as Phase 5 is missing.
+**What Phase 3 left.** Operational exports the interfaces of the first two ports and the token of the third only. M1c adds and exports `pendingSubmissionsPort` (`ceo`, `pm`) and `shiftEndedPort` (`ceo`, `pm`, `worker`), both `humanOnly`, in Operational, lists them in `requiresPorts`, and the module then takes them from `deps.ports` instead of the factory options. Its `shiftEnded` type narrows from "id or `null`" to an id, a `null` is a fault for every shift, and the marker `not_created_before_phase_4` goes. A gate row shows that accepting late hours answers `503` and writes nothing as long as Phase 5 is missing.
 
 The production `operationalModule` requires the first two and provides the third; the placeholders go. In the factory, passing a fake for a port switches that requirement off, and the third is provided only with `exposeClosurePort`, so tests without the Review Centre still start. No other module requires `jobClosure` (registry test).
 
@@ -1030,7 +1071,7 @@ Archiving stops the person signing in and nothing else. Here:
 
 ### 4.17 Platform amendment: a port implementation may use ports
 
-The built platform refuses `deps.ports.get` while implementations are created (Phase 0 PS-16). A late acceptance needs the `shiftEnded` implementation to call `lockAndConfirm` and `approvalEffects`. This **amends Phase 0** (own; the PM's ruling). Job P2, before M3c.
+The built platform refuses `deps.ports.get` while implementations are created (Phase 0 PS-16). A late acceptance needs the `shiftEnded` implementation to call `lockAndConfirm` and `approvalEffects`. This **amends Phase 0** (own; the PM's ruling). Job P2, before M1c; nothing declares `uses` until M3c.
 
 `bind(token, create, { uses?: PortToken[] })`.
 
@@ -1042,9 +1083,20 @@ The built platform refuses `deps.ports.get` while implementations are created (P
 | Human-only ports | A binding whose own token is not `humanOnly` may not use a `humanOnly` one: refused at start-up in **both** processes. In the worker a `humanOnly` binding may, and nothing there can call it; subscribers are refused as today |
 | Script runtime | Unchanged: it creates no implementation |
 
+**What changes in the platform** (all of it, checked against `build-registries.ts`):
+
+| Where | Change |
+|---|---|
+| `registry/ports.ts` | `PortBinding` gains `uses`; `bind` takes the option |
+| `planPorts` | Each `uses` token goes through `remember()`, so a look-alike is refused; it must be in the module's `requiresPorts` or `optionalPorts`; the `humanOnly` rule; cycles |
+| Creation order | Today the order in which providers are listed. It becomes a topological order over `uses`; where `uses` says nothing, today's order stays. A used token that nothing provides orders nothing |
+| Ports of a binding | `deps` is one frozen object per module, shared with its routers. A binding with `uses` gets `{ ...moduleDeps, ports }`, **not** a second `depsFor`, which would make a second `auth` |
+| The seal | Today one `phase` for the whole build. A binding's view has its own: open for its `uses` while its `create` runs, refused afterwards. It keeps the target from `create`; it cannot fetch it later |
+| The guard | Unchanged: `guardUserAuthority` is applied as each implementation is made, so a later `uses` receives the guarded one |
+
 **Tests of the job** (`build-registries.test.ts`, `ports.db.test.ts`): each refusal above by name (an undeclared token, a token in neither list, the `humanOnly` case in both processes, a two-port and a self cycle); a chain of three probe ports in one unit writes audit entries under each implementing module's catalogue with the actor unchanged; an error in the deepest rolls back everything, and a human refusal there poisons the unit even when caught; both process kinds start.
 
-**Phase 0 text, changed with job P2 once the owner has approved this plan** (`PHASE-0-infrastructure.md`):
+**Phase 0 text** (`PHASE-0-infrastructure.md`). Job P2 is built on the owner's instruction of December 28, 2026; the PM changes that document when the owner has approved this plan, and until then this section is the record:
 
 - PS-16, the `PortBinding` and `bind` signatures: `uses`.
 - PS-16, "Defence in depth": the worker refuses a `humanOnly` token to subscribers; a `humanOnly` implementation may hold one.
@@ -1243,12 +1295,34 @@ Lists use the Phase 1 pagination helper with the orders and indexes of §3.12, t
 
 ### 6.5 Storage
 
-The platform builds one `FileStorage` per process and gives the **same instance** to `deps.fileStorage` and to the `/files-local` route (OQ4-29). `createApiApp` takes an optional `fileStorage`, which tests use to inject a fake. `sign upload`, `sign download`, `copy`, `read for checking`, `delete`.
+**Interface** (`server/platform`; no package is added). `signUpload(key, contentType, byteSize)` and `signDownload(key, contentType)` → `{ url, method, expiresAt }`; `copy(from, to)` → false when there is no source; `inspect(key)` → `{ byteSize, head }` (the first 16 bytes) or null; `delete(key)`, silent when absent.
 
-- **Development and tests (`NODE_ENV` not `production`):** a local-disk adapter under `.data/files` in the app folder. URLs point at `/files-local/…`, mounted by the platform outside `/api`, and carry an expiry and an HMAC made with a random secret of this process, so they die with it. **No new environment variable.**
-- The route checks signature, method, key and expiry, and nothing else: the signature is the permission. An upload is a streamed raw body capped at the size the URL was signed for, the declared `byteSize` (at most 10 MiB), never parsed as JSON or buffered by the 1 MB parser. A download sends the signed content type, `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`. A key can never leave the folder. The query string is never logged.
-- **Production before Phase 9:** every storage operation answers `503 FILES_UNAVAILABLE`. It never falls back to local disk. Submissions are still accepted; their files stay absent.
-- **Left to Phase 9** (obligations): a clean-up of abandoned objects, under `incoming/` above all; and a production adapter whose downloads are bound to `attachment`, `nosniff` and the signed type, and whose uploads are bound to the signed type and the declared size (without that the byte limit of §4.15 does not hold).
+**Wiring (OQ4-29).** `buildRegistries` makes `deps`, and `startApi` calls it before `createApiApp`. So:
+
+- `BuildRegistriesOptions.fileStorage` is optional; the default is built there. `Registries.fileStorage` carries the instance, and `deps.fileStorage` is that same object. `createApiApp` mounts `/files-local` from it.
+- `createApiApp.fileStorage` is passed on only when it builds the registries itself; giving it with `registries` throws.
+- The route is a member of the platform's own type, not of what modules get.
+- The **worker** gets the refusing adapter: a URL signed with its own secret would fail at the API, and no subscriber needs storage. So does `script`'s `Registries`; it builds no `deps`.
+
+**Adapters.** `NODE_ENV` not `production`, API: local disk under `.data/files` in the working folder. **Nothing is created until the first write.** `production`, until Phase 9: every operation throws `503 FILES_UNAVAILABLE`, and it never falls back to disk. Submissions are still accepted; their files stay absent. A later adapter for tests is exported from `platform/testing` with its root folder and clock as arguments.
+
+**Keys** are built by the server: `<company_id>/incoming/<file_id>` or `<company_id>/files/<uuid>`. Every operation and the route first match `^<uuid>/(incoming|files)/<uuid>$`, lower case, and refuse anything else, so no `..`, separator or absolute path gets near the disk. Before reading or writing, the real path of the parent folder must be the expected one under the real root, and an existing target must be a regular file (`lstat`). `O_NOFOLLOW` is not relied on: Windows has none.
+
+**URL and signature.** `/files-local/<key>?e=<epoch seconds>&t=<content type>&s=<byte size, uploads only>&sig=<64 hex>`. `sig` is HMAC-SHA256 over `v1`, the method, the key, `e`, `t` and `s`, joined by line breaks. The key is 32 random bytes made with the adapter: **no new environment variable**, and URLs die with the process. The route checks the form and length of `sig` before `timingSafeEqual`, refuses a repeated or unknown parameter, and checks expiry **when the request starts**. Every such refusal is the same `403 FORBIDDEN`, and no body is read.
+
+**Lifetimes (own):** upload and download 15 minutes. **Not single use:** §4.13 relies on a retried upload, a later upload replaces the incoming object only, and a download URL works for whoever holds it until it expires.
+
+**The route.** Outside `/api`, so it has no JSON parser, no authentication (the signature is the permission) and no CORS (same origin; the app has neither Helmet nor a rate limiter). Order: the app's request id and request logger, `securityHeaders` (`no-store`, `nosniff`, `no-referrer`, framing refused), the files router, not-found, the error handler. It is **mounted whenever the app is in full mode**, production included (where it answers `503`), so no `/files-local` path ever reaches the frontend's `index.html`; in frontend-only mode it answers as `/api` does.
+
+**Upload (`PUT`).** The limit is the signed size, and never above 10,485,760 whatever was signed; `signUpload` refuses a larger one. A `Content-Encoding` other than `identity` is `415`. A `Content-Length` that differs from the signed size is refused before reading (`413` above, `400` below). The body is piped to `<target>.<random>.part`, opened with `wx`, counting bytes; nothing holds it all in memory. Past the limit: stop writing, answer `413` with `Connection: close` (the connection is not destroyed before the answer is sent). Short at the end: `400`. Only an exact size is renamed over the target; `204`. On any error or a broken connection the `.part` file is removed. The request's `Content-Type` is ignored. A `.part` left by a crash matches no key.
+
+**Download (`GET`).** `200` with `Content-Type` the signed `t` (one of the three of §4.13), `Content-Length`, `Content-Disposition: attachment; filename="<name>.<ext of t>"`, and the headers above. A missing object is `404`. No ranges, no `ETag`.
+
+**Logs and errors.** `requestLogger` writes no line for `/files-local`, and the error handler logs the route template only, so no signed URL or query string is logged. **A file system error is never passed on:** its message names the path, so the adapter replaces it with an error of its own that does not.
+
+**Unit tests of job P1:** both URLs work; a changed method, key, `e`, `t`, `s` or `sig`, a repeated parameter, an expired one and another instance's are refused alike; bad keys are refused by signing and by the route; a junction from a company folder to elsewhere is refused; exact size stored; one byte more, with and without `Content-Length`, `413`; short `400`; a broken upload; after each failure no target and no `.part`; a JSON content type stored as bytes; `Content-Encoding` refused; download headers and `404`; `copy`, `inspect`, `delete`, also of nothing; production: every operation and the route `503`, no folder; construction makes no folder; no log line or error message holds a signature or a path; `deps.fileStorage` is `registries.fileStorage`; both options to `createApiApp` throw; the worker's refuses.
+
+**Left to Phase 9** (obligations): a clean-up of abandoned objects, under `incoming/` above all; and a production adapter whose downloads are bound to `attachment`, `nosniff` and the signed type, and whose uploads are bound to the signed type and the declared size (without that the byte limit of §4.15 does not hold).
 
 ---
 
@@ -1272,7 +1346,7 @@ Never an amount, a reason, a title, a description or a file.
 
 ## 8. AUDIT
 
-Every type is registered to `review_centre` with `jobRequired: true` and written in the unit of the change; a failed write rolls the change back. `jobId` and `externalReference` are the job; `sourceObjectType` is `timesheet_submission`, `report_submission`, `expense_submission` or `issue_log` (`submission_limit_notice`, with the `notice_id`, for a limit). Issue entries carry `siteId`. No free text is a value except the reasons named below.
+Every type is registered to `review_centre` with `jobRequired: true` and written in the unit of the change; a failed write rolls the change back. `jobId` and `externalReference` are the job; `sourceObjectType`, named as built code names objects, is `Timesheet`, `Report`, `Expense` or `Issue` (`SubmissionLimitNotice`, with the `notice_id`, for a limit). Issue entries carry `siteId`. No free text is a value except the reasons named below.
 
 | Type | When | Values (previous → new) | Part |
 |---|---|---|---|
@@ -1335,12 +1409,14 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | ID | Attack | Expected |
 |---|---|---|
 | G4-11 | Start and end by worker, PM close, completed record, hand entry | One pending timesheet and price each, in the shift's unit; `shift_ended_timesheet_created` names it |
-| G4-12 | Shifts of 30 s, of 90.5 s, of 1 s; a break one second short of the duration | All accepted and stored; `worked_seconds` rounded up |
+| G4-12 | Shifts of 1 ms, 30 s, 90.5 s; a break one second short of the duration | All accepted and stored; `worked_seconds` rounded up, never below 1 |
 | G4-13 | Make the insert fail (owner-added constraint) during shift end (Financial Integrity) | The shift stays in progress; no row, audit or event; retry after removal succeeds once |
 | G4-14 | Repeat the end; end twice at once | One timesheet (Inv 17, `INV4-02`) |
 | G4-15 | Change the worker's rate after the end; read the stored price | The frozen rate; `gross_value` to the penny, a half-penny case rounding up |
 | G4-16 | End after removal, start before assignment, end after completion; two overlapping shifts on two jobs | Each stored flag; all accepted |
 | G4-17 | Call the port from system and subscriber contexts; start the app with `operationalModule` and no Review Centre | Refused; start-up refuses, naming the port |
+| G4-119 | With marker rates, force each failure of `onShiftEnded` that exists (the pricing insert, the audit write, the event write) through shift end, completed record, hand entry and PM close; sweep answers and logs | Nothing stored; no marker anywhere. The accept half comes with part 4.3 |
+| G4-120 | The real chain with no effects provider: accept late hours (the Review Centre's own `shiftEnded`) | `503 APPROVAL_UNAVAILABLE`; the record stays `held`; no shift, timesheet, audit or event |
 
 ### 9.4 Intake and files (part 4.2)
 
@@ -1428,7 +1504,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-102 | **Warning:** 50 items on one job, then the 51st; shift ends and PM hand entries among them; 101 on one job spread over 7 days, rows seeded as owner with chosen times; read after 7 days | No warning, then a warning; shift ends never refused; the weekly one shows; then gone; no row or audit entry is written for any |
 | G4-103 | **Shift-only floods:** 31 timesheets of one worker over several jobs; a PM hand-enters 101 across several workers; exactly 30 and 100 in a fresh window; then slow ones, never over a daily figure: 61 of one worker and 201 by one PM within 7 days, seeded as owner | A warning naming who entered them; a warning with `handEntries` for the PM; nothing refused; at 30 and 100, none; both 7-day warnings |
 | G4-104 | **`lockWorkerTime`:** hold it in a test unit, then approve a timesheet of that worker and **require it to be seen waiting**; approve another worker's; company B locks the same worker id; call as worker, system, subscriber and script; scan who imports it | Waits, then proceeds; the others do not wait; refused; only the two modules |
-| G4-105 | **`findApprovedOverlaps`:** approved, pending, rejected and withdrawn neighbours; times that intersect, only touch, are identical and zero length; another job, another worker; an unknown id, another company's, a report's; the same contexts; scan importers ; **`findEnteredByActor`:** one timesheet for each of the two facts and one with none, asked by each actor; the same bad ids and contexts | Exactly the approved intersecting others, in order; a fault for the three ids; refused; only the two modules. `findEnteredByActor`: exactly the actor's own |
+| G4-105 | **`findApprovedOverlaps`:** approved, pending, rejected and withdrawn neighbours; times that intersect, only touch and are identical; another job, another worker; an unknown id, another company's, a report's; the same contexts; scan importers ; **`findEnteredByActor`:** one timesheet for each of the two facts and one with none, asked by each actor; the same bad ids and contexts | Exactly the approved intersecting others, in order; a fault for the three ids; refused; only the two modules. `findEnteredByActor`: exactly the actor's own |
 | G4-106 | A job with an archived worker's rejected report and expense; the queue and detail; others finish the job and the CEO closes it | `archived: true` on the author; closed, both losses named in `acknowledgedLosses`; the rows stay rejected |
 | G4-107 | **Weekly limits:** default values; the owner seeds rows 2 to 6 days old, under the daily figure and at the weekly one, for items, items on a job, files and bytes; send one more of each | `429` naming the `*_week` code; `Retry-After` until the oldest leave 7 days |
 | G4-108 | W2 sends a cost; W1's rejected one with the same date and amount is corrected; other amount, other job, rejected twin | `same_cost_other_sender` on both sides, in the token; none for the other three |
@@ -1477,6 +1553,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | Drop rule 3, or rule 5 on open or reject; bar a PM for a rate | G4-40, 42; G4-43, 77 |
 | Read the job's manager before the lock | G4-39 |
 | Add a length or minute rule at shift end | G4-12 |
+| Put the rate or value in an error's message or `details`; drop the late refusal | G4-119; G4-120 |
 | Resolve the rate again on correction | G4-54 |
 | Check job state before the repeat rule | G4-23 |
 | Test `captured_at` against the assignment | G4-22 |
@@ -1514,7 +1591,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | What a report approval shows | 85, 86 |
 | D-22 limits | 93–100, 102, 103, 107 |
 | D-23 | 87, 88, 90–92, 101, 106, 108, 109 |
-| D-26, D-27 | 42, 43, 77, 110–116 |
+| D-26, D-27 | 42, 43, 77, 110–116, 119, 120 |
 | D-30 | 69 |
 | Leavers (D-19) | 87–89 |
 | Lock pairs of §4.12 | 45 (the first three); 14, 23; 52; 64; 65; 39; 69; 74; 72 |
@@ -1525,7 +1602,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | Part | Rows | Grow later |
 |---|---|---|
 | 4.0 | 01–04 | — |
-| 4.1 | 05–17, 80 | 05–10, 80 |
+| 4.1 | 05–17, 80, 119, 120 | 05–10, 80, 119 |
 | 4.2 | 18–34, 76, 93–95, 98, 100, 107 | 23, 30, 33 |
 | 4.3 | 35–62, 73–75, 77–79, 81–92, 96, 97, 99, 101–105, 108, 110–118 | 58, 59 (the advisory half lands in 4.4), 60, 61, 90, 91 (closure and priorities land in 4.4) |
 | 4.4 | 63–72, 106, 109 | — |
@@ -1558,9 +1635,17 @@ The frontend does not change in this phase (D-13). Track F meets these.
 
 ## 11. COMMIT PLAN
 
-**Before any job starts:** Phases 2 and 3 are built, gated and merged into `backend`, Phase 3 with the changes of §1.5; this document is approved. Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch.
+**Allowed now:** P1, T0, part 4.1 (M1a, M1b, M1c, G0, G1) and P2. The PM allows these on the owner's instruction of December 28, 2026; **the document as a whole is not approved**, and nothing after G1 starts before the owner's answers. Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch.
 
-Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each job repeats the search on the merged `backend` before its first commit and reports any file it must change and may not.
+Files named here were read on the merged `backend` (9facef6). Each job searches again before its first commit and reports any file it must change and may not.
+
+**Not built until answered** (the text keeps the recommendation):
+
+| Left out of part 4.1 | Question |
+|---|---|
+| Rule 5 of §4.3 (a PM who typed or closed the shift). Who typed and closed it is stored (M1b): a neutral fact | OQ4-01 |
+| The currency part of `requires_ceo` | OQ4-11 |
+| The column `work_of` (§3.11a) | OQ4-33 |
 
 ### 11.1 Jobs
 
@@ -1570,9 +1655,9 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | P2 | `backend-platform-engineer` | `phase-4-ports` | `server/platform/registry/**`, `server/platform/index.test.ts` |
 | T0 | `backend-test-engineer` | `phase-4-gate-prep` | Phase 3 tests under `server/tests/**` |
 | G0 to G4 | `backend-test-engineer` | `phase-4-gate-40` … `-44` | `server/tests/**` |
-| M1 to M4 | `backend-module-engineer` | `phase-4-review-41` … `-44` | `server/modules/review_centre/**`, its migrations; M1 also `server/modules/operational/**` and one line in `server/modules/registry.ts`; M4 also `operational/index.ts` |
+| M1 to M4 | `backend-module-engineer` | `phase-4-review-41` … `-44` | `server/modules/review_centre/**`, its migrations; M1 also `server/modules/operational/**` and one line in `server/modules/registry.ts`, and M1c one test file, `server/tests/gate/phase-3-operational/g3-301-shift-records.test.ts`, only to delete the row of G3-59 about the placeholder; M4 also `operational/index.ts` |
 
-**Job P** adds the `FileStorage` interface, the local and refusing adapters, the `/files-local` route, `deps.fileStorage`, the `fileStorage` option of `createApiApp`, upload URLs bound to the declared size, `.data/` in `.gitignore`, `review` in `schemaFilter`, and the adapter's unit tests.
+**Job P** (commit P1) builds §6.5 with its unit tests, `deps.fileStorage`, `Registries.fileStorage`, the two options, `.data/` in `.gitignore` and `review` in `schemaFilter`.
 
 **Job P2** is the amendment of §4.17 with its tests. It changes no module.
 
@@ -1581,11 +1666,16 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | Test or list | Pins | Who changes it, when |
 |---|---|---|
 | `server/platform/registry/build-registries.test.ts` (about line 126) | The keys of `ModuleDeps` | P: add `fileStorage` |
+| `server/platform/testing/testing-surface.test.ts` | What `platform/testing` exports | P, with the test adapter |
 | G0-41(f) and (p): a `create` calling `ports.get`; the worker and a `humanOnly` token | The old refusals | Both stay green: an undeclared token and a subscriber are still refused. P2 confirms; it may not change `server/tests/**`. `build-registries.test.ts` (about lines 377 and 618) pins the message "implementations cannot depend on other ports": keep it for an undeclared token |
 | `server/platform/index.test.ts` | The platform's exports, types included | P: the `FileStorage` types |
 | `server/platform/db/migrate.db.test.ts` | Every schema is declared in `drizzle.config.ts` | P declares `review` before M1's first migration |
-| Phase 3 gate harness and G3-95 | Apps built with `operationalModule` or one fake; the production module provides `identity.archivedWork` and no other port | **T0, before M1:** every Phase 3 app passes both fakes; G3-95 asserts only the factory with fakes; any row that expects the placeholder's behaviour passes a fake that behaves so. Green before and after |
-| Operational module's own registration test | Its required and provided ports | M1, then M4 |
+| Phase 3 gate: apps built without both fakes: `support/phase3/part-1.ts` (`operationalApp`, `operational = {}`), `api-2.ts` (`gate32`, one fake), `runner.ts`, `lifecycle.ts` (a worker), the worker build of G3-39 in `g3-204` | From M1c start-up refuses them | **T0:** both fakes by default, in a small file of their own; every construction that starts an app passes them. `operationalApp` merges `{ ...defaults, ...operational }`, and `gate33({ placeholder: true })` passes `shiftEnded: undefined` explicitly. The `shiftEnded` default answers an id and refuses a late acceptance with `503`. G3-95 asserts the factory with fakes (it and `operational/index.test.ts` break only at M4a) |
+| `g3-304` G3-160, its row for the production factory | The placeholder's `503` | T0: `gate33` with the fake refusing `503 APPROVAL_UNAVAILABLE`; the decline half stays. The refusal itself is already listed a few rows above. PHASE-3 row: the production `503` is G4-120 |
+| `g3-301` G3-59, its row "before Phase 4" | The marker `not_created_before_phase_4` | It stays green through T0. **M1c deletes the row**; G1 removes the then unused `placeholder` option. PHASE-3 row: the marker is gone from Phase 4 (G4-11) |
+| `g3-900-closing.test.ts` | Builds through `gate33` and `operationalRunner` | T0's harness change covers it |
+| `operational/routes.db.test.ts`, `routes-jobs.db.test.ts`, `routes-shifts.db.test.ts` (they start `operationalModule` alone); `shifts.db.test.ts` (imports `noTimesheets`); `routes-shifts.db.test.ts` expects its `503` | The placeholders | **M1c:** the factory with fakes, one of which refuses a late acceptance with `503` |
+| Operational module's own registration test (`index.test.ts`) | The ports it **provides** | M4; M1c leaves it green |
 | `server/modules/tenant/registration.db.test.ts` | The registry's content | Relaxed by Phase 2; confirm |
 | G1-03, `g1-01-10-schema.test.ts` | Migrations after Phase 0 | Narrowed by Phase 2; confirm |
 | G1-76 | A single-column `company_id` key on every table | Each migration adds it by custom SQL with the table |
@@ -1600,25 +1690,26 @@ Files were read on `backend` @ 79c1c73, **before Phases 2 and 3 exist**. Each jo
 | Step | Commit | Contents | Why it stays green |
 |---|---|---|---|
 | 0 | P1 `platform: file storage and the review schema` | Job P | A declared, empty schema is allowed |
-| | T0 | §11.2 | Fakes work before and after |
-| **4.1** | M1a `review: domain and approval policy` | §4.1 to 4.3 as pure code, unit tests | New folder |
-| | M1b `review: header, timesheet and pricing tables` | T4-1 to 3 (with `held_shift_id`), rejections, grants, triggers, company keys | Not registered |
+| | T0 | §11.2 | Fakes work before and after. Beside P1 |
+| **4.1** | M1a `review: domain and approval policy` | §4.1 to 4.3 as pure code, unit tests, without what is not built until answered. Not the access policy of §4.4 (M3a). Beside P1 and T0 | New folder |
+| | M1b `review: header, timesheet and pricing tables` | §3.11a; after P1 | Not registered |
+| | P2 `platform: port implementations may use ports` | Job P2 (§4.17); after P1, since both edit `build-registries.ts` | Nothing declares `uses` yet |
 | | M1c `review: timesheets from shift end` | UC4-01 (a call with `lateAcceptance` answers `503 APPROVAL_UNAVAILABLE` until M3c, as Phase 3's placeholder does, so nothing changes for an acceptance), `shiftEnded`, `pendingSubmissions` (both methods); catalogue types of 4.1; registry line; Operational requires both, placeholders removed | **The one atomic wiring commit** |
 | | G0, G1 | §9.9, parts 4.0, 4.1 | G0 after P1; G1 after M1c |
+| **STOP** | — | The owner's answers, before anything below | |
 | **4.2** | M2a `review: report, expense, issue and file tables` | T4-4 to 8, 10, 11, 12 | |
 | | M2b `review: intake and files` | UC4-03 to 05, 14, 15; Q4-04, Q4-06, Q4-07 (submitter route); `usageCatalogue`, its default and the resolve calls; submission limits and their notices (§4.15) | |
 | | M2c `review: issue lifecycle` | UC4-10 to 13, Q4-05 | |
 | | G2 | Part 4.2 | |
-| **4.3** | M3a `review: queue, open, reject, withdraw` | UC4-06, 07, 09, Q4-01 to 03, Q4-07 (management route); account filters, `limitNotices` and the warning queries; `submittersInReview`, `describeUsage`, `suggestStockLocations`, usage flags and report detail fields | |
+| **4.3** | M3a `review: queue, open, reject, withdraw` | `access-policy.ts` (§4.4); UC4-06, 07, 09, Q4-01 to 03, Q4-07 (management route); account filters, `limitNotices` and the warning queries; `submittersInReview`, `describeUsage`, `suggestStockLocations`, usage flags and report detail fields | |
 | | M3b `review: corrections` | UC4-02; references in UC4-03, 04; the limits of §4.15 on UC4-02 | |
-| | P2 `platform: port implementations may use ports` | Job P2 (§4.17) | Nothing declares `uses` yet |
 | | M3c `review: approval and the effects port` | UC4-08, the late-hours path of §4.7 (with `uses` on `shiftEnded` and `approvalEffects` in `optionalPorts`), the port token, `readApprovalForEffects`, `requireApprovalEffects`, the overlap lock and confirmation, `lockWorkerTime`, `findApprovedOverlaps`, `findEnteredByActor`, `findPriceVisible`, `stockLocations`, `ApprovalRefused`, `applied` and its check, with a fake; Phase 5 returns the real values from what it froze | The port is not required in production |
 | | G3 | Part 4.3 | |
 | **4.4** | M4a `review: financial closure` | UC4-16, Q4-08; requires `jobClosure`; `operationalModule` provides it (`exposeClosurePort: true`) | Atomic. Factories with fakes keep the option off |
 | | M4b `review: advisory read models` | Q4-09, 10 | |
 | | G4 | Part 4.4; the final column, route, type and port lists | |
 
-**Merge order:** P1 → T0 → M1 → G0, G1 → M2 → G2 → M3 (P2 before M3c) → G3 → M4 → G4 → phase gate and reviews. Each is merged before the next, except that a gate job may be written while the next module job runs. Nothing is pushed or merged without the PM.
+**Merge order:** P1 → T0 → M1a → M1b → P2 → M1c → G0, G1 → **stop** → M2 → G2 → M3 → G3 → M4 → G4 → phase gate and reviews. P1, T0 and M1a are written side by side. Each is merged before the next, except that a gate job may be written while the next module job runs. Nothing is pushed or merged without the PM.
 
 **Not for real work before Phase 5:** approvals answer `503`, and a job with a pending submission cannot close (§1.4).
 
