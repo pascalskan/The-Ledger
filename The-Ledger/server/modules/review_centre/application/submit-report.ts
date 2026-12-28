@@ -11,8 +11,9 @@ import { carriedFiles, keyReused, overLimit, type IntakeResult } from "./intake-
 import { parseReport } from "./intake-inputs";
 import { readMySubmission, type MySubmissionView } from "./my-items";
 
-// UC4-03: the report of a shift of the sender, in the order of §5.1. It needs no assignment and no
-// grace period: the ended shift is the proof.
+// UC4-03: the report of a shift of the sender, or a manager's entry again of a departed worker's
+// rejected one (§4.16), in the order of §5.1. It needs no assignment and no grace period: the ended
+// shift is the proof.
 
 type Input = ReturnType<typeof parseReport>;
 

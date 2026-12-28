@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { canReenter, takesAgain, type ReentryFacts } from "./domain/re-entry";
+import { takesNew } from "./domain/intake";
+import { canReenter, type ReentryFacts } from "./domain/re-entry";
 
 // `canReenter` (§4.16) with no store.
 
@@ -35,9 +36,9 @@ describe("canReenter", () => {
   });
 
   it("takes a cost on a finished job, and no report", () => {
-    expect(takesAgain("expense", "closed")).toBe(true);
-    expect(takesAgain("report", "closed")).toBe(false);
-    expect(takesAgain("report", "cancelled")).toBe(false);
+    expect(takesNew("expense", "closed")).toBe(true);
+    expect(takesNew("report", "closed")).toBe(false);
+    expect(takesNew("report", "cancelled")).toBe(false);
   });
 
   it("asks of a report that none is live and that it is the latest rejected", () => {

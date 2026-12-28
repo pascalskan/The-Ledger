@@ -1,6 +1,7 @@
 import type { UnitOfWork } from "../../../platform";
 import { submissionFlags, usageFlags, type Flag, type FlagFacts, type OverlapRow, type RelatedExpenseFlag, type RelatedExpenseRow } from "../domain/review-flags";
 import type { StoredFile, SubmissionHeader } from "../domain/repositories";
+import { authorOf } from "../domain/re-entry";
 import type { Jobs, ReviewDependencies } from "./context";
 import { reviewToken } from "./review-token";
 
@@ -60,7 +61,7 @@ export async function gatherReport(
   const report = (await deps.reports.findReport(uow, header.submissionId))!;
   const files = await deps.files.listForSubmission(uow, header.submissionId);
   const shift = (await deps.jobs.getShiftRecord(uow, header.shiftId!))!;
-  const workerId = header.workOf ?? header.submitterId;
+  const workerId = authorOf(header);
   const stockItemIds = report.stockLines.map((line) => line.stockItemId);
   const described = await deps.usageCatalogue.describeUsage(uow, {
     jobId: header.jobId,

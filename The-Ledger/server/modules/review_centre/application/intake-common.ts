@@ -21,8 +21,8 @@ export const keyReused = () => new RefusedError("SUBMISSION_KEY_REUSED");
 
 /**
  * The grace period of a first-time cost or problem (D-34), after the replay answer and before the
- * job's state. A correction that stays on its job is not first-time. Answers the sender's removal,
- * which every new row carries.
+ * job's state. A correction that stays on its job is not first-time. Answers the removal of the
+ * author, who on a re-entry is not the sender; every new row carries it.
  */
 export async function admitted(
   deps: ReviewDependencies,

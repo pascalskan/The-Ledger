@@ -1,14 +1,10 @@
 import type { UnitOfWork } from "../../../platform";
 import { RefusedError } from "../domain/errors";
-import { canReenter } from "../domain/re-entry";
+import { authorOf, canReenter } from "../domain/re-entry";
 import type { SubmissionHeader } from "../domain/repositories";
 import type { Actor, ReviewDependencies } from "./context";
 
 // What a re-entry asks beyond an ordinary intake (§4.16), and `canReenter` on the detail.
-
-/** Whose work a row is. */
-export const authorOf = (header: Pick<SubmissionHeader, "submitterId" | "workOf">): string =>
-  header.workOf ?? header.submitterId;
 
 /** A CEO, or a PM who manages every one of these jobs now. */
 export async function mayReenter(
@@ -55,7 +51,7 @@ export async function canReenterNow(
   if (row.type === "timesheet" || row.status !== "rejected") return false;
   const job = (await deps.jobs.getJobContext(uow, row.jobId))!;
   return canReenter(row, {
-    mayEnter: viewer.role === "ceo" || job.assignedPmId === viewer.userId,
+    mayEnter: await mayReenter(deps, uow, viewer, [row.jobId]),
     authorLeft: await hasLeft(deps, uow, authorOf(row)),
     corrected: await deps.intake.hasCorrection(uow, row.submissionId),
     jobStatus: job.status,

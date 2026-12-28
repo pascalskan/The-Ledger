@@ -1466,28 +1466,51 @@ describe("a re-entry", () => {
     await reject(w, "reports", written.submissionId);
     const cost = await rejectedCost(w);
     await leave(w.worker);
-    const insertReport = (first: unknown, id: string) => async (query: Query) => {
+    // Another manager's entry of the same row: its sender is the CEO, its work the departed author's.
+    const header = `INSERT INTO review.submissions (company_id, submission_id, submission_type, job_id, submitter_id,
+        work_of, shift_id, requires_ceo, rejected_submission_ref)
+      SELECT company_id, $2, submission_type, job_id, $3, submitter_id, shift_id, requires_ceo, submission_id
+        FROM review.submissions WHERE submission_id = $1`;
+    const entry = (first: unknown, table: string, columns: string) => async (query: Query) => {
+      const id = randomUUID();
+      await query(header, [first, id, w.ceo.userId]);
       await query(
-        `INSERT INTO review.submissions (company_id, submission_id, submission_type, job_id, submitter_id, shift_id,
-           requires_ceo, rejected_submission_ref)
-         SELECT company_id, $2, submission_type, job_id, submitter_id, shift_id, requires_ceo, submission_id
-           FROM review.submissions WHERE submission_id = $1`,
-        [first, id],
-      );
-      await query(
-        `INSERT INTO review.report_submissions (company_id, submission_id, work_summary)
-         SELECT company_id, $2, work_summary FROM review.report_submissions WHERE submission_id = $1`,
+        `INSERT INTO review.${table} (company_id, submission_id, ${columns})
+         SELECT company_id, $2, ${columns} FROM review.${table} WHERE submission_id = $1`,
         [first, id],
       );
     };
     for (const [what, first, body, competing] of [
-      ["expenses", cost, again(w.jobId, cost), insertCost(cost, randomUUID())],
+      ["expenses", cost, again(w.jobId, cost), entry(cost, "expense_submissions",
+        "amount, currency, category, date_incurred, description, billable_to_client")],
       ["reports", written.submissionId, report(shiftId, { rejectedSubmissionRef: written.submissionId }),
-        insertReport(written.submissionId, randomUUID())],
+        entry(written.submissionId, "report_submissions", "work_summary")],
     ] as const) {
       const res = await whileHeld(locked("review.submissions", "submission_id", first), () => send(w.pm, what, body), competing);
       expect([what, res.status, res.body.error?.code]).toEqual([what, 409, "CORRECTION_EXISTS"]);
     }
+  });
+
+  it("takes no row that is pending, approved or withdrawn", async () => {
+    const w = await world();
+    const rows = [expense(w.jobId), expense(w.jobId), expense(w.jobId)] as const;
+    for (const row of rows) await taken(w.worker, "expenses", row);
+    const [pending, approved, gone] = rows;
+    await ok(w.ceo, `/review-centre/expenses/${approved.submissionId}/open`, {}, 200);
+    await owner(
+      `UPDATE review.submissions SET status = 'approved', decided_by = $2, decided_at = now() WHERE submission_id = $1`,
+      [approved.submissionId, w.ceo.userId],
+    );
+    await withdraw(w.worker, gone.submissionId);
+    await leave(w.worker);
+    const before = await stored(w);
+    for (const row of [pending, approved, gone]) {
+      expect(await refusedWith(send(w.pm, "expenses", again(w.jobId, row.submissionId as string)))).toEqual([
+        422,
+        "CORRECTION_NOT_ALLOWED",
+      ]);
+    }
+    expect(await stored(w)).toEqual(before);
   });
 
   it("takes a move only from a manager of both jobs", async () => {
@@ -1501,6 +1524,8 @@ describe("a re-entry", () => {
     for (const who of [w.pm, second]) {
       expect(await refusedWith(send(who, "expenses", again(elsewhere, cost)))).toEqual([404, "NOT_FOUND"]);
     }
+    // The author's grace period there is over: a re-entry is not a first-time cost.
+    await remove(elsewhere, w.worker, w.pm, 0);
     await taken(w.ceo, "expenses", again(elsewhere, cost));
   });
 
@@ -1508,16 +1533,11 @@ describe("a re-entry", () => {
     const w = await world();
     const problem = issue(w.jobId);
     await taken(w.worker, "issues", problem);
-    const theirs = randomUUID();
-    await owner(
-      `INSERT INTO review.issue_logs (company_id, issue_id, job_id, site_id, reported_by, issue_type, severity, title,
-         description)
-       VALUES ($1, $2, $3, $4, $5, 'access', 'operational', 'Seeded', 'Seeded')`,
-      [w.companyId, theirs, w.jobId, w.siteId, w.pm.userId],
-    );
+    const another = issue(w.jobId);
+    await taken(w.other, "issues", another);
     const [dear, plain] = [await rejectedCost(w, { amount: "600.00" }), await rejectedCost(w)];
     await leave(w.worker);
-    expect(await refusedWith(send(w.pm, "expenses", again(w.jobId, plain, { sourceIssueId: theirs })))).toEqual([
+    expect(await refusedWith(send(w.pm, "expenses", again(w.jobId, plain, { sourceIssueId: another.issueId })))).toEqual([
       404,
       "ISSUE_NOT_FOUND",
     ]);
@@ -1542,6 +1562,15 @@ describe("a re-entry", () => {
     const ref = { rejectedSubmissionRef: written.submissionId };
     expect(await refusedWith(send(w.pm, "reports", report(shiftId, ref)))).toEqual([422, "CORRECTION_NOT_ALLOWED"]);
     await leave(w.worker);
+    expect((await detail(w.ceo, "reports", written.submissionId)).canReenter).toBe(true);
+    await move(w.jobId, "closed");
+    expect((await detail(w.ceo, "reports", written.submissionId)).canReenter).toBe(false);
+    // Opened again as the owner, whom no command stops: the rest of the test needs an open job.
+    await owner(
+      `UPDATE operational.jobs SET status = 'active', completed_at = NULL, closed_at = NULL, closed_by = NULL
+        WHERE job_id = $1`,
+      [w.jobId],
+    );
     expect(await refusedWith(send(w.pm, "reports", report(shiftId)))).toEqual([404, "SHIFT_NOT_FOUND"]);
     const carried = { fileId: randomUUID(), copiedFromFileId: picture.fileId };
     const theirs = photo();

@@ -1,13 +1,12 @@
 import type { Lineage } from "./correction";
 import type { SubmissionStatus, SubmissionType } from "./codes";
+import { takesNew } from "./intake";
 
 // Entering a departed person's rejected report or cost again (§4.16), where no store is needed.
 
-/** Whether a job in this state still takes this type again: a cost may be late (§4.5). */
-export function takesAgain(type: "report" | "expense", jobStatus: string): boolean {
-  if (jobStatus === "draft") return false;
-  return type === "expense" || (jobStatus !== "closed" && jobStatus !== "cancelled");
-}
+/** Whose work a row is: the sender's, or the departed person's a manager entered it for. */
+export const authorOf = (row: { readonly submitterId: string; readonly workOf: string | null }): string =>
+  row.workOf ?? row.submitterId;
 
 export interface ReentryFacts {
   /** A CEO, or a PM who manages the row's job now. */
@@ -27,6 +26,6 @@ export function canReenter(
   { mayEnter, authorLeft, corrected, jobStatus, lineage }: ReentryFacts,
 ): boolean {
   if (row.type === "timesheet" || row.status !== "rejected") return false;
-  if (!mayEnter || !authorLeft || corrected || !takesAgain(row.type, jobStatus)) return false;
+  if (!mayEnter || !authorLeft || corrected || !takesNew(row.type, jobStatus)) return false;
   return lineage === null || (!lineage.live && lineage.latestRejected === row.submissionId);
 }

@@ -14,6 +14,7 @@ import { ApprovalReason } from "../domain/reason";
 import { needsReceipt, type Flag } from "../domain/review-flags";
 import type { PricingRepository, SubmissionHeader } from "../domain/repositories";
 import { assertOpenedForApproval } from "../domain/submission";
+import { authorOf } from "../domain/re-entry";
 import type { AppliedReport, ApprovalEffects, ApprovedSubmission, FinancialRecordRef } from "./approval-effects";
 import { command, MANAGERS, type ReviewDependencies } from "./context";
 import { reviewerOf, type ReviewActor } from "./review-context";
@@ -163,7 +164,7 @@ async function decide(
   const { records, destination } = await make({
     submissionId,
     jobId,
-    workerId: header.workOf ?? header.submitterId,
+    workerId: authorOf(header),
     approvedBy,
     approvedAt,
   });

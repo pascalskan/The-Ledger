@@ -1,5 +1,6 @@
 import type { SubmissionStatus, SubmissionType } from "./codes";
 import { InvalidValueError, RefusedError } from "./errors";
+import { takesNew } from "./intake";
 
 // The rules of a correction (§4.5) that need no store.
 
@@ -65,7 +66,7 @@ export function canCorrect(
 ): boolean {
   if (!ownWork) return false;
   if (row.type === "expense") return row.status === "rejected" && !corrected;
-  if (jobStatus === "draft" || jobStatus === "closed" || jobStatus === "cancelled") return false;
+  if (!takesNew("report", jobStatus)) return false;
   if (lineage === null || lineage.live) return false;
   return row.submissionId === (lineage.latestRejected ?? lineage.latest?.submissionId);
 }

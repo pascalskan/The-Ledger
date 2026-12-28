@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ExecutionContext, UnitOfWork } from "../../../platform";
+import type { ReviewDependencies } from "./context";
+import { canReenterNow } from "./re-entry";
 import { createReviewCommands, type ReviewCommandDependencies } from "./review-commands";
 
 // The only-CEO exception (§4.16) through open and reject, with no database.
@@ -54,5 +56,28 @@ describe("the only CEO's own re-entry", () => {
     await commands.reject(context, "expense", "s", "Not this one");
     expect(opened).toEqual(["s"]);
     expect(audit.map((entry) => (entry.newValue as { onlyCeo?: boolean }).onlyCeo)).toEqual([true, true]);
+  });
+});
+
+describe("canReenter of a report's detail", () => {
+  const row = { submissionId: "s", type: "report", status: "rejected", jobId: "j", shiftId: "h", submitterId: "w", workOf: null };
+  const ask = (status: string, lineage: { live: boolean; latestRejected: string }) =>
+    canReenterNow(
+      {
+        jobs: { getJobContext: async () => ({ status }) },
+        users: { getUserContexts: async () => [{ userId: "w", status: "deactivated" }] },
+        intake: { hasCorrection: async () => false, lineageOfShift: async () => ({ ...lineage, latest: null }) },
+      } as unknown as ReviewDependencies,
+      {} as UnitOfWork,
+      { userId: CEO, role: "ceo" },
+      row as never,
+    );
+
+  it("reads the job's state and the shift's reports", async () => {
+    const latest = { live: false, latestRejected: "s" };
+    expect(await ask("active", latest)).toBe(true);
+    expect(await ask("closed", latest)).toBe(false);
+    expect(await ask("active", { ...latest, live: true })).toBe(false);
+    expect(await ask("active", { ...latest, latestRejected: "later" })).toBe(false);
   });
 });
