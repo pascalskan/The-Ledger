@@ -465,6 +465,20 @@ describe("uploads", () => {
     expect(lines.filter((line) => line.includes('"level":"ERROR"'))).toEqual([]);
   });
 
+  it("retries the rename of a copy too, and gives up with no part left", async () => {
+    const { storage, put } = await setup();
+    const from = incoming();
+    const to = final();
+    await put(from, Buffer.from("abcd"));
+    renameFaults.push("EPERM", "EACCES", "EBUSY");
+    expect(await storage.copy(from, to)).toBe(true);
+    expect(renameFaults).toEqual([]);
+
+    renameFaults.push(...Array<string>(100).fill("EPERM"));
+    await expect(storage.copy(from, final())).rejects.toThrow("File storage: the operation failed (EPERM)");
+    expect(filesUnder(root).sort()).toEqual([from, to].sort());
+  });
+
   it("ends several uploads to one key, all at once, with one whole file", async () => {
     const { storage, listen } = await setup();
     const port = await listen();
@@ -566,7 +580,7 @@ describe("copy, inspect, delete and download", () => {
       .then((response) => response.arrayBuffer())
       .catch(() => undefined);
     await waitFor(() => errors.length === 1 && handles[0]!.fd === -1);
-    expect(errors[0]).toMatchObject({ name: "FileStorageError", message: "File storage: the object could not be read" });
+    expect(errors[0]).toMatchObject({ name: "FileStorageError", message: "File storage: the object could not be read (EIO)" });
     expect((errors[0] as Error).cause).toBeUndefined();
   });
 

@@ -5,6 +5,13 @@ import path from "path";
 import runtimeErrorOverlay from "@replit/vite-plugin-runtime-error-modal";
 import { metaImagesPlugin } from "./vite-plugin-meta-images";
 
+// What the dev server may read from disk. server/vite.ts replaces the `server` block below, so it
+// takes this too. `.data` holds uploaded files, which only a signed URL may serve.
+export const devFileAccess = {
+  strict: true,
+  deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/.data/**", "**/.*"],
+};
+
 export default defineConfig({
   plugins: [
     react(),
@@ -43,9 +50,6 @@ export default defineConfig({
   server: {
     host: "0.0.0.0",
     allowedHosts: true,
-    fs: {
-      strict: true,
-      deny: ["**/.*"],
-    },
+    fs: devFileAccess,
   },
 });
