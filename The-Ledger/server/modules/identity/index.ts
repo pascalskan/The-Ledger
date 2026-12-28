@@ -1,9 +1,11 @@
 import { bind, userAuthorityPort, type ModuleDeps, type ModuleRegistration, type UnitOfWork } from "../../platform";
+import { createCeoReentry } from "./api/ceo-reentry";
 import { identityPublicRoutes } from "./api/public-routes";
 import { createAuthRouter } from "./api/router";
 import type { IdentityDependencies } from "./application/context";
 import * as directory from "./application/directory";
-import { archivedEquipmentPort, archivedWorkPort } from "./application/ports";
+import { proofFields } from "./application/inputs";
+import { archivedEquipmentPort, archivedWorkPort, ceoReentryPort } from "./application/ports";
 import { identitySubscribers } from "./application/subscribers";
 import { createUserAuthority } from "./application/user-authority";
 import { createCoreDependencies, createIdentityDependencies, createWorkerDependencies } from "./dependencies";
@@ -13,7 +15,14 @@ import { userRepository } from "./infrastructure/user-repository";
 // The identity module's public surface (Phase 2 spec §4.10). `admin.ts` is deliberately not part
 // of it.
 
-export { archivedEquipmentPort, archivedWorkPort };
+export { archivedEquipmentPort, archivedWorkPort, ceoReentryPort };
+export type { CeoReentry, PreparedReentry, ReentryProof } from "./application/ports";
+export type { ApiRequest } from "./application/context";
+/** The bounds of the two values `compare` takes, each optional, for the consumer's own schema. */
+export const ceoReentryBounds = Object.freeze({
+  currentPassword: proofFields.shape.currentPassword,
+  code: proofFields.shape.code,
+});
 export type { ArchivedEquipment, ArchivedEquipmentPort, ArchivedWork, ArchivedWorkPort, PortList } from "./application/ports";
 export type { ActiveUserQuery } from "./application/directory";
 export type { ActiveUser, NamedUser, UserContextRecord } from "./domain/records";
@@ -42,6 +51,11 @@ export interface IdentityModuleOptions {
   /** Set from Phase 4a, for `identity.archivedEquipment`. */
   readonly requireArchivedEquipment?: boolean;
   /**
+   * Binds `identity.ceoReentry`. Off until a module requires the port: start-up refuses a
+   * provided port that no module requires.
+   */
+  readonly provideCeoReentry?: boolean;
+  /**
    * Decides a code's time step and the process limit of UC2-06, and nothing else (§4.13): every
    * expiry is the database's. The server's clock unless a test gives its own.
    */
@@ -49,7 +63,7 @@ export interface IdentityModuleOptions {
 }
 
 export function createIdentityModule(options: IdentityModuleOptions = {}): ModuleRegistration {
-  const { requireArchivedWork = false, requireArchivedEquipment = false, clock } = options;
+  const { requireArchivedWork = false, requireArchivedEquipment = false, provideCeoReentry = false, clock } = options;
   const ports = [
     { token: archivedWorkPort, required: requireArchivedWork },
     { token: archivedEquipmentPort, required: requireArchivedEquipment },
@@ -70,6 +84,9 @@ export function createIdentityModule(options: IdentityModuleOptions = {}): Modul
     optionalPorts: ports.filter((port) => !port.required).map((port) => port.token),
     providesPorts: [
       bind(userAuthorityPort, (deps) => createUserAuthority(createCoreDependencies(deps.logger))),
+      // Built at call time: while ports are created nothing may be looked up, and the worker,
+      // which has no `auth`, creates this binding too and never calls it.
+      ...(provideCeoReentry ? [bind(ceoReentryPort, (deps) => createCeoReentry(() => apiDependencies(deps)))] : []),
     ],
     apiRouters: { "/auth": (deps) => createAuthRouter(deps, apiDependencies(deps)) },
     publicRoutes: identityPublicRoutes(apiDependencies),
