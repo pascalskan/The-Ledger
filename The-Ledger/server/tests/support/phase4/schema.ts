@@ -113,7 +113,6 @@ const PART_41: Readonly<Record<string, Table>> = {
     checks: words('interval break worked notes pm_closed').map((n) => `timesheet_submissions_${n}_check`),
     indexes: [
       { columns: 'company_id, worker_id, ended_at, started_at, submission_id' },
-      { columns: 'company_id, recorded_by, submission_id', where: [/recorded_by <> worker_id/] },
     ],
     triggers: [...guards('timesheet_submissions'), 'timesheet_submissions_no_update', 'timesheet_submissions_insert_rule'],
   },
