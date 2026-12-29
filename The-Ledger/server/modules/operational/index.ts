@@ -99,6 +99,7 @@ function jobClosureProvider(): JobClosure {
   return Object.freeze({
     lockForClosure: asPort(port.lockForClosure),
     unfinishedForJob: asPort(port.unfinishedForJob),
+    shiftsInProgress: asPort(port.shiftsInProgress),
     close: asPort(port.close),
     recordBlocked: asPort(port.recordBlocked),
   });

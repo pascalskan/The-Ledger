@@ -1189,12 +1189,15 @@ describe("a correction of a cost", () => {
 
   it("takes its job from the new row: a finished one makes a late cost, and no grace holds its own", async () => {
     const w = await world();
-    const [first, second, third] = [await rejected(w), await rejected(w), await rejected(w)];
+    const [first, second, third, inTime] = [await rejected(w), await rejected(w), await rejected(w), await rejected(w)];
     const elsewhere = await w.job();
-    await remove(w.jobId, w.worker, w.pm, 0);
     await remove(elsewhere, w.worker, w.pm, 0);
+    const after = await rejected(w);
+    await remove(w.jobId, w.worker, w.pm, 0);
     const onto = (ref: string, jobId: string) => expense(jobId, { rejectedSubmissionRef: ref });
-    expect(await refusedWith(send(w.worker, "expenses", onto(first.id, elsewhere)))).toEqual([422, "GRACE_PERIOD_ENDED"]);
+    // Sent after the period there was over, it is first-time for that job; sent before, it is not.
+    expect(await refusedWith(send(w.worker, "expenses", onto(after.id, elsewhere)))).toEqual([422, "GRACE_PERIOD_ENDED"]);
+    await taken(w.worker, "expenses", onto(inTime.id, elsewhere));
     await taken(w.worker, "expenses", onto(first.id, w.jobId));
     await move(w.jobId, "closed");
     const late = onto(second.id, w.jobId);
@@ -1203,6 +1206,17 @@ describe("a correction of a cost", () => {
     const moved = onto(third.id, await w.job("active"));
     await taken(w.worker, "expenses", moved);
     expect(await header(moved.submissionId)).toMatchObject({ arrived_late: false, job_id: moved.jobId });
+  });
+
+  it("is judged by when its chain began, not by the entry it corrects", async () => {
+    const w = await world();
+    const root = await rejected(w);
+    const elsewhere = await w.job();
+    await remove(elsewhere, w.worker, w.pm, 0);
+    const again = expense(w.jobId, { rejectedSubmissionRef: root.id });
+    await taken(w.worker, "expenses", again);
+    await reject(w, "expenses", again.submissionId);
+    await taken(w.worker, "expenses", expense(elsewhere, { rejectedSubmissionRef: again.submissionId }));
   });
 
   it("onto another job locks both jobs, the lower id first", async () => {
@@ -1577,6 +1591,34 @@ describe("a re-entry", () => {
     expect([res.status, res.body.error.code]).toEqual([429, "SUBMISSION_LIMIT_REACHED"]);
   });
 
+  it("lets the manager who sent it read its files only while they may review it", async () => {
+    const w = await world();
+    const otherPm = await user(w.companyId, "pm");
+    const [mineToo, theirs] = [await rejectedCost(w), await rejectedCost(w)];
+    await leave(w.worker);
+    const enter = async (who: Person, ref: string) => {
+      const receipt = photo();
+      await taken(who, "expenses", again(w.jobId, ref, { receipt }));
+      await arrive(w, receipt.fileId);
+      return receipt.fileId;
+    };
+    const [sent, byCeo] = [await enter(w.pm, mineToo), await enter(w.ceo, theirs)];
+    const links = async () => [await download(w.pm, sent), await download(w.ceo, byCeo)];
+    expect(await links()).toEqual([200, 200]);
+
+    const manage = (who: Person) =>
+      owner("UPDATE operational.jobs SET assigned_pm_id = $2 WHERE job_id = $1", [w.jobId, who.userId]);
+    await manage(otherPm);
+    expect(await links()).toEqual([404, 200]);
+    // Uploading stays the sender's.
+    expect((await ok(w.pm, `/review-centre/me/files/${sent}/upload`, {}, 200)).arrived).toBe(true);
+
+    // Made a worker, and still the one the job names.
+    await manage(w.pm);
+    await owner("UPDATE identity.user_roles SET role = 'worker' WHERE user_id = $1", [w.pm.userId]);
+    expect(await download(w.pm, sent)).toBe(404);
+  });
+
   it("says a report can be entered again only while the job is open", async () => {
     const w = await world();
     const written = report(await shiftOf(w, w.worker, w.jobId));
@@ -1681,6 +1723,28 @@ describe("a correction on top", () => {
     expect([theirs.includes("The ticket"), theirs.includes("4321.00"), theirs.includes("correction")]).toEqual([
       false, false, false,
     ]);
+  });
+
+  it("counts the corrections of each entry of the chain", async () => {
+    const w = await world();
+    const sendAgain = async (ref?: unknown) => {
+      const sent = expense(w.jobId, ref === undefined ? {} : { rejectedSubmissionRef: ref });
+      await taken(w.worker, "expenses", sent);
+      return sent.submissionId;
+    };
+    const first = await sendAgain();
+    await reject(w, "expenses", first);
+    const second = await sendAgain(first);
+    await reject(w, "expenses", second);
+    const third = await sendAgain(second);
+    await correct(w.pm, first, note([{ field: "amount", value: "13" }]));
+    await correct(w.pm, first, note([{ field: "amount", value: "14" }], 1));
+
+    const counts = async (id: unknown) =>
+      (await detail(w.pm, "expenses", id)).chain.map((entry: Body) => [entry.submissionId, entry.correctionCount]);
+    const expected = [[first, 2], [second, 0], [third, 0]];
+    // The entry opened counts its own as it lists them.
+    for (const id of [first, third]) expect(await counts(id)).toEqual(expected);
   });
 
   it("takes the fields of hours and of a report, a line's among them, and a line it does not have refused", async () => {

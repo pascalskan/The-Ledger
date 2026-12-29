@@ -12,14 +12,15 @@ import {
 import { RefusedError } from "../domain/errors";
 import { assertUploadOpen, isDeclaredContent } from "../domain/files";
 import type { OwnedFile, StoredFile, UploadRepository } from "../domain/repositories";
-import { actorWith, ANYONE, command, type ReviewDependencies } from "./context";
+import { actorWith, ANYONE, command, type Actor, type ReviewDependencies } from "./context";
 import { fieldsOf } from "./fields";
 import { fileRef } from "./issue-view";
+import { mayReenter } from "./re-entry";
 
 // UC4-14, UC4-15 and the sender's side of Q4-07 (§4.13). A file is uploaded and confirmed by the
-// sender of its submission or problem alone. It is read by the sender and, of a rejected entry a
-// manager made of their work, by the author for the files that came from them (§4.16). Anyone else is
-// answered as for no file.
+// sender of its submission or problem alone. It is read by the sender (of another's work, only while
+// they may review it) and, of a rejected entry a manager made of their work, by the author for the
+// files that came from them (§4.16). Anyone else is answered as for no file.
 
 export interface FileDependencies extends ReviewDependencies {
   readonly storage: FileStorage;
@@ -61,6 +62,17 @@ async function authorMayRead(deps: FileDependencies, uow: UnitOfWork, actorId: s
   const row = await deps.reviews.findHeader(uow, submissionId);
   if (row?.workOf !== actorId || row.status !== "rejected") return false;
   return (await deps.files.fromSender(uow, [fileId], actorId)).has(fileId);
+}
+
+/**
+ * The sender, who of another's work reads the files only while they may review it (§4.16): they are a
+ * leaver's, and a manager's access ends with the job.
+ */
+async function senderMayRead(deps: FileDependencies, uow: UnitOfWork, actor: Actor, found: OwnedFile) {
+  const { submissionId } = found.file;
+  if (submissionId === null) return true;
+  const row = await deps.reviews.findHeader(uow, submissionId);
+  return row!.workOf === null || (await mayReenter(deps, uow, actor, [row!.jobId]));
 }
 
 async function assertOpen(deps: FileDependencies, uow: UnitOfWork, found: OwnedFile, status: string | null) {
@@ -187,9 +199,12 @@ export async function downloadLink(deps: FileDependencies, context: ExecutionCon
   // A query: one unit, no lock (§5.5).
   const file = await deps.run(context, async (uow) => {
     const found = await deps.uploads.findFile(uow, fileId);
-    if (found === null || (found.ownerId !== actor.userId && !(await authorMayRead(deps, uow, actor.userId, found)))) {
-      throw new RefusedError("NOT_FOUND");
-    }
+    if (found === null) throw new RefusedError("NOT_FOUND");
+    const may =
+      found.ownerId === actor.userId
+        ? await senderMayRead(deps, uow, actor, found)
+        : await authorMayRead(deps, uow, actor.userId, found);
+    if (!may) throw new RefusedError("NOT_FOUND");
     if (found.file.storageKey === null) throw new RefusedError("NOT_FOUND");
     return found.file;
   });
