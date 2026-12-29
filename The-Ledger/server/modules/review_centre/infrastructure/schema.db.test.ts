@@ -264,7 +264,7 @@ const PART_4_2 = [
   "expense_submissions", "files", "issue_logs", "report_equipment_lines", "report_qa_observations",
   "report_stock_lines", "report_submissions", "submission_limit_notices",
 ];
-// Corrections on top (§3.7a) have their own file.
+// Corrections on top (§3.7a), pinned at the end of this file.
 const PART_4_3 = ["item_corrections"];
 const PART_4_1 = `(${TABLES.map((name) => `'review.${name}'::regclass`).join(",")})`;
 
@@ -1428,5 +1428,50 @@ describe("the database proofs of §3.11a", () => {
     expect(caught).not.toBeInstanceOf(AppError);
     expect.soft(await statusOf(id)).toEqual([]);
     expect.soft(await rows("SELECT 1 FROM operational.shifts WHERE shift_id = $1", [shiftId])).toEqual([]);
+  });
+});
+
+describe("the catalogue of T4-13", () => {
+  const TABLE = "'review.item_corrections'::regclass";
+
+  it("has the specified columns, keys, checks and triggers", async () => {
+    expect(
+      await lines(
+        `SELECT a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+                || CASE WHEN a.attnotnull THEN ' not null' ELSE '' END
+                || COALESCE(' default ' || pg_get_expr(d.adbin, d.adrelid), '') AS line
+           FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+          WHERE a.attrelid = ${TABLE} AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum`,
+      ),
+    ).toEqual([
+      "correction_id uuid not null", "company_id uuid not null", "submission_id uuid not null",
+      "correction_no integer not null", "corrected_by uuid not null", "reason text not null",
+      "changes jsonb not null", "corrected_at timestamp with time zone not null default clock_timestamp()",
+    ]);
+    expect(
+      await lines(`SELECT conname AS line FROM pg_constraint WHERE conrelid = ${TABLE} ORDER BY conname COLLATE "C"`),
+    ).toEqual([
+      "item_corrections_changes_check",
+      "item_corrections_company_id_fkey",
+      "item_corrections_corrected_by_fkey",
+      "item_corrections_no_check",
+      "item_corrections_pkey",
+      "item_corrections_reason_check",
+      "item_corrections_sequence_key",
+      "item_corrections_submission_id_fkey",
+    ]);
+    expect(
+      await lines(`SELECT pg_get_constraintdef(oid) AS line FROM pg_constraint WHERE conname = 'item_corrections_no_check'`),
+    ).toEqual(["CHECK (((correction_no >= 1) AND (correction_no <= 100)))"]);
+    expect(
+      await lines(
+        `SELECT tgname AS line FROM pg_trigger WHERE tgrelid = ${TABLE} AND NOT tgisinternal ORDER BY tgname COLLATE "C"`,
+      ),
+    ).toEqual([
+      "item_corrections_insert_rule",
+      "item_corrections_no_delete",
+      "item_corrections_no_truncate",
+      "item_corrections_no_update",
+    ]);
   });
 });

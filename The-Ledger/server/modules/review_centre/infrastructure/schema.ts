@@ -303,7 +303,7 @@ export const itemCorrections = reviewSchema.table(
     primaryKey({ name: "item_corrections_pkey", columns: [table.companyId, table.correctionId] }),
     unique("item_corrections_sequence_key").on(table.companyId, table.submissionId, table.correctionNo),
     toHeader("item_corrections_submission_id_fkey", table),
-    check("item_corrections_no_check", sql`correction_no >= 1`),
+    check("item_corrections_no_check", sql`correction_no BETWEEN 1 AND 100`),
     check(
       "item_corrections_reason_check",
       sql`${textRule(sql`reason`, sql`1000`, forbiddenInLines)} AND length(reason) >= 10`,

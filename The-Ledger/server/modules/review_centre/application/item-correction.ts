@@ -7,6 +7,7 @@ import {
   asStored,
   assertCorrectionAllowed,
   isFreeText,
+  MAX_CORRECTIONS,
   planChanges,
   type ItemChange,
   type OriginalContent,
@@ -195,11 +196,13 @@ export function createItemCorrections(deps: ItemCorrectionDependencies) {
         const earlier = await deps.corrections.listOf(uow, submissionId);
         const last = earlier.at(-1)?.correctionNo ?? 0;
         if (input.afterCorrectionNo !== last) throw new RefusedError("CONTENT_CHANGED");
+        if (last >= MAX_CORRECTIONS) throw new RefusedError("CORRECTION_NOT_ALLOWED");
         const changes = planChanges(
           header.type,
           input.changes,
           await originalOf(uow, header),
           earlier.flatMap((correction) => correction.changes),
+          await deps.intake.now(uow),
         );
         const inserted = await deps.corrections.insert(uow, {
           correctionId: input.correctionId,

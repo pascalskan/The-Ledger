@@ -6843,7 +6843,7 @@
       "checkConstraints": {
         "item_corrections_no_check": {
           "name": "item_corrections_no_check",
-          "value": "correction_no >= 1"
+          "value": "correction_no BETWEEN 1 AND 100"
         },
         "item_corrections_reason_check": {
           "name": "item_corrections_reason_check",

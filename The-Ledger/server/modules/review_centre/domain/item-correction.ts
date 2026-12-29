@@ -1,5 +1,6 @@
 import { parseExpenseCategory, parseObservationType, type SubmissionStatus, type SubmissionType } from "./codes";
 import { InvalidValueError, RefusedError } from "./errors";
+import { assertDateIncurred } from "./intake";
 import { expenseAmount, Money, stockQuantity } from "./money";
 import { cleanLines } from "./text-rule";
 import { WorkedTime } from "./worked-time";
@@ -47,14 +48,19 @@ const wholeNumber = (min: number) => (raw: unknown) => {
   return raw;
 };
 
-/** A time with its offset, within the years a column holds, to the millisecond. */
+// A date and a time with its offset, to the millisecond at most, as Operational reads one.
+const INSTANT = /^(\d{4})-(\d\d)-(\d\d)T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,3})?)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$/;
+
 const instant = (raw: unknown): string => {
-  const at = typeof raw === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/.test(raw)
-    ? new Date(raw)
-    : null;
-  if (at === null || Number.isNaN(at.getTime()) || at.getUTCFullYear() < 100 || at.getUTCFullYear() > 9999) {
-    throw wrong();
-  }
+  const match = typeof raw === "string" ? INSTANT.exec(raw) : null;
+  if (match === null) throw wrong();
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  // `Date` would roll 30 February over into March.
+  const onCalendar =
+    year >= 1 && month >= 1 && month <= 12 && new Date(Date.UTC(2000 + (year % 400), month - 1, day)).getUTCDate() === day;
+  const at = onCalendar ? new Date(match[0]) : null;
+  // The year in UTC, after the offset.
+  if (at === null || at.getUTCFullYear() < 100 || at.getUTCFullYear() > 9999) throw wrong();
   return at.toISOString();
 };
 
@@ -80,6 +86,9 @@ interface TypeFields {
   readonly item: Readonly<Record<string, Field>>;
   readonly lines: Readonly<Partial<Record<LineKind, Readonly<Record<string, Field>>>>>;
 }
+
+/** How many corrections one item takes (§4.16a). */
+export const MAX_CORRECTIONS = 100;
 
 /** The table of §4.16a. A file, the job, a line's item or asset and every field not here: never. */
 const FIELDS: Readonly<Record<SubmissionType, TypeFields>> = {
@@ -178,15 +187,28 @@ export function asStored(type: SubmissionType, changes: readonly RequestedChange
   }
 }
 
+/** A refused value names the list it was sent in, whatever the field's own name. */
+function newValue(spec: Field, field: string, raw: unknown, now: Date): CorrectionValue {
+  try {
+    const value = spec.parse(raw);
+    if (field === "dateIncurred") assertDateIncurred(value as string, now);
+    return value;
+  } catch (error) {
+    if (!(error instanceof InvalidValueError)) throw error;
+    throw new InvalidValueError("changes", error.rule, error.message);
+  }
+}
+
 /**
  * The changes to store, each with what it replaces. `earlier` is every change of the item's earlier
- * corrections, oldest first.
+ * corrections, oldest first. `now` is the database's: a cost's date is not in the future.
  */
 export function planChanges(
   type: SubmissionType,
   requested: readonly RequestedChange[],
   original: OriginalContent,
   earlier: readonly ItemChange[],
+  now: Date,
 ): ItemChange[] {
   const seen = new Set<string>();
   return requested.map(({ field, lineNo, value }) => {
@@ -200,7 +222,7 @@ export function planChanges(
     const key = `${field} ${lineNo ?? ""}`;
     if (seen.has(key)) throw new InvalidValueError("changes", "not_allowed", "A field is corrected once at a time.");
     seen.add(key);
-    const next = spec.parse(value);
+    const next = newValue(spec, field, value, now);
     const last = earlier.filter((change) => change.field === field && change.lineNo === lineNo).at(-1);
     // A value of null is a value: only a field never corrected takes the stored one.
     const previous = last === undefined ? stored[line === null ? field : line.name]! : last.value;

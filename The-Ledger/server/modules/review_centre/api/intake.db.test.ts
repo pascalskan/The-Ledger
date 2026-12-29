@@ -1673,7 +1673,7 @@ describe("a correction on top", () => {
     ]);
   });
 
-  it("takes the fields of hours and of a report, a line's among them, and of an approved report its text alone", async () => {
+  it("takes the fields of hours and of a report, a line's among them, and a line it does not have refused", async () => {
     const w = await world();
     const shiftId = await shiftOf(w, w.worker, w.jobId);
     const written = report(shiftId, {
@@ -1688,21 +1688,6 @@ describe("a correction on top", () => {
     expect([made.status, made.body.data.changes.map((c: Body) => c.previous)]).toEqual([201, ["Done", "completed"]]);
     expect(await answered(correct(w.ceo, written.submissionId, note([{ field: "stockLines.quantity", lineNo: 1, value: "3" }], 1)))).toEqual([
       400, "VALIDATION_ERROR",
-    ]);
-    await owner("ALTER TABLE review.submissions DISABLE TRIGGER USER");
-    try {
-      await owner(
-        "UPDATE review.submissions SET status = 'approved', opened_at = now(), opened_by = $2, decided_at = now(), decided_by = $2 WHERE submission_id = $1",
-        [written.submissionId, w.ceo.userId],
-      );
-    } finally {
-      await owner("ALTER TABLE review.submissions ENABLE TRIGGER USER");
-    }
-    expect(await answered(correct(w.ceo, written.submissionId, note([{ field: "stockLines.notes", lineNo: 1, value: "x" }], 1)))).toEqual([
-      409, "CORRECT_THE_RECORD",
-    ]);
-    expect(await answered(correct(w.ceo, written.submissionId, note([{ field: "workSummary", value: "Rewired" }], 1)))).toEqual([
-      201, undefined,
     ]);
   });
 
@@ -1724,6 +1709,25 @@ describe("a correction on top", () => {
     await reject(w, "expenses", mineToo.submissionId);
     expect(await answered(correct(w.pm, mineToo.submissionId, note(change)))).toEqual([403, "OWN_SUBMISSION"]);
     expect(await owner("SELECT 1 FROM review.item_corrections WHERE company_id = $1", [w.companyId])).toEqual([]);
+  });
+
+  it("lets nobody correct the work that is theirs, at the database too", async () => {
+    const w = await world();
+    const sent = expense(w.jobId);
+    await taken(w.worker, "expenses", sent);
+    await reject(w, "expenses", sent.submissionId);
+    await leave(w.worker);
+    const entered = expense(w.jobId, { rejectedSubmissionRef: sent.submissionId });
+    await taken(w.pm, "expenses", entered);
+    await reject(w, "expenses", entered.submissionId);
+    const insert = (by: string) =>
+      owner(
+        `INSERT INTO review.item_corrections (company_id, correction_id, submission_id, correction_no, corrected_by, reason, changes)
+         VALUES ($1, gen_random_uuid(), $2, 1, $3, 'The ticket says otherwise', '[{"field":"description","lineNo":null,"previous":"a","value":"b"}]')`,
+        [w.companyId, entered.submissionId, by],
+      );
+    await expect(insert(w.worker.userId)).rejects.toMatchObject({ code: "42501" });
+    await insert(w.ceo.userId);
   });
 
   it("numbers one at a time under the header's lock, and the id of another item is used", async () => {

@@ -786,3 +786,20 @@ describe("approval against what happens at the same moment", () => {
     expect([[401, 403].includes(res.status), (await row(id)).status, calls.length]).toEqual([true, "pending_review", 0]);
   });
 });
+
+describe("a correction on top of an approved report", () => {
+  it("takes its text, and sends its lines to the record", async () => {
+    const w = await world();
+    const id = await report(w);
+    expect((await approveFresh(w.pm, "report", id)).status).toBe(200);
+    const correct = (field: string, value: unknown, lineNo?: number) =>
+      post(w.ceo, `/submissions/${id}/corrections`, {
+        correctionId: randomUUID(), afterCorrectionNo: 0, reason: "The ticket says otherwise",
+        changes: [{ field, value, ...(lineNo === undefined ? {} : { lineNo }) }],
+      });
+    const line = await correct("stockLines.notes", "Spare", 1);
+    expect([line.status, line.code]).toEqual([409, "CORRECT_THE_RECORD"]);
+    const text = await correct("workSummary", "Refitted the board");
+    expect([text.status, text.code]).toEqual([201, undefined]);
+  });
+});

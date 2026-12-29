@@ -33,6 +33,7 @@ const report: OriginalContent = {
   },
 };
 const change = (field: string, value: unknown, lineNo: number | null = null) => ({ field, value, lineNo });
+const NOW = new Date("2026-03-05T12:00:00Z");
 const item = { type: "expense", status: "rejected", submitterId: "s", workOf: null } as const;
 
 describe("assertCorrectionAllowed", () => {
@@ -75,6 +76,7 @@ describe("planChanges", () => {
         ],
         { ...timesheet, fields: { ...timesheet.fields, startedAt: "2026-03-02T08:00:00.000Z" } },
         [],
+        NOW,
       ).map((c) => [c.previous, c.value]),
     ).toEqual([
       ["2026-03-02T08:00:00.000Z", "2026-03-02T09:00:00.000Z"],
@@ -95,6 +97,7 @@ describe("planChanges", () => {
       ],
       expense,
       [],
+      NOW,
     );
     expect(money.map((c) => c.value)).toEqual(["13.00", "EUR", "materials", "2026-03-03", "Bus", true]);
     const lines = planChanges(
@@ -110,6 +113,7 @@ describe("planChanges", () => {
       ],
       report,
       [],
+      NOW,
     );
     expect(lines.map((c) => [c.previous, c.value])).toEqual([
       ["Rewired", "Refitted"],
@@ -128,8 +132,24 @@ describe("planChanges", () => {
       { field: "equipmentLines.notes", lineNo: 1, previous: "Saw", value: null },
       { field: "workSummary", lineNo: null, previous: "Rewired", value: "Refitted" },
     ];
-    const [next] = planChanges("report", [change("equipmentLines.notes", "Drill", 1)], report, earlier);
+    const [next] = planChanges("report", [change("equipmentLines.notes", "Drill", 1)], report, earlier, NOW);
     expect(next!.previous).toBeNull();
+  });
+
+  it("takes as previous what an earlier correction said of the same line, not of another", () => {
+    const two = { ...report, lines: { stockLines: [{ quantity: "2.000", notes: null }, { quantity: "5.000", notes: null }] } };
+    const earlier: ItemChange[] = [{ field: "stockLines.quantity", lineNo: 1, previous: "2.000", value: "3.000" }];
+    const [next] = planChanges("report", [change("stockLines.quantity", "6", 2)], two, earlier, NOW);
+    expect(next!.previous).toBe("5.000");
+  });
+
+  it("takes a time without seconds, and a cost's date of tomorrow somewhere on earth, and no later one", () => {
+    expect(planChanges("timesheet", [change("endedAt", "2026-03-02T19:00+01:00")], timesheet, [], NOW)[0]!.value).toBe(
+      "2026-03-02T18:00:00.000Z",
+    );
+    const dated = (day: string) => planChanges("expense", [change("dateIncurred", day)], expense, [], NOW);
+    expect(dated("2026-03-06")[0]!.value).toBe("2026-03-06");
+    expect(() => dated("2026-03-07")).toThrow(expect.objectContaining({ field: "changes" }));
   });
 
   it.each<[string, "timesheet" | "expense" | "report", ReturnType<typeof change>[]]>([
@@ -147,6 +167,9 @@ describe("planChanges", () => {
     ["a number for money", "expense", [change("amount", 13)]],
     ["no amount", "expense", [change("amount", "0")]],
     ["a day that is none", "expense", [change("dateIncurred", "2026-02-30")]],
+    ["30 February in a time", "timesheet", [change("startedAt", "2026-02-30T09:00:00Z")]],
+    ["the hour 24", "timesheet", [change("startedAt", "2026-03-02T24:00:00Z")]],
+    ["four fraction digits", "timesheet", [change("startedAt", "2026-03-02T08:00:00.0000Z")]],
     ["a time with no offset", "timesheet", [change("startedAt", "2026-03-02T09:00:00")]],
     ["a break below nothing", "timesheet", [change("breakMinutes", -1)]],
     ["part of a minute", "report", [change("equipmentLines.durationMinutes", 1.5, 1)]],
@@ -154,7 +177,9 @@ describe("planChanges", () => {
     ["text for a truth", "expense", [change("billableToClient", "true")]],
   ])("refuses %s", (_name, type, changes) => {
     const original = { timesheet, expense, report }[type];
-    expect(() => planChanges(type, changes, original, [])).toThrow(expect.objectContaining({ name: "InvalidValueError" }));
+    expect(() => planChanges(type, changes, original, [], NOW)).toThrow(
+      expect.objectContaining({ name: "InvalidValueError", field: "changes" }),
+    );
   });
 });
 

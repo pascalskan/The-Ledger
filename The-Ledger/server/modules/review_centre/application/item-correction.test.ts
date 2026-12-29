@@ -37,6 +37,7 @@ function world({ manager = PM, status = "rejected", taken = false } = {}) {
       getDisplayNames: async () => [{ userId: PM, displayName: "Pat" }],
       getUserContexts: async () => [{ userId: PM, status: "active" }],
     },
+    intake: { now: async () => new Date("2026-03-05T12:00:00Z") },
     reviews: { findHeader: async () => header, lockHeader: async () => header },
     expenses: {
       findExpense: async () => ({
@@ -91,6 +92,35 @@ describe("a correction on top", () => {
     await commands.correct(context, "s", body);
     await expect(commands.correct(context, "s", { ...body, ...change })).rejects.toMatchObject({
       code: "SUBMISSION_KEY_REUSED",
+    });
+  });
+
+  it("takes the id from nobody else, and only with its changes in their order", async () => {
+    const { commands } = world();
+    await commands.correct(context, "s", body);
+    const ceo = { ...context, actor: { kind: "user", userId: "33333333-3333-4333-8333-333333333333", role: "ceo" } };
+    await expect(commands.correct(ceo as unknown as ExecutionContext, "s", body)).rejects.toMatchObject({
+      code: "SUBMISSION_KEY_REUSED",
+    });
+    await expect(commands.correct(context, "s", { ...body, changes: [...body.changes].reverse() })).rejects.toMatchObject({
+      code: "SUBMISSION_KEY_REUSED",
+    });
+  });
+
+  it("answers a number that is not the last before it reads the fields, and takes no 101st", async () => {
+    const unknown = { ...body, changes: [{ field: "nope", value: "x" }] };
+    await expect(world().commands.correct(context, "s", { ...unknown, afterCorrectionNo: 1 })).rejects.toMatchObject({
+      code: "CONTENT_CHANGED",
+    });
+    const full = world();
+    for (let n = 1; n <= 100; n += 1) {
+      full.stored.push({
+        correctionId: `c${n}`, submissionId: "s", correctionNo: n, correctedBy: PM, reason: body.reason,
+        changes: [], correctedAt: new Date(0),
+      });
+    }
+    await expect(full.commands.correct(context, "s", { ...unknown, afterCorrectionNo: 100 })).rejects.toMatchObject({
+      code: "CORRECTION_NOT_ALLOWED",
     });
   });
 

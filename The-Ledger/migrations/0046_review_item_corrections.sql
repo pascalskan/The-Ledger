@@ -11,7 +11,7 @@ CREATE TABLE "review"."item_corrections" (
 	"corrected_at" timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
 	CONSTRAINT "item_corrections_pkey" PRIMARY KEY("company_id","correction_id"),
 	CONSTRAINT "item_corrections_sequence_key" UNIQUE("company_id","submission_id","correction_no"),
-	CONSTRAINT "item_corrections_no_check" CHECK (correction_no >= 1),
+	CONSTRAINT "item_corrections_no_check" CHECK (correction_no BETWEEN 1 AND 100),
 	CONSTRAINT "item_corrections_reason_check" CHECK (length(reason) BETWEEN 1 AND 1000 AND reason = btrim(reason) AND reason !~ '[\u0001-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]' AND length(reason) >= 10),
 	CONSTRAINT "item_corrections_changes_check" CHECK (CASE WHEN jsonb_typeof(changes) = 'array' THEN jsonb_array_length(changes) BETWEEN 1 AND 50 ELSE false END)
 );
