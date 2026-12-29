@@ -9,6 +9,7 @@ import {
   type ModuleDeps,
 } from "../../../platform";
 import type { ApprovalCommands } from "../application/approval";
+import type { ItemCorrections } from "../application/item-correction";
 import type { ReviewCommands } from "../application/review-commands";
 import {
   SUBMISSION_STATUSES,
@@ -19,7 +20,7 @@ import {
   type SubmissionType,
 } from "../application/review-reads";
 import { handle } from "./errors";
-import { approvalSchema, download, detailSchema, historyItem, limitNotice, queueItem } from "./review-responses";
+import { approvalSchema, download, detailSchema, historyItem, itemCorrection, limitNotice, queueItem } from "./review-responses";
 import { sendOne } from "./responses";
 import { noBody, noQuery, routerFor, pathId, uuid } from "./router";
 
@@ -29,6 +30,7 @@ export interface ReviewUseCases {
   readonly reads: ReviewReads;
   readonly commands: ReviewCommands;
   readonly approval: ApprovalCommands;
+  readonly corrections: ItemCorrections;
 }
 
 /** A type's place in the paths. */
@@ -97,7 +99,7 @@ export function pageOf<Item>(rows: readonly Placed<Item>[], limit: number) {
   return { data: page.data.map((row) => row.item), pagination: page.pagination };
 }
 
-export function createReviewRouter(deps: ModuleDeps, { reads, commands, approval }: ReviewUseCases): Router {
+export function createReviewRouter(deps: ModuleDeps, { reads, commands, approval, corrections }: ReviewUseCases): Router {
   const { router, managers } = routerFor(deps);
 
   router.get(
@@ -166,6 +168,17 @@ export function createReviewRouter(deps: ModuleDeps, { reads, commands, approval
       }),
     );
   }
+
+  router.post(
+    "/submissions/:submissionId/corrections",
+    managers,
+    noQuery,
+    handle(async (req, res) => {
+      const id = pathId(req, "submissionId");
+      const { created, correction } = await corrections.correct(deps.contextOf(req), id, req.body);
+      sendOne(res, itemCorrection, correction, created ? 201 : 200);
+    }),
+  );
 
   router.get(
     "/files/:fileId",

@@ -8,6 +8,7 @@ import {
   foreignKey,
   index,
   integer,
+  jsonb,
   numeric,
   pgSchema,
   primaryKey,
@@ -284,6 +285,35 @@ const toHeader = (name: string, table: { companyId: AnyPgColumn; submissionId: A
     columns: [table.companyId, table.submissionId],
     foreignColumns: [submissions.companyId, submissions.submissionId],
   }).onDelete("restrict");
+
+/** T4-13: the right facts beside a decided item (§3.7a). Insert only: it changes nothing of the item. */
+export const itemCorrections = reviewSchema.table(
+  "item_corrections",
+  {
+    correctionId: uuid("correction_id").notNull(),
+    companyId: companyId(),
+    submissionId: uuid("submission_id").notNull(),
+    correctionNo: integer("correction_no").notNull(),
+    correctedBy: uuid("corrected_by").notNull(),
+    reason: text("reason").notNull(),
+    changes: jsonb("changes").notNull(),
+    correctedAt: stamped("corrected_at"),
+  },
+  (table) => [
+    primaryKey({ name: "item_corrections_pkey", columns: [table.companyId, table.correctionId] }),
+    unique("item_corrections_sequence_key").on(table.companyId, table.submissionId, table.correctionNo),
+    toHeader("item_corrections_submission_id_fkey", table),
+    check("item_corrections_no_check", sql`correction_no BETWEEN 1 AND 100`),
+    check(
+      "item_corrections_reason_check",
+      sql`${textRule(sql`reason`, sql`1000`, forbiddenInLines)} AND length(reason) >= 10`,
+    ),
+    check(
+      "item_corrections_changes_check",
+      sql`CASE WHEN jsonb_typeof(changes) = 'array' THEN jsonb_array_length(changes) BETWEEN 1 AND 50 ELSE false END`,
+    ),
+  ],
+);
 
 /** T4-4: a report's summary. */
 export const reportSubmissions = reviewSchema.table(

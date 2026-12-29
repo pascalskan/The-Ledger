@@ -6,6 +6,7 @@ import {
   parseObservationType,
   parseSeverity,
 } from "../domain/codes";
+import { isCalendarDate } from "../domain/intake";
 import { expenseAmount, stockQuantity } from "../domain/money";
 import type { FilePurpose, NewFile } from "../domain/repositories";
 import { WorkedTime } from "../domain/worked-time";
@@ -23,14 +24,7 @@ const uuid = z
   .uuid()
   .transform((id) => id.toLowerCase());
 const optionalUuid = uuid.nullish().transform((id) => id ?? null);
-const calendarDate = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/)
-  .refine((day) => {
-    const at = new Date(`${day}T00:00:00Z`);
-    // The database has no year 0.
-    return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(day) && !day.startsWith("0000");
-  });
+const calendarDate = z.string().refine(isCalendarDate);
 
 // A new file, or one carried from the row being corrected.
 const fileDeclaration = z.union([

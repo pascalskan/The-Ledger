@@ -19,6 +19,7 @@ import type { ReviewDependencies } from "./application/context";
 import { createAnalytics } from "./application/advisory/analytics";
 import { createPriorities } from "./application/advisory/priorities";
 import { createApproval } from "./application/approval";
+import { createItemCorrections } from "./application/item-correction";
 import { createLateAcceptance } from "./application/late-hours";
 import { createPublicReads } from "./application/public-reads";
 import type { FileDependencies } from "./application/files";
@@ -35,6 +36,7 @@ import { expenseRepository } from "./infrastructure/expense-repository";
 import { fileRepository } from "./infrastructure/file-repository";
 import { intakeRepository } from "./infrastructure/intake-repository";
 import { issueRepository } from "./infrastructure/issue-repository";
+import { itemCorrectionRepository } from "./infrastructure/item-correction-repository";
 import { limitNoticeRepository } from "./infrastructure/limit-notice-repository";
 import { mineRepository } from "./infrastructure/mine-repository";
 import { pricingRepository } from "./infrastructure/pricing-repository";
@@ -139,6 +141,7 @@ export function createReviewUseCases(deps: ModuleDeps, shared: ReviewDependencie
     ...shared,
     pricing: pricingRepository,
     storage: deps.fileStorage,
+    corrections: itemCorrectionRepository,
     approvalAvailable: effects !== null,
   });
   return Object.freeze({
@@ -146,6 +149,7 @@ export function createReviewUseCases(deps: ModuleDeps, shared: ReviewDependencie
     // Open and reject are given no price.
     commands: createReviewCommands({ ...shared, reads }),
     approval: createApproval({ ...shared, reads, pricing: pricingRepository, effects }),
+    corrections: createItemCorrections({ ...shared, corrections: itemCorrectionRepository }),
   });
 }
 

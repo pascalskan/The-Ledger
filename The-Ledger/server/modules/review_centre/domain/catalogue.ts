@@ -40,6 +40,7 @@ export const AUDIT_CATALOGUE = {
   timesheetOverlapConfirmed: { type: "timesheet_overlap_confirmed", jobRequired: true },
   expenseReceiptOverride: { type: "expense_receipt_override", jobRequired: true },
   expenseBillableApproved: { type: "expense_billable_approved", jobRequired: true },
+  submissionCorrectedOnTop: { type: "submission_corrected_on_top", jobRequired: true },
 } as const satisfies Record<string, Registration>;
 
 export const EVENT_CATALOGUE = {
@@ -63,4 +64,5 @@ export const EVENT_CATALOGUE = {
   timesheetApproved: { type: "TimesheetApproved", jobRequired: true },
   reportApproved: { type: "ReportApproved", jobRequired: true },
   expenseApproved: { type: "ExpenseApproved", jobRequired: true },
+  submissionCorrected: { type: "SubmissionCorrected", jobRequired: true },
 } as const satisfies Record<string, Registration>;
