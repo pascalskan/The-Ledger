@@ -30,6 +30,7 @@ import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import { createReviewCentreModule } from "./index";
 import { closureRepository } from "./infrastructure/closure-repository";
 import { issueRepository } from "./infrastructure/issue-repository";
+import { itemCorrectionRepository } from "./infrastructure/item-correction-repository";
 import { reviewRepository } from "./infrastructure/review-repository";
 import { submissionRepository } from "./infrastructure/submission-repository";
 
@@ -588,6 +589,7 @@ describe("what closing writes", () => {
       jobs: { getJobContext, getJobContexts },
       reviews: reviewRepository,
       issues: issueRepository,
+      corrections: itemCorrectionRepository,
       submissions: submissionRepository,
       closing: closureRepository,
       closure: port,

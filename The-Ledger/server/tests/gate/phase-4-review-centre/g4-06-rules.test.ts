@@ -79,6 +79,14 @@ beforeAll(async () => {
     await reject(client, a.companyId, rejectedExpense, a.ceo.userId);
   });
   oneOfEach = await contentRows(a, await endedShift(h, a));
+  // A correction on top is of a decided item (3.7a).
+  await committed(h, (client) =>
+    insertRow(client, 'item_corrections', {
+      company_id: a.companyId, correction_id: randomUUID(), submission_id: rejectedExpense, correction_no: 1, corrected_by: a.ceo.userId,
+      reason: 'Gate correction reason', changes: JSON.stringify([{ field: 'description', lineNo: null, previous: 'Gate expense', value: 'Gate fixed' }]),
+    }),
+  );
+  oneOfEach.item_corrections = rejectedExpense;
 });
 afterAll(async () => {
   await h?.close();
@@ -203,6 +211,7 @@ describe('G4-07 what each role may write', () => {
     ),
     ['submissions', 'author_id', 'DEFAULT'],
     ['rejections', 'created_at', 'DEFAULT'],
+    ['item_corrections', 'corrected_at', 'DEFAULT'],
     ['timesheet_pricing', 'billable_adjustment_reason', 'NULL'],
   ];
 
@@ -234,6 +243,7 @@ const changed = (table: string, column: string): string => {
   const type = SCHEMA[table]!.columns[column]!.type;
   if (type === 'uuid') return `gen_random_uuid()`;
   if (type === 'text') return column === 'submission_type' ? `'report'` : column === 'rate_source' ? `'job_assignment_override'` : `'Gate changed value'`;
+  if (type === 'jsonb') return `'[]'::jsonb`;
   if (type === 'date') return `coalesce(${column}, current_date) + 1`;
   if (type === 'boolean') return `NOT coalesce(${column}, false)`;
   if (type === 'xid8') return `'1'::xid8`;

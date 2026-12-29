@@ -295,10 +295,32 @@ const CONTENT: Readonly<Record<string, Table>> = {
   },
 };
 
+// ---------------------------------------------------------------------------
+// Job M3e: T4-13 (3.7a)
+// ---------------------------------------------------------------------------
+
+const correction = {
+  company_id: uuid, correction_id: uuid, submission_id: uuid, correction_no: integer, corrected_by: uuid, reason: text,
+  changes: { type: 'jsonb' }, corrected_at: now,
+};
+
+const CORRECTIONS: Readonly<Record<string, Table>> = {
+  item_corrections: {
+    columns: correction,
+    insert: insertOf(correction, 'corrected_at'),
+    update: [],
+    uniques: { item_corrections_pkey: 'company_id, correction_id', item_corrections_sequence_key: 'company_id, submission_id, correction_no' },
+    foreign: { ...companyKey('item_corrections'), item_corrections_submission_id_fkey: header, item_corrections_corrected_by_fkey: user('corrected_by') },
+    checks: checksOf('item_corrections', 'no reason changes'),
+    indexes: [],
+    triggers: [...guards('item_corrections'), 'item_corrections_no_update', 'item_corrections_insert_rule'],
+  },
+};
+
 /** Columns whose presence and absence are both no finding. None since job M2a2 (3.11b). */
 export const UNASSERTED_COLUMNS: readonly string[] = [];
 
-export const SCHEMA: Readonly<Record<string, Table>> = { ...PART_41, ...CONTENT };
+export const SCHEMA: Readonly<Record<string, Table>> = { ...PART_41, ...CONTENT, ...CORRECTIONS };
 
 export const TABLE_NAMES: readonly string[] = Object.keys(SCHEMA);
 
