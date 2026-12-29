@@ -20,6 +20,7 @@ Only the PM edits this file.
 
 | Job | Phase | Agent | Branch | Status | Merge SHA |
 |---|---|---|---|---|---|
+| plans compared with the built Phase 4 (4a v0.11, 5 v0.10) | 4a and 5 | Project Manager | — | Documents only; both stay drafts | see the entry |
 | after the reviews of the whole (R1, R2, gate-r) | 4 Review Centre | two backend-module-engineers, backend-test-engineer | agent/backend-module-engineer/phase-4-r1, agent/backend-module-engineer-2/phase-4-r2, agent/backend-test-engineer/phase-4-gate-r | Merged — reviews complete | c98771b3 |
 | phase-4-m4b (M4b) | 4 Review Centre | backend-module-engineer | agent/backend-module-engineer/phase-4-m4b | Merged — reviews complete | 3ae12652 |
 | phase-4-m4a (M4a) | 4 Review Centre | backend-module-engineer (third instance) | agent/backend-module-engineer-3/phase-4-m4a | Merged — reviews complete | 3ae12652 |
@@ -200,3 +201,16 @@ Review rounds
 
 After the reviews: 4b7e3a2 (v0.6), merged in 38d8fa4: the movement kind `correction` and its subscriber (§4.16), built in Phase 5 part 5.4, not in 4a. Read by the PM; it is reviewed again with Phase 5's three rounds.
 From Phase 5's rounds 1 and 2: cc23778 (v0.6.1) and 514d6c4 (v0.6.2), read by the PM and merged (8fdc9ac, 46cd608).
+
+### plans 4a and 5 against the built Phase 4 — Project Manager — December 29, 2026
+
+The review round owed since D-18 to D-21. Three independent Sonnet reviewers, read only; no test, build or SQL was run. The PM checked the main findings in the code, made the corrections, and two of the reviewers read them again.
+
+| Review | Found | Answered in |
+|---|---|---|
+| Phase 5 against the code | 1 blocker: the only-CEO check would refuse most corrections of a re-entry. 3 major: module tests and a module list that break, unlisted; audit object names differ from those built. 4 minor | Phase 5 §1.5, §4.3, §8, §11.2 |
+| Phase 5, money and authority | No blocker. 3 major: hours above the shift compared with nothing; a cancelled cost put back beside its replacement; the pay file's columns changed against D-09 without asking. 8 minor | §4.7, §4.9, §12 (OQ5-24, OQ5-25), G5-80, G5-81 |
+| Phase 4a against the code and Phase 5 | 1 blocker: Phase 3 gate tests that break, unlisted. 4 major: module tests, 4a tests that Phase 5 breaks, an owner question that hid a departure from D-25, goods written off while a report waits. 6 minor | 4a §4.4, §4.6, §4.10, §11, §12 |
+| The corrections, read again (two) | No blocker. Gaps in the new texts and in five gate rows, corrected. One point was wrong (a manager who is the only CEO: the built check already answers yes), shown by the other reviewer in the code. **The last corrections were read by the PM only** | both |
+
+PM rulings: 4a stays before 5 (5 could go first without stock and equipment, at the price of more work, and no company uses the system yet). Hours above the shift are marked, not blocked. Goods written off while a report waits stay a stated limit.

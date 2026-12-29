@@ -14,7 +14,7 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 | 2 Identity (sign-in) | Built, gated on the laptop and on Replit. Nobody can sign in until an e-mail service is chosen | `docs/handoffs/backend-phase-2-handoff-2026-12-27.md` |
 | 3 Operational (clients, sites, jobs, shifts) | Built, gated on the laptop and on Replit. Phase 4 changed some of its rules (D-32 to D-42) | `docs/handoffs/backend-phase-3-handoff-2026-12-28.md` |
 | 4 Review Centre | Built, gated on the laptop and on Replit. People can send, check, reject and correct; **approving answers "not yet" until Phase 5 exists** | `docs/handoffs/backend-phase-4-handoff-2026-12-29.md` |
-| 4a, 5 | Draft specifications. One review round on their changes for D-18 to D-21 is still owed before each is approved. Owner questions open in each §12. Nothing built | `docs/backend/phases/` |
+| 4a, 5 | Draft specifications (v0.11, v0.10), compared with the built Phase 4 and reviewed; no review is owed. They wait for the owner's answers (each §12) and approval. Order: 4a, then 5. Nothing built | `docs/backend/phases/` |
 | 6 to 9, Track F | Not started | `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md` |
 
 - Tests now: unit 2363, database 2268, gate 4755 (laptop and Replit, December 29, 2026). Playwright: 979 in frontend-only mode (laptop, December 29, 2026).
@@ -33,4 +33,5 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 3. How to close the audit-trigger gap (Phase 0 OQ-20). Needed before the first production data.
 4. The roles and permissions redesign. Until it is done, do not enforce the prototype's permission keys (decision D-02).
 5. The commercial documents domain (D-07), before any invoice-document, quote, variation, credit note or payment work.
-6. Read what the Project Manager decided on top of the owner's answers for Phase 4 (its handoff, §8.1), and say what should be different.
+6. The questions of Phases 4a and 5 ("The owner's questions in plain words", in each plan's §12), and approval of both plans.
+7. Optional: the Phase 4 decisions of the Project Manager that the owner has not been asked about one by one (its handoff, §8.1; six are accepted).
