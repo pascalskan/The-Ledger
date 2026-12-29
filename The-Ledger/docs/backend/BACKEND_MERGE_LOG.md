@@ -328,6 +328,18 @@ Merged in 3ae12652. Each job had three independent reviews on its own branch.
 
 **Found by the PM's runs.** Mistakes in the tests only: G4-110 used up a worker's daily limit for the rows after it, and expected an order of two events of one unit; a manager put on a job as a worker.
 
-**Mutations.** M3b2 16 of 16 red, M3d all red, M4a 4 of 13 run and red (the other nine wait for the database).
+**Mutations.** M3b2 16 of 16 red, M3d all red, M4a 12 of 13 red; the survivor (confirmed ids compared in their own case) has a test in 60e0669c.
 
 **PM check.** On 3995e247, merged unchanged: check, boundary scan (871 files), 2,356 unit tests; Phase 3's gate 2,019 and Phase 2's 819 passed; the two changed database files 69. On 9c33fee7, the same product code: Phase 4's gate 735, the database files of the Review Centre 370 of 371 (the one corrected since) and of Operational 503. Build and unit again on 3ae12652.
+
+### after the reviews of the whole (R1, R2, gate-r) — two module engineers, a tester — Jobs completed
+
+Merged in c98771b3. Three independent reviews each; no fault in the product in any of them.
+
+| Job | Commits | What it does | What the reviews changed |
+|---|---|---|---|
+| R1 | 0c2fe1bb, 1f0e76cc, 200449b1 | A cost sent in time and moved to its right job meets no grace period; the sender of a re-entry reads its files only while they may review it; the closing preview shows shifts in progress; each entry of a chain says how many corrections it has | One read less for each file opened; an untested condition removed |
+| R2 | 51216422, 3eb08560, fee27cfb, e8db2edf, 88e3151c | No change of behaviour: each rule in one place, the check of the effects port's answers in its own file, dead code out, migration 0047 drops an index no query used | Three more copies of the rule for a finished job; wrong answers of the port that no test refused |
+| gate-r | dd843604, 77ce9fdc, 37b1bbbe, 69664d18 | G4-72 rewritten: two CEOs, two managers, two workers, every command, and two meetings held until PostgreSQL shows the second command waiting; rows for R1 | A row that listed only running shifts could not tell them from ended ones; the CEO opens an item before reading its files |
+
+**PM check.** On the joined version before the last small edits (feaf386a): Phase 4's gate 740. On 11e19daf: the database files of the Review Centre 376. On 88e3151c, merged unchanged: check, build, boundary scan (873 files), 2,363 unit tests; `db:generate` finds no difference. The whole run follows on c98771b3.
