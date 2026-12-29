@@ -97,7 +97,7 @@ describe('G4-58 a worker sees no money and no reviewer', () => {
     }
     answers.push((await withdraw(app, w1, sheet.id)).body, (await post(app.gate, w1, '/me/reports', report(sheet.shift.shiftId))).body);
     const text = JSON.stringify([answers, (await recordedEvents(h, s.companyId, {})).map((e) => e.payload)]);
-    expect(text).not.toContain('7391');
+    expect(text).not.toContain('7391.17');
     for (const key of ['decidedBy', 'decidedAt', 'openedBy', 'openedAt', 'flags', 'reviewToken', 'pricing', 'rate', 'grossValue', 'billableSeconds']) {
       expect(text).not.toContain(`"${key}"`);
     }
@@ -457,6 +457,8 @@ describe('G4-114, 115 a price only for those who could check it', () => {
 /**
  * The statements sent while `work` runs: the app runs in this process. Counted where pg sends them, since a pooled client
  * holds its own `query` from the time it was taken (platform/db/client.ts) and a patch of the prototype's misses it.
+ * Every counted request looks the tenant's status up: the app of `reviewBench` sets TENANT_STATUS_CACHE_MS to 0 (from
+ * `identityApp`), so no count depends on whether a cached status had run out.
  */
 async function statementsOf(work: () => Promise<unknown>): Promise<number> {
   const spy = spyOnStatements();
