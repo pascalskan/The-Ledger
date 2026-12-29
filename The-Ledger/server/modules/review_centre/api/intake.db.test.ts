@@ -1541,6 +1541,15 @@ describe("a re-entry", () => {
     for (const who of [w.pm, second]) {
       expect(await refusedWith(send(who, "expenses", again(elsewhere, cost)))).toEqual([404, "NOT_FOUND"]);
     }
+    // The job it leaves passes to another while the request waits for its lock: decided by the lock.
+    await ok(w.ceo, `/jobs/${elsewhere}/pm`, { assignedPmId: w.pm.userId }, 200);
+    const res = await whileHeld(
+      async (query) => {
+        await query("UPDATE operational.jobs SET assigned_pm_id = $2 WHERE job_id = $1", [w.jobId, second.userId]);
+      },
+      () => send(w.pm, "expenses", again(elsewhere, cost)),
+    );
+    expect([res.status, res.body.error?.code]).toEqual([404, "NOT_FOUND"]);
     // The author's grace period there is over: a re-entry is not a first-time cost.
     await remove(elsewhere, w.worker, w.pm, 0);
     await taken(w.ceo, "expenses", again(elsewhere, cost));
