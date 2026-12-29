@@ -4,9 +4,10 @@
  * confirmation, issue, shift end, removal, closure, cancelling and late-acceptance commands.
  *
  * One person's commands wait for each other on their own row, so commands that should meet are sent by different people:
- * first in named meetings, which make every kind of command run, then in seeded random rounds. Approvals are slowed by a
- * moment inside their units so that they overlap, and lock waits are sampled while it runs. A wait on a person's own row
- * proves nothing (it may be one person's two commands), so only waits on other rows and on the worker lock are counted.
+ * first in named meetings, which make every kind of command run, then in seeded random rounds. Two meetings are certain:
+ * an approval is held inside its unit until the other person's command is seen to wait, once for the worker lock and once
+ * for a submission's row. Elsewhere approvals are slowed by a moment so that they overlap, and lock waits are sampled
+ * while it runs. A wait on a person's own row proves nothing (it may be one person's two commands).
  * A failure names the seed; `GATE_SEED` replays its picks.
  *
  * Red under: two paths taking their rows in different orders (a 40P01, seen as a 500, a log line or PostgreSQL's own
@@ -20,7 +21,7 @@ import request from 'supertest';
 import type { Response } from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
-import { seededRuns, type Prng } from '../../support/phase1/race.ts';
+import { seededRuns, waitForLockWaiters, type Prng } from '../../support/phase1/race.ts';
 import type { Gate32 } from '../../support/phase3/api-2.ts';
 import { call } from '../../support/phase3/api.ts';
 import { moveJob } from '../../support/phase3/part-2.ts';
@@ -191,18 +192,52 @@ async function run(prng: Prng): Promise<void> {
   const count = async () => (await rows<{ n: number }>('SELECT deadlocks::int AS n FROM pg_stat_database WHERE datname = current_database()', []))[0]!.n;
   const deadlocksBefore = await count();
   const waits: Record<string, number> = {};
-  let sampling = true;
-  const sampler = (async () => {
-    while (sampling) {
-      for (const r of await rows<{ kind: string }>(
-        `SELECT CASE WHEN a.wait_event = 'advisory' THEN 'advisory' ELSE coalesce(l.relation::regclass::text, a.wait_event) END AS kind
-           FROM pg_stat_activity a LEFT JOIN pg_locks l ON l.pid = a.pid AND l.locktype = 'tuple'
-          WHERE a.datname = current_database() AND a.wait_event_type = 'Lock'`, [],
-      )) waits[r.kind] = (waits[r.kind] ?? 0) + 1;
-      await pause(2);
+  /** What is waiting now, by the relation of the row it waits for, or `advisory`; each is added to `waits`. */
+  const waitingOn = async () => {
+    const kinds = (await rows<{ kind: string }>(
+      `SELECT CASE WHEN a.wait_event = 'advisory' THEN 'advisory' ELSE coalesce(l.relation::regclass::text, a.wait_event) END AS kind
+         FROM pg_stat_activity a LEFT JOIN pg_locks l ON l.pid = a.pid AND l.locktype = 'tuple'
+        WHERE a.datname = current_database() AND a.wait_event_type = 'Lock'`, [],
+    )).map((r) => r.kind);
+    for (const kind of kinds) waits[kind] = (waits[kind] ?? 0) + 1;
+    return kinds;
+  };
+  /** The first approval is held inside its unit until the second command is seen to wait for it. */
+  const certain = async (held: string, on: string, first: () => Promise<Response>, second: () => Promise<Response>) => {
+    let entered = () => {};
+    let release = () => {};
+    const inside = new Promise<void>((done) => (entered = done));
+    const latch = new Promise<void>((done) => (release = done));
+    app.effects.plan.set(held, async (answer) => (entered(), await latch, answer));
+    const one = first();
+    let two: Promise<Response> | undefined;
+    try {
+      await Promise.race([inside, one.then((res) => expect.fail(`the held approval answered ${res.status} without its records`))]);
+      two = second();
+      await waitForLockWaiters(h, 1);
+      expect(await waitingOn()).toContain(on);
+    } finally {
+      release();
+      app.effects.plan.delete(held);
     }
-  })();
+    return [(await one).status, (await two!).status];
+  };
+  let sampling = true;
+  let sampler: Promise<void> | undefined;
   try {
+    // One worker's two timesheets by two CEOs: the second waits for the worker lock.
+    const [early, next] = [await timesheet(h, s, { jobId: j2.id, worker: s.worker1, assignmentId: j2.a1 }), await timesheet(h, s, { jobId: j2.id, worker: s.worker1, assignmentId: j2.a1 })];
+    expect(await certain(early.id, 'advisory', await ready(c1, 'timesheets', early.id), await ready(c2, 'timesheets', next.id))).toEqual([200, 200]);
+    // A cost approved by one CEO and rejected by the other: the second waits for the submission's row, and finds it decided.
+    const twice = await cost(w1.token, j2.id);
+    expect(await certain(twice, 'review.submissions', await ready(c1, 'expenses', twice), () => no(c2, 'expenses', twice))).toEqual([200, 409]);
+    sampler = (async () => {
+      while (sampling) {
+        await waitingOn();
+        await pause(2);
+      }
+    })();
+
     // Review and intake together: one worker's two timesheets by two CEOs, and one item by a PM and a CEO at once.
     const first = [
       await ready(c1, 'timesheets', j2.sheets1[0]!.id), await ready(c2, 'timesheets', j2.sheets1[1]!.id),
@@ -338,9 +373,8 @@ async function run(prng: Prng): Promise<void> {
   expect(faults).toEqual([]);
   expect(JSON.stringify([h.logs.atLevel('ERROR'), h.logs.atLevel('WARN')])).not.toMatch(/40P01|deadlock detected/);
   expect(await count()).toBe(deadlocksBefore);
-  const met = Object.entries(waits).filter(([kind]) => !kind.startsWith('identity.'));
-  console.log(`G4-72 lock waits sampled: ${JSON.stringify(waits)}`);
-  expect(met.length, `no unit ever waited for another person's: ${JSON.stringify(waits)}`).toBeGreaterThan(0);
+  console.log(`G4-72 lock waits seen: ${JSON.stringify(waits)}`);
+  expect((waits['review.submissions'] ?? 0) + (waits['operational.jobs'] ?? 0), `no unit waited for another's row: ${JSON.stringify(waits)}`).toBeGreaterThan(0);
   expect(waits['advisory'] ?? 0, 'no unit waited for the worker lock').toBeGreaterThan(0);
 
   const none = async (label: string, sql: string) => expect([label, await rows(sql, [s.companyId])]).toEqual([label, []]);

@@ -687,6 +687,7 @@ describe("races", () => {
     const [jobId, elsewhere] = [await scene(c, "active"), await scene(c, "active")];
     await w.assign(c.pm, jobId, c.worker2.userId);
     const [older, newer] = [uuid(), uuid()];
+    await completed(c.worker, jobId, uuid(), ago(9), ago(7));
     await start(c.worker, jobId, newer, ago(2));
     await start(c.worker2, jobId, older, ago(5));
     const closure = createJobClosureProvider();
