@@ -18,7 +18,7 @@ import {
   behindTheJob, bareShift, close, closedEvents, issueStep, itemsOf, jobAudit, preview, randomItems, readyJob, refusedWith, reportOn,
   sentIssue, sorted, statusOf, untouched, world, type Item, type Job, type World,
 } from '../../support/phase4/closure.ts';
-import { expense, file, get, post, report, sent, tokenFor, type Body } from '../../support/phase4/intake.ts';
+import { expense, file, get, jobIn, newHand, post, report, sent, shiftOn, tokenFor, type Body } from '../../support/phase4/intake.ts';
 import {
   approve, approveFresh, ownDate, reject, reviewBench, reviewTokenOf, sentExpense, sentReport, timesheet, view, withdraw, type Bench,
 } from '../../support/phase4/review.ts';
@@ -194,6 +194,39 @@ describe('G4-65 closing against the last approval and a shift\'s end', () => {
     const data = sent(answer, 200);
     expect([data.outcome, data.pending.map((p: any) => p.type)]).toEqual(['blocked', ['timesheet']]);
     expect((await h.ownerQuery('SELECT 1 FROM review.submissions WHERE shift_id = $1', [shiftId])).rows).toHaveLength(1);
+  });
+});
+
+describe('G4-66 the preview names the shifts in progress', () => {
+  it('G4-66: `shiftsInProgress` lists each open shift of the job with its worker, oldest first; closing is refused until they end', async () => {
+    const w = await world(h);
+    const made = await jobIn(h, w.s, 'pending_closure', [w.s.worker1.userId, w.s.worker2.userId]);
+    const jobId = made.jobId;
+    const nothing = sent(await preview(app, w.c, jobId), 200);
+    expect(nothing.shiftsInProgress).toEqual([]);
+    const openShift = async (workerId: string, assignmentId: string, startedAt: string) =>
+      seedShift(h, { companyId: w.s.companyId, jobId, workerId, assignmentId, startedAt, endedAt: null });
+    const [earlier, later] = [await msIso(h, -7200), await msIso(h, -3600)];
+    // The later one first, so that the order given is by start and not by writing.
+    const second = await openShift(w.s.worker2.userId, made.assignments[1]!, later);
+    const first = await openShift(w.s.worker1.userId, made.assignments[0]!, earlier);
+    // Neither an ended shift of this job nor an open one of another job is in progress here.
+    const past = await msIso(h, -86400);
+    await seedShift(h, {
+      companyId: w.s.companyId, jobId, workerId: w.s.worker1.userId, assignmentId: made.assignments[0]!,
+      startedAt: past, endedAt: new Date(Date.parse(past) + 3_600_000).toISOString(),
+    });
+    const elsewhere = await newHand(h, w.s);
+    await shiftOn(h, w.s, w.s.j1, elsewhere.user.userId, elsewhere.onJ1, { open: true });
+    const shown = sent(await preview(app, w.c, jobId), 200);
+    expect(shown.shiftsInProgress.map((x: any) => [x.shiftId, x.worker.userId, Date.parse(x.startedAt)])).toEqual([
+      [first, w.s.worker1.userId, Date.parse(earlier)], [second, w.s.worker2.userId, Date.parse(later)],
+    ]);
+    for (const x of shown.shiftsInProgress) expect(Object.keys(x).sort()).toEqual(['shiftId', 'startedAt', 'worker']);
+    await untouched(h, w, jobId, async () => refusedWith(await close(app, w.c, jobId), 'SHIFT_IN_PROGRESS'));
+    const body = await endBody(h);
+    expect((await call(app.gate as unknown as Gate32, 'post', `/workers/me/shifts/${first}/end`, w.w1, body)).status).toBe(200);
+    expect(sent(await preview(app, w.c, jobId), 200).shiftsInProgress.map((x: any) => x.shiftId)).toEqual([second]);
   });
 });
 

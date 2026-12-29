@@ -1,6 +1,7 @@
 import { definePort, type UnitOfWork } from "../../../platform";
 import type { Loss, PendingCounts, UnfinishedItem } from "../domain/job";
 import type { JobContextRecord } from "../domain/job-records";
+import type { JobShiftInProgress } from "../domain/shift-records";
 import type { RateSource } from "../domain/special-rate";
 
 // The contracts with the Review Centre (§4.9) that this module defines.
@@ -75,6 +76,8 @@ export interface JobClosure {
    * read: no lock and no check of the job's state. The closing unit asks after `lockForClosure`.
    */
   unfinishedForJob(uow: UnitOfWork, jobId: string): Promise<UnfinishedItem[]>;
+  /** A read like the one above: the job's shifts without an end, which `close` refuses, oldest first. */
+  shiftsInProgress(uow: UnitOfWork, jobId: string): Promise<JobShiftInProgress[]>;
   /** Records what the CEO confirmed and checks none of it: the Review Centre compares. */
   close(uow: UnitOfWork, jobId: string, notes: string | null, acknowledged: readonly UnfinishedItem[]): Promise<void>;
   recordBlocked(uow: UnitOfWork, jobId: string, pendingCounts: PendingCounts): Promise<void>;

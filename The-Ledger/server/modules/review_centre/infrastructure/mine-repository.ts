@@ -14,6 +14,7 @@ import { expensesByIds } from "./expense-repository";
 import { fileRepository, listFilesWhere } from "./file-repository";
 import { readsAs, toStored } from "./issue-repository";
 import { reportsByIds } from "./report-repository";
+import { counts } from "./header";
 import { files, issueLogs, rejections, submissions, timesheetSubmissions } from "./schema";
 import { date, epoch, micros, optionalDate } from "./sql-time";
 
@@ -149,7 +150,7 @@ export const mineRepository: MineRepository<UnitOfWork> = {
             await uow.tx.execute(
               sql`SELECT DISTINCT rejected_submission_ref AS "id" FROM ${submissions}
                    WHERE company_id = ${companyId} AND rejected_submission_ref = ANY(${sql.param(ids)}::uuid[])
-                     AND status <> 'withdrawn'`,
+                     AND ${counts(sql`status`)}`,
             )
           ).rows;
     return {

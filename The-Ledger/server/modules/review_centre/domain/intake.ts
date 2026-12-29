@@ -1,5 +1,6 @@
 import type { LimitCode } from "./repositories";
 import { InvalidValueError, RefusedError } from "./errors";
+import { isFinished } from "./submission";
 import type {
   EquipmentLine,
   ExpenseContent,
@@ -13,8 +14,6 @@ import type {
 // cost may carry, and what "the same content" means for a repeated id.
 
 export type IntakeKind = "report" | "expense" | "issue";
-
-const isFinished = (status: string): boolean => status === "closed" || status === "cancelled";
 
 /** The job-state table of §4.5 for a new item: only an expense is taken on a finished job (D-35). */
 export function takesNew(kind: IntakeKind, status: string): boolean {

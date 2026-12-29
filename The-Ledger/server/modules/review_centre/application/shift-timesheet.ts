@@ -5,6 +5,7 @@ import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "../domain/catalogue";
 import { requiresCeo } from "../domain/requires-ceo";
 import type { NewTimesheet, TimesheetRepository } from "../domain/repositories";
 import { originalWorkedTime, storedFlags } from "../domain/shift-timesheet";
+import { isFinished } from "../domain/submission";
 import type { createLateAcceptance } from "./late-hours";
 
 // UC4-01: the timesheet of a shift, made in the shift end's own unit and under its locks. With no late
@@ -30,7 +31,7 @@ export function createShiftEnded(deps: ShiftTimesheetDependencies): ShiftEnded {
       const job = await deps.jobs.getJobContext(uow, shift.jobId);
       if (job === null) throw new Error("A shift belongs to a job");
       // Such a job's hours are held and end only by a late acceptance, and no other job's do (§4.7).
-      if ((job.status === "closed" || job.status === "cancelled") !== (late !== null)) {
+      if (isFinished(job.status) !== (late !== null)) {
         throw new Error("Late hours are those of a closed or cancelled job, and no others are");
       }
 

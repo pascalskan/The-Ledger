@@ -302,6 +302,7 @@ describe("closing a job", () => {
     expect(shown.data).toMatchObject({
       jobStatus: "pending_closure",
       pending: [],
+      shiftsInProgress: [],
       unacknowledgedIssueIds: [],
       uncorrectedRejections: [{ submissionId: rejected, status: "rejected" }],
       unreplacedWithdrawals: [{ submissionId: withdrawn, status: "withdrawn" }],
@@ -333,6 +334,24 @@ describe("closing a job", () => {
     const after = await state(w);
     expect((await closing(w.ceo, w.jobId)).data).toEqual({ outcome: "closed" });
     expect(await state(w)).toEqual(after);
+  });
+
+  it("shows the shifts in progress, which closing would refuse, and whose they are", async () => {
+    const w = await world();
+    const open = { shiftId: randomUUID(), jobId: w.jobId, startedAt: ago(1), offlineQueued: false };
+    await ok(w.worker, "/workers/me/shifts", open);
+    await completeJob(w.jobId);
+    const shown = await preview(w.ceo, w.jobId);
+    expect([shown.status, shown.data.shiftsInProgress]).toEqual([
+      200,
+      [
+        {
+          shiftId: open.shiftId,
+          worker: { userId: w.worker.userId, displayName: expect.any(String), archived: false },
+          startedAt: open.startedAt,
+        },
+      ],
+    ]);
   });
 
   it("answers blocked with what waits, and leaves the job as it is", async () => {
@@ -643,8 +662,9 @@ describe("what closing writes", () => {
     expect(await everything(w)).toEqual(open);
 
     const items = [{ kind: "issue" as const, id: serious }];
-    // A name of something that is not there is neither recorded nor refused.
-    const sent = [...items, { kind: "deliverable" as const, id: randomUUID() }];
+    // An id in the other case names the same item. A name of something that is not there is neither
+    // recorded nor refused.
+    const sent = [{ kind: "issue" as const, id: serious.toUpperCase() }, { kind: "deliverable" as const, id: randomUUID() }];
     expect(await confirm(w, { notes: "  All seen.\nDone.  ", acknowledged: sent })).toEqual({ outcome: "closed" });
     expect(of(w).map((entry) => [entry.entryType, entry.newValue])).toEqual([
       ["job_closed", { status: "closed", acknowledged: items, acknowledgedTotal: 1 }],

@@ -86,6 +86,13 @@ export interface OpenShift {
   readonly workerId: UserId;
 }
 
+/** A shift of a job that has not ended, as closing it names them (§4.9). */
+export interface JobShiftInProgress {
+  readonly shiftId: ShiftId;
+  readonly workerId: UserId;
+  readonly startedAt: Date;
+}
+
 /** Another record of the same person sharing time with a held one (§6.3). */
 export interface OverlapRecord {
   readonly shiftId: ShiftId;

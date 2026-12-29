@@ -32,6 +32,14 @@ export function createJobClosure(
   /** In the order of `UNFINISHED_KINDS`, which is the order of the list. */
   sources: readonly UnfinishedSource[],
 ): JobClosure {
+  /** For a read: the job, which must be there, under no lock. */
+  async function readable(uow: UnitOfWork, id: string) {
+    const actor: Actor = actorWith(uow.context, CEO_ONLY);
+    const jobId = knownJobId(id);
+    if (jobId === null || (await jobs.findJob(uow, actor.scope, jobId)) === null) throw new NotFoundError();
+    return { actor, jobId };
+  }
+
   /** The job under its lock, if it may be closed now. */
   async function closable(uow: UnitOfWork, id: string) {
     const actor: Actor = actorWith(uow.context, CEO_ONLY);
@@ -51,15 +59,18 @@ export function createJobClosure(
     },
 
     async unfinishedForJob(uow: UnitOfWork, id: string) {
-      const actor: Actor = actorWith(uow.context, CEO_ONLY);
-      const jobId = knownJobId(id);
-      if (jobId === null || (await jobs.findJob(uow, actor.scope, jobId)) === null) throw new NotFoundError();
+      const { actor, jobId } = await readable(uow, id);
       const unfinished: UnfinishedItem[] = [];
       // One after another: one unit, one connection.
       for (const [kind, list] of sources) {
         for (const itemId of await list(uow, actor.scope, jobId)) unfinished.push({ kind, id: itemId });
       }
       return unfinished;
+    },
+
+    async shiftsInProgress(uow: UnitOfWork, id: string) {
+      const { actor, jobId } = await readable(uow, id);
+      return shifts.listShiftsInProgress(uow, actor.scope, jobId);
     },
 
     async close(uow: UnitOfWork, id: string, notes: string | null, acknowledged: readonly UnfinishedItem[]) {

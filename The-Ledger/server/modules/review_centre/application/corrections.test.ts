@@ -70,7 +70,11 @@ function world({ previousJob = JOB, live = false, shiftHours = 8 } = {}) {
       hasCorrection: note("corrected", false),
       countedFor: note("count", { items: [], files: [] }),
     },
-    reviews: { findHeader: note("previous", previous), lockHeader: note("lock", previous) },
+    reviews: {
+      findHeader: note("previous", previous),
+      lockHeader: note("lock", previous),
+      listChain: note("chain", [{ submittedAt: new Date("2026-03-02T09:00:00Z") }]),
+    },
     timesheets: {
       findShiftFacts: note("facts", {
         assignmentId: "a", recordedBy: ME, removedAt: null, startedAt: new Date(0), endedAt: new Date(1000),
@@ -178,6 +182,14 @@ describe("a correction of a cost", () => {
       eventType: "ExpenseResubmitted", payload: { rejectedSubmissionRef: REF, workOf: null },
     });
     expect(JSON.stringify([audit, events])).not.toContain("MARKER");
+  });
+
+  it("is not held by the grace period of the job it moves to where its chain began in time", async () => {
+    const { deps, written } = world({ previousJob: OLD_JOB });
+    const began = [{ submittedAt: new Date(-1) }, { submittedAt: new Date("2026-03-02T09:00:00Z") }];
+    Object.assign(deps.reviews, { listChain: async () => began });
+    await submitExpense(deps, context, expense);
+    expect(written).toHaveLength(1);
   });
 
   it("locks in id order when the new job's id is the lower one", async () => {

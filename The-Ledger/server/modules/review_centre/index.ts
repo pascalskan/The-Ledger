@@ -36,7 +36,7 @@ export type {
 } from "./application/usage-catalogue";
 
 export { approvalEffectsPort };
-export { ApprovalRefused } from "./application/approval";
+export { ApprovalRefused } from "./application/effects-answers";
 export type { ApprovedHere } from "./domain/repositories";
 export type {
   AppliedReport,

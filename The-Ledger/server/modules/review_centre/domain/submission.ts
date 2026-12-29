@@ -53,3 +53,10 @@ export function planSubmissionChange(action: SubmissionAction, state: Submission
 export function assertOpenedForApproval(openedAt: Date | null, heldShiftId: string | null): void {
   if (openedAt === null && heldShiftId === null) throw new RefusedError("OPEN_REQUIRED");
 }
+
+export const isFinished = (jobStatus: string): boolean => jobStatus === "closed" || jobStatus === "cancelled";
+
+/** A finished job takes a decision or a file only for a cost that arrived late (D-35). Opening is not asked. */
+export function assertJobTakes(jobStatus: string, lateCost: boolean): void {
+  if (isFinished(jobStatus) && !lateCost) throw new RefusedError("JOB_NOT_OPEN");
+}

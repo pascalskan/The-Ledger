@@ -268,6 +268,21 @@ describe('G4-130 values, lines and the limit', () => {
   });
 });
 
+describe('G4-130 the chain says which entries have corrections', () => {
+  it('G4-130: `correctionCount` of each entry of the chain: two on the rejected cost, none on the one that replaced it', async () => {
+    const id = await rejectedCost();
+    sent(await correct(t.p1, id, body(one('Gate first'))));
+    sent(await correct(t.c, id, body(one('Gate second'), 1)));
+    const successor = await cost({ rejectedSubmissionRef: id });
+    sent(await post(app.gate, t.c, `/expenses/${successor}/open`), 200);
+    const countIn = async (seen: string, of: string) => {
+      const chain = sent(await view(app, t.c, 'expenses', seen), 200).chain as { submissionId: string; correctionCount: number }[];
+      return chain.find((x) => x.submissionId === of)?.correctionCount;
+    };
+    expect([await countIn(successor, id), await countIn(id, successor)]).toEqual([2, 0]);
+  });
+});
+
 describe('G4-130 what a correction leaves alone', () => {
   it('G4-130: two in turn on a closed job: `previous` follows, nothing of the item changes, the worker sees none, the history counts two', async () => {
     const { jobId } = await jobIn(h, s, 'active', [s.worker1.userId]);

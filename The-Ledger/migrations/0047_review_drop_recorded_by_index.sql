@@ -1,0 +1,1 @@
+DROP INDEX "review"."timesheet_submissions_company_id_recorded_by_idx";

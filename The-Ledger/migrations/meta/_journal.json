@@ -330,6 +330,13 @@
       "when": 1798499056160,
       "tag": "0046_review_item_corrections",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798505992001,
+      "tag": "0047_review_drop_recorded_by_index",
+      "breakpoints": true
     }
   ]
 }
