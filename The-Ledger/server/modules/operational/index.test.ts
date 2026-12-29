@@ -11,8 +11,8 @@ import {
 describe("the ports the module provides", () => {
   const names = (module: typeof operationalModule) => (module.providesPorts ?? []).map((b) => b.token.name).sort();
 
-  it("leaves the closure port out unless it is asked for", () => {
-    expect(names(operationalModule)).toEqual(["identity.archivedWork"]);
+  it("gives the closure port in the registered module, and in a factory's only when asked", () => {
+    expect(names(operationalModule)).toEqual(["identity.archivedWork", "operational.jobClosure"]);
     expect(names(createOperationalModule())).toEqual(["identity.archivedWork"]);
     expect(names(createOperationalModule({ exposeClosurePort: true }))).toEqual([
       "identity.archivedWork",

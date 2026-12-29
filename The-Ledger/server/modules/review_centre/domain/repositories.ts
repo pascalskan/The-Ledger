@@ -100,6 +100,8 @@ export interface UnsettledSubmission {
   readonly type: SubmissionType;
   /** True while it waits for review; false for a loss. */
   readonly pending: boolean;
+  /** `pending_review`, or the `rejected` or `withdrawn` of a loss: closing lists the two apart. */
+  readonly status: SubmissionStatus;
 }
 
 export interface SubmissionRepository<Unit> {
@@ -558,6 +560,8 @@ export interface ReviewRepository<Unit> {
   lockHeader(unit: Unit, submissionId: string): Promise<SubmissionHeader | null>;
   /** By `submittedAt` and then id. */
   listPage(unit: Unit, page: SubmissionPage): Promise<readonly SubmissionHeader[]>;
+  /** These of the company's rows, oldest first. */
+  listHeaders(unit: Unit, submissionIds: readonly string[]): Promise<readonly SubmissionHeader[]>;
   /** The jobs of the company's pending late costs, each once. */
   listLateJobIds(unit: Unit): Promise<readonly string[]>;
   /** The submission with every entry it corrects and every entry that corrects it, oldest first. */

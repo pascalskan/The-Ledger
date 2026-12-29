@@ -137,6 +137,15 @@ export const reviewRepository: ReviewRepository<UnitOfWork> = {
     return rows.map(header);
   },
 
+  async listHeaders(uow, submissionIds) {
+    if (submissionIds.length === 0) return [];
+    const rows = await selectHeaders(uow)
+      // One array parameter, whatever the number of ids.
+      .where(and(ofCompany(uow), sql`${submissions.submissionId} = ANY(${sql.param([...submissionIds])}::uuid[])`))
+      .orderBy(asc(submissions.submittedAt), asc(submissions.submissionId));
+    return rows.map(header);
+  },
+
   async listLateJobIds(uow) {
     const rows = await uow.tx
       .selectDistinct({ jobId: submissions.jobId })

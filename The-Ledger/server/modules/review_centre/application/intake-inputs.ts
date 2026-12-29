@@ -54,7 +54,7 @@ const sentFrom = {
 };
 
 /** Absent, null or blank: none. */
-const optionalText = (raw: unknown, clean: (value: unknown) => string): string | null =>
+export const optionalText = (raw: unknown, clean: (value: unknown) => string): string | null =>
   raw === undefined || raw === null || (typeof raw === "string" && raw.trim() === "") ? null : clean(raw);
 
 const notes = (raw: unknown) => optionalText(raw, (value) => cleanLines("notes", value, 1, 200));

@@ -1,6 +1,6 @@
 import { userAuthorityPort, type ExecutionContext, type ModuleDeps } from "../../platform";
 import { getDisplayNames, getUserContexts, listActiveUsers } from "../identity";
-import type { PendingSubmissions, ShiftEnded } from "../operational";
+import { jobClosurePort, type PendingSubmissions, type ShiftEnded } from "../operational";
 import {
   getJobContext,
   getJobContexts,
@@ -14,6 +14,7 @@ import {
 } from "../operational";
 import { asPort } from "./api/errors";
 import { approvalEffectsPort } from "./application/approval-effects";
+import { createClosure } from "./application/closure";
 import type { ReviewDependencies } from "./application/context";
 import { createApproval } from "./application/approval";
 import { createLateAcceptance } from "./application/late-hours";
@@ -25,6 +26,7 @@ import { createPendingSubmissions } from "./application/pending-submissions";
 import { submitTimesheet } from "./application/timesheet-correction";
 import { createShiftEnded } from "./application/shift-timesheet";
 import { noUsageCatalogue, type UsageCatalogue } from "./application/usage-catalogue";
+import { closureRepository } from "./infrastructure/closure-repository";
 import { expenseRepository } from "./infrastructure/expense-repository";
 import { fileRepository } from "./infrastructure/file-repository";
 import { intakeRepository } from "./infrastructure/intake-repository";
@@ -140,5 +142,16 @@ export function createReviewUseCases(deps: ModuleDeps, shared: ReviewDependencie
     // Open and reject are given no price.
     commands: createReviewCommands({ ...shared, reads }),
     approval: createApproval({ ...shared, reads, pricing: pricingRepository, effects }),
+  });
+}
+
+/** Previewing and confirming a job's financial closure, the only use of Operational's closure port (§4.9). */
+export function createClosureUseCases(deps: ModuleDeps, shared: ReviewDependencies, reads: ReturnType<typeof createReviewReads>) {
+  return createClosure({
+    ...shared,
+    closure: deps.ports.get(jobClosurePort),
+    submissions: submissionRepository,
+    closing: closureRepository,
+    reads,
   });
 }

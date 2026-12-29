@@ -1,4 +1,4 @@
-import type { Request, Response, Router } from "express";
+import type { Response, Router } from "express";
 import { z } from "zod";
 import {
   buildPage,
@@ -21,7 +21,7 @@ import {
 import { handle } from "./errors";
 import { approvalSchema, download, detailSchema, historyItem, limitNotice, queueItem } from "./review-responses";
 import { sendOne } from "./responses";
-import { noBody, noQuery, routerFor } from "./router";
+import { noBody, noQuery, routerFor, pathId, uuid } from "./router";
 
 // The managers' routes for review, history and closure (§6.2).
 
@@ -38,7 +38,6 @@ const PATHS: Readonly<Record<string, SubmissionType>> = {
   expenses: "expense",
 };
 
-const uuid = z.string().uuid().transform((id) => id.toLowerCase());
 const listQuery = {
   limit: z.unknown(),
   cursor: z.unknown(),
@@ -62,13 +61,6 @@ const microsecondText = z
   });
 const cursorKey = z.strictObject({ at: microsecondText, id: z.string().uuid() });
 const rejectBody = z.strictObject({ reason: z.unknown() });
-
-/** Every id of a path is a UUID, else `400` (Phase 3 §6). */
-function pathId(req: Request, name: string): string {
-  const parsed = uuid.safeParse(req.params[name]);
-  if (!parsed.success) throw new ValidationError(undefined, { [name]: ["This is not valid."] });
-  return parsed.data;
-}
 
 function parsed<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, value: unknown): T {
   const result = schema.safeParse(value);
