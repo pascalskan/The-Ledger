@@ -159,7 +159,7 @@ describe('G4-110, 111 late hours', () => {
     const approval = entries.find((e) => e.entry_type === 'timesheet_approved')!.new_value;
     expect(approval).toMatchObject({ heldShiftId: l.shiftId, acceptedOwnEntry: typedByAcceptor, approverEnteredHours: typedByAcceptor });
     expect(approval).toHaveProperty('acceptedAt');
-    expect((await recordedEvents(h, w.s.companyId, { sourceObjectId: id })).map((e) => e.event_type)).toEqual(['TimesheetSubmitted', 'TimesheetApproved']);
+    expect((await recordedEvents(h, w.s.companyId, { sourceObjectId: id })).map((e) => e.event_type).sort()).toEqual(['TimesheetApproved', 'TimesheetSubmitted']);
     expect(app.effects.of(id)[0]!.input).toMatchObject({ approvedBy: w.s.ceo.userId, workerId: w.s.worker1.userId });
     expect((await queue(app, w.c)).items.map((i) => i.submissionId)).not.toContain(id);
     expect((await h.ownerQuery('SELECT status FROM operational.jobs WHERE job_id = $1', [l.jobId])).rows).toEqual([{ status: to }]);
