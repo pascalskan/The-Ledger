@@ -311,7 +311,9 @@ describe("closing a job", () => {
     });
 
     const before = await state(w);
-    for (const acknowledged of [[], unfinished.slice(1), unfinished.slice(0, -1), [{ kind: "issue", id: rejected }]]) {
+    // The last has every id, one of them under another kind.
+    const misnamed = [{ kind: "issue", id: rejected }, ...unfinished.slice(1)];
+    for (const acknowledged of [[], unfinished.slice(1), unfinished.slice(0, -1), misnamed]) {
       const refused = await closing(w.ceo, w.jobId, { acknowledged });
       expect([refused.status, refused.code, refused.details]).toEqual([409, "UNFINISHED_ITEMS", { items: unfinished }]);
     }
@@ -386,23 +388,10 @@ describe("closing a job", () => {
     for (const [path, id] of [["timesheets", timesheet], ["timesheets", reported], ["reports", report]] as const) {
       expect((await send(w.ceo, review(`/${path}/${id}/reject`), { reason: "The times are wrong." })).status).toBe(200);
     }
-    // Seeded as the owner: the routes take no correction until they are built.
     const corrected = async (of: string) => {
-      const id = randomUUID();
-      await pools.owner.inTransaction(async (client) => {
-        await client.query(
-          `INSERT INTO review.submissions (company_id, submission_id, submission_type, job_id, submitter_id,
-                                           requires_ceo, rejected_submission_ref)
-           VALUES ($1, $2, 'expense', $3, $4, false, $5)`,
-          [w.companyId, id, w.jobId, w.worker.userId, of],
-        );
-        await client.query(
-          `INSERT INTO review.expense_submissions (company_id, submission_id, amount, category, date_incurred, description)
-           VALUES ($1, $2, '12.50', 'travel', '2026-03-02', 'Parking')`,
-          [w.companyId, id],
-        );
-      });
-      return id;
+      const body = { ...expenseBody(w.jobId), rejectedSubmissionRef: of };
+      await ok(w.worker, review("/me/expenses"), body);
+      return body.submissionId;
     };
     // A correction that was rejected in turn counts, so the first is not listed; a withdrawn one does not.
     const first = await expense(w);
