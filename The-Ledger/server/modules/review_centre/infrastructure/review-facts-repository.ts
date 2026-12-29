@@ -61,6 +61,20 @@ export const reviewFactsRepository: ReviewFactsRepository<UnitOfWork> = {
     return (await findTimesheets(uow, [submissionId])).get(submissionId) ?? null;
   },
 
+  async listTimesheetsOfJob(uow, jobId) {
+    return uow.tx
+      .select({
+        submissionId: submissions.submissionId,
+        submitterId: submissions.submitterId,
+        workOf: submissions.workOf,
+        heldShiftId: timesheetSubmissions.heldShiftId,
+      })
+      .from(submissions)
+      .innerJoin(timesheetSubmissions, headerOfFacts)
+      .where(and(eq(submissions.companyId, uow.context.companyId), eq(submissions.jobId, jobId)))
+      .orderBy(asc(submissions.submittedAt), asc(submissions.submissionId));
+  },
+
   async findFirstHours(uow, shiftIds) {
     if (shiftIds.length === 0) return new Map();
     const rows = await uow.tx

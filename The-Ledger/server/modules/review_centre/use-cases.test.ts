@@ -26,6 +26,10 @@ describe("a shift end", () => {
       return "id";
     };
     const deps: ShiftTimesheetDependencies = {
+      admitLate: async () => {
+        calls.push(["admit", null]);
+        return async (id) => void calls.push(["approve", id]);
+      },
       timesheets: { insertTimesheet: async (_uow, row) => (calls.push(["insert", row]), true) },
       jobs: {
         getJobContext: async () => {
@@ -67,11 +71,21 @@ describe("a shift end", () => {
     expect(JSON.stringify(calls[4])).not.toContain("7391");
   });
 
-  it("refuses a late acceptance before anything is read", async () => {
+  const late = { heldShiftId: "s", acceptedBy: "c", acceptedAt: new Date(), confirmedOverlaps: [] };
+
+  it("asks who may accept first, names the held record on the timesheet, and approves it last", async () => {
+    const { calls, run } = world({ status: "closed", completedAt: null });
+    const id = await run({ ...shift, lateAcceptance: late });
+    expect(calls.map(([name]) => name)).toEqual(["admit", "job", "insert", "audit", "audit", "event", "approve"]);
+    expect(calls[2]![1]).toMatchObject({ heldShiftId: "s" });
+    expect(calls[6]![1]).toBe(id);
+  });
+
+  it("is a fault to accept late hours of a job that is still open", async () => {
     const { calls, run } = world();
-    const late = { heldShiftId: "s", acceptedBy: "c", acceptedAt: new Date(), confirmedOverlaps: [] };
-    await expect(run({ ...shift, lateAcceptance: late })).rejects.toMatchObject({ code: "APPROVAL_UNAVAILABLE", status: 503 });
-    expect(calls).toEqual([]);
+    const failure = await run({ ...shift, lateAcceptance: late }).catch((error: unknown) => error);
+    expect(failure).not.toHaveProperty("status");
+    expect(calls.map(([name]) => name)).toEqual(["admit", "job"]);
   });
 
   it.each(["closed", "cancelled"])("is a fault without a late acceptance on a job that is %s", async (status) => {

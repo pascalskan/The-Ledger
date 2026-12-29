@@ -18,6 +18,8 @@ import type { ReviewDependencies } from "./application/context";
 import { createAnalytics } from "./application/advisory/analytics";
 import { createPriorities } from "./application/advisory/priorities";
 import { createApproval } from "./application/approval";
+import { createLateAcceptance } from "./application/late-hours";
+import { createPublicReads } from "./application/public-reads";
 import type { FileDependencies } from "./application/files";
 import { createReviewCommands } from "./application/review-commands";
 import { createReviewReads, type ReviewReads } from "./application/review-reads";
@@ -43,11 +45,21 @@ import { uploadRepository } from "./infrastructure/upload-repository";
 import { warningRepository } from "./infrastructure/warning-repository";
 import { workerTimeRepository } from "./infrastructure/worker-time-repository";
 
-// The providers of the two ports of Operational that this module implements. Neither uses a port, so
-// neither takes the platform's dependencies: both are also made in the worker.
+// The providers of the two ports of Operational that this module implements, both also made in the
+// worker. The shift end's takes the two ports its binding `uses`, which only a late acceptance calls
+// (§4.8, §4.17).
 
-export function createShiftEndedProvider(): ShiftEnded {
-  const port = createShiftEnded({ timesheets: timesheetRepository, jobs: { getJobContext } });
+export function createShiftEndedProvider(deps: ModuleDeps): ShiftEnded {
+  const admitLate = createLateAcceptance({
+    authority: deps.ports.get(userAuthorityPort),
+    effects: deps.ports.find(approvalEffectsPort) ?? null,
+    reviews: reviewRepository,
+    reviewFacts: reviewFactsRepository,
+    workerTime: workerTimeRepository,
+    jobs: { getJobContexts },
+    pricing: pricingRepository,
+  });
+  const port = createShiftEnded({ admitLate, timesheets: timesheetRepository, jobs: { getJobContext } });
   return Object.freeze({ onShiftEnded: asPort(port.onShiftEnded) });
 }
 
@@ -59,6 +71,13 @@ export function createPendingSubmissionsProvider(): PendingSubmissions {
     unacknowledgedSeriousIssues: asPort(port.unacknowledgedSeriousIssues),
   });
 }
+
+/** The public functions for Phase 5 (§4.7). */
+export const publicReads = createPublicReads({
+  workerTime: workerTimeRepository,
+  reviewFacts: reviewFactsRepository,
+  jobs: { getJobContext },
+});
 
 /** What the use cases of the routes are given. Called while the routers are built. */
 export function createReviewDependencies(

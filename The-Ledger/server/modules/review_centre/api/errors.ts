@@ -15,7 +15,7 @@ const REFUSALS: Readonly<Record<RefusalCode, readonly [status: number, message: 
   ISSUE_NOT_FOUND: [404, "That problem report was not found."],
   SUBMISSION_KEY_REUSED: [409, "That id has already been used for something else."],
   FILE_ID_IN_USE: [409, "That file id has already been used."],
-  OVERLAP_NOT_CONFIRMED: [409, "These hours overlap approved hours. Check and confirm them."],
+  OVERLAP_NOT_CONFIRMED: [409, "These hours overlap other hours. Check and confirm them."],
   TIMESHEET_EXISTS: [409, "There is already a timesheet for this shift."],
   REPORT_EXISTS: [409, "There is already a report for this shift."],
   CORRECTION_EXISTS: [409, "This has already been corrected."],
