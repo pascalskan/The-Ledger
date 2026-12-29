@@ -141,9 +141,11 @@ describe('G4-110, 111 late hours', () => {
   it.each([
     ['closed', true], ['cancelled', false],
   ] as const)('G4-110: held hours on a %s job are approved by the acceptor, never opened, with both pending entries', async (to, typedByAcceptor) => {
+    // A company of its own: the 80 issues use up what the worker may send in a day (4.15), which never stops hours.
+    const w = await world();
     const other = await seedUser(h, { companyId: w.s.companyId, role: 'ceo' });
     const typedBy = typedByAcceptor ? w.s.ceo.userId : other.userId;
-    const l = await held({ to, typedBy, beforeClose: (jobId) => bulkIssues(h, w.s, { jobId, by: w.s.worker1.userId, n: 80 }) });
+    const l = await held({ of: w, to, typedBy, beforeClose: (jobId) => bulkIssues(h, w.s, { jobId, by: w.s.worker1.userId, n: 80 }) });
     const id = await accept(l);
     const row = await headerRow(h, id);
     expect([row.status, row.decided_by, row.opened_at, row.shift_id]).toEqual(['approved', w.s.ceo.userId, null, l.shiftId]);
