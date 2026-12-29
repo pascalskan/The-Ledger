@@ -16,6 +16,7 @@ import { RefusedError } from "../domain/errors";
 import { isIssueStepDone, planIssueChange, planIssueClose, type IssueStep } from "../domain/issue";
 import { ResolutionNote } from "../domain/reason";
 import type { IssueChange, IssuePosition, StoredIssue } from "../domain/repositories";
+import { assertJobTakes } from "../domain/submission";
 import { parseCode } from "../domain/text-rule";
 import { command, MANAGERS, type ReviewDependencies } from "./context";
 import { issueViews, type IssueView } from "./issue-view";
@@ -139,7 +140,7 @@ export function createIssueService(deps: ReviewDependencies) {
       if (issue === null) throw new RefusedError("NOT_FOUND");
       const now = await deps.issues.readClock(uow);
       if (isIssueStepDone(issue, step, now)) return view(uow, actor, issue, now);
-      if (jobStatus === "closed" || jobStatus === "cancelled") throw new RefusedError("JOB_NOT_OPEN");
+      assertJobTakes(jobStatus, false);
       const next = { ...plan(issue, now), by: actor.userId };
       const changed = await deps.issues.changeStatus(uow, issueId, next);
       await record(uow, issue, next);

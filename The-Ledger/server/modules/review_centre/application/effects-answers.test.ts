@@ -64,10 +64,18 @@ describe("what was applied", () => {
     // An id is the same id in either case.
     const shouted = { ...answer, stockLines: [stock(1, chosen.toUpperCase() as typeof chosen), stock(2, elsewhere)] };
     expect(checkedApplied(shouted, 2, 1, [{ lineNo: 1, locationId: chosen }])).toEqual(shouted);
-    for (const lines of [[stock(1)], [stock(1), stock(1)], [stock(1), stock(3)]]) {
+    for (const lines of [[stock(1)], [stock(1), stock(1)], [stock(1), stock(3)], [stock(0), stock(1)]]) {
       expect(() => checkedApplied({ ...answer, stockLines: lines }, 2, 1, [])).toThrow("each line once");
     }
     expect(() => checkedApplied({ ...answer, equipmentLines: [] }, 2, 1, [])).toThrow("each line once");
-    expect(() => checkedApplied({}, 2, 1, [])).toThrow("what was applied");
+    for (const wrong of [
+      {},
+      { ...answer, extra: 1 },
+      { ...answer, stockLines: [{ ...stock(1), unitCost: "-1.00" }, stock(2)] },
+      { ...answer, stockLines: [{ ...stock(1), unitCost: "1,50" }, stock(2)] },
+      { ...answer, equipmentLines: [{ ...equipment(1), costModel: "per_day" }] },
+    ]) {
+      expect(() => checkedApplied(wrong, 2, 1, [])).toThrow("what was applied");
+    }
   });
 });

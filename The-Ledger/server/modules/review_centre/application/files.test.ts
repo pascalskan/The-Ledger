@@ -28,7 +28,7 @@ const owned = (change: { storageKey?: string | null; status?: string } = {}) =>
     },
     ownerId: ME,
     jobId: randomUUID(),
-    owner: { kind: "submission", status: change.status ?? "pending_review", arrivedLate: false },
+    owner: { kind: "submission", status: change.status ?? "pending_review", arrivedLate: false, workOf: null },
   }) as unknown as OwnedFile;
 
 /** Stands in for the store and the database, and records what was done to them in order. */

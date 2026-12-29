@@ -69,7 +69,7 @@ async function authorMayRead(deps: FileDependencies, uow: UnitOfWork, actorId: s
  * leaver's, and a manager's access ends with the job.
  */
 async function senderMayRead(deps: FileDependencies, uow: UnitOfWork, actor: Actor, found: OwnedFile) {
-  if (found.owner.kind !== "submission" || !found.owner.workOf) return true;
+  if (found.owner.kind !== "submission" || found.owner.workOf === null) return true;
   return mayReenter(deps, uow, actor, [found.jobId]);
 }
 
