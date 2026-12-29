@@ -1065,7 +1065,7 @@ describe("the repositories, as ledger_app", () => {
     expect((await read(w)).map((found) => (Array.isArray(found) ? found.length : found === null ? 0 : 1))).toEqual([
       1, 1, 1, 2, 1,
     ]);
-    expect(await read(other)).toEqual([null, null, null, [], [], []]);
+    expect(await read(other)).toEqual([null, null, null, [], []]);
   });
 
   it("lists a job's open safety and critical problems, oldest first, and no other (D-40)", async () => {
