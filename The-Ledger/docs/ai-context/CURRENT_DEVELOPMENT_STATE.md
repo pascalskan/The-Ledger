@@ -17,7 +17,7 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 | 4a, 5 | Draft specifications. One review round on their changes for D-18 to D-21 is still owed before each is approved. Owner questions open in each §12. Nothing built | `docs/backend/phases/` |
 | 6 to 9, Track F | Not started | `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md` |
 
-- Tests now: unit 2363, database 2268, gate 4755 (laptop and Replit, December 29, 2026). Playwright, from Phase 2 (nothing in the frontend changed since): 979 in frontend-only mode (over several runs, see the handoff).
+- Tests now: unit 2363, database 2268, gate 4755 (laptop and Replit, December 29, 2026). Playwright: 979 in frontend-only mode (laptop, December 29, 2026).
 - Job-by-job record: `docs/backend/BACKEND_MERGE_LOG.md`; closed phases in `docs/backend/merge-log/`.
 
 ## Frontend — on `main`

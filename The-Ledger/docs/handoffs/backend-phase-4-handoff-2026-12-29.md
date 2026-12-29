@@ -64,7 +64,7 @@ Each job had at least three independent reviews. Three more reviewers read the f
 | Database | 1,821 | 2,268 |
 | Gate | 3,917 | 4,755 |
 
-Rules were broken on purpose in the jobs of this phase, to show that a test notices. Where none did, a test was added. The merge log has the numbers for each job.
+Rules were broken on purpose to show that a test notices, in parts 4.0 and 4.1 and in M1d, A1, A8, M2a2, M2b, M2c, M3b2, M3d, M4a, R1 and R2. Where none did, a test was added. For M3e (corrections on top) nobody did this, and for the other jobs no run of it is recorded: there the reviewers judged by reading whether a test would notice.
 
 The stress run (G4-72) lets two CEOs, two managers and two workers act on the same items at once, and proves from the database that they waited for each other.
 
@@ -77,7 +77,7 @@ The stress run (G4-72) lets two CEOs, two managers and two workers act on the sa
 
 In the gate, 2 tests are expected to fail, 13 are skipped and 2 are still to be written, all by plan: they belong to later phases or to one machine only. `db:generate` finds no difference between code and migrations.
 
-No file under `client/` or `tests/` changed, so the Playwright run of Phase 2 stands.
+Playwright on c98771b3 (laptop, frontend-only mode, December 29, 2026): 979 passed in one run, none failed, skipped or flaky (77 minutes). It was run again because the development server changed in this phase (`server/vite.ts`, `vite.config.ts`), although no file under `client/` or `tests/` did. The pages still use mock data, so this shows that Phase 4 broke no page, not that a page uses the Review Centre API.
 
 # 7. DOCTRINE COMPLIANCE
 
@@ -92,30 +92,44 @@ No file under `client/` or `tests/` changed, so the Playwright run of Phase 2 st
 
 ## 8.1 What the Project Manager decided on top of the owner's answers
 
-The owner may change any of these.
+The owner may change any of these. The first group matters most: it is about pay and about who decides.
 
-**Decisions and pay**
-- A manager who types in a worker's hours sees that worker's pay on them, because they may approve them.
-- An approver is told when the same hours, or a cost like this one, were approved meanwhile, and must confirm.
-- A manager may handle a problem they reported themselves, a safety problem included.
+**Pay and who decides**
+1. A manager who types in or closes a worker's hours sees that worker's pay on them, because they check them (D-32). So a manager can learn a worker's rate that way.
+2. That manager may also confirm that those hours overlap hours already approved. The history says that they entered them.
+3. Accepting late hours that overlap hours refused before: the CEO must confirm each of those by name. The CEO also sees records of the same time that were declined earlier.
+4. A leaver's work entered again: only where nobody else could decide it may the only CEO approve what they entered themselves. The history says so.
+5. Money records made from such work (Phase 5): the leaver never asks for or decides a correction. Whoever entered it never asks for one, and decides one only as the only CEO, on someone else's request.
+6. A manager may ask for a correction of a money record after its job has closed. The CEO approves it.
+7. A manager may handle a problem they reported themselves, and acknowledge their own safety problem.
+8. Where a cost like this one was approved meanwhile, or the same hours were, the approval is refused until the approver has seen it.
 
-**The grace period**
-- From 0 to 30 days, 3 if nothing is chosen, counted by when the item reaches the server.
-- It covers new costs and problems. A cost sent in time and then rejected can be corrected later, also onto its right job. It is flagged and waits for a decision.
+**Costs**
+9. The grace period is 0 to 30 days, set at removal, 3 if nothing is chosen, counted by the server's clock. It covers new costs and problems only. A rejected cost that was first sent in time may be corrected at any time, also onto another job. It is flagged and waits for a decision.
+10. A corrected late cost waits like the first one.
+11. A cost only the CEO may approve, corrected onto another job, stays flagged on the first one. Withdrawn and sent again as a CEO-only cost, it is not flagged.
+12. An approved cost's category, date and description can be corrected too, through Phase 5, without changing the amount.
 
 **Corrections**
-- At most 100 on one item. No date or time in the future. Workers do not see them.
-- Once something is a money record, a manager may ask for a correction after the job closed; the CEO approves it (Phase 5).
+13. A correction on top never changes a decision and never pays. Workers do not see it. At most 100 on one item; no time or cost date in the future. The company's limit on hours does not apply to it, since it is a note.
+14. A worker's corrected hours: the break must be shorter than 16 hours or the shift's own length, whichever is longer. The reviewer sees the shift's first hours.
 
 **Closing**
-- Stays with the CEO, who also confirms open milestones, deliverables and requests, and sees shifts still running.
+15. Only the CEO closes. They also confirm open problems, milestones, deliverables and requests, and see shifts still running.
+16. A rejected cost corrected onto a second job, whose correction is withdrawn after the first job closed, counts as unfinished on the second. The first stays closed.
 
-**Leavers**
-- A manager's access to a leaver's photos ends when the manager leaves the job.
-- A leaver who comes back sees their own files, not what the manager added.
+**What people see**
+17. A manager's access to a leaver's photos ends when the manager leaves the job. A leaver who comes back sees their own files, not what the manager added.
+18. Somebody taken off a job still sees its title while they may send costs for it.
+19. A manager who names a cost of another job gets the answer for one that does not exist.
+20. Late hours are left out of the typical length of a shift, but count as approved.
 
 **Limits**
-- One lift covers sending and clocking in. The unusual-activity warnings go on.
+21. The CEO's lift covers sending, clocking in and typed hours of that person. The reviewers' warnings of unusual activity go on.
+
+**Changes to earlier phases**
+22. Phase 3 (1.1.4, 1.1.5): the earlier declined records of point 3, and the running shifts of point 15. An unreadable request to take someone off a job is refused, not read as "3 days".
+23. Phases 0 and 1: when every database connection is in use, the answer is "busy, try again" (`503`), not a fault (`500`).
 
 ## 8.2 Before real use
 
@@ -127,7 +141,8 @@ The owner may change any of these.
 ## 8.3 Known limits
 
 - A worker taken off a job that has since finished, whose grace period is over, cannot record a cost.
-- A worker's correction that claims more time than their shift lasted is flagged, but not compared with their other shifts. The approver must look at it.
+- A worker's correction that claims more time than their shift lasted is flagged, but the extra time is not compared with their other shifts. **Those hours could be paid twice** if the approver does not look at the flag, because no confirmation by name is asked for them.
+- A leaver's approved cost on the wrong job can be cancelled (Phase 5) but not sent again on the right one.
 - Late hours of the only CEO, from when they were a worker, wait until there is a second CEO.
 - A job with more than 5,000 unfinished items cannot close until some are dealt with.
 - The closing preview names milestones, deliverables and requests by id only; Track F looks up the names.

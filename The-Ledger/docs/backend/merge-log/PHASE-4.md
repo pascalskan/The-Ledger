@@ -11,6 +11,7 @@ Open it only for a job, ruling or commit you were pointed to. Only the PM edits 
 |---|---|
 | Laptop, whole | check, build, boundary scan (873 files); unit 2,363; db 2,268; gate 4,755 passed, 0 failed, 2 expected fail, 13 skipped, 2 todo |
 | Replit, whole (The-Ledger-main, `ledger_test`, 27 minutes) | check, build and bundle scan; unit 2,363; db 2,268; gate 4,755 passed, 0 failed, 2 expected fail, 13 skipped, 2 todo. Passwords of the test roles cleared, temporary checkout removed, `heliumdb` still empty |
+| Playwright, laptop, frontend-only mode | 979 passed in one run, 0 failed, skipped or flaky (77 minutes) |
 
 Open: `api/intake.db.test.ts`, "a file id in use > takes the whole item back", failed once during the build and never again in more than 150 runs; no cause found.
 
