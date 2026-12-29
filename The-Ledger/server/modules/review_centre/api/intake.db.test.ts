@@ -1616,7 +1616,7 @@ describe("a re-entry", () => {
     // Made a worker, and still the one the job names.
     await manage(w.pm);
     await owner("UPDATE identity.user_roles SET role = 'worker' WHERE user_id = $1", [w.pm.userId]);
-    expect(await download(w.pm, sent)).toBe(404);
+    expect(await download({ ...w.pm, role: "worker" }, sent)).toBe(404);
   });
 
   it("says a report can be entered again only while the job is open", async () => {
@@ -1737,6 +1737,8 @@ describe("a correction on top", () => {
     const second = await sendAgain(first);
     await reject(w, "expenses", second);
     const third = await sendAgain(second);
+    // A manager who may decide it reads it once it is opened.
+    await ok(w.pm, `/review-centre/expenses/${third}/open`, {}, 200);
     await correct(w.pm, first, note([{ field: "amount", value: "13" }]));
     await correct(w.pm, first, note([{ field: "amount", value: "14" }], 1));
 
