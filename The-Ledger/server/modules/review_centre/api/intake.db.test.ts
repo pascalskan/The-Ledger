@@ -1704,7 +1704,7 @@ describe("a correction on top", () => {
   it("refuses in its order: scope, the sender's own, an undecided item, a number that is not the last", async () => {
     const w = await world();
     const stranger = await user(w.companyId, "pm");
-    const [sent, waiting, mineToo] = [expense(w.jobId), expense(w.jobId), expense(w.jobId)];
+    const [sent, waiting] = [expense(w.jobId), expense(w.jobId)];
     await taken(w.worker, "expenses", sent);
     await taken(w.worker, "expenses", waiting);
     await reject(w, "expenses", sent.submissionId);
@@ -1714,7 +1714,9 @@ describe("a correction on top", () => {
     expect(await answered(correct(w.pm, randomUUID(), note(change)))).toEqual([404, "NOT_FOUND"]);
     expect(await answered(correct(w.pm, waiting.submissionId, note(change)))).toEqual([422, "CORRECTION_NOT_ALLOWED"]);
     expect(await answered(correct(w.pm, sent.submissionId, note(change, 1)))).toEqual([409, "CONTENT_CHANGED"]);
-    await ok(w.pm, `/jobs/${w.jobId}/assignments`, { workerId: w.pm.userId });
+    // The manager's own: a leaver's cost they entered again.
+    await leave(w.worker);
+    const mineToo = expense(w.jobId, { rejectedSubmissionRef: sent.submissionId });
     await taken(w.pm, "expenses", mineToo);
     await reject(w, "expenses", mineToo.submissionId);
     expect(await answered(correct(w.pm, mineToo.submissionId, note(change)))).toEqual([403, "OWN_SUBMISSION"]);
