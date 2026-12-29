@@ -9,7 +9,7 @@ import {
   type UnitOfWork,
 } from "../../../platform";
 import { assertIssueInScope, listedIssueJobs } from "../domain/access-policy";
-import { type Decider, type Reviewer } from "../domain/approval-policy";
+import type { Reviewer } from "../domain/approval-policy";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "../domain/catalogue";
 import { ISSUE_STATUSES, SEVERITIES } from "../domain/codes";
 import { RefusedError } from "../domain/errors";
@@ -17,8 +17,9 @@ import { isIssueStepDone, planIssueChange, planIssueClose, type IssueStep } from
 import { ResolutionNote } from "../domain/reason";
 import type { IssueChange, IssuePosition, StoredIssue } from "../domain/repositories";
 import { parseCode } from "../domain/text-rule";
-import { actorWith, command, MANAGERS, type ReviewDependencies } from "./context";
+import { command, MANAGERS, type ReviewDependencies } from "./context";
 import { issueViews, type IssueView } from "./issue-view";
+import { reviewerOf } from "./review-context";
 
 // UC4-10 to 13 and Q4-05 (§4.2, §5.3, §5.5). Each command is one unit: the acting user, the job
 // shared, the issue; then scope, the stamp already set, the job open, the state.
@@ -58,12 +59,6 @@ function parsed<Output, Input>(
   const details: Record<string, string[]> = {};
   for (const issue of result.error.issues) details[issue.path.join(".") || name] = [issue.message];
   throw new ValidationError(undefined, details);
-}
-
-/** The signed-in reviewer, or 403: decided before any row is read. */
-function reviewerOf(context: ExecutionContext): Reviewer {
-  const { userId, role } = actorWith(context, MANAGERS);
-  return { kind: "user", causationId: null, userId, role: role as "ceo" | "pm" } satisfies Decider;
 }
 
 export function createIssueService(deps: ReviewDependencies) {

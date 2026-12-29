@@ -1006,7 +1006,7 @@ describe("the repositories, as ledger_app", () => {
     ]);
   });
 
-  it("keeps one notice for a limit, and lists the newest first", async () => {
+  it("keeps one notice for a limit", async () => {
     const w = await world();
     const notice = (limitCode: "items_day" | "files_day") => ({
       noticeId: randomUUID(), accountId: w.workerId, jobId: w.jobId, limitCode,
@@ -1017,10 +1017,16 @@ describe("the repositories, as ledger_app", () => {
     const later = notice("files_day");
     await asApp(w, (uow) => limitNoticeRepository.recordNotice(uow, later));
     const today = new Date().toISOString().slice(0, 10);
-    expect(await asApp(w, (uow) => limitNoticeRepository.listNotices(uow, 10))).toEqual(
-      [later, first].map((n) => ({ ...n, noticeDate: today, firstHitAt: expect.any(Date) })),
+    const stored = await asApp(w, async (uow) =>
+      (await uow.tx.execute(
+        sql`SELECT notice_id AS "noticeId", account_id AS "accountId", job_id AS "jobId", limit_code AS "limitCode",
+                   notice_date::text AS "noticeDate"
+              FROM review.submission_limit_notices
+             WHERE company_id = ${w.companyId}
+             ORDER BY first_hit_at DESC`,
+      )).rows,
     );
-    expect(await asApp(w, (uow) => limitNoticeRepository.listNotices(uow, 1))).toHaveLength(1);
+    expect(stored).toEqual([later, first].map((n) => ({ ...n, noticeDate: today })));
   });
 
   const issueOf = (w: World, change: Partial<NewIssue> = {}): NewIssue => ({
@@ -1055,12 +1061,11 @@ describe("the repositories, as ledger_app", () => {
         await issueRepository.findIssue(uow, reported.issueId),
         await fileRepository.listForSubmission(uow, report.submissionId),
         await fileRepository.listForIssue(uow, reported.issueId),
-        await limitNoticeRepository.listNotices(uow, 10),
       ]);
     expect((await read(w)).map((found) => (Array.isArray(found) ? found.length : found === null ? 0 : 1))).toEqual([
-      1, 1, 1, 2, 1, 1,
+      1, 1, 1, 2, 1,
     ]);
-    expect(await read(other)).toEqual([null, null, null, [], [], []]);
+    expect(await read(other)).toEqual([null, null, null, [], []]);
   });
 
   it("lists a job's open safety and critical problems, oldest first, and no other (D-40)", async () => {

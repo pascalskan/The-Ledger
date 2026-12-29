@@ -2,6 +2,7 @@ import { and, asc, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import type { UnitOfWork } from "../../../platform";
 import type { SubmissionStatus, SubmissionType } from "../domain/codes";
 import type { ReviewRepository, SubmissionHeader, SubmissionPage } from "../domain/repositories";
+import { lockSubmissionRow } from "./header";
 import { files, rejections, submissions, timesheetSubmissions } from "./schema";
 
 // The headers as a reviewer reads them, and the writes of a decision (§4.2). No price is read here.
@@ -102,11 +103,7 @@ export const reviewRepository: ReviewRepository<UnitOfWork> = {
   // Two statements: the lock names the header alone, and the read after it sees what was committed
   // while this waited.
   async lockHeader(uow, submissionId) {
-    await uow.tx.execute(
-      sql`SELECT 1 FROM ${submissions}
-           WHERE company_id = ${uow.context.companyId} AND submission_id = ${submissionId}
-             FOR NO KEY UPDATE`,
-    );
+    await lockSubmissionRow(uow, submissionId);
     const [row] = await selectHeaders(uow).where(byId(uow, submissionId));
     return row === undefined ? null : header(row);
   },

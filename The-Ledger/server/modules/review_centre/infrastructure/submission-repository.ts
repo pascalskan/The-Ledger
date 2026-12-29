@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { UnitOfWork } from "../../../platform";
 import type { SubmissionRepository, UnsettledSubmission } from "../domain/repositories";
+import { counts } from "./header";
 import { submissions } from "./schema";
 
 export const submissionRepository: SubmissionRepository<UnitOfWork> = {
@@ -18,7 +19,7 @@ export const submissionRepository: SubmissionRepository<UnitOfWork> = {
                       AND NOT (s.status = 'rejected' AND EXISTS (
                             SELECT 1 FROM ${submissions} AS c
                              WHERE c.company_id = s.company_id AND c.rejected_submission_ref = s.submission_id
-                               AND c.status <> 'withdrawn'))
+                               AND ${counts(sql`c.status`)}))
                       AND NOT EXISTS (
                             SELECT 1 FROM ${submissions} AS l
                              WHERE l.company_id = s.company_id AND l.submission_type = s.submission_type

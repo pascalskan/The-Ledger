@@ -3,6 +3,7 @@ import type { UnitOfWork } from "../../../platform";
 import type { IssueStatus } from "../domain/codes";
 import type { OwnedFile, UploadRepository } from "../domain/repositories";
 import { toStoredFile } from "./file-repository";
+import { lockSubmissionRow } from "./header";
 import { files, issueLogs, submissions } from "./schema";
 
 export const uploadRepository: UploadRepository<UnitOfWork> = {
@@ -21,8 +22,8 @@ export const uploadRepository: UploadRepository<UnitOfWork> = {
     const { submission, issue } = row;
     // A file has exactly one of the two (`files_owner_check`).
     if (submission !== null) {
-      const { submitterId, jobId, status, arrivedLate } = submission;
-      return { file, ownerId: submitterId, jobId, owner: { kind: "submission", status, arrivedLate } };
+      const { submitterId, jobId, status, arrivedLate, workOf } = submission;
+      return { file, ownerId: submitterId, jobId, owner: { kind: "submission", status, arrivedLate, workOf } };
     }
     const { reportedBy, jobId, status } = issue!;
     const state = { ...issue!, status: status as IssueStatus };
@@ -31,13 +32,13 @@ export const uploadRepository: UploadRepository<UnitOfWork> = {
 
   async lockFile(uow, file) {
     const { companyId } = uow.context;
-    await uow.tx.execute(
-      file.submissionId !== null
-        ? sql`SELECT 1 FROM ${submissions} WHERE company_id = ${companyId} AND submission_id = ${file.submissionId}
-                FOR NO KEY UPDATE`
-        : sql`SELECT 1 FROM ${issueLogs} WHERE company_id = ${companyId} AND issue_id = ${file.issueId}
-                FOR NO KEY UPDATE`,
-    );
+    if (file.submissionId !== null) await lockSubmissionRow(uow, file.submissionId);
+    else {
+      await uow.tx.execute(
+        sql`SELECT 1 FROM ${issueLogs} WHERE company_id = ${companyId} AND issue_id = ${file.issueId}
+              FOR NO KEY UPDATE`,
+      );
+    }
     await uow.tx.execute(
       sql`SELECT 1 FROM ${files} WHERE company_id = ${companyId} AND file_id = ${file.fileId} FOR NO KEY UPDATE`,
     );

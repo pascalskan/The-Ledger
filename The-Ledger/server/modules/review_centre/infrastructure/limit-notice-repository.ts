@@ -1,6 +1,6 @@
-import { desc, eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import type { UnitOfWork } from "../../../platform";
-import type { LimitCode, LimitNoticeRepository } from "../domain/repositories";
+import type { LimitNoticeRepository } from "../domain/repositories";
 import { submissionLimitNotices } from "./schema";
 
 // T4-12: the first refusal at a limit, by the day of the database's clock in UTC.
@@ -16,13 +16,4 @@ export const limitNoticeRepository: LimitNoticeRepository<UnitOfWork> = {
     return result.rowCount === 1;
   },
 
-  async listNotices(uow, limit) {
-    const rows = await uow.tx
-      .select()
-      .from(submissionLimitNotices)
-      .where(eq(submissionLimitNotices.companyId, uow.context.companyId))
-      .orderBy(desc(submissionLimitNotices.firstHitAt), desc(submissionLimitNotices.noticeId))
-      .limit(limit);
-    return rows.map(({ companyId: _company, limitCode, ...row }) => ({ ...row, limitCode: limitCode as LimitCode }));
-  },
 };

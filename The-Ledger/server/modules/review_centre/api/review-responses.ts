@@ -79,7 +79,7 @@ const common = {
   flags: z.array(flag),
   rejectionReason: maybe,
   corrections: z.array(itemCorrection),
-  chain: z.array(z.strictObject({ submissionId: text, status: text, submittedAt: time })),
+  chain: z.array(z.strictObject({ submissionId: text, status: text, submittedAt: time, correctionCount: whole })),
   chainHasHidden: z.boolean(),
 };
 

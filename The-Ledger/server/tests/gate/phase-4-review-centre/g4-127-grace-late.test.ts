@@ -1,7 +1,7 @@
 /**
  * G4-22, 127 and the intake half of 128: removal, the grace period (D-34) and late costs (D-35). Spec:
  * docs/backend/phases/PHASE-4-review-centre.md 4.5, 4.15 and 9.4. Job M2b, after Phase 3's job A4 (`items_until`).
- * Removals are written by the owner. Corrections (references) join in part 4.3.
+ * Removals are written by the owner. A cost moved to another job after its period joins with plan v0.14.6.
  *
  * Red under: `captured_at` tested against the assignment (22); no grace check, one before the replay, the first removal
  * taken, or the job's state judged first (127); a finished job refused for a cost, admitted for a report or issue, or
@@ -13,7 +13,7 @@ import { seedAssignment, moveJob } from '../../support/phase3/part-2.ts';
 import { at, seedScene, type Scene } from '../../support/phase4/app.ts';
 import {
   bulkIssues, expense, intakeGate, issue, jobIn, newHand, post, refusal, removeWithGrace, report, sent, shiftOn, still, type Body, type Hand,
-  type IntakeGate,
+  tokenFor, type IntakeGate,
 } from '../../support/phase4/intake.ts';
 
 let h: Harness;
@@ -104,6 +104,33 @@ describe('G4-127 the grace period', () => {
     await removeWithGrace(h, s, assignments[0]!, 5, 3);
     for (const next of ['pending_closure', 'closed'] as const) await moveJob(h, s.companyId, jobId, next, s.ceo.userId);
     await tooLate(hand, {}, jobId);
+  });
+});
+
+describe('G4-127 a cost moved to another job after its grace period', () => {
+  /** The sender's cost on J1, rejected by the CEO; the request that sends it again on J2. */
+  const rejectedOnJ1 = async (hand: Hand, ref: Body = {}) => {
+    const body = expense(s.j1, ref);
+    sent(await send(hand, '/me/expenses', body));
+    sent(await post(app.gate, await tokenFor(h, s.ceo), `/expenses/${body.submissionId as string}/reject`, { reason: 'Gate wrong job' }), 200);
+    return body.submissionId as string;
+  };
+
+  it('G4-127: a chain whose first cost arrived before the removal reaches the right job, through a correction sent after it', async () => {
+    const hand = await newHand(h, s);
+    const first = await rejectedOnJ1(hand);
+    await removeWithGrace(h, s, hand.onJ2, 0, 0);
+    // The second of the chain stays on J1 and arrives after J2's period: the first one's arrival is what counts.
+    const second = await rejectedOnJ1(hand, { rejectedSubmissionRef: first });
+    sent(await send(hand, '/me/expenses', expense(s.j2, { rejectedSubmissionRef: second })));
+  });
+
+  it('G4-127: a chain that began after the period is GRACE_PERIOD_ENDED on the other job, and nothing is stored', async () => {
+    const hand = await newHand(h, s);
+    await removeWithGrace(h, s, hand.onJ2, 0, 0);
+    const first = await rejectedOnJ1(hand);
+    await still(h, s.companyId, async () =>
+      refusal(await send(hand, '/me/expenses', expense(s.j2, { rejectedSubmissionRef: first })), 'GRACE_PERIOD_ENDED'));
   });
 });
 

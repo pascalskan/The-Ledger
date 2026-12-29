@@ -1,7 +1,22 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQLWrapper } from "drizzle-orm";
 import { tenantValues, type UnitOfWork } from "../../../platform";
 import type { NewHeader } from "../domain/repositories";
 import { submissions } from "./schema";
+
+/**
+ * Whether a correction of this status counts for what it corrects (INV4-03): a withdrawn one does not.
+ * The word is literal SQL, as `submissions_correction_key` is partial on it.
+ */
+export const counts = (status: SQLWrapper) => sql`${status} <> 'withdrawn'`;
+
+/** Takes a submission's header `FOR NO KEY UPDATE`, to the end of the unit. */
+export async function lockSubmissionRow(uow: UnitOfWork, submissionId: string): Promise<void> {
+  await uow.tx.execute(
+    sql`SELECT 1 FROM ${submissions}
+         WHERE company_id = ${uow.context.companyId} AND submission_id = ${submissionId}
+           FOR NO KEY UPDATE`,
+  );
+}
 
 /**
  * The header of a submission, named column by column as the grants are. False when the id or another

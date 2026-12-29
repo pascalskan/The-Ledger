@@ -3,6 +3,7 @@ import { alias } from "drizzle-orm/pg-core";
 import type { UnitOfWork } from "../../../platform";
 import type { SubmissionStatus } from "../domain/codes";
 import type { ReviewFactsRepository, TimesheetFacts } from "../domain/repositories";
+import { counts } from "./header";
 import { expenseSubmissions, submissions, timesheetSubmissions } from "./schema";
 import { headerOfFacts, intersects } from "./worker-time-repository";
 
@@ -180,12 +181,12 @@ export const reviewFactsRepository: ReviewFactsRepository<UnitOfWork> = {
       AND ${submissions.status} IN ('rejected', 'withdrawn')
       AND NOT EXISTS (SELECT 1 FROM ${submissions} AS c
                        WHERE c.company_id = ${companyId}
-                         AND c.rejected_submission_ref = ${submissions.submissionId} AND c.status <> 'withdrawn'
+                         AND c.rejected_submission_ref = ${submissions.submissionId} AND ${counts(sql`c.status`)}
                          AND c.job_id = ${submissions.jobId})
       AND NOT (${submissions.status} = 'withdrawn' AND EXISTS (SELECT 1 FROM ${submissions} AS r
                 WHERE r.company_id = ${companyId}
                   AND r.rejected_submission_ref = ${submissions.rejectedSubmissionRef}
-                  AND r.status <> 'withdrawn' AND r.requires_ceo AND r.job_id = ${submissions.jobId})))`;
+                  AND ${counts(sql`r.status`)} AND r.requires_ceo AND r.job_id = ${submissions.jobId})))`;
     const rows = await uow.tx
       .select({
         ownId: own.submissionId,

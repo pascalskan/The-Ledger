@@ -53,3 +53,8 @@ export function planSubmissionChange(action: SubmissionAction, state: Submission
 export function assertOpenedForApproval(openedAt: Date | null, heldShiftId: string | null): void {
   if (openedAt === null && heldShiftId === null) throw new RefusedError("OPEN_REQUIRED");
 }
+
+/** Opening apart, a closed or cancelled job takes a decision only on a cost that arrived late (D-35). */
+export function assertJobTakesDecision(jobStatus: string, arrivedLate: boolean): void {
+  if ((jobStatus === "closed" || jobStatus === "cancelled") && !arrivedLate) throw new RefusedError("JOB_NOT_OPEN");
+}

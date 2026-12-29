@@ -210,9 +210,6 @@ export const timesheetSubmissions = reviewSchema.table(
       table.startedAt,
       table.submissionId,
     ),
-    index("timesheet_submissions_company_id_recorded_by_idx")
-      .on(table.companyId, table.recordedBy, table.submissionId)
-      .where(sql`recorded_by <> worker_id`),
   ],
 );
 

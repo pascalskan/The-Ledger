@@ -125,7 +125,12 @@ export type SubmissionDetail = Summary &
         readonly flags: unknown[];
         readonly rejectionReason: string | null;
         readonly corrections: readonly ItemCorrectionView[];
-        readonly chain: readonly { readonly submissionId: string; readonly status: SubmissionStatus; readonly submittedAt: Date }[];
+        readonly chain: readonly {
+          readonly submissionId: string;
+          readonly status: SubmissionStatus;
+          readonly submittedAt: Date;
+          readonly correctionCount: number;
+        }[];
         readonly chainHasHidden: boolean;
       } & Record<string, unknown>)
   );
@@ -351,6 +356,12 @@ export function createReviewReads(deps: ReviewReadDependencies) {
     const rejectionReason =
       header.status === "rejected" ? await deps.reviews.findRejectionReason(uow, header.submissionId) : null;
     const corrections = header.decidedAt === null ? [] : await deps.corrections.listOf(uow, header.submissionId);
+    // The hidden entries are not asked about.
+    const counts = await deps.corrections.countOf(
+      uow,
+      shown.filter((entry) => entry.submissionId !== header.submissionId).map((entry) => entry.submissionId),
+    );
+    const countFor = (id: string) => (id === header.submissionId ? corrections.length : (counts.get(id) ?? 0));
     const person = await personRefs(deps.users, uow, [
       ...namedIn([row!]),
       header.openedBy,
@@ -372,7 +383,12 @@ export function createReviewReads(deps: ReviewReadDependencies) {
       flags: flagsForViewer(flags, visible),
       rejectionReason,
       corrections: corrections.map((correction) => correctionView(correction, person)),
-      chain: shown.map(({ submissionId, status, submittedAt }) => ({ submissionId, status, submittedAt })),
+      chain: shown.map(({ submissionId, status, submittedAt }) => ({
+        submissionId,
+        status,
+        submittedAt,
+        correctionCount: countFor(submissionId),
+      })),
       chainHasHidden: shown.length < chain.length,
       ...parts.content.fields(person),
     };
