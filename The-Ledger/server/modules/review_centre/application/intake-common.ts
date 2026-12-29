@@ -6,7 +6,7 @@ import { assertWithinGrace, isJobLimit } from "../domain/intake";
 import { fillCarried } from "../domain/files";
 import { exceededLimits } from "../domain/limits";
 import type { NewFile } from "../domain/repositories";
-import type { Actor, ReviewDependencies } from "./context";
+import type { ReviewDependencies } from "./context";
 
 // What the intakes and corrections share (§4.5, §4.13, §4.15).
 
