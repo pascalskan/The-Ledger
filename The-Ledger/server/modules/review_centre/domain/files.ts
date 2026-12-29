@@ -1,6 +1,7 @@
 import { RefusedError } from "./errors";
 import { issueStatusAt, type IssueState } from "./issue";
 import type { NewFile, StoredFile } from "./repositories";
+import { assertJobTakes } from "./submission";
 
 // When a declared file may still arrive, and what may be stored as it (§4.13, UC4-14, UC4-15).
 
@@ -18,7 +19,7 @@ export function assertUploadOpen(owner: FileOwnerState, jobStatus: string, now: 
     owner.kind === "submission" ? owner.status !== "pending_review" : issueStatusAt(owner.issue, now) === "closed";
   if (closed) throw new RefusedError("UPLOAD_CLOSED");
   const lateCost = owner.kind === "submission" && owner.arrivedLate;
-  if ((jobStatus === "closed" || jobStatus === "cancelled") && !lateCost) throw new RefusedError("JOB_NOT_OPEN");
+  assertJobTakes(jobStatus, lateCost);
 }
 
 const LEADING: Readonly<Record<string, readonly number[]>> = {

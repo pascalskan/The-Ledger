@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { AppError } from "../../../platform";
-import { RefusedError } from "../domain/errors";
+import { InvalidValueError, RefusedError } from "../domain/errors";
 import { ApprovalRefused, checkedApplied, checkedRecords, checkedReportRecords, fromPort } from "./effects-answers";
 
 const record = (recordType: string, recordId: string = randomUUID()) => ({ recordType, recordId });
@@ -12,7 +12,8 @@ describe("what the port throws", () => {
 
   it("answers as given, and lets a business refusal and a fault of ours through", async () => {
     await expect(fromPort(async () => 7)).resolves.toBe(7);
-    for (const error of [new ApprovalRefused("LOCATION_NOT_AVAILABLE", [1]), new Error("down")]) {
+    const unavailable = new AppError("APPROVAL_UNAVAILABLE", 503, "Try again later.");
+    for (const error of [new ApprovalRefused("LOCATION_NOT_AVAILABLE", [1]), unavailable, new Error("down")]) {
       await expect(thrown(error)).rejects.toBe(error);
     }
   });
@@ -20,7 +21,8 @@ describe("what the port throws", () => {
   it("turns what would ask something of the caller into a fault that carries no message of it", async () => {
     const notFound = new AppError("NOT_FOUND", 404, "Not found: 12.50");
     const badBody = z.string().safeParse(1).error;
-    for (const error of [notFound, badBody, new RefusedError("FORBIDDEN")]) {
+    const badValue = new InvalidValueError("reason", "type", "Too long: 12.50");
+    for (const error of [notFound, badBody, badValue, new RefusedError("FORBIDDEN")]) {
       await expect(thrown(error)).rejects.toThrow(/^The approval effects port failed with \w+$/);
     }
   });
@@ -59,6 +61,9 @@ describe("what was applied", () => {
     const answer = { stockLines: [stock(1), stock(2, elsewhere)], equipmentLines: [equipment(1)] };
     expect(checkedApplied(answer, 2, 1, [{ lineNo: 1, locationId: chosen }])).toEqual(answer);
     expect(() => checkedApplied(answer, 2, 1, [{ lineNo: 2, locationId: chosen }])).toThrow("the chosen location");
+    // An id is the same id in either case.
+    const shouted = { ...answer, stockLines: [stock(1, chosen.toUpperCase() as typeof chosen), stock(2, elsewhere)] };
+    expect(checkedApplied(shouted, 2, 1, [{ lineNo: 1, locationId: chosen }])).toEqual(shouted);
     for (const lines of [[stock(1)], [stock(1), stock(1)], [stock(1), stock(3)]]) {
       expect(() => checkedApplied({ ...answer, stockLines: lines }, 2, 1, [])).toThrow("each line once");
     }

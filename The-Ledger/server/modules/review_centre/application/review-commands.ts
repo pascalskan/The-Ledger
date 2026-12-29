@@ -3,7 +3,7 @@ import { assertApproverAuthority, isOnlyCeoException } from "../domain/approval-
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "../domain/catalogue";
 import type { SubmissionType } from "../domain/codes";
 import { RejectionReason } from "../domain/reason";
-import { assertJobTakesDecision } from "../domain/submission";
+import { assertJobTakes } from "../domain/submission";
 import { command, MANAGERS, type ReviewDependencies } from "./context";
 import { reviewerOf, type ReviewActor } from "./review-context";
 import type { ReviewReads, SubmissionDetail } from "./review-reads";
@@ -50,7 +50,7 @@ export function createReviewCommands(deps: ReviewCommandDependencies) {
         const { header, jobStatus } = await lockSubmission(deps, uow, submissionId);
         const row = await ruledRow(deps, uow, actor, type, header);
         if (assertApproverAuthority("reject", actor, row) === "already") return answer(uow, actor, submissionId);
-        assertJobTakesDecision(jobStatus, header.arrivedLate);
+        assertJobTakes(jobStatus, header.arrivedLate);
         const onlyCeo = isOnlyCeoException(actor, row);
         await deps.reviews.markRejected(uow, submissionId, actor.userId, reason);
         const source = sourceOf(header);

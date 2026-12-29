@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SubmissionStatus } from "./domain/codes";
 import { RefusedError } from "./domain/errors";
 import {
-  assertJobTakesDecision,
+  assertJobTakes,
   assertOpenedForApproval,
   planSubmissionChange,
   type SubmissionAction,
@@ -59,9 +59,9 @@ describe("approving needs an open first", () => {
 describe("a finished job", () => {
   it("takes a decision only on a cost that arrived late", () => {
     for (const status of ["closed", "cancelled"]) {
-      expect(() => assertJobTakesDecision(status, false)).toThrowError("JOB_NOT_OPEN");
-      expect(() => assertJobTakesDecision(status, true)).not.toThrow();
+      expect(() => assertJobTakes(status, false)).toThrowError("JOB_NOT_OPEN");
+      expect(() => assertJobTakes(status, true)).not.toThrow();
     }
-    expect(() => assertJobTakesDecision("active", false)).not.toThrow();
+    expect(() => assertJobTakes("active", false)).not.toThrow();
   });
 });
