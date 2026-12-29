@@ -52,7 +52,7 @@ export async function submitExpense(
     const firstTime = workOf === null && previous?.jobId !== jobId;
     // The chain's entries are listed oldest first, so the first is its root.
     const chainBegan =
-      previous === null ? undefined : async () => (await deps.reviews.listChain(uow, ref!))[0]!.submittedAt;
+      firstTime && previous !== null ? (await deps.reviews.listChain(uow, ref!))[0]!.submittedAt : null;
     const { now, removedAt } = await admitted(deps, uow, jobId, author, firstTime, chainBegan);
     // A re-entry's row is judged before the job's state (§4.16), a correction's after it.
     const entered = workOf === null ? null : await enterable(deps, uow, ref!);

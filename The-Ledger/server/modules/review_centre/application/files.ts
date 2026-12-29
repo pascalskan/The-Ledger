@@ -69,10 +69,8 @@ async function authorMayRead(deps: FileDependencies, uow: UnitOfWork, actorId: s
  * leaver's, and a manager's access ends with the job.
  */
 async function senderMayRead(deps: FileDependencies, uow: UnitOfWork, actor: Actor, found: OwnedFile) {
-  const { submissionId } = found.file;
-  if (submissionId === null) return true;
-  const row = await deps.reviews.findHeader(uow, submissionId);
-  return row!.workOf === null || (await mayReenter(deps, uow, actor, [row!.jobId]));
+  if (found.owner.kind !== "submission" || !found.owner.workOf) return true;
+  return mayReenter(deps, uow, actor, [found.jobId]);
 }
 
 async function assertOpen(deps: FileDependencies, uow: UnitOfWork, found: OwnedFile, status: string | null) {

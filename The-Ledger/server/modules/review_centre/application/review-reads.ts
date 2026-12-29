@@ -356,13 +356,10 @@ export function createReviewReads(deps: ReviewReadDependencies) {
     const rejectionReason =
       header.status === "rejected" ? await deps.reviews.findRejectionReason(uow, header.submissionId) : null;
     const corrections = header.decidedAt === null ? [] : await deps.corrections.listOf(uow, header.submissionId);
-    // Only a decided entry has any, and the hidden ones are not asked about.
+    // The hidden entries are not asked about.
     const counts = await deps.corrections.countOf(
       uow,
-      shown
-        .filter((entry) => entry.submissionId !== header.submissionId)
-        .filter((entry) => entry.status === "approved" || entry.status === "rejected")
-        .map((entry) => entry.submissionId),
+      shown.filter((entry) => entry.submissionId !== header.submissionId).map((entry) => entry.submissionId),
     );
     const countFor = (id: string) => (id === header.submissionId ? corrections.length : (counts.get(id) ?? 0));
     const person = await personRefs(deps.users, uow, [

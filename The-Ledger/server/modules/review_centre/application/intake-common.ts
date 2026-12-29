@@ -30,16 +30,12 @@ export async function admitted(
   jobId: string,
   authorId: string,
   firstTime = true,
-  /** For a cost moved here: when its chain began. Read only once the period is over. */
-  chainBegan?: () => Promise<Date>,
+  /** For a cost that moves to this job: when its chain began, which is what the period judges (D-34). */
+  chainBegan: Date | null = null,
 ): Promise<{ readonly now: Date; readonly removedAt: Date | null }> {
   const removal = await deps.jobs.getLastRemoval(uow, jobId, authorId);
   const now = await deps.intake.now(uow);
-  if (firstTime) {
-    const over = removal !== null && now.getTime() > removal.itemsUntil.getTime();
-    // A chain that began in time is judged by when it began (D-34).
-    assertWithinGrace(removal, over && chainBegan !== undefined ? await chainBegan() : now);
-  }
+  if (firstTime) assertWithinGrace(removal, chainBegan ?? now);
   return { now, removedAt: removal?.removedAt ?? null };
 }
 

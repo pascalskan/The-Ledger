@@ -22,8 +22,8 @@ export const uploadRepository: UploadRepository<UnitOfWork> = {
     const { submission, issue } = row;
     // A file has exactly one of the two (`files_owner_check`).
     if (submission !== null) {
-      const { submitterId, jobId, status, arrivedLate } = submission;
-      return { file, ownerId: submitterId, jobId, owner: { kind: "submission", status, arrivedLate } };
+      const { submitterId, jobId, status, arrivedLate, workOf } = submission;
+      return { file, ownerId: submitterId, jobId, owner: { kind: "submission", status, arrivedLate, workOf } };
     }
     const { reportedBy, jobId, status } = issue!;
     const state = { ...issue!, status: status as IssueStatus };

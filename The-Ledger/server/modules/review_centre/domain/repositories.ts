@@ -466,7 +466,10 @@ export interface OwnedFile {
   /** The submitter of its submission, or the reporter of its problem. */
   readonly ownerId: string;
   readonly jobId: string;
-  readonly owner: FileOwnerState;
+  /** Of a submission, also whose work it is where its sender entered another's (§4.16). */
+  readonly owner:
+    | Extract<FileOwnerState, { readonly kind: "issue" }>
+    | (Extract<FileOwnerState, { readonly kind: "submission" }> & { readonly workOf: string | null });
 }
 
 export interface UploadRepository<Unit> {

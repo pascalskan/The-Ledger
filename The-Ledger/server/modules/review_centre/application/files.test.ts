@@ -50,8 +50,6 @@ function world(options: { reads?: OwnedFile[]; copies?: boolean; head?: number[]
       lockJobForSubmission: async () => "active",
     },
     issues: { readClock: async () => new Date() },
-    // An ordinary submission: its sender's to read.
-    reviews: { findHeader: async () => ({ workOf: null }) },
     uploads: {
       findFile: async () => (reads.length > 1 ? reads.shift()! : reads[0]!),
       lockFile: async () => void done.push("lock"),
