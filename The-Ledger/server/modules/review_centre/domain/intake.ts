@@ -14,15 +14,18 @@ import type {
 
 export type IntakeKind = "report" | "expense" | "issue";
 
-/**
- * The job-state table of §4.5 for a new item. Answers whether it is a late cost: only an expense is
- * taken on a finished job (D-35).
- */
+const isFinished = (status: string): boolean => status === "closed" || status === "cancelled";
+
+/** The job-state table of §4.5 for a new item: only an expense is taken on a finished job (D-35). */
+export function takesNew(kind: IntakeKind, status: string): boolean {
+  return status !== "draft" && (kind === "expense" || !isFinished(status));
+}
+
+/** The same table as a refusal. Answers whether the item is a late cost. */
 export function intakeJobState(kind: IntakeKind, status: string): boolean {
   if (status === "draft") throw new RefusedError("JOB_NOT_ACTIVE");
-  if (status !== "closed" && status !== "cancelled") return false;
-  if (kind !== "expense") throw new RefusedError("JOB_NOT_OPEN");
-  return true;
+  if (!takesNew(kind, status)) throw new RefusedError("JOB_NOT_OPEN");
+  return isFinished(status);
 }
 
 /**

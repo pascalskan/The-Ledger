@@ -37,7 +37,7 @@ export async function submitIssue(
       return stored(false);
     }
 
-    const { removedAt } = await admitted(deps, uow, jobId, actor);
+    const { removedAt } = await admitted(deps, uow, jobId, actor.userId);
     intakeJobState("issue", status);
     // A problem corrects nothing, so it has no row to carry a file from.
     if (input.files.some((file) => file.copiedFromFileId !== null)) throw new RefusedError("NOT_FOUND");

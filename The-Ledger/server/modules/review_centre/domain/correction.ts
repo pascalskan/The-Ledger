@@ -1,5 +1,6 @@
 import type { SubmissionStatus, SubmissionType } from "./codes";
 import { InvalidValueError, RefusedError } from "./errors";
+import { takesNew } from "./intake";
 
 // The rules of a correction (§4.5) that need no store.
 
@@ -45,6 +46,8 @@ export function lineageOf(newestFirst: readonly ShiftSubmission[]): Lineage {
 }
 
 export interface CorrectionFacts {
+  /** The viewer is the row's author: a manager who entered it again corrects nothing of it. */
+  readonly ownWork: boolean;
   readonly jobStatus: string;
   /** Null for a cost, which has no shift. */
   readonly lineage: Lineage | null;
@@ -59,10 +62,11 @@ export interface CorrectionFacts {
  */
 export function canCorrect(
   row: { readonly submissionId: string; readonly type: SubmissionType; readonly status: SubmissionStatus },
-  { jobStatus, lineage, corrected }: CorrectionFacts,
+  { ownWork, jobStatus, lineage, corrected }: CorrectionFacts,
 ): boolean {
+  if (!ownWork) return false;
   if (row.type === "expense") return row.status === "rejected" && !corrected;
-  if (jobStatus === "draft" || jobStatus === "closed" || jobStatus === "cancelled") return false;
+  if (!takesNew("report", jobStatus)) return false;
   if (lineage === null || lineage.live) return false;
   return row.submissionId === (lineage.latestRejected ?? lineage.latest?.submissionId);
 }

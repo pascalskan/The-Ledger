@@ -2,10 +2,12 @@ import type { ExecutionContext, UnitOfWork } from "../../../platform";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "../domain/catalogue";
 import { RefusedError } from "../domain/errors";
 import { assertDateIncurred, expenseFingerprint, intakeJobState } from "../domain/intake";
+import { authorOf } from "../domain/re-entry";
 import { requiresCeo } from "../domain/requires-ceo";
 import type { NewExpense, StoredHeader, SubmissionHeader } from "../domain/repositories";
 import { actorWith, ANYONE, command, type Actor, type ReviewDependencies } from "./context";
 import { appendResubmitted } from "./correction-entries";
+import { assertMayBeEntered, mayReenter } from "./re-entry";
 import { carriedFiles, admitted, keyReused, overLimit, type IntakeResult } from "./intake-common";
 import { parseExpense } from "./intake-inputs";
 import { readMySubmission, type MySubmissionView } from "./my-items";
@@ -25,11 +27,16 @@ export async function submitExpense(
   return command(deps, context, ANYONE, async (uow): Promise<IntakeResult<MySubmissionView>> => {
     // Read without a lock: it names the other job to lock, and whose a row is never changes.
     const ref = input.rejectedSubmissionRef;
-    const previous = ref === null ? null : await ownCost(deps, uow, actor, ref);
+    const previous = ref === null ? null : await referencedCost(deps, uow, actor, ref);
+    // Another's work entered again by a manager (§4.16).
+    const workOf = previous === null || authorOf(previous) === actor.userId ? null : authorOf(previous);
+    const author = workOf ?? actor.userId;
     const status = await lockJobs(deps, uow, jobId, previous?.jobId ?? jobId);
-    if (status === null || !(await deps.jobs.wasEverAssigned(uow, jobId, actor.userId))) {
+    if (status === null) throw new RefusedError("NOT_FOUND");
+    if (workOf !== null && !(await mayReenter(deps, uow, actor, [previous!.jobId, jobId]))) {
       throw new RefusedError("NOT_FOUND");
     }
+    if (!(await deps.jobs.wasEverAssigned(uow, jobId, author))) throw new RefusedError("NOT_FOUND");
     const stored = async (created: boolean): Promise<IntakeResult<MySubmissionView>> => ({
       kind: "stored",
       created,
@@ -41,18 +48,21 @@ export async function submitExpense(
       return stored(false);
     }
 
-    // A correction that stays on its job is not first-time, so the grace period does not hold it.
-    const { now, removedAt } = await admitted(deps, uow, jobId, actor, previous?.jobId !== jobId);
+    // Neither a correction that stays on its job nor a re-entry is first-time: no grace period.
+    const firstTime = workOf === null && previous?.jobId !== jobId;
+    const { now, removedAt } = await admitted(deps, uow, jobId, author, firstTime);
+    // A re-entry's row is judged before the job's state (§4.16), a correction's after it.
+    const entered = workOf === null ? null : await enterable(deps, uow, ref!);
     const arrivedLate = intakeJobState("expense", status);
-    const corrected = ref === null ? null : await correctable(deps, uow, previous, ref);
+    const corrected = entered ?? (ref === null ? null : await correctable(deps, uow, previous, ref));
     if (input.sourceIssueId !== null) {
       const issue = await deps.issues.findIssue(uow, input.sourceIssueId);
-      if (issue === null || issue.jobId !== jobId || issue.reportedBy !== actor.userId) {
+      if (issue === null || issue.jobId !== jobId || issue.reportedBy !== author) {
         throw new RefusedError("ISSUE_NOT_FOUND");
       }
     }
     assertDateIncurred(input.dateIncurred, now);
-    const files = await carriedFiles(deps, uow, ref, input.files);
+    const files = await carriedFiles(deps, uow, actor.userId, ref, input.files);
     const details = await overLimit(deps, uow, actor.userId, jobId, files);
     if (details !== null) return { kind: "limited", details };
 
@@ -71,7 +81,7 @@ export async function submitExpense(
       offlineQueued: input.offlineQueued,
       deviceId: input.deviceId,
       arrivedLate,
-      workOf: null,
+      workOf,
       amount: input.amount.amount,
       currency: input.amount.currency,
       category: input.category,
@@ -98,16 +108,27 @@ export async function submitExpense(
   });
 }
 
-/** The rejected or other row the reference names, if it is a cost whose work is the actor's. */
-async function ownCost(
+/**
+ * The cost the reference names: one whose work is the actor's, or another's that they may be
+ * entering again, a CEO any and a PM one of a job they manage. Any other answers as an unknown one,
+ * so that the answers tell nothing of it.
+ */
+async function referencedCost(
   deps: ReviewDependencies,
   uow: UnitOfWork,
   actor: Actor,
   ref: string,
 ): Promise<SubmissionHeader | null> {
   const header = await deps.reviews.findHeader(uow, ref);
-  const own = header?.type === "expense" && (header.workOf ?? header.submitterId) === actor.userId;
-  return own ? header : null;
+  if (header?.type !== "expense") return null;
+  return authorOf(header) === actor.userId || (await mayReenter(deps, uow, actor, [header.jobId])) ? header : null;
+}
+
+/** The row being entered again, under its lock, with §4.16's checks of it. */
+async function enterable(deps: ReviewDependencies, uow: UnitOfWork, ref: string): Promise<SubmissionHeader> {
+  const header = (await deps.reviews.lockHeader(uow, ref))!;
+  await assertMayBeEntered(deps, uow, header);
+  return header;
 }
 
 /** The job of the new row and of the one it corrects, locked in id order (§4.12). The new one's status. */
@@ -180,7 +201,12 @@ async function record(
   } else {
     const moved: Record<string, string> =
       previousJobId === null || previousJobId === e.jobId ? {} : { previousJobId };
-    await appendResubmitted(uow, { ...source, sourceObjectType: "Expense" }, "expense", ref, { ...submitted, ...moved });
+    const entry: Record<string, string> = e.workOf === null ? {} : { workOf: e.workOf };
+    await appendResubmitted(uow, { ...source, sourceObjectType: "Expense" }, "expense", ref, {
+      ...submitted,
+      ...moved,
+      ...entry,
+    });
   }
   await uow.audit.append({
     ...source,

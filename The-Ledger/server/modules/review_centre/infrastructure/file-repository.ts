@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { UnitOfWork } from "../../../platform";
 import type { FilePurpose, FileRepository, NewFile, StoredFile } from "../domain/repositories";
-import { files } from "./schema";
+import { files, submissions } from "./schema";
 
 /**
  * Declares the files of a new submission or issue, one of the two ids being null. False when one of
@@ -51,4 +51,23 @@ export const fileRepository: FileRepository<UnitOfWork> = {
   listForIssue: (uow, issueId) => listFilesWhere(uow, eq(files.issueId, issueId)),
   listForIssues: async (uow, issueIds) =>
     issueIds.length === 0 ? [] : listFilesWhere(uow, inArray(files.issueId, [...issueIds])),
+  async fromSender(uow, fileIds, senderId) {
+    if (fileIds.length === 0) return new Set();
+    const { companyId } = uow.context;
+    const result = await uow.tx.execute(
+      sql`WITH RECURSIVE chain AS (
+            SELECT file_id AS leaf, copied_from_file_id AS source, submission_id
+              FROM ${files}
+             WHERE company_id = ${companyId} AND file_id = ANY(${sql.param([...fileIds])}::uuid[])
+            UNION ALL
+            SELECT c.leaf, f.copied_from_file_id, f.submission_id
+              FROM chain AS c JOIN ${files} AS f ON f.company_id = ${companyId} AND f.file_id = c.source
+          )
+          SELECT c.leaf AS "fileId"
+            FROM chain AS c
+            JOIN ${submissions} AS s ON s.company_id = ${companyId} AND s.submission_id = c.submission_id
+           WHERE c.source IS NULL AND s.submitter_id = ${senderId}`,
+    );
+    return new Set((result.rows as unknown as { fileId: string }[]).map((row) => row.fileId));
+  },
 };

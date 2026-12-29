@@ -354,9 +354,9 @@ const price = async (id: string) =>
 
 /** A report with one stock line and one equipment line, on the shift of a timesheet. */
 async function report(w: World) {
-  await hours(w, 6);
-  const [shift] = await owner<{ shift_id: string }>("SELECT shift_id FROM review.submissions WHERE company_id = $1", [
-    w.companyId,
+  const sheet = await hours(w, 6);
+  const [shift] = await owner<{ shift_id: string }>("SELECT shift_id FROM review.submissions WHERE submission_id = $1", [
+    sheet,
   ]);
   const id = randomUUID();
   await pools.owner.inTransaction(async (client) => {
