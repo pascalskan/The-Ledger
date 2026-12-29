@@ -94,7 +94,7 @@ export interface OverlapRecord {
   /** Null for an open shift. */
   readonly endedAt: Date | null;
   readonly recordedBy: UserId;
-  readonly status: ShiftStatus | "held";
+  readonly status: ShiftStatus | "held" | "declined";
 }
 
 /** What a record command reads of its job, which the job rules of §4.3 would hide from a worker. */

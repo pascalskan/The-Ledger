@@ -53,7 +53,7 @@ const header = (row: Row): SubmissionHeader => ({
   status: row.status as SubmissionStatus,
 });
 
-function jobsCondition({ jobs }: SubmissionPage): SQL | undefined {
+export function jobsCondition({ jobs }: Pick<SubmissionPage, "jobs">): SQL | undefined {
   if (jobs.kind === "company") return undefined;
   return or(
     inArray(submissions.jobId, [...jobs.all]),
@@ -134,6 +134,15 @@ export const reviewRepository: ReviewRepository<UnitOfWork> = {
       )
       .orderBy(order(submissions.submittedAt), order(submissions.submissionId))
       .limit(page.limit);
+    return rows.map(header);
+  },
+
+  async listHeaders(uow, submissionIds) {
+    if (submissionIds.length === 0) return [];
+    const rows = await selectHeaders(uow)
+      // One array parameter, whatever the number of ids.
+      .where(and(ofCompany(uow), sql`${submissions.submissionId} = ANY(${sql.param([...submissionIds])}::uuid[])`))
+      .orderBy(asc(submissions.submittedAt), asc(submissions.submissionId));
     return rows.map(header);
   },
 

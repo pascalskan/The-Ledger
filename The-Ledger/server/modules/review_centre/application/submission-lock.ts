@@ -3,6 +3,7 @@ import type { SubmissionToDecide } from "../domain/approval-policy";
 import type { SubmissionType } from "../domain/codes";
 import { RefusedError } from "../domain/errors";
 import type { SubmissionHeader } from "../domain/repositories";
+import { authorOf } from "../domain/re-entry";
 import type { ReviewDependencies } from "./context";
 import { rowsToDecide, type ReviewActor } from "./review-context";
 import type { ReviewReads } from "./review-reads";
@@ -24,7 +25,7 @@ export async function lockSubmission(
   if (found === null) throw new RefusedError("NOT_FOUND");
   const jobStatus = await deps.jobs.lockJobForSubmission(uow, found.jobId);
   if (workerTime && found.type === "timesheet") {
-    await deps.workerTime.lockWorkerTime(uow, found.workOf ?? found.submitterId);
+    await deps.workerTime.lockWorkerTime(uow, authorOf(found));
   }
   const header = await deps.reviews.lockHeader(uow, submissionId);
   if (header === null || jobStatus === null) throw new RefusedError("NOT_FOUND");

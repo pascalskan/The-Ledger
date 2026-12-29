@@ -6,6 +6,7 @@ import type { SubmissionStatus, SubmissionType } from "../domain/codes";
 import { RefusedError } from "../domain/errors";
 import type {
   ChainEntry,
+  ItemCorrectionRepository,
   ListedJobs,
   PricingRepository,
   StoredFile,
@@ -13,10 +14,12 @@ import type {
 } from "../domain/repositories";
 import { flagsForViewer } from "../domain/review-flags";
 import type { ReviewDependencies } from "./context";
+import { correctionView, type ItemCorrectionView } from "./item-correction";
 import { listAccountNotices } from "./limit-notices";
+import { canReenterNow } from "./re-entry";
 import { personRefs, type PersonRef } from "./people";
 import { rowsToDecide, reviewerOf, type ManagedHeader, type ReviewActor } from "./review-context";
-import { flagsAndToken, gatherExpense, gatherReport, gatherTimesheet, jobsOf } from "./submission-facts";
+import { flagsAndToken, gatherExpense, gatherReport, gatherTimesheet, jobsOf, managedAmong } from "./submission-facts";
 
 // What a CEO or a PM reads of submissions (§5.5, §6.3): one unit, no lock, no write. The price of a
 // timesheet is read here and only for a viewer who may see it (§4.4).
@@ -30,6 +33,7 @@ export { SUBMISSION_FLAGS, SUBMISSION_STATUSES, SUBMISSION_TYPES, type Submissio
 export interface ReviewReadDependencies extends ReviewDependencies {
   readonly pricing: Pick<PricingRepository<UnitOfWork>, "findPrice">;
   readonly storage: Pick<FileStorage, "signDownload">;
+  readonly corrections: Pick<ItemCorrectionRepository<UnitOfWork>, "listOf" | "countOf">;
   /** Whether the approval port is provided. */
   readonly approvalAvailable: boolean;
 }
@@ -52,6 +56,7 @@ interface Listed {
   readonly header: SubmissionHeader;
   readonly job: JobRef;
   readonly canDecide: boolean;
+  readonly correctionCount: number;
 }
 
 /** What every answer about a submission starts with (§6.3). */
@@ -119,7 +124,7 @@ export type SubmissionDetail = Summary &
         readonly offlineQueued: boolean;
         readonly flags: unknown[];
         readonly rejectionReason: string | null;
-        readonly corrections: readonly never[];
+        readonly corrections: readonly ItemCorrectionView[];
         readonly chain: readonly { readonly submissionId: string; readonly status: SubmissionStatus; readonly submittedAt: Date }[];
         readonly chainHasHidden: boolean;
       } & Record<string, unknown>)
@@ -148,9 +153,7 @@ export function createReviewReads(deps: ReviewReadDependencies) {
     const running = await deps.jobs.listManagedJobIds(uow, actor.userId, OPEN_JOBS);
     const known = new Set(running);
     const late = (await deps.reviews.listLateJobIds(uow)).filter((id) => !known.has(id));
-    const lateOnly = [...(await jobsOf(deps.jobs, uow, late)).values()]
-      .filter((job) => job.assignedPmId === actor.userId)
-      .map((job) => job.jobId);
+    const lateOnly = await managedAmong(deps.jobs, uow, actor.userId, late);
     return { kind: "jobs", all: running, lateOnly };
   }
 
@@ -169,10 +172,14 @@ export function createReviewReads(deps: ReviewReadDependencies) {
       managerId: jobs.get(header.jobId)!.assignedPmId,
     }));
     const rows = await rowsToDecide(deps.users, uow, actor, managed);
+    // Only a decided item has any.
+    const decided = headers.filter((header) => header.decidedAt !== null).map((header) => header.submissionId);
+    const counts = await deps.corrections.countOf(uow, decided);
     return managed.map(({ header }, i) => ({
       header,
       job: { jobId: header.jobId, title: jobs.get(header.jobId)!.title },
       canDecide: canDecide(actor, rows[i]!),
+      correctionCount: counts.get(header.submissionId) ?? 0,
     }));
   }
 
@@ -295,8 +302,7 @@ export function createReviewReads(deps: ReviewReadDependencies) {
       ...entryOf(row, person),
       decidedAt: header.decidedAt,
       decidedBy: header.decidedBy === null ? null : person(header.decidedBy),
-      // Corrections on top are not built, so there is none.
-      correctionCount: 0,
+      correctionCount: row.correctionCount,
     };
   };
 
@@ -344,21 +350,28 @@ export function createReviewReads(deps: ReviewReadDependencies) {
     const shown = chain.filter((entry) => visible(entry.jobId));
     const rejectionReason =
       header.status === "rejected" ? await deps.reviews.findRejectionReason(uow, header.submissionId) : null;
-    const person = await personRefs(deps.users, uow, [...namedIn([row!]), header.openedBy, ...parts.content.people]);
+    const corrections = header.decidedAt === null ? [] : await deps.corrections.listOf(uow, header.submissionId);
+    const person = await personRefs(deps.users, uow, [
+      ...namedIn([row!]),
+      header.openedBy,
+      ...parts.content.people,
+      ...corrections.map((correction) => correction.correctedBy),
+    ]);
     return {
       ...summaryOf(row!, person),
+      // As many as are listed below: a second read could find one more.
+      correctionCount: corrections.length,
       openRequired: false,
       canDecide: row!.canDecide,
       canApprove: row!.canDecide && deps.approvalAvailable,
-      // Entering a departed worker's rejected item again is not built.
-      canReenter: false,
+      canReenter: await canReenterNow(deps, uow, actor, header),
       reviewToken: token,
       openedBy: header.openedBy === null ? null : person(header.openedBy),
       capturedAt: header.capturedAt,
       offlineQueued: header.offlineQueued,
       flags: flagsForViewer(flags, visible),
       rejectionReason,
-      corrections: [],
+      corrections: corrections.map((correction) => correctionView(correction, person)),
       chain: shown.map(({ submissionId, status, submittedAt }) => ({ submissionId, status, submittedAt })),
       chainHasHidden: shown.length < chain.length,
       ...parts.content.fields(person),
@@ -381,8 +394,7 @@ export function createReviewReads(deps: ReviewReadDependencies) {
   async function limitNotices(uow: UnitOfWork, actor: ReviewActor): Promise<LimitNoticeView[]> {
     const notices = await listAccountNotices(deps.warnings, uow, async (jobIds) => {
       if (actor.role === "ceo") return null;
-      const named = [...(await jobsOf(deps.jobs, uow, jobIds)).values()];
-      return new Set(named.filter((job) => job.assignedPmId === actor.userId).map((job) => job.jobId));
+      return new Set(await managedAmong(deps.jobs, uow, actor.userId, jobIds));
     });
     const jobs = await jobsOf(
       deps.jobs,
@@ -404,19 +416,32 @@ export function createReviewReads(deps: ReviewReadDependencies) {
     }));
   }
 
+  /** The queue's rows with their headers, for the queue and for the advice on it (§5.5). */
+  async function queuePage(uow: UnitOfWork, actor: ReviewActor, filters: ListFilters) {
+    const rows = await list(uow, actor, await pendingJobs(uow, actor), ["pending_review"], "oldest", filters);
+    const items = await placed<QueueItem>(uow, rows, (row, person) => ({
+      ...entryOf(row, person),
+      canDecide: row.canDecide,
+    }));
+    return items.map((item, i) => ({ ...item, header: rows[i]!.header }));
+  }
+
   return Object.freeze({
     detailOf,
     inScope,
+    pendingJobs,
+    queuePage,
+
+    /** The rows given as the lists show them, in the caller's unit: closing answers with these (§6.3). */
+    async summariesOf(uow: UnitOfWork, actor: ReviewActor, headers: readonly SubmissionHeader[]): Promise<Summary[]> {
+      return (await placed<Summary>(uow, await listed(uow, actor, headers), summaryOf)).map((row) => row.item);
+    },
 
     /** Q4-01: pending submissions, oldest first. One row more than asked for says there is a next page. */
     queue(context: ExecutionContext, filters: ListFilters) {
       const actor = reviewerOf(context);
       return deps.run(context, async (uow) => {
-        const rows = await list(uow, actor, await pendingJobs(uow, actor), ["pending_review"], "oldest", filters);
-        const items = await placed<QueueItem>(uow, rows, (row, person) => ({
-          ...entryOf(row, person),
-          canDecide: row.canDecide,
-        }));
+        const items = (await queuePage(uow, actor, filters)).map(({ key, item }) => ({ key, item }));
         return {
           items,
           approvalAvailable: deps.approvalAvailable,

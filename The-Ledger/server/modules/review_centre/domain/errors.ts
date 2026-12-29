@@ -15,6 +15,7 @@ export type InvalidValueRule =
 export type FieldName =
   | "amount"
   | "category"
+  | "changes"
   | "currency"
   | "dateIncurred"
   | "description"

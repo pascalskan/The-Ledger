@@ -28,23 +28,58 @@ const facts = {
   endsAfterCompletion: timesheetSubmissions.endsAfterCompletion,
 };
 
-const theTimesheet = (uow: UnitOfWork, submissionId: string) =>
-  and(
-    eq(timesheetSubmissions.companyId, uow.context.companyId),
-    eq(timesheetSubmissions.submissionId, submissionId),
-  );
+async function findTimesheets(uow: UnitOfWork, ids: readonly string[]): Promise<Map<string, TimesheetFacts>> {
+  if (ids.length === 0) return new Map();
+  const rows = await uow.tx
+    .select(facts)
+    .from(timesheetSubmissions)
+    .where(
+      and(
+        eq(timesheetSubmissions.companyId, uow.context.companyId),
+        inArray(timesheetSubmissions.submissionId, [...ids]),
+      ),
+    );
+  return new Map(rows.map((row) => [row.submissionId, row]));
+}
 
-async function findTimesheet(uow: UnitOfWork, submissionId: string): Promise<TimesheetFacts | null> {
-  const [row] = await uow.tx.select(facts).from(timesheetSubmissions).where(theTimesheet(uow, submissionId));
-  return row ?? null;
+/** Rows by the key each names, which is left out of the row. The order is the statement's. */
+function byKey<Row extends Record<Key, string>, Key extends keyof Row & string>(rows: readonly Row[], key: Key) {
+  const grouped = new Map<string, Omit<Row, Key>[]>();
+  for (const row of rows) {
+    const { [key]: of, ...rest } = row;
+    const list = grouped.get(of) ?? [];
+    list.push(rest);
+    grouped.set(of, list);
+  }
+  return grouped;
 }
 
 export const reviewFactsRepository: ReviewFactsRepository<UnitOfWork> = {
-  findTimesheet,
+  findTimesheets,
 
-  async findFirstHours(uow, shiftId) {
-    const [row] = await uow.tx
+  async findTimesheet(uow, submissionId) {
+    return (await findTimesheets(uow, [submissionId])).get(submissionId) ?? null;
+  },
+
+  async listTimesheetsOfJob(uow, jobId) {
+    return uow.tx
       .select({
+        submissionId: submissions.submissionId,
+        submitterId: submissions.submitterId,
+        workOf: submissions.workOf,
+        heldShiftId: timesheetSubmissions.heldShiftId,
+      })
+      .from(submissions)
+      .innerJoin(timesheetSubmissions, headerOfFacts)
+      .where(and(eq(submissions.companyId, uow.context.companyId), eq(submissions.jobId, jobId)))
+      .orderBy(asc(submissions.submittedAt), asc(submissions.submissionId));
+  },
+
+  async findFirstHours(uow, shiftIds) {
+    if (shiftIds.length === 0) return new Map();
+    const rows = await uow.tx
+      .selectDistinctOn([submissions.shiftId], {
+        shiftId: submissions.shiftId,
         submissionId: timesheetSubmissions.submissionId,
         workedSeconds: timesheetSubmissions.workedSeconds,
         breakMinutes: timesheetSubmissions.breakMinutes,
@@ -54,70 +89,84 @@ export const reviewFactsRepository: ReviewFactsRepository<UnitOfWork> = {
       .where(
         and(
           eq(submissions.companyId, uow.context.companyId),
-          eq(submissions.shiftId, shiftId),
+          inArray(submissions.shiftId, [...shiftIds]),
           eq(submissions.submissionType, "timesheet"),
         ),
       )
-      .orderBy(asc(submissions.submittedAt), asc(submissions.submissionId))
-      .limit(1);
-    return row ?? null;
+      .orderBy(submissions.shiftId, asc(submissions.submittedAt), asc(submissions.submissionId));
+    return new Map(rows.map(({ shiftId, ...row }) => [shiftId!, row]));
   },
 
-  async listIntersecting(uow, submissionId) {
+  async listIntersecting(uow, submissionIds) {
+    if (submissionIds.length === 0) return new Map();
     const { companyId } = uow.context;
-    const [own] = await uow.tx
-      .select({
-        shiftId: submissions.shiftId,
-        workerId: timesheetSubmissions.workerId,
-        startedAt: timesheetSubmissions.startedAt,
-        endedAt: timesheetSubmissions.endedAt,
-      })
-      .from(submissions)
-      .innerJoin(timesheetSubmissions, headerOfFacts)
-      .where(and(eq(submissions.companyId, companyId), eq(submissions.submissionId, submissionId)));
-    if (own === undefined || own.shiftId === null) return [];
-
-    // The shifts with any timesheet in the time, then the latest of each, then whether that one is.
+    // The shifts with any timesheet in the time of each row asked for, then the latest of each, then
+    // whether that one is: one statement for however many rows.
+    const own = alias(submissions, "own");
+    const ownHours = alias(timesheetSubmissions, "own_hours");
     const header = alias(submissions, "h");
     const hours = alias(timesheetSubmissions, "t");
     const near = uow.tx
-      .select({ shiftId: header.shiftId })
-      .from(hours)
+      .selectDistinct({
+        ownId: sql<string>`${ownHours.submissionId}`.as("own_id"),
+        ownStartedAt: sql<Date>`${ownHours.startedAt}`.as("own_started_at"),
+        ownEndedAt: sql<Date>`${ownHours.endedAt}`.as("own_ended_at"),
+        shiftId: sql<string>`${header.shiftId}`.as("near_shift_id"),
+      })
+      .from(ownHours)
+      .innerJoin(own, and(eq(own.companyId, ownHours.companyId), eq(own.submissionId, ownHours.submissionId)))
+      .innerJoin(
+        hours,
+        and(
+          eq(hours.companyId, ownHours.companyId),
+          eq(hours.workerId, ownHours.workerId),
+          intersects(hours.startedAt, hours.endedAt, ownHours.startedAt, ownHours.endedAt),
+        ),
+      )
       .innerJoin(header, and(eq(header.companyId, hours.companyId), eq(header.submissionId, hours.submissionId)))
       .where(
         and(
-          eq(hours.companyId, companyId),
-          eq(hours.workerId, own.workerId),
-          intersects(hours.startedAt, hours.endedAt, own.startedAt, own.endedAt),
+          eq(ownHours.companyId, companyId),
+          inArray(ownHours.submissionId, [...submissionIds]),
           ne(header.shiftId, own.shiftId),
         ),
-      );
+      )
+      .as("near");
     const latest = await uow.tx
-      .selectDistinctOn([submissions.shiftId], {
+      .selectDistinctOn([near.ownId, submissions.shiftId], {
+        ownId: near.ownId,
         submissionId: submissions.submissionId,
         jobId: submissions.jobId,
         status: submissions.status,
         startedAt: timesheetSubmissions.startedAt,
         endedAt: timesheetSubmissions.endedAt,
-        intersects: intersects(timesheetSubmissions.startedAt, timesheetSubmissions.endedAt, own.startedAt, own.endedAt),
+        intersects: intersects(
+          timesheetSubmissions.startedAt,
+          timesheetSubmissions.endedAt,
+          near.ownStartedAt,
+          near.ownEndedAt,
+        ),
       })
-      .from(submissions)
-      .innerJoin(timesheetSubmissions, headerOfFacts)
-      .where(
+      .from(near)
+      .innerJoin(
+        submissions,
         and(
           eq(submissions.companyId, companyId),
+          eq(submissions.shiftId, near.shiftId),
           eq(submissions.submissionType, "timesheet"),
-          inArray(submissions.shiftId, near),
         ),
       )
-      .orderBy(submissions.shiftId, desc(submissions.submittedAt), desc(submissions.submissionId));
-    return latest
+      .innerJoin(timesheetSubmissions, headerOfFacts)
+      .orderBy(near.ownId, submissions.shiftId, desc(submissions.submittedAt), desc(submissions.submissionId));
+    const rows = latest
       .filter((row) => row.intersects)
       .sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime() || (a.submissionId < b.submissionId ? -1 : 1))
       .map(({ intersects: _, ...row }) => ({ ...row, status: row.status as SubmissionStatus }));
+    return byKey(rows, "ownId");
   },
 
-  async listRelatedExpenses(uow, submissionId) {
+  async listRelatedExpenses(uow, submissionIds, { sameAuthorOnly = false } = {}) {
+    if (submissionIds.length === 0) return new Map();
     const { companyId } = uow.context;
     const own = alias(submissions, "own");
     const ownCost = alias(expenseSubmissions, "own_cost");
@@ -139,6 +188,7 @@ export const reviewFactsRepository: ReviewFactsRepository<UnitOfWork> = {
                   AND r.status <> 'withdrawn' AND r.requires_ceo AND r.job_id = ${submissions.jobId})))`;
     const rows = await uow.tx
       .select({
+        ownId: own.submissionId,
         submissionId: submissions.submissionId,
         status: submissions.status,
         requiresCeo: submissions.requiresCeo,
@@ -156,6 +206,8 @@ export const reviewFactsRepository: ReviewFactsRepository<UnitOfWork> = {
           // Also what lets the partial index of §3.12 serve this.
           eq(submissions.submissionType, "expense"),
           ne(submissions.submissionId, own.submissionId),
+          // A page's advice names no other sender's cost, and reads none.
+          sameAuthorOnly ? eq(submissions.authorId, own.authorId) : undefined,
         ),
       )
       .innerJoin(
@@ -168,11 +220,14 @@ export const reviewFactsRepository: ReviewFactsRepository<UnitOfWork> = {
       .where(
         and(
           eq(own.companyId, companyId),
-          eq(own.submissionId, submissionId),
+          inArray(own.submissionId, [...submissionIds]),
           sql`(${sameDay} OR ${sameCost} OR ${uncorrectedCeo})`,
         ),
       )
-      .orderBy(asc(submissions.submittedAt), asc(submissions.submissionId));
-    return rows.map((row) => ({ ...row, status: row.status as SubmissionStatus }));
+      .orderBy(own.submissionId, asc(submissions.submittedAt), asc(submissions.submissionId));
+    return byKey(
+      rows.map((row) => ({ ...row, status: row.status as SubmissionStatus })),
+      "ownId",
+    );
   },
 };

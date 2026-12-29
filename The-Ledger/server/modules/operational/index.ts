@@ -89,7 +89,7 @@ export interface OperationalOptions {
   readonly pendingSubmissions?: PendingSubmissions;
   /** A fake for tests. Without one the module requires `operational.shiftEnded`. */
   readonly shiftEnded?: ShiftEnded;
-  /** Provides `operational.jobClosure`. Off until the Review Centre requires it (§4.9). */
+  /** Provides `operational.jobClosure`. Off for a factory with fakes, which nothing requires it of (§4.9). */
   readonly exposeClosurePort?: boolean;
 }
 
@@ -167,4 +167,5 @@ export function createOperationalModule(options: OperationalOptions = {}): Modul
   };
 }
 
-export const operationalModule: ModuleRegistration = createOperationalModule();
+/** The registered module provides the closure port: the Review Centre requires it (§4.9). */
+export const operationalModule: ModuleRegistration = createOperationalModule({ exposeClosurePort: true });

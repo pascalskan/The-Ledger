@@ -1,4 +1,4 @@
-import type { Request, Response, Router } from "express";
+import type { Response, Router } from "express";
 import { z } from "zod";
 import {
   buildPage,
@@ -9,6 +9,7 @@ import {
   type ModuleDeps,
 } from "../../../platform";
 import type { ApprovalCommands } from "../application/approval";
+import type { ItemCorrections } from "../application/item-correction";
 import type { ReviewCommands } from "../application/review-commands";
 import {
   SUBMISSION_STATUSES,
@@ -19,9 +20,9 @@ import {
   type SubmissionType,
 } from "../application/review-reads";
 import { handle } from "./errors";
-import { approvalSchema, download, detailSchema, historyItem, limitNotice, queueItem } from "./review-responses";
+import { approvalSchema, download, detailSchema, historyItem, itemCorrection, limitNotice, queueItem } from "./review-responses";
 import { sendOne } from "./responses";
-import { noBody, noQuery, routerFor } from "./router";
+import { noBody, noQuery, routerFor, pathId, uuid } from "./router";
 
 // The managers' routes for review, history and closure (§6.2).
 
@@ -29,6 +30,7 @@ export interface ReviewUseCases {
   readonly reads: ReviewReads;
   readonly commands: ReviewCommands;
   readonly approval: ApprovalCommands;
+  readonly corrections: ItemCorrections;
 }
 
 /** A type's place in the paths. */
@@ -38,7 +40,6 @@ const PATHS: Readonly<Record<string, SubmissionType>> = {
   expenses: "expense",
 };
 
-const uuid = z.string().uuid().transform((id) => id.toLowerCase());
 const listQuery = {
   limit: z.unknown(),
   cursor: z.unknown(),
@@ -46,7 +47,7 @@ const listQuery = {
   jobId: uuid.optional(),
   submitterId: uuid.optional(),
 };
-const queueQuery = z.strictObject(listQuery);
+export const queueQuery = z.strictObject(listQuery);
 const historyQuery = z.strictObject({
   ...listQuery,
   status: z.enum([...SUBMISSION_STATUSES, "decided"]).optional(),
@@ -63,14 +64,7 @@ const microsecondText = z
 const cursorKey = z.strictObject({ at: microsecondText, id: z.string().uuid() });
 const rejectBody = z.strictObject({ reason: z.unknown() });
 
-/** Every id of a path is a UUID, else `400` (Phase 3 §6). */
-function pathId(req: Request, name: string): string {
-  const parsed = uuid.safeParse(req.params[name]);
-  if (!parsed.success) throw new ValidationError(undefined, { [name]: ["This is not valid."] });
-  return parsed.data;
-}
-
-function parsed<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, value: unknown): T {
+export function parsed<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, value: unknown): T {
   const result = schema.safeParse(value);
   if (!result.success) {
     const details: Record<string, string[]> = {};
@@ -84,7 +78,7 @@ function parsed<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, value: unknown):
 }
 
 /** The filters and place of a list, from a query already checked. */
-function filtersOf(
+export function filtersOf(
   query: Readonly<Record<string, unknown>>,
   { type, jobId, submitterId }: { type?: SubmissionType; jobId?: string; submitterId?: string },
 ): ListFilters {
@@ -100,12 +94,12 @@ function filtersOf(
 }
 
 /** One page of the rows read, one more than it having been asked for. */
-function pageOf<Item>(rows: readonly Placed<Item>[], limit: number) {
+export function pageOf<Item>(rows: readonly Placed<Item>[], limit: number) {
   const page = buildPage(rows, limit, ({ key }) => ({ at: key.position, id: key.id }));
   return { data: page.data.map((row) => row.item), pagination: page.pagination };
 }
 
-export function createReviewRouter(deps: ModuleDeps, { reads, commands, approval }: ReviewUseCases): Router {
+export function createReviewRouter(deps: ModuleDeps, { reads, commands, approval, corrections }: ReviewUseCases): Router {
   const { router, managers } = routerFor(deps);
 
   router.get(
@@ -175,6 +169,17 @@ export function createReviewRouter(deps: ModuleDeps, { reads, commands, approval
     );
   }
 
+  router.post(
+    "/submissions/:submissionId/corrections",
+    managers,
+    noQuery,
+    handle(async (req, res) => {
+      const id = pathId(req, "submissionId");
+      const { created, correction } = await corrections.correct(deps.contextOf(req), id, req.body);
+      sendOne(res, itemCorrection, correction, created ? 201 : 200);
+    }),
+  );
+
   router.get(
     "/files/:fileId",
     managers,
@@ -188,14 +193,14 @@ export function createReviewRouter(deps: ModuleDeps, { reads, commands, approval
 }
 
 /** A body that does not fit its schema is a fault of ours, so a `500`. */
-function shaped(schema: z.ZodTypeAny, value: unknown): unknown {
+export function shaped(schema: z.ZodTypeAny, value: unknown): unknown {
   const result = schema.safeParse(value);
   if (!result.success) throw new Error("A response does not fit its schema");
   return result.data;
 }
 
 /** A page with what a list says beside its rows, each row passing its schema. */
-function sendList(
+export function sendList(
   res: Response,
   schema: z.ZodTypeAny,
   page: { readonly data: readonly unknown[]; readonly pagination: object },

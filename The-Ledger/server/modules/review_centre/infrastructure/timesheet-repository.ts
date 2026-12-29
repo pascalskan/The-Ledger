@@ -35,7 +35,7 @@ export const timesheetRepository: TimesheetRepository<UnitOfWork> = {
           VALUES (${companyId}, ${t.submissionId}, ${t.workerId}, ${t.assignmentId}, ${at(t.startedAt)},
                   ${at(t.endedAt)}, ${t.breakMinutes}, ${t.workedSeconds}, ${t.notes}, ${t.pmClosed}, ${t.pmClosedBy},
                   ${t.pmCloseReason}, ${t.recordedBy}, ${at(t.startReceivedAt)}, ${at(t.endReceivedAt)},
-                  ${at(t.removedAt)}, NULL, ${t.startsBeforeAssignment}, ${t.endsAfterRemoval},
+                  ${at(t.removedAt)}, ${t.heldShiftId}, ${t.startsBeforeAssignment}, ${t.endsAfterRemoval},
                   ${t.endsAfterCompletion})`,
     );
     await uow.tx.execute(

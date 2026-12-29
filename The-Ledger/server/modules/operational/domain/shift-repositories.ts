@@ -179,7 +179,7 @@ export interface HeldShiftRepository<Unit> {
     close: { readonly pmClosed: boolean; readonly pmClosedBy: UserId | null; readonly pmCloseReason: string | null },
   ): Promise<void>;
   /**
-   * The person's shifts and `held` records sharing time with this held one, newest first, at most
+   * The person's shifts and other `held` or `declined` records sharing time with this one, newest first, at most
    * `OVERLAPS_MAX`; `truncated` says there are more.
    */
   listOverlaps(

@@ -68,7 +68,7 @@ export const mineRepository: MineRepository<UnitOfWork> = {
   async listSubmissions(uow, actorId, filter, after, limit) {
     const branch = (whose: SQL) =>
       sql`(SELECT submission_id, submission_type, job_id, shift_id, status, opened_at, submitted_at,
-                  rejected_submission_ref, company_id
+                  rejected_submission_ref, company_id, submitter_id, work_of
              FROM ${submissions}
             WHERE ${all([
               sql`company_id = ${uow.context.companyId}`,
@@ -86,6 +86,7 @@ export const mineRepository: MineRepository<UnitOfWork> = {
                  s.shift_id AS "shiftId", s.status, ${epoch(sql`s.opened_at`)} AS "openedAt",
                  ${epoch(sql`s.submitted_at`)} AS "submittedAt",
                  s.rejected_submission_ref AS "rejectedSubmissionRef", r.reason AS "rejectionReason",
+                 s.submitter_id AS "submitterId", coalesce(s.work_of, s.submitter_id) AS "authorId",
                  ${micros(sql`s.submitted_at`)} AS "at"
             FROM (${branch(sql`submitter_id = ${actorId}`)}
                    UNION ALL
@@ -106,6 +107,8 @@ export const mineRepository: MineRepository<UnitOfWork> = {
         rejectedSubmissionRef: r.rejectedSubmissionRef as string | null,
         rejectionReason: r.rejectionReason as string | null,
         position: { at: r.at as string, id: r.submissionId as string },
+        submitterId: r.submitterId as string,
+        authorId: r.authorId as string,
       }),
     );
   },

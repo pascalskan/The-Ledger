@@ -16,8 +16,10 @@ import { actorWith, ANYONE, command, type ReviewDependencies } from "./context";
 import { fieldsOf } from "./fields";
 import { fileRef } from "./issue-view";
 
-// UC4-14, UC4-15 and the sender's side of Q4-07 (§4.13). A file is reached by the sender of its
-// submission or problem and by no one else here: anyone else is answered as for no file.
+// UC4-14, UC4-15 and the sender's side of Q4-07 (§4.13). A file is uploaded and confirmed by the
+// sender of its submission or problem alone. It is read by the sender and, of a rejected entry a
+// manager made of their work, by the author for the files that came from them (§4.16). Anyone else is
+// answered as for no file.
 
 export interface FileDependencies extends ReviewDependencies {
   readonly storage: FileStorage;
@@ -47,6 +49,18 @@ async function ownFile(deps: FileDependencies, uow: UnitOfWork, actorId: string,
   const found = await deps.uploads.findFile(uow, fileId);
   if (found === null || found.ownerId !== actorId) throw new RefusedError("NOT_FOUND");
   return found;
+}
+
+/**
+ * The author of the work, of a rejected entry a manager made of it: the files that came from them,
+ * for reading only (§4.16). Uploading and confirming stay the sender's.
+ */
+async function authorMayRead(deps: FileDependencies, uow: UnitOfWork, actorId: string, found: OwnedFile) {
+  const { submissionId, fileId } = found.file;
+  if (submissionId === null) return false;
+  const row = await deps.reviews.findHeader(uow, submissionId);
+  if (row?.workOf !== actorId || row.status !== "rejected") return false;
+  return (await deps.files.fromSender(uow, [fileId], actorId)).has(fileId);
 }
 
 async function assertOpen(deps: FileDependencies, uow: UnitOfWork, found: OwnedFile, status: string | null) {
@@ -172,7 +186,10 @@ export async function downloadLink(deps: FileDependencies, context: ExecutionCon
   const fileId = knownFileId(id);
   // A query: one unit, no lock (§5.5).
   const file = await deps.run(context, async (uow) => {
-    const found = await ownFile(deps, uow, actor.userId, fileId);
+    const found = await deps.uploads.findFile(uow, fileId);
+    if (found === null || (found.ownerId !== actor.userId && !(await authorMayRead(deps, uow, actor.userId, found)))) {
+      throw new RefusedError("NOT_FOUND");
+    }
     if (found.file.storageKey === null) throw new RefusedError("NOT_FOUND");
     return found.file;
   });

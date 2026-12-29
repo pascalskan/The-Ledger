@@ -7,6 +7,15 @@ import { ForbiddenError, ValidationError, type ModuleDeps } from "../../../platf
 
 type Role = "ceo" | "pm" | "worker";
 
+export const uuid = z.string().uuid().transform((id) => id.toLowerCase());
+
+/** Every id of a path is a UUID, else `400` (Phase 3 §6). */
+export function pathId(req: Request, name: string): string {
+  const parsed = uuid.safeParse(req.params[name]);
+  if (!parsed.success) throw new ValidationError(undefined, { [name]: ["This is not valid."] });
+  return parsed.data;
+}
+
 export function routerFor(deps: ModuleDeps) {
   const allow =
     (...roles: readonly Role[]): RequestHandler =>

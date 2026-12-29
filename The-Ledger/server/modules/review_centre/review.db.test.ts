@@ -60,6 +60,8 @@ beforeAll(async () => {
       JWT_PUBLIC_KEY: pair.publicKey.export({ type: "spki", format: "pem" }).toString(),
       PORTAL_JWT_SECRET: randomBytes(48).toString("base64"),
       APP_ORIGIN: "http://localhost:5000",
+      // Every request looks its company up, so that a slow run counts the same statements as a fast one.
+      TENANT_STATUS_CACHE_MS: "0",
       TWO_FACTOR_KEYS: `k1:${randomBytes(32).toString("base64")}`,
     },
     { appDir: os.tmpdir() },

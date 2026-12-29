@@ -1,6 +1,8 @@
 import { Router } from "express";
 import { bind, userAuthorityPort, type ModuleRegistration, type UnitOfWork } from "../../platform";
-import { pendingSubmissionsPort, shiftEndedPort } from "../operational";
+import { jobClosurePort, pendingSubmissionsPort, shiftEndedPort } from "../operational";
+import { createAdvisoryRouter } from "./api/advisory-router";
+import { createClosureRouter } from "./api/closure-router";
 import { createFilesRouter } from "./api/files-router";
 import { createIssueRouter } from "./api/issue-router";
 import { createReviewRouter } from "./api/review-router";
@@ -9,12 +11,15 @@ import { approvalEffectsPort } from "./application/approval-effects";
 import { createReadApprovalForEffects } from "./application/approval-read";
 import type { UsageCatalogue } from "./application/usage-catalogue";
 import {
+  createClosureUseCases,
+  createAdvisory,
   createFileDependencies,
   createPendingSubmissionsProvider,
   createReviewDependencies,
   createReviewUseCases,
   createShiftEndedProvider,
   createTimesheetCorrection,
+  publicReads,
 } from "./dependencies";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import { reviewRepository } from "./infrastructure/review-repository";
@@ -46,6 +51,9 @@ export type {
 /** For a handler of the port: the approval this unit made, or an error (§4.7). */
 export const readApprovalForEffects = createReadApprovalForEffects(reviewRepository);
 
+/** For Phase 5 (§4.7). `findPriceVisible` is Financial Normalization's alone. */
+export const { lockWorkerTime, findApprovedOverlaps, findEnteredByActor, findPriceVisible } = publicReads;
+
 /** Of the users given, those with a submission waiting that they sent or whose work it is. No lock. */
 export const submittersInReview = (uow: UnitOfWork, userIds: readonly string[]) =>
   reviewRepository.listSubmittersInReview(uow, userIds);
@@ -62,22 +70,25 @@ export function createReviewCentreModule(options: ReviewCentreOptions = {}): Mod
     name: "review_centre",
     auditEntryTypes: Object.values(AUDIT_CATALOGUE),
     producesEvents: Object.values(EVENT_CATALOGUE),
-    requiresPorts: [userAuthorityPort, ...(options.requireApprovalEffects ? [approvalEffectsPort] : [])],
+    requiresPorts: [userAuthorityPort, jobClosurePort, ...(options.requireApprovalEffects ? [approvalEffectsPort] : [])],
     optionalPorts: options.requireApprovalEffects ? [] : [approvalEffectsPort],
     apiRouters: {
       "/review-centre": (deps) => {
         // A port can be taken only while the routers are built, so this is done inside the factory.
         const shared = createReviewDependencies(deps, options.usageCatalogue);
+        const review = createReviewUseCases(deps, shared);
         return Router().use(
           createSubmitterRouter(deps, shared, createTimesheetCorrection(shared)),
           createFilesRouter(deps, createFileDependencies(deps, shared)),
           createIssueRouter(deps, shared),
-          createReviewRouter(deps, createReviewUseCases(deps, shared)),
+          createReviewRouter(deps, review),
+          createClosureRouter(deps, createClosureUseCases(deps, shared, review.reads)),
+          createAdvisoryRouter(deps, createAdvisory(shared, review.reads)),
         );
       },
     },
     providesPorts: [
-      bind(shiftEndedPort, createShiftEndedProvider),
+      bind(shiftEndedPort, createShiftEndedProvider, { uses: [userAuthorityPort, approvalEffectsPort] }),
       bind(pendingSubmissionsPort, createPendingSubmissionsProvider),
     ],
   };

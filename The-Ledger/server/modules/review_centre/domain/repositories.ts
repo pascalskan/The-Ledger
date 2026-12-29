@@ -1,4 +1,5 @@
 import type { FileOwnerState } from "./files";
+import type { ItemChange } from "./item-correction";
 import type { Lineage } from "./correction";
 import type {
   ExpenseCategory,
@@ -18,6 +19,8 @@ import type { StoredFlags } from "./shift-timesheet";
 
 /** A timesheet as made at shift end: header, facts and price. */
 export interface NewTimesheet extends StoredFlags {
+  /** The held record that these are accepted from: late hours only (§4.7). Required, not to be forgotten. */
+  readonly heldShiftId: string | null;
   readonly submissionId: string;
   readonly jobId: string;
   readonly workerId: string;
@@ -98,6 +101,8 @@ export interface UnsettledSubmission {
   readonly type: SubmissionType;
   /** True while it waits for review; false for a loss. */
   readonly pending: boolean;
+  /** `pending_review`, or the `rejected` or `withdrawn` of a loss: closing lists the two apart. */
+  readonly status: SubmissionStatus;
 }
 
 export interface SubmissionRepository<Unit> {
@@ -308,6 +313,11 @@ export interface FileRepository<Unit> {
   listForIssue(unit: Unit, issueId: string): Promise<readonly StoredFile[]>;
   /** The files of these issues, each issue's by position and then id. */
   listForIssues(unit: Unit, issueIds: readonly string[]): Promise<readonly StoredFile[]>;
+  /**
+   * Those of these files that came from this sender: the file, or the one its chain of carried copies
+   * ends at, is of a submission they sent (§4.16).
+   */
+  fromSender(unit: Unit, fileIds: readonly string[], senderId: string): Promise<ReadonlySet<string>>;
 }
 
 export type LimitCode =
@@ -385,6 +395,9 @@ export interface MySubmissionRow {
   readonly rejectedSubmissionRef: string | null;
   readonly rejectionReason: string | null;
   readonly position: Position;
+  readonly submitterId: string;
+  /** Whose work it is: the sender, or the departed person a manager entered it for. */
+  readonly authorId: string;
 }
 
 export const lineageKey = (shiftId: string, type: SubmissionType): string => `${shiftId}:${type}`;
@@ -548,6 +561,8 @@ export interface ReviewRepository<Unit> {
   lockHeader(unit: Unit, submissionId: string): Promise<SubmissionHeader | null>;
   /** By `submittedAt` and then id. */
   listPage(unit: Unit, page: SubmissionPage): Promise<readonly SubmissionHeader[]>;
+  /** These of the company's rows, oldest first. */
+  listHeaders(unit: Unit, submissionIds: readonly string[]): Promise<readonly SubmissionHeader[]>;
   /** The jobs of the company's pending late costs, each once. */
   listLateJobIds(unit: Unit): Promise<readonly string[]>;
   /** The submission with every entry it corrects and every entry that corrects it, oldest first. */
@@ -562,6 +577,29 @@ export interface ReviewRepository<Unit> {
   findApprovedHere(unit: Unit, submissionId: string, actorId: string): Promise<ApprovedHere | null>;
   /** Of those given, the ones with a waiting submission they sent or whose work it is. No lock. */
   listSubmittersInReview(unit: Unit, userIds: readonly string[]): Promise<readonly string[]>;
+}
+
+export interface NewItemCorrection {
+  readonly correctionId: string;
+  readonly submissionId: string;
+  readonly correctionNo: number;
+  readonly correctedBy: string;
+  readonly reason: string;
+  readonly changes: readonly ItemChange[];
+}
+
+export interface StoredItemCorrection extends NewItemCorrection {
+  readonly correctedAt: Date;
+}
+
+export interface ItemCorrectionRepository<Unit> {
+  find(unit: Unit, correctionId: string): Promise<StoredItemCorrection | null>;
+  /** By `correctionNo`. */
+  listOf(unit: Unit, submissionId: string): Promise<readonly StoredItemCorrection[]>;
+  /** By set: an item with none is absent. */
+  countOf(unit: Unit, submissionIds: readonly string[]): Promise<ReadonlyMap<string, number>>;
+  /** False where the company has the id already: nothing is written then, and no error is raised. */
+  insert(unit: Unit, correction: NewItemCorrection): Promise<boolean>;
 }
 
 /** What a reviewer is told of a timesheet's hours. No money: that is the pricing repository's. */
@@ -604,12 +642,31 @@ export interface RelatedExpense {
   readonly uncorrectedCeo: boolean;
 }
 
+/** What the price rule of §4.4 asks of one timesheet. */
+export interface PriceRow {
+  readonly submissionId: string;
+  readonly submitterId: string;
+  readonly workOf: string | null;
+  readonly heldShiftId: string | null;
+}
+
 export interface ReviewFactsRepository<Unit> {
+  /** Every timesheet of the job, in any status. */
+  listTimesheetsOfJob(unit: Unit, jobId: string): Promise<readonly PriceRow[]>;
   findTimesheet(unit: Unit, submissionId: string): Promise<TimesheetFacts | null>;
-  /** The shift's first timesheet. */
-  findFirstHours(unit: Unit, shiftId: string): Promise<FirstHours | null>;
-  listIntersecting(unit: Unit, submissionId: string): Promise<readonly IntersectingShift[]>;
-  listRelatedExpenses(unit: Unit, submissionId: string): Promise<readonly RelatedExpense[]>;
+  // The rest by set: one statement for the rows named, and an id with nothing to tell is absent.
+  findTimesheets(unit: Unit, submissionIds: readonly string[]): Promise<ReadonlyMap<string, TimesheetFacts>>;
+  /** Each shift's first timesheet, by shift id. */
+  findFirstHours(unit: Unit, shiftIds: readonly string[]): Promise<ReadonlyMap<string, FirstHours>>;
+  listIntersecting(
+    unit: Unit,
+    submissionIds: readonly string[],
+  ): Promise<ReadonlyMap<string, readonly IntersectingShift[]>>;
+  listRelatedExpenses(
+    unit: Unit,
+    submissionIds: readonly string[],
+    options?: { readonly sameAuthorOnly?: boolean },
+  ): Promise<ReadonlyMap<string, readonly RelatedExpense[]>>;
 }
 
 /** A timesheet's frozen price. Decimal text. */
