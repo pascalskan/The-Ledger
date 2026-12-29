@@ -6,6 +6,7 @@ import type { SubmissionRepository, UnsettledSubmission } from "../domain/reposi
 import { cleanLines } from "../domain/text-rule";
 import { actorWith, CEO_ONLY, command, type ReviewDependencies } from "./context";
 import { optionalText } from "./intake-inputs";
+import { personRefs, type PersonRef } from "./people";
 import { reviewerOf, type ReviewActor } from "./review-context";
 import type { ReviewReads, Summary } from "./review-reads";
 
@@ -37,6 +38,8 @@ export type ClosingOutcome =
 export interface ClosurePreview {
   readonly jobStatus: string;
   readonly pending: readonly Summary[];
+  /** Closing is refused until these end. */
+  readonly shiftsInProgress: readonly { readonly shiftId: string; readonly worker: PersonRef; readonly startedAt: Date }[];
   readonly unacknowledgedIssueIds: readonly string[];
   readonly unfinished: readonly UnfinishedItem[];
   readonly uncorrectedRejections: readonly Summary[];
@@ -102,7 +105,18 @@ export function createClosure(deps: ClosureDependencies) {
         const unacknowledgedIssueIds = await deps.issues.listUnacknowledgedSerious(uow, jobId);
         const unfinished = await everything(uow, jobId, unsettled, issues);
         const shown = await summaries(uow, actor, unsettled);
-        return { jobStatus: job.status, ...shown, unacknowledgedIssueIds, unfinished, issues };
+        const open = await deps.closure.shiftsInProgress(uow, jobId);
+        const person = await personRefs(
+          deps.users,
+          uow,
+          open.map((shift) => shift.workerId),
+        );
+        const shiftsInProgress = open.map(({ shiftId, workerId, startedAt }) => ({
+          shiftId,
+          worker: person(workerId),
+          startedAt,
+        }));
+        return { jobStatus: job.status, ...shown, shiftsInProgress, unacknowledgedIssueIds, unfinished, issues };
       });
     },
 

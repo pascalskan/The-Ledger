@@ -302,6 +302,7 @@ describe("closing a job", () => {
     expect(shown.data).toMatchObject({
       jobStatus: "pending_closure",
       pending: [],
+      shiftsInProgress: [],
       unacknowledgedIssueIds: [],
       uncorrectedRejections: [{ submissionId: rejected, status: "rejected" }],
       unreplacedWithdrawals: [{ submissionId: withdrawn, status: "withdrawn" }],
@@ -333,6 +334,24 @@ describe("closing a job", () => {
     const after = await state(w);
     expect((await closing(w.ceo, w.jobId)).data).toEqual({ outcome: "closed" });
     expect(await state(w)).toEqual(after);
+  });
+
+  it("shows the shifts in progress, which closing would refuse, and whose they are", async () => {
+    const w = await world();
+    const open = { shiftId: randomUUID(), jobId: w.jobId, startedAt: ago(1), offlineQueued: false };
+    await ok(w.worker, "/workers/me/shifts", open);
+    await completeJob(w.jobId);
+    const shown = await preview(w.ceo, w.jobId);
+    expect([shown.status, shown.data.shiftsInProgress]).toEqual([
+      200,
+      [
+        {
+          shiftId: open.shiftId,
+          worker: { userId: w.worker.userId, displayName: expect.any(String), archived: false },
+          startedAt: open.startedAt,
+        },
+      ],
+    ]);
   });
 
   it("answers blocked with what waits, and leaves the job as it is", async () => {

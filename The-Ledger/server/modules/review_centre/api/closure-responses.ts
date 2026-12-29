@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { historyItem } from "./review-responses";
-import { text } from "./responses";
+import { personRef, text, time } from "./responses";
 
 // The answers of the two closure routes (§6.3). Each is strict: a key not listed fails the request.
 
@@ -15,6 +15,7 @@ export const closingOutcome = z.discriminatedUnion("outcome", [
 export const closurePreview = z.strictObject({
   jobStatus: text,
   pending: summaries,
+  shiftsInProgress: z.array(z.strictObject({ shiftId: text, worker: personRef, startedAt: time })),
   unacknowledgedIssueIds: z.array(text),
   unfinished: z.array(unfinishedItem),
   uncorrectedRejections: summaries,

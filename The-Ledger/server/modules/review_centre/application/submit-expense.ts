@@ -50,7 +50,10 @@ export async function submitExpense(
 
     // Neither a correction that stays on its job nor a re-entry is first-time: no grace period.
     const firstTime = workOf === null && previous?.jobId !== jobId;
-    const { now, removedAt } = await admitted(deps, uow, jobId, author, firstTime);
+    // The chain's entries are listed oldest first, so the first is its root.
+    const chainBegan =
+      previous === null ? undefined : async () => (await deps.reviews.listChain(uow, ref!))[0]!.submittedAt;
+    const { now, removedAt } = await admitted(deps, uow, jobId, author, firstTime, chainBegan);
     // A re-entry's row is judged before the job's state (§4.16), a correction's after it.
     const entered = workOf === null ? null : await enterable(deps, uow, ref!);
     const arrivedLate = intakeJobState("expense", status);

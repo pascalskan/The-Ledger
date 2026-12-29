@@ -7,6 +7,7 @@ import type { AssignmentSpan, DeviceId, ShiftEnd, ShiftId, ShiftNotes, ShiftReas
 import type {
   HeldDetailRecord,
   HeldRecord,
+  JobShiftInProgress,
   OpenShift,
   OverlapRecord,
   OwnShiftRecord,
@@ -107,6 +108,8 @@ export interface ShiftRepository<Unit> {
     scope: Scope,
     of: { readonly jobIds: readonly JobId[]; readonly workerIds: readonly UserId[] },
   ): Promise<OpenShift[]>;
+  /** The job's shifts without an end, oldest first. */
+  listShiftsInProgress(unit: Unit, scope: Scope, jobId: JobId): Promise<JobShiftInProgress[]>;
   listJobShifts(
     unit: Unit,
     scope: Scope,

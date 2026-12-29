@@ -1,4 +1,4 @@
-import { and, desc, eq, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, sql, type SQL } from "drizzle-orm";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { AssignmentId } from "../domain/assignment";
 import type { HeldStatus } from "../domain/held-hours";
@@ -242,6 +242,19 @@ export const shiftRepository: ShiftRepository<UnitOfWork> = {
       shiftId: row.shiftId as ShiftId,
       jobId: row.jobId as JobId,
       workerId: row.workerId as UserId,
+    }));
+  },
+
+  async listShiftsInProgress(uow, scope, jobId) {
+    const rows = await uow.tx
+      .select({ shiftId: shifts.shiftId, workerId: shifts.workerId, startedAt: shifts.startedAt })
+      .from(shifts)
+      .where(theShift(uow, shiftsIn(uow, scope, shifts.workerId), eq(shifts.jobId, jobId), inProgress))
+      .orderBy(asc(shifts.startedAt), asc(shifts.shiftId));
+    return rows.map((row) => ({
+      shiftId: row.shiftId as ShiftId,
+      workerId: row.workerId as UserId,
+      startedAt: row.startedAt,
     }));
   },
 

@@ -682,6 +682,26 @@ describe("races", () => {
     expect(await heldRows(c)).toHaveLength(recordFirst ? 0 : 1);
   });
 
+  it("names a job's shifts in progress to the closing, oldest first, and to the CEO alone", async () => {
+    const [c, other] = [await w.company(), await w.company()];
+    const [jobId, elsewhere] = [await scene(c, "active"), await scene(c, "active")];
+    await w.assign(c.pm, jobId, c.worker2.userId);
+    const [older, newer] = [uuid(), uuid()];
+    await start(c.worker, jobId, newer, ago(2));
+    await start(c.worker2, jobId, older, ago(5));
+    const closure = createJobClosureProvider();
+    const ask = (who: typeof c.ceo, id: string) => h.deps().run(h.as(who), (uow) => closure.shiftsInProgress(uow, id));
+    expect((await ask(c.ceo, jobId)).map((row) => [row.shiftId, row.workerId])).toEqual([
+      [older, c.worker2.userId],
+      [newer, c.worker.userId],
+    ]);
+    expect(await ask(c.ceo, elsewhere)).toEqual([]);
+    await expect(ask(c.pm, jobId)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    for (const [who, id] of [[other.ceo, jobId], [c.ceo, uuid()], [c.ceo, "x"]] as const) {
+      await expect(ask(who, id)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
+  });
+
   it.each([true, false])("a start against closure (start first: %s)", async (startFirst) => {
     const c = await w.company();
     const jobId = await scene(c, "active", "pending_closure");
