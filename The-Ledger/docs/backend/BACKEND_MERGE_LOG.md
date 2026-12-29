@@ -309,3 +309,25 @@ Merged in 476552eb. Each job had three independent reviews on its own branch. Th
 **Open.** `api/intake.db.test.ts` "a file id in use takes the whole item back" failed once and has passed over 150 times since; its log was not kept, so the cause is unknown.
 
 **PM check** on 476552eb: check, build, boundary scan (832 files) and 2,254 unit tests. The database runs were made on the joined branches it consists of. On the newest, with approval and the full-pool fix: Phase 4's gate rows 623 of 628, the five then corrected and run again green (156 with G4-60 and Identity's throttle rows); the database files of the Review Centre and Operational 818; of the platform's errors, pool and tenant status 201; the gates of Phases 0 and 1 1,177. On the one before it, without M3b, M3c and the full-pool fix: Operational, Identity and tenant 1,268, the platform and scripts 614, Phase 2's gate 819, Phase 3's 2,017 and its one corrected row. One whole run on one commit follows at the end of the phase.
+
+### five jobs in one merge — three module engineers, the platform engineer, the tester — Jobs completed
+
+Merged in 3ae12652. Each job had three independent reviews on its own branch.
+
+| Job | Commits | What the reviews changed |
+|---|---|---|
+| M3b2, a leaver's work entered again | 0e10998f, cbca68a9 | A move's old job is decided under its lock, now tested by a race |
+| M3d, late hours | 491b73ca, bf591505, a90f0bfb, 251aca37, ff5c92fd | The CEO also sees records declined for the same time (Phase 3 1.1.4); the race test used one CEO twice and proved nothing: now two people |
+| M3e, corrections on top | dba575f6, 32838fdd, e547da81, d0c719e2 | Impossible and future dates refused; at most 100 for one item |
+| M4a, closing a job | ea5a39c7, 20878728, b7e0b685, 055b58f2, 6d8be706 | No fault in the product; stronger tests |
+| M4b, advice and counts | e1e431c0, f7b24c25, 06806fad, c7a2aa5f | One helper for "jobs I manage"; flags proved through the real reads |
+
+**Reviews of the whole phase** (three reviewers on 9c33fee7: the owner's answers end to end; security; races, speed and order). No must-fix in the product. What they changed is plan v0.14.6 and two further jobs: R1 (four behaviours) and R2 (each rule written once). They also found that the stress run G4-72 let one CEO send both commands that should meet, and one worker all the intake, so it proved little. It is rewritten.
+
+**PM's rulings.** At most 100 corrections of one item. A cost sent in time and moved to its right job meets no grace period. A manager's access to a leaver's photos ends with the job. A rejected cost whose correction waits on another job counts as corrected when the first job closes.
+
+**Found by the PM's runs.** Mistakes in the tests only: G4-110 used up a worker's daily limit for the rows after it, and expected an order of two events of one unit; a manager put on a job as a worker.
+
+**Mutations.** M3b2 16 of 16 red, M3d all red, M4a 4 of 13 run and red (the other nine wait for the database).
+
+**PM check.** On 3995e247, merged unchanged: check, boundary scan (871 files), 2,356 unit tests; Phase 3's gate 2,019 and Phase 2's 819 passed; the two changed database files 69. On 9c33fee7, the same product code: Phase 4's gate 735, the database files of the Review Centre 370 of 371 (the one corrected since) and of Operational 503. Build and unit again on 3ae12652.
