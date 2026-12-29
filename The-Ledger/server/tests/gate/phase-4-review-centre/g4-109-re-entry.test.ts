@@ -370,14 +370,15 @@ describe('G4-109 the returned author', () => {
     await leave(hand.user);
     const carried = { fileId: randomUUID(), copiedFromFileId: own.fileId };
     const theirs = file(100, 'image/jpeg');
-    sent(await post(app.gate, x.p1, '/me/reports', report(shiftId, { rejectedSubmissionRef: written, photos: [carried, theirs] })));
+    const entry = sent(await post(app.gate, x.p1, '/me/reports', report(shiftId, { rejectedSubmissionRef: written, photos: [carried, theirs] })));
     await arrive(x.p1, theirs.fileId);
     for (const id of [carried.fileId, theirs.fileId]) sent(await get(app.gate, x.p1, `/me/files/${id}`), 200);
     await h.ownerQuery('UPDATE operational.jobs SET assigned_pm_id = $2 WHERE job_id = $1', [x.s.j1, x.s.pm2.userId]);
     await still(h, x.s.companyId, async () => {
       for (const id of [carried.fileId, theirs.fileId]) refusal(await get(app.gate, x.p1, `/me/files/${id}`), 'NOT_FOUND', id);
     });
-    // The control: the files are there for who may review them.
+    // The control: the files are there for who may review them, once opened (Q4-07).
+    sent(await open(app, x.c, 'reports', entry.submissionId as string), 200);
     for (const id of [carried.fileId, theirs.fileId]) sent(await get(app.gate, x.c, `/files/${id}`), 200);
   });
 
