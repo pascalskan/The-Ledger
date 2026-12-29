@@ -6,7 +6,8 @@ import type { TenantStatusCache } from "./tenant-status-cache";
 
 // PA-02, Phase 1 spec section 5.6 (4): the decision on a looked-up status. Only "active" lets the
 // request on, with the company's lifecycle version for the user authority check (Phase 0 §4.11.5).
-// A lookup that fails, for whatever reason, fails closed with a 500.
+// A lookup that fails, for whatever reason, fails closed: the request is refused, with a 500, or with
+// a 503 where no database connection was free for the lookup.
 
 export function createTenantStatusCheck(
   cache: Pick<TenantStatusCache<TenantStatusAndVersion | null>, "get">,
