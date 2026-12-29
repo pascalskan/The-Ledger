@@ -26,6 +26,17 @@ export async function jobsOf(jobs: Pick<Jobs, "getJobContexts">, uow: UnitOfWork
   return new Map<string, (typeof contexts)[number]>(contexts.map((job) => [job.jobId, job]));
 }
 
+/** Which of the jobs this person manages now. */
+export async function managedAmong(
+  jobs: Pick<Jobs, "getJobContexts">,
+  uow: UnitOfWork,
+  userId: string,
+  jobIds: readonly string[],
+): Promise<string[]> {
+  const named = [...(await jobsOf(jobs, uow, jobIds)).values()];
+  return named.filter((job) => job.assignedPmId === userId).map((job) => job.jobId);
+}
+
 export interface Gathered {
   readonly flagFacts: Partial<FlagFacts>;
   /** The usage flags of a report, which are not made from the header. */

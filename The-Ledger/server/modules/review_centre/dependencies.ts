@@ -21,7 +21,7 @@ import { createApproval } from "./application/approval";
 import type { FileDependencies } from "./application/files";
 import { createReviewCommands } from "./application/review-commands";
 import { createReviewReads, type ReviewReads } from "./application/review-reads";
-import { jobsOf } from "./application/submission-facts";
+import { managedAmong } from "./application/submission-facts";
 import { createPendingSubmissions } from "./application/pending-submissions";
 import { submitTimesheet } from "./application/timesheet-correction";
 import { createShiftEnded } from "./application/shift-timesheet";
@@ -135,10 +135,7 @@ export function createAdvisory(shared: ReviewDependencies, reads: Pick<ReviewRea
     ...createAnalytics({
       run: shared.run,
       pendingJobs: reads.pendingJobs,
-      managedAmong: async (uow, userId, jobIds) =>
-        [...(await jobsOf(shared.jobs, uow, jobIds)).values()]
-          .filter((job) => job.assignedPmId === userId)
-          .map((job) => job.jobId),
+      managedAmong: (uow, userId, jobIds) => managedAmong(shared.jobs, uow, userId, jobIds),
       analytics: analyticsRepository,
     }),
   });

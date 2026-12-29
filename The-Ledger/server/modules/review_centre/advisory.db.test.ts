@@ -314,6 +314,25 @@ describe("advisory priorities (Q4-09)", () => {
     ]);
   });
 
+  it("flags each of the timesheets that share a time, however they overlap", async () => {
+    const w = await world();
+    // Three over one another, each on another job.
+    const together = [
+      await hours(w, 20),
+      await hours(w, 20, { jobId: await w.job() }),
+      await hours(w, 20, { jobId: await w.job() }),
+    ];
+    // A long one over two that do not touch each other.
+    const long = await hours(w, 40, { endedAt: ago(34) });
+    const early = await hours(w, 39, { jobId: await w.job() });
+    const later = await hours(w, 36, { jobId: await w.job() });
+
+    const { data } = await get(w.ceo, "/advisory/priorities");
+    expect(advice(data)).toEqual(
+      [...together, long, early, later].map((id) => [id, "high", ["overlap"], ["hours"]]),
+    );
+  });
+
   it("finds corrected hours, a cost the CEO rejected and a missing photo, and filters as the queue does", async () => {
     const w = await world();
     const reject = async (path: string) =>
@@ -407,6 +426,8 @@ describe("advisory analytics (Q4-10)", () => {
     await reject(w.pm, await expense(w, { header: { submitted_at: ago(4) } }));
     await reject(w.pm, await expense(w, { header: { job_id: finished, submitted_at: ago(8) } }));
     await reject(w.pm, await expense(w, { header: { job_id: passed } }));
+    // One long wait: the middle one of 4, 8 and 30 hours is not their average.
+    await reject(w.pm, await expense(w, { header: { submitted_at: ago(30) } }));
     await reject(w.ceo, await expense(w));
     await decidedDaysAgo(w, 31, w.pm.userId);
     await hours(w, 6);
@@ -420,8 +441,8 @@ describe("advisory analytics (Q4-10)", () => {
     expect([mine.status, mine.body.advisory, mine.data.pending]).toEqual([
       200, true, { timesheet: 1, report: 0, expense: 1 },
     ]);
-    expect(mine.data.decisions).toEqual({ timesheet: none, report: none, expense: { approved: 0, rejected: 2 } });
-    expect(mine.data.medianHoursToDecision).toBeCloseTo(6, 0);
+    expect(mine.data.decisions).toEqual({ timesheet: none, report: none, expense: { approved: 0, rejected: 3 } });
+    expect(mine.data.medianHoursToDecision).toBeCloseTo(8, 0);
 
     // The one passed on: its late cost waits for the new manager, who decided nothing.
     const theirs = (await get(otherPm, "/advisory/analytics")).data;
@@ -429,7 +450,7 @@ describe("advisory analytics (Q4-10)", () => {
 
     const all = (await get(w.ceo, "/advisory/analytics")).data;
     expect(all.pending).toEqual({ timesheet: 1, report: 0, expense: 2 });
-    expect(all.decisions.expense).toEqual({ approved: 0, rejected: 4 });
+    expect(all.decisions.expense).toEqual({ approved: 0, rejected: 5 });
   });
 
   it("counts hours accepted late as approved and leaves them out of the median; a late cost stays in", async () => {

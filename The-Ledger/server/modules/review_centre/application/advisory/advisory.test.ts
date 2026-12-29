@@ -111,6 +111,15 @@ describe("advisory priorities (Q4-09)", () => {
     expect(spies.listFiles.mock.calls[0]![1]).toEqual(["r", "e", "f"]);
   });
 
+  it("puts a cost only the CEO may decide high, for that alone", async () => {
+    const spies = facts({ findExpenses: async () => new Map([["c", { amount: "5.00", assignmentRemovedAt: null }]]) });
+    const page = [header("c", "expense", { requiresCeo: true })];
+    const { priorities } = createPriorities({ run, queuePage: async () => page.map(rowOf), facts: spies });
+
+    const [row] = await priorities(context("pm"), {} as never);
+    expect([row!.item.band, row!.item.reasons]).toEqual(["high", ["requires_ceo"]]);
+  });
+
   it.each(["worker", "client"])("is refused to a %s before anything is read", (role) => {
     const queuePage = vi.fn();
     const { priorities } = createPriorities({ run, queuePage, facts: facts() });

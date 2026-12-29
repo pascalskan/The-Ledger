@@ -3,6 +3,7 @@ import { needsOnlyCeoFacts, type Decider, type OnlyCeoFacts, type SubmissionToDe
 import type { Viewer } from "../domain/access-policy";
 import type { SubmissionHeader } from "../domain/repositories";
 import { actorWith, MANAGERS, type Directory } from "./context";
+import { blocks } from "./issue-view";
 
 // The reviewer as the rules of §4.3 take one, and the only-CEO facts of §4.16 read by set: for the
 // queue, the detail, open and reject alike.
@@ -50,12 +51,10 @@ export async function rowsToDecide(
 
   const ceos = await users.listActiveUsers(uow, { roles: ["ceo"], limit: 3 });
   const activeCeoIds = ceos.map((ceo) => ceo.userId);
-  const managers = new Map(
-    (await users.getUserContexts(uow, [...new Set(needing.map((row) => row.managerId))])).map((user) => [
-      user.userId,
-      user,
-    ]),
-  );
+  const managers = new Map<string, Awaited<ReturnType<Directory["getUserContexts"]>>[number]>();
+  for (const block of blocks([...new Set(needing.map((row) => row.managerId))])) {
+    for (const user of await users.getUserContexts(uow, block)) managers.set(user.userId, user);
+  }
   return rows.map((row) => {
     const jobManager = managers.get(row.managerId);
     return toDecide(actor, row, jobManager === undefined ? null : { activeCeoIds, jobManager });
