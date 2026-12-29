@@ -1039,7 +1039,7 @@ The two later ports are each `listForJob(uow, jobId): UnfinishedItem[]`, `{ huma
 
 JOB's "issue log cost requests in pending_review" are linked expenses, counted with expenses (C4-01). Intake holds the job `S`, so none of this module's items can appear between 3 and 6 (invariant 29); Operational's and the later phases' writers lock the job too (their obligation). The correction window closes by the job's state, read at every intake (invariant 30). The preview cannot show items still on a phone, and the screen says so.
 
-**What closing loses.** A rejected or withdrawn report can no longer be sent again. A cost can still arrive, and waits (D-35), unless a first-time one is past its grace period. Hours can still be entered by hand, and wait for the CEO (D-27), whose acceptance names the rejected or withdrawn ones (§4.7). Problem reports become read-only.
+**What closing loses.** A rejected or withdrawn report can no longer be sent again. A cost can still arrive, and waits (D-35), unless a first-time one is past its grace period. Hours can still be entered by hand, and wait for the CEO (D-27), whose acceptance names the rejected or withdrawn ones (§4.7). Problem reports become read-only. A rejected cost whose correction waits on another job counts as corrected here; if that correction is withdrawn after this job closed, the cost is unfinished on that job, not on this one again.
 
 **Cancellation** keeps its own rule (D-30), unchanged: pending items refuse it, and each loss of `lossesForJob` must be named in `acknowledgedLosses` (`409 UNRESOLVED_LOSSES`). Only the CEO may cancel a job that has losses; a PM asks. Operational adds the D-40 refusal (`422 ISSUE_UNACKNOWLEDGED`) to the cancel command and to approving a cancellation request.
 
