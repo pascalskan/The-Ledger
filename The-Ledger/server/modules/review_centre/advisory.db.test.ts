@@ -347,7 +347,10 @@ describe("advisory priorities (Q4-09)", () => {
       submissionId: corrected, shiftId: shift!.shift_id, rejectedSubmissionRef: first, workedSeconds: 1800,
       breakMinutes: 0, offlineQueued: false,
     });
-    const dear = await expense(w, { header: { requires_ceo: true }, content: { date_incurred: "2026-03-20" } });
+    const dear = await expense(w, {
+      header: { requires_ceo: true },
+      content: { amount: "600.00", date_incurred: "2026-03-20" },
+    });
     await reject(`/expenses/${dear}`);
     const again = await expense(w, { content: { date_incurred: "2026-03-21" } });
     const report = await reportFor(w, await hours(w, 4, { jobId: await w.job() }), true);
@@ -358,6 +361,21 @@ describe("advisory priorities (Q4-09)", () => {
     expect(of(again)).toEqual([again, "high", ["uncorrected_ceo_expense"], ["related_expenses"]]);
     expect(of(report)).toEqual([report, "low", [], ["photos"]]);
     expect(ids((await get(w.ceo, "/advisory/priorities?type=expense")).data)).toEqual([again]);
+  });
+
+  it("relates a manager's re-entry of a worker's cost to that worker's other costs", async () => {
+    const w = await world();
+    const refused = await expense(w, { content: { date_incurred: "2026-03-01" } });
+    expect((await post(w.ceo, `/expenses/${refused}/reject`, { reason: REASON })).status).toBe(200);
+    const other = await expense(w, { content: { date_incurred: "2026-03-15" } });
+    const again = await expense(w, {
+      header: { submitter_id: w.pm.userId, work_of: w.worker.userId, rejected_submission_ref: refused },
+      content: { date_incurred: "2026-03-15" },
+    });
+
+    expect(advice((await get(w.ceo, "/advisory/priorities")).data)).toEqual(
+      [other, again].map((id) => [id, "low", [], ["related_expenses"]]),
+    );
   });
 
   it("refuses a worker, an unreal cursor time and an unknown query", async () => {
@@ -401,7 +419,9 @@ describe("advisory priorities (Q4-09)", () => {
 const decidedDaysAgo = async (w: World, days: number, by: string) => {
   const id = await expense(w, { header: { submitted_at: ago(24 * days + 1) } });
   await pools.owner.inTransaction(async (client) => {
-    await client.query("UPDATE review.submissions SET opened_at = now(), opened_by = $2 WHERE submission_id = $1", [id, by]);
+    await client.query("UPDATE review.submissions SET opened_at = $3, opened_by = $2 WHERE submission_id = $1", [
+      id, by, ago(24 * days),
+    ]);
     await client.query(
       "UPDATE review.submissions SET status = 'rejected', decided_by = $2, decided_at = $3 WHERE submission_id = $1",
       [id, by, ago(24 * days)],
@@ -485,9 +505,6 @@ describe("advisory analytics (Q4-10)", () => {
           [real, id],
         );
       });
-      await owner("UPDATE review.submissions SET opened_at = now(), opened_by = $2 WHERE submission_id = $1", [
-        id, w.ceo.userId,
-      ]);
       await owner(
         `UPDATE review.submissions SET status = 'approved', decided_by = $2,
                 decided_at = submitted_at - interval '1 second' WHERE submission_id = $1`,
@@ -496,6 +513,7 @@ describe("advisory analytics (Q4-10)", () => {
     };
     await acceptedLate(30);
     await acceptedLate(20);
+    await close(w.jobId);
     const read = async () => (await get(w.ceo, "/advisory/analytics")).data;
     const only = await read();
     expect([only.decisions.timesheet, only.medianHoursToDecision]).toEqual([{ approved: 2, rejected: 0 }, null]);
