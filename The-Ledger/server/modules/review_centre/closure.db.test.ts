@@ -641,8 +641,9 @@ describe("what closing writes", () => {
     expect(await everything(w)).toEqual(open);
 
     const items = [{ kind: "issue" as const, id: serious }];
-    // A name of something that is not there is neither recorded nor refused.
-    const sent = [...items, { kind: "deliverable" as const, id: randomUUID() }];
+    // An id in the other case names the same item. A name of something that is not there is neither
+    // recorded nor refused.
+    const sent = [{ kind: "issue" as const, id: serious.toUpperCase() }, { kind: "deliverable" as const, id: randomUUID() }];
     expect(await confirm(w, { notes: "  All seen.\nDone.  ", acknowledged: sent })).toEqual({ outcome: "closed" });
     expect(of(w).map((entry) => [entry.entryType, entry.newValue])).toEqual([
       ["job_closed", { status: "closed", acknowledged: items, acknowledgedTotal: 1 }],
