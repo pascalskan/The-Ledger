@@ -384,10 +384,12 @@ async function report(w: World) {
 type Client = { query: (text: string, values?: unknown[]) => Promise<unknown> };
 
 /** Until some backend of this database waits for a lock: the request under test is then really held. */
-async function blocked(waiting = 1): Promise<void> {
+async function blocked(waiting = 1, on: string | null = null): Promise<void> {
   for (let tries = 0; tries < 200; tries += 1) {
     const [{ n }] = (await owner<{ n: number }>(
-      "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+      `SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = coalesce($1, wait_event)`,
+      [on],
     )) as [{ n: number }];
     if (n >= waiting) return;
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -713,7 +715,9 @@ describe("late hours", () => {
     const otherJob = await w.job();
     const approving = await hours(w, 6, { jobId: otherJob });
     const shiftId = await held(w, 6);
-    const reviewToken = await opened(w.ceo, "timesheet", approving);
+    // The job's manager approves: two commands of one person wait on that person's own row, and would
+    // hide whether the worker's time serialises them.
+    const reviewToken = await opened(w.pm, "timesheet", approving);
     let release!: () => void;
     let reached!: () => void;
     const holding = new Promise<void>((resolve) => (release = resolve));
@@ -722,11 +726,15 @@ describe("late hours", () => {
       reached();
       return holding.then(() => answer);
     });
-    const one = approve(w.ceo, "timesheet", approving, { reviewToken });
+    const one = approve(w.pm, "timesheet", approving, { reviewToken });
     await inPort;
     const two = accept(w, shiftId);
-    await blocked();
-    release();
+    // The worker's time, and no row.
+    try {
+      await blocked(1, "advisory");
+    } finally {
+      release();
+    }
     const refused = await two;
     expect([(await one).status, refused.status, refused.body.error?.code]).toEqual([200, 409, "OVERLAP_NOT_CONFIRMED"]);
     expect(refused.body.error.details.records).toMatchObject([{ submissionId: approving }]);
