@@ -29,6 +29,7 @@ import {
   approvalEffectsPort,
   ApprovalRefused,
   createReviewCentreModule,
+  findPriceVisible,
   readApprovalForEffects,
   type ApprovalEffects,
   type UsageCatalogue,
@@ -94,8 +95,11 @@ const effects: ApprovalEffects = {
     }),
 };
 
+/** What a port writes before it fails. */
+const EFFECT_ENTRY = "test_effect_written";
 const finance: ModuleRegistration = {
   name: "financial_normalization",
+  auditEntryTypes: [{ type: EFFECT_ENTRY, jobRequired: false }],
   providesPorts: [bind(approvalEffectsPort, () => effects)],
 };
 
@@ -380,12 +384,12 @@ async function report(w: World) {
 type Client = { query: (text: string, values?: unknown[]) => Promise<unknown> };
 
 /** Until some backend of this database waits for a lock: the request under test is then really held. */
-async function blocked(): Promise<void> {
+async function blocked(waiting = 1): Promise<void> {
   for (let tries = 0; tries < 200; tries += 1) {
     const [{ n }] = (await owner<{ n: number }>(
       "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
     )) as [{ n: number }];
-    if (n > 0) return;
+    if (n >= waiting) return;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   throw new Error("nothing was held");
@@ -571,6 +575,227 @@ describe("approving a cost and a report", () => {
     }
     plans.clear();
     expect((await send()).status).toBe(200);
+  });
+});
+
+describe("late hours", () => {
+  /** A shift of the worker ended after the job was closed, which Operational holds. Its id. */
+  async function held(w: World, hoursAgo: number) {
+    await close(w.jobId);
+    const sent = completed(w, { startedAt: ago(hoursAgo), endedAt: ago(hoursAgo - 1) });
+    expect((await call(w.worker, "post", "/workers/me/shifts", sent)).status).toBeLessThan(300);
+    return sent.shiftId;
+  }
+  const accept = (w: World, shiftId: string, body: object = {}) =>
+    call(w.ceo, "post", `/held-hours/${shiftId}/accept`, { reason: REASON, ...body });
+  const heldStatus = async (shiftId: string) =>
+    (await owner<{ status: string }>("SELECT status FROM operational.held_shifts WHERE shift_id = $1", [shiftId]))[0]!
+      .status;
+  const made = async (shiftId: string) =>
+    (await owner<{ submission_id: string; status: string; opened_at: Date | null }>(
+      "SELECT submission_id, status, opened_at FROM review.submissions WHERE shift_id = $1",
+      [shiftId],
+    ))[0];
+  const price = (who: Person, jobId: string) =>
+    createUnitOfWorkRunner({ pool: pools.app }).run(
+      "review_centre",
+      createExecutionContext({
+        companyId: toCompanyId(who.companyId),
+        actor: { kind: "user", userId: who.userId, role: who.role },
+      }),
+      (uow) => findPriceVisible(uow, jobId),
+    );
+
+  it("are approved as they are accepted, once every refused or approved overlap is named", async () => {
+    const w = await world();
+    const [second, third] = [await w.job(), await w.job()];
+    const rejected = await hours(w, 6, { jobId: second });
+    expect((await post(w.ceo, `/timesheets/${rejected}/reject`, { reason: REASON })).status).toBe(200);
+    const approvedOne = await hours(w, 6, { jobId: third });
+    expect((await approveFresh(w.ceo, "timesheet", approvedOne)).status).toBe(200);
+    const shiftId = await held(w, 6);
+
+    const without = await accept(w, shiftId);
+    expect([without.status, without.body.error.code, await heldStatus(shiftId)]).toEqual([
+      409, "OVERLAP_NOT_CONFIRMED", "held",
+    ]);
+    const named = without.body.error.details.records.map((r: { submissionId: string }) => r.submissionId);
+    expect(named.sort()).toEqual([rejected, approvedOne].sort());
+
+    expect((await accept(w, shiftId, { confirmedOverlaps: named })).status).toBeLessThan(300);
+    const row = (await made(shiftId))!;
+    expect([row.status, row.opened_at, await heldStatus(shiftId)]).toEqual(["approved", null, "accepted"]);
+    expect(callsFor(row.submission_id)[0]!.input).toMatchObject({
+      approvedBy: w.ceo.userId, workerId: w.worker.userId, billableSeconds: 3600, rate: RATE,
+    });
+    // The manager is shown no price of late hours.
+    expect(await price(w.ceo, w.jobId)).toEqual([row.submission_id]);
+    expect(await price(w.pm, w.jobId)).toEqual([]);
+  });
+
+  /** The same hours, typed by the CEO on the closed job. */
+  async function heldTyped(w: World, hoursAgo: number) {
+    await close(w.jobId);
+    const { shiftId, startedAt, endedAt } = completed(w, { startedAt: ago(hoursAgo), endedAt: ago(hoursAgo - 1) });
+    const sent = { shiftId, workerId: w.worker.userId, startedAt, endedAt, breakMinutes: 0, reason: REASON };
+    expect((await call(w.ceo, "post", `/jobs/${w.jobId}/shifts`, sent)).status).toBeLessThan(300);
+    return shiftId;
+  }
+  const timesheetsOf = async (shiftId: string) =>
+    (await owner("SELECT 1 FROM review.submissions WHERE shift_id = $1", [shiftId])).length;
+
+  it.each([
+    ["the worker sent", false, ["starts_before_assignment", "late_hours"]],
+    ["the CEO typed", true, ["starts_before_assignment", "manual_entry", "pm_closed", "late_hours", "reviewer_involved"]],
+  ])("mark the approval's entry for hours %s, and accepting again adds nothing", async (_name, typed, flags) => {
+    const w = await world();
+    const shiftId = typed ? await heldTyped(w, 6) : await held(w, 6);
+    const sent = await statementsDuring(pools.owner, async () =>
+      expect((await accept(w, shiftId)).status).toBe(200),
+    );
+    // The writer's values: the type is the second, the new value the thirteenth, the metadata the fifteenth.
+    const entry = sent.find((statement) => statement.values[1] === "timesheet_approved")!;
+    const [{ decided_at }] = (await owner<{ decided_at: Date }>(
+      "SELECT decided_at FROM operational.held_shifts WHERE shift_id = $1",
+      [shiftId],
+    )) as [{ decided_at: Date }];
+    expect(JSON.parse(entry.values[12] as string)).toMatchObject({
+      flags,
+      heldShiftId: shiftId,
+      acceptedAt: decided_at.toISOString(),
+      acceptedOwnEntry: typed,
+      approverEnteredHours: typed,
+    });
+    expect(String(entry.values[14])).not.toMatch(/heldShiftId|acceptedAt|acceptedOwnEntry|late_hours/);
+    expect(calls).toHaveLength(1);
+
+    expect((await accept(w, shiftId)).status).toBe(200);
+    expect([await timesheetsOf(shiftId), calls.length]).toEqual([1, 1]);
+  });
+
+  it.each([
+    ["accept", "accept", false],
+    ["accept", "accept", true],
+    ["accept", "decline", false],
+    ["decline", "accept", false],
+  ])("go to whoever asked first: %s, then %s (the other CEO first: %s)", async (one, two, swapped) => {
+    const w = await world();
+    const shiftId = await held(w, 6);
+    const other = await user(w.companyId, "ceo");
+    const [leader, follower] = swapped ? [other, w.ceo] : [w.ceo, other];
+    const path = (verb: string) => `/held-hours/${shiftId}/${verb}`;
+    const first = await signedIn(leader, "post", path(one), { reason: REASON });
+    const then = await signedIn(follower, "post", path(two), { reason: REASON });
+    let sentFirst!: ReturnType<typeof first>;
+    let sentThen!: ReturnType<typeof then>;
+    await pools.owner.inTransaction(async (client) => {
+      await client.query("SELECT 1 FROM operational.held_shifts WHERE shift_id = $1 FOR UPDATE", [shiftId]);
+      // `then` sends a request: the first waits before the second is sent.
+      sentFirst = Promise.resolve(first()) as unknown as ReturnType<typeof first>;
+      await blocked(1);
+      sentThen = Promise.resolve(then()) as unknown as ReturnType<typeof then>;
+      await blocked(2);
+    });
+    const [won, lost] = [await sentFirst, await sentThen];
+    expect([won.status, lost.status, lost.body.error?.code]).toEqual([200, 409, "ALREADY_DECIDED"]);
+    const [decided] = await owner<{ status: string; decided_by: string }>(
+      "SELECT status, decided_by FROM operational.held_shifts WHERE shift_id = $1",
+      [shiftId],
+    );
+    const accepted = one === "accept";
+    expect(decided).toEqual({ status: accepted ? "accepted" : "declined", decided_by: leader.userId });
+    expect([await timesheetsOf(shiftId), calls.length]).toEqual(accepted ? [1, 1] : [0, 0]);
+    if (accepted) expect(calls[0]!.input).toMatchObject({ approvedBy: leader.userId });
+  });
+
+  it("wait for an approval of overlapping hours, then name it", async () => {
+    const w = await world();
+    const otherJob = await w.job();
+    const approving = await hours(w, 6, { jobId: otherJob });
+    const shiftId = await held(w, 6);
+    const reviewToken = await opened(w.ceo, "timesheet", approving);
+    let release!: () => void;
+    let reached!: () => void;
+    const holding = new Promise<void>((resolve) => (release = resolve));
+    const inPort = new Promise<void>((resolve) => (reached = resolve));
+    plans.set(approving, (answer) => {
+      reached();
+      return holding.then(() => answer);
+    });
+    const one = approve(w.ceo, "timesheet", approving, { reviewToken });
+    await inPort;
+    const two = accept(w, shiftId);
+    await blocked();
+    release();
+    const refused = await two;
+    expect([(await one).status, refused.status, refused.body.error?.code]).toEqual([200, 409, "OVERLAP_NOT_CONFIRMED"]);
+    expect(refused.body.error.details.records).toMatchObject([{ submissionId: approving }]);
+    expect([await heldStatus(shiftId), await timesheetsOf(shiftId)]).toEqual(["held", 0]);
+  });
+
+  it("stay held without a provider of the port", async () => {
+    const w = await world();
+    const shiftId = await held(w, 6);
+    const real = app;
+    app = bare;
+    const without = await accept(w, shiftId);
+    app = real;
+    expect([without.status, without.body.error.code]).toEqual([503, "APPROVAL_UNAVAILABLE"]);
+    expect([await heldStatus(shiftId), await timesheetsOf(shiftId)]).toEqual(["held", 0]);
+  });
+
+  /**
+   * The acceptance fails after it has written, and leaves nothing: no row in either module, and the
+   * transaction which wrote its audit entries and events is undone.
+   */
+  async function leavesNothing(w: World, shiftId: string, intercept?: Parameters<typeof statementsDuring>[2]) {
+    const sent = await statementsDuring(
+      pools.owner,
+      async () => expect((await accept(w, shiftId)).status).toBe(500),
+      intercept,
+    );
+    const written = sent.findIndex((statement) => statement.values[1] === "timesheet_pending_review");
+    expect(written).toBeGreaterThan(-1);
+    const ended = sent
+      .slice(written)
+      .find((statement) => statement.connection === sent[written]!.connection && /^(COMMIT|ROLLBACK)/.test(statement.text));
+    expect(ended?.text).toMatch(/^ROLLBACK/);
+    const count = async (from: string, id: string) => (await owner(`SELECT 1 FROM ${from} = $1`, [id])).length;
+    expect([
+      await heldStatus(shiftId),
+      await count("operational.shifts WHERE shift_id", shiftId),
+      await timesheetsOf(shiftId),
+      await count("review.timesheet_pricing WHERE company_id", w.companyId),
+    ]).toEqual(["held", 0, 0, 0]);
+  }
+
+  it("leave nothing when the port fails after writing, or the audit write fails, and are accepted afterwards", async () => {
+    const w = await world();
+    const shiftId = await held(w, 6);
+    const real = effects.timesheetApproved;
+    let wrote = false;
+    effects.timesheetApproved = async (uow) => {
+      await uow.audit.append({
+        entryType: EFFECT_ENTRY, sourceObjectType: "Timesheet", sourceObjectId: shiftId, jobId: w.jobId,
+      });
+      wrote = true;
+      throw new Error("down");
+    };
+    try {
+      await leavesNothing(w, shiftId);
+    } finally {
+      effects.timesheetApproved = real;
+    }
+    expect(wrote).toBe(true);
+
+    await leavesNothing(w, shiftId, (statement) => {
+      if (statement.values[1] !== "timesheet_approved") return false;
+      statement.loseReply(new Error("the audit log is down"));
+      return true;
+    });
+
+    expect((await accept(w, shiftId)).status).toBe(200);
+    expect(await timesheetsOf(shiftId)).toBe(1);
   });
 });
 

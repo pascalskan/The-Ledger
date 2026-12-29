@@ -42,6 +42,20 @@ async function findTimesheet(uow: UnitOfWork, submissionId: string): Promise<Tim
 export const reviewFactsRepository: ReviewFactsRepository<UnitOfWork> = {
   findTimesheet,
 
+  async listTimesheetsOfJob(uow, jobId) {
+    return uow.tx
+      .select({
+        submissionId: submissions.submissionId,
+        submitterId: submissions.submitterId,
+        workOf: submissions.workOf,
+        heldShiftId: timesheetSubmissions.heldShiftId,
+      })
+      .from(submissions)
+      .innerJoin(timesheetSubmissions, headerOfFacts)
+      .where(and(eq(submissions.companyId, uow.context.companyId), eq(submissions.jobId, jobId)))
+      .orderBy(asc(submissions.submittedAt), asc(submissions.submissionId));
+  },
+
   async findFirstHours(uow, shiftId) {
     const [row] = await uow.tx
       .select({

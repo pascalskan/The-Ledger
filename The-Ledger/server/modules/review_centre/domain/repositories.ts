@@ -18,6 +18,8 @@ import type { StoredFlags } from "./shift-timesheet";
 
 /** A timesheet as made at shift end: header, facts and price. */
 export interface NewTimesheet extends StoredFlags {
+  /** The held record that these are accepted from: late hours only (§4.7). Required, not to be forgotten. */
+  readonly heldShiftId: string | null;
   readonly submissionId: string;
   readonly jobId: string;
   readonly workerId: string;
@@ -612,7 +614,17 @@ export interface RelatedExpense {
   readonly uncorrectedCeo: boolean;
 }
 
+/** What the price rule of §4.4 asks of one timesheet. */
+export interface PriceRow {
+  readonly submissionId: string;
+  readonly submitterId: string;
+  readonly workOf: string | null;
+  readonly heldShiftId: string | null;
+}
+
 export interface ReviewFactsRepository<Unit> {
+  /** Every timesheet of the job, in any status. */
+  listTimesheetsOfJob(unit: Unit, jobId: string): Promise<readonly PriceRow[]>;
   findTimesheet(unit: Unit, submissionId: string): Promise<TimesheetFacts | null>;
   /** The shift's first timesheet. */
   findFirstHours(unit: Unit, shiftId: string): Promise<FirstHours | null>;

@@ -12,7 +12,7 @@ import type { SubmissionType } from "../domain/codes";
 import { InvalidValueError, RefusedError } from "../domain/errors";
 import { ApprovalReason } from "../domain/reason";
 import { needsReceipt, type Flag } from "../domain/review-flags";
-import type { PricingRepository, SubmissionHeader } from "../domain/repositories";
+import type { ApprovedOverlap, PricingRepository, SubmissionHeader } from "../domain/repositories";
 import { assertOpenedForApproval } from "../domain/submission";
 import { authorOf } from "../domain/re-entry";
 import type { AppliedReport, ApprovalEffects, ApprovedSubmission, FinancialRecordRef } from "./approval-effects";
@@ -228,8 +228,8 @@ export interface TimesheetApprovalDependencies
 
 /**
  * The approval of hours, from the overlap confirmation on. The caller holds the job, the worker's
- * time and the header, and has checked who may decide. A late acceptance (M3d) is to come through
- * here, and will need its own values in the approval entry.
+ * time and the header, and has checked who may decide. A late acceptance comes through here too, with
+ * further overlaps to be named and further values for the approval entry.
  */
 export function createTimesheetApproval(deps: TimesheetApprovalDependencies) {
   return async function approveTimesheet(
@@ -237,10 +237,14 @@ export function createTimesheetApproval(deps: TimesheetApprovalDependencies) {
     approval: Approval,
     checked: { readonly flags: readonly Flag[]; readonly onlyCeo: boolean },
     inputs: TimesheetInputs,
+    late?: { readonly overlaps: readonly ApprovedOverlap[]; readonly entry: Readonly<Record<string, JsonValue>> },
   ): Promise<void> {
     const { header, approvedBy } = approval;
     const { submissionId } = header;
-    const overlaps = await deps.workerTime.findApprovedOverlaps(uow, submissionId);
+    const overlaps = [
+      ...(await deps.workerTime.findApprovedOverlaps(uow, submissionId)),
+      ...(late?.overlaps ?? []),
+    ].sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime() || (a.submissionId < b.submissionId ? -1 : 1));
     const named = new Set(inputs.confirmedOverlaps);
     if (inputs.confirmedOverlaps.some((id) => !overlaps.some((other) => other.submissionId === id))) {
       throw new ValidationError(undefined, { confirmedOverlaps: ["One of these does not overlap."] });
@@ -289,6 +293,7 @@ export function createTimesheetApproval(deps: TimesheetApprovalDependencies) {
       });
     }
 
+    const approverEnteredHours = await entered([submissionId]);
     await decide(
       deps,
       uow,
@@ -321,7 +326,9 @@ export function createTimesheetApproval(deps: TimesheetApprovalDependencies) {
         rate: price.rate,
         rateCurrency: price.rateCurrency,
         grossValue: price.grossValue,
-        approverEnteredHours: await entered([submissionId]),
+        approverEnteredHours,
+        // Who accepts late hours is who approves them: one answer serves both marks.
+        ...(late === undefined ? {} : { ...late.entry, acceptedOwnEntry: approverEnteredHours }),
       },
       further,
     );

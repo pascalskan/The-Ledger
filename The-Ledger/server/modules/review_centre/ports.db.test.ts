@@ -21,7 +21,7 @@ import {
 import { createIdentityModule } from "../identity";
 import { operationalModule } from "../operational";
 import { tenantModule } from "../tenant";
-import { createPendingSubmissionsProvider, createShiftEndedProvider } from "./dependencies";
+import { createPendingSubmissionsProvider } from "./dependencies";
 import { createReviewCentreModule } from "./index";
 
 // Part 4.1 against the real database and through real HTTP: what every way of ending a shift writes
@@ -570,11 +570,12 @@ describe("what Operational asks before a job is cancelled", () => {
     ]);
   });
 
-  it("provides the two ports, each made without the platform's dependencies", () => {
-    expect(createReviewCentreModule().providesPorts!.map((b) => b.token.name)).toEqual([
-      "operational.shiftEnded",
-      "operational.pendingSubmissions",
+  it("provides the two ports, the shift end's using the two that a late acceptance calls", () => {
+    expect(
+      createReviewCentreModule().providesPorts!.map((b) => [b.token.name, (b.uses ?? []).map((token) => token.name)]),
+    ).toEqual([
+      ["operational.shiftEnded", ["platform.userAuthority", "review_centre.approvalEffects"]],
+      ["operational.pendingSubmissions", []],
     ]);
-    expect(Object.keys(createShiftEndedProvider())).toEqual(["onShiftEnded"]);
   });
 });
