@@ -1,6 +1,6 @@
 # PHASE 3 — OPERATIONAL MODULE
 
-Version: 1.1.3 — the last review round (change log below)
+Version: 1.1.5 (change log below)
 Status: **APPROVED** by the owner on December 27, 2026, with the changes of D-25 to D-31 (BACKEND_OPEN_DECISIONS), which are the authority. Those changes are reviewed as usual and need no new approval unless they raise a new question (D-31). Version 1.1 applies D-32 to D-42 (December 28, 2026) on the same footing; its build jobs are in §11.5.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-3-spec` (from `backend` @ 2e6a508)
@@ -37,6 +37,7 @@ Choices the sources did not settle are numbered `OQ3-nn` in §12, with the answe
 | 1.1.2 | Cross-plan reviews: the grace list shows no draft job (Q3-25, G3-194); `lossesForJob` covers reports too (§1.5); A5 adds two partial indexes (§3.13); A8 runs before A5 and A3 at any point; more tests named for A4, A7 and A8 (§11.5) |
 | 1.1.3 | Review round 3: the lift filter stays in SQL (§4.15); what the grace list leaves out (Q3-25); the built tests that A4, A5 and A6 break (§11.5) |
 | 1.1.4 | PM's ruling (Phase 4, review of late hours): the CEO's view of a held record also lists declined records of the same time (§6.3); amendment to 3.3's built code, with Phase 4's M3d |
+| 1.1.5 | PM's ruling (reviews of the whole of Phase 4): `operational.jobClosure` gains the read `shiftsInProgress`, so that the closing preview names what closing would refuse (§4.9, UC3-28) |
 
 ---
 
@@ -771,7 +772,7 @@ Events are the roadmap's list and nothing else; their payloads are ids, statuses
 
 | Contract | Implemented by | Shape |
 |---|---|---|
-| `operational.jobClosure` (`roles: ['ceo']`, so people only) | **Operational**; required by the Review Centre | `lockForClosure(uow, jobId)` → job; `unfinishedForJob(uow, jobId)` → `UnfinishedItem[]`; `close(uow, jobId, notes, acknowledged: UnfinishedItem[])`; `recordBlocked(uow, jobId, pendingCounts)` |
+| `operational.jobClosure` (`roles: ['ceo']`, so people only) | **Operational**; required by the Review Centre | `lockForClosure(uow, jobId)` → job; `unfinishedForJob(uow, jobId)` → `UnfinishedItem[]`; `shiftsInProgress(uow, jobId)` → `{ shiftId, workerId, startedAt }[]`, oldest first (1.1.5: the preview names what `close` would refuse); `close(uow, jobId, notes, acknowledged: UnfinishedItem[])`; `recordBlocked(uow, jobId, pendingCounts)` |
 | `operational.pendingSubmissions` | Review Centre | `countForJob(uow, jobId)` → `{ timesheet, report, expense }`, items awaiting review; `lossesForJob(uow, jobId)` → `{ submissionId, type }[]`, the rejected and withdrawn ones not re-sent; `unacknowledgedSeriousIssues(uow, jobId)` → issue ids (`uuid[]`): severity `safety` or `critical`, status `open` (D-40). All three asked on **every** cancellation (UC3-23), under the job lock |
 | `operational.shiftEnded` (`humanOnly`) | Review Centre | `onShiftEnded(uow, {shiftId, jobId, assignmentId, assignedAt, workerId, startedAt, endedAt, breakMinutes, notes, deviceId, offlineQueued, startReceivedAt, endReceivedAt, pmClosed, pmClosedBy, pmCloseReason, recordedBy, removedAt, rate, rateCurrency, rateSource, rateSetBy, lateAcceptance})` → `timesheetId`; `lateAcceptance` is `{ heldShiftId, acceptedBy, acceptedAt, confirmedOverlaps: uuid[] }` or `null` |
 | `identity.archivedWork` (`humanOnly`, `ceo`; defined by Identity) | **Operational** | `describe(uow, userId)`, as Phase 2 §4.14 (below) |
@@ -1069,12 +1070,13 @@ All take the job `NKU` unless stated. "Open" means not `closed` or `cancelled`.
 
 ### 5.4 Closure (no route in this module)
 
-UC3-28 is the four methods of `operational.jobClosure` (§4.9), run inside the **Review Centre's** unit:
+UC3-28 is the methods of `operational.jobClosure` (§4.9), run inside the **Review Centre's** unit:
 
 | Method | Does |
 |---|---|
 | `lockForClosure(uow, jobId)` | Locks the job `NKU`. Unknown: `404`. Not `pending_closure`: refused. A shift in progress: refused. Returns the job context |
 | `unfinishedForJob(uow, jobId)` | A read (§4.9): the unfinished milestones, deliverables and pending requests |
+| `shiftsInProgress(uow, jobId)` | A read: the job's shifts without an end, oldest first |
 | `close(uow, jobId, notes, acknowledged)` | Under the same lock: state checked again; sets `closed`, `closed_at`, `closed_by`, `closure_notes`; `job_closed` (with the items given, possibly none; past 500 the rest in `job_acknowledged_items`, §4.9), `JobClosed`. Operational records them and checks nothing: Phase 4 compares under this lock. A `closed` or `cancelled` job, so a second call: `JOB_NOT_OPEN` |
 | `recordBlocked(uow, jobId, counts)` | `job_closure_blocked` with the counts; changes no row |
 
