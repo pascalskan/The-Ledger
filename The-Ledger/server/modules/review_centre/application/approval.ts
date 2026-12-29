@@ -17,7 +17,6 @@ import { authorOf } from "../domain/re-entry";
 import type { AppliedReport, ApprovalEffects, ApprovedSubmission } from "./approval-effects";
 import { command, MANAGERS, type ReviewDependencies } from "./context";
 import {
-  ApprovalRefused,
   checkedApplied,
   checkedRecords,
   checkedReportRecords,
