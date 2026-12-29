@@ -1662,7 +1662,7 @@ describe("a correction on top", () => {
     expect([made.status, made.body.data.correctionNo, made.body.data.changes]).toEqual([
       201, 1, [{ field: "amount", lineNo: null, previous: "12.50", value: "13.00" }],
     ]);
-    const second = await correct(w.ceo, id, note([{ field: "amount", value: "14" }], 1));
+    const second = await correct(w.ceo, id, note([{ field: "amount", value: "4321" }], 1));
     expect([second.status, second.body.data.changes[0].previous]).toEqual([201, "13.00"]);
     expect(await answered(correct(w.pm, id, first))).toEqual([200, undefined]);
     expect(await answered(correct(w.pm, id, { ...first, reason: "Another reason altogether" }))).toEqual([
@@ -1671,13 +1671,14 @@ describe("a correction on top", () => {
 
     const after = await detail(w.pm, "expenses", id);
     expect(after.corrections.map((c: Body) => c.correctionNo)).toEqual([1, 2]);
+    expect(after.correctionCount).toBe(2);
     expect([after.status, after.amount, after.flags, after.reviewToken]).toEqual([
       before.status, before.amount, before.flags, before.reviewToken,
     ]);
     const history = (await call(w.ceo, "get", `/review-centre/submissions?status=decided&jobId=${w.jobId}`)).body.data;
     expect(history.map((row: Body) => [row.submissionId, row.correctionCount])).toEqual([[id, 2]]);
     const theirs = JSON.stringify([await read(w.worker, "/submissions"), await read(w.worker, `/submissions/${id}`)]);
-    expect([theirs.includes("The ticket"), theirs.includes("14.00"), theirs.includes("correction")]).toEqual([
+    expect([theirs.includes("The ticket"), theirs.includes("4321.00"), theirs.includes("correction")]).toEqual([
       false, false, false,
     ]);
   });
