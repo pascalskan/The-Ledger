@@ -1,7 +1,7 @@
 # PHASE 4 — REVIEW CENTRE MODULE
 
 Version: v0.14.6 — the reviews of the whole phase
-Status: **Approved by the owner on December 28, 2026** (v0.13.2, with answers: D-32 to D-42). This version writes the answers in. Its changes are reviewed as usual and need the owner again only if they raise a new question (§12).
+Status: **Approved by the owner on December 28, 2026** (v0.13.2, with answers: D-32 to D-42). This version writes the answers in. Its changes were reviewed as usual and raised no new question. **Built and merged** (December 29, 2026).
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4-amend-d32` (from `backend` at 4fb181c; parts 4.0 and 4.1 are built)
 
@@ -1860,7 +1860,7 @@ The frontend does not change in this phase (D-13). Track F meets these.
 
 ## 11. COMMIT PLAN
 
-**Allowed:** all jobs; the owner approved the plan with D-32 to D-42. **Built and merged:** P1, T0, part 4.1 (M1a, M1b, M1c, G0, G1) and P2. M2a is being built. Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch.
+**Built and merged:** every job of this section (merge log, `../merge-log/PHASE-4.md`). Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch.
 
 Files named here were read on the merged `backend` (4fb181c). Each job searches again before its first commit and reports any file it must change and may not.
 

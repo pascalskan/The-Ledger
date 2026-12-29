@@ -28,7 +28,7 @@ Records of finished work. Take the newest for the area; do not read the folder.
 
 | Area | Newest | Earlier |
 |---|---|---|
-| Backend | `backend-phase-4-part-1-handoff-2026-12-28.md` | `backend-phase-3-handoff-2026-12-28.md`, `backend-phase-2-handoff-2026-12-27.md`, `backend-phase-1-handoff-2026-12-25.md`, `backend-phase-0-handoff-2026-12-12.md` |
+| Backend | `backend-phase-4-handoff-2026-12-29.md` | `backend-phase-4-part-1-handoff-2026-12-28.md`, `backend-phase-3-handoff-2026-12-28.md`, `backend-phase-2-handoff-2026-12-27.md`, `backend-phase-1-handoff-2026-12-25.md`, `backend-phase-0-handoff-2026-12-12.md` |
 | Frontend audit fixes | `frontend-audit-remaining-fixes-handoff.md` | `frontend-audit-a11y-fixes-handoff.md` |
 | Platform naming and structure | `workstream-e-platform-ia-handoff.md` | — |
 | Client portal | `client-portal-workstream-handoff.md` | — |
