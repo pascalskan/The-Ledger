@@ -114,7 +114,7 @@ The port is one object, so all three handlers arrive together. **Parts 5.2 to 5.
 | Phase 4 `findEnteredByActor(uow, submissionIds)` (for §4.7) | Given (§4.7 there): those of the given timesheets whose hours the unit's actor entered by hand or closed. Not used for totals |
 | Phase 4 `findPriceVisible(uow, jobId)` (for §4.6) | `uuid[]`: of the job's timesheet submissions, those whose price Phase 4 §4.4 shows the unit's user. It reads the facts in one query and applies the **same function** of `access-policy.ts`, so the rule has no second copy. Ids only, no money, no lock; a live PM or CEO; called by this module only |
 | Phases 3 and 4, late hours (D-27) | Operational holds them; when the CEO accepts, the Review Centre creates the timesheet, approves it and calls `timesheetApproved`, in one unit. It passes what any approval passes, the price at shift end included. Late hours and late costs are the only ways a record is made on a `closed` or `cancelled` job |
-| Phase 4's check for D-36.1, `isOnlyActiveCeo` or as it is named there (for §4.3) | **To be exported by part 5.4** from Phase 4's `index.ts`, not written a second time |
+| Phase 4's check for D-36.1, `isOnlyCeoException` with its facts (for §4.3) | **To be exported by part 5.4** from Phase 4's `index.ts`, not written a second time |
 | Phase 4, late costs (D-35) | An ordinary expense approval; `expenseApproved` also gets `arrivedLate: boolean` (§4.5) |
 | Phase 4, a leaver's work entered again (D-36) | `review.submissions.work_of`; the effects port's `workerId` is `coalesce(work_of, submitter_id)` (§4.5) |
 | **Given to Phase 4** (D-39) | The provider of its optional port `review_centre.unfinishedCorrections` (§4.16) |
