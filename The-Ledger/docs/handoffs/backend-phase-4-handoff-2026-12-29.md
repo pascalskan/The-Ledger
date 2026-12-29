@@ -94,6 +94,8 @@ Playwright on c98771b3 (laptop, frontend-only mode, December 29, 2026): 979 pass
 
 The owner may change any of these. The first group matters most: it is about pay and about who decides.
 
+On December 29, 2026 the owner was asked about six of them in the final report (points 1 and 2 as one; 4; 7; the late correction in 9; the first two sentences of 13; the first sentence of 15) and said they are okay. The rest were pointed to here and have no answer yet.
+
 **Pay and who decides**
 1. A manager who types in or closes a worker's hours sees that worker's pay on them, because they check them (D-32). So a manager can learn a worker's rate that way.
 2. That manager may also confirm that those hours overlap hours already approved. The history says that they entered them.
