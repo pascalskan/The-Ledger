@@ -617,7 +617,7 @@ No list sorts by a name. Every sort ends with an id.
 | Corrections on top of an item | `correction_no` | `item_corrections_sequence_key` |
 | Files of an owner | `position, file_id` | `files (company_id, submission_id, position, file_id)`, `(company_id, issue_id, position, file_id)` |
 | Files an account declared (§4.15) | `created_at` | `files (company_id, uploaded_by, created_at)` |
-| Limit notices | `first_hit_at, notice_id`, newest first | `submission_limit_notices (company_id, first_hit_at, notice_id)` |
+| Limit notices of the last days (§4.15), a look-up | `first_hit_at` | `submission_limit_notices (company_id, first_hit_at, notice_id)` |
 | Warnings: the last 7 days (§4.15) | — | the company history and issue indexes above, by time |
 | Warnings: hours a manager entered | — | the company history index, by time; no index of its own |
 
@@ -1179,7 +1179,7 @@ The daily rates of 2, 5 and 2 are this specification's assumption, not measured.
 | Timesheets of one person, any jobs | `submissions` of type timesheet | 30 | 60 |
 | Hours entered by one manager, any jobs and workers | first timesheets of a shift with `recorded_by` that manager, not their own | 100 | 200 |
 
-**The queries.** One for each line, all bounded by `submitted_at` (`created_at` for issues) within 7 days: the rows are grouped by the account (and job), and "in any 24 hours" is a `count(*)` over a `RANGE '24 hours' PRECEDING` window. They read the company indexes by time (§3.12); the third joins the timesheet rows, with its partial index on `recorded_by`. The limits above bound what one account can put into those 7 days. A fourth query reads `enteredBy`: the `recorded_by`, other than the worker, of the listed people's timesheets in the same 7 days.
+**The queries.** One for each line, all bounded by `submitted_at` (`created_at` for issues) within 7 days: the rows are grouped by the account (and job), and "in any 24 hours" is a `count(*)` over a `RANGE '24 hours' PRECEDING` window. They read the company indexes by time (§3.12); the third joins the timesheet rows by their id. The limits above bound what one account can put into those 7 days. A fourth query reads `enteredBy`: the `recorded_by`, other than the worker, of the listed people's timesheets in the same 7 days.
 
 The timesheet warnings exist because 50 shift records, Phase 3's daily limit, never pass the first. A warning refuses nothing, marks no item and writes nothing, in `shiftEnded` or anywhere. Its wording is neutral: "An unusual number of items from this person recently. Check with them if you did not expect it." For a manager: "An unusual number of hours entered by this person recently." An honest offline week may raise it.
 
