@@ -630,10 +630,19 @@ export interface ReviewFactsRepository<Unit> {
   /** Every timesheet of the job, in any status. */
   listTimesheetsOfJob(unit: Unit, jobId: string): Promise<readonly PriceRow[]>;
   findTimesheet(unit: Unit, submissionId: string): Promise<TimesheetFacts | null>;
-  /** The shift's first timesheet. */
-  findFirstHours(unit: Unit, shiftId: string): Promise<FirstHours | null>;
-  listIntersecting(unit: Unit, submissionId: string): Promise<readonly IntersectingShift[]>;
-  listRelatedExpenses(unit: Unit, submissionId: string): Promise<readonly RelatedExpense[]>;
+  // The rest by set: one statement for the rows named, and an id with nothing to tell is absent.
+  findTimesheets(unit: Unit, submissionIds: readonly string[]): Promise<ReadonlyMap<string, TimesheetFacts>>;
+  /** Each shift's first timesheet, by shift id. */
+  findFirstHours(unit: Unit, shiftIds: readonly string[]): Promise<ReadonlyMap<string, FirstHours>>;
+  listIntersecting(
+    unit: Unit,
+    submissionIds: readonly string[],
+  ): Promise<ReadonlyMap<string, readonly IntersectingShift[]>>;
+  listRelatedExpenses(
+    unit: Unit,
+    submissionIds: readonly string[],
+    options?: { readonly sameAuthorOnly?: boolean },
+  ): Promise<ReadonlyMap<string, readonly RelatedExpense[]>>;
 }
 
 /** A timesheet's frozen price. Decimal text. */

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { bind, userAuthorityPort, type ModuleRegistration, type UnitOfWork } from "../../platform";
 import { jobClosurePort, pendingSubmissionsPort, shiftEndedPort } from "../operational";
+import { createAdvisoryRouter } from "./api/advisory-router";
 import { createClosureRouter } from "./api/closure-router";
 import { createFilesRouter } from "./api/files-router";
 import { createIssueRouter } from "./api/issue-router";
@@ -11,6 +12,7 @@ import { createReadApprovalForEffects } from "./application/approval-read";
 import type { UsageCatalogue } from "./application/usage-catalogue";
 import {
   createClosureUseCases,
+  createAdvisory,
   createFileDependencies,
   createPendingSubmissionsProvider,
   createReviewDependencies,
@@ -81,6 +83,7 @@ export function createReviewCentreModule(options: ReviewCentreOptions = {}): Mod
           createIssueRouter(deps, shared),
           createReviewRouter(deps, review),
           createClosureRouter(deps, createClosureUseCases(deps, shared, review.reads)),
+          createAdvisoryRouter(deps, createAdvisory(shared, review.reads)),
         );
       },
     },

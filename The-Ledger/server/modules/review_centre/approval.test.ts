@@ -93,9 +93,12 @@ function world(setup: Setup = {}) {
     },
     reviewFacts: {
       findTimesheet: async () => facts,
-      findFirstHours: async () => ({ submissionId: ID, workedSeconds: 3600, breakMinutes: 0 }),
-      listIntersecting: async () => [],
-      listRelatedExpenses: async () => [],
+      findTimesheets: async () => new Map([[ID, facts]]),
+      // By the shift of whatever header the test gives.
+      findFirstHours: async (_u: unknown, [shiftId]: string[]) =>
+        new Map([[shiftId, { submissionId: ID, workedSeconds: 3600, breakMinutes: 0 }]]),
+      listIntersecting: async () => new Map(),
+      listRelatedExpenses: async () => new Map(),
     },
     pricing: {
       findPrice: async () => ({ ...price }),

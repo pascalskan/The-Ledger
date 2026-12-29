@@ -10,10 +10,16 @@ import { submissions, timesheetSubmissions } from "./schema";
  * Each starts before the other ends, or both are identical. The one copy of the rule in SQL. The two
  * plain bounds say nothing more, and let an index on the times bound its scan.
  */
-export const intersects = (started: SQLWrapper, ended: SQLWrapper, from: Date, to: Date): SQL<boolean> =>
-  sql<boolean>`(${ended} >= ${from.toISOString()} AND ${started} <= ${to.toISOString()}
-    AND ((${started} < ${to.toISOString()} AND ${ended} > ${from.toISOString()})
-      OR (${started} = ${from.toISOString()} AND ${ended} = ${to.toISOString()})))`;
+export const intersects = (
+  started: SQLWrapper,
+  ended: SQLWrapper,
+  from: Date | SQLWrapper,
+  to: Date | SQLWrapper,
+): SQL<boolean> => {
+  const [since, until] = [from, to].map((bound) => (bound instanceof Date ? bound.toISOString() : bound));
+  return sql<boolean>`(${ended} >= ${since} AND ${started} <= ${until}
+    AND ((${started} < ${until} AND ${ended} > ${since}) OR (${started} = ${since} AND ${ended} = ${until})))`;
+};
 
 const ofCompany = (uow: UnitOfWork) => eq(timesheetSubmissions.companyId, uow.context.companyId);
 

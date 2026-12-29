@@ -16,17 +16,21 @@ import { asPort } from "./api/errors";
 import { approvalEffectsPort } from "./application/approval-effects";
 import { createClosure } from "./application/closure";
 import type { ReviewDependencies } from "./application/context";
+import { createAnalytics } from "./application/advisory/analytics";
+import { createPriorities } from "./application/advisory/priorities";
 import { createApproval } from "./application/approval";
 import { createLateAcceptance } from "./application/late-hours";
 import { createPublicReads } from "./application/public-reads";
 import type { FileDependencies } from "./application/files";
 import { createReviewCommands } from "./application/review-commands";
-import { createReviewReads } from "./application/review-reads";
+import { createReviewReads, type ReviewReads } from "./application/review-reads";
+import { managedAmong } from "./application/submission-facts";
 import { createPendingSubmissions } from "./application/pending-submissions";
 import { submitTimesheet } from "./application/timesheet-correction";
 import { createShiftEnded } from "./application/shift-timesheet";
 import { noUsageCatalogue, type UsageCatalogue } from "./application/usage-catalogue";
 import { closureRepository } from "./infrastructure/closure-repository";
+import { analyticsRepository, pageFactsRepository } from "./infrastructure/advisory-repository";
 import { expenseRepository } from "./infrastructure/expense-repository";
 import { fileRepository } from "./infrastructure/file-repository";
 import { intakeRepository } from "./infrastructure/intake-repository";
@@ -153,5 +157,18 @@ export function createClosureUseCases(deps: ModuleDeps, shared: ReviewDependenci
     submissions: submissionRepository,
     closing: closureRepository,
     reads,
+  });
+}
+
+/** The advice and the counts: given the queue's own page and scope, and no price. */
+export function createAdvisory(shared: ReviewDependencies, reads: Pick<ReviewReads, "queuePage" | "pendingJobs">) {
+  return Object.freeze({
+    ...createPriorities({ run: shared.run, queuePage: reads.queuePage, facts: pageFactsRepository }),
+    ...createAnalytics({
+      run: shared.run,
+      pendingJobs: reads.pendingJobs,
+      managedAmong: (uow, userId, jobIds) => managedAmong(shared.jobs, uow, userId, jobIds),
+      analytics: analyticsRepository,
+    }),
   });
 }

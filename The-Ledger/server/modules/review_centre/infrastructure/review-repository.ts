@@ -53,7 +53,7 @@ const header = (row: Row): SubmissionHeader => ({
   status: row.status as SubmissionStatus,
 });
 
-function jobsCondition({ jobs }: SubmissionPage): SQL | undefined {
+export function jobsCondition({ jobs }: Pick<SubmissionPage, "jobs">): SQL | undefined {
   if (jobs.kind === "company") return undefined;
   return or(
     inArray(submissions.jobId, [...jobs.all]),

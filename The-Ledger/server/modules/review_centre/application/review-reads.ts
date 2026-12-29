@@ -17,7 +17,7 @@ import { listAccountNotices } from "./limit-notices";
 import { canReenterNow } from "./re-entry";
 import { personRefs, type PersonRef } from "./people";
 import { rowsToDecide, reviewerOf, type ManagedHeader, type ReviewActor } from "./review-context";
-import { flagsAndToken, gatherExpense, gatherReport, gatherTimesheet, jobsOf } from "./submission-facts";
+import { flagsAndToken, gatherExpense, gatherReport, gatherTimesheet, jobsOf, managedAmong } from "./submission-facts";
 
 // What a CEO or a PM reads of submissions (§5.5, §6.3): one unit, no lock, no write. The price of a
 // timesheet is read here and only for a viewer who may see it (§4.4).
@@ -149,9 +149,7 @@ export function createReviewReads(deps: ReviewReadDependencies) {
     const running = await deps.jobs.listManagedJobIds(uow, actor.userId, OPEN_JOBS);
     const known = new Set(running);
     const late = (await deps.reviews.listLateJobIds(uow)).filter((id) => !known.has(id));
-    const lateOnly = [...(await jobsOf(deps.jobs, uow, late)).values()]
-      .filter((job) => job.assignedPmId === actor.userId)
-      .map((job) => job.jobId);
+    const lateOnly = await managedAmong(deps.jobs, uow, actor.userId, late);
     return { kind: "jobs", all: running, lateOnly };
   }
 
@@ -381,8 +379,7 @@ export function createReviewReads(deps: ReviewReadDependencies) {
   async function limitNotices(uow: UnitOfWork, actor: ReviewActor): Promise<LimitNoticeView[]> {
     const notices = await listAccountNotices(deps.warnings, uow, async (jobIds) => {
       if (actor.role === "ceo") return null;
-      const named = [...(await jobsOf(deps.jobs, uow, jobIds)).values()];
-      return new Set(named.filter((job) => job.assignedPmId === actor.userId).map((job) => job.jobId));
+      return new Set(await managedAmong(deps.jobs, uow, actor.userId, jobIds));
     });
     const jobs = await jobsOf(
       deps.jobs,
@@ -404,9 +401,21 @@ export function createReviewReads(deps: ReviewReadDependencies) {
     }));
   }
 
+  /** The queue's rows with their headers, for the queue and for the advice on it (§5.5). */
+  async function queuePage(uow: UnitOfWork, actor: ReviewActor, filters: ListFilters) {
+    const rows = await list(uow, actor, await pendingJobs(uow, actor), ["pending_review"], "oldest", filters);
+    const items = await placed<QueueItem>(uow, rows, (row, person) => ({
+      ...entryOf(row, person),
+      canDecide: row.canDecide,
+    }));
+    return items.map((item, i) => ({ ...item, header: rows[i]!.header }));
+  }
+
   return Object.freeze({
     detailOf,
     inScope,
+    pendingJobs,
+    queuePage,
 
     /** The rows given as the lists show them, in the caller's unit: closing answers with these (§6.3). */
     async summariesOf(uow: UnitOfWork, actor: ReviewActor, headers: readonly SubmissionHeader[]): Promise<Summary[]> {
@@ -417,11 +426,7 @@ export function createReviewReads(deps: ReviewReadDependencies) {
     queue(context: ExecutionContext, filters: ListFilters) {
       const actor = reviewerOf(context);
       return deps.run(context, async (uow) => {
-        const rows = await list(uow, actor, await pendingJobs(uow, actor), ["pending_review"], "oldest", filters);
-        const items = await placed<QueueItem>(uow, rows, (row, person) => ({
-          ...entryOf(row, person),
-          canDecide: row.canDecide,
-        }));
+        const items = (await queuePage(uow, actor, filters)).map(({ key, item }) => ({ key, item }));
         return {
           items,
           approvalAvailable: deps.approvalAvailable,
