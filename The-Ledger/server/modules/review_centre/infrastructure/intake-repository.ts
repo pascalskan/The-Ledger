@@ -3,6 +3,7 @@ import type { UnitOfWork } from "../../../platform";
 import { lineageOf, type ShiftSubmission } from "../domain/correction";
 import { LIMIT_HISTORY_DAYS } from "../domain/limits";
 import type { IntakeRepository, StoredHeader } from "../domain/repositories";
+import { counts } from "./header";
 import { files, issueLogs, submissions } from "./schema";
 import { date, epoch } from "./sql-time";
 
@@ -40,7 +41,7 @@ export const intakeRepository: IntakeRepository<UnitOfWork> = {
     const result = await uow.tx.execute(
       sql`SELECT 1 FROM ${submissions}
            WHERE company_id = ${uow.context.companyId} AND rejected_submission_ref = ${submissionId}
-             AND status <> 'withdrawn'
+             AND ${counts(sql`status`)}
            LIMIT 1`,
     );
     return result.rows.length > 0;

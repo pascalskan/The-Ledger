@@ -330,21 +330,16 @@ export type LimitCode =
   | "bytes_day"
   | "bytes_week";
 
-export interface LimitNotice {
+export interface NewLimitNotice {
   readonly noticeId: string;
   readonly accountId: string;
   readonly jobId: string;
-  /** The UTC day of the refusal, `YYYY-MM-DD`. */
-  readonly noticeDate: string;
   readonly limitCode: LimitCode;
-  readonly firstHitAt: Date;
 }
 
 export interface LimitNoticeRepository<Unit> {
   /** One row for an account, job, day and limit, however many refusals follow. True when it is new. */
-  recordNotice(unit: Unit, notice: Pick<LimitNotice, "noticeId" | "accountId" | "jobId" | "limitCode">): Promise<boolean>;
-  /** Newest first. */
-  listNotices(unit: Unit, limit: number): Promise<readonly LimitNotice[]>;
+  recordNotice(unit: Unit, notice: NewLimitNotice): Promise<boolean>;
 }
 
 // Part 4.2's intake (§4.5, §4.15) and the sender's own lists (Q4-04, Q4-06).

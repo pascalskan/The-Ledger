@@ -406,7 +406,6 @@ describe("the catalogue of part 4.1", () => {
       "submissions_correction_key unique (company_id, rejected_submission_ref) WHERE (status <> 'withdrawn'::text)",
       "submissions_live_shift_key unique (company_id, submission_type, shift_id) WHERE ((shift_id IS NOT NULL) AND (status = ANY (ARRAY['pending_review'::text, 'approved'::text])))",
       "submissions_pkey unique (company_id, submission_id)",
-      "timesheet_submissions_company_id_recorded_by_idx (company_id, recorded_by, submission_id) WHERE (recorded_by <> worker_id)",
       "timesheet_submissions_company_id_worker_id_ended_at_idx (company_id, worker_id, ended_at, started_at, submission_id)",
       "timesheet_submissions_held_shift_key unique (company_id, held_shift_id)",
       "timesheet_submissions_pkey unique (company_id, submission_id)",
