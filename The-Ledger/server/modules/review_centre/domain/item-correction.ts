@@ -1,6 +1,6 @@
 import { parseExpenseCategory, parseObservationType, type SubmissionStatus, type SubmissionType } from "./codes";
 import { InvalidValueError, RefusedError } from "./errors";
-import { assertDateIncurred } from "./intake";
+import { assertDateIncurred, isCalendarDate } from "./intake";
 import { expenseAmount, Money, stockQuantity } from "./money";
 import { cleanLines } from "./text-rule";
 import { WorkedTime } from "./worked-time";
@@ -65,9 +65,7 @@ const instant = (raw: unknown): string => {
 };
 
 const calendarDate = (raw: unknown): string => {
-  if (typeof raw !== "string" || !/^\d{4}-\d\d-\d\d$/.test(raw) || raw.startsWith("0000")) throw wrong();
-  const at = new Date(`${raw}T00:00:00Z`);
-  if (Number.isNaN(at.getTime()) || !at.toISOString().startsWith(raw)) throw wrong();
+  if (typeof raw !== "string" || !isCalendarDate(raw)) throw wrong();
   return raw;
 };
 
@@ -192,6 +190,10 @@ function newValue(spec: Field, field: string, raw: unknown, now: Date): Correcti
   try {
     const value = spec.parse(raw);
     if (field === "dateIncurred") assertDateIncurred(value as string, now);
+    // Hours already worked: no time of them is ahead of the database's clock.
+    if ((field === "startedAt" || field === "endedAt") && Date.parse(value as string) > now.getTime()) {
+      throw new InvalidValueError("changes", "out_of_range", "The time cannot be in the future.");
+    }
     return value;
   } catch (error) {
     if (!(error instanceof InvalidValueError)) throw error;
@@ -201,7 +203,7 @@ function newValue(spec: Field, field: string, raw: unknown, now: Date): Correcti
 
 /**
  * The changes to store, each with what it replaces. `earlier` is every change of the item's earlier
- * corrections, oldest first. `now` is the database's: a cost's date is not in the future.
+ * corrections, oldest first. `now` is the database's: neither a time nor a cost's date is in the future.
  */
 export function planChanges(
   type: SubmissionType,

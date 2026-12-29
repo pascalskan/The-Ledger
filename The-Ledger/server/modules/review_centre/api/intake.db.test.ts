@@ -1729,14 +1729,58 @@ describe("a correction on top", () => {
     const entered = expense(w.jobId, { rejectedSubmissionRef: sent.submissionId });
     await taken(w.pm, "expenses", entered);
     await reject(w, "expenses", entered.submissionId);
-    const insert = (by: string) =>
+    const insert = (by: string, on: unknown = entered.submissionId) =>
       owner(
         `INSERT INTO review.item_corrections (company_id, correction_id, submission_id, correction_no, corrected_by, reason, changes)
          VALUES ($1, gen_random_uuid(), $2, 1, $3, 'The ticket says otherwise', '[{"field":"description","lineNo":null,"previous":"a","value":"b"}]')`,
-        [w.companyId, entered.submissionId, by],
+        [w.companyId, on, by],
       );
+    const [waiting, approved] = [expense(w.jobId), expense(w.jobId)];
+    for (const row of [waiting, approved]) await taken(w.other, "expenses", row);
+    await ok(w.ceo, `/review-centre/expenses/${approved.submissionId}/open`, {}, 200);
+    await owner(
+      `UPDATE review.submissions SET status = 'approved', decided_by = $2, decided_at = now() WHERE submission_id = $1`,
+      [approved.submissionId, w.ceo.userId],
+    );
+    // The author, the sender, and the CEO on a row still pending or an approved cost.
     await expect(insert(w.worker.userId)).rejects.toMatchObject({ code: "42501" });
+    await expect(insert(w.pm.userId)).rejects.toMatchObject({ code: "42501" });
+    for (const row of [waiting, approved]) {
+      await expect(insert(w.ceo.userId, row.submissionId)).rejects.toMatchObject({ code: "42501" });
+    }
     await insert(w.ceo.userId);
+  });
+
+  it("notes a time, a number and a cleared note on rejected hours, and answers them again", async () => {
+    const w = await world();
+    const shiftId = await shiftOf(w, w.worker, w.jobId);
+    const id = await timesheetOf(shiftId);
+    await owner("ALTER TABLE review.timesheet_submissions DISABLE TRIGGER USER");
+    try {
+      await owner("UPDATE review.timesheet_submissions SET notes = 'Wet day' WHERE submission_id = $1", [id]);
+    } finally {
+      await owner("ALTER TABLE review.timesheet_submissions ENABLE TRIGGER USER");
+    }
+    await reject(w, "timesheets", id);
+    const [hoursRow] = await owner<{ started_at: Date; ended_at: Date }>(
+      "SELECT started_at, ended_at FROM review.timesheet_submissions WHERE submission_id = $1",
+      [id],
+    );
+    const later = new Date(hoursRow!.started_at.getTime() + 60_000).toISOString();
+    const sent = note([
+      { field: "startedAt", value: later },
+      { field: "breakMinutes", value: 5 },
+      { field: "notes", value: null },
+    ]);
+    const made = await correct(w.pm, id, sent);
+    expect([made.status, made.body.data?.changes.map((c: Body) => [c.previous, c.value])]).toEqual([
+      201,
+      [[hoursRow!.started_at.toISOString(), later], [0, 5], ["Wet day", null]],
+    ]);
+    const again = await correct(w.pm, id, sent);
+    expect([again.status, again.body.data]).toEqual([200, made.body.data]);
+    const ahead = note([{ field: "endedAt", value: new Date(Date.now() + 3_600_000).toISOString() }], 1);
+    expect(await answered(correct(w.pm, id, ahead))).toEqual([400, "VALIDATION_ERROR"]);
   });
 
   it("numbers one at a time under the header's lock, and the id of another item is used", async () => {

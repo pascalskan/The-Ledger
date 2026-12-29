@@ -41,6 +41,13 @@ export function assertWithinGrace(removal: { readonly itemsUntil: Date } | null,
 // No company time zone is stored: a date is taken up to today where the day begins first (OQ4-22).
 const FURTHEST_ZONE_MS = 14 * 60 * 60 * 1000;
 
+/** Whether `YYYY-MM-DD` text is a day of the calendar: the database has no year 0. */
+export function isCalendarDate(day: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day.startsWith("0000")) return false;
+  const at = new Date(`${day}T00:00:00Z`);
+  return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(day);
+}
+
 export function assertDateIncurred(dateIncurred: string, now: Date): void {
   const latest = new Date(now.getTime() + FURTHEST_ZONE_MS).toISOString().slice(0, 10);
   if (dateIncurred > latest) {

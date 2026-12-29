@@ -143,6 +143,14 @@ describe("planChanges", () => {
     expect(next!.previous).toBe("5.000");
   });
 
+  it("takes no time ahead of the clock", () => {
+    const at = (field: string, value: string) => () => planChanges("timesheet", [change(field, value)], timesheet, [], NOW);
+    expect(at("endedAt", "2026-03-05T12:00:00.000Z")).not.toThrow();
+    for (const field of ["startedAt", "endedAt"]) {
+      expect(at(field, "2026-03-05T12:00:00.001Z")).toThrow(expect.objectContaining({ field: "changes" }));
+    }
+  });
+
   it("takes a time without seconds, and a cost's date of tomorrow somewhere on earth, and no later one", () => {
     expect(planChanges("timesheet", [change("endedAt", "2026-03-02T19:00+01:00")], timesheet, [], NOW)[0]!.value).toBe(
       "2026-03-02T18:00:00.000Z",

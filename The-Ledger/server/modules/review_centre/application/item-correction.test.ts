@@ -18,12 +18,19 @@ const body = {
   ],
 };
 
-function world({ manager = PM, status = "rejected", taken = false } = {}) {
+const REPORT = {
+  workSummary: "Rewired",
+  observations: [],
+  stockLines: [{ quantity: "2.000", notes: "Box" }, { quantity: "5.000", notes: null }],
+  equipmentLines: [{ durationMinutes: 15, notes: "Drill" }],
+};
+
+function world({ manager = PM, status = "rejected", taken = false, type = "expense", sender = "w" } = {}) {
   const audit: Record<string, unknown>[] = [];
   const events: Record<string, unknown>[] = [];
   const stored: StoredItemCorrection[] = [];
   const header = {
-    submissionId: "s", type: "expense", jobId: "j", submitterId: "w", workOf: null, status,
+    submissionId: "s", type, jobId: "j", submitterId: sender, workOf: null, status,
   };
   const uow = {
     audit: { append: async (entry: Record<string, unknown>) => void audit.push(entry) },
@@ -38,7 +45,11 @@ function world({ manager = PM, status = "rejected", taken = false } = {}) {
       getUserContexts: async () => [{ userId: PM, status: "active" }],
     },
     intake: { now: async () => new Date("2026-03-05T12:00:00Z") },
-    reviews: { findHeader: async () => header, lockHeader: async () => header },
+    reviews: {
+      findHeader: async (_unit: unknown, id: string) => ({ ...header, submissionId: id }),
+      lockHeader: async (_unit: unknown, id: string) => ({ ...header, submissionId: id }),
+    },
+    reports: { findReport: async () => REPORT },
     expenses: {
       findExpense: async () => ({
         amount: "12.00", currency: "GBP", category: "travel", dateIncurred: "2026-03-02", description: "Train",
@@ -107,21 +118,61 @@ describe("a correction on top", () => {
     });
   });
 
+  it("takes as previous what the stored line of stock or equipment says", async () => {
+    const { commands } = world({ type: "report" });
+    const { correction } = await commands.correct(context, "s", {
+      ...body,
+      changes: [
+        { field: "stockLines.quantity", lineNo: 2, value: "6" },
+        { field: "stockLines.notes", lineNo: 1, value: "Bag" },
+        { field: "equipmentLines.durationMinutes", lineNo: 1, value: 20 },
+        { field: "equipmentLines.notes", lineNo: 1, value: null },
+      ],
+    });
+    expect(correction.changes.map((c) => c.previous)).toEqual(["5.000", "Box", 15, "Drill"]);
+  });
+
+  it("takes the same body and id for no other item and no other line", async () => {
+    const { commands } = world({ type: "report" });
+    const onLine = (lineNo: number) => ({ ...body, changes: [{ field: "stockLines.quantity", lineNo, value: "6" }] });
+    await commands.correct(context, "s", onLine(1));
+    for (const [item, lineNo] of [["another", 1], ["s", 2]] as const) {
+      await expect(commands.correct(context, item, onLine(lineNo))).rejects.toMatchObject({
+        code: "SUBMISSION_KEY_REUSED",
+      });
+    }
+  });
+
+  it("refuses a pending or an own item before it looks at the number", async () => {
+    const wrongNumber = { ...body, afterCorrectionNo: 3 };
+    await expect(world({ status: "pending_review" }).commands.correct(context, "s", wrongNumber)).rejects.toMatchObject({
+      code: "CORRECTION_NOT_ALLOWED",
+    });
+    await expect(world({ sender: PM }).commands.correct(context, "s", wrongNumber)).rejects.toMatchObject({
+      code: "OWN_SUBMISSION",
+    });
+  });
+
   it("answers a number that is not the last before it reads the fields, and takes no 101st", async () => {
     const unknown = { ...body, changes: [{ field: "nope", value: "x" }] };
     await expect(world().commands.correct(context, "s", { ...unknown, afterCorrectionNo: 1 })).rejects.toMatchObject({
       code: "CONTENT_CHANGED",
     });
-    const full = world();
-    for (let n = 1; n <= 100; n += 1) {
-      full.stored.push({
-        correctionId: `c${n}`, submissionId: "s", correctionNo: n, correctedBy: PM, reason: body.reason,
-        changes: [], correctedAt: new Date(0),
-      });
-    }
-    await expect(full.commands.correct(context, "s", { ...unknown, afterCorrectionNo: 100 })).rejects.toMatchObject({
+    const filled = (count: number) => {
+      const made = world();
+      for (let n = 1; n <= count; n += 1) {
+        made.stored.push({
+          correctionId: `c${n}`, submissionId: "s", correctionNo: n, correctedBy: PM, reason: body.reason,
+          changes: [], correctedAt: new Date(0),
+        });
+      }
+      return made.commands;
+    };
+    await expect(filled(100).correct(context, "s", { ...unknown, afterCorrectionNo: 100 })).rejects.toMatchObject({
       code: "CORRECTION_NOT_ALLOWED",
     });
+    const hundredth = await filled(99).correct(context, "s", { ...body, afterCorrectionNo: 99 });
+    expect([hundredth.created, hundredth.correction.correctionNo]).toEqual([true, 100]);
   });
 
   it("refuses out of its scope before anything, a number that is not the last, and an id another item took", async () => {

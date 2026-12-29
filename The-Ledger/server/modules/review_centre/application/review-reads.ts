@@ -361,6 +361,8 @@ export function createReviewReads(deps: ReviewReadDependencies) {
     ]);
     return {
       ...summaryOf(row!, person),
+      // As many as are listed below: a second read could find one more.
+      correctionCount: corrections.length,
       openRequired: false,
       canDecide: row!.canDecide,
       canApprove: row!.canDecide && deps.approvalAvailable,
