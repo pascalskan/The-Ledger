@@ -12,7 +12,7 @@ import { RefusedError } from "../domain/errors";
 import { ApprovalReason } from "../domain/reason";
 import { needsReceipt, type Flag } from "../domain/review-flags";
 import type { ApprovedOverlap, PricingRepository, SubmissionHeader } from "../domain/repositories";
-import { assertJobTakesDecision, assertOpenedForApproval } from "../domain/submission";
+import { assertJobTakes, assertOpenedForApproval } from "../domain/submission";
 import { authorOf } from "../domain/re-entry";
 import type { AppliedReport, ApprovalEffects, ApprovedSubmission } from "./approval-effects";
 import { command, MANAGERS, type ReviewDependencies } from "./context";
@@ -28,8 +28,6 @@ import { reviewerOf, type ReviewActor } from "./review-context";
 import type { ReviewReads, SubmissionDetail } from "./review-reads";
 import { arrivedFileIds, flagsAndToken, gatherExpense, gatherReport, gatherTimesheet, type Gathered } from "./submission-facts";
 import { lockSubmission, ruledRow, sourceOf } from "./submission-lock";
-
-export { ApprovalRefused };
 
 // UC4-08 (§4.7): approval, the one transaction in which a submission becomes a money record. The
 // locks are taken, the rules and the review token are asked again under them, the reviewer's inputs
@@ -449,7 +447,7 @@ export function createApproval(deps: ApprovalDependencies) {
         if (assertApproverAuthority("approve", actor, row) === "already") {
           return answer(uow, actor, type, submissionId, null);
         }
-        assertJobTakesDecision(jobStatus, header.arrivedLate);
+        assertJobTakes(jobStatus, header.arrivedLate);
         if (deps.effects === null) throw new RefusedError("APPROVAL_UNAVAILABLE");
         // No timesheet with held hours waits for this route: it is approved as it is accepted.
         assertOpenedForApproval(header.openedAt, header.heldShiftId);

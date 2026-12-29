@@ -16,6 +16,7 @@ import { fileRepository, insertFiles } from "./file-repository";
 import { issueStatusAt, RESOLVED_ISSUE_OPEN_MS } from "../domain/issue";
 import { issueRepository } from "./issue-repository";
 import { limitNoticeRepository } from "./limit-notice-repository";
+import { warningRepository } from "./warning-repository";
 import { mineRepository } from "./mine-repository";
 import { reportRepository } from "./report-repository";
 
@@ -1061,11 +1062,12 @@ describe("the repositories, as ledger_app", () => {
         await issueRepository.findIssue(uow, reported.issueId),
         await fileRepository.listForSubmission(uow, report.submissionId),
         await fileRepository.listForIssue(uow, reported.issueId),
+        await warningRepository.listNoticedLimits(uow),
       ]);
     expect((await read(w)).map((found) => (Array.isArray(found) ? found.length : found === null ? 0 : 1))).toEqual([
-      1, 1, 1, 2, 1,
+      1, 1, 1, 2, 1, 1,
     ]);
-    expect(await read(other)).toEqual([null, null, null, [], []]);
+    expect(await read(other)).toEqual([null, null, null, [], [], []]);
   });
 
   it("lists a job's open safety and critical problems, oldest first, and no other (D-40)", async () => {

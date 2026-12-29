@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ExecutionContext } from "../../platform";
-import { ApprovalRefused, createApproval, type ApprovalDependencies } from "./application/approval";
+import { createApproval, type ApprovalDependencies } from "./application/approval";
+import { ApprovalRefused } from "./application/effects-answers";
 
 // What an approval writes (§4.7, §7, §8), and which answers of the effects port are faults. The order
 // of the checks and the races are in approval.db.test.ts.

@@ -54,7 +54,9 @@ export function assertOpenedForApproval(openedAt: Date | null, heldShiftId: stri
   if (openedAt === null && heldShiftId === null) throw new RefusedError("OPEN_REQUIRED");
 }
 
-/** Opening apart, a closed or cancelled job takes a decision only on a cost that arrived late (D-35). */
-export function assertJobTakesDecision(jobStatus: string, arrivedLate: boolean): void {
-  if ((jobStatus === "closed" || jobStatus === "cancelled") && !arrivedLate) throw new RefusedError("JOB_NOT_OPEN");
+export const isFinished = (jobStatus: string): boolean => jobStatus === "closed" || jobStatus === "cancelled";
+
+/** A finished job takes a decision or a file only for a cost that arrived late (D-35). Opening is not asked. */
+export function assertJobTakes(jobStatus: string, lateCost: boolean): void {
+  if (isFinished(jobStatus) && !lateCost) throw new RefusedError("JOB_NOT_OPEN");
 }
