@@ -539,7 +539,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - Whoever removes the worker sets it, in whole days from 0 to 30, counted as 24 hours each from the removal. It is stored with the removal, is in its history entry and is not changed afterwards.
 - **Arrival on the server counts, by the server's clock.** The phone's clock is never used. A repeat of something already stored is answered as before, whenever it comes.
 - A worker who is on the job again has no limit. After several removals the latest one counts.
-- **Only first-time costs and problems.** Correcting a rejected cost that was sent in time is not refused, and hours and reports follow from the shift, not from the assignment.
+- **Only first-time costs and problems.** Correcting a rejected cost that was sent in time is not refused, also when it moves to the job it belonged to (its first sending counts), and hours and reports follow from the shift, not from the assignment.
 - It applies on a finished job too: a late cost (D-35) from someone whose grace period is over is refused.
 - While it runs, and until the job is closed or cancelled, the worker's app can still name the job, by its title only.
 
@@ -588,6 +588,8 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 ## D-38 — The place stored in a photo
 
 **Decision (owner, December 28, 2026).** Files are kept as sent, the place included. Only the sender, the job's manager and the CEO see them.
+
+**Design ruling (PM).** A manager who entered a departed worker's report or cost again sees its photos as the job's manager, not as their sender: once they are taken off the job, no longer.
 
 ---
 
