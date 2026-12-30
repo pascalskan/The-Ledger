@@ -25,12 +25,15 @@ export async function seedUsageRecord(
   owner: Owner,
   of: UsageOf,
   line: Line,
+  /** The id an event already carries; a new one without it. */
+  id: string = randomUUID(),
 ): Promise<{ recordId: string; submissionId: string }> {
   // A report is of a shift of its author on that job: an author and an approver of the helper's own, so
   // that no test's person gains a shift or an assignment.
-  const [recordId, submissionId, shiftId, assignmentId, authorId, approverId] = Array.from({ length: 6 }, () =>
-    randomUUID(),
-  ) as [string, string, string, string, string, string];
+  const recordId = id;
+  const [submissionId, shiftId, assignmentId, authorId, approverId] = Array.from({ length: 5 }, () => randomUUID()) as [
+    string, string, string, string, string,
+  ];
   const stock = "itemId" in line;
   await owner.inTransaction(async (client) => {
     const run = (text: string, ...values: unknown[]) => client.query(text, [of.companyId, ...values]);

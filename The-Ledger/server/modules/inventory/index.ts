@@ -26,7 +26,7 @@ export type { EquipmentRecord, Mutation } from "./domain/applied-usage";
 
 export interface InventoryModuleOptions {
   /**
-   * Take approved usage off the count (§4.7). Off until Phase 5: start-up refuses a subscription to an
+   * Take approved usage off the count (§4.7). The real registry sets it: start-up refuses a subscription to an
    * event type no module registers.
    */
   readonly consumeUsage?: boolean;
