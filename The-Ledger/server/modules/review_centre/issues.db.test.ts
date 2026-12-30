@@ -146,7 +146,7 @@ beforeAll(async () => {
   auth = await importAuthKeys(config);
   const logger = createLogger({ service: "api", level: "error" });
   const registries = buildRegistries({
-    modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, operationalModule, createReviewCentreModule({ usageCatalogue: noCatalogue })],
+    modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, operationalModule, createReviewCentreModule({ usageCatalogue: noCatalogue, requireApprovalEffects: false })],
     process: "api",
     pool: pools.app,
     logger,

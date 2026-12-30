@@ -26,6 +26,7 @@ import { jobClosurePort, operationalModule, type JobClosure } from "../operation
 import { createReviewCentreModule, unfinishedAssetsPort, type UnfinishedAssets } from "../review_centre";
 import { tenantModule } from "../tenant";
 import { createInventoryModule } from "./index";
+import { seedUsageRecord } from "./seeded-records.test";
 
 // What the module's HTTP tests share: the module as the platform builds it, beside the real Identity
 // and Tenant, and a company seeded as the owner.
@@ -242,14 +243,23 @@ export function inventoryFixture(beside: readonly ModuleRegistration[] = []) {
   /** An approved usage, as the subscriber writes it. */
   async function usage(c: Company, itemId: string, locationId: string, quantity: string, jobId: string) {
     const movementId = uuid();
+    const made = await seedUsageRecord(
+      pools.owner,
+      { companyId: c.companyId, jobId },
+      { itemId, locationId, quantity },
+    );
     await owner(
       `INSERT INTO inventory.stock_movements (company_id, movement_id, kind, stock_item_id, location_id, quantity,
          job_id, worker_id, submission_id, source_mutation_id)
        VALUES ($1,$2,'usage',$3,$4,$5,$6,$7,$8,$9)`,
-      [c.companyId, movementId, itemId, locationId, `-${quantity}`, jobId, c.worker.userId, uuid(), uuid()],
+      [c.companyId, movementId, itemId, locationId, `-${quantity}`, jobId, c.worker.userId, made.submissionId, made.recordId],
     );
     return movementId;
   }
+
+  /** The approved record behind a row of an asset's history. */
+  const usedAsset = (c: Company, assetId: string, jobId: string, durationMinutes: number) =>
+    seedUsageRecord(pools.owner, { companyId: c.companyId, jobId }, { assetId, durationMinutes });
 
   async function depot(c: Company, name = "Depot") {
     return (await ok(c.ceo, "post", "/locations", { locationId: uuid(), type: "depot", name })).locationId as string;
@@ -387,7 +397,7 @@ export function inventoryFixture(beside: readonly ModuleRegistration[] = []) {
   }
 
   return {
-    owner, user, company, call, ok, said, site, archiveSite, job, usage, depot, item, receive, level,
+    owner, user, company, call, ok, said, site, archiveSite, job, usage, usedAsset, depot, item, receive, level,
     wrongLevels, audit, events, behind, equipmentOnJob, inApiUnit,
     closed: (jobId: string) => closings.filter((closing) => closing.jobId === jobId).map((closing) => closing.items),
     /** How many units the module has opened. */

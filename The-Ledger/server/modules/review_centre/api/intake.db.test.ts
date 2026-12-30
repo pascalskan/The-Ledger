@@ -83,7 +83,7 @@ beforeAll(async () => {
       createIdentityModule({ provideCeoReentry: true }),
       tenantModule,
       operationalModule,
-      createReviewCentreModule({ usageCatalogue: catalogue }),
+      createReviewCentreModule({ usageCatalogue: catalogue, requireApprovalEffects: false }),
     ],
     process: "api",
     pool: pools.app,

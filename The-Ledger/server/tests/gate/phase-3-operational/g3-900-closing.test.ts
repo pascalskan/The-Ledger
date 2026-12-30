@@ -372,7 +372,7 @@ describe('G3-10 a worker and the routes of Identity and the tenant', () => {
         tenantModule,
         operational,
         // Phase 4: registered too. Its routes are Phase 4's own rows.
-        createReviewCentreModule({ usageCatalogue: noCatalogue }),
+        createReviewCentreModule({ usageCatalogue: noCatalogue, requireApprovalEffects: false }),
       ],
       emailTransport: recordingEmail().transport,
       passwordEngine: passwordEngine(),
