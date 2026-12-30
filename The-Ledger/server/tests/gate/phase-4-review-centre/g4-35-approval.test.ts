@@ -32,6 +32,7 @@ import { auditEntries, recordedEvents } from '../../support/phase3/part-1.ts';
 import { moveJob } from '../../support/phase3/part-2.ts';
 import { hand, handBody, msIso } from '../../support/phase3/shifts.ts';
 import { seedScene, type Scene } from '../../support/phase4/app.ts';
+import { seedCatalogued } from '../../support/phase4/catalogue.ts';
 import { file, get, issue, jobIn, post, realModules, refusal, sent, still, tokenFor, type Body } from '../../support/phase4/intake.ts';
 import {
   approve, approveFresh, headerRow, open, ownDate, queue, reject, reviewBench, reviewExport, reviewToken, reviewTokenOf, sentExpense,
@@ -50,6 +51,8 @@ const catalogue = {
     assets: q.assetIds.map((id) => ({ id, name: 'Gate drill', status: 'available', assignment: 'here' })),
   }),
   suggestStockLocations: async () => [],
+  // Phase 4a asks it when an approval names a store by hand.
+  judgeNamedLocations: async () => null,
 };
 /** Well formed and nobody's: for commands that must answer before the token is compared. */
 const ANY = 'a'.repeat(64);
@@ -63,6 +66,7 @@ beforeAll(async () => {
   h = await createHarness();
   await h.fixtures();
   s = await seedScene(h);
+  await seedCatalogued(h, s, { stock: [ITEM], assets: [TOOL] });
   app = await reviewBench(h, { usageCatalogue: catalogue });
   for (const [key, user] of [['c', s.ceo], ['p1', s.pm1], ['w1', s.worker1]] as const) t[key] = await tokenFor(h, user);
 });

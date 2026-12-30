@@ -17,6 +17,7 @@ import { start } from '../../support/phase2/http.ts';
 import { auditEntries, recordedEvents, seedWorkerProfile } from '../../support/phase3/part-1.ts';
 import { moveJob, seedAssignment } from '../../support/phase3/part-2.ts';
 import { seedScene, type Scene } from '../../support/phase4/app.ts';
+import { seedCatalogued } from '../../support/phase4/catalogue.ts';
 import { expense, get, jobIn, newHand, post, refusal, sent, still, tokenFor, type Body } from '../../support/phase4/intake.ts';
 import {
   approveFresh, headerRow, ownDate, ownerDecide, reject, reviewBench, sentExpense, sentReport, timesheet, view, withdraw,
@@ -46,6 +47,7 @@ beforeAll(async () => {
   h = await createHarness();
   await h.fixtures();
   s = await seedScene(h);
+  await seedCatalogued(h, s, { stock: [ITEM], assets: [TOOL] });
   app = await reviewBench(h, { usageCatalogue: catalogue });
   // PM1 sends an expense of their own, which needs an assignment to the job (4.5).
   await seedWorkerProfile(h, s.companyId, s.pm1.userId, s.ceo.userId);
