@@ -841,7 +841,7 @@ No route, no second `lockAndConfirm` and no lock of their own: each runs in the 
 | UC5-02 | `expenseApproved` | the same; unless `arrivedLate`, the job is not `closed` or `cancelled` (a fault) | 1 or 2 headers, their rows; `ExpenseEntryCreated`, `InvoiceLineItemCreated` | 8 |
 | UC5-03 | `reportApproved` | the same; then one `priceUsage` call; `LOCATION_NOT_AVAILABLE` → `ApprovalRefused` with its `lineNos` | headers, rows; per usage record one audit entry and one event | 5 + those of `priceUsage` + **2 per line**, at most 100 lines (OQ5-19) |
 
-`timesheetApproved` and `expenseApproved` return `{ recordType, recordId }[]`; `reportApproved` returns `{ records, applied }` (Phase 4 §4.7), `applied` from the values just frozen. A repeat in the same transaction answers the existing records and the same `applied`: every price from the records; `locationName`, which no record stores, from a `priceUsage` call with the stored locations as overrides, its prices ignored. Phase 4 answers a repeated request before the port, so only a module test reaches this.
+`timesheetApproved` and `expenseApproved` return `{ recordType, recordId }[]`; `reportApproved` returns `{ records, applied }` (Phase 4 §4.7), `applied` from the values just frozen. A repeat in the same transaction answers the existing records and the same `applied`: every price from the records; `locationName`, which no record stores, from `readUsageNames` (§4.12), which answers for closed places too. Phase 4 answers a repeated request before the port, so only a module test reaches this.
 
 ### 5.3 Commands
 
