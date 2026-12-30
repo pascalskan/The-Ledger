@@ -49,6 +49,7 @@ describe("who reaches the cost tables", () => {
 
   it("is used by the cost commands and the management views alone", () => {
     expect(using(/\bdeps\.costs\b/)).toEqual([
+      "application/goods.ts",
       "application/item-service.ts",
       "application/movement-service.ts",
       "application/request-service.ts",

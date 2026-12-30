@@ -17,6 +17,7 @@ const WHO = {
   moveStock: ["ceo", "pm"],
   writeOff: ["ceo"],
   askForWriteOff: ["pm"],
+  /** Before a PM may ever decide: settle their own request, and a store that is not theirs. */
   decideRequests: ["ceo"],
   withdrawRequests: ["pm"],
   seeRequests: ["ceo", "pm"],
@@ -105,7 +106,8 @@ export function seesJobContent(actor: Person, jobPmId: string | null): boolean {
 }
 
 /** Null for everyone's requests; the person's own id when they see only theirs (§4.11). */
-export const requestsSeenBy = (actor: Person): string | null => (actor.role === "ceo" ? null : actor.userId);
+export const requestsSeenBy = (actor: Person): string | null =>
+  may(actor.role, "decideRequests") ? null : actor.userId;
 
 /** Withdrawing a request is its requester's (§4.17). */
 export const mayWithdraw = (actor: Person, request: { readonly requestedBy: string }): boolean =>

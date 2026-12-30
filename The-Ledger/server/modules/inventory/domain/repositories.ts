@@ -1,6 +1,6 @@
 import type { ItemFields, ItemStatus, StockCategory } from "./item";
 import type { LocationStatus, LocationType } from "./location";
-import type { MovementKind } from "./movement";
+import type { MovementKind, PersonMovementKind } from "./movement";
 import type { RequestStatus } from "./request";
 
 // What the use cases ask of storage. `U` is the platform's unit of work, which this layer may not name.
@@ -129,7 +129,10 @@ export interface LevelRepository<U> {
   /** `FOR NO KEY UPDATE`; a place that never held the item has no row and reads as null. */
   lock(uow: U, itemId: string, locationId: string): Promise<string | null>;
   read(uow: U, itemId: string, locationId: string): Promise<string | null>;
-  anyStock(uow: U, locationId: string): Promise<boolean>;
+  /** What a location still holds: a level below 0 is named before one above it. Null where every level is 0. */
+  stockHeld(uow: U, locationId: string): Promise<"negative" | "positive" | null>;
+  /** Each item's levels at every place, summed; an item with no level is left out. */
+  totalsOf(uow: U, itemIds: readonly string[]): Promise<Map<string, string>>;
   /** Which of the items each of the places holds above 0. */
   listStocked(
     uow: U,
@@ -169,7 +172,7 @@ export interface MovementRecord extends Positioned {
 /** A person's movement: usage is only the subscriber's. */
 export interface NewMovement {
   readonly movementId: string;
-  readonly kind: Exclude<MovementKind, "usage">;
+  readonly kind: PersonMovementKind;
   readonly itemId: string;
   readonly locationId: string;
   readonly quantity: string;

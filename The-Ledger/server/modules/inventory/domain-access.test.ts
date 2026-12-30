@@ -78,6 +78,17 @@ describe("what a PM sees (§4.11)", () => {
     expect(seesRequestFigures(pm)).toBe(false);
   });
 
+  it("shows everyone's requests to whoever the policy lets decide them", () => {
+    const deciders = rolesFor("decideRequests") as string[];
+    deciders.push("pm");
+    try {
+      expect(requestsSeenBy(pm)).toBeNull();
+    } finally {
+      deciders.pop();
+    }
+    expect(requestsSeenBy(pm)).toBe("p");
+  });
+
   it("counts a live worker as an account of that role that is not archived", () => {
     expect(isLiveWorker({ role: "worker", status: "active" })).toBe(true);
     expect(isLiveWorker({ role: "worker", status: "invited" })).toBe(true);

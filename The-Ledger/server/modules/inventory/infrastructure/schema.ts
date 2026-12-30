@@ -266,6 +266,7 @@ export const stockMovements = inventorySchema.table(
     workerId: uuid("worker_id"),
     submissionId: uuid("submission_id"),
     sourceMutationId: uuid("source_mutation_id"),
+    sourceCorrectionId: uuid("source_correction_id"),
     note: text("note"),
     recordedBy: uuid("recorded_by"),
     writeOffRequestId: uuid("write_off_request_id"),
@@ -278,6 +279,9 @@ export const stockMovements = inventorySchema.table(
     uniqueIndex("stock_movements_source_key")
       .on(table.companyId, table.sourceMutationId)
       .where(sql`source_mutation_id IS NOT NULL`),
+    uniqueIndex("stock_movements_correction_key")
+      .on(table.companyId, table.sourceCorrectionId)
+      .where(sql`source_correction_id IS NOT NULL`),
     uniqueIndex("stock_movements_transfer_key")
       .on(table.companyId, table.transferId, table.kind)
       .where(sql`transfer_id IS NOT NULL`),
@@ -301,20 +305,21 @@ export const stockMovements = inventorySchema.table(
     }).onDelete("restrict"),
     check(
       "stock_movements_kind_check",
-      sql`kind IN ('usage','replenishment','transfer_out','transfer_in','writeoff')`,
+      sql`kind IN ('usage','replenishment','transfer_out','transfer_in','writeoff','correction')`,
     ),
     check(
       "stock_movements_sign_check",
-      sql`quantity <> 0 AND quantity <> 'NaN' AND (kind IN ('usage','transfer_out','writeoff')) = (quantity < 0)`,
+      sql`quantity <> 0 AND quantity <> 'NaN' AND (kind = 'correction' OR (kind IN ('usage','transfer_out','writeoff')) = (quantity < 0))`,
     ),
     check("stock_movements_transfer_check", sql`(transfer_id IS NOT NULL) = (kind IN ('transfer_out','transfer_in'))`),
     check(
       "stock_movements_usage_check",
-      sql`num_nonnulls(job_id, worker_id, submission_id, source_mutation_id) = CASE WHEN kind = 'usage' THEN 4 ELSE 0 END AND (recorded_by IS NULL) = (kind = 'usage')`,
+      sql`num_nonnulls(job_id, worker_id, submission_id) = CASE WHEN kind IN ('usage','correction') THEN 3 ELSE 0 END AND (source_mutation_id IS NOT NULL) = (kind = 'usage') AND (recorded_by IS NULL) = (kind IN ('usage','correction'))`,
     ),
+    check("stock_movements_correction_check", sql`(source_correction_id IS NOT NULL) = (kind = 'correction')`),
     check(
       "stock_movements_note_check",
-      sql`(kind <> 'writeoff' OR note IS NOT NULL) AND (kind <> 'usage' OR note IS NULL) AND ${textRule(sql`note`, sql`500`, forbiddenInLines)}`,
+      sql`(kind <> 'writeoff' OR note IS NOT NULL) AND (kind NOT IN ('usage','correction') OR note IS NULL) AND ${textRule(sql`note`, sql`500`, forbiddenInLines)}`,
     ),
     check(
       "stock_movements_request_check",

@@ -47,15 +47,22 @@ async function insertOutbox(client: pg.PoolClient): Promise<string> {
 }
 
 describe("ledger_app and ledger_worker on audit.audit_entries", () => {
-  it.each(["app", "worker"] as const)("%s: an explicit-column insert and a select succeed", async (who) => {
-    const pool = pools[who];
-    const auditId = await pool.withClient((client) => insertAudit(client));
-    const read = await pool.withClient((client) =>
+  it.each(["app", "worker"] as const)("%s: an explicit-column insert answering the new id succeeds", async (who) => {
+    const auditId = await pools[who].withClient((client) => insertAudit(client));
+    const read = await pools.app.withClient((client) =>
       client.query("SELECT sequence_no, occurred_at FROM audit.audit_entries WHERE audit_id = $1", [auditId]),
     );
     expect(read.rows).toHaveLength(1);
     // sequence_no comes from the identity column: no sequence grant is needed
     expect(Number(read.rows[0].sequence_no)).toBeGreaterThan(0);
+  });
+
+  // The entries hold prices and pay, and the worker only writes them (Phase 5 §11.3).
+  it("the worker reads no column of an entry but the id its own append answers", async () => {
+    for (const read of ["*", "new_value", "previous_value", "metadata", "company_id"]) {
+      expect([read, await sqlstate(pools.worker, `SELECT ${read} FROM audit.audit_entries`)]).toEqual([read, "42501"]);
+    }
+    expect(await sqlstate(pools.worker, "SELECT audit_id FROM audit.audit_entries LIMIT 1")).toBeUndefined();
   });
 
   it.each(["app", "worker"] as const)(

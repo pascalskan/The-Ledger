@@ -5,7 +5,7 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import type { Gate } from '../../support/phase2/http.ts';
 import { auditEntries, recordedEvents } from '../../support/phase3/part-1.ts';
 import {
-  ask, get, inventoryGate, post, refused, replenish, scene, sent, stocked, tokenFor, writeOff, type Body, type Scene, type Stocked,
+  ask, get, inventoryGate, post, refused, replenish, scene, sent, stocked, tokenFor, writeOff, type Body, type Scene, type Stocked, extraCeo, outcome
 } from '../../support/phase4a/app.ts';
 import { atEnd, broke, byTrigger, trial } from '../../support/phase4a/db.ts';
 import { holdRowLock, pauseOn, started, waitForLockWaiters } from '../../support/phase4a/races.ts';
@@ -25,8 +25,6 @@ afterAll(async () => {
 });
 
 const REQUESTS = '/write-off-requests';
-const extraCeo = async (s: Scene) => tokenFor(h, await seedUser(h, { companyId: s.companyId, role: 'ceo' }));
-const outcome = (r: { status: number; body: any }) => `${r.status} ${r.body.error?.code ?? ''}`.trim();
 async function world(): Promise<{ s: Scene; st: Stocked }> {
   const s = await scene(h);
   return { s, st: await stocked(g, s) };
@@ -161,7 +159,7 @@ describe('G4a-90 who may decide, how often, and what stays', () => {
     });
     const c = await asked(s.p1, st, '1');
     expect(sent(await approve(s.c1, c, { note: 'Agreed' }), 200).status).toBe('approved');
-    const c2 = await extraCeo(s);
+    const c2 = await extraCeo(h, s);
     await still(h, s.companyId, async () => {
       sent(await approve(s.c1, c), 200, 'approved again');
       refused(await approve(c2, c), 'REQUEST_NOT_PENDING', 'another CEO');
@@ -248,7 +246,7 @@ describe('G4a-91 decisions held together', () => {
   it('G4a-91 (L): two approvals of one request make one movement', async () => {
     const { s, st } = await world();
     const id = await asked(s.p1, st, '4');
-    const c2 = await extraCeo(s);
+    const c2 = await extraCeo(h, s);
     expect(await atLevel(s, st, () => approve(s.c1, id), () => approve(c2, id))).toEqual(['200', '409 REQUEST_NOT_PENDING']);
     expect(await writeOffs(s)).toBe(1);
     await sumsHold(h, s.companyId);
@@ -258,7 +256,7 @@ describe('G4a-91 decisions held together', () => {
     const { s, st } = await world();
     const a = await asked(s.p1, st, '10');
     const b = await asked(s.p2, st, '10');
-    const c2 = await extraCeo(s);
+    const c2 = await extraCeo(h, s);
     expect(await atLevel(s, st, () => approve(s.c1, a), () => approve(c2, b))).toEqual(['200', '409 INSUFFICIENT_STOCK']);
     expect([(await status(a)) + (await status(b)), await writeOffs(s), await level(h, s.companyId, st.itemId, st.depot)].map(String).join(' '))
       .toMatch(/^(approvedpending|pendingapproved) 1 0$/);
@@ -268,7 +266,7 @@ describe('G4a-91 decisions held together', () => {
   it('G4a-91 (L): an approval against a direct write-off of the same units: one is made', async () => {
     const { s, st } = await world();
     const id = await asked(s.p1, st, '10');
-    const c2 = await extraCeo(s);
+    const c2 = await extraCeo(h, s);
     const answers = await atLevel(s, st, () => approve(s.c1, id), () => post(g, c2, '/write-offs', writeOff(st.itemId, st.depot, '10')));
     expect(answers.filter((r) => r.startsWith('2'))).toHaveLength(1);
     expect(answers).toContain('409 INSUFFICIENT_STOCK');
