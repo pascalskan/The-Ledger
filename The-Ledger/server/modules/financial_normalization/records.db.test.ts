@@ -22,6 +22,7 @@ import { createInventoryModule } from "../inventory";
 import { operationalModule } from "../operational";
 import { createReviewCentreModule } from "../review_centre";
 import { tenantModule } from "../tenant";
+import { rolesFor } from "./domain/access-policy";
 import { createFinancialNormalizationModule } from "./index";
 
 // Q5-01 to 03 (§4.3, §4.4, §4.6, §6): who reads what of the financial records, against the real
@@ -238,17 +239,19 @@ async function cost(
   };
 }
 
+const defaultDepot = async (companyId: string) =>
+  (await owner("SELECT 1 FROM inventory.stock_locations WHERE company_id = $1 AND is_default", [companyId])).length > 0;
+
 /** A report's two records, written as the owner in the approving transaction: 3.75 and 22.50. */
 async function usage(w: World, jobId: string) {
-  const [id, shiftId, mutationId, usageId, itemId, locationId, assetId, assignmentId] = Array.from(
-    { length: 8 },
+  const [id, shiftId, mutationId, usageId, itemId, locationId, assetId] = Array.from(
+    { length: 7 },
     () => randomUUID(),
-  ) as [string, string, string, string, string, string, string, string];
+  ) as [string, string, string, string, string, string, string];
   const [assignment] = await owner<{ assignment_id: string }>(
     "SELECT assignment_id FROM operational.job_assignments WHERE job_id = $1 AND worker_id = $2",
     [jobId, w.worker.userId],
   );
-  void assignmentId;
   await asOwner(async (query) => {
     const company = w.companyId;
     await insert(query, "inventory.stock_items", {
@@ -261,7 +264,7 @@ async function usage(w: World, jobId: string) {
     });
     await insert(query, "inventory.stock_locations", {
       company_id: company, location_id: locationId, location_type: "depot", name: `Depot ${locationId}`,
-      is_default: true, created_by: w.pm.userId,
+      is_default: !(await defaultDepot(company)), created_by: w.pm.userId,
     });
     await insert(query, "inventory.assets", {
       company_id: company, asset_id: assetId, name: `Scrubber ${assetId}`, asset_type: "cleaning_machine",
@@ -317,7 +320,7 @@ async function usage(w: World, jobId: string) {
       cost_rate: "15.00",
     });
   });
-  return { mutationId, usageId };
+  return { mutationId, usageId, itemId, locationId, assetId };
 }
 
 /** A waiting request, by the manager unless stated. */
@@ -371,6 +374,18 @@ const voidCost = async (w: World, entry: string) =>
 const setLine = async (w: World, line: string, amount: string) =>
   apply(w, await ask(w, line, { kind: "adjustment", new_amount: amount }), line, { corrected_amount: amount });
 
+/** A request approved with what it makes of the record, asked by the CEO. */
+const correct = async (w: World, recordId: string, asked: Row, made: Row) =>
+  apply(w, await ask(w, recordId, { kind: "adjustment", requested_by: w.ceo.userId, ...asked }), recordId, made);
+const voided = async (w: World, recordId: string, kept: Row) =>
+  apply(w, await ask(w, recordId, { requested_by: w.ceo.userId }), recordId, { corrected_amount: "0.00", ...kept });
+const reject = (requestId: string, by: Person) =>
+  owner(
+    `UPDATE financial.correction_requests SET status = 'rejected', decided_by = $2, decided_at = clock_timestamp(),
+       decision_note = 'It was on this job' WHERE request_id = $1`,
+    [requestId, by.userId],
+  );
+
 /** Every key and every text of an answer, at any depth. */
 function everything(value: unknown, keys: Set<string> = new Set(), texts: string[] = []) {
   if (Array.isArray(value)) value.forEach((item) => everything(item, keys, texts));
@@ -385,28 +400,26 @@ function everything(value: unknown, keys: Set<string> = new Set(), texts: string
 
 const ids = (body: Body): string[] => body.data.map((record: Body) => record.recordId);
 
-/** The statements an answer sends to the module's own and its neighbours' tables. */
+/** The statements an answer sends to the module's own tables and to those its neighbours read for it. */
 async function sentFor(who: Person, path: string): Promise<string[]> {
   const sent = await statementsDuring(pools.app, async () => void (await read(who, path)));
-  return sent.map((statement) => statement.text);
+  // Without the platform's own check of the session.
+  return sent
+    .map((statement) => statement.text)
+    .filter((text) => /"?(financial|operational|inventory)"?\.|display_name|user_roles/.test(text) && !text.includes('"sessions"'));
 }
 
 describe("what a manager and the CEO read", () => {
-  it("shows every kind, and a manager's labour record holds hours and no figure of pay", async () => {
+  it("shows a labour record whole to the CEO, and to a manager hours and no figure of pay", async () => {
     const w = await world();
     const hours = await labour(w, 6);
-    const { mutationId, usageId } = await usage(w, w.jobId);
-    const spent = await cost(w);
-    const direct = await cost(w, { amount: "50.00" }, { is_direct: true, submitter_id: w.ceo.userId });
-    // A rate corrected by the CEO, then a second request of a rate alone, still waiting.
-    await apply(
-      w,
-      await ask(w, hours.recordId, { kind: "adjustment", new_unit_value: NEW_RATE, requested_by: w.ceo.userId }),
-      hours.recordId,
-      { corrected_amount: NEW_RATE, corrected_quantity: 1800, corrected_unit_value: NEW_RATE, corrected_worked_seconds: 3600 },
-    );
+    // A rate corrected by the CEO, then a request of hours and a rate, still waiting.
+    await correct(w, hours.recordId, { new_unit_value: NEW_RATE }, {
+      corrected_amount: NEW_RATE, corrected_quantity: 1800, corrected_unit_value: NEW_RATE, corrected_worked_seconds: 3600,
+    });
     const waiting = await ask(w, hours.recordId, {
-      kind: "adjustment", new_unit_value: NEW_RATE.replace("31", "32"), requested_by: w.ceo.userId,
+      kind: "adjustment", new_unit_value: NEW_RATE.replace("31", "32"), new_worked_seconds: 5400, new_quantity: 3600,
+      requested_by: w.ceo.userId,
     });
 
     const ceo = (await read(w.ceo, `/records/${hours.recordId}`)).data;
@@ -414,35 +427,46 @@ describe("what a manager and the CEO read", () => {
       recordType: "timesheet_entry", jobId: w.jobId, jobTitle: "Rewire", originalAmount: RATE,
       currentAmount: NEW_RATE, status: "adjusted", sequence: 1, pendingRequestId: waiting, payrollRecordId: null,
       isDirect: false, addedBy: null, charge: null, worker: { userId: w.worker.userId, archived: false },
+      approvedBy: { userId: w.pm.userId, displayName: "Ada", archived: false },
       detail: {
         rate: RATE, rateSource: "worker_profile", billableAdjustmentReason: WHY_LESS, classification: "employee",
         workedSeconds: 3600, billableSeconds: 1800,
       },
-      current: { quantity: 1800, unitValue: NEW_RATE, workedSeconds: 3600 },
+      current: { workedSeconds: 3600, billableSeconds: 1800, rate: NEW_RATE },
       corrections: [
         {
           previousAmount: RATE, correctedAmount: NEW_RATE, delta: "1251.14", correctedUnitValue: NEW_RATE,
-          correctedQuantity: 1800, correctedWorkedSeconds: 3600, previousCategory: null,
+          correctedQuantity: 1800, correctedWorkedSeconds: 3600, previousCategory: null, approvedBy: { userId: w.ceo.userId },
         },
       ],
-      requests: [{ values: { rate: NEW_RATE } }, { values: { rate: "8642.32" }, status: "pending" }],
+      requests: [
+        { values: { rate: NEW_RATE }, status: "approved", decidedBy: { userId: w.ceo.userId } },
+        { values: { rate: "8642.32", workedSeconds: 5400, billableSeconds: 3600 }, status: "pending", decidedBy: null },
+      ],
     });
     expect(ceo.requests[0]).not.toHaveProperty("valuesHidden");
 
-    // A classification changed since the approval is not shown: the record's frozen one is.
+    // A classification changed since the approval is not shown: the record's frozen one is. A worker who
+    // has left is still named.
     await owner("UPDATE operational.worker_profiles SET classification = 'contractor' WHERE user_id = $1", [
+      w.worker.userId,
+    ]);
+    await owner("UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1", [
       w.worker.userId,
     ]);
     const detail = (await read(w.pm, `/records/${hours.recordId}`)).data;
     expect(detail).toMatchObject({
+      worker: { userId: w.worker.userId, displayName: "Ada", archived: true },
       detail: { classification: "employee", billableSeconds: 1800 },
-      current: { quantity: 1800, workedSeconds: 3600 },
+      current: { billableSeconds: 1800, workedSeconds: 3600 },
       corrections: [{ correctedQuantity: 1800, correctedWorkedSeconds: 3600 }],
-      requests: [{ values: {}, valuesHidden: true }, { values: {}, valuesHidden: true }],
+      requests: [
+        { values: {}, valuesHidden: true },
+        { values: { workedSeconds: 5400, billableSeconds: 3600 }, valuesHidden: true },
+      ],
     });
     const list = await read(w.pm, "/records");
-    const labourRows = list.data.filter((record: Body) => record.recordType === "timesheet_entry");
-    for (const body of [detail, ...labourRows]) {
+    for (const body of [detail, ...list.data]) {
       const { keys, texts } = everything(body);
       expect(
         [
@@ -453,17 +477,26 @@ describe("what a manager and the CEO read", () => {
       const all = texts.join("|");
       expect([MARK, NEW_MARK, "1251.14", WHY_LESS].filter((mark) => all.includes(mark))).toEqual([]);
     }
-    expect(everything(list).keys).not.toContain("payrollRecordId");
+  });
 
-    // Unit costs, rates of equipment and a cost's own amounts stay (D-43).
+  it("shows a manager unit costs, rates of equipment and costs whole, with the names of what was used", async () => {
+    const w = await world();
+    const { mutationId, usageId, itemId, locationId, assetId } = await usage(w, w.jobId);
+    const spent = await cost(w);
+    const direct = await cost(w, { amount: "50.00" }, { is_direct: true, submitter_id: w.ceo.userId });
+
     expect((await read(w.pm, `/records/${mutationId}`)).data).toMatchObject({
       originalAmount: "3.75", currentAmount: "3.75",
-      detail: { quantity: "2.500", unit: "litre", unitCost: "1.5000" },
-      current: { quantity: "2.500", unitValue: "1.5000", workedSeconds: null },
+      detail: {
+        stockItemId: itemId, stockItemName: `Bleach ${itemId}`, quantity: "2.500", unit: "litre", locationId,
+        locationName: `Depot ${locationId}`, unitCost: "1.5000",
+      },
+      current: { quantity: "2.500", unitCost: "1.5000" },
     });
     expect((await read(w.pm, `/records/${usageId}`)).data).toMatchObject({
-      currentAmount: "22.50", detail: { durationMinutes: 90, costModel: "per_hour", costRate: "15.00" },
-      current: { quantity: 90, unitValue: "15.00", workedSeconds: null },
+      currentAmount: "22.50",
+      detail: { assetId, assetName: `Scrubber ${assetId}`, durationMinutes: 90, costModel: "per_hour", costRate: "15.00" },
+      current: { durationMinutes: 90, costRate: "15.00" },
     });
     expect((await read(w.pm, `/records/${spent.entry}`)).data).toMatchObject({
       current: { category: "travel", dateIncurred: "2026-03-02", description: "Bus" },
@@ -476,7 +509,122 @@ describe("what a manager and the CEO read", () => {
       worker: null, isDirect: true, addedBy: { userId: w.ceo.userId }, current: null,
       detail: { sourceRecordId: direct.entry, inclusionStatus: "pending_inclusion" },
     });
-    expect(ids(await read(w.ceo, "/records"))).toHaveLength(7);
+    expect(ids(await read(w.ceo, "/records"))).toHaveLength(6);
+  });
+
+  it("reads back the requests and corrections of each kind, after a void too", async () => {
+    const w = await world();
+    const hours = await labour(w, 6);
+    const { mutationId, usageId } = await usage(w, w.jobId);
+    const spent = await cost(w);
+    const line = spent.line!;
+
+    // Stock: a rejected request, a void, and then put back.
+    await reject(await ask(w, mutationId), w.ceo);
+    await voided(w, mutationId, { corrected_quantity: "0", corrected_unit_value: "1.5" });
+    await correct(w, mutationId, { new_quantity: "3" }, {
+      corrected_amount: "4.50", corrected_quantity: "3", corrected_unit_value: "1.5",
+    });
+    const stock = (await read(w.ceo, `/records/${mutationId}`)).data;
+    expect(stock).toMatchObject({
+      status: "adjusted", sequence: 2, currentAmount: "4.50", current: { quantity: "3.000", unitCost: "1.5000" },
+      requests: [
+        { status: "rejected", kind: "void", values: null, decisionNote: "It was on this job" },
+        { kind: "void", values: null, status: "approved" },
+        { kind: "adjustment", values: { quantity: "3.000" } },
+      ],
+      corrections: [
+        { kind: "void", correctedQuantity: "0.000", correctedUnitValue: "1.5000", delta: "-3.75" },
+        { kind: "adjustment", previousAmount: "0.00", correctedAmount: "4.50", correctedQuantity: "3.000" },
+      ],
+    });
+    expect((await read(w.ceo, "/records?status=adjusted")).data[0]).toMatchObject({ current: stock.current });
+    // Voided, the list and the record agree.
+    await voided(w, mutationId, { corrected_quantity: "0", corrected_unit_value: "1.5" });
+    const gone = { status: "voided", sequence: 3, currentAmount: "0.00", current: { quantity: "0.000", unitCost: "1.5000" } };
+    expect((await read(w.ceo, `/records/${mutationId}`)).data).toMatchObject(gone);
+    expect((await read(w.ceo, "/records?status=voided")).data).toMatchObject([gone]);
+
+    await correct(w, usageId, { new_quantity: 120, new_unit_value: "18" }, {
+      corrected_amount: "36.00", corrected_quantity: 120, corrected_unit_value: "18",
+    });
+    expect((await read(w.ceo, `/records/${usageId}`)).data).toMatchObject({
+      current: { durationMinutes: 120, costRate: "18.00" },
+      requests: [{ recordType: "equipment_usage_record", values: { durationMinutes: 120, costRate: "18.00" } }],
+      corrections: [{ correctedQuantity: 120, correctedUnitValue: "18.00" }],
+    });
+
+    // A cost's earlier facts are walked from the record as approved.
+    await correct(w, spent.entry, { new_amount: "20.00", new_category: "materials" }, {
+      corrected_amount: "20.00", corrected_category: "materials", corrected_date_incurred: "2026-03-02",
+      corrected_description: "Bus",
+    });
+    await correct(w, spent.entry, { new_description: "Glue", new_date_incurred: "2026-03-01" }, {
+      corrected_amount: "20.00", corrected_category: "materials", corrected_date_incurred: "2026-03-01",
+      corrected_description: "Glue",
+    });
+    expect((await read(w.pm, `/records/${spent.entry}`)).data).toMatchObject({
+      current: { category: "materials", dateIncurred: "2026-03-01", description: "Glue" },
+      requests: [
+        { values: { amount: "20.00", category: "materials" }, valuesHidden: false },
+        { values: { description: "Glue", dateIncurred: "2026-03-01" } },
+      ],
+      corrections: [
+        { previousCategory: "travel", correctedCategory: "materials", previousDescription: "Bus", correctedDescription: "Bus" },
+        {
+          previousCategory: "materials", previousDateIncurred: "2026-03-02", correctedDateIncurred: "2026-03-01",
+          previousDescription: "Bus", correctedDescription: "Glue", correctedQuantity: null, correctedUnitValue: null,
+        },
+      ],
+    });
+
+    await setLine(w, line, "25.00");
+    expect((await read(w.pm, `/records/${line}`)).data).toMatchObject({
+      currentAmount: "25.00", current: null,
+      requests: [{ recordType: "invoice_line_item", values: { amount: "25.00" } }],
+      corrections: [{ correctedAmount: "25.00", correctedQuantity: null }],
+    });
+
+    await voided(w, hours.recordId, { corrected_quantity: 0, corrected_unit_value: RATE, corrected_worked_seconds: 0 });
+    expect((await read(w.ceo, `/records/${hours.recordId}`)).data).toMatchObject({
+      status: "voided", currentAmount: "0.00", current: { workedSeconds: 0, billableSeconds: 0, rate: RATE },
+      requests: [{ recordType: "timesheet_entry", values: null }],
+      corrections: [{ kind: "void", correctedWorkedSeconds: 0 }],
+    });
+  });
+
+  it("leaves every figure of stock and equipment out for a role the policy does not show unit costs", async () => {
+    const w = await world();
+    const { mutationId, usageId } = await usage(w, w.jobId);
+    await correct(w, mutationId, { new_unit_value: "7391.1700" }, {
+      corrected_amount: "18477.93", corrected_quantity: "2.5", corrected_unit_value: "7391.17",
+    });
+    await ask(w, usageId, { kind: "adjustment", new_unit_value: RATE, requested_by: w.ceo.userId });
+    const roles = rolesFor("seeUnitCosts") as string[];
+    const before = [...roles];
+    roles.splice(0, roles.length, "ceo");
+    try {
+      const bodies = [
+        (await read(w.pm, `/records/${mutationId}`)).data,
+        (await read(w.pm, `/records/${usageId}`)).data,
+        ...(await read(w.pm, "/records")).data,
+      ];
+      for (const body of bodies) {
+        const { keys, texts } = everything(body);
+        expect(
+          [
+            "originalAmount", "currentAmount", "previousAmount", "correctedAmount", "delta", "unitCost", "costRate",
+            "correctedUnitValue",
+          ].filter((key) => keys.has(key)),
+        ).toEqual([]);
+        expect(texts.join("|")).not.toContain(MARK);
+      }
+      expect(bodies[0]).toMatchObject({ current: { quantity: "2.500" }, requests: [{ values: {}, valuesHidden: true }] });
+      expect(bodies[1]).toMatchObject({ current: { durationMinutes: 90 }, requests: [{ values: {}, valuesHidden: true }] });
+    } finally {
+      roles.splice(0, roles.length, ...before);
+    }
+    expect((await read(w.pm, `/records/${mutationId}`)).data.current.unitCost).toBe("7391.1700");
   });
 
   it("sums current amounts by currency, the same for the CEO and the job's manager", async () => {
@@ -514,8 +662,16 @@ describe("what a manager and the CEO read", () => {
     expect((await read(w.ceo, `/jobs/${await w.job()}/totals`)).data).toMatchObject({
       totalCost: "0.00", pendingRequests: 0, otherCurrencies: [],
     });
-    const sent = await sentFor(w.pm, `/jobs/${w.jobId}/totals`);
-    expect(sent.filter((text) => /financial\.|"financial"|operational/.test(text))).toHaveLength(2);
+    expect(await sentFor(w.pm, `/jobs/${w.jobId}/totals`)).toHaveLength(2);
+  });
+
+  it("sums very large amounts to the penny", async () => {
+    const w = await world();
+    const huge = "9999999999999999999999999.99";
+    for (const made of [await cost(w), await cost(w)]) await setLine(w, made.line!, huge);
+    expect((await read(w.ceo, `/jobs/${w.jobId}/totals`)).data).toMatchObject({
+      rechargedExpenses: "19999999999999999999999999.98", notYetInvoiced: "19999999999999999999999999.98",
+    });
   });
 });
 
@@ -635,6 +791,13 @@ describe("the list", () => {
     } while (cursor !== null);
     expect(walked).toEqual(expected);
     expect(ids(await read(w.pm, "/records"))).toEqual([added, ...expected]);
+    // A time that is none never reaches the database's cast.
+    const of = (approvedAt: string) =>
+      Buffer.from(JSON.stringify({ approvedAt, recordId: randomUUID() })).toString("base64url");
+    for (const time of ["2026-02-30T10:00:00.000001Z", "0000-01-01T00:00:00.000000Z", "2026-05-01T25:00:00.000000Z"]) {
+      expect([time, await status(w.pm, `/records?cursor=${of(time)}`)]).toEqual([time, 400]);
+    }
+    expect(await status(w.pm, `/records?cursor=${of("2028-02-29T23:59:59.999999Z")}`)).toBe(200);
   });
 
   it("filters, and lists a differing cost and charge once each whichever side was changed", async () => {
@@ -661,7 +824,7 @@ describe("the list", () => {
     // The line voided too: equal again.
     await apply(w, await ask(w, first.line!), first.line!, { corrected_amount: "0.00" });
     expect(await differing(w.ceo)).toEqual([]);
-    // The line's amount alone changed, and both corrected to differ.
+    // The lines' amounts alone changed: each pair differs.
     await setLine(w, second.line!, "20.00");
     await setLine(w, elsewhere.line!, "99.00");
     expect(await differing(w.ceo)).toEqual([...pair(second), ...pair(elsewhere)].sort());
@@ -686,15 +849,21 @@ describe("the list", () => {
     expect(ids(await read(w.ceo, "/records?status=voided")).sort()).toEqual(pair(first));
   });
 
-  it("sends the same statements for one row and for many", async () => {
+  it("sends as many statements for one row as for a page of several jobs", async () => {
     const w = await world();
+    const first = await usage(w, w.jobId);
     await cost(w);
-    const one = await sentFor(w.pm, "/records");
-    for (let i = 0; i < 6; i += 1) await cost(w);
+    const one = await sentFor(w.pm, "/records?limit=1");
+    const second = await w.job();
+    await usage(w, second);
+    await cost(w, {}, {}, second);
     const many = await sentFor(w.pm, "/records");
-    expect(many).toHaveLength(one.length);
-    const module = (texts: string[]) => texts.filter((text) => /financial|operational|identity\.users/.test(text));
-    expect(module(many)).toHaveLength(module(one).length);
-    expect((await read(w.pm, "/records")).data).toHaveLength(14);
+    // The manager's jobs, the records, the titles, the names and contexts of people; then a name read for
+    // each kind of thing on the page.
+    expect([one.length, many.length]).toEqual([5, 8]);
+    expect((await sentFor(w.ceo, "/records")).length).toBe(7);
+    expect((await read(w.pm, "/records")).data).toHaveLength(8);
+    // The job, the record, its chain, the people; then the names of a stock record.
+    expect((await sentFor(w.pm, `/records/${first.mutationId}`)).length).toBeLessThanOrEqual(8);
   });
 });

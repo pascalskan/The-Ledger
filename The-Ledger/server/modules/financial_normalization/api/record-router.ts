@@ -1,9 +1,9 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { z } from "zod";
 import { ForbiddenError, ValidationError, type ModuleDeps } from "../../../platform";
-import type { RecordReads } from "../application/record-reads";
-import { rolesFor, type Act } from "../domain/access-policy";
-import { recordDetailSchema, recordSchema, sendOne, sendPage, sightOf, totalsSchema } from "./record-responses";
+import { may, sightOf, type Act } from "../application/context";
+import type { Reads } from "../read-dependencies";
+import { recordDetailSchema, recordSchema, sendOne, sendPage, totalsSchema } from "./record-responses";
 
 // `/api/v1/financial`, the reads (§6.1). Each route refuses the wrong role before it looks at its path
 // or query; who that is, `access-policy.ts` says. No worker, client or portal route is here.
@@ -24,18 +24,18 @@ const handle =
     }
   };
 
-export function createRecordRouter(deps: ModuleDeps, reads: RecordReads): Router {
+export function createRecordRouter(deps: ModuleDeps, { records }: Reads): Router {
   const allow =
     (act: Act): RequestHandler =>
     (req, _res, next) => {
       const { actor } = deps.contextOf(req);
-      const allowed = actor.kind === "user" && (rolesFor(act) as readonly string[]).includes(actor.role);
+      const allowed = actor.kind === "user" && may(actor.role, act);
       next(allowed ? undefined : new ForbiddenError());
     };
   /** The shapes of the signed-in role; asked only after the role check. */
   const sight = (req: Request) => {
     const { actor } = deps.contextOf(req);
-    return sightOf(actor.kind === "user" ? actor.role : "");
+    return sightOf(actor.kind === "user" ? actor : { userId: "", role: "" });
   };
   const router = Router();
   // Express would answer these two by itself.
@@ -45,7 +45,7 @@ export function createRecordRouter(deps: ModuleDeps, reads: RecordReads): Router
     "/records",
     allow("readRecords"),
     handle(async (req, res) =>
-      sendPage(res, recordSchema(sight(req)), await reads.list(deps.contextOf(req), req.query)),
+      sendPage(res, recordSchema(sight(req)), await records.list(deps.contextOf(req), req.query)),
     ),
   );
   router.get(
@@ -53,14 +53,14 @@ export function createRecordRouter(deps: ModuleDeps, reads: RecordReads): Router
     allow("readRecords"),
     noQuery,
     handle(async (req, res) =>
-      sendOne(res, recordDetailSchema(sight(req)), await reads.get(deps.contextOf(req), req.params.recordId)),
+      sendOne(res, recordDetailSchema(sight(req)), await records.get(deps.contextOf(req), req.params.recordId)),
     ),
   );
   router.get(
     "/jobs/:jobId/totals",
     allow("readJobTotals"),
     noQuery,
-    handle(async (req, res) => sendOne(res, totalsSchema, await reads.totals(deps.contextOf(req), req.params.jobId))),
+    handle(async (req, res) => sendOne(res, totalsSchema, await records.totals(deps.contextOf(req), req.params.jobId))),
   );
   return router;
 }

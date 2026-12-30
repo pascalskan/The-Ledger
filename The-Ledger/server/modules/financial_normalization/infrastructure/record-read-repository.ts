@@ -6,7 +6,7 @@ import type {
   StoredDetail,
   StoredRecord,
 } from "../domain/read-model";
-import type { CostModel, RecordStatus, RecordType } from "../domain/values";
+import type { CorrectionKind, CostModel, RecordStatus, RecordType, RequestStatus } from "../domain/values";
 import {
   correctionRecords,
   correctionRequests,
@@ -205,8 +205,10 @@ function differingSubmissions(company: string, jobs: SQL | undefined): SQL {
        AND coalesce(ac.corrected_amount, a.amount) <> coalesce(bc.corrected_amount, b.amount)`;
 }
 
-// One array parameter, whatever the number of jobs.
-const among = (ids: readonly string[]) => sql`= ANY(${sql.param([...ids])}::uuid[])`;
+// One job is compared alone, so that the index of §3.10 also gives the order (PostgreSQL 16 does not do
+// that for `ANY`). Several are one array parameter, whatever their number.
+const among = (ids: readonly string[]) =>
+  ids.length === 1 ? sql`= ${ids[0]}` : sql`= ANY(${sql.param([...ids])}::uuid[])`;
 
 function chosenHeaders(company: string, filter: RecordFilter): SQL {
   const jobs = filter.jobIds === null ? undefined : among(filter.jobIds);
@@ -255,67 +257,68 @@ export const recordReadRepository: RecordReadRepository<UnitOfWork> = {
     return row === undefined ? null : recordOf(row);
   },
 
-  async listCorrections(uow, recordId) {
-    const result = await uow.tx.execute(sql`
-      SELECT c.correction_id, c.request_id, c.sequence, c.kind, c.previous_amount::text AS previous_amount,
-             c.corrected_amount::text AS corrected_amount, c.delta::text AS delta,
-             c.corrected_quantity::text AS corrected_quantity,
-             c.corrected_unit_value::text AS corrected_unit_value, c.corrected_worked_seconds,
-             c.corrected_category, c.corrected_date_incurred::text AS corrected_date_incurred,
-             c.corrected_description, q.reason, c.approved_by, ${epoch(sql`c.approved_at`)} AS approved_at
-        FROM ${correctionRecords} AS c
-        JOIN ${correctionRequests} AS q ON q.company_id = c.company_id AND q.request_id = c.request_id
-       WHERE c.company_id = ${uow.context.companyId} AND c.record_id = ${recordId}
-       ORDER BY c.sequence`);
-    return result.rows.map((row: Row) => ({
-      correctionId: text(row.correction_id),
-      requestId: text(row.request_id),
-      sequence: whole(row.sequence),
-      kind: text(row.kind) as "void" | "adjustment",
-      previousAmount: text(row.previous_amount),
-      correctedAmount: text(row.corrected_amount),
-      delta: text(row.delta),
-      correctedQuantity: maybe(row.corrected_quantity),
-      correctedUnitValue: maybe(row.corrected_unit_value),
-      correctedWorkedSeconds: maybeWhole(row.corrected_worked_seconds),
-      correctedCategory: maybe(row.corrected_category),
-      correctedDateIncurred: maybe(row.corrected_date_incurred),
-      correctedDescription: maybe(row.corrected_description),
-      reason: text(row.reason),
-      approvedBy: text(row.approved_by),
-      approvedAt: at(row.approved_at),
-    }));
-  },
-
-  async listRequests(uow, recordId) {
+  // One statement, so that the two are of one moment: a correction and its request's approval are
+  // written together.
+  async readChain(uow, recordId) {
     const result = await uow.tx.execute(sql`
       SELECT q.request_id, q.kind, q.reason, q.new_quantity::text AS new_quantity, q.new_worked_seconds,
              q.new_unit_value::text AS new_unit_value, q.new_amount::text AS new_amount, q.new_category,
              q.new_date_incurred::text AS new_date_incurred, q.new_description, q.base_sequence,
              q.requested_by, ${epoch(sql`q.requested_at`)} AS requested_at, q.status, q.decided_by,
-             ${epoch(sql`q.decided_at`)} AS decided_at, q.decision_note
+             ${epoch(sql`q.decided_at`)} AS decided_at, q.decision_note,
+             c.correction_id, c.sequence, c.previous_amount::text AS previous_amount,
+             c.corrected_amount::text AS corrected_amount, c.delta::text AS delta,
+             c.corrected_quantity::text AS corrected_quantity,
+             c.corrected_unit_value::text AS corrected_unit_value, c.corrected_worked_seconds,
+             c.corrected_category, c.corrected_date_incurred::text AS corrected_date_incurred,
+             c.corrected_description, c.approved_by, ${epoch(sql`c.approved_at`)} AS approved_at
         FROM ${correctionRequests} AS q
+        LEFT JOIN ${correctionRecords} AS c ON c.company_id = q.company_id AND c.request_id = q.request_id
        WHERE q.company_id = ${uow.context.companyId} AND q.record_id = ${recordId}
        ORDER BY q.requested_at, q.request_id`);
-    return result.rows.map((row: Row) => ({
-      requestId: text(row.request_id),
-      kind: text(row.kind) as "void" | "adjustment",
-      reason: text(row.reason),
-      newQuantity: maybe(row.new_quantity),
-      newWorkedSeconds: maybeWhole(row.new_worked_seconds),
-      newUnitValue: maybe(row.new_unit_value),
-      newAmount: maybe(row.new_amount),
-      newCategory: maybe(row.new_category),
-      newDateIncurred: maybe(row.new_date_incurred),
-      newDescription: maybe(row.new_description),
-      baseSequence: whole(row.base_sequence),
-      requestedBy: text(row.requested_by),
-      requestedAt: at(row.requested_at),
-      status: text(row.status) as "pending" | "approved" | "rejected",
-      decidedBy: maybe(row.decided_by),
-      decidedAt: row.decided_at === null ? null : at(row.decided_at),
-      decisionNote: maybe(row.decision_note),
-    }));
+    const rows: Row[] = result.rows;
+    return {
+      requests: rows.map((row) => ({
+        requestId: text(row.request_id),
+        kind: text(row.kind) as CorrectionKind,
+        reason: text(row.reason),
+        newQuantity: maybe(row.new_quantity),
+        newWorkedSeconds: maybeWhole(row.new_worked_seconds),
+        newUnitValue: maybe(row.new_unit_value),
+        newAmount: maybe(row.new_amount),
+        newCategory: maybe(row.new_category),
+        newDateIncurred: maybe(row.new_date_incurred),
+        newDescription: maybe(row.new_description),
+        baseSequence: whole(row.base_sequence),
+        requestedBy: text(row.requested_by),
+        requestedAt: at(row.requested_at),
+        status: text(row.status) as RequestStatus,
+        decidedBy: maybe(row.decided_by),
+        decidedAt: row.decided_at === null ? null : at(row.decided_at),
+        decisionNote: maybe(row.decision_note),
+      })),
+      corrections: rows
+        .filter((row) => row.correction_id !== null)
+        .map((row) => ({
+          correctionId: text(row.correction_id),
+          requestId: text(row.request_id),
+          sequence: whole(row.sequence),
+          kind: text(row.kind) as CorrectionKind,
+          previousAmount: text(row.previous_amount),
+          correctedAmount: text(row.corrected_amount),
+          delta: text(row.delta),
+          correctedQuantity: maybe(row.corrected_quantity),
+          correctedUnitValue: maybe(row.corrected_unit_value),
+          correctedWorkedSeconds: maybeWhole(row.corrected_worked_seconds),
+          correctedCategory: maybe(row.corrected_category),
+          correctedDateIncurred: maybe(row.corrected_date_incurred),
+          correctedDescription: maybe(row.corrected_description),
+          reason: text(row.reason),
+          approvedBy: text(row.approved_by),
+          approvedAt: at(row.approved_at),
+        }))
+        .sort((one, other) => one.sequence - other.sequence),
+    };
   },
 
   async sumJob(uow, jobId) {

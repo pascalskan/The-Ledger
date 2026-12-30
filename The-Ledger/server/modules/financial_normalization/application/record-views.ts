@@ -1,34 +1,17 @@
+import type { UsageNames } from "../../inventory";
 import { chargeAmounts, type ChargeAmounts } from "../domain/correction";
 import { fromUnits, toUnits, MONEY_SCALE, QUANTITY_SCALE, UNIT_SCALE } from "../domain/decimal";
-import { hidesLabourValues, may, type Person } from "../domain/access-policy";
-import type { StoredCorrection, StoredDetail, StoredRecord, StoredRequest } from "../domain/read-model";
-import type { CorrectionKind, RecordStatus, RecordType, RequestStatus } from "../domain/values";
+import type { StoredCorrection, StoredRecord, StoredRequest } from "../domain/read-model";
+import type { CorrectionKind, CostModel, RecordStatus, RecordType, RequestStatus } from "../domain/values";
+import type { Sight } from "./context";
 import type { People, PersonRef } from "./people";
 
 // The answers of §6.2, made for one reader. What a reader may not see is never put in: each shape is
-// built up field by field, so that a key left out here cannot arrive by a spread of the stored row.
-// A manager's labour record has hours and no rate, value or billable adjustment reason (D-26).
+// built up field by field, so that nothing arrives by a spread of a stored row. A record whose figures
+// are hidden has types of its own, with no place for a rate, a unit cost or an amount.
 
 /** Seconds, minutes and counts are numbers; money, unit values and stock quantities are text. */
 export type Units = string | number;
-
-export interface LabourHoursDetail {
-  readonly shiftId: string;
-  readonly startedAt: Date;
-  readonly endedAt: Date;
-  readonly workDate: string;
-  readonly breakMinutes: number;
-  readonly workedSeconds: number;
-  readonly billableSeconds: number;
-  readonly pmClosed: boolean;
-  readonly classification?: string;
-}
-
-export interface LabourDetail extends LabourHoursDetail {
-  readonly rate: string;
-  readonly rateSource: string;
-  readonly billableAdjustmentReason: string | null;
-}
 
 interface Head {
   readonly recordId: string;
@@ -56,42 +39,95 @@ interface Amounts {
   readonly currentAmount: string;
 }
 
-type Current<Value> = { readonly quantity: Units; readonly unitValue: Value; readonly workedSeconds: number | null };
+export interface HoursDetail {
+  readonly shiftId: string;
+  readonly startedAt: Date;
+  readonly endedAt: Date;
+  readonly workDate: string;
+  readonly breakMinutes: number;
+  readonly workedSeconds: number;
+  readonly billableSeconds: number;
+  readonly pmClosed: boolean;
+  readonly classification?: string;
+}
+export interface LabourDetail extends HoursDetail {
+  readonly rate: string;
+  readonly rateSource: string;
+  readonly billableAdjustmentReason: string | null;
+}
+export interface StockQuantityDetail {
+  readonly stockItemId: string;
+  readonly stockItemName: string;
+  readonly quantity: string;
+  readonly unit: string;
+  readonly locationId: string;
+  readonly locationName: string;
+}
+export interface StockDetail extends StockQuantityDetail {
+  readonly unitCost: string;
+}
+export interface UsageMinutesDetail {
+  readonly assetId: string;
+  readonly assetName: string;
+  readonly durationMinutes: number;
+  readonly costModel: CostModel;
+}
+export interface UsageDetail extends UsageMinutesDetail {
+  readonly costRate: string;
+}
+export interface ExpenseFacts {
+  readonly category: string;
+  readonly dateIncurred: string;
+  readonly description: string;
+}
+export interface ExpenseDetail extends ExpenseFacts {
+  readonly billableToClient: boolean;
+  readonly receiptFileId: string | null;
+  readonly receiptOverrideReason: string | null;
+  readonly directReason: string | null;
+}
+export interface LineDetail {
+  readonly sourceRecordId: string;
+  readonly description: string;
+  readonly inclusionStatus: string;
+}
 
-/** A record with everything it holds. */
-export type WholeRecordView = Head &
-  Amounts &
-  (
-    | { readonly recordType: "timesheet_entry"; readonly detail: LabourDetail; readonly current: Current<string> }
-    | { readonly recordType: "inventory_mutation"; readonly detail: object; readonly current: Current<string> }
-    | { readonly recordType: "equipment_usage_record"; readonly detail: object; readonly current: Current<string> }
-    | {
-        readonly recordType: "expense_entry";
-        readonly detail: object;
-        readonly current: { readonly category: string; readonly dateIncurred: string; readonly description: string };
-      }
-    | { readonly recordType: "invoice_line_item"; readonly detail: object; readonly current: null }
-  );
+export interface Hours {
+  readonly workedSeconds: number;
+  readonly billableSeconds: number;
+}
 
-/** A labour record as a manager reads it: a type of its own, with no place for a figure of pay. */
-export type HoursRecordView = Head & {
-  readonly recordType: "timesheet_entry";
-  readonly detail: LabourHoursDetail;
-  readonly current: { readonly quantity: Units; readonly workedSeconds: number | null };
+type Kind<Type extends RecordType, Detail, Current> = Head & {
+  readonly recordType: Type;
+  readonly detail: Detail;
+  readonly current: Current;
 };
 
-export type RecordView = WholeRecordView | HoursRecordView;
+/** A record with everything it holds. */
+export type WholeRecordView = Amounts &
+  (
+    | Kind<"timesheet_entry", LabourDetail, Hours & { readonly rate: string }>
+    | Kind<"inventory_mutation", StockDetail, { readonly quantity: string; readonly unitCost: string }>
+    | Kind<"equipment_usage_record", UsageDetail, { readonly durationMinutes: number; readonly costRate: string }>
+    | Kind<"expense_entry", ExpenseDetail, ExpenseFacts>
+    | Kind<"invoice_line_item", LineDetail, null>
+  );
 
-export interface CorrectionView {
+/** A record whose figures the reader does not see: quantities and times only. */
+export type FiguresHiddenRecordView =
+  | Kind<"timesheet_entry", HoursDetail, Hours>
+  | Kind<"inventory_mutation", StockQuantityDetail, { readonly quantity: string }>
+  | Kind<"equipment_usage_record", UsageMinutesDetail, { readonly durationMinutes: number }>;
+
+export type RecordView = WholeRecordView | FiguresHiddenRecordView;
+
+interface CorrectionHead {
   readonly correctionId: string;
   readonly requestId: string;
   readonly sequence: number;
   readonly kind: CorrectionKind;
-  readonly previousAmount?: string;
-  readonly correctedAmount?: string;
-  readonly delta?: string;
+  /** In the units of `current`; null for a cost and its charge. */
   readonly correctedQuantity: Units | null;
-  readonly correctedUnitValue?: string | null;
   readonly correctedWorkedSeconds: number | null;
   readonly previousCategory: string | null;
   readonly correctedCategory: string | null;
@@ -103,16 +139,52 @@ export interface CorrectionView {
   readonly approvedBy: PersonRef;
   readonly approvedAt: Date;
 }
+export interface WholeCorrectionView extends CorrectionHead {
+  readonly previousAmount: string;
+  readonly correctedAmount: string;
+  readonly delta: string;
+  readonly correctedUnitValue: string | null;
+}
+/** Of a record whose figures are hidden. */
+export type FiguresHiddenCorrectionView = CorrectionHead;
+export type CorrectionView = WholeCorrectionView | FiguresHiddenCorrectionView;
 
-export interface RequestView {
+/** The values a request states, named as its record's kind names them; only those stated (§6). */
+export interface HoursValues {
+  readonly workedSeconds?: number;
+  readonly billableSeconds?: number;
+}
+export interface LabourValues extends HoursValues {
+  readonly rate?: string;
+}
+export interface StockQuantityValues {
+  readonly quantity?: string;
+}
+export interface StockValues extends StockQuantityValues {
+  readonly unitCost?: string;
+}
+export interface MinutesValues {
+  readonly durationMinutes?: number;
+}
+export interface UsageValues extends MinutesValues {
+  readonly costRate?: string;
+}
+export interface ExpenseValues {
+  readonly amount?: string;
+  readonly category?: string;
+  readonly dateIncurred?: string;
+  readonly description?: string;
+}
+export interface LineValues {
+  readonly amount?: string;
+}
+
+interface RequestHead {
   readonly requestId: string;
   readonly recordId: string;
-  readonly recordType: RecordType;
   readonly jobId: string;
   readonly kind: CorrectionKind;
   readonly reason: string;
-  /** Only those stated; null for a void. */
-  readonly values: Readonly<Record<string, Units>> | null;
   readonly baseSequence: number;
   readonly requestedBy: PersonRef;
   readonly requestedAt: Date;
@@ -120,9 +192,27 @@ export interface RequestView {
   readonly decidedBy: PersonRef | null;
   readonly decidedAt: Date | null;
   readonly decisionNote: string | null;
-  /** A manager's only: a value was left out of `values` (§4.4). It never says an amount. */
-  readonly valuesHidden?: boolean;
 }
+/** `values` is null for a void. */
+type Stated<Type extends RecordType, Values> = { readonly recordType: Type; readonly values: Values | null };
+
+export type WholeRequestView = RequestHead &
+  (
+    | Stated<"timesheet_entry", LabourValues>
+    | Stated<"inventory_mutation", StockValues>
+    | Stated<"equipment_usage_record", UsageValues>
+    | Stated<"expense_entry", ExpenseValues>
+    | Stated<"invoice_line_item", LineValues>
+  );
+/** A manager's: it says that a value was left out of `values`, and never an amount (§4.4). */
+export type ManagerRequestView = RequestHead & { readonly valuesHidden: boolean } & (
+    | Stated<"timesheet_entry", HoursValues>
+    | Stated<"inventory_mutation", StockQuantityValues>
+    | Stated<"equipment_usage_record", MinutesValues>
+    | Stated<"expense_entry", ExpenseValues>
+    | Stated<"invoice_line_item", LineValues>
+  );
+export type RequestView = WholeRequestView | ManagerRequestView;
 
 export type RecordDetailView = RecordView & {
   readonly corrections: readonly CorrectionView[];
@@ -131,6 +221,8 @@ export type RecordDetailView = RecordView & {
 
 const places = (value: string, scale: number): string => fromUnits(toUnits(value, scale), scale);
 const money = (value: string) => places(value, MONEY_SCALE);
+const quantity = (value: string) => places(value, QUANTITY_SCALE);
+const unitCost = (value: string) => places(value, UNIT_SCALE);
 /** A whole number stored with places. */
 const count = (value: string) => Number(toUnits(value, 0));
 
@@ -141,64 +233,25 @@ function units(recordType: RecordType) {
     case "equipment_usage_record":
       return { quantity: count, unitValue: money };
     case "inventory_mutation":
-      return {
-        quantity: (value: string): Units => places(value, QUANTITY_SCALE),
-        unitValue: (value: string) => places(value, UNIT_SCALE),
-      };
+      return { quantity, unitValue: unitCost };
     case "expense_entry":
     case "invoice_line_item":
       return null;
   }
 }
 
-const needed = <T>(value: T | null): T => {
-  if (value === null) throw new Error("A record lacks a value of its kind");
+function needed<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) throw new Error("A record lacks a value of its kind");
   return value;
-};
-
-function detailView(actor: Person, detail: StoredDetail) {
-  switch (detail.recordType) {
-    case "timesheet_entry": {
-      const hours: LabourHoursDetail = {
-        shiftId: detail.shiftId,
-        startedAt: detail.startedAt,
-        endedAt: detail.endedAt,
-        workDate: detail.workDate,
-        breakMinutes: detail.breakMinutes,
-        workedSeconds: detail.workedSeconds,
-        billableSeconds: detail.billableSeconds,
-        pmClosed: detail.pmClosed,
-        ...(may(actor.role, "seeClassification") ? { classification: detail.classification } : {}),
-      };
-      return hours;
-    }
-    case "expense_entry": {
-      const { recordType: _, ...fields } = detail;
-      return fields;
-    }
-    case "inventory_mutation":
-      return {
-        stockItemId: detail.stockItemId,
-        quantity: places(detail.quantity, QUANTITY_SCALE),
-        unit: detail.unit,
-        locationId: detail.locationId,
-        unitCost: places(detail.unitCost, UNIT_SCALE),
-      };
-    case "equipment_usage_record":
-      return {
-        assetId: detail.assetId,
-        durationMinutes: detail.durationMinutes,
-        costModel: detail.costModel,
-        costRate: money(detail.costRate),
-      };
-    case "invoice_line_item": {
-      const { recordType: _, ...fields } = detail;
-      return fields;
-    }
-  }
 }
 
-export function recordView(actor: Person, record: StoredRecord, jobTitle: string, people: People): RecordView {
+export function recordView(
+  sight: Sight,
+  record: StoredRecord,
+  jobTitle: string,
+  people: People,
+  names: UsageNames,
+): RecordView {
   const { detail, current, charge } = record;
   const head: Head = {
     recordId: record.recordId,
@@ -223,104 +276,147 @@ export function recordView(actor: Person, record: StoredRecord, jobTitle: string
             lineRecordId: charge.lineRecordId,
             ...chargeAmounts(money(charge.expenseAmount), money(charge.chargeAmount)),
           },
-    ...(may(actor.role, "seePayrollFacts") ? { payrollRecordId: record.payrollRecordId } : {}),
+    ...(sight.payrollFacts ? { payrollRecordId: record.payrollRecordId } : {}),
   };
-  const amounts: Amounts = { originalAmount: money(record.originalAmount), currentAmount: money(record.currentAmount) };
-  const write = units(detail.recordType);
+  const amounts = (): Amounts => ({
+    originalAmount: money(record.originalAmount),
+    currentAmount: money(record.currentAmount),
+  });
 
-  if (detail.recordType === "timesheet_entry") {
-    const quantity = count(needed(current.quantity));
-    const hours = detailView(actor, detail) as LabourHoursDetail;
-    if (hidesLabourValues(actor, detail.recordType)) {
+  switch (detail.recordType) {
+    case "timesheet_entry": {
+      const hours: HoursDetail = {
+        shiftId: detail.shiftId,
+        startedAt: detail.startedAt,
+        endedAt: detail.endedAt,
+        workDate: detail.workDate,
+        breakMinutes: detail.breakMinutes,
+        workedSeconds: detail.workedSeconds,
+        billableSeconds: detail.billableSeconds,
+        pmClosed: detail.pmClosed,
+        ...(sight.classification ? { classification: detail.classification } : {}),
+      };
+      const now: Hours = {
+        workedSeconds: needed(current.workedSeconds),
+        billableSeconds: count(needed(current.quantity)),
+      };
+      if (sight.hides(detail.recordType)) return { ...head, recordType: detail.recordType, detail: hours, current: now };
       return {
         ...head,
+        ...amounts(),
         recordType: detail.recordType,
-        detail: hours,
-        current: { quantity, workedSeconds: current.workedSeconds },
+        detail: {
+          ...hours,
+          rate: money(detail.rate),
+          rateSource: detail.rateSource,
+          billableAdjustmentReason: detail.billableAdjustmentReason,
+        },
+        current: { ...now, rate: money(needed(current.unitValue)) },
       };
     }
-    return {
-      ...head,
-      ...amounts,
-      recordType: detail.recordType,
-      detail: {
-        ...hours,
-        rate: money(detail.rate),
-        rateSource: detail.rateSource,
-        billableAdjustmentReason: detail.billableAdjustmentReason,
-      },
-      current: { quantity, unitValue: money(needed(current.unitValue)), workedSeconds: current.workedSeconds },
-    };
+    case "inventory_mutation": {
+      const counted: StockQuantityDetail = {
+        stockItemId: detail.stockItemId,
+        stockItemName: needed(names.stockItems.get(detail.stockItemId)),
+        quantity: quantity(detail.quantity),
+        unit: detail.unit,
+        locationId: detail.locationId,
+        locationName: needed(names.locations.get(detail.locationId)),
+      };
+      const now = { quantity: quantity(needed(current.quantity)) };
+      if (sight.hides(detail.recordType)) return { ...head, recordType: detail.recordType, detail: counted, current: now };
+      return {
+        ...head,
+        ...amounts(),
+        recordType: detail.recordType,
+        detail: { ...counted, unitCost: unitCost(detail.unitCost) },
+        current: { ...now, unitCost: unitCost(needed(current.unitValue)) },
+      };
+    }
+    case "equipment_usage_record": {
+      const used: UsageMinutesDetail = {
+        assetId: detail.assetId,
+        assetName: needed(names.assets.get(detail.assetId)),
+        durationMinutes: detail.durationMinutes,
+        costModel: detail.costModel,
+      };
+      const now = { durationMinutes: count(needed(current.quantity)) };
+      if (sight.hides(detail.recordType)) return { ...head, recordType: detail.recordType, detail: used, current: now };
+      return {
+        ...head,
+        ...amounts(),
+        recordType: detail.recordType,
+        detail: { ...used, costRate: money(detail.costRate) },
+        current: { ...now, costRate: money(needed(current.unitValue)) },
+      };
+    }
+    case "expense_entry":
+      return {
+        ...head,
+        ...amounts(),
+        recordType: detail.recordType,
+        detail: {
+          category: detail.category,
+          dateIncurred: detail.dateIncurred,
+          description: detail.description,
+          billableToClient: detail.billableToClient,
+          receiptFileId: detail.receiptFileId,
+          receiptOverrideReason: detail.receiptOverrideReason,
+          directReason: detail.directReason,
+        },
+        current: {
+          category: needed(current.category),
+          dateIncurred: needed(current.dateIncurred),
+          description: needed(current.description),
+        },
+      };
+    case "invoice_line_item":
+      return {
+        ...head,
+        ...amounts(),
+        recordType: detail.recordType,
+        detail: {
+          sourceRecordId: detail.sourceRecordId,
+          description: detail.description,
+          inclusionStatus: detail.inclusionStatus,
+        },
+        current: null,
+      };
   }
-  const shown = detailView(actor, detail);
-  if (detail.recordType === "invoice_line_item") {
-    return { ...head, ...amounts, recordType: detail.recordType, detail: shown, current: null };
-  }
-  if (detail.recordType === "expense_entry") {
-    return {
-      ...head,
-      ...amounts,
-      recordType: detail.recordType,
-      detail: shown,
-      current: {
-        category: needed(current.category),
-        dateIncurred: needed(current.dateIncurred),
-        description: needed(current.description),
-      },
-    };
-  }
-  return {
-    ...head,
-    ...amounts,
-    recordType: detail.recordType,
-    detail: shown,
-    current: {
-      quantity: write!.quantity(needed(current.quantity)),
-      unitValue: write!.unitValue(needed(current.unitValue)),
-      workedSeconds: null,
-    },
-  };
 }
+
+/** A cost's facts, in the chain: none of another kind. */
+type Facts = { readonly [Name in keyof ExpenseFacts]: string | null };
+const NO_FACTS: Facts = { category: null, dateIncurred: null, description: null };
 
 /**
  * The chain, oldest first. A cost's earlier facts are walked from the record as approved: each row
  * holds the state its correction left (§3.5).
  */
 export function correctionViews(
-  actor: Person,
+  sight: Sight,
   record: StoredRecord,
   corrections: readonly StoredCorrection[],
   people: People,
 ): CorrectionView[] {
   const { detail } = record;
   const write = units(detail.recordType);
-  const hidden = hidesLabourValues(actor, detail.recordType);
-  let previous =
+  let previous: Facts =
     detail.recordType === "expense_entry"
       ? { category: detail.category, dateIncurred: detail.dateIncurred, description: detail.description }
-      : { category: null, dateIncurred: null, description: null };
+      : NO_FACTS;
   return corrections.map((correction) => {
     const before = previous;
     previous = {
-      category: correction.correctedCategory as string,
-      dateIncurred: correction.correctedDateIncurred as string,
-      description: correction.correctedDescription as string,
+      category: correction.correctedCategory,
+      dateIncurred: correction.correctedDateIncurred,
+      description: correction.correctedDescription,
     };
-    const unitValue =
-      correction.correctedUnitValue === null || write === null ? null : write.unitValue(correction.correctedUnitValue);
-    return {
+    const head: CorrectionHead = {
       correctionId: correction.correctionId,
       requestId: correction.requestId,
       sequence: correction.sequence,
       kind: correction.kind,
-      ...(hidden
-        ? {}
-        : {
-            previousAmount: money(correction.previousAmount),
-            correctedAmount: money(correction.correctedAmount),
-            delta: money(correction.delta),
-            correctedUnitValue: unitValue,
-          }),
       correctedQuantity:
         correction.correctedQuantity === null || write === null ? null : write.quantity(correction.correctedQuantity),
       correctedWorkedSeconds: correction.correctedWorkedSeconds,
@@ -334,52 +430,77 @@ export function correctionViews(
       approvedBy: people(correction.approvedBy),
       approvedAt: correction.approvedAt,
     };
+    if (sight.hides(detail.recordType)) return head;
+    return {
+      ...head,
+      previousAmount: money(correction.previousAmount),
+      correctedAmount: money(correction.correctedAmount),
+      delta: money(correction.delta),
+      correctedUnitValue:
+        correction.correctedUnitValue === null || write === null ? null : write.unitValue(correction.correctedUnitValue),
+    };
   });
 }
 
-/** The values a request states, named as its record's kind names them (§6). */
-function requestValues(recordType: RecordType, request: StoredRequest): Record<string, Units> {
-  const write = units(recordType);
-  const stated: [string, Units | null][] = (() => {
-    const { newQuantity: quantity, newUnitValue: unit, newAmount: amount } = request;
-    const q = quantity === null || write === null ? null : write.quantity(quantity);
-    const u = unit === null || write === null ? null : write.unitValue(unit);
-    const a = amount === null ? null : money(amount);
-    switch (recordType) {
-      case "timesheet_entry":
-        return [["workedSeconds", request.newWorkedSeconds], ["billableSeconds", q], ["rate", u]];
-      case "inventory_mutation":
-        return [["quantity", q], ["unitCost", u]];
-      case "equipment_usage_record":
-        return [["durationMinutes", q], ["costRate", u]];
-      case "expense_entry":
-        return [
-          ["amount", a],
-          ["category", request.newCategory],
-          ["dateIncurred", request.newDateIncurred],
-          ["description", request.newDescription],
-        ];
-      case "invoice_line_item":
-        return [["amount", a]];
+/** The key and its value, or no key where nothing is stated. */
+const stated = <Name extends string, Value>(name: Name, value: Value | null): { readonly [K in Name]?: Value } =>
+  (value === null ? {} : { [name]: value }) as { readonly [K in Name]?: Value };
+
+const mapped = <Value>(value: string | null, write: (value: string) => Value): Value | null =>
+  value === null ? null : write(value);
+
+/** The values of one kind's request: a hidden kind's have no place for a unit value. */
+function requestValues(recordType: RecordType, hidden: boolean, request: StoredRequest) {
+  const { newQuantity, newUnitValue, newAmount } = request;
+  switch (recordType) {
+    case "timesheet_entry": {
+      const values: HoursValues = {
+        ...stated("workedSeconds", request.newWorkedSeconds),
+        ...stated("billableSeconds", mapped(newQuantity, count)),
+      };
+      const whole: LabourValues = { ...values, ...(hidden ? {} : stated("rate", mapped(newUnitValue, money))) };
+      return { recordType, values: hidden ? values : whole };
     }
-  })();
-  return Object.fromEntries(stated.filter((pair): pair is [string, Units] => pair[1] !== null));
+    case "inventory_mutation": {
+      const values: StockQuantityValues = stated("quantity", mapped(newQuantity, quantity));
+      const whole: StockValues = { ...values, ...(hidden ? {} : stated("unitCost", mapped(newUnitValue, unitCost))) };
+      return { recordType, values: hidden ? values : whole };
+    }
+    case "equipment_usage_record": {
+      const values: MinutesValues = stated("durationMinutes", mapped(newQuantity, count));
+      const whole: UsageValues = { ...values, ...(hidden ? {} : stated("costRate", mapped(newUnitValue, money))) };
+      return { recordType, values: hidden ? values : whole };
+    }
+    case "expense_entry": {
+      const values: ExpenseValues = {
+        ...stated("amount", mapped(newAmount, money)),
+        ...stated("category", request.newCategory),
+        ...stated("dateIncurred", request.newDateIncurred),
+        ...stated("description", request.newDescription),
+      };
+      return { recordType, values };
+    }
+    case "invoice_line_item": {
+      const values: LineValues = stated("amount", mapped(newAmount, money));
+      return { recordType, values };
+    }
+  }
 }
 
-export function requestView(actor: Person, record: StoredRecord, request: StoredRequest, people: People): RequestView {
-  const { recordType } = record.detail;
-  const values = request.kind === "void" ? null : requestValues(recordType, request);
-  const hidden = hidesLabourValues(actor, recordType);
-  const left = hidden && values !== null && "rate" in values;
-  if (left) delete values.rate;
-  return {
+export function requestView(
+  sight: Sight,
+  record: { readonly recordId: string; readonly jobId: string; readonly recordType: RecordType },
+  request: StoredRequest,
+  people: People,
+): RequestView {
+  const hidden = sight.hides(record.recordType);
+  const made = requestValues(record.recordType, hidden, request);
+  const view = {
     requestId: request.requestId,
     recordId: record.recordId,
-    recordType,
     jobId: record.jobId,
     kind: request.kind,
     reason: request.reason,
-    values,
     baseSequence: request.baseSequence,
     requestedBy: people(request.requestedBy),
     requestedAt: request.requestedAt,
@@ -387,6 +508,8 @@ export function requestView(actor: Person, record: StoredRecord, request: Stored
     decidedBy: request.decidedBy === null ? null : people(request.decidedBy),
     decidedAt: request.decidedAt,
     decisionNote: request.decisionNote,
-    ...(may(actor.role, "seeLabourValues") ? {} : { valuesHidden: left }),
+    ...made,
+    ...(request.kind === "void" ? { values: null } : {}),
   };
+  return sight.marksHidden ? { ...view, valuesHidden: hidden && request.newUnitValue !== null } : view;
 }

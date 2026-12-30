@@ -135,6 +135,11 @@ export interface StoredRequest {
   readonly decisionNote: string | null;
 }
 
+export interface Chain {
+  readonly requests: readonly StoredRequest[];
+  readonly corrections: readonly StoredCorrection[];
+}
+
 export interface RecordPosition {
   readonly approvedAt: string;
   readonly recordId: string;
@@ -161,10 +166,7 @@ export interface RecordReadRepository<Unit> {
   /** Newest approved first, one statement. */
   listRecords(unit: Unit, filter: RecordFilter): Promise<readonly StoredRecord[]>;
   findRecord(unit: Unit, recordId: string): Promise<StoredRecord | null>;
-  /** In sequence order. */
-  listCorrections(unit: Unit, recordId: string): Promise<readonly StoredCorrection[]>;
-  /** Oldest first. */
-  listRequests(unit: Unit, recordId: string): Promise<readonly StoredRequest[]>;
-  /** The current amounts of a job by kind and currency, summed by the database, one statement. */
+  /** A record's requests, oldest first, and its corrections in sequence, from one snapshot. */
+  readChain(unit: Unit, recordId: string): Promise<Chain>;
   sumJob(unit: Unit, jobId: string): Promise<JobSums>;
 }

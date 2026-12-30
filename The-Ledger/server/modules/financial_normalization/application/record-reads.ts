@@ -5,37 +5,36 @@ import {
   ForbiddenError,
   NotFoundError,
   parsePageQuery,
-  ValidationError,
   type ExecutionContext,
   type Page,
-  type RunInTransaction,
   type UnitOfWork,
 } from "../../../platform";
-import type { getJobContext, getJobContexts, listManagedJobIds } from "../../operational";
-import { may, reachesJob, rolesFor, type Act, type Person } from "../domain/access-policy";
+import type { UsageNames } from "../../inventory";
 import { jobTotals, type JobTotals } from "../domain/job-totals";
-import type { RecordPosition, RecordReadRepository, StoredRecord } from "../domain/read-model";
-import { RECORD_STATUSES, RECORD_TYPES } from "../domain/values";
-import { readPeople, type Users } from "./people";
+import type { Chain, RecordPosition, StoredCurrent, StoredDetail, StoredRecord } from "../domain/read-model";
+import { RECORD_STATUSES, RECORD_TYPES, statusAfter } from "../domain/values";
+import {
+  actorFor,
+  jobsInReach,
+  jobTitles,
+  may,
+  parsed,
+  peopleOfRecord,
+  reachedJob,
+  recordPosition,
+  sightOf,
+  uuid,
+  type Person,
+  type ReadDependencies,
+} from "./context";
+import { readPeople } from "./people";
 import { correctionViews, recordView, requestView, type RecordDetailView, type RecordView } from "./record-views";
 
 // Q5-01 to 03 (§5.6): one unit, no lock, no write. The role is refused before any row is read, and a
 // job a manager does not manage now answers as an unknown one does (D-25).
 
-export interface ReadDependencies {
-  readonly run: RunInTransaction;
-  readonly records: RecordReadRepository<UnitOfWork>;
-  readonly users: Users;
-  readonly jobs: {
-    readonly getJobContext: typeof getJobContext;
-    readonly getJobContexts: typeof getJobContexts;
-    readonly listManagedJobIds: typeof listManagedJobIds;
-  };
-}
-
 export type TotalsView = JobTotals & { readonly jobId: string; readonly pendingRequests: number };
 
-const uuid = z.string().uuid().transform((value) => value.toLowerCase());
 const listQuery = z.strictObject({
   jobId: uuid.optional(),
   workerId: uuid.optional(),
@@ -46,56 +45,77 @@ const listQuery = z.strictObject({
   limit: z.string().optional(),
   cursor: z.string().optional(),
 });
-/**
- * A real time, so that the cast in the query cannot fail. `Date` rolls 30 February over, and takes year
- * 0000, which PostgreSQL does not. It holds milliseconds: the text is kept to the microsecond.
- */
-const isTime = (text: string) => {
-  const toMillisecond = `${text.slice(0, 23)}Z`;
-  const time = Date.parse(toMillisecond);
-  return !text.startsWith("0000") && !Number.isNaN(time) && new Date(time).toISOString() === toMillisecond;
-};
-const position = z.strictObject({
-  approvedAt: z.string().regex(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/).refine(isTime),
-  recordId: uuid,
-});
-
-function parsed<Output, Input>(schema: z.ZodType<Output, z.ZodTypeDef, Input>, input: unknown, name: string): Output {
-  const result = schema.safeParse(input);
-  if (result.success) return result.data;
-  const details: Record<string, string[]> = {};
-  for (const issue of result.error.issues) details[issue.path.join(".") || name] = [issue.message];
-  throw new ValidationError(undefined, details);
+/** The names of what the records used, as they are now. */
+function namesOf(deps: ReadDependencies, uow: UnitOfWork, rows: readonly StoredRecord[]): Promise<UsageNames> {
+  const details = rows.map((row) => row.detail);
+  return deps.inventory.readUsageNames(uow, {
+    stockItemIds: details.flatMap((d) => (d.recordType === "inventory_mutation" ? [d.stockItemId] : [])),
+    assetIds: details.flatMap((d) => (d.recordType === "equipment_usage_record" ? [d.assetId] : [])),
+    locationIds: details.flatMap((d) => (d.recordType === "inventory_mutation" ? [d.locationId] : [])),
+  });
 }
 
-/** The signed-in person, or 403 if the act is not theirs: decided before any row is read. */
-function actorFor(context: ExecutionContext, act: Act): Person {
-  const { actor, causation } = context;
-  if (actor.kind !== "user" || causation !== null || !(rolesFor(act) as readonly string[]).includes(actor.role)) {
-    throw new ForbiddenError();
+/** A record's state as approved. */
+function asApproved(detail: StoredDetail): StoredCurrent {
+  const none = { quantity: null, unitValue: null, workedSeconds: null, category: null, dateIncurred: null, description: null };
+  switch (detail.recordType) {
+    case "timesheet_entry":
+      return { ...none, quantity: String(detail.billableSeconds), unitValue: detail.rate, workedSeconds: detail.workedSeconds };
+    case "inventory_mutation":
+      return { ...none, quantity: detail.quantity, unitValue: detail.unitCost };
+    case "equipment_usage_record":
+      return { ...none, quantity: String(detail.durationMinutes), unitValue: detail.costRate };
+    case "expense_entry":
+      return { ...none, category: detail.category, dateIncurred: detail.dateIncurred, description: detail.description };
+    case "invoice_line_item":
+      return none;
   }
-  return { userId: actor.userId.toLowerCase(), role: actor.role };
+}
+
+/**
+ * The record as its chain says it is. The record and the chain are two statements, and an approval can
+ * come between them: everything a correction changes is taken from the chain, so the two agree. The
+ * other of a cost and its charge is for show only (§4.7).
+ */
+function headOf(record: StoredRecord, chain: Chain): StoredRecord {
+  const latest = chain.corrections.at(-1);
+  const currentAmount = latest?.correctedAmount ?? record.originalAmount;
+  const { charge, detail } = record;
+  return {
+    ...record,
+    currentAmount,
+    status: latest === undefined ? "normalized" : statusAfter(latest.kind),
+    sequence: latest?.sequence ?? 0,
+    pendingRequestId: chain.requests.find((request) => request.status === "pending")?.requestId ?? null,
+    current:
+      latest === undefined
+        ? asApproved(detail)
+        : {
+            quantity: latest.correctedQuantity,
+            unitValue: latest.correctedUnitValue,
+            workedSeconds: latest.correctedWorkedSeconds,
+            category: latest.correctedCategory,
+            dateIncurred: latest.correctedDateIncurred,
+            description: latest.correctedDescription,
+          },
+    charge:
+      charge === null
+        ? null
+        : {
+            ...charge,
+            ...(detail.recordType === "expense_entry" ? { expenseAmount: currentAmount } : { chargeAmount: currentAmount }),
+          },
+  };
 }
 
 export function createRecordReads(deps: ReadDependencies) {
-  /** The jobs whose records the reader reaches: null for every job. */
-  const reach = async (uow: UnitOfWork, actor: Person): Promise<readonly string[] | null> =>
-    may(actor.role, "reachEveryJob") ? null : deps.jobs.listManagedJobIds(uow, actor.userId);
-
   async function views(uow: UnitOfWork, actor: Person, rows: readonly StoredRecord[]): Promise<RecordView[]> {
     if (rows.length === 0) return [];
-    const titles = new Map<string, string>(
-      (await deps.jobs.getJobContexts(uow, [...new Set(rows.map((row) => row.jobId))])).map((job) => [
-        job.jobId as string,
-        job.title,
-      ]),
-    );
-    const people = await readPeople(
-      deps.users,
-      uow,
-      rows.flatMap((row) => [row.workerId, row.isDirect ? row.submittedBy : null, row.approvedBy]),
-    );
-    return rows.map((row) => recordView(actor, row, titles.get(row.jobId)!, people));
+    const sight = sightOf(actor);
+    const titles = await jobTitles(deps, uow, rows.map((row) => row.jobId));
+    const names = await namesOf(deps, uow, rows);
+    const people = await readPeople(deps.users, uow, rows.flatMap(peopleOfRecord));
+    return rows.map((row) => recordView(sight, row, titles(row.jobId), people, names));
   }
 
   return Object.freeze({
@@ -106,16 +126,13 @@ export function createRecordReads(deps: ReadDependencies) {
       if (query.payrollRecordId !== undefined && !may(actor.role, "seePayrollFacts")) throw new ForbiddenError();
       const fields = parsed(listQuery, query, "query");
       const { limit, cursor } = parsePageQuery(query);
-      const after: RecordPosition | null = cursor === undefined ? null : decodeCursor(cursor, position);
+      const after: RecordPosition | null = cursor === undefined ? null : decodeCursor(cursor, recordPosition);
       return deps.run(context, async (uow) => {
-        let jobIds = await reach(uow, actor);
+        let jobIds = await jobsInReach(deps, uow, actor);
         if (fields.jobId !== undefined) {
           // An unknown job, and one out of reach, are not found.
-          const found =
-            jobIds === null
-              ? (await deps.jobs.getJobContext(uow, fields.jobId)) !== null
-              : jobIds.includes(fields.jobId);
-          if (!found) throw new NotFoundError();
+          if (jobIds === null) await reachedJob(deps, uow, actor, fields.jobId);
+          else if (!jobIds.includes(fields.jobId)) throw new NotFoundError();
           jobIds = [fields.jobId];
         }
         const rows = await deps.records.listRecords(uow, {
@@ -139,24 +156,23 @@ export function createRecordReads(deps: ReadDependencies) {
       actorFor(context, "readCorrections");
       const recordId = parsed(uuid, id, "recordId");
       return deps.run(context, async (uow) => {
-        const record = await deps.records.findRecord(uow, recordId);
-        if (record === null) throw new NotFoundError();
-        // One read of the job gives its manager, for the scope, and its title.
-        const job = await deps.jobs.getJobContext(uow, record.jobId);
-        if (job === null || !reachesJob(actor, job.assignedPmId === actor.userId)) throw new NotFoundError();
-        const corrections = await deps.records.listCorrections(uow, recordId);
-        const requests = await deps.records.listRequests(uow, recordId);
+        const found = await deps.records.findRecord(uow, recordId);
+        if (found === null) throw new NotFoundError();
+        const job = await reachedJob(deps, uow, actor, found.jobId);
+        const chain = await deps.records.readChain(uow, recordId);
+        const record = headOf(found, chain);
+        const names = await namesOf(deps, uow, [record]);
         const people = await readPeople(deps.users, uow, [
-          record.workerId,
-          record.isDirect ? record.submittedBy : null,
-          record.approvedBy,
-          ...corrections.map((correction) => correction.approvedBy),
-          ...requests.flatMap((request) => [request.requestedBy, request.decidedBy]),
+          ...peopleOfRecord(record),
+          ...chain.corrections.map((correction) => correction.approvedBy),
+          ...chain.requests.flatMap((request) => [request.requestedBy, request.decidedBy]),
         ]);
+        const sight = sightOf(actor);
+        const of = { recordId, jobId: record.jobId, recordType: record.detail.recordType };
         return {
-          ...recordView(actor, record, job.title, people),
-          corrections: correctionViews(actor, record, corrections, people),
-          requests: requests.map((request) => requestView(actor, record, request, people)),
+          ...recordView(sight, record, job.title, people, names),
+          corrections: correctionViews(sight, record, chain.corrections, people),
+          requests: chain.requests.map((request) => requestView(sight, of, request, people)),
         };
       });
     },
@@ -166,8 +182,7 @@ export function createRecordReads(deps: ReadDependencies) {
       const actor = actorFor(context, "readJobTotals");
       const jobId = parsed(uuid, id, "jobId");
       return deps.run(context, async (uow) => {
-        const job = await deps.jobs.getJobContext(uow, jobId);
-        if (job === null || !reachesJob(actor, job.assignedPmId === actor.userId)) throw new NotFoundError();
+        await reachedJob(deps, uow, actor, jobId);
         const { sums, pendingRequests } = await deps.records.sumJob(uow, jobId);
         return { jobId, ...jobTotals(sums), pendingRequests };
       });
