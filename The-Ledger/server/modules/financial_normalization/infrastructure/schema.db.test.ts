@@ -222,7 +222,13 @@ interface Cost extends Pending {
   readonly receiptId: string | null;
 }
 
-async function pendingExpense(w: World, change: Row = {}, headerChange: Row = {}, receipt = true): Promise<Cost> {
+async function pendingExpense(
+  w: World,
+  change: Row = {},
+  headerChange: Row = {},
+  receipt = true,
+  arrived = true,
+): Promise<Cost> {
   const id = randomUUID();
   const receiptId = receipt ? randomUUID() : null;
   const direct = headerChange.is_direct === true;
@@ -240,9 +246,11 @@ async function pendingExpense(w: World, change: Row = {}, headerChange: Row = {}
           company_id: w.companyId, file_id: receiptId, submission_id: id, purpose: "receipt", position: 1,
           content_type: "image/png", byte_size: 10, uploaded_by: sender,
         });
-        await query("UPDATE review.files SET storage_key = $2, uploaded_at = clock_timestamp() WHERE file_id = $1", [
-          receiptId, `${w.companyId}/files/${receiptId}`,
-        ]);
+        if (arrived) {
+          await query("UPDATE review.files SET storage_key = $2, uploaded_at = clock_timestamp() WHERE file_id = $1", [
+            receiptId, `${w.companyId}/files/${receiptId}`,
+          ]);
+        }
       }
       await open(w, id, query);
     }, pools.owner),
@@ -630,7 +638,7 @@ describe("the catalogue (§3.2 to §3.6, §3.10)", () => {
       correction_records: ["correction_records_match_request", "correction_requests_applied"],
       correction_requests: ["correction_requests_applied", "correction_requests_rules"],
       payroll_records: ["payroll_records_totals"],
-      payroll_record_entries: ["payroll_record_entries_rules"],
+      payroll_record_entries: ["payroll_record_entries_rules", "payroll_records_totals"],
     };
     for (const table of ["timesheet_entries", "expense_entries", "inventory_mutations", "equipment_usage_records", "invoice_line_items"]) {
       own[table] = [`${table}_matches_source`];
@@ -1133,6 +1141,386 @@ describe("a record holds what was approved (G5-07, INV5-02)", () => {
   });
 });
 
+describe("a child written before its parent in one statement is refused (G5-07(e), 11)", () => {
+  /** The kind's row first and its header from what it returns: the key is asked only afterwards. */
+  const childFirst = (
+    query: Query,
+    table: string,
+    row: Row,
+    submissionId: string,
+    type: string,
+    amount: string,
+    lineNo = 0,
+  ) => {
+    const values = Object.values(row);
+    const n = values.length;
+    return query(
+      `WITH c AS (${insertText(table, row)} RETURNING company_id, record_id)
+       INSERT INTO financial.records (company_id, record_id, record_type, job_id, submission_id, line_no, worker_id,
+         amount, currency, approved_by, approved_at)
+       SELECT s.company_id, c.record_id, $${n + 1}, s.job_id, s.submission_id, $${n + 2},
+              CASE WHEN s.is_direct THEN NULL ELSE coalesce(s.work_of, s.submitter_id) END, $${n + 3}, 'GBP',
+              s.decided_by, s.decided_at
+         FROM c JOIN review.submissions AS s ON s.company_id = c.company_id AND s.submission_id = $${n + 4}`,
+      [...values, type, lineNo, amount, submissionId],
+    );
+  };
+
+  it("for each of the five kinds, at a wrong rate and amount", async () => {
+    const w = await world();
+    const sheet = await pendingTimesheet(w);
+    const cost = await pendingExpense(w);
+    const report = await pendingReport(w);
+    const id = randomUUID();
+    const inApproval = (sub: Pending, work: (query: Query) => Promise<unknown>) =>
+      together(async (query) => {
+        await approve(w, query, sub.id);
+        await work(query);
+      }, pools.app);
+    expect.soft(
+      await inApproval(sheet, (query) =>
+        childFirst(query, "financial.timesheet_entries", sheetRow(w, id, sheet, { rate: "99.00" }), sheet.id,
+          "timesheet_entry", "9999.00"),
+      ),
+    ).toBe(refused("timesheet_entries_matches_source"));
+    expect.soft(
+      await inApproval(cost, (query) =>
+        childFirst(query, "financial.expense_entries", expenseRow(w, id, cost), cost.id, "expense_entry", "9999.00"),
+      ),
+    ).toBe(refused("expense_entries_matches_source"));
+    expect.soft(
+      await inApproval(cost, async (query) => {
+        const entryId = randomUUID();
+        await headerRow(query, cost.id, entryId, "expense_entry", "185.00");
+        await insert(query, "financial.expense_entries", expenseRow(w, entryId, cost));
+        await childFirst(query, "financial.invoice_line_items", lineRow(w, id, entryId), cost.id,
+          "invoice_line_item", "9999.00");
+      }),
+    ).toBe(refused("invoice_line_items_matches_source"));
+    expect.soft(
+      await inApproval(report, (query) =>
+        childFirst(query, "financial.inventory_mutations", mutationRow(w, id, { unit_cost: "99" }), report.id,
+          "inventory_mutation", "247.50", 1),
+      ),
+    ).toBe(refused("inventory_mutations_matches_source"));
+    expect.soft(
+      await inApproval(report, (query) =>
+        childFirst(query, "financial.equipment_usage_records", usageRow(w, id, { cost_rate: "99" }), report.id,
+          "equipment_usage_record", "148.50", 1),
+      ),
+    ).toBe(refused("equipment_usage_records_matches_source"));
+  });
+
+  it("for a payroll entry, into a new export and into an earlier one", async () => {
+    const w = await world();
+    const first = await makeTimesheet(w);
+    const { exportId } = await makeExport(w, first.recordId);
+    const second = await makeTimesheet(w, pools.app, w.otherId);
+    const early = (target: string, newExport: boolean) => {
+      const payrollId = randomUUID();
+      const claim = claimRow(w, second.recordId, payrollId);
+      const pay = payRow(w, payrollId, target, { worker_id: w.otherId });
+      const values = Object.values(claim);
+      const rest = Object.keys(pay).filter((column) => column !== "company_id" && column !== "payroll_record_id");
+      return together(async (query) => {
+        if (newExport) await insert(query, "financial.payroll_exports", exportRow(w, target));
+        await query(
+          `WITH e AS (${insertText("financial.payroll_record_entries", claim)} RETURNING company_id, payroll_record_id)
+           INSERT INTO financial.payroll_records (company_id, payroll_record_id, ${rest.join(", ")})
+           SELECT e.company_id, e.payroll_record_id, ${rest.map((_, i) => `$${values.length + i + 1}`).join(", ")} FROM e`,
+          [...values, ...rest.map((column) => pay[column])],
+        );
+      }, pools.app);
+    };
+    expect.soft(await early(randomUUID(), true)).toBe(refused("payroll_record_entries_rules"));
+    expect.soft(await early(exportId, false)).toBe(refused("payroll_record_entries_rules"));
+  });
+
+  it("for a request, on a record of one's own", async () => {
+    const w = await world();
+    const sub = await pendingTimesheet(w);
+    const recordId = randomUUID();
+    const request = requestRow(w, randomUUID(), recordId, { requested_by: w.workerId });
+    const values = Object.values(request);
+    expect(
+      await together(async (query) => {
+        await approve(w, query, sub.id);
+        await query(
+          `WITH q AS (${insertText("financial.correction_requests", request)} RETURNING company_id, record_id)
+           INSERT INTO financial.records (company_id, record_id, record_type, job_id, submission_id, line_no,
+             worker_id, amount, currency, approved_by, approved_at)
+           SELECT s.company_id, q.record_id, 'timesheet_entry', s.job_id, s.submission_id, 0, s.submitter_id, 150,
+                  'GBP', s.decided_by, s.decided_at
+             FROM q JOIN review.submissions AS s
+               ON s.company_id = q.company_id AND s.submission_id = $${values.length + 1}`,
+          [...values, sub.id],
+        );
+        await insert(query, "financial.timesheet_entries", sheetRow(w, recordId, sub));
+      }, pools.app),
+    ).toBe(refused("correction_requests_rules"));
+  });
+});
+
+/** A cost another re-entered for the worker, after theirs was rejected: sender and worker differ. */
+async function reEntry(w: World): Promise<Cost> {
+  const rejected = await pendingExpense(w, { billable_to_client: false }, {}, false);
+  expect(
+    await together(async (query) => {
+      await query(
+        `UPDATE review.submissions SET status = 'rejected', decided_by = $2, decided_at = clock_timestamp()
+          WHERE submission_id = $1`,
+        [rejected.id, w.ceoId],
+      );
+      await insert(query, "review.rejections", { company_id: w.companyId, submission_id: rejected.id, reason: "Not this cost" });
+    }),
+  ).toBe("accepted");
+  return pendingExpense(
+    w,
+    { billable_to_client: false },
+    { submitter_id: w.managerId, work_of: w.workerId, rejected_submission_ref: rejected.id },
+    false,
+  );
+}
+
+describe("each rule on its own", () => {
+  it("makes no record of a submission this transaction rejected", async () => {
+    const w = await world();
+    const sub = await pendingTimesheet(w);
+    const recordId = randomUUID();
+    expect(
+      await together(async (query) => {
+        await query(
+          `UPDATE review.submissions SET status = 'rejected', decided_by = $2, decided_at = clock_timestamp()
+            WHERE submission_id = $1`,
+          [sub.id, w.ceoId],
+        );
+        await insert(query, "review.rejections", { company_id: w.companyId, submission_id: sub.id, reason: "Not these hours" });
+        await headerRow(query, sub.id, recordId, "timesheet_entry", "150.00");
+        await insert(query, "financial.timesheet_entries", sheetRow(w, recordId, sub));
+      }, pools.app),
+    ).toBe(refused("records_approved_only"));
+  });
+
+  it("changes only the status, and only beside a correction of this transaction", async () => {
+    const w = await world();
+    const { recordId } = await makeTimesheet(w);
+    const requestId = await ask(w, recordId);
+    expect.soft(
+      await together(async (query) => {
+        await decide(query, requestId, w.ceoId);
+        await correct(query, requestId, recordId, SHEET_VOID);
+        await query("UPDATE financial.records SET status = 'voided', amount = 0 WHERE record_id = $1", [recordId]);
+      }),
+    ).toBe(refused("records_status_only"));
+    expect(await approveCorrection(w, requestId, recordId, SHEET_VOID)).toBe("accepted");
+    expect.soft(await together((query) => setStatus(query, recordId, "voided"), pools.app)).toBe(
+      refused("records_status_only"),
+    );
+  });
+
+  it("keeps the status of the latest correction after the deferred checks were asked early", async () => {
+    const w = await world();
+    const { recordId } = await makeTimesheet(w);
+    const first = await ask(w, recordId, { kind: "adjustment" });
+    const same = {
+      kind: "adjustment", corrected_amount: "150.00", corrected_quantity: 27000, corrected_unit_value: "20",
+      corrected_worked_seconds: 27000,
+    };
+    const second = randomUUID();
+    expect(
+      await together(async (query) => {
+        await decide(query, first, w.ceoId);
+        await correct(query, first, recordId, same);
+        await setStatus(query, recordId, "adjusted");
+        const row = requestRow(w, second, recordId, { base_sequence: 1 });
+        await insert(query, "financial.correction_requests", row);
+        await decide(query, second, w.ceoId);
+        await correct(query, second, recordId, { ...SHEET_VOID, sequence: 2 });
+        await setStatus(query, recordId, "voided");
+        await query("SET CONSTRAINTS ALL IMMEDIATE");
+        await setStatus(query, recordId, "adjusted");
+      }, pools.app),
+    ).toBe(refused("records_status_only"));
+  });
+
+  it("changes no content of a waiting request while deciding it, and decides no other kind or count", async () => {
+    const w = await world();
+    const { recordId } = await makeTimesheet(w);
+    const stale = await ask(w, recordId, { base_sequence: 1 });
+    expect.soft(await approveCorrection(w, stale, recordId, SHEET_VOID)).toBe(
+      refused("correction_records_match_request"),
+    );
+    expect.soft(
+      await run(
+        `UPDATE financial.correction_requests SET status = 'rejected', decided_by = $2, decided_at = now(),
+                decision_note = 'Not a mistake at all', reason = 'Another reason here' WHERE request_id = $1`,
+        [stale, w.ceoId],
+      ),
+    ).toBe(refused("correction_requests_rules"));
+    expect(await together((query) => decide(query, stale, w.ceoId, "rejected"), pools.app)).toBe("accepted");
+    // Asked as an adjustment, written as a void that is right in every figure.
+    const other = await ask(w, recordId, { kind: "adjustment" });
+    expect.soft(await approveCorrection(w, other, recordId, SHEET_VOID)).toBe(
+      refused("correction_records_match_request"),
+    );
+  });
+
+  it("refuses the worker's request on a re-entry that another sent", async () => {
+    const w = await world();
+    const again = await reEntry(w);
+    const recordId = randomUUID();
+    expect(
+      await together(async (query) => {
+        await approve(w, query, again.id);
+        await headerRow(query, again.id, recordId, "expense_entry", "185.00");
+        await insert(query, "financial.expense_entries", expenseRow(w, recordId, again, { billable_to_client: false }));
+      }, pools.app),
+    ).toBe("accepted");
+    const row = requestRow(w, randomUUID(), recordId, { requested_by: w.workerId });
+    expect(await run(insertText("financial.correction_requests", row), Object.values(row), pools.app)).toBe(
+      refused("correction_requests_rules"),
+    );
+  });
+
+  it("takes no receipt that has not arrived, no other equipment line, and no other minutes at a per-use rate", async () => {
+    const w = await world();
+    const cost = await pendingExpense(w, {}, {}, true, false);
+    const report = await pendingReport(w);
+    const recordId = randomUUID();
+    const expense = (change: Row) =>
+      together(async (query) => {
+        await approve(w, query, cost.id);
+        await headerRow(query, cost.id, recordId, "expense_entry", "185.00");
+        await insert(query, "financial.expense_entries", expenseRow(w, recordId, cost, change));
+      }, pools.app);
+    expect.soft(await expense({})).toBe(refused("expense_entries_matches_source"));
+    expect.soft(await expense({ receipt_file_id: null })).toBe("accepted");
+    const usage = (change: Row, amount: string, lineNo = 1) =>
+      together(async (query) => {
+        await approve(w, query, report.id);
+        const id = randomUUID();
+        await headerRow(query, report.id, id, "equipment_usage_record", amount, { line_no: lineNo });
+        await insert(query, "financial.equipment_usage_records", usageRow(w, id, change));
+      }, pools.app);
+    expect.soft(await usage({}, "22.50", 2)).toBe(refused("equipment_usage_records_matches_source"));
+    expect.soft(await usage({ cost_model: "per_use", duration_minutes: 91 }, "15.00")).toBe(
+      refused("equipment_usage_records_matches_source"),
+    );
+  });
+
+  it("works an equipment adjustment out by its rate's model, to the half penny", async () => {
+    const w = await world();
+    for (const [costModel, approved, right, wrong] of [
+      ["per_hour", "22.50", "7.51", "7.50"],
+      ["per_use", "15.00", "15.01", "7.51"],
+    ] as const) {
+      const sub = await pendingReport(w);
+      const usageId = randomUUID();
+      expect(
+        await together(async (query) => {
+          await approve(w, query, sub.id);
+          await headerRow(query, sub.id, usageId, "equipment_usage_record", approved);
+          await insert(query, "financial.equipment_usage_records", usageRow(w, usageId, { cost_model: costModel }));
+        }, pools.app),
+      ).toBe("accepted");
+      const requestId = await ask(w, usageId, { kind: "adjustment", new_quantity: 30, new_unit_value: "15.01" });
+      const values = {
+        kind: "adjustment", previous_amount: approved, corrected_quantity: 30, corrected_unit_value: "15.01",
+      };
+      expect.soft(
+        await approveCorrection(w, requestId, usageId, { ...values, corrected_amount: wrong }, "adjusted"),
+        costModel,
+      ).toBe(refused("correction_records_match_request"));
+      expect(await approveCorrection(w, requestId, usageId, { ...values, corrected_amount: right }, "adjusted")).toBe(
+        "accepted",
+      );
+    }
+  });
+});
+
+describe("what a request may state, and what a voided record takes (G5-10(f))", () => {
+  it("refuses a value of another type, any value on a void, and a fraction of a second or minute", async () => {
+    const w = await world();
+    const sheet = await makeTimesheet(w);
+    const cost = await makeExpense(w);
+    const report = await makeReport(w);
+    const asked = (recordId: string, change: Row) => {
+      const row = requestRow(w, randomUUID(), recordId, { kind: "adjustment", ...change });
+      return run(insertText("financial.correction_requests", row), Object.values(row), pools.app);
+    };
+    for (const [recordId, change] of [
+      [sheet.recordId, { kind: "void", new_unit_value: "21" }],
+      [cost.recordId, { kind: "void", new_amount: "1" }],
+      [sheet.recordId, { new_amount: "1" }],
+      [sheet.recordId, { new_quantity: "1.5" }],
+      [cost.recordId, { new_quantity: 1 }],
+      [cost.recordId, { new_unit_value: "1" }],
+      [cost.lineId, { new_unit_value: "1" }],
+      [report.mutationId, { new_worked_seconds: 1 }],
+      [report.usageId, { new_amount: "1" }],
+      [report.usageId, { new_quantity: "1.5" }],
+    ] as const) {
+      expect.soft(await asked(recordId, change), JSON.stringify(change)).toBe(refused("correction_requests_rules"));
+    }
+    expect.soft(await asked(report.mutationId, { new_quantity: "1.5" })).toBe("accepted");
+  });
+
+  it("voids no record twice, and puts one back only with its quantity or amount stated", async () => {
+    const w = await world();
+    const sheet = await makeTimesheet(w);
+    const cost = await makeExpense(w);
+    const report = await makeReport(w);
+    const facts = { corrected_category: "travel", corrected_date_incurred: "2026-03-01", corrected_description: "Train" };
+    const voids = [
+      [sheet.recordId, "150.00", SHEET_VOID],
+      [cost.recordId, "185.00", facts],
+      [cost.lineId, "185.00", {}],
+      [report.mutationId, "3.75", { corrected_quantity: 0, corrected_unit_value: "1.5" }],
+      [report.usageId, "22.50", { corrected_quantity: 0, corrected_unit_value: "15" }],
+    ] as const;
+    for (const [recordId, previous, values] of voids) {
+      const requestId = await ask(w, recordId);
+      expect(await approveCorrection(w, requestId, recordId, { ...values, previous_amount: previous })).toBe("accepted");
+    }
+    /** A second request and its correction; a refused one is rejected, so that the next may wait. */
+    const tried = async (recordId: string, request: Row, values: Row, status = "adjusted") => {
+      const requestId = await ask(w, recordId, { base_sequence: 1, ...request });
+      const row = { sequence: 2, previous_amount: "0.00", ...values };
+      const result = await approveCorrection(w, requestId, recordId, row, status);
+      if (result !== "accepted") {
+        expect(await together((query) => decide(query, requestId, w.ceoId, "rejected"), pools.app)).toBe("accepted");
+      }
+      return result;
+    };
+    const no = refused("correction_records_match_request");
+    for (const [recordId, , values] of voids) {
+      expect.soft(await tried(recordId, {}, values, "voided")).toBe(no);
+    }
+    // Each row is what the trigger would otherwise work out from a request that states too little.
+    const sheetBack = (worked: number, billable: number, amount: string) => ({
+      kind: "adjustment", corrected_amount: amount, corrected_quantity: billable, corrected_unit_value: "20",
+      corrected_worked_seconds: worked,
+    });
+    const onlyWorked = { kind: "adjustment", new_worked_seconds: 3600 };
+    expect.soft(await tried(sheet.recordId, onlyWorked, sheetBack(3600, 3600, "20.00"))).toBe(no);
+    const onlyBillable = { kind: "adjustment", new_quantity: 0 };
+    expect.soft(await tried(sheet.recordId, onlyBillable, sheetBack(0, 0, "0.00"))).toBe(no);
+    const costBack = { ...facts, kind: "adjustment", corrected_amount: "0.00", corrected_category: "other" };
+    expect.soft(await tried(cost.recordId, { kind: "adjustment", new_category: "other" }, costBack)).toBe(no);
+    const lineBack = { kind: "adjustment", corrected_amount: "0.00" };
+    expect.soft(await tried(cost.lineId, { kind: "adjustment" }, lineBack)).toBe(no);
+    for (const [recordId, rate] of [[report.mutationId, "2"], [report.usageId, "16"]] as const) {
+      const back = { kind: "adjustment", corrected_amount: "0.00", corrected_quantity: 0, corrected_unit_value: rate };
+      expect.soft(await tried(recordId, { kind: "adjustment", new_unit_value: rate }, back)).toBe(no);
+    }
+    // With it stated, each comes back.
+    const both = { ...onlyWorked, new_quantity: 3600 };
+    expect(await tried(sheet.recordId, both, sheetBack(3600, 3600, "20.00"))).toBe("accepted");
+    const lineAmount = { kind: "adjustment", new_amount: "10" };
+    expect(await tried(cost.lineId, lineAmount, { kind: "adjustment", corrected_amount: "10.00" })).toBe("accepted");
+  });
+});
+
 describe("direct costs in the database (G5-84, INV5-08)", () => {
   it("has no worker on a direct cost's records, and a worker on every other", async () => {
     const w = await world();
@@ -1296,8 +1684,10 @@ describe("a correction is what its request makes of the record (G5-10, invariant
     );
     expect(await approveCorrection(w, gone, recordId, voided)).toBe("accepted");
 
-    // Billable and worked were both 0 after the void, so a raise takes billable with it.
-    const back = await ask(w, recordId, { kind: "adjustment", base_sequence: 2, new_worked_seconds: 3600 });
+    // A voided entry is put back with its worked and billable time stated.
+    const back = await ask(w, recordId, {
+      kind: "adjustment", base_sequence: 2, new_worked_seconds: 3600, new_quantity: 3600,
+    });
     expect(
       await approveCorrection(
         w, back, recordId,
@@ -1465,6 +1855,24 @@ describe("payroll (G5-11, INV5-04)", () => {
     expect.soft(await run(insertText("financial.payroll_record_entries", entry), Object.values(entry), pools.app)).toBe(
       refused("payroll_record_entries_rules"),
     );
+    // The same worker's own entry, into the export made earlier.
+    const later = await makeTimesheet(w);
+    const added = claimRow(w, later.recordId, payrollId);
+    expect.soft(await run(insertText("financial.payroll_record_entries", added), Object.values(added), pools.app)).toBe(
+      refused("payroll_record_entries_rules"),
+    );
+    // A later entry, after the deferred checks were asked early.
+    const more = await makeTimesheet(w);
+    const [third, thirdPay] = [randomUUID(), randomUUID()];
+    expect.soft(
+      await together(async (query) => {
+        await insert(query, "financial.payroll_exports", exportRow(w, third));
+        await insert(query, "financial.payroll_records", payRow(w, thirdPay, third));
+        await insert(query, "financial.payroll_record_entries", claimRow(w, later.recordId, thirdPay));
+        await query("SET CONSTRAINTS ALL IMMEDIATE");
+        await insert(query, "financial.payroll_record_entries", claimRow(w, more.recordId, thirdPay));
+      }, pools.app),
+    ).toBe(refused("payroll_records_totals"));
     // A second export of the same entry.
     const [again, secondPay] = [randomUUID(), randomUUID()];
     expect.soft(
