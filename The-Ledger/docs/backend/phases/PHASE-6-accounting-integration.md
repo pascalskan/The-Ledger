@@ -623,7 +623,7 @@ Then 6.4 (appendix), if wanted now. Each commit passes `npm run check`, `npm run
 
 **1. How much should be built now?** No real accounting system can be connected yet.
 We suggest building the part that keeps track, sends and handles corrections now, and leaving the comparison of the two sets of books until the first real system is connected.
-This means the comparison, mismatch list and controls screens wait and the roadmap changes; building everything now is about 15 pieces of work instead of 11, and under either choice no real company can send anything yet.
+This means the comparison, mismatch list and controls screens wait and the roadmap changes; building everything now is about 15 pieces of work instead of 11, and under either choice no real company can send anything yet. The third choice is to leave the whole phase until the first system is known; later phases then need only its small timer part (P1).
 
 **2. Should only expenses be sent?**
 We suggest yes: wages usually reach the books from payroll, and expenses paid by company card may already be there too.
@@ -649,7 +649,7 @@ A date in the past may send expenses someone has already typed into the books; s
 
 ### Settled by the architect
 
-One status table and no subscriber; one destination per record; 5 retries; a request covers a record until accepted and lapses with its asker's authority; automatic mode stands whoever set it; closing a job gates nothing; expense entries have no on-off switch of their own; a company's only CEO may approve their own control, as for corrections (D-36).
+Sending starts manual; a send whose outcome is unknown waits for the CEO and is never sent again by itself; one status table and no subscriber; one destination per record; 5 retries; a request covers a record until accepted and lapses with its asker's authority; automatic mode stands whoever set it; closing a job gates nothing; expense entries have no on-off switch of their own; a company's only CEO may approve their own control, as for corrections (D-36).
 
 ### Inherited by later phases
 
@@ -693,7 +693,7 @@ A failed or partial read ends the run `failed` and marks nothing missing.
 
 `open → under_investigation → awaiting_approval → resolved | rejected`; the CEO may decide from any undecided state; a note is needed. It may hold the id of a correction request a person made; nothing creates one. For that link Financial Normalization exports `readCorrectionRequestRef(uow, requestId)` → `{requestId, recordId}`, for `ledger_app` only.
 
-**Controls:** `pending_approval → approved | rejected`. One CEO may approve their own: `selfApproved`, audited and shown. Approving `accept_difference` needs the exception as the control has it (`409 AMOUNTS_CHANGED`) and resolves it with the control's reason as the note. An approved control may be ended. A control changes no value.
+**Controls:** `pending_approval → approved | rejected`. A CEO may approve or reject their own only while no other CEO is active (as D-36): `selfApproved`, audited and shown; else `403 OWN_CONTROL`. Approving `accept_difference` needs the exception as the control has it (`409 AMOUNTS_CHANGED`) and resolves it with the control's reason as the note. An approved control may be ended. A control changes no value.
 
 ### A.3 Acts, routes, events, audit
 
@@ -718,7 +718,7 @@ Events: `ReconciliationRunCompleted`, `ReconciliationExceptionDetected`, `Except
 | G6-52 | A list that fails on page 3; an empty list from a failure | `failed`; nothing missing | A |
 | G6-53 | A correction waiting; a row confirmed during the run | No mismatch; skipped | R |
 | G6-54 | Run again after resolve, reject, accept; change amount, status, currency or count | Comes back, comes back, quiet; then raised | A |
-| G6-55 | Approve after the values changed; two pending; one's own; leave out, then end | `409`; `409`; `selfApproved`; skipped, then compared | A, R |
+| G6-55 | Approve after the values changed; two pending; one's own as the only CEO, and with a second active CEO; leave out, then end | `409`; `409`; `selfApproved`, `403`; skipped, then compared | A, R |
 | G6-56 | Link another record's or company's request; look for any request created by a task or decision | `404`; none | A |
 | G6-57 | G6-15 on these routes; G6-60 again with them and the task; the worker's grants unchanged in `financial` | As there. **Gate 1, comparison** | A |
 
