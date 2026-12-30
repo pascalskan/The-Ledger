@@ -1126,6 +1126,31 @@ describe("direct costs (UC4-18)", () => {
     expect((await add(w.worker, direct(w))).code).toBe("FORBIDDEN");
   });
 
+  it("tells that repeat of no correction and no chain", async () => {
+    const w = await world();
+    const body = direct(w);
+    await add(w.pm, body);
+    expect((await post(w.ceo, `/expenses/${body.submissionId}/reject`, { reason: REASON })).status).toBe(200);
+    const corrected = await post(w.ceo, `/submissions/${body.submissionId}/corrections`, {
+      correctionId: randomUUID(), afterCorrectionNo: 0, reason: "The ticket says otherwise",
+      changes: [{ field: "description", value: "Copper cable" }],
+    });
+    expect([corrected.status, corrected.code]).toEqual([201, undefined]);
+    // In scope, the sender is told of both.
+    const before = (await add(w.pm, body)).data;
+    expect([before.corrections.length, before.correctionCount, before.chain.length]).toEqual([1, 1, 1]);
+
+    const other = await user(w.companyId, "pm");
+    await owner("UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [
+      w.jobId,
+      other.userId,
+    ]);
+    const after = (await add(w.pm, body)).data;
+    expect([after.corrections, after.correctionCount, after.chain, after.chainHasHidden]).toEqual([
+      [], 0, [expect.objectContaining({ submissionId: body.submissionId, correctionCount: 0 })], false,
+    ]);
+  });
+
   it("adds nothing for a CEO with no receipt where nothing can approve it", async () => {
     const w = await world();
     const body = direct(w);

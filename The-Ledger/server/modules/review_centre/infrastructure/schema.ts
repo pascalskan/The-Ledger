@@ -99,8 +99,8 @@ export const submissions = reviewSchema.table(
     check("submissions_shift_check", sql`(shift_id IS NOT NULL) = (submission_type <> 'expense')`),
     check("submissions_opened_check", sql`(opened_at IS NULL) = (opened_by IS NULL)`),
     // Never one's own: neither the author nor, unless a manager entered it again, the sender (§4.3).
-    // Whether the sender of a re-entry or of a direct cost may is asked by the trigger and, under the
-    // locks, the domain. A direct cost's sender never rejects it.
+    // Whether the sender of a re-entry may is asked by the trigger and, under the locks, the domain;
+    // of a direct cost, by the domain alone. A direct cost's sender never rejects it.
     check(
       "submissions_self_open_check",
       sql`opened_by IS NULL OR (opened_by IS DISTINCT FROM work_of AND (work_of IS NOT NULL OR is_direct OR opened_by <> submitter_id))`,

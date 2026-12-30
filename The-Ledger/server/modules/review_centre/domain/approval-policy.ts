@@ -66,13 +66,13 @@ export function assertIssueInScope(actor: Reviewer, managesJob: boolean): void {
   assertReviewerInScope(actor, managesJob);
 }
 
-/** A CEO looking at a re-entry they sent themselves of another's work: the one case rule 3 may except. */
+/** A CEO looking at a re-entry they sent themselves of another's work: the case of rule 3's exception for re-entries (D-36). */
 export function needsOnlyCeoFacts(actor: Decider, row: SubmissionToDecide): boolean {
   return actor.role === "ceo" && actor.userId === row.submitterId && row.workOf !== null && row.workOf !== actor.userId;
 }
 
 /**
- * Rule 3's one exception (D-36): that CEO decides it when no CEO who may is active, and either the
+ * Rule 3's exception for re-entries (D-36): that CEO decides it when no CEO who may is active, and either the
  * item is the CEO's alone or the job's manager is not someone who may. The sender and `work_of` count
  * as neither. Call it for the audit mark `onlyCeo` after `assertApproverAuthority` returned `proceed`.
  */
@@ -90,7 +90,7 @@ export function isOnlyCeoException(actor: Decider, row: SubmissionToDecide): boo
   return row.requiresCeo && role !== "ceo";
 }
 
-/** Rule 3's other exception (§4.5a): a direct cost of one's own, which no action but rejecting is barred from. */
+/** Rule 3's exception for direct costs (§4.5a): a direct cost of one's own, which no action but rejecting is barred from. */
 function isOwnDirectCostToDecide(action: ApproverAction, actor: Decider, row: SubmissionToDecide): boolean {
   return action !== "reject" && row.isDirect && actor.userId === row.submitterId && mayDecideOwnDirectCost(actor);
 }

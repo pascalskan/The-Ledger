@@ -24,7 +24,8 @@ export interface OpeningFacts {
  * not opened (§4.2).
  */
 export function reviewStarted(row: Pick<SubmissionState, "openedAt"> & OpeningFacts): boolean {
-  return row.openedAt !== null && !(row.isDirect === true && row.openedBy === row.submitterId);
+  const ownOpening = row.isDirect === true && row.openedBy != null && row.openedBy === row.submitterId;
+  return row.openedAt !== null && !ownOpening;
 }
 
 export type SubmissionChange =

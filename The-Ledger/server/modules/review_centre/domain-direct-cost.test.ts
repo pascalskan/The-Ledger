@@ -67,6 +67,11 @@ describe("who may do what with a direct cost", () => {
     expect(reviewStarted({ ...row, isDirect: false, openedBy: "ceo-1" })).toBe(true);
   });
 
+  it("counts an opening by someone unnamed as a review started", () => {
+    expect(reviewStarted({ openedAt: AT, isDirect: true })).toBe(true);
+    expect(reviewStarted({ openedAt: AT, isDirect: true, openedBy: null })).toBe(true);
+  });
+
   it("is never corrected nor entered again", () => {
     const row = { submissionId: "a", type: "expense", status: "rejected", isDirect: true } as const;
     const facts = { jobStatus: "active", lineage: null, corrected: false };
