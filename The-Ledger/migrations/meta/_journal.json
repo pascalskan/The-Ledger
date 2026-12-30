@@ -365,6 +365,48 @@
       "when": 1798600042065,
       "tag": "0051_inventory_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798607155574,
+      "tag": "0052_review_pay_by_hours_worked",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1798607159727,
+      "tag": "0053_review_direct_costs",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798611098433,
+      "tag": "0054_inventory_asset_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1798611101651,
+      "tag": "0055_inventory_asset_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1798611104368,
+      "tag": "0056_inventory_asset_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1798611107255,
+      "tag": "0057_inventory_asset_rules",
+      "breakpoints": true
     }
   ]
 }

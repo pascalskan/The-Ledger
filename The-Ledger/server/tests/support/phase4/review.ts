@@ -121,7 +121,8 @@ export async function reviewBench(h: Harness, options: BenchOptions = {}): Promi
   const fake = options.effects === false ? undefined : await fakeEffects();
   const made = await intakeGate(h, {
     ...options,
-    review: { ...options.review, ...(fake === undefined ? {} : { requireApprovalEffects: true }) },
+    // Explicit both ways (9.1): from Phase 5 the port is required by default, and `false` leaves it optional.
+    review: { ...options.review, requireApprovalEffects: fake !== undefined },
     extraModules: [caller, ...(fake === undefined ? [] : [fake.module]), ...(options.extraModules ?? [])],
   });
   const effects = fake?.effects ?? { calls: [], plan: new Map(), of: () => [] };
@@ -245,6 +246,19 @@ export async function sentExpense(b: Bench, token: string, jobId: string, more: 
 export async function sentReport(b: Bench, token: string, shiftId: string, more: Body = {}): Promise<string> {
   const body = report(shiftId, more);
   sent(await post(b.gate, token, '/me/reports', body));
+  return body.submissionId as string;
+}
+
+/** A direct cost (4.5a): `POST /direct-costs` takes no `offlineQueued`, so `expense()` is not its body. */
+export const direct = (jobId: string, more: Body = {}): Body => ({
+  submissionId: randomUUID(), jobId, amount: '12.50', category: 'travel', dateIncurred: ownDate(), description: 'Gate direct cost',
+  billableToClient: false, reason: 'Gate direct reason', ...more,
+});
+export const addDirect = (b: Bench, token: string, body: Body) => post(b.gate, token, '/direct-costs', body);
+/** Added and answered 201; the id. */
+export async function sentDirect(b: Bench, token: string, jobId: string, more: Body = {}): Promise<string> {
+  const body = direct(jobId, more);
+  sent(await addDirect(b, token, body));
   return body.submissionId as string;
 }
 

@@ -20,7 +20,7 @@ export const intakeRepository: IntakeRepository<UnitOfWork> = {
     const result = await uow.tx.execute(
       sql`SELECT submission_id AS "submissionId", submission_type AS "type", job_id AS "jobId",
                  submitter_id AS "submitterId", shift_id AS "shiftId",
-                 rejected_submission_ref AS "rejectedSubmissionRef"
+                 rejected_submission_ref AS "rejectedSubmissionRef", is_direct AS "isDirect"
             FROM ${submissions}
            WHERE company_id = ${uow.context.companyId} AND submission_id = ${submissionId}`,
     );

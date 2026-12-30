@@ -20,6 +20,7 @@ export const AUDIT_CATALOGUE = {
   reportPendingReview: { type: "report_pending_review", jobRequired: true },
   expenseSubmitted: { type: "expense_submitted", jobRequired: true },
   expensePendingReview: { type: "expense_pending_review", jobRequired: true },
+  expenseDirectCostAdded: { type: "expense_direct_cost_added", jobRequired: true },
   issueExpenseLinked: { type: "issue_expense_linked", jobRequired: true },
   issueSubmitted: { type: "issue_submitted", jobRequired: true },
   issueAcknowledged: { type: "issue_acknowledged", jobRequired: true },

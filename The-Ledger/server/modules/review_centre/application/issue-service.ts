@@ -8,7 +8,8 @@ import {
   type Page,
   type UnitOfWork,
 } from "../../../platform";
-import { assertIssueInScope, listedIssueJobs } from "../domain/access-policy";
+import { listedIssueJobs } from "../domain/access-policy";
+import { assertIssueInScope } from "../domain/approval-policy";
 import type { Reviewer } from "../domain/approval-policy";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "../domain/catalogue";
 import { ISSUE_STATUSES, SEVERITIES } from "../domain/codes";

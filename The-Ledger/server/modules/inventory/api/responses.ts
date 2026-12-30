@@ -133,6 +133,125 @@ export const writeOffRequestDetail = z.strictObject({
     .optional(),
 });
 
+const rateRow = {
+  id: text,
+  costModel: text,
+  costRate: text,
+  currency: text,
+  setBy: personRef,
+  setAt: time,
+};
+export const rate = z.strictObject(rateRow);
+export const rateChange = z.strictObject({ ...rateRow, assetId: text, assetName: text, previous: rate.nullable() });
+export const purchaseCost = z.strictObject({
+  id: text,
+  purchaseCost: text,
+  currency: text,
+  setBy: personRef,
+  setAt: time,
+});
+
+const assignmentFields = {
+  assignmentId: text,
+  targetType: text,
+  jobId: maybe,
+  jobTitle: maybe,
+  managerId: maybe,
+  workerId: maybe,
+  worker: person,
+  siteId: maybe,
+  assignedBy: personRef,
+  assignedAt: time,
+  jobOver: z.boolean(),
+};
+const assignment = z.strictObject(assignmentFields);
+export const assignmentRow = z.strictObject({
+  ...assignmentFields,
+  endedAt: time.nullable(),
+  endedBy: person,
+  endReason: maybe,
+});
+
+export const maintenanceRow = z.strictObject({
+  maintenanceId: text,
+  startedAt: time,
+  startedBy: personRef,
+  notes: maybe,
+  endedAssignment: assignment.nullable(),
+  completedAt: time.nullable(),
+  completedBy: person,
+  completionNotes: maybe,
+});
+
+export const usageRow = z.strictObject({
+  equipmentRecordId: text,
+  recordedAt: time,
+  durationMinutes: z.number(),
+  jobId: maybe,
+  workerId: maybe,
+  submissionId: maybe,
+});
+
+export const asset = z.strictObject({
+  assetId: text,
+  name: text,
+  type: text,
+  description: maybe,
+  serialNumber: maybe,
+  purchaseDate: maybe,
+  locationId: maybe,
+  locationInactive: z.boolean(),
+  status: text,
+  rate,
+  purchaseCost: purchaseCost.nullable(),
+  assignment: assignment.nullable(),
+  openMaintenance: maintenanceRow.nullable(),
+  shiftOpen: z.boolean(),
+});
+
+export const catalogueAsset = z.strictObject({
+  assetId: text,
+  name: text,
+  type: text,
+  serialNumber: maybe,
+  mine: z.boolean(),
+  active: z.boolean(),
+});
+
+const assetRequestRow = {
+  requestId: text,
+  kind: text,
+  assetId: maybe,
+  name: maybe,
+  type: maybe,
+  description: maybe,
+  serialNumber: maybe,
+  purchaseDate: maybe,
+  locationId: maybe,
+  costModel: maybe,
+  costRate: maybe,
+  purchaseCost: maybe,
+  currency: text,
+  againstRateId: maybe,
+  againstPurchaseCostId: maybe,
+  requestedBy: personRef,
+  requestedAt: time,
+  status: text,
+  decidedBy: person,
+  decidedAt: time.nullable(),
+  decisionNote: maybe,
+};
+export const assetRequest = z.strictObject(assetRequestRow);
+
+/** The one request read alone: the decider is also given what is in force now. */
+export const assetRequestDetail = z.strictObject({
+  ...assetRequestRow,
+  current: z
+    .strictObject({ assetStatus: text, rate, purchaseCost: purchaseCost.nullable() })
+    .nullable()
+    .optional(),
+});
+
 function shaped(schema: z.ZodTypeAny, value: unknown): unknown {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new Error("A response does not fit its schema");

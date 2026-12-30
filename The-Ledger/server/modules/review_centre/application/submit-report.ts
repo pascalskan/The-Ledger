@@ -85,6 +85,7 @@ export async function submitReport(
       deviceId: input.deviceId,
       arrivedLate: false,
       workOf,
+      isDirect: false,
       workSummary: input.workSummary,
       stockLines,
       equipmentLines: input.equipmentLines,

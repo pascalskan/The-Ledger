@@ -4,11 +4,11 @@ import type { SubmissionStatus, SubmissionType } from "../domain/codes";
 import { lineageOf, type ShiftSubmission } from "../domain/correction";
 import {
   lineageKey,
-  type ExpenseContent,
   type MineRepository,
   type MyIssueRow,
   type MySubmissionRow,
   type MyTimesheet,
+  type StoredExpense,
 } from "../domain/repositories";
 import { expensesByIds } from "./expense-repository";
 import { fileRepository, listFilesWhere } from "./file-repository";
@@ -35,7 +35,7 @@ function byId<T>(rows: readonly T[], idOf: (row: T) => string): Map<string, T[]>
 }
 
 /** The sender's expenses without the reviewer's override reason, which is not theirs to see. */
-async function expensesOf(uow: UnitOfWork, ids: readonly string[]): Promise<Map<string, ExpenseContent>> {
+async function expensesOf(uow: UnitOfWork, ids: readonly string[]): Promise<Map<string, Omit<StoredExpense, "receiptOverrideReason">>> {
   const stored = await expensesByIds(uow, ids);
   return new Map([...stored].map(([id, { receiptOverrideReason: _reason, ...expense }]) => [id, expense]));
 }
@@ -69,7 +69,7 @@ export const mineRepository: MineRepository<UnitOfWork> = {
   async listSubmissions(uow, actorId, filter, after, limit) {
     const branch = (whose: SQL) =>
       sql`(SELECT submission_id, submission_type, job_id, shift_id, status, opened_at, submitted_at,
-                  rejected_submission_ref, company_id, submitter_id, work_of
+                  rejected_submission_ref, company_id, submitter_id, work_of, opened_by, is_direct
              FROM ${submissions}
             WHERE ${all([
               sql`company_id = ${uow.context.companyId}`,
@@ -88,6 +88,7 @@ export const mineRepository: MineRepository<UnitOfWork> = {
                  ${epoch(sql`s.submitted_at`)} AS "submittedAt",
                  s.rejected_submission_ref AS "rejectedSubmissionRef", r.reason AS "rejectionReason",
                  s.submitter_id AS "submitterId", coalesce(s.work_of, s.submitter_id) AS "authorId",
+                 s.opened_by AS "openedBy", s.is_direct AS "isDirect",
                  ${micros(sql`s.submitted_at`)} AS "at"
             FROM (${branch(sql`submitter_id = ${actorId}`)}
                    UNION ALL
@@ -110,6 +111,8 @@ export const mineRepository: MineRepository<UnitOfWork> = {
         position: { at: r.at as string, id: r.submissionId as string },
         submitterId: r.submitterId as string,
         authorId: r.authorId as string,
+        openedBy: r.openedBy as string | null,
+        isDirect: r.isDirect as boolean,
       }),
     );
   },

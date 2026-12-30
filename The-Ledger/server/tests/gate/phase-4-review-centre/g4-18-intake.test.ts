@@ -1,12 +1,12 @@
 /**
- * G4-18 to 21, 23 to 29, 76, and the intake parts of G4-33, 122 and 132. Spec:
+ * G4-18 to 21, 23 to 29, 76, the intake parts of G4-33, 122 and 132, and the (L) case of G4-135. Spec:
  * docs/backend/phases/PHASE-4-review-centre.md 4.5, 4.13, 5.1, 6.1, 6.4, 7, 8 and 9.4. Job M2b.
  * One company for the whole file; each row makes its own shift or job.
  *
  * Red under: a shift's owner or end not read (18); no live-report key or check (19); the job state table (20); the
  * assignment test (21); the replay rule, or the job state judged before it (23, 24); a looser amount or date (25);
  * another `requires_ceo` rule (26); an inactive item refused, a unit taken from the client (27); the issue link not
- * checked (28); a reused file id answered `23505` or accepted (29); no `lockAndConfirm` (33); a scope test missing (122).
+ * checked (28); a reused file id answered `23505` or accepted (29); no `lockAndConfirm` (33, 135); a scope test missing (122).
  */
 import { randomUUID } from 'node:crypto';
 import type { Response } from 'supertest';
@@ -17,12 +17,14 @@ import { start } from '../../support/phase2/http.ts';
 import { holdThenCommit, LOCK_GUARD_AND_USER } from '../../support/phase2/seed.ts';
 import { call } from '../../support/phase3/api.ts';
 import { auditEntries, recordedEvents, seedWorkerProfile } from '../../support/phase3/part-1.ts';
-import { moveJob, seedAssignment, type JobStatus } from '../../support/phase3/part-2.ts';
+import { moveJob, seedAssignment, seedJob, walkJob, type JobStatus } from '../../support/phase3/part-2.ts';
 import { at, seedScene, type Scene } from '../../support/phase4/app.ts';
 import {
   expense, file, get, intakeGate, issue, jobIn, newHand, post, refusal, report, sent, shiftOn, still, tokenFor, type Body, type IntakeGate,
 } from '../../support/phase4/intake.ts';
+import { addDirect, direct, reviewBench, unmoved, type Bench } from '../../support/phase4/review.ts';
 import { committed, expenseHeader, expenseOf, insertRow } from '../../support/phase4/seeds.ts';
+import { seedUser } from '../../support/users.ts';
 
 let h: Harness;
 let app: IntakeGate;
@@ -357,6 +359,47 @@ describe('G4-33 the account under the lock', () => {
         expect([path, (await answer).status]).toEqual([path, 403]);
       });
     }
+  });
+});
+
+describe('G4-33, 135 the sender of a direct cost under the lock', () => {
+  let bench: Bench;
+  beforeAll(async () => {
+    bench = await reviewBench(h, { store: app });
+  });
+
+  /** A CEO or PM of the company with a job of their own: so only the lock's confirmation can refuse a demoted one. */
+  async function sender(role: 'ceo' | 'pm') {
+    const user = await seedUser(h, { companyId: s.companyId, role });
+    const jobId = await seedJob(h, s.companyId, { clientId: s.clientId, siteId: s.siteId, createdBy: s.ceo.userId, assignedPmId: s.pm1.userId, status: 'draft' });
+    await walkJob(h, s.companyId, jobId, 'active', s.ceo.userId);
+    await h.ownerQuery('UPDATE operational.jobs SET assigned_pm_id = $2 WHERE job_id = $1', [jobId, user.userId]);
+    return { user, jobId, token: await tokenFor(h, user) };
+  }
+
+  it.each([
+    ['ceo', 'demoted', 'pm'], ['pm', 'demoted', 'worker'], ['ceo', 'deactivated', null], ['pm', 'deactivated', null],
+  ] as const)('G4-135 (L): a %s %s while `POST /direct-costs` waits for their row is 403, and nothing is written', async (role, how, becomes) => {
+    const twin = await sender(role);
+    // The twin: unchanged, a CEO's is approved as it is added and a PM's waits.
+    expect(sent(await addDirect(bench, twin.token, direct(twin.jobId))).status).toBe(role === 'ceo' ? 'approved' : 'pending_review');
+    const who = await sender(role);
+    await unmoved(h, bench, s.companyId, async () => {
+      const row = await holdThenCommit(h, LOCK_GUARD_AND_USER, [who.user.userId]);
+      let answer: Promise<Response>;
+      try {
+        answer = start(addDirect(bench, who.token, direct(who.jobId)));
+        await waitForLockWaiters(h, 1);
+        await row.commit(
+          how === 'demoted'
+            ? [`UPDATE identity.user_roles SET role = $2 WHERE user_id = $1`, [who.user.userId, becomes]]
+            : [`UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1`, [who.user.userId]],
+        );
+      } finally {
+        await row.release();
+      }
+      refusal(await answer, 'FORBIDDEN');
+    });
   });
 });
 

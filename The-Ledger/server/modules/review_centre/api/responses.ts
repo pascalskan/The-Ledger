@@ -27,6 +27,7 @@ export const summary = z.strictObject({
   type: text,
   job: z.strictObject({ jobId: text, title: text }),
   submitter: personRef,
+  isDirect: z.boolean(),
   enteredFor: personRef.nullable(),
   submittedAt: time,
   status: text,

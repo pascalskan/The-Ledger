@@ -33,7 +33,7 @@ function world(setup: Setup = {}) {
   let header: Record<string, unknown> = {
     submissionId: ID, type, jobId: "j", submitterId: "w", shiftId: "s", status: "pending_review", openedAt: at,
     requiresCeo: false, arrivedLate: false, workOf: null, rejectedSubmissionRef: null, offlineQueued: false,
-    heldShiftId: null, ...setup.header,
+    heldShiftId: null, isDirect: false, ...setup.header,
   };
   const written: unknown[] = [];
   const uow = {
@@ -57,7 +57,7 @@ function world(setup: Setup = {}) {
   };
   const expense = {
     amount: "12.50", currency: "GBP", category: "travel", dateIncurred: "2026-03-02", description: "Bus",
-    billableToClient: false, sourceIssueId: null, assignmentRemovedAt: null, ...setup.expense,
+    billableToClient: false, sourceIssueId: null, assignmentRemovedAt: null, directReason: null, ...setup.expense,
   };
   const answer = setup.answer ?? ((made: unknown) => made);
   const given: unknown[] = [];
@@ -104,7 +104,7 @@ function world(setup: Setup = {}) {
     pricing: {
       findPrice: async () => ({ ...price }),
       adjustBillable: async (_u: unknown, _id: string, billable: number, reason: string) => {
-        Object.assign(price, { billableSeconds: billable, grossValue: "9.00", billableAdjustmentReason: reason });
+        Object.assign(price, { billableSeconds: billable, billableAdjustmentReason: reason });
       },
     },
     expenses: {
@@ -179,7 +179,7 @@ describe("approving hours", () => {
         previousValue: status("pending_review"),
         newValue: {
           status: "approved", flags: ["resubmission"], arrivedFileIds: [], workedSeconds: 3600, billableSeconds: 1800,
-          rate: "18.00", rateCurrency: "GBP", grossValue: "9.00", approverEnteredHours: false,
+          rate: "18.00", rateCurrency: "GBP", grossValue: "18.00", approverEnteredHours: false,
         },
         destinationObjectType: made.recordType,
         destinationObjectId: made.recordId,
@@ -188,8 +188,8 @@ describe("approving hours", () => {
       { entryType: "submission_approved", previousValue: status("pending_review"), newValue: status("approved") },
       {
         entryType: "timesheet_billable_hours_adjusted",
-        previousValue: { billableSeconds: 3600, grossValue: "18.00" },
-        newValue: { billableSeconds: 1800, grossValue: "9.00", reason: REASON },
+        previousValue: { billableSeconds: 3600 },
+        newValue: { billableSeconds: 1800, reason: REASON },
       },
       {
         entryType: "timesheet_overlap_confirmed",
@@ -198,7 +198,7 @@ describe("approving hours", () => {
       },
       ["TimesheetApproved", { submissionId: ID, jobId: "j", submitterId: "w", requiresCeo: false, approvedBy: "m" }],
     ]);
-    expect(w.given).toMatchObject([{ workerId: "w", approvedAt: hour, billableSeconds: 1800, grossValue: "9.00" }]);
+    expect(w.given).toMatchObject([{ workerId: "w", approvedAt: hour, billableSeconds: 1800, grossValue: "18.00" }]);
   });
 
   it("marks hours the approver typed, and writes nothing more on a repeat", async () => {
@@ -264,13 +264,29 @@ describe("what the port is given and the entry says", () => {
       {
         ...BASE, amount: "40.00", currency: "GBP", category: "travel", dateIncurred: "2026-03-02",
         description: "Bus", billableToClient: true, sourceIssueId: OTHER, receiptFileId: OTHER,
-        receiptOverrideReason: null, arrivedLate: true,
+        receiptOverrideReason: null, arrivedLate: true, submittedBy: "w", isDirect: false, directReason: null,
       },
     ]);
     expect(entryOf(w.written, "expense_approved").newValue).toEqual({
       status: "approved", flags: ["arrived_late"], arrivedFileIds: [OTHER], amount: "40.00", currency: "GBP",
       billableToClient: true,
     });
+  });
+
+  it("names no worker of a direct cost, and marks it on the entry and the event", async () => {
+    const w = world({
+      type: "expense",
+      actor: { userId: "c", role: "ceo" },
+      header: { isDirect: true, submitterId: "c" },
+      expense: { directReason: "Paid at the counter" },
+      files: [file(OTHER, "receipt", true)],
+    });
+    await w.approve();
+    expect(w.given).toMatchObject([
+      { workerId: null, submittedBy: "c", isDirect: true, directReason: "Paid at the counter", approvedBy: "c" },
+    ]);
+    expect(entryOf(w.written, "expense_approved").newValue).toMatchObject({ isDirect: true });
+    expect(w.written.at(-1)).toMatchObject(["ExpenseApproved", { isDirect: true }]);
   });
 
   it("is the whole of a report", async () => {
