@@ -864,8 +864,8 @@ describe("the list", () => {
     expect([one.length, many.length]).toEqual([5, 8]);
     expect((await sentFor(w.ceo, "/records")).length).toBe(7);
     expect((await read(w.pm, "/records")).data).toHaveLength(8);
-    // The job, the record, its chain, the people; then the names of a stock record.
-    expect((await sentFor(w.pm, `/records/${first.mutationId}`)).length).toBeLessThanOrEqual(8);
+    // The record, its job, its chain, two reads of its people; then the item and the place of a stock record.
+    expect((await sentFor(w.pm, `/records/${first.mutationId}`)).length).toBe(7);
   });
 });
 
