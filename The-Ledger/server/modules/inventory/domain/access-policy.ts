@@ -22,8 +22,11 @@ const WHO = {
   seeRequests: ["ceo", "pm"],
   seePriceChanges: ["ceo"],
   seeAssets: ["ceo", "pm"],
-  /** Creating, editing, pricing and retiring equipment. A PM asks (D-43). */
-  changeAssets: ["ceo"],
+  /** Each a change of the register (§4.3). A PM asks for the first and for a cost instead (D-43). */
+  createAssets: ["ceo"],
+  editAssets: ["ceo"],
+  setAssetCosts: ["ceo"],
+  retireAssets: ["ceo"],
   askForAsset: ["pm"],
   assignAssets: ["ceo", "pm"],
   maintainAssets: ["ceo", "pm"],
@@ -93,6 +96,10 @@ export function seesJobContent(actor: Person, jobPmId: string | null): boolean {
 
 /** Null for everyone's requests; the person's own id when they see only theirs (§4.11). */
 export const requestsSeenBy = (actor: Person): string | null => (actor.role === "ceo" ? null : actor.userId);
+
+/** Withdrawing a request is its requester's (§4.17). */
+export const mayWithdraw = (actor: Person, request: { readonly requestedBy: string }): boolean =>
+  may(actor.role, "withdrawRequests") && request.requestedBy === actor.userId;
 
 /** What is in force now, on a waiting request read alone: the decider's (§4.17). */
 export const seesRequestFigures = (actor: Person): boolean => may(actor.role, "decideRequests");

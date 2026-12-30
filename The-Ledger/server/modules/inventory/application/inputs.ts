@@ -19,6 +19,10 @@ export function fieldsOf<S extends z.ZodTypeAny>(schema: S, input: unknown): z.o
 
 const sent = z.unknown();
 const text = z.string();
+/** A field that may be left out or cleared. */
+export const optional = <T>(raw: unknown, parse: (value: unknown) => T): T | null =>
+  raw === undefined || raw === null ? null : parse(raw);
+
 const paging = { limit: text.optional(), cursor: text.optional() };
 
 const body = <S extends z.ZodRawShape>(shape: S) => z.strictObject(shape);

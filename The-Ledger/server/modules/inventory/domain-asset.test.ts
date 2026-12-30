@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { may, mayAssignTo, mayEndAssignment, type ActorRole, type TargetFacts } from "./domain/access-policy";
+import { may, mayAssignTo, mayEndAssignment, mayWithdraw, type ActorRole, type TargetFacts } from "./domain/access-policy";
 import { isJobOpenForEquipment, isJobOver, parsePurchaseDate, requireAssetDescription } from "./domain/asset";
 import { requireSameAssetAsk, type AssetAsked } from "./domain/asset-request";
 import { parseAmount } from "./domain/decimal";
@@ -18,7 +18,7 @@ const targets: readonly TargetFacts[] = [
 
 describe("who may do what with equipment", () => {
   it("leaves writing the register to the CEO, and asking to a manager (D-43)", () => {
-    for (const act of ["changeAssets", "seeRateChanges"] as const) {
+    for (const act of ["createAssets", "editAssets", "setAssetCosts", "retireAssets", "seeRateChanges"] as const) {
       expect([may("ceo", act), may("pm", act), may("worker", act)]).toEqual([true, false, false]);
     }
     expect([may("ceo", "askForAsset"), may("pm", "askForAsset"), may("worker", "askForAsset")]).toEqual([
@@ -39,6 +39,16 @@ describe("who may do what with equipment", () => {
     for (const target of targets) {
       expect([mayAssignTo(person("ceo"), target), mayEndAssignment(person("worker"), target)]).toEqual([true, false]);
     }
+  });
+});
+
+describe("withdrawing a request", () => {
+  it("is the manager's who made it", () => {
+    expect([
+      mayWithdraw(person("pm"), { requestedBy: "me" }),
+      mayWithdraw(person("pm"), { requestedBy: "other" }),
+      mayWithdraw(person("ceo"), { requestedBy: "me" }),
+    ]).toEqual([true, false, false]);
   });
 });
 

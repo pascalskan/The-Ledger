@@ -10,7 +10,7 @@ import {
   assignmentRows,
   maintenanceRows,
   purchaseRows,
-  rateChangeRow,
+  rateRow,
   rateRows,
   usageRows,
 } from "./asset-views";
@@ -148,10 +148,10 @@ export async function listRateChanges(
     return {
       ...page,
       data: page.data.map((row) => ({
-        ...rateChangeRow(row, person),
+        ...rateRow(row, person),
         assetId: row.assetId,
         assetName: row.assetName,
-        previous: row.previous === null ? null : rateChangeRow(row.previous, person),
+        previous: row.previous === null ? null : rateRow(row.previous, person),
       })),
     };
   });

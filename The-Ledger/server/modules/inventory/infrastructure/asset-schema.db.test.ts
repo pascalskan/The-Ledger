@@ -251,24 +251,102 @@ describe("asset requests (§3.14)", () => {
   });
 });
 
+const TABLES = [
+  "assets",
+  "asset_rates",
+  "asset_purchase_costs",
+  "asset_assignments",
+  "asset_maintenance",
+  "asset_usage",
+  "asset_requests",
+] as const;
+
+/** A job of the company, which a usage row names. */
+async function job(w: World): Promise<string> {
+  const [clientId, siteId, jobId] = [randomUUID(), randomUUID(), randomUUID()];
+  await rows("INSERT INTO operational.clients (company_id, client_id, name, created_by) VALUES ($1, $2, 'A', $3)", [
+    w.companyId, clientId, w.userId,
+  ]);
+  await rows(
+    `INSERT INTO operational.sites (company_id, site_id, client_id, name, address_street, address_city,
+       address_postcode, address_country, site_type, created_by) VALUES ($1,$2,$3,'D','S','C','P','GB','other',$4)`,
+    [w.companyId, siteId, clientId, w.userId],
+  );
+  await rows(
+    `INSERT INTO operational.jobs (company_id, job_id, client_id, site_id, title, assigned_pm_id, scheduled_date, created_by)
+     VALUES ($1,$2,$3,$4,'Clean',$5,'2026-03-01',$5)`,
+    [w.companyId, jobId, clientId, siteId, w.userId],
+  );
+  return jobId;
+}
+
+const usage = (w: World, jobId: string): Statement =>
+  insert("asset_usage", {
+    company_id: w.companyId, equipment_record_id: randomUUID(), asset_id: w.assetId, job_id: jobId,
+    worker_id: w.workerId, submission_id: randomUUID(), duration_minutes: 30,
+  });
+
 describe("rows that are only added to, and never removed (D-05)", () => {
-  it("refuses update, delete and truncate", async () => {
+  it("has exactly these triggers, all enabled", async () => {
+    const actual = await rows<{ line: string }>(
+      `SELECT c.relname || ' ' || t.tgname || ' ' || t.tgenabled::text
+              || CASE WHEN t.tginitdeferred THEN ' deferred' ELSE '' END AS line
+         FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+        WHERE c.relnamespace = 'inventory'::regnamespace AND c.relname LIKE 'asset%' AND NOT t.tgisinternal`,
+    );
+    const expected = [
+      "assets assets_enforce_rules O",
+      "assets assets_status_pairing O deferred",
+      "assets assets_rate_present O deferred",
+      "asset_assignments asset_assignments_insert_rule O",
+      "asset_assignments asset_assignments_enforce_rules O",
+      "asset_assignments assets_status_pairing O deferred",
+      "asset_maintenance asset_maintenance_enforce_rules O",
+      "asset_maintenance assets_status_pairing O deferred",
+      "asset_requests asset_requests_enforce_rules O",
+      "asset_requests asset_request_paired O deferred",
+      ...["asset_rates", "asset_purchase_costs", "asset_usage"].map((table) => `${table} ${table}_no_update O`),
+      ...TABLES.flatMap((table) => [`${table} ${table}_no_delete O`, `${table} ${table}_no_truncate O`]),
+    ];
+    expect(actual.map((row) => row.line).sort()).toEqual(expected.sort());
+  });
+
+  it("refuses update, delete and truncate, each table by its own trigger", async () => {
     const w = await world();
-    const jobless = randomUUID();
-    expect(await transaction([purchase(w, jobless)], pools.app)).toBe("accepted");
-    for (const table of ["asset_rates", "asset_purchase_costs"]) {
+    const assignmentId = randomUUID();
+    const other = { ...w, assetId: randomUUID(), rateId: randomUUID() };
+    expect(await transaction([purchase(w, randomUUID()), request(w, randomUUID())], pools.app)).toBe("accepted");
+    // Only the worker's role adds a usage row.
+    expect(await transaction([usage(w, await job(w))])).toBe("accepted");
+    expect(await transaction([assignment(w, assignmentId), status(w, "assigned")])).toBe("accepted");
+    expect(await transaction([asset(other), rate(other)])).toBe("accepted");
+    expect(await transaction([maintenance(other, randomUUID()), status(other, "maintenance")])).toBe("accepted");
+
+    for (const table of ["asset_rates", "asset_purchase_costs", "asset_usage"]) {
       const change = update(table, "company_id = company_id", w);
       expect(await transaction([change], pools.app)).toBe("42501");
       expect(await transaction([change])).toBe(`42501 ${table}_no_update`);
     }
-    for (const table of ["assets", "asset_rates", "asset_purchase_costs"]) {
-      expect(await transaction([[`DELETE FROM inventory.${table} WHERE company_id = $1`, [w.companyId]]])).toBe(
-        `42501 ${table}_no_delete`,
+    // What was assigned, and what started a repair, never change, the row still open.
+    expect(await transaction([update("asset_assignments", `worker_id = '${w.userId}'`, w)])).toBe(
+      "42501 asset_assignments_enforce_rules",
+    );
+    expect(await transaction([update("asset_maintenance", `started_by = '${w.workerId}'`, w)])).toBe(
+      "42501 asset_maintenance_enforce_rules",
+    );
+    for (const table of TABLES) {
+      const remove: Statement = [`DELETE FROM inventory.${table} WHERE company_id = $1`, [w.companyId]];
+      expect(await transaction([remove], pools.app)).toBe("42501");
+      expect(await transaction([remove])).toBe(`42501 ${table}_no_delete`);
+      expect(await transaction([[`TRUNCATE inventory.${table} CASCADE`]], pools.app)).toBe("42501");
+      // The other tables' triggers are off, so that the cascade cannot pass on theirs. The division
+      // by zero undoes it all should this table have none.
+      const others = TABLES.filter((t) => t !== table).map(
+        (t): Statement => [`ALTER TABLE inventory.${t} DISABLE TRIGGER ${t}_no_truncate`],
       );
-    }
-    for (const table of ["assets", "asset_rates", "asset_purchase_costs", "asset_assignments", "asset_maintenance", "asset_usage", "asset_requests"]) {
-      expect(await transaction([[`DELETE FROM inventory.${table}`]], pools.app)).toBe("42501");
-      expect(await transaction([[`TRUNCATE inventory.${table} CASCADE`]])).toMatch(/^42501 \w+_no_truncate$/);
+      expect(await transaction([...others, [`TRUNCATE inventory.${table} CASCADE`], ["SELECT 1 / 0"]])).toBe(
+        `42501 ${table}_no_truncate`,
+      );
     }
   });
 

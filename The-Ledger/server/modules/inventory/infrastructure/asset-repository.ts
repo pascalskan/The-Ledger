@@ -1,9 +1,9 @@
 import { and, asc, eq, isNull, sql, type SQL } from "drizzle-orm";
-import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { AssetStatus, AssetType, TargetType } from "../domain/asset";
 import type { AssetRecord, AssetRepository } from "../domain/asset-repositories";
 import type { TimePosition } from "../domain/repositories";
+import { TARGET_COLUMN } from "./assignment-repository";
 import { anyOf, LOCK_STRENGTH, onlyRow, positionOf } from "./common";
 import { assetAssignments, assets } from "./schema";
 
@@ -46,12 +46,6 @@ async function change(uow: UnitOfWork, assetId: string, set: Changes) {
 
 const afterTime = (after: TimePosition | null) =>
   after === null ? undefined : sql`(${assets.createdAt}, ${assets.assetId}) > (${after.at}::timestamptz, ${after.id}::uuid)`;
-
-const TARGET_COLUMN = {
-  job: assetAssignments.jobId,
-  worker: assetAssignments.workerId,
-  site: assetAssignments.siteId,
-} as const satisfies Record<TargetType, AnyPgColumn>;
 
 export const assetRepository: AssetRepository<UnitOfWork> = {
   async insert(uow, asset) {

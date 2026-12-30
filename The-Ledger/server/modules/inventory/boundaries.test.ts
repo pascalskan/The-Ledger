@@ -33,6 +33,19 @@ describe("who reaches the cost tables", () => {
     ]);
   });
 
+  it("lets only the equipment commands and management views reach equipment's money and asks (§4.11)", () => {
+    expect(using(/\bdeps\.assetCosts\b/)).toEqual([
+      "application/asset-queries.ts",
+      "application/asset-request-service.ts",
+      "application/asset-service.ts",
+      "application/asset-views.ts",
+    ]);
+    expect(using(/\bdeps\.assetRequests\b/)).toEqual([
+      "application/asset-request-service.ts",
+      "application/request-limit.ts",
+    ]);
+  });
+
   it("is used by the cost commands and the management views alone", () => {
     expect(using(/\bdeps\.costs\b/)).toEqual([
       "application/item-service.ts",

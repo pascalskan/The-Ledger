@@ -18,14 +18,11 @@ import {
 import type { ItemRecord } from "../domain/repositories";
 import { parseCode } from "../domain/text-rule";
 import { command, query, type InventoryDependencies } from "./context";
-import { costBody, fieldsOf, itemBody, itemChanges, itemQuery, pageOf, pageQuery, timeCursor } from "./inputs";
+import { costBody, fieldsOf, itemBody, itemChanges, itemQuery, pageOf, pageQuery, timeCursor, optional } from "./inputs";
 import { audit } from "./records";
 import { costViews, itemViews } from "./views";
 
 // UC4a-01 to 04 and Q4a-01, 02.
-
-const optional = <T>(raw: unknown, parse: (value: unknown) => T): T | null =>
-  raw === undefined || raw === null ? null : parse(raw);
 
 async function viewOf(deps: InventoryDependencies, uow: UnitOfWork, itemId: string) {
   const item = await deps.items.find(uow, itemId);

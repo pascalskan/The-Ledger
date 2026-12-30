@@ -26,7 +26,9 @@ export function createAssetRouter(deps: ModuleDeps, shared: InventoryDependencie
   router.use((req, _res, next) => next(req.method === "HEAD" || req.method === "OPTIONS" ? "router" : undefined));
 
   const see = allow("seeAssets");
-  const change = allow("changeAssets");
+  const create = allow("createAssets");
+  const edit = allow("editAssets");
+  const price = allow("setAssetCosts");
   const assign = allow("assignAssets");
   const maintain = allow("maintainAssets");
 
@@ -126,7 +128,7 @@ export function createAssetRouter(deps: ModuleDeps, shared: InventoryDependencie
   );
   router.post(
     "/",
-    change,
+    create,
     noQuery,
     handle(async (req, res) => {
       const { asset, created } = await assets.createAsset(shared, context(req), req.body);
@@ -143,7 +145,7 @@ export function createAssetRouter(deps: ModuleDeps, shared: InventoryDependencie
   );
   router.patch(
     "/:assetId",
-    change,
+    edit,
     noQuery,
     handle(async (req, res) =>
       shape.sendOne(res, shape.asset, await assets.updateAsset(shared, context(req), req.params.assetId, req.body)),
@@ -155,7 +157,7 @@ export function createAssetRouter(deps: ModuleDeps, shared: InventoryDependencie
   ] as const) {
     router.post(
       `/:assetId/${action}`,
-      change,
+      price,
       noQuery,
       handle(async (req, res) =>
         shape.sendOne(res, shape.asset, await run(shared, context(req), req.params.assetId, req.body)),
@@ -164,7 +166,7 @@ export function createAssetRouter(deps: ModuleDeps, shared: InventoryDependencie
   }
   router.post(
     "/:assetId/retire",
-    change,
+    allow("retireAssets"),
     noQuery,
     handle(async (req, res) => {
       noBody(req);

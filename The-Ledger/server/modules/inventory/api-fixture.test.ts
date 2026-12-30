@@ -224,6 +224,8 @@ export function inventoryFixture() {
       .filter((entry) => entry.companyId === c.companyId && (type === undefined || entry.entryType === type))
       .map((entry) => ({
         source_object_id: entry.sourceObjectId,
+        job_id: entry.jobId,
+        external_reference: entry.externalReference,
         previous_value: entry.previousValue as any, // eslint-disable-line
         new_value: entry.newValue as any, // eslint-disable-line
         metadata: entry.metadata as any, // eslint-disable-line

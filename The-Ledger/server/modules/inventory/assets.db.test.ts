@@ -189,6 +189,78 @@ describe("the register (UC4a-13 to 16, 21, Q4a-08)", () => {
   });
 });
 
+/** Every row of a list, one a page, by its cursor. */
+async function walk(who: Person, path: string) {
+  const found: any[] = []; // eslint-disable-line
+  let cursor: string | null = null;
+  do {
+    const query = `${path.includes("?") ? "&" : "?"}limit=1${cursor === null ? "" : `&cursor=${cursor}`}`;
+    const answer = await get(who, path + query);
+    expect(f.said(answer), path).toBe("200");
+    found.push(...data(answer));
+    cursor = answer.body.pagination.nextCursor as string | null;
+  } while (cursor !== null && found.length < 20);
+  return found;
+}
+
+describe("pages", () => {
+  it("follows the cursor through each equipment list and history", async () => {
+    const c = await f.company();
+    const jobId = await f.job(c, c.pm);
+    const { siteId } = await f.site(c, c.pm);
+    const leaver = await f.user(c.companyId, "worker");
+    const made: string[] = [];
+    for (let i = 0; i < 6; i += 1) made.push(await create(c));
+    for (const [i, target] of [toJob(jobId), toWorker(leaver.userId), toSite(siteId)].entries()) {
+      for (const assetId of made.slice(i * 2, i * 2 + 2)) await assign(c.ceo, assetId, target);
+    }
+    await closeJob(c, jobId);
+    await f.archiveSite(c, siteId);
+    await f.owner(
+      "UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE company_id = $1 AND user_id = $2",
+      [c.companyId, leaver.userId],
+    );
+    for (const [i, list] of ["job-over", "holder-inactive", "site-archived"].entries()) {
+      const rows = await walk(c.pm, `/assets/attention/${list}`);
+      expect(rows.map((row) => row.assetId).sort(), list).toEqual(made.slice(i * 2, i * 2 + 2).sort());
+    }
+
+    const assetId = made[0]!;
+    for (const costRate of ["5", "6"]) {
+      await f.ok(c.ceo, "post", `/assets/${assetId}/rate`, { costModel: "per_hour", costRate });
+      await f.ok(c.ceo, "post", `/assets/${assetId}/purchase-cost`, { purchaseCost: costRate });
+    }
+    for (let i = 0; i < 2; i += 1) {
+      const maintenanceId = uuid();
+      await repair(c.ceo, assetId, { maintenanceId });
+      await complete(c.ceo, assetId, maintenanceId);
+      await f.owner(
+        `INSERT INTO inventory.asset_usage (company_id, equipment_record_id, asset_id, job_id, worker_id,
+           submission_id, duration_minutes) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [c.companyId, uuid(), assetId, jobId, c.worker.userId, uuid(), i + 1],
+      );
+      await post(c.pm, "/assets/requests", {
+        requestId: uuid(), kind: "new_asset", ...fields(), costModel: "per_use", costRate: String(i + 1),
+      });
+    }
+    await assign(c.ceo, assetId, toWorker(c.worker.userId));
+
+    expect((await walk(c.pm, "/assets/requests")).map((row) => row.costRate)).toEqual(["1.00", "2.00"]);
+    const changes = (await walk(c.ceo, "/assets/rate-changes")).filter((row) => row.assetId === assetId);
+    expect(changes.map((row) => row.costRate)).toEqual(["6.00", "5.00", "4.50"]);
+    expect((await walk(c.pm, `/assets/${assetId}/assignments`)).map((row) => row.targetType)).toEqual([
+      "job",
+      "worker",
+    ]);
+    expect(await walk(c.pm, `/assets/${assetId}/maintenance`)).toHaveLength(2);
+    expect((await walk(c.pm, `/assets/${assetId}/usage`)).map((row) => row.durationMinutes)).toEqual([1, 2]);
+    expect((await walk(c.pm, `/assets/${assetId}/purchase-costs`)).map((row) => row.purchaseCost)).toEqual([
+      "6.00",
+      "5.00",
+    ]);
+  });
+});
+
 describe("assignment and maintenance (UC4a-17 to 20)", () => {
   it("assigns once, to a target that is open, within the manager's scope", async () => {
     const c = await f.company();
@@ -278,9 +350,10 @@ describe("assignment and maintenance (UC4a-17 to 20)", () => {
       "returned",
     ]);
     // A move stays `assigned`: the stored status changed twice.
-    expect((await f.audit(c, "asset_status_changed")).map((entry) => entry.new_value.status)).toEqual([
-      "assigned",
-      "available",
+    // A job's assignment and its end show in the job's trail; a person's does not.
+    expect((await f.audit(c, "asset_status_changed")).map((entry) => [entry.new_value.status, entry.job_id])).toEqual([
+      ["assigned", theirs],
+      ["available", undefined],
     ]);
 
     const third = uuid();
@@ -290,6 +363,10 @@ describe("assignment and maintenance (UC4a-17 to 20)", () => {
     await assign(c.ceo, assetId, toJob(stale), { assignmentId: fourth, replaces: third });
     await closeJob(c, stale);
     expect(f.said(await end(c.pm, assetId, fourth))).toBe("200");
+    expect((await f.audit(c, "asset_status_changed")).at(-1)).toMatchObject({
+      job_id: stale,
+      external_reference: stale,
+    });
   });
 
   it("sends to maintenance whoever holds it, and does not let it be taken that way", async () => {
@@ -305,6 +382,7 @@ describe("assignment and maintenance (UC4a-17 to 20)", () => {
       assignment: null,
       openMaintenance: { maintenanceId, notes: "Belt\nsnapped", endedAssignment: { jobId: theirs } },
     });
+    expect((await f.audit(c, "asset_status_changed")).at(-1)).toMatchObject({ job_id: theirs });
     expect(f.said(await repair(c.pm, assetId, { maintenanceId }))).toBe("200");
     expect(f.said(await repair(c.ceo, assetId, { maintenanceId }))).toBe("409 ID_IN_USE");
     expect(f.said(await repair(c.ceo, assetId))).toBe("409 ALREADY_IN_MAINTENANCE");
@@ -581,8 +659,11 @@ describe("requests (UC4a-24 to 26, Q4a-14, D-43)", () => {
 });
 
 describe("races", () => {
+  // `NO KEY UPDATE`: a key check does not wait for it, so only the module's own locks do.
   const holdAsset = (assetId: string) =>
-    ["SELECT 1 FROM inventory.assets WHERE asset_id = $1 FOR UPDATE", [assetId]] as const;
+    ["SELECT 1 FROM inventory.assets WHERE asset_id = $1 FOR NO KEY UPDATE", [assetId]] as const;
+  const holdRequest = (requestId: string) =>
+    ["SELECT 1 FROM inventory.asset_requests WHERE request_id = $1 FOR NO KEY UPDATE", [requestId]] as const;
 
   it("assigns one of two, and each order against retiring and maintenance", async () => {
     const c = await f.company();
@@ -652,36 +733,84 @@ describe("races", () => {
     expect(await f.audit(c, "asset_assigned_to_worker")).toHaveLength(1);
   });
 
-  it("approves a new asset once, and a rate only if it is still the one asked against", async () => {
+  it("gives no equipment to a worker archived while the assignment waited", async () => {
     const c = await f.company();
-    const requestId = uuid();
-    await post(c.pm, "/assets/requests", {
-      requestId, kind: "new_asset", ...fields(), costModel: "per_use", costRate: "7",
-    });
-    const approve = (id: string) => () => post(c.ceo, `/assets/requests/${id}/approve`);
+    const assetId = await create(c);
     expect(
-      await f.behind(
-        ["SELECT 1 FROM inventory.asset_requests WHERE request_id = $1 FOR UPDATE", [requestId]],
-        [approve(requestId), approve(requestId)],
-      ),
-    ).toEqual(["200", "200"]);
-    expect(await f.audit(c, "asset_created")).toHaveLength(1);
+      await f.behind(holdAsset(assetId), [() => assign(c.pm, assetId, toWorker(c.worker.userId))], [
+        [
+          "UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1",
+          [c.worker.userId],
+        ],
+      ]),
+    ).toEqual(["422 HOLDER_NOT_ALLOWED"]);
+  });
 
+  it("ends an assignment once and completes a repair once", async () => {
+    const c = await f.company();
+    const assetId = await create(c);
+    const assignmentId = uuid();
+    await assign(c.pm, assetId, toWorker(c.worker.userId), { assignmentId });
+    const ending = (who: Person) => () => end(who, assetId, assignmentId);
+    expect(await f.behind(holdAsset(assetId), [ending(c.pm), ending(c.otherPm)])).toEqual(["200", "200"]);
+    expect(await f.audit(c, "asset_assignment_ended")).toHaveLength(1);
+
+    const maintenanceId = uuid();
+    await repair(c.pm, assetId, { maintenanceId });
+    const completing = (who: Person) => () => complete(who, assetId, maintenanceId);
+    expect(await f.behind(holdAsset(assetId), [completing(c.pm), completing(c.otherPm)])).toEqual(["200", "200"]);
+    expect(await f.audit(c, "asset_maintenance_completed")).toHaveLength(1);
+  });
+
+  it("decides a request once, whoever comes first", async () => {
+    const c = await f.company();
+    const second = await f.user(c.companyId, "ceo");
+    const asked = async () => {
+      const requestId = uuid();
+      await post(c.pm, "/assets/requests", {
+        requestId, kind: "new_asset", ...fields(), costModel: "per_use", costRate: "7",
+      });
+      return requestId;
+    };
+    const approve = (who: Person, id: string) => () => post(who, `/assets/requests/${id}/approve`);
+    const withdraw = (id: string) => () => post(c.pm, `/assets/requests/${id}/withdraw`);
+
+    const one = await asked();
+    expect(await f.behind(holdRequest(one), [approve(c.ceo, one), approve(second, one)])).toEqual([
+      "200",
+      "409 REQUEST_NOT_PENDING",
+    ]);
+    expect(await f.audit(c, "asset_created")).toHaveLength(1);
+    const two = await asked();
+    expect(await f.behind(holdRequest(two), [approve(c.ceo, two), withdraw(two)])).toEqual([
+      "200",
+      "409 REQUEST_NOT_PENDING",
+    ]);
+    const three = await asked();
+    expect(await f.behind(holdRequest(three), [withdraw(three), approve(c.ceo, three)])).toEqual([
+      "200",
+      "409 REQUEST_NOT_PENDING",
+    ]);
+    expect(await f.audit(c, "asset_created")).toHaveLength(2);
+  });
+
+  it("approves a rate only if it is still the one asked against", async () => {
+    const c = await f.company();
+    const second = await f.user(c.companyId, "ceo");
     const assetId = await create(c);
     const rateId = data(await get(c.pm, `/assets/${assetId}`)).rate.id;
     const rateRequest = uuid();
-    const asked = () =>
-      post(c.pm, "/assets/requests", {
-        requestId: rateRequest, kind: "rate", assetId, costModel: "per_use", costRate: "8", againstRateId: rateId,
-      });
-    await asked();
+    await post(c.pm, "/assets/requests", {
+      requestId: rateRequest, kind: "rate", assetId, costModel: "per_use", costRate: "8", againstRateId: rateId,
+    });
+    const approve = () => post(c.ceo, `/assets/requests/${rateRequest}/approve`);
     expect(
       await f.behind(holdAsset(assetId), [
-        () => post(c.ceo, `/assets/${assetId}/rate`, { costModel: "per_use", costRate: "3" }),
-        approve(rateRequest),
+        () => post(second, `/assets/${assetId}/rate`, { costModel: "per_use", costRate: "3" }),
+        approve,
       ]),
     ).toEqual(["200", "409 RATE_CHANGED"]);
-    expect(await f.behind(holdAsset(assetId), [() => retire(c.ceo, assetId), approve(rateRequest)])).toEqual([
+    expect(await f.behind(holdAsset(assetId), [() => retire(second, assetId), approve])).toEqual([
       "200",
       "422 ASSET_RETIRED",
     ]);
