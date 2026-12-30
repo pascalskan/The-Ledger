@@ -95,11 +95,13 @@ describe('G4a-11 roles, portals and no other way in', () => {
     const registration = createInventoryModule();
     // Until M4, which may add `consumeUsage`'s subscriber and no other.
     expect(registration.subscribers ?? []).toEqual([]);
-    // What it provides to others: these three at most (4.6), each for a person only. 4a.2 has the first.
+    // What it provides to others: these three at most (4.6). 4a.2 has the first. Each is for a person only, but the
+    // catalogue: 4.6 gives it no `humanOnly`, and it returns no money and writes nothing.
     const allowed = ['identity.archivedEquipment', 'review_centre.unfinishedAssets', 'review_centre.usageCatalogue'];
     const provided = (registration.providesPorts ?? []).map((p) => p.token);
     expect(provided.map((t) => t.name)).toContain('identity.archivedEquipment');
-    expect(provided.filter((t) => !allowed.includes(t.name) || !t.humanOnly).map((t) => t.name)).toEqual([]);
+    const open = 'review_centre.usageCatalogue';
+    expect(provided.filter((t) => !allowed.includes(t.name) || (!t.humanOnly && t.name !== open)).map((t) => t.name)).toEqual([]);
   });
 
   it.todo('G4a-11: every command of 5.2 and 5.3a called in a system and in a subscriber context is refused (no seam: commands are not exported, 5.1)');

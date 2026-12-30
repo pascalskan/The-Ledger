@@ -21,7 +21,8 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import { loadOperational, providesArchivedWork, requiresCeoReentry, seedWorkerProfile, seedWorkerRate } from '../../support/phase3/part-1.ts';
 import { seedAssignment } from '../../support/phase3/part-2.ts';
 import { msIso, seedShift, shifted } from '../../support/phase3/shifts.ts';
-import { post as reviewPost, report, sent, still, tokenFor, type Body } from '../../support/phase4/intake.ts';
+import { post as reviewPost, realModules, report, sent, still, tokenFor, type Body } from '../../support/phase4/intake.ts';
+import { noCatalogue } from '../../support/phase4/catalogue.ts';
 import { approve, approveFresh, open, reject, reviewTokenOf, sentReport, unmoved } from '../../support/phase4/review.ts';
 import { identityApp } from '../../support/phase2/identity-app.ts';
 import { loadReview, testFileStorage } from '../../support/phase4/seams.ts';
@@ -515,5 +516,98 @@ describe('G4a-79, 83 what a report sees of a person who was archived (the 4a.3 c
     await reportByW2('while the holder is archived');
     await setStatus(w.s.worker1.userId, 'invited');
     await reportByW2('once they are reactivated');
+  });
+});
+
+describe('the real catalogue answers here, not the shared fake', () => {
+  it('G4a-42: a report naming a real item is taken and shown with Inventory\'s own place; the shared apps\' fake knows no id', async () => {
+    const w = await world();
+    const item = await seedItem(h, w.s);
+    await seedMovement(h, w.s, { itemId: item, locationId: w.st.van, quantity: '5' });
+    // `reviewGate` passes `noCatalogue`, also beside Inventory: under it this report is USAGE_NOT_AVAILABLE and no place is suggested.
+    expect(await noCatalogue.resolveStock()).toEqual([]);
+    const data = await detail(w.s.c1, await reportOf(w, { stockLines: [stockLine(item)] }));
+    expect(data.stockLines.map((l: any) => [l.suggestedLocation?.locationId, l.suggestedLocation?.name])).toEqual([[w.st.van, 'Gate van']]);
+  });
+});
+
+describe('G4a-45, 47 a closed place, named or picked', () => {
+  const price = async (w: World, itemId: string, locationId?: string) => {
+    const ask = await priceUsage();
+    const context = h.userContext({ role: 'ceo', companyId: w.s.companyId, userId: w.s.ceo.userId });
+    const answer = await b.ports().deps.runInTransaction(context, (uow) =>
+      ask(uow, { jobId: w.s.j1, workerId: w.s.worker1.userId, stock: [{ lineNo: 1, stockItemId: itemId, locationId }], assets: [] }));
+    return answer.stock[0]!.locationId;
+  };
+  const close = (locationId: string) =>
+    h.ownerQuery(`UPDATE inventory.stock_locations SET status = 'inactive', updated_at = now() WHERE location_id = $1`, [locationId]);
+
+  it.each([
+    ['an inactive site store', ['store1'], (w: World) => close(w.st.store1), 'van'],
+    ['an inactive van', ['store1', 'van'], async (w: World) => { await close(w.st.store1); await close(w.st.van); }, 'depot'],
+    ['the store of an archived site', ['store1'], (w: World) => archiveSite(h, w.s, w.s.s1), 'van'],
+  ] as const)('G4a-45, 47: %s with stock in it is passed over by the suggestion and the price, and refused by name', async (_label, closed, shut, next) => {
+    const w = await world();
+    const item = await seedItem(h, w.s);
+    for (const locationId of [w.st.store1, w.st.van, w.st.depot]) await seedMovement(h, w.s, { itemId: item, locationId, quantity: '5' });
+    const id = await reportOf(w, { stockLines: [stockLine(item)] });
+    await shut(w);
+    expect(suggested(await detail(w.s.c1, id))).toEqual([w.st[next]]);
+    expect(await price(w, item)).toBe(w.st[next]);
+    for (const place of closed) {
+      await expect(price(w, item, w.st[place]), place).rejects.toMatchObject({ code: 'LOCATION_NOT_AVAILABLE' });
+      await refusedApproval(w, w.s.c1, id, { stockLocations: [{ lineNo: 1, locationId: w.st[place] }] }, 'LOCATION_NOT_AVAILABLE', [1]);
+    }
+    expect(applied(sent(await approveFresh(b, w.s.c1, 'reports', id), 200))).toEqual([[1, w.st[next]]]);
+  });
+});
+
+describe('G4a-44 the edges of the shift', () => {
+  it('G4a-44: ended exactly at the start or begun exactly at the end is here; given after the shift and since returned is none', async () => {
+    const w = await world();
+    const startedAt = await msIso(h, -86400);
+    const endedAt = shifted(startedAt, 3600);
+    const shiftId = await seedShift(h, {
+      companyId: w.s.companyId, jobId: w.s.j1, workerId: w.s.worker1.userId, assignmentId: w.assignment, startedAt, endedAt,
+    });
+    /** An assignment of a new asset to W1 or to another job, over exactly these instants. */
+    const held = async (target: 'w1' | 'j2', from: string, to: string) => {
+      const asset = await seedAsset(h, w.s);
+      await h.ownerQuery(
+        `INSERT INTO inventory.asset_assignments (company_id, assignment_id, asset_id, target_type, job_id, worker_id, assigned_by, assigned_at, ended_at, ended_by, end_reason)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $7, 'returned')`,
+        [w.s.companyId, randomUUID(), asset, target === 'w1' ? 'worker' : 'job', target === 'w1' ? null : w.s.j2,
+          target === 'w1' ? w.s.worker1.userId : null, w.s.ceo.userId, from, to],
+      );
+      return asset;
+    };
+    const assets = [
+      await held('w1', shifted(startedAt, -7200), startedAt),
+      await held('w1', endedAt, shifted(endedAt, 7200)),
+      await held('w1', shifted(endedAt, 3600), shifted(endedAt, 7200)),
+      await held('j2', shifted(endedAt, 3600), shifted(endedAt, 7200)),
+    ];
+    const id = await sentReport(b, w.s.w1, shiftId, { equipmentLines: assets.map(equipmentLine) });
+    const flags = flagsOf(await detail(w.s.c1, id));
+    expect([flags.asset_not_assigned, flags.asset_elsewhere]).toEqual([[3, 4], undefined]);
+  });
+});
+
+describe('G4a-49 the real start-up', () => {
+  it('G4a-49: neither the API nor the worker starts without the catalogue\'s provider, naming the port; with it both do', async () => {
+    const modules = async (inventory: boolean) => [
+      ...(await realModules({ usageCatalogue: undefined }, () => new Date(), inventory)),
+      ...(inventory ? [createInventoryModule()] : []),
+    ];
+    const root = mkdtempSync(join(tmpdir(), 'ledger-gate-wiring-'));
+    try {
+      const [without, complete] = [await modules(false), await modules(true)];
+      await expect(identityApp(h, { fileStorage: testFileStorage(root), modules: () => without })).rejects.toThrow('review_centre.usageCatalogue');
+      await expect(h.createTestWorker({ modules: without })).rejects.toThrow('review_centre.usageCatalogue');
+      await expect(identityApp(h, { fileStorage: testFileStorage(root), modules: () => complete })).resolves.toBeDefined();
+      await expect(h.createTestWorker({ modules: complete })).resolves.toBeDefined();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
