@@ -12,7 +12,7 @@ This is the record of the theoretical GitHub. Every job assigned to a subagent, 
 
 Only the PM edits this file.
 
-**Closed phases are archived.** This file keeps the job index for every phase and the full entries of phases that are not closed yet. The entries of a closed phase live in `merge-log/PHASE-<n>.md` (0 to 4 so far); agents open those only for an entry the PM points them to.
+**Closed phases are archived.** This file keeps the job index for every phase and the full entries of phases that are not closed yet. The entries of a closed phase live in `merge-log/PHASE-<n>.md` (0 to 4a so far); agents open those only for an entry the PM points them to.
 
 ---
 
@@ -20,9 +20,17 @@ Only the PM edits this file.
 
 | Job | Phase | Agent | Branch | Status | Merge SHA |
 |---|---|---|---|---|---|
-| phase-5-financial-1 (P, M1) | 5 Financial Normalization | backend-module-engineer | agent/backend-module-engineer/phase-5-financial-1 | In review | |
-| phase-4a-inventory-4 (M4) | 4a Inventory & Asset | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-4a-inventory-4 | Merged, reviews complete; its gate job G4 open | ebd6c87c |
-| phase-4a-inventory-3 (M3) | 4a Inventory & Asset | backend-module-engineer | agent/backend-module-engineer/phase-4a-inventory-3 | Merged, reviews complete; its gate job G3 open | 548d2524 |
+| phase-5-financial-5 (M5) | 5 Financial Normalization | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-5-financial-5 | In progress | |
+| phase-5 gate job G4, in two halves | 5 Financial Normalization | backend-test-engineer (two instances) | agent/backend-test-engineer/phase-5-gate-4; agent/backend-test-engineer-2/phase-5-gate-4 | In progress | |
+| phase-5-financial-4, phase-5-stock-corrections (M4a, M4c; M4b) | 5 Financial Normalization | backend-module-engineer; backend-module-engineer (second instance) | agent/backend-module-engineer/phase-5-financial-4; agent/backend-module-engineer-2/phase-5-stock-corrections | Reviewed, last points open | |
+| phase-5-financial-3 (M3) | 5 Financial Normalization | backend-module-engineer | agent/backend-module-engineer/phase-5-financial-3 | Merged, reviews complete | 43320a97 |
+| phase-5-financial-2 (M2) | 5 Financial Normalization | backend-module-engineer | agent/backend-module-engineer/phase-5-financial-2 | Merged, reviews complete | 43320a97 |
+| phase-5 gate jobs T0, G1; G2; G3 | 5 Financial Normalization | backend-test-engineer (two instances) | agent/backend-test-engineer/phase-5-gate-prep; agent/backend-test-engineer-2/phase-5-gate-2; agent/backend-test-engineer/phase-5-gate-3 | Merged | f375140d, 25e03058, 8ccce6f4 |
+| phase-4a closing points | 4a Inventory & Asset | backend-module-engineer | agent/backend-module-engineer/phase-4a-closing | Merged, reviews complete | 0268df47 |
+| phase-4a gate jobs G3, G4 | 4a Inventory & Asset | backend-test-engineer (two instances) | agent/backend-test-engineer/phase-4a-gate-3, agent/backend-test-engineer-2/phase-4a-gate-4 | Merged | a56b7326, a472dc0c, 329b4ccb |
+| phase-5-financial-1 (P, M1) | 5 Financial Normalization | backend-module-engineer | agent/backend-module-engineer/phase-5-financial-1 | Merged with M2, reviews complete | 43320a97 |
+| phase-4a-inventory-4 (M4) | 4a Inventory & Asset | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-4a-inventory-4 | Merged, reviews complete | ebd6c87c |
+| phase-4a-inventory-3 (M3) | 4a Inventory & Asset | backend-module-engineer | agent/backend-module-engineer/phase-4a-inventory-3 | Merged, reviews complete | 548d2524 |
 | phase-4a gate job G2, and M2c | 4a Inventory & Asset | backend-test-engineer (second instance); backend-module-engineer (second instance) | agent/backend-test-engineer-2/phase-4a-gate-2; agent/backend-module-engineer-2/phase-4a-inventory-2 | Merged, reviews complete | 7fe66d2a, a6ce7dfe |
 | phase-4a-gate-prep (T0a, T0) | 4a Inventory & Asset | backend-test-engineer | agent/backend-test-engineer/phase-4a-gate-prep | Merged (T0 with M3) | 32f1fb21, 08bb0a7f |
 | phase-4a-gate-41 (T0b, G1) | 4a Inventory & Asset | backend-test-engineer (second instance) | agent/backend-test-engineer-2/phase-4a-gate-41 | Merged | 167f429c, 2ab080ec |
@@ -165,18 +173,6 @@ Drafts: Phase 3 v0.9.3 (e292ae6), Phase 4 v0.9.5 (7d8d282), Phase 4a v0.7.3 (e57
 PM numbers and rulings: BACKEND_OPEN_DECISIONS.md, D-22 and D-23. These rounds cover the D-22 and D-23 changes, and round 3 of the D-18 to D-21 changes covered agreement only: one of the two rounds then owed on those was done on December 27, 2026 (below); **one is still owed before each phase is approved.**
 Known limit for the owner when Phase 4 and 5 are approved: hours claimed above a shift's own length are shown to the approver, not compared with other shifts.
 
-### Phase 4a parts 1 and 2, and the Phase 4 amendment: what the reviews found
-
-Three rounds each (the Project Manager's reading and two independent reviewers); findings that changed code:
-
-- **Stock (M1):** six findings, fixed in dcf3deeb. Full run at 167f429c: unit 2,416, database 2,314, gate 4,755, none failed.
-- **Amendment (A1):** nothing that had to be fixed; small points in 21ba846c. The tester's eight deliberate breaks were all caught. Full run at 3106efd9: unit 2,426, database 2,335, gate 4,825, none failed.
-- **Equipment (M2a, M2b):** 8eca9e10 (the holder read again under the asset's lock, the job on a status change, the policy asked when a finished job's equipment is taken over, races and triggers tested) and fed4470f. **The asset type list had been invented: five of its seven codes were not those of ASSET_DOMAIN.** Two reviewers and the Project Manager missed it; the tester found it. Since then engineers copy code lists from `docs/domain/`, reviewers compare them, and the gate pins them.
-- **Equipment when a job closes (M2c) and gate G2:** nothing in the code had to be fixed. One push went out after a full run whose result had not been read: one gate row, out of date, was red (G4a-11 pinned an empty port list). Fixed in dbf89a0c; pushes now go only through a script that reads all four results. Full run at 8eb1422f: unit 2,439, database 2,374, gate 5,020, none failed.
-- **Reports use real stock (M3):** nothing in the code had to be fixed; stricter tests and one list of usable equipment in 548d2524.
-- **Approved usage leaves the count (M4):** nothing in the code had to be fixed. History now names who used an item and the job (plan 6.3), hidden from a manager of another job; in ebd6c87c.
-- **The shared test database was blocked from 05:32 to 06:30 on December 30** by a session left open by a test run that had hit its time limit. The lock script now ends leftover sessions when a run takes the lock; runs of that hour were repeated.
-
 ### phase-5-spec — backend-architect — Merged as a draft
 
 Phase: 5 Financial Normalization Module — specification, written while Phases 2 to 4a wait for the owner
@@ -201,28 +197,6 @@ Review rounds
 | 3 | Efficiency and wording | Independent Sonnet agent | 8 major, 22 minor, wording: formats and cursors not stated, an index that could not exist, two confusing names, rows of the owner's table not true to the text | Accepted but one (platform file ownership), corrected in v0.6 |
 
 **Merged 7759216 on December 25, 2026 as a draft. No SQL, test or build was run: documents only.** Open for the owner: OQ5-01 to 10 and OQ5-21 (§12, last table, in plain words). No Phase 5 code before Phases 2 to 4a are built and this document is approved. In the same step the PM changed one phrase in Phase 4 §4.5 (`asset_elsewhere`: "assigned elsewhere now").
-
-### phase-4a-spec — backend-architect — Merged as a draft
-
-Phase: 4a Inventory & Asset Module — specification, written while Phases 2 to 4 wait for the owner
-Branch: agent/backend-architect/phase-4a-spec   (from backend, after the Phase 4 merge)
-Briefed December 25, 2026: sections 1 to 4 first, then review.
-
-Commits checked
-| # | SHA | Message | PM verdict | Notes |
-|---|---|---|---|---|
-| 1 | 30abf19, dd3f5b2, 5c3e56c, f4bedd7 | Phase 4a spec sections 1 to 4 and the open questions | Accepted, continue | PM read all of it. PM decisions: OQ4a-05 to 19 as recommended. For the owner: OQ4a-01 to 04. Added: who set a price, and a list of recent price changes for the CEO; what a quantity overflow does. New functions asked of Phases 2 and 3, four changes asked of Phase 4 (OQ4a-17, 18) |
-| 2 | 9f23ab7, 8a16957, 148a0e0, a011047 | Phase 4a spec v0.2: sections 5 to 12 | Job finished, review rounds start | PM read all of it. PM decisions: OQ4a-20 (`applied` in the approval's answer), 21 (two price lists), 22 (Phase 3 drops `listJobIdsBySite`), 23 and 24 as recommended |
-
-Review rounds
-| Round | Focus | Findings sent | Agent answer | Result |
-|---|---|---|---|---|
-| 1 | Correctness (independent Sonnet reviewer, on a011047) | No blocker, 9 major, 12 minor: usage lost when a company is suspended, a deadlock between opposite transfers, races that answer `500`, gate rows that could not pass. PM decisions: the usage subscribers declare `any` (Phase 1's rule amended in 6a29cba, Phase 2's copy in 4920ca2); a transfer locks the item; a discontinued item may be replenished | 962aa3b, 11c903d (v0.3) | Accepted |
-| 2 | Security and doctrine (independent Sonnet reviewer, on 11c903d) | No blocker, 8 should fix, 5 minor. No path found across companies or to a level change without a movement. Found: movements audited without the level before and after; a made-up outbox event; another PM's equipment taken through maintenance; a loss hidden on paper; cursors showing a shared counter (Phases 3 and 4 checked: none there). PM decisions: Phase 5 adds foreign keys to its records; the CEO lists movements made by people | da7b987, 47314d9 (v0.4) | Accepted |
-| 3 | Efficiency, wording and the effects of round 2 (independent Sonnet reviewer, on 47314d9) | 5 major, about 18 minor: the opening-count advice gave wrong stock, the owner's table misstated two alternatives, missing shapes, closed places listed as short. PM decisions: drop `seq`, the list cap and `completion_restricted` | 382eefa, 11dad66 (v0.5) | Accepted — job complete, merged as a draft in 9c34f1d. **Waiting for the owner's four answers (OQ4a-01 to 04); no Phase 4a code before Phases 2 to 4 are built** |
-
-After the reviews: 4b7e3a2 (v0.6), merged in 38d8fa4: the movement kind `correction` and its subscriber (§4.16), built in Phase 5 part 5.4, not in 4a. Read by the PM; it is reviewed again with Phase 5's three rounds.
-From Phase 5's rounds 1 and 2: cc23778 (v0.6.1) and 514d6c4 (v0.6.2), read by the PM and merged (8fdc9ac, 46cd608).
 
 ### plans 4a and 5 against the built Phase 4 — Project Manager — December 29, 2026
 
