@@ -21,7 +21,7 @@ Branch: `agent/backend-architect/phase-4a-amend-d43` (from `backend`)
 | 0.10.2 | `409 UNFINISHED_ITEMS` lists everything unfinished at that moment (G4a-85) |
 | 0.10.3 | An assignment racing a closing is only refused (§4.13, G4a-33) |
 | 0.11 | Phase 4 is built; this text was compared with it (December 29, 2026). Tests to change first, Phase 3's included (§11.2), a new job T0b; the catalogue port spelled out (§4.6); goods written off while a report waits (§4.4); stock at a closed place listed (§4.10); the owner's questions 1, 2, 3 and 6 completed |
-| 1.0 | The owner's answers (D-43 to D-46): a manager's requests for equipment, its cost and a write-off (§3.14, §4.17); a manager's stores, with `judgeNamedLocations` at approval (§4.3, §4.6); gate rows G4a-88 to 96 |
+| 1.0 | The owner's answers (D-43 to D-46): a manager's requests for equipment, its cost and a write-off (§3.14, §4.17); a manager's stores, with `judgeNamedLocations` at approval (§4.3, §4.6); gate rows G4a-88 to 97 |
 
 Choices the sources did not settle are numbered `OQ4a-nn` and are all decided (§12). Where sources disagree, or this document departs from one, §2.3 says so (`C4a-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
@@ -355,7 +355,7 @@ The two insert lists for movements make the kinds separate by grant and check to
 
 ### 3.10 Constraint names and triggers
 
-Every table has `<table>_pkey`, `<table>_company_id_fkey`, and `<table>_<column>_fkey` for each reference. A check breaks with `23514`, a unique key with `23505`, a foreign key with `23503`. References to items, assets, locations, users, sites and jobs are keys, each with `company_id`. `submission_id` has none: it is copied from Phase 5's record, and Phase 5's check compares it (§4.6). `source_mutation_id` and `equipment_record_id` have none **yet**: their records are Phase 5's, which adds the keys, so that an event without a record dead-letters (§1.5).
+Every table has `<table>_pkey`, `<table>_company_id_fkey`, and `<table>_<column>_fkey` for each reference. A check breaks with `23514`, a unique key with `23505`, a foreign key with `23503`. References to items, assets, locations, users, sites and jobs are keys, each with `company_id`. `against_rate_id`, `rate_id` and `purchase_cost_id` of a request are keys that include its `asset_id`, so the row is the same asset's. `submission_id` has none: it is copied from Phase 5's record, and Phase 5's check compares it (§4.6). `source_mutation_id` and `equipment_record_id` have none **yet**: their records are Phase 5's, which adds the keys, so that an event without a record dead-letters (§1.5).
 
 | Table | Unique keys | Checks |
 |---|---|---|
@@ -425,7 +425,7 @@ No list sorts by a name. Every sort ends with an id, or with a `set_at` that a k
 
 `in_use` is computed (§4.9), so no list filters by it: a filter on `assigned` includes it.
 
-**Filters with no index of their own** (locations `type` and `status`; assets `status` beside a target) are applied while reading the list's index. Movements take one of `itemId`, `locationId`, `jobId` from an index and apply the others, `madeBy` included, the same way: `madeBy=people` with an item or a location walks that item's or location's movements, which is accepted. The asset list takes at most one of `jobId`, `workerId`, `siteId` (more is `400`) and is then ordered by `asset_id`. Its `status` is one of the four stored values.
+**Filters with no index of their own** (locations `type` and `status`; assets `status` beside a target; requests `status` other than `pending`) are applied while reading the list's index. Movements take one of `itemId`, `locationId`, `jobId` from an index and apply the others, `madeBy` included, the same way: `madeBy=people` with an item or a location walks that item's or location's movements, which is accepted. The asset list takes at most one of `jobId`, `workerId`, `siteId` (more is `400`) and is then ordered by `asset_id`. Its `status` is one of the four stored values.
 
 `recorded_at` is the time a movement was written, not the order two concurrent movements reached one level. No running balance is shown.
 
@@ -634,7 +634,7 @@ An unknown id is refused (`422 USAGE_NOT_AVAILABLE`); with no hard delete that i
 
 Phase 2 §4.14 has the same entry fields, and one `truncated` flag for each list.
 
-**`priceUsage(uow, { jobId, workerId, stock, assets })`**, for Phase 5 only. Stock lines give `lineNo`, `stockItemId` and any override; asset lines `lineNo`, `assetId`. It returns for each stock line `lineNo`, `locationId`, `locationName`, `unit`, **`unitCost`** and `currency`; for each asset line `lineNo`, **`costModel`, `costRate`** and `currency`. Phase 5 builds Phase 4's `applied` from these. The sites of the locations are read with one `getSiteContexts` call. It answers for any status of item and asset. All overrides are checked, by set, before any is refused: a bad one throws `422 LOCATION_NOT_AVAILABLE` with **`details.lineNos` naming every refused line**, so the reviewer can correct them in one go. Phase 5 translates it (§1.5). It is the one business refusal of this module at approval. It throws unless the context is a live CEO or PM with no causation. A boundary test lets only `financial_normalization` import it.
+**`priceUsage(uow, { jobId, workerId, stock, assets })`**, for Phase 5 only. Stock lines give `lineNo`, `stockItemId` and any override; asset lines `lineNo`, `assetId`. It returns for each stock line `lineNo`, `locationId`, `locationName`, `unit`, **`unitCost`** and `currency`; for each asset line `lineNo`, **`costModel`, `costRate`** and `currency`. Phase 5 builds Phase 4's `applied` from these. The sites of the locations are read with one `getSiteContexts` call. It answers for any status of item and asset. All overrides are checked, by set, before any is refused: a bad one throws `422 LOCATION_NOT_AVAILABLE` with **`details.lineNos` naming every refused line**, so the reviewer can correct them in one go. Phase 5 translates it (§1.5). It is the only business refusal `priceUsage` makes. It throws unless the context is a live CEO or PM with no causation. A boundary test lets only `financial_normalization` import it.
 
 **Which cost prices a line:** the one in force **when the report is approved** (STOCK and ASSET), not at the visit. A report approved weeks late takes the newer price. Phase 5 freezes it on its record; history here is never rewritten.
 
@@ -765,7 +765,7 @@ All but `negative`, `below_threshold` and `location_inactive` depend on another 
 
 A worker sees no level, threshold, location, movement, assignment of others, date of purchase or money.
 
-**A hidden usage still shows its `locationId`**, hence the van's holder or the site. Accepted: a PM works with every store, and the level shows the use.
+**A hidden usage still shows its `locationId`**, hence the van's holder or the site. Accepted: a PM sees every store and its level (D-25), which shows the use.
 
 **Pay rates** (D-26) are people's rates. An asset's cost rate is not one: a PM sees it and asks for another (D-43).
 
@@ -895,7 +895,7 @@ A PM asks; the CEO decides. A request changes nothing until approved: no asset, 
 - **A request that cannot be approved** stays `pending` until declined or withdrawn. After `RATE_CHANGED` it never can be: the PM asks again.
 - **The requester is not judged again:** not their status, role or store. The CEO is deciding and could do it directly (D-23). A former PM who is now the CEO may decide their own. Withdrawal is by the requester, in a role that may ask.
 - **What the CEO sees.** A waiting write-off request read alone also gives the present level, the present unit cost and the value (`quantity × unit cost`, computed as `totalCost` is). A waiting `rate` or `purchase_cost` request gives the asset's present status, rate and purchase cost.
-- **Limits** (as Phase 3 §4.13). One account makes at most 50 requests in 24 hours and 100 in 7 days, both tables together, by `requested_at`, whatever became of them, counting only those after its latest limit lift (`getLimitLiftedAt`, D-41). Over: `429 REQUEST_LIMIT`, with `Retry-After`, `details.retryAfterSeconds` and Phase 3's `WARN` line. Checked for a new id only, after every other check; the acting user's row lock makes two requests of one account run in turn.
+- **Limits** (as Phase 3 §4.13). One account makes at most 50 requests in 24 hours and 100 in 7 days, both tables together, by `requested_at`, whatever became of them, counting only those after its latest limit lift (`getLimitLiftedAt`, D-41). Over: `429 REQUEST_LIMIT`, with `Retry-After`, `details.retryAfterSeconds` and a `WARN` line. The rule and the line are this module's own, shaped as Phase 3's, on the database clock. Checked for a new id only, after every other check; the acting user's row lock makes two requests of one account run in turn.
 
 ---
 
@@ -1252,6 +1252,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-90 | Decline with no reason; decline, withdraw and approve twice; approve a declined one; P1 approves; P2 reads and withdraws P1's; C1 withdraws; C1 asks; ask above the level; a second waiting request for one item and location; P1 asks, becomes CEO, approves. Resend a request unchanged, with another quantity, and P2 with its id. As owner: update a decided row; set an approved row with no movement; insert a movement naming a waiting request | `400`; `200` with nothing written; `409 REQUEST_NOT_PENDING`; `403`; `404`; `403`; `403`; `409 INSUFFICIENT_STOCK`; `409 REQUEST_PENDING`; approved. `200`; `409 ID_IN_USE` twice. Triggers, by name |
 | G4a-91 | (L): two approvals of one request; approve against withdraw; approvals of two requests for the same last units; approve against a direct write-off of them | One decision; one movement; the second is `409 INSUFFICIENT_STOCK` and stays `pending`; no deadlock, never `500` |
 | G4a-92 | P1's 51st request in 24 hours and 101st in 7 days, earlier ones declined or withdrawn (inserted as owner); a repeat; P2's; after C1 lifts P1's limits. From 4a.2: the count spread over both tables | `429 REQUEST_LIMIT`, `Retry-After`, S; `200`; succeeds; succeeds |
+| G4a-97 | **Roles in one place** (D-43). Scan the module's source outside `domain/access-policy.ts` and its tests, and its migrations, for `ceo` and `pm` as string literals; read every constraint and trigger function of `inventory` | None found |
 | G4a-62 | **Table of every stock command,** write-off requests included: run it, read audit and events | Type, actor, source and values (previous → new, levels) of §8; events of §7; none on a repeat |
 | G4a-64 | P1 lists all movements, filters by item, location and `jobId=J2`; `madeBy=people` | J2's usage without job, worker or submission; `404`; every person's movement with its maker, no usage |
 | G4a-65 | Seed rows in B; read A's lists, attention lists, request lists, price list with `previous`, and catalogue | Nothing of B, and no `previous` from B |
@@ -1379,6 +1380,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | Skip the `against_rate_id` check at approval | G4a-94 |
 | Skip the not-pending check, or the request lock | G4a-90, 91, 95 |
 | Count one request table only, or ignore a lift | G4a-92 |
+| Name a role in a route or a use case instead of asking `access-policy.ts` | G4a-97 |
 
 ### 9.7 Coverage
 
@@ -1394,13 +1396,13 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | Audit and events of every command; isolation of lists | 62, 63; 65, 70 |
 | Masking; contexts; triggers; functions | 64; 66; 67, 68; 69 |
 | D-39 at closing; D-36 re-entry | 85, 86; 87 |
-| D-43; D-44; D-45; D-41 | 93–95; 89–91; 88, 96; 92 |
+| D-43; D-44; D-45; D-41 | 93–95, 97; 89–91; 88, 96; 92 |
 
 ### 9.8 Rows by part
 
 | Part | Rows | Grow later |
 |---|---|---|
-| 4a.1 | 01–27, 62, 64, 65, 67, 69, 71, 88–92 | 01–06 (equipment tables), 11, 12, 27, 65, 69, 92 |
+| 4a.1 | 01–27, 62, 64, 65, 67, 69, 71, 88–92, 97 | 01–06 (equipment tables), 11, 12, 27, 65, 69, 92, 97 |
 | 4a.2 | 28–41, 61, 63, 66, 68, 72, 79–83, 85, 86, 93–95 | 37, 79, 83 |
 | 4a.3 | 42–50, 84, 87, 96 | — |
 | 4a.4 | 51–60, 70 | — |
@@ -1528,7 +1530,7 @@ The platform needs no new feature.
 
 The factory `createReviewCentreModule({ usageCatalogue })` still switches the requirement off for a test, as it does in Phase 4.
 
-**Merge order:** P1 → M1a, M1b → T0b → M1c → G1 → M2a, M2b → T0a → M2c → G2 → T0 → M3 → G3 → M4 → G4 → phase gate and reviews. A gate job may be written while the next module job runs. Nothing is pushed or merged without the PM.
+**Merge order:** P1 → M1a, M1b → T0b → M1c → G1 → M2a, M2b → (the Phase 4 amendment job is merged) → T0a → M2c → G2 → T0 → M3 → G3 → M4 → G4 → phase gate and reviews. A gate job may be written while the next module job runs. Nothing is pushed or merged without the PM.
 
 ### 11.4 The correction movement: Phase 5 part 5.4
 
