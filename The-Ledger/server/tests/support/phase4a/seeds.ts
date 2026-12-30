@@ -186,7 +186,7 @@ export async function seedAsset(h: Harness, s: { companyId: string; ceo: { userI
   const by = s.ceo.userId;
   await committed(h, async (c) => {
     await insert(c, 'inventory.assets', {
-      company_id, asset_id: assetId, name: more.name ?? 'Seeded asset', asset_type: more.type ?? 'vacuum', location_id: more.locationId ?? null,
+      company_id, asset_id: assetId, name: more.name ?? 'Seeded asset', asset_type: more.type ?? 'security_equipment', location_id: more.locationId ?? null,
       created_by: by, ...(more.createdAt ? { created_at: more.createdAt } : {}),
     });
     await insert(c, 'inventory.asset_rates', { company_id, rate_id: rateId, asset_id: assetId, cost_model: 'per_hour', cost_rate: more.rate ?? '4.50', currency: 'GBP', set_by: by });

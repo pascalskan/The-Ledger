@@ -88,7 +88,7 @@ export async function kitIdsOf(h: Harness, s: Scene): Promise<KitIds> {
   const requestId = randomUUID();
   await h.ownerQuery(
     `INSERT INTO inventory.asset_requests (company_id, request_id, kind, new_asset_id, name, asset_type, cost_model, cost_rate, currency, requested_by)
-     VALUES ($1, $2, 'new_asset', $3, 'Seeded asked', 'vacuum', 'per_hour', 1, 'GBP', $4)`,
+     VALUES ($1, $2, 'new_asset', $3, 'Seeded asked', 'security_equipment', 'per_hour', 1, 'GBP', $4)`,
     [s.companyId, requestId, randomUUID(), s.pm1.userId],
   );
   return {

@@ -173,7 +173,7 @@ export const apost = (g: Gate, token: string, path: string, body?: unknown) => k
 export const apatch = (g: Gate, token: string, path: string, body?: unknown) => kit(g, 'patch', path, token, body);
 
 export const assetBody = (more: Body = {}): Body => ({
-  assetId: randomUUID(), name: 'Gate vacuum', type: 'vacuum', costModel: 'per_hour', costRate: '4.50', ...more,
+  assetId: randomUUID(), name: 'Gate vacuum', type: 'security_equipment', costModel: 'per_hour', costRate: '4.50', ...more,
 });
 export async function makeAsset(g: Gate, token: string, more: Body = {}): Promise<string> {
   const body = assetBody(more);
@@ -202,7 +202,7 @@ export async function readAsset(g: Gate, token: string, assetId: string): Promis
 }
 
 export const newAssetAsk = (more: Body = {}): Body => ({
-  requestId: randomUUID(), kind: 'new_asset', name: 'Asked vacuum', type: 'vacuum', costModel: 'per_hour', costRate: '5.00', ...more,
+  requestId: randomUUID(), kind: 'new_asset', name: 'Asked vacuum', type: 'security_equipment', costModel: 'per_hour', costRate: '5.00', ...more,
 });
 export const rateAsk = (assetId: string, againstRateId: string, more: Body = {}): Body => ({
   requestId: randomUUID(), kind: 'rate', assetId, costModel: 'per_hour', costRate: '9.00', againstRateId, ...more,
