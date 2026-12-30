@@ -112,7 +112,7 @@ describe('G4-05, 61, 70 the final lists', () => {
         createIdentityModule({ requireArchivedWork: providesArchivedWork(operational), provideCeoReentry: requiresCeoReentry(operational) }),
         tenantModule,
         operational,
-        createReviewCentreModule({ usageCatalogue: noCatalogue }),
+        createReviewCentreModule({ usageCatalogue: noCatalogue, requireApprovalEffects: false }),
       ],
       emailTransport: recordingEmail().transport,
       passwordEngine: passwordEngine(),

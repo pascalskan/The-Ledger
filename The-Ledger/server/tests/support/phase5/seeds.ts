@@ -87,6 +87,8 @@ export async function pendingExpense(c: Tx, e: ExpenseSpec): Promise<string> {
 }
 
 export interface ReportSpec {
+  /** The submission's id, where an event already names it (11.2). */
+  readonly id?: string;
   readonly workOf?: string;
   readonly rejectedRef?: string;
   /** Sent by someone else than the shift's worker (a re-entry). */
@@ -95,7 +97,7 @@ export interface ReportSpec {
   readonly equipment?: ReadonlyArray<{ assetId: string; minutes: number }>;
 }
 export async function pendingReport(c: Tx, shift: SeededShift, r: ReportSpec = {}): Promise<string> {
-  const id = randomUUID();
+  const id = r.id ?? randomUUID();
   const company_id = shift.companyId;
   await insertRow(c, 'submissions', {
     company_id, submission_id: id, submission_type: 'report', job_id: shift.jobId, submitter_id: r.submitterId ?? shift.workerId,
