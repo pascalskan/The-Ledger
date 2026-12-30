@@ -196,16 +196,17 @@ describe('G4-137 entering and approving are one', () => {
   it('G4-137: with no provider a CEO\'s own is 503 and nothing is stored, at a limit too; a PM\'s is taken and waits', async () => {
     const { s, t, c2 } = await company();
     await bulkIssues(h, s, { jobId: s.j1, by: c2.userId, n: 80 });
+    const first = direct(s.j1);
     await unmoved(h, bare, s.companyId, async () => {
-      refusal(await addDirect(bare, t.c, direct(s.j1)), 'APPROVAL_UNAVAILABLE');
+      refusal(await addDirect(bare, t.c, first), 'APPROVAL_UNAVAILABLE');
       refusal(await addDirect(bare, t.c2, direct(s.j1)), 'APPROVAL_UNAVAILABLE', 'at a limit');
     });
     const id = await sentDirect(bare, t.p1, s.j1);
     expect((await headerRow(h, id)).status).toBe('pending_review');
     // The twin: with a provider the same CEO at the limit is told of the limit, and another CEO's is approved.
     refusal(await addDirect(app, t.c2, direct(s.j1)), 'SUBMISSION_LIMIT_REACHED');
-    const own = await sentDirect(app, t.c, s.j1);
-    expect((await headerRow(h, own)).status).toBe('approved');
+    // The id refused for want of a provider was not used up.
+    expect(sent(await addDirect(app, t.c, first)).status).toBe('approved');
   });
 
   it.each([

@@ -70,14 +70,23 @@ describe('G4-145 D-43, one place', () => {
   });
 
   it('G4-145: the lines that declare the route name no role', () => {
-    const declarations: ts.Node[] = [];
-    for (const tree of sources(join(MODULE, 'api')).map(parse)) {
+    const declarations: ts.CallExpression[] = [];
+    const trees = sources(join(MODULE, 'api')).map(parse);
+    for (const tree of trees) {
       walk(tree, (n) => {
         if (ts.isCallExpression(n) && n.arguments.some((a) => ts.isStringLiteralLike(a) && a.text === '/direct-costs')) declarations.push(n);
       });
     }
     expect(declarations.length, 'no declaration of /direct-costs found').toBeGreaterThan(0);
     expect(declarations.flatMap(named)).toEqual([]);
+    // `router.ts` builds these three from role lists of its own: passing one is naming a list of roles by another name.
+    const older = declarations.flatMap((call) =>
+      call.arguments.filter((a) => ts.isIdentifier(a) && ['managers', 'anyone', 'ceoOnly'].includes(a.text)).map((a) => a.getText()));
+    expect(older).toEqual([]);
+    expect(
+      trees.some((t) => t.statements.some((s) => ts.isImportDeclaration(s) && (s.moduleSpecifier as ts.StringLiteral).text.includes('access-policy'))),
+      'no router asks access-policy',
+    ).toBe(true);
   });
 
   it('G4-145: the migrations of 3.11c add no line that names a role', () => {
