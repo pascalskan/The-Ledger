@@ -40,9 +40,9 @@ const caller: ModuleRegistration = {
 beforeAll(async () => {
   h = await createHarness();
   await h.fixtures();
-  g = await reviewGate(h, { extraModules: [createInventoryModule(), caller], requireArchivedEquipment: true });
+  g = await reviewGate(h, { extraModules: [createInventoryModule(), caller], requireArchivedEquipment: true, requireUnfinishedAssets: true });
   // Every module's subscribers, Inventory's among them, so that one of its own could act on an event.
-  const modules = await reviewModules({ extraModules: [createInventoryModule()], requireArchivedEquipment: true });
+  const modules = await reviewModules({ extraModules: [createInventoryModule()], requireArchivedEquipment: true, requireUnfinishedAssets: true });
   worker = await h.createTestWorker({ modules: modules(g.clock.now), emailTransport: g.email.transport });
 });
 afterAll(async () => {
@@ -259,9 +259,5 @@ describe('G4a-86 a cancelled job asks for nothing back', () => {
       expect(sent(await aget(g, s.c1, '/attention/job-over'), 200).map((a: any) => a.assetId)).toEqual([asset]);
     });
   });
-  it.todo('G4a-86: the `review_centre.unfinishedAssets` port, called as a PM, a worker and a system context, for B’s job and an unknown one (part M2c)');
-});
-
-describe('closing a job with equipment on it', () => {
-  it.todo('G4a-85: a job with equipment on it is closed only with every item named; both assignments stay open and `job_over`; start-up requires the port (part M2c, F4a-7)');
+  // The port's half of G4a-86, and G4a-85, are in g4a-85-closing.test.ts.
 });
