@@ -1,11 +1,9 @@
 import { InvalidValueError } from "./errors";
 import { negate } from "./decimal";
+import { ASKED_MAX } from "./limit";
 
 // Approved usage as Financial Normalization tells it (§4.7): what an event says, what was applied, and
 // when the two are the same. An event carries no cost.
-
-/** At most this many of each kind are asked about at once (§5.5). */
-export const ASKED_MAX = 200;
 
 export interface Mutation {
   readonly mutationId: string;
@@ -52,7 +50,7 @@ export const isSameEquipmentRecord = (applied: EquipmentRecord, sent: EquipmentR
 
 export function requireFew(asked: readonly unknown[]): void {
   if (asked.length > ASKED_MAX) {
-    throw new InvalidValueError("ids", "out_of_range", "Ask about at most 200 records at once.");
+    throw new InvalidValueError("ids", "out_of_range", `Ask about at most ${ASKED_MAX} records at once.`);
   }
 }
 

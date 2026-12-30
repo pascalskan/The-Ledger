@@ -23,6 +23,7 @@ import { AppError } from "../../../platform";
 import { createIdentityModule } from "../../identity";
 import { operationalModule } from "../../operational";
 import { tenantModule } from "../../tenant";
+import { seedCatalogued } from "../catalogue-fixture.test";
 import { createReviewCentreModule, type UsageCatalogue } from "../index";
 
 // Intake (UC4-03 to 05), the limits, the sender's own lists and their files (UC4-14, 15, Q4-07),
@@ -34,6 +35,7 @@ const catalogue: UsageCatalogue = {
   resolveAssets: async () => [],
   describeUsage: async () => ({ stock: [], assets: [] }),
   suggestStockLocations: async () => [],
+  judgeNamedLocations: async () => null,
 };
 
 let pools: TestPools;
@@ -164,6 +166,7 @@ async function world() {
     await user(companyId, "worker"),
     await user(companyId, "worker"),
   ];
+  await seedCatalogued(pools.owner, companyId, ceo.userId, { stock: [CABLE] });
   const [clientId, siteId] = [randomUUID(), randomUUID()];
   await ok(ceo, "/clients", { clientId, name: "Acme" });
   await ok(ceo, "/sites", {
