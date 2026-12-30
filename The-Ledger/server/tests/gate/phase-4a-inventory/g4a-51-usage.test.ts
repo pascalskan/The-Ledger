@@ -272,14 +272,15 @@ describe('G4a-58 usage never applied (F4a-5)', () => {
     const lostHours = equipmentUsed(a.s, a.asset);
     const altered = { ...applied, quantity: '2' };
     const alteredHours = { ...hours, durationMinutes: 1 };
-    expect(await asked(a.s, { mutations: [applied], equipmentRecords: [hours] })).toEqual({ mutationIds: [], equipmentRecordIds: [] });
+    // At least: Phase 5 part 5.4 adds the corrections' answer beside these.
+    expect(await asked(a.s, { mutations: [applied], equipmentRecords: [hours] })).toMatchObject({ mutationIds: [], equipmentRecordIds: [] });
     for (const one of [lost, altered, theirs]) {
       expect((await asked(a.s, { mutations: [one], equipmentRecords: [] })).mutationIds).toEqual([one.mutationId]);
     }
     for (const one of [lostHours, alteredHours, theirHours]) {
       expect((await asked(a.s, { mutations: [], equipmentRecords: [one] })).equipmentRecordIds).toEqual([one.equipmentRecordId]);
     }
-    expect((await asked(a.s, { mutations: [applied, lost, theirs], equipmentRecords: [hours, lostHours] }))).toEqual({
+    expect((await asked(a.s, { mutations: [applied, lost, theirs], equipmentRecords: [hours, lostHours] }))).toMatchObject({
       mutationIds: [lost.mutationId, theirs.mutationId], equipmentRecordIds: [lostHours.equipmentRecordId],
     });
   });
