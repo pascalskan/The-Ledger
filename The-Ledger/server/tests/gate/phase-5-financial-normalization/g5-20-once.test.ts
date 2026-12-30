@@ -151,7 +151,7 @@ describe('G5-23 the count moves once', () => {
   it('G5-23: the real registry’s worker takes the two usage events into Inventory', async () => {
     const worker = await h.createTestWorker({ modules: registered });
     try {
-      expect(['InventoryMutationCreated', 'EquipmentUsageRecorded'].map((type) => worker.registries.subscribers.subscribersFor(type).map((one) => one.name)))
+      expect(['InventoryMutationCreated', 'EquipmentUsageRecorded'].map((type) => worker.registries.subscribers.subscribersFor(type).map((one) => one.subscriber.name)))
         .toEqual([['inventory.applyStockUsage'], ['inventory.applyAssetUsage']]);
     } finally {
       await worker.stop();
