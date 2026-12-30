@@ -680,6 +680,11 @@ describe("approving a cost", () => {
       expect((await approve(w.pm, "expenses", id)).status).toBe(500);
       await untouched(id);
     }
+    // Without the Review Centre's own count of the records, the provider itself refuses.
+    const { id } = await expense(w);
+    await opened(w.ceo, "expenses", id);
+    const { run } = await inUnit(w, id);
+    await expect(run(decided(w, id), { billableToClient: false })).rejects.toThrow("of the client charge");
   });
 
   it("records the CEO's own direct cost above 25.00 with no receipt, under the reason given for it", async () => {
