@@ -4,7 +4,7 @@ import { canReenter, type ReentryFacts } from "./domain/re-entry";
 
 // `canReenter` (§4.16) with no store.
 
-const report = { submissionId: "a", type: "report", status: "rejected" } as const;
+const report = { submissionId: "a", type: "report", status: "rejected", isDirect: false } as const;
 const cost = { ...report, type: "expense" } as const;
 const facts: ReentryFacts = {
   mayEnter: true,

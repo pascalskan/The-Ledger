@@ -47,6 +47,8 @@ export const mySubmission = z.discriminatedUnion("type", [
     billableToClient: z.boolean(),
     sourceIssueId: maybe,
     receipt: fileRef.nullable(),
+    isDirect: z.boolean(),
+    directReason: maybe,
   }),
 ]);
 

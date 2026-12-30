@@ -61,10 +61,16 @@ export interface CorrectionFacts {
  * from its latest rejected submission, or its latest when none was rejected.
  */
 export function canCorrect(
-  row: { readonly submissionId: string; readonly type: SubmissionType; readonly status: SubmissionStatus },
+  row: {
+    readonly submissionId: string;
+    readonly type: SubmissionType;
+    readonly status: SubmissionStatus;
+    readonly isDirect: boolean;
+  },
   { ownWork, jobStatus, lineage, corrected }: CorrectionFacts,
 ): boolean {
-  if (!ownWork) return false;
+  // A direct cost is added again, never corrected (§4.5a).
+  if (!ownWork || row.isDirect) return false;
   if (row.type === "expense") return row.status === "rejected" && !corrected;
   if (!takesNew("report", jobStatus)) return false;
   if (lineage === null || lineage.live) return false;

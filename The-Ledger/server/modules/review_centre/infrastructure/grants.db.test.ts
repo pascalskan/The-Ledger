@@ -37,7 +37,7 @@ const TABLES = [
   {
     table: "submissions",
     insert: words(
-      "company_id submission_id submission_type job_id submitter_id shift_id requires_ceo rejected_submission_ref captured_at offline_queued device_id arrived_late work_of",
+      "company_id submission_id submission_type job_id submitter_id shift_id requires_ceo rejected_submission_ref captured_at offline_queued device_id arrived_late work_of is_direct",
     ),
     update: words("status opened_at opened_by decided_at decided_by withdrawn_at"),
   },
@@ -46,7 +46,7 @@ const TABLES = [
     insert: words(
       "company_id submission_id worked_seconds rate rate_currency rate_source rate_set_by billable_seconds gross_value",
     ),
-    update: words("billable_seconds gross_value billable_adjustment_reason"),
+    update: words("billable_seconds billable_adjustment_reason"),
   },
   {
     table: "timesheet_submissions",
@@ -78,7 +78,7 @@ const TABLES = [
   {
     table: "expense_submissions",
     insert: words(
-      "company_id submission_id amount currency category date_incurred description billable_to_client source_issue_id assignment_removed_at",
+      "company_id submission_id amount currency category date_incurred description billable_to_client source_issue_id assignment_removed_at direct_reason",
     ),
     update: words("receipt_override_reason"),
   },

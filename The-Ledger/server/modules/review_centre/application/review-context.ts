@@ -31,6 +31,7 @@ const toDecide = (
   openedAt: header.openedAt,
   submitterId: header.submitterId,
   workOf: header.workOf,
+  isDirect: header.isDirect,
   requiresCeo: header.requiresCeo,
   actorManagesJob: actor.userId === managerId,
   onlyCeoFacts,

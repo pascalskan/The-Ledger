@@ -116,7 +116,7 @@ describe('G4-61 what an approval writes', () => {
     expect(app.effects.of(id)).toHaveLength(1);
     const [used] = app.effects.of(id);
     expect(used!.input).toMatchObject({ submissionId: id, jobId: row.job_id, workerId: s.worker1.userId, approvedBy: by.userId });
-    expect(used!.read).toMatchObject({ workerId: s.worker1.userId, arrivedLate: false });
+    expect(used!.read).toMatchObject({ workerId: s.worker1.userId, arrivedLate: false, isDirect: false });
     return { res, input: used!.input, answer: answer(), entry: added.find((e) => e.entry_type.endsWith(`_approved`) && e.entry_type !== 'submission_approved' && e.entry_type !== 'expense_billable_approved')! };
   }
 
@@ -176,11 +176,11 @@ describe('G4-61 the whole input of the port', () => {
     sent(await approveFresh(app, t.p1, 'timesheets', sheet.id, { billableSeconds: 1800, billableAdjustmentReason: reason }), 200);
     expect(all(await given(sheet.id))).toEqual(all([
       sheet.id, s.j1, s.worker1.userId, s.pm1.userId, sheet.shift.shiftId, new Date(sheet.shift.startedAt).toISOString(),
-      new Date(sheet.shift.endedAt).toISOString(), 0, 3600, 1800, '18.00', 'GBP', 'worker_profile', '9.00', reason, false,
+      new Date(sheet.shift.endedAt).toISOString(), 0, 3600, 1800, '18.00', 'GBP', 'worker_profile', '18.00', reason, false,
     ]));
   });
 
-  it('G4-61: an expense: ids, amount, currency, category, date, description, billable, source issue, override reason and `arrivedLate`', async () => {
+  it('G4-61: an expense: ids, amount, currency, category, date, description, billable, source issue, override reason, `arrivedLate`, `submittedBy` and `isDirect`', async () => {
     const raised = issue(s.j1);
     sent(await post(app.gate, t.w1, '/me/issues', raised));
     const day = ownDate();
@@ -188,7 +188,8 @@ describe('G4-61 the whole input of the port', () => {
     const reason = 'Gate receipt reason';
     sent(await approveFresh(app, t.c, 'expenses', id, { receiptOverrideReason: reason }), 200);
     expect(all(await given(id))).toEqual(all([
-      id, s.j1, s.worker1.userId, s.ceo.userId, '30.00', 'GBP', 'travel', day, 'Gate expense', true, raised.issueId, reason, false,
+      // `workerId` and `submittedBy` are both the sender; `arrivedLate` and `isDirect` are both false. A null `directReason` is left out.
+      id, s.j1, s.worker1.userId, s.ceo.userId, '30.00', 'GBP', 'travel', day, 'Gate expense', true, raised.issueId, reason, false, s.worker1.userId, false,
     ]));
   });
 
@@ -240,7 +241,7 @@ describe('G4-35 to 38 all or nothing, and only inside an approval', () => {
     await broken('intelligence.event_outbox', `${mine} OR event_type <> 'TimesheetApproved'`, fails);
     expect(await pricing(sheet.id)).toEqual({ billable: 3600, gross: '18.00' });
     sent(await approve(app, t.p1, 'timesheets', sheet.id, body), 200);
-    expect(await pricing(sheet.id)).toEqual({ billable: 1800, gross: '9.00' });
+    expect(await pricing(sheet.id)).toEqual({ billable: 1800, gross: '18.00' });
   });
 
   it('G4-37: `readApprovalForEffects` refuses a pending, a rejected and, in a later unit, an approved row, to the approver too', async () => {
@@ -365,7 +366,7 @@ describe('G4-44, 48, 49 the command', () => {
     expect(app.effects.calls.length).toBe(calls);
   });
 
-  it('G4-48: billable above worked, zero, lower without a reason and a reason when equal are refused; a lower value gives the new gross', async () => {
+  it('G4-48: billable above worked, zero, lower without a reason and a reason when equal are refused; a lower value changes the billable time alone, never the gross (D-47)', async () => {
     const sheet = await timesheet(h, s);
     const reviewToken = await reviewTokenOf(app, t.p1, 'timesheets', sheet.id);
     const reason = 'Gate adjustment reason';
@@ -377,11 +378,12 @@ describe('G4-44, 48, 49 the command', () => {
       refusal(await send({ billableSeconds: 3600, billableAdjustmentReason: reason }), 'VALIDATION_ERROR');
     });
     sent(await send({ billableSeconds: 1800, billableAdjustmentReason: reason }), 200);
-    expect(await pricing(sheet.id)).toEqual({ billable: 1800, gross: '9.00' });
-    expect(app.effects.of(sheet.id)[0]!.input).toMatchObject({ workedSeconds: 3600, billableSeconds: 1800, grossValue: '9.00', billableAdjustmentReason: reason });
+    expect(await pricing(sheet.id)).toEqual({ billable: 1800, gross: '18.00' });
+    expect(app.effects.of(sheet.id)[0]!.input).toMatchObject({ workedSeconds: 3600, billableSeconds: 1800, grossValue: '18.00', billableAdjustmentReason: reason });
     const entry = (await audit(sheet.id)).find((e) => e.entry_type === 'timesheet_billable_hours_adjusted')!;
     const said = JSON.stringify([entry.previous_value, entry.new_value]);
-    for (const value of ['3600', '1800', '18.00', '9.00', reason]) expect(said).toContain(value);
+    for (const value of ['3600', '1800', reason]) expect(said).toContain(value);
+    for (const value of ['gross', '18.00', '9.00']) expect(said.toLowerCase()).not.toContain(value);
   });
 
   it('G4-49: 25.00 needs no receipt; 25.01 needs a reason, which is audited; a reason where none is needed is 400', async () => {
@@ -538,7 +540,7 @@ describe('G4-81 a timesheet\'s detail and the shift\'s first hours', () => {
   /** Section 7: `Summary`, the common detail and the timesheet's own. `corrections` and `correctionCount` are M3e's. */
   const FIELDS = [
     'submissionId', 'type', 'job', 'submitter', 'enteredFor', 'submittedAt', 'status', 'requiresCeo', 'arrivedLate', 'opened', 'isCorrection',
-    'decidedAt', 'decidedBy', 'openRequired', 'canDecide', 'canApprove', 'canReenter', 'reviewToken', 'openedBy', 'capturedAt', 'offlineQueued',
+    'isDirect', 'decidedAt', 'decidedBy', 'openRequired', 'canDecide', 'canApprove', 'canReenter', 'reviewToken', 'openedBy', 'capturedAt', 'offlineQueued',
     'flags', 'rejectionReason', 'chain', 'chainHasHidden', 'shiftId', 'startedAt', 'endedAt', 'breakMinutes', 'workedSeconds', 'notes',
     'pmClosed', 'pmClosedBy', 'pmCloseReason', 'recordedBy', 'startReceivedAt', 'endReceivedAt', 'pricing', 'heldShiftId', 'firstHours',
   ].sort();

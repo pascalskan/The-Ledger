@@ -118,6 +118,7 @@ describe("a shift end", () => {
       { type: "report_pending_review", jobRequired: true },
       { type: "expense_submitted", jobRequired: true },
       { type: "expense_pending_review", jobRequired: true },
+      { type: "expense_direct_cost_added", jobRequired: true },
       { type: "issue_expense_linked", jobRequired: true },
       { type: "issue_submitted", jobRequired: true },
       ...["issue_acknowledged", "issue_in_progress", "issue_resolved", "issue_closed", "issue_ceo_closed"].map(

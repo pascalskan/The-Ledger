@@ -1,6 +1,6 @@
 {
-  "id": "b7141c1f-893e-4270-aa8f-ea2efa89e33a",
-  "prevId": "c6f6e1f5-56a0-49b1-8269-b9b32945bc7d",
+  "id": "b147e472-43d7-43dc-a7e7-c7ae708622b4",
+  "prevId": "25241956-02ed-4f8d-aff2-2c362a7b5944",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -9062,6 +9062,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "direct_reason": {
+          "name": "direct_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -9154,6 +9160,10 @@
         "expense_submissions_description_check": {
           "name": "expense_submissions_description_check",
           "value": "length(description) BETWEEN 1 AND 500 AND description = btrim(description) AND description !~ '[\\u0001-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029]'"
+        },
+        "expense_submissions_direct_reason_check": {
+          "name": "expense_submissions_direct_reason_check",
+          "value": "length(direct_reason) BETWEEN 1 AND 1000 AND direct_reason = btrim(direct_reason) AND direct_reason !~ '[\\u0001-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029]'"
         },
         "expense_submissions_reason_check": {
           "name": "expense_submissions_reason_check",
@@ -10537,6 +10547,13 @@
             "type": "stored",
             "as": "coalesce(work_of, submitter_id)"
           }
+        },
+        "is_direct": {
+          "name": "is_direct",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {
@@ -10960,7 +10977,7 @@
         },
         "submissions_self_open_check": {
           "name": "submissions_self_open_check",
-          "value": "opened_by IS NULL OR (opened_by IS DISTINCT FROM work_of AND (work_of IS NOT NULL OR opened_by <> submitter_id))"
+          "value": "opened_by IS NULL OR (opened_by IS DISTINCT FROM work_of AND (work_of IS NOT NULL OR is_direct OR opened_by <> submitter_id))"
         },
         "submissions_decided_check": {
           "name": "submissions_decided_check",
@@ -10968,7 +10985,11 @@
         },
         "submissions_self_decision_check": {
           "name": "submissions_self_decision_check",
-          "value": "decided_by IS NULL OR (decided_by IS DISTINCT FROM work_of AND (work_of IS NOT NULL OR decided_by <> submitter_id))"
+          "value": "decided_by IS NULL OR (decided_by IS DISTINCT FROM work_of AND (work_of IS NOT NULL OR (is_direct AND status = 'approved') OR decided_by <> submitter_id))"
+        },
+        "submissions_direct_check": {
+          "name": "submissions_direct_check",
+          "value": "NOT is_direct OR (submission_type = 'expense' AND work_of IS NULL AND rejected_submission_ref IS NULL AND NOT offline_queued AND device_id IS NULL)"
         },
         "submissions_withdrawn_check": {
           "name": "submissions_withdrawn_check",
@@ -11109,7 +11130,7 @@
         },
         "timesheet_pricing_gross_check": {
           "name": "timesheet_pricing_gross_check",
-          "value": "gross_value = round(rate * billable_seconds / 3600, 2)"
+          "value": "gross_value = round(rate * worked_seconds / 3600, 2)"
         },
         "timesheet_pricing_reason_check": {
           "name": "timesheet_pricing_reason_check",

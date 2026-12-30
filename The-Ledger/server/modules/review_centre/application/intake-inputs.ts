@@ -212,6 +212,37 @@ export function parseExpense(raw: unknown) {
   };
 }
 
+// A direct cost (§4.5a): no reference, no issue, no queue, and a new receipt only.
+const directCostBody = z.strictObject({
+  submissionId: uuid,
+  jobId: uuid,
+  amount: z.unknown(),
+  currency: z.unknown().optional(),
+  category: z.unknown(),
+  dateIncurred: calendarDate,
+  description: z.unknown(),
+  billableToClient: z.boolean(),
+  reason: z.unknown(),
+  receipt: z.strictObject({ fileId: uuid, contentType: z.string(), byteSize: z.number().int() }).nullish(),
+  capturedAt: sentFrom.capturedAt,
+});
+
+export function parseDirectCost(raw: unknown) {
+  const body = fieldsOf(directCostBody, raw);
+  return {
+    submissionId: body.submissionId,
+    jobId: body.jobId,
+    amount: expenseAmount(body.amount, body.currency ?? "GBP"),
+    category: parseExpenseCategory(body.category),
+    dateIncurred: body.dateIncurred,
+    description: cleanLines("description", body.description, 1, 500),
+    billableToClient: body.billableToClient,
+    reason: cleanLines("reason", body.reason, 1, 1000),
+    files: declaredFiles([{ purpose: "receipt", observationNo: null, files: body.receipt ? [body.receipt] : [] }]),
+    capturedAt: body.capturedAt ? new Date(body.capturedAt) : null,
+  };
+}
+
 const issueBody = z.strictObject({
   issueId: uuid,
   jobId: uuid,

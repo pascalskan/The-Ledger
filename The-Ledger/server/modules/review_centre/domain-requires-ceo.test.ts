@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 import { Money } from "./domain/money";
 import { requiresCeo } from "./domain/requires-ceo";
 
-const expense = (amount: string, over: { billable?: boolean; predecessorRequiredCeo?: boolean; currency?: string } = {}) =>
+const expense = (amount: string, over: { billable?: boolean; isDirect?: boolean; predecessorRequiredCeo?: boolean; currency?: string } = {}) =>
   requiresCeo({
     type: "expense",
     amount: new Money(amount, over.currency ?? "GBP"),
     billable: over.billable ?? false,
+    isDirect: over.isDirect ?? false,
     predecessorRequiredCeo: over.predecessorRequiredCeo ?? false,
   });
 
@@ -20,6 +21,10 @@ describe("requires_ceo", () => {
 
   it("takes a billable expense of any size", () => {
     expect(expense("0.01", { billable: true })).toBe(true);
+  });
+
+  it("takes a direct cost of any size", () => {
+    expect(expense("0.01", { isDirect: true })).toBe(true);
   });
 
   it("keeps the correction or re-entry of a CEO-only expense, however small", () => {

@@ -15,7 +15,7 @@ function answered() {
 
 const person = { userId: "u", displayName: "Ada", archived: false };
 const entry = {
-  submissionId: "s", type: "expense", job: { jobId: "j", title: "Clean" }, submitter: person, enteredFor: null,
+  submissionId: "s", type: "expense", job: { jobId: "j", title: "Clean" }, submitter: person, enteredFor: null, isDirect: false,
   submittedAt: new Date("2026-03-02T08:00:00Z"), status: "pending_review", requiresCeo: false, arrivedLate: false,
   opened: false, isCorrection: false, decidedAt: null, decidedBy: null,
 };

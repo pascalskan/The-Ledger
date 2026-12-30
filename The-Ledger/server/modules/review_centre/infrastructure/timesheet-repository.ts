@@ -7,8 +7,8 @@ import { timesheetPricing, timesheetSubmissions } from "./schema";
 // T4-1 to T4-3, at shift end and at a correction. Inserts are SQL templates because the grants are column by column.
 
 /** The value of a price, computed where the database's check computes it; never in JavaScript. */
-const grossValueOf = (rate: string, billableSeconds: number): SQL =>
-  sql`round(${rate}::numeric(10,2) * ${billableSeconds}::bigint / 3600, 2)`;
+const grossValueOf = (rate: string, workedSeconds: number): SQL =>
+  sql`round(${rate}::numeric(10,2) * ${workedSeconds}::bigint / 3600, 2)`;
 
 export const timesheetRepository: TimesheetRepository<UnitOfWork> = {
   async insertTimesheet(uow, t) {
@@ -23,6 +23,7 @@ export const timesheetRepository: TimesheetRepository<UnitOfWork> = {
       deviceId: t.deviceId,
       arrivedLate: false,
       workOf: null,
+      isDirect: false,
     });
     if (!stored) return false;
     const { companyId } = uow.context;

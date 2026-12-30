@@ -51,7 +51,7 @@ async function decide(
   deps: Pick<ReviewDependencies, "reviews">,
   uow: UnitOfWork,
   { header, approvedBy, at }: Approval,
-  make: (base: ApprovedSubmission) => Promise<Records>,
+  make: (base: Omit<ApprovedSubmission, "workerId">) => Promise<Records>,
   values: Readonly<Record<string, JsonValue>>,
   further: readonly Entry[],
 ): Promise<void> {
@@ -60,7 +60,6 @@ async function decide(
   const { records, destination } = await make({
     submissionId,
     jobId,
-    workerId: authorOf(header),
     approvedBy,
     approvedAt,
   });
@@ -94,6 +93,7 @@ async function decide(
       submitterId: header.submitterId,
       requiresCeo: header.requiresCeo,
       approvedBy,
+      ...(header.isDirect ? { isDirect: true } : {}),
     },
   });
 }
@@ -104,6 +104,7 @@ function common(header: SubmissionHeader, flags: readonly Flag[], files: readonl
     flags: flags.map((flag) => flag.code),
     arrivedFileIds: [...files],
     ...(header.workOf === null ? {} : { workOf: header.workOf }),
+    ...(header.isDirect ? { isDirect: true } : {}),
     ...(onlyCeo ? { onlyCeo: true } : {}),
   };
 }
@@ -162,7 +163,6 @@ export function createTimesheetApproval(deps: TimesheetApprovalDependencies) {
       });
     }
     if (lower) await deps.pricing.adjustBillable(uow, submissionId, billable, reason!);
-    // Read back: the gross value is the database's.
     const price = lower ? (await deps.pricing.findPrice(uow, submissionId))! : before;
 
     const entered = async (ids: readonly string[]) =>
@@ -171,12 +171,8 @@ export function createTimesheetApproval(deps: TimesheetApprovalDependencies) {
     if (lower) {
       further.push({
         type: AUDIT_CATALOGUE.timesheetBillableHoursAdjusted.type,
-        previousValue: { billableSeconds: before.billableSeconds, grossValue: before.grossValue },
-        newValue: {
-          billableSeconds: price.billableSeconds,
-          grossValue: price.grossValue,
-          reason: reason!,
-        },
+        previousValue: { billableSeconds: before.billableSeconds },
+        newValue: { billableSeconds: price.billableSeconds, reason: reason! },
       });
     }
     if (named.size > 0) {
@@ -198,6 +194,7 @@ export function createTimesheetApproval(deps: TimesheetApprovalDependencies) {
         const answer = await fromPort(() =>
           deps.effects.timesheetApproved(uow, {
             ...base,
+            workerId: authorOf(header),
             shiftId: header.shiftId!,
             startedAt: facts.startedAt,
             endedAt: facts.endedAt,
@@ -225,6 +222,79 @@ export function createTimesheetApproval(deps: TimesheetApprovalDependencies) {
         approverEnteredHours,
         // Who accepts late hours is who approves them: one answer serves both marks.
         ...(late === undefined ? {} : { ...late.entry, acceptedOwnEntry: approverEnteredHours }),
+      },
+      further,
+    );
+  };
+}
+
+export interface ExpenseApprovalDependencies extends Pick<ReviewDependencies, "reviews" | "expenses"> {
+  readonly effects: ApprovalEffects;
+}
+
+/**
+ * The approval of a cost, from the receipt rule on. The caller holds the job and the header, has
+ * checked who may decide and read what the flags are made of. A CEO's own direct cost comes through
+ * here too, in the unit that adds it (§4.5a).
+ */
+export function createExpenseApproval(deps: ExpenseApprovalDependencies) {
+  return async function approveExpense(
+    uow: UnitOfWork,
+    approval: Approval,
+    checked: { readonly flags: readonly Flag[]; readonly onlyCeo: boolean },
+    { expense, receipt, files }: Awaited<ReturnType<typeof gatherExpense>>,
+    overrideReason: string | null | undefined,
+  ): Promise<void> {
+    const { header } = approval;
+    const reason = reasonOf("receiptOverrideReason", overrideReason);
+    const arrived = receipt !== null && receipt.uploadedAt !== null;
+    const missing = needsReceipt(expense.amount) && !arrived;
+    if (missing && reason === null) throw new RefusedError("RECEIPT_REASON_REQUIRED");
+    if (!missing && reason !== null) {
+      throw new ValidationError(undefined, { receiptOverrideReason: ["No reason is needed for this."] });
+    }
+    const further: Entry[] = [];
+    if (reason !== null) {
+      await deps.expenses.setReceiptOverride(uow, header.submissionId, reason);
+      further.push({ type: AUDIT_CATALOGUE.expenseReceiptOverride.type, newValue: { reason } });
+    }
+    const amounts = { amount: expense.amount, currency: expense.currency };
+    if (expense.billableToClient) {
+      further.push({ type: AUDIT_CATALOGUE.expenseBillableApproved.type, newValue: amounts });
+    }
+    await decide(
+      deps,
+      uow,
+      approval,
+      async (base) => {
+        const made = await fromPort(() =>
+          deps.effects.expenseApproved(uow, {
+            ...base,
+            workerId: header.isDirect ? null : authorOf(header),
+            submittedBy: header.submitterId,
+            isDirect: header.isDirect,
+            directReason: expense.directReason,
+            ...amounts,
+            category: expense.category,
+            dateIncurred: expense.dateIncurred,
+            description: expense.description,
+            billableToClient: expense.billableToClient,
+            sourceIssueId: expense.sourceIssueId,
+            receiptFileId: arrived ? receipt.fileId : null,
+            receiptOverrideReason: reason,
+            arrivedLate: header.arrivedLate,
+          }),
+        );
+        const records = checkedRecords(made, {
+          expense_entry: 1,
+          ...(expense.billableToClient ? { invoice_line_item: 1 } : {}),
+        });
+        return { records, destination: records.find((record) => record.recordType === "expense_entry")! };
+      },
+      {
+        ...common(header, checked.flags, arrivedFileIds(files), checked.onlyCeo),
+        ...amounts,
+        billableToClient: expense.billableToClient,
       },
       further,
     );
@@ -340,6 +410,7 @@ export function createApproval(deps: ApprovalDependencies) {
             const made = await fromPort(() =>
               effects.reportApproved(uow, {
                 ...base,
+                workerId: authorOf(header),
                 shiftId: header.shiftId!,
                 stockLines: report.stockLines.map((line, i) => ({
                   lineNo: i + 1,
@@ -372,57 +443,14 @@ export function createApproval(deps: ApprovalDependencies) {
 
     const sent = parsedBody("expense", body);
     const run: Run = async (uow, approval, { viewerId, onlyCeo, effects }) => {
-      const { header } = approval;
-      const gathered = await gatherExpense(deps, uow, header);
-      const flags = shownFlags(header, viewerId, gathered, sent.reviewToken);
-      const { expense, receipt, files } = gathered;
-      const reason = reasonOf("receiptOverrideReason", sent.receiptOverrideReason);
-      const arrived = receipt !== null && receipt.uploadedAt !== null;
-      const missing = needsReceipt(expense.amount) && !arrived;
-      if (missing && reason === null) throw new RefusedError("RECEIPT_REASON_REQUIRED");
-      if (!missing && reason !== null) {
-        throw new ValidationError(undefined, { receiptOverrideReason: ["No reason is needed for this."] });
-      }
-      const further: Entry[] = [];
-      if (reason !== null) {
-        await deps.expenses.setReceiptOverride(uow, header.submissionId, reason);
-        further.push({ type: AUDIT_CATALOGUE.expenseReceiptOverride.type, newValue: { reason } });
-      }
-      const amounts = { amount: expense.amount, currency: expense.currency };
-      if (expense.billableToClient) {
-        further.push({ type: AUDIT_CATALOGUE.expenseBillableApproved.type, newValue: amounts });
-      }
-      await decide(
-        deps,
+      const gathered = await gatherExpense(deps, uow, approval.header);
+      const flags = shownFlags(approval.header, viewerId, gathered, sent.reviewToken);
+      await createExpenseApproval({ ...deps, effects })(
         uow,
         approval,
-        async (base) => {
-          const made = await fromPort(() =>
-            effects.expenseApproved(uow, {
-              ...base,
-              ...amounts,
-              category: expense.category,
-              dateIncurred: expense.dateIncurred,
-              description: expense.description,
-              billableToClient: expense.billableToClient,
-              sourceIssueId: expense.sourceIssueId,
-              receiptFileId: arrived ? receipt.fileId : null,
-              receiptOverrideReason: reason,
-              arrivedLate: header.arrivedLate,
-            }),
-          );
-          const records = checkedRecords(made, {
-            expense_entry: 1,
-            ...(expense.billableToClient ? { invoice_line_item: 1 } : {}),
-          });
-          return { records, destination: records.find((record) => record.recordType === "expense_entry")! };
-        },
-        {
-          ...common(header, flags, arrivedFileIds(files), onlyCeo),
-          ...amounts,
-          billableToClient: expense.billableToClient,
-        },
-        further,
+        { flags, onlyCeo },
+        gathered,
+        sent.receiptOverrideReason,
       );
       return null;
     };

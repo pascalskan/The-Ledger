@@ -159,7 +159,11 @@ const expense = z.strictObject({
   assignmentRemovedAt: time.nullable(),
   receipt: fileRef.nullable(),
   receiptOverrideReason: maybe,
+  directReason: maybe,
 });
+
+/** The answer of an added direct cost: a sender whose scope has left the job is given no token. */
+export const directCostDetail = expense.extend({ reviewToken: maybe });
 
 const OPENED = { timesheet, report, expense } as const;
 

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AppError } from "../../../platform/index";
@@ -314,6 +315,7 @@ describe("the catalogue of part 4.1", () => {
       "submissions.arrived_late boolean not null default false",
       "submissions.work_of uuid",
       "submissions.author_id uuid not null default COALESCE(work_of, submitter_id)",
+      "submissions.is_direct boolean not null default false",
       "timesheet_pricing.submission_id uuid not null",
       "timesheet_pricing.company_id uuid not null",
       "timesheet_pricing.worked_seconds bigint not null",
@@ -420,7 +422,7 @@ describe("the catalogue of part 4.1", () => {
       [
         "rejections_reason",
         ...[
-          "arrived_late", "decided", "device_id", "opened", "self_decision", "self_open", "self_ref", "shift", "status",
+          "arrived_late", "decided", "device_id", "direct", "opened", "self_decision", "self_open", "self_ref", "shift", "status",
           "type", "withdrawn", "work_of",
         ].map(
           (name) => `submissions_${name}`,
@@ -582,14 +584,15 @@ describe("the checks of a timesheet and its price", () => {
     ["a rate that is no number", { rate: "NaN", gross_value: "NaN" }, "rate"],
     ["another currency", { rate_currency: "EUR" }, "currency"],
     ["an unknown source", { rate_source: "manual" }, "source"],
-    ["no billable time", { billable_seconds: 0, gross_value: "0.00", billable_adjustment_reason: "Less" }, "billable"],
-    ["more billable than worked", { billable_seconds: 27001, gross_value: "93.75" }, "billable"],
+    ["no billable time", { billable_seconds: 0, billable_adjustment_reason: "Less" }, "billable"],
+    ["more billable than worked", { billable_seconds: 27001 }, "billable"],
     ["a value a penny out", { gross_value: "93.76" }, "gross"],
+    ["a value of the billable time, not of the hours worked", { billable_seconds: 3600, gross_value: "12.50", billable_adjustment_reason: "Less" }, "gross"],
     ["a reason with nothing lowered", { billable_adjustment_reason: "Less" }, "reason"],
-    ["lowered with no reason", { billable_seconds: 3600, gross_value: "12.50" }, "reason"],
-    ["lowered with an empty reason", { billable_seconds: 3600, gross_value: "12.50", billable_adjustment_reason: "" }, "reason"],
-    ["a reason of 1,001", { billable_seconds: 3600, gross_value: "12.50", billable_adjustment_reason: "r".repeat(1001) }, "reason"],
-    ["a tab in a reason", { billable_seconds: 3600, gross_value: "12.50", billable_adjustment_reason: "a\tb" }, "reason"],
+    ["lowered with no reason", { billable_seconds: 3600 }, "reason"],
+    ["lowered with an empty reason", { billable_seconds: 3600, billable_adjustment_reason: "" }, "reason"],
+    ["a reason of 1,001", { billable_seconds: 3600, billable_adjustment_reason: "r".repeat(1001) }, "reason"],
+    ["a tab in a reason", { billable_seconds: 3600, billable_adjustment_reason: "a\tb" }, "reason"],
   ])("refuses %s", async (_name, change, check) => {
     const w = await world();
     expect.soft((await submit(w, { price: change })).result).toBe(violates(`timesheet_pricing_${check}_check`));
@@ -598,7 +601,7 @@ describe("the checks of a timesheet and its price", () => {
   it("takes a lowered price with its reason, of 1,000 characters in lines", async () => {
     const w = await world();
     await submitted(w, {
-      price: { billable_seconds: 3600, gross_value: "12.50", billable_adjustment_reason: `a\n${"r".repeat(998)}` },
+      price: { billable_seconds: 3600, billable_adjustment_reason: `a\n${"r".repeat(998)}` },
     });
   });
 });
@@ -800,11 +803,7 @@ describe("the header's rules", () => {
 });
 
 describe("the price's one change", () => {
-  const lowered = (seconds: number, gross: string): Row => ({
-    billable_seconds: seconds,
-    gross_value: gross,
-    billable_adjustment_reason: "Left early",
-  });
+  const lowered = (seconds: number): Row => ({ billable_seconds: seconds, billable_adjustment_reason: "Left early" });
   const once = refused("billable time is only lowered, and once");
 
   it("lowers billable time once, while pending", async () => {
@@ -812,14 +811,14 @@ describe("the price's one change", () => {
     const { id } = await submitted(w);
     expect.soft(await update("timesheet_pricing", id, { billable_adjustment_reason: "x" })).toBe(once);
     expect.soft(await update("timesheet_pricing", id, { billable_seconds: 27000 })).toBe(once);
-    expect.soft(await update("timesheet_pricing", id, lowered(30000, "104.17"))).toBe(once);
+    expect.soft(await update("timesheet_pricing", id, lowered(30000))).toBe(once);
     expect.soft(await update("timesheet_pricing", id, { billable_seconds: null })).toBe(once);
     // Once, inside the approval; a second time in the same transaction is refused too.
     await update("submissions", id, opened(w));
-    for (const second of [lowered(1800, "6.25"), lowered(27000, "93.75")]) {
+    for (const second of [lowered(1800), lowered(27000)]) {
       expect.soft(
         await together(async (query) => {
-          await query(...set("review.timesheet_pricing", id, lowered(3600, "12.50")));
+          await query(...set("review.timesheet_pricing", id, lowered(3600)));
           await query(...set("review.timesheet_pricing", id, second));
         }),
       ).toBe(once);
@@ -829,9 +828,24 @@ describe("the price's one change", () => {
 
   const lowerAndApprove = (w: World, id: string) =>
     together(async (query) => {
-      await query(...set("review.timesheet_pricing", id, lowered(3600, "12.50")));
+      await query(...set("review.timesheet_pricing", id, lowered(3600)));
       await query(...set("review.submissions", id, approved(w)));
     });
+
+  it("never changes the gross value, which is of the hours worked (D-47)", async () => {
+    const w = await world();
+    const { id } = await submitted(w);
+    await update("submissions", id, opened(w));
+    expect.soft(
+      await together(async (query) => {
+        await query(...set("review.timesheet_pricing", id, { ...lowered(3600), gross_value: "12.50" }));
+        await query(...set("review.submissions", id, approved(w)));
+      }),
+    ).toBe(refused("the frozen price cannot change"));
+    expect(
+      await attempt(() => asApp(w, (uow) => appSet(uow, "timesheet_pricing", id, { gross_value: "93.75" }))),
+    ).toBe("42501 permission denied for table timesheet_pricing");
+  });
 
   const priceOf = async (id: string) =>
     (await rows<{ billable_seconds: string }>("SELECT billable_seconds FROM review.timesheet_pricing WHERE submission_id = $1", [id]))[0]!
@@ -840,13 +854,13 @@ describe("the price's one change", () => {
   it("is lowered only inside its approval", async () => {
     const w = await world();
     const { id } = await submitted(w);
-    expect.soft(await update("timesheet_pricing", id, lowered(3600, "12.50"))).toBe(unapproved);
+    expect.soft(await update("timesheet_pricing", id, lowered(3600))).toBe(unapproved);
     await update("submissions", id, opened(w));
-    expect.soft(await update("timesheet_pricing", id, lowered(3600, "12.50"))).toBe(unapproved);
+    expect.soft(await update("timesheet_pricing", id, lowered(3600))).toBe(unapproved);
     // Rejected in the same transaction is not an approval.
     expect.soft(
       await together(async (query) => {
-        await query(...set("review.timesheet_pricing", id, lowered(3600, "12.50")));
+        await query(...set("review.timesheet_pricing", id, lowered(3600)));
         await insert(query, "review.rejections", reasonRow(w, id));
         await query(...set("review.submissions", id, rejected(w)));
       }),
@@ -866,7 +880,7 @@ describe("the price's one change", () => {
     const lowering = await together(async (late) => {
       approval = await together(async (first) => {
         await first(...set("review.submissions", id, approved(w)));
-        await late(...set("review.timesheet_pricing", id, lowered(3600, "12.50")));
+        await late(...set("review.timesheet_pricing", id, lowered(3600)));
       });
     });
     expect([approval, lowering]).toEqual(["accepted", unapproved]);
@@ -886,7 +900,7 @@ describe("the price's one change", () => {
       rate_set_by: w.otherId,
     };
     for (const [column, value] of Object.entries(frozen)) {
-      expect.soft(await update("timesheet_pricing", id, { ...lowered(3600, "12.50"), [column]: value }), column).toBe(
+      expect.soft(await update("timesheet_pricing", id, { ...lowered(3600), [column]: value }), column).toBe(
         refused("the frozen price cannot change"),
       );
     }
@@ -899,7 +913,7 @@ describe("the price's one change", () => {
       if (end === "approved") await approve(w, id);
       if (end === "rejected") await reject(w, id);
       if (end === "withdrawn") await update("submissions", id, withdrawn());
-      expect.soft(await update("timesheet_pricing", id, lowered(3600, "12.50")), end).toBe(
+      expect.soft(await update("timesheet_pricing", id, lowered(3600)), end).toBe(
         refused("the price of a decided or withdrawn submission cannot change"),
       );
     }
@@ -1188,7 +1202,6 @@ describe("what the use cases do, as ledger_app", () => {
     await asApp(w, async (uow) => {
       await appSet(uow, "timesheet_pricing", id, {
         billable_seconds: 3600,
-        gross_value: "12.50",
         billable_adjustment_reason: "Left early",
       });
       await appSet(uow, "submissions", id, approved(w));
@@ -1390,6 +1403,36 @@ describe("the late mark, a re-entry and the content pairs (§3.11b), as ledger_a
 });
 
 describe("the database proofs of §3.11a", () => {
+  // The migration of D-47 by its text, whatever its number is after a renumbering.
+  it("stops the move to pay by hours worked where a price was lowered under the old rule", async () => {
+    const folder = new URL("../../../../migrations/", import.meta.url);
+    const text = readdirSync(folder)
+      .filter((name) => name.endsWith(".sql"))
+      .map((name) => readFileSync(new URL(name, folder), "utf8"))
+      .find((sqlText) => sqlText.includes("holds a gross value that is not rate times hours worked"))!;
+    const block = text.slice(text.indexOf("DO $$"), text.indexOf("END $$;") + "END $$;".length);
+    const w = await world();
+    const [id, shiftId] = [randomUUID(), await shift(w)];
+    const result = await together(async (query) => {
+      // The old check back, before any row, so that nothing deferred is pending.
+      await query("ALTER TABLE review.timesheet_pricing DROP CONSTRAINT timesheet_pricing_gross_check");
+      await query(
+        `ALTER TABLE review.timesheet_pricing ADD CONSTRAINT timesheet_pricing_gross_check
+           CHECK (gross_value = round(rate * billable_seconds / 3600, 2)) NOT VALID`,
+      );
+      await insert(query, "review.submissions", header(w, id, shiftId));
+      await insert(query, "review.timesheet_submissions", sheet(w, id));
+      const low = { billable_seconds: 3600, gross_value: "12.50", billable_adjustment_reason: "Left early" };
+      await insert(query, "review.timesheet_pricing", price(w, id, low));
+      await query(block);
+    });
+    expect(result).toBe("P0001 review.timesheet_pricing holds a gross value that is not rate times hours worked");
+    // Rolled back whole: the check in force is the new one.
+    expect(
+      await lines("SELECT pg_get_constraintdef(oid) AS line FROM pg_constraint WHERE conname = 'timesheet_pricing_gross_check'"),
+    ).toEqual([expect.stringContaining("worked_seconds")]);
+  });
+
   it("computes the gross value at a half penny as the check does", async () => {
     const w = await world();
     // 0.005 and 5.005 exactly: half away from zero.
@@ -1427,6 +1470,114 @@ describe("the database proofs of §3.11a", () => {
     expect(caught).not.toBeInstanceOf(AppError);
     expect.soft(await statusOf(id)).toEqual([]);
     expect.soft(await rows("SELECT 1 FROM operational.shifts WHERE shift_id = $1", [shiftId])).toEqual([]);
+  });
+});
+
+describe("direct costs (§3.11c, D-48)", () => {
+  const direct = (w: World, id: string, change: Row = {}) =>
+    header(w, id, null, { is_direct: true, submitter_id: w.managerId, ...change });
+  const reasoned = (w: World, id: string, change: Row = {}) => ({
+    ...content(w, id, "expense"),
+    direct_reason: "Paid at the counter",
+    ...change,
+  });
+  async function added(w: World, headerChange: Row = {}, contentChange: Row = {}) {
+    const id = randomUUID();
+    const result = await together(async (query) => {
+      await insert(query, "review.submissions", direct(w, id, headerChange));
+      await insert(query, "review.expense_submissions", reasoned(w, id, contentChange));
+    });
+    return { id, result };
+  }
+  const nothingWithoutOpening = refused("an unopened submission cannot be approved");
+
+  it("is added, given its override reason and approved by its sender in one unit, unopened", async () => {
+    const w = await world();
+    const id = randomUUID();
+    await asApp(w, async (uow) => {
+      await appInsert(uow, "review", "submissions", direct(w, id));
+      await appInsert(uow, "review", "expense_submissions", reasoned(w, id));
+      await appSet(uow, "expense_submissions", id, { receipt_override_reason: "Lost" });
+      await appSet(uow, "submissions", id, approved(w));
+    });
+    expect(await statusOf(id)).toEqual(["approved"]);
+  });
+
+  it("is not approved unopened in a later transaction, nor by another unopened", async () => {
+    const w = await world();
+    const { id, result } = await added(w);
+    expect.soft(result).toBe("accepted");
+    expect.soft(await attempt(() => asApp(w, (uow) => appSet(uow, "submissions", id, approved(w))))).toBe(
+      nothingWithoutOpening,
+    );
+    const other = randomUUID();
+    expect.soft(
+      await together(async (query) => {
+        await insert(query, "review.submissions", direct(w, other));
+        await insert(query, "review.expense_submissions", reasoned(w, other));
+        await query(...set("review.submissions", other, { ...approved(w), decided_by: w.workerId }));
+      }),
+    ).toBe(nothingWithoutOpening);
+  });
+
+  it("is opened and approved by its sender, never rejected by them", async () => {
+    const w = await world();
+    const { id } = await added(w);
+    expect.soft(await update("submissions", id, opened(w))).toBe("accepted");
+    expect.soft(await reject(w, id)).toBe(violates("submissions_self_decision_check"));
+    expect.soft(await update("submissions", id, approved(w))).toBe("accepted");
+  });
+
+  it("is withdrawn after its sender opened it, not after another did, nor opened and withdrawn at once", async () => {
+    const w = await world();
+    const started = refused("an opened submission cannot be withdrawn");
+    const own = (await added(w)).id;
+    expect.soft(await update("submissions", own, { ...opened(w), ...withdrawn() })).toBe(started);
+    expect.soft(await update("submissions", own, opened(w))).toBe("accepted");
+    expect.soft(await update("submissions", own, withdrawn())).toBe("accepted");
+    const theirs = (await added(w)).id;
+    expect.soft(await update("submissions", theirs, { opened_at: new Date(), opened_by: w.otherId })).toBe("accepted");
+    expect.soft(await update("submissions", theirs, withdrawn())).toBe(started);
+  });
+
+  it.each<[string, Row]>([
+    ["a re-entry", { work_of: "other" }],
+    ["sent from offline", { offline_queued: true }],
+    ["from a device", { device_id: "phone" }],
+  ])("is not %s", async (_name, change) => {
+    const w = await world();
+    const named = change.work_of === "other" ? { work_of: w.otherId } : change;
+    expect((await added(w, named)).result).toBe(violates("submissions_direct_check"));
+  });
+
+  it("is a cost, and carries its reason exactly when direct", async () => {
+    const w = await world();
+    const needs = refused("an expense needs its content");
+    expect.soft((await added(w, {}, { direct_reason: null })).result).toBe(needs);
+    expect.soft((await added(w, { is_direct: false })).result).toBe(needs);
+    expect.soft((await added(w, {}, { direct_reason: "" })).result).toBe(
+      violates("expense_submissions_direct_reason_check"),
+    );
+    expect.soft((await added(w, {}, { assignment_removed_at: START })).result).toBe(needs);
+    expect.soft((await headerOnly(w, null, { submission_type: "report", is_direct: true, submitter_id: w.managerId })).result).toBe(
+      violates("submissions_direct_check"),
+    );
+  });
+
+  it("is never corrected", async () => {
+    const w = await world();
+    const { id } = await added(w);
+    await update("submissions", id, { opened_at: new Date(), opened_by: w.otherId });
+    expect.soft(
+      await together(async (query) => {
+        await insert(query, "review.rejections", reasonRow(w, id));
+        await query(...set("review.submissions", id, { ...rejected(w), decided_by: w.otherId }));
+      }),
+    ).toBe("accepted");
+    const second = randomUUID();
+    expect(
+      (await headerOnly(w, null, { submission_id: second, submitter_id: w.managerId, rejected_submission_ref: id })).result,
+    ).toBe(unrelated);
   });
 });
 

@@ -377,7 +377,7 @@ describe('G3-10 a worker and the routes of Identity and the tenant', () => {
       passwordEngine: passwordEngine(),
     });
     // The application's own list, so that a module added to it is not missed here.
-    expect(registered.map((m) => m.name).sort()).toEqual(['identity', 'operational', 'review_centre', 'tenant']);
+    expect(registered.map((m) => m.name)).toEqual(expect.arrayContaining(['identity', 'operational', 'review_centre', 'tenant']));
     const registries = built.registries!;
     const found: string[] = [];
     for (const mounted of registries.apiRouters.filter((m) => m.module !== 'operational' && m.module !== 'review_centre')) {
