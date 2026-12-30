@@ -4,7 +4,7 @@ import { CONSUMED_EVENTS } from "../domain/catalogue";
 import { negate } from "../domain/decimal";
 import type { ItemRepository, LevelRepository } from "../domain/repositories";
 import { isSameEquipmentRecord, isSameMutation, type AppliedUsageRepository } from "../domain/applied-usage";
-import { announce } from "./movement-service";
+import { announce } from "./goods";
 import { parseEquipmentRecord, parseMutation } from "./usage-payloads";
 
 // UC4a-22 and 23 (§4.7). Stock leaves the count here and by no person's request. The handlers refuse

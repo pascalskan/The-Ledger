@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lte, or, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { EndReason, TargetType } from "../domain/asset";
@@ -105,10 +105,10 @@ export const assignmentRepository: AssignmentRepository<UnitOfWork> = {
           eq(assignments.assetId, assetId),
           after === null
             ? undefined
-            : sql`(${assignments.assignedAt}, ${assignments.assignmentId}) > (${after.at}::timestamptz, ${after.id}::uuid)`,
+            : sql`(${assignments.assignedAt}, ${assignments.assignmentId}) < (${after.at}::timestamptz, ${after.id}::uuid)`,
         ),
       )
-      .orderBy(asc(assignments.assignedAt), asc(assignments.assignmentId))
+      .orderBy(desc(assignments.assignedAt), desc(assignments.assignmentId))
       .limit(limit);
     return rows.map(toAssignment);
   },

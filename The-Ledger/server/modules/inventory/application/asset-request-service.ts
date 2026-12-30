@@ -5,7 +5,7 @@ import { parseCostModel } from "../domain/asset";
 import { ASSET_REQUEST_KINDS, requireSameAssetAsk, type AssetAsked } from "../domain/asset-request";
 import type { AssetRecord, AssetRequestRecord, Approved } from "../domain/asset-repositories";
 import { parseAmount } from "../domain/decimal";
-import { RefusedError } from "../domain/errors";
+import { RefusedError, type RefusalSentence } from "../domain/errors";
 import { parseId } from "../domain/ids";
 import { decisionNote, parseRequestStatus, planDecision, type Decision } from "../domain/request";
 import { parseCode } from "../domain/text-rule";
@@ -117,10 +117,10 @@ function parseAsk(input: unknown, requestedBy: string): AssetAsked & { requestId
 // What a change of an asset's money needs, when asked and again when approved (§4.17). Each answers
 // with the row in force.
 
-async function requireRateStill(deps: InventoryDependencies, uow: UnitOfWork, asset: AssetRecord, asked: AssetAsked) {
+async function requireRateStill(deps: InventoryDependencies, uow: UnitOfWork, asset: AssetRecord, asked: AssetAsked, outdated?: RefusalSentence) {
   requireNotRetired(asset);
   const current = (await deps.assetCosts.ratesInForce(uow, [asset.assetId])).get(asset.assetId)!;
-  if (current.rateId !== asked.againstRateId) throw new RefusedError("RATE_CHANGED");
+  if (current.rateId !== asked.againstRateId) throw new RefusedError("RATE_CHANGED", undefined, outdated);
   return current;
 }
 
@@ -129,10 +129,11 @@ async function requirePurchaseCostStill(
   uow: UnitOfWork,
   asset: AssetRecord,
   asked: AssetAsked,
+  outdated?: RefusalSentence,
 ) {
   requireNotRetired(asset);
   const current = (await deps.assetCosts.purchaseCostsInForce(uow, [asset.assetId])).get(asset.assetId);
-  if ((current?.purchaseCostId ?? null) !== asked.againstPurchaseCostId) throw new RefusedError("RATE_CHANGED");
+  if ((current?.purchaseCostId ?? null) !== asked.againstPurchaseCostId) throw new RefusedError("RATE_CHANGED", undefined, outdated);
   return current;
 }
 
@@ -218,11 +219,11 @@ async function carryOut(
   }
   const { assetId } = asset!;
   if (request.kind === "rate") {
-    const current = await requireRateStill(deps, uow, asset!, request);
+    const current = await requireRateStill(deps, uow, asset!, request, "declineOutdated");
     const rate = { costModel: request.costModel!, costRate: request.costRate!, request: from };
     return { assetId, rateId: await recordRate(deps, uow, actor, assetId, current, rate), purchaseCostId: null };
   }
-  const current = await requirePurchaseCostStill(deps, uow, asset!, request);
+  const current = await requirePurchaseCostStill(deps, uow, asset!, request, "declineOutdated");
   const cost = { purchaseCost: request.purchaseCost!, request: from };
   return { assetId, rateId: null, purchaseCostId: await recordPurchaseCost(deps, uow, actor, assetId, current, cost) };
 }

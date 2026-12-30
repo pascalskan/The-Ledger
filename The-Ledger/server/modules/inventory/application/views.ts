@@ -15,7 +15,9 @@ import { inBlocks, personRefs } from "./people";
 // The responses of §6.3, each page built with one question of each kind.
 
 export async function itemViews(deps: InventoryDependencies, uow: UnitOfWork, items: readonly ItemRecord[]) {
-  const costs = await deps.costs.costsInForce(uow, items.map((item) => item.itemId));
+  const itemIds = items.map((item) => item.itemId);
+  const costs = await deps.costs.costsInForce(uow, itemIds);
+  const totals = await deps.levels.totalsOf(uow, itemIds);
   const person = await personRefs(deps.users, uow, [...costs.values()].map((cost) => cost.setBy));
   return items.map((item) => {
     // An item gets its first cost in the unit that creates it: the database says so at commit.
@@ -29,6 +31,7 @@ export async function itemViews(deps: InventoryDependencies, uow: UnitOfWork, it
       unit: item.unit,
       reorderThreshold: item.reorderThreshold,
       status: item.status,
+      totalQuantity: totals.get(item.itemId) ?? "0.000",
       unitCost: cost.unitCost,
       currency: cost.currency,
       costSetBy: person(cost.setBy),
@@ -131,6 +134,17 @@ export async function movementViews(
       sees(movement.jobId) ? movement.workerId : null,
     ]),
   );
+  const items = new Map(
+    (await deps.items.readByIds(uow, [...new Set(movements.map((movement) => movement.itemId))])).map((item) => [
+      item.itemId,
+      item,
+    ]),
+  );
+  const places = new Map(
+    (await deps.locations.readByIds(uow, [...new Set(movements.map((movement) => movement.locationId))])).map(
+      (place) => [place.locationId, place],
+    ),
+  );
   return movements.map((movement) => {
     const cost = costs.get(movement.movementId);
     const shown = sees(movement.jobId);
@@ -138,7 +152,10 @@ export async function movementViews(
       movementId: movement.movementId,
       kind: movement.kind,
       itemId: movement.itemId,
+      itemName: items.get(movement.itemId)!.name,
+      unit: items.get(movement.itemId)!.unit,
       locationId: movement.locationId,
+      locationName: places.get(movement.locationId)!.name,
       quantity: movement.quantity,
       transferId: movement.transferId,
       note: movement.note,
