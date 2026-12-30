@@ -455,16 +455,26 @@ describe("approving hours", () => {
 
     // A row the database refuses: its detail holds the rate, which reaches no log and no answer.
     plans.set(id, async (run) => {
-      await statementsDuring(spiedPool, run, ({ text, values, send }) => {
-        if (text.includes(`INSERT INTO "financial"."timesheet_entries"`)) {
-          values[values.indexOf("employee")] = "nobody";
-        }
-        send();
-        return true;
-      });
+      let answer: unknown;
+      await statementsDuring(
+        spiedPool,
+        async () => {
+          answer = await run();
+        },
+        ({ text, values, send }) => {
+          if (text.includes(`INSERT INTO "financial"."timesheet_entries"`)) {
+            values[values.indexOf("employee")] = "nobody";
+          }
+          send();
+          return true;
+        },
+      );
+      return answer;
     });
+    logged.length = 0;
     const refused = await approve(w.pm, "timesheets", id);
     expect([refused.status, JSON.stringify(refused.body).includes(MARK)]).toEqual([500, false]);
+    expect(logged.join("")).toContain("timesheet_entries_classification_check");
     expect(logged.join("")).not.toContain(MARK);
     await untouched(id);
 
@@ -516,6 +526,23 @@ describe("approving a cost", () => {
       },
     ]);
     expect(writes(id)).toHaveLength(8);
+  });
+
+  it("answers a repeat of a billed cost with the same two records, entry first", async () => {
+    const w = await world();
+    const { id } = await expense(w);
+    let answers: unknown[] = [];
+    plans.set(id, async (run) => {
+      answers = [await run(), await run()];
+      return answers[1];
+    });
+    await approved(w.pm, "expenses", id);
+    const made = await records(id);
+    const refs = [
+      { recordType: "expense_entry", recordId: made[0]!.id },
+      { recordType: "invoice_line_item", recordId: made[1]!.id },
+    ];
+    expect([answers, made.length, events(id).length]).toEqual([[refs, refs], 2, 2]);
   });
 
   it("makes no charge of a cost not billed, and no receipt of one that never arrived", async () => {
@@ -615,6 +642,8 @@ describe("approving a cost", () => {
     await expect(run(decide)).rejects.toThrow("only on a job still open");
     // A port told the cost is late does not pass the job by: the row says it is not.
     await expect(run(decide, { arrivedLate: true })).rejects.toThrow("is not what this unit of work approved");
+    // Nor one told of another worker, before any row is tried.
+    await expect(run(decide, { workerId: w.pm.userId })).rejects.toThrow("is not what this unit of work approved");
     expect(await records(id)).toEqual([]);
   });
 });
