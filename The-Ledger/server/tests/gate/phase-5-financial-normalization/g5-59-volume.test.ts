@@ -71,6 +71,8 @@ async function volume(w: World): Promise<void> {
     await run(`INSERT INTO review.timesheet_pricing (company_id, submission_id, worked_seconds, rate, rate_currency, rate_source,
         rate_set_by, billable_seconds, gross_value)
       SELECT $1, submission_id, 3600, '18.00', 'GBP', 'worker_profile', $2, 3600, '18.00' FROM gate_entries`, [company, ceo]);
+    await run(`UPDATE review.submissions SET opened_at = clock_timestamp(), opened_by = $2
+      WHERE company_id = $1 AND submission_id IN (SELECT submission_id FROM gate_entries)`, [company, ceo]);
     await run(`UPDATE review.submissions SET status = 'approved', decided_by = $2, decided_at = clock_timestamp()
       WHERE company_id = $1 AND submission_id IN (SELECT submission_id FROM gate_entries)`, [company, ceo]);
     const from = `review.submissions s JOIN review.timesheet_submissions t USING (company_id, submission_id)
