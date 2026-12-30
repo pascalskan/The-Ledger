@@ -74,6 +74,8 @@ export const submissions = reviewSchema.table(
     // Whose work it is when the sender is not the author: a re-entry only (§4.16, D-36).
     workOf: uuid("work_of"),
     authorId: uuid("author_id").notNull().generatedAlwaysAs(sql`coalesce(work_of, submitter_id)`),
+    // A cost a manager added without a worker (§4.5a, D-48).
+    isDirect: boolean("is_direct").notNull().default(false),
   },
   (table) => [
     primaryKey({ name: "submissions_pkey", columns: [table.companyId, table.submissionId] }),
@@ -97,10 +99,11 @@ export const submissions = reviewSchema.table(
     check("submissions_shift_check", sql`(shift_id IS NOT NULL) = (submission_type <> 'expense')`),
     check("submissions_opened_check", sql`(opened_at IS NULL) = (opened_by IS NULL)`),
     // Never one's own: neither the author nor, unless a manager entered it again, the sender (§4.3).
-    // Whether the sender of a re-entry may is asked by the trigger and, under the locks, the domain.
+    // Whether the sender of a re-entry or of a direct cost may is asked by the trigger and, under the
+    // locks, the domain. A direct cost's sender never rejects it.
     check(
       "submissions_self_open_check",
-      sql`opened_by IS NULL OR (opened_by IS DISTINCT FROM work_of AND (work_of IS NOT NULL OR opened_by <> submitter_id))`,
+      sql`opened_by IS NULL OR (opened_by IS DISTINCT FROM work_of AND (work_of IS NOT NULL OR is_direct OR opened_by <> submitter_id))`,
     ),
     check(
       "submissions_decided_check",
@@ -108,7 +111,11 @@ export const submissions = reviewSchema.table(
     ),
     check(
       "submissions_self_decision_check",
-      sql`decided_by IS NULL OR (decided_by IS DISTINCT FROM work_of AND (work_of IS NOT NULL OR decided_by <> submitter_id))`,
+      sql`decided_by IS NULL OR (decided_by IS DISTINCT FROM work_of AND (work_of IS NOT NULL OR (is_direct AND status = 'approved') OR decided_by <> submitter_id))`,
+    ),
+    check(
+      "submissions_direct_check",
+      sql`NOT is_direct OR (submission_type = 'expense' AND work_of IS NULL AND rejected_submission_ref IS NULL AND NOT offline_queued AND device_id IS NULL)`,
     ),
     check("submissions_withdrawn_check", sql`(withdrawn_at IS NOT NULL) = (status = 'withdrawn')`),
     check("submissions_self_ref_check", sql`rejected_submission_ref <> submission_id`),
@@ -482,6 +489,8 @@ export const expenseSubmissions = reviewSchema.table(
     sourceIssueId: uuid("source_issue_id"),
     assignmentRemovedAt: at("assignment_removed_at"),
     receiptOverrideReason: text("receipt_override_reason"),
+    // Why the cost was added by hand: present exactly on a direct cost.
+    directReason: text("direct_reason"),
   },
   (table) => [
     primaryKey({ name: "expense_submissions_pkey", columns: [table.companyId, table.submissionId] }),
@@ -498,6 +507,7 @@ export const expenseSubmissions = reviewSchema.table(
       sql`category IN ('travel','accommodation','materials','tools_equipment','subcontractor','meals_subsistence','communication','other')`,
     ),
     check("expense_submissions_description_check", textRule(sql`description`, sql`500`, forbiddenInLines)),
+    check("expense_submissions_direct_reason_check", textRule(sql`direct_reason`, sql`1000`, forbiddenInLines)),
     check("expense_submissions_reason_check", textRule(sql`receipt_override_reason`, sql`1000`, forbiddenInLines)),
     index("expense_submissions_company_id_source_issue_id_idx").on(
       table.companyId,

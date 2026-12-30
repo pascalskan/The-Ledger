@@ -11,6 +11,7 @@ import { ISSUE_STATUSES, SUBMISSION_STATUSES, SUBMISSION_TYPES } from "../domain
 import { RefusedError } from "../domain/errors";
 import { issueStatusAt } from "../domain/issue";
 import { canCorrect } from "../domain/correction";
+import { reviewStarted } from "../domain/submission";
 import { lineageKey, type MyContents, type MyIssueRow, type MySubmissionRow, type StoredFile } from "../domain/repositories";
 import { actorWith, ANYONE, type ReviewDependencies } from "./context";
 import { fieldsOf } from "./fields";
@@ -45,9 +46,9 @@ const issueQuery = z.strictObject({
 
 const fileRefs = (files: readonly StoredFile[]) => files.map(fileRef);
 
-/** Whether withdrawing would change it: pending and not yet opened (§4.2). */
+/** Whether withdrawing would change it: pending and no review started (§4.2). */
 function canWithdraw(row: MySubmissionRow): boolean {
-  return row.status === "pending_review" && row.openedAt === null;
+  return row.status === "pending_review" && !reviewStarted(row);
 }
 
 function contentOf(row: MySubmissionRow, contents: MyContents) {
@@ -55,7 +56,7 @@ function contentOf(row: MySubmissionRow, contents: MyContents) {
   if (row.type === "timesheet") return contents.timesheets.get(row.submissionId)!;
   if (row.type === "expense") {
     const { assignmentRemovedAt: _removed, ...expense } = contents.expenses.get(row.submissionId)!;
-    return { ...expense, receipt: fileRefs(files)[0] ?? null };
+    return { ...expense, isDirect: row.isDirect, receipt: fileRefs(files)[0] ?? null };
   }
   const report = contents.reports.get(row.submissionId)!;
   return {

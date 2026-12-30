@@ -65,6 +65,8 @@ export interface SubmissionEntry {
   readonly type: SubmissionType;
   readonly job: JobRef;
   readonly submitter: PersonRef;
+  /** A cost added without a worker: `submitter` is who added it. */
+  readonly isDirect: boolean;
   readonly enteredFor: PersonRef | null;
   readonly submittedAt: Date;
   readonly status: SubmissionStatus;
@@ -316,6 +318,7 @@ export function createReviewReads(deps: ReviewReadDependencies) {
     type: header.type,
     job,
     submitter: person(header.submitterId),
+    isDirect: header.isDirect,
     enteredFor: header.workOf === null ? null : person(header.workOf),
     submittedAt: header.submittedAt,
     status: header.status,

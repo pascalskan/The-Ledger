@@ -59,7 +59,7 @@ describe("canCorrect", () => {
     status: SubmissionStatus,
     lineage: Lineage | null,
     { jobStatus = "active", corrected = false, submissionId = "a", ownWork = true } = {},
-  ) => canCorrect({ submissionId, type, status }, { ownWork, jobStatus, lineage, corrected });
+  ) => canCorrect({ submissionId, type, status, isDirect: false }, { ownWork, jobStatus, lineage, corrected });
 
   it("holds of a rejected cost with no counting correction, on a finished job too", () => {
     for (const jobStatus of ["scheduled", "active", "closed", "cancelled"]) {

@@ -287,7 +287,7 @@ describe("advisory priorities (Q4-09)", () => {
     ]);
     expect(ids(res.data)).toEqual(ids((await get(w.ceo, "/queue")).data));
     expect(Object.keys(res.data[0]).sort()).toEqual([
-      "arrivedLate", "band", "canDecide", "checks", "enteredFor", "isCorrection", "job", "opened", "reasons",
+      "arrivedLate", "band", "canDecide", "checks", "enteredFor", "isCorrection", "isDirect", "job", "opened", "reasons",
       "requiresCeo", "status", "submissionId", "submittedAt", "submitter", "type",
     ]);
     const body = JSON.stringify(res.body);

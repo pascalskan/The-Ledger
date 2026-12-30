@@ -12,6 +12,21 @@ export interface SubmissionState {
   readonly openedAt: Date | null;
 }
 
+/** What says whose opening it was. Absent where only the state is asked. */
+export interface OpeningFacts {
+  readonly openedBy?: string | null;
+  readonly submitterId?: string;
+  readonly isDirect?: boolean;
+}
+
+/**
+ * Whether the opening stops a withdrawal. A direct cost that its own sender opened first counts as
+ * not opened (§4.2).
+ */
+export function reviewStarted(row: Pick<SubmissionState, "openedAt"> & OpeningFacts): boolean {
+  return row.openedAt !== null && !(row.isDirect === true && row.openedBy === row.submitterId);
+}
+
 export type SubmissionChange =
   /** The row is as asked: answer with it and write nothing. */
   | { readonly kind: "already" }
@@ -39,10 +54,13 @@ const RESULT: Record<SubmissionAction, SubmissionStatus> = {
   withdraw: "withdrawn",
 };
 
-export function planSubmissionChange(action: SubmissionAction, state: SubmissionState): SubmissionChange {
+export function planSubmissionChange(
+  action: SubmissionAction,
+  state: SubmissionState & OpeningFacts,
+): SubmissionChange {
   if (isAlreadyDone(action, state)) return { kind: "already" };
   if (state.status !== "pending_review") throw new RefusedError("ALREADY_DECIDED");
-  if (action === "withdraw" && state.openedAt !== null) throw new RefusedError("REVIEW_STARTED");
+  if (action === "withdraw" && reviewStarted(state)) throw new RefusedError("REVIEW_STARTED");
   return { kind: "change", to: RESULT[action] };
 }
 

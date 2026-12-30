@@ -282,7 +282,7 @@ describe("the queue and the history", () => {
     const all = await get(w.ceo, "/queue");
     expect([all.status, ids(all.data), all.body.approvalAvailable]).toEqual([200, [first, theirs, late, left], false]);
     expect(Object.keys(all.data[0]).sort()).toEqual([
-      "arrivedLate", "canDecide", "enteredFor", "isCorrection", "job", "opened", "requiresCeo", "status",
+      "arrivedLate", "canDecide", "enteredFor", "isCorrection", "isDirect", "job", "opened", "requiresCeo", "status",
       "submissionId", "submittedAt", "submitter", "type",
     ]);
     expect(ids((await get(w.pm, "/queue")).data)).toEqual([first, late]);
@@ -614,7 +614,7 @@ describe("a submission as a reviewer sees it", () => {
     const before = await get(w.pm, `/timesheets/${id}`);
     expect([before.data.openRequired, before.data.canDecide]).toEqual([true, true]);
     expect(Object.keys(before.data).sort()).toEqual([
-      "arrivedLate", "canDecide", "correctionCount", "decidedAt", "decidedBy", "enteredFor", "isCorrection", "job",
+      "arrivedLate", "canDecide", "correctionCount", "decidedAt", "decidedBy", "enteredFor", "isCorrection", "isDirect", "job",
       "openRequired", "opened", "requiresCeo", "status", "submissionId", "submittedAt", "submitter", "type",
     ]);
     expect(JSON.stringify(before.data)).not.toContain("7391");

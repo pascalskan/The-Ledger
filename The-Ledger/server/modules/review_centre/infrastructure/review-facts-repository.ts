@@ -159,11 +159,17 @@ export const reviewFactsRepository: ReviewFactsRepository<UnitOfWork> = {
     const ownCost = alias(expenseSubmissions, "own_cost");
     const sameAuthor = sql`${submissions.authorId} = ${own.authorId}`;
     const sameDate = sql`${expenseSubmissions.dateIncurred} = ${ownCost.dateIncurred}`;
-    const sameDay = sql<boolean>`(${sameAuthor} AND ${sameDate})`;
-    const sameCost = sql<boolean>`(${submissions.authorId} <> ${own.authorId} AND ${sameDate}
+    // A direct cost has no worker (§4.5a): beside one, the author is not asked and a refused or
+    // withdrawn cost counts, and it is in neither of the two flags about one author.
+    const direct = sql`(${submissions.isDirect} OR ${own.isDirect})`;
+    const sameDay = sql<boolean>`(${sameAuthor} AND ${sameDate} AND NOT ${direct})`;
+    // A page's advice names no other sender's cost, and no flag of its reads this.
+    const sameCost = sameAuthorOnly
+      ? sql<boolean>`false`
+      : sql<boolean>`((${submissions.authorId} <> ${own.authorId} OR ${direct}) AND ${sameDate}
       AND ${expenseSubmissions.amount} = ${ownCost.amount} AND ${expenseSubmissions.currency} = ${ownCost.currency}
-      AND ${submissions.status} IN ('pending_review', 'approved'))`;
-    const uncorrectedCeo = sql<boolean>`(${sameAuthor} AND ${submissions.requiresCeo}
+      AND (${submissions.status} IN ('pending_review', 'approved') OR ${direct}))`;
+    const uncorrectedCeo = sql<boolean>`(${sameAuthor} AND NOT ${direct} AND ${submissions.requiresCeo}
       AND ${submissions.status} IN ('rejected', 'withdrawn')
       AND NOT EXISTS (SELECT 1 FROM ${submissions} AS c
                        WHERE c.company_id = ${companyId}
@@ -193,7 +199,7 @@ export const reviewFactsRepository: ReviewFactsRepository<UnitOfWork> = {
           // Also what lets the partial index of §3.12 serve this.
           eq(submissions.submissionType, "expense"),
           ne(submissions.submissionId, own.submissionId),
-          // A page's advice names no other sender's cost, and reads none.
+          // A page's advice reads no other sender's cost.
           sameAuthorOnly ? eq(submissions.authorId, own.authorId) : undefined,
         ),
       )

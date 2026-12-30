@@ -23,6 +23,7 @@ export const timesheetRepository: TimesheetRepository<UnitOfWork> = {
       deviceId: t.deviceId,
       arrivedLate: false,
       workOf: null,
+      isDirect: false,
     });
     if (!stored) return false;
     const { companyId } = uow.context;

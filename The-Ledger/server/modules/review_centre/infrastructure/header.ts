@@ -40,15 +40,16 @@ export async function insertHeader(
     deviceId: h.deviceId,
     arrivedLate: h.arrivedLate,
     workOf: h.workOf,
+    isDirect: h.isDirect,
   });
   const result = await uow.tx.execute(
     sql`INSERT INTO ${submissions}
           (company_id, submission_id, submission_type, job_id, submitter_id, shift_id, requires_ceo,
-           rejected_submission_ref, captured_at, offline_queued, device_id, arrived_late, work_of)
+           rejected_submission_ref, captured_at, offline_queued, device_id, arrived_late, work_of, is_direct)
         VALUES (${row.companyId}, ${row.submissionId}, ${row.submissionType}, ${row.jobId}, ${row.submitterId},
                 ${row.shiftId}, ${row.requiresCeo}, ${row.rejectedSubmissionRef},
                 ${h.capturedAt?.toISOString() ?? null}, ${row.offlineQueued}, ${row.deviceId},
-                ${row.arrivedLate}, ${row.workOf})
+                ${row.arrivedLate}, ${row.workOf}, ${row.isDirect})
         ON CONFLICT DO NOTHING`,
   );
   return result.rowCount === 1;

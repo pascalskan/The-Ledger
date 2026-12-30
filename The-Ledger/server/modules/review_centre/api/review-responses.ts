@@ -159,6 +159,7 @@ const expense = z.strictObject({
   assignmentRemovedAt: time.nullable(),
   receipt: fileRef.nullable(),
   receiptOverrideReason: maybe,
+  directReason: maybe,
 });
 
 const OPENED = { timesheet, report, expense } as const;

@@ -315,6 +315,7 @@ describe("the catalogue of part 4.1", () => {
       "submissions.arrived_late boolean not null default false",
       "submissions.work_of uuid",
       "submissions.author_id uuid not null default COALESCE(work_of, submitter_id)",
+      "submissions.is_direct boolean not null default false",
       "timesheet_pricing.submission_id uuid not null",
       "timesheet_pricing.company_id uuid not null",
       "timesheet_pricing.worked_seconds bigint not null",
@@ -421,7 +422,7 @@ describe("the catalogue of part 4.1", () => {
       [
         "rejections_reason",
         ...[
-          "arrived_late", "decided", "device_id", "opened", "self_decision", "self_open", "self_ref", "shift", "status",
+          "arrived_late", "decided", "device_id", "direct", "opened", "self_decision", "self_open", "self_ref", "shift", "status",
           "type", "withdrawn", "work_of",
         ].map(
           (name) => `submissions_${name}`,
@@ -1469,6 +1470,114 @@ describe("the database proofs of §3.11a", () => {
     expect(caught).not.toBeInstanceOf(AppError);
     expect.soft(await statusOf(id)).toEqual([]);
     expect.soft(await rows("SELECT 1 FROM operational.shifts WHERE shift_id = $1", [shiftId])).toEqual([]);
+  });
+});
+
+describe("direct costs (§3.11c, D-48)", () => {
+  const direct = (w: World, id: string, change: Row = {}) =>
+    header(w, id, null, { is_direct: true, submitter_id: w.managerId, ...change });
+  const reasoned = (w: World, id: string, change: Row = {}) => ({
+    ...content(w, id, "expense"),
+    direct_reason: "Paid at the counter",
+    ...change,
+  });
+  async function added(w: World, headerChange: Row = {}, contentChange: Row = {}) {
+    const id = randomUUID();
+    const result = await together(async (query) => {
+      await insert(query, "review.submissions", direct(w, id, headerChange));
+      await insert(query, "review.expense_submissions", reasoned(w, id, contentChange));
+    });
+    return { id, result };
+  }
+  const nothingWithoutOpening = refused("an unopened submission cannot be approved");
+
+  it("is added, given its override reason and approved by its sender in one unit, unopened", async () => {
+    const w = await world();
+    const id = randomUUID();
+    await asApp(w, async (uow) => {
+      await appInsert(uow, "review", "submissions", direct(w, id));
+      await appInsert(uow, "review", "expense_submissions", reasoned(w, id));
+      await appSet(uow, "expense_submissions", id, { receipt_override_reason: "Lost" });
+      await appSet(uow, "submissions", id, approved(w));
+    });
+    expect(await statusOf(id)).toEqual(["approved"]);
+  });
+
+  it("is not approved unopened in a later transaction, nor by another unopened", async () => {
+    const w = await world();
+    const { id, result } = await added(w);
+    expect.soft(result).toBe("accepted");
+    expect.soft(await attempt(() => asApp(w, (uow) => appSet(uow, "submissions", id, approved(w))))).toBe(
+      nothingWithoutOpening,
+    );
+    const other = randomUUID();
+    expect.soft(
+      await together(async (query) => {
+        await insert(query, "review.submissions", direct(w, other));
+        await insert(query, "review.expense_submissions", reasoned(w, other));
+        await query(...set("review.submissions", other, { ...approved(w), decided_by: w.workerId }));
+      }),
+    ).toBe(nothingWithoutOpening);
+  });
+
+  it("is opened and approved by its sender, never rejected by them", async () => {
+    const w = await world();
+    const { id } = await added(w);
+    expect.soft(await update("submissions", id, opened(w))).toBe("accepted");
+    expect.soft(await reject(w, id)).toBe(violates("submissions_self_decision_check"));
+    expect.soft(await update("submissions", id, approved(w))).toBe("accepted");
+  });
+
+  it("is withdrawn after its sender opened it, not after another did, nor opened and withdrawn at once", async () => {
+    const w = await world();
+    const started = refused("an opened submission cannot be withdrawn");
+    const own = (await added(w)).id;
+    expect.soft(await update("submissions", own, { ...opened(w), ...withdrawn() })).toBe(started);
+    expect.soft(await update("submissions", own, opened(w))).toBe("accepted");
+    expect.soft(await update("submissions", own, withdrawn())).toBe("accepted");
+    const theirs = (await added(w)).id;
+    expect.soft(await update("submissions", theirs, { opened_at: new Date(), opened_by: w.otherId })).toBe("accepted");
+    expect.soft(await update("submissions", theirs, withdrawn())).toBe(started);
+  });
+
+  it.each<[string, Row]>([
+    ["a re-entry", { work_of: "other" }],
+    ["sent from offline", { offline_queued: true }],
+    ["from a device", { device_id: "phone" }],
+  ])("is not %s", async (_name, change) => {
+    const w = await world();
+    const named = change.work_of === "other" ? { work_of: w.otherId } : change;
+    expect((await added(w, named)).result).toBe(violates("submissions_direct_check"));
+  });
+
+  it("is a cost, and carries its reason exactly when direct", async () => {
+    const w = await world();
+    const needs = refused("an expense needs its content");
+    expect.soft((await added(w, {}, { direct_reason: null })).result).toBe(needs);
+    expect.soft((await added(w, { is_direct: false })).result).toBe(needs);
+    expect.soft((await added(w, {}, { direct_reason: "" })).result).toBe(
+      violates("expense_submissions_direct_reason_check"),
+    );
+    expect.soft((await added(w, {}, { assignment_removed_at: START })).result).toBe(needs);
+    expect.soft((await headerOnly(w, null, { submission_type: "report", is_direct: true, submitter_id: w.managerId })).result).toBe(
+      violates("submissions_direct_check"),
+    );
+  });
+
+  it("is never corrected", async () => {
+    const w = await world();
+    const { id } = await added(w);
+    await update("submissions", id, { opened_at: new Date(), opened_by: w.otherId });
+    expect.soft(
+      await together(async (query) => {
+        await insert(query, "review.rejections", reasonRow(w, id));
+        await query(...set("review.submissions", id, { ...rejected(w), decided_by: w.otherId }));
+      }),
+    ).toBe("accepted");
+    const second = randomUUID();
+    expect(
+      (await headerOnly(w, null, { submission_id: second, submitter_id: w.managerId, rejected_submission_ref: id })).result,
+    ).toBe(unrelated);
   });
 });
 
