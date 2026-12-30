@@ -525,7 +525,7 @@ describe('the real catalogue answers here, not the shared fake', () => {
     const item = await seedItem(h, w.s);
     await seedMovement(h, w.s, { itemId: item, locationId: w.st.van, quantity: '5' });
     // `reviewGate` passes `noCatalogue`, also beside Inventory: under it this report is USAGE_NOT_AVAILABLE and no place is suggested.
-    expect(await noCatalogue.resolveStock()).toEqual([]);
+    expect(await noCatalogue.resolveStock(undefined as never, [item])).toEqual([]);
     const data = await detail(w.s.c1, await reportOf(w, { stockLines: [stockLine(item)] }));
     expect(data.stockLines.map((l: any) => [l.suggestedLocation?.locationId, l.suggestedLocation?.name])).toEqual([[w.st.van, 'Gate van']]);
   });
