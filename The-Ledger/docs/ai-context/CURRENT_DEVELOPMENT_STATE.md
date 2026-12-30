@@ -13,12 +13,12 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 | 1 Tenant (companies) | Built, gated on the laptop and on Replit | `docs/handoffs/backend-phase-1-handoff-2026-12-25.md` |
 | 2 Identity (sign-in) | Built, gated on the laptop and on Replit. Nobody can sign in until an e-mail service is chosen | `docs/handoffs/backend-phase-2-handoff-2026-12-27.md` |
 | 3 Operational (clients, sites, jobs, shifts) | Built, gated on the laptop and on Replit. Phase 4 changed some of its rules (D-32 to D-42) | `docs/handoffs/backend-phase-3-handoff-2026-12-28.md` |
-| 4 Review Centre | Built, gated on the laptop and on Replit. **Approving answers "not yet" until Phase 5 is pushed** | `docs/handoffs/backend-phase-4-handoff-2026-12-29.md` |
+| 4 Review Centre | Built, gated on the laptop and on Replit. Approving works since Phase 5 | `docs/handoffs/backend-phase-4-handoff-2026-12-29.md` |
 | 4a Inventory & Asset | Built, gated on the laptop and on Replit (D-43 to D-46) | `docs/handoffs/backend-phase-4a-handoff-2026-12-30.md` |
-| 5 Financial Normalization | Being built (D-47 to D-51). Approval, cost records, job totals and corrections are merged and in test; payroll is being built | `docs/backend/phases/PHASE-5-financial-normalization.md` |
-| 6 to 9, Track F | Not started | `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md` |
+| 5 Financial Normalization | Built, gated on the laptop and on Replit (D-47 to D-51) | `docs/handoffs/backend-phase-5-handoff-2026-12-30.md` |
+| 6 to 9, Track F | Not started. Track F may start since the Phase 5 gate | `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md` |
 
-- Tests now (end of Phase 4a): unit 2479, database 2407, gate 5086 (laptop and Replit, December 30, 2026). Playwright: 979 in frontend-only mode (laptop, December 29, 2026).
+- Tests now (end of Phase 5): unit 2556, database 2556, gate 5363 (laptop and Replit, December 30, 2026). Playwright: 979 in frontend-only mode (laptop, December 29, 2026).
 - Job-by-job record: `docs/backend/BACKEND_MERGE_LOG.md`; closed phases in `docs/backend/merge-log/`.
 
 ## Frontend — on `main`
@@ -34,4 +34,5 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 3. How to close the audit-trigger gap (Phase 0 OQ-20). Needed before the first production data.
 4. The roles and permissions redesign. Until it is done, do not enforce the prototype's permission keys (decision D-02).
 5. The commercial documents domain (D-07), before any invoice-document, quote, variation, credit note or payment work.
-6. Optional: the Phase 4 decisions of the Project Manager that the owner has not been asked about one by one (its handoff, §8.1; six are accepted).
+6. Optional: the decisions of the Project Manager that the owner has not been asked about one by one (§8.1 of the Phase 4, 4a and 5 handoffs; six of Phase 4 are accepted).
+7. The go-ahead for what comes next. Recommended: the plan for Phase 6 (accounting). Track F (the screens on this backend) may start too, and needs the e-mail service.

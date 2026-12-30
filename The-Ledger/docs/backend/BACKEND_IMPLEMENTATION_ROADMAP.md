@@ -444,6 +444,7 @@ Future    Document Intelligence Module — not part of v1
 - Archive period and erasure (D-19): the company's setting (60 days as standard, shorter, longer or permanent); the timer that removes name and address when it ends, waiting for open shifts, submissions in review and unexported approved hours; the operator's erase command for legal requests, across every module that holds personal data
 - Identity's retention job and the delete rule it relaxes (Phase 2 §3.13); terse database error logs (§5.2); the worker's idle-in-transaction timeout (§5.6)
 - Row Level Security keeps the second-company count and the sign-in address lookup working, by stated exemptions
+- Events that were given up: an operator's command to send one again, with written steps, and the scheduled checks for stock use and corrections that were never applied (Phase 5, Q5-09)
 - Deployment configuration and graceful shutdown of both process types, ending the password threads
 
 **Gate:** Full doctrine suite green; tenant isolation checklist (BACKEND_MULTITENANCY_ARCHITECTURE.md) satisfied for every endpoint.

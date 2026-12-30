@@ -12,7 +12,7 @@ This is the record of the theoretical GitHub. Every job assigned to a subagent, 
 
 Only the PM edits this file.
 
-**Closed phases are archived.** This file keeps the job index for every phase and the full entries of phases that are not closed yet. The entries of a closed phase live in `merge-log/PHASE-<n>.md` (0 to 4a so far); agents open those only for an entry the PM points them to.
+**Closed phases are archived.** This file keeps the job index for every phase and the full entries of phases that are not closed yet. The entries of a closed phase live in `merge-log/PHASE-<n>.md` (0 to 5 so far); agents open those only for an entry the PM points them to.
 
 ---
 
@@ -20,8 +20,9 @@ Only the PM edits this file.
 
 | Job | Phase | Agent | Branch | Status | Merge SHA |
 |---|---|---|---|---|---|
-| phase-5-financial-5 (M5) | 5 Financial Normalization | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-5-financial-5 | In progress | |
-| phase-5-financial-5 (M5), gate job G5 in two halves | 5 Financial Normalization | backend-module-engineer (second instance); backend-test-engineer (two instances) | agent/backend-module-engineer-2/phase-5-financial-5; agent/backend-test-engineer/phase-5-gate-5 | In progress | |
+| phase-5 closing points (0065, list of exports, list of requests) | 5 Financial Normalization | backend-module-engineer (two instances) | agent/backend-module-engineer-2/phase-5-financial-5; agent/backend-module-engineer/phase-5-financial-6 | Merged, reviews complete | f5f119c7 and 5f414eb1, in 1700beb8 |
+| phase-5 gate job G5, in two halves | 5 Financial Normalization | backend-test-engineer (two instances) | agent/backend-test-engineer/phase-5-gate-5; agent/backend-test-engineer-2/phase-5-gate-4 | Merged | 8a09450d |
+| phase-5-financial-5 (M5) | 5 Financial Normalization | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-5-financial-5 | Merged, reviews complete | 5ffc36d5 |
 | phase-5 gate job G4, in two halves | 5 Financial Normalization | backend-test-engineer (two instances) | agent/backend-test-engineer/phase-5-gate-4; agent/backend-test-engineer-2/phase-5-gate-4 | Merged | 759852de, 433c9030 |
 | phase-5-financial-4, phase-5-stock-corrections (M4a, M4c; M4b) | 5 Financial Normalization | backend-module-engineer; backend-module-engineer (second instance) | agent/backend-module-engineer/phase-5-financial-4; agent/backend-module-engineer-2/phase-5-stock-corrections | Merged, reviews complete | c6e5f8cb |
 | phase-5-financial-3 (M3) | 5 Financial Normalization | backend-module-engineer | agent/backend-module-engineer/phase-5-financial-3 | Merged, reviews complete | 43320a97 |
@@ -173,31 +174,6 @@ Drafts: Phase 3 v0.9.3 (e292ae6), Phase 4 v0.9.5 (7d8d282), Phase 4a v0.7.3 (e57
 
 PM numbers and rulings: BACKEND_OPEN_DECISIONS.md, D-22 and D-23. These rounds cover the D-22 and D-23 changes, and round 3 of the D-18 to D-21 changes covered agreement only: one of the two rounds then owed on those was done on December 27, 2026 (below); **one is still owed before each phase is approved.**
 Known limit for the owner when Phase 4 and 5 are approved: hours claimed above a shift's own length are shown to the approver, not compared with other shifts.
-
-### phase-5-spec — backend-architect — Merged as a draft
-
-Phase: 5 Financial Normalization Module — specification, written while Phases 2 to 4a wait for the owner
-Branch: agent/backend-architect/phase-5-spec   (from backend, after the Phase 4a merge)
-Briefed December 25, 2026: sections 1 to 4 first, then review.
-
-Commits checked
-| # | SHA | Message | PM verdict | Notes |
-|---|---|---|---|---|
-| 1 | 90f026f, e191a72, e08c6d4, 7ed4e23, 98fd207, 66b44f9 | Phase 5 spec sections 1 to 4 and the open questions | Accepted, continue | PM read all of it against CORRECTION, TIMESHEET, EXPENSE and JOB. PM decisions: OQ5-11 to 18 as recommended. For the owner: OQ5-01 to 10. Changed: no margin is shown for a job with no invoiced line; the client names the correction count it saw; "not yet exported" instead of "unpaid"; a list of corrections made after an export |
-| 2 | 0e4c476 … 8b9fd1e | v0.3: sections 5 to 12 | Accepted for review | PM read sections 5 to 12. OQ5-19 and OQ5-20 decided as recommended |
-| 3 | 5984f0e … b6923a6 | v0.4: round 1 corrections | Accepted | PM read the diff |
-| 4 | … 58ba2ff | v0.5: round 2 corrections | Accepted | PM read the diff. PM decision: the password check at an export is a function Identity exports, built in part 5.5; no new platform port, and the Phase 2 specification does not change |
-| 5 | a2dc0c1 … 8a3d5d0 | v0.6: round 3 corrections | Accepted | PM read the diff |
-| 6 | e2b67f0 | v0.6.1: the password check as a port that Identity owns | Accepted | The architect showed that plain functions would need hidden module state; the PM changed the decision. Still no platform file and no change to Phase 2 |
-
-Review rounds
-| Round | Focus | Reviewer | Findings | Outcome |
-|---|---|---|---|---|
-| 1 | Correctness | Independent Sonnet agent | 1 blocker, 4 major, 17 minor: a per-use equipment record could not be cancelled; a client recharge returned to the full amount; an export could take an entry voided while it waited; more than 200 jobs in a file failed; no test took a real correction to a stock level | All accepted, corrected in v0.4 |
-| 2 | Security and doctrine | Independent Sonnet agent | 5 major, 8 minor: one approval could make two pay entries; status could disagree with the corrections; own money refused only in code; no password at an export; two protections with no test | All accepted, corrected in v0.5. New owner question OQ5-21 |
-| 3 | Efficiency and wording | Independent Sonnet agent | 8 major, 22 minor, wording: formats and cursors not stated, an index that could not exist, two confusing names, rows of the owner's table not true to the text | Accepted but one (platform file ownership), corrected in v0.6 |
-
-**Merged 7759216 on December 25, 2026 as a draft. No SQL, test or build was run: documents only.** Open for the owner: OQ5-01 to 10 and OQ5-21 (§12, last table, in plain words). No Phase 5 code before Phases 2 to 4a are built and this document is approved. In the same step the PM changed one phrase in Phase 4 §4.5 (`asset_elsewhere`: "assigned elsewhere now").
 
 ### plans 4a and 5 against the built Phase 4 — Project Manager — December 29, 2026
 

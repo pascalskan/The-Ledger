@@ -57,9 +57,9 @@ Each code job was read by the Project Manager and two independent reviewers. Two
 
 | Project | End of Phase 4a | Now |
 |---|---|---|
-| Unit | 2,479 | @UNIT@ |
-| Database | 2,407 | @DB@ |
-| Gate | 5,086 | @GATE@ |
+| Unit | 2,479 | 2,556 |
+| Database | 2,407 | 2,556 |
+| Gate | 5,086 | 5,363 |
 
 Rules were broken on purpose in every part to show that a test notices; where none did, a test was added.
 
@@ -67,8 +67,8 @@ Rules were broken on purpose in every part to show that a test notices; where no
 
 | Run | Commit | Result |
 |---|---|---|
-| Laptop, whole | @SHA@ | @LAPTOP@ |
-| **Replit, whole** (The-Ledger-main, test database only) | @SHA@ | @REPLIT@ |
+| Laptop, whole | 1700beb8 | check passes; unit 2,556; database 2,556; gate 5,363 passed, 0 failed |
+| **Replit, whole** (The-Ledger-main, test database only) | 1700beb8 | unit 2,556, database 2,556, gate 5,363 passed, 2 expected fail, 13 skipped, 5 to do, none failed (December 30, 2026) |
 
 In the gate, 2 tests are expected to fail, 13 are skipped and 5 are marked "to do", all by plan. Two of the five are commands the Project Manager runs (check, build and unit tests); three are proved in the modules' own tests, since the gate has no way in (G4a-11, G4a-66, G5-78). Playwright was not run again: no page, page test or development server file changed since its last run (979 passed, December 29, 2026).
 
@@ -80,7 +80,7 @@ One full run had two failures in the database tests. The cause was in the test: 
 - **Audit:** every approval, request, decision, export and download writes who, what, when, the previous and the new value in the same transaction.
 - **Job Attribution:** every record belongs to a job and to the approval it came from.
 - **Financial Integrity:** records cannot be edited or deleted, by the database's own rules. A correction is a new row.
-- **RBAC:** workers and clients reach nothing here. A manager reaches the records of jobs they manage now, never a pay rate, one person's pay or a pay file.
+- **RBAC:** workers and clients reach nothing here. A manager reaches the records of jobs they manage now, and here never a pay rate, one person's pay or a pay file. On a timesheet they check in the Review Centre they still see its rate (D-26, D-32).
 
 # 8. OUTSTANDING WORK
 
@@ -96,6 +96,9 @@ One full run had two failures in the database tests. The cause was in the test: 
 8. The pay file has no invisible mark at its start for Excel. Accented names may look wrong if it is opened by double click; importing it is right.
 9. That the CEO decides is enforced by the application, not by the database, as in Phase 4a.
 10. The background worker can no longer read the permanent history; it never needed to.
+11. If overlapping hours or a matching cost that the CEO confirms were cancelled meanwhile, the approval is refused and the CEO looks again.
+12. The CEO's own direct cost counts at once without a receipt. With one it waits for the CEO to confirm it; if the file never comes, a reason is needed above £25.
+13. A correction request tells a manager when a value in it is hidden from them. When a company hides unit costs from managers, the amounts made from them are hidden too.
 
 ## 8.2 Known limits
 
@@ -103,6 +106,7 @@ One full run had two failures in the database tests. The cause was in the test: 
 - Making a pay file takes about a second for 4,000 entries and five for 20,000. A very large first one can be made in parts, by an earlier end date.
 - "Nobody corrects their own" compares accounts, not people.
 - A job closed or a place refilled meanwhile may give one stock warning too many.
+- Checked by reading only, not by a test: migrations 0063 to 0065 on a database that already holds data (none does yet), and a totals check asked for inside a rolled-back savepoint.
 
 ## 8.3 Obligations carried to later phases
 
@@ -114,4 +118,4 @@ One full run had two failures in the database tests. The cause was in the test: 
 
 # 9. RECOMMENDED NEXT STEPS
 
-Phase 6 (accounting synchronization), as the roadmap orders. Track F, the switch of the screens from mock data to this backend, may start after this gate.
+Phase 6 (accounting synchronization), as the roadmap orders: its plan first, for the owner's approval. Track F, the switch of the screens from mock data to this backend, may start after this gate too; signing in needs the e-mail service first.
