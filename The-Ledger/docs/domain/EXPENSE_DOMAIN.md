@@ -35,7 +35,7 @@ Expenses originate in field reality. A worker buys materials from a trade counte
 
 A PM, on a job they manage, or the CEO may add a cost to a job without a worker submitting anything. It is an expense submission marked as a direct cost, with the same fields and a mandatory **reason**. It goes through the Review Centre like any other:
 - **Added by a PM:** it counts only when the CEO approves it, whatever the amount.
-- **Added by the CEO:** entering it is the approval, and it counts at once. If a receipt is to be attached, it waits until the file has arrived and the CEO confirms it. This is the only case in which someone decides what they entered themselves.
+- **Added by the CEO:** entering it is the approval, and it counts at once. If a receipt is to be attached, it waits, and the CEO confirms it once the file has arrived. If the file never arrives, the rule for a missing receipt applies, as for any expense. This is the only case in which someone decides what they entered themselves.
 - It belongs to no worker. Nobody is reimbursed through it, and it never creates pay, hours or a stock movement.
 - On a finished job it waits as a late cost, for the CEO only.
 

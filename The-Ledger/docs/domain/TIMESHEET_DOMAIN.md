@@ -56,7 +56,7 @@ A timesheet contains:
 - `billable_hours` (defaults to `total_hours`; can be adjusted by PM/CEO during review, not by worker)
 - `rate` (resolved at submission time — see Rate Model)
 - `rate_source` (which rate tier was applied — see Rate Model)
-- `gross_value` (computed: billable_hours × rate)
+- `gross_value` (computed: total_hours × rate, D-47)
 - `submission_status`: `pending_review` | `approved` | `rejected` | `withdrawn`
 - `rejected_submission_ref` (if this is a resubmission — see Rejection Domain)
 - `approved_by` (user ID, populated on approval)
@@ -182,7 +182,7 @@ Worker ends shift
     → PM or CEO reviews
         → If approved:
             → TimesheetEntry financial record created (status: normalized)
-            → PayrollRecord updated (worker's pending payroll for the period)
+            → counts towards the worker's next payroll export (the PayrollRecord is made at the export, D-51)
             → Worker notified: approved
             → Audit entry created
         → If rejected (see Rejection Domain):
@@ -204,7 +204,7 @@ Worker ends shift
 | Record Type | Created | Status on Creation |
 |---|---|---|
 | `TimesheetEntry` | Yes | `normalized` |
-| `PayrollRecord` contribution | Yes | Added to worker's pending payroll for the period |
+| `PayrollRecord` contribution | Yes | Counts towards the worker's next payroll export; the record is made at the export (D-51) |
 
 ### TimesheetEntry Fields
 
@@ -272,7 +272,7 @@ The timesheet submission that produced the `TimesheetEntry` is also immutable af
 
 ## TIMESHEET AMENDMENT AFTER PAYROLL EXPORT
 
-If a `TimesheetEntry` has been included in a payroll export (`PayrollRecord.status: exported`), any subsequent correction through the Financial Record Correction Domain must flag the affected payroll export as `correction_pending`.
+If a `TimesheetEntry` has been included in a payroll export (`PayrollRecord.status: exported`), any later void, or correction of its hours worked or rate, through the Financial Record Correction Domain must flag the affected payroll export as `correction_pending`.
 
 The platform generates an audit entry noting that payroll data previously exported may be affected by the correction. The company is responsible for reconciling the correction with the payroll system. The Ledger records the event; the reconciliation is external.
 
