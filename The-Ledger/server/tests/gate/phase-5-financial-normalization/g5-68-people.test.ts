@@ -28,7 +28,15 @@ afterAll(async () => {
 });
 
 /** Archived or back (D-23): archiving only stops the person signing in, so the account's state is what matters here. */
-const setAccount = (userId: string, status: 'active' | 'deactivated') => h.ownerQuery(`UPDATE identity.users SET status = $2, deactivated_at = CASE WHEN $2 = 'deactivated' THEN now() END WHERE user_id = $1`, [userId, status]);
+async function setAccount(userId: string, status: 'active' | 'deactivated'): Promise<void> {
+  const set = (to: string, at: string) => h.ownerQuery(`UPDATE identity.users SET status = '${to}', deactivated_at = ${at} WHERE user_id = $1`, [userId]);
+  if (status === 'deactivated') await set('deactivated', 'now()');
+  else {
+    // The database lets an archived account only be invited again; accepting then makes it active.
+    await set('invited', 'NULL');
+    await set('active', 'NULL');
+  }
+}
 const financialRows = async (companyId: string) => [
   (await h.ownerQuery('SELECT 1 FROM financial.records WHERE company_id = $1', [companyId])).rowCount,
   (await eventsOf(h, companyId)).filter((e) => e.source_module === 'financial_normalization').length,
@@ -87,6 +95,8 @@ describe('G5-71 a leaver’s cost and report', () => {
 describe('G5-74 hours that arrive late', () => {
   it('G5-74: accepted on a closed and on a cancelled job, one entry each at the rate at the shift’s end; declined, nothing; a late report refused', async () => {
     const { w, t } = await company5(h);
+    // The late report's shift is one that ended while the job was open.
+    const shift = await endedShift(h, w);
     await walkJob(h, w.companyId, w.j1, 'closed', w.ceo.userId);
     await walkJob(h, w.companyId, w.j2, 'cancelled', w.ceo.userId);
     const held = (jobId: string, assignmentId: string, from: number) =>
@@ -106,7 +116,6 @@ describe('G5-74 hours that arrive late', () => {
       { shift_id: onCancelled, job_id: w.j2, amount: '18.00' },
     ]);
     expect([await jobStatus(w.j1), await jobStatus(w.j2)]).toEqual(['closed', 'cancelled']);
-    const shift = await endedShift(h, w);
     const res = await post(g.gate, t.w1, '/me/reports', report(shift.shiftId));
     expect(res.status).toBe(422);
   });
