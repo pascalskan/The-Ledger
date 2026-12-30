@@ -276,7 +276,6 @@ describe('G5-79 an expense’s facts (D-36)', () => {
     await refusedByDatabase(cost.entry, { new_category: 'gifts' });
     await refusedByDatabase(cost.entry, { new_description: 'x'.repeat(501) });
   });
-  it.todo('G5-79: a reason-only adjustment of an exported timesheet entry flags and lists nothing (waits for part 5.5)');
 });
 
 // ---------------------------------------------------------------------------
