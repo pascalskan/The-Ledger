@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { buildPage, NotFoundError, type ExecutionContext, type UnitOfWork } from "../../../platform";
-import { requestsSeenBy, seesRequestFigures } from "../domain/access-policy";
+import { mayWithdraw, requestsSeenBy, seesRequestFigures } from "../domain/access-policy";
 import { isAtLeast, negate, parseQuantity, totalCost } from "../domain/decimal";
 import { RefusedError } from "../domain/errors";
 import { parseId } from "../domain/ids";
@@ -126,9 +126,9 @@ function closeRequest(
   const parse = () => ({ requestId: parseId("requestId", rawId), written: note() });
   return command(deps, context, act, parse, async (uow, actor, { requestId, written }) => {
     await deps.writeOffRequests.lock(uow, requestId);
-    // Scope first: another manager's is not theirs to know of.
-    const request = await deps.writeOffRequests.find(uow, requestId, requestsSeenBy(actor));
-    if (request === null) throw new NotFoundError();
+    const request = await deps.writeOffRequests.find(uow, requestId, null);
+    // Whose it is comes first: another manager's is not theirs to know of.
+    if (request === null || (decision === "withdrawn" && !mayWithdraw(actor, request))) throw new NotFoundError();
     if (!planDecision(actor.userId, decision, request).changed) return viewOf(deps, uow, requestId);
     await deps.writeOffRequests.decide(uow, requestId, { status: decision, decidedBy: actor.userId, note: written });
     await audit(uow, {

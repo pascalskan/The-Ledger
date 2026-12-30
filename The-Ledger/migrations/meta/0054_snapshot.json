@@ -1,5 +1,5 @@
 {
-  "id": "25241956-02ed-4f8d-aff2-2c362a7b5944",
+  "id": "b0b926d7-d0f3-4b11-a55e-95541874d079",
   "prevId": "873029f9-b0dc-4d78-be52-62202df1b2d0",
   "version": "7",
   "dialect": "postgresql",
@@ -3403,7 +3403,7 @@
         },
         "asset_requests_type_check": {
           "name": "asset_requests_type_check",
-          "value": "asset_type IN ('cleaning_equipment','maintenance_tools','security_equipment','horticultural_equipment','access_equipment','specialist_plant','other')"
+          "value": "asset_type IN ('cleaning_machine','power_tool','horticultural_machine','safety_equipment','security_equipment','measurement_equipment','other')"
         },
         "asset_requests_description_check": {
           "name": "asset_requests_description_check",
@@ -3760,7 +3760,7 @@
         },
         "assets_type_check": {
           "name": "assets_type_check",
-          "value": "asset_type IN ('cleaning_equipment','maintenance_tools','security_equipment','horticultural_equipment','access_equipment','specialist_plant','other')"
+          "value": "asset_type IN ('cleaning_machine','power_tool','horticultural_machine','safety_equipment','security_equipment','measurement_equipment','other')"
         },
         "assets_description_check": {
           "name": "assets_description_check",

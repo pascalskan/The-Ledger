@@ -31,7 +31,7 @@ const toAssignment = (row: Awaited<ReturnType<typeof select>>[number]): Assignme
   endReason: row.endReason as EndReason | null,
 });
 
-const TARGET_COLUMN = {
+export const TARGET_COLUMN = {
   job: assignments.jobId,
   worker: assignments.workerId,
   site: assignments.siteId,

@@ -60,7 +60,7 @@ function assignmentView(row: AssignmentRecord, jobs: Jobs, person: Person) {
   };
 }
 
-const rateRow = (rate: RateRecord, person: Person) => ({
+export const rateRow = (rate: RateRecord, person: Person) => ({
   id: rate.rateId,
   costModel: rate.costModel,
   costRate: rate.costRate,
@@ -224,9 +224,6 @@ export async function purchaseRows(deps: InventoryDependencies, uow: UnitOfWork,
   const person = await personRefs(deps.users, uow, rows.map((row) => row.setBy));
   return rows.map((row) => purchaseRow(row, person));
 }
-
-/** `rateRow` for the recent changes, each with its asset and the row before it. */
-export const rateChangeRow = rateRow;
 
 export async function assetRequestViews(
   deps: InventoryDependencies,

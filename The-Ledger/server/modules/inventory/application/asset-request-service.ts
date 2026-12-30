@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { buildPage, NotFoundError, type ExecutionContext, type JsonValue, type UnitOfWork } from "../../../platform";
-import { requestsSeenBy, seesRequestFigures } from "../domain/access-policy";
+import { mayWithdraw, requestsSeenBy, seesRequestFigures } from "../domain/access-policy";
 import { parseCostModel } from "../domain/asset";
 import { ASSET_REQUEST_KINDS, requireSameAssetAsk, type AssetAsked } from "../domain/asset-request";
 import type { AssetRecord, AssetRequestRecord, Approved } from "../domain/asset-repositories";
@@ -114,39 +114,26 @@ function parseAsk(input: unknown, requestedBy: string): AssetAsked & { requestId
   };
 }
 
-/** The checks a change of an asset's money needs, when asked and again when approved (§4.17). */
-async function requireStillAgainst(
+// What a change of an asset's money needs, when asked and again when approved (§4.17). Each answers
+// with the row in force.
+
+async function requireRateStill(deps: InventoryDependencies, uow: UnitOfWork, asset: AssetRecord, asked: AssetAsked) {
+  requireNotRetired(asset);
+  const current = (await deps.assetCosts.ratesInForce(uow, [asset.assetId])).get(asset.assetId)!;
+  if (current.rateId !== asked.againstRateId) throw new RefusedError("RATE_CHANGED");
+  return current;
+}
+
+async function requirePurchaseCostStill(
   deps: InventoryDependencies,
   uow: UnitOfWork,
   asset: AssetRecord,
   asked: AssetAsked,
-): Promise<void> {
+) {
   requireNotRetired(asset);
-  const { assetId } = asset;
-  if (asked.kind === "rate") {
-    const current = (await deps.assetCosts.ratesInForce(uow, [assetId])).get(assetId)!;
-    if (current.rateId !== asked.againstRateId) throw new RefusedError("RATE_CHANGED");
-  } else {
-    const current = (await deps.assetCosts.purchaseCostsInForce(uow, [assetId])).get(assetId);
-    if ((current?.purchaseCostId ?? null) !== asked.againstPurchaseCostId) throw new RefusedError("RATE_CHANGED");
-  }
-}
-
-async function requireNeeded(
-  deps: InventoryDependencies,
-  uow: UnitOfWork,
-  assetId: string,
-  asked: AssetAsked,
-): Promise<void> {
-  if (asked.kind === "rate") {
-    const current = (await deps.assetCosts.ratesInForce(uow, [assetId])).get(assetId)!;
-    if (current.costModel === asked.costModel && current.costRate === asked.costRate) {
-      throw new RefusedError("REQUEST_NOT_NEEDED");
-    }
-  } else {
-    const current = (await deps.assetCosts.purchaseCostsInForce(uow, [assetId])).get(assetId);
-    if (current?.purchaseCost === asked.purchaseCost) throw new RefusedError("REQUEST_NOT_NEEDED");
-  }
+  const current = (await deps.assetCosts.purchaseCostsInForce(uow, [asset.assetId])).get(asset.assetId);
+  if ((current?.purchaseCostId ?? null) !== asked.againstPurchaseCostId) throw new RefusedError("RATE_CHANGED");
+  return current;
 }
 
 export async function askForAsset(deps: InventoryDependencies, context: ExecutionContext, input: unknown) {
@@ -170,8 +157,15 @@ export async function askForAsset(deps: InventoryDependencies, context: Executio
     } else {
       const assetId = asked.assetId!;
       const asset = await lockedAsset(deps, uow, assetId, "share");
-      await requireStillAgainst(deps, uow, asset, asked);
-      await requireNeeded(deps, uow, assetId, asked);
+      if (kind === "rate") {
+        const current = await requireRateStill(deps, uow, asset, asked);
+        if (current.costModel === asked.costModel && current.costRate === asked.costRate) {
+          throw new RefusedError("REQUEST_NOT_NEEDED");
+        }
+      } else {
+        const current = await requirePurchaseCostStill(deps, uow, asset, asked);
+        if (current?.purchaseCost === asked.purchaseCost) throw new RefusedError("REQUEST_NOT_NEEDED");
+      }
       if (await deps.assetRequests.hasPending(uow, actor.userId, assetId, kind)) {
         throw new RefusedError("REQUEST_PENDING");
       }
@@ -223,13 +217,14 @@ async function carryOut(
     return { assetId, ...written };
   }
   const { assetId } = asset!;
-  await requireStillAgainst(deps, uow, asset!, request);
   if (request.kind === "rate") {
+    const current = await requireRateStill(deps, uow, asset!, request);
     const rate = { costModel: request.costModel!, costRate: request.costRate!, request: from };
-    return { assetId, rateId: await recordRate(deps, uow, actor, assetId, rate), purchaseCostId: null };
+    return { assetId, rateId: await recordRate(deps, uow, actor, assetId, current, rate), purchaseCostId: null };
   }
+  const current = await requirePurchaseCostStill(deps, uow, asset!, request);
   const cost = { purchaseCost: request.purchaseCost!, request: from };
-  return { assetId, rateId: null, purchaseCostId: await recordPurchaseCost(deps, uow, actor, assetId, cost) };
+  return { assetId, rateId: null, purchaseCostId: await recordPurchaseCost(deps, uow, actor, assetId, current, cost) };
 }
 
 export async function approveAssetRequest(
@@ -285,9 +280,9 @@ function closeRequest(
   const parse = () => ({ requestId: parseId("requestId", rawId), written: note() });
   return command(deps, context, act, parse, async (uow, actor, { requestId, written }) => {
     await deps.assetRequests.lock(uow, requestId);
-    // Scope first: another manager's is not theirs to know of.
-    const request = await deps.assetRequests.find(uow, requestId, requestsSeenBy(actor));
-    if (request === null) throw new NotFoundError();
+    const request = await deps.assetRequests.find(uow, requestId, null);
+    // Whose it is comes first: another manager's is not theirs to know of.
+    if (request === null || (decision === "withdrawn" && !mayWithdraw(actor, request))) throw new NotFoundError();
     if (!planDecision(actor.userId, decision, request).changed) return viewOf(deps, uow, requestId);
     await deps.assetRequests.decide(uow, requestId, {
       status: decision,

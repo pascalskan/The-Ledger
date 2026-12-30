@@ -103,7 +103,7 @@ CREATE TABLE "inventory"."asset_requests" (
           AND num_nonnulls(new_asset_id, name, asset_type, description, serial_number, purchase_date, location_id, cost_model, cost_rate, against_rate_id) = 0
       END),
 	CONSTRAINT "asset_requests_name_check" CHECK (length(name) BETWEEN 1 AND 200 AND name = btrim(name) AND name !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'),
-	CONSTRAINT "asset_requests_type_check" CHECK (asset_type IN ('cleaning_equipment','maintenance_tools','security_equipment','horticultural_equipment','access_equipment','specialist_plant','other')),
+	CONSTRAINT "asset_requests_type_check" CHECK (asset_type IN ('cleaning_machine','power_tool','horticultural_machine','safety_equipment','security_equipment','measurement_equipment','other')),
 	CONSTRAINT "asset_requests_description_check" CHECK ((asset_type <> 'other' OR description IS NOT NULL) AND length(description) BETWEEN 1 AND 500 AND description = btrim(description) AND description !~ '[\u0001-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]'),
 	CONSTRAINT "asset_requests_serial_check" CHECK (length(serial_number) BETWEEN 1 AND 100 AND serial_number = btrim(serial_number) AND serial_number !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'),
 	CONSTRAINT "asset_requests_model_check" CHECK (cost_model IN ('per_hour','per_use')),
@@ -151,7 +151,7 @@ CREATE TABLE "inventory"."assets" (
 	"updated_at" timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
 	CONSTRAINT "assets_pkey" PRIMARY KEY("company_id","asset_id"),
 	CONSTRAINT "assets_name_check" CHECK (length(name) BETWEEN 1 AND 200 AND name = btrim(name) AND name !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'),
-	CONSTRAINT "assets_type_check" CHECK (asset_type IN ('cleaning_equipment','maintenance_tools','security_equipment','horticultural_equipment','access_equipment','specialist_plant','other')),
+	CONSTRAINT "assets_type_check" CHECK (asset_type IN ('cleaning_machine','power_tool','horticultural_machine','safety_equipment','security_equipment','measurement_equipment','other')),
 	CONSTRAINT "assets_description_check" CHECK ((asset_type <> 'other' OR description IS NOT NULL) AND length(description) BETWEEN 1 AND 500 AND description = btrim(description) AND description !~ '[\u0001-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]'),
 	CONSTRAINT "assets_serial_check" CHECK (length(serial_number) BETWEEN 1 AND 100 AND serial_number = btrim(serial_number) AND serial_number !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'),
 	CONSTRAINT "assets_status_check" CHECK (status IN ('available','assigned','maintenance','retired')),

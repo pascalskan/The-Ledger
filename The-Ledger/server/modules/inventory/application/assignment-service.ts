@@ -16,7 +16,7 @@ import { parseId } from "../domain/ids";
 import { lockedAsset, viewOfAsset } from "./asset-service";
 import { inUse } from "./asset-views";
 import { command, type Actor, type InventoryDependencies } from "./context";
-import { assignmentBody, fieldsOf, maintenanceBody, completionBody } from "./inputs";
+import { assignmentBody, completionBody, fieldsOf, maintenanceBody, optional } from "./inputs";
 import { audit, publishAsset } from "./records";
 
 // UC4a-17 to 20: who has the equipment, and its repair.
@@ -78,6 +78,8 @@ async function changeStatus(
   assetId: string,
   from: AssetStatus,
   to: Exclude<AssetStatus, "retired">,
+  /** The job of the assignment that causes it, so that the job's trail shows it (§8). */
+  jobId?: string | null,
 ): Promise<void> {
   // A move or a replacement stays `assigned`: nothing changed.
   if (from === to) return;
@@ -88,6 +90,7 @@ async function changeStatus(
     id: assetId,
     previousValue: { status: from },
     newValue: { status: to },
+    jobId,
   });
 }
 
@@ -121,8 +124,7 @@ export async function assignAsset(
     const sent = fieldsOf(assignmentBody, input);
     const assignmentId = parseId("assignmentId", sent.assignmentId);
     const target = parseTarget(sent);
-    const replaces =
-      sent.replaces === undefined || sent.replaces === null ? null : parseId("replaces", sent.replaces);
+    const replaces = optional(sent.replaces, (raw) => parseId("replaces", raw));
     return { assetId, assignmentId, target, replaces };
   };
   return command(deps, context, "assignAssets", parse, async (uow, actor, sent) => {
@@ -172,7 +174,10 @@ export async function assignAsset(
     if (target.jobId !== null && !isJobOpenForEquipment(jobs.get(target.jobId)!)) {
       throw new RefusedError("JOB_NOT_OPEN");
     }
-    if (target.workerId !== null && !isLiveWorker(holder)) throw new RefusedError("HOLDER_NOT_ALLOWED");
+    // Read again now that the asset is locked: the person may have been archived while this waited (§4.13).
+    if (target.workerId !== null && !isLiveWorker(await deps.users.getUserContext(uow, target.workerId))) {
+      throw new RefusedError("HOLDER_NOT_ALLOWED");
+    }
     if (target.siteId !== null && sites.get(target.siteId)) throw new RefusedError("SITE_ARCHIVED");
 
     const current = (await deps.assignments.openOf(uow, [assetId])).get(assetId);
@@ -191,6 +196,7 @@ export async function assignAsset(
           ...(facts.type === "job" && { jobId: current.jobId, managerId: facts.pmId }),
         });
       }
+      if (!mayEndAssignment(actor, facts)) throw new RefusedError("NOT_YOUR_ASSIGNMENT");
       reason = "job_over";
     }
 
@@ -200,7 +206,7 @@ export async function assignAsset(
     if (!(await deps.assignments.insert(uow, { assignmentId, assetId, ...target, assignedBy: actor.userId }))) {
       throw new RefusedError("ID_IN_USE");
     }
-    await changeStatus(deps, uow, assetId, asset.status, "assigned");
+    await changeStatus(deps, uow, assetId, asset.status, "assigned", target.jobId ?? current?.jobId);
     await audit(uow, {
       type: ASSIGNED_TYPE[target.targetType],
       source: "asset",
@@ -234,7 +240,7 @@ export async function endAssignment(
     if (row.endedAt !== null) return viewOfAsset(deps, uow, assetId);
     const shiftWasOpen = await busy(deps, uow, row);
     await endOne(deps, uow, actor, row, "returned");
-    await changeStatus(deps, uow, assetId, asset.status, "available");
+    await changeStatus(deps, uow, assetId, asset.status, "available", row.jobId);
     return viewOfAsset(deps, uow, assetId, shiftWasOpen);
   });
 }
@@ -249,7 +255,7 @@ export async function startMaintenance(
     const assetId = parseId("assetId", rawId);
     const sent = fieldsOf(maintenanceBody, input);
     const maintenanceId = parseId("maintenanceId", sent.maintenanceId);
-    const notes = sent.notes === undefined || sent.notes === null ? null : maintenanceNotes(sent.notes);
+    const notes = optional(sent.notes, maintenanceNotes);
     return { assetId, maintenanceId, notes };
   };
   return command(deps, context, "maintainAssets", parse, async (uow, actor, { assetId, maintenanceId, notes }) => {
@@ -268,7 +274,7 @@ export async function startMaintenance(
     const endedAssignmentId = current?.assignmentId ?? null;
     const record = { maintenanceId, assetId, startedBy: actor.userId, endedAssignmentId, notes };
     if (!(await deps.maintenance.insert(uow, record))) throw new RefusedError("ID_IN_USE");
-    await changeStatus(deps, uow, assetId, asset.status, "maintenance");
+    await changeStatus(deps, uow, assetId, asset.status, "maintenance", current?.jobId);
     await audit(uow, {
       type: "assetMaintenanceStarted",
       source: "asset",
@@ -291,7 +297,7 @@ export async function completeMaintenance(
     const assetId = parseId("assetId", rawId);
     const maintenanceId = parseId("maintenanceId", rawMaintenanceId);
     const sent = fieldsOf(completionBody, input ?? {});
-    const notes = sent.notes === undefined || sent.notes === null ? null : maintenanceNotes(sent.notes);
+    const notes = optional(sent.notes, maintenanceNotes);
     return { assetId, maintenanceId, notes };
   };
   return command(deps, context, "maintainAssets", parse, async (uow, actor, { assetId, maintenanceId, notes }) => {

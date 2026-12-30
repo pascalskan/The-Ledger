@@ -12,21 +12,18 @@ import {
   type AssetFields,
   type CostModel,
 } from "../domain/asset";
-import type { AssetRecord } from "../domain/asset-repositories";
+import type { AssetRecord, PurchaseCostRecord, RateRecord } from "../domain/asset-repositories";
 import { parseAmount } from "../domain/decimal";
 import { RefusedError } from "../domain/errors";
 import { parseId } from "../domain/ids";
 import type { RowLock } from "../domain/repositories";
 import { assetViews } from "./asset-views";
 import { command, type Actor, type InventoryDependencies } from "./context";
-import { assetBody, assetChanges, fieldsOf, purchaseCostBody, rateBody } from "./inputs";
+import { assetBody, assetChanges, fieldsOf, purchaseCostBody, rateBody, optional } from "./inputs";
 import { audit, publishAsset } from "./records";
 
 // UC4a-13 to 16 and 21. The writes of a creation, a rate and a purchase cost are one code each, run by
 // the CEO's own command and by the approval of a request (§4.17).
-
-const optional = <T>(raw: unknown, parse: (value: unknown) => T): T | null =>
-  raw === undefined || raw === null ? null : parse(raw);
 
 export async function viewOfAsset(
   deps: InventoryDependencies,
@@ -113,10 +110,11 @@ export async function recordRate(
   uow: UnitOfWork,
   actor: Actor,
   assetId: string,
+  /** The rate in force, as the caller read it under the asset lock. */
+  current: RateRecord,
   rate: { readonly costModel: CostModel; readonly costRate: string; readonly request: FromRequest | null },
 ): Promise<string> {
   const { costModel, costRate, request } = rate;
-  const current = (await deps.assetCosts.ratesInForce(uow, [assetId])).get(assetId)!;
   const rateId = randomUUID();
   await deps.assetCosts.insertRate(uow, { rateId, assetId, costModel, costRate, setBy: actor.userId });
   await audit(uow, {
@@ -135,10 +133,10 @@ export async function recordPurchaseCost(
   uow: UnitOfWork,
   actor: Actor,
   assetId: string,
+  current: PurchaseCostRecord | undefined,
   cost: { readonly purchaseCost: string; readonly request: FromRequest | null },
 ): Promise<string> {
   const { purchaseCost, request } = cost;
-  const current = (await deps.assetCosts.purchaseCostsInForce(uow, [assetId])).get(assetId);
   const purchaseCostId = randomUUID();
   await deps.assetCosts.insertPurchaseCost(uow, { purchaseCostId, assetId, purchaseCost, setBy: actor.userId });
   await audit(uow, {
@@ -184,7 +182,7 @@ export async function createAsset(deps: InventoryDependencies, context: Executio
       purchaseCost: optional(sent.purchaseCost, (raw) => parseAmount("purchaseCost", raw)),
     };
   };
-  return command(deps, context, "changeAssets", parse, async (uow, actor, sent) => {
+  return command(deps, context, "createAssets", parse, async (uow, actor, sent) => {
     const repeat = async (found: AssetRecord) => {
       if (found.createdBy !== actor.userId) throw new RefusedError("ID_IN_USE");
       return { asset: await viewOfAsset(deps, uow, found.assetId), created: false };
@@ -220,7 +218,7 @@ export async function updateAsset(
     };
     return { assetId, changes };
   };
-  return command(deps, context, "changeAssets", parse, async (uow, _actor, { assetId, changes }) => {
+  return command(deps, context, "editAssets", parse, async (uow, _actor, { assetId, changes }) => {
     const asset = await lockedAsset(deps, uow, assetId);
     const next: AssetFields = {
       name: asset.name,
@@ -269,12 +267,12 @@ export async function setAssetRate(
       costRate: parseAmount("costRate", sent.costRate),
     };
   };
-  return command(deps, context, "changeAssets", parse, async (uow, actor, { assetId, costModel, costRate }) => {
+  return command(deps, context, "setAssetCosts", parse, async (uow, actor, { assetId, costModel, costRate }) => {
     const asset = await lockedAsset(deps, uow, assetId);
     const current = (await deps.assetCosts.ratesInForce(uow, [assetId])).get(assetId)!;
     if (current.costModel === costModel && current.costRate === costRate) return viewOfAsset(deps, uow, assetId);
     requireNotRetired(asset);
-    await recordRate(deps, uow, actor, assetId, { costModel, costRate, request: null });
+    await recordRate(deps, uow, actor, assetId, current, { costModel, costRate, request: null });
     return viewOfAsset(deps, uow, assetId);
   });
 }
@@ -289,19 +287,19 @@ export async function setPurchaseCost(
     assetId: parseId("assetId", rawId),
     purchaseCost: parseAmount("purchaseCost", fieldsOf(purchaseCostBody, input).purchaseCost),
   });
-  return command(deps, context, "changeAssets", parse, async (uow, actor, { assetId, purchaseCost }) => {
+  return command(deps, context, "setAssetCosts", parse, async (uow, actor, { assetId, purchaseCost }) => {
     const asset = await lockedAsset(deps, uow, assetId);
     const current = (await deps.assetCosts.purchaseCostsInForce(uow, [assetId])).get(assetId);
     if (current?.purchaseCost === purchaseCost) return viewOfAsset(deps, uow, assetId);
     requireNotRetired(asset);
-    await recordPurchaseCost(deps, uow, actor, assetId, { purchaseCost, request: null });
+    await recordPurchaseCost(deps, uow, actor, assetId, current, { purchaseCost, request: null });
     return viewOfAsset(deps, uow, assetId);
   });
 }
 
 export async function retireAsset(deps: InventoryDependencies, context: ExecutionContext, rawId: unknown) {
   const parse = () => parseId("assetId", rawId);
-  return command(deps, context, "changeAssets", parse, async (uow, actor, assetId) => {
+  return command(deps, context, "retireAssets", parse, async (uow, actor, assetId) => {
     const asset = await lockedAsset(deps, uow, assetId);
     if (asset.status === "retired") return viewOfAsset(deps, uow, assetId);
     if ((await deps.assignments.openOf(uow, [assetId])).has(assetId)) throw new RefusedError("ASSIGNMENT_OPEN");
