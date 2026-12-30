@@ -108,14 +108,14 @@ export type AttentionList = (typeof ATTENTION_LISTS)[number];
  * A list that depends on another module's status: batches are read until one more row than asked
  * matches or the rows end, and the cursor is the last row returned (§4.10).
  */
-async function matching(
+export async function matching<Row>(
   limit: number,
   after: PairPosition | null,
-  read: (after: PairPosition | null, limit: number) => Promise<LocationRecord[]>,
-  keep: (rows: readonly LocationRecord[]) => Promise<LocationRecord[]>,
-  keyOf: (row: LocationRecord) => PairPosition,
-): Promise<Page<LocationRecord>> {
-  const found: LocationRecord[] = [];
+  read: (after: PairPosition | null, limit: number) => Promise<Row[]>,
+  keep: (rows: readonly Row[]) => Promise<Row[]>,
+  keyOf: (row: Row) => PairPosition,
+): Promise<Page<Row>> {
+  const found: Row[] = [];
   let position = after;
   while (found.length <= limit) {
     const batch = await read(position, MAX_LIMIT);

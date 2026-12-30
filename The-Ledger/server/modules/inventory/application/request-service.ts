@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { buildPage, NotFoundError, type ExecutionContext, type UnitOfWork } from "../../../platform";
-import { requestsSeenBy, seesRequestFigures } from "../domain/access-policy";
+import { mayWithdraw, requestsSeenBy, seesRequestFigures } from "../domain/access-policy";
 import { isAtLeast, negate, parseQuantity, totalCost } from "../domain/decimal";
 import { RefusedError } from "../domain/errors";
 import { parseId } from "../domain/ids";
-import { overLimit, REQUEST_LIMITS, WEEK_MS } from "../domain/limit";
 import { requireEnough, writeOffReason } from "../domain/movement";
 import type { WriteOffRequestRecord } from "../domain/repositories";
 import {
@@ -15,11 +14,12 @@ import {
   type Decision,
   type WriteOffAsked,
 } from "../domain/request";
-import { command, query, type Actor, type InventoryDependencies } from "./context";
+import { command, query, type InventoryDependencies } from "./context";
 import { askBody, fieldsOf, noteBody, pageOf, requestQuery, timeCursor } from "./inputs";
 import { lockGoods, recordWriteOff, requireOpen } from "./movement-service";
 import { personRefs } from "./people";
 import { audit } from "./records";
+import { requireWithinLimit } from "./request-limit";
 import { requestViews } from "./views";
 
 // UC4a-27 to 29 and Q4a-15: a write-off a manager asks the CEO for (§4.17).
@@ -31,22 +31,6 @@ const LOOK_BACK_MS = 30 * 86_400_000;
 async function viewOf(deps: InventoryDependencies, uow: UnitOfWork, requestId: string) {
   const request = (await deps.writeOffRequests.find(uow, requestId, null))!;
   return (await requestViews(deps, uow, [request]))[0]!;
-}
-
-/** A new request only, after every other check: the acting user's row lock keeps two in turn. */
-async function requireWithinLimit(deps: InventoryDependencies, uow: UnitOfWork, actor: Actor): Promise<void> {
-  const now = await deps.writeOffRequests.readClock(uow);
-  const lifted = await deps.operations.getLimitLiftedAt(uow, actor.userId);
-  const times = await deps.writeOffRequests.requestTimes(
-    uow,
-    actor.userId,
-    new Date(now.getTime() - WEEK_MS),
-    lifted,
-  );
-  const over = overLimit(times, now, REQUEST_LIMITS);
-  if (over === null) return;
-  deps.logLimit(actor.userId, over.exceeded);
-  throw new RefusedError("REQUEST_LIMIT", { retryAfterSeconds: over.retryAfterSeconds });
 }
 
 export async function askForWriteOff(deps: InventoryDependencies, context: ExecutionContext, input: unknown) {
@@ -79,7 +63,7 @@ export async function askForWriteOff(deps: InventoryDependencies, context: Execu
       throw new RefusedError("REQUEST_PENDING");
     }
     requireEnough((await deps.levels.read(uow, itemId, locationId)) ?? "0.000", quantity);
-    await requireWithinLimit(deps, uow, actor);
+    await requireWithinLimit(deps, uow, actor.userId);
     if (!(await deps.writeOffRequests.insert(uow, asked))) {
       const raced = await again();
       if (raced !== null) return raced;
@@ -142,9 +126,9 @@ function closeRequest(
   const parse = () => ({ requestId: parseId("requestId", rawId), written: note() });
   return command(deps, context, act, parse, async (uow, actor, { requestId, written }) => {
     await deps.writeOffRequests.lock(uow, requestId);
-    // Scope first: another manager's is not theirs to know of.
-    const request = await deps.writeOffRequests.find(uow, requestId, requestsSeenBy(actor));
-    if (request === null) throw new NotFoundError();
+    const request = await deps.writeOffRequests.find(uow, requestId, null);
+    // Whose it is comes first: another manager's is not theirs to know of.
+    if (request === null || (decision === "withdrawn" && !mayWithdraw(actor, request))) throw new NotFoundError();
     if (!planDecision(actor.userId, decision, request).changed) return viewOf(deps, uow, requestId);
     await deps.writeOffRequests.decide(uow, requestId, { status: decision, decidedBy: actor.userId, note: written });
     await audit(uow, {

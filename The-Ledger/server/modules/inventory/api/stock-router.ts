@@ -15,7 +15,7 @@ import * as shape from "./responses";
 // use case confirms the actor again under its locks.
 
 /** A route that takes nothing refuses anything sent. */
-function noBody(req: Request): void {
+export function noBody(req: Request): void {
   const body: unknown = req.body;
   if (body !== undefined && !z.strictObject({}).safeParse(body).success) {
     throw new ValidationError(undefined, { body: ["This request takes no details."] });
@@ -23,7 +23,7 @@ function noBody(req: Request): void {
 }
 
 /** A body that may be left out. One sent and not parsed, as text or a form is, is refused. */
-function optionalBody(req: Request): unknown {
+export function optionalBody(req: Request): unknown {
   const body: unknown = req.body;
   const sent = Number(req.headers["content-length"] ?? 0) > 0 || req.headers["transfer-encoding"] !== undefined;
   if (body === undefined && sent) {
@@ -33,7 +33,7 @@ function optionalBody(req: Request): unknown {
 }
 
 /** Only a list takes a query: elsewhere a key is unknown, so `400`. It runs after the role check. */
-const noQuery: RequestHandler = (req, _res, next) => {
+export const noQuery: RequestHandler = (req, _res, next) => {
   const known = z.strictObject({}).safeParse(req.query).success;
   next(known ? undefined : new ValidationError(undefined, { query: ["This request takes no query."] }));
 };

@@ -10,9 +10,19 @@ import type {
   getJobContexts,
   getLimitLiftedAt,
   getSiteContexts,
+  listOpenShifts,
+  lockJobForSubmission,
   lockSiteForUse,
 } from "../../operational";
 import { may, rolesFor, type Act, type ActorRole } from "../domain/access-policy";
+import type {
+  AssetCostRepository,
+  AssetRepository,
+  AssetRequestRepository,
+  AssignmentRepository,
+  MaintenanceRepository,
+  UsageRepository,
+} from "../domain/asset-repositories";
 import { parseId } from "../domain/ids";
 import type { LimitWindow } from "../domain/limit";
 import type {
@@ -38,6 +48,8 @@ export interface Operations {
   readonly getSiteContexts: typeof getSiteContexts;
   readonly getJobContexts: typeof getJobContexts;
   readonly getLimitLiftedAt: typeof getLimitLiftedAt;
+  readonly lockJobForSubmission: typeof lockJobForSubmission;
+  readonly listOpenShifts: typeof listOpenShifts;
 }
 
 export interface InventoryDependencies {
@@ -51,6 +63,12 @@ export interface InventoryDependencies {
   readonly movements: MovementRepository<UnitOfWork>;
   readonly costs: CostRepository<UnitOfWork>;
   readonly writeOffRequests: WriteOffRequestRepository<UnitOfWork>;
+  readonly assets: AssetRepository<UnitOfWork>;
+  readonly assignments: AssignmentRepository<UnitOfWork>;
+  readonly maintenance: MaintenanceRepository<UnitOfWork>;
+  readonly usage: UsageRepository<UnitOfWork>;
+  readonly assetCosts: AssetCostRepository<UnitOfWork>;
+  readonly assetRequests: AssetRequestRepository<UnitOfWork>;
   /** The `WARN` line of a refusal at a request limit (§4.17). */
   readonly logLimit: (userId: string, windows: readonly LimitWindow[]) => void;
 }

@@ -64,6 +64,16 @@ const TABLES = [
   "write_off_requests",
 ] as const;
 
+const EQUIPMENT_TABLES = [
+  "asset_assignments",
+  "asset_maintenance",
+  "asset_purchase_costs",
+  "asset_rates",
+  "asset_requests",
+  "asset_usage",
+  "assets",
+];
+
 type World = { companyId: string; userId: string; itemId: string; depotId: string; vanId: string };
 
 const item = (w: World, change: Row = {}): Statement =>
@@ -182,6 +192,16 @@ describe("grants (§3.9)", () => {
 
   it("gives the app exactly the columns of the table", async () => {
     expect(await privileges("ledger_app")).toEqual([
+      "asset_assignments INSERT asset_id,assigned_by,assignment_id,company_id,job_id,site_id,target_type,worker_id",
+      "asset_assignments UPDATE end_reason,ended_at,ended_by",
+      "asset_maintenance INSERT asset_id,company_id,ended_assignment_id,maintenance_id,notes,started_by",
+      "asset_maintenance UPDATE completed_at,completed_by,completion_notes",
+      "asset_purchase_costs INSERT asset_id,company_id,currency,purchase_cost,purchase_cost_id,set_by",
+      "asset_rates INSERT asset_id,company_id,cost_model,cost_rate,currency,rate_id,set_by",
+      "asset_requests INSERT against_purchase_cost_id,against_rate_id,asset_id,asset_type,company_id,cost_model,cost_rate,currency,description,kind,location_id,name,new_asset_id,purchase_cost,purchase_date,request_id,requested_by,serial_number",
+      "asset_requests UPDATE asset_id,decided_at,decided_by,decision_note,purchase_cost_id,rate_id,status",
+      "assets INSERT asset_id,asset_type,company_id,created_by,description,location_id,name,purchase_date,serial_number",
+      "assets UPDATE asset_type,description,location_id,name,purchase_date,retired_at,retired_by,serial_number,status,updated_at",
       "stock_item_costs INSERT company_id,cost_id,currency,set_by,stock_item_id,unit_cost",
       "stock_items INSERT category,company_id,created_by,description,name,reorder_threshold,sku,stock_item_id,unit",
       "stock_items UPDATE category,description,discontinued_at,discontinued_by,name,reorder_threshold,sku,status,updated_at",
@@ -194,16 +214,17 @@ describe("grants (§3.9)", () => {
       "write_off_requests INSERT company_id,location_id,quantity,reason,request_id,requested_by,stock_item_id",
       "write_off_requests UPDATE decided_at,decided_by,decision_note,status",
     ]);
-    expect(await readable("ledger_app")).toEqual([...TABLES]);
+    expect(await readable("ledger_app")).toEqual([...EQUIPMENT_TABLES, ...TABLES]);
   });
 
   it("gives the worker the usage columns, no cost or request table, and the runtime role nothing", async () => {
     expect(await privileges("ledger_worker")).toEqual([
+      "asset_usage INSERT asset_id,company_id,duration_minutes,equipment_record_id,job_id,submission_id,worker_id",
       "stock_levels INSERT company_id,location_id,quantity_available,stock_item_id,updated_at",
       "stock_levels UPDATE quantity_available,updated_at",
       "stock_movements INSERT company_id,job_id,kind,location_id,movement_id,quantity,source_mutation_id,stock_item_id,submission_id,worker_id",
     ]);
-    expect(await readable("ledger_worker")).toEqual(["stock_items", "stock_levels", "stock_movements"]);
+    expect(await readable("ledger_worker")).toEqual(["asset_usage", "stock_items", "stock_levels", "stock_movements"]);
     expect(await readable("ledger_runtime")).toEqual([]);
     expect(await lines("SELECT has_schema_privilege('ledger_runtime', 'inventory', 'USAGE')::text AS line")).toEqual(["false"]);
   });
@@ -214,7 +235,7 @@ describe("grants (§3.9)", () => {
               || array_to_string(p.proconfig, ',') AS line
          FROM pg_proc p WHERE p.pronamespace = 'inventory'::regnamespace`,
     );
-    expect(found).toHaveLength(14);
+    expect(found).toHaveLength(22);
     expect(new Set(found)).toEqual(new Set(["false false search_path=pg_catalog"]));
   });
 });

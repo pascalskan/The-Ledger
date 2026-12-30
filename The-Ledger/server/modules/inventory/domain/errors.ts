@@ -11,7 +11,22 @@ export type InvalidValueRule =
 
 /** Every field a value may be refused for. `api/errors.ts` does not compile without each of them. */
 export type FieldName =
+  | "againstPurchaseCostId"
+  | "againstRateId"
+  | "assetId"
+  | "assignmentId"
   | "category"
+  | "costModel"
+  | "costRate"
+  | "kind"
+  | "maintenanceId"
+  | "notes"
+  | "purchaseCost"
+  | "purchaseDate"
+  | "replaces"
+  | "serialNumber"
+  | "targetType"
+  | "workerId"
   | "cursor"
   | "description"
   | "fromLocationId"
@@ -68,7 +83,18 @@ export type RefusalCode =
   | "SITE_ARCHIVED"
   | "NOT_A_DEPOT"
   | "HOLDER_NOT_ALLOWED"
-  | "LOCATION_NOT_AVAILABLE";
+  | "LOCATION_NOT_AVAILABLE"
+  | "TARGET_NOT_FOUND"
+  | "NOT_YOUR_ASSIGNMENT"
+  | "ASSET_ALREADY_ASSIGNED"
+  | "ASSIGNMENT_CHANGED"
+  | "ASSIGNMENT_OPEN"
+  | "ALREADY_IN_MAINTENANCE"
+  | "REQUEST_NOT_NEEDED"
+  | "RATE_CHANGED"
+  | "ASSET_RETIRED"
+  | "ASSET_IN_MAINTENANCE"
+  | "JOB_NOT_OPEN";
 
 export class RefusedError extends Error {
   override readonly name = "RefusedError";
