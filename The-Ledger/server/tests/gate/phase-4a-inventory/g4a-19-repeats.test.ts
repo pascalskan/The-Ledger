@@ -129,9 +129,20 @@ describe('G4a-20 cost changes queue on the item', () => {
   it('G4a-20 (L): two receipts that update the catalogue to one new cost write one cost row', async () => {
     const s = await scene(h);
     const st = await stocked(g, s, '0');
-    const got = () => receipt(st.itemId, st.depot, '1', { unitCost: '7.0000', updateCatalogueCost: true });
-    expect(await heldAt(PLACE, [st.depot], () => post(g, s.c1, '/replenishments', got()), () => post(g, s.p1, '/replenishments', got())))
-      .toEqual(['201', '201']);
+    const got = (place: string) => receipt(st.itemId, place, '1', { unitCost: '7.0000', updateCatalogueCost: true });
+    // Two places, so that no level queues them: only the item can. The first is held as it writes the new cost.
+    const pause = await pauseOn(h, 'stock_item_costs', 'INSERT', 'true');
+    let both;
+    try {
+      const first = started(post(g, s.c1, '/replenishments', got(st.depot)));
+      await waitForLockWaiters(h, 1);
+      const second = started(post(g, s.p1, '/replenishments', got(st.van)));
+      await waitForLockWaiters(h, 2);
+      both = [first, second];
+    } finally {
+      await pause.release();
+    }
+    expect((await Promise.all(both.map((x) => x.answer))).map(outcome)).toEqual(['201', '201']);
     expect(await history(st.itemId)).toEqual(['2.5000', '7.0000']);
     await sumsHold(h, s.companyId);
   });

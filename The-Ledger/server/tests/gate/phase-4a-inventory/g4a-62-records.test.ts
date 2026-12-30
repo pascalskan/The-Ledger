@@ -58,8 +58,7 @@ async function records(s: Scene, label: string, actor: { userId: string; role: s
     const entry = matching[0]!;
     expect([label, entry.source_object_type, entry.actor_id, entry.actor_role, entry.job_id]).toEqual([label, sourceType, actor.userId, actor.role, null]);
     const have = matching.flatMap(values);
-    // Soft, so that one entry's missing value does not hide the commands after it.
-    expect.soft(holds.map(norm).filter((v) => !have.includes(v)), `${label}: ${type} values ${JSON.stringify(matching.map((e) => [e.previous_value, e.new_value]))}`).toEqual([]);
+    expect(holds.map(norm).filter((v) => !have.includes(v)), `${label}: ${type} values ${JSON.stringify(matching.map((e) => [e.previous_value, e.new_value]))}`).toEqual([]);
   }
   expect([label, events.map((e) => e.event_type).sort()]).toEqual([label, [...want.events].sort()]);
   for (const event of events) {
@@ -129,9 +128,12 @@ describe('G4a-62 every stock command and what it records', () => {
     }, async () => replenish(g, s.c1, itemId, depot, '1', { unitCost: '6.0000', updateCatalogueCost: true }));
     const moved = move(itemId, depot, van, '2');
     await records(s, 'transfer', pm, {
-      audit: [['stock_transfer_recorded', 'stock_movement', null, [itemId, depot, van, 2, moved.transferId, 16, 14, 0, 2]]],
+      audit: [['stock_transfer_recorded', 'stock_movement', null, [itemId, depot, van, 2, 16, 14, 0, 2]]],
       events: ['StockLevelUpdated', 'StockLevelUpdated'],
     }, async () => sent(await post(g, s.p1, '/transfers', moved), 201));
+    const [out] = await auditEntries(h, s.companyId, { type: 'stock_transfer_recorded' });
+    const sides = await h.ownerQuery<{ id: string }>('SELECT movement_id AS id FROM inventory.stock_movements WHERE transfer_id = $1 ORDER BY kind DESC', [moved.transferId]);
+    expect(out!.metadata, '§8: metadata').toMatchObject({ transferId: moved.transferId, movementIds: sides.rows.map((r) => r.id) });
     await records(s, 'transfer again', pm, { audit: [], events: [] }, async () => sent(await post(g, s.p1, '/transfers', moved), 200));
     const lost = writeOff(itemId, depot, '3', { reason: 'broken in the rain' });
     await records(s, 'write-off', ceo, {
@@ -167,10 +169,13 @@ describe('G4a-62 every stock command and what it records', () => {
     await records(s, 'crossing write-off', { userId: s.ceo.userId, role: 'ceo' }, {
       audit: [
         ['stock_writeoff_approved', 'stock_movement', lost.movementId as string, [4]],
-        ['stock_low_alert_triggered', 'stock_movement', lost.movementId as string, [12, 8, 10, 'below_threshold']],
+        ['stock_low_alert_triggered', 'stock_movement', lost.movementId as string, [12, 8]],
       ],
       events: ['StockLevelUpdated', 'StockWriteOffApproved', 'StockLowAlertTriggered'],
     }, async () => sent(await post(g, s.c1, '/write-offs', lost), 201));
+    const [alert] = await auditEntries(h, s.companyId, { type: 'stock_low_alert_triggered' });
+    expect(Number(alert!.metadata.threshold), '§8: metadata').toBe(10);
+    expect(alert!.metadata.reason).toBe('below_threshold');
   });
 });
 
