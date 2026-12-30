@@ -60,7 +60,16 @@ export function stockChange(
   place: { readonly stockItemId: string; readonly locationId: string } | null,
 ): StockChange | null {
   if (before.recordType !== "inventory_mutation" || after.recordType !== "inventory_mutation") return null;
-  const change = toUnits(before.quantity, QUANTITY_SCALE) - toUnits(after.quantity, QUANTITY_SCALE);
+  return countChange(before.quantity, after.quantity, place);
+}
+
+/** The same, from the two quantities of a stock record. */
+export function countChange(
+  previous: string,
+  corrected: string,
+  place: { readonly stockItemId: string; readonly locationId: string } | null,
+): StockChange | null {
+  const change = toUnits(previous, QUANTITY_SCALE) - toUnits(corrected, QUANTITY_SCALE);
   if (change === 0n) return null;
   if (place === null) throw new Error("A stock record has an item and a location");
   return { stockItemId: place.stockItemId, locationId: place.locationId, quantity: fromUnits(change, QUANTITY_SCALE) };

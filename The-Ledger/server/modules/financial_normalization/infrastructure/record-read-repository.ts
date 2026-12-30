@@ -363,6 +363,46 @@ export const recordReadRepository: RecordReadRepository<UnitOfWork> = {
     }));
   },
 
+  async listCorrectionCandidates(uow, page) {
+    const after =
+      page.after === null
+        ? sql``
+        : sql`AND (c.approved_at, c.correction_id) < (${page.after.approvedAt}::timestamptz, ${page.after.recordId}::uuid)`;
+    const result = await uow.tx.execute(sql`
+      SELECT c.correction_id, c.record_id, h.record_type, h.job_id, h.worker_id, h.submission_id,
+             ${epoch(sql`c.approved_at`)} AS approved_at, ${micros(sql`c.approved_at`)} AS position,
+             m.stock_item_id, m.location_id, c.corrected_quantity::text AS corrected_quantity,
+             coalesce(p.corrected_quantity, m.quantity)::text AS previous_quantity
+        FROM ${correctionRecords} AS c
+        JOIN ${records} AS h ON h.company_id = c.company_id AND h.record_id = c.record_id
+        LEFT JOIN ${inventoryMutations} AS m ON m.company_id = h.company_id AND m.record_id = h.record_id
+        LEFT JOIN ${correctionRecords} AS p
+          ON p.company_id = c.company_id AND p.record_id = c.record_id AND p.sequence = c.sequence - 1
+       WHERE c.company_id = ${uow.context.companyId}
+         AND c.approved_at < clock_timestamp() - interval '15 minutes' ${after}
+       ORDER BY c.approved_at DESC, c.correction_id DESC
+       LIMIT ${page.limit}`);
+    return result.rows.map((row: Row) => ({
+      correctionId: text(row.correction_id),
+      recordId: text(row.record_id),
+      recordType: text(row.record_type) as RecordType,
+      jobId: text(row.job_id),
+      workerId: row.worker_id === null ? null : text(row.worker_id),
+      submissionId: text(row.submission_id),
+      approvedAt: at(row.approved_at),
+      position: text(row.position),
+      stock:
+        row.record_type === "inventory_mutation"
+          ? {
+              stockItemId: text(row.stock_item_id),
+              locationId: text(row.location_id),
+              previousQuantity: text(row.previous_quantity),
+              correctedQuantity: text(row.corrected_quantity),
+            }
+          : null,
+    }));
+  },
+
   async sumJob(uow, jobId) {
     const { companyId } = uow.context;
     // A job with no records still answers the count of its waiting requests.

@@ -6,7 +6,9 @@ import { statementsDuring } from "../../scripts/tenant-statement-spy";
 import {
   buildRegistries,
   createApiApp,
+  createExecutionContext,
   createLogger,
+  createOutboxWorker,
   createTestPools,
   importAuthKeys,
   loadApiConfig,
@@ -14,6 +16,7 @@ import {
   readTestDatabaseInputs,
   seedCompanies,
   signPlatformToken,
+  toCompanyId,
   type AuthKeys,
   type TestPools,
 } from "../../platform/testing/index";
@@ -22,6 +25,7 @@ import { createInventoryModule } from "../inventory";
 import { operationalModule } from "../operational";
 import { createReviewCentreModule } from "../review_centre";
 import { tenantModule } from "../tenant";
+import { EVENT_CATALOGUE } from "./domain/catalogue";
 import { createFinancialNormalizationModule } from "./index";
 
 // UC5-04 to 06 and Q5-04, 05 (§4.7, §5.3, §5.6) against the real database, through the real routes.
@@ -36,6 +40,7 @@ const WHY_LESS = "Lunch was taken";
 
 let pools: TestPools;
 let app: ReturnType<typeof createApiApp>;
+let publisher: ReturnType<typeof buildRegistries>["runner"];
 let auth: AuthKeys;
 
 beforeAll(async () => {
@@ -76,6 +81,7 @@ beforeAll(async () => {
     emailTransport: noProviderEmailTransport,
   });
   app = createApiApp({ config, logger, db: pools.app, auth, registries });
+  publisher = registries.runner;
 });
 afterAll(async () => {
   await pools.end();
@@ -1025,5 +1031,150 @@ describe("two that overlap for certain", () => {
       expect((await reject(w.ceo, made.requestId)).status).toBe(200);
       expect((await reject(w.ceo, made.requestId)).status).toBe(200);
     });
+  });
+});
+
+// ---- With Inventory's real subscriber (4a §4.16), delivered by the outbox worker. ----
+
+/** Runs the worker until nothing waits. An event given up is an `ERROR` line, and fails the test. */
+async function drain(): Promise<void> {
+  const lost: string[] = [];
+  const logger = createLogger({ service: "worker", level: "error", destination: { write: (line) => void lost.push(line) } });
+  const registries = buildRegistries({
+    modules: [
+      createIdentityModule({ provideCeoReentry: true }),
+      tenantModule,
+      operationalModule,
+      createReviewCentreModule(),
+      createInventoryModule({ consumeUsage: true }),
+      createFinancialNormalizationModule(),
+    ],
+    process: "worker",
+    pool: pools.worker,
+    logger,
+    nodeEnv: "test",
+    appOrigin: "http://localhost:5000",
+    emailTransport: noProviderEmailTransport,
+  });
+  const worker = createOutboxWorker({
+    pool: pools.worker,
+    runner: registries.runner,
+    subscribers: registries.subscribers,
+    settings: { maxAttempts: 1, baseBackoffMs: 20, pollIntervalMs: 20, batchSize: 50, staleLockMs: 300000 },
+    logger,
+  });
+  for (let cycle = 0; cycle < 500; cycle += 1) {
+    if ((await worker.runOnce()).claimed === 0) return expect(lost).toEqual([]);
+  }
+  throw new Error("The events were not all handled");
+}
+
+/** The usage of a seeded mutation, published as its approval would have. */
+async function used(w: World, mutationId: string) {
+  const [row] = await owner<Record<string, string>>(
+    `SELECT r.job_id, r.worker_id, r.submission_id, m.stock_item_id, m.location_id, m.quantity::text AS quantity
+       FROM financial.records r JOIN financial.inventory_mutations m USING (company_id, record_id)
+      WHERE r.record_id = $1`,
+    [mutationId],
+  );
+  const context = createExecutionContext({
+    companyId: toCompanyId(w.companyId),
+    actor: { kind: "user", userId: w.ceo.userId, role: "ceo" },
+  });
+  await publisher.forModule("financial_normalization")(context, (uow) =>
+    uow.events.record({
+      eventType: EVENT_CATALOGUE.inventoryMutationCreated.type,
+      sourceObjectType: "record",
+      sourceObjectId: mutationId,
+      jobId: row!.job_id,
+      payload: {
+        mutationId, jobId: row!.job_id!, workerId: row!.worker_id!, submissionId: row!.submission_id!,
+        stockItemId: row!.stock_item_id!, locationId: row!.location_id!, quantity: row!.quantity!,
+      },
+    }),
+  );
+}
+
+const level = async (mutationId: string) =>
+  (
+    await owner<{ quantity: string }>(
+      `SELECT l.quantity_available::text AS quantity FROM inventory.stock_levels l
+         JOIN financial.inventory_mutations m USING (company_id, stock_item_id, location_id)
+        WHERE m.record_id = $1`,
+      [mutationId],
+    )
+  )[0]?.quantity;
+
+/** Seventeen minutes pass for the corrections of a company; no user of the database may do this. */
+const aged = (w: World) =>
+  asOwner(async (query) => {
+    await query("ALTER TABLE financial.correction_records DISABLE TRIGGER USER", []);
+    await query(
+      "UPDATE financial.correction_records SET approved_at = approved_at - interval '17 minutes' WHERE company_id = $1",
+      [w.companyId],
+    );
+    await query("ALTER TABLE financial.correction_records ENABLE TRIGGER USER", []);
+  });
+
+describe("stock corrections, as Inventory applies them", () => {
+  it("end a void and a raised quantity in the right level, once, applied before the usage or after it", async () => {
+    const w = await world();
+    const made = [await usage(w, w.jobId), await usage(w, w.jobId), await usage(w, w.jobId), await usage(w, w.jobId)];
+    const [voidFirst, raisedFirst, voidLast, raisedLast] = made.map((one) => one.mutationId) as [
+      string, string, string, string,
+    ];
+    const void_ = (id: string) => corrected(w, id, { kind: "void" });
+    const raise = (id: string) => corrected(w, id, { quantity: "4.000" });
+
+    await used(w, voidLast);
+    await used(w, raisedLast);
+    await drain();
+    expect([await level(voidLast), await level(raisedLast)]).toEqual(["-2.500", "-2.500"]);
+    await void_(voidFirst);
+    await raise(raisedFirst);
+    await void_(voidLast);
+    await raise(raisedLast);
+    await drain();
+    expect([await level(voidFirst), await level(raisedFirst)]).toEqual(["2.500", "-1.500"]);
+    await used(w, voidFirst);
+    await used(w, raisedFirst);
+    // A second delivery of the usage changes nothing.
+    await used(w, voidLast);
+    await used(w, raisedLast);
+    await drain();
+    expect(await Promise.all([voidFirst, raisedFirst, voidLast, raisedLast].map(level))).toEqual([
+      "0.000", "-4.000", "0.000", "-4.000",
+    ]);
+    expect(
+      await owner(
+        "SELECT quantity FROM inventory.stock_movements WHERE company_id = $1 AND kind = 'correction' ORDER BY quantity",
+        [w.companyId],
+      ),
+    ).toEqual(["-1.500", "-1.500", "2.500", "2.500"].map((quantity) => ({ quantity })));
+  });
+
+  it("lists to the CEO the old corrections the count lacks, those examined a page at a time", async () => {
+    const w = await world();
+    const { mutationId } = await usage(w, w.jobId);
+    const voided = await corrected(w, mutationId, { kind: "void" });
+    const { entry } = await cost(w);
+    await corrected(w, entry, { description: "Train" });
+    const path = "/attention/unapplied-corrections";
+    expect((await read(w.ceo, path)).data).toEqual([]);
+    await aged(w);
+    const [missing] = (await read(w.ceo, path)).data;
+    expect((await read(w.ceo, path)).data).toEqual([
+      {
+        recordId: mutationId, recordType: "inventory_mutation", jobId: w.jobId, approvedAt: missing.approvedAt,
+        correctionId: voided.correction.correctionId,
+      },
+    ]);
+    // The newer one moved no stock: its page is empty and goes on.
+    const first = await read(w.ceo, `${path}?limit=1`);
+    const next = await read(w.ceo, `${path}?limit=1&cursor=${first.pagination.nextCursor}`);
+    expect([first.data, next.data.length, next.pagination.nextCursor]).toEqual([[], 1, null]);
+    expect((await call(w.pm, "get", `/financial${path}`)).status).toBe(403);
+    await drain();
+    expect((await read(w.ceo, path)).data).toEqual([]);
   });
 });
