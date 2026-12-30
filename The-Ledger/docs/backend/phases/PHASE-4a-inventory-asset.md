@@ -1021,7 +1021,7 @@ One unit, no lock, no write. Scope is §4.11's for the caller's role.
 | Transfer | about 23 |
 | Assign to a job | 10; a move 12 |
 | A page of 50 items with cost and names | 3 |
-| A page of 50 assets: rows with assignment and rate; open shifts; jobs; names | 5 |
+| A page of 50 assets: rows, rates, purchase costs, open and ended assignments, maintenance, jobs, shifts, places, people | about 11, whatever the page size |
 | `resolveStock` and `resolveAssets` for a report | 2 |
 | `priceUsage` for a report of 50 and 50 lines | 7 |
 | One usage event | 5 |
