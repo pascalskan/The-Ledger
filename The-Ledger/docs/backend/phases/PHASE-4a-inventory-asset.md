@@ -24,7 +24,7 @@ Branch: merged into `backend`
 | 1.0 | The owner's answers (D-43 to D-46): a manager's requests for equipment, its cost and a write-off (§3.14, §4.17); a manager's stores, with `judgeNamedLocations` at approval (§4.3, §4.6); gate rows G4a-88 to 97 |
 | 1.0.1 | Review round 1: other waiting requests and later write-offs shown with a write-off request; a purchase-cost request is checked against the row it was asked on; request ids company-wide; smaller corrections |
 | 1.0.2 | Review round 2: recent write-offs shown with a write-off request; `asset_request_paired`; the lock against a change of site manager (G4a-98); who may see and replay a request; `requestedBy` in the audit |
-| 1.0.3 | Closing review of the phase: an item answers its total stock; movements, assets and their requests name the item and the place; histories newest first; a direct write-off asks the store rule too; both rows of a transfer go in `out` first (§3.10, §4.13, §6.3) |
+| 1.0.3 | Closing review of the phase: an item answers its total stock; movements, assets and their requests name the item and the place; histories newest first; a direct write-off asks the store rule too; both rows of a transfer go in `out` first (§3.12, §4.3, §4.13, §6.3, §6.5) |
 
 Choices the sources did not settle are numbered `OQ4a-nn` and are all decided (§12). Where sources disagree, or this document departs from one, §2.3 says so (`C4a-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
@@ -830,7 +830,7 @@ After every level of Phases 3 and 4 (and Phase 5's records): **10 asset `NKU` �
 | A movement or write-off request at a site store / change of the site's PM | Site lock: the one that waits sees the new manager |
 | Assign / archive the person | Not locked against: an assignment that slips through is listed `holder_inactive` |
 
-**Why a transfer takes the item `NKU`.** A level row that does not yet exist cannot be locked. With `S`, a transfer B→A could hold level B, a replenishment create level A, and a transfer A→B then hold A and wait for B while the first one's insert waits for A. Only a transfer touches two levels of an item in one unit; every other path, a usage event included, touches one, so no other path has this hole. A transfer still inserts its two rows in ascending location id.
+**Why a transfer takes the item `NKU`.** A level row that does not yet exist cannot be locked. With `S`, a transfer B→A could hold level B, a replenishment create level A, and a transfer A→B then hold A and wait for B while the first one's insert waits for A. Only a transfer touches two levels of an item in one unit; every other path, a usage event included, touches one, so no other path has this hole. A transfer inserts both rows in one statement, `out` first (the table above).
 
 **Races on a unique key.** A violation aborts the unit, so it is mapped by constraint name: `stock_locations_holder_key` to `409 HOLDER_HAS_VAN`, `stock_locations_site_key` to `409 SITE_HAS_STORE` (UC4a-06, 08). Inserts do not raise it (§4.14).
 
@@ -1151,7 +1151,7 @@ A database refusal of §3.10 that slips through is `500`.
 
 ### 6.5 Lists
 
-The Phase 1 pagination helper. The order and index of each list are in §3.12, the one place they are stated. The cursor holds the sort keys, a timestamp as text to the microsecond. No free-text search.
+The Phase 1 pagination helper. The order and index of each list are in §3.12, the one place they are stated. The cursor holds the sort keys and, for the request lists, whose direction depends on `status`, the direction: under the other filter it is a bad cursor (`400`); a timestamp as text to the microsecond. No free-text search.
 
 ---
 
