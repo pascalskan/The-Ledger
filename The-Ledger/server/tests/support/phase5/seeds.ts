@@ -30,14 +30,17 @@ export interface TimesheetMore {
 }
 export async function pendingTimesheet(c: Tx, scene: Scene, shift: SeededShift, more: TimesheetMore = {}): Promise<string> {
   const id = await insertTimesheet(c, scene, shift);
-  if (more.billableSeconds !== undefined) {
-    await c.query(
-      `UPDATE review.timesheet_pricing SET billable_seconds = $3, billable_adjustment_reason = $4 WHERE company_id = $1 AND submission_id = $2`,
-      [shift.companyId, id, more.billableSeconds, more.reason ?? 'Gate billable reason'],
-    );
-  }
+  if (more.billableSeconds !== undefined) await lowerBillable(c, shift.companyId, id, more.billableSeconds, more.reason);
   return id;
 }
+/** Only in the transaction that approves: the database asks at commit. */
+export const lowerBillable = (c: Tx, companyId: string, id: string, seconds: number, reason = 'Gate billable reason') =>
+  c.query(
+    `UPDATE review.timesheet_pricing SET billable_seconds = $3, billable_adjustment_reason = $4 WHERE company_id = $1 AND submission_id = $2`,
+    [companyId, id, seconds, reason],
+  );
+export const overrideReceipt = (c: Tx, companyId: string, id: string, reason: string) =>
+  c.query('UPDATE review.expense_submissions SET receipt_override_reason = $3 WHERE company_id = $1 AND submission_id = $2', [companyId, id, reason]);
 
 export interface ExpenseSpec {
   readonly companyId: string;
@@ -54,7 +57,7 @@ export interface ExpenseSpec {
   readonly dateIncurred?: string;
   readonly description?: string;
   readonly billable?: boolean;
-  /** An uploaded receipt, or the reason there is none. */
+  /** An uploaded receipt, or the reason there is none (which only the approval's transaction may write). */
   readonly receipt?: true;
   readonly overrideReason?: string;
 }
@@ -79,11 +82,7 @@ export async function pendingExpense(c: Tx, e: ExpenseSpec): Promise<string> {
       e.companyId, fileId, `${e.companyId}/files/${randomUUID()}`,
     ]);
   }
-  if (e.overrideReason !== undefined) {
-    await c.query('UPDATE review.expense_submissions SET receipt_override_reason = $3 WHERE company_id = $1 AND submission_id = $2', [
-      e.companyId, id, e.overrideReason,
-    ]);
-  }
+  if (e.overrideReason !== undefined) await overrideReceipt(c, e.companyId, id, e.overrideReason);
   return id;
 }
 
@@ -157,7 +156,10 @@ async function insertSelect(c: Tx, table: string, columns: Record<string, string
     merged[column] = `$${all.length}`;
   }
   const names = Object.keys(merged);
-  await c.query(`INSERT INTO financial.${table} (${names.join(', ')}) SELECT ${names.map((n) => merged[n]).join(', ')} FROM ${from}`, all);
+  const sql = `INSERT INTO financial.${table} (${names.join(', ')}) SELECT ${names.map((n) => merged[n]).join(', ')} FROM ${from}`;
+  // PostgreSQL refuses a bound parameter the statement never names: keep those it does, renumbered.
+  const used = [...new Set([...sql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1])))].sort((a, b) => a - b);
+  await c.query(sql.replace(/\$(\d+)/g, (_, n) => `$${used.indexOf(Number(n)) + 1}`), used.map((n) => all[n - 1]));
 }
 
 const AUTHOR = 'coalesce(s.work_of, s.submitter_id)';

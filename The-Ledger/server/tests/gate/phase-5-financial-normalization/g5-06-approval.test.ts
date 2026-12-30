@@ -41,9 +41,9 @@ beforeAll(async () => {
     await p5.approveSubmission(c, company, approvedBefore, c2);
     await p5.expenseEntry(c, company, approvedBefore, { recordId: randomUUID() });
     return {
-      timesheet: await opened(await p5.pendingTimesheet(c, w, shifts[0]!, { billableSeconds: 1800 })),
+      timesheet: await opened(await p5.pendingTimesheet(c, w, shifts[0]!)),
       expense: await opened(await p5.pendingExpense(c, { ...base, billable: true, currency: 'EUR', amount: '40.00', receipt: true })),
-      cash: await opened(await p5.pendingExpense(c, { ...base, overrideReason: 'Gate override reason' })),
+      cash: await opened(await p5.pendingExpense(c, base)),
       direct: await opened(await p5.pendingExpense(c, { ...base, submitterId: c1, billable: true, directReason: 'Gate direct reason' })),
       reentry: await opened(await p5.pendingExpense(c, { ...base, submitterId: w.pm1.userId, workOf: w.worker1.userId, rejectedRef: rejected })),
       report: await opened(await p5.pendingReport(c, shifts[1]!, REPORT_LINES(w))),
@@ -59,6 +59,9 @@ afterAll(async () => {
 const approving = (submissionId: string, work: (c: p5.Tx) => Promise<unknown>) =>
   atEnd(h, async (c) => {
     await c.query('SET LOCAL ROLE ledger_app');
+    // What an approval may still change: the timesheet's billable time differs from worked, the cost has no receipt.
+    if (submissionId === sub.timesheet) await p5.lowerBillable(c, company, submissionId, 1800);
+    if (submissionId === sub.cash) await p5.overrideReceipt(c, company, submissionId, 'Gate override reason');
     await p5.approveSubmission(c, company, submissionId, w.ceo2.userId);
     await work(c);
   });

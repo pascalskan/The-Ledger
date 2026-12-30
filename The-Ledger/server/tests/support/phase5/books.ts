@@ -126,6 +126,9 @@ export function rowOf(b: Books, table: string, recordId: string): Row {
 export async function insertBare(client: Tx, b: Books, table: string, change: Row = {}): Promise<void> {
   const id = randomUUID();
   for (const t of new Set(['records', table])) await client.query(`ALTER TABLE financial.${t} DISABLE TRIGGER USER`);
-  if (KINDS.includes(table)) await insert(client, 'financial.records', { ...rowOf(b, 'records', id), record_type: TYPE_OF[table] });
+  if (KINDS.includes(table)) {
+    const line_no = table === 'inventory_mutations' || table === 'equipment_usage_records' ? 9 : 0;
+    await insert(client, 'financial.records', { ...rowOf(b, 'records', id), record_type: TYPE_OF[table], line_no });
+  }
   await insert(client, `financial.${table}`, { ...rowOf(b, table, id), ...change });
 }

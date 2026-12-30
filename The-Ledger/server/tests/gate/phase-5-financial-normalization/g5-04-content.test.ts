@@ -142,7 +142,7 @@ describe('G5-09 no row of one company names another’s', () => {
     ];
     for (const [table, column, value] of cases) {
       const change: Record<string, unknown> = { [column]: value };
-      if (column === 'decided_by') Object.assign(change, { status: 'approved', decided_at: new Date().toISOString() });
+      if (column === 'decided_by') Object.assign(change, { status: 'rejected', decision_note: 'Gate decision note', decided_at: new Date().toISOString() });
       // The entry template of this table: W1's exported record is taken, so another one of A's, unless that is the column.
       if (table === 'payroll_record_entries') {
         Object.assign(change, { record_id: b.ts2.recordId, payroll_record_id: b.payrollRecordId, worked_seconds: 1, billable_seconds: 1, gross_value: '1', correction_sequence: 0 }, { [column]: value });

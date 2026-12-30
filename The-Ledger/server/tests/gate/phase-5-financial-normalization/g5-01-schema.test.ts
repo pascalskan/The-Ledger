@@ -2,6 +2,7 @@
  * G5-01, 02, 03, 05 and 12: what the schema `financial` holds (spec docs/backend/phases/
  * PHASE-5-financial-normalization.md 3 and 9.2). Every list is typed from section 3, not read from the migrations.
  */
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { asRole } from '../../support/phase1/db-outcome.ts';
@@ -251,6 +252,44 @@ describe('G5-05 constraints, triggers and indexes of section 3', () => {
     for (const [table, change] of UNNAMED) {
       const o = await bad(table, change);
       expect([table, change, o.code, new RegExp(`^${table}_\\w+_check$`).test(o.constraint ?? '')]).toEqual([table, change, '23514', true]);
+    }
+  });
+
+  /** The unique key of these columns, by whatever name. */
+  const keyName = async (table: string, columns: string) =>
+    (await h.ownerQuery<{ name: string }>(
+      `SELECT i.relname AS name FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
+        WHERE x.indrelid = $1::regclass AND x.indisunique AND x.indpred IS NULL AND pg_get_indexdef(x.indexrelid) LIKE $2`,
+      [`financial.${table}`, `%(${columns})%`],
+    )).rows[0]?.name ?? `no unique key of ${table} (${columns})`;
+  const twice = (table: string, first: Row, second: Row) =>
+    trial(h, async (client) => {
+      await insertBare(client, b, table, first);
+      await insertBare(client, b, table, second);
+    });
+
+  it('G5-05: a second line of a submission, a second record of a sequence and a second row of a worker and class break their keys', async () => {
+    broke(await twice('records', {}, {}), '23505', await keyName('records', 'company_id, submission_id, record_type, line_no'));
+    expect(await twice('records', {}, { line_no: 10 })).toEqual({ ok: true });
+
+    const [one, two] = [randomUUID(), randomUUID()];
+    const sequences = (sequence: number) =>
+      trial(h, async (client) => {
+        await insertBare(client, b, 'correction_requests', { request_id: one });
+        await insertBare(client, b, 'correction_requests', { request_id: two, record_id: b.ts.recordId });
+        await insertBare(client, b, 'correction_records', { request_id: one });
+        await insertBare(client, b, 'correction_records', { request_id: two, sequence });
+      });
+    broke(await sequences(7), '23505', await keyName('correction_records', 'company_id, record_id, sequence'));
+    expect(await sequences(8)).toEqual({ ok: true });
+
+    broke(await twice('payroll_records', {}, {}), '23505', await keyName('payroll_records', 'company_id, export_id, worker_id, classification'));
+    expect(await twice('payroll_records', {}, { classification: 'contractor' })).toEqual({ ok: true });
+  });
+
+  it('G5-05: each of the eight expense categories is taken (EXPENSE_DOMAIN)', async () => {
+    for (const new_category of ['travel', 'accommodation', 'materials', 'tools_equipment', 'subcontractor', 'meals_subsistence', 'communication', 'other']) {
+      expect([new_category, await bad('correction_requests', { kind: 'adjustment', new_category })]).toEqual([new_category, { ok: true }]);
     }
   });
 

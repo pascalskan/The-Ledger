@@ -46,6 +46,8 @@ interface Asked {
   readonly recordId: string;
   readonly kind: 'void' | 'adjustment';
   readonly values?: Record<string, unknown>;
+  /** Default C1; C2 for a direct cost, which C1 added and so may not ask about (D-36). */
+  readonly requestedBy?: string;
 }
 /** Request and approval, then whatever `after` does. */
 const approved = (asked: Asked, after: (c: p5.Tx, requestId: string) => Promise<unknown>) =>
@@ -102,8 +104,9 @@ describe('G5-10 a correction record is its approved request', () => {
       byTrigger(await corrected(entry, over), MATCH, label);
     }
     // A cost and its charge start equal: the one is not the other.
-    await accepted('the direct cost', corrected({ recordId: b.direct.recordId, kind: 'void' }));
-    byTrigger(await corrected({ recordId: b.direct.recordId, kind: 'void' }, { record_id: b.direct.lineId }), MATCH, 'the charge for its cost');
+    const direct = { recordId: b.direct.recordId, kind: 'void', requestedBy: b.w.ceo2.userId } as const;
+    await accepted('the direct cost', corrected(direct));
+    byTrigger(await corrected(direct, { record_id: b.direct.lineId }), MATCH, 'the charge for its cost');
     // A per-use total ignores minutes: a void that only zeroes the minutes leaves the rate standing.
     await accepted('a per-use void', corrected({ recordId: b.report.usage[1], kind: 'void' }));
     byTrigger(await corrected({ recordId: b.report.usage[1], kind: 'void' }, { corrected_amount: '9.00' }), MATCH, 'left at its rate');
@@ -119,7 +122,7 @@ describe('G5-10 a correction record is its approved request', () => {
     ] as const) {
       byTrigger(await corrected(rate, over), MATCH, label);
     }
-    const cost = { recordId: b.direct.recordId, kind: 'adjustment', values: { new_amount: '20.00', new_category: 'materials' } } as const;
+    const cost = { recordId: b.direct.recordId, kind: 'adjustment', requestedBy: b.w.ceo2.userId, values: { new_amount: '20.00', new_category: 'materials' } } as const;
     await accepted('a cost and its facts', corrected(cost));
     for (const [label, over] of [
       ['another amount', { corrected_amount: '20.01' }], ['the old category', { corrected_category: 'travel' }],
