@@ -257,6 +257,8 @@ describe('G5-77 requests that wait when a job closes (D-39)', () => {
       await waitForLockWaiters(h, 1);
       const request = start(ask(g, t.p1, id, body));
       await waitForLockWaiters(h, 2);
+      // Stopped at the job, not further on at its audit: it has not reached the record.
+      await h.ownerQuery('SELECT 1 FROM financial.records WHERE record_id = $1 FOR NO KEY UPDATE NOWAIT', [id]);
       await held.release();
       answers = (await Promise.all([closing, request])) as [any, any];
     } finally {

@@ -299,7 +299,8 @@ describe('G5-86 a cost and its charge are corrected apart (D-49)', () => {
     await correctedByRoute(g, t.c1, t.c1, id, values);
     expect((await data(g, t.c1, `/records/${id}`)).currentAmount).toBe(amount);
     expect([await original(h, other), await corrections(other), await corrections(id)]).toEqual([rows, correctionsBefore, mine + 1]);
-    expect((await data(g, t.c1, `/records/${other}`)).currentAmount).toBe(shown.currentAmount);
+    const now = await data(g, t.c1, `/records/${other}`);
+    expect([now.status, now.currentAmount]).toEqual([shown.status, shown.currentAmount]);
   }
 
   it('G5-86(a)(b): void and reinstate the cost; the charge above, below, after the cost’s void, and voided alone', async () => {
@@ -357,12 +358,17 @@ describe('G5-87 the warning in the request and the approval', () => {
     expect([waiting.record.charge, waiting.chargeAfter, waiting.chargeStands]).toEqual([charge(entry, line, '0.00', '100.00'), after('0.00', '0.00'), false]);
     const gone = await approvedRequest(g, t.c1, onLine.requestId);
     expect(gone.record.charge).toEqual(charge(entry, line, '0.00', '0.00'));
+    // The request approved earlier: whether a charge stood is as of its approval, the amounts are as they are.
+    const earlier = await shown(t.c1, voiding.requestId);
+    expect([earlier.chargeStands, earlier.record.charge]).toEqual([true, charge(entry, line, '0.00', '0.00')]);
 
     // With the line at 0, reinstating the cost leaves nothing behind.
     const back = await asked(g, t.c1, entry, { amount: '100.00' });
     const again = await shown(t.c1, back.requestId);
     expect([again.chargeAfter, again.chargeStands]).toEqual([after('100.00', '0.00'), false]);
-    expect((await reject(g, t.c1, back.requestId)).status).toBe(200);
+    const rejected = await reject(g, t.c1, back.requestId);
+    expect([rejected.status, rejected.body.data.status]).toEqual([200, 'rejected']);
+    for (const key of ['record', 'chargeAfter', 'chargeStands', 'resultingAmount']) expect([key, key in rejected.body.data]).toEqual([key, false]);
     expect((await shown(t.c1, back.requestId)).chargeStands).toBe(false);
     expect(await status(g, other.t.c1, `/records/${entry}`)).toBe(404);
   });

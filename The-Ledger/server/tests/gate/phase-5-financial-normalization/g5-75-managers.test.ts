@@ -3,20 +3,26 @@
  * clauses of 9.4's G5-27, 28, 31, 61 and 82 that wait for part 5.4; 4.4, 6.2, D-25, D-26, D-50).
  */
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { spyOnStatements } from '../../support/phase1/statement-spy.ts';
 import { seedWorkerProfile } from '../../support/phase3/part-1.ts';
 import { seedAssignment, seedJob } from '../../support/phase3/part-2.ts';
 import { rateAt } from '../../support/phase3/shifts.ts';
+import { call } from '../../support/phase3/api.ts';
 import { at } from '../../support/phase4/app.ts';
+import { testFileStorage } from '../../support/phase4/seams.ts';
 import { committed } from '../../support/phase4/seeds.ts';
-import { company5, gate5, type Gate5, type Tokens } from '../../support/phase5/app.ts';
+import { appModules, company5, gate5, type Gate5, type Tokens } from '../../support/phase5/app.ts';
 import { approve, approvedRequest, ask, askBody, asked, reject, requestDetail } from '../../support/phase5/corrections.ts';
 import { approvedCost, approvedHours, data, get5, idsOf, listed, pages, requested, shiftOf, status } from '../../support/phase5/figures.ts';
 import { untouched5 } from '../../support/phase5/g4.ts';
 import * as p5 from '../../support/phase5/seeds.ts';
 import type { World } from '../../support/phase5/world.ts';
+import { apiEnv } from '../../support/test-env.ts';
 import { seedUser } from '../../support/users.ts';
 
 let h: Harness;
@@ -32,6 +38,30 @@ afterAll(async () => {
   g?.close();
   await h?.close();
 });
+
+/** The path of every `GET` the real modules register for the company's own people. */
+type Layer = { route?: { path: string; methods: Record<string, boolean> }; handle?: { stack?: Layer[] } };
+function routesOf(stack: Layer[], out: string[] = []): string[] {
+  for (const layer of stack) {
+    if (layer.route) for (const method of Object.keys(layer.route.methods)) out.push(`${method.toUpperCase()} ${layer.route.path}`);
+    else if (layer.handle?.stack) routesOf(layer.handle.stack, out);
+  }
+  return out;
+}
+
+async function getPaths(): Promise<string[]> {
+  const root = mkdtempSync(join(tmpdir(), 'ledger-gate-routes-'));
+  try {
+    const built = await h.buildApp({
+      env: apiEnv({ TENANT_STATUS_CACHE_MS: '0' }), fileStorage: testFileStorage(root), modules: await appModules(),
+    });
+    const { apiRouters } = built.registries as unknown as { apiRouters: Array<{ namespace: string; router: { stack: Layer[] } }> };
+    return apiRouters.flatMap((mounted) => routesOf(mounted.router.stack).filter((name) => name.startsWith('GET '))
+      .map((name) => `${mounted.namespace}${name.slice(4) === '/' ? '' : name.slice(4)}`));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
 
 // ---------------------------------------------------------------------------
 // G5-75
@@ -125,6 +155,30 @@ describe('G5-75 a manager’s corrections show hours, never a rate (D-26)', () =
     for (const [label, text] of bodies) {
       for (const secret of SECRETS) expect([label, text.includes(secret) ? secret : null]).toEqual([label, null]);
     }
+    // By any route of the app, with every id there is in each place. The Review Centre's own timesheet shows the
+    // one who checked it what was reviewed (Phase 4 4.4, D-26): the first rates, never a corrected one.
+    const rows = await h.ownerQuery<{ id: string }>(
+      `SELECT submission_id AS id FROM review.submissions WHERE company_id = $1
+       UNION ALL SELECT shift_id FROM review.submissions WHERE company_id = $1 AND shift_id IS NOT NULL`, [w.companyId]);
+    const ids = [w.j1, w.j2, w.siteId, w.clientId, ordinary, own, requestId, rateOnly.requestId, ownOne.requestId, p1, w.worker1.userId,
+      ...rows.rows.map((r) => r.id)];
+    const found: string[] = [];
+    let swept = 0;
+    const corrected = [NEW_RATE, '16227.14', '1444.8', OWN_NEW];
+    for (const path of new Set(await getPaths())) {
+      const targets = /:\w+/.test(path) ? ids.map((id) => path.replace(/:\w+/g, id)) : [path];
+      if (path.endsWith('/correction-requests')) targets.push(...['pending', 'approved', 'rejected'].map((s) => `${path}?status=${s}`));
+      for (const target of targets) {
+        const res = await call(g.gate, 'get', target, t.p1);
+        if (res.status !== 200) continue;
+        swept += 1;
+        const secrets = path === '/review-centre/timesheets/:submissionId' ? corrected : SECRETS;
+        for (const secret of secrets) if (res.text.includes(secret)) found.push(`${path} ${secret}`);
+      }
+    }
+    expect([...new Set(found)]).toEqual([]);
+    expect(swept).toBeGreaterThan(20);
+
     // The twin: the CEO's bodies hold them.
     const ceo = JSON.stringify([await data(g, t.c1, `/records/${ordinary}`), await data(g, t.c1, `/records/${own}`)]);
     for (const secret of SECRETS) expect([secret, ceo.includes(secret)]).toEqual([secret, true]);
