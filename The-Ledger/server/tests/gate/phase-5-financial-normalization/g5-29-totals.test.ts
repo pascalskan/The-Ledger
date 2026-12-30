@@ -103,6 +103,9 @@ describe('G5-29 the totals of one job', () => {
 // G5-30
 // ---------------------------------------------------------------------------
 
+// The differences from the prototype's `getJobFinancialSummary` (1.7, 10), none of them a figure of this route: no
+// labour, materials or equipment revenue from client day rates; no 15% mark-up on the expense (212.75 there, 185.00
+// here); no margin until invoicing (D-07).
 describe('G5-30 the prototype’s kitchen extraction job', () => {
   it('G5-30: 896.00, 84.00, 1200.00 and 185.00; 2365.00; 185.00 recharged; no margin, with the reason', async () => {
     const { w, t } = await company5(h);
@@ -240,8 +243,11 @@ describe('G5-87 the warning when a cost and its charge differ (D-49)', () => {
     await holds(t, w.j1, entry, line, '100.00', '80.00', true, 'the line lowered');
     await corrected(h, w, line, { new_amount: '100.00' }, 1);
     await holds(t, w.j1, entry, line, '100.00', '100.00', false, 'and back');
-    await corrected(h, w, entry, { new_description: 'Gate changed text' });
-    await holds(t, w.j1, entry, line, '100.00', '100.00', false, 'text alone');
+    // A second billable cost, not voided, whose text alone changes.
+    const second = await approvedCost(h, g, w, t.c1, { amount: '70.00', billable: true });
+    await corrected(h, w, second.entry, { new_description: 'Gate changed text' });
+    for (const id of [second.entry, second.line!]) expect((await data(g, t.c1, `/records/${id}`)).charge.chargeDiffers).toBe(false);
+    await holds(t, w.j1, entry, line, '100.00', '100.00', false, 'text alone on another');
   });
 
   it('G5-87: a cost voided on the wrong job and sent again: both jobs mark it to the client until the first charge is voided', async () => {

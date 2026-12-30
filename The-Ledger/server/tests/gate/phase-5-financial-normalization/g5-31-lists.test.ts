@@ -99,8 +99,10 @@ describe('G5-31 the record list', () => {
     const item = await seedItem(h, w, { cost: '1.0000', name: 'Gate listed item' });
     // Three lines of one report share a time; two costs differ by one microsecond.
     await usage(w, await shiftOf(h, w), await moment(3600, 500), { items: [item, item, item] });
-    const early = await cost(w, await moment(3600, 123456), { billable: true });
-    await cost(w, await moment(3600, 123457), { billable: true });
+    // One reading of the clock, so that a second ticking over cannot put them a second apart.
+    const tick = await moment(3600);
+    const early = await cost(w, tick.replace('.000000', '.123456'), { billable: true });
+    await cost(w, tick.replace('.000000', '.123457'), { billable: true });
     const j2Cost = (await cost(w, await moment(4000), { jobId: w.j2 })).entry;
     const w2Cost = (await cost(w, await moment(5000), { submitterId: w.worker2.userId })).entry;
     const voided = (await cost(w, await moment(6000))).entry;

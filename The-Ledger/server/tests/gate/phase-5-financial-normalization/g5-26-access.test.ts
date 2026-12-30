@@ -15,7 +15,7 @@ import { call } from '../../support/phase3/api.ts';
 import { committed } from '../../support/phase4/seeds.ts';
 import { testFileStorage } from '../../support/phase4/seams.ts';
 import { seedItem, seedMovement, seedAsset } from '../../support/phase4a/seeds.ts';
-import { appModules, company5, gate5, type Gate5, type Tokens } from '../../support/phase5/app.ts';
+import { appModules, company5, footprint, gate5, type Gate5, type Tokens } from '../../support/phase5/app.ts';
 import {
   approvedCost, approvedHours, approvedUsage, corrected, data, get5, idsOf, listed, requested, shiftOf, status,
 } from '../../support/phase5/figures.ts';
@@ -181,22 +181,51 @@ describe('G5-61 every route of /financial is listed, and a CEO-only one refuses 
     const found = (await registered()).financial;
     const only = ROUTES.filter(([m, p, , pm]) => !pm && found.includes(nameOf(m, p)));
     expect(only.length).toBeGreaterThan(0);
+    const before = await footprint(h, a.w.companyId);
     for (const [method, path] of only) {
       const res = await send(method, filled(path, a), a.t.p1);
       expect([nameOf(method, path), res.status, res.body.error?.code, res.body.data]).toEqual([nameOf(method, path), 403, 'FORBIDDEN', undefined]);
       for (const secret of [...LABOUR_SECRETS, 'classification', a.payrollRecordId, 'exportId']) expect(res.text).not.toContain(secret);
+      // The CEO is let in. Later parts' routes are given made-up ids here, so only one without an id must answer 200.
       const twin = await send(method, filled(path, a), a.t.c1);
-      if (method === 'get') expect([nameOf(method, path), twin.status]).toEqual([nameOf(method, path), 200]);
+      expect([nameOf(method, path), [401, 403].includes(twin.status)]).toEqual([nameOf(method, path), false]);
+      if (method === 'get' && !path.includes(':')) expect([nameOf(method, path), twin.status]).toEqual([nameOf(method, path), 200]);
     }
+    expect(await footprint(h, a.w.companyId)).toEqual(before);
   });
   it.todo('G5-61: the correction routes of part 5.4 and the payroll routes of part 5.5, with good input (waits for M4c, M5)');
 });
+
+/** Every `GET` of the app, with every id there is in each place, as one person: none may hold a marker. */
+async function sweep(all: Array<[string, string, string]>, token: string, secrets: readonly string[], allowed: readonly string[] = []): Promise<void> {
+  const submissions = await h.ownerQuery<{ submission_id: string; shift_id: string | null }>(
+    'SELECT submission_id, shift_id FROM review.submissions WHERE company_id = $1', [a.w.companyId]);
+  const ids = [a.w.j1, a.w.j2, a.w.siteId, a.w.clientId, a.one, a.two, a.cost, a.direct, a.stock, a.w.worker1.userId, ...a.w.items, ...a.w.assets,
+    ...submissions.rows.map((r) => r.submission_id), ...submissions.rows.flatMap((r) => (r.shift_id === null ? [] : [r.shift_id]))];
+  let answered = 0;
+  const seen = new Set<string>();
+  const found: string[] = [];
+  for (const [, method, path] of all) {
+    if (method !== 'GET' || seen.has(path)) continue;
+    seen.add(path);
+    for (const id of /:\w+/.test(path) ? ids : ['']) {
+      const res = await call(g.gate, 'get', path.replace(/:\w+/g, id), token);
+      if (res.status !== 200) continue;
+      answered += 1;
+      for (const secret of secrets) if (res.text.includes(secret) && !allowed.includes(`${path} ${secret}`)) found.push(`${path} ${secret}`);
+    }
+  }
+  expect([...new Set(found)]).toEqual([]);
+  // The sweep reached something: the person's own views answer.
+  expect(answered).toBeGreaterThan(5);
+}
 
 describe('G5-26 a worker and a portal reach nothing', () => {
   it('G5-26: every registered /financial route answers W1 403 before anything is read, and a portal token or none gets nothing', async () => {
     const found = (await registered()).financial;
     const there = ROUTES.filter(([m, p]) => found.includes(nameOf(m, p)));
     const portal = portalToken({ portalAccountId: randomUUID(), companyId: a.w.companyId, clientId: a.w.clientId });
+    const before = await footprint(h, a.w.companyId);
     for (const [method, path] of there) {
       // Good ids, then ids and a query no one may use: the role is asked first.
       for (const target of [filled(path, a), nonsense(path)]) {
@@ -208,31 +237,13 @@ describe('G5-26 a worker and a portal reach nothing', () => {
         }
       }
     }
+    expect(await footprint(h, a.w.companyId)).toEqual(before);
   });
 
   it('G5-26: no worker response of any route of the app, and no portal route, holds a financial figure or reason', async () => {
     const { all, portal } = await registered();
     expect(portal).toBe(0);
-    const submissions = await h.ownerQuery<{ submission_id: string; submission_type: string; shift_id: string | null }>(
-      'SELECT submission_id, submission_type, shift_id FROM review.submissions WHERE company_id = $1', [a.w.companyId]);
-    const ids = [a.w.j1, a.w.j2, a.w.siteId, a.w.clientId, a.one, a.two, a.cost, a.direct, a.stock, a.w.worker1.userId, ...a.w.items, ...a.w.assets,
-      ...submissions.rows.map((r) => r.submission_id), ...submissions.rows.flatMap((r) => (r.shift_id === null ? [] : [r.shift_id]))];
-    let answered = 0;
-    const seen = new Set<string>();
-    for (const [, method, path] of all) {
-      if (method !== 'GET' || seen.has(path)) continue;
-      seen.add(path);
-      for (const id of /:\w+/.test(path) ? ids : ['']) {
-        const res = await call(g.gate, 'get', path.replace(/:\w+/g, id), a.t.w1);
-        if (res.status !== 200) continue;
-        answered += 1;
-        for (const secret of [...LABOUR_SECRETS, UNIT, ASSET_RATE, DIRECT, DIRECT_WHY, 'zzq-direct-text', a.payrollRecordId]) {
-          expect([path, res.text.includes(secret) ? secret : null]).toEqual([path, null]);
-        }
-      }
-    }
-    // The sweep reached something: the worker's own views answer.
-    expect(answered).toBeGreaterThan(5);
+    await sweep(all, a.t.w1, [...LABOUR_SECRETS, UNIT, ASSET_RATE, DIRECT, DIRECT_WHY, 'zzq-direct-text', a.payrollRecordId]);
   });
   it.todo('G5-26: the correction and payroll routes (grow with parts 5.4, 5.5)');
 });
@@ -298,6 +309,13 @@ describe('G5-27 a manager sees hours, never a rate or the value of a labour reco
     for (const secret of [...LABOUR_SECRETS, a.payrollRecordId]) expect([secret, ceo.includes(secret)]).toEqual([secret, true]);
     expect(ceo).not.toContain('contractor');
   });
+
+  it('G5-27: and by no other route of the app is P1 given a rate, a labour value, the billable reason or a payroll record', async () => {
+    // Phase 4 4.4: a manager sees the price of a timesheet they could check, as it was reviewed. Nothing a correction
+    // or an export added, and no other route.
+    const reviewed = [RATE, TWICE, WHY_LESS].map((secret) => `/review-centre/timesheets/:submissionId ${secret}`);
+    await sweep((await registered()).all, a.t.p1, [...LABOUR_SECRETS, a.payrollRecordId], reviewed);
+  }, 180_000);
 
   it('G5-27: each record type has exactly the keys of 6.2 for its reader, in the detail and in the list', async () => {
     for (const [role, token] of [['pm', a.t.p1], ['ceo', a.t.c1]] as const) {
