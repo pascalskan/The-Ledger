@@ -40,13 +40,18 @@ const count = async (table: 'correction_requests' | 'correction_records', compan
 /**
  * Both requests, of two different people (one person's would queue on the user's row and never reach the record),
  * sent and seen waiting for the record's row, one after the other, then let go. The row is held `FOR NO KEY UPDATE`:
- * a command that does not take it goes past (a foreign key's lock does), and the wait is never seen.
+ * a command that does not take it goes past (a foreign key's lock does), and the wait is never seen. Of a decision,
+ * `requestId` is given: the record is locked before the request (4.13, 9a before 9b), so while the first waits the
+ * request's row is still free.
  */
-async function behindRecord(recordId: string, first: () => any, second: () => any): Promise<[any, any]> {
+async function behindRecord(recordId: string, first: () => any, second: () => any, requestId?: string): Promise<[any, any]> {
   const held = await holdRowLock(h, 'SELECT 1 FROM financial.records WHERE record_id = $1 FOR NO KEY UPDATE', [recordId]);
   try {
     const one = start(first());
     await waitForLockWaiters(h, 1);
+    if (requestId !== undefined) {
+      await h.ownerQuery('SELECT 1 FROM financial.correction_requests WHERE request_id = $1 FOR UPDATE NOWAIT', [requestId]);
+    }
     const two = start(second());
     await waitForLockWaiters(h, 2);
     await held.release();
@@ -70,7 +75,7 @@ describe('G5-40 two at once on one record', () => {
     const { w, t } = await company5(h);
     const id = await costOn(w, t.c1, '40.00');
     const { requestId } = await asked(g, t.p1, id, { amount: '30.00' });
-    const [first, second] = await behindRecord(id, () => approve(g, t.c1, requestId), () => approve(g, t.c2, requestId));
+    const [first, second] = await behindRecord(id, () => approve(g, t.c1, requestId), () => approve(g, t.c2, requestId), requestId);
     expect([first.status, second.status]).toEqual([200, 200]);
     expect(second.body.data.correction).toEqual(first.body.data.correction);
     expect(await count('correction_records', w.companyId)).toBe(1);
@@ -81,7 +86,7 @@ describe('G5-40 two at once on one record', () => {
     const id = await costOn(w, t.c1, '40.00');
     const { requestId } = await asked(g, t.p1, id, { amount: '30.00' });
     const acts = { approve: () => approve(g, t.c1, requestId), reject: () => reject(g, t.c2, requestId) };
-    const [first, second] = await behindRecord(id, acts[one], acts[one === 'approve' ? 'reject' : 'approve']);
+    const [first, second] = await behindRecord(id, acts[one], acts[one === 'approve' ? 'reject' : 'approve'], requestId);
     expect([first.status, second.status, second.body.error?.code]).toEqual([200, 409, 'ALREADY_DECIDED']);
     expect(await count('correction_records', w.companyId)).toBe(one === 'approve' ? 1 : 0);
   });

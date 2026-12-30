@@ -205,7 +205,6 @@ describe('G5-31 the record list', () => {
       }
     }
   });
-  it.todo('G5-31: the correction-request list with no `status`, its order and counts (waits for part 5.4)');
 });
 
 // ---------------------------------------------------------------------------

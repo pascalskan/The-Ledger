@@ -171,10 +171,10 @@ const send = (method: Method, path: string, token: string | undefined) =>
   call(g.gate, method, `/financial${path}`, token, method === 'get' ? undefined : {});
 
 describe('G5-61 every route of /financial is listed, and a CEO-only one refuses a PM', () => {
-  it('G5-61: the registered routes are among those of 6.1, and the four of part 5.3 are there', async () => {
+  it('G5-61: the registered routes are among those of 6.1, and those of parts 5.3 and 5.4 are there', async () => {
     const found = (await registered()).financial;
     expect(found.filter((name) => !ROUTES.some(([m, p]) => nameOf(m, p) === name))).toEqual([]);
-    expect(ROUTES.filter(([, , part]) => part === '5.3').map(([m, p]) => nameOf(m, p)).filter((name) => !found.includes(name))).toEqual([]);
+    expect(ROUTES.filter(([, , part]) => part !== '5.5').map(([m, p]) => nameOf(m, p)).filter((name) => !found.includes(name))).toEqual([]);
   });
 
   it('G5-61: each CEO-only route that is registered answers P1 403, with no pay, classification or export id; the CEO is not refused', async () => {
@@ -193,7 +193,8 @@ describe('G5-61 every route of /financial is listed, and a CEO-only one refuses 
     }
     expect(await footprint(h, a.w.companyId)).toEqual(before);
   });
-  it.todo('G5-61: the correction routes of part 5.4 and the payroll routes of part 5.5, with good input (waits for M4c, M5)');
+  // The correction routes with good input are in g5-75-managers.test.ts.
+  it.todo('G5-61: the payroll routes of part 5.5, with good input (waits for M5)');
 });
 
 /** Every `GET` of the app, with every id there is in each place, as one person: none may hold a marker. */
@@ -245,7 +246,7 @@ describe('G5-26 a worker and a portal reach nothing', () => {
     expect(portal).toBe(0);
     await sweep(all, a.t.w1, [...LABOUR_SECRETS, UNIT, ASSET_RATE, DIRECT, DIRECT_WHY, 'zzq-direct-text', a.payrollRecordId]);
   });
-  it.todo('G5-26: the correction and payroll routes (grow with parts 5.4, 5.5)');
+  it.todo('G5-26: the payroll routes (grow with part 5.5)');
 });
 
 // ---------------------------------------------------------------------------
@@ -371,7 +372,6 @@ describe('G5-27 a manager sees hours, never a rate or the value of a labour reco
       await move(a.w.pm1.userId);
     }
   });
-  it.todo('G5-27: the request list and request detail of a PM, values and resulting amount (waits for part 5.4)');
 });
 
 describe('G5-28 nothing of another company', () => {
@@ -395,5 +395,5 @@ describe('G5-28 nothing of another company', () => {
     // The twin: B's own CEO finds them.
     expect((await data(g, b.t.c1, `/records/${b.one}`)).recordId).toBe(b.one);
   });
-  it.todo('G5-28: the request list, the payroll lists and the corrections attention list (grow with parts 5.4, 5.5)');
+  it.todo('G5-28: the payroll lists (grow with part 5.5)');
 });
