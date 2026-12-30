@@ -1386,7 +1386,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | Read names per row | G4a-26 |
 | Judge one end of a transfer only, or no store when a write-off is asked | G4a-88 |
 | Drop the site `S` lock of a movement or a write-off request, or judge the store before it | G4a-98 |
-| Drop the job-site exception, or ask D-45 of the automatic choice | G4a-96 |
+| Drop the job-site exception | G4a-96 (that the automatic choice is never asked about changes no answer: a module test counts the calls) |
 | Write the asset or the rate when it is asked | G4a-93, 94 |
 | Price an approved write-off at the cost when asked | G4a-89 |
 | Approve a write-off request without the level check under its lock | G4a-91 |

@@ -1,6 +1,7 @@
 import { ForbiddenError, type UnitOfWork } from "../../../platform";
 import type { DescribedUsage, NamedLocations, UsageCatalogue, UsageQuery } from "../../review_centre";
 import { may, mayNameForUsage } from "../domain/access-policy";
+import { isUsableAsset } from "../domain/asset";
 import type { AssetRepository, AssignmentRepository } from "../domain/asset-repositories";
 import { isUuid } from "../domain/ids";
 import type { ItemRepository } from "../domain/repositories";
@@ -35,7 +36,7 @@ export function createUsageCatalogue(deps: CatalogueReads): UsageCatalogue {
 
     async resolveAssets(uow: UnitOfWork, ids: readonly string[]) {
       const assets = await deps.assets.readByIds(uow, idsAsked(ids));
-      return assets.map((asset) => ({ id: asset.assetId, active: asset.status !== "retired" && asset.status !== "maintenance" }));
+      return assets.map((asset) => ({ id: asset.assetId, active: isUsableAsset(asset.status) }));
     },
 
     async describeUsage(uow: UnitOfWork, query: UsageQuery): Promise<DescribedUsage> {
