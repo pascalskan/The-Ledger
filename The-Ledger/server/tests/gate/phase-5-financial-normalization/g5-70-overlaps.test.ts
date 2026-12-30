@@ -7,7 +7,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { pollUntil } from '../../support/latch.ts';
 import { holdRowLock } from '../../support/phase1/race.ts';
+import { again } from '../../support/phase2/users-api.ts';
 import { call } from '../../support/phase3/api.ts';
+import { exportBody, ukDay } from '../../support/phase5/payroll.ts';
 import { at } from '../../support/phase4/app.ts';
 import { post } from '../../support/phase4/intake.ts';
 import { hand, seedShift } from '../../support/phase3/shifts.ts';
@@ -141,7 +143,16 @@ describe('G5-70 hours put back beside the same hours', () => {
     const again = (await asked(g, t.c1, a.recordId, TWO_HOURS)).requestId;
     expect((await detail(t.c1, again)).overlaps.map((o: any) => o.submissionId)).toEqual([b.submissionId]);
   });
-  it.todo('G5-70: B already exported, then A’s reinstatement with no name (part 5.5)');
+  it('G5-70: B already exported: A’s reinstatement still has to name it', async () => {
+    const { w, t } = await company5(h);
+    const { a, b } = await pair(w, t);
+    const body = await exportBody(g, t.c1, ukDay(0));
+    expect((await call(g.gate, 'post', '/financial/payroll/exports', t.c1, { ...body, ...again(g.gate) })).status).toBe(201);
+    g.gate.clock.advanceSteps();
+    const refused = await approve(g, t.c1, await reinstate(t, a));
+    expect(outcome(refused)).toEqual([409, 'OVERLAP_NOT_CONFIRMED']);
+    expect(refused.body.error.details.records.map((r: any) => r.submissionId)).toEqual([b.submissionId]);
+  });
 });
 
 const KEY = 4_004_002;
