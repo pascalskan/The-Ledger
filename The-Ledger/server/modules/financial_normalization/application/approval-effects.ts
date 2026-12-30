@@ -11,7 +11,7 @@ import { EVENT_CATALOGUE } from "../domain/catalogue";
 import type { RecordRef, RecordRepository } from "../domain/repositories";
 import type { RecordType } from "../domain/values";
 
-// What an approval makes (§4.5, UC5-01 and 02): the only way a financial record comes to be. Each
+// What an approval of hours or a cost makes (§4.5, UC5-01 and 02): with report-effects.ts the only way a financial record comes to be. Each
 // handler runs in the approval's own unit of work, so a failure of any part leaves nothing. Nothing
 // here asks the sender's account, a role or a rate of today. No error holds an amount or a name.
 
@@ -24,7 +24,7 @@ export interface EffectDependencies {
 
 const FINISHED: readonly string[] = ["closed", "cancelled"];
 
-function publish(
+export function publish(
   uow: UnitOfWork,
   type: keyof typeof EVENT_CATALOGUE,
   source: { readonly type: RecordType; readonly id: string },
@@ -44,7 +44,7 @@ function publish(
  * The approval of this unit, which must be of this kind and say what the port was told, so that
  * neither can pass by the other: whose work it is, and whether it is late.
  */
-async function approvalOf(
+export async function approvalOf(
   deps: EffectDependencies,
   uow: UnitOfWork,
   given: ApprovedSubmission | ApprovedExpense,
@@ -64,7 +64,9 @@ async function approvalOf(
   return here;
 }
 
-export function createApprovalEffects(deps: EffectDependencies): ApprovalEffects {
+export function createApprovalEffects(
+  deps: EffectDependencies,
+): Pick<ApprovalEffects, "timesheetApproved" | "expenseApproved"> {
   return {
     async timesheetApproved(uow, timesheet: ApprovedTimesheet): Promise<readonly RecordRef[]> {
       // Hours of a finished job are approved only by the CEO's acceptance (D-27), so lateness is not
@@ -128,11 +130,6 @@ export function createApprovalEffects(deps: EffectDependencies): ApprovalEffects
         jobId,
       });
       return [entry, { recordType: "invoice_line_item", recordId: lineId }];
-    },
-
-    async reportApproved() {
-      // Its records are priced by Inventory (UC5-03). Until then nothing may pass for a success.
-      throw new Error("Reports make no financial records yet");
     },
   };
 }
