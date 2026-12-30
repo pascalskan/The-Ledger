@@ -480,7 +480,7 @@ export async function listMovements(deps: InventoryDependencies, context: Execut
     if (filter.jobId !== undefined) {
       const [job] = await deps.operations.getJobContexts(uow, [filter.jobId]);
       // Another's job is as unknown to a manager as one that is not there (§6.1).
-      if (!seesJobContent(actor, (job?.assignedPmId as string | undefined) ?? null)) throw new NotFoundError();
+      if (job === undefined || !seesJobContent(actor, job.assignedPmId as string)) throw new NotFoundError();
     }
     const rows = await deps.movements.list(uow, filter, after, limit + 1);
     const page = buildPage(rows, limit, (row) => ({ at: row.position, id: row.movementId }));
