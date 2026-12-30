@@ -317,10 +317,10 @@ PK `(company_id, submission_id)`, FK to the header. All immutable. Also `UNIQUE 
 | `rate_source` | `text` | no | `worker_profile` \| `job_assignment_override` |
 | `rate_set_by` | `uuid` | no | As handed over |
 | `billable_seconds` | `bigint` | no | 1 to `worked_seconds`; starts equal |
-| `gross_value` | `numeric(20,2)` | no | `round(rate × billable_seconds / 3600, 2)`, half away from zero (§12, notes) |
+| `gross_value` | `numeric(20,2)` | no | `round(rate × worked_seconds / 3600, 2)`, half away from zero: pay and the job's cost follow the hours worked (D-47; §12, notes) |
 | `billable_adjustment_reason` | `text` | yes | 1–1000. Required exactly when `billable_seconds < worked_seconds` |
 
-Checks: `billable_seconds <= worked_seconds`; a reason exactly when lower; `gross_value = round(rate * billable_seconds / 3600, 2)`, the expression the insert and the approval also compute it with. Only `billable_seconds`, `gross_value` and the reason change, once, inside the approval.
+Checks: `billable_seconds <= worked_seconds`; a reason exactly when lower; `gross_value = round(rate * worked_seconds / 3600, 2)`, the expression the insert also computes it with. Only `billable_seconds` and the reason change, once, inside the approval; `gross_value` never changes. Billable time is what the client may be charged for: it changes no pay and no cost (D-47). Hours worked that are wrong are not cut there: the timesheet is rejected and corrected.
 
 ### 3.5 T4-4 to T4-7: reports
 
@@ -439,7 +439,7 @@ Unique `(company_id, account_id, job_id, notice_date, limit_code)`: one row for 
 |---|---|---|
 | `submissions` | `submission_id, submission_type, job_id, submitter_id, shift_id, requires_ceo, rejected_submission_ref, captured_at, offline_queued, device_id, arrived_late, work_of` | `status, opened_at, opened_by, decided_at, decided_by, withdrawn_at` |
 | `timesheet_submissions` | every column of §3.3 | none |
-| `timesheet_pricing` | `submission_id, worked_seconds, rate, rate_currency, rate_source, rate_set_by, billable_seconds, gross_value` | `billable_seconds, gross_value, billable_adjustment_reason` |
+| `timesheet_pricing` | `submission_id, worked_seconds, rate, rate_currency, rate_source, rate_set_by, billable_seconds, gross_value` | `billable_seconds, billable_adjustment_reason` |
 | `report_submissions`, the three line tables | every column of §3.5 | none |
 | `expense_submissions` | every column of §3.6 but `receipt_override_reason` | `receipt_override_reason` |
 | `rejections` | `submission_id, reason` | none |
@@ -473,7 +473,7 @@ Every table has `<table>_pkey`, `<table>_company_id_fkey` and `<table>_<column>_
 | `<table>_no_delete`, `<table>_no_truncate` (every table) | Every delete and truncate, the owner's included |
 | `<table>_no_update` on the detail, line, observation, rejection and limit notice tables | Every update, except the columns granted on `timesheet_pricing` and `expense_submissions` |
 | `submissions_enforce_rules` | Any update of a row whose status is not `pending_review`; a change of an immutable column; a change of `opened_at` or `opened_by` once set; a status change outside §4.2; on a re-entry, its sender opening or deciding it without being a CEO (§3.11b). On a change to `approved` or `rejected` it **sets** `decided_xact` |
-| `timesheet_pricing_enforce_rules`, `expense_submissions_enforce_rules` | Their update unless the header is `pending_review`; any other column; **a second change, or a lowered price whose header is not approved in the same transaction**: pricing changes only from `billable_seconds = worked_seconds` to a lower value, the override reason only from null |
+| `timesheet_pricing_enforce_rules`, `expense_submissions_enforce_rules` | Their update unless the header is `pending_review`; any other column; **a second change, or lowered billable time whose header is not approved in the same transaction**: pricing changes only from `billable_seconds = worked_seconds` to a lower value, the override reason only from null |
 | `<child>_insert_rule` on the timesheet, pricing, report, line, observation, expense and file tables | An insert unless the owning submission is `pending_review` (for an issue's photo, the issue is `open`) and its `created_xact` is the current transaction: **decided content cannot grow** |
 | The same on `files`, besides | An `uploaded_by` that is not the header's `submitter_id` or the issue's `reported_by`. A file born with a `storage_key` but no `copied_from_file_id`, or the reverse. A `copied_from_file_id` on an issue's file, or one that is not an arrived file of the header's `rejected_submission_ref` with the same `storage_key`, `content_type` and `byte_size` |
 | `expense_submissions_approval_pair` (deferred to commit) | An override reason on a header that is not `approved` |
@@ -493,7 +493,7 @@ Files: `review_centre/infrastructure/schema.ts` and migrations as Phase 3 made i
 |---|---|
 | `submissions` | `type_check`: `submission_type IN ('timesheet','report','expense')`. `status_check`: the four states. `shift_check`: `(shift_id IS NOT NULL) = (submission_type <> 'expense')`. `opened_check`: `(opened_at IS NULL) = (opened_by IS NULL)`. `self_open_check`: `opened_by <> submitter_id` (replaced, §3.11b). `decided_check`: `(decided_at IS NULL) = (decided_by IS NULL) AND (decided_at IS NOT NULL) = (status IN ('approved','rejected')) AND (decided_xact IS NULL) = (decided_at IS NULL)`. `self_decision_check`: `decided_by <> submitter_id` (replaced, §3.11b). `withdrawn_check`: `(withdrawn_at IS NOT NULL) = (status = 'withdrawn')`. `self_ref_check`: `rejected_submission_ref <> submission_id`. `device_id_check`: text rule, 100 |
 | `timesheet_submissions` | `interval_check`: `ended_at > started_at`, as `shifts_interval_check`. `break_check`: `break_minutes >= 0` **only**. `worked_check`: `worked_seconds >= 1` **only** (a correction may claim other times, OQ4-09). `notes_check`: text rule in lines, 2000. `pm_closed_check`: `pm_closed = (pm_closed_by IS NOT NULL) AND pm_closed = (pm_close_reason IS NOT NULL)` |
-| `timesheet_pricing` | `rate_check`: `rate > 0 AND rate <> 'NaN'`. `currency_check`: `'GBP'` (D-31). `source_check`: the two values. `billable_check`: `billable_seconds BETWEEN 1 AND worked_seconds`. `gross_check`: `gross_value = round(rate * billable_seconds / 3600, 2)`. `reason_check`: `(billable_adjustment_reason IS NOT NULL) = (billable_seconds < worked_seconds)`, and the text rule in lines, 1000 |
+| `timesheet_pricing` | `rate_check`: `rate > 0 AND rate <> 'NaN'`. `currency_check`: `'GBP'` (D-31). `source_check`: the two values. `billable_check`: `billable_seconds BETWEEN 1 AND worked_seconds`. `gross_check`: `gross_value = round(rate * worked_seconds / 3600, 2)`. `reason_check`: `(billable_adjustment_reason IS NOT NULL) = (billable_seconds < worked_seconds)`, and the text rule in lines, 1000 |
 | `rejections` | `reason_check`: the text rule in lines, and `length(reason) BETWEEN 10 AND 1000`. `reason` and `created_at` are `NOT NULL`: a check passes a null |
 
 **Keys.** `submissions`: `_job_id_fkey` to `operational.jobs`; `_shift_id_fkey` `(company_id, shift_id, job_id, submitter_id)` (replaced, §3.11b: `author_id`) to `operational.shifts (company_id, shift_id, job_id, worker_id)`; `_rejected_ref_fkey` to itself; `_submitter_id_fkey`, `_opened_by_fkey`, `_decided_by_fkey` to `identity.users`; the partial unique `submissions_live_shift_key` and `_correction_key` (§3.2). `timesheet_submissions`: `_submission_id_fkey`; `_worker_id_fkey`, `_pm_closed_by_fkey`, `_recorded_by_fkey` to `identity.users`; `_worked_key` unique `(company_id, submission_id, worked_seconds)`; `_held_shift_key` unique `(company_id, held_shift_id)`. No key on `assignment_id`: the shift's key holds the row to its shift (own). `timesheet_pricing`: `_submission_id_fkey` `(company_id, submission_id, worked_seconds)` to `_worked_key`; `_rate_set_by_fkey`. `rejections`: `_submission_id_fkey`. Indexes: every row of §3.12 that names these two submission tables.
@@ -505,12 +505,12 @@ Files: `review_centre/infrastructure/schema.ts` and migrations as Phase 3 made i
 | `<table>_no_delete` (row, before), `<table>_no_truncate` (statement) | Always refuse |
 | `submissions_enforce_rules`, before update | Refuse if `OLD.status <> 'pending_review'`; if any column but `status`, `opened_at`, `opened_by`, `decided_at`, `decided_by`, `decided_xact`, `withdrawn_at` differs; if the status becomes `withdrawn` and `opened_at` is set, before or in the same update; if it becomes `approved` while `OLD.opened_at` is null and its timesheet row names no `held_shift_id`; if `opened_at` or `opened_by` was set and differs. When the status becomes `approved` or `rejected`, set `NEW.decided_xact := pg_current_xact_id()`; otherwise `decided_xact` must not differ. §3.11b adds to it |
 | `timesheet_submissions_no_update`, `rejections_no_update` | Always refuse |
-| `timesheet_pricing_enforce_rules`, before update | Refuse unless the header is `pending_review`, only the three columns of §3.10 differ, `OLD.billable_seconds = OLD.worked_seconds` and `NEW.billable_seconds` is lower |
+| `timesheet_pricing_enforce_rules`, before update | Refuse unless the header is `pending_review`, only the two update columns of §3.10 differ, `OLD.billable_seconds = OLD.worked_seconds` and `NEW.billable_seconds` is lower |
 | `timesheet_submissions_insert_rule`, before insert | The header exists, is `pending_review`, is a `timesheet`, has `created_xact = pg_current_xact_id()`; `worker_id` equals its `submitter_id`; `held_shift_id` is null or equals its `shift_id` |
 | `timesheet_pricing_insert_rule`, before insert | The header is `pending_review` and was made in this transaction |
 | `submissions_insert_rule`, before insert | A `rejected_submission_ref` names a `rejected` row of the same type, submitter and shift; an expense may move to another job (§4.5). Replaced by §3.11b |
 | `submissions_content_pair`, after insert, deferred | A `timesheet` header has its `timesheet_pricing` row, whose key implies the hours. A bare header could never be repaired. Replaced in §3.11b: all three types |
-| `timesheet_pricing_approval_pair`, after update, deferred | The header is `approved`, with `decided_xact` of this transaction: a price is lowered only inside its approval |
+| `timesheet_pricing_approval_pair`, after update, deferred | The header is `approved`, with `decided_xact` of this transaction: billable time is lowered only inside its approval |
 | `submissions_rejection_pair`, after insert or update, deferred | A `rejected` header has its `rejections` row |
 | `rejections_pair`, after insert, deferred | The header is `rejected` |
 
@@ -592,6 +592,29 @@ CREATE CONSTRAINT TRIGGER submissions_content_pair AFTER INSERT ON review.submis
 **A database test in the module folder** proves the pairs: a report header and an expense header without their rows fail at commit, with them succeed (and G4-126).
 
 The table of §3.7a is a later migration, in job M3e.
+
+### 3.11c Pay by hours worked, and direct costs (D-47, D-48; job A1, §11.4)
+
+New migrations after `0047`; no merged one is edited. Their numbers are taken when the job starts.
+
+**Pay by hours worked (D-47).** In this order, in one migration:
+
+```sql
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM review.timesheet_pricing
+              WHERE gross_value <> round(rate * worked_seconds / 3600, 2)) THEN
+    RAISE EXCEPTION 'review.timesheet_pricing holds a gross value that is not rate times hours worked';
+  END IF;
+END $$;
+ALTER TABLE review.timesheet_pricing DROP CONSTRAINT timesheet_pricing_gross_check;
+ALTER TABLE review.timesheet_pricing ADD CONSTRAINT timesheet_pricing_gross_check
+  CHECK (gross_value = round(rate * worked_seconds / 3600, 2));
+REVOKE UPDATE (gross_value) ON review.timesheet_pricing FROM ledger_app;
+```
+
+and `review.enforce_pricing_rules` is replaced (`CREATE OR REPLACE`, from its latest text): its list of changeable columns becomes `'{billable_seconds,billable_adjustment_reason}'`; everything else stays.
+
+**A database that holds a lowered price stops the migration** (own: refuse, not recompute). Billable time is lowered only inside an approval, and no approval is possible before Phase 5's effects port, so no real database has such a row. One that did would have financial records holding the old figure; rewriting the frozen price would hide the difference.
 
 
 ### 3.12 Indexes and sort keys
@@ -868,7 +891,7 @@ Phase 4a §4.6 gives these in words; the field names are this specification's. N
 | 4 | Scope (§4.3 rule 2). Then, if the row is already `approved`, answer with it and stop |
 | 5 | §4.3 rules 3 and 4 |
 | 6 | `rejected` or `withdrawn` is `409`; a `closed` or `cancelled` job is `422 JOB_NOT_OPEN` **unless the row is `arrived_late`**; no effects provider is `503 APPROVAL_UNAVAILABLE`, nothing written |
-| 7 | An unopened row is `409 OPEN_REQUIRED`. `reviewToken` computed again, under the locks; if it differs from the one sent, `409 CONTENT_CHANGED`. For a timesheet, then the overlap confirmation (below). For a report, the token's usage flags come from a new `describeUsage` call in this transaction. Then the inputs: for a report, `stockLocations` (below); for a timesheet, optional `billableSeconds` (1 to worked) with a reason when lower; for an expense with `receipt_missing`, `receiptOverrideReason` (`422 RECEIPT_REASON_REQUIRED`); giving one when a receipt has arrived, or none is needed (25.00 or less), is `400` |
+| 7 | An unopened row is `409 OPEN_REQUIRED`. `reviewToken` computed again, under the locks; if it differs from the one sent, `409 CONTENT_CHANGED`. For a timesheet, then the overlap confirmation (below). For a report, the token's usage flags come from a new `describeUsage` call in this transaction. Then the inputs: for a report, `stockLocations` (below); for a timesheet, optional `billableSeconds` (1 to worked) with a reason when lower (it changes neither pay nor cost, D-47); for an expense with `receipt_missing`, `receiptOverrideReason` (`422 RECEIPT_REASON_REQUIRED`); giving one when a receipt has arrived, or none is needed (25.00 or less), is `400` |
 | 8 | Write those inputs, while the header is still `pending_review`. A timesheet's pricing is updated only when billable is lower than worked. A report's `stockLocations` are written to no row |
 | 9 | Header → `approved`, with `decided_by` = the actor and `decided_at`; the trigger sets `decided_xact` |
 | 10 | Call the effects port; it returns the records it made |
@@ -960,7 +983,7 @@ Rejection takes the locks of steps 1 to 3 without the worker's advisory lock (§
 | 4 | A CEO's scope is the company. No "already approved": Operational decides a held record once, and `submissions_live_shift_key` stands behind it |
 | 5 | Rule 3: nobody accepts their own hours (`403 OWN_SUBMISSION`). Rule 4 concerns PMs only. **A CEO may accept hours they typed** for someone else |
 | 6 | The job **must** be `closed` or `cancelled`, else a fault. No provider is `503 APPROVAL_UNAVAILABLE` |
-| 7 | **No open and no review token:** `opened_at` stays empty. What the CEO saw is Operational's detail of the held record, with its rate and value. The record does not change, and its rate is the one Phase 3 resolved for it, so only overlaps can have changed, and they are confirmed below. No billable reduction: `billable_seconds = worked_seconds`; a change afterwards is a Phase 5 adjustment |
+| 7 | **No open and no review token:** `opened_at` stays empty. What the CEO saw is Operational's detail of the held record, with its rate and value. The record does not change, and its rate is the one Phase 3 resolved for it, so only overlaps can have changed, and they are confirmed below. No billable reduction: `billable_seconds = worked_seconds`; `gross_value` is the value of the hours worked, as in Phase 3's held record; a change afterwards is a Phase 5 adjustment |
 | 8 to 12 | Apply, unchanged: header `approved` with `decided_by` the CEO and `decided_at = acceptedAt` (Operational takes it once from the database clock, under its locks: a moment before this row's `submitted_at`, so nothing may rely on their order for late hours), the effects port, `timesheet_approved`, `TimesheetApproved`. The entry's new value adds `approverEnteredHours`, `heldShiftId`, `acceptedAt` and `acceptedOwnEntry` (the CEO typed these hours; `confirmedOwnEntry` of an overlap also counts the named ones) |
 
 - **One unit.** Any failure, the effects port's included, rolls back the whole acceptance: no timesheet, record, audit entry or event, and Operational's decision with them. Operational catches nothing this call throws.
@@ -1555,7 +1578,7 @@ Every type is registered to `review_centre` with `jobRequired: true` and written
 | `submission_withdrawn` | UC4-06 | status | 4.3 |
 | `timesheet_approved`, `report_approved`, `expense_approved` | UC4-08; destination the first record made | status; amounts, rate, billable seconds, gross value (by type), a report's `stockLocations` overrides, the flags computed now, ids of arrived files; `approverEnteredHours` (every timesheet), `workOf` and `onlyCeo: true` where they apply; records made in metadata; for late hours also `heldShiftId`, `acceptedAt`, `acceptedOwnEntry` | 4.3 |
 | `submission_approved` | approval of a correction | status | 4.3 |
-| `timesheet_billable_hours_adjusted` | billable lowered | billable seconds and gross value, both ways; **reason** | 4.3 |
+| `timesheet_billable_hours_adjusted` | billable lowered | billable seconds, previous and new; **reason**. No gross value: it does not change (D-47) | 4.3 |
 | `timesheet_overlap_confirmed` (own; a new type) | approval naming overlaps (§4.7) | — → the confirmed ids and `confirmedOwnEntry` | 4.3 |
 | `expense_receipt_override` | approved without a receipt | — → **reason** | 4.3 |
 | `expense_billable_approved` | approving a billable expense | — → amount, currency | 4.3 |
@@ -1657,7 +1680,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-45 | Approve against reject; withdraw against open; withdraw against reject; both orders | One wins; `409 ALREADY_DECIDED` or `REVIEW_STARTED`; open after withdrawal writes nothing |
 | G4-46 | Reject with no reason, 9 characters, spaces (Inv 9) | `400`; `_reason_check` |
 | G4-47 | Change or re-decide a rejected, approved or withdrawn row by every command (Inv 10, 11) | `409`, or the stored row; S |
-| G4-48 | Billable above worked, zero, lower without reason, a reason when equal | `422`, `400`, `422 REASON_REQUIRED`, `400`; a good lower value gives the new gross and both audit values |
+| G4-48 | Billable above worked, zero, lower without reason, a reason when equal | `422`, `400`, `422 REASON_REQUIRED`, `400`; a good lower value is stored with its reason and reaches the port with the worked seconds, while `gross_value` stays rate × hours worked; the audit entry holds billable seconds both ways and no gross |
 | G4-49 | Approve a 25.00 expense without receipt; 25.01 without and with a reason; with an arrived receipt, giving a reason | Approved; `422 RECEIPT_REASON_REQUIRED`; approved and audited; `400` |
 | G4-50 | Report with a QA observation and two lines: approve; reject (Inv 12) | One status; the fake gets all lines or none is made |
 | G4-51 | A possible decider reads a pending unopened item, asks for its file and approves it; P1 reads a CEO-only expense; the submitter reads their own | `openRequired`, no content, `409 OPEN_REQUIRED` twice; content; content |
@@ -2013,7 +2036,7 @@ Nothing here needs a decision.
 - With only one CEO, that CEO decides a cost or report they entered again for a departed worker only when nobody else could: it needs the CEO, or the job has no other manager able to decide it. It is recorded.
 - Reports cannot list stock or equipment used until those lists exist (Phase 4a).
 - The reason the CEO gives for closing a problem report as invalid is kept in the permanent history too.
-- Pay is worked out as rate times time, to the nearest penny, halves up.
+- Pay is worked out as rate times hours worked, to the nearest penny, halves up.
 - The access rules say only workers send these. Here a promoted person can still send their own earlier ones; nobody can decide their own.
 - Managers open and approve each item one at a time. There is no "approve all".
 - Once a checker opens an item, the worker cannot take it back.
@@ -2022,7 +2045,7 @@ Nothing here needs a decision.
 - Reports and problems still on a phone when a job closes are lost, and so is a first-time cost on the phone of a leaver who is not reactivated. Costs otherwise wait, and so do hours. No list can show what is still on a phone.
 - The limits count corrections too. The documents allow any number of corrections while a job is open; a correction can now be made to wait, and if the job closes first a report correction is lost (a cost waits).
 - The live system takes no receipt or photo until its file store is built (Phase 9). Do not decide items that need one before then.
-- A manager can lower the paid hours on a timesheet. The worker is not shown that.
+- A manager can lower the billable hours on a timesheet. That changes what the client may be charged, not the worker's pay or the job's cost, and the worker is not shown it. Hours worked that are wrong are rejected and corrected.
 - Late hours are accepted as sent: there is no chance to reduce them then.
 - A correction of rejected hours or of a report that is still on a phone when the job closes is refused. A corrected cost waits.
 - Uploaded files are not checked for viruses.
