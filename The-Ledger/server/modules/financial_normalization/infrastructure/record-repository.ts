@@ -80,7 +80,7 @@ export const recordRepository: RecordRepository<UnitOfWork> = {
   },
 
   async insertExpenseEntry(uow, entry) {
-    await insertRows(
+    const [row] = await insertRows(
       uow,
       sql`INSERT INTO ${expenseEntries} (company_id, record_id, category, date_incurred, description,
             billable_to_client, receipt_file_id, receipt_override_reason, direct_reason)
@@ -88,9 +88,10 @@ export const recordRepository: RecordRepository<UnitOfWork> = {
                  e.billable_to_client, ${entry.receiptFileId}::uuid, e.receipt_override_reason, e.direct_reason
             FROM review.expense_submissions AS e
            WHERE e.company_id = ${uow.context.companyId} AND e.submission_id = ${entry.submissionId}
-          RETURNING record_id`,
+          RETURNING billable_to_client`,
       1,
     );
+    return row!.billable_to_client === true;
   },
 
   async insertInvoiceLine(uow, line) {

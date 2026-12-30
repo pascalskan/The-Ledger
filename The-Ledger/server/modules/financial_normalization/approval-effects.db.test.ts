@@ -206,10 +206,10 @@ const NOW = Math.floor(Date.now() / 1000) * 1000;
 const ago = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
 
 /** A shift of one hour ended through the real routes, and its timesheet. */
-async function hours(w: World, hoursAgo: number) {
+async function hours(w: World, hoursAgo: number, times: { startedAt?: string; endedAt?: string } = {}) {
   const shift = {
     shiftId: randomUUID(), jobId: w.jobId, startedAt: ago(hoursAgo), endedAt: ago(hoursAgo - 1), breakMinutes: 0,
-    offlineQueued: false,
+    offlineQueued: false, ...times,
   };
   await ok(w.worker, "/workers/me/shifts", shift);
   const [row] = await owner<{ submission_id: string }>(
@@ -349,7 +349,7 @@ describe("approving hours", () => {
     const [entry] = await owner(
       `SELECT e.worked_seconds::int AS worked, e.billable_seconds::int AS billable, e.rate, e.rate_source AS source,
               e.classification, e.pm_closed, e.billable_adjustment_reason AS reason,
-              e.work_date = (s.started_at AT TIME ZONE 'Europe/London')::date AS dated,
+              e.work_date = (s.started_at AT TIME ZONE 'Europe/London')::date AS dated, e.work_date::text AS "workDate",
               e.started_at = s.started_at AND e.ended_at = s.ended_at AND r.approved_at = h.decided_at AS exact
          FROM financial.timesheet_entries e
          JOIN financial.records r USING (company_id, record_id)
@@ -358,7 +358,8 @@ describe("approving hours", () => {
         WHERE h.submission_id = $1`,
       [id],
     );
-    expect(entry).toEqual({
+    const { workDate, ...frozen } = entry!;
+    expect(frozen).toEqual({
       worked: 3600, billable: 1800, rate: RATE, source: "worker_profile", classification: "contractor",
       pm_closed: false, reason: "Lunch was taken", dated: true, exact: true,
     });
@@ -368,12 +369,23 @@ describe("approving hours", () => {
     const published = events(id);
     expect(published).toEqual([
       { type: "TimesheetEntryCreated", ...source, payload: ids },
-      { type: "PayrollRecordContributed", ...source, payload: { ...ids, workDate: published[1]!.payload.workDate } },
+      { type: "PayrollRecordContributed", ...source, payload: { ...ids, workDate } },
     ]);
-    expect(published[1]!.payload.workDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(JSON.stringify(published) + logged.join("")).not.toContain(MARK);
     // Seven statements and no audit entry: Phase 4's approval entries trace a timesheet entry (§4.10).
     expect(writes(id)).toHaveLength(7);
+  });
+
+  it("dates hours that begin late on a summer evening by the day it is in the UK", async () => {
+    const w = await world();
+    const id = await hours(w, 6, { startedAt: "2026-07-01T23:30:00.000Z", endedAt: "2026-07-02T00:30:00.000Z" });
+    await approved(w.pm, "timesheets", id);
+    const [entry] = await owner(
+      `SELECT e.work_date::text AS "workDate" FROM financial.timesheet_entries e
+         JOIN financial.records r USING (company_id, record_id) WHERE r.submission_id = $1`,
+      [id],
+    );
+    expect([entry, events(id)[1]!.payload.workDate]).toEqual([{ workDate: "2026-07-02" }, "2026-07-02"]);
   });
 
   it("records once when approved again or by two at once, and answers a repeat with the same records", async () => {
@@ -488,6 +500,32 @@ describe("approving hours", () => {
     expect((await records(id)).length).toBe(1);
   });
 });
+
+/** The approval's write of the header, as the app may make it, for a unit that calls the provider itself. */
+const decided = (w: World, id: string) =>
+  sql`UPDATE review.submissions SET status = 'approved', decided_by = ${w.ceo.userId},
+    decided_at = clock_timestamp() WHERE submission_id = ${id}`;
+
+/** The provider called in a unit of the test's own, told of the cost what HTTP cannot make it say. */
+async function inUnit(w: World, id: string) {
+  const real = createFinancialNormalizationModule().providesPorts![0]!.create({} as never) as ApprovalEffects;
+  const context = createExecutionContext({
+    companyId: toCompanyId(w.companyId),
+    actor: { kind: "user", userId: w.ceo.userId, role: "ceo" },
+  });
+  const input = {
+    submissionId: id, jobId: w.jobId, workerId: w.worker.userId, approvedBy: w.ceo.userId, approvedAt: new Date(),
+    submittedBy: w.worker.userId, isDirect: false, directReason: null, amount: "18.40", currency: "GBP",
+    category: "travel", dateIncurred: "2026-03-02", description: "Bus", billableToClient: true,
+    sourceIssueId: null, receiptFileId: null, receiptOverrideReason: null, arrivedLate: false,
+  };
+  const run = (first: SQL | null, told: object = {}) =>
+    createUnitOfWorkRunner({ pool: pools.app }).run("financial_normalization", context, async (uow) => {
+      if (first !== null) await uow.tx.execute(first);
+      return real.expenseApproved(uow, { ...input, ...told });
+    });
+  return { real, context, input, run };
+}
 
 describe("approving a cost", () => {
   it("makes the entry and its charge in the cost's currency, with the receipt that arrived", async () => {
@@ -620,35 +658,68 @@ describe("approving a cost", () => {
     expect(writes(id)).toHaveLength(7);
   });
 
+  it("records no ordinary cost on a cancelled job", async () => {
+    const w = await world();
+    const { id } = await expense(w);
+    await opened(w.ceo, "expenses", id);
+    await owner(
+      `UPDATE operational.jobs SET status = 'cancelled', cancelled_at = now(), cancelled_by = created_by,
+              cancellation_reason = 'The client withdrew', updated_at = now() WHERE job_id = $1`,
+      [w.jobId],
+    );
+    const { run } = await inUnit(w, id);
+    await expect(run(decided(w, id))).rejects.toThrow("only on a job still open");
+    expect(await records(id)).toEqual([]);
+  });
+
+  it("loses and adds no client charge on the port's word alone", async () => {
+    const w = await world();
+    for (const billed of [true, false]) {
+      const { id } = await expense(w, { content: { billable_to_client: billed } });
+      plans.set(id, (run, _uow, input) => run({ ...input, billableToClient: !billed }));
+      expect((await approve(w.pm, "expenses", id)).status).toBe(500);
+      await untouched(id);
+    }
+  });
+
+  it("records the CEO's own direct cost above 25.00 with no receipt, under the reason given for it", async () => {
+    const w = await world();
+    const id = randomUUID();
+    await ok(w.ceo, "/review-centre/direct-costs", {
+      submissionId: id, jobId: w.jobId, amount: "140.00", category: "materials", dateIncurred: "2026-03-02",
+      description: "Cable", billableToClient: false, reason: "Paid at the counter",
+    });
+    const made = await records(id);
+    expect(made).toMatchObject([{ type: "expense_entry", amount: "140.00", worker_id: null, is_direct: true }]);
+    const [entry] = await owner(
+      "SELECT receipt_file_id, receipt_override_reason AS why FROM financial.expense_entries WHERE record_id = $1",
+      [made[0]!.id],
+    );
+    expect(entry).toEqual({ receipt_file_id: null, why: "Paid at the counter" });
+  });
+
   it("records nothing outside the approval's own unit, nor an ordinary cost on a closed job", async () => {
     const w = await world();
     const { id } = await expense(w);
     await opened(w.ceo, "expenses", id);
     await close(w.jobId);
-    const real = createFinancialNormalizationModule().providesPorts![0]!.create({} as never) as ApprovalEffects;
-    const context = createExecutionContext({
-      companyId: toCompanyId(w.companyId),
-      actor: { kind: "user", userId: w.ceo.userId, role: "ceo" },
-    });
-    const input = {
-      submissionId: id, jobId: w.jobId, workerId: w.worker.userId, approvedBy: w.ceo.userId, approvedAt: new Date(),
-      submittedBy: w.worker.userId, isDirect: false, directReason: null, amount: "18.40", currency: "GBP",
-      category: "travel", dateIncurred: "2026-03-02", description: "Bus", billableToClient: true,
-      sourceIssueId: null, receiptFileId: null, receiptOverrideReason: null, arrivedLate: false,
-    };
-    const run = (first: SQL | null, told: object = {}) =>
-      createUnitOfWorkRunner({ pool: pools.app }).run("financial_normalization", context, async (uow) => {
-        if (first !== null) await uow.tx.execute(first);
-        return real.expenseApproved(uow, { ...input, ...told });
-      });
+    const { run, real, context, input } = await inUnit(w, id);
     await expect(run(null)).rejects.toThrow("has not approved");
-    const decide = sql`UPDATE review.submissions SET status = 'approved', decided_by = ${w.ceo.userId},
-      decided_at = clock_timestamp() WHERE submission_id = ${id}`;
+    const decide = decided(w, id);
     await expect(run(decide)).rejects.toThrow("only on a job still open");
     // A port told the cost is late does not pass the job by: the row says it is not.
     await expect(run(decide, { arrivedLate: true })).rejects.toThrow("is not what this unit of work approved");
-    // Nor one told of another worker, before any row is tried.
-    await expect(run(decide, { workerId: w.pm.userId })).rejects.toThrow("is not what this unit of work approved");
+    // Nor one told of another worker, job or kind of cost, before any row is tried.
+    for (const told of [{ workerId: w.pm.userId }, { jobId: randomUUID() }, { isDirect: true }]) {
+      await expect(run(decide, told)).rejects.toThrow("is not what this unit of work approved");
+    }
+    // Nor is a cost taken for hours.
+    await expect(
+      createUnitOfWorkRunner({ pool: pools.app }).run("financial_normalization", context, async (uow) => {
+        await uow.tx.execute(decide);
+        return real.timesheetApproved(uow, input as never);
+      }),
+    ).rejects.toThrow("is not what this unit of work approved");
     expect(await records(id)).toEqual([]);
   });
 });

@@ -26,10 +26,11 @@ export interface RecordRepository<Unit> {
   ): Promise<string>;
   /** The headers of an approved cost, and of its client charge where `lineId` is given. */
   insertExpenseHeaders(unit: Unit, records: NewRecords, entryId: string, lineId: string | null): Promise<void>;
+  /** Answers whether the approved cost is billed to the client. */
   insertExpenseEntry(
     unit: Unit,
     entry: { readonly recordId: string; readonly submissionId: string; readonly receiptFileId: string | null },
-  ): Promise<void>;
+  ): Promise<boolean>;
   insertInvoiceLine(
     unit: Unit,
     line: { readonly recordId: string; readonly sourceRecordId: string; readonly submissionId: string },

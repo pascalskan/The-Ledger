@@ -106,11 +106,15 @@ export function createApprovalEffects(
       const entryId = randomUUID();
       const lineId = expense.billableToClient ? randomUUID() : null;
       await deps.records.insertExpenseHeaders(uow, { submissionId, workerId }, entryId, lineId);
-      await deps.records.insertExpenseEntry(uow, {
+      const billed = await deps.records.insertExpenseEntry(uow, {
         recordId: entryId,
         submissionId,
         receiptFileId: expense.receiptFileId,
       });
+      // The charge follows what the port was told: a wrong word there must not lose it, or add one.
+      if (billed !== expense.billableToClient) {
+        throw new Error("What the approval port was told of the client charge is not what was approved");
+      }
       if (lineId !== null) {
         await deps.records.insertInvoiceLine(uow, { recordId: lineId, sourceRecordId: entryId, submissionId });
       }
