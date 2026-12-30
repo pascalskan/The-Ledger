@@ -15,7 +15,7 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 | 3 Operational (clients, sites, jobs, shifts) | Built, gated on the laptop and on Replit. Phase 4 changed some of its rules (D-32 to D-42) | `docs/handoffs/backend-phase-3-handoff-2026-12-28.md` |
 | 4 Review Centre | Built, gated on the laptop and on Replit. **Approving answers "not yet" until Phase 5 is pushed** | `docs/handoffs/backend-phase-4-handoff-2026-12-29.md` |
 | 4a Inventory & Asset | Built, gated on the laptop and on Replit (D-43 to D-46) | `docs/handoffs/backend-phase-4a-handoff-2026-12-30.md` |
-| 5 Financial Normalization | Being built (D-47 to D-51). Approval, cost records and job totals are merged and in test; corrections and payroll are not merged yet | `docs/backend/phases/PHASE-5-financial-normalization.md` |
+| 5 Financial Normalization | Being built (D-47 to D-51). Approval, cost records, job totals and corrections are merged and in test; payroll is being built | `docs/backend/phases/PHASE-5-financial-normalization.md` |
 | 6 to 9, Track F | Not started | `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md` |
 
 - Tests now (end of Phase 4a): unit 2479, database 2407, gate 5086 (laptop and Replit, December 30, 2026). Playwright: 979 in frontend-only mode (laptop, December 29, 2026).

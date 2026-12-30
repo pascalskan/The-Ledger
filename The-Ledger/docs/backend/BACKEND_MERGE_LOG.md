@@ -21,8 +21,9 @@ Only the PM edits this file.
 | Job | Phase | Agent | Branch | Status | Merge SHA |
 |---|---|---|---|---|---|
 | phase-5-financial-5 (M5) | 5 Financial Normalization | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-5-financial-5 | In progress | |
-| phase-5 gate job G4, in two halves | 5 Financial Normalization | backend-test-engineer (two instances) | agent/backend-test-engineer/phase-5-gate-4; agent/backend-test-engineer-2/phase-5-gate-4 | In progress | |
-| phase-5-financial-4, phase-5-stock-corrections (M4a, M4c; M4b) | 5 Financial Normalization | backend-module-engineer; backend-module-engineer (second instance) | agent/backend-module-engineer/phase-5-financial-4; agent/backend-module-engineer-2/phase-5-stock-corrections | Reviewed, last points open | |
+| phase-5-financial-5 (M5), gate job G5 in two halves | 5 Financial Normalization | backend-module-engineer (second instance); backend-test-engineer (two instances) | agent/backend-module-engineer-2/phase-5-financial-5; agent/backend-test-engineer/phase-5-gate-5 | In progress | |
+| phase-5 gate job G4, in two halves | 5 Financial Normalization | backend-test-engineer (two instances) | agent/backend-test-engineer/phase-5-gate-4; agent/backend-test-engineer-2/phase-5-gate-4 | Merged | 759852de, 433c9030 |
+| phase-5-financial-4, phase-5-stock-corrections (M4a, M4c; M4b) | 5 Financial Normalization | backend-module-engineer; backend-module-engineer (second instance) | agent/backend-module-engineer/phase-5-financial-4; agent/backend-module-engineer-2/phase-5-stock-corrections | Merged, reviews complete | c6e5f8cb |
 | phase-5-financial-3 (M3) | 5 Financial Normalization | backend-module-engineer | agent/backend-module-engineer/phase-5-financial-3 | Merged, reviews complete | 43320a97 |
 | phase-5-financial-2 (M2) | 5 Financial Normalization | backend-module-engineer | agent/backend-module-engineer/phase-5-financial-2 | Merged, reviews complete | 43320a97 |
 | phase-5 gate jobs T0, G1; G2; G3 | 5 Financial Normalization | backend-test-engineer (two instances) | agent/backend-test-engineer/phase-5-gate-prep; agent/backend-test-engineer-2/phase-5-gate-2; agent/backend-test-engineer/phase-5-gate-3 | Merged | f375140d, 25e03058, 8ccce6f4 |
