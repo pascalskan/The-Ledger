@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSameEquipmentRecord, isSameMutation, type EquipmentRecord, type Mutation } from "./domain/usage";
+import { isSameEquipmentRecord, isSameMutation, type EquipmentRecord, type Mutation } from "./domain/applied-usage";
 
 // What makes a second event of one id the same event (§4.7): every field, one at a time.
 

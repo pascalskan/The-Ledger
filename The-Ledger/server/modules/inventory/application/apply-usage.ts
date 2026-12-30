@@ -3,7 +3,7 @@ import type { Subscriber, UnitOfWork } from "../../../platform";
 import { CONSUMED_EVENTS } from "../domain/catalogue";
 import { negate } from "../domain/decimal";
 import type { ItemRepository, LevelRepository } from "../domain/repositories";
-import { isSameEquipmentRecord, isSameMutation, type AppliedUsageRepository } from "../domain/usage";
+import { isSameEquipmentRecord, isSameMutation, type AppliedUsageRepository } from "../domain/applied-usage";
 import { announce } from "./movement-service";
 import { parseEquipmentRecord, parseMutation } from "./usage-payloads";
 

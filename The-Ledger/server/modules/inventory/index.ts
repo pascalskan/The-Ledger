@@ -11,7 +11,7 @@ import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 // The inventory and asset module's public surface (Phase 4a spec §4.6). No command is exported.
 
 export type { UnappliedUsage, UsageAsked } from "./application/unapplied-usage";
-export type { EquipmentRecord, Mutation } from "./domain/usage";
+export type { EquipmentRecord, Mutation } from "./domain/applied-usage";
 
 /** F4a-5, for Phase 5's check, in its unit and for its company. It returns ids only. */
 export const findUnappliedUsage = (uow: UnitOfWork, asked: UsageAsked) => findUnapplied(uow, asked);
