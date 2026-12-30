@@ -156,5 +156,5 @@ describe('G5-81 hours above the shift', () => {
     expect([view.overlapsToConfirm, view.overlaps.map((o: any) => o.submissionId)]).toEqual([false, [submissionId]]);
     await approvedRequest(g, t.c1, requestId);
   });
-  it.todo('G5-81: the marked list and the export’s answer (part 5.5)');
+  // G5-81's marked list and the export's answer are covered by g5-46-export.test.ts.
 });
