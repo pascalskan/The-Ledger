@@ -546,7 +546,7 @@ One domain file, `domain/access-policy.ts`, holds who may do what and what needs
 
 **Maintenance ends any assignment** (own, OQ4a-24): broken equipment is taken out of use by whoever learns of it. **If it ended one** (`ended_assignment_id`), only the CEO, or a PM whose scope covers that assignment at completion, completes the maintenance, whoever started it (`403 NOT_YOUR_ASSIGNMENT`). One whose job is over counts as covered, since any PM may replace it. So start, complete and assign cannot take equipment from another PM.
 
-**A PM's assignments:** to a job they manage (`isJobManager`); to any live worker; to a site whose assigned PM they are. They end or move an assignment whose target is in that scope, and every worker assignment is in it, whatever the holder's status or role now. **Only the scope is judged, not whether the target is still open**, so a PM can return a deactivated worker's equipment. An assignment whose job is over may be ended by the PM of that job, or replaced by any PM (§4.8). A job or site that is not theirs as a **new** target is `403 FORBIDDEN`. Ending or replacing an assignment outside their scope is `403 NOT_YOUR_ASSIGNMENT`. `404` is only for an unknown or another company's id.
+**A PM's assignments:** to a job they manage (`isJobManager`); to any live worker; to a site whose assigned PM they are. They end or move an assignment whose target is in that scope, and every worker assignment is in it, whatever the holder's status or role now. **Only the scope is judged, not whether the target is still open**, so a PM can return a deactivated worker's equipment. An assignment whose job is over may be ended or replaced by any PM (D-45, §4.8). A job or site that is not theirs as a **new** target is `403 FORBIDDEN`. Ending or replacing an assignment outside their scope is `403 NOT_YOUR_ASSIGNMENT`. `404` is only for an unknown or another company's id.
 
 **What a PM may do on another PM's side** (D-45): end or replace an assignment left on a finished job; end any person's assignment; start maintenance, which ends the assignment. Equipment is the company's, and every act carries the PM's name.
 
@@ -631,7 +631,7 @@ An unknown id is refused (`422 USAGE_NOT_AVAILABLE`); with no hard delete that i
 - Only job assignments count (own). Equipment a worker holds, or stationed at the site, is not assigned to the job.
 - One statement, on the open-job index of §3.12. It writes nothing and locks nothing: the caller holds the job lock, which assigning to the job takes too.
 - The Review Centre finds the port in `optionalPorts`. Its factory takes `requireUnfinishedAssets`, off in Phase 4; M2c switches it on in `server/modules/registry.ts`, as `requireArchivedEquipment` is: a missing provider then stops start-up. The screen names each item from `GET /assets?jobId=` (§6.2), whose rows carry the `assignmentId`.
-- **Confirming returns nothing.** After closing, the assignment stays open and is listed `job_over`, until the CEO or the job's PM returns it or the next assignment ends it (ASSET: assigned until returned). Cancelling asks for no such confirmation (D-30).
+- **Confirming returns nothing.** After closing, the assignment stays open and is listed `job_over`, until the CEO or any PM returns it (D-45) or the next assignment ends it (ASSET: assigned until returned). Cancelling asks for no such confirmation (D-30).
 
 **`identity.archivedEquipment`** (defined by Identity, Phase 2 §4.14; provided here). `describe(uow, userId)` answers, with no money:
 
@@ -726,7 +726,7 @@ Nothing here blocks a site, or a job beyond the confirmation at closing (D-39), 
 
 | Change | What happens |
 |---|---|
-| A job is closed or cancelled with assets on it | Closing shows them and the CEO confirms each one (D-39, §4.6). Either way they stay assigned, listed as `job_over`. The CEO or that job's PM returns them; the next assignment ends the old one. No subscriber |
+| A job is closed or cancelled with assets on it | Closing shows them and the CEO confirms each one (D-39, §4.6). Either way they stay assigned, listed as `job_over`. The CEO or any PM returns them (D-45); the next assignment ends the old one. No subscriber |
 | A job changes PM | The new PM holds the assignment's rights |
 | A site becomes inactive | Nothing |
 | A site is archived | SITE_DOMAIN's condition is about jobs only. Its store takes nothing in; transfer out and write-off work. The store and its stationed assets are listed as `site_archived`. An approval still waiting does not draw on it (§4.5); usage already recorded against it applies |
@@ -1021,7 +1021,7 @@ One unit, no lock, no write. Scope is §4.11's for the caller's role.
 | Transfer | about 23 |
 | Assign to a job | 10; a move 12 |
 | A page of 50 items with cost and names | 3 |
-| A page of 50 assets: rows with assignment and rate; open shifts; jobs; names | 5 |
+| A page of 50 assets: rows, rates, purchase costs, open and ended assignments, maintenance, jobs, shifts, places, people | about 11, whatever the page size |
 | `resolveStock` and `resolveAssets` for a report | 2 |
 | `priceUsage` for a report of 50 and 50 lines | 7 |
 | One usage event | 5 |
