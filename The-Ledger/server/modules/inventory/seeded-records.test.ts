@@ -121,3 +121,53 @@ describe("the seeding helper of approved usage", () => {
     expect(typeof seedUsageRecord).toBe("function");
   });
 });
+
+/**
+ * A void or adjustment of a stock record that `seedUsageRecord` made, as an approval writes it: the
+ * request, the correction record and the record's status in one transaction. A movement of correction
+ * names it by a key (4a §4.16). The record's unit cost is 1, so its amount is its quantity.
+ */
+export async function seedCorrectionRecord(
+  owner: Owner,
+  companyId: string,
+  recordId: string,
+  by: string,
+  /** The quantity an adjustment records; `null` for a void. */
+  quantity: string | null,
+): Promise<string> {
+  const [requestId, correctionId] = [randomUUID(), randomUUID()];
+  await owner.inTransaction(async (client) => {
+    const run = (text: string, ...values: unknown[]) => client.query(text, [companyId, ...values]);
+    const kind = quantity === null ? "void" : "adjustment";
+    await run(
+      `INSERT INTO financial.correction_requests (company_id, request_id, record_id, kind, reason, new_quantity,
+         base_sequence, requested_by)
+       SELECT $1, $2, $3, $4, 'Entered on the wrong job', $5::numeric, count(*), $6
+         FROM financial.correction_records WHERE company_id = $1 AND record_id = $3`,
+      requestId, recordId, kind, quantity, by,
+    );
+    await run(
+      `UPDATE financial.correction_requests SET status = 'approved', decided_by = $3, decided_at = clock_timestamp()
+        WHERE company_id = $1 AND request_id = $2`,
+      requestId, by,
+    );
+    await run(
+      `INSERT INTO financial.correction_records (company_id, correction_id, request_id, record_id, sequence, kind, job_id,
+         currency, previous_amount, corrected_amount, corrected_quantity, corrected_unit_value, approved_by, approved_at)
+       SELECT q.company_id, $2, q.request_id, r.record_id, q.base_sequence + 1, q.kind, r.job_id, r.currency,
+              coalesce((SELECT corrected_amount FROM financial.correction_records AS c
+                         WHERE c.company_id = $1 AND c.record_id = r.record_id ORDER BY sequence DESC LIMIT 1), r.amount),
+              coalesce(q.new_quantity, 0), coalesce(q.new_quantity, 0), 1, q.decided_by, q.decided_at
+         FROM financial.correction_requests AS q
+         JOIN financial.records AS r ON r.company_id = q.company_id AND r.record_id = q.record_id
+        WHERE q.company_id = $1 AND q.request_id = $3`,
+      correctionId, requestId,
+    );
+    await run(
+      `UPDATE financial.records SET status = CASE $3 WHEN 'void' THEN 'voided' ELSE 'adjusted' END
+        WHERE company_id = $1 AND record_id = $2`,
+      recordId, kind,
+    );
+  });
+  return correctionId;
+}

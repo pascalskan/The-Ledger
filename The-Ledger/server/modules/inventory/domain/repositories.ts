@@ -1,6 +1,6 @@
 import type { ItemFields, ItemStatus, StockCategory } from "./item";
 import type { LocationStatus, LocationType } from "./location";
-import type { MovementKind } from "./movement";
+import type { MovementKind, PersonMovementKind } from "./movement";
 import type { RequestStatus } from "./request";
 
 // What the use cases ask of storage. `U` is the platform's unit of work, which this layer may not name.
@@ -172,7 +172,7 @@ export interface MovementRecord extends Positioned {
 /** A person's movement: usage is only the subscriber's. */
 export interface NewMovement {
   readonly movementId: string;
-  readonly kind: Exclude<MovementKind, "usage">;
+  readonly kind: PersonMovementKind;
   readonly itemId: string;
   readonly locationId: string;
   readonly quantity: string;

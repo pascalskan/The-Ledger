@@ -51,6 +51,47 @@ export const appliedUsageRepository: AppliedUsageRepository<UnitOfWork> = {
       submissionId: row.submissionId! }));
   },
 
+  async insertCorrection(uow, { movementId, correction }) {
+    const row = tenantValues(stockMovements, uow.context, {
+      movementId,
+      kind: "correction",
+      stockItemId: correction.stock.stockItemId,
+      locationId: correction.stock.locationId,
+      quantity: correction.stock.quantity,
+      jobId: correction.jobId,
+      workerId: correction.workerId,
+      submissionId: correction.submissionId,
+      sourceCorrectionId: correction.correctionId,
+    });
+    const result = await uow.tx.execute(
+      sql`INSERT INTO ${stockMovements} (company_id, movement_id, kind, stock_item_id, location_id, quantity, job_id,
+            worker_id, submission_id, source_correction_id)
+          VALUES (${row.companyId}, ${row.movementId}, ${row.kind}, ${row.stockItemId}, ${row.locationId},
+            ${row.quantity}, ${row.jobId}, ${row.workerId}, ${row.submissionId}, ${row.sourceCorrectionId})
+          ON CONFLICT DO NOTHING RETURNING movement_id`,
+    );
+    return result.rows.length === 1;
+  },
+
+  async corrections(uow, correctionIds) {
+    if (correctionIds.length === 0) return [];
+    const rows = await uow.tx
+      .select({
+        correctionId: stockMovements.sourceCorrectionId,
+        jobId: stockMovements.jobId,
+        workerId: stockMovements.workerId,
+        submissionId: stockMovements.submissionId,
+        stockItemId: stockMovements.stockItemId,
+        locationId: stockMovements.locationId,
+        quantity: stockMovements.quantity,
+      })
+      .from(stockMovements)
+      .where(tenantWhere(stockMovements, uow.context, anyOf(stockMovements.sourceCorrectionId, correctionIds)));
+    // A correction has all four (`stock_movements_usage_check`, `_correction_check`).
+    return rows.map((row) => ({ ...row, correctionId: row.correctionId!, jobId: row.jobId!, workerId: row.workerId!,
+      submissionId: row.submissionId! }));
+  },
+
   async insertEquipment(uow, record) {
     const row = tenantValues(assetUsage, uow.context, { ...record });
     const result = await uow.tx.execute(

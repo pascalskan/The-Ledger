@@ -4,14 +4,17 @@ import { cleanText } from "./text-rule";
 
 // One change of one level (§3.4, §4.2) and the low stock alert it may raise (§4.4).
 
-export const MOVEMENT_KINDS = ["usage", "replenishment", "transfer_out", "transfer_in", "writeoff"] as const;
+export const MOVEMENT_KINDS = ["usage", "replenishment", "transfer_out", "transfer_in", "writeoff", "correction"] as const;
 export type MovementKind = (typeof MOVEMENT_KINDS)[number];
+
+/** The kinds a person records. The others are what an approved record says, applied by the worker. */
+export type PersonMovementKind = Exclude<MovementKind, "usage" | "correction">;
 
 export const movementNote = (raw: unknown) => cleanText("note", raw, { max: 500, multiline: true });
 export const writeOffReason = (raw: unknown) => cleanText("reason", raw, { max: 500, multiline: true });
 
 /** The signed quantity a person's movement of this kind stores. */
-export const signedQuantity = (kind: MovementKind, quantity: string): string =>
+export const signedQuantity = (kind: PersonMovementKind, quantity: string): string =>
   kind === "replenishment" || kind === "transfer_in" ? quantity : negate(quantity);
 
 export type AlertReason = "negative" | "below_threshold";
@@ -29,7 +32,9 @@ export function alertFor(movement: {
   readonly placeClosed: boolean;
 }): AlertReason | null {
   const { kind, level, item } = movement;
-  if (kind === "usage" && isNegative(level)) return "negative";
+  // A correction counts as usage where it takes goods; one that puts goods back never alerts (§4.16).
+  const taken = (kind === "usage" || kind === "correction") && isNegative(movement.quantity);
+  if (taken && isNegative(level)) return "negative";
   if (!item.active || item.threshold === null || movement.placeClosed) return null;
   const threshold = `${item.threshold}`;
   const before = addQuantities(level, negate(movement.quantity));
