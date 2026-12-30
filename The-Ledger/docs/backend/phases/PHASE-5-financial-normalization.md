@@ -1312,31 +1312,33 @@ Apps that bind a fake effects port need no change: they keep `true`. M2 turns th
 
 ---
 
-## 12. OPEN QUESTIONS
+## 12. QUESTIONS AND THEIR ANSWERS
+
+"The CEO" is the CEO of the company that uses The Ledger.
 
 ### For the owner
 
-| ID | Question | Recommendation (in the text) | Other answer, and what changes |
-|---|---|---|---|
-| OQ5-01 | What does a job show before invoices exist? (§1.7, C5-20) | Costs, and recharged expenses marked "not yet invoiced". **No margin and no margin % until invoicing is designed (D-07)** | Show the margin now (recharges minus cost: a loss on nearly every job). Or define billing rates and mark-up now: a new domain definition |
-| OQ5-02 | Expenses in other currencies on a job (D-37) | Listed apart, never added to pounds | The CEO types the pound value when approving: a change to Phase 4 and a column here |
-| OQ5-03 | Lowering billable hours also lowers pay, and **the worker is not told**: Phase 4 §6.3 shows the worker the worked time and `approved`, never the billable time, value or reason; a later correction shows nowhere to them | Keep the frozen formula; show both hours in the file | Pay on worked hours: departs from TIMESHEET's `gross_value`; the entry needs two figures. Or show the worker the billable time: a change to Phase 4's worker view |
-| OQ5-04 | May anyone correct a record from their own submission? (C5-21) | **Decided (D-36): no**, the CEO included. For a record entered again for a leaver, the sender never asks; the only CEO may decide the PM's request | — |
-| OQ5-05 | What a void or adjustment does to the stock count | The count follows the quantity; write off what was really used | A "goods were used" tick on the request that leaves the count alone |
-| OQ5-06 | Approved on the wrong job | Void, then enter again on the right job; no "move" button | A move correction: a new correction kind and a record made without its own submission |
-| OQ5-07 | Payroll periods and hours approved late (C5-08) | The CEO chooses the dates; an export takes everything not yet exported up to the end date | Only hours dated inside the period: late hours need their old period exported again, by hand |
-| OQ5-08 | A direct money adjustment with no submission (C5-09) | Not built | A new domain definition: who, why, on which job |
-| OQ5-09 | A corrected billable expense and its client recharge | The recharge follows it, and is never above the expense. A recharge the CEO corrected is only ever lowered to fit | Each corrected separately: the two can disagree unnoticed |
-| OQ5-10 | May corrected worked time exceed the recorded shift? | Yes, with a reason, up to 16 hours or the shift's start to end, and only the CEO approves it; billable never above worked. An entry paid beyond its shift is marked before each export (§4.9) | Cap at the recorded shift: an under-recorded shift cannot be put right here |
-| OQ5-21 | Should making a payroll export ask for the CEO's password and authenticator code? (§4.15; D-20 covers only changes to who is a CEO) | **Yes for the export; no for corrections and downloads** | Not at all: a stolen or unattended CEO session can use up every waiting entry. Or also for corrections and downloads: more prompts for acts that can be put right or show what the screens show |
-| OQ5-22 | A payroll record and a pay file name no job: one record adds up a person's hours across jobs (C5-17). Is that acceptable beside "every financial event belongs to a job"? | **Yes:** every entry in them names its job, job figures come only from entries, and an export makes no cost | One payroll record per worker, class **and job**: a new `payroll_records` key, §4.9 and a file row for each job. The export itself still spans jobs |
-| OQ5-23 | What labour total does a manager see on their own job? (D-26; §4.6) | **Only the entries whose price they may see** (hidden: late hours and their own, D-32), with the number and hours of the others beside it | Hide labour and total cost from managers: simpler, and they cannot follow job cost. Or show everything: a manager can work out the rate behind late hours from the change in the total |
-| OQ5-24 | The pay file differs from the prototype's, which D-09 says it matches (C5-06) | Leave out Labour Revenue, Margin and the TOTAL row; add Classification, Billable Hours and Earliest Work Date; the renames of C5-06. D-09 is amended | Keep the three: two columns with no source for their figures, and a total row that payroll systems read as a person |
-| OQ5-25 | Two rules of frozen documents that the plan does not follow (C5-02, C5-07) | A void takes a record to zero from its **current** value (CORRECTION invariant 5 says the original's exact negation). A `PayrollRecord` is made once, at export (TIMESHEET lets it accumulate). Both documents are amended | Follow the words: voiding a cost corrected from 100 to 80 leaves −20; a pay record changes while it is being exported |
+| ID | Question | Decided |
+|---|---|---|
+| OQ5-01 | What does a job show before invoices exist? | Its costs and what is marked to charge the client; no margin until D-07 (D-51) |
+| OQ5-02 | Expenses in other currencies | Listed beside the pound totals, never in them (D-51) |
+| OQ5-03 | Does a cut of billable hours lower pay? | No. Pay follows the hours worked; billable hours are for the client (D-47) |
+| OQ5-04 | May anyone correct a record from their own submission? | No (D-36) |
+| OQ5-05 | What a correction does to the stock count | It follows the records; goods really gone are written off (D-51) |
+| OQ5-06 | Approved on the wrong job | Cancel and enter again; no "move" (D-51) |
+| OQ5-07 | Payroll periods and late approvals | An export takes everything not yet exported up to its end date (D-51) |
+| OQ5-08 | A cost with no worker's submission | Yes, as a direct cost the CEO approves or enters (D-48) |
+| OQ5-09 | A corrected billable cost and its client charge | The charge does not follow; the CEO is warned (D-49) |
+| OQ5-10 | May corrected worked time exceed the recorded shift? | Yes, within §4.7's ceiling; the mark looks at hours worked (D-47) |
+| OQ5-21 | Password and code for a payroll export | Yes; not for corrections or downloads (D-51) |
+| OQ5-22 | A pay record names no job | Accepted: every entry in it does (D-51) |
+| OQ5-23 | A manager's labour total | The whole of it (D-50) |
+| OQ5-24 | The pay file's columns | As §4.9; D-09 amended (D-51) |
+| OQ5-25 | Void after an adjustment; when the `PayrollRecord` is made | From the current value; once, at export (D-51) |
 
 ### For the PM
 
-OQ5-11 to 20 are **decided** by the PM; the frozen wording behind 11 and 12 is put to the owner as OQ5-25, and the columns of 16 as OQ5-24.
+OQ5-11 to 20 were decided by the PM.
 
 | ID | Question | Decided |
 |---|---|---|
@@ -1351,37 +1353,17 @@ OQ5-11 to 20 are **decided** by the PM; the frozen wording behind 11 and 12 is p
 | OQ5-19 | One audit entry and one event per call: about 200 statements inside the approval of a 50 + 50 line report (§5.2) | Accepted for v1 |
 | OQ5-20 | Who runs the check for usage never applied? (§4.8) | Phase 9, through its own system entry point run per company, alerting the operator |
 
-### The owner's questions in plain words
-
-"The CEO" is the CEO of the company that uses The Ledger.
-
-| Question | What we recommend, and why | The other choice, and what it costs |
-|---|---|---|
-| **1.** Until the invoicing part is designed, what should a job show? (OQ5-01) | **What it cost, and which costs are marked to charge the client. No profit figure yet.** The documents give no charge-out rate and no mark-up, so a profit figure now would show a loss on nearly every job, and it would not be real. It comes with the invoicing design. | Show it anyway, with a warning. Or define charge-out rates and mark-up now: profit means something sooner, but it is new design work before this can be built |
-| **2.** A job has an expense in euros. Should it count in the job's pound totals? (OQ5-02) | **Show it beside the pound totals, not inside them.** There is no exchange rate to trust. The pound totals then leave it out. | The CEO types the pound value when approving: totals are complete, but it is more work and depends on that figure |
-| **3.** A manager cuts the chargeable hours on a shift. Should the worker's pay figure fall too? (OQ5-03) | **Yes, as the documents define it:** it lowers the hours accepted for pay, and the payroll file shows both the hours worked and the billable hours. **The worker is not told:** their app shows the hours they worked and "approved", not the lower figure or the reason, and a later correction is not shown to them either. Watch for this before running pay. | Pay all worked hours, which changes the written rule. Or show the worker the billable hours: a change to the worker's screen |
-| **4.** A record of materials used is cancelled. Do the items go back into stock? (OQ5-05) | **Yes, the stock count always follows what the records say was used.** If the items really are gone, they are written off, which leaves its own trace. | A tick box "they were really used": one step less, one more thing to get wrong |
-| **5.** Hours or a cost were approved on the wrong job. (OQ5-06) | **Cancel the record, then put it on the right job and approve it:** a manager or the CEO enters the hours, which are paid at the worker's rate at the end of that shift, or at the right job's special rate if it has one, the worker sends the expense again, and materials are reported on the new shift. If the right job is already closed, the hours wait for the CEO and the expense waits for the CEO or its manager, but materials cannot be added. If the worker was never on that job, or has left and the expense had been approved, it is settled outside the system. Wrong hours already in a pay file will be in two files: take them off in the payroll system. | A "move to another job" button: easier, but a new kind of correction to design and test |
-| **6.** Some hours are approved after pay for that week has already been run. (OQ5-07) | **They are added to that person's line in the next pay file.** No approved hours are left out by accident. The file has one line for each person and shows only the earliest date in it; the app shows the date of each shift. The CEO chooses the dates each time: the first date is only a label; the end date decides what is taken. | Keep each period separate: someone must remember to run old periods again |
-| **7.** Should money be added to or taken from a job without any worker's submission? (OQ5-08) | **Not now.** Everything financial starts with something a person sent and another approved. | We design it: another thing only the CEO could approve, and an exception to that rule |
-| **8.** An expense that is to be charged to the client is corrected. (OQ5-09) | **The client charge changes with it, and is never more than the expense,** so a client is never charged for a cancelled cost. If the CEO had changed the charge alone, it is only lowered when the expense drops below it; raising it again is the CEO's decision. | Change each by hand: they can drift apart without anyone seeing |
-| **9.** A shift was recorded too short and already approved. May the CEO pay the extra? (OQ5-10) | **Yes, with a written reason, up to 16 hours, or the time from the shift's start to its end if that is longer.** Hours beyond the shift are not compared with the person's other shifts, so they could be paid twice. A shift that pays more hours than it lasted is therefore marked for the CEO before they make a pay file; one already in a pay file is marked only while its correction is being approved. If the shift is already in a pay file, the extra is in no later file: it is added in the payroll system. | No: the pay figure stays short and is settled outside |
-| **10.** Should making a pay file ask for the CEO's password and a code from their phone? (OQ5-21) | **Yes.** A pay file cannot be unmade, so someone who finds the CEO's screen open should not be able to make one. Not for corrections or downloads. A recovery code will not do. Five wrong passwords block it for 15 minutes, though signing in still works; too many wrong codes block it too. After replacing a phone using a recovery code, no pay file can be made for 24 hours. If the file is refused after the code was taken, wait for the next code. | No prompt: less typing, and an open screen is enough. A prompt everywhere: safer, and more typing |
-| **11.** A pay file adds up each person's hours across all their jobs, so its lines do not belong to one job. The rule is that every financial event belongs to a job. Is this all right? (OQ5-22) | **Yes.** Every shift inside it still names its job, and each job's costs are worked out from the shifts, not from the pay file. The pay file records what was handed to payroll; it creates no cost. | One line per person for each job: every line has a job, but the payroll file gets longer, with several lines for one person, and it is more to build |
-| **12.** What labour cost should a manager see on their own job? Two kinds of hours have a price that is hidden from them: hours the CEO accepted late, and their own from when they were a worker. (OQ5-23) | **A total of only the hours whose price they may see,** with a note of how many entries and hours are left out. The CEO sees everything. If the CEO later changes a rate, the manager's total moves with it, so they could work out the new rate. | **Hide labour costs from managers:** nothing to work out, but they cannot follow what a job costs. **Show everything:** one total for everybody, but a manager can work out the rate behind hours accepted late |
-| **13.** You approved a pay file with the same columns as the demo. May it differ? (OQ5-24) | **Yes.** Leave out labour revenue and margin, because nothing defines what labour is charged at, and the total line, because payroll programs can read it as a person. Rename a few headings. Add employee or contractor, the hours accepted for pay, and the earliest date. | Keep them: the revenue and margin columns would be empty or wrong |
-| **14.** Two sentences in your approved rule documents do not work as written. May we change them? (OQ5-25) | **Yes.** (a) Cancelling a record that was corrected before brings it to zero; as written, a £100 cost corrected to £80 and then cancelled would end at minus £20. (b) A person's pay record is made when the pay file is made, instead of growing with each approval, so that it cannot change while it is being exported; the figures are the same. | Follow the words, with those two faults |
-
 Notes; nothing to decide:
 
-- Nobody corrects their own records (already decided). So in a company with one CEO, the CEO's own wrong records cannot be corrected until there is a second CEO. A cost the only CEO entered again for a leaver can be corrected only if the job's manager asks and the CEO approves; the history says there was no other CEO. Where the job has no active manager who can ask, it waits for a second CEO.
-- Known limit: a leaver's approved expense that was put on the wrong job can be cancelled, but it cannot be entered again on the right one. It is settled outside the system.
+- Nobody corrects their own records. So in a company with one CEO, the CEO's own wrong records cannot be corrected until there is a second CEO. A cost the only CEO entered again for a leaver, or added as a direct cost, and its client charge, can be corrected only if the job's manager asks and the CEO approves; the history says there was no other CEO. Where the job has no active manager who can ask, it waits for a second CEO.
+- A client charge that no longer matches its cost stays until the CEO changes it, and the warning stays while they differ, also where the CEO means it.
+- Known limit: a leaver's approved expense that was put on the wrong job can be cancelled, but it cannot be entered again as their expense on the right one. It is settled outside the system.
 - Hours in a pay file are taken as they stand: a shift whose cancellation is still waiting for the CEO is exported in full, and the list says that a request is waiting. A night shift belongs to the day it began.
-- Putting a cancelled cost back asks the CEO about a second approved cost of the same person, date and amount. If the second is still waiting for a decision, nothing is asked, so look for it first. Materials and equipment are not checked like this: if they were reported again meanwhile, putting the first back counts them twice.
+- Putting a cancelled cost back asks the CEO about a second approved cost of the same date and amount: the same person's, or for a direct cost another direct cost. A worker's cost and a direct cost are not compared. If the second is still waiting for a decision, nothing is asked, so look for it first. Materials and equipment are not checked like this: if they were reported again meanwhile, putting the first back counts them twice.
 - Once a pay file is made it cannot be unmade, and later files do not carry a later correction. A list shows each one, by worker, with the old and new pay; it is adjusted in the payroll system. An entry stays on the list even if a later change brings it back to the old figure (shown as a difference of 0.00), so that anything already adjusted can be reversed.
 - Hours accepted after a job has closed are added to that job's cost, which therefore goes up, and go into the next pay file, even if their week was already paid in an earlier one. A late cost that is approved adds to the job's cost too.
-- A manager does not see the rate or the value of one person's hours in the job records; they see it only on a timesheet they may check. Their job totals may leave some hours out (question 12), so two managers, or a manager and the CEO, can see different totals for one job.
+- A manager does not see the rate or the value of one person's hours in the job records; they see it only on a timesheet they may check. Their job totals are whole, the same as the CEO's, so they can sometimes work out a rate from a change in them.
 - The Ledger knows what was put in a file, never what was paid.
 - Each pay file should be downloaded when it is made. Once a leaver's name has been removed, later downloads show "Former user". Approved hours not yet in a pay file, and late hours not yet decided, delay that removal, but not a legal erase.
-- Reasons typed on corrections can be removed from the records if a legal erase asks, but the copy in the history stays. Invoice lines already sent to a client are not changed.
+- Reasons typed on corrections and direct costs can be removed from the records if a legal erase asks, but the copy in the history stays. Invoice lines already sent to a client are not changed.
 - Workers and clients never see any of these figures.
