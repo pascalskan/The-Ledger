@@ -128,7 +128,7 @@ As Phase 5 §3.1. Every table has `company_id uuid not null` with a key to `tena
 |---|---|
 | `sync_id`; `record_id` | `record_id` unique, key to `financial.records` |
 | `job_id`, `approved_on date`, `reference` | Copied once. `reference` = `ledger:<record_id>`, for ever |
-| `provider` | May change only while the row holds `nothing`, is not `syncing`, not unsettled and not `needs_check` |
+| `provider` | May change only while the row holds `nothing`, is not `syncing`, not unsettled and not `needs_check`; an answer `attempt` or `unchanged` puts it back to that attempt's |
 | `status` | `pending`, `syncing`, `synced`, `failed`, `needs_attention`, `not_needed` |
 | `current_sequence`, `current_correction_id`, `current_amount`, `currency`, `current_voided`, `current_entry_date`, `current_category` | What Financial last answered |
 | `held_state` (`nothing` default, `present`, `removed`), `held_amount`, `held_entry_date`, `held_category`, `held_sequence`, `held_attempt_id` | What the other books are recorded as holding. Values set exactly when not `nothing`; `removed` holds 0.00 |
