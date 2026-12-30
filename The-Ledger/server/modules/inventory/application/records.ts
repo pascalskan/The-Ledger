@@ -45,12 +45,14 @@ export function publish(
   type: EventKey,
   movementId: string,
   payload: Record<string, JsonValue>,
+  jobId?: string,
 ) {
   return uow.events.record({
     eventType: EVENT_CATALOGUE[type].type,
     sourceObjectType: "stock_movement",
     sourceObjectId: movementId,
     payload,
+    jobId,
   });
 }
 

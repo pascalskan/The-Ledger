@@ -201,15 +201,19 @@ export async function usageRows(
   rows: readonly UsageRecord[],
 ) {
   const jobs = await jobsOf(deps, uow, rows.map((row) => row.jobId));
+  // A job's content is its own manager's and the CEO's (D-46).
+  const sees = (jobId: string) =>
+    seesJobContent(actor, (jobs.get(jobId)?.assignedPmId as string | undefined) ?? null);
+  const person = await personRefs(deps.users, uow, rows.map((row) => (sees(row.jobId) ? row.workerId : null)));
   return rows.map((row) => {
-    // A job's content is its own manager's and the CEO's (D-46).
-    const shown = seesJobContent(actor, (jobs.get(row.jobId)?.assignedPmId as string | undefined) ?? null);
+    const shown = sees(row.jobId);
     return {
       equipmentRecordId: row.equipmentRecordId,
       recordedAt: row.recordedAt,
       durationMinutes: row.durationMinutes,
       jobId: shown ? row.jobId : null,
-      workerId: shown ? row.workerId : null,
+      jobTitle: shown ? jobs.get(row.jobId)!.title : null,
+      worker: person(shown ? row.workerId : null),
       submissionId: shown ? row.submissionId : null,
     };
   });

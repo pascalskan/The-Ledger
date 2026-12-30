@@ -4,6 +4,7 @@ import { may, mayNameForUsage } from "../domain/access-policy";
 import { isUsableAsset } from "../domain/asset";
 import type { AssetRepository, AssignmentRepository } from "../domain/asset-repositories";
 import { isUuid } from "../domain/ids";
+import { ASKED_MAX } from "../domain/limit";
 import type { ItemRepository } from "../domain/repositories";
 import { assignmentStanding } from "../domain/usage";
 import { readPlaces, type PlaceReads } from "./usage-places";
@@ -18,12 +19,11 @@ export interface CatalogueReads extends PlaceReads {
   readonly assignments: AssignmentRepository<UnitOfWork>;
 }
 
-const MOST_IDS = 200;
 const MOST_LINES = 50;
 
 /** Each id once, as the database writes it. What is no id is nobody's. */
 export function idsAsked(ids: readonly string[]): string[] {
-  if (ids.length > MOST_IDS) throw new Error("usage catalogue: too many ids");
+  if (ids.length > ASKED_MAX) throw new Error(`usage catalogue: more than ${ASKED_MAX} ids`);
   return [...new Set(ids.filter(isUuid).map((id) => id.toLowerCase()))];
 }
 
