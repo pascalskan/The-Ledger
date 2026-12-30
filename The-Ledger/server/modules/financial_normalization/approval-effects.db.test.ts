@@ -10,6 +10,7 @@ import {
   createApiApp,
   createExecutionContext,
   createLogger,
+  createOutboxWorker,
   createTestPools,
   createUnitOfWorkRunner,
   importAuthKeys,
@@ -109,7 +110,7 @@ beforeAll(async () => {
         createIdentityModule({ provideCeoReentry: true }),
         tenantModule,
         operationalModule,
-        createReviewCentreModule({ requireApprovalEffects: true }),
+        createReviewCentreModule(),
         createInventoryModule(),
         finance(missing),
       ],
@@ -795,6 +796,66 @@ describe("approving a report", () => {
       ],
     ] as const;
 
+  it("takes the count off the shelf and into the asset's history, as the worker delivers it", async () => {
+    const w = await world();
+    const made = await stocked(w);
+    const id = await report(w, ...two(made));
+    expect((await approve(w.pm, "reports", id)).status).toBe(200);
+
+    const logger = createLogger({ service: "worker", level: "fatal" });
+    const registries = buildRegistries({
+      modules: [
+        createIdentityModule({ provideCeoReentry: true }),
+        tenantModule,
+        operationalModule,
+        createReviewCentreModule(),
+        createInventoryModule({ consumeUsage: true }),
+        finance(),
+      ],
+      process: "worker",
+      pool: pools.worker,
+      logger,
+      nodeEnv: "test",
+      appOrigin: "http://localhost:5000",
+      emailTransport: noProviderEmailTransport,
+    });
+    const worker = createOutboxWorker({
+      pool: pools.worker,
+      runner: registries.runner,
+      subscribers: registries.subscribers,
+      settings: { maxAttempts: 1, baseBackoffMs: 20, pollIntervalMs: 20, batchSize: 50, staleLockMs: 300000 },
+      logger,
+    });
+    for (let cycle = 0; cycle < 500 && (await worker.runOnce()).claimed > 0; cycle += 1);
+
+    // Each row names its record, which the database now asks of it.
+    expect(
+      await owner(
+        `SELECT m.quantity FROM inventory.stock_movements m
+           JOIN financial.records r ON r.company_id = m.company_id AND r.record_id = m.source_mutation_id
+          WHERE r.submission_id = $1 ORDER BY m.quantity`,
+        [id],
+      ),
+    ).toEqual([{ quantity: "-3.000" }, { quantity: "-2.500" }]);
+    expect(
+      await owner(
+        `SELECT u.duration_minutes::int AS minutes FROM inventory.asset_usage u
+           JOIN financial.records r ON r.company_id = u.company_id AND r.record_id = u.equipment_record_id
+          WHERE r.submission_id = $1 ORDER BY 1`,
+        [id],
+      ),
+    ).toEqual([{ minutes: 3 }, { minutes: 90 }]);
+    const keys = await owner<{ line: string }>(
+      `SELECT conname || ' ' || confrelid::regclass::text AS line FROM pg_constraint
+        WHERE conname IN ('stock_movements_source_mutation_id_fkey', 'asset_usage_equipment_record_id_fkey')
+        ORDER BY 1`,
+    );
+    expect(keys.map((key) => key.line)).toEqual([
+      "asset_usage_equipment_record_id_fkey financial.equipment_usage_records",
+      "stock_movements_source_mutation_id_fkey financial.inventory_mutations",
+    ]);
+  });
+
   it("records each line at the price and place of the approval, rounded once, and says what was applied", async () => {
     const w = await world();
     const made = await stocked(w);
@@ -909,9 +970,46 @@ describe("approving a report", () => {
       answers = [await run(), await run()];
       return answers[1];
     });
-    await approved(w.pm, "reports", id);
+    const stockLocations = [{ lineNo: 2, locationId: made.van }];
+    expect((await approve(w.pm, "reports", id, { stockLocations })).status).toBe(200);
     expect(answers[1]).toEqual(answers[0]);
+    // The place the reviewer chose is the one named again.
+    expect(answers[1]).toMatchObject({
+      applied: { stockLines: [{ lineNo: 1, locationName: "Depot" }, { lineNo: 2, locationName: "Van" }] },
+    });
     expect([(await records(id)).length, events(id).length, entries(id).length]).toEqual([4, 4, 4]);
+  });
+
+  it("records nothing when the port is told of a line otherwise than it was approved", async () => {
+    const w = await world();
+    const made = await stocked(w);
+    const other = randomUUID();
+    await ok(w.ceo, "/stock/items", {
+      itemId: other, name: "Polish", category: "cleaning_chemicals", unit: "l", unitCost: "1.00",
+    });
+    const id = await report(w, ...two(made));
+    const otherwise: ((input: { stockLines: { stockItemId: string }[]; equipmentLines: { assetId: string }[] }) => object)[] = [
+      // Another item of the company's at that line, the two assets the other way round, a line left out, none.
+      ({ stockLines: [first, second] }) => ({ stockLines: [{ ...first!, stockItemId: other }, second!] }),
+      ({ equipmentLines: [first, second] }) => ({
+        equipmentLines: [{ ...first!, assetId: second!.assetId }, { ...second!, assetId: first!.assetId }],
+      }),
+      ({ stockLines }) => ({ stockLines: stockLines.slice(1) }),
+      () => ({ stockLines: [], equipmentLines: [] }),
+    ];
+    for (const change of otherwise) {
+      let said = "";
+      plans.set(id, async (run, _uow, input) => {
+        const lines = input as unknown as Parameters<typeof change>[0];
+        return run({ ...input, ...change(lines) }).catch((error: unknown) => {
+          said = (error as Error).message;
+          throw error;
+        });
+      });
+      expect((await approve(w.pm, "reports", id)).status).toBe(500);
+      expect(said).toContain("of the lines is not what was approved");
+      await untouched(id);
+    }
   });
 
   it("makes nothing of a report without lines", async () => {
@@ -919,7 +1017,7 @@ describe("approving a report", () => {
     const id = await report(w, [], []);
     const res = await approve(w.pm, "reports", id);
     expect([res.status, res.body.data.applied]).toEqual([200, { stockLines: [], equipmentLines: [] }]);
-    expect([await records(id), events(id), writes(id).length]).toEqual([[], [], 2]);
+    expect([await records(id), events(id), writes(id).length]).toEqual([[], [], 3]);
   });
 
   it("refuses every line whose place cannot be used, and writes nothing", async () => {

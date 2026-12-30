@@ -55,6 +55,18 @@ export const usageRecordRepository: UsageRecordRepository<UnitOfWork> = {
     return { stock, equipment: equipment.map((row) => ({ ...row, costModel: row.costModel as CostModel })) };
   },
 
+  async listLines(uow, submissionId) {
+    const { companyId } = uow.context;
+    const result = await uow.tx.execute(
+      sql`SELECT 'stock ' || line_no || ' ' || stock_item_id AS line FROM review.report_stock_lines
+           WHERE company_id = ${companyId} AND submission_id = ${submissionId}
+          UNION ALL
+          SELECT 'equipment ' || line_no || ' ' || asset_id FROM review.report_equipment_lines
+           WHERE company_id = ${companyId} AND submission_id = ${submissionId}`,
+    );
+    return result.rows.map((row) => String(row.line));
+  },
+
   async insertUsage(uow, made, stock, equipment): Promise<UsageRecords> {
     const { companyId } = uow.context;
     const priced = [

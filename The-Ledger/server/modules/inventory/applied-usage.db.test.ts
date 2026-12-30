@@ -18,6 +18,7 @@ import { operationalModule } from "../operational";
 import { createReviewCentreModule } from "../review_centre";
 import { tenantModule } from "../tenant";
 import { inventoryFixture, uuid } from "./api-fixture.test";
+import { seedUsageRecord } from "./seeded-records.test";
 import { createInventoryModule, findUnappliedUsage, type EquipmentRecord, type Mutation } from "./index";
 
 // Part 4a.4: approved usage, delivered by the real outbox worker as `ledger_worker`. A test module
@@ -81,7 +82,7 @@ beforeAll(() => {
       createIdentityModule({ provideCeoReentry: true }),
       tenantModule,
       operationalModule,
-      createReviewCentreModule({ requireUnfinishedAssets: true }),
+      createReviewCentreModule({ requireUnfinishedAssets: true, requireApprovalEffects: false }),
       watched,
       source,
     ],
@@ -104,8 +105,27 @@ afterAll(async () => {
   await pools.end();
 });
 
+/** What a company's events are seeded from: a job left open, and things of its own. */
+const seeds = new Map<string, { jobId: string; itemId: string; depot: string; assetId: string }>();
+const seeded = new Set<string>();
+
+/** The approved record an event names, which the movement and the history have a key to (Phase 5 §3.7). */
+async function behind(c: Company, payload: object): Promise<void> {
+  const { mutationId, equipmentRecordId } = payload as Partial<Mutation & EquipmentRecord>;
+  const id = mutationId ?? equipmentRecordId;
+  const of = seeds.get(c.companyId);
+  if (id === undefined || of === undefined || seeded.has(id)) return;
+  seeded.add(id);
+  const line =
+    mutationId === undefined
+      ? { assetId: of.assetId, durationMinutes: 1 }
+      : { itemId: of.itemId, locationId: of.depot, quantity: "1" };
+  await seedUsageRecord(pools.owner, { companyId: c.companyId, jobId: of.jobId }, line, id);
+}
+
 /** As the approval will record it, in a unit of the company's CEO. */
-function record(c: Company, type: string, payload: object): Promise<string> {
+async function record(c: Company, type: string, payload: object): Promise<string> {
+  await behind(c, payload);
   const context = createExecutionContext({
     companyId: toCompanyId(c.companyId),
     actor: { kind: "user", userId: c.ceo.userId, role: "ceo" },
@@ -139,6 +159,7 @@ async function world(stock = "10", over: object = {}) {
   const assetId = (await f.ok(c.ceo, "post", "/assets", {
     assetId: uuid(), name: "Scrubber", type: "cleaning_machine", costModel: "per_hour", costRate: "4.5",
   })).assetId as string;
+  seeds.set(c.companyId, { jobId: await f.job(c, c.pm), itemId, depot, assetId });
   const mutation = (quantity: string, changes: Partial<Mutation> = {}): Mutation => ({
     mutationId: uuid(), jobId, workerId: c.worker.userId, submissionId: uuid(), stockItemId: itemId, locationId: depot,
     quantity, ...changes,
@@ -194,8 +215,8 @@ describe("approved usage (UC4a-22, 23)", () => {
     );
     await f.owner(
       `UPDATE operational.jobs SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2
-        WHERE company_id = $1`,
-      [c.companyId, c.ceo.userId],
+        WHERE company_id = $1 AND job_id = $3`,
+      [c.companyId, c.ceo.userId, jobId],
     );
     const spare = await f.ok(c.ceo, "post", "/locations", { locationId: uuid(), type: "depot", name: "Spare" });
     await f.owner("UPDATE inventory.stock_locations SET status = 'inactive' WHERE location_id = $1", [spare.locationId]);

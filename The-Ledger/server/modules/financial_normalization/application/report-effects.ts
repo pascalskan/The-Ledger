@@ -120,6 +120,16 @@ export function createReportEffect(deps: ReportDependencies): ApprovalEffects["r
     // A report is never direct, and none is late: hours and costs alone reach a finished job.
     await approvalOf(deps, uow, report, "report", { isDirect: false, arrivedLate: null });
     const { submissionId, jobId, workerId } = report;
+    // What is priced is what the port was told; what is recorded is the frozen line. A line told as
+    // another thing would take one's quantity at the other's cost.
+    const told = [
+      ...report.stockLines.map((line) => `stock ${line.lineNo} ${line.stockItemId}`),
+      ...report.equipmentLines.map((line) => `equipment ${line.lineNo} ${line.assetId}`),
+    ];
+    const frozen = await deps.usage.listLines(uow, submissionId);
+    if (told.sort().join() !== [...frozen].sort().join()) {
+      throw new Error("What the approval port was told of the lines is not what was approved");
+    }
 
     if ((await deps.records.listOfSubmission(uow, submissionId)).length > 0) {
       const made = await deps.usage.listUsage(uow, submissionId);
