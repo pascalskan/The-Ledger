@@ -399,7 +399,9 @@ describe('G4-59 the files that may touch a price', () => {
   const review = (files: string[]) => files.map((f) => `review_centre/${f}`).sort();
 
   it('G4-59: the pricing table is named in the schema and the two repositories alone', () => {
-    expect(naming(/\btimesheet_pricing\b|\btimesheetPricing\b/)).toEqual(
+    // Phase 5: the approval's records are copied from the frozen rows in SQL (its 3.9), so that one file reads the price too.
+    const copying = 'financial_normalization/infrastructure/record-repository.ts';
+    expect(naming(/\btimesheet_pricing\b|\btimesheetPricing\b/).filter((file) => file !== copying)).toEqual(
       review(['infrastructure/pricing-repository.ts', 'infrastructure/schema.ts', 'infrastructure/timesheet-repository.ts']),
     );
   });
