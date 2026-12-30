@@ -1,6 +1,6 @@
 # PHASE 5 — FINANCIAL NORMALIZATION MODULE
 
-Version: 1.0.4 — the owner's answers D-43 to D-51 applied; §3.9 tightened by the review of part 5.1
+Version: 1.0.5 — the owner's answers D-43 to D-51 applied; §3.9 tightened by the review of part 5.1, §6 by the review of part 5.3
 Status: **APPROVED by the owner, December 30, 2026 (D-43 to D-51). Reviews of the amendments complete.**
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-5-amend-d43`
@@ -37,6 +37,7 @@ The owner's questions, numbered `OQ5-nn`, and their answers are in §12. Where s
 | 1.0.2 | Review round 2: billable follows a raise where the two are equal now; the request detail shows the resulting times; a demotion during a request (G5-62) |
 | 1.0.3 | Review round 3: a gate row for "one place names the roles" (G5-88); the index that serves the direct-cost look-up |
 | 1.0.4 | Review of part 5.1: a child whose header or payroll record is missing is refused, payroll totals are asked after a later entry too, a status follows the highest sequence, values that do not belong to a request are refused (§3.9, G5-07, 09, 10, 11) |
+| 1.0.5 | Review of part 5.3: `current` names its values as a request does, `detail` names the item, the asset and the location, and `seeUnitCosts` hides stock and equipment figures as a whole (§4.4, §4.12, §5.6, §6, §6.2) |
 
 **Depends on** Phase 2 (approved, v0.8.9, D-22's e-mail codes for workers included) and Phase 3 (v1.1.2, approved). Phase 4 is approved with D-32 to D-42 and built; its amendment for D-47, D-48 and D-50 (v0.15) is built before this phase. Phase 4a (from v1.0.2) is approved with D-43 to D-46. What rests on an earlier phase's question is marked `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
 
@@ -500,11 +501,13 @@ A CEO may approve their own request (CORRECTION). A PM's request and the CEO's a
 
 Workers do not see corrections (CORRECTION). Their submission still reads `approved` after a void.
 
-**A PM and labour** (D-26). Billable time without a rate or value is hours, not money, so `billableSeconds` and a timesheet's quantities stay in the PM's types for every entry. For a timesheet entry the PM's types leave out: `originalAmount`, `currentAmount`, `current.unitValue`, `detail.rate`, `detail.rateSource` and `detail.billableAdjustmentReason` of a record; `previousAmount`, `correctedAmount`, `delta` and `correctedUnitValue` of a correction; `values.rate` of a request, one the CEO made included; `resultingAmount` of a request detail, whose nested record is the PM's. That holds for every answer a PM gets, the one to their own request included. Expense, material and equipment figures stay. This holds for hours the PM typed or closed too, although their timesheet shows the price (D-32): D-26's labour records show hours only.
+**A PM and labour** (D-26). Billable time without a rate or value is hours, not money, so `billableSeconds` and a timesheet's quantities stay in the PM's types for every entry. For a timesheet entry the PM's types leave out: `originalAmount`, `currentAmount`, `current.rate`, `detail.rate`, `detail.rateSource` and `detail.billableAdjustmentReason` of a record; `previousAmount`, `correctedAmount`, `delta` and `correctedUnitValue` of a correction; `values.rate` of a request, one the CEO made included; `resultingAmount` of a request detail, whose nested record is the PM's. That holds for every answer a PM gets, the one to their own request included. Expense, material and equipment figures stay. This holds for hours the PM typed or closed too, although their timesheet shows the price (D-32): D-26's labour records show hours only.
 
 **A hidden value is marked.** A PM's `RequestView` adds `valuesHidden: boolean`, true when a value was left out of `values`, so that a CEO's rate-only request does not read as reason-only. It never says an amount.
 
 **A PM cannot send `rate`.** In a PM's request it is an unknown field, `400`, whatever its value and whoever the record is about: "changes nothing is `400`" would otherwise let them try rates until one matched.
+
+**Unit costs** (D-43, own). `seeUnitCosts` of the access policy is asked for every stock and equipment record. A role without it, none today, gets those records as a PM gets labour: quantities and minutes, no unit value and no amount, since an amount beside a quantity says the unit cost.
 
 **The totals are not masked** (D-50): a PM can sometimes work out a rate from the change in a job's labour total, which the owner accepts. A reason or decision note that a CEO types may name a rate.
 
@@ -716,7 +719,7 @@ Invariant 24: every query is tenant-scoped, every key includes `company_id`.
 
 `index.ts` exports the module registration and factory, and nothing else: each provider is reachable only through `bind` (Phase 0), and no other module reads records yet. Phase 6 adds what it needs.
 
-Imports, all downward: `review_centre` (token, types, `ApprovalRefused`, `readApprovalForEffects`, `lockWorkerTime`, `findApprovedOverlaps`, `findEnteredByActor`, `isOnlyCeoForCorrection`), `inventory` (`priceUsage`, `findUnappliedUsage`), `operational` (the functions of §1.5), and Identity (`getDisplayNames`, `getUserContexts`, and the `ceoReentry` token and its types). This module requires `identity.ceoReentry` (§4.15). The `review_centre.approvalEffects` port becomes required; its only provider is this module. It also provides `review_centre.unfinishedCorrections` (§4.16).
+Imports, all downward: `review_centre` (token, types, `ApprovalRefused`, `readApprovalForEffects`, `lockWorkerTime`, `findApprovedOverlaps`, `findEnteredByActor`, `isOnlyCeoForCorrection`), `inventory` (`priceUsage`, `findUnappliedUsage`, and `readUsageNames(uow, { stockItemIds, assetIds, locationIds })`, names only, at most 200 of each, one statement for each kind asked), `operational` (the functions of §1.5), and Identity (`getDisplayNames`, `getUserContexts`, and the `ceoReentry` token and its types). This module requires `identity.ceoReentry` (§4.15). The `review_centre.approvalEffects` port becomes required; its only provider is this module. It also provides `review_centre.unfinishedCorrections` (§4.16).
 
 ### 4.13 Lock order
 
@@ -864,8 +867,8 @@ One unit, no lock, no write. A PM's scope is `listManagedJobIds`.
 
 | ID | Query | Who | Statements |
 |---|---|---|---|
-| Q5-01 | Records, filtered | CEO, PM | 5 |
-| Q5-02 | One record with its corrections and requests | CEO, PM | 6 |
+| Q5-01 | Records, filtered | CEO, PM | 5, and at most 3 for the names of items, assets and locations |
+| Q5-02 | One record with its corrections and requests | CEO, PM | 6, and at most 2 for those names |
 | Q5-03 | Totals of one job (§4.6) | CEO, PM | 2 |
 | Q5-04 | Correction requests by status | CEO, PM | 5 |
 | Q5-05 | One request, with what approval would do | CEO, PM | 6; a CEO's reinstatement adds the overlap and entered-by reads |
@@ -893,17 +896,17 @@ One namespace, `/api/v1/financial` (API_ARCHITECTURE). Platform token and tenant
 | Stock quantity | string, 3 places |
 | Seconds, minutes, counts, sequences | integer, inside `current`, `values` and `correctedQuantity` too |
 
-What depends on the record type. `current`, and `correctedQuantity`, `correctedUnitValue` and `correctedWorkedSeconds` of a correction, are in the same units:
+What depends on the record type. A correction's `correctedQuantity` (billable seconds, stock quantity or minutes), `correctedUnitValue` and `correctedWorkedSeconds` are in the units of `current`:
 
-| Record | `current` `{quantity, unitValue, workedSeconds}` | `values` (only those stated) | `detail` |
+| Record | `current` | `values` (only those stated) | `detail` |
 |---|---|---|---|
-| Timesheet entry | billable seconds, rate, worked seconds | `workedSeconds, billableSeconds, rate` | `shiftId, startedAt, endedAt, workDate, breakMinutes, workedSeconds, billableSeconds, rate, rateSource, pmClosed, billableAdjustmentReason, classification` |
-| Inventory mutation | stock quantity, unit cost, `null` | `quantity, unitCost` | `stockItemId, quantity, unit, locationId, unitCost` |
-| Equipment usage | minutes, cost rate, `null` | `durationMinutes, costRate` | `assetId, durationMinutes, costModel, costRate` |
-| Expense entry | `current` is `{category, dateIncurred, description}` | `amount, category, dateIncurred, description` | `category, dateIncurred, description, billableToClient, receiptFileId, receiptOverrideReason, directReason` |
-| Invoice line | `current` is `null` | `amount` | `sourceRecordId, description, inclusionStatus` |
+| Timesheet entry | `{workedSeconds, billableSeconds, rate}` | `workedSeconds, billableSeconds, rate` | `shiftId, startedAt, endedAt, workDate, breakMinutes, workedSeconds, billableSeconds, rate, rateSource, pmClosed, billableAdjustmentReason, classification` |
+| Inventory mutation | `{quantity, unitCost}` | `quantity, unitCost` | `stockItemId, stockItemName, quantity, unit, locationId, locationName, unitCost` |
+| Equipment usage | `{durationMinutes, costRate}` | `durationMinutes, costRate` | `assetId, assetName, durationMinutes, costModel, costRate` |
+| Expense entry | `{category, dateIncurred, description}` | `amount, category, dateIncurred, description` | `category, dateIncurred, description, billableToClient, receiptFileId, receiptOverrideReason, directReason` |
+| Invoice line | `null` | `amount` | `sourceRecordId, description, inclusionStatus` |
 
-`detail` is as approved. For a void request `values` is `null`; a reason-only adjustment has `values: {}`, and may be sent without it.
+`detail` is as approved, but for the names of the item, the asset and the location, which are today's (`readUsageNames`, §4.12). A voided invoice line keeps its `inclusionStatus`: `status` says it is void. For a void request `values` is `null`; a reason-only adjustment has `values: {}`, and may be sent without it.
 
 ### 6.1 Routes (CEO, PM unless marked)
 

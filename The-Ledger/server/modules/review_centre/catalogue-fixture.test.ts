@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { TestPools } from "../../platform/testing/index";
+import type { UsageCatalogue } from "./index";
 
 // What the module's own database tests share about report lines, which name real stock items and
 // equipment (Phase 4a spec §3.11): a catalogue that knows no id, for tests that are not about usage,
 // and the rows behind the ids the others use, seeded as the owner.
 
-/** Not annotated as the catalogue's type, so that it may answer more than one version of it asks. */
-export const noCatalogue = Object.freeze({
+export const noCatalogue: UsageCatalogue = Object.freeze({
   resolveStock: async () => [],
   resolveAssets: async () => [],
   describeUsage: async () => ({ stock: [], assets: [] }),
@@ -52,6 +52,6 @@ export async function seedCatalogued(
 
 describe("the catalogue that knows no id", () => {
   it("answers no stock item", async () => {
-    expect(await noCatalogue.resolveStock()).toEqual([]);
+    expect(await noCatalogue.resolveStock({} as never, [])).toEqual([]);
   });
 });

@@ -21,9 +21,12 @@ Only the PM edits this file.
 | Job | Phase | Agent | Branch | Status | Merge SHA |
 |---|---|---|---|---|---|
 | phase-5-financial-1 (P, M1) | 5 Financial Normalization | backend-module-engineer | agent/backend-module-engineer/phase-5-financial-1 | In review | |
-| phase-4a-gate-prep (T0a, T0) | 4a Inventory & Asset | backend-test-engineer | agent/backend-test-engineer/phase-4a-gate-prep | T0a merged; T0 waits for M3 | 32f1fb21 |
+| phase-4a-inventory-4 (M4) | 4a Inventory & Asset | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-4a-inventory-4 | Merged, reviews complete; its gate job G4 open | ebd6c87c |
+| phase-4a-inventory-3 (M3) | 4a Inventory & Asset | backend-module-engineer | agent/backend-module-engineer/phase-4a-inventory-3 | Merged, reviews complete; its gate job G3 open | 548d2524 |
+| phase-4a gate job G2, and M2c | 4a Inventory & Asset | backend-test-engineer (second instance); backend-module-engineer (second instance) | agent/backend-test-engineer-2/phase-4a-gate-2; agent/backend-module-engineer-2/phase-4a-inventory-2 | Merged, reviews complete | 7fe66d2a, a6ce7dfe |
+| phase-4a-gate-prep (T0a, T0) | 4a Inventory & Asset | backend-test-engineer | agent/backend-test-engineer/phase-4a-gate-prep | Merged (T0 with M3) | 32f1fb21, 08bb0a7f |
 | phase-4a-gate-41 (T0b, G1) | 4a Inventory & Asset | backend-test-engineer (second instance) | agent/backend-test-engineer-2/phase-4a-gate-41 | Merged | 167f429c, 2ab080ec |
-| phase-4a-inventory-2 (M2a, M2b) | 4a Inventory & Asset | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-4a-inventory-2 | Merged, reviews complete; M2c open | 56007d18 |
+| phase-4a-inventory-2 (M2a, M2b) | 4a Inventory & Asset | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-4a-inventory-2 | Merged, reviews complete | 56007d18 |
 | phase-4-amend (A1) with its gate (A1-G) | 4 Review Centre | backend-module-engineer, backend-test-engineer | agent/backend-module-engineer/phase-4-amend, agent/backend-test-engineer/phase-4-amend-gate | Merged, reviews complete | 3106efd9 |
 | phase-4a-inventory-1 (P1, M1a, M1b, M1c) | 4a Inventory & Asset | backend-module-engineer | agent/backend-module-engineer/phase-4a-inventory-1 | Merged, reviews complete | 7583d99d |
 | plans after D-43 to D-51 (4a v1.0, 5 v1.0, 4 v0.15.0, 3 v1.1.6) | 4a and 5 | three backend-architects | agent/backend-architect/phase-{4a,5,4}-amend-d43 | Merged, approved by the owner December 30, 2026; reviews complete | 016bcedc, c6fb208c, 48102b11 |
@@ -169,6 +172,9 @@ Three rounds each (the Project Manager's reading and two independent reviewers);
 - **Stock (M1):** six findings, fixed in dcf3deeb. Full run at 167f429c: unit 2,416, database 2,314, gate 4,755, none failed.
 - **Amendment (A1):** nothing that had to be fixed; small points in 21ba846c. The tester's eight deliberate breaks were all caught. Full run at 3106efd9: unit 2,426, database 2,335, gate 4,825, none failed.
 - **Equipment (M2a, M2b):** 8eca9e10 (the holder read again under the asset's lock, the job on a status change, the policy asked when a finished job's equipment is taken over, races and triggers tested) and fed4470f. **The asset type list had been invented: five of its seven codes were not those of ASSET_DOMAIN.** Two reviewers and the Project Manager missed it; the tester found it. Since then engineers copy code lists from `docs/domain/`, reviewers compare them, and the gate pins them.
+- **Equipment when a job closes (M2c) and gate G2:** nothing in the code had to be fixed. One push went out after a full run whose result had not been read: one gate row, out of date, was red (G4a-11 pinned an empty port list). Fixed in dbf89a0c; pushes now go only through a script that reads all four results. Full run at 8eb1422f: unit 2,439, database 2,374, gate 5,020, none failed.
+- **Reports use real stock (M3):** nothing in the code had to be fixed; stricter tests and one list of usable equipment in 548d2524.
+- **Approved usage leaves the count (M4):** nothing in the code had to be fixed. History now names who used an item and the job (plan 6.3), hidden from a manager of another job; in ebd6c87c.
 - **The shared test database was blocked from 05:32 to 06:30 on December 30** by a session left open by a test run that had hit its time limit. The lock script now ends leftover sessions when a run takes the lock; runs of that hour were repeated.
 
 ### phase-5-spec — backend-architect — Merged as a draft

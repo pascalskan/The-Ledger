@@ -20,6 +20,7 @@ import {
   signedQuantity,
   writeOffReason,
   type MovementFacts,
+  type MovementKind,
 } from "../domain/movement";
 import type { ItemRecord, LocationRecord, MovementRecord, NewMovement, RowLock } from "../domain/repositories";
 import { command, query, type Actor, type InventoryDependencies } from "./context";
@@ -98,27 +99,24 @@ export function requireOpen(actor: Actor, places: readonly Place[]): void {
  * What a movement leaves behind: its events, and the one alert it may raise (§4.4). The level is read
  * after it, now locked by the movement's own write. Answers it.
  */
-async function announce(
-  deps: InventoryDependencies,
+export async function announce(
+  deps: Pick<InventoryDependencies, "levels">,
   uow: UnitOfWork,
   item: ItemRecord,
-  place: Place,
-  movement: NewMovement,
+  place: { readonly locationId: string; readonly closed: boolean },
+  movement: { readonly movementId: string; readonly kind: MovementKind; readonly quantity: string; readonly jobId?: string },
 ): Promise<string> {
-  const level = (await deps.levels.read(uow, item.itemId, place.location.locationId))!;
-  const named = { movementId: movement.movementId, stockItemId: item.itemId, locationId: place.location.locationId };
-  await publish(uow, "stockLevelUpdated", movement.movementId, {
-    ...named,
-    kind: movement.kind,
-    quantity: movement.quantity,
-    level,
-  });
+  const { locationId } = place;
+  const { jobId } = movement;
+  const level = (await deps.levels.read(uow, item.itemId, locationId))!;
+  const named = { movementId: movement.movementId, stockItemId: item.itemId, locationId };
+  await publish(uow, "stockLevelUpdated", movement.movementId, { ...named, kind: movement.kind, quantity: movement.quantity, level }, jobId);
   const reason = alertFor({
     kind: movement.kind,
     quantity: movement.quantity,
     level,
     item: { active: item.status === "active", threshold: item.reorderThreshold },
-    placeClosed: place.location.status !== "active" || place.siteArchived,
+    placeClosed: place.closed,
   });
   if (reason !== null) {
     const threshold = item.reorderThreshold;
@@ -127,13 +125,20 @@ async function announce(
       source: "stock_movement",
       id: movement.movementId,
       previousValue: { level: addQuantities(level, negate(movement.quantity)) },
-      newValue: { stockItemId: item.itemId, locationId: place.location.locationId, level },
+      newValue: { stockItemId: item.itemId, locationId, level },
       metadata: { threshold, reason },
+      jobId,
     });
-    await publish(uow, "stockLowAlertTriggered", movement.movementId, { ...named, reason, level, threshold });
+    await publish(uow, "stockLowAlertTriggered", movement.movementId, { ...named, reason, level, threshold }, jobId);
   }
   return level;
 }
+
+/** A person's movement's place, as `announce` judges it. */
+const at = ({ location, siteArchived }: Place) => ({
+  locationId: location.locationId,
+  closed: location.status !== "active" || siteArchived,
+});
 
 const levelBefore = (after: string, movement: NewMovement) => addQuantities(after, negate(movement.quantity));
 
@@ -241,7 +246,7 @@ export async function replenish(deps: InventoryDependencies, context: ExecutionC
         });
       }
     }
-    const after = await announce(deps, uow, item, place, movement);
+    const after = await announce(deps, uow, item, at(place), movement);
     await audit(uow, {
       type: "stockReplenishmentRecorded",
       source: "stock_movement",
@@ -344,8 +349,8 @@ export async function transfer(deps: InventoryDependencies, context: ExecutionCo
     const written = await deps.movements.insert(uow, rows);
     if (written === 0) return (await again())!;
     if (written !== 2) throw new Error("A transfer was half written");
-    const fromAfter = await announce(deps, uow, item, from, out);
-    const toAfter = await announce(deps, uow, item, to, into);
+    const fromAfter = await announce(deps, uow, item, at(from), out);
+    const toAfter = await announce(deps, uow, item, at(to), into);
     await audit(uow, {
       type: "stockTransferRecorded",
       source: "stock_movement",
@@ -402,7 +407,7 @@ export async function recordWriteOff(
   // The cost in force now, whenever it was asked.
   const { unitCost } = (await deps.costs.costsInForce(uow, [item.itemId])).get(item.itemId)!;
   await deps.costs.insertMovementCost(uow, movementId, unitCost);
-  const after = await announce(deps, uow, item, place, movement);
+  const after = await announce(deps, uow, item, at(place), movement);
   await audit(uow, {
     type: "stockWriteOffApproved",
     source: "stock_movement",

@@ -5,14 +5,12 @@
  */
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
+import type { UsageCatalogue } from '../../../modules/review_centre/index.ts';
 import type { Harness } from '../harness.ts';
 import { committed } from './seeds.ts';
 
-/**
- * Passed always, since from Phase 4a the Review Centre has no default of its own. `judgeNamedLocations` is Phase 4a's
- * method: the factory's type has no such field before it, so this object is not annotated with that type.
- */
-export const noCatalogue = Object.freeze({
+/** Passed always, since from Phase 4a the Review Centre has no default of its own. */
+export const noCatalogue: UsageCatalogue = Object.freeze({
   resolveStock: async () => [],
   resolveAssets: async () => [],
   describeUsage: async () => ({ stock: [], assets: [] }),

@@ -189,7 +189,7 @@ describe("a place named by hand", () => {
     expect(priced.get(id)!.stock.map((line) => line.locationId)).toEqual([w.otherStore, w.van, w.depot]);
   });
 
-  it("may be the job's own site store, whoever manages the site, and the automatic choice is never asked about", async () => {
+  it("may be the job's own site store, whoever manages the site, as may the automatic choice", async () => {
     // A shift has one report, so each approval has a company of its own.
     for (const named of [false, true]) {
       const w = await world();
@@ -247,12 +247,42 @@ describe("priceUsage and judgeNamedLocations", () => {
   });
 });
 
+describe("an archived site's store and an inactive place", () => {
+  it("are passed over by the automatic choice and refused as an override", async () => {
+    const w = await world();
+    await f.receive(w.c.ceo, w.item, w.ownStore, "5");
+    await f.receive(w.c.ceo, w.item, w.van, "5");
+    const price = (locationId?: string) =>
+      inUnit(person(w, "ceo", w.c.ceo.userId), (uow) =>
+        priceUsage(uow, {
+          jobId: w.jobId, workerId: w.c.worker.userId,
+          stock: [{ lineNo: 1, stockItemId: w.item, locationId }], assets: [],
+        }),
+      );
+    const drawn = async () => (await price()).stock[0]!.locationId;
+    const refused = { code: "LOCATION_NOT_AVAILABLE", details: { lineNos: [1] } };
+    expect(await drawn()).toBe(w.ownStore);
+
+    await f.owner(
+      `UPDATE operational.sites SET status = 'archived', archived_at = now(), archived_by = $2, updated_at = now()
+        WHERE site_id = (SELECT site_id FROM operational.jobs WHERE job_id = $1)`,
+      [w.jobId, w.c.ceo.userId],
+    );
+    expect(await drawn()).toBe(w.van);
+    await expect(price(w.ownStore)).rejects.toMatchObject(refused);
+
+    await f.owner("UPDATE inventory.stock_locations SET status = 'inactive' WHERE location_id = $1", [w.van]);
+    expect(await drawn()).toBe(w.depot);
+    await expect(price(w.van)).rejects.toMatchObject(refused);
+  });
+});
+
 describe("how equipment stood to the shift", () => {
   it("counts what is open now or overlapped it, and to another target only what is open now", async () => {
     const w = await world();
     const elsewhere = await f.job(w.c, w.c.otherPm);
     const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000);
-    const asset = async (target: { job?: string; worker?: string }, endedHoursAgo: number | null) => {
+    const asset = async (target: { job?: string; worker?: string }, endedHoursAgo: number | null, begunHoursAgo = 100) => {
       const assetId = uuid();
       await f.ok(w.c.ceo, "post", "/assets", {
         assetId, name: "Drill", type: "security_equipment", costModel: "per_use", costRate: "1.00",
@@ -265,7 +295,7 @@ describe("how equipment stood to the shift", () => {
              CASE WHEN $8::timestamptz IS NOT NULL THEN $6::uuid END, CASE WHEN $8::timestamptz IS NOT NULL THEN 'returned' END)`,
           [
             w.c.companyId, assetId, target.job === undefined ? "worker" : "job", target.job ?? null,
-            target.worker ?? null, w.c.ceo.userId, at(100), endedHoursAgo === null ? null : at(endedHoursAgo),
+            target.worker ?? null, w.c.ceo.userId, at(begunHoursAgo), endedHoursAgo === null ? null : at(endedHoursAgo),
           ],
         );
         if (endedHoursAgo === null) {
@@ -279,6 +309,8 @@ describe("how equipment stood to the shift", () => {
       await asset({ worker: w.c.worker.userId }, 4),
       await asset({ job: elsewhere }, null),
       await asset({ job: elsewhere }, 2.5),
+      // Begun after the shift and since ended.
+      await asset({ worker: w.c.worker.userId }, 1, 1.5),
     ];
     const described = await inUnit(person(w, "pm", w.c.pm.userId), (uow) =>
       createUsageCatalogueProvider().describeUsage(uow, {
@@ -286,6 +318,6 @@ describe("how equipment stood to the shift", () => {
       }),
     );
     const standing = new Map(described.assets.map((one) => [one.id, one.assignment]));
-    expect(assetIds.map((id) => standing.get(id))).toEqual(["here", "none", "elsewhere", "none"]);
+    expect(assetIds.map((id) => standing.get(id))).toEqual(["here", "none", "elsewhere", "none", "none"]);
   });
 });

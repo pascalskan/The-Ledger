@@ -132,7 +132,7 @@ describe('G4a-38 a manager reads an asset in use without its shift', () => {
 });
 
 describe('G4a-39 another manager’s job (D-46)', () => {
-  it('G4a-39: P1 sees the assignment with job, title and holder, and the usage without job, worker or submission', async () => {
+  it('G4a-39: P1 sees the assignment with job, title and holder, and the usage without job, title, worker or submission', async () => {
     const s = await scene(h);
     const title = 'Another manager’s job title';
     const job = await seedJob(h, s.companyId, { clientId: s.clientId, siteId: s.s2, createdBy: s.ceo.userId, assignedPmId: s.pm2.userId, status: 'active', title });
@@ -150,9 +150,14 @@ describe('G4a-39 another manager’s job (D-46)', () => {
     const history = sent(await aget(g, s.p1, `/${asset}/assignments`), 200);
     expect(history[0]).toMatchObject({ jobId: job, jobTitle: title, assignedBy: { userId: s.pm2.userId } });
     const rows = sent(await aget(g, s.p1, `/${asset}/usage`), 200);
-    expect(rows).toEqual([expect.objectContaining({ jobId: null, workerId: null, submissionId: null })]);
+    expect(rows).toEqual([expect.objectContaining({ jobId: null, jobTitle: null, worker: null, submissionId: null })]);
     expect(Number(rows[0].durationMinutes)).toBe(45);
-    expect(sent(await aget(g, s.p2, `/${asset}/usage`), 200)[0]).toMatchObject({ jobId: job, workerId: s.worker1.userId, submissionId: submission });
+    const theirs = { jobId: job, jobTitle: title, worker: { userId: s.worker1.userId }, submissionId: submission };
+    expect(sent(await aget(g, s.p2, `/${asset}/usage`), 200)[0]).toMatchObject(theirs);
+    const ceo = sent(await aget(g, s.c1, `/${asset}/usage`), 200)[0];
+    expect(ceo).toMatchObject(theirs);
+    expect(ceo.worker.displayName.length).toBeGreaterThan(0);
+    for (const hidden of [title, ceo.worker.displayName, s.worker1.userId]) expect(JSON.stringify(rows)).not.toContain(hidden);
     expect(sent(await aget(g, s.p1, `/?jobId=${job}`), 200).map((a: any) => a.assetId)).toEqual([asset]);
     refused(await aget(g, s.p1, `/?jobId=${randomUUID()}`), 'NOT_FOUND');
   });

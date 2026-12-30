@@ -180,6 +180,15 @@ export function inventoryFixture(beside: readonly ModuleRegistration[] = []) {
     return (await (body === undefined ? request : request.send(body))) as unknown as Answer;
   }
 
+  /** Work in a unit of another module of the API, as `ledger_app`. */
+  function inApiUnit<T>(who: Person, work: (uow: UnitOfWork) => Promise<T>): Promise<T> {
+    const context = createExecutionContext({
+      companyId: toCompanyId(who.companyId),
+      actor: { kind: "user", userId: who.userId, role: who.role },
+    });
+    return outside.run(context, work);
+  }
+
   function equipmentOnJob(who: Person, jobId: string) {
     const context = createExecutionContext({
       companyId: toCompanyId(who.companyId),
@@ -389,7 +398,7 @@ export function inventoryFixture(beside: readonly ModuleRegistration[] = []) {
 
   return {
     owner, user, company, call, ok, said, site, archiveSite, job, usage, usedAsset, depot, item, receive, level,
-    wrongLevels, audit, events, behind, equipmentOnJob,
+    wrongLevels, audit, events, behind, equipmentOnJob, inApiUnit,
     closed: (jobId: string) => closings.filter((closing) => closing.jobId === jobId).map((closing) => closing.items),
     /** How many units the module has opened. */
     opened: () => opened,
