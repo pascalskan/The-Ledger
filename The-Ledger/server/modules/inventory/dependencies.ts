@@ -19,6 +19,7 @@ import { appliedUsageRepository } from "./infrastructure/applied-usage-repositor
 import { createLimitLog } from "./application/limit-log";
 import { createUsageCatalogue } from "./application/usage-catalogue";
 import { priceUsageLines, type UsageToPrice } from "./application/usage-pricing";
+import { usageNames, type UsageNamesAsked } from "./application/usage-names";
 import { assetRepository } from "./infrastructure/asset-repository";
 import { assetRequestRepository } from "./infrastructure/asset-request-repository";
 import { assignmentRepository } from "./infrastructure/assignment-repository";
@@ -28,6 +29,7 @@ import { levelRepository } from "./infrastructure/level-repository";
 import { locationRepository } from "./infrastructure/location-repository";
 import { maintenanceRepository, usageRepository } from "./infrastructure/maintenance-repository";
 import { movementRepository } from "./infrastructure/movement-repository";
+import { nameRepository } from "./infrastructure/name-repository";
 import { writeOffRequestRepository } from "./infrastructure/request-repository";
 
 // What the use cases are given. The cost repository is handed only to them, and no worker's answer is
@@ -84,6 +86,9 @@ export async function priceUsage(uow: UnitOfWork, query: UsageToPrice) {
     throw toHttpError(error);
   }
 }
+
+/** `readUsageNames` for another module's unit. */
+export const readUsageNames = (uow: UnitOfWork, asked: UsageNamesAsked) => usageNames(nameRepository, uow, asked);
 
 /** The provider of `review_centre.unfinishedAssets`. */
 export const createUnfinishedAssetsProvider = () => createUnfinishedEquipment(assignmentRepository);

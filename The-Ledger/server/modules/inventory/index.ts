@@ -24,6 +24,10 @@ export { findUnappliedUsage } from "./dependencies";
 export type { UnappliedUsage, UsageAsked } from "./application/unapplied-usage";
 export type { EquipmentRecord, Mutation } from "./domain/applied-usage";
 
+/** For Financial Normalization's reads (Phase 5 spec §4.12): names only, no money. */
+export { readUsageNames } from "./dependencies";
+export type { UsageNames, UsageNamesAsked } from "./application/usage-names";
+
 export interface InventoryModuleOptions {
   /**
    * Take approved usage off the count (§4.7). The real registry sets it: start-up refuses a subscription to an
