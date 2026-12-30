@@ -223,7 +223,7 @@ describe("grants (§3.9)", () => {
       "asset_usage INSERT asset_id,company_id,duration_minutes,equipment_record_id,job_id,submission_id,worker_id",
       "stock_levels INSERT company_id,location_id,quantity_available,stock_item_id,updated_at",
       "stock_levels UPDATE quantity_available,updated_at",
-      "stock_movements INSERT company_id,job_id,kind,location_id,movement_id,quantity,source_mutation_id,stock_item_id,submission_id,worker_id",
+      "stock_movements INSERT company_id,job_id,kind,location_id,movement_id,quantity,source_correction_id,source_mutation_id,stock_item_id,submission_id,worker_id",
     ]);
     expect(await readable("ledger_worker")).toEqual(["asset_usage", "stock_items", "stock_levels", "stock_movements"]);
     expect(await readable("ledger_runtime")).toEqual([]);
@@ -333,7 +333,9 @@ describe("the movement rules (§3.10)", () => {
     expect(await bad({ quantity: "0" })).toBe("23514 stock_movements_sign_check");
     expect(await bad({ quantity: "-1" })).toBe("23514 stock_movements_sign_check");
     expect(await bad({ kind: "writeoff", quantity: "-1" })).toBe("23514 stock_movements_note_check");
-    expect(await bad({ kind: "correction" })).toBe("23514 stock_movements_kind_check");
+    expect(await bad({ kind: "gift" })).toBe("23514 stock_movements_kind_check");
+    // Only the worker names a correction record, and a correction has one.
+    expect(await bad({ kind: "correction" })).toBe("23514 stock_movements_correction_check");
     expect(await bad({ transfer_id: randomUUID() })).toBe("23514 stock_movements_transfer_check");
     expect(await bad({ requested_by: w.userId })).toBe("23514 stock_movements_request_check");
     expect(await bad({ recorded_by: null })).toBe("23514 stock_movements_usage_check");

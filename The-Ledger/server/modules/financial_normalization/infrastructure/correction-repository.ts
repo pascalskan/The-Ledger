@@ -61,10 +61,33 @@ export const correctionRepository: CorrectionStore<UnitOfWork> = {
   },
 
   async lockRequest(uow, requestId) {
-    await uow.tx.execute(sql`
-      SELECT 1 FROM ${correctionRequests} AS q
+    // One table, so that the row answered is the newest: a join could be older than the lock.
+    const result = await uow.tx.execute(sql`
+      SELECT ${requestColumns} FROM ${correctionRequests} AS q
        WHERE q.company_id = ${uow.context.companyId} AND q.request_id = ${requestId}
          FOR NO KEY UPDATE`);
+    const [row] = result.rows as Row[];
+    return row === undefined ? null : requestOf(row);
+  },
+
+  async findTarget(uow, requestId) {
+    const result = await uow.tx.execute(sql`
+      SELECT q.record_id, q.kind, q.status, r.job_id, r.record_type, r.worker_id, r.submitted_by, r.is_direct
+        FROM ${correctionRequests} AS q
+        JOIN ${records} AS r ON r.company_id = q.company_id AND r.record_id = q.record_id
+       WHERE q.company_id = ${uow.context.companyId} AND q.request_id = ${requestId}`);
+    const [row] = result.rows as Row[];
+    if (row === undefined) return null;
+    return {
+      recordId: String(row.record_id),
+      jobId: String(row.job_id),
+      recordType: String(row.record_type) as RecordType,
+      workerId: maybe(row.worker_id),
+      submittedBy: String(row.submitted_by),
+      isDirect: row.is_direct === true,
+      kind: String(row.kind) as CorrectionKind,
+      status: String(row.status) as RequestStatus,
+    };
   },
 
   async findRequest(uow, requestId) {
@@ -111,8 +134,9 @@ export const correctionRepository: CorrectionStore<UnitOfWork> = {
       VALUES (${uow.context.companyId}, ${request.requestId}, ${request.recordId}, ${request.kind}, ${request.reason},
         ${values.quantity}, ${values.workedSeconds}, ${values.unitValue}, ${values.amount}, ${values.category},
         ${values.dateIncurred}, ${values.description}, ${request.baseSequence}, ${request.requestedBy})
-      ON CONFLICT DO NOTHING RETURNING request_id`);
-    return result.rows.length === 1;
+      ON CONFLICT DO NOTHING RETURNING (extract(epoch FROM requested_at) * 1000)::float8 AS at`);
+    const [row] = result.rows as Row[];
+    return row === undefined ? null : moment(row.at);
   },
 
   async approveRequest(uow, requestId, decidedBy) {
@@ -122,10 +146,25 @@ export const correctionRepository: CorrectionStore<UnitOfWork> = {
   },
 
   async rejectRequest(uow, requestId, decidedBy, note) {
-    await uow.tx.execute(sql`
+    const result = await uow.tx.execute(sql`
       UPDATE ${correctionRequests}
          SET status = 'rejected', decided_by = ${decidedBy}, decided_at = clock_timestamp(), decision_note = ${note}
-       WHERE company_id = ${uow.context.companyId} AND request_id = ${requestId}`);
+       WHERE company_id = ${uow.context.companyId} AND request_id = ${requestId}
+      RETURNING (extract(epoch FROM decided_at) * 1000)::float8 AS at`);
+    return moment((result.rows as Row[])[0]!.at);
+  },
+
+  async lineAmountAtDecision(uow, lineRecordId, requestId) {
+    const result = await uow.tx.execute(sql`
+      SELECT coalesce(c.corrected_amount, r.amount)::text AS amount
+        FROM ${records} AS r
+        JOIN ${correctionRequests} AS q ON q.company_id = r.company_id AND q.request_id = ${requestId}
+        LEFT JOIN LATERAL (
+          SELECT x.corrected_amount FROM ${correctionRecords} AS x
+           WHERE x.company_id = r.company_id AND x.record_id = r.record_id AND x.approved_at <= q.decided_at
+           ORDER BY x.sequence DESC LIMIT 1) AS c ON true
+       WHERE r.company_id = ${uow.context.companyId} AND r.record_id = ${lineRecordId}`);
+    return String((result.rows as Row[])[0]!.amount);
   },
 
   async insertCorrection(uow, correction) {

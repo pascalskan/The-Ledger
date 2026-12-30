@@ -30,6 +30,43 @@ export interface UsageMovement {
   readonly mutation: Mutation;
 }
 
+/** What a correction does to a count (§4.16). */
+export interface StockChange {
+  readonly stockItemId: string;
+  readonly locationId: string;
+  /** The signed change to the count: above 0 puts goods back. The movement stores it as sent. */
+  readonly quantity: string;
+}
+
+/** A void or adjustment as its event says it. Only one with `stock` moves a level. */
+export type Correction = { readonly correctionId: string; readonly jobId: string; readonly submissionId: string } & (
+  | { readonly workerId: string | null; readonly stock: null }
+  | { readonly workerId: string; readonly stock: StockChange }
+);
+
+export type StockCorrection = Extract<Correction, { stock: StockChange }>;
+
+export interface CorrectionMovement {
+  readonly movementId: string;
+  readonly correction: StockCorrection;
+}
+
+/** The movement of a correction as stored. */
+export type AppliedCorrection = StockChange & {
+  readonly correctionId: string;
+  readonly jobId: string;
+  readonly workerId: string;
+  readonly submissionId: string;
+};
+
+export const isSameCorrection = (applied: AppliedCorrection, sent: StockCorrection): boolean =>
+  applied.jobId === sent.jobId &&
+  applied.workerId === sent.workerId &&
+  applied.submissionId === sent.submissionId &&
+  applied.stockItemId === sent.stock.stockItemId &&
+  applied.locationId === sent.stock.locationId &&
+  applied.quantity === sent.stock.quantity;
+
 /** The movement of a mutation as stored: its quantity is negative. */
 export type AppliedMutation = Mutation;
 
@@ -54,11 +91,14 @@ export function requireFew(asked: readonly unknown[]): void {
   }
 }
 
-/** The writes of the usage subscriber, and what was written, by the event's id. */
+/** The writes of the usage subscribers, and what was written, by the event's id. */
 export interface AppliedUsageRepository<U> {
   /** False where the mutation has its movement already. */
   insertMovement(uow: U, movement: UsageMovement): Promise<boolean>;
   mutations(uow: U, mutationIds: readonly string[]): Promise<AppliedMutation[]>;
+  /** False where the correction has its movement already. */
+  insertCorrection(uow: U, movement: CorrectionMovement): Promise<boolean>;
+  corrections(uow: U, correctionIds: readonly string[]): Promise<AppliedCorrection[]>;
   /** False where the record has its row already. */
   insertEquipment(uow: U, record: EquipmentRecord): Promise<boolean>;
   equipmentRecords(uow: U, equipmentRecordIds: readonly string[]): Promise<EquipmentRecord[]>;
