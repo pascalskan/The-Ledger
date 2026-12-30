@@ -200,6 +200,10 @@ describe("assignment and maintenance (UC4a-17 to 20)", () => {
     await f.archiveSite(c, archived);
     const closed = await f.job(c, c.pm);
     await closeJob(c, closed);
+    const closing = await f.job(c, c.pm);
+    for (const status of ["scheduled", "active", "pending_closure"]) {
+      await f.owner("UPDATE operational.jobs SET status = $2, completed_at = CASE WHEN $2 = 'pending_closure' THEN now() END WHERE job_id = $1", [closing, status]);
+    }
     const gone = await f.user(c.companyId, "worker", "deactivated");
 
     expect(f.said(await assign(c.worker, assetId, toWorker(c.worker.userId)))).toBe("403 FORBIDDEN");
@@ -209,7 +213,9 @@ describe("assignment and maintenance (UC4a-17 to 20)", () => {
       expect(f.said(await assign(c.ceo, assetId, target))).toBe("404 TARGET_NOT_FOUND");
     }
     expect(f.said(await assign(c.ceo, uuid(), toWorker(c.worker.userId)))).toBe("404 NOT_FOUND");
-    expect(f.said(await assign(c.ceo, assetId, toJob(closed)))).toBe("422 JOB_NOT_OPEN");
+    for (const jobId of [closed, closing]) {
+      expect(f.said(await assign(c.ceo, assetId, toJob(jobId)))).toBe("422 JOB_NOT_OPEN");
+    }
     expect(f.said(await assign(c.ceo, assetId, toSite(archived)))).toBe("422 SITE_ARCHIVED");
     for (const holder of [gone.userId, c.pm.userId]) {
       expect(f.said(await assign(c.ceo, assetId, toWorker(holder)))).toBe("422 HOLDER_NOT_ALLOWED");
@@ -506,6 +512,13 @@ describe("requests (UC4a-24 to 26, Q4a-14, D-43)", () => {
     await f.ok(c.pm, "post", `/assets/requests/${requestId}/withdraw`);
     expect(data(await get(c.ceo, `/assets/${assetId}`)).purchaseCost.purchaseCost).toBe("10.00");
 
+    // A purchase cost asked against a row that has been replaced.
+    const stale = uuid();
+    const costId = data(await get(c.pm, `/assets/${assetId}`)).purchaseCost.id as string;
+    await ask(c.pm, { requestId: stale, ...cost({ purchaseCost: "12", againstPurchaseCostId: costId }) });
+    await f.ok(c.ceo, "post", `/assets/${assetId}/purchase-cost`, { purchaseCost: "11" });
+    expect(f.said(await approve(c.ceo, stale))).toBe("409 RATE_CHANGED");
+
     await retire(c.ceo, assetId);
     expect(f.said(await ask(c.pm, rate()))).toBe("422 ASSET_RETIRED");
   });
@@ -600,6 +613,43 @@ describe("races", () => {
       await f.behind(holdAsset(five), [() => assign(c.pm, five, toWorker(other.userId)), () => repair(c.otherPm, five)]),
     ).toEqual(["201", "201"]);
     expect(data(await get(c.ceo, `/assets/${five}`))).toMatchObject({ status: "maintenance", assignment: null });
+  });
+
+  it("waits for the job and the site it assigns to, and answers one of two equal sends", async () => {
+    const c = await f.company();
+    const assetId = await create(c);
+    const jobId = await f.job(c, c.pm);
+    const { siteId } = await f.site(c, c.pm);
+    expect(
+      await f.behind(
+        ["SELECT 1 FROM operational.jobs WHERE job_id = $1 FOR UPDATE", [jobId]],
+        [() => assign(c.pm, assetId, toJob(jobId))],
+        [
+          [
+            `UPDATE operational.jobs SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2
+              WHERE job_id = $1`,
+            [jobId, c.ceo.userId],
+          ],
+        ],
+      ),
+    ).toEqual(["422 JOB_NOT_OPEN"]);
+    expect(
+      await f.behind(
+        ["SELECT 1 FROM operational.sites WHERE site_id = $1 FOR UPDATE", [siteId]],
+        [() => assign(c.pm, assetId, toSite(siteId))],
+        [
+          [
+            "UPDATE operational.sites SET status = 'archived', archived_at = now(), archived_by = $2 WHERE site_id = $1",
+            [siteId, c.ceo.userId],
+          ],
+        ],
+      ),
+    ).toEqual(["422 SITE_ARCHIVED"]);
+
+    const assignmentId = uuid();
+    const send = () => assign(c.pm, assetId, toWorker(c.worker.userId), { assignmentId });
+    expect(await f.behind(holdAsset(assetId), [send, send])).toEqual(["201", "200"]);
+    expect(await f.audit(c, "asset_assigned_to_worker")).toHaveLength(1);
   });
 
   it("approves a new asset once, and a rate only if it is still the one asked against", async () => {

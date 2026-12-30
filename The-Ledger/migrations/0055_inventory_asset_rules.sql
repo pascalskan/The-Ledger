@@ -36,7 +36,7 @@ BEGIN
       USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
   END IF;
   IF pg_catalog.to_jsonb(NEW) - mutable IS DISTINCT FROM pg_catalog.to_jsonb(OLD) - mutable THEN
-    RAISE EXCEPTION 'this part of an assignment that has ended cannot change'
+    RAISE EXCEPTION 'what was assigned cannot change'
       USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
   END IF;
   RETURN NEW;
@@ -52,7 +52,7 @@ BEGIN
       USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
   END IF;
   IF pg_catalog.to_jsonb(NEW) - mutable IS DISTINCT FROM pg_catalog.to_jsonb(OLD) - mutable THEN
-    RAISE EXCEPTION 'this part of a completed maintenance record cannot change'
+    RAISE EXCEPTION 'what started a maintenance cannot change'
       USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
   END IF;
   RETURN NEW;
