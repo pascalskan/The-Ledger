@@ -99,14 +99,14 @@ describe("the order of a history", () => {
     const jobId = await f.job(w.c, w.c.pm);
     const uses: string[] = [];
     for (const minutes of [10, 20]) {
-      const [row] = await f.owner<{ id: string }>(
+      const { recordId, submissionId } = await f.usedAsset(w.c, assetId, jobId, minutes);
+      await f.owner(
         `INSERT INTO inventory.asset_usage (company_id, equipment_record_id, asset_id, job_id, worker_id, submission_id,
            duration_minutes, recorded_at)
-         VALUES ($1, gen_random_uuid(), $2, $3, $4, gen_random_uuid(), $5::int, now() - make_interval(mins => 100 - $5::int))
-         RETURNING equipment_record_id AS id`,
-        [w.c.companyId, assetId, jobId, w.c.worker.userId, minutes],
+         VALUES ($1, $2, $3, $4, $5, $6, $7::int, now() - make_interval(mins => 100 - $7::int))`,
+        [w.c.companyId, recordId, assetId, jobId, w.c.worker.userId, submissionId, minutes],
       );
-      uses.push(row!.id);
+      uses.push(recordId);
     }
     const asks: string[] = [];
     for (const name of ["First", "Second", "Third"]) {
