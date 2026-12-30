@@ -14,6 +14,8 @@ import { endedShift } from '../../support/phase4/seeds.ts';
 import { level } from '../../support/phase4a/seeds.ts';
 import { approved, appModules, company5, deliver5, eventsOf, gate5, recordsOf, reportSent, type Gate5 } from '../../support/phase5/app.ts';
 import { again } from '../../support/phase2/users-api.ts';
+import { asked } from '../../support/phase5/corrections.ts';
+import { data, listed } from '../../support/phase5/figures.ts';
 import type { Gate32 } from '../../support/phase3/api-2.ts';
 import { lifecycle } from '../../support/phase3/lifecycle.ts';
 
@@ -101,8 +103,10 @@ describe('G5-71 a leaver’s cost and report', () => {
     expect((await recordsOf(h, sheet)).map((r) => r.record_type)).toEqual(['equipment_usage_record', 'inventory_mutation']);
     await deliver5(h, g, w.companyId);
     expect(await level(h, w.companyId, w.items[0], w.depot)).toBe(8);
+    const read = (await listed(g, t.c1)).map((r) => [r.recordType, r.worker?.userId, r.worker?.archived]);
+    expect(read).toHaveLength(4);
+    for (const [type, userId, archived] of read) expect([type, userId, archived]).toEqual([type, w.worker1.userId, true]);
   });
-  it.todo('G5-71: the record reads name the leaver with `archived: true` (part 5.3)');
 });
 
 describe('G5-74 hours that arrive late', () => {
@@ -118,6 +122,11 @@ describe('G5-74 hours that arrive late', () => {
     const onCancelled = await held(w.j2, w.assignments.w1j2, -80000);
     const declined = await held(w.j1, w.assignments.w1j1, -70000);
     await seedWorkerRate(h, w.companyId, w.worker1.userId, w.ceo.userId, { rate: '60.00', setAt: new Date() });
+    const labour = async () => {
+      const [ceo, pm] = await Promise.all([t.c1, t.p1].map((token) => data(g, token, `/jobs/${w.j1}/totals`)));
+      return [ceo.labourCost, pm.labourCost];
+    };
+    expect(await labour()).toEqual(['0.00', '0.00']);
     for (const shiftId of [onClosed, onCancelled]) sent(await call(g.gate, 'post', `/held-hours/${shiftId}/accept`, t.c1, { reason: 'Gate accepted' }), 200);
     sent(await call(g.gate, 'post', `/held-hours/${declined}/decline`, t.c1, { reason: 'Gate declined' }), 200);
     const found = await h.ownerQuery<{ shift_id: string; job_id: string; amount: string }>(
@@ -131,8 +140,12 @@ describe('G5-74 hours that arrive late', () => {
     expect([await jobStatus(w.j1), await jobStatus(w.j2)]).toEqual(['closed', 'cancelled']);
     const res = await post(g.gate, t.w1, '/me/reports', report(shift.shiftId));
     expect([res.status, res.body.error?.code]).toEqual([422, 'JOB_NOT_OPEN']);
+    expect(await labour()).toEqual(['18.00', '18.00']);
+    const accepted = (await h.ownerQuery<{ record_id: string }>(
+      'SELECT record_id FROM financial.timesheet_entries WHERE company_id = $1 AND shift_id = $2', [w.companyId, onClosed])).rows[0]!.record_id;
+    await asked(g, t.p1, accepted, { workedSeconds: 1800, billableSeconds: 1800 });
   });
-  it.todo('G5-74: the job totals and the two exports around an acceptance, and the correction request on an accepted entry (parts 5.3 to 5.5)');
+  // G5-74's two exports around an acceptance are in g5-74-export.test.ts.
 });
 
 describe('G5-78 costs on finished jobs, and a leaver’s entered again', () => {

@@ -189,11 +189,17 @@ describe('G5-64 the password and code of an export', () => {
 
 const answerOf = (res: Response) => [res.status, res.body?.error?.code, res.body?.error?.message];
 
+const EXPECTED = {
+  'wrong password': [403, 'PASSWORD_INCORRECT'], 'no code': [403, 'CODE_REQUIRED'], 'wrong code': [403, 'CODE_INCORRECT'],
+  'five wrong passwords': [429, 'TOO_MANY_ATTEMPTS'], 'five wrong codes': [429, 'TWO_FACTOR_LOCKED'], 'the queue full': [503, 'SERVICE_BUSY'],
+} as const;
+
 describe('G5-73 the answers of an export are Identity’s', () => {
-  it.each(['wrong password', 'no code', 'wrong code', 'five wrong passwords', 'five wrong codes', 'the queue full'] as const)(
+  it.each(Object.keys(EXPECTED) as Array<keyof typeof EXPECTED>)(
     'G5-73: %s: the status, code and sentence of a role change (Phase 2 4.12); no export', async (fault) => {
       const { w, t } = await ready();
       const body = await exportBody(g, t.c1, ukDay(0));
+      h.logs.clear();
       const exporting = (proof: Record<string, unknown>) => post(t.c1, { ...body, ...proof });
       const changing = (proof: Record<string, unknown>) =>
         g.gate.post(`/users/${w.pm2.userId}/role`, { role: 'worker', ...proof }, { token: t.c2 });
@@ -235,7 +241,10 @@ describe('G5-73 the answers of an export are Identity’s', () => {
       }
       const [mine, theirs] = answers;
       expect(answerOf(mine)).toEqual(answerOf(theirs));
-      expect([403, 429, 503]).toContain(mine.status);
+      expect([mine.status, mine.body.error.code]).toEqual(EXPECTED[fault]);
+      // A full connection pool answers the same 503: only its log line tells it from the queue (as G2-33's guard).
+      const pooled = h.logs.atLevel('ERROR').filter((l) => JSON.stringify(l).includes('PoolBusyError'));
+      expect(pooled).toEqual([]);
       if (mine.status !== 403) {
         retryAfter(mine);
         retryAfter(theirs);
