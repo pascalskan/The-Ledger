@@ -217,7 +217,7 @@ The audit trail records: what was originally synced, that a correction was creat
 
 If an approved `TimesheetEntry` is corrected after the relevant `PayrollRecord` has been exported:
 - A void or adjustment is created against the `TimesheetEntry` as normal
-- If the pay changes, the `PayrollRecord` is flagged as `correction_pending`
+- If the hours worked or the rate change, or the entry is voided, the `PayrollRecord` is flagged as `correction_pending`
 - An audit entry is created: `payroll_record_correction_required`
 - The company is notified that a previously exported payroll period contains a corrected entry
 

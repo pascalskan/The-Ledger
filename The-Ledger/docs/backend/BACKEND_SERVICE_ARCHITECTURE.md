@@ -366,10 +366,10 @@ The Notification Routing Service subscribes to the following events and creates 
 | `ExpenseSubmitted` | `review_required` | PM (own jobs), CEO |
 | `TimesheetApproved` | `review_approved` | Submitting worker |
 | `ReportApproved` | `review_approved` | Submitting worker |
-| `ExpenseApproved` | `review_approved` | Submitting worker |
+| `ExpenseApproved` | `review_approved` | Whoever sent or added it (D-48) |
 | `TimesheetRejected` | `review_rejected` | Submitting worker |
 | `ReportRejected` | `review_rejected` | Submitting worker |
-| `ExpenseRejected` | `review_rejected` | Submitting worker |
+| `ExpenseRejected` | `review_rejected` | Whoever sent or added it (D-48) |
 | `AccountingSyncFailed` | `sync_failed` | CEO |
 | `AccountingSyncSucceeded` | `sync_succeeded` | CEO (if enabled in preferences) |
 | `ReconciliationExceptionDetected` | `financial_alert` | CEO |
