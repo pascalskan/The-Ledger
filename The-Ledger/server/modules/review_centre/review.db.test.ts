@@ -22,6 +22,7 @@ import { statementsDuring } from "../../scripts/tenant-statement-spy";
 import { createIdentityModule } from "../identity";
 import { operationalModule } from "../operational";
 import { tenantModule } from "../tenant";
+import { seedCatalogued } from "./catalogue-fixture.test";
 import { createReviewCentreModule, submittersInReview, type UsageCatalogue } from "./index";
 import { warningRepository } from "./infrastructure/warning-repository";
 
@@ -355,6 +356,7 @@ describe("what a detail is made of", () => {
       w.companyId,
     ]);
     const [id, itemId, assetId] = [randomUUID(), randomUUID(), randomUUID()];
+    await seedCatalogued(pools.owner, w.companyId, w.ceo.userId, { stock: [itemId], assets: [assetId] });
     await pools.owner.inTransaction(async (client) => {
       const insert = (text: string, values: unknown[]) => client.query(text, [w.companyId, id, ...values]);
       await insert(

@@ -25,6 +25,7 @@ import {
 import { createIdentityModule } from "../identity";
 import { operationalModule } from "../operational";
 import { tenantModule } from "../tenant";
+import { seedCatalogued } from "./catalogue-fixture.test";
 import {
   approvalEffectsPort,
   ApprovalRefused,
@@ -357,7 +358,8 @@ async function report(w: World) {
   const [shift] = await owner<{ shift_id: string }>("SELECT shift_id FROM review.submissions WHERE submission_id = $1", [
     sheet,
   ]);
-  const id = randomUUID();
+  const [id, itemId, assetId] = [randomUUID(), randomUUID(), randomUUID()];
+  await seedCatalogued(pools.owner, w.companyId, w.ceo.userId, { stock: [itemId], assets: [assetId] });
   await pools.owner.inTransaction(async (client) => {
     const insert = (text: string, values: unknown[]) => client.query(text, [w.companyId, id, ...values]);
     await insert(
@@ -368,13 +370,13 @@ async function report(w: World) {
     await insert("INSERT INTO review.report_submissions (company_id, submission_id, work_summary) VALUES ($1, $2, 'Rewired')", []);
     await insert(
       `INSERT INTO review.report_stock_lines (company_id, submission_id, line_no, stock_item_id, quantity, unit)
-       VALUES ($1, $2, 1, gen_random_uuid(), 2, 'm')`,
-      [],
+       VALUES ($1, $2, 1, $3, 2, 'm')`,
+      [itemId],
     );
     await insert(
       `INSERT INTO review.report_equipment_lines (company_id, submission_id, line_no, asset_id, duration_minutes)
-       VALUES ($1, $2, 1, gen_random_uuid(), 15)`,
-      [],
+       VALUES ($1, $2, 1, $3, 15)`,
+      [assetId],
     );
   });
   return id;

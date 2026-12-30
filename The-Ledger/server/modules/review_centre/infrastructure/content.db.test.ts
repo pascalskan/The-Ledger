@@ -10,6 +10,7 @@ import {
   type UnitOfWork,
 } from "../../../platform/testing/index";
 import { EXPENSE_CATEGORIES, ISSUE_TYPES, OBSERVATION_TYPES, SEVERITIES } from "../domain/codes";
+import { seedCatalogued } from "../catalogue-fixture.test";
 import type { NewExpense, NewFile, NewIssue, NewReport } from "../domain/repositories";
 import { expenseRepository } from "./expense-repository";
 import { fileRepository, insertFiles } from "./file-repository";
@@ -102,7 +103,9 @@ async function world() {
   await add("operational.job_assignments", {
     company_id: companyId, assignment_id: assignmentId, job_id: jobId, worker_id: workerId, assigned_by: managerId,
   });
-  return { companyId, managerId, workerId, clientId, jobId, siteId, assignmentId };
+  const [itemId, assetId] = [randomUUID(), randomUUID()];
+  await seedCatalogued(pools.owner, companyId, managerId, { stock: [itemId], assets: [assetId] });
+  return { companyId, managerId, workerId, clientId, jobId, siteId, assignmentId, itemId, assetId };
 }
 
 type World = Awaited<ReturnType<typeof world>>;
@@ -158,11 +161,11 @@ async function made(w: World, kind: Kind, options: Parameters<typeof make>[2] = 
 }
 
 const stockLine = (w: World, id: string, change: Row = {}): Row => ({
-  company_id: w.companyId, submission_id: id, line_no: 1, stock_item_id: randomUUID(), quantity: "2.500", unit: "m",
+  company_id: w.companyId, submission_id: id, line_no: 1, stock_item_id: w.itemId, quantity: "2.500", unit: "m",
   ...change,
 });
 const equipmentLine = (w: World, id: string, change: Row = {}): Row => ({
-  company_id: w.companyId, submission_id: id, line_no: 1, asset_id: randomUUID(), duration_minutes: 30, ...change,
+  company_id: w.companyId, submission_id: id, line_no: 1, asset_id: w.assetId, duration_minutes: 30, ...change,
 });
 const observation = (w: World, id: string, change: Row = {}): Row => ({
   company_id: w.companyId, submission_id: id, observation_no: 1, observation_type: "defect", description: "A crack",
@@ -315,7 +318,9 @@ describe("the catalogue of part 4.2", () => {
       `${table}_submission_id_fkey FOREIGN KEY (company_id, submission_id) REFERENCES review.submissions(company_id, submission_id) ${RESTRICT}`;
     const toIssue = (table: string, column: string) =>
       `${table}_${column}_fkey FOREIGN KEY (company_id, ${column}) REFERENCES review.issue_logs(company_id, issue_id) ${RESTRICT}`;
-    expect([...actual].sort()).toEqual(
+    // Phase 4a adds a key from each report line to its item or asset (its §3.11).
+    const added = /^report_(stock|equipment)_lines_(stock_item|asset)_id_fkey /;
+    expect(actual.filter((line) => !added.test(line)).sort()).toEqual(
       [
         ...TABLES.map(company),
         primary("report_submissions", "company_id, submission_id"),
@@ -917,10 +922,10 @@ describe("the repositories, as ledger_app", () => {
     shiftId: await shift(w),
     workSummary: "Rewired\nthe lobby",
     stockLines: [
-      { stockItemId: randomUUID(), quantity: "2.500", unit: "m", notes: null },
-      { stockItemId: randomUUID(), quantity: "1.000", unit: "each", notes: "Spare" },
+      { stockItemId: w.itemId, quantity: "2.500", unit: "m", notes: null },
+      { stockItemId: w.itemId, quantity: "1.000", unit: "each", notes: "Spare" },
     ],
-    equipmentLines: [{ assetId: randomUUID(), durationMinutes: 45, notes: null }],
+    equipmentLines: [{ assetId: w.assetId, durationMinutes: 45, notes: null }],
     observations: [{ observationType: "safety", description: "Loose rail" }],
     files: [declared({ purpose: "qa_photo", observationNo: 1, position: 2 }), declared({ position: 1 })],
     ...change,
