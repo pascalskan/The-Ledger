@@ -25,6 +25,10 @@ interface Setup {
   readonly files?: readonly Record<string, unknown>[];
   /** A report of words only. */
   readonly noLines?: boolean;
+  /** A report of two stock lines, for what is asked of the catalogue. */
+  readonly twoStockLines?: boolean;
+  /** The answer of the judge of named locations. */
+  readonly refused?: { readonly code: "LOCATION_NOT_ALLOWED"; readonly lineNos: readonly number[] };
 }
 
 function world(setup: Setup = {}) {
@@ -61,6 +65,7 @@ function world(setup: Setup = {}) {
   };
   const answer = setup.answer ?? ((made: unknown) => made);
   const given: unknown[] = [];
+  const judged: unknown[] = [];
   const take = (input: unknown, made: unknown) => (given.push(input), answer(made) as never);
   const record = (recordType: string) => ({ recordType, recordId: `0b9d9d2e-6a0f-4f53-9a0a-0000000000${recordType.length}` });
   let tokenSeen = "";
@@ -115,13 +120,19 @@ function world(setup: Setup = {}) {
     reports: {
       findReport: async () => ({
         workSummary: "x", observations: [],
-        stockLines: setup.noLines ? [] : [{ stockItemId: "i", quantity: "2.000", unit: "m", notes: null }],
+        stockLines: setup.noLines
+          ? []
+          : Array(setup.twoStockLines ? 2 : 1).fill({ stockItemId: "i", quantity: "2.000", unit: "m", notes: null }),
         equipmentLines: setup.noLines ? [] : [{ assetId: "a", durationMinutes: 5, notes: null }],
       }),
     },
     usageCatalogue: {
       describeUsage: async () => (written.push("described"), { stock: [], assets: [] }),
-      judgeNamedLocations: async () => null,
+      judgeNamedLocations: async (_u: unknown, asked: unknown) => {
+        written.push("judged");
+        judged.push(asked);
+        return setup.refused ?? null;
+      },
     },
     reads: {
       inScope: async () => ({ assignedPmId: "m" }),
@@ -157,7 +168,7 @@ function world(setup: Setup = {}) {
     }
     return approval.approve(context, type, ID, { reviewToken: tokenSeen, ...body });
   }
-  return { approve, written, given, record };
+  return { approve, written, given, judged, record };
 }
 
 const status = (value: string) => ({ status: value });
@@ -318,6 +329,29 @@ describe("a report", () => {
     const entry = w.written.find((made) => (made as { entryType?: string }).entryType === "report_approved");
     expect(entry).toMatchObject({ metadata: { records: [other] } });
     expect(entry).not.toHaveProperty("destinationObjectId");
+  });
+});
+
+describe("places named by hand (D-45)", () => {
+  const stockLocations = [{ lineNo: 2, locationId: ID }];
+
+  it("are judged by the line named and the approver, and a refusal stops before the port and any write", async () => {
+    const refused = { code: "LOCATION_NOT_ALLOWED", lineNos: [2] } as const;
+    const w = world({ type: "report", twoStockLines: true, refused });
+    await expect(w.approve({ stockLocations })).rejects.toMatchObject({
+      code: "LOCATION_NOT_ALLOWED",
+      details: { lineNos: [2] },
+    });
+    expect(w.judged).toEqual([{ jobId: "j", actor: { userId: "m", role: "pm" }, lines: stockLocations }]);
+    expect(w.given).toEqual([]);
+    expect(w.written.at(-1)).toBe("judged");
+  });
+
+  it("are not asked about where none is named, so never the automatic choice", async () => {
+    const w = world({ type: "report" });
+    await w.approve();
+    expect(w.given).toHaveLength(1);
+    expect(w.judged).toEqual([]);
   });
 });
 

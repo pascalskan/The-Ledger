@@ -17,6 +17,9 @@ export type AssetType = (typeof ASSET_TYPES)[number];
 /** The stored ones. */
 export const ASSET_STATUSES = ["available", "assigned", "maintenance", "retired"] as const;
 export type AssetStatus = (typeof ASSET_STATUSES)[number];
+/** What a report may name as in use: not in maintenance and not retired. */
+export const USABLE_ASSET_STATUSES: readonly AssetStatus[] = ["available", "assigned"];
+export const isUsableAsset = (status: AssetStatus): boolean => USABLE_ASSET_STATUSES.includes(status);
 export const COST_MODELS = ["per_hour", "per_use"] as const;
 export type CostModel = (typeof COST_MODELS)[number];
 export const TARGET_TYPES = ["job", "worker", "site"] as const;
