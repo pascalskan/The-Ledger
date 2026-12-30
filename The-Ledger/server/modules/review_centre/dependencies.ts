@@ -77,11 +77,7 @@ export function createPendingSubmissionsProvider(): PendingSubmissions {
 }
 
 /** The public functions for Phase 5 (§4.7). */
-export const publicReads = createPublicReads({
-  workerTime: workerTimeRepository,
-  reviewFacts: reviewFactsRepository,
-  jobs: { getJobContext },
-});
+export const publicReads = createPublicReads({ workerTime: workerTimeRepository });
 
 /** What the use cases of the routes are given. Called while the routers are built. */
 export function createReviewDependencies(

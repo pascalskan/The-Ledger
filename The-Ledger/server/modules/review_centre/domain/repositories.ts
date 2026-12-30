@@ -640,17 +640,7 @@ export interface RelatedExpense {
   readonly uncorrectedCeo: boolean;
 }
 
-/** What the price rule of §4.4 asks of one timesheet. */
-export interface PriceRow {
-  readonly submissionId: string;
-  readonly submitterId: string;
-  readonly workOf: string | null;
-  readonly heldShiftId: string | null;
-}
-
 export interface ReviewFactsRepository<Unit> {
-  /** Every timesheet of the job, in any status. */
-  listTimesheetsOfJob(unit: Unit, jobId: string): Promise<readonly PriceRow[]>;
   findTimesheet(unit: Unit, submissionId: string): Promise<TimesheetFacts | null>;
   // The rest by set: one statement for the rows named, and an id with nothing to tell is absent.
   findTimesheets(unit: Unit, submissionIds: readonly string[]): Promise<ReadonlyMap<string, TimesheetFacts>>;

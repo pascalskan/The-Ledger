@@ -29,7 +29,6 @@ import {
   approvalEffectsPort,
   ApprovalRefused,
   createReviewCentreModule,
-  findPriceVisible,
   readApprovalForEffects,
   type ApprovalEffects,
   type UsageCatalogue,
@@ -598,15 +597,6 @@ describe("late hours", () => {
       "SELECT submission_id, status, opened_at FROM review.submissions WHERE shift_id = $1",
       [shiftId],
     ))[0];
-  const price = (who: Person, jobId: string) =>
-    createUnitOfWorkRunner({ pool: pools.app }).run(
-      "review_centre",
-      createExecutionContext({
-        companyId: toCompanyId(who.companyId),
-        actor: { kind: "user", userId: who.userId, role: who.role },
-      }),
-      (uow) => findPriceVisible(uow, jobId),
-    );
 
   it("are approved as they are accepted, once every refused or approved overlap is named", async () => {
     const w = await world();
@@ -630,9 +620,6 @@ describe("late hours", () => {
     expect(callsFor(row.submission_id)[0]!.input).toMatchObject({
       approvedBy: w.ceo.userId, workerId: w.worker.userId, billableSeconds: 3600, rate: RATE,
     });
-    // The manager is shown no price of late hours.
-    expect(await price(w.ceo, w.jobId)).toEqual([row.submission_id]);
-    expect(await price(w.pm, w.jobId)).toEqual([]);
   });
 
   /** The same hours, typed by the CEO on the closed job. */
