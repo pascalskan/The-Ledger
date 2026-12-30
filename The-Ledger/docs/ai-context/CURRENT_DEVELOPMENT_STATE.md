@@ -16,7 +16,8 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 | 4 Review Centre | Built, gated on the laptop and on Replit. Approving works since Phase 5 | `docs/handoffs/backend-phase-4-handoff-2026-12-29.md` |
 | 4a Inventory & Asset | Built, gated on the laptop and on Replit (D-43 to D-46) | `docs/handoffs/backend-phase-4a-handoff-2026-12-30.md` |
 | 5 Financial Normalization | Built, gated on the laptop and on Replit (D-47 to D-51) | `docs/handoffs/backend-phase-5-handoff-2026-12-30.md` |
-| 6 to 9, Track F | Not started. Track F may start since the Phase 5 gate | `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md` |
+| 6 Accounting | **Plan only, a draft (0.4) waiting for the owner's approval.** No code | `docs/backend/phases/PHASE-6-accounting-integration.md` §12 |
+| 6a to 9, Track F | Not started. Track F may start since the Phase 5 gate | `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md` |
 
 - Tests now (end of Phase 5): unit 2556, database 2556, gate 5363 (laptop and Replit, December 30, 2026). Playwright: 979 in frontend-only mode (laptop, December 29, 2026).
 - Job-by-job record: `docs/backend/BACKEND_MERGE_LOG.md`; closed phases in `docs/backend/merge-log/`.
@@ -35,4 +36,4 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 4. The roles and permissions redesign. Until it is done, do not enforce the prototype's permission keys (decision D-02).
 5. The commercial documents domain (D-07), before any invoice-document, quote, variation, credit note or payment work.
 6. Optional: the decisions of the Project Manager that the owner has not been asked about one by one (§8.1 of the Phase 4, 4a and 5 handoffs; six of Phase 4 are accepted).
-7. The go-ahead for what comes next. Recommended: the plan for Phase 6 (accounting). Track F (the screens on this backend) may start too, and needs the e-mail service.
+7. Phase 6: approval of its plan and the six questions of its §12, first of all how much to build before a real accounting system can be connected. Track F (the screens on this backend) may start too, and needs the e-mail service.

@@ -187,3 +187,17 @@ The review round owed since D-18 to D-21. Three independent Sonnet reviewers, re
 | The corrections, read again (two) | No blocker. Gaps in the new texts and in five gate rows, corrected. One point was wrong (a manager who is the only CEO: the built check already answers yes), shown by the other reviewer in the code. **The last corrections were read by the PM only** | both |
 
 PM rulings: 4a stays before 5 (5 could go first without stock and equipment, at the price of more work, and no company uses the system yet). Hours above the shift are marked, not blocked. Goods written off while a report waits stay a stated limit.
+
+### phase 6 plan, first draft — backend-architect — Merged as a draft, December 30, 2026
+
+Version 0.4 (e1a37685). Documents only; not approved; no code. Owner questions: its §12.
+
+| Round | Focus (independent Sonnet reviewers) | Findings | Result |
+|---|---|---|---|
+| 1 | Doctrine, rights, secrets | 1 blocking: the sending worker could have joined amounts to worker ids, so read each person's pay. 8 should fix | The worker reads two views of expenses and no table; time is not sent |
+| 2 | Races, crashes, SQL | 3 blocking: a resend forgot that an earlier send was unknown; a proven send could not be recorded; one ineligible row stopped all sending. 9 should fix | Automatic settling of unknown sends cut: a person answers |
+| 3 | Use, dead ends, fit | 2 blocking: a deleted entry and a changed provider had no way out. 6 should fix | One command, "what the other books hold now"; comparison split off as a part that can come later |
+| Recheck of 0.2 | All three | 2 blocking: a row stuck in `syncing` (found twice); a correction that never arrived had no true answer. The rest smaller | State rules written as tables; a fourth answer |
+| Recheck of 0.3 | Races only | None blocking, 4 should fix | Corrected by the PM in 0.4, **read by the PM only** |
+
+Measured by the PM on the test database, rolled back: the views work with no right on the tables behind them; figures in §3.4. No test suite was run (no code changed).
