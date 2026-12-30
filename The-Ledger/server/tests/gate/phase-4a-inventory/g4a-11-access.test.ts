@@ -87,9 +87,8 @@ describe('G4a-11 roles, portals and no other way in', () => {
     });
   });
 
-  it('G4a-11: no system or subscriber context has a way to a command: the module exports no command, and subscribes to nothing until told', () => {
-    // The factory, and F4a-5: a read for Phase 5's check, in the caller's unit. No command.
-    expect(Object.keys(surface).sort()).toEqual(['createInventoryModule', 'findUnappliedUsage']);
+  it('G4a-11: no system or subscriber context has a way to a command: the module exports its factory only and subscribes to nothing', () => {
+    expect(Object.keys(surface)).toEqual(['createInventoryModule']);
     const registration = createInventoryModule();
     // None by default; with `consumeUsage`, the two that apply approved usage (§4.7) and no other.
     expect(registration.subscribers).toBeUndefined();
