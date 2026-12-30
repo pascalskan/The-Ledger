@@ -1,5 +1,5 @@
 import type { UnitOfWork } from "../../platform";
-import { priceUsage } from "../inventory";
+import { priceUsage, readUsageNames } from "../inventory";
 import { getJobContext, getWorkerClassification } from "../operational";
 import { readApprovalForEffects, type ApprovalEffects } from "../review_centre";
 import { createApprovalEffects } from "./application/approval-effects";
@@ -17,6 +17,6 @@ export function createEffectsProvider(): ApprovalEffects {
   };
   return Object.freeze({
     ...createApprovalEffects(deps),
-    reportApproved: createReportEffect({ ...deps, usage: usageRecordRepository, price: priceUsage }),
+    reportApproved: createReportEffect({ ...deps, usage: usageRecordRepository, price: priceUsage, names: readUsageNames }),
   });
 }

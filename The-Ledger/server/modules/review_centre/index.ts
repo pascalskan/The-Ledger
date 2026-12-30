@@ -66,7 +66,7 @@ export const submittersInReview = (uow: UnitOfWork, userIds: readonly string[]) 
 export interface ReviewCentreOptions {
   /** A catalogue and register of a test's own (§4.6). Without it `usageCataloguePort` is required. */
   readonly usageCatalogue?: UsageCatalogue;
-  /** Require the approval port, for tests that bind a provider. Without it approval is refused. */
+  /** On unless a test turns it off: with no provider of the approval port, approval is refused. */
   readonly requireApprovalEffects?: boolean;
   /** Set from Phase 4a: start-up then fails without a provider of the equipment still on a job. */
   readonly requireUnfinishedAssets?: boolean;
@@ -77,7 +77,7 @@ export function createReviewCentreModule(options: ReviewCentreOptions = {}): Mod
   const ports = [
     // With a catalogue of the test's own the port is still listed, so that Inventory may be registered beside it.
     { token: usageCataloguePort, required: ownCatalogue === undefined },
-    { token: approvalEffectsPort, required: options.requireApprovalEffects === true },
+    { token: approvalEffectsPort, required: options.requireApprovalEffects !== false },
     { token: unfinishedAssetsPort, required: options.requireUnfinishedAssets === true },
   ];
   return {

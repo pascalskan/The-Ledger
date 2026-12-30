@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 import {
   decision,
   decisionRule,
-  hidesLabourValues,
+  hidesValues,
+  marksHiddenValues,
   may,
   mayRequestOn,
   reachesJob,
@@ -56,8 +57,11 @@ describe("who may do what (§4.3, §4.4)", () => {
   });
 
   it("leaves labour values out for a manager only", () => {
-    expect([hidesLabourValues(pm, "timesheet_entry"), hidesLabourValues(ceo, "timesheet_entry")]).toEqual([true, false]);
-    expect(hidesLabourValues(pm, "expense_entry")).toBe(false);
+    expect([hidesValues(pm, "timesheet_entry"), hidesValues(ceo, "timesheet_entry")]).toEqual([true, false]);
+    expect(hidesValues(pm, "expense_entry")).toBe(false);
+    // Unit costs are the manager's too (D-43), and it is the policy that says so.
+    expect([hidesValues(pm, "inventory_mutation"), hidesValues(pm, "equipment_usage_record")]).toEqual([false, false]);
+    expect([marksHiddenValues(pm), marksHiddenValues(ceo)]).toEqual([true, false]);
   });
 });
 

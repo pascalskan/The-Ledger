@@ -1,7 +1,8 @@
 import { definePort, type UnitOfWork } from "../../../platform";
 
-// The port through which an approval becomes a financial record (§4.7). Phase 5 implements it; until
-// then no provider exists and every approval is refused. Money and quantities are decimal text.
+// The port through which an approval becomes a financial record (§4.7). Financial Normalization
+// provides it and start-up requires a provider; only where a test's factory option leaves it without
+// one is every approval refused. Money and quantities are decimal text.
 
 export interface ApprovedSubmission {
   readonly submissionId: string;
