@@ -154,17 +154,20 @@ export const correctionRepository: CorrectionStore<UnitOfWork> = {
     return moment((result.rows as Row[])[0]!.at);
   },
 
-  async lineAmountAtDecision(uow, lineRecordId, requestId) {
+  async lineAmounts(uow, lineRecordId, requestId) {
     const result = await uow.tx.execute(sql`
-      SELECT coalesce(c.corrected_amount, r.amount)::text AS amount
+      SELECT coalesce(d.corrected_amount, r.amount)::text AS at_decision,
+             coalesce(c.corrected_amount, r.amount)::text AS now
         FROM ${records} AS r
         JOIN ${correctionRequests} AS q ON q.company_id = r.company_id AND q.request_id = ${requestId}
+        ${latest}
         LEFT JOIN LATERAL (
           SELECT x.corrected_amount FROM ${correctionRecords} AS x
            WHERE x.company_id = r.company_id AND x.record_id = r.record_id AND x.approved_at <= q.decided_at
-           ORDER BY x.sequence DESC LIMIT 1) AS c ON true
+           ORDER BY x.sequence DESC LIMIT 1) AS d ON true
        WHERE r.company_id = ${uow.context.companyId} AND r.record_id = ${lineRecordId}`);
-    return String((result.rows as Row[])[0]!.amount);
+    const [row] = result.rows as Row[];
+    return { atDecision: String(row!.at_decision), now: String(row!.now) };
   },
 
   async insertCorrection(uow, correction) {
