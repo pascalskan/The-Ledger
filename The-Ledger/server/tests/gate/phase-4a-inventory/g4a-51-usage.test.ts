@@ -15,7 +15,7 @@ import {
 import { atEnd, broke } from '../../support/phase4a/db.ts';
 import { holdRowLock, pauseOn, started } from '../../support/phase4a/races.ts';
 import { committed, insert, level, seedAsset, sumsHold } from '../../support/phase4a/seeds.ts';
-import { asCeo, deliverAll, equipmentUsed, EQUIPMENT, mutation, record, rolesSeen, run, usageWorker, USED } from '../../support/phase4a/usage.ts';
+import { approvedBefore, asCeo, deliverAll, equipmentUsed, EQUIPMENT, mutation, record, rolesSeen, run, usageWorker, USED } from '../../support/phase4a/usage.ts';
 
 let h: Harness;
 let g: Gate;
@@ -143,12 +143,12 @@ describe('G4a-53 what cannot be applied is given up, and seen', () => {
       ['another job', USED, { ...taken, jobId: s.j2 }],
       ['another submission', USED, { ...taken, submissionId: randomUUID() }],
       ['another duration', EQUIPMENT, { ...hours, durationMinutes: 46 }],
-      ['unknown item', USED, mutation(s, st, '1', { stockItemId: randomUUID() })],
+      ['unknown item', USED, { ...mutation(s, st, '1'), stockItemId: randomUUID() }],
       ['no quantity', USED, missing],
-      ['a number for the quantity', USED, mutation(s, st, '1', { quantity: 1 })],
-      ['not an id', USED, mutation(s, st, '1', { mutationId: 'x' })],
-      ['a fraction of a minute', EQUIPMENT, equipmentUsed(s, asset, { durationMinutes: 1.5 })],
-      ['unknown asset', EQUIPMENT, equipmentUsed(s, randomUUID())],
+      ['a number for the quantity', USED, { ...mutation(s, st, '1'), quantity: 1 }],
+      ['not an id', USED, { ...mutation(s, st, '1'), mutationId: 'x' }],
+      ['a fraction of a minute', EQUIPMENT, { ...equipmentUsed(s, asset), durationMinutes: 1.5 }],
+      ['unknown asset', EQUIPMENT, { ...equipmentUsed(s, asset), assetId: randomUUID() }],
     ];
     const before = await traces(s.companyId);
     for (const [label, type, payload] of cases) {
@@ -165,14 +165,16 @@ describe('G4a-53 what cannot be applied is given up, and seen', () => {
 describe('G4a-54 nothing is refused for a business reason', () => {
   it('G4a-54: a discontinued item, an inactive location, an archived store, a closed job, below zero twice: all apply', async () => {
     const { s, st } = await world('1');
-    sent(await post(g, s.c1, `/items/${st.itemId}/discontinue`), 200);
     const spare = await makeLocation(g, s.c1, { locationId: randomUUID(), type: 'depot', name: 'Spare' });
+    // Approved while the item, the places and the job were still open: what happens to them afterwards stops nothing.
+    const usages = [spare, st.store1, st.depot, st.depot].map((locationId) => mutation(s, st, '2', { locationId }));
+    for (const usage of usages) await approvedBefore(h, usage);
+    sent(await post(g, s.c1, `/items/${st.itemId}/discontinue`), 200);
     sent(await post(g, s.c1, `/locations/${spare}/deactivate`), 200);
     await archiveSite(h, s, s.s1);
     await h.ownerQuery(`UPDATE operational.jobs SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancellation_reason = 'Gate', updated_at = now() WHERE job_id = $1`, [s.j1, s.ceo.userId]);
-    const places = [spare, st.store1, st.depot, st.depot];
-    for (const [i, locationId] of places.entries()) {
-      expect([i, await run(h, w, s, USED, mutation(s, st, '2', { locationId }))]).toEqual([i, 'delivered']);
+    for (const [i, usage] of usages.entries()) {
+      expect([i, await run(h, w, s, USED, usage)]).toEqual([i, 'delivered']);
     }
     expect([await level(h, s.companyId, st.itemId, spare), await level(h, s.companyId, st.itemId, st.store1), await level(h, s.companyId, st.itemId, st.depot)]).toEqual([-2, -2, -3]);
     const alerts = (await recordedEvents(h, s.companyId, { type: 'StockLowAlertTriggered' })).filter((e) => e.payload.locationId === st.depot);
@@ -265,19 +267,20 @@ describe('G4a-58 usage never applied (F4a-5)', () => {
     for (const [s, type, payload] of [[a.s, USED, applied], [a.s, EQUIPMENT, hours], [b.s, USED, theirs], [b.s, EQUIPMENT, theirHours]] as const) {
       expect(await run(h, w, s, type, payload)).toBe('delivered');
     }
-    const lost = mutation(a.s, a.st, '1', { stockItemId: randomUUID() });
+    const lost = { ...mutation(a.s, a.st, '1'), stockItemId: randomUUID() };
     expect(await run(h, w, a.s, USED, lost)).toBe('dead_lettered');
     const lostHours = equipmentUsed(a.s, a.asset);
     const altered = { ...applied, quantity: '2' };
     const alteredHours = { ...hours, durationMinutes: 1 };
-    expect(await asked(a.s, { mutations: [applied], equipmentRecords: [hours] })).toEqual({ mutationIds: [], equipmentRecordIds: [] });
+    // At least: Phase 5 part 5.4 adds the corrections' answer beside these.
+    expect(await asked(a.s, { mutations: [applied], equipmentRecords: [hours] })).toMatchObject({ mutationIds: [], equipmentRecordIds: [] });
     for (const one of [lost, altered, theirs]) {
       expect((await asked(a.s, { mutations: [one], equipmentRecords: [] })).mutationIds).toEqual([one.mutationId]);
     }
     for (const one of [lostHours, alteredHours, theirHours]) {
       expect((await asked(a.s, { mutations: [], equipmentRecords: [one] })).equipmentRecordIds).toEqual([one.equipmentRecordId]);
     }
-    expect((await asked(a.s, { mutations: [applied, lost, theirs], equipmentRecords: [hours, lostHours] }))).toEqual({
+    expect((await asked(a.s, { mutations: [applied, lost, theirs], equipmentRecords: [hours, lostHours] }))).toMatchObject({
       mutationIds: [lost.mutationId, theirs.mutationId], equipmentRecordIds: [lostHours.equipmentRecordId],
     });
   });
@@ -293,15 +296,13 @@ describe('G4a-58 usage never applied (F4a-5)', () => {
 });
 
 describe('G4a-59 the real registry', () => {
-  it('G4a-59: the API and the worker start, and Inventory subscribes to nothing', async () => {
+  it('G4a-59: the API and the worker start', async () => {
     const { s } = await world();
     const api = await gateApp(h, { modules: () => [...registered] });
     sent(await get(api, s.c1, '/items'), 200);
     await drainOutbox(h);
     const worker = await h.createTestWorker({ modules: registered });
     try {
-      expect(registered.find((m) => m.name === 'inventory')!.subscribers).toBeUndefined();
-      for (const type of [USED, EQUIPMENT]) expect(worker.registries.subscribers.subscribersFor(type)).toEqual([]);
       await worker.worker.runOnce();
     } finally {
       await worker.stop();
@@ -325,20 +326,20 @@ describe('G4a-70 another company’s ids and impossible figures', () => {
     const a = await world();
     const b = await world();
     const cases: Array<[string, string, object, string?]> = [
-      ['B’s item', USED, mutation(a.s, a.st, '1', { stockItemId: b.st.itemId }), 'stock_movements_stock_item_id_fkey'],
-      ['B’s location', USED, mutation(a.s, a.st, '1', { locationId: b.st.depot }), 'stock_movements_location_id_fkey'],
-      ['B’s job', USED, mutation(a.s, a.st, '1', { jobId: b.s.j1 }), 'stock_movements_job_id_fkey'],
-      ['B’s worker', USED, mutation(a.s, a.st, '1', { workerId: b.s.worker1.userId }), 'stock_movements_worker_id_fkey'],
-      ['B’s asset', EQUIPMENT, equipmentUsed(a.s, b.asset), 'asset_usage_asset_id_fkey'],
-      ['B’s job, asset usage', EQUIPMENT, equipmentUsed(a.s, a.asset, { jobId: b.s.j1 }), 'asset_usage_job_id_fkey'],
-      ['B’s worker, asset usage', EQUIPMENT, equipmentUsed(a.s, a.asset, { workerId: b.s.worker1.userId }), 'asset_usage_worker_id_fkey'],
-      ['quantity 0', USED, mutation(a.s, a.st, '0')],
-      ['quantity -1', USED, mutation(a.s, a.st, '-1')],
-      ['4 decimals', USED, mutation(a.s, a.st, '1.0001')],
-      ['past numeric(12,3)', USED, mutation(a.s, a.st, '1000000000')],
-      ['duration 0', EQUIPMENT, equipmentUsed(a.s, a.asset, { durationMinutes: 0 })],
-      ['an unknown field', USED, mutation(a.s, a.st, '1', { unitCost: '1.00' })],
-      ['an unknown field, asset usage', EQUIPMENT, equipmentUsed(a.s, a.asset, { costRate: '1.00' })],
+      ['B’s item', USED, { ...mutation(a.s, a.st, '1'), stockItemId: b.st.itemId }, 'stock_movements_stock_item_id_fkey'],
+      ['B’s location', USED, { ...mutation(a.s, a.st, '1'), locationId: b.st.depot }, 'stock_movements_location_id_fkey'],
+      ['B’s job', USED, { ...mutation(a.s, a.st, '1'), jobId: b.s.j1 }, 'stock_movements_job_id_fkey'],
+      ['B’s worker', USED, { ...mutation(a.s, a.st, '1'), workerId: b.s.worker1.userId }, 'stock_movements_worker_id_fkey'],
+      ['B’s asset', EQUIPMENT, { ...equipmentUsed(a.s, a.asset), assetId: b.asset }, 'asset_usage_asset_id_fkey'],
+      ['B’s job, asset usage', EQUIPMENT, { ...equipmentUsed(a.s, a.asset), jobId: b.s.j1 }, 'asset_usage_job_id_fkey'],
+      ['B’s worker, asset usage', EQUIPMENT, { ...equipmentUsed(a.s, a.asset), workerId: b.s.worker1.userId }, 'asset_usage_worker_id_fkey'],
+      ['quantity 0', USED, { ...mutation(a.s, a.st, '1'), quantity: '0' }],
+      ['quantity -1', USED, { ...mutation(a.s, a.st, '1'), quantity: '-1' }],
+      ['4 decimals', USED, { ...mutation(a.s, a.st, '1'), quantity: '1.0001' }],
+      ['past numeric(12,3)', USED, { ...mutation(a.s, a.st, '1'), quantity: '1000000000' }],
+      ['duration 0', EQUIPMENT, { ...equipmentUsed(a.s, a.asset), durationMinutes: 0 }],
+      ['an unknown field', USED, { ...mutation(a.s, a.st, '1'), unitCost: '1.00' }],
+      ['an unknown field, asset usage', EQUIPMENT, { ...equipmentUsed(a.s, a.asset), costRate: '1.00' }],
     ];
     const before = await traces(a.s.companyId);
     for (const [label, type, payload, key] of cases) {

@@ -8,6 +8,7 @@ import {
   aget, apost, assetBody, assign, complete, depotBody, endIt, get, inventoryGate, maintain, makeAsset, makeItem, makeLocation, move,
   newAssetAsk, outcome, pages, post, rateAsk, replenish, scene, sent, stocked, type Scene,
 } from '../../support/phase4a/app.ts';
+import { approvedFor } from '../../support/phase4a/approved.ts';
 import { pauseOn, started } from '../../support/phase4a/races.ts';
 import { insert, seedMovement, sumsHold } from '../../support/phase4a/seeds.ts';
 
@@ -33,7 +34,7 @@ describe('G4a-24 an item’s total', () => {
     await seedMovement(h, s, { itemId: st.itemId, locationId: st.store1, quantity: '2.5' });
     await seedMovement(h, s, { itemId: st.itemId, locationId: spare, quantity: '1' });
     await deactivated(spare);
-    await seedMovement(h, s, { itemId: st.itemId, locationId: st.van, quantity: '-4' });
+    await seedMovement(h, s, { itemId: st.itemId, locationId: st.van, quantity: '-4', kind: 'writeoff' });
     const bare = await makeItem(g, s.c1, { name: 'Untouched' });
     for (const token of [s.c1, s.p1]) {
       const rows = await pages(g, token, '/items', 1);
@@ -94,10 +95,12 @@ describe('G4a-34, 39, 89, 93 the order of lists', () => {
       sent(await complete(g, s.c1, assetId, maintenanceId), 200);
       repaired.push(maintenanceId);
       const record = randomUUID();
-      await insert(h, 'inventory.asset_usage', {
+      const row = {
         company_id: s.companyId, equipment_record_id: record, asset_id: assetId, job_id: s.j1, worker_id: s.worker1.userId,
         submission_id: randomUUID(), duration_minutes: 1, recorded_at: new Date(Date.UTC(2026, 0, 1 + i)).toISOString(),
-      });
+      };
+      await approvedFor(h, row);
+      await insert(h, 'inventory.asset_usage', row);
       used.push(record);
     }
     const read = (path: string) => aget(g, s.c1, path);
@@ -138,7 +141,7 @@ describe('G4a-13, 94 the sentences', () => {
     const s = await scene(h);
     const st = await stocked(g, s);
     const spare = await makeLocation(g, s.c1, depotBody({ name: 'Short' }));
-    await seedMovement(h, s, { itemId: st.itemId, locationId: spare, quantity: '-1' });
+    await seedMovement(h, s, { itemId: st.itemId, locationId: spare, quantity: '-1', kind: 'writeoff' });
     const res = await post(g, s.c1, `/locations/${spare}/deactivate`);
     expect([res.status, res.body.error?.code, res.body.error?.message]).toEqual(
       [409, 'LOCATION_HOLDS_STOCK', 'A level here is below zero. Bring it back to zero before closing this location.'],
@@ -169,7 +172,8 @@ describe('G4a-18 two transfers crossing under one id', () => {
     const pause = await pauseOn(h, 'stock_movements', 'INSERT', 'true');
     const both = [
       started(post(g, s.c1, '/transfers', move(st.itemId, st.depot, other, '1', { transferId }))),
-      started(post(g, s.c1, '/transfers', move(second, other, st.depot, '1', { transferId }))),
+      // Another user's: two of one user's would queue at that user's row, and nothing would cross.
+      started(post(g, s.p1, '/transfers', move(second, other, st.depot, '1', { transferId }))),
     ];
     try {
       await waitForLockWaiters(h, 2);

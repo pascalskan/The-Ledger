@@ -78,7 +78,7 @@ const auditGrantedInsert = (): { sql: string; values: unknown[] } => ({
   values: [ids.companyA, ids.userU1, randomUUID()],
 });
 
-function auditCases(): Case[] {
+function auditCases(role: RuntimeRole): Case[] {
   const ok = auditGrantedInsert();
   const base = `company_id, entry_type, actor_id, actor_role, source_object_type, source_object_id`;
   const baseValues = [ids.companyA, 'gate_test_probe', ids.userU1, 'pm', 'probe', randomUUID()];
@@ -98,7 +98,10 @@ function auditCases(): Case[] {
     { label: 'INSERT naming sequence_no with OVERRIDING SYSTEM VALUE', sql: insertWith('sequence_no', '$7', 'OVERRIDING SYSTEM VALUE'), values: [...baseValues, 999_999], outcome: 'refused', check: { expression: colPriv(AUDIT, 'sequence_no', 'INSERT'), expected: false } },
     // Controls: the granted shapes work (the INSERT also proves no sequence grant is missing for sequence_no).
     { label: 'explicit-column INSERT of only the granted columns', sql: ok.sql, values: ok.values, outcome: 'ok', check: { expression: colPriv(AUDIT, 'entry_type', 'INSERT'), expected: true } },
-    { label: 'SELECT', sql: `SELECT * FROM ${AUDIT} LIMIT 1`, outcome: 'ok', check: { expression: tablePriv(AUDIT, 'SELECT'), expected: true } },
+    // The worker reads `audit_id` alone, for an append's RETURNING: audit entries hold prices and pay (Phase 5 11.3).
+    role === 'ledger_worker'
+      ? { label: 'SELECT audit_id', sql: `SELECT audit_id FROM ${AUDIT} LIMIT 1`, outcome: 'ok', check: { expression: colPriv(AUDIT, 'audit_id', 'SELECT'), expected: true } }
+      : { label: 'SELECT', sql: `SELECT * FROM ${AUDIT} LIMIT 1`, outcome: 'ok', check: { expression: tablePriv(AUDIT, 'SELECT'), expected: true } },
   ];
 }
 
@@ -109,7 +112,7 @@ describe('G0-20 and G0-21 audit.audit_entries is append-only for both runtime ro
 
   for (const [id, role] of [['G0-20', 'ledger_app'], ['G0-21', 'ledger_worker']] as const) {
     describe(`${id} ${role}`, () => {
-      for (const c of auditCases()) {
+      for (const c of auditCases(role)) {
         it(`${id}: ${c.label} -> ${c.outcome}`, async () => {
           await run(role, c);
         });

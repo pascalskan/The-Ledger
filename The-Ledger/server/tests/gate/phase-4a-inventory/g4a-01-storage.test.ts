@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
+import { approvedFor } from '../../support/phase4a/approved.ts';
 import { asRole } from '../../support/phase1/db-outcome.ts';
 import { scene, setSitePm, type Scene } from '../../support/phase4a/app.ts';
 import { asRuntime, atEnd, broke, byGrant, byTrigger, trial } from '../../support/phase4a/db.ts';
@@ -28,10 +29,12 @@ beforeAll(async () => {
   const held = await seedAsset(h, s, { target: { jobId: s.j1 }, purchaseCost: '100.00' });
   const broken = await seedAsset(h, s, { status: 'maintenance' });
   const free = await seedAsset(h, s);
-  await insert(h, 'inventory.asset_usage', {
+  const reported = {
     company_id: s.companyId, equipment_record_id: randomUUID(), asset_id: held.assetId, job_id: s.j1, worker_id: s.worker1.userId,
     submission_id: randomUUID(), duration_minutes: 30,
-  });
+  };
+  await approvedFor(h, reported);
+  await insert(h, 'inventory.asset_usage', reported);
   await insert(h, 'inventory.asset_requests', {
     company_id: s.companyId, request_id: randomUUID(), kind: 'rate', asset_id: broken.assetId, cost_model: 'per_hour', cost_rate: '2',
     currency: 'GBP', against_rate_id: broken.rateId, requested_by: s.pm1.userId,
@@ -60,6 +63,8 @@ const TABLES: Record<string, string> = {
   asset_requests: 'company_id:uuid request_id:uuid kind:text new_asset_id:uuid? asset_id:uuid? name:text? asset_type:text? description:text? serial_number:text? purchase_date:date? location_id:uuid? cost_model:text? cost_rate:numeric(10,2)? purchase_cost:numeric(12,2)? currency:text against_rate_id:uuid? against_purchase_cost_id:uuid? requested_by:uuid requested_at:timestamptz status:text decided_by:uuid? decided_at:timestamptz? decision_note:text? rate_id:uuid? purchase_cost_id:uuid?',
 };
 const NAMES = Object.keys(TABLES);
+/** Phase 5 part 5.4 adds a column to the movements, with its grant: the list here is 4a's, the Phase 5 gate's is final. */
+const of4a = (table: string, column: string) => table !== 'stock_movements' || TABLES[table]!.split(' ').some((c) => c.startsWith(`${column}:`));
 /** The only tables that may hold money (3.1 item 4). */
 const MONEY_TABLES = ['stock_item_costs', 'stock_movement_costs', 'asset_rates', 'asset_purchase_costs', 'asset_requests'];
 
@@ -72,7 +77,7 @@ describe('G4a-01 the columns of `inventory`', () => {
     );
     const short = (t: string) => t.replace('timestamp with time zone', 'timestamptz');
     for (const table of NAMES) {
-      const have = found.rows.filter((r) => r.table === table).map((r) => `${r.column}:${short(r.type)}${r.nullable ? '?' : ''}`);
+      const have = found.rows.filter((r) => r.table === table && of4a(table, r.column)).map((r) => `${r.column}:${short(r.type)}${r.nullable ? '?' : ''}`);
       expect.soft(have.sort(), table).toEqual(TABLES[table]!.split(' ').sort());
     }
     const moneyElsewhere = found.rows
@@ -137,7 +142,7 @@ async function privileges(role: string, table: string) {
   const whole = await h.ownerQuery<{ d: boolean; t: boolean }>(
     `SELECT has_table_privilege($1, $2, 'DELETE') AS d, has_table_privilege($1, $2, 'TRUNCATE') AS t`, [role, `inventory.${table}`],
   );
-  return { columns: found.rows, ...whole.rows[0]! };
+  return { columns: found.rows.filter((r) => of4a(table, r.column)), ...whole.rows[0]! };
 }
 const granted = (rows: Array<Record<string, unknown>>, key: 's' | 'i' | 'u') => rows.filter((r) => r[key]).map((r) => r.column as string);
 
@@ -408,7 +413,7 @@ describe('G4a-05 constraints, triggers and indexes of section 3', () => {
       ['stock_locations', 'holder', { location_type: 'depot', holder_worker_id: s.worker1.userId }],
       ['stock_locations', 'default', { is_default: true }], ['stock_locations', 'default', { location_type: 'depot', is_default: true, status: 'inactive' }],
       ['stock_locations', 'status', { status: 'gone' }],
-      ['stock_movements', 'kind', { kind: 'correction' }], ['stock_movements', 'sign', { quantity: '0' }],
+      ['stock_movements', 'kind', { kind: 'no_such_kind' }], ['stock_movements', 'sign', { quantity: '0' }],
       ['stock_movements', 'sign', { quantity: '-1' }], ['stock_movements', 'sign', { kind: 'writeoff', note: 'r' }],
       ['stock_movements', 'transfer', { transfer_id: randomUUID() }], ['stock_movements', 'transfer', { kind: 'transfer_in' }],
       ['stock_movements', 'usage', { job_id: s.j1 }], ['stock_movements', 'usage', () => ({ ...usage(), job_id: null })],
@@ -464,6 +469,7 @@ describe('G4a-05 constraints, triggers and indexes of section 3', () => {
     const transfer = { kind: 'transfer_out', quantity: '-1', transfer_id: randomUUID() };
     const request = { kind: 'writeoff', quantity: '-1', note: 'r', write_off_request_id: made.request, requested_by: s.pm1.userId };
     const mutation = usage();
+    await approvedFor(h, { company_id: s.companyId, stock_item_id: made.item, location_id: made.depot, ...mutation });
     const cases: Array<[string, string, Row, Row]> = [
       ['stock_item_costs', 'set_at_key', { set_at: setAt }, { set_at: setAt }],
       ['stock_locations', 'site_key', { location_type: 'site', site_id: s.s1 }, { location_type: 'site', site_id: s.s1 }],

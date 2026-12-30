@@ -1,7 +1,7 @@
 /**
- * Approved usage as Financial Normalization will tell it (Phase 4a spec §4.7, §9.1). This file is the one place that
- * seeds it: Phase 5 adds keys from the usage rows to real financial records, so a later job makes `record` write those
- * records first, here, and no row changes.
+ * Approved usage as Financial Normalization tells it (Phase 4a spec §4.7, §9.1). `record` first makes the approved
+ * financial record the event names (Phase 5 §11.2), once per record id, from the honest content that `mutation` and
+ * `equipmentUsed` built. A forged field is therefore laid over their answer, never passed to them.
  */
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
@@ -11,6 +11,7 @@ import { createInventoryModule } from '../../../modules/inventory/index.ts';
 import type { Harness, TestWorker } from '../harness.ts';
 import { outboxRow, runUntilIdle } from '../outbox-helpers.ts';
 import { reviewModules } from '../phase4/app.ts';
+import { approved, type Approved } from './approved.ts';
 import type { Scene } from './app.ts';
 
 export const USED = 'InventoryMutationCreated';
@@ -19,7 +20,9 @@ const SOURCE = 'gate_finance';
 
 const source: ModuleRegistration = {
   name: SOURCE,
-  producesEvents: [{ type: USED, jobRequired: false }, { type: EQUIPMENT, jobRequired: false }],
+  // The two corrections are Phase 5 part 5.4's: a subscriber of an unregistered type stops start-up.
+  producesEvents: ['InventoryMutationCreated', 'EquipmentUsageRecorded', 'VoidRecordCreated', 'AdjustmentRecordCreated']
+    .map((type) => ({ type, jobRequired: false })),
 };
 
 /** The database role each usage subscriber's unit ran as. */
@@ -45,14 +48,30 @@ export const usageModules = async (): Promise<ModuleRegistration[]> => [
   ...(await reviewModules({ requireArchivedEquipment: true, requireUnfinishedAssets: true, extraModules: [inventory(), source] }))(),
 ];
 
-export const usageWorker = async (h: Harness, settings: Record<string, number> = {}): Promise<TestWorker> =>
-  h.createTestWorker({ modules: await usageModules(), settings: { maxAttempts: 1, ...settings } });
+const harnesses = new WeakMap<TestWorker, Harness>();
+
+export async function usageWorker(h: Harness, settings: Record<string, number> = {}): Promise<TestWorker> {
+  const worker = await h.createTestWorker({ modules: await usageModules(), settings: { maxAttempts: 1, ...settings } });
+  harnesses.set(worker, h);
+  return worker;
+}
+
+/** What `mutation` and `equipmentUsed` built, by the id of the record to be. */
+const built = new Map<string, Approved>();
+
+/** Makes the record behind a payload now: for a row that changes what may be approved before the event is recorded. */
+export async function approvedBefore(h: Harness, payload: object): Promise<void> {
+  const p = payload as { mutationId?: string; equipmentRecordId?: string };
+  const found = built.get(p.mutationId ?? p.equipmentRecordId ?? '');
+  if (found !== undefined) await approved(h, found);
+}
 
 export const asCeo = (s: { companyId: string; ceo: { userId: string } }) =>
   createExecutionContext({ companyId: toCompanyId(s.companyId), actor: { kind: 'user', userId: s.ceo.userId, role: 'ceo' } });
 
 /** Records one event in a unit of the company's CEO, as the approval will, and answers its id. */
-export function record(w: TestWorker, s: Scene, type: string, payload: object): Promise<string> {
+export async function record(w: TestWorker, s: Scene, type: string, payload: object): Promise<string> {
+  await approvedBefore(harnesses.get(w)!, payload);
   return w.registries.runner.forModule(SOURCE)(asCeo(s), (uow) =>
     uow.events.record({ eventType: type, sourceObjectType: 'record', sourceObjectId: randomUUID(), payload: { ...payload } as Record<string, string | number> }),
   );
@@ -75,11 +94,25 @@ export async function run(h: Harness, w: TestWorker, s: Scene, type: string, pay
   return state!;
 }
 
-export const mutation = (s: Scene, st: { itemId: string; depot: string }, quantity: string, more: Record<string, unknown> = {}) => ({
-  mutationId: randomUUID(), jobId: s.j1, workerId: s.worker1.userId, submissionId: randomUUID(), stockItemId: st.itemId, locationId: st.depot,
-  quantity, ...more,
-});
+export function mutation(s: Scene, st: { itemId: string; depot: string }, quantity: string, more: Record<string, unknown> = {}) {
+  const payload = {
+    mutationId: randomUUID(), jobId: s.j1, workerId: s.worker1.userId, submissionId: randomUUID(), stockItemId: st.itemId, locationId: st.depot,
+    quantity, ...more,
+  };
+  built.set(payload.mutationId, {
+    companyId: s.companyId, jobId: payload.jobId, recordId: payload.mutationId, submissionId: payload.submissionId,
+    itemId: payload.stockItemId, locationId: payload.locationId, quantity: payload.quantity,
+  });
+  return payload;
+}
 
-export const equipmentUsed = (s: Scene, assetId: string, more: Record<string, unknown> = {}) => ({
-  equipmentRecordId: randomUUID(), jobId: s.j1, workerId: s.worker1.userId, submissionId: randomUUID(), assetId, durationMinutes: 45, ...more,
-});
+export function equipmentUsed(s: Scene, assetId: string, more: Record<string, unknown> = {}) {
+  const payload = {
+    equipmentRecordId: randomUUID(), jobId: s.j1, workerId: s.worker1.userId, submissionId: randomUUID(), assetId, durationMinutes: 45, ...more,
+  };
+  built.set(payload.equipmentRecordId, {
+    companyId: s.companyId, jobId: payload.jobId, recordId: payload.equipmentRecordId, submissionId: payload.submissionId,
+    assetId: payload.assetId, minutes: payload.durationMinutes,
+  });
+  return payload;
+}

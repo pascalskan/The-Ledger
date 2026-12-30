@@ -35,6 +35,8 @@ export async function reviewModules(options: ReviewAppOptions = {}): Promise<(cl
   const review = options.review === false ? undefined : (await loadReview()).createReviewCentreModule({
     usageCatalogue: noCatalogue,
     requireUnfinishedAssets: options.requireUnfinishedAssets === true,
+    // Phase 5 makes the effects port required by default (its 11.2): these apps have no provider.
+    requireApprovalEffects: false,
   });
   return (clock) => [
     createIdentityModule({

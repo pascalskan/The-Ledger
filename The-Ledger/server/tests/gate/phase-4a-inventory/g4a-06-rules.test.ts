@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
+import { approvedFor } from '../../support/phase4a/approved.ts';
 import { asRole } from '../../support/phase1/db-outcome.ts';
 import { scene, type Scene } from '../../support/phase4a/app.ts';
 import { atEnd, broke, byGrant, byTrigger, trial } from '../../support/phase4a/db.ts';
@@ -127,8 +128,13 @@ describe('G4a-06 a row in A naming something of B (Inv 24)', () => {
       ['asset_requests', 'rate_id', (v) => wanted({ ...approved(), rate_id: v }), a.held.rateId, b.held.rateId],
       ['asset_requests', 'purchase_cost_id', (v) => wanted({ ...approved(), kind: 'purchase_cost', cost_model: null, cost_rate: null, against_rate_id: null, purchase_cost: '1', purchase_cost_id: v }), a.held.purchaseCostId!, b.held.purchaseCostId!],
     ];
-    const put = (table: string, row: (v: string) => Row, value: string) =>
-      trial(h, async (client: pg.PoolClient) => {
+    const put = async (table: string, row: (v: string) => Row, value: string) => {
+      const made = value === '' ? undefined : row(value);
+      // Usage names an approved record (Phase 5): A's own, whatever the row forges.
+      if (made !== undefined && (made.source_mutation_id ?? made.equipment_record_id) !== undefined) {
+        await approvedFor(h, made, { company_id: c(), job_id: a.s.j1, stock_item_id: a.item, location_id: a.depot, asset_id: a.free });
+      }
+      return trial(h, async (client: pg.PoolClient) => {
         await client.query(`ALTER TABLE inventory.${table} DISABLE TRIGGER USER`);
         let v = value;
         // A's own movement with no cost yet, made here, for the cost table's twin.
@@ -138,8 +144,9 @@ describe('G4a-06 a row in A naming something of B (Inv 24)', () => {
           await insert(client, 'inventory.stock_movements', fresh);
           v = fresh.movement_id as string;
         }
-        await insert(client, `inventory.${table}`, row(v));
+        await insert(client, `inventory.${table}`, made ?? row(v));
       });
+    };
     for (const [table, column, row, mine, theirs] of cases) {
       expect(await put(table, row, mine), `${table}.${column}: A's own`).toEqual({ ok: true });
       broke(await put(table, row, theirs), '23503', `${table}_${column}_fkey`);
@@ -183,7 +190,9 @@ describe('G4a-08 the two roles cannot make each other’s movements (Gate 2)', (
   });
 
   it('G4a-08: the worker inserts usage, and no replenishment, write-off or note', async () => {
-    expect(await as('ledger_worker', usageRow()), 'the twin: usage is allowed').toEqual({ ok: true });
+    const approvedUsage = usageRow();
+    await approvedFor(h, approvedUsage);
+    expect(await as('ledger_worker', approvedUsage), 'the twin: usage is allowed').toEqual({ ok: true });
     byGrant(await as('ledger_worker', movementRow()), 'a replenishment with its maker');
     broke(await as('ledger_worker', movementRow({ recorded_by: null })), '23514', 'stock_movements_usage_check', 'a replenishment');
     byGrant(await as('ledger_worker', movementRow({ kind: 'writeoff', quantity: '-1', recorded_by: null, note: 'r' })), 'a write-off with its reason');
