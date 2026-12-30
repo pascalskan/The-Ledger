@@ -141,8 +141,8 @@ As Phase 5 §3.1. Every table: `company_id uuid not null` with a key to `tenant.
 | `held_state` | `nothing` (default), `present`, `removed`: what the provider is **confirmed** to hold |
 | `held_amount`, `held_date`, `held_category`, `held_sequence`, `external_id`, `confirmed_at` | Set exactly when `held_state` is not `nothing`; `removed` holds 0.00 |
 | `confirmed_how`, `confirmed_by` | `provider` \| `by_hand`; `confirmed_by` exactly for `by_hand` |
-| `queued_at` | When it last became `pending` for a new value |
-| `send_request_id` | A request that named this record |
+| `queued_at` | When it was made, when it left `synced` or `not_needed`, or when a send was accepted and it still differed. Nothing else moves it |
+| `send_request_id` | A request that named this record. It covers the row until a send is **accepted** |
 | `attempt_count`, `first_attempt_at`, `next_attempt_at`, `failure_code` | Count is for the current content |
 | `attempt_id`, `leased_until` | The send in progress |
 | `seen_run_id`, `created_at`, `updated_at` | |
@@ -153,7 +153,8 @@ As Phase 5 §3.1. Every table: `company_id uuid not null` with a key to `tenant.
 |---|---|
 | `attempt_id`, `sync_id`, `attempt_no` | `(company_id, sync_id, attempt_no)` unique |
 | `provider`, `reference`, `operation` | `create`, `update`, `void` |
-| `amount`, `currency`, `entry_date`, `category`, `job_id`, `sequence` | The payload. Never changed |
+| `send_key uuid` | New for each logical send; copied only when a frozen payload is sent again |
+| `amount`, `currency`, `entry_date`, `category`, `job_id`, `sequence`, `correction_id` (null before any correction) | The payload. Never changed |
 | `simulated boolean` | True exactly for the simulated provider |
 | `requested_by`, `started_at` | Null requester: automatic |
 | `outcome`, `error_code`, `external_id`, `finished_at` | Outcome: `accepted`, `refused`, `not_reached`, `unknown`. Written once |
@@ -191,12 +192,12 @@ No constraint or trigger names a role of a person.
 | Table | `ledger_app` | `ledger_worker` |
 |---|---|---|
 | `settings`, `providers` | select, insert, update | select |
-| `sync_records` | select; update `status`, `attempt_count`, `next_attempt_at`, `failure_code`, `queued_at`, `send_request_id`, `attempt_id`, `held_*`, `external_id`, `confirmed_*`, `updated_at` | select, insert, update (all but the fixed columns) |
+| `sync_records` | select; update `status`, `attempt_count`, `next_attempt_at`, `failure_code`, `queued_at`, `send_request_id`, `attempt_id`, `held_*`, `external_id`, `confirmed_*`, `updated_at` | select, insert, update (all but `record_id` and `reference`; `provider` included, held by its trigger) |
 | `sync_attempts` | select | select, insert, update outcome columns |
 | `send_requests` | select, insert | select; update `lapsed_at` |
 | `comparison_runs` | select, insert | select, insert, update |
 | `comparison_findings` | select | select, insert, update |
-| `exceptions` | select; update the status, note, decision and link columns | select, insert; update amounts, `last_run_id`, `updated_at` |
+| `exceptions` | select; update the status, note, decision and link columns | select, insert; update `kind`, amounts, `last_run_id`, `updated_at` |
 | `financial_controls` | select, insert; update decision and end columns | select |
 | `sweep_state` | select, update (reset) | select, insert, update |
 
@@ -239,7 +240,7 @@ The three tasks of this module: `accounting.sweep` (60 s), `accounting.send` (15
 
 ### 4.2 Providers
 
-An adapter states `availability` (`not_available` \| `available`), and what it can do: `update`, `void`, `idempotentReference` (the same reference sent twice makes one entry), `findByReference`. Methods: `send(operation, reference, payload)`, `find(reference)`, `list(cursor)`; each takes the abort signal and has a 30 s timeout. One `send` with an operation replaces the five `push…` methods of INFRASTRUCTURE.
+An adapter states `availability` (`not_available` \| `available`), and what it can do: `update`, `void`, `idempotentSend` (the same **send key** sent twice acts once), `findByReference`. The reference names the record for ever; the send key names one logical send, so a `create` after a `void` is not swallowed as a repeat. Methods: `send(operation, reference, sendKey, payload)`, `find(reference)` (null, or amount, date, category, voided), `list(cursor)`; each takes the abort signal and has a 30 s timeout. One `send` with an operation replaces the five `push…` methods of INFRASTRUCTURE.
 
 `send` answers `accepted` (with the provider's id), `refused` (a code), `not_reached` (known that nothing arrived) or `unknown`. A thrown error or a timeout is `unknown`.
 
@@ -284,7 +285,7 @@ The guarantee, because events cannot be (C6-09). It runs only while a provider i
 2. **Full pass:** the next 500 records from a cursor that goes round all records for ever. A row approved late, with an older time, is found here: nothing is ever lost, only later. 100,000 records take 200 runs, about 3½ hours.
 3. For each record id found, one unit: lock its row if there is one; **then**, in a new statement, ask Financial Normalization what it is now (§4.6).
    - No row: insert one (`ON CONFLICT DO NOTHING`) if its kind is sent, its approval date (UTC) is on or after `send_from`, and it is not voided.
-   - Row: store the current fields. If `syncing`, stop there. If nothing differs: `synced` (or `not_needed` where `held_state = 'nothing'`). If something differs from what is queued: `pending`, `queued_at` now, count 0. A row with an unsettled unknown attempt keeps its status.
+   - Row: store the current fields. If `syncing`, stop there. If nothing differs: `synced` (or `not_needed` where `held_state = 'nothing'`). If something differs: from `synced` or `not_needed`, `pending`, `queued_at` now, request cleared, count 0; from `failed` or `needs_attention` with a new value, `pending`, count 0, request and `queued_at` kept; a `pending` row keeps both and takes the new value. A row with an unsettled unknown attempt keeps its status.
    - A row never attempted whose provider is not the default takes the default.
 
 Running it twice changes nothing. Changing `send_from` or the kinds sent resets the cursor.
@@ -295,35 +296,36 @@ Running it twice changes nothing. Changing `send_from` or the kinds sent resets 
 
 **Sending one record**
 
-1. **Claim (one unit).** Shared provider lock (§4.7). Take one eligible `pending` or due `failed` row, `FOR NO KEY UPDATE SKIP LOCKED`. Check in this unit: company active; provider enabled and available; kind sent; authority (i). Read the record now, in a new statement. If nothing differs: settle the row and stop. Choose the operation: `held_state` not `present` → `create`; present and voided → `void`; else `update`. An operation the adapter cannot do → `needs_attention`, `cannot_correct`. Insert the attempt, set `syncing`, `leased_until` = now + 2 minutes, audit. Commit.
+1. **Claim (one unit).** Shared provider lock (§4.7). Take one eligible `pending` or `failed` row whose `next_attempt_at` is null or past, `FOR NO KEY UPDATE SKIP LOCKED`. Check in this unit: company active; provider enabled and available; kind sent; authority (i). A never-attempted row first takes the current default provider. Read the record now, in a new statement. If nothing differs: settle the row and stop. Choose the operation: `held_state` not `present` → `create`; present and voided → `void`; else `update`. An operation the adapter cannot do → `needs_attention`, `cannot_correct`. Insert the attempt, set `syncing`, `leased_until` = now + 2 minutes, audit. Commit.
 2. **Call.** Read the company's status once more (a short unit). If no longer active: write `not_reached`, back to `pending`, no call. Else call the provider.
-3. **Record (one unit).** Lock the row. If `attempt_id` is no longer this attempt, or the attempt already has an outcome: write `late_outcome` on the attempt and nothing else, except that a late `accepted` on an adapter without idempotent references puts the row in `needs_attention`, `late_answer`. Otherwise write the outcome. `accepted`: set `held_*` from the **attempt**, read the record again, and compare: `synced`, or `pending` with the new value. `refused` or `not_reached`: count it; `failed` with `next_attempt_at` while retries are on and the count is under 5, else `needs_attention`. `unknown`: as (e).
+3. **Record (one unit).** Lock the row. If `attempt_id` is no longer this attempt, or the attempt already has an outcome: write `late_outcome` on the attempt and nothing else, except that a late `accepted` on an adapter without `idempotentSend` puts the row in `needs_attention`, `late_answer`. Otherwise write the outcome. `accepted`: set `held_*` from the **attempt**, clear `send_request_id`, set `queued_at` now, read the record again, and compare: `synced`, or `pending` with the new value. `refused` or `not_reached`: count it; `failed` with `next_attempt_at` while retries are on and the count is under 5, else `needs_attention`. `unknown`: as (e).
 
 **The cases**
 
 | | Case | What happens |
 |---|---|---|
-| a | A correction is approved while the record is `syncing` | The approval does not wait and touches no accounting row. The attempt keeps the old value. Step 3 records that the provider holds the old value, reads the record, finds a difference and sets `pending`: `correctionRequired`. The sweep, meanwhile, only refreshes the current fields. In manual mode it waits to be asked (`queued_at` is after the old request) |
+| a | A correction is approved while the record is `syncing` | The approval does not wait and touches no accounting row. The attempt keeps the old value. Step 3 records that the provider holds the old value, reads the record, finds a difference and sets `pending`: `correctionRequired`. The sweep, meanwhile, only refreshes the current fields. In manual mode it waits to be asked: the accepted send used up its request and renewed `queued_at` |
 | b | The correction's event arrives before the creation event | It cannot matter: nothing here consumes events. The sweep reads the record as it is now. Corrected before first seen: one `create` with the corrected value |
 | c | A second correction follows one whose sending failed | The sweep takes the latest value, `pending`, count 0. The send goes from what the provider **holds** (the original) straight to the latest net: one `update` or `void`. The first correction's value is never sent. The failed attempt stays in the history. If the earlier attempt is **unknown**, it is settled first (e) |
 | d | The process stops after the provider accepted and before it was recorded | The row stays `syncing` with its lease. It is exactly (e) |
-| e | A `syncing` row's lease has passed | The task renews the lease in one unit, so one process has it, and writes nothing yet. If the adapter can `find` by reference, it asks, outside any transaction, and a match with the attempt's values is written `accepted`. Else the outcome is written `unknown`. **It never just sends again.** With idempotent references the row goes `pending` still pointing at the unknown attempt, and the next claim sends the **same frozen payload** as a new attempt, before anything newer, without the difference test or a new choice of operation. Without them: `needs_attention`, `outcome_unknown`; the CEO looks in the other system and answers "it arrived" (`held_*` from the attempt, `by_hand`) or "it did not" (`pending`). Either answer clears `attempt_id`. A row is **unsettled** while `attempt_id` points at an `unknown` attempt |
+| e | A `syncing` row's lease has passed | The task renews the lease in one unit, so one process has it, and writes nothing yet. If the adapter can `find` by reference, it asks, outside any transaction. **Proof:** for `create` and `update`, the entry has the attempt's amount, date and category; for `void`, there is no entry or it is marked void. Proof is written `accepted`. Else (a failed look included) the outcome is written `unknown`. **It never just sends again.** With `idempotentSend` the outcome is counted like a failure, `next_attempt_at` is set, and the row goes `pending` still pointing at the unknown attempt; when due, the claim sends the **same frozen payload and send key** as a new attempt, before anything newer, without the difference test or a new choice of operation. Without it, or at the fifth count: `needs_attention`, `outcome_unknown`; the CEO looks in the other system and answers "it arrived" (`held_*` from the attempt, `by_hand`) or "it did not" (`pending`). Either answer clears `attempt_id`. A row is **unsettled** while `attempt_id` points at an `unknown` attempt |
 | f | Two workers, or a worker and a retry, take the same row | `SKIP LOCKED` and the status let one claim it. The other finds `syncing`. The CEO's retry accepts only `failed` or `needs_attention`, under the row lock: else `409 NOT_RETRYABLE`. Step 3 is fenced by `attempt_id` and by the attempt having no outcome yet |
 | g | The provider is switched off or replaced mid-way | Switching takes the provider lock exclusively, so it waits for claims in progress, not for calls. A call already out is recorded truthfully. Waiting rows of a disabled provider stay `pending`, shown `blocked: provider_off`, and are **never rerouted** once attempted. A new default takes new records and never-attempted rows only |
 | h | A void arrives for a record never sent | No row: none is made. A `pending` row: `not_needed`. A `failed` row whose attempts all say nothing arrived: `not_needed`. `syncing`: (a). Unknown outcome: (e) first. A later adjustment reopens it |
 | i | The CEO is demoted, or the company suspended, between asking and sending | **A request does not survive the asker's authority.** The claim reads the asker's role and status; if they may no longer send, the request is marked `lapsed_at` (audit), and its rows wait for another. Automatic mode is the company's setting and stands whoever set it. A suspended company gets no task run and no claim (steps 1 and 2). A call already out is recorded. A demotion after the claim commits does not stop that one send |
 
-**Eligible** means `pending` or due `failed`, and: mode `automatic`; or `send_request_id` names a request not lapsed; or `queued_at` is at or before the `cutoff` of a request with scope `all` not lapsed. A retry keeps `queued_at`; a new value renews it, so it needs a new request. The request that makes a row eligible (the named one, else the newest `all` whose cutoff covers it) is the one whose asker (i) is checked and put on the attempt.
+**Eligible** means `pending` or `failed`, its `next_attempt_at` null or past, and: mode `automatic`; or `send_request_id` names a request not lapsed; or `queued_at` is at or before the `cutoff` of a request with scope `all` not lapsed. A request covers a row until a send is accepted: a correction to a row still waiting or failed goes out under it, with the current value; a correction after an accepted send needs a new request. A retry keeps `queued_at`. The request that makes a row eligible (the named one, else the newest `all` whose cutoff covers it) is the one whose asker (i) is checked and put on the attempt.
 
 ### 4.6 What accounting asks Financial Normalization
 
-Three functions exported from its `index.ts` (an ordinary downward call with the caller's unit; not a port, not `humanOnly`), each selecting **named columns only**:
+Four functions exported from its `index.ts` (an ordinary downward call with the caller's unit; not a port, not `humanOnly`), each selecting **named columns only**:
 
 | Function | Answers |
 |---|---|
 | `listRecordsApprovedAfter(uow, after, limit)` | `{recordId, approvedAt}`, keyset, limit ≤ 500 |
 | `listCorrectionsApprovedAfter(uow, after, limit)` | `{recordId, correctionId, approvedAt}` |
-| `readAccountingFacts(uow, recordIds ≤ 500)` | `{recordId, recordType, jobId, currency, amount, voided, sequence, date, category, approvedAt}` |
+| `readAccountingFacts(uow, recordIds ≤ 500)` | `{recordId, recordType, jobId, currency, amount, voided, sequence, correctionId, date, category, approvedAt}` |
+| `readCorrectionRequestRef(uow, requestId)` | `{requestId, recordId}` or null. For UC6-12, `ledger_app` only: no worker grant |
 
 `amount`, `date`, `category` and `voided` are the **current** ones: the same rule as `latest-correction.ts`, written beside it with named columns, and compared with the records route by a gate row. `date`: work date; date incurred; else the approval date. `category`: the expense's; `labour` for time. Job cost totals are not touched.
 
@@ -361,7 +363,7 @@ A failed or partial read ends the run `failed`, keeps what it matched, and marks
 
 1. An approved `leave_out` not ended: skip the item (no finding either).
 2. An approved `accept_difference` not ended with **the same two amounts**: the finding is stored; no exception.
-3. An undecided exception: update its amounts; no new one.
+3. An undecided exception: update its kind and amounts; no new one.
 4. The latest decided one is `rejected` with the same kind and amounts: none.
 5. Else a new one. So a `resolved` one whose difference is still there comes back, which is the truth.
 
@@ -398,13 +400,13 @@ HTTP commands: one unit; authority (`lockAndConfirm`), locks (§4.7), read, chec
 | UC6-03 | Disable a provider | Disabling the default leaves none | Already disabled: `200` |
 | UC6-04 | Set the default | Enabled, else `409 PROVIDER_NOT_ENABLED` | Same: `200` |
 | UC6-05 | Ask to send: `requestId`, `all` or `recordIds` (1 to 200) | A default provider enabled. `all`: `cutoff` = now; the count of waiting rows is stored. Records: each a row in `pending` (`409 NOT_WAITING`), stamped | Same id, asker, scope and ids: `200`; else `409 ID_IN_USE` |
-| UC6-06 | Retry: record | Row `failed` or `needs_attention`, and not an unsettled unknown one (`409 SETTLE_FIRST`). `pending`, count 0, a one-record request | `pending`: `200` |
+| UC6-06 | Retry: record | Row `failed` or `needs_attention` (`409 NOT_RETRYABLE`), and not unsettled (`409 SETTLE_FIRST`). `pending`, count 0, a one-record request | `pending`: `200` |
 | UC6-07 | Settle an unknown send: record, `attemptId`, `arrived` | The row's current unknown attempt, else `409 RECORD_CHANGED`. §4.5 (e) | Same answer: `200` |
 | UC6-08 | Corrected by hand: record, `sequence` | `needs_attention` (not an unsettled unknown); `sequence` = current, else `409 RECORD_CHANGED`. `held_*` = current, `by_hand`, `synced`. Says only that the CEO says so | `200` |
 | UC6-09 | Ask for a comparison: `runId`, provider | Enabled; no run open, else `409 RUN_OPEN` | Same id: `200` |
 | UC6-10 | Investigate / propose: note | Undecided, else `409 ALREADY_DECIDED` | Same note and state: `200` |
 | UC6-11 | Resolve / reject: note | The same; the note is mandatory | Same outcome: `200` |
-| UC6-12 | Link a correction request: `requestId` | It exists (read through Phase 5's read) and its record is the item's, else `404` | Same: `200` |
+| UC6-12 | Link a correction request: `requestId` | It exists (`readCorrectionRequestRef`, §4.6) and its record is the item's, else `404` | Same: `200` |
 | UC6-13 | Request a control: `controlId`, kind, item, reason, and for `accept_difference` the exception and both amounts | Item known; amounts as the exception's (`409 AMOUNTS_CHANGED`); none pending (`409 CONTROL_PENDING`) | Same content: `200`; else `409 ID_IN_USE` |
 | UC6-14 | Approve / reject a control: note for rejection | Pending; §4.8. One CEO may approve their own | Same outcome: `200` |
 | UC6-15 | End an approved control | Approved, not ended | `200` |
@@ -486,7 +488,7 @@ Control   { controlId, kind, status, itemKey, exceptionId|null, ledgerAmount|nul
 |---|---|---|---|
 | `AccountingSyncRequested` | no | `requestId, scope, recordCount, requestedBy` | UC6-05, 06 |
 | `AccountingSyncSucceeded` | yes | `recordId, recordType, jobId, provider, operation, sequence, simulated` | An accepted outcome |
-| `AccountingSyncFailed` | yes | the same plus `failureCode, willRetry` | `refused`, `not_reached`, or a move to `needs_attention` |
+| `AccountingSyncFailed` | yes | the same plus `failureCode, willRetry` | A call that was `refused` or `not_reached`, or a move to `needs_attention`. Not for a call not made |
 | `AccountingSyncRetryQueued` | yes | `recordId, jobId, provider, nextAttemptAt` | A retry is set |
 | `ReconciliationRunCompleted` | no | `runId, provider, counts, simulated` | A run completes (not a failed one) |
 | `ReconciliationExceptionDetected` | no | `exceptionId, kind, provider, recordId, jobId` (both nullable) | A new exception |
@@ -516,7 +518,7 @@ Registered to `accounting`. Actor: the CEO, or `system` with the task's name, wi
 | `exception_investigated` / `_proposed` / `_resolved` / `_rejected` / `_linked` | no | UC6-10 to 12, 14 | status; the note |
 | `financial_control_requested` / `_approved` / `_rejected` / `_ended` | no | UC6-13 to 15 | kind, amounts; the reason |
 
-The four types that CORRECTION names are used as named.
+The four types that CORRECTION names are used as named. On the three `accounting_sync_correction_*` types the **source is the original record and the destination the correction record**: for `_required`, the latest `correctionId` read; for `_succeeded` and `_failed`, the `correction_id` frozen on the attempt, so it names what was actually sent.
 
 ---
 
@@ -555,21 +557,21 @@ As Phase 5 §9.1. Rows live in `server/tests/gate/phase-6-accounting/`. Tasks ar
 
 | Row | Attempt | Expected | Kind |
 |---|---|---|---|
-| G6-30 | Send, then adjust the amount (approve in Phase 5); sweep | `correctionRequired`; audit `accounting_sync_correction_required`; one `update` carrying the current value. **Roadmap gate** | G |
-| G6-31 | Send, then void; then reinstate by an adjustment | One `void`; then one `create`, same reference | G |
+| G6-30 | Send, then adjust the amount (approve in Phase 5); sweep | `correctionRequired`; audit `accounting_sync_correction_required` (source the record, destination the correction record); one `update` carrying the current value. **Roadmap gate** | G |
+| G6-31 | Send, then void; then reinstate by an adjustment | One `void`; then one `create`, same reference, **new send key**, accepted and present in the provider | G |
 | G6-32 | Send, then correct billable hours, description, or give a reason only | No flag, nothing sent | A |
-| G6-33 | A correction whose send is refused | `correctionRequired` stays; `held` is the old value; `accounting_sync_correction_failed` | A |
+| G6-33 | A correction whose send is refused | `correctionRequired` stays; `held` is the old value; `accounting_sync_correction_failed`, naming the correction sent | A |
 | G6-34 | (a) Hold the adapter's answer; approve a correction; let it answer | Approval does not wait; old value held, then `pending` with the new | R |
 | G6-35 | (b) Correct before the first sweep; deliver events in reverse or not at all | One `create` of the corrected value | R |
 | G6-36 | (c) Refuse the first correction; approve a second | One send from the original straight to the latest | G |
-| G6-37 | (d, e) Stop after the provider accepted; expire the lease: with `find`; idempotent without; neither | Recorded; the same frozen payload again, before a newer one; `needs_attention` and nothing sent | A, R |
+| G6-37 | (d, e) Stop after the provider accepted a `create` and a `void`; expire the lease: with `find`; `idempotentSend` without it; neither | Recorded (the void by absence); the same frozen payload and key again, before a newer one; `needs_attention` and nothing sent | A, R |
 | G6-38 | A late answer after the lease passed, for each capability | Kept on its attempt; never overwrites; flags where not idempotent | R |
 | G6-39 | (f) Two tasks claim one row; retry while `syncing`; settle twice | One attempt; `409`; one change | R |
 | G6-40 | (g) Disable or replace the provider with a call out and rows waiting | Call recorded; rows stay, never rerouted | R |
 | G6-41 | (h) Void before the sweep; while `pending`; after a refused send; while `syncing`; while unknown | No row; `not_needed`; `not_needed`; as (a); settled first | A, R |
-| G6-42 | (i) Demote the asker, or suspend the company, after asking; after the claim and before the call; automatic mode after its setter's demotion | Nothing sent, request lapsed; `not_reached`, no call; still sends | A, R |
-| G6-43 | Manual mode, nobody asks; a new value after a request; `all` over rows queued later | Nothing sent; waits for a new request | A |
-| G6-44 | Retries: interval, limit of 5, off; `cannot_correct`; corrected by hand with a stale `sequence` | As §4.5; `409` | A, G |
+| G6-42 | (i) Demote the asker or suspend the company after asking; suspend after the claim; demote after the claim; automatic mode after its setter's demotion | Nothing sent (demotion: request lapsed); `not_reached`, no call; that one send goes; still sends | A, R |
+| G6-43 | Manual mode, nobody asks; a correction after an accepted send that came from `all`, from a listed request and from a retry; `all` over rows queued later | Nothing sent; waits for a new request | A |
+| G6-44 | Retries: interval, limit of 5, off; an adapter that always answers `unknown` (idempotent) stops at 5; `cannot_correct`; corrected by hand with a stale `sequence` | As §4.5; `409` | A, G |
 | G6-45 | Every result of a simulated send: rows, events, audit, responses; a send that was `not_reached` | All say `simulated`; none says sent | A |
 | G6-46 | Look for an open transaction while the adapter is called | None | A |
 
@@ -619,7 +621,7 @@ As Phase 5 §9.1. Rows live in `server/tests/gate/phase-6-accounting/`. Tasks ar
 |---|---|
 | Roadmap gate 1; gate 2 | G6-02, 60; G6-30 to 33 |
 | Cases a to i | 34, 35, 36, 37, 37, 39, 40, 41, 42 |
-| PM rulings 1 to 10 | 30; 16, 45; 17; 55, 60; 03, 34; 34 to 42; 19, 20; 50 to 54; 02, 46, 60; 15, 43 |
+| PM rulings 1 to 10 | 60, 61; 16, 45; 17; 55, 56, 60; 03, 34; 34 to 42; 19, 20; 50 to 54; 02, 46, 60; 15, 43 |
 | Sync and reconciliation never create or change financial records; automation never approves | 56, 60 |
 
 Parts: 6.1 = 01 to 08; 6.2 = 15 to 23; 6.3 = 30 to 46; 6.4 = 50 to 56; final = 60 to 63.
@@ -674,7 +676,7 @@ Each commit passes `npm run check`, `npm run build` and `npm test`. Each job fir
 | `migrate.db.test.ts` | Declared schemas | `accounting` | P1 |
 | G5-02 (`g5-01-schema.test.ts`) | The worker has no `USAGE` on `financial` and nothing on its tables | Exactly §3.4's columns for the worker | M2 (T0 first, "at most these") |
 | `server/tests/support/unit-helpers.ts` (`assertGrantsIntact`), G0-21, G2-05 and the other gate files that list the worker's grants | The worker's grants | Allow §3.4 | M2 |
-| G5-88 and any list of exports of `financial_normalization/index.ts` | Registration only | The three reads | M2 |
+| G5-88 and any list of exports of `financial_normalization/index.ts` | Registration only | The four reads | M2 |
 | G3-10 and other lists of registered modules, audit or event types | Exact lists | "At least" or own module | M3 |
 | G1-76 | A `company_id` key on each table | Custom SQL in M1 | M1 |
 
@@ -701,7 +703,7 @@ One state table and no `sync_queue`; no subscriber; one destination per record; 
 
 ### Inherited by later phases
 
-- **The real-connection job:** where keys live (environment or `configureProvider`), OAuth, connection expiry and reconnecting, `401` and rate limits (`Retry-After`), account and customer mapping, how each provider handles void and update, whether its references are idempotent, refusing connection for a demo company.
+- **The real-connection job:** where keys live (environment or `configureProvider`), OAuth, connection expiry and reconnecting, `401` and rate limits (`Retry-After`), account and customer mapping, how each provider handles void and update, whether it accepts a send key, refusing connection for a demo company.
 - **Phase 6a:** the portal shows no sync state.
 - **Phase 7:** notices for `AccountingSyncFailed`, `needs_attention` and new exceptions.
 - **Phase 8:** uses the worker tasks of §4.1; sync health figures.
