@@ -187,6 +187,7 @@ describe('G5-83 direct costs', () => {
     return body.submissionId as string;
   };
 
+  // A record given its adder as worker is refused by the database's `*_matches_source` trigger: it shows as a `500`.
   it('G5-83 (a, b, d): nothing before the CEO approves; then no worker and both lines; the CEO’s own at once; on a closed job too', async () => {
     const { w, t } = await company5(h);
     const asked = await directCost(t.p1, w.j1, { billableToClient: true, ...two });

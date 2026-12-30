@@ -99,6 +99,8 @@ describe('G4a-11 roles, portals and no other way in', () => {
     expect(taking.map((one) => [one.name, [...one.eventTypes], one.tenantStatusPolicy])).toEqual([
       ['inventory.applyStockUsage', ['InventoryMutationCreated'], 'any'],
       ['inventory.applyAssetUsage', ['EquipmentUsageRecorded'], 'any'],
+      // Phase 5 part 5.4 (4a §4.16).
+      ['inventory.applyStockCorrection', ['VoidRecordCreated', 'AdjustmentRecordCreated'], 'any'],
     ]);
     // What it provides to others: these three at most (4.6). 4a.2 has the first. Each is for a person only, but the
     // catalogue: 4.6 gives it no `humanOnly`, and it returns no money and writes nothing.

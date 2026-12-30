@@ -52,6 +52,8 @@ const newCost = (table: 'item' | 'asset', companyId: string, id: string, value: 
       );
 
 describe('G5-13, 14 hours', () => {
+  // A record that does not say what was approved is refused by the database's own trigger (`*_matches_source`), so
+  // a wrong figure in the code shows here as a `500` at the approval, not as a wrong value.
   it('G5-13: one entry at the frozen rate, with the classification at approval, gross and UK work date, unchanged by later changes', async () => {
     const { w, t } = await company5(h);
     const made = await timesheet(h, w, {});
@@ -86,6 +88,8 @@ describe('G5-13, 14 hours', () => {
 });
 
 describe('G5-15 costs', () => {
+  // A record that does not say what was approved is refused by the database's own trigger (`*_matches_source`), so
+  // a wrong figure in the code shows here as a `500` at the approval, not as a wrong value.
   it('G5-15: billable, not billable, in EUR, over £500: one entry each; a waiting charge only for the billable, same money', async () => {
     const { w, t } = await company5(h);
     for (const [label, body, billed] of [
@@ -128,6 +132,8 @@ describe('G5-16, 17 reports', () => {
     expect(await recordsOf(h, empty)).toEqual([]);
   });
 
+  // A record that does not say what was approved is refused by the database's own trigger (`*_matches_source`), so
+  // a wrong figure in the code shows here as a `500` at the approval, not as a wrong value.
   it('G5-17: exactly half a penny rounds away from zero, once; the largest quantity × unit cost is stored', async () => {
     const { w, t } = await company5(h);
     await newCost('item', w.companyId, w.items[0], '0.0100', w.ceo.userId);
