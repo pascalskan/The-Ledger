@@ -59,6 +59,20 @@ function rolesImported(file: ts.SourceFile): string[] {
   });
 }
 
+/** `[local name, module]` of each named import. */
+function importsOf(file: ts.SourceFile): Array<[string, string]> {
+  return file.statements.filter(ts.isImportDeclaration).flatMap((s) => {
+    const bindings = s.importClause?.namedBindings;
+    if (bindings === undefined || !ts.isNamedImports(bindings)) return [];
+    return bindings.elements.map((e): [string, string] => [e.name.text, (s.moduleSpecifier as ts.StringLiteral).text]);
+  });
+}
+function fromAccessPolicy(importer: string, from: string, name: string): boolean {
+  if (from.endsWith('access-policy')) return true;
+  if (!from.startsWith('.')) return false;
+  return importsOf(parse(resolve(importer, '..', `${from}.ts`))).some(([n, source]) => n === name && source.endsWith('access-policy'));
+}
+
 describe('G4-145 D-43, one place', () => {
   it('G4-145: the direct-cost use case names no role and asks access-policy', () => {
     const files = sources(join(MODULE, 'application')).filter((path) => /direct/i.test(path.slice(path.lastIndexOf('application'))));
@@ -71,8 +85,7 @@ describe('G4-145 D-43, one place', () => {
 
   it('G4-145: the lines that declare the route name no role', () => {
     const declarations: ts.CallExpression[] = [];
-    const trees = sources(join(MODULE, 'api')).map(parse);
-    for (const tree of trees) {
+    for (const tree of sources(join(MODULE, 'api')).map(parse)) {
       walk(tree, (n) => {
         if (ts.isCallExpression(n) && n.arguments.some((a) => ts.isStringLiteralLike(a) && a.text === '/direct-costs')) declarations.push(n);
       });
@@ -83,10 +96,15 @@ describe('G4-145 D-43, one place', () => {
     const older = declarations.flatMap((call) =>
       call.arguments.filter((a) => ts.isIdentifier(a) && ['managers', 'anyone', 'ceoOnly'].includes(a.text)).map((a) => a.getText()));
     expect(older).toEqual([]);
-    expect(
-      trees.some((t) => t.statements.some((s) => ts.isImportDeclaration(s) && (s.moduleSpecifier as ts.StringLiteral).text.includes('access-policy'))),
-      'no router asks access-policy',
-    ).toBe(true);
+    // What the route takes its roles from must come from `access-policy.ts`, directly or handed on by the use case
+    // (`api/` asks the application, never the domain).
+    const traced = declarations.flatMap((call) => {
+      const used = new Set<string>();
+      call.arguments.forEach((a) => walk(a, (n) => void (ts.isIdentifier(n) && used.add(n.text))));
+      const router = call.getSourceFile();
+      return importsOf(router).filter(([name, from]) => used.has(name) && fromAccessPolicy(router.fileName, from, name)).map(([name]) => name);
+    });
+    expect(traced.length, 'the route asks nothing of access-policy').toBeGreaterThan(0);
   });
 
   it('G4-145: the migrations of 3.11c add no line that names a role', () => {
