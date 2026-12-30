@@ -1,5 +1,5 @@
 /**
- * Schema `review` as the specification pins it: PHASE-4-review-centre.md 3.2 to 3.12, 3.11a.
+ * Schema `review` as the specification pins it: PHASE-4-review-centre.md 3.2 to 3.12, 3.11a, 3.11c.
  * Part 4.1, job M2a and job M2a2 (3.11b). A later part EXTENDS these lists (G4-05 to 10): one entry per table, and nothing else to change.
  */
 
@@ -53,9 +53,9 @@ const PART_41: Readonly<Record<string, Table>> = {
       offline_queued: { ...flag, fallback: 'false' }, device_id: opt(text), submitted_at: { ...time, fallback: 'clock_timestamp()' },
       created_xact: { type: 'xid8', fallback: 'pg_current_xact_id()' }, opened_at: opt(time), opened_by: opt(uuid), decided_at: opt(time),
       decided_by: opt(uuid), decided_xact: opt({ type: 'xid8' }), withdrawn_at: opt(time), arrived_late: { ...flag, fallback: 'false' },
-      work_of: opt(uuid), author_id: { ...uuid, fallback: 'COALESCE(work_of, submitter_id)' },
+      work_of: opt(uuid), is_direct: { ...flag, fallback: 'false' }, author_id: { ...uuid, fallback: 'COALESCE(work_of, submitter_id)' },
     },
-    insert: words('company_id submission_id submission_type job_id submitter_id shift_id requires_ceo rejected_submission_ref captured_at offline_queued device_id arrived_late work_of'),
+    insert: words('company_id submission_id submission_type job_id submitter_id shift_id requires_ceo rejected_submission_ref captured_at offline_queued device_id arrived_late work_of is_direct'),
     update: words('status opened_at opened_by decided_at decided_by withdrawn_at'),
     uniques: { submissions_pkey: 'company_id, submission_id' },
     foreign: {
@@ -68,7 +68,7 @@ const PART_41: Readonly<Record<string, Table>> = {
       submissions_decided_by_fkey: user('decided_by'),
       submissions_work_of_fkey: user('work_of'),
     },
-    checks: words('type status shift opened self_open decided self_decision withdrawn self_ref device_id arrived_late work_of').map((n) => `submissions_${n}_check`),
+    checks: words('type status shift opened self_open decided self_decision withdrawn self_ref device_id arrived_late work_of direct').map((n) => `submissions_${n}_check`),
     indexes: [
       { name: 'submissions_live_shift_key', unique: true, columns: 'company_id, submission_type, shift_id', where: [/shift_id IS NOT NULL/, /pending_review/, /approved/] },
       { name: 'submissions_correction_key', unique: true, columns: 'company_id, rejected_submission_ref', where: [/status/, /withdrawn/] },
@@ -177,7 +177,7 @@ function reportChild(table: string, columns: Record<string, Column>, number: str
 const expense = {
   company_id: uuid, submission_id: uuid, amount: { type: 'numeric(12,2)' }, currency: { ...text, fallback: "'GBP'::text" }, category: text,
   date_incurred: { type: 'date' }, description: text, billable_to_client: no, source_issue_id: opt(uuid), assignment_removed_at: opt(time),
-  receipt_override_reason: opt(text),
+  receipt_override_reason: opt(text), direct_reason: opt(text),
 };
 const issue = {
   company_id: uuid, issue_id: uuid, job_id: uuid, site_id: uuid, reported_by: uuid, issue_type: text, severity: text, title: text,
@@ -230,7 +230,7 @@ const CONTENT: Readonly<Record<string, Table>> = {
       expense_submissions_submission_id_fkey: header,
       expense_submissions_source_issue_id_fkey: ['company_id, source_issue_id', 'review.issue_logs', 'company_id, issue_id'],
     },
-    checks: checksOf('expense_submissions', 'amount currency category description reason'),
+    checks: checksOf('expense_submissions', 'amount currency category description reason direct_reason'),
     indexes: [{ columns: 'company_id, source_issue_id, submission_id' }],
     triggers: [...guards('expense_submissions'), 'expense_submissions_enforce_rules', 'expense_submissions_insert_rule', 'expense_submissions_approval_pair'],
   },
