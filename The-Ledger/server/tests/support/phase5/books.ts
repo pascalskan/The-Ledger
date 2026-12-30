@@ -2,8 +2,11 @@
  * One row in every table of `financial`, made by the helper in one transaction, and the schema of spec 3 typed from the
  * text (not read from the migrations).
  */
+import { randomUUID } from 'node:crypto';
 import type { Harness } from '../harness.ts';
 import { endedShift } from '../phase4/seeds.ts';
+import { insert } from '../phase4a/seeds.ts';
+import type { Tx } from './seeds.ts';
 import * as p5 from './seeds.ts';
 import { seedWorld, type World } from './world.ts';
 
@@ -94,3 +97,34 @@ export const TABLES: Record<string, string> = {
 export const NAMES = Object.keys(TABLES);
 export const KINDS = ['timesheet_entries', 'expense_entries', 'inventory_mutations', 'equipment_usage_records', 'invoice_line_items'];
 export const columnsOf = (table: string) => TABLES[table]!.split(' ').map((c) => c.slice(0, c.indexOf(':')));
+
+export type Row = Record<string, unknown>;
+export const TYPE_OF: Record<string, string> = {
+  timesheet_entries: 'timesheet_entry', expense_entries: 'expense_entry', inventory_mutations: 'inventory_mutation',
+  equipment_usage_records: 'equipment_usage_record', invoice_line_items: 'invoice_line_item',
+};
+
+/** A row the table accepts, then one fact changed. The triggers are off: only the constraint may answer. */
+export function rowOf(b: Books, table: string, recordId: string): Row {
+  const { w } = b;
+  const company_id = w.companyId;
+  switch (table) {
+    case 'records': return { company_id, record_id: recordId, record_type: 'inventory_mutation', job_id: w.j1, submission_id: b.report.submissionId, line_no: 9, worker_id: w.worker1.userId, submitted_by: w.worker1.userId, is_direct: false, amount: '1', currency: 'GBP', approved_by: w.ceo.userId, approved_at: new Date().toISOString() };
+    case 'timesheet_entries': return { company_id, record_id: recordId, shift_id: randomUUID(), started_at: '2026-01-05T08:00:00Z', ended_at: '2026-01-05T09:00:00Z', work_date: '2026-01-05', break_minutes: 0, worked_seconds: 3600, billable_seconds: 3600, rate: '18.00', rate_source: 'worker_profile', classification: 'employee', pm_closed: false };
+    case 'expense_entries': return { company_id, record_id: recordId, category: 'travel', date_incurred: '2026-01-05', description: 'd', billable_to_client: false };
+    case 'inventory_mutations': return { company_id, record_id: recordId, stock_item_id: w.items[0], quantity: '1', unit: 'box', location_id: w.depot, unit_cost: '1' };
+    case 'equipment_usage_records': return { company_id, record_id: recordId, asset_id: w.assets[0], duration_minutes: 1, cost_model: 'per_hour', cost_rate: '1' };
+    case 'invoice_line_items': return { company_id, record_id: recordId, source_record_id: b.expense.recordId, description: 'd' };
+    case 'correction_requests': return { company_id, request_id: recordId, record_id: b.ts2.recordId, kind: 'void', reason: 'Gate correction reason', base_sequence: 0, requested_by: w.ceo.userId };
+    case 'correction_records': return { company_id, correction_id: recordId, request_id: b.pendingRequest, record_id: b.ts2.recordId, sequence: 7, kind: 'void', job_id: w.j1, currency: 'GBP', previous_amount: '1', corrected_amount: '0', approved_by: w.ceo.userId, approved_at: new Date().toISOString() };
+    case 'payroll_exports': return { company_id, export_id: recordId, period_start: '2026-01-01', period_end: '2026-01-31', created_by: w.ceo.userId };
+    default: return { company_id, payroll_record_id: recordId, export_id: b.exportId, worker_id: w.worker2.userId, classification: 'employee', worked_seconds: 1, billable_seconds: 1, gross_value: '1', entry_count: 1 };
+  }
+}
+/** The template row with `change`, the triggers off: only a constraint may answer. A kind row gets a header first. */
+export async function insertBare(client: Tx, b: Books, table: string, change: Row = {}): Promise<void> {
+  const id = randomUUID();
+  for (const t of new Set(['records', table])) await client.query(`ALTER TABLE financial.${t} DISABLE TRIGGER USER`);
+  if (KINDS.includes(table)) await insert(client, 'financial.records', { ...rowOf(b, 'records', id), record_type: TYPE_OF[table] });
+  await insert(client, `financial.${table}`, { ...rowOf(b, table, id), ...change });
+}
