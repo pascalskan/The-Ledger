@@ -4,13 +4,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import type { Gate } from '../../support/phase2/http.ts';
 import {
-  archiveSite, ask, get, inventoryGate, makeItem, makeLocation, move, post, receipt, refused, replenish, scene, sent, stocked, tokenFor,
-  vanBody, writeOff, type Body, type Scene,
+  archiveSite, ask, get, inventoryGate, makeItem, makeLocation, move, post, receipt, refused, replenish, scene, sent, stocked, vanBody, writeOff, type Body, type Scene, extraCeo, outcome,
 } from '../../support/phase4a/app.ts';
 import { goneAsFarAsItCan, holdRowLock, pauseOn, started, waitForLockWaiters } from '../../support/phase4a/races.ts';
 import { level, seedMovement, still, sumsHold } from '../../support/phase4a/seeds.ts';
 import { auditEntries } from '../../support/phase3/part-1.ts';
-import { seedUser } from '../../support/users.ts';
 
 let h: Harness;
 let g: Gate;
@@ -27,8 +25,6 @@ afterAll(async () => {
 const costs = async (s: Scene, item: string): Promise<string[]> =>
   sent(await get(g, s.c1, `/items/${item}/costs`), 200).map((r: Body) => r.unitCost as string);
 const audited = async (s: Scene, type: string) => (await auditEntries(h, s.companyId, { type })).length;
-const extraCeo = async (s: Scene) => tokenFor(h, await seedUser(h, { companyId: s.companyId, role: 'ceo' }));
-const outcome = (r: { status: number; body: any }) => `${r.status} ${r.body.error?.code ?? ''}`.trim();
 
 describe('G4a-16 the cost history grows only on change', () => {
   it('G4a-16: the same cost writes nothing; a receipt that updates the catalogue writes both entries only when it differs', async () => {
@@ -145,7 +141,7 @@ describe('G4a-18 nobody takes what is not there', () => {
   it('G4a-18 (L): of two transfers of the last units one succeeds, and of two write-offs one', async () => {
     const s = await scene(h);
     const st = await stocked(g, s);
-    const c2 = await extraCeo(s);
+    const c2 = await extraCeo(h, s);
     expect(await twoAtOnce(s, st.itemId, st.depot,
       () => post(g, s.c1, '/transfers', move(st.itemId, st.depot, st.van, '10')),
       () => post(g, s.p1, '/transfers', move(st.itemId, st.depot, st.store1, '10')),
@@ -182,7 +178,7 @@ describe('G4a-18 nobody takes what is not there', () => {
     await makeLocation(g, s.c1, { locationId: a, type: 'vehicle', name: 'A' });
     const item = await makeItem(g, s.c1);
     await replenish(g, s.c1, item, b, '10');
-    const c2 = await extraCeo(s);
+    const c2 = await extraCeo(h, s);
     // B→A alone inserts a transfer in at A: it waits there, its locks taken and its level checked, nothing written.
     const pause = await pauseOn(h, 'stock_movements', 'INSERT', `NEW.kind = 'transfer_in' AND NEW.location_id = '${a}'`);
     let all;

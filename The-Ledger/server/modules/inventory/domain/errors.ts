@@ -96,12 +96,16 @@ export type RefusalCode =
   | "ASSET_IN_MAINTENANCE"
   | "JOB_NOT_OPEN";
 
+export type RefusalSentence = "negativeLevel" | "declineOutdated";
+
 export class RefusedError extends Error {
   override readonly name = "RefusedError";
   constructor(
     readonly code: RefusalCode,
     /** What §6.4 lists for the code, and nothing else. */
     readonly details?: Readonly<Record<string, unknown>>,
+    /** Where the code's usual sentence would mislead. */
+    readonly sentence?: RefusalSentence,
   ) {
     super(`Refused: ${code}`);
   }

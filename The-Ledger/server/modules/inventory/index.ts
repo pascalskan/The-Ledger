@@ -1,4 +1,4 @@
-import { bind, userAuthorityPort, type ModuleRegistration } from "../../platform";
+import { bind, userAuthorityPort, type ModuleDeps, type ModuleRegistration } from "../../platform";
 import { archivedEquipmentPort } from "../identity";
 import { unfinishedAssetsPort, usageCataloguePort } from "../review_centre";
 import { createAssetRouter } from "./api/asset-router";
@@ -11,6 +11,7 @@ import {
   createUsageDependencies,
 } from "./dependencies";
 import { usageSubscribers } from "./application/apply-usage";
+import type { InventoryDependencies } from "./application/context";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 
 // The inventory and asset module's public surface (Phase 4a spec §4.6). No command is exported.
@@ -21,7 +22,7 @@ export type { PricedUsage, UsageToPrice } from "./application/usage-pricing";
 
 /** F4a-5, for Phase 5's check, in its unit and for its company. It returns ids only. */
 export { findUnappliedUsage } from "./dependencies";
-export type { UnappliedUsage, UsageAsked } from "./application/unapplied-usage";
+export type { CorrectionPayload, UnappliedUsage, UsageAsked } from "./application/unapplied-usage";
 export type { EquipmentRecord, Mutation } from "./domain/applied-usage";
 
 /** For Financial Normalization's reads (Phase 5 spec §4.12): names only, no money. */
@@ -37,6 +38,13 @@ export interface InventoryModuleOptions {
 }
 
 export function createInventoryModule({ consumeUsage = false }: InventoryModuleOptions = {}): ModuleRegistration {
+  // Once for both routers, so that there is one limit logger and its line a minute is one (§4.17).
+  const built = new WeakMap<ModuleDeps, InventoryDependencies>();
+  const dependencies = (deps: ModuleDeps) => {
+    const found = built.get(deps) ?? createDependencies(deps);
+    built.set(deps, found);
+    return found;
+  };
   return {
     name: "inventory",
     ...(consumeUsage ? { subscribers: () => usageSubscribers(createUsageDependencies()) } : {}),
@@ -49,8 +57,8 @@ export function createInventoryModule({ consumeUsage = false }: InventoryModuleO
       bind(unfinishedAssetsPort, createUnfinishedAssetsProvider),
     ],
     apiRouters: {
-      "/stock": (deps) => createStockRouter(deps, createDependencies(deps)),
-      "/assets": (deps) => createAssetRouter(deps, createDependencies(deps)),
+      "/stock": (deps) => createStockRouter(deps, dependencies(deps)),
+      "/assets": (deps) => createAssetRouter(deps, dependencies(deps)),
     },
   };
 }

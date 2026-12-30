@@ -14,6 +14,7 @@ import {
   sendOne,
   sendPage,
   totalsSchema,
+  unappliedCorrectionSchema,
   unappliedUsageSchema,
 } from "./record-responses";
 
@@ -83,6 +84,13 @@ export function createRecordRouter(deps: ModuleDeps, { records, attention, corre
     ),
   );
   router.get(
+    "/attention/unapplied-corrections",
+    allow("checkUnappliedUsage"),
+    handle(async (req, res) =>
+      sendPage(res, unappliedCorrectionSchema, await attention.unappliedCorrections(deps.contextOf(req), req.query)),
+    ),
+  );
+  router.get(
     "/correction-requests",
     allow("readCorrections"),
     handle(async (req, res) =>
@@ -125,7 +133,7 @@ export function createRecordRouter(deps: ModuleDeps, { records, attention, corre
     handle(async (req, res) =>
       sendOne(
         res,
-        requestDetailSchema(sight(req)),
+        listedRequestSchema(sight(req)),
         await commands.reject(deps.contextOf(req), req.params.requestId, req.body),
       ),
     ),

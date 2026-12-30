@@ -9,6 +9,19 @@ export interface OwnedRequest extends StoredRequest {
   readonly recordId: string;
 }
 
+/** What a decision must know before it can take its locks. */
+export interface RequestTarget {
+  readonly recordId: string;
+  readonly jobId: string;
+  readonly recordType: RecordType;
+  readonly workerId: string | null;
+  readonly submittedBy: string;
+  readonly isDirect: boolean;
+  readonly kind: CorrectionKind;
+  /** As read without a lock: only `pending` can still change. */
+  readonly status: RequestStatus;
+}
+
 export interface ListedRequest extends OwnedRequest {
   readonly recordType: RecordType;
   readonly jobId: string;
@@ -52,13 +65,17 @@ export interface MatchingCost {
 export interface CorrectionStore<Unit> {
   /** `FOR NO KEY UPDATE`; after the job's lock and the worker's. */
   lockRecord(unit: Unit, recordId: string): Promise<void>;
-  lockRequest(unit: Unit, requestId: string): Promise<void>;
+  /** `FOR NO KEY UPDATE`, answering with the row as it is once held. */
+  lockRequest(unit: Unit, requestId: string): Promise<OwnedRequest | null>;
+  findTarget(unit: Unit, requestId: string): Promise<RequestTarget | null>;
   findRequest(unit: Unit, requestId: string): Promise<OwnedRequest | null>;
   listRequestsByStatus(unit: Unit, page: RequestListPage): Promise<readonly ListedRequest[]>;
-  /** False where nothing was written: the id is used, or a request of the record is waiting. */
-  insertRequest(unit: Unit, request: NewRequest): Promise<boolean>;
+  /** The time written; null where nothing was: the id is used, or a request of the record is waiting. */
+  insertRequest(unit: Unit, request: NewRequest): Promise<Date | null>;
   approveRequest(unit: Unit, requestId: string, decidedBy: string): Promise<void>;
-  rejectRequest(unit: Unit, requestId: string, decidedBy: string, note: string): Promise<void>;
+  rejectRequest(unit: Unit, requestId: string, decidedBy: string, note: string): Promise<Date>;
+  /** The line's amount as it was when the request was decided: what an approval then saw. */
+  lineAmountAtDecision(unit: Unit, lineRecordId: string, requestId: string): Promise<string>;
   /** Of an approved request: number, record and decision are copied from the rows. */
   insertCorrection(unit: Unit, correction: NewCorrection): Promise<void>;
   setStatus(unit: Unit, recordId: string, status: RecordStatus): Promise<void>;

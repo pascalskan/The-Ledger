@@ -6,14 +6,16 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import type { Gate } from '../../support/phase2/http.ts';
-import { auditEntries, recordedEvents, type AuditRow } from '../../support/phase3/part-1.ts';
+import { auditEntries } from '../../support/phase3/part-1.ts';
 import {
   apatch, apost, assetBody, assignment, complete, endIt, inventoryGate, maintain, newAssetAsk, rateAsk, refused, retire, scene, sent, type Scene,
 } from '../../support/phase4a/app.ts';
 import { seedAsset } from '../../support/phase4a/seeds.ts';
+import { equipmentRecords, type Entry, type EquipmentExpected as Expected } from '../../support/phase4a/records.ts';
 
 let h: Harness;
 let g: Gate;
+const records = equipmentRecords(() => h);
 
 beforeAll(async () => {
   h = await createHarness();
@@ -23,56 +25,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await h?.close();
 });
-
-const norm = (v: unknown) => (typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v);
-function values(entry: AuditRow): unknown[] {
-  const out: unknown[] = [];
-  const walk = (v: unknown): void => {
-    if (v !== null && typeof v === 'object') Object.values(v).forEach(walk);
-    else out.push(norm(v));
-  };
-  walk(entry.previous_value);
-  walk(entry.new_value);
-  return out;
-}
-
-/** An audit entry: type, values among its old and new, and its job (`undefined`: not judged). */
-type Entry = [string, unknown[]?, (string | null)?];
-interface Expected {
-  readonly sourceType: 'asset' | 'asset_request';
-  readonly sourceId: string;
-  readonly audit: Entry[];
-  readonly events: string[];
-  /** The job on every event. */
-  readonly job?: string;
-}
-
-async function records(s: Scene, label: string, actor: { userId: string; role: string }, want: Expected, command: () => Promise<unknown>) {
-  const audited = (await auditEntries(h, s.companyId)).length;
-  const recorded = (await recordedEvents(h, s.companyId)).length;
-  await command();
-  const entries = (await auditEntries(h, s.companyId)).slice(audited);
-  const events = (await recordedEvents(h, s.companyId)).slice(recorded);
-  expect([label, entries.map((e) => e.entry_type).sort()]).toEqual([label, want.audit.map((a) => a[0]).sort()]);
-  for (const [type, holds, job] of want.audit) {
-    const entry = entries.find((e) => e.entry_type === type)!;
-    // An approval's command entries are the asset's; the request's own entry is the request's.
-    const own = type.startsWith('asset_request');
-    expect([label, type, own ? 'asset_request' : 'asset', entry.actor_id, entry.actor_role]).toEqual([label, type, entry.source_object_type, actor.userId, actor.role]);
-    if (own === (want.sourceType === 'asset_request')) expect([label, type, entry.source_object_id]).toEqual([label, type, want.sourceId]);
-    if (job !== undefined) expect([label, type, entry.job_id]).toEqual([label, type, job]);
-    const have = values(entry);
-    expect((holds ?? []).map(norm).filter((v) => !have.includes(v)), `${label}: ${type} ${JSON.stringify([entry.previous_value, entry.new_value])}`).toEqual([]);
-  }
-  expect([label, events.map((e) => e.event_type).sort()]).toEqual([label, [...want.events].sort()]);
-  for (const event of events) {
-    expect([label, event.source_module, event.actor_id]).toEqual([label, 'inventory', actor.userId]);
-    if (want.job !== undefined) expect([label, event.event_type, event.job_id]).toEqual([label, event.event_type, want.job]);
-    // `reason` on the ended assignment is its end reason (§7), a code.
-    const free = event.event_type === 'AssetAssignmentEnded' ? /cost|rate|price|name|note|serial/i : /cost|rate|price|name|note|serial|reason/i;
-    expect(Object.keys(event.payload).filter((k) => free.test(k)), label).toEqual([]);
-  }
-}
 
 describe('G4a-63 every equipment command and what it records', () => {
   it('G4a-63: the register, assignments, maintenance and retirement; nothing on a repeat or a refusal', async () => {
@@ -184,5 +136,5 @@ describe('G4a-27 no amount and no free text of equipment in a log, an event or a
 });
 
 describe('G4a-66 no context but a person’s runs a command', () => {
-  it.todo('G4a-66: every §5.3 and §5.3a command and read in a system and a subscriber context (no seam: commands are not exported; a portal token is G4a-11)');
+  it.todo('G4a-66: every §5.3 and §5.3a command and read in a system and a subscriber context: proved in inventory/context.test.ts, no seam from the gate (a portal token is G4a-11)');
 });

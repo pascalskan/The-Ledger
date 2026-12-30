@@ -28,11 +28,11 @@ import {
 import { askedValues, descriptionChanged, figuresOf } from "../domain/correction-audit";
 import { recordEventOf, stockChange, type CorrectionRecordPayload } from "../domain/correction-events";
 import { currentOf, limitsOf, requestColumns, stateColumns, valuesOf } from "../domain/correction-state";
-import type { CorrectionStore, OwnedRequest } from "../domain/correction-store";
-import { RefusalError } from "../domain/errors";
+import type { CorrectionStore, OwnedRequest, RequestTarget } from "../domain/correction-store";
+import { InvalidValueError, RefusalError } from "../domain/errors";
 import type { StoredRecord } from "../domain/read-model";
-import { CORRECTION_KINDS, statusAfter } from "../domain/values";
-import { actorFor, parsed, reachedJob, sightOf, uuid, type Person, type ReadDependencies } from "./context";
+import { CORRECTION_KINDS, statusAfter, type RecordType } from "../domain/values";
+import { actorFor, parsed, peopleOfRecord, reachedJob, sightOf, uuid, type Person, type ReadDependencies } from "./context";
 import { plannedBy, type CorrectionReads, type RequestDetailView } from "./correction-reads";
 import { readPeople } from "./people";
 import { headOf } from "./record-reads";
@@ -45,7 +45,7 @@ import { correctionViews, requestView, type CorrectionView, type RequestView } f
 export interface CorrectionCommandDependencies extends ReadDependencies {
   readonly authority: UserAuthorityPort;
   readonly corrections: CorrectionStore<UnitOfWork>;
-  readonly reads: Pick<CorrectionReads, "detailOf" | "payableOverlaps" | "matchingCosts">;
+  readonly reads: Pick<CorrectionReads, "compose" | "payableOverlaps" | "matchingCosts">;
   readonly lockJob: typeof lockJobForSubmission;
   readonly review: {
     readonly lockWorkerTime: typeof lockWorkerTime;
@@ -85,7 +85,14 @@ const requestSchemas = {
   withoutRate: z.strictObject(requestBody),
 };
 
-const names = z.array(uuid).max(MAX_CONFIRMED).default([]);
+// A repeated id names nothing more, and would be written to the audit entry as often as sent.
+const names = z
+  .array(uuid)
+  .max(MAX_CONFIRMED)
+  .default([])
+  .transform((ids) => [...new Set(ids)]);
+/** An audit value holds 64 KB (§8): the ids of this many, with the figures beside them. */
+export const MAX_AUDITED_NAMES = 1_500;
 const approveBody = z.strictObject({ exported: z.boolean(), confirmedOverlaps: names, confirmedCosts: names });
 const rejectBody = z.strictObject({ decisionNote: z.unknown() });
 
@@ -94,10 +101,23 @@ export type ApprovalAnswer = RequestDetailView & {
   readonly confirmedOwnEntry: boolean | null;
 };
 
-const ownershipOf = (record: StoredRecord) => ({
+/** What deciding and answering ask of a record, none of which a correction changes. */
+interface Subject {
+  readonly recordId: string;
+  readonly jobId: string;
+  readonly recordType: RecordType;
+  readonly workerId: string | null;
+  readonly submittedBy: string;
+  readonly isDirect: boolean;
+}
+
+const subjectOf = (record: StoredRecord): Subject => ({
+  recordId: record.recordId,
+  jobId: record.jobId,
   recordType: record.detail.recordType,
   workerId: record.workerId,
   submittedBy: record.submittedBy,
+  isDirect: record.isDirect,
 });
 
 const placeOf = ({ detail }: StoredRecord) =>
@@ -106,18 +126,16 @@ const placeOf = ({ detail }: StoredRecord) =>
     : null;
 
 interface Locked {
-  readonly record: StoredRecord;
+  readonly target: RequestTarget;
   readonly request: OwnedRequest;
-  readonly chain: Awaited<ReturnType<ReadDependencies["records"]["readChain"]>>;
 }
 
 export function createCorrectionCommands(deps: CorrectionCommandDependencies) {
-  /** The record as it is now; the caller holds its lock. */
-  async function current(uow: UnitOfWork, recordId: string) {
+  /** The record, in a statement of its own: after a lock it sees what was committed before it. */
+  async function findRecord(uow: UnitOfWork, recordId: string) {
     const found = await deps.records.findRecord(uow, recordId);
     if (found === null) throw new NotFoundError();
-    const chain = await deps.records.readChain(uow, recordId);
-    return { record: headOf(found, chain), chain };
+    return found;
   }
 
   /** Whether this request says what the one stored under its id says (§4.14). */
@@ -134,57 +152,79 @@ export function createCorrectionCommands(deps: CorrectionCommandDependencies) {
     stored.baseSequence === sent.baseSequence &&
     isDeepStrictEqual(valuesOf(record.detail.recordType, stored), sent.values);
 
-  async function answerOf(uow: UnitOfWork, actor: Person, record: StoredRecord, request: OwnedRequest) {
+  async function answerOf(uow: UnitOfWork, actor: Person, of: Subject, request: OwnedRequest) {
     const people = await readPeople(deps.users, uow, [request.requestedBy, request.decidedBy]);
-    const of = { recordId: record.recordId, jobId: record.jobId, recordType: record.detail.recordType };
     return requestView(sightOf(actor), of, request, people);
   }
 
-  /** The job, the worker's time where hours may come back, the record, the request; then both, read. */
-  async function lockDecision(uow: UnitOfWork, actor: Person, requestId: string): Promise<Locked> {
-    const first = await deps.corrections.findRequest(uow, requestId);
-    const found = first === null ? null : await deps.records.findRecord(uow, first.recordId);
-    if (first === null || found === null) throw new NotFoundError();
-    if ((await deps.lockJob(uow, found.jobId)) === null) throw new NotFoundError();
-    await reachedJob(deps, uow, actor, found.jobId);
-    if (found.detail.recordType === "timesheet_entry" && first.kind === "adjustment" && found.workerId !== null) {
-      await deps.review.lockWorkerTime(uow, found.workerId);
+  /** The job, the worker's time where hours may come back, the record, the request; then they are read. */
+  async function lockDecision(
+    uow: UnitOfWork,
+    actor: Person,
+    requestId: string,
+    deciding: "approval" | "rejection",
+  ): Promise<Locked> {
+    const target = await deps.corrections.findTarget(uow, requestId);
+    if (target === null || (await deps.lockJob(uow, target.jobId)) === null) throw new NotFoundError();
+    if (!may(actor.role, "reachEveryJob")) await reachedJob(deps, uow, actor, target.jobId);
+    // Only an approval that may still decide brings hours back; a decided request stays decided.
+    const bringsHours = deciding === "approval" && target.status === "pending" && target.kind === "adjustment";
+    if (bringsHours && target.recordType === "timesheet_entry" && target.workerId !== null) {
+      await deps.review.lockWorkerTime(uow, target.workerId);
     }
-    await deps.corrections.lockRecord(uow, found.recordId);
-    await deps.corrections.lockRequest(uow, requestId);
-    const request = (await deps.corrections.findRequest(uow, requestId))!;
-    return { ...(await current(uow, found.recordId)), request };
+    await deps.corrections.lockRecord(uow, target.recordId);
+    const request = await deps.corrections.lockRequest(uow, requestId);
+    if (request === null) throw new NotFoundError();
+    return { target, request };
   }
 
   /** `403 OWN_RECORD` unless the actor may decide it; says whether as the only CEO (D-36). */
-  async function assertMayDecide(uow: UnitOfWork, actor: Person, record: StoredRecord, request: OwnedRequest) {
-    const ownership = ownershipOf(record);
+  async function assertMayDecide(uow: UnitOfWork, actor: Person, subject: Subject, request: OwnedRequest) {
     const onlyCeo =
-      decisionRule(actor, ownership, request.requestedBy) === "as_only_ceo" &&
+      decisionRule(actor, subject, request.requestedBy) === "as_only_ceo" &&
       (await deps.review.isOnlyCeoForCorrection(uow, {
-        submitterId: record.submittedBy,
-        workOf: record.workerId,
-        isDirect: record.isDirect,
+        submitterId: subject.submittedBy,
+        workOf: subject.workerId,
+        isDirect: subject.isDirect,
       }));
-    const decided = decision(actor, ownership, request.requestedBy, onlyCeo);
+    const decided = decision(actor, subject, request.requestedBy, onlyCeo);
     if (!decided.allowed) throw new RefusalError("OWN_RECORD", "You cannot decide on your own record.");
     return decided.onlyCeo;
   }
 
+  /**
+   * The answer of an approval and of its repeat, from the record read after its lock and the chain as
+   * it now is: one read gives the decided request, the correction and what the record became.
+   */
   async function approvalAnswer(
     uow: UnitOfWork,
     actor: Person,
     requestId: string,
-    recordId: string,
+    locked: StoredRecord,
     confirmedOwnEntry: boolean | null,
   ): Promise<ApprovalAnswer> {
-    const detail = await deps.reads.detailOf(uow, actor, requestId);
-    const { record, chain } = await current(uow, recordId);
-    const people = await readPeople(deps.users, uow, chain.corrections.map((c) => c.approvedBy));
+    const chain = await deps.records.readChain(uow, locked.recordId);
+    const record = headOf(locked, chain);
+    const request = chain.requests.find((other) => other.requestId === requestId);
+    const made = chain.corrections.find((other) => other.requestId === requestId);
+    if (request === undefined || made === undefined) throw new Error("An approved request has no correction");
+    const job = await reachedJob(deps, uow, actor, record.jobId);
+    const people = await readPeople(deps.users, uow, [
+      ...peopleOfRecord(record),
+      request.requestedBy,
+      request.decidedBy,
+      ...chain.corrections.map((other) => other.approvedBy),
+    ]);
+    const detail = await deps.reads.compose(uow, actor, {
+      record,
+      title: job.title,
+      request: { ...request, recordId: record.recordId },
+      correction: made,
+      people,
+    });
     const correction = correctionViews(sightOf(actor), record, chain.corrections, people).find(
       (view) => view.requestId === requestId,
-    );
-    if (correction === undefined) throw new Error("An approved request has no correction");
+    )!;
     return { ...detail, correction, confirmedOwnEntry };
   }
 
@@ -199,6 +239,13 @@ export function createCorrectionCommands(deps: CorrectionCommandDependencies) {
     const needed = confirmationNeeded(record.detail.recordType, request.kind, record.status);
     const overlaps = needed === "overlaps" ? await deps.reads.payableOverlaps(uow, record.submissionId) : [];
     const costs = needed === "costs" ? await deps.reads.matchingCosts(uow, record, planned) : [];
+    // More than the audit entry can hold could not be written: said before anyone names them.
+    const tooMany = (field: "confirmedOverlaps" | "confirmedCosts", count: number) => {
+      if (count <= MAX_AUDITED_NAMES) return;
+      throw new InvalidValueError(field, "too_long", "Too many records would have to be confirmed to approve this.");
+    };
+    tooMany("confirmedOverlaps", overlaps.length);
+    tooMany("confirmedCosts", costs.length);
     assertConfirmed(
       "confirmedOverlaps",
       overlaps.map((other) => other.submissionId),
@@ -232,12 +279,12 @@ export function createCorrectionCommands(deps: CorrectionCommandDependencies) {
 
       return deps.run(context, async (uow) => {
         await deps.authority.lockAndConfirm(uow, rolesFor("requestCorrection"));
-        const first = await deps.records.findRecord(uow, recordId);
-        if (first === null || (await deps.lockJob(uow, first.jobId)) === null) throw new NotFoundError();
-        await reachedJob(deps, uow, actor, first.jobId);
+        const first = await findRecord(uow, recordId);
+        if ((await deps.lockJob(uow, first.jobId)) === null) throw new NotFoundError();
+        if (!may(actor.role, "reachEveryJob")) await reachedJob(deps, uow, actor, first.jobId);
         await deps.corrections.lockRecord(uow, recordId);
-        const { record } = await current(uow, recordId);
-        if (!mayRequestOn(actor, ownershipOf(record))) {
+        const record = await findRecord(uow, recordId);
+        if (!mayRequestOn(actor, subjectOf(record))) {
           throw new RefusalError("OWN_RECORD", "You cannot ask to correct your own record.");
         }
 
@@ -246,7 +293,7 @@ export function createCorrectionCommands(deps: CorrectionCommandDependencies) {
           if (!sameRequest(stored, actor, record, sent)) {
             throw new RefusalError("ID_IN_USE", "That id is already in use.");
           }
-          return { view: await answerOf(uow, actor, record, stored), created: false };
+          return { view: await answerOf(uow, actor, subjectOf(record), stored), created: false };
         };
         const before = await deps.corrections.findRequest(uow, requestId);
         if (before !== null) return repeat(before);
@@ -260,20 +307,41 @@ export function createCorrectionCommands(deps: CorrectionCommandDependencies) {
         const now = currentOf(record);
         planCorrection(kind, now, values, limitsOf(record));
 
-        const written = await deps.corrections.insertRequest(uow, {
+        const columns = requestColumns(values);
+        const requestedAt = await deps.corrections.insertRequest(uow, {
           requestId,
           recordId,
           kind,
           reason,
-          values: requestColumns(values),
+          values: columns,
           baseSequence,
           requestedBy: actor.userId,
         });
-        const stored = await deps.corrections.findRequest(uow, requestId);
-        if (!written) {
+        if (requestedAt === null) {
+          const stored = await deps.corrections.findRequest(uow, requestId);
           if (stored !== null) return repeat(stored);
           throw waiting();
         }
+        const written: OwnedRequest = {
+          requestId,
+          recordId,
+          kind,
+          reason,
+          newQuantity: columns.quantity,
+          newWorkedSeconds: columns.workedSeconds,
+          newUnitValue: columns.unitValue,
+          newAmount: columns.amount,
+          newCategory: columns.category,
+          newDateIncurred: columns.dateIncurred,
+          newDescription: columns.description,
+          baseSequence,
+          requestedBy: actor.userId,
+          requestedAt,
+          status: "pending",
+          decidedBy: null,
+          decidedAt: null,
+          decisionNote: null,
+        };
 
         const { previous, asked } = askedValues(now.state, now.amount, values);
         const entry = AUDIT_CATALOGUE[kind === "void" ? "voidRequestCreated" : "adjustmentRequestCreated"];
@@ -305,7 +373,7 @@ export function createCorrectionCommands(deps: CorrectionCommandDependencies) {
             requestedBy: actor.userId,
           },
         });
-        return { view: await answerOf(uow, actor, record, stored!), created: true };
+        return { view: await answerOf(uow, actor, subjectOf(record), written), created: true };
       });
     },
 
@@ -317,11 +385,12 @@ export function createCorrectionCommands(deps: CorrectionCommandDependencies) {
 
       return deps.run(context, async (uow) => {
         await deps.authority.lockAndConfirm(uow, rolesFor("approveCorrection"));
-        const { record, request } = await lockDecision(uow, actor, requestId);
+        const { target, request } = await lockDecision(uow, actor, requestId, "approval");
+        const record = await findRecord(uow, target.recordId);
         if (decisionStep(request.status, "approved") === "repeat") {
-          return approvalAnswer(uow, actor, requestId, record.recordId, null);
+          return approvalAnswer(uow, actor, requestId, record, null);
         }
-        const onlyCeo = await assertMayDecide(uow, actor, record, request);
+        const onlyCeo = await assertMayDecide(uow, actor, target, request);
         const exported = record.payrollRecordId !== null;
         if (record.sequence !== request.baseSequence || exported !== sent.exported) {
           throw new RefusalError("RECORD_CHANGED", "This record has changed. Look again.");
@@ -392,41 +461,43 @@ export function createCorrectionCommands(deps: CorrectionCommandDependencies) {
           jobId: record.jobId,
           payload,
         });
-        return approvalAnswer(uow, actor, requestId, record.recordId, confirmedOwnEntry);
+        return approvalAnswer(uow, actor, requestId, record, confirmedOwnEntry);
       });
     },
 
     /** UC5-06. A rejected request is answered as it is: the stored note stands. */
-    async reject(context: ExecutionContext, rawRequestId: unknown, body: unknown): Promise<RequestDetailView> {
+    async reject(context: ExecutionContext, rawRequestId: unknown, body: unknown): Promise<RequestView> {
       const actor = actorFor(context, "rejectCorrection");
       const requestId = parsed(uuid, rawRequestId, "requestId");
       const note = decisionNote(parsed(rejectBody, body, "body").decisionNote);
 
       return deps.run(context, async (uow) => {
         await deps.authority.lockAndConfirm(uow, rolesFor("rejectCorrection"));
-        const { record, request } = await lockDecision(uow, actor, requestId);
-        if (decisionStep(request.status, "rejected") === "repeat") return deps.reads.detailOf(uow, actor, requestId);
-        const onlyCeo = await assertMayDecide(uow, actor, record, request);
-        await deps.corrections.rejectRequest(uow, requestId, actor.userId, note);
+        const { target, request } = await lockDecision(uow, actor, requestId, "rejection");
+        if (decisionStep(request.status, "rejected") === "repeat") return answerOf(uow, actor, target, request);
+        const onlyCeo = await assertMayDecide(uow, actor, target, request);
+        const decidedAt = await deps.corrections.rejectRequest(uow, requestId, actor.userId, note);
         await uow.audit.append({
           entryType: AUDIT_CATALOGUE.correctionRejected.type,
-          sourceObjectType: record.detail.recordType,
-          sourceObjectId: record.recordId,
+          sourceObjectType: target.recordType,
+          sourceObjectId: target.recordId,
           destinationObjectType: "correction_request",
           destinationObjectId: requestId,
           previousValue: { status: "pending" },
           newValue: { status: "rejected", note, ...(onlyCeo ? { onlyCeo: true } : {}) },
-          jobId: record.jobId,
-          externalReference: record.jobId,
+          jobId: target.jobId,
+          externalReference: target.jobId,
         });
         await uow.events.record({
           eventType: EVENT_CATALOGUE.correctionRejected.type,
           sourceObjectType: "correction_request",
           sourceObjectId: requestId,
-          jobId: record.jobId,
-          payload: { requestId, recordId: record.recordId, jobId: record.jobId },
+          jobId: target.jobId,
+          payload: { requestId, recordId: target.recordId, jobId: target.jobId },
         });
-        return deps.reads.detailOf(uow, actor, requestId);
+        // A rejection changes nothing of the record, so what was read after its lock still holds.
+        const rejected = { status: "rejected", decidedBy: actor.userId, decidedAt, decisionNote: note } as const;
+        return answerOf(uow, actor, target, { ...request, ...rejected });
       });
     },
   });

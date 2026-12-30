@@ -28,6 +28,13 @@ export function parseQuantity(field: FieldName, raw: unknown): string {
   return value;
 }
 
+/** A change to a count, of either sign and never 0, at most 3 decimals (§4.16). */
+export function parseChange(field: FieldName, raw: unknown): string {
+  const taken = typeof raw === "string" && raw.startsWith("-");
+  const size = parseQuantity(field, taken ? (raw as string).slice(1) : raw);
+  return taken ? `-${size}` : size;
+}
+
 /** A unit cost: 0 or more, at most 4 decimals. */
 export function parseUnitCost(field: FieldName, raw: unknown): string {
   const match = typeof raw === "string" ? UNIT_COST.exec(raw) : null;
