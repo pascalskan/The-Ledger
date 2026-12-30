@@ -1017,8 +1017,8 @@ One unit, no lock, no write. Scope is §4.11's for the caller's role.
 | Path | Statements |
 |---|---|
 | Create item | 7 |
-| Replenish | 10 to 12 |
-| Transfer | 12 |
+| Replenish | about 20 |
+| Transfer | about 23 |
 | Assign to a job | 10; a move 12 |
 | A page of 50 items with cost and names | 3 |
 | A page of 50 assets: rows with assignment and rate; open shifts; jobs; names | 5 |
