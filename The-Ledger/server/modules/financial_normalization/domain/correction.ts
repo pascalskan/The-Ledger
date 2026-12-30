@@ -1,5 +1,5 @@
 import { equipmentAmount, materialAmount, timesheetAmount } from "./amounts";
-import { isZero, parseDecimal, sameDecimal, subtractMoney, toUnits, MONEY_SCALE } from "./decimal";
+import { isZero, parseDecimal, sameDecimal, toUnits, MONEY_SCALE } from "./decimal";
 import { InvalidValueError, RefusalError, type FieldName } from "./errors";
 import { cleanLines } from "./text-rule";
 import {
@@ -163,8 +163,6 @@ export interface ShiftLimits {
 
 export interface Planned {
   readonly amount: string;
-  /** Corrected amount less current amount. */
-  readonly delta: string;
   /** The state after the correction. A void's quantities are zero; its unit value is unchanged. */
   readonly state: RecordState;
 }
@@ -266,7 +264,7 @@ export function planCorrection(
 ): Planned {
   if (kind === "void") {
     if (!canVoid(current.status)) throw new RefusalError("ALREADY_VOIDED", "This record is already voided.");
-    return { amount: "0.00", delta: subtractMoney("0.00", current.amount), state: voided(current.state) };
+    return { amount: "0.00", state: voided(current.state) };
   }
   // A timesheet adjustment may state nothing and record its reason alone, unless the entry is voided.
   const reasonAlone =
@@ -275,7 +273,7 @@ export function planCorrection(
   if (!reasonAlone && current.status !== "voided" && !changes(values, current)) {
     throw new InvalidValueError("values", "unchanged", "Change something, or void the record.");
   }
-  return { ...next, delta: subtractMoney(next.amount, current.amount) };
+  return next;
 }
 
 /** Pay is flagged by a void, or a change of worked time or rate; never by billable time alone (§4.9). */
