@@ -7,7 +7,8 @@ import {
   decisionStep,
   flagsPay,
   isAboveShift,
-  parseValues,
+  assertValuesFit,
+  parseStated,
   planCorrection,
   raisesWorked,
   type Current,
@@ -61,6 +62,18 @@ const code = (work: () => unknown): string => {
     if (error instanceof InvalidValueError) return `400 ${error.field} ${error.rule}`;
     throw error;
   }
+};
+
+// As a request is read: what is stated, then whether it belongs to the record.
+const parseValues = (
+  kind: Parameters<typeof parseStated>[0],
+  type: Parameters<typeof assertValuesFit>[0],
+  raw: Readonly<Record<string, unknown>>,
+  now: Date,
+) => {
+  const values = parseStated(kind, raw, now);
+  assertValuesFit(type, values);
+  return values;
 };
 
 describe("a request's values", () => {

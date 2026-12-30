@@ -11,8 +11,6 @@ import {
   CORRECTION_KINDS,
   COST_MODELS,
   EXPENSE_CATEGORIES,
-  INCLUSION_STATUSES,
-  RATE_SOURCES,
   RECORD_STATUSES,
   RECORD_TYPES,
   REQUEST_STATUSES,
@@ -36,10 +34,6 @@ describe("the lists of codes", () => {
     expect(COST_MODELS).toEqual(["per_hour", "per_use"]);
     // WORKER_CLASSIFICATION_DOMAIN, on the worker profile.
     expect(CLASSIFICATIONS).toEqual(["employee", "contractor"]);
-    // TIMESHEET_DOMAIN.
-    expect(RATE_SOURCES).toEqual(["worker_profile", "job_assignment_override"]);
-    // EXPENSE_DOMAIN, the billable expense's line.
-    expect(INCLUSION_STATUSES).toEqual(["pending_inclusion"]);
     // FINANCIAL_RECORD_CORRECTION_DOMAIN: two types, and the statuses before any sync (C5-03).
     expect(CORRECTION_KINDS).toEqual(["void", "adjustment"]);
     expect(RECORD_STATUSES).toEqual(["normalized", "voided", "adjusted"]);

@@ -3,6 +3,7 @@ import type { UnitOfWork } from "../../../platform";
 import type { CorrectionStore, ListedRequest, OwnedRequest } from "../domain/correction-store";
 import type { CorrectionKind, RecordType, RequestStatus } from "../domain/values";
 import { correctionRecords, correctionRequests, expenseEntries, records, timesheetEntries } from "./schema";
+import { latestCorrection } from "./latest-correction";
 
 // The writes and locks of §4.13 and §5.3, and the reads only corrections make. Each insert names
 // exactly the columns of §3.8, and every table of a statement is held to the unit's company. A time of
@@ -47,10 +48,7 @@ const among = (ids: readonly string[]) =>
   ids.length === 1 ? sql`= ${ids[0]}` : sql`= ANY(${sql.param([...ids])}::uuid[])`;
 
 /** The current value of a column of the record `r`: its latest correction's, else the one given. */
-const latest = sql`LEFT JOIN LATERAL (
-  SELECT x.* FROM ${correctionRecords} AS x
-   WHERE x.company_id = r.company_id AND x.record_id = r.record_id
-   ORDER BY x.sequence DESC LIMIT 1) AS c ON true`;
+const latest = latestCorrection();
 
 export const correctionRepository: CorrectionStore<UnitOfWork> = {
   async lockRecord(uow, recordId) {
@@ -107,7 +105,7 @@ export const correctionRepository: CorrectionStore<UnitOfWork> = {
                   (${page.after.requestedAt}::timestamptz, ${page.after.requestId}::uuid)`;
     const direction = page.oldestFirst ? sql`ASC` : sql`DESC`;
     const result = await uow.tx.execute(sql`
-      SELECT ${requestColumns}, r.record_type, r.job_id,
+      SELECT ${requestColumns}, r.record_type, r.job_id, r.worker_id,
              to_char(q.requested_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS position
         FROM ${correctionRequests} AS q
         JOIN ${records} AS r ON r.company_id = q.company_id AND r.record_id = q.record_id
@@ -120,6 +118,7 @@ export const correctionRepository: CorrectionStore<UnitOfWork> = {
         ...requestOf(row),
         recordType: String(row.record_type) as RecordType,
         jobId: String(row.job_id),
+        workerId: maybe(row.worker_id),
         position: String(row.position),
       }),
     );

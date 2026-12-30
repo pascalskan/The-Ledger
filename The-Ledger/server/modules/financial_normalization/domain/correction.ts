@@ -77,7 +77,10 @@ function count(field: FieldName, raw: unknown): number {
   if (typeof raw !== "number" || !Number.isSafeInteger(raw)) {
     throw new InvalidValueError(field, "type", "Enter a whole number.");
   }
-  if (raw < 1 || raw > INTEGER_MAX) throw new InvalidValueError(field, "out_of_range", "Enter a number of 1 or more.");
+  if (raw < 1) throw new InvalidValueError(field, "out_of_range", "Enter a number of 1 or more.");
+  if (raw > INTEGER_MAX) {
+    throw new InvalidValueError(field, "out_of_range", `Enter a number of ${INTEGER_MAX} or less.`);
+  }
   return raw;
 }
 
@@ -135,18 +138,6 @@ const foreign = () =>
 
 export function assertValuesFit(recordType: RecordType, values: Values): void {
   if (Object.keys(values).some((name) => !STATED[recordType].includes(name as keyof Values))) throw foreign();
-}
-
-/** Both of the above: a value of another record type, or any on a void, is refused. */
-export function parseValues(
-  kind: CorrectionKind,
-  recordType: RecordType,
-  raw: Readonly<Record<string, unknown>>,
-  now: Date,
-): Values {
-  const values = parseStated(kind, raw, now);
-  assertValuesFit(recordType, values);
-  return values;
 }
 
 /** Why a correction was asked for, and why one was rejected: mandatory (§3.4). */
@@ -253,7 +244,7 @@ function adjusted(current: Current, values: Values, limits: ShiftLimits | null):
 }
 
 /**
- * What the record becomes, or why not. `values` are those of `parseValues`; `limits` is for a
+ * What the record becomes, or why not. `values` are those of `parseStated`; `limits` is for a
  * timesheet entry and null otherwise.
  */
 export function planCorrection(

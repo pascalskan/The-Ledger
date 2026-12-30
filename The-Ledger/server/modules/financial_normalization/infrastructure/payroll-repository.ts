@@ -10,6 +10,7 @@ import {
   records,
   timesheetEntries,
 } from "./schema";
+import { latestCorrection as latest } from "./latest-correction";
 
 // The writes, locks and reads of an export (§3.6, §4.9, §4.13, §5.6). Every table of a statement is
 // held to the unit's company. An entry's current figures are those of its correction of highest
@@ -24,11 +25,6 @@ const money = (value: SQL) => sql`(${value})::numeric(30,2)::text`;
 const ids = (values: readonly string[]) => sql`${sql.param([...values])}::uuid[]`;
 
 /** The latest correction of the record `of`, as `c`; no row where there is none. */
-const latest = (of: SQL) => sql`LEFT JOIN LATERAL (
-  SELECT x.* FROM ${correctionRecords} AS x
-   WHERE x.company_id = ${of}.company_id AND x.record_id = ${of}.record_id
-   ORDER BY x.sequence DESC LIMIT 1) AS c ON true`;
-
 /** Of the entry `t` with its latest correction `c`: more time worked than from its start to its end. */
 const aboveShift = sql`coalesce(c.corrected_worked_seconds, t.worked_seconds)
   > ceil(extract(epoch FROM (t.ended_at - t.started_at)))`;

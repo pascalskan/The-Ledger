@@ -1235,3 +1235,49 @@ describe("stock corrections, as Inventory applies them", () => {
     expect((await read(w.ceo, path)).data).toEqual([]);
   });
 });
+
+describe("a listed request", () => {
+  const list = async (who: Person, query = "?status=pending") =>
+    (await read(who, `/correction-requests${query}`)).data as Body[];
+  const workerRef = (w: World) => ({ userId: w.worker.userId, displayName: expect.any(String), archived: false });
+
+  it("says whose record it is and of which job, as the record list does", async () => {
+    const w = await world();
+    const otherJob = await w.job();
+    await owner("UPDATE operational.jobs SET title = 'Repaint', updated_at = now() WHERE job_id = $1", [otherJob]);
+    const { recordId } = await labour(w, 10);
+    const { entry: direct } = await cost(w, { billable_to_client: false }, {
+      is_direct: true, submitter_id: w.ceo.userId,
+    }, otherJob, await user(w.companyId, "ceo"));
+    await requested(w.pm, recordId, { kind: "void" });
+    await requested(w.pm, direct, { kind: "void" });
+    for (const who of [w.ceo, w.pm]) {
+      expect((await list(who)).map((row) => [row.recordId, row.jobTitle, row.worker, row.values])).toEqual([
+        [recordId, "Rewire", workerRef(w), null],
+        [direct, "Repaint", null, null],
+      ]);
+    }
+    const records = (await read(w.ceo, "/records")).data as Body[];
+    for (const row of await list(w.ceo)) {
+      const record = records.find((other) => other.recordId === row.recordId)!;
+      expect([row.jobTitle, row.worker]).toEqual([record.jobTitle, record.worker]);
+    }
+    // Another manager's queue holds none of them.
+    expect(await list(w.otherPm)).toEqual([]);
+  });
+
+  it("is listed by the same statements for one row and for fifty", async () => {
+    const w = await world();
+    const otherJob = await w.job();
+    const ask = async (i: number) => {
+      const { entry } = await cost(w, { billable_to_client: false, amount: `${10 + i}.00` }, {}, i % 2 ? otherJob : w.jobId);
+      await requested(w.pm, entry, { kind: "void" });
+    };
+    const count = async (who: Person) => (await statementsDuring(pools.app, () => list(who))).length;
+    await ask(0);
+    const one = [await count(w.ceo), await count(w.pm)];
+    for (let i = 1; i < 50; i += 1) await ask(i);
+    expect((await list(w.ceo)).length).toBe(50);
+    expect([await count(w.ceo), await count(w.pm)]).toEqual(one);
+  }, 60_000);
+});

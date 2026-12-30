@@ -8,6 +8,7 @@ import {
   listedRequestSchema,
   recordDetailSchema,
   recordSchema,
+  requestAnswerSchema,
   requestDetailSchema,
   sendOne,
   sendPage,
@@ -88,7 +89,7 @@ export function createRecordRouter(deps: ModuleDeps, { records, attention, corre
     noQuery,
     handle(async (req, res) => {
       const { view, created } = await commands.request(deps.contextOf(req), req.params.recordId, req.body);
-      sendOne(res, listedRequestSchema(sight(req)), view, created ? 201 : 200);
+      sendOne(res, requestAnswerSchema(sight(req)), view, created ? 201 : 200);
     }),
   );
   router.post(
@@ -110,7 +111,7 @@ export function createRecordRouter(deps: ModuleDeps, { records, attention, corre
     handle(async (req, res) =>
       sendOne(
         res,
-        listedRequestSchema(sight(req)),
+        requestAnswerSchema(sight(req)),
         await commands.reject(deps.contextOf(req), req.params.requestId, req.body),
       ),
     ),

@@ -29,6 +29,7 @@ import {
   actorFor,
   isTime,
   jobsInReach,
+  jobTitles,
   parsed,
   reachedJob,
   sightOf,
@@ -39,7 +40,7 @@ import {
 } from "./context";
 import { readPeople, type People } from "./people";
 import { headOf, namesOf } from "./record-reads";
-import { recordView, requestView, type RecordView, type RequestView } from "./record-views";
+import { type ListedRequestView, recordView, requestView, type RecordView, type RequestView } from "./record-views";
 
 // Q5-04 and 05 (§5.6): one unit, no lock, no write. The detail shows what an approval would do with
 // the approval's own function; approval can still refuse (§5.3).
@@ -267,7 +268,7 @@ export function createCorrectionReads(deps: CorrectionReadDependencies) {
     matchingCosts,
 
     /** Q5-04. */
-    async list(context: ExecutionContext, query: Readonly<Record<string, unknown>>): Promise<Page<RequestView>> {
+    async list(context: ExecutionContext, query: Readonly<Record<string, unknown>>): Promise<Page<ListedRequestView>> {
       const actor = actorFor(context, "readCorrections");
       const { status } = parsed(listQuery, query, "query");
       const { limit, cursor } = parsePageQuery(query);
@@ -285,13 +286,19 @@ export function createCorrectionReads(deps: CorrectionReadDependencies) {
           requestedAt: row.position,
           requestId: row.requestId,
         }));
+        const titles = await jobTitles(deps, uow, page.data.map((row) => row.jobId));
         const people = await readPeople(
           deps.users,
           uow,
-          page.data.flatMap((row) => [row.requestedBy, row.decidedBy]),
+          page.data.flatMap((row) => [row.requestedBy, row.decidedBy, row.workerId]),
         );
         const sight = sightOf(actor);
-        return { ...page, data: page.data.map((row) => requestView(sight, row, row, people)) };
+        const data = page.data.map((row) => ({
+          ...requestView(sight, row, row, people),
+          jobTitle: titles(row.jobId),
+          worker: row.workerId === null ? null : people(row.workerId),
+        }));
+        return { ...page, data };
       });
     },
 

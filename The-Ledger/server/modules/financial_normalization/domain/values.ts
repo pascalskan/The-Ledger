@@ -38,9 +38,6 @@ export type CostModel = (typeof COST_MODELS)[number];
 
 /** A worker's two classifications. A subcontractor is an expense category, never a worker. */
 export const CLASSIFICATIONS = ["employee", "contractor"] as const;
-export const RATE_SOURCES = ["worker_profile", "job_assignment_override"] as const;
-/** The only one until D-07. */
-export const INCLUSION_STATUSES = ["pending_inclusion"] as const;
 
 /** The status says what the latest correction did (§4.1). */
 export const statusAfter = (kind: CorrectionKind): RecordStatus => (kind === "void" ? "voided" : "adjusted");
