@@ -10,6 +10,7 @@ import {
 } from "../operational";
 import type { InventoryDependencies } from "./application/context";
 import { describeHoldings } from "./application/equipment-holdings";
+import { createUnfinishedEquipment } from "./application/unfinished-equipment";
 import { createLimitLog } from "./application/limit-log";
 import { assetRepository } from "./infrastructure/asset-repository";
 import { assetRequestRepository } from "./infrastructure/asset-request-repository";
@@ -30,6 +31,9 @@ export function createHoldingsProvider() {
   const reads = { assets: assetRepository, assignments: assignmentRepository, locations: locationRepository };
   return Object.freeze({ describe: (uow: UnitOfWork, userId: string) => describeHoldings(reads, uow, userId) });
 }
+
+/** The provider of `review_centre.unfinishedAssets`. */
+export const createUnfinishedAssetsProvider = () => createUnfinishedEquipment(assignmentRepository);
 
 /** Called while the routers are built: only then can a port be found. */
 export function createDependencies(deps: ModuleDeps): InventoryDependencies {
