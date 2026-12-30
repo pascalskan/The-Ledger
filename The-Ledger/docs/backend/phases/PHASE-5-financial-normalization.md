@@ -400,7 +400,7 @@ Names as Phase 4a §3.10 (`<table>_pkey`, `_company_id_fkey`, `_<column>_fkey`, 
 
 **What the database guarantees** is what §3.8's grants, the keys and the triggers above enforce, no correction of a record other than an invoice line requested, decided or approved under the record's own worker's id, and none requested under its `submitted_by`, included.
 
-**What it does not.** It cannot tell a person from a compromised API that writes a whole approval or a whole request, naming someone else. It does not check the role of an approver, the unit cost, cost rate and location (from `inventory`), the classification (from `operational`), or that overlapping hours or matching costs were confirmed (§4.7). **No audit entry or event is required by the database.** Of §4.7's limits it does not check the ceiling on worked time (it needs the entry's first value) or that a request changes something. It does not check that an export took every entry it should. Those are code (§4.11). The other direction, no approval without its records, is Phase 4's check of the port's answer.
+**What it does not.** It cannot tell a person from a compromised API that writes a whole approval or a whole request, naming someone else. It does not check the role of an approver, the unit cost, cost rate and location (from `inventory`), the classification (from `operational`), or that overlapping hours or matching costs were confirmed (§4.7). **No audit entry or event is required by the database.** Of §4.7's limits it does not check the ceiling on worked time (it needs the entry's first value) or that a request changes something. It does not check that an export took every entry it should, or that a billable expense entry has its invoice line. Those are code (§4.11). The other direction, no approval without its records, is Phase 4's check of the port's answer.
 
 ### 3.10 Indexes and sort keys
 
@@ -490,6 +490,8 @@ So whoever entered or added a cost can never correct it alone. Typing in or clos
 **`404`, not `403`** (D-25). Phase 3 answers `403` to a write on a row the PM can see and may not change. A PM cannot see another PM's financial records, though they see the job, so reading them, or asking to correct one, is `404`. `403` is for acts only the CEO may do.
 
 A CEO may approve their own request (CORRECTION). A PM's request and the CEO's approval are two people by construction.
+
+**To change a rule for one company later**, `access-policy.ts` is the place, with these exceptions, each of which refuses more, never less, when it is forgotten: a payroll export by anyone but a CEO also needs Identity's `ceoReentry` port (Phase 2), which confirms a CEO's password and code; nobody corrects their own item is also in `correction_requests_rules` (§3.9), so loosening it needs a migration; the only-CEO count and the reader of unfinished corrections are in Review Centre (`public-reads.ts`, `unfinished-corrections.ts`).
 
 ### 4.4 Who sees what
 
@@ -1264,6 +1266,10 @@ The frontend does not change in this phase (D-13). Track F meets these.
 | Equipment cost as day rate ÷ 8 | Per hour or per use | ASSET |
 | Payroll file with revenue and margin columns and a total row (every column difference: C5-06), built in the browser from current data | Columns of §4.9, from a stored export; downloads audited | D-09; C5-06 |
 | Hours may be exported again for another period | An entry is exported once | `INV5-04` |
+| The preview shows a row per worker, total hours and the number of workers | Entries by page, with their count and gross value; hours, workers and a row per worker are added with the screen | Track F |
+| A past export shows a number, workers, hours, jobs, "downloaded" and "Mark Exported" | Period, who, when, entries and gross value; an export is exported when it is made, and each download is in the audit log; workers and hours are added with the screen | §4.9, §4.15; Track F |
+| No screen for a void or an adjustment of a financial record, nor for costs whose charge differs | Routes for both | Track F designs them |
+| Counts per kind of record on the finance page | Not given; the list filters by kind | Track F |
 
 ---
 

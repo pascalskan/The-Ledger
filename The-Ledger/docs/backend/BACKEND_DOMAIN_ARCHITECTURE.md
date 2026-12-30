@@ -184,7 +184,6 @@ Company (Tenant) has a distinct lifecycle (active/suspended/terminated), subscri
 - InventoryMutation
 - EquipmentUsageRecord
 - InvoiceLineItem
-- FinancialMutation
 - PayrollRecord
 - Void Record
 - Adjustment Record
@@ -196,8 +195,8 @@ Company (Tenant) has a distinct lifecycle (active/suspended/terminated), subscri
 - Enforce: corrections are append-only (Void Record, Adjustment Record)
 - Enforce: job attribution is mandatory on all records
 - Enforce: unit cost and classification frozen at approval time
-- Aggregate Job Mini-Ledger values (revenue, labour cost, material cost, equipment cost, margin)
-- Manage invoice line item lifecycle
+- Aggregate Job Mini-Ledger values (labour, expense, material and equipment cost, recharged expenses); revenue and margin wait for D-07
+- Create the invoice line of a billable expense (`pending_inclusion`); the rest of its lifecycle waits for D-07
 
 **Source of Truth for:** Financial reality — what has been approved and normalized
 
@@ -207,12 +206,12 @@ Company (Tenant) has a distinct lifecycle (active/suspended/terminated), subscri
 - `InventoryMutationCreated`
 - `EquipmentUsageRecorded`
 - `InvoiceLineItemCreated`
-- `FinancialMutationCreated`
 - `VoidRecordCreated`
 - `AdjustmentRecordCreated`
 - `PayrollRecordContributed`
 - `CorrectionRequestCreated`
 - `CorrectionApproved`
+- `CorrectionRejected`
 
 **Consumes Events:** None for record creation. Financial records are created inside the Review Centre's approval transaction, through the approval-effects port this context implements (D-17).
 
@@ -288,6 +287,7 @@ Financial Normalization transforms operational events into financial records —
 **Consumes Events:**
 - `InventoryMutationCreated` (from Financial Normalization) — to update stock levels
 - `EquipmentUsageRecorded` (from Financial Normalization) — to update asset usage history
+- `VoidRecordCreated`, `AdjustmentRecordCreated` (from Financial Normalization) — to put stock levels and usage history in line with a correction
 
 ---
 

@@ -62,7 +62,7 @@ All domain events follow this naming convention:
 Examples:
 - `TimesheetApproved` — not `ApproveTimesheet`, not `TIMESHEET_APPROVED`
 - `ExpenseRejected` — not `RejectExpense`
-- `FinancialMutationCreated` — not `CreateFinancialMutation`
+- `VoidRecordCreated` — not `CreateVoidRecord`
 
 Events are nouns with past-tense verbs. They describe something that has already happened. They never describe intentions or commands.
 
@@ -216,12 +216,12 @@ Outbox record marked delivered
 | `InventoryMutationCreated` | Financial Normalization | Inventory & Asset (update stock levels), Accounting Integration, **Financial Intelligence**, Intelligence |
 | `EquipmentUsageRecorded` | Financial Normalization | Inventory & Asset (update asset history), Accounting Integration, **Financial Intelligence**, Intelligence |
 | `InvoiceLineItemCreated` | Financial Normalization | Accounting Integration, **Financial Intelligence** (update revenue models), Intelligence, Reporting |
-| `FinancialMutationCreated` | Financial Normalization | Accounting Integration, Intelligence |
-| `VoidRecordCreated` | Financial Normalization | Accounting Integration (sync correction), **Financial Intelligence** (recalculate net values), Intelligence, Reporting |
-| `AdjustmentRecordCreated` | Financial Normalization | Accounting Integration (sync correction), **Financial Intelligence** (recalculate net values), Intelligence, Reporting |
+| `VoidRecordCreated` | Financial Normalization | Inventory & Asset (correct stock level and usage history), Accounting Integration (sync correction), **Financial Intelligence** (recalculate net values), Intelligence, Reporting |
+| `AdjustmentRecordCreated` | Financial Normalization | Inventory & Asset (correct stock level and usage history), Accounting Integration (sync correction), **Financial Intelligence** (recalculate net values), Intelligence, Reporting |
 | `PayrollRecordContributed` | Financial Normalization | **Financial Intelligence** (update labour cost models), Intelligence, Reporting |
 | `CorrectionRequestCreated` | Financial Normalization | Intelligence (pending CEO approval notification) |
 | `CorrectionApproved` | Financial Normalization | Accounting Integration, **Financial Intelligence**, Intelligence |
+| `CorrectionRejected` | Financial Normalization | Intelligence (tell the person who asked) |
 
 ---
 
@@ -362,7 +362,7 @@ Financial records are not created by a subscriber: the Review Centre's approval 
 | Identity Module | `PasswordLinkRequested` | Send the set-up or reset link |
 | **Financial Intelligence** | All `*EntryCreated`, `*RecordCreated`, `VoidRecordCreated`, `AdjustmentRecordCreated` | Update margin, KPI, exposure, and forecast models |
 | **Financial Intelligence** | `JobClosed` | Finalise job-level profitability analysis |
-| Inventory & Asset | `InventoryMutationCreated`, `EquipmentUsageRecorded` | Update stock levels / asset history |
+| Inventory & Asset | `InventoryMutationCreated`, `EquipmentUsageRecorded`, `VoidRecordCreated`, `AdjustmentRecordCreated` | Update stock levels / asset history |
 | Accounting Integration | `*EntryCreated`, `*RecordCreated`, `VoidRecordCreated`, `AdjustmentRecordCreated` | Queue for sync |
 | Client Portal | `JobCreated`, `JobClosed`, `SiteCreated` | Update portal visibility |
 | Intelligence (Activity Feed) | All events | Populate activity feed |

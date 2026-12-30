@@ -302,7 +302,7 @@ Future    Document Intelligence Module — not part of v1
 **Reference engines:** `mockData.ts` financial mutation engine (inside `updateReviewItem`) and `getJobFinancialSummary`, `payrollExportEngine.ts`.
 
 **Includes:**
-- `financial` schema: timesheet entries, expense entries, inventory mutations, equipment usage records, invoice line items, financial mutations, void records, adjustment records, payroll records
+- `financial` schema: timesheet entries, expense entries, inventory mutations, equipment usage records, invoice line items, correction requests and correction records (void and adjustment), payroll records
 - Implements the Review Centre's approval-effects port (D-17); every handler runs in the approval transaction and is idempotent by submission ID
 - Timesheet → `TimesheetEntry` with rate resolution and classification frozen at approval; value = hours worked × rate (D-47)
 - Expense → `ExpenseEntry`; billable expense → `InvoiceLineItem (pending_inclusion)`, which does not follow later corrections; the CEO is warned when they differ (D-49)
@@ -312,7 +312,7 @@ Future    Document Intelligence Module — not part of v1
 - Job mini-ledger query, net of corrections; the job's PM sees the full totals (D-50); no margin until D-07 (D-51)
 - Repository exposes no content-update methods for financial records
 - Financial Record Correction domain audit entry types
-- Events: `TimesheetEntryCreated`, `ExpenseEntryCreated`, `InventoryMutationCreated`, `EquipmentUsageRecorded`, `InvoiceLineItemCreated`, `FinancialMutationCreated`, `VoidRecordCreated`, `AdjustmentRecordCreated`, `PayrollRecordContributed`, `CorrectionRequestCreated`, `CorrectionApproved`
+- Events: `TimesheetEntryCreated`, `ExpenseEntryCreated`, `InventoryMutationCreated`, `EquipmentUsageRecorded`, `InvoiceLineItemCreated`, `VoidRecordCreated`, `AdjustmentRecordCreated`, `PayrollRecordContributed`, `CorrectionRequestCreated`, `CorrectionApproved`, `CorrectionRejected`
 - Not included until D-07 is resolved: the invoice document, quotes, variations, credit notes and payments
 
 **Gate:**
