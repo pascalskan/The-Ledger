@@ -118,6 +118,7 @@ export function rowOf(b: Books, table: string, recordId: string): Row {
     case 'correction_requests': return { company_id, request_id: recordId, record_id: b.ts2.recordId, kind: 'void', reason: 'Gate correction reason', base_sequence: 0, requested_by: w.ceo.userId };
     case 'correction_records': return { company_id, correction_id: recordId, request_id: b.pendingRequest, record_id: b.ts2.recordId, sequence: 7, kind: 'void', job_id: w.j1, currency: 'GBP', previous_amount: '1', corrected_amount: '0', approved_by: w.ceo.userId, approved_at: new Date().toISOString() };
     case 'payroll_exports': return { company_id, export_id: recordId, period_start: '2026-01-01', period_end: '2026-01-31', created_by: w.ceo.userId };
+    case 'payroll_record_entries': return { company_id };
     default: return { company_id, payroll_record_id: recordId, export_id: b.exportId, worker_id: w.worker2.userId, classification: 'employee', worked_seconds: 1, billable_seconds: 1, gross_value: '1', entry_count: 1 };
   }
 }
