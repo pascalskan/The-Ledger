@@ -1,0 +1,126 @@
+/**
+ * Phase 4a gate, part 4a.1: who may call what, and another company's ids (spec 9.2: G4a-11, 12). Part 4a.2 adds the
+ * asset routes, and `LOCATION_NOT_AVAILABLE` for a place of B; 4a.3 the same for an override.
+ */
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createInventoryModule } from '../../../modules/inventory/index.ts';
+import * as surface from '../../../modules/inventory/index.ts';
+import { createHarness, type Harness } from '../../support/harness.ts';
+import { portalToken } from '../../support/keys.ts';
+import type { Gate } from '../../support/phase2/http.ts';
+import {
+  ask, inventoryGate, move, post, receipt, refused, scene, stock, stocked, storeBody, vanBody, writeOff, type Scene,
+} from '../../support/phase4a/app.ts';
+import { idsOf, ROUTES, type Ids, type Route } from '../../support/phase4a/routes.ts';
+import { still } from '../../support/phase4a/seeds.ts';
+
+let h: Harness;
+let g: Gate;
+let s: Scene;
+let other: Scene;
+let ids: Ids;
+let foreign: Ids;
+
+beforeAll(async () => {
+  h = await createHarness();
+  await h.fixtures();
+  g = await inventoryGate(h);
+  s = await scene(h);
+  other = await scene(h);
+  ids = await idsOf(h, s, await stocked(g, s));
+  foreign = await idsOf(h, other, await stocked(g, other));
+});
+afterAll(async () => {
+  await h?.close();
+});
+
+const call = (r: Route, w: Ids, token: string | undefined, body?: unknown) => stock(g, r.method, r.path(w), token, body ?? r.body?.(w));
+
+describe('G4a-11 roles, portals and no other way in', () => {
+  it('G4a-11: a worker is refused on every route of 6.1 but the catalogue, before any row is read (403), and writes nothing', async () => {
+    await still(h, s.companyId, async () => {
+      for (const r of ROUTES.filter((x) => !x.roles.includes('worker'))) {
+        refused(await call(r, ids, s.w1), 'FORBIDDEN', r.name);
+        refused(await call(r, foreign, s.w1), 'FORBIDDEN', `${r.name} with ids of B`);
+      }
+    });
+  });
+
+  it('G4a-11: a PM is refused the CEO’s routes, a PM’s direct write-off among them; a CEO the PM’s', async () => {
+    await still(h, s.companyId, async () => {
+      for (const r of ROUTES.filter((x) => !x.roles.includes('pm'))) refused(await call(r, ids, s.p1), 'FORBIDDEN', r.name);
+      for (const r of ROUTES.filter((x) => !x.roles.includes('ceo'))) refused(await call(r, ids, s.c1), 'FORBIDDEN', r.name);
+      refused(await post(g, s.p1, '/write-offs', writeOff(ids.itemId, ids.depot, '1')), 'FORBIDDEN', 'a PM writes off');
+    });
+  });
+
+  it('G4a-11: a portal token and no token get nothing from any route', async () => {
+    const portal = portalToken({ portalAccountId: randomUUID(), companyId: s.companyId, clientId: s.clientId });
+    await still(h, s.companyId, async () => {
+      for (const r of ROUTES) {
+        for (const token of [portal, undefined]) {
+          const res = await call(r, ids, token);
+          expect([r.name, [401, 403].includes(res.status), res.body.data]).toEqual([r.name, true, undefined]);
+        }
+      }
+    });
+  });
+
+  it('G4a-11: no system or subscriber context has a way to a command: the module exports its factory only and subscribes to nothing', () => {
+    expect(Object.keys(surface)).toEqual(['createInventoryModule']);
+    const registration = createInventoryModule();
+    expect(registration.subscribers ?? []).toEqual([]);
+    expect(registration.providesPorts ?? []).toEqual([]);
+  });
+
+  it.todo('G4a-11: every command of 5.2 and 5.3a called in a system and in a subscriber context is refused (no seam: commands are not exported, 5.1)');
+});
+
+describe('G4a-12 another company’s ids answer as unknown ones (Inv 24)', () => {
+  /** A set in which every id is one nobody has. */
+  const unknown = (): Ids => ({
+    itemId: randomUUID(), depot: randomUUID(), van: randomUUID(), store1: randomUUID(), store2: randomUUID(), store3: randomUUID(),
+    siteId: randomUUID(), holderId: randomUUID(), jobId: randomUUID(), requestId: randomUUID(),
+  });
+
+  it('G4a-12: every route with B’s ids, in the path and in the body, answers 404 to the CEO and to a PM, and writes nothing', async () => {
+    const roleToken = { ceo: s.c1, pm: s.p1 } as const;
+    await still(h, other.companyId, () => still(h, s.companyId, async () => {
+      for (const r of ROUTES.filter((x) => x.names)) {
+        const role = r.roles.includes('ceo') ? 'ceo' : 'pm';
+        refused(await call(r, foreign, roleToken[role]), 'NOT_FOUND', `${r.name} of B`);
+        refused(await call(r, unknown(), roleToken[role]), 'NOT_FOUND', `${r.name} unknown`);
+      }
+    }));
+  });
+
+  it('G4a-12: one id of B at a time in a body is 404 (each as an unknown one)', async () => {
+    const bodies = (w: { item: string; from: string; to: string }): Array<[string, string, object]> => [
+      ['receipt item', '/replenishments', receipt(w.item, ids.depot, '1')],
+      ['receipt place', '/replenishments', receipt(ids.itemId, w.to, '1')],
+      ['transfer from', '/transfers', move(ids.itemId, w.from, ids.van, '1')],
+      ['transfer to', '/transfers', move(ids.itemId, ids.depot, w.to, '1')],
+      ['transfer item', '/transfers', move(w.item, ids.depot, ids.van, '1')],
+      ['write-off item', '/write-offs', writeOff(w.item, ids.depot, '1')],
+      ['write-off place', '/write-offs', writeOff(ids.itemId, w.from, '1')],
+    ];
+    await still(h, s.companyId, async () => {
+      for (const [label, path, body] of bodies({ item: foreign.itemId, from: foreign.depot, to: foreign.van })) refused(await post(g, s.c1, path, body), 'NOT_FOUND', `${label} of B`);
+      for (const [label, path, body] of bodies({ item: randomUUID(), from: randomUUID(), to: randomUUID() })) refused(await post(g, s.c1, path, body), 'NOT_FOUND', `${label} unknown`);
+      for (const [label, body] of [['item of B', ask(foreign.itemId, ids.depot, '1')], ['place of B', ask(ids.itemId, foreign.depot, '1')]] as const) {
+        refused(await post(g, s.p1, '/write-off-requests', body), 'NOT_FOUND', label);
+      }
+    });
+  });
+
+  it('G4a-12: B’s worker as holder is HOLDER_NOT_ALLOWED and B’s site is SITE_NOT_FOUND, as unknown ones', async () => {
+    await still(h, s.companyId, async () => {
+      for (const holder of [other.worker2.userId, randomUUID()]) {
+        refused(await post(g, s.c1, '/locations', vanBody({ holderWorkerId: holder })), 'HOLDER_NOT_ALLOWED', 'create');
+        refused(await stock(g, 'patch', `/locations/${ids.van}`, s.c1, { holderWorkerId: holder }), 'HOLDER_NOT_ALLOWED', 'update');
+      }
+      for (const site of [other.s1, randomUUID()]) refused(await post(g, s.c1, '/locations', storeBody(site)), 'SITE_NOT_FOUND', 'store');
+    });
+  });
+});

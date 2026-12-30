@@ -72,3 +72,6 @@ ALTER TABLE financial.inventory_mutations ADD CONSTRAINT inventory_mutations_sto
 --> statement-breakpoint
 ALTER TABLE financial.inventory_mutations ADD CONSTRAINT inventory_mutations_location_id_fkey
   FOREIGN KEY (company_id, location_id) REFERENCES inventory.stock_locations(company_id, location_id) ON DELETE RESTRICT;
+--> statement-breakpoint
+ALTER TABLE financial.equipment_usage_records ADD CONSTRAINT equipment_usage_records_asset_id_fkey
+  FOREIGN KEY (company_id, asset_id) REFERENCES inventory.assets(company_id, asset_id) ON DELETE RESTRICT;

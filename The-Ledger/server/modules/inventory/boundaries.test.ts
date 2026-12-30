@@ -23,6 +23,29 @@ describe("who reaches the cost tables", () => {
     expect(using(/from "[./]*(infrastructure)?\/?cost-repository"/)).toEqual(["dependencies.ts"]);
   });
 
+  it("keeps equipment's money to the same repository, and the asks to one of their own", () => {
+    expect(using(/\b(assetRates|assetPurchaseCosts)\b/)).toEqual([
+      "infrastructure/cost-repository.ts",
+      "infrastructure/schema.ts",
+    ]);
+    expect(using(/\bassetRequests\b.*from "\.\/schema"|assetRequests as requests/)).toEqual([
+      "infrastructure/asset-request-repository.ts",
+    ]);
+  });
+
+  it("lets only the equipment commands and management views reach equipment's money and asks (§4.11)", () => {
+    expect(using(/\bdeps\.assetCosts\b/)).toEqual([
+      "application/asset-queries.ts",
+      "application/asset-request-service.ts",
+      "application/asset-service.ts",
+      "application/asset-views.ts",
+    ]);
+    expect(using(/\bdeps\.assetRequests\b/)).toEqual([
+      "application/asset-request-service.ts",
+      "application/request-limit.ts",
+    ]);
+  });
+
   it("is used by the cost commands and the management views alone", () => {
     expect(using(/\bdeps\.costs\b/)).toEqual([
       "application/item-service.ts",

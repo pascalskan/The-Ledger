@@ -148,11 +148,9 @@ async function world() {
 }
 type World = Awaited<ReturnType<typeof world>>;
 
-/** The one place that makes an asset: a bare id until Phase 4a's asset tables are on this branch. */
+/** The one place that makes an asset, with the rate it needs at commit. */
 async function seedAsset(companyId: string, userId: string): Promise<string> {
   const assetId = randomUUID();
-  const [found] = await rows<{ there: boolean }>("SELECT to_regclass('inventory.assets') IS NOT NULL AS there");
-  if (!found!.there) return assetId;
   expect(
     await together(async (query) => {
       await insert(query, "inventory.assets", {
@@ -584,7 +582,6 @@ describe("the catalogue (§3.2 to §3.6, §3.10)", () => {
        ORDER BY line`,
     );
     const per = (table: string, ...names: string[]) => names.map((name) => `${table}_${name}`);
-    const assetKey = await lines("SELECT 'equipment_usage_records_asset_id_fkey' AS line WHERE to_regclass('inventory.assets') IS NOT NULL");
     const expected = [
       ...TABLES.flatMap((table) => per(table, "pkey", "company_id_fkey")),
       ...per(
@@ -599,8 +596,7 @@ describe("the catalogue (§3.2 to §3.6, §3.10)", () => {
       ...per("timesheet_entries", "rate_source_check", "classification_check", "billable_adjustment_reason_check", "company_id_work_date_idx"),
       ...per("expense_entries", "category_check", "description_check", "receipt_override_reason_check", "direct_reason_check"),
       ...per("inventory_mutations", "quantity_check", "unit_check", "unit_cost_check", "stock_item_id_fkey", "location_id_fkey"),
-      ...per("equipment_usage_records", "duration_check", "cost_model_check", "cost_rate_check"),
-      ...assetKey,
+      ...per("equipment_usage_records", "duration_check", "cost_model_check", "cost_rate_check", "asset_id_fkey"),
       ...per("invoice_line_items", "source_record_id_fkey", "description_check", "inclusion_status_check"),
       ...per(
         "correction_requests", "record_id_fkey", "pending_key", "kind_check", "reason_check", "new_category_check",
@@ -621,15 +617,6 @@ describe("the catalogue (§3.2 to §3.6, §3.10)", () => {
       ...per("payroll_record_entries", "record_id_fkey", "payroll_record_id_fkey", "company_id_payroll_record_id_idx"),
     ];
     expect([...found].sort()).toEqual(expected.sort());
-  });
-
-  // A tripwire for the merge with Phase 4a's asset tables: the key of §3.3 has no target before them.
-  it("has the key to the asset once inventory has assets", async () => {
-    const found = await lines(
-      `SELECT (to_regclass('inventory.assets') IS NULL OR EXISTS (SELECT 1 FROM pg_constraint
-          WHERE conname = 'equipment_usage_records_asset_id_fkey'))::text AS line`,
-    );
-    expect(found).toEqual(["true"]);
   });
 
   it("has exactly these triggers", async () => {
@@ -761,6 +748,7 @@ describe("every check and key, tried with the triggers off (G5-05, G5-09)", () =
 
     const usage = (constraint: string, change: string, value?: unknown) =>
       set(constraint, "equipment_usage_records", change, "record_id", l.report.usageId, value);
+    usage("equipment_usage_records_asset_id_fkey", "asset_id = $2", other.w.assetId);
     usage("equipment_usage_records_duration_check", "duration_minutes = 0");
     usage("equipment_usage_records_cost_model_check", "cost_model = 'per_day'");
     usage("equipment_usage_records_cost_rate_check", "cost_rate = 'NaN'");
