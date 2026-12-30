@@ -7,7 +7,7 @@ import {
   type RunInTransaction,
   type UnitOfWork,
 } from "../../../platform";
-import type { readUsageNames } from "../../inventory";
+import type { findUnappliedUsage, readUsageNames } from "../../inventory";
 import type { getJobContext, getJobContexts, listManagedJobIds } from "../../operational";
 import { hidesValues, marksHiddenValues, may, reachesJob, type Act, type Person } from "../domain/access-policy";
 import type { RecordReadRepository, StoredRecord } from "../domain/read-model";
@@ -30,6 +30,7 @@ export interface ReadDependencies {
   };
   readonly inventory: {
     readonly readUsageNames: typeof readUsageNames;
+    readonly findUnappliedUsage: typeof findUnappliedUsage;
   };
 }
 

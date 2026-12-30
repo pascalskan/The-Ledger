@@ -243,7 +243,7 @@ const defaultDepot = async (companyId: string) =>
   (await owner("SELECT 1 FROM inventory.stock_locations WHERE company_id = $1 AND is_default", [companyId])).length > 0;
 
 /** A report's two records, written as the owner in the approving transaction: 3.75 and 22.50. */
-async function usage(w: World, jobId: string) {
+async function usage(w: World, jobId: string, approvedAt: string | null = null) {
   const [id, shiftId, mutationId, usageId, itemId, locationId, assetId] = Array.from(
     { length: 7 },
     () => randomUUID(),
@@ -295,9 +295,10 @@ async function usage(w: World, jobId: string) {
       id, w.ceo.userId,
     ]);
     await query(
-      `UPDATE review.submissions SET status = 'approved', decided_by = $2, decided_at = clock_timestamp()
+      `UPDATE review.submissions SET status = 'approved', decided_by = $2,
+         decided_at = coalesce($3::timestamptz, clock_timestamp())
         WHERE submission_id = $1`,
-      [id, w.ceo.userId],
+      [id, w.ceo.userId, approvedAt],
     );
     for (const [recordId, type, amount] of [
       [mutationId, "inventory_mutation", "3.75"],
@@ -320,7 +321,7 @@ async function usage(w: World, jobId: string) {
       cost_rate: "15.00",
     });
   });
-  return { mutationId, usageId, itemId, locationId, assetId };
+  return { mutationId, usageId, itemId, locationId, assetId, submissionId: id };
 }
 
 /** A waiting request, by the manager unless stated. */
@@ -865,5 +866,67 @@ describe("the list", () => {
     expect((await read(w.pm, "/records")).data).toHaveLength(8);
     // The job, the record, its chain, the people; then the names of a stock record.
     expect((await sentFor(w.pm, `/records/${first.mutationId}`)).length).toBeLessThanOrEqual(8);
+  });
+});
+
+/** What the worker writes when it takes an approved usage off the count. */
+async function applied(
+  w: World,
+  made: Awaited<ReturnType<typeof usage>>,
+  quantity = "2.500",
+  durationMinutes = 90,
+) {
+  const company = { company_id: w.companyId, job_id: w.jobId, worker_id: w.worker.userId, submission_id: made.submissionId };
+  await asOwner(async (query) => {
+    await insert(query, "inventory.stock_movements", {
+      ...company, movement_id: randomUUID(), kind: "usage", stock_item_id: made.itemId, location_id: made.locationId,
+      quantity: `-${quantity}`, source_mutation_id: made.mutationId,
+    });
+    await insert(query, "inventory.asset_usage", {
+      ...company, equipment_record_id: made.usageId, asset_id: made.assetId, duration_minutes: durationMinutes,
+    });
+  });
+}
+
+describe("usage that never reached the count", () => {
+  it("is what Inventory lacks or holds differently, of the records old enough, by those examined", async () => {
+    const w = await world();
+    const missing = await usage(w, w.jobId, ago(5));
+    const differing = await usage(w, w.jobId, ago(4));
+    const counted = await usage(w, w.jobId, ago(3));
+    await usage(w, w.jobId);
+    await applied(w, counted);
+    await applied(w, differing, "2.000", 60);
+    await cost(w);
+
+    const path = "/attention/unapplied-usage";
+    const both = (made: { mutationId: string; usageId: string }) => [made.mutationId, made.usageId].sort();
+    const all = (await read(w.ceo, path)).data;
+    expect(all.map((row: Body) => row.recordId).sort()).toEqual([...both(differing), ...both(missing)].sort());
+    expect(all[0]).toEqual({
+      recordId: expect.any(String), recordType: expect.any(String), jobId: w.jobId, approvedAt: ago(4),
+    });
+    expect(all.filter((row: Body) => row.recordType === "inventory_mutation")).toHaveLength(2);
+
+    // `limit` is the number examined: the newest two are counted, so the first page is empty and goes on.
+    const pages: string[][] = [];
+    let cursor: string | null = null;
+    do {
+      const body: Body = await read(w.ceo, `${path}?limit=2${cursor === null ? "" : `&cursor=${cursor}`}`);
+      pages.push(ids(body).sort());
+      cursor = body.pagination.nextCursor;
+    } while (cursor !== null);
+    expect(pages).toEqual([[], both(differing), both(missing)]);
+    // The records, then Inventory's one read of each kind.
+    expect(await sentFor(w.ceo, path)).toHaveLength(3);
+
+    for (const who of [w.pm, w.worker]) {
+      let answered = 0;
+      const sent = await statementsDuring(pools.app, async () => void (answered = await status(who, path)));
+      expect(answered).toBe(403);
+      expect(sent.filter((statement) => /financial|inventory/.test(statement.text))).toEqual([]);
+    }
+    expect((await read((await world()).ceo, path)).data).toEqual([]);
+    expect([await status(w.ceo, `${path}?jobId=${w.jobId}`), await status(w.ceo, `${path}?limit=201`)]).toEqual([400, 400]);
   });
 });

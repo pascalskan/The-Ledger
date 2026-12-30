@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ForbiddenError, ValidationError, type ModuleDeps } from "../../../platform";
 import { may, sightOf, type Act } from "../application/context";
 import type { Reads } from "../read-dependencies";
-import { recordDetailSchema, recordSchema, sendOne, sendPage, totalsSchema } from "./record-responses";
+import { recordDetailSchema, recordSchema, sendOne, sendPage, totalsSchema, unappliedUsageSchema } from "./record-responses";
 
 // `/api/v1/financial`, the reads (§6.1). Each route refuses the wrong role before it looks at its path
 // or query; who that is, `access-policy.ts` says. No worker, client or portal route is here.
@@ -24,7 +24,7 @@ const handle =
     }
   };
 
-export function createRecordRouter(deps: ModuleDeps, { records }: Reads): Router {
+export function createRecordRouter(deps: ModuleDeps, { records, attention }: Reads): Router {
   const allow =
     (act: Act): RequestHandler =>
     (req, _res, next) => {
@@ -61,6 +61,13 @@ export function createRecordRouter(deps: ModuleDeps, { records }: Reads): Router
     allow("readJobTotals"),
     noQuery,
     handle(async (req, res) => sendOne(res, totalsSchema, await records.totals(deps.contextOf(req), req.params.jobId))),
+  );
+  router.get(
+    "/attention/unapplied-usage",
+    allow("checkUnappliedUsage"),
+    handle(async (req, res) =>
+      sendPage(res, unappliedUsageSchema, await attention.unappliedUsage(deps.contextOf(req), req.query)),
+    ),
   );
   return router;
 }

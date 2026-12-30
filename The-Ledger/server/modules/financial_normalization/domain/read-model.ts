@@ -140,6 +140,24 @@ export interface Chain {
   readonly corrections: readonly StoredCorrection[];
 }
 
+/** A record as its usage was approved, which is what its event said (§7). */
+export interface UsageCandidate {
+  readonly recordId: string;
+  readonly jobId: string;
+  readonly workerId: string;
+  readonly submissionId: string;
+  readonly approvedAt: Date;
+  readonly position: string;
+  readonly usage:
+    | {
+        readonly recordType: "inventory_mutation";
+        readonly stockItemId: string;
+        readonly locationId: string;
+        readonly quantity: string;
+      }
+    | { readonly recordType: "equipment_usage_record"; readonly assetId: string; readonly durationMinutes: number };
+}
+
 export interface RecordPosition {
   readonly approvedAt: string;
   readonly recordId: string;
@@ -168,5 +186,11 @@ export interface RecordReadRepository<Unit> {
   findRecord(unit: Unit, recordId: string): Promise<StoredRecord | null>;
   /** A record's requests, oldest first, and its corrections in sequence, from one snapshot. */
   readChain(unit: Unit, recordId: string): Promise<Chain>;
+  /** Approved stock and equipment records older than the check waits, newest first (§4.8). */
+  listUsageCandidates(
+    unit: Unit,
+    page: { readonly after: RecordPosition | null; readonly limit: number },
+  ): Promise<readonly UsageCandidate[]>;
+  /** The current amounts of a job by kind and currency, summed by the database, one statement. */
   sumJob(unit: Unit, jobId: string): Promise<JobSums>;
 }

@@ -321,6 +321,46 @@ export const recordReadRepository: RecordReadRepository<UnitOfWork> = {
     };
   },
 
+  async listUsageCandidates(uow, page) {
+    const after =
+      page.after === null
+        ? sql``
+        : sql`AND (h.approved_at, h.record_id) < (${page.after.approvedAt}::timestamptz, ${page.after.recordId}::uuid)`;
+    const result = await uow.tx.execute(sql`
+      SELECT h.record_id, h.record_type, h.job_id, h.worker_id, h.submission_id,
+             ${epoch(sql`h.approved_at`)} AS approved_at, ${micros(sql`h.approved_at`)} AS position,
+             m.stock_item_id, m.location_id, m.quantity::text AS quantity, u.asset_id, u.duration_minutes
+        FROM ${records} AS h
+        LEFT JOIN ${inventoryMutations} AS m ON m.company_id = h.company_id AND m.record_id = h.record_id
+        LEFT JOIN ${equipmentUsageRecords} AS u ON u.company_id = h.company_id AND u.record_id = h.record_id
+       WHERE h.company_id = ${uow.context.companyId}
+         AND h.record_type IN ('inventory_mutation', 'equipment_usage_record')
+         AND h.approved_at < clock_timestamp() - interval '15 minutes' ${after}
+       ORDER BY h.approved_at DESC, h.record_id DESC
+       LIMIT ${page.limit}`);
+    return result.rows.map((row: Row) => ({
+      recordId: text(row.record_id),
+      jobId: text(row.job_id),
+      workerId: text(row.worker_id),
+      submissionId: text(row.submission_id),
+      approvedAt: at(row.approved_at),
+      position: text(row.position),
+      usage:
+        row.record_type === "inventory_mutation"
+          ? {
+              recordType: "inventory_mutation",
+              stockItemId: text(row.stock_item_id),
+              locationId: text(row.location_id),
+              quantity: text(row.quantity),
+            }
+          : {
+              recordType: "equipment_usage_record",
+              assetId: text(row.asset_id),
+              durationMinutes: whole(row.duration_minutes),
+            },
+    }));
+  },
+
   async sumJob(uow, jobId) {
     const { companyId } = uow.context;
     // A job with no records still answers the count of its waiting requests.
