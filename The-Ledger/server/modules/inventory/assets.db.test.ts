@@ -693,12 +693,19 @@ describe("closing a job (D-39, F4a-7)", () => {
     const returned = await held(c, toJob(jobId));
     expect(f.said(await end(c.pm, returned.assetId, returned.assignmentId))).toBe("200");
     for (const target of [toWorker(c.worker.userId), toSite(siteId), toJob(otherJob)]) await held(c, target);
+    // Something of Operational's own, unfinished: it is listed first, in the order of the kinds.
+    const milestoneId = uuid();
+    await f.owner(
+      `INSERT INTO operational.job_milestones (company_id, milestone_id, job_id, title, status, created_by)
+       VALUES ($1, $2, $3, 'Floors', 'upcoming', $4)`,
+      [c.companyId, milestoneId, jobId, c.ceo.userId],
+    );
     await finished(c, jobId);
-    const items = both.map((one) => named(one.assignmentId));
+    const items = [{ kind: "milestone", id: milestoneId }, ...both.map((one) => named(one.assignmentId))];
     const before = await rows(c);
 
     expect(data(await get(c.ceo, closure(jobId))).unfinished).toEqual(items);
-    for (const acknowledged of [[], items.slice(1)]) {
+    for (const acknowledged of [[], items.slice(1), items.slice(0, -1)]) {
       const refused = await close(c.ceo, jobId, acknowledged);
       expect(f.said(refused)).toBe("409 UNFINISHED_ITEMS");
       expect(refused.body.error.details).toEqual({ items });

@@ -1,16 +1,33 @@
-import { bind, userAuthorityPort, type ModuleRegistration } from "../../platform";
+import { bind, userAuthorityPort, type ModuleRegistration, type UnitOfWork } from "../../platform";
 import { archivedEquipmentPort } from "../identity";
 import { unfinishedAssetsPort } from "../review_centre";
 import { createAssetRouter } from "./api/asset-router";
 import { createStockRouter } from "./api/stock-router";
-import { createDependencies, createHoldingsProvider, createUnfinishedAssetsProvider } from "./dependencies";
+import { createDependencies, createHoldingsProvider, createUnfinishedAssetsProvider, createUsageDependencies, findUnapplied } from "./dependencies";
+import { usageSubscribers } from "./application/apply-usage";
+import type { UsageAsked } from "./application/unapplied-usage";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 
 // The inventory and asset module's public surface (Phase 4a spec §4.6). No command is exported.
 
-export function createInventoryModule(): ModuleRegistration {
+export type { UnappliedUsage, UsageAsked } from "./application/unapplied-usage";
+export type { EquipmentRecord, Mutation } from "./domain/usage";
+
+/** F4a-5, for Phase 5's check, in its unit and for its company. It returns ids only. */
+export const findUnappliedUsage = (uow: UnitOfWork, asked: UsageAsked) => findUnapplied(uow, asked);
+
+export interface InventoryModuleOptions {
+  /**
+   * Take approved usage off the count (§4.7). Off until Phase 5: start-up refuses a subscription to an
+   * event type no module registers.
+   */
+  readonly consumeUsage?: boolean;
+}
+
+export function createInventoryModule({ consumeUsage = false }: InventoryModuleOptions = {}): ModuleRegistration {
   return {
     name: "inventory",
+    ...(consumeUsage ? { subscribers: () => usageSubscribers(createUsageDependencies()) } : {}),
     auditEntryTypes: Object.values(AUDIT_CATALOGUE),
     producesEvents: Object.values(EVENT_CATALOGUE),
     requiresPorts: [userAuthorityPort],
