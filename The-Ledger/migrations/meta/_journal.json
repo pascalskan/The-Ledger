@@ -337,6 +337,34 @@
       "when": 1798505992001,
       "tag": "0047_review_drop_recorded_by_index",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798600034895,
+      "tag": "0048_inventory_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1798600037254,
+      "tag": "0049_inventory_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1798600039729,
+      "tag": "0050_inventory_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1798600042065,
+      "tag": "0051_inventory_rules",
+      "breakpoints": true
     }
   ]
 }
