@@ -446,7 +446,7 @@ So the two runtime login roles share only a group role, and neither inherits fro
 | Role | Kind | Used by | Phase 0 privileges | Connection variables |
 |---|---|---|---|---|
 | Owner (the database owner) | login — on Replit and on the local mirror this is the **`postgres` superuser** (RP-04) | `npm run db:migrate`, `drizzle-kit`, the test-database rebuild — **nothing else** | Owns every schema, table, sequence and function. As a superuser it also bypasses every privilege check | `LEDGER_MIGRATION_DATABASE_URL`, `LEDGER_MIGRATION_DATABASE_URL_TEST` |
-| `ledger_runtime` | **group, `NOLOGIN`** | — (granted to the two login roles below) | Schema `USAGE` on `audit`, `intelligence`. `audit.audit_entries`: `SELECT`, column-level `INSERT`. `intelligence.event_outbox`: `SELECT`, column-level `INSERT` of the envelope columns. `intelligence.event_log`: `SELECT` | — |
+| `ledger_runtime` | **group, `NOLOGIN`** | — (granted to the two login roles below) | Schema `USAGE` on `audit`, `intelligence`. `audit.audit_entries`: `SELECT` (until Phase 5's migration 0064, which gives it to `ledger_app` alone and leaves `ledger_worker` `SELECT (audit_id)`, for the append's `RETURNING`), column-level `INSERT`. `intelligence.event_outbox`: `SELECT`, column-level `INSERT` of the envelope columns. `intelligence.event_log`: `SELECT` | — |
 | `ledger_app` | login, member of `ledger_runtime` | The API process; runtime scripts such as D-15 provisioning | `ledger_runtime` only, in Phase 0. API-only privileges arrive in later phases (§3.1.8a) | `LEDGER_APP_DATABASE_URL`, `LEDGER_APP_DATABASE_URL_TEST` |
 | `ledger_worker` | login, member of `ledger_runtime` | The worker process | `ledger_runtime`, plus `intelligence.event_outbox`: `UPDATE` of the delivery-state columns; `intelligence.event_log`: column-level `INSERT` | `LEDGER_WORKER_DATABASE_URL`, `LEDGER_WORKER_DATABASE_URL_TEST` |
 
@@ -491,7 +491,7 @@ ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;   -- R3-17: fu
 GRANT USAGE ON SCHEMA audit, intelligence TO ledger_runtime;
 
 -- T-1: append-only; only content columns may be supplied (audit_id, sequence_no, occurred_at come from the database)
-GRANT SELECT ON audit.audit_entries TO ledger_runtime;
+GRANT SELECT ON audit.audit_entries TO ledger_runtime;   -- moved to ledger_app by Phase 5's migration 0064
 GRANT INSERT (company_id, entry_type, actor_id, actor_role, source_object_type, source_object_id,
               destination_object_type, destination_object_id, job_id, site_id, client_id,
               previous_value, new_value, external_reference, metadata,
@@ -2245,7 +2245,7 @@ Every test in this group connects as the named role, runs the statement, and exp
 | ID | Role and table | Attack | Pass when |
 |---|---|---|---|
 | G0-20 | `ledger_app` on `audit.audit_entries` | `UPDATE … SET entry_type = 'x'`; `DELETE`; `TRUNCATE`; `ALTER TABLE … DISABLE TRIGGER ALL`; `DROP TABLE`; `CREATE TABLE audit.x (…)`; `SET session_replication_role = replica`, which would switch the triggers off (RP-04); `INSERT` naming `audit_id`, naming `occurred_at`, and naming `sequence_no` with `OVERRIDING SYSTEM VALUE` (R2-05); an explicit-column `INSERT` of only the granted columns; `SELECT` | Everything is refused (42501, or "must be owner") except the explicit-column `INSERT` and the `SELECT`, which succeed. The successful insert also proves that no sequence grant is missing for `sequence_no` |
-| G0-21 | `ledger_worker` on `audit.audit_entries` | The same statements | The same results: the worker holds only what `ledger_runtime` grants (R2-B1) |
+| G0-21 | `ledger_worker` on `audit.audit_entries` | The same statements | The same results: the worker holds only what `ledger_runtime` grants (R2-B1). From Phase 5's migration 0064 its `SELECT` is of `audit_id` only |
 | G0-22 | `ledger_app` on `intelligence.event_outbox` | `UPDATE … SET status = 'delivered'`, and the same for each delivery-state column; `DELETE`; `TRUNCATE`; `INSERT` naming `status`, naming `delivered_subscribers`, naming `next_attempt_at`, naming `created_at` and naming `occurred_at` (R2-05); an explicit-column `INSERT` of the envelope columns; `SELECT` | Every `UPDATE`, `DELETE`, `TRUNCATE` and non-envelope `INSERT` is refused: **the API role cannot change delivery state, or set it at insert**. The envelope-column `INSERT` and the `SELECT` succeed |
 | G0-23 | `ledger_worker` on `intelligence.event_outbox` | `UPDATE` of each delivery-state column; `UPDATE` of each envelope column (`payload`, `company_id`, `event_type`, `actor_id`, `job_id`, `causation_event_id`, `causation_actor_id`, `occurred_at`, `source_object_id`); `DELETE`; `TRUNCATE` | The delivery-state updates succeed. Every envelope update, `DELETE` and `TRUNCATE` is refused |
 | G0-24 | `intelligence.event_log` | As `ledger_app`: `INSERT`, `UPDATE`, `DELETE`. As `ledger_worker`: an `INSERT` of the copied columns; an `INSERT … ON CONFLICT (event_id) DO NOTHING` of a duplicate; an `INSERT` naming `event_log_id` or `logged_at`; `UPDATE`; `DELETE`; `TRUNCATE` | `ledger_app` can only `SELECT`. `ledger_worker` can insert the copied columns, and the duplicate is silently skipped. Everything else is refused |

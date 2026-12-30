@@ -1301,6 +1301,7 @@ Each row is changed by the named job **before** the commit that would break it, 
 | Lists of every module's audit or event types (Phases 3 to 4a) | New types | Narrow to the own module | T0 |
 | **Phase 4:** a test that lists the Review Centre's optional ports or the kinds of `UnfinishedItem` exactly (found by search) | Part 5.4 adds one of each | "At least" | T0 |
 | **Phase 3 and earlier:** `migrate.db.test.ts` | `financial` must be declared | P, first | P |
+| **Phase 0:** `assertGrantsIntact` (`server/tests/support/unit-helpers.ts`, run by every gate file) and G0-21 | M4b takes the worker's read of the audit log | They ask the worker for `SELECT (audit_id)` only, green before and after | G2, before M4b |
 | G1-76 | Each new table needs the single-column `company_id` key | Custom SQL in the commit that creates it | M1 |
 | Earlier `TRUNCATE` rows on tables `financial` references (jobs, users, submissions, items, locations, assets) | Those are referenced already, so their answers should not change | T0 confirms | T0 |
 | `entry-points.db.test.ts`, `env` tests, `.env.example` | Start-up; no new variable | M2 confirms | — |
@@ -1324,7 +1325,7 @@ Apps that bind a fake effects port need no change: they keep `true`. M2 turns th
 | **5.3** | M3 `financial: records and totals` | Q5-01 to 03, the usage part of Q5-09; routes | Reads only |
 | | G3 | §9.4 | |
 | **5.4** | M4a `financial: correction types` | Correction domain; the correction audit and event types registered | Nothing records them yet |
-| | M4b `inventory: stock corrections` | 4a §4.16: migration (which also takes `SELECT` on `audit.audit_entries` from `ledger_runtime` and gives it to `ledger_app`: audit entries hold prices and pay, and the worker process only writes them; Phase 0 §3.5 and its tests follow), subscriber (its payload taking `workerId: null`), `findUnappliedUsage` | Its types exist |
+| | M4b `inventory: stock corrections` | 4a §4.16: migration (which also takes `SELECT` on `audit.audit_entries` from `ledger_runtime` and gives it to `ledger_app`, and `SELECT (audit_id)` alone to `ledger_worker`, since an append answers the new row's id: audit entries hold prices and pay, and the worker process only writes them; Phase 0 §3.5 and its tests follow), subscriber (its payload taking `workerId: null`), `findUnappliedUsage` | Its types exist |
 | | M4c `financial: corrections` | UC5-04 to 06, Q5-04, 05, the correction part of Q5-09; the Review Centre's export `isOnlyCeoForCorrection` (§1.5); §4.16: the token, the Review Centre's optional port, the kind, the binding and `requireUnfinishedCorrections: true` in the registry | Every event has its subscriber from the first one; a port and its provider arrive together |
 | | G4 | §9.5, with G4a-73 to 78 | |
 | **5.5** | M5 `financial: payroll` | **One commit:** the requirement of `identity.ceoReentry`, UC5-07, 08, Q5-06 to 08, `payroll_record_correction_required` | The port is provided since Phase 4 |
