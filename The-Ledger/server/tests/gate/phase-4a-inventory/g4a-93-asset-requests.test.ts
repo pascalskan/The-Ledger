@@ -130,6 +130,15 @@ describe('G4a-94 rate and purchase-cost requests', () => {
     expect([await statusOf(rate), await statusOf(first)]).toEqual(['pending', 'pending']);
   });
 
+  it('G4a-94: an existing purchase cost changed while waiting: 409, still pending', async () => {
+    const s = await scene(h);
+    const seeded = await seedAsset(h, s, { purchaseCost: '100.00' });
+    const id = await raise(s.p1, purchaseAsk(seeded.assetId, seeded.purchaseCostId));
+    sent(await setCost(s.c1, seeded.assetId, '120.00'), 200);
+    await still(h, s.companyId, async () => refused(await approve(s.c1, id), 'RATE_CHANGED'));
+    expect(await statusOf(id)).toBe('pending');
+  });
+
   it('G4a-94: on a retired asset approval is 422; declining and withdrawing still work', async () => {
     const s = await scene(h);
     const one = await seedAsset(h, s);
@@ -177,6 +186,37 @@ describe('G4a-95 the attacks on asset requests', () => {
       refused(await approve(s.c1, rate), 'REQUEST_NOT_PENDING');
     });
     byTrigger(await trial(h, (c) => c.query(`UPDATE inventory.asset_requests SET decision_note = 'x' WHERE request_id = $1`, [fresh])), 'asset_requests_enforce_rules');
+  });
+
+  it('G4a-95: P2 sees none of P1’s, a manager gets no `current`, and a manager made CEO may approve their own', async () => {
+    const s = await scene(h);
+    const seeded = await seedAsset(h, s, { rate: '4.00', purchaseCost: '100.00' });
+    const id = await raise(s.p1, rateAsk(seeded.assetId, seeded.rateId));
+    const listed = async (token: string) => sent(await aget(g, token, '/requests'), 200).map((r: any) => r.requestId);
+    expect([await listed(s.p2), await listed(s.p1), await listed(s.c1)]).toEqual([[], [id], [id]]);
+    const mine = sent(await aget(g, s.p1, `/requests/${id}`), 200);
+    expect(Object.keys(mine)).not.toContain('current');
+    expect(JSON.stringify(mine)).not.toMatch(/"4\.00"|"100\.00"/);
+    expect(sent(await aget(g, s.c1, `/requests/${id}`), 200).current).toMatchObject({ rate: { costRate: '4.00' }, purchaseCost: { purchaseCost: '100.00' } });
+    await h.ownerQuery(`UPDATE identity.user_roles SET role = 'ceo' WHERE company_id = $1 AND user_id = $2`, [s.companyId, s.pm1.userId]);
+    const promoted = await tokenFor(h, { ...s.pm1, role: 'ceo' });
+    expect(sent(await approve(promoted, id), 200).status).toBe('approved');
+  });
+
+  it('G4a-95: the database holds a purchase-cost approval to the asked amount and decider', async () => {
+    const s = await scene(h);
+    const seeded = await seedAsset(h, s);
+    const id = await raise(s.p1, purchaseAsk(seeded.assetId, null));
+    const c2 = await seedUser(h, { companyId: s.companyId, role: 'ceo' });
+    const paired = (more: Body) =>
+      atEnd(h, async (c) => {
+        const costId = randomUUID();
+        await insert(c, 'inventory.asset_purchase_costs', { company_id: s.companyId, purchase_cost_id: costId, asset_id: seeded.assetId, purchase_cost: '250.00', currency: 'GBP', set_by: s.ceo.userId, ...more });
+        await c.query(`UPDATE inventory.asset_requests SET status = 'approved', decided_by = $2, decided_at = now(), purchase_cost_id = $3 WHERE request_id = $1`, [id, s.ceo.userId, costId]);
+      });
+    broke(await paired({ purchase_cost: '250.01' }), '42501', 'asset_request_paired', 'another amount');
+    broke(await paired({ set_by: c2.userId }), '42501', 'asset_request_paired', 'another decider');
+    expect(await paired({}), 'the twin').toEqual({ ok: true });
   });
 
   it('G4a-95 (L): two approvals of one new-asset request make one asset', async () => {

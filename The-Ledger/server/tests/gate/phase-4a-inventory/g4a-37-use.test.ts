@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
+import { spyOnStatements } from '../../support/phase1/statement-spy.ts';
 import type { Gate } from '../../support/phase2/http.ts';
 import { seedSite, seedWorkerProfile } from '../../support/phase3/part-1.ts';
 import { seedAssignment, seedJob } from '../../support/phase3/part-2.ts';
@@ -83,6 +84,30 @@ describe('G4a-37 in use is read, never stored, and blocks nothing', () => {
     const after = sent(await apost(g, s.p1, `/${moved}/assignments`, assignment({ siteId: s.s1 }, { replaces: held[1] })), 201);
     expect([after.status, after.shiftOpen]).toEqual(['assigned', true]);
     expect(sent(await maintain(g, s.p1, broken), 201)).toMatchObject({ status: 'maintenance', shiftOpen: true });
+  });
+});
+
+describe('the asset page', () => {
+  it('reads with the same number of statements whatever its size', async () => {
+    const s = await scene(h);
+    const counts: number[] = [];
+    let made = 0;
+    for (const each of [1, 5]) {
+      for (; made < each; made += 1) {
+        for (const target of [{ jobId: s.j1 }, { workerId: s.worker1.userId }, { siteId: s.s1 }]) await seedAsset(h, s, { purchaseCost: '1.00', target });
+        const asset = await makeAsset(g, s.c1);
+        await assign(g, s.c1, asset, { jobId: s.j2 });
+        sent(await maintain(g, s.c1, asset), 201);
+      }
+      const spy = spyOnStatements();
+      try {
+        expect(sent(await aget(g, s.c1, '/?limit=50'), 200)).toHaveLength(each * 4);
+        counts.push(spy.statements.length);
+      } finally {
+        spy.restore();
+      }
+    }
+    expect(counts[1]).toBe(counts[0]);
   });
 });
 
