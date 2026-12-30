@@ -15,21 +15,26 @@ import * as p5 from '../../support/phase5/seeds.ts';
 let h: Harness;
 let b: Books;
 let company: string;
-/** One more entry of W1, in no export. */
+/** Two more entries of W1, in no export. */
 let spare: string;
+let spare2: string;
 
 beforeAll(async () => {
   h = await createHarness();
   await h.fixtures();
   b = await seedBooks(h);
   company = b.w.companyId;
-  const shift = await endedShift(h, b.w);
-  spare = await p5.committed(h, async (c) => {
-    const id = await p5.pendingTimesheet(c, b.w, shift);
-    await p5.openSubmission(c, company, id, b.w.ceo.userId);
-    await p5.approveSubmission(c, company, id, b.w.ceo.userId);
-    return p5.timesheetEntry(c, company, id);
-  });
+  const entry = async () => {
+    const shift = await endedShift(h, b.w);
+    return p5.committed(h, async (c) => {
+      const id = await p5.pendingTimesheet(c, b.w, shift);
+      await p5.openSubmission(c, company, id, b.w.ceo.userId);
+      await p5.approveSubmission(c, company, id, b.w.ceo.userId);
+      return p5.timesheetEntry(c, company, id);
+    });
+  };
+  spare = await entry();
+  spare2 = await entry();
 });
 afterAll(async () => {
   await h?.close();
@@ -166,6 +171,82 @@ describe('G5-10 a correction record is its approved request', () => {
   });
 });
 
+describe('G5-10(f) values that do not belong, and a voided record', () => {
+  const RULES = 'correction_requests_rules';
+  const asked = (recordId: string, kind: 'void' | 'adjustment', values: Record<string, unknown>, baseSequence = 0) =>
+    asApp((c) => p5.requestCorrection(c, { companyId: company, recordId, kind, values, baseSequence, requestedBy: b.w.ceo2.userId }));
+
+  it('G5-10(f): a value the record’s type does not state, any value on a void, a fraction of a second or minute', async () => {
+    const [ts, material, usage, cost, line] = [b.ts.recordId, b.report.mutations[0], b.report.usage[0], b.direct.recordId, b.direct.lineId];
+    for (const [label, recordId, values] of [
+      ['timesheet', ts, { new_worked_seconds: 3000, new_quantity: '3000', new_unit_value: '19.00' }],
+      ['material', material, { new_quantity: '2.5', new_unit_value: '3.00' }],
+      ['usage', usage, { new_quantity: '91', new_unit_value: '4.00' }],
+      ['expense', cost, { new_amount: '20.00', new_category: 'other', new_date_incurred: '2026-01-04', new_description: 'Another' }],
+      ['charge', line, { new_amount: '20.00' }],
+    ] as const) {
+      await accepted(label, asked(recordId, 'adjustment', values));
+    }
+    for (const [label, recordId, values] of [
+      ['an amount on a timesheet', ts, { new_amount: '20.00' }],
+      ['worked time on a material', material, { new_worked_seconds: 60 }],
+      ['an amount on a material', material, { new_amount: '20.00' }],
+      ['worked time on usage', usage, { new_worked_seconds: 60 }],
+      ['an amount on usage', usage, { new_amount: '20.00' }],
+      ['a quantity on an expense', cost, { new_quantity: '2' }],
+      ['a unit value on an expense', cost, { new_unit_value: '2' }],
+      ['worked time on an expense', cost, { new_worked_seconds: 60 }],
+      ['a quantity on a charge', line, { new_quantity: '2' }],
+      ['a unit value on a charge', line, { new_unit_value: '2' }],
+      ['worked time on a charge', line, { new_worked_seconds: 60 }],
+      ['a fraction of a second', ts, { new_quantity: '1800.5' }],
+      ['a fraction of a minute', usage, { new_quantity: '90.5' }],
+    ] as const) {
+      byTrigger(await asked(recordId, 'adjustment', values), RULES, label);
+    }
+    for (const values of [
+      { new_quantity: '1' }, { new_unit_value: '1' }, { new_worked_seconds: 1 }, { new_amount: '1' },
+    ]) {
+      byTrigger(await asked(ts, 'void', values), RULES, `on a void: ${JSON.stringify(values)}`);
+    }
+  });
+
+  it('G5-10(f): a voided record is not voided again, and an adjustment of one states its quantity or amount', async () => {
+    const again = { recordId: b.voided, baseSequence: 1, requestedBy: b.w.ceo2.userId } as const;
+    const worked = { new_worked_seconds: 1800, new_quantity: '1800' };
+    await accepted('reinstated', corrected({ ...again, kind: 'adjustment', values: worked }));
+    byTrigger(await corrected({ ...again, kind: 'void' }), MATCH, 'a void of a voided record');
+    for (const [label, values] of [
+      ['only the rate', { new_unit_value: '20.00' }], ['only worked time', { new_worked_seconds: 1800 }],
+      ['only billable time', { new_quantity: '0' }], ['nothing', {}],
+    ] as const) {
+      byTrigger(await corrected({ ...again, kind: 'adjustment', values }), MATCH, label);
+    }
+    /** A cost voided and then adjusted, in one transaction. */
+    const cost = (values: Record<string, unknown>) =>
+      asApp(async (c) => {
+        const spec = { companyId: company, recordId: b.direct.recordId, requestedBy: b.w.ceo2.userId, approvedBy: b.w.ceo.userId };
+        await p5.correct(c, { ...spec, kind: 'void' });
+        await p5.correct(c, { ...spec, kind: 'adjustment', baseSequence: 1, values });
+      });
+    await accepted('a cost with its amount', cost({ new_amount: '5.00' }));
+    byTrigger(await cost({ new_category: 'other' }), MATCH, 'a cost with only a category');
+  });
+
+  it('G5-10(f): the status follows the highest sequence, also where the deferred rules were asked early', async () => {
+    const back = (status: 'voided' | 'adjusted' | null) =>
+      asApp(async (c) => {
+        const spec = { companyId: company, recordId: b.ts.recordId, requestedBy: b.w.ceo.userId, approvedBy: b.w.ceo.userId };
+        await p5.correct(c, { ...spec, kind: 'adjustment', values: { new_unit_value: '20.00' } });
+        await p5.correct(c, { ...spec, kind: 'void', baseSequence: 1 });
+        await c.query('SET CONSTRAINTS ALL IMMEDIATE');
+        if (status !== null) await p5.setRecordStatus(c, company, b.ts.recordId, status);
+      });
+    await accepted('adjusted, then voided', back(null));
+    byTrigger(await back('adjusted'), 'records_status_only');
+  });
+});
+
 interface Line {
   readonly recordId?: string;
   readonly over?: Record<string, unknown>;
@@ -231,6 +312,34 @@ describe('G5-11 payroll and the pending key', () => {
     ] as Array<[string, Line, Record<string, unknown>, string?]>) {
       byTrigger(await asApp((c) => byHand(c, line, row, periodEnd)), rules, label);
     }
+  });
+
+  it('G5-11(e): an entry after its row was summed, and an entry before its row in one statement', async () => {
+    const later = (early: boolean) =>
+      asApp(async (c) => {
+        const paid = await p5.payrollExport(c, { companyId: company, createdBy: b.w.ceo.userId, recordIds: [spare] });
+        if (early) await c.query('SET CONSTRAINTS ALL IMMEDIATE');
+        await insert(c, 'financial.payroll_record_entries', {
+          company_id: company, record_id: spare2, payroll_record_id: paid.payrollRecordIds[0], worked_seconds: 3600, billable_seconds: 3600,
+          gross_value: '18.00', correction_sequence: 0,
+        });
+      });
+    byTrigger(await later(false), 'payroll_records_totals', 'at the end');
+    byTrigger(await later(true), 'payroll_records_totals', 'asked early');
+
+    const oneStatement = await asApp(async (c) => {
+      const [exportId, payrollRecordId] = [randomUUID(), randomUUID()];
+      await insert(c, 'financial.payroll_exports', { company_id: company, export_id: exportId, period_start: '2000-01-01', period_end: '2030-01-01', created_by: b.w.ceo.userId });
+      await c.query(
+        `WITH child AS (
+           INSERT INTO financial.payroll_record_entries (company_id, record_id, payroll_record_id, worked_seconds, billable_seconds, gross_value, correction_sequence)
+           VALUES ($1, $2, $3, 3600, 3600, 18.00, 0) RETURNING 1)
+         INSERT INTO financial.payroll_records (company_id, payroll_record_id, export_id, worker_id, classification, worked_seconds, billable_seconds, gross_value, entry_count)
+         SELECT $1, $3, $4, $5, 'employee', 3600, 3600, 18.00, 1 FROM child`,
+        [company, spare, payrollRecordId, exportId, b.w.worker1.userId],
+      );
+    });
+    byTrigger(oneStatement, 'payroll_record_entries_rules');
   });
 
   it('G5-11(e): a row’s totals are its entries’', async () => {

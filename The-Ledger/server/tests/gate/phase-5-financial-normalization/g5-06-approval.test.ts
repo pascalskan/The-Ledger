@@ -229,6 +229,42 @@ describe('G5-07 a record holds what was approved', () => {
   });
 });
 
+describe('G5-07(e) a child written before its header, by one statement', () => {
+  /** `make` writes a header and its row; here the row goes first, in the header's statement. */
+  const reversed = async (c: p5.Tx, make: (cap: p5.Tx) => Promise<unknown>) => {
+    const [parent, child] = await p5.statementsOf(make);
+    await p5.childFirst(c, child!, parent!);
+  };
+  async function refused(submissionId: string, table: string, make: (c: p5.Tx, over: p5.RecordOver) => Promise<unknown>, wrong: p5.RecordOver) {
+    byTrigger(await approving(submissionId, (c) => reversed(c, (cap) => make(cap, wrong))), `${table}_matches_source`, table);
+  }
+
+  it('G5-07(e): a wrong rate and amount, for each kind of record', async () => {
+    await refused(sub.timesheet, 'timesheet_entries', (c, over) => p5.timesheetEntry(c, company, sub.timesheet, over),
+      { header: { amount: '19.00' }, kind: { rate: '19.00' } });
+    await refused(sub.expense, 'expense_entries', (c, over) => p5.expenseEntry(c, company, sub.expense, over),
+      { header: { amount: '41.00' }, kind: { category: 'other' } });
+    await refused(sub.report, 'inventory_mutations', (c, over) => p5.inventoryMutation(c, company, sub.report, { lineNo: 1, locationId: w.depot }, over),
+      { header: { amount: '6.00' }, kind: { quantity: '3' } });
+    await refused(sub.report, 'equipment_usage_records', (c, over) => p5.equipmentUsage(c, company, sub.report, { lineNo: 1 }, over),
+      { header: { amount: '6.00' }, kind: { cost_rate: '4.00' } });
+    byTrigger(await approving(sub.expense, async (c) => {
+      const entry = await p5.expenseEntry(c, company, sub.expense);
+      await reversed(c, (cap) => p5.invoiceLine(cap, company, sub.expense, entry, { header: { amount: '41.00' }, kind: { description: 'Another description' } }));
+    }), 'invoice_line_items_matches_source', 'invoice_line_items');
+  });
+
+  it('G5-07(e): a correction request before its record, by the record’s own worker', async () => {
+    byTrigger(await approving(sub.expense, async (c) => {
+      const recordId = randomUUID();
+      const [header, row] = await p5.statementsOf((cap) => p5.expenseEntry(cap, company, sub.expense, { recordId }));
+      const [request] = await p5.statementsOf((cap) => p5.requestCorrection(cap, { companyId: company, recordId, kind: 'void', requestedBy: w.worker1.userId }));
+      await p5.childFirst(c, request!, header!);
+      await c.query(row![0], row![1]);
+    }), 'correction_requests_rules');
+  });
+});
+
 describe('G5-08 a header has its row', () => {
   it('G5-08: a header with no row of its kind is refused when the transaction ends', async () => {
     byTrigger(await approving(sub.cash, (c) => c.query(

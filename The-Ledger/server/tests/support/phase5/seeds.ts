@@ -132,6 +132,34 @@ export async function rejectSubmission(c: Tx, companyId: string, id: string, by:
 }
 
 // ---------------------------------------------------------------------------
+// A child before its parent (3.9)
+// ---------------------------------------------------------------------------
+
+export type Statement = readonly [sql: string, params: unknown[]];
+/** The statements a helper would run, without running them. */
+export async function statementsOf(write: (c: Tx) => Promise<unknown>): Promise<Statement[]> {
+  const statements: Statement[] = [];
+  const recorder = {
+    query: async (sql: string, params: unknown[] = []) => {
+      statements.push([sql, params]);
+      return { rows: [] };
+    },
+  };
+  await write(recorder as unknown as Tx);
+  return statements;
+}
+/**
+ * One statement: the child in a data-modifying `WITH`, then the parent, which reads it and so runs after it. A key is
+ * asked only at the end of the statement. `parent` is an `INSERT … SELECT … WHERE …`.
+ */
+export function childFirst(c: Tx, child: Statement, parent: Statement) {
+  const [childSql, childParams] = child;
+  const [sql, params] = parent;
+  const shifted = sql.replace(/\$(\d+)/g, (_, n) => `$${Number(n) + childParams.length}`);
+  return c.query(`WITH child AS (${childSql} RETURNING 1) ${shifted} AND EXISTS (SELECT 1 FROM child)`, [...childParams, ...params]);
+}
+
+// ---------------------------------------------------------------------------
 // Records (schema `financial`, 3.2 and 3.3)
 // ---------------------------------------------------------------------------
 
