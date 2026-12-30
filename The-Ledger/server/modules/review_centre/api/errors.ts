@@ -38,7 +38,7 @@ const REFUSALS: Readonly<Record<RefusalCode, readonly [status: number, message: 
   REASON_REQUIRED: [422, "Give a reason."],
   BILLABLE_OUT_OF_RANGE: [422, "Billable time cannot be more than the time worked."],
   LOCATION_NOT_AVAILABLE: [422, "Choose a stock location that can be used."],
-  LOCATION_NOT_ALLOWED: [422, "That store is another manager's. Choose another location."],
+  LOCATION_NOT_ALLOWED: [422, "You cannot use that store. Choose another location."],
   INVALID_TRANSITION: [422, "This cannot be done in its current state."],
   SHIFT_IN_PROGRESS: [422, "A shift is still in progress."],
   UPLOAD_CLOSED: [422, "Files can no longer be added to this."],
