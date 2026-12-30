@@ -253,6 +253,7 @@ describe("approved usage (UC4a-22, 23)", () => {
       [USED, { ...mutation("1"), workerId: null }],
       [EQUIPMENT, { ...equipment(), workerId: null }],
       // Not the payload.
+      [EQUIPMENT, { ...equipment(), costRate: "4.5" }],
       [USED, mutation("0")],
       [USED, mutation("-1")],
       [USED, mutation("1.0001")],

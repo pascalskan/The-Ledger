@@ -28,8 +28,9 @@ async function applyStock(deps: UsageDependencies, uow: UnitOfWork, payload: unk
     return;
   }
   const item = (await deps.items.find(uow, mutation.stockItemId))!;
-  // The worker's role reads no location. A closed one holds nothing above zero, so it cannot fall
-  // below a threshold; late usage at an archived site's store may alert once (§4.4).
+  // The worker's role reads no location, so none is taken as closed. Late usage at an archived site's
+  // store may alert once (§4.4). Once part 5.4 returns stock to a closed place, one there may hold
+  // goods again: §4.4 will accept one alert there too.
   await announce(
     deps,
     uow,
