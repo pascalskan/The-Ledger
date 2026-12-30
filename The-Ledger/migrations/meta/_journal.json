@@ -365,6 +365,34 @@
       "when": 1798600042065,
       "tag": "0051_inventory_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798602664709,
+      "tag": "0052_inventory_asset_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1798602667564,
+      "tag": "0053_inventory_asset_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798602670061,
+      "tag": "0054_inventory_asset_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1798602673024,
+      "tag": "0055_inventory_asset_rules",
+      "breakpoints": true
     }
   ]
 }
