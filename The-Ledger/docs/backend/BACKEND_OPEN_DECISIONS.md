@@ -715,7 +715,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 **Design rulings (PM).**
 - It is called a **direct cost**. **It goes through the Review Centre**, as an expense submission marked as direct, so that nothing becomes financially real without a recorded human approval. It has the fields of an expense and a required reason.
 - A manager adds one only on a job they manage. The CEO approves it, whatever the amount.
-- **The CEO's own counts at once.** Entering it is the approval, recorded as such in the same transaction. With a receipt to attach, it waits until the file has arrived and the CEO confirms it. This is the only case in which someone decides what they entered themselves: a direct cost, and a CEO.
+- **The CEO's own counts at once.** Entering it is the approval, recorded as such in the same transaction. With a receipt to attach, it waits, and the CEO confirms it once the file has arrived. If the file never arrives, the rule for a missing receipt applies, as for any expense: a reason above £25. This is the only case in which someone decides what they entered themselves: a direct cost, and a CEO.
 - It is nobody's work and no worker is owed it. It creates one expense entry (and one client charge if billable): never pay, hours or stock. It has no worker, so no assignment or grace period is asked for.
 - Only an amount above zero. Taking money off a job is done by correcting the record that put it there.
 - On a finished job it is a late cost (D-35), decided by the CEO only.

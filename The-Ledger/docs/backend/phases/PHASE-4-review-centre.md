@@ -1,6 +1,6 @@
 # PHASE 4 — REVIEW CENTRE MODULE
 
-Version: v0.15.3 — review round 2 of the amendments
+Version: v0.15.4 — review round 2 of the amendments
 Status: **APPROVED by the owner, December 30, 2026 (D-43 to D-51), PM review of the amendments running.** The plan as approved on December 28 (D-32 to D-42) is built and merged; what D-47, D-48 and D-50 change is built by §11.4 and is **not built**.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4-amend-d43`
@@ -8,6 +8,7 @@ Branch: `agent/backend-architect/phase-4-amend-d43`
 | Version | What changed |
 |---|---|
 | v0.15.3 | Review round 2: the same-cost flag of a direct cost counts refused and withdrawn ones (§4.3, §4.5); what the repeat answer withholds after scope has left (§4.5a, §6.3); why `requires_ceo` is not a database check (§3.11c); G4-135, 138, 141, 144; `g4-18-intake.test.ts` in §11.4 |
+| v0.15.4 | Review round 3: the roles of a direct cost come from `access-policy.ts` (§4.5a, G4-145) |
 | v0.15.2 | Review round 1: a sender's exact repeat of a direct cost is answered before the scope test (§4.5a); `canWithdraw`, `canCorrect`, `canReenter` and `canDecide` for direct costs (§6.3); §11.4's commits and gate changes; G4-138, 141, 143, 144 |
 | v0.15.1 | Matched to Phase 4a v1.0 and Phase 5 v1.0: D-45 asked at approval from 4a job M3 (§4.6, §4.7, UC4-08, §6.4); `isOnlyCeoForCorrection` (§4.7); how the no-provider rows run once the port is required (§9.1, G4-137) |
 | v0.15.0 | D-47: gross value is rate × hours worked, never changed by billable time (§3.4, §3.11c). D-48: direct costs (§4.5a, §3.11c, UC4-18). D-50: `findPriceVisible` dropped. G4-134 to 144, G4-118 dropped, job §11.4 |
@@ -160,7 +161,7 @@ Submissions made before Phase 5 stay pending and are approved later with the rat
 | Identity's `listActiveUsers(uow, { roles: ['ceo'], limit: 3 })` and `getUserContexts` (both built) | Whether another CEO is active; whether an author has left; whether the job's PM is still an active `pm` or `ceo` (§4.16) |
 | Only the CEO cancels a job that has losses; a PM asks (D-30) | §4.9, C4-29 |
 
-### 1.6 Open answers of earlier phases that this draft rests on
+### 1.6 Open answers of earlier phases that this plan rests on
 
 | Question | Assumed | If answered otherwise |
 |---|---|---|
@@ -911,7 +912,7 @@ A cost a CEO or PM adds to a job without a worker sending anything. It is a `sub
 
 | Step | What |
 |---|---|
-| 1 | `lockAndConfirm(['ceo','pm'])` |
+| 1 | `lockAndConfirm` with the roles `access-policy.ts` gives for adding a direct cost |
 | 2 | Job `S` (`lockJobForSubmission`; unknown `404`) |
 | 3 | The sender's own exact repeat: the id is a direct cost this actor sent, with the same content (job, amount, currency, category, date, description, billable, reason, receipt): `200` with the row **as it stands**, **before the scope test**, so a lost reply is answered even after the job has passed to another PM, and then without what a reviewer alone sees (§6.3). A waiting one is never approved by a repeat, whatever the sender's role is now |
 | 4 | Scope, above: `404` |
@@ -1889,6 +1890,7 @@ Users as §9.1. "Records" are the fake port's.
 | G4-142 | **Closing and finished jobs** (Inv 29). A waiting direct cost: close, cancel. Rejected and withdrawn ones: close, then acknowledged. On `closed` and `cancelled` jobs: C1 adds with no receipt; P1 adds, P1 tries to approve, then C1 approves. **L:** add against close, both senders | `blocked`; refused; listed in `UNFINISHED_ITEMS` and in the losses of cancelling; approved late at once; waits in P1's queue as a late cost, `403`, approved; counted or stored late, never a pending ordinary row on a closed job |
 | G4-143 | **Withdrawal.** P1 withdraws unopened; after C1 opened; C1 opens their own waiting one (a receipt declared), reads `canWithdraw`, then withdraws; C2 opens C1's first, C1 reads `canWithdraw` and withdraws; P2 withdraws P1's; as app, withdraw a row another user opened | `200`; `409 REVIEW_STARTED`; `true`, `200` with `ExpenseWithdrawn` carrying `isDirect: true`; `false`, `409 REVIEW_STARTED`; `404`; trigger |
 | G4-144 | **Beside other costs.** C1 adds the same date and amount twice; P1 adds what W1 sent; after a rejected direct cost of P1's, W1's cost on the job; a direct cost at each item limit, a CEO's immediate one included. On a rejected one P1 added: P1 names it on `/me/expenses`; P1 corrects it on top; C1 does; J1 is passed to another PM, who does; P1 is archived and C1 names it on `/me/expenses`. A correction on top of an approved one. An archived adder's waiting one, approved by C1 with an override reason. C1 rejects W1's cost, then adds the same as a direct cost with no receipt; the same after W1 withdraws one; P1 adds one that was rejected | `same_cost_other_sender` on each pair; no `same_day_expenses` or `uncorrected_ceo_expense` from or on a direct cost; `429` with its notice. Throughout, the rejected one has `canCorrect: false` on `/me` and `canReenter: false` on its review detail. `422 CORRECTION_NOT_ALLOWED`; `403`; stored; stored; `422 CORRECTION_NOT_ALLOWED`. `409 CORRECT_THE_RECORD`; `200`. `same_cost_other_sender` lists the old one as `rejected` or `withdrawn`, on the two approved at once (in their `expense_approved` entries too) and on P1's waiting one |
+| G4-145 | **D-43, one place.** Scan the direct-cost use case file, the lines that declare its route, and the new migrations of §3.11c for `ceo` and `pm` as string literals, a comparison on `.role` and a constant list of roles. Older code of this module names roles and is not scanned | None found: both ask `domain/access-policy.ts` |
 
 ### 9.7 Mutations that must turn a test red
 
@@ -1947,6 +1949,7 @@ Users as §9.1. "Records" are the fake port's.
 | Drop `is_direct` from one database condition | G4-140, G4-143 |
 | Commit a CEO's direct cost before the port answers, or answer the limit before the missing provider | G4-137 |
 | Skip the job scope on direct costs, or let a repeat approve | G4-135, G4-141 |
+| Name a role in the direct-cost use case, its route or the new migrations | G4-145 |
 | Ask the author in the same-cost flag of a direct cost, or not except it from the other two | G4-144 |
 | Leave refused or withdrawn costs out of a direct cost's same-cost flag, or the flag out of its immediate approval's entry | G4-144 |
 | Stop marking a direct cost `requires_ceo` | G4-138 |
@@ -1969,7 +1972,7 @@ Users as §9.1. "Records" are the fake port's.
 | D-26, D-27 | 42, 43, 77, 110–116, 119–121 |
 | D-32 to D-35 | 42, 115; 54; 127; 128, 129 |
 | D-36 | 109, 126, 130, 131 |
-| D-47, D-48 | 15, 48, 134; 135–144 |
+| D-47, D-48 | 15, 48, 134; 135–145 |
 | D-37, D-39, D-40 | 26; 66; 132 |
 | Download headers | 124 |
 | Tenant and owner separation on submissions; CEO-only items | 122; 123 |
@@ -1987,7 +1990,7 @@ Users as §9.1. "Records" are the fake port's.
 | 4.2 | 18–34, 76, 93–95, 98, 100, 107, 122, 124, 126–128, 132, 133 | 23, 30, 33, 98 (carried files, in 4.3), 122, 128 (decisions, corrections and withdrawal, in 4.3), 132 (closing, in 4.4), 133 (warnings, in 4.3), 127 (corrections, in 4.3) |
 | 4.3 | 35–62, 73–75, 77–79, 81–92, 96, 97, 99, 101–105, 108–117, 121, 123, 129–131 | 58, 59 (the advisory half lands in 4.4), 113 (its close preview, in 4.4), 129 (priorities and analytics, in 4.4), 60, 61, 90, 91 (closure and priorities land in 4.4) |
 | 4.4 | 63–72, 106, 125 | — |
-| §11.4 | 134–144 | — |
+| §11.4 | 134–145 | — |
 
 Number 118 is not used. "Grow later" rows are extended as tables, routes and types arrive; only the last part asserts final lists. In a row, a half that needs a later command (approval, a management route) lands with that part. A `closed` or `cancelled` job before part 4.4 is seeded as the owner.
 
@@ -2138,7 +2141,7 @@ A1 reads Operational only through what it already uses (`lockJobForSubmission`, 
 | `g4-35-approval.test.ts` | G4-48 as §9.5. G4-61's expense case compares every value given to the port: it gains `submittedBy` and `false` for `isDirect` (a `null` `directReason` is left out as other absent values are). G4-61's timesheet case: the gross after the cut is `'18.00'`, not `'9.00'`. G4-81's timesheet detail key list (`FIELDS`) gains `isDirect` |
 | `g4-900` (final lists) | `POST /direct-costs` with `ceo`, `pm`; the audit type |
 | `g4-18-intake.test.ts` | G4-33's hand-written list of intakes gains `POST /direct-costs`, with a CEO and a PM as sender (G4-135's (L) case) |
-| New file for §9.6a | G4-134 to 144 |
+| New file for §9.6a | G4-134 to 145 |
 
 Each job searches again for `gross`, `findPriceVisible` and exact key lists before its first commit.
 

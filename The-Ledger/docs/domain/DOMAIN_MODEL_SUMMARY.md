@@ -49,7 +49,7 @@ Every decision recorded here derives from a frozen domain document. Contradictio
 | Shift | `shift_id` | Job, Worker | Timesheet, Report |
 | Timesheet Submission | `timesheet_id` | Job, Worker, Shift | TimesheetEntry |
 | Worker Report | `report_id` | Job, Worker, Shift | InventoryMutation (per stock item), EquipmentUsageRecord (per equipment item) |
-| Expense Submission | `expense_id` | Job, Worker | ExpenseEntry, InvoiceLineItem (if billable) |
+| Expense Submission | `expense_id` | Job, Worker (none for a direct cost, D-48) | ExpenseEntry, InvoiceLineItem (if billable) |
 | Issue Log | `issue_id` | Job, Worker, Site | Linked Expense Submissions |
 | Client Request | `request_id` | Client, Job (optional) | (triggers new Job via PM/CEO action) |
 | Stock Item | `stock_item_id` | Company | InventoryMutation records |
@@ -57,7 +57,7 @@ Every decision recorded here derives from a frozen domain document. Contradictio
 | Stock Level | `level_id` | Stock Item, Stock Location | — |
 | Asset | `asset_id` | Company | EquipmentUsageRecord records, Asset Assignment |
 | TimesheetEntry | `te_id` | Job, Worker, Timesheet Submission | PayrollRecord |
-| ExpenseEntry | `ee_id` | Job, Worker, Expense Submission | InvoiceLineItem (if billable) |
+| ExpenseEntry | `ee_id` | Job, Worker (none for a direct cost), Expense Submission | InvoiceLineItem (if billable) |
 | InventoryMutation | `im_id` | Job, Worker, Report, Stock Item, Stock Location | — |
 | EquipmentUsageRecord | `eur_id` | Job, Worker, Report, Asset | — |
 | InvoiceLineItem | `ili_id` | Job | Invoice |

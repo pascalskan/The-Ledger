@@ -181,7 +181,7 @@ So until Phase 5 the levels leave out all usage reported so far; the opening cou
 | Phase 0 §3.5, §4.5, §4.9, §4.10; Phase 2 §4.9–§4.10; Phases 3 and 4 drafts; `server/platform/registry/types.ts` | Platform rules |
 | `client/src/lib/mockData.ts` | Behaviour only. The prototype merges stock by name, deletes records, drops a deduction without a word when the count is too low, and prices equipment with a client day rate. None of that carries over |
 
-### 2.3 Where the sources disagree, and where this draft departs
+### 2.3 Where the sources disagree, and where this plan departs
 
 | ID | Conflict | Treatment |
 |---|---|---|

@@ -1,6 +1,6 @@
 # PHASE 5 — FINANCIAL NORMALIZATION MODULE
 
-Version: 1.0.2 — the owner's answers D-43 to D-51 applied; review rounds 1 and 2
+Version: 1.0.3 — the owner's answers D-43 to D-51 applied; review rounds 1 to 3
 Status: **APPROVED by the owner, December 30, 2026 (D-43 to D-51). PM review of the amendments running.**
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-5-amend-d43`
@@ -35,8 +35,9 @@ The owner's questions, numbered `OQ5-nn`, and their answers are in §12. Where s
 | 1.0 | The owner's answers, D-43 to D-51: pay and labour cost on hours worked; direct costs; the client charge corrected apart from its cost, with the `chargeDiffers` warning; one total for the CEO and the job's PM |
 | 1.0.1 | Review round 1: multi-line text columns take the rule in lines; billable time follows a raise of worked time where the two were equal; `chargeStands` needs a charge above 0; gate rows and coverage put right |
 | 1.0.2 | Review round 2: billable follows a raise where the two are equal now; the request detail shows the resulting times; a demotion during a request (G5-62) |
+| 1.0.3 | Review round 3: a gate row for "one place names the roles" (G5-88); the index that serves the direct-cost look-up |
 
-**Depends on** Phase 2 (approved, v0.8.9, D-22's e-mail codes for workers included) and Phase 3 (v1.1.2, approved). Phase 4 (v0.14.3) is approved with D-32 to D-42 and built; its amendment for D-47, D-48 and D-50 is built before this phase. Phase 4a (v1.0) is approved with D-43 to D-46. What rests on an earlier phase's question is marked `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
+**Depends on** Phase 2 (approved, v0.8.9, D-22's e-mail codes for workers included) and Phase 3 (v1.1.2, approved). Phase 4 is approved with D-32 to D-42 and built; its amendment for D-47, D-48 and D-50 (v0.15) is built before this phase. Phase 4a (from v1.0.2) is approved with D-43 to D-46. What rests on an earlier phase's question is marked `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
 
 ---
 
@@ -412,6 +413,7 @@ Names as Phase 4a §3.10 (`<table>_pkey`, `_company_id_fkey`, `_<column>_fkey`, 
 | Exports | `created_at, export_id`, newest first | `(created_at, export_id)` |
 | Rows of an export | `worker_id, classification`, ascending | the unique key of `payroll_records` |
 | Usage not applied | `approved_at, record_id`, newest first | the records index |
+| Other approved direct costs of the same date, amount and currency (§4.7) | — | the index of `records` with `worker_id` first, asked as `worker_id IS NULL`, which it serves |
 | Stock corrections not applied | `approved_at, correction_id`, newest first | `correction_records (approved_at, correction_id)` |
 
 The list of entries not yet exported checks every timesheet entry up to the date against the entries' key, so its cost grows with all entries ever made: accepted for v1.
@@ -1114,6 +1116,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | G5-85 | **D-48, corrections.** C1 added a billable direct cost on J1 (P1's). **(i)** C2 active: C1 requests on it, and requests and approves on its charge; P1 requests on the entry, C1 approves it, then C2; C2 requests and approves another. **(ii)** C2 deactivated: C1 requests on the entry, and requests and approves on the charge; P1 requests on the entry, C1 approves it; on another such cost C1 rejects P1's request on the entry. **(iii)** P1 added one: P1 requests on the entry and on the charge; C1 requests and approves. **(iv)** A direct cost that P1 added is voided; P2 adds it again on J2 and C1 approves it; and W1 has an approved expense of the same amount, currency and date; C1 asks to reinstate the first and approves. Then W1's is voided and reinstated in the same way. **(v)** Run the real worker after the voids of direct costs | **(i)** `403 OWN_RECORD` for C1's request and approval on the entry; on the charge `200`; C2 succeeds. **(ii)** C1's request on the entry `403`; on the charge `200`, no `onlyCeo`; the approval and rejection of P1's `200` with `onlyCeo: true`. **(iii)** P1 `403 OWN_RECORD` twice; C1 succeeds. **(iv)** `409 COST_NOT_CONFIRMED` naming the second direct cost only; W1's is not listed, nor a direct cost for W1's. **(v)** No dead letter and no movement |
 | G5-86 | **D-49, corrected apart.** A billable expense of J1. **(a)** Void the entry; reinstate it at another amount. **(b)** Adjust the line above the entry, then below; void the entry and adjust the line again; void the line alone. **(c)** With a request waiting on the line, request and approve one on the entry, then decide the line's. **(d)** With nothing waiting, P1, then P2, ask for a correction of the line | Each approval writes one correction record, for its own record; the other's rows and current amount are unchanged; every one is accepted; both wait at once and each is decided; P1's is accepted, for the CEO to approve; P2 `404` |
 | G5-87 | **D-49, the warning.** A billable and a non-billable expense. Read both records, the list with `chargeDiffers=true` (C1 with and without `jobId`, the job's PM, another PM; with `type=invoice_line_item`; `limit=1`; 1 and 50 rows), the totals, the request detail and the approval's answer: at first; before and after the entry is voided; after the line is voided too; with the line's amount changed to differ, and back; after a change of text alone on a second billable cost, not voided. Then W1's £400 cost voided on J1, sent again on J2 and approved. As B's CEO | Before the void is approved: `record.charge` equal, `chargeAfter` differing, `chargeStands: true`; in the answer the differing amounts in `record.charge`. `chargeDiffers` in turn `false`, `true`, `false`, `true`, `false`, unchanged; the non-billable one `charge: null`, never listed. The filter lists exactly the records whose flag is true, once each; another PM's job `404`; the same statement count for 1 and 50; B sees nothing of A. After the £400: J1's two records listed, J1's and J2's totals both mark 400.00 to the client, nothing blocks it; voiding J1's line clears it |
+| G5-88 | **D-43, one place.** Scan this module's source outside `domain/access-policy.ts` and every test file (`*.test.ts`, `*.db.test.ts`), and its migrations, for `ceo` and `pm` as string literals, a comparison on `.role` and a constant list of roles; read every constraint and trigger function of `financial` | None found |
 
 ### 9.6 Part 5.5: payroll
 
@@ -1154,6 +1157,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | Leave any entry, late hours or the PM's own, out of a PM's totals | G5-82 |
 | Drop the `OWN_RECORD` check | G5-36 |
 | Apply the own-item rule to a CEO on a charge, lift it for a PM there, or lift it on the expense entry | G5-36, G5-85 |
+| Name a role in a route or a use case instead of asking `access-policy.ts` | G5-88 |
 | Give a direct cost its adder as worker, or allow no worker elsewhere | G5-83, G5-84 |
 | Refuse the only CEO on their own direct cost, or let them decide while another CEO is active | G5-85 |
 | Compare a reinstated direct cost with workers' costs, or with none | G5-85 |
@@ -1214,6 +1218,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 | D-36 | 35, 36, 78, 79 |
 | D-39 | 77 |
 | D-41 (the port; Phase 4 gates its own use) | 64, 66, 67, 73 |
+| D-43 | 36, 88 |
 | D-47 | 14, 33, 34, 51, 81 |
 | D-48 | 83, 84, 85 |
 | D-49 | 10, 36, 85, 86, 87 |
@@ -1227,7 +1232,7 @@ G4a-73 to 78 (4a §9.9) run in this part, where they stand; they are not copied 
 
 | Part | Rows | Grow later |
 |---|---|---|
-| 5.1 | G5-01–12, G5-84 | — |
+| 5.1 | G5-01–12, G5-84, G5-88 | 88 (each part's files) |
 | 5.2 | G5-13–25, G5-68, G5-71, G5-74, G5-78, G5-83 | 22; 74 (totals from 5.3, the request from 5.4, export from 5.5); 83 (totals from 5.3, the payroll list from 5.5) |
 | 5.3 | G5-26–32, G5-61, G5-82 | 26–28, 31, 61 (correction and payroll routes); 82 (the correction, from 5.4) |
 | 5.4 | G5-33–38, G5-40–45, G5-60, G5-62, G5-70, G5-72, G5-75, G5-77, G5-79–81, G5-85–87; G4a-73–78 | 70 (B already exported, from 5.5); 79 (the exported entry, from 5.5); 81 (the list and export, from 5.5) |
