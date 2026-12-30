@@ -47,7 +47,7 @@ import { recordView, requestView, type RecordView, type RequestView } from "./re
 export interface CorrectionReadDependencies extends ReadDependencies {
   readonly corrections: Pick<
     CorrectionStore<UnitOfWork>,
-    "findRequest" | "listRequestsByStatus" | "listVoidedEntries" | "listMatchingCosts" | "lineAmountAtDecision"
+    "findRequest" | "listRequestsByStatus" | "listVoidedEntries" | "listMatchingCosts" | "lineAmounts"
   >;
   readonly review: {
     readonly findApprovedOverlaps: typeof findApprovedOverlaps;
@@ -182,22 +182,28 @@ export function createCorrectionReads(deps: CorrectionReadDependencies) {
     return decision(actor, ownership, request.requestedBy, onlyCeo).allowed;
   }
 
-  /** Whether the cost's charge stays behind: for an approved request, as its approval found it (§6.2). */
+  /**
+   * Whether the cost's charge stays behind: for an approved request, as its approval found it (§6.2).
+   * That read also has the line as it now is, which is the newer for `record.charge`.
+   */
   async function standing(
     uow: UnitOfWork,
     record: StoredRecord,
     request: OwnedRequest,
     planned: Planned | null,
     correction: StoredCorrection | null,
-  ): Promise<boolean> {
+  ): Promise<{ readonly stands: boolean; readonly charge: StoredRecord["charge"] }> {
     const type = record.detail.recordType;
     const { charge } = record;
     if (planned !== null) {
-      return chargeStands(type, record.currentAmount, planned.amount, charge?.chargeAmount ?? null);
+      return { stands: chargeStands(type, record.currentAmount, planned.amount, charge?.chargeAmount ?? null), charge };
     }
-    if (correction === null || charge === null || type !== "expense_entry") return false;
-    const then = await deps.corrections.lineAmountAtDecision(uow, charge.lineRecordId, request.requestId);
-    return chargeStands(type, correction.previousAmount, correction.correctedAmount, then);
+    if (correction === null || charge === null || type !== "expense_entry") return { stands: false, charge };
+    const line = await deps.corrections.lineAmounts(uow, charge.lineRecordId, request.requestId);
+    return {
+      stands: chargeStands(type, correction.previousAmount, correction.correctedAmount, line.atDecision),
+      charge: { ...charge, chargeAmount: line.now },
+    };
   }
 
   /**
@@ -225,14 +231,15 @@ export function createCorrectionReads(deps: CorrectionReadDependencies) {
             type === "expense_entry" ? planned.amount : money(charge.expenseAmount),
             type === "expense_entry" ? money(charge.chargeAmount) : planned.amount,
           );
+    const stood = await standing(uow, record, request, planned, correction);
     return {
       ...requestView(sight, { recordId: record.recordId, jobId: record.jobId, recordType: type }, request, people),
-      record: recordView(sight, record, title, people, names),
+      record: recordView(sight, { ...record, charge: stood.charge }, title, people, names),
       ...(sight.hides(type) ? {} : { resultingAmount: planned?.amount ?? null }),
       resultingWorkedSeconds: state?.workedSeconds ?? null,
       resultingBillableSeconds: state?.billableSeconds ?? null,
       chargeAfter: after,
-      chargeStands: await standing(uow, record, request, planned, correction),
+      chargeStands: stood.stands,
       canDecide: await canDecide(uow, actor, record, request),
       ...(sight.decides ? await approvalFacts(uow, actor, record, planned, request) : {}),
     };

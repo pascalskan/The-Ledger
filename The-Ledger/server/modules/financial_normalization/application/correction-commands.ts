@@ -24,12 +24,13 @@ import {
   planCorrection,
   type Planned,
   type Values,
+  assertNameable,
 } from "../domain/correction";
 import { askedValues, descriptionChanged, figuresOf } from "../domain/correction-audit";
 import { recordEventOf, stockChange, type CorrectionRecordPayload } from "../domain/correction-events";
 import { currentOf, limitsOf, requestColumns, stateColumns, valuesOf } from "../domain/correction-state";
 import type { CorrectionStore, OwnedRequest, RequestTarget } from "../domain/correction-store";
-import { InvalidValueError, RefusalError } from "../domain/errors";
+import { RefusalError } from "../domain/errors";
 import type { StoredRecord } from "../domain/read-model";
 import { CORRECTION_KINDS, statusAfter, type RecordType } from "../domain/values";
 import { actorFor, parsed, peopleOfRecord, reachedJob, sightOf, uuid, type Person, type ReadDependencies } from "./context";
@@ -91,8 +92,6 @@ const names = z
   .max(MAX_CONFIRMED)
   .default([])
   .transform((ids) => [...new Set(ids)]);
-/** An audit value holds 64 KB (§8): the ids of this many, with the figures beside them. */
-export const MAX_AUDITED_NAMES = 1_500;
 const approveBody = z.strictObject({ exported: z.boolean(), confirmedOverlaps: names, confirmedCosts: names });
 const rejectBody = z.strictObject({ decisionNote: z.unknown() });
 
@@ -239,13 +238,8 @@ export function createCorrectionCommands(deps: CorrectionCommandDependencies) {
     const needed = confirmationNeeded(record.detail.recordType, request.kind, record.status);
     const overlaps = needed === "overlaps" ? await deps.reads.payableOverlaps(uow, record.submissionId) : [];
     const costs = needed === "costs" ? await deps.reads.matchingCosts(uow, record, planned) : [];
-    // More than the audit entry can hold could not be written: said before anyone names them.
-    const tooMany = (field: "confirmedOverlaps" | "confirmedCosts", count: number) => {
-      if (count <= MAX_AUDITED_NAMES) return;
-      throw new InvalidValueError(field, "too_long", "Too many records would have to be confirmed to approve this.");
-    };
-    tooMany("confirmedOverlaps", overlaps.length);
-    tooMany("confirmedCosts", costs.length);
+    assertNameable("confirmedOverlaps", overlaps.length);
+    assertNameable("confirmedCosts", costs.length);
     assertConfirmed(
       "confirmedOverlaps",
       overlaps.map((other) => other.submissionId),

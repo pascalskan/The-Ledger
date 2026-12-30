@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { requestColumns, stateColumns, valuesOf } from "./domain/correction-state";
 import type { StoredRequest } from "./domain/read-model";
 import type { RecordType } from "./domain/values";
-import type { Values } from "./domain/correction";
+import { assertNameable, MAX_AUDITED_NAMES, type Values } from "./domain/correction";
 
 // The values of a request go to its columns and come back as they were stated.
 
@@ -53,5 +53,17 @@ describe("a request's values and columns", () => {
       dateIncurred: null,
       description: null,
     });
+  });
+});
+
+describe("the names an approval can hold", () => {
+  it("takes as many as the audit entry holds, and refuses one more by the field that asked", () => {
+    expect(MAX_AUDITED_NAMES).toBe(1_500);
+    for (const field of ["confirmedOverlaps", "confirmedCosts"] as const) {
+      expect(() => assertNameable(field, MAX_AUDITED_NAMES)).not.toThrow();
+      expect(() => assertNameable(field, MAX_AUDITED_NAMES + 1)).toThrow(
+        expect.objectContaining({ field, rule: "too_long" }),
+      );
+    }
   });
 });

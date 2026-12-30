@@ -567,7 +567,10 @@ describe("reversing a void", () => {
     expect((await read(w.ceo, `/correction-requests/${back.requestId}`)).data.costsToConfirm).toEqual([
       { recordId: second.entry, jobId: w.jobId },
     ]);
-    await approved(w.ceo, back.requestId, { confirmedCosts: [second.entry] });
+    const trace = await traced(() =>
+      approved(w.ceo, back.requestId, { confirmedCosts: [second.entry, second.entry.toUpperCase()] }),
+    );
+    expect(valuesOfTrace(trace, "correction_approved")[1]).toMatchObject({ confirmedCosts: [second.entry] });
   });
 });
 
@@ -979,18 +982,21 @@ describe("two that overlap for certain", () => {
     "SELECT 1 FROM financial.records WHERE record_id = $1 FOR NO KEY UPDATE", [recordId],
   ];
 
-  it("make one correction of two approvals, and one decision of approval against rejection", async () => {
+  // Two CEOs: one CEO twice would wait on their own user's row, before any lock of the decision.
+  it("make one decision of two that are sent at once, whichever is first", async () => {
     const w = await world();
-    for (const [hoursAgo, second, answer, corrections] of [
-      [10, approve, [200, undefined], 1],
-      [20, reject, [409, "ALREADY_DECIDED"], 1],
+    const second = await user(w.companyId, "ceo");
+    for (const [hoursAgo, first, then, answer, corrections] of [
+      [10, approve, approve, [200, undefined], 1],
+      [20, approve, reject, [409, "ALREADY_DECIDED"], 1],
+      [30, reject, approve, [409, "ALREADY_DECIDED"], 0],
     ] as const) {
       const { recordId } = await labour(w, hoursAgo);
       const made = await requested(w.pm, recordId, { workedSeconds: 1800 });
       const before = await written(w);
       expect(await behind(record(recordId), [
-        () => approve(w.ceo, made.requestId),
-        () => second(w.ceo, made.requestId),
+        () => first(w.ceo, made.requestId),
+        () => then(second, made.requestId),
       ])).toEqual([[200, undefined], answer]);
       const after = await written(w);
       expect([after.decided - before.decided, after.corrections - before.corrections]).toEqual([1, corrections]);
@@ -1180,6 +1186,26 @@ describe("stock corrections, as Inventory applies them", () => {
         [w.companyId],
       ),
     ).toEqual(["-1.500", "-1.500", "2.500", "2.500"].map((quantity) => ({ quantity })));
+  });
+
+  it("takes a second correction's change from the first one, listed and applied", async () => {
+    const w = await world();
+    const theirs = await world();
+    await corrected(theirs, (await usage(theirs, theirs.jobId)).mutationId, { kind: "void" });
+    await aged(theirs);
+    const { mutationId } = await usage(w, w.jobId);
+    await used(w, mutationId);
+    await drain();
+    await corrected(w, mutationId, { quantity: "4.000" });
+    await corrected(w, mutationId, { baseSequence: 1, quantity: "3.000" });
+    await aged(w);
+    const path = "/attention/unapplied-corrections";
+    // Another company's, as old and not applied, is not among them.
+    const listed = (await read(w.ceo, path)).data;
+    expect(listed.map((row: Body) => row.recordId)).toEqual([mutationId, mutationId]);
+    await drain();
+    expect((await read(w.ceo, path)).data).toEqual([]);
+    expect(await level(mutationId)).toBe("-3.000");
   });
 
   it("lists to the CEO the old corrections the count lacks, those examined a page at a time", async () => {
