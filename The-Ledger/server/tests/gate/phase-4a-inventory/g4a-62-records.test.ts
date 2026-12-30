@@ -7,15 +7,17 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import type { Gate } from '../../support/phase2/http.ts';
-import { auditEntries, recordedEvents, type AuditRow } from '../../support/phase3/part-1.ts';
+import { auditEntries, recordedEvents } from '../../support/phase3/part-1.ts';
 import {
   ask, depotBody, get, inventoryGate, itemBody, makeItem, makeLocation, move, patch, post, receipt, refused, replenish, scene, sent, stocked, vanBody, writeOff,
   type Scene,
 } from '../../support/phase4a/app.ts';
 import { sumsHold } from '../../support/phase4a/seeds.ts';
+import { stockRecords } from '../../support/phase4a/records.ts';
 
 let h: Harness;
 let g: Gate;
+const records = stockRecords(() => h);
 
 beforeAll(async () => {
   h = await createHarness();
@@ -25,49 +27,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await h?.close();
 });
-
-/** Every value in the entry's two value objects, numbers normalised so that 2.5000 and "2.5" are one. */
-function values(entry: AuditRow): unknown[] {
-  const out: unknown[] = [];
-  const walk = (v: unknown): void => {
-    if (v !== null && typeof v === 'object') Object.values(v).forEach(walk);
-    else out.push(norm(v));
-  };
-  walk(entry.previous_value);
-  walk(entry.new_value);
-  return out;
-}
-const norm = (v: unknown) => (typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v);
-
-interface Expected {
-  /** Audit entries, by type; source type; source id (null: any); values that must be among them. */
-  readonly audit: Array<[string, string, string | null, unknown[]]>;
-  readonly events: string[];
-}
-
-async function records(s: Scene, label: string, actor: { userId: string; role: string }, want: Expected, command: () => Promise<unknown>) {
-  const audited = (await auditEntries(h, s.companyId)).length;
-  const recorded = (await recordedEvents(h, s.companyId)).length;
-  await command();
-  const entries = (await auditEntries(h, s.companyId)).slice(audited);
-  const events = (await recordedEvents(h, s.companyId)).slice(recorded);
-  expect([label, entries.map((e) => e.entry_type).sort()]).toEqual([label, want.audit.map((a) => a[0]).sort()]);
-  for (const [type, sourceType, sourceId, holds] of want.audit) {
-    const matching = entries.filter((e) => e.entry_type === type && (sourceId === null || e.source_object_id === sourceId));
-    expect(matching.length, `${label}: ${type} with its source`).toBeGreaterThan(0);
-    const entry = matching[0]!;
-    expect([label, entry.source_object_type, entry.actor_id, entry.actor_role, entry.job_id]).toEqual([label, sourceType, actor.userId, actor.role, null]);
-    const have = matching.flatMap(values);
-    expect(holds.map(norm).filter((v) => !have.includes(v)), `${label}: ${type} values ${JSON.stringify(matching.map((e) => [e.previous_value, e.new_value]))}`).toEqual([]);
-  }
-  expect([label, events.map((e) => e.event_type).sort()]).toEqual([label, [...want.events].sort()]);
-  for (const event of events) {
-    expect([label, event.source_module, event.actor_id, event.job_id]).toEqual([label, 'inventory', actor.userId, null]);
-    // The alert's `reason` is which threshold it crossed (§7), not anyone's words.
-    const free = event.event_type === 'StockLowAlertTriggered' ? /cost|rate|price|name|note/i : /cost|rate|price|name|note|reason/i;
-    expect(Object.keys(event.payload).filter((k) => free.test(k)), label).toEqual([]);
-  }
-}
 
 describe('G4a-62 every stock command and what it records', () => {
   it('G4a-62: items and locations: type, actor, source and values; no event; none on a repeat', async () => {
