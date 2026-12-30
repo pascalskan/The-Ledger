@@ -578,6 +578,64 @@ describe("past exports and the file (Q5-07, UC5-08)", () => {
     }
   });
 
+  it("counts on each export its waiting requests and its entries that are now above their shift", async () => {
+    const w = await world();
+    const [asked, raised, within, gone, settled] = [
+      await labour(w, 90), await labour(w, 80), await labour(w, 70), await labour(w, 60), await labour(w, 50),
+    ];
+    // No correction of the record, and above its shift all the same: the worker typed two hours for one.
+    const shift = {
+      shiftId: randomUUID(), jobId: w.jobId, startedAt: ago(40), endedAt: ago(39), breakMinutes: 0, offlineQueued: false,
+    };
+    await ok(w.worker, "/workers/me/shifts", shift);
+    const sentFirst = async () =>
+      (
+        await owner<{ submission_id: string }>(
+          `SELECT submission_id FROM review.submissions
+            WHERE shift_id = $1 AND submission_type = 'timesheet' ORDER BY submitted_at DESC LIMIT 1`,
+          [shift.shiftId],
+        )
+      )[0]!.submission_id;
+    const rejected = await sentFirst();
+    await call(w.pm, "post", `/review-centre/timesheets/${rejected}/open`);
+    await ok(w.pm, `/review-centre/timesheets/${rejected}/reject`, { reason: "The hours are not right" });
+    await ok(w.worker, "/review-centre/me/timesheets", {
+      submissionId: randomUUID(), shiftId: shift.shiftId, rejectedSubmissionRef: rejected, workedSeconds: 7200,
+      breakMinutes: 0, offlineQueued: false,
+    });
+    const again = await sentFirst();
+    const opened = await call(w.pm, "post", `/review-centre/timesheets/${again}/open`);
+    await ok(w.pm, `/review-centre/timesheets/${again}/approve`, {
+      reviewToken: opened.body.data.reviewToken, billableSeconds: 1800, billableAdjustmentReason: "Lunch was taken",
+      confirmedOverlaps: [],
+    });
+    const first = await exported(w);
+    expect(first).toMatchObject({ entryCount: 6, pendingRequests: 0, hoursAboveShift: 1 });
+    const other = await labour(w, 20);
+    await labour(w, 10);
+    const second = await exported(w);
+
+    await requested(w, asked, { workedSeconds: 1800 });
+    await requested(w, other, { workedSeconds: 1800 });
+    await corrected(w, raised, { workedSeconds: 7200 }, true);
+    await corrected(w, within, { workedSeconds: 3000 }, true);
+    // Above, then voided: the latest correction alone counts.
+    await corrected(w, gone, { workedSeconds: 7200 }, true);
+    await corrected(w, gone, { kind: "void" }, true);
+    const declined = await requested(w, settled, { workedSeconds: 7200 });
+    await ok(w.ceo, `/financial/correction-requests/${declined}/reject`, { decisionNote: "Left as it was" });
+
+    const marks = (row: Body) => [row.exportId, row.entryCount, row.grossValue, row.pendingRequests, row.hoursAboveShift];
+    const listed = await read(w.ceo, "/payroll/exports");
+    expect(listed.data.map(marks)).toEqual([
+      [second.exportId, 2, "20.00", 1, 0],
+      [first.exportId, 6, first.grossValue, 1, 2],
+    ]);
+    for (const row of listed.data) {
+      expect(marks(await read(w.ceo, `/payroll/exports/${row.exportId}`))).toEqual(marks(row));
+    }
+  });
+
   it("pages the payroll records of an export, none twice", async () => {
     const w = await world();
     await labour(w, 20);
