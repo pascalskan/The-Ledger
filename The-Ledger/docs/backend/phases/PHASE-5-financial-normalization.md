@@ -1324,7 +1324,7 @@ Apps that bind a fake effects port need no change: they keep `true`. M2 turns th
 | **5.3** | M3 `financial: records and totals` | Q5-01 to 03, the usage part of Q5-09; routes | Reads only |
 | | G3 | §9.4 | |
 | **5.4** | M4a `financial: correction types` | Correction domain; the correction audit and event types registered | Nothing records them yet |
-| | M4b `inventory: stock corrections` | 4a §4.16: migration, subscriber (its payload taking `workerId: null`), `findUnappliedUsage` | Its types exist |
+| | M4b `inventory: stock corrections` | 4a §4.16: migration (which also takes `SELECT` on `audit.audit_entries` from `ledger_runtime` and gives it to `ledger_app`: audit entries hold prices and pay, and the worker process only writes them; Phase 0 §3.5 and its tests follow), subscriber (its payload taking `workerId: null`), `findUnappliedUsage` | Its types exist |
 | | M4c `financial: corrections` | UC5-04 to 06, Q5-04, 05, the correction part of Q5-09; the Review Centre's export `isOnlyCeoForCorrection` (§1.5); §4.16: the token, the Review Centre's optional port, the kind, the binding and `requireUnfinishedCorrections: true` in the registry | Every event has its subscriber from the first one; a port and its provider arrive together |
 | | G4 | §9.5, with G4a-73 to 78 | |
 | **5.5** | M5 `financial: payroll` | **One commit:** the requirement of `identity.ceoReentry`, UC5-07, 08, Q5-06 to 08, `payroll_record_correction_required` | The port is provided since Phase 4 |
