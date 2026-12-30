@@ -18,8 +18,8 @@ import { operationalModule } from "../operational";
 import { createReviewCentreModule } from "../review_centre";
 import { tenantModule } from "../tenant";
 import { inventoryFixture, uuid } from "./api-fixture.test";
-import { seedUsageRecord } from "./seeded-records.test";
-import { createInventoryModule, findUnappliedUsage, type EquipmentRecord, type Mutation } from "./index";
+import { seedCorrectionRecord, seedUsageRecord } from "./seeded-records.test";
+import { createInventoryModule, findUnappliedUsage, type CorrectionPayload, type EquipmentRecord, type Mutation } from "./index";
 
 // Part 4a.4: approved usage, delivered by the real outbox worker as `ledger_worker`. A test module
 // stands where Financial Normalization will record the two events (§9.1).
@@ -29,6 +29,8 @@ type Company = Awaited<ReturnType<typeof f.company>>;
 
 const USED = "InventoryMutationCreated";
 const EQUIPMENT = "EquipmentUsageRecorded";
+const VOIDED = "VoidRecordCreated";
+const ADJUSTED = "AdjustmentRecordCreated";
 /** What Inventory told the rest of the app, as another subscriber hears it. */
 const heard: EventEnvelope[] = [];
 const source: ModuleRegistration = {
@@ -36,6 +38,8 @@ const source: ModuleRegistration = {
   producesEvents: [
     { type: USED, jobRequired: false },
     { type: EQUIPMENT, jobRequired: false },
+    { type: VOIDED, jobRequired: false },
+    { type: ADJUSTED, jobRequired: false },
   ],
   subscribers: () => [
     {
@@ -328,14 +332,15 @@ describe("usage never applied (F4a-5)", () => {
     expect(found).toEqual({
       mutationIds: [altered.mutationId, missing.mutationId, elsewhere.mutationId],
       equipmentRecordIds: [changed.equipmentRecordId, never.equipmentRecordId],
+      correctionIds: [],
     });
     // The same from the API's pool, where Phase 5's check runs.
     expect(
       await f.inApiUnit(c.ceo, (uow) =>
         findUnappliedUsage(uow, { mutations: [applied, missing], equipmentRecords: [kept, never] }),
       ),
-    ).toEqual({ mutationIds: [missing.mutationId], equipmentRecordIds: [never.equipmentRecordId] });
-    expect(await ask(c, [], [])).toEqual({ mutationIds: [], equipmentRecordIds: [] });
+    ).toEqual({ mutationIds: [missing.mutationId], equipmentRecordIds: [never.equipmentRecordId], correctionIds: [] });
+    expect(await ask(c, [], [])).toEqual({ mutationIds: [], equipmentRecordIds: [], correctionIds: [] });
     const many = <T>(make: () => T) => Array.from({ length: 201 }, make);
     const tooMany = { code: "VALIDATION_ERROR", details: { ids: ["Ask about at most 200 records at once."] } };
     await expect(ask(c, many(() => missing), [])).rejects.toMatchObject(tooMany);
@@ -347,5 +352,214 @@ describe("the wiring", () => {
   it("subscribes to nothing until it is told to", () => {
     expect(createInventoryModule().subscribers).toBeUndefined();
     expect(createInventoryModule({ consumeUsage: true }).subscribers).toBeDefined();
+  });
+});
+
+/** A correction of an applied or waiting usage: its record seeded, and the payload of its event. */
+async function correctionOf(
+  c: Company,
+  used: Mutation,
+  quantity: string | null,
+  change: string,
+) {
+  await behind(c, used);
+  const correctionId = await seedCorrectionRecord(pools.owner, c.companyId, used.mutationId, c.ceo.userId, quantity);
+  const { jobId } = seeds.get(c.companyId)!;
+  return {
+    correctionId,
+    recordId: used.mutationId,
+    recordType: "inventory_mutation",
+    jobId,
+    workerId: c.worker.userId as string | null,
+    submissionId: used.submissionId,
+    stock: { stockItemId: used.stockItemId, locationId: used.locationId, quantity: change } as {
+      stockItemId: string;
+      locationId: string;
+      quantity: string;
+    } | null,
+  };
+}
+const corrections = (c: Company) =>
+  f.owner<Record<string, string | null>>(
+    `SELECT quantity, recorded_by, note, source_mutation_id, source_correction_id, job_id, worker_id, submission_id
+       FROM inventory.stock_movements WHERE company_id = $1 AND kind = 'correction' ORDER BY recorded_at, movement_id`,
+    [c.companyId],
+  );
+const askCorrections = (c: Company, asked: CorrectionPayload[]) =>
+  registries.runner.forModule("finance_probe")(
+    createExecutionContext({
+      companyId: toCompanyId(c.companyId),
+      actor: { kind: "user", userId: c.ceo.userId, role: "ceo" },
+    }),
+    (uow) => findUnappliedUsage(uow, { mutations: [], equipmentRecords: [], corrections: asked }),
+  );
+
+describe("corrections (4a §4.16)", () => {
+  it("move the level by the signed change each, once, and name the record's own job and worker", async () => {
+    const { c, depot, itemId, mutation } = await world("10");
+    const used = mutation("4");
+    expect(await run(c, USED, used)).toBe("delivered");
+    const down = await correctionOf(c, used, "1", "3.000");
+    const up = await correctionOf(c, used, "2", "-1.000");
+    const void_ = await correctionOf(c, used, null, "2.000");
+    const again = await correctionOf(c, used, "5", "-5.000");
+    const steps: [string, object, string][] = [
+      [ADJUSTED, down, "9.000"],
+      [ADJUSTED, up, "8.000"],
+      [VOIDED, void_, "10.000"],
+      [ADJUSTED, again, "5.000"],
+    ];
+    for (const [type, payload, level] of steps) {
+      expect(await run(c, type, payload)).toBe("delivered");
+      expect(await run(c, type, payload)).toBe("delivered");
+      expect(await f.level(c, itemId, depot)).toBe(level);
+    }
+    const rows = await corrections(c);
+    expect(rows.map((row) => row.quantity)).toEqual(["3.000", "-1.000", "2.000", "-5.000"]);
+    expect(rows[0]).toEqual({
+      quantity: "3.000", recorded_by: null, note: null, source_mutation_id: null,
+      source_correction_id: down.correctionId, job_id: down.jobId, worker_id: c.worker.userId,
+      submission_id: used.submissionId,
+    });
+    // One for the receipt, one for the usage and one for each correction.
+    expect(recorded(c, "StockLevelUpdated")).toHaveLength(6);
+    expect(await f.wrongLevels(c)).toEqual([]);
+    // Another manager's job is not theirs to read; a correction is nobody's own movement.
+    const listed = async (who: typeof c.pm, query = "") =>
+      ((await f.ok(who, "get", `/movements${query}`)) as unknown as { kind: string; jobId: string | null; worker: unknown; submissionId: string | null }[])
+        .filter((row) => row.kind === "correction");
+    expect((await listed(c.pm)).map((row) => row.jobId)).toEqual(Array(4).fill(down.jobId));
+    expect((await listed(c.otherPm)).map((row) => [row.jobId, row.worker, row.submissionId])).toEqual(
+      Array(4).fill([null, null, null]),
+    );
+    expect(await listed(c.ceo, "?madeBy=people")).toEqual([]);
+  });
+
+  it("give the same sum when a correction arrives before its usage", async () => {
+    const { c, depot, itemId, mutation } = await world("10");
+    const used = mutation("4");
+    const adjusted = await correctionOf(c, used, "1", "3.000");
+    expect(await run(c, ADJUSTED, adjusted)).toBe("delivered");
+    expect(await f.level(c, itemId, depot)).toBe("13.000");
+    expect(await run(c, USED, used)).toBe("delivered");
+    expect(await f.level(c, itemId, depot)).toBe("9.000");
+    expect(await f.wrongLevels(c)).toEqual([]);
+  });
+
+  it("do nothing where no stock changed, a direct cost's with no worker included", async () => {
+    const { c, depot, itemId, mutation } = await world("10");
+    const used = mutation("4");
+    expect(await run(c, USED, used)).toBe("delivered");
+    const sent = await correctionOf(c, used, "4", "1.000");
+    const heardBefore = recorded(c, "StockLevelUpdated").length;
+    expect(await run(c, ADJUSTED, { ...sent, stock: null })).toBe("delivered");
+    expect(await run(c, VOIDED, { ...sent, correctionId: uuid(), recordType: "expense_entry", workerId: null, stock: null })).toBe(
+      "delivered",
+    );
+    expect(await corrections(c)).toEqual([]);
+    expect(recorded(c, "StockLevelUpdated")).toHaveLength(heardBefore);
+    expect(await f.level(c, itemId, depot)).toBe("6.000");
+  });
+
+  it("dead-letter other content under one id and what does not parse, with the count unchanged", async () => {
+    const { c, depot, itemId, mutation } = await world("10");
+    const theirs = await world("10");
+    const used = mutation("4");
+    expect(await run(c, USED, used)).toBe("delivered");
+    const sent = await correctionOf(c, used, "1", "3.000");
+    expect(await run(c, ADJUSTED, sent)).toBe("delivered");
+    const waiting = await correctionOf(c, used, "2", "-1.000");
+    const stock = waiting.stock!;
+    const bad: object[] = [
+      { ...sent, stock: { ...sent.stock!, quantity: "2.000" } },
+      { ...sent, submissionId: uuid() },
+      { ...waiting, unitCost: "1" },
+      { ...waiting, stock: { ...stock, unitCost: "1" } },
+      { ...waiting, stock: { ...stock, quantity: "0.000" } },
+      { ...waiting, stock: { ...stock, quantity: "-0" } },
+      { ...waiting, stock: { ...stock, quantity: "1.0005" } },
+      { ...waiting, stock: { ...stock, quantity: "-1000000000" } },
+      { ...waiting, stock: { ...stock, quantity: -1 } },
+      { ...waiting, workerId: null },
+      { ...waiting, stock: { ...stock, locationId: theirs.depot } },
+      // No such correction record.
+      { ...waiting, correctionId: uuid() },
+    ];
+    for (const payload of bad) {
+      expect([payload, await run(c, ADJUSTED, payload)]).toEqual([payload, "dead_lettered"]);
+    }
+    expect(await f.level(c, itemId, depot)).toBe("9.000");
+    expect(await corrections(c)).toHaveLength(1);
+    expect(await f.wrongLevels(c)).toEqual([]);
+  });
+
+  it("alert as usage does where they take goods, and never where they put them back", async () => {
+    const { c, mutation } = await world("10", { reorderThreshold: 5 });
+    const used = mutation("2");
+    expect(await run(c, USED, used)).toBe("delivered");
+    const reasons = () => recorded(c, "StockLowAlertTriggered").map((one) => one.payload.reason);
+    const steps: [string | null, string, string[]][] = [
+      ["6", "-4.000", ["below_threshold"]],
+      ["13", "-7.000", ["below_threshold", "negative"]],
+      // Still below zero, and then back above the threshold: no alert.
+      ["12", "1.000", ["below_threshold", "negative"]],
+      [null, "12.000", ["below_threshold", "negative"]],
+      // Back above, so the threshold alerts again.
+      ["20", "-7.000", ["below_threshold", "negative", "below_threshold"]],
+    ];
+    for (const [quantity, change, expected] of steps) {
+      const payload = await correctionOf(c, used, quantity, change);
+      expect(await run(c, quantity === null ? VOIDED : ADJUSTED, payload)).toBe("delivered");
+      expect(reasons()).toEqual(expected);
+    }
+    expect(audited.filter((one) => one.companyId === c.companyId)).toHaveLength(3);
+  });
+
+  it("apply at a closed place, to a discontinued item and for a suspended company", async () => {
+    const { c, itemId, mutation } = await world("10");
+    const spare = await f.ok(c.ceo, "post", "/locations", { locationId: uuid(), type: "depot", name: "Spare" });
+    const used = mutation("1", { locationId: spare.locationId as string });
+    const sent = await correctionOf(c, used, null, "1.000");
+    await f.owner("UPDATE inventory.stock_locations SET status = 'inactive' WHERE location_id = $1", [spare.locationId]);
+    await f.owner(
+      `UPDATE inventory.stock_items SET status = 'discontinued', discontinued_at = now(), discontinued_by = $2
+        WHERE company_id = $1`,
+      [c.companyId, c.ceo.userId],
+    );
+    const id = await record(c, VOIDED, sent);
+    await f.owner(
+      "UPDATE tenant.companies SET status = 'suspended', status_changed_at = now(), lifecycle_version = lifecycle_version + 1 WHERE company_id = $1",
+      [c.companyId],
+    );
+    expect(await delivered([id])).toEqual(["delivered"]);
+    expect(await f.level(c, itemId, spare.locationId as string)).toBe("1.000");
+  });
+
+  it("are asked about as usage is: those not applied, and movements of those that changed no stock", async () => {
+    const { c, mutation } = await world("10");
+    const theirs = await world("10");
+    const used = mutation("4");
+    expect(await run(c, USED, used)).toBe("delivered");
+    const applied = await correctionOf(c, used, "3", "1.000");
+    const altered = await correctionOf(c, used, "2", "1.000");
+    const missing = await correctionOf(c, used, "1", "1.000");
+    // Entered as changing no stock, with a movement all the same.
+    const costOnly = await correctionOf(c, used, null, "1.000");
+    for (const one of [applied, altered, costOnly]) expect(await run(c, ADJUSTED, one)).toBe("delivered");
+    const unmoved = { ...missing, correctionId: uuid(), stock: null };
+    const asked = [
+      { ...applied, stock: { ...applied.stock!, quantity: "1" } },
+      { ...altered, stock: { ...altered.stock!, quantity: "1.001" } },
+      missing,
+      { ...costOnly, stock: null },
+      unmoved,
+    ];
+    expect((await askCorrections(c, asked)).correctionIds).toEqual([
+      altered.correctionId, missing.correctionId, costOnly.correctionId,
+    ]);
+    // Another company's is not applied here.
+    expect((await askCorrections(theirs.c, [applied, unmoved])).correctionIds).toEqual([applied.correctionId]);
+    const many = Array.from({ length: 201 }, () => unmoved);
+    await expect(askCorrections(c, many)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
   });
 });

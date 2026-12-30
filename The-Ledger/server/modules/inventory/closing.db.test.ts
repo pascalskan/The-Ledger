@@ -99,6 +99,7 @@ describe("the order of a history", () => {
     const jobId = await f.job(w.c, w.c.pm);
     const uses: string[] = [];
     for (const minutes of [10, 20]) {
+      // The history names an approved record, by a key (Phase 5 §3.7).
       const { recordId, submissionId } = await f.usedAsset(w.c, assetId, jobId, minutes);
       await f.owner(
         `INSERT INTO inventory.asset_usage (company_id, equipment_record_id, asset_id, job_id, worker_id, submission_id,

@@ -113,27 +113,45 @@ const PARSE: { readonly [Name in keyof Values]-?: (raw: unknown, now: Date) => N
   description: (raw) => cleanLines("description", raw, 1, 500),
 };
 
-/** The shape and limits of a request's values: a value of another record type, or any on a void, is refused. */
-export function parseValues(
-  kind: CorrectionKind,
-  recordType: RecordType,
-  raw: Readonly<Record<string, unknown>>,
-  now: Date,
-): Values {
+/**
+ * The shape and limits of the values sent, whatever the record: a void states none. Whether each
+ * belongs to the record is asked once the record is read.
+ */
+export function parseStated(kind: CorrectionKind, raw: Readonly<Record<string, unknown>>, now: Date): Values {
   const given = Object.entries(raw).filter(([, value]) => value !== undefined);
   if (kind === "void" && given.length > 0) {
     throw new InvalidValueError("values", "not_allowed", "A void states no values.");
   }
   return Object.fromEntries(
     given.map(([name, value]) => {
-      const field = STATED[recordType].find((candidate) => candidate === name);
-      if (field === undefined) {
-        throw new InvalidValueError("values", "not_allowed", "That value does not belong to this kind of record.");
-      }
-      return [field, PARSE[field](value, now)];
+      if (!Object.hasOwn(PARSE, name)) throw foreign();
+      return [name, PARSE[name as keyof Values](value, now)];
     }),
   );
 }
+
+const foreign = () =>
+  new InvalidValueError("values", "not_allowed", "That value does not belong to this kind of record.");
+
+export function assertValuesFit(recordType: RecordType, values: Values): void {
+  if (Object.keys(values).some((name) => !STATED[recordType].includes(name as keyof Values))) throw foreign();
+}
+
+/** Both of the above: a value of another record type, or any on a void, is refused. */
+export function parseValues(
+  kind: CorrectionKind,
+  recordType: RecordType,
+  raw: Readonly<Record<string, unknown>>,
+  now: Date,
+): Values {
+  const values = parseStated(kind, raw, now);
+  assertValuesFit(recordType, values);
+  return values;
+}
+
+/** Why a correction was asked for, and why one was rejected: mandatory (§3.4). */
+export const correctionReason = (raw: unknown): string => cleanLines("reason", raw, 10, 1000);
+export const decisionNote = (raw: unknown): string => cleanLines("decisionNote", raw, 10, 1000);
 
 /** What a timesheet entry's worked time is measured against. */
 export interface ShiftLimits {
@@ -319,6 +337,8 @@ export function assertConfirmed(
   field: "confirmedOverlaps" | "confirmedCosts",
   required: readonly string[],
   named: readonly string[],
+  /** What a `409` shows, so that the approver can name them. */
+  records: readonly Readonly<Record<string, unknown>>[] = [],
 ): void {
   if (named.length > MAX_CONFIRMED) throw new InvalidValueError(field, "too_long", "Too many records are named.");
   const asked = new Set(required);
@@ -328,8 +348,8 @@ export function assertConfirmed(
   const given = new Set(named);
   if (required.every((id) => given.has(id))) return;
   throw field === "confirmedOverlaps"
-    ? new RefusalError("OVERLAP_NOT_CONFIRMED", "Confirm the hours that overlap these.")
-    : new RefusalError("COST_NOT_CONFIRMED", "Confirm the costs that match this one.");
+    ? new RefusalError("OVERLAP_NOT_CONFIRMED", "Confirm the hours that overlap these.", { records })
+    : new RefusalError("COST_NOT_CONFIRMED", "Confirm the costs that match this one.", { records });
 }
 
 /** A request is decided once; asking again for the status it has is a repeat (§4.14). */
@@ -337,4 +357,13 @@ export function decisionStep(status: RequestStatus, asked: "approved" | "rejecte
   if (status === "pending") return "decide";
   if (status === asked) return "repeat";
   throw new RefusalError("ALREADY_DECIDED", "This request has already been decided.");
+}
+
+/** An audit value holds 64 KB (§8): the ids of this many, with the figures beside them. */
+export const MAX_AUDITED_NAMES = 1_500;
+
+/** More than the audit entry can hold could not be written: refused before anyone names them. */
+export function assertNameable(field: "confirmedOverlaps" | "confirmedCosts", count: number): void {
+  if (count <= MAX_AUDITED_NAMES) return;
+  throw new InvalidValueError(field, "too_long", "Too many records would have to be confirmed to approve this.");
 }

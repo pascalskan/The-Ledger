@@ -57,4 +57,6 @@ export const EVENT_CATALOGUE = {
 export const CONSUMED_EVENTS = {
   stockUsed: "InventoryMutationCreated",
   equipmentUsed: "EquipmentUsageRecorded",
+  voided: "VoidRecordCreated",
+  adjusted: "AdjustmentRecordCreated",
 } as const;

@@ -38,7 +38,7 @@ export interface ReadDependencies {
  * A real time, so that the cast in the query cannot fail. `Date` rolls 30 February over, and takes year
  * 0000, which PostgreSQL does not. It holds milliseconds: the text is kept to the microsecond.
  */
-const isTime = (text: string) => {
+export const isTime = (text: string) => {
   const toMillisecond = `${text.slice(0, 23)}Z`;
   const time = Date.parse(toMillisecond);
   return !text.startsWith("0000") && !Number.isNaN(time) && new Date(time).toISOString() === toMillisecond;
@@ -115,6 +115,8 @@ export interface Sight {
   readonly marksHidden: boolean;
   readonly payrollFacts: boolean;
   readonly classification: boolean;
+  /** A request detail says what an approval would ask (§6.2). */
+  readonly decides: boolean;
 }
 
 export const sightOf = (actor: Person): Sight => ({
@@ -122,4 +124,5 @@ export const sightOf = (actor: Person): Sight => ({
   marksHidden: marksHiddenValues(actor),
   payrollFacts: may(actor.role, "seePayrollFacts"),
   classification: may(actor.role, "seeClassification"),
+  decides: may(actor.role, "approveCorrection"),
 });
