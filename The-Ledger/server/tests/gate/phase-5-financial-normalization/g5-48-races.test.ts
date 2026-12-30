@@ -126,7 +126,8 @@ describe('G5-48 two at once', () => {
     try {
       const sent = start(sendExport(g, t.c1, body));
       await waitForLockWaiters(h, 1);
-      late = await hours(w, t, -3);
+      // By the other CEO: the export holds its own sender's row.
+      late = await hours(w, { ...t, c1: t.c2 }, -3);
       await held.release();
       exported = await sent;
     } finally {

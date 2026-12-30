@@ -13,7 +13,7 @@ import {
 } from '../../support/phase5/payroll.ts';
 import { classify, noExport } from '../../support/phase5/payroll-state.ts';
 import type { World } from '../../support/phase5/world.ts';
-import { post, sent } from '../../support/phase4/intake.ts';
+import { post, sent, tokenFor } from '../../support/phase4/intake.ts';
 import { committed, insertTimesheet } from '../../support/phase4/seeds.ts';
 import { rateAt } from '../../support/phase3/shifts.ts';
 import { reject, type Bench } from '../../support/phase4/review.ts';
@@ -130,9 +130,10 @@ describe('G5-47 what an export refuses', () => {
     const first = await sendExport(g, t.c1, body);
     expect(first.status).toBe(201);
     await noExport(h, w.companyId, async () => {
-      for (const token of [t.c1, t.c2]) {
-        const again = await sendExport(g, token, { ...body, currentPassword: undefined, code: undefined });
-        expect([again.status, again.body.data.exportId, again.body.data.entryCount]).toEqual([200, body.exportId, 1]);
+      // The same creator, dates, count and total: the digest is not stored and not compared (4.14).
+      for (const sent of [body, { ...body, selectionDigest: 'f'.repeat(body.selectionDigest.length) }]) {
+        const again = await sendExport(g, t.c1, { ...sent, currentPassword: undefined, code: undefined });
+        expect([again.status, again.body.data?.exportId, again.body.data?.entryCount]).toEqual([200, body.exportId, 1]);
       }
     });
     for (const other of [
@@ -140,6 +141,8 @@ describe('G5-47 what an export refuses', () => {
     ]) {
       await refused(w, t.c1, { ...body, ...other }, 409, 'ID_IN_USE');
     }
+    // Another CEO's export under this id is not a repeat.
+    await refused(w, t.c2, body, 409, 'ID_IN_USE');
   });
 
   it('G5-47: the right count and total of another selection: one voided and another of the same pay approved', async () => {
@@ -215,7 +218,7 @@ describe('G5-50 an entry with a correction waiting', () => {
 });
 
 describe('G5-69 an archived person’s approved hours are paid (D-23)', () => {
-  const account = (userId: string, status: 'active' | 'deactivated') =>
+  const account = (userId: string, status: 'active' | 'invited' | 'deactivated') =>
     h.ownerQuery(
       `UPDATE identity.users SET status = $2::text, deactivated_at = CASE WHEN $2::text = 'deactivated' THEN now() END WHERE user_id = $1`,
       [userId, status],
@@ -241,6 +244,8 @@ describe('G5-69 an archived person’s approved hours are paid (D-23)', () => {
     expect(before.map((r) => [r['Worker ID'], r['Worker Name'], r['Total Hours'], r['Labour Cost (GBP)']]))
       .toEqual([[w.worker1.userId, w.worker1.displayName, '1.00', '18.00']]);
 
+    // Reactivation is by invitation, then the account is active again.
+    await account(w.worker1.userId, 'invited');
     await account(w.worker1.userId, 'active');
     await h.ownerQuery('UPDATE identity.user_roles SET role = $2 WHERE user_id = $1', [w.worker1.userId, 'pm']);
     expect(await labour()).toBe('18.00');
@@ -252,7 +257,9 @@ describe('G5-69 an archived person’s approved hours are paid (D-23)', () => {
       submissionId: randomUUID(), shiftId: shift.shiftId, rejectedSubmissionRef: refusedId, workedSeconds: 3600, breakMinutes: 0,
       offlineQueued: false,
     };
-    sent(await post(g.gate, t.w1, '/me/timesheets', body));
+    // A manager corrects their own rejected timesheet by the route they use for their own items, signed in anew.
+    const asManager = await tokenFor(h, { ...w.worker1, role: 'pm' });
+    sent(await post(g.gate, asManager, '/me/timesheets', body));
     await approved(g, t.c1, 'timesheets', body.submissionId);
     const corrected = await recordsOf(h, body.submissionId);
     const third = await exportPayroll(g, t.c1, ukDay());

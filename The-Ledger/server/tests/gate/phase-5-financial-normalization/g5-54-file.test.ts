@@ -63,6 +63,29 @@ describe('G5-54 both classes', () => {
 });
 
 describe('G5-55 a name or a title that a spreadsheet would run', () => {
+  /**
+   * The database refuses control characters and leading spaces in a name and a title, so the file's own guard is
+   * reached only with those two checks away. They are put back, over benign values, afterwards.
+   */
+  const CHECKS = [['identity.users', 'users_display_name_check'], ['operational.jobs', 'jobs_title_check']] as const;
+  const kept: string[] = [];
+  const named: Array<{ userId: string; jobs: string[] }> = [];
+  beforeAll(async () => {
+    for (const [table, name] of CHECKS) {
+      const { rows } = await h.ownerQuery<{ def: string }>(
+        'SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid = $1::regclass AND conname = $2', [table, name]);
+      kept.push(rows[0]!.def);
+      await h.ownerQuery(`ALTER TABLE ${table} DROP CONSTRAINT ${name}`);
+    }
+  });
+  afterAll(async () => {
+    for (const { userId, jobs } of named) {
+      await rename(userId, 'Gate restored name');
+      for (const jobId of jobs) await retitle(jobId, 'Gate restored title');
+    }
+    for (const [i, [table, name]] of CHECKS.entries()) await h.ownerQuery(`ALTER TABLE ${table} ADD CONSTRAINT ${name} ${kept[i]}`);
+  });
+
   const STARTS = ['=HYPERLINK(', '+', '-', '@', '\t', '\r', '\n', '\uFF1D', '\uFF0B', '\uFF0D', '\uFF20'];
   const EVERY = STARTS.flatMap((start) => [`${start}x`, `  ${start}x`]);
 
@@ -71,6 +94,7 @@ describe('G5-55 a name or a title that a spreadsheet would run', () => {
     await classify(h, w.companyId, w.worker1.userId, 'employee', w.ceo.userId);
     await hours(w, t, -4);
     await hours(w, t, -3, { jobId: w.j2, assignmentId: w.assignments.w1j2 });
+    named.push({ userId: w.worker1.userId, jobs: [w.j1, w.j2] });
     const made = await exportPayroll(g, t.c1, ukDay());
     const cell = async () => {
       const file = await csvFile(g, t.c1, made.exportId, 'employee');
