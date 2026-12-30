@@ -8,6 +8,9 @@ export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 export type Decision = Exclude<RequestStatus, "pending">;
 
 export const parseRequestStatus = (raw: unknown): RequestStatus => parseCode("status", raw, REQUEST_STATUSES);
+
+/** Those waiting are a queue, the oldest first; every other list of requests is newest first (§3.12). */
+export const isQueue = (status: RequestStatus | undefined): boolean => status === "pending";
 export const decisionNote = (raw: unknown) => cleanText("note", raw, { max: 1000, multiline: true });
 
 /**

@@ -147,6 +147,16 @@ describe("the order of a history", () => {
     expect(await walk("/assets/requests?status=pending", "requestId")).toEqual(asks);
     expect(await walk("/write-off-requests", "requestId")).toEqual(newest(writeOffs));
     expect(await walk("/write-off-requests?status=pending", "requestId")).toEqual(writeOffs);
+
+    // A cursor of one direction is a bad cursor under the other (§6.5).
+    for (const path of ["/assets/requests", "/write-off-requests"]) {
+      for (const [from, to] of [["?status=pending&", "?"], ["?", "?status=pending&"]]) {
+        const first = await get(w.c.ceo, `${path}${from}limit=1`);
+        const cursor = (first.body as any).pagination.nextCursor as string; // eslint-disable-line
+        expect(f.said(await get(w.c.ceo, `${path}${from}limit=1&cursor=${cursor}`))).toBe("200");
+        expect(f.said(await get(w.c.ceo, `${path}${to}limit=1&cursor=${cursor}`))).toBe("400 VALIDATION_ERROR");
+      }
+    }
   });
 });
 
@@ -177,6 +187,15 @@ describe("a sentence that would mislead", () => {
       "409 RATE_CHANGED", "The figure has changed since this was asked. Decline this request.",
     ]);
     const late = await post(w.c.pm, "/assets/requests", ask());
+    const bought = {
+      requestId: uuid(), kind: "purchase_cost", assetId, purchaseCost: "10", againstPurchaseCostId: null,
+    };
+    await f.ok(w.c.pm, "post", "/assets/requests", bought);
+    await f.ok(w.c.ceo, "post", `/assets/${assetId}/purchase-cost`, { purchaseCost: "20" });
+    const outdated = await post(w.c.ceo, `/assets/requests/${bought.requestId}/approve`);
+    expect([f.said(outdated), outdated.body.error.message]).toEqual([
+      "409 RATE_CHANGED", "The figure has changed since this was asked. Decline this request.",
+    ]);
     expect([f.said(late), late.body.error.message]).toEqual([
       "409 RATE_CHANGED", "The figure has changed since you looked. Ask again.",
     ]);
@@ -184,23 +203,29 @@ describe("a sentence that would mislead", () => {
 });
 
 describe("two transfers of one id that cross", () => {
-  it("make one movement and tell the other that the id is in use", async () => {
+  it("insert the row out first, so that the other hears the id is in use and nothing deadlocks", async () => {
     const w = await world();
     const other = await f.item(w.c, { name: "Cloths" });
-    for (const itemId of [w.itemId, other]) {
-      await f.receive(w.c.ceo, itemId, w.depotId, "5");
-      await f.receive(w.c.ceo, itemId, w.van, "5");
-    }
-    // Two items, so that the item lock orders nothing between them.
+    await f.receive(w.c.ceo, w.itemId, w.depotId, "5");
+    await f.receive(w.c.ceo, w.itemId, w.van, "5");
+    // The place taken from sorts after the other, so that rows in the order of their places would put
+    // `transfer_in` first.
+    const [to, from] = [w.depotId, w.van].sort() as [string, string];
     const transferId = uuid();
-    const outcomes = await f.behind(
-      ["SELECT 1 FROM inventory.stock_locations WHERE location_id = ANY($1::uuid[]) FOR UPDATE", [[w.depotId, w.van]]],
+    // The other transfer is the owner's, held between its two rows. Another user records it: this one's
+    // row is locked by the request.
+    const row = (kind: string, locationId: string, quantity: string) =>
       [
-        () => move(w, w.itemId, w.depotId, w.van, transferId),
-        () => move(w, other, w.van, w.depotId, transferId),
-      ],
+        `INSERT INTO inventory.stock_movements (company_id, movement_id, kind, stock_item_id, location_id, quantity,
+           transfer_id, recorded_by) VALUES ($1, gen_random_uuid(), $2, $3, $4, $5, $6, $7)`,
+        [w.c.companyId, kind, other, locationId, quantity, transferId, w.c.otherPm.userId],
+      ] as const;
+    const outcomes = await f.behind(
+      row("transfer_out", w.depotId, "-1"),
+      [() => move(w, w.itemId, from, to, transferId)],
+      [row("transfer_in", w.van, "1")],
     );
-    expect(outcomes.sort()).toEqual(["201", "409 ID_IN_USE"]);
+    expect(outcomes).toEqual(["409 ID_IN_USE"]);
     expect(await f.wrongLevels(w.c)).toEqual([]);
   });
 });

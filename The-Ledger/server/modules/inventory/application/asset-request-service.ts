@@ -7,7 +7,7 @@ import type { AssetRecord, AssetRequestRecord, Approved } from "../domain/asset-
 import { parseAmount } from "../domain/decimal";
 import { RefusedError, type RefusalSentence } from "../domain/errors";
 import { parseId } from "../domain/ids";
-import { decisionNote, parseRequestStatus, planDecision, type Decision } from "../domain/request";
+import { decisionNote, isQueue, parseRequestStatus, planDecision, type Decision } from "../domain/request";
 import { parseCode } from "../domain/text-rule";
 import {
   assetFieldsOf,
@@ -29,7 +29,7 @@ import {
   noteBody,
   pageOf,
   requestQuery,
-  timeCursor,
+  requestCursor,
 } from "./inputs";
 import { audit } from "./records";
 import { requireWithinLimit } from "./request-limit";
@@ -345,12 +345,13 @@ export async function listAssetRequests(
 ) {
   const parse = () => {
     const { status } = fieldsOf(requestQuery, raw);
-    return { status: status === undefined ? undefined : parseRequestStatus(status), ...pageOf(raw, timeCursor) };
+    const wanted = status === undefined ? undefined : parseRequestStatus(status);
+    return { status: wanted, ...pageOf(raw, requestCursor(isQueue(wanted))) };
   };
   return query(deps, context, "seeRequests", parse, async (uow, actor, { status, limit, after }) => {
     const filter = { status, requestedBy: requestsSeenBy(actor) };
     const rows = await deps.assetRequests.list(uow, filter, after, limit + 1);
-    const page = buildPage(rows, limit, (row) => ({ at: row.position, id: row.requestId }));
+    const page = buildPage(rows, limit, (row) => ({ at: row.position, id: row.requestId, queue: isQueue(status) }));
     return { ...page, data: await assetRequestViews(deps, uow, page.data) };
   });
 }

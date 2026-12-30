@@ -3,7 +3,7 @@ import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { AssetType, CostModel } from "../domain/asset";
 import type { AssetRequestKind } from "../domain/asset-request";
 import type { AssetRequestRecord, AssetRequestRepository } from "../domain/asset-repositories";
-import type { RequestStatus } from "../domain/request";
+import { isQueue, type RequestStatus } from "../domain/request";
 import type { TimePosition } from "../domain/repositories";
 import { onlyRow, positionOf } from "./common";
 import { assetRequests as requests } from "./schema";
@@ -105,8 +105,7 @@ export const assetRequestRepository: AssetRequestRepository<UnitOfWork> = {
   },
 
   async list(uow, { status, requestedBy }, after: TimePosition | null, limit) {
-    // Those waiting are a queue, the oldest first; every other list is newest first (§3.12).
-    const queue = status === "pending";
+    const queue = isQueue(status);
     const rows = await select(uow)
       .where(
         tenantWhere(
