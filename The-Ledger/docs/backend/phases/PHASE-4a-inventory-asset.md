@@ -1,9 +1,9 @@
 # PHASE 4a — INVENTORY & ASSET MODULE
 
-Version: 1.0.2
-Status: **APPROVED** by the owner, December 30, 2026 (D-43 to D-51). PM review of the amendments running.
+Version: 1.0.3
+Status: **APPROVED** by the owner, December 30, 2026 (D-43 to D-46). Reviews of the amendments complete; 1.0.3 holds the points of the closing review of the built phase.
 Author: `backend-architect`
-Branch: `agent/backend-architect/phase-4a-amend-d43` (from `backend`)
+Branch: merged into `backend`
 
 | Version | What changed |
 |---|---|
@@ -24,6 +24,7 @@ Branch: `agent/backend-architect/phase-4a-amend-d43` (from `backend`)
 | 1.0 | The owner's answers (D-43 to D-46): a manager's requests for equipment, its cost and a write-off (§3.14, §4.17); a manager's stores, with `judgeNamedLocations` at approval (§4.3, §4.6); gate rows G4a-88 to 97 |
 | 1.0.1 | Review round 1: other waiting requests and later write-offs shown with a write-off request; a purchase-cost request is checked against the row it was asked on; request ids company-wide; smaller corrections |
 | 1.0.2 | Review round 2: recent write-offs shown with a write-off request; `asset_request_paired`; the lock against a change of site manager (G4a-98); who may see and replay a request; `requestedBy` in the audit |
+| 1.0.3 | Closing review of the phase: an item answers its total stock; movements, assets and their requests name the item and the place; histories newest first; a direct write-off asks the store rule too; both rows of a transfer go in `out` first (§3.10, §4.13, §6.3) |
 
 Choices the sources did not settle are numbered `OQ4a-nn` and are all decided (§12). Where sources disagree, or this document departs from one, §2.3 says so (`C4a-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
@@ -424,9 +425,9 @@ No list sorts by a name. Every sort ends with an id, or with a `set_at` that a k
 | Active vans with a holder (holder-inactive vans list) | `holder_worker_id, location_id` | `stock_locations_holder_key` |
 | Assets; assets by status | `created_at, asset_id` | `assets (company_id, created_at, asset_id)`; `(company_id, status, created_at, asset_id)` |
 | Open assignments of a job, worker, site; the asset list filtered by one of them | the target id, then `asset_id` | `asset_assignments (company_id, job_id, asset_id) WHERE ended_at IS NULL`, and the same for `worker_id` and `site_id` |
-| Assignment history of an asset | `assigned_at, assignment_id` | `(company_id, asset_id, assigned_at, assignment_id)` |
-| Maintenance and usage of an asset | `started_at, maintenance_id`; `recorded_at, equipment_record_id` | the same columns after `company_id, asset_id` |
-| Requests of either table: all; one requester's (and the count of §4.17); waiting | `requested_at, request_id` | `(company_id, requested_at, request_id)`; `(company_id, requested_by, requested_at, request_id)`; `(company_id, requested_at, request_id) WHERE status = 'pending'` |
+| Assignment history of an asset | `assigned_at, assignment_id`, newest first | `(company_id, asset_id, assigned_at, assignment_id)` |
+| Maintenance and usage of an asset | `started_at, maintenance_id`; `recorded_at, equipment_record_id`; newest first | the same columns after `company_id, asset_id` |
+| Requests of either table: all; one requester's (and the count of §4.17); waiting | `requested_at, request_id`: with `status=pending` oldest first, a queue; otherwise newest first | `(company_id, requested_at, request_id)`; `(company_id, requested_by, requested_at, request_id)`; `(company_id, requested_at, request_id) WHERE status = 'pending'` |
 | Other waiting write-off requests of an item and place | `requested_at, request_id`, newest first | `write_off_requests (company_id, stock_item_id, location_id, requested_at, request_id) WHERE status = 'pending'` |
 | Recent write-offs of an item and place | `recorded_at`, newest first | `stock_movements (company_id, stock_item_id, location_id, recorded_at) WHERE kind = 'writeoff'`, read backwards |
 
@@ -542,7 +543,7 @@ One domain file, `domain/access-policy.ts`, holds who may do what and what needs
 
 **A PM's site stores:** created or changed only for a site whose assigned PM they are (D-25). Depots and vans: any PM. On another PM's store they are refused `403 FORBIDDEN`; an unknown or another company's id is `404`.
 
-**Stores open to a PM for goods** (D-45): every depot and van, and the store of a site whose assigned PM they are. A store of a site with no PM is the CEO's. It is asked of a replenishment, both ends of a transfer, a write-off request (`403 FORBIDDEN`, clearing a negative level included), and of a location a PM names by hand when approving a report, where the store of the job's own site is open too, whoever manages that site (`422 LOCATION_NOT_ALLOWED`, §4.6). The automatic choice of §4.5 and approved usage never ask it.
+**Stores open to a PM for goods** (D-45): every depot and van, and the store of a site whose assigned PM they are. A store of a site with no PM is the CEO's. It is asked of a replenishment, both ends of a transfer, a write-off and a request for one (`403 FORBIDDEN`, clearing a negative level included), and of a location a PM names by hand when approving a report, where the store of the job's own site is open too, whoever manages that site (`422 LOCATION_NOT_ALLOWED`, §4.6). The automatic choice of §4.5 and approved usage never ask it.
 
 **Maintenance ends any assignment** (own, OQ4a-24): broken equipment is taken out of use by whoever learns of it. **If it ended one** (`ended_assignment_id`), only the CEO, or a PM whose scope covers that assignment at completion, completes the maintenance, whoever started it (`403 NOT_YOUR_ASSIGNMENT`). One whose job is over counts as covered, since any PM may replace it. So start, complete and assign cannot take equipment from another PM.
 
@@ -800,7 +801,7 @@ After every level of Phases 3 and 4 (and Phase 5's records): **10 asset `NKU` �
 | Create an item or asset | none |
 | Create or edit a location; deactivate; reactivate | site `S` if a site store; location `NKU` |
 | End an assignment | site `S` or job `S` of its target (read without a lock first), asset `NKU` |
-| Replenish, transfer, write off | site `S` for each site store, ascending; item `S`, **or `NKU` from the start for a transfer and for a replenishment with `updateCatalogueCost`**; locations `S`; then the level or both levels `NKU`, to check quantity and status rules |
+| Replenish, transfer, write off | site `S` for each site store, ascending; item `S`, **or `NKU` from the start for a transfer and for a replenishment with `updateCatalogueCost`**; locations `S`; then the level or both levels `NKU`, to check quantity and status rules. A transfer inserts its `out` row first, whatever the ids, so that two with one `transferId` meet at one key and the second is `409 ID_IN_USE` (the item lock orders its levels already) |
 | Usage subscriber | only the level row, through the trigger |
 | Ask for a new asset | none |
 | Ask for a rate or purchase cost | asset `S` |
@@ -1099,20 +1100,20 @@ Filtering assets by `jobId` answers for any job of the company, since it reads a
 
 | Type | Fields |
 |---|---|
-| `ItemView` | `itemId, name, sku, category, description, unit, reorderThreshold, status, unitCost, currency, costSetBy: PersonRef, costSetAt, createdAt` |
+| `ItemView` | `itemId, name, sku, category, description, unit, reorderThreshold, status, totalQuantity` (its levels at every place, active or not, summed)`, unitCost, currency, costSetBy: PersonRef, costSetAt, createdAt` |
 | `CostRow` | `id, unitCost` or `costModel, costRate` or `purchaseCost`; `currency, setBy: PersonRef, setAt` |
 | `PriceChange` | `CostRow` plus the item's or asset's id and name, and `previous` (the row before it for the same item or asset, or `null`) |
 | `LocationView` | `locationId, type, name, siteId, holder: PersonRef\|null, isDefault, status, siteArchived` |
 | `LevelView` | `itemId, itemName, unit, locationId, locationName, quantity, negative, belowThreshold, updatedAt` |
-| `MovementView` | `movementId, kind, itemId, locationId, quantity, transferId, note, recordedBy: PersonRef\|null, recordedAt, unitCost, totalCost, jobId, jobTitle, worker: PersonRef\|null, submissionId, writeOffRequestId, requestedBy: PersonRef\|null`. Cost only on replenishments and write-offs. `jobId`, `jobTitle`, `worker` (who used it), `submissionId` only on movements that name a job, and `null` for a PM on another PM's job. The last two only on a write-off asked by a PM |
-| `AssetView` | `assetId, name, type, description, serialNumber, purchaseDate, locationId, locationInactive, status` (`in_use` included), `rate: CostRow, purchaseCost: CostRow\|null, assignment\|null, openMaintenance: MaintenanceRow\|null`, `shiftOpen` |
+| `MovementView` | `movementId, kind, itemId, itemName, unit, locationId, locationName, quantity, transferId, note, recordedBy: PersonRef\|null, recordedAt, unitCost, totalCost, jobId, jobTitle, worker: PersonRef\|null, submissionId, writeOffRequestId, requestedBy: PersonRef\|null`. Cost only on replenishments and write-offs. `jobId`, `jobTitle`, `worker` (who used it), `submissionId` only on movements that name a job, and `null` for a PM on another PM's job. The last two only on a write-off asked by a PM |
+| `AssetView` | `assetId, name, type, description, serialNumber, purchaseDate, locationId, locationName, locationInactive, status` (`in_use` included), `rate: CostRow, purchaseCost: CostRow\|null, assignment\|null, openMaintenance: MaintenanceRow\|null`, `shiftOpen` |
 | `assignment` | `assignmentId, targetType, jobId, jobTitle, managerId, workerId, worker: PersonRef\|null, siteId, assignedBy: PersonRef, assignedAt, jobOver`. `worker` is `null` exactly when `workerId` is |
 | `AssignmentRow` | `assignment` plus `endedAt, endedBy: PersonRef\|null, endReason` |
 | `MaintenanceRow` | `maintenanceId, startedAt, startedBy: PersonRef, notes, endedAssignment: assignment\|null, completedAt, completedBy: PersonRef\|null, completionNotes` |
 | `UsageRow` | `equipmentRecordId, recordedAt, durationMinutes, jobId, jobTitle, worker: PersonRef, submissionId`, the last four `null` for a PM on another PM's job |
 | `CatalogueItem` (worker routes) | `itemId, name, sku, category, unit, active` |
 | `CatalogueAsset` (worker routes) | `assetId, name, type, serialNumber, mine, active` |
-| `AssetRequestView` | `requestId, kind, assetId, name, type, description, serialNumber, purchaseDate, locationId, costModel, costRate, purchaseCost, currency, againstRateId, againstPurchaseCostId, requestedBy: PersonRef, requestedAt, status, decidedBy: PersonRef\|null, decidedAt, decisionNote`; fields a kind does not have are `null`, except that `name` is the asset's for a `rate` or `purchase_cost`. The CEO's single read of a waiting one adds `current: {assetStatus, rate: CostRow, purchaseCost: CostRow\|null}` (`null` for `new_asset`) |
+| `AssetRequestView` | `requestId, kind, assetId, name, type, description, serialNumber, purchaseDate, locationId, locationName, costModel, costRate, purchaseCost, currency, againstRateId, againstPurchaseCostId, requestedBy: PersonRef, requestedAt, status, decidedBy: PersonRef\|null, decidedAt, decisionNote`; fields a kind does not have are `null`, except that `name` is the asset's for a `rate` or `purchase_cost`. The CEO's single read of a waiting one adds `current: {assetStatus, rate: CostRow, purchaseCost: CostRow\|null}` (`null` for `new_asset`) |
 | `WriteOffRequestView` | `requestId, itemId, itemName, unit, locationId, locationName, quantity, reason, requestedBy: PersonRef, requestedAt, status, decidedBy: PersonRef\|null, decidedAt, decisionNote, movementId`. The CEO's single read of a waiting one adds `current: {level, unitCost, value, currency, otherWaiting: [{requestId, quantity, requestedBy: PersonRef, requestedAt}], recentWriteOffs: [{movementId, quantity, recordedAt, requestedBy: PersonRef\|null, recordedBy: PersonRef}]}` (§4.17; `quantity` positive) |
 
 Attention lists answer `LevelView` (`negative`, `below-threshold`, `inactive-locations`), `LocationView` (`archived-site-stores`, `holder-inactive-vans`) and `AssetView` (the three equipment lists). `mine` is true when the caller holds the asset by an open worker assignment.
