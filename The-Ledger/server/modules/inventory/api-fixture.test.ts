@@ -20,6 +20,7 @@ import {
 import { userAuthorityPort, type ModuleDeps, type ModuleRegistration } from "../../platform";
 import { createIdentityModule } from "../identity";
 import { tenantModule } from "../tenant";
+import { usageCataloguePort } from "../review_centre";
 import { createInventoryModule } from "./index";
 
 // What the module's HTTP tests share: the module as the platform builds it, beside the real Identity
@@ -33,7 +34,11 @@ type Statement = readonly [sql: string, values?: readonly unknown[]];
 
 export const uuid = () => randomUUID();
 
-export function inventoryFixture() {
+/** Stands where the Review Centre does: something must name the catalogue that Inventory provides. */
+const catalogueReader: ModuleRegistration = { name: "usage_reader", optionalPorts: [usageCataloguePort] };
+
+/** `beside` are registered as well, for a test that needs the modules around this one. */
+export function inventoryFixture(beside: readonly ModuleRegistration[] = []) {
   let pools: TestPools;
   let app: ReturnType<typeof createApiApp>;
   let auth: AuthKeys;
@@ -69,7 +74,13 @@ export function inventoryFixture() {
     auth = await importAuthKeys(config);
     const logger = createLogger({ service: "api", level: "fatal" });
     const registries = buildRegistries({
-      modules: [createIdentityModule({ requireArchivedEquipment: true }), tenantModule, watched],
+      modules: [
+        createIdentityModule({ requireArchivedEquipment: true, provideCeoReentry: beside.length > 0 }),
+        tenantModule,
+        watched,
+        catalogueReader,
+        ...beside,
+      ],
       process: "api",
       pool: pools.app,
       logger,
@@ -127,7 +138,7 @@ export function inventoryFixture() {
       auth.platform,
     );
     // A path is under `/stock` unless it names equipment or Identity.
-    const full = /^\/(assets|auth)(\/|\?|$)/.test(path) ? `/api/v1${path}` : `/api/v1/stock${path}`;
+    const full = /^\/(assets|auth|review-centre)(\/|\?|$)/.test(path) ? `/api/v1${path}` : `/api/v1/stock${path}`;
     const request = supertest(app)[method](full).set("Authorization", `Bearer ${token}`);
     return (await (body === undefined ? request : request.send(body))) as unknown as Answer;
   }

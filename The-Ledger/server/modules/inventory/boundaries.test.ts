@@ -39,6 +39,7 @@ describe("who reaches the cost tables", () => {
       "application/asset-request-service.ts",
       "application/asset-service.ts",
       "application/asset-views.ts",
+      "application/usage-pricing.ts",
     ]);
     expect(using(/\bdeps\.assetRequests\b/)).toEqual([
       "application/asset-request-service.ts",
@@ -52,7 +53,26 @@ describe("who reaches the cost tables", () => {
       "application/movement-service.ts",
       "application/request-service.ts",
       "application/stock-queries.ts",
+      "application/usage-pricing.ts",
       "application/views.ts",
     ]);
+  });
+});
+
+describe("who may price usage (§4.6)", () => {
+  const modules = path.join(root, "..");
+  const naming = readdirSync(modules, { recursive: true, encoding: "utf8" })
+    .map((file) => file.replaceAll("\\", "/"))
+    .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
+    .filter((file) => !/^(inventory|financial_normalization)\//.test(file))
+    // A namespace import would reach it unnamed, so that is refused too.
+    .filter((file) =>
+      /\bpriceUsage\b|\*\s*(as\s+\w+\s+)?from\s+["'][^"']*\/inventory(\/index)?["']/.test(
+        readFileSync(path.join(modules, file), "utf8"),
+      ),
+    );
+
+  it("is Financial Normalization and no other module", () => {
+    expect(naming).toEqual([]);
   });
 });

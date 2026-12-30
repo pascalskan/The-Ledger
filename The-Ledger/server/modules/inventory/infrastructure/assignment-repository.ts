@@ -1,4 +1,4 @@
-import { asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gte, isNull, lte, or, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { EndReason, TargetType } from "../domain/asset";
@@ -81,6 +81,19 @@ export const assignmentRepository: AssignmentRepository<UnitOfWork> = {
         .where(tenantWhere(assignments, uow.context, eq(assignments.assignmentId, assignmentId)))
         .returning({ assignmentId: assignments.assignmentId }),
     );
+  },
+
+  async listTouching(uow, assetIds, from, to) {
+    if (assetIds.length === 0) return [];
+    const rows = await select(uow).where(
+      tenantWhere(
+        assignments,
+        uow.context,
+        anyOf(assignments.assetId, assetIds),
+        or(isNull(assignments.endedAt), and(gte(assignments.endedAt, from), lte(assignments.assignedAt, to))),
+      ),
+    );
+    return rows.map(toAssignment);
   },
 
   async history(uow, assetId, after, limit) {

@@ -43,6 +43,7 @@ const usageCatalogue: UsageCatalogue = {
   }),
   suggestStockLocations: async (_uow, { stockItemIds }) =>
     stockItemIds.map((stockItemId) => ({ stockItemId, locationId: stockItemId, name: "Store" })),
+  judgeNamedLocations: async () => null,
 };
 
 let pools: TestPools;

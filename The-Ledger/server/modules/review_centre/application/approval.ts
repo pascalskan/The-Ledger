@@ -370,7 +370,7 @@ export function createApproval(deps: ApprovalDependencies) {
    * covered is what is approved; a timesheet's facts are read again under the same locks.
    */
   function prepare(type: SubmissionType, body: unknown) {
-    type Asked = { readonly viewerId: string; readonly onlyCeo: boolean; readonly effects: ApprovalEffects };
+    type Asked = { readonly actor: ReviewActor; readonly viewerId: string; readonly onlyCeo: boolean; readonly effects: ApprovalEffects };
     type Run = (uow: UnitOfWork, approval: Approval, asked: Asked) => Promise<AppliedReport | null>;
 
     if (type === "timesheet") {
@@ -392,13 +392,22 @@ export function createApproval(deps: ApprovalDependencies) {
     if (type === "report") {
       const sent = parsedBody("report", body);
       const overrides = sent.stockLocations ?? [];
-      const run: Run = async (uow, approval, { viewerId, onlyCeo, effects }) => {
+      const run: Run = async (uow, approval, { actor, viewerId, onlyCeo, effects }) => {
         const { header } = approval;
         const gathered = await gatherReport(deps, uow, header);
         const flags = shownFlags(header, viewerId, gathered, sent.reviewToken);
         const { report, files } = gathered;
         if (overrides.some((override) => override.lineNo > report.stockLines.length)) {
           throw new ValidationError(undefined, { stockLocations: ["The report does not have that line."] });
+        }
+        // D-45: asked of what the reviewer named, never of what is picked automatically, and before any write.
+        if (overrides.length > 0) {
+          const closed = await deps.usageCatalogue.judgeNamedLocations(uow, {
+            jobId: header.jobId,
+            actor: { userId: actor.userId, role: actor.role },
+            lines: overrides,
+          });
+          if (closed !== null) throw new RefusedError(closed.code, { lineNos: closed.lineNos });
         }
         const chosen = new Map(overrides.map((override) => [override.lineNo, override.locationId]));
         let applied: AppliedReport | null = null;
@@ -481,7 +490,7 @@ export function createApproval(deps: ApprovalDependencies) {
         const applied = await run(
           uow,
           { header, approvedBy: actor.userId, at: null },
-          { viewerId: actor.userId, onlyCeo: isOnlyCeoException(actor, row), effects: deps.effects },
+          { actor, viewerId: actor.userId, onlyCeo: isOnlyCeoException(actor, row), effects: deps.effects },
         );
         return answer(uow, actor, type, submissionId, applied);
       });

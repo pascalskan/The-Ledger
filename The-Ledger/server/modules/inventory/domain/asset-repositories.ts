@@ -79,6 +79,8 @@ export interface AssignmentRepository<U> {
   /** The open assignment of each, by asset id. */
   openOf(uow: U, assetIds: readonly string[]): Promise<Map<string, AssignmentRecord>>;
   end(uow: U, assignmentId: string, by: string, reason: EndReason): Promise<void>;
+  /** Those of the assets that are open now or were open at any moment of `[from, to]`. */
+  listTouching(uow: U, assetIds: readonly string[], from: Date, to: Date): Promise<AssignmentRecord[]>;
   history(uow: U, assetId: string, after: TimePosition | null, limit: number): Promise<AssignmentRecord[]>;
   /** Open assignments of one type, by target id then asset id. */
   listOpen(uow: U, type: TargetType, after: PairPosition | null, limit: number): Promise<AssignmentRecord[]>;

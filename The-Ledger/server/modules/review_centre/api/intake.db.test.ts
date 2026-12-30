@@ -35,6 +35,7 @@ const catalogue: UsageCatalogue = {
   resolveAssets: async () => [],
   describeUsage: async () => ({ stock: [], assets: [] }),
   suggestStockLocations: async () => [],
+  judgeNamedLocations: async () => null,
 };
 
 let pools: TestPools;

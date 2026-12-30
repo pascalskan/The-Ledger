@@ -172,6 +172,24 @@ export const locationRepository: LocationRepository<UnitOfWork> = {
     return rows.map(toLocation);
   },
 
+  async listUsagePlaces(uow, siteId, workerId) {
+    const rows = await locations(uow)
+      .where(
+        tenantWhere(
+          stockLocations,
+          uow.context,
+          eq(stockLocations.status, "active"),
+          or(
+            siteId === null ? undefined : eq(stockLocations.siteId, siteId),
+            eq(stockLocations.holderWorkerId, workerId),
+            sql`${stockLocations.isDefault}`,
+          ),
+        ),
+      )
+      .orderBy(asc(stockLocations.locationId));
+    return rows.map(toLocation);
+  },
+
   async listSiteIds(uow) {
     const rows = await uow.tx
       .selectDistinct({ siteId: stockLocations.siteId })

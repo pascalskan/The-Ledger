@@ -32,6 +32,9 @@ const WHO = {
   maintainAssets: ["ceo", "pm"],
   seeRateChanges: ["ceo"],
   useReportCatalogue: ["worker", "pm", "ceo"],
+  /** At a report's approval: asked of who names a place for a line, and of who prices the lines. */
+  nameUsageLocation: ["ceo", "pm"],
+  priceUsage: ["ceo", "pm"],
 } as const satisfies Record<string, readonly ActorRole[]>;
 
 export type Act = keyof typeof WHO;
@@ -62,6 +65,13 @@ export const mayChangeStore = (actor: Person, store: StoreFacts): boolean => rea
  * PM is the CEO's.
  */
 export const isStoreOpenForGoods = (actor: Person, store: StoreFacts): boolean => reaches(actor, store);
+
+/**
+ * A store named by hand for a line of usage (D-45): as for moving goods, and besides the store of the
+ * job's own site, whoever manages the site. What is picked automatically is never asked about.
+ */
+export const mayNameForUsage = (actor: Person, store: StoreFacts, jobsOwnSite: boolean): boolean =>
+  jobsOwnSite || isStoreOpenForGoods(actor, store);
 
 /** What equipment is assigned to, as the scope rule sees it (§4.3). */
 export type TargetFacts =

@@ -49,6 +49,7 @@ const usageCatalogue: UsageCatalogue = {
     assets: assetIds.map((id) => ({ id, name: "Saw", status: "assigned" as const, assignment: "here" as const })),
   }),
   suggestStockLocations: async () => [],
+  judgeNamedLocations: async () => null,
 };
 
 const record = (recordType: string) => ({ recordType, recordId: randomUUID() });

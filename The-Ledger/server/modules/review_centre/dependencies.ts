@@ -30,7 +30,7 @@ import { managedAmong } from "./application/submission-facts";
 import { createPendingSubmissions } from "./application/pending-submissions";
 import { submitTimesheet } from "./application/timesheet-correction";
 import { createShiftEnded } from "./application/shift-timesheet";
-import { noUsageCatalogue, type UsageCatalogue } from "./application/usage-catalogue";
+import type { UsageCatalogue } from "./application/usage-catalogue";
 import { closureRepository } from "./infrastructure/closure-repository";
 import { analyticsRepository, pageFactsRepository } from "./infrastructure/advisory-repository";
 import { expenseRepository } from "./infrastructure/expense-repository";
@@ -83,7 +83,7 @@ export const publicReads = createPublicReads({ workerTime: workerTimeRepository 
 /** What the use cases of the routes are given. Called while the routers are built. */
 export function createReviewDependencies(
   deps: ModuleDeps,
-  usageCatalogue: UsageCatalogue = noUsageCatalogue,
+  usageCatalogue: UsageCatalogue,
 ): ReviewDependencies {
   return Object.freeze({
     run: deps.runInTransaction,

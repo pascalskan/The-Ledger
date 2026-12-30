@@ -318,9 +318,9 @@ describe("the catalogue of part 4.2", () => {
       `${table}_submission_id_fkey FOREIGN KEY (company_id, submission_id) REFERENCES review.submissions(company_id, submission_id) ${RESTRICT}`;
     const toIssue = (table: string, column: string) =>
       `${table}_${column}_fkey FOREIGN KEY (company_id, ${column}) REFERENCES review.issue_logs(company_id, issue_id) ${RESTRICT}`;
-    // Phase 4a adds a key from each report line to its item or asset (its §3.11).
-    const added = /^report_(stock|equipment)_lines_(stock_item|asset)_id_fkey /;
-    expect(actual.filter((line) => !added.test(line)).sort()).toEqual(
+    const toInventory = (table: string, column: string, target: string) =>
+      `${table}_${column}_fkey FOREIGN KEY (company_id, ${column}) REFERENCES inventory.${target}(company_id, ${column}) ${RESTRICT}`;
+    expect([...actual].sort()).toEqual(
       [
         ...TABLES.map(company),
         primary("report_submissions", "company_id, submission_id"),
@@ -336,6 +336,8 @@ describe("the catalogue of part 4.2", () => {
         toIssue("expense_submissions", "source_issue_id"),
         toIssue("files", "issue_id"),
         `files_observation_fkey FOREIGN KEY (company_id, submission_id, observation_no) REFERENCES review.report_qa_observations(company_id, submission_id, observation_no) ${RESTRICT}`,
+        toInventory("report_stock_lines", "stock_item_id", "stock_items"),
+        toInventory("report_equipment_lines", "asset_id", "assets"),
         job("issue_logs"),
         job("submission_limit_notices"),
         `issue_logs_site_id_fkey FOREIGN KEY (company_id, site_id) REFERENCES operational.sites(company_id, site_id) ${RESTRICT}`,
@@ -438,6 +440,17 @@ describe("the checks of a report and its lines", () => {
     const w = await world();
     const result = await make(w, "report", { also: (query, id) => insert(query, table, LINES[table](w, id, change)) });
     expect(result.result).toBe(violates(`${table.slice("review.".length)}_${check}_check`));
+  });
+
+  it.each<[LineTable, string, string]>([
+    ["review.report_stock_lines", "stock_item_id", "itemId"],
+    ["review.report_equipment_lines", "asset_id", "assetId"],
+  ])("on %s refuses an unknown %s and another company's, by key", async (table, column, held) => {
+    const [w, other] = [await world(), await world()];
+    for (const id of [randomUUID(), other[held as "itemId" | "assetId"]]) {
+      const result = await make(w, "report", { also: (query, row) => insert(query, table, LINES[table](w, row, { [column]: id })) });
+      expect(result.result).toBe(`23503 ${table.slice("review.".length)}_${column}_fkey`);
+    }
   });
 
   it("takes the longest of each, in lines", async () => {
