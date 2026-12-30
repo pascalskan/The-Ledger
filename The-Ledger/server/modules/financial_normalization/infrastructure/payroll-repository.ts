@@ -218,6 +218,14 @@ export const payrollRepository: PayrollStore<UnitOfWork> = {
     return row === undefined ? null : exportOf(row);
   },
 
+  async findPeriod(uow, exportId) {
+    const result = await uow.tx.execute(sql`
+      SELECT h.period_start::text AS period_start, h.period_end::text AS period_end FROM ${payrollExports} AS h
+       WHERE h.company_id = ${uow.context.companyId} AND h.export_id = ${exportId}`);
+    const [row] = result.rows as Row[];
+    return row === undefined ? null : { periodStart: String(row.period_start), periodEnd: String(row.period_end) };
+  },
+
   async listExports(uow, page) {
     const after =
       page.after === null

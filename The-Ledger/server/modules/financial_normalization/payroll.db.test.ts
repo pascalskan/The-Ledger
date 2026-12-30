@@ -46,6 +46,8 @@ const sent: Pick<SendingStatement, "values">[] = [];
 /** Where set, takes over the sending of a statement. */
 let failing: ((statement: SendingStatement) => boolean) | undefined;
 let stopRecording: (() => void) | undefined;
+/** Where set, the next password comparison waits for it. */
+let holding: (() => Promise<void>) | undefined;
 let recording: Promise<unknown>;
 
 beforeAll(async () => {
@@ -83,10 +85,16 @@ beforeAll(async () => {
     tokenKeys: auth.platform,
     twoFactorKeys: config.twoFactorKeys,
     passwordEngine: {
-      threads: 1,
+      // Two, so that one comparison held back does not hold the next.
+      threads: 2,
       hashMs: 10,
       hash: async (password) => fakeHash(password),
-      compare: async (password, hash) => fakeHash(password) === hash,
+      compare: async (password, hash) => {
+        const wait = holding;
+        holding = undefined;
+        await wait?.();
+        return fakeHash(password) === hash;
+      },
     },
     appOrigin: ORIGIN,
     emailTransport: noProviderEmailTransport,
@@ -390,6 +398,27 @@ describe("an export (UC5-07)", () => {
     expect(audited(w, "payroll_exported")).toHaveLength(1);
   });
 
+  it("answers as a repeat an export written while its own password was being compared", async () => {
+    const w = await world();
+    await labour(w, 10);
+    const body = exportOf(await shownFor(w));
+    let release!: () => void;
+    let reached!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const comparing = new Promise<void>((resolve) => (reached = resolve));
+    holding = () => (reached(), gate);
+    // Sent first, with the later code; held after its first unit found no export of this id.
+    const [earlier, later] = [freshCode(w.ceo), freshCode(w.ceo)];
+    const held = send(w.ceo, { ...body, currentPassword: PASSWORD, code: later }).then((res) => res);
+    await comparing;
+    const first = await send(w.ceo, { ...body, currentPassword: PASSWORD, code: earlier });
+    release();
+    const second = await held;
+    expect([refused(first), refused(second)]).toEqual([[201, undefined], [200, undefined]]);
+    expect(second.body.data).toEqual(first.body.data);
+    expect(await audited(w, "payroll_exported")).toHaveLength(1);
+  });
+
   it("asks the password and a code, each code once, and writes nothing when refused", async () => {
     const w = await world();
     await labour(w, 10);
@@ -418,7 +447,10 @@ describe("an export (UC5-07)", () => {
     const recordId = await labour(w, 30);
     const shown = await shownFor(w);
     for (const more of [{ entryCount: 2 }, { grossValue: "10.01" }, { selectionDigest: "0".repeat(64) }]) {
-      expect(refused(await signed(w.ceo, exportOf(shown, more)))).toEqual([409, "RECORD_CHANGED"]);
+      const res = await signed(w.ceo, exportOf(shown, more));
+      expect([...refused(res), res.body.error?.message]).toEqual([
+        409, "RECORD_CHANGED", "What would be exported has changed. Look at the list again.",
+      ]);
     }
     // Billable time alone moves no money: only the digest says the entry has changed.
     await corrected(w, recordId, { billableSeconds: 900 }, false);
@@ -431,15 +463,16 @@ describe("an export (UC5-07)", () => {
     expect(await written(w)).toEqual({ exports: 0, records: 0, entries: 0 });
   });
 
-  it("takes entries up to the end date by their London work date, waiting and voided ones rightly", async () => {
+  it("takes entries up to the end date by their work date, waiting and voided ones rightly", async () => {
     const w = await world();
     const [early, late, gone] = [await labour(w, 80), await labour(w, 10), await labour(w, 60)];
     await corrected(w, gone, { kind: "void" }, false);
     await requested(w, early, { workedSeconds: 1800 });
-    // A start just after UK midnight in summer is that day, not the one before.
-    await owner("ALTER TABLE financial.timesheet_entries DISABLE TRIGGER USER");
-    await owner("UPDATE financial.timesheet_entries SET work_date = '2026-07-02' WHERE record_id = $1", [late]);
-    await owner("ALTER TABLE financial.timesheet_entries ENABLE TRIGGER USER");
+    // The end date is compared with the stored work date; one is set by hand, its triggers off.
+    await pools.owner.inTransaction(async (client) => {
+      await client.query("SET LOCAL session_replication_role = replica");
+      await client.query("UPDATE financial.timesheet_entries SET work_date = '2026-07-02' WHERE record_id = $1", [late]);
+    });
     const july = await shownFor(w, "2026-07-01");
     expect(july.data.map((row: Body) => row.recordId)).not.toContain(late);
     const shown = await shownFor(w);
@@ -543,6 +576,17 @@ describe("past exports and the file (Q5-07, UC5-08)", () => {
       const res = await call(w.ceo, "get", `/financial/payroll/exports/${made.exportId}/file${query}`);
       expect(refused(res)).toEqual([400, "VALIDATION_ERROR"]);
     }
+  });
+
+  it("pages the payroll records of an export, none twice", async () => {
+    const w = await world();
+    await labour(w, 20);
+    await labour(w, 10, w.contractor);
+    const made = await exported(w);
+    const first = await read(w.ceo, `/payroll/exports/${made.exportId}?limit=1`);
+    const rest = await read(w.ceo, `/payroll/exports/${made.exportId}?limit=1&cursor=${first.pagination.nextCursor}`);
+    const ids = [...first.data, ...rest.data].map((row: Body) => row.payrollRecordId);
+    expect([first.pagination.hasMore, rest.pagination.hasMore, new Set(ids).size]).toEqual([true, false, 2]);
   });
 
   it("sends no file and writes nothing when the audit entry cannot be written", async () => {
@@ -691,6 +735,19 @@ describe("two at once, with the record held (§4.13)", () => {
     ]);
     expect(answers).toEqual([[201, undefined], [409, "NOTHING_TO_EXPORT"]]);
     expect(await written(w)).toEqual({ exports: 1, records: 1, entries: 1 });
+  });
+
+  it("takes only what it had locked when hours are approved while it waits", async () => {
+    const w = await world();
+    const recordId = await labour(w, 10);
+    const [other, shown] = [await ceoOf(w.companyId), await shownFor(w)];
+    let late = "";
+    const answers = await held(recordId, [() => signed(other, exportOf(shown))], async () => {
+      late = await labour(w, 20);
+    });
+    expect(answers).toEqual([[201, undefined]]);
+    expect(await written(w)).toEqual({ exports: 1, records: 1, entries: 1 });
+    expect((await shownFor(w)).data.map((row: Body) => row.recordId)).toEqual([late]);
   });
 
   it("takes nothing when the password was changed while the entries were waited for", async () => {

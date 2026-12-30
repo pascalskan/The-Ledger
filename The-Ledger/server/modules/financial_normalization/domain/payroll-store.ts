@@ -127,6 +127,8 @@ export interface PayrollStore<U> {
   /** One payroll record per worker and class, then one claim per entry, from exactly these ids. */
   insertPayroll(uow: U, exportId: string, recordIds: readonly string[]): Promise<{ readonly payrollRecords: number }>;
   findExport(uow: U, exportId: string): Promise<StoredExport | null>;
+  /** The dates of an export, with nothing counted over its entries. */
+  findPeriod(uow: U, exportId: string): Promise<Pick<StoredExport, "periodStart" | "periodEnd"> | null>;
   listExports(
     uow: U,
     page: { readonly after: ExportPosition | null; readonly limit: number },

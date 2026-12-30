@@ -45,12 +45,11 @@ export async function allJobTitles(
   jobIds: readonly string[],
 ): Promise<(jobId: string) => string> {
   const ids = [...new Set(jobIds)];
-  const blocks: ((jobId: string) => string)[] = [];
-  const blockOf = new Map<string, number>();
+  const titles = new Map<string, string>();
   for (let start = 0; start < ids.length; start += MAX_LIMIT) {
     const block = ids.slice(start, start + MAX_LIMIT);
-    for (const id of block) blockOf.set(id, blocks.length);
-    blocks.push(await jobTitles(deps, uow, block));
+    const titleOf = await jobTitles(deps, uow, block);
+    for (const id of block) titles.set(id, titleOf(id));
   }
-  return (jobId) => blocks[blockOf.get(jobId)!]!(jobId);
+  return (jobId) => titles.get(jobId)!;
 }

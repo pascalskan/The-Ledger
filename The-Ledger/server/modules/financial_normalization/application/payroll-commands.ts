@@ -108,7 +108,7 @@ export function createPayrollCommands(deps: PayrollCommandDependencies) {
           !sameDecimal(now.grossValue, shown.grossValue) ||
           now.selectionDigest !== shown.selectionDigest
         ) {
-          throw new RefusalError("RECORD_CHANGED", "This record has changed. Look again.");
+          throw new RefusalError("RECORD_CHANGED", "What would be exported has changed. Look at the list again.");
         }
         if (!(await deps.payroll.insertExport(uow, sent))) {
           // Taken by a unit this one did not wait for: seen by a new statement.
@@ -143,7 +143,7 @@ export function createPayrollCommands(deps: PayrollCommandDependencies) {
 
       return deps.run(context, async (uow) => {
         await deps.authority.lockAndConfirm(uow, rolesFor("downloadPayrollFile"));
-        const found = await deps.payroll.findExport(uow, exportId);
+        const found = await deps.payroll.findPeriod(uow, exportId);
         if (found === null) throw new NotFoundError();
         const rows = await deps.payroll.listFileRecords(uow, exportId, classification);
         const workers = [...new Set(rows.map((row) => row.workerId))];
