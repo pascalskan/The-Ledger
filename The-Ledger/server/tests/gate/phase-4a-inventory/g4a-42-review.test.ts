@@ -478,3 +478,42 @@ describe('G4a-96 D-45 at approval', () => {
     expect(await judge('pm', w.s.pm1.userId, w.st.store2)).toEqual({ code: 'LOCATION_NOT_ALLOWED', lineNos: [1] });
   });
 });
+
+describe('G4a-79, 83 what a report sees of a person who was archived (the 4a.3 clauses)', () => {
+  const setStatus = (userId: string, status: 'deactivated' | 'invited') =>
+    h.ownerQuery(
+      `UPDATE identity.users SET status = $2, deactivated_at = CASE WHEN $2 = 'deactivated' THEN now() END WHERE user_id = $1`,
+      [userId, status],
+    );
+
+  it('G4a-79: their van is still suggested, while archived and while invited again', async () => {
+    const w = await world();
+    const item = await seedItem(h, w.s);
+    await seedMovement(h, w.s, { itemId: item, locationId: w.st.van, quantity: '5' });
+    const id = await reportOf(w, { stockLines: [stockLine(item)] });
+    for (const status of ['deactivated', 'invited'] as const) {
+      await setStatus(w.s.worker1.userId, status);
+      expect([status, suggested(await detail(w.s.c1, id))]).toEqual([status, [w.st.van]]);
+    }
+  });
+
+  it('G4a-83: another worker\'s report on the job may name an asset the archived, then returning, worker holds', async () => {
+    const w = await world();
+    const asset = await seedAsset(h, w.s);
+    await assign(h, w.s, asset, { worker: w.s.worker1.userId });
+    const onJ1 = await hand(w.s, w.s.worker2);
+    const token = await tokenFor(h, w.s.worker2);
+    const reportByW2 = async (label: string) => {
+      const startedAt = await msIso(h, -86400);
+      const shiftId = await seedShift(h, {
+        companyId: w.s.companyId, jobId: w.s.j1, workerId: w.s.worker2.userId, assignmentId: onJ1, startedAt, endedAt: shifted(startedAt, 3600),
+      });
+      const id = await sentReport(b, token, shiftId, { equipmentLines: [equipmentLine(asset)] });
+      expect([label, flagsOf(await detail(w.s.c1, id)).asset_elsewhere]).toEqual([label, [1]]);
+    };
+    await setStatus(w.s.worker1.userId, 'deactivated');
+    await reportByW2('while the holder is archived');
+    await setStatus(w.s.worker1.userId, 'invited');
+    await reportByW2('once they are reactivated');
+  });
+});

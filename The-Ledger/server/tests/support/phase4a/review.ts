@@ -117,7 +117,8 @@ export async function usageBench(h: Harness): Promise<UsageBench> {
   const bench = await reviewBench(h, {
     effects: false,
     // `undefined` takes away the fake catalogue the shared bench passes: the port is then Inventory's.
-    review: { usageCatalogue: undefined },
+    review: { usageCatalogue: undefined, requireUnfinishedAssets: true },
+    requireArchivedEquipment: true,
     extraModules: [createInventoryModule(), provider, caller],
   });
   return { ...bench, priced, ports: () => taken! };
