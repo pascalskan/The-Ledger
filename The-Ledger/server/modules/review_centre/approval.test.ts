@@ -119,7 +119,10 @@ function world(setup: Setup = {}) {
         equipmentLines: setup.noLines ? [] : [{ assetId: "a", durationMinutes: 5, notes: null }],
       }),
     },
-    usageCatalogue: { describeUsage: async () => (written.push("described"), { stock: [], assets: [] }) },
+    usageCatalogue: {
+      describeUsage: async () => (written.push("described"), { stock: [], assets: [] }),
+      judgeNamedLocations: async () => null,
+    },
     reads: {
       inScope: async () => ({ assignedPmId: "m" }),
       detailOf: async () => ({ status: header.status }),

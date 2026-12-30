@@ -16,6 +16,7 @@ import {
 import { moveJob, seedAssignment, seedJob } from '../phase3/part-2.ts';
 import { msIso } from '../phase3/shifts.ts';
 import type { SeededUser } from '../users.ts';
+import { noCatalogue } from './catalogue.ts';
 import { loadReview } from './seams.ts';
 
 export interface ReviewAppOptions {
@@ -29,7 +30,7 @@ export interface ReviewAppOptions {
 
 export async function reviewModules(options: ReviewAppOptions = {}): Promise<(clock?: () => Date) => ModuleRegistration[]> {
   const operational = await loadOperational();
-  const review = options.review === false ? undefined : (await loadReview()).createReviewCentreModule();
+  const review = options.review === false ? undefined : (await loadReview()).createReviewCentreModule({ usageCatalogue: noCatalogue });
   return (clock) => [
     createIdentityModule({
       requireArchivedWork: true,

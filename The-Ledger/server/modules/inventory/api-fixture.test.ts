@@ -38,7 +38,8 @@ type Statement = readonly [sql: string, values?: readonly unknown[]];
 
 export const uuid = () => randomUUID();
 
-export function inventoryFixture() {
+/** `beside` provides the Review Centre's approval port, which is then required of it. */
+export function inventoryFixture(beside: readonly ModuleRegistration[] = []) {
   let pools: TestPools;
   let app: ReturnType<typeof createApiApp>;
   let auth: AuthKeys;
@@ -111,9 +112,10 @@ export function inventoryFixture() {
         createIdentityModule({ requireArchivedEquipment: true, provideCeoReentry: true }),
         tenantModule,
         operational,
-        createReviewCentreModule({ requireUnfinishedAssets: true, requireApprovalEffects: false }),
+        createReviewCentreModule({ requireUnfinishedAssets: true, requireApprovalEffects: beside.length > 0 }),
         watched,
         probe,
+        ...beside,
       ],
       process: "api",
       pool: pools.app,

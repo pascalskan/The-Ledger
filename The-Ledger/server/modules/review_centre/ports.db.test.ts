@@ -22,6 +22,7 @@ import { createIdentityModule } from "../identity";
 import { operationalModule } from "../operational";
 import { tenantModule } from "../tenant";
 import { createPendingSubmissionsProvider } from "./dependencies";
+import { noCatalogue } from "./catalogue-fixture.test";
 import { createReviewCentreModule } from "./index";
 
 // Part 4.1 against the real database and through real HTTP: what every way of ending a shift writes
@@ -54,7 +55,7 @@ beforeAll(async () => {
   auth = await importAuthKeys(config);
   const logger = createLogger({ service: "api", level: "debug", destination: { write: (line) => void logged.push(line) } });
   const registries = buildRegistries({
-    modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, operationalModule, createReviewCentreModule({ requireApprovalEffects: false })],
+    modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, operationalModule, createReviewCentreModule({ usageCatalogue: noCatalogue, requireApprovalEffects: false })],
     process: "api",
     pool: pools.app,
     logger,

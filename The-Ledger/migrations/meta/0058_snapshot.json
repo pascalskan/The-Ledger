@@ -1,5 +1,5 @@
 {
-  "id": "d4f519a9-4278-4221-947c-a83d272ecf69",
+  "id": "9c26cc82-8062-4745-8427-49def356ef73",
   "prevId": "3662db84-c17f-4507-89b6-34916bd91198",
   "version": "7",
   "dialect": "postgresql",
@@ -21,15 +21,15 @@
           "primaryKey": false,
           "notNull": true,
           "identity": {
-            "type": "always",
             "name": "audit_entries_sequence_no_seq",
-            "schema": "audit",
             "increment": "1",
-            "startWith": "1",
             "minValue": "1",
             "maxValue": "9223372036854775807",
+            "startWith": "1",
             "cache": "1",
-            "cycle": false
+            "cycle": false,
+            "schema": "audit",
+            "type": "always"
           }
         },
         "company_id": {
@@ -476,10 +476,10 @@
             }
           ],
           "isUnique": false,
-          "where": "status IN ('pending','failed')",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status IN ('pending','failed')",
+          "concurrently": false
         },
         "event_outbox_processing_idx": {
           "name": "event_outbox_processing_idx",
@@ -492,10 +492,10 @@
             }
           ],
           "isUnique": false,
-          "where": "status = 'processing'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'processing'",
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -503,10 +503,10 @@
       "uniqueConstraints": {
         "event_outbox_event_id_key": {
           "name": "event_outbox_event_id_key",
-          "nullsNotDistinct": false,
           "columns": [
             "event_id"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -550,1757 +550,6 @@
         "event_outbox_causation_actor_needs_event": {
           "name": "event_outbox_causation_actor_needs_event",
           "value": "causation_actor_id IS NULL OR causation_event_id IS NOT NULL"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "financial.correction_records": {
-      "name": "correction_records",
-      "schema": "financial",
-      "columns": {
-        "correction_id": {
-          "name": "correction_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "company_id": {
-          "name": "company_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "request_id": {
-          "name": "request_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "record_id": {
-          "name": "record_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "sequence": {
-          "name": "sequence",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "job_id": {
-          "name": "job_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "currency": {
-          "name": "currency",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "previous_amount": {
-          "name": "previous_amount",
-          "type": "numeric(30, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "corrected_amount": {
-          "name": "corrected_amount",
-          "type": "numeric(30, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "delta": {
-          "name": "delta",
-          "type": "numeric(30, 2)",
-          "primaryKey": false,
-          "notNull": true,
-          "generated": {
-            "as": "corrected_amount - previous_amount",
-            "type": "stored"
-          }
-        },
-        "corrected_quantity": {
-          "name": "corrected_quantity",
-          "type": "numeric(19, 3)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "corrected_unit_value": {
-          "name": "corrected_unit_value",
-          "type": "numeric(12, 4)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "corrected_worked_seconds": {
-          "name": "corrected_worked_seconds",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "corrected_category": {
-          "name": "corrected_category",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "corrected_date_incurred": {
-          "name": "corrected_date_incurred",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "corrected_description": {
-          "name": "corrected_description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "approved_by": {
-          "name": "approved_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "approved_at": {
-          "name": "approved_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_xact": {
-          "name": "created_xact",
-          "type": "xid8",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "pg_current_xact_id()"
-        }
-      },
-      "indexes": {
-        "correction_records_company_id_approved_at_idx": {
-          "name": "correction_records_company_id_approved_at_idx",
-          "columns": [
-            {
-              "expression": "company_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "approved_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "correction_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "correction_records_record_id_fkey": {
-          "name": "correction_records_record_id_fkey",
-          "tableFrom": "correction_records",
-          "tableTo": "records",
-          "schemaTo": "financial",
-          "columnsFrom": [
-            "company_id",
-            "record_id"
-          ],
-          "columnsTo": [
-            "company_id",
-            "record_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "correction_records_request_id_fkey": {
-          "name": "correction_records_request_id_fkey",
-          "tableFrom": "correction_records",
-          "tableTo": "correction_requests",
-          "schemaTo": "financial",
-          "columnsFrom": [
-            "company_id",
-            "request_id"
-          ],
-          "columnsTo": [
-            "company_id",
-            "request_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "correction_records_pkey": {
-          "name": "correction_records_pkey",
-          "columns": [
-            "company_id",
-            "correction_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "correction_records_sequence_key": {
-          "name": "correction_records_sequence_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "company_id",
-            "record_id",
-            "sequence"
-          ]
-        },
-        "correction_records_request_key": {
-          "name": "correction_records_request_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "company_id",
-            "request_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "correction_records_sequence_check": {
-          "name": "correction_records_sequence_check",
-          "value": "sequence >= 1"
-        },
-        "correction_records_kind_check": {
-          "name": "correction_records_kind_check",
-          "value": "kind IN ('void','adjustment')"
-        },
-        "correction_records_amount_check": {
-          "name": "correction_records_amount_check",
-          "value": "previous_amount >= 0 AND previous_amount <> 'NaN' AND corrected_amount >= 0 AND corrected_amount <> 'NaN'"
-        },
-        "correction_records_values_check": {
-          "name": "correction_records_values_check",
-          "value": "corrected_quantity >= 0 AND corrected_quantity <> 'NaN' AND corrected_unit_value >= 0 AND corrected_unit_value <> 'NaN' AND corrected_worked_seconds >= 0 AND (corrected_worked_seconds IS NULL OR (corrected_quantity IS NOT NULL AND corrected_quantity <= corrected_worked_seconds)) AND (kind <> 'adjustment' OR (CASE WHEN corrected_quantity IS NULL THEN corrected_amount > 0 ELSE corrected_quantity > 0 END AND (corrected_worked_seconds IS NULL OR (corrected_unit_value IS NOT NULL AND corrected_unit_value > 0))))"
-        },
-        "correction_records_category_check": {
-          "name": "correction_records_category_check",
-          "value": "corrected_category IN ('travel','accommodation','materials','tools_equipment','subcontractor','meals_subsistence','communication','other')"
-        },
-        "correction_records_description_check": {
-          "name": "correction_records_description_check",
-          "value": "length(corrected_description) BETWEEN 1 AND 500 AND corrected_description = btrim(corrected_description) AND corrected_description !~ '[\\u0001-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029]'"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "financial.correction_requests": {
-      "name": "correction_requests",
-      "schema": "financial",
-      "columns": {
-        "request_id": {
-          "name": "request_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "company_id": {
-          "name": "company_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "record_id": {
-          "name": "record_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "reason": {
-          "name": "reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "new_quantity": {
-          "name": "new_quantity",
-          "type": "numeric(19, 3)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "new_worked_seconds": {
-          "name": "new_worked_seconds",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "new_unit_value": {
-          "name": "new_unit_value",
-          "type": "numeric(12, 4)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "new_amount": {
-          "name": "new_amount",
-          "type": "numeric(30, 2)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "new_category": {
-          "name": "new_category",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "new_date_incurred": {
-          "name": "new_date_incurred",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "new_description": {
-          "name": "new_description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "base_sequence": {
-          "name": "base_sequence",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "requested_by": {
-          "name": "requested_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "requested_at": {
-          "name": "requested_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "clock_timestamp()"
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'pending'"
-        },
-        "decided_by": {
-          "name": "decided_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "decided_at": {
-          "name": "decided_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "decision_note": {
-          "name": "decision_note",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "decided_xact": {
-          "name": "decided_xact",
-          "type": "xid8",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "correction_requests_pending_key": {
-          "name": "correction_requests_pending_key",
-          "columns": [
-            {
-              "expression": "company_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "record_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "status = 'pending'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "correction_requests_company_id_status_requested_at_idx": {
-          "name": "correction_requests_company_id_status_requested_at_idx",
-          "columns": [
-            {
-              "expression": "company_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "requested_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "request_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "correction_requests_company_id_record_id_requested_at_idx": {
-          "name": "correction_requests_company_id_record_id_requested_at_idx",
-          "columns": [
-            {
-              "expression": "company_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "record_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "requested_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "request_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "correction_requests_record_id_fkey": {
-          "name": "correction_requests_record_id_fkey",
-          "tableFrom": "correction_requests",
-          "tableTo": "records",
-          "schemaTo": "financial",
-          "columnsFrom": [
-            "company_id",
-            "record_id"
-          ],
-          "columnsTo": [
-            "company_id",
-            "record_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "correction_requests_pkey": {
-          "name": "correction_requests_pkey",
-          "columns": [
-            "company_id",
-            "request_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "correction_requests_kind_check": {
-          "name": "correction_requests_kind_check",
-          "value": "kind IN ('void','adjustment')"
-        },
-        "correction_requests_reason_check": {
-          "name": "correction_requests_reason_check",
-          "value": "length(reason) BETWEEN 1 AND 1000 AND reason = btrim(reason) AND reason !~ '[\\u0001-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029]' AND length(reason) >= 10"
-        },
-        "correction_requests_new_category_check": {
-          "name": "correction_requests_new_category_check",
-          "value": "new_category IN ('travel','accommodation','materials','tools_equipment','subcontractor','meals_subsistence','communication','other')"
-        },
-        "correction_requests_new_description_check": {
-          "name": "correction_requests_new_description_check",
-          "value": "length(new_description) BETWEEN 1 AND 500 AND new_description = btrim(new_description) AND new_description !~ '[\\u0001-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029]'"
-        },
-        "correction_requests_new_values_check": {
-          "name": "correction_requests_new_values_check",
-          "value": "new_quantity <> 'NaN' AND new_unit_value <> 'NaN' AND new_amount <> 'NaN'"
-        },
-        "correction_requests_base_sequence_check": {
-          "name": "correction_requests_base_sequence_check",
-          "value": "base_sequence >= 0"
-        },
-        "correction_requests_status_check": {
-          "name": "correction_requests_status_check",
-          "value": "status IN ('pending','approved','rejected')"
-        },
-        "correction_requests_decided_check": {
-          "name": "correction_requests_decided_check",
-          "value": "(decided_at IS NULL) = (decided_by IS NULL) AND (decided_at IS NOT NULL) = (status <> 'pending')"
-        },
-        "correction_requests_decision_note_check": {
-          "name": "correction_requests_decision_note_check",
-          "value": "(status <> 'rejected' OR decision_note IS NOT NULL) AND length(decision_note) BETWEEN 1 AND 1000 AND decision_note = btrim(decision_note) AND decision_note !~ '[\\u0001-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029]' AND length(decision_note) >= 10"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "financial.equipment_usage_records": {
-      "name": "equipment_usage_records",
-      "schema": "financial",
-      "columns": {
-        "record_id": {
-          "name": "record_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "company_id": {
-          "name": "company_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "record_type": {
-          "name": "record_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "generated": {
-            "as": "'equipment_usage_record'",
-            "type": "stored"
-          }
-        },
-        "asset_id": {
-          "name": "asset_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "duration_minutes": {
-          "name": "duration_minutes",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "cost_model": {
-          "name": "cost_model",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "cost_rate": {
-          "name": "cost_rate",
-          "type": "numeric(10, 2)",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "equipment_usage_records_record_id_fkey": {
-          "name": "equipment_usage_records_record_id_fkey",
-          "tableFrom": "equipment_usage_records",
-          "tableTo": "records",
-          "schemaTo": "financial",
-          "columnsFrom": [
-            "company_id",
-            "record_id",
-            "record_type"
-          ],
-          "columnsTo": [
-            "company_id",
-            "record_id",
-            "record_type"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "equipment_usage_records_pkey": {
-          "name": "equipment_usage_records_pkey",
-          "columns": [
-            "company_id",
-            "record_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "equipment_usage_records_duration_check": {
-          "name": "equipment_usage_records_duration_check",
-          "value": "duration_minutes > 0"
-        },
-        "equipment_usage_records_cost_model_check": {
-          "name": "equipment_usage_records_cost_model_check",
-          "value": "cost_model IN ('per_hour','per_use')"
-        },
-        "equipment_usage_records_cost_rate_check": {
-          "name": "equipment_usage_records_cost_rate_check",
-          "value": "cost_rate >= 0 AND cost_rate <> 'NaN'"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "financial.expense_entries": {
-      "name": "expense_entries",
-      "schema": "financial",
-      "columns": {
-        "record_id": {
-          "name": "record_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "company_id": {
-          "name": "company_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "record_type": {
-          "name": "record_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "generated": {
-            "as": "'expense_entry'",
-            "type": "stored"
-          }
-        },
-        "category": {
-          "name": "category",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "date_incurred": {
-          "name": "date_incurred",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "description": {
-          "name": "description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "billable_to_client": {
-          "name": "billable_to_client",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "receipt_file_id": {
-          "name": "receipt_file_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "receipt_override_reason": {
-          "name": "receipt_override_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "direct_reason": {
-          "name": "direct_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "expense_entries_record_id_fkey": {
-          "name": "expense_entries_record_id_fkey",
-          "tableFrom": "expense_entries",
-          "tableTo": "records",
-          "schemaTo": "financial",
-          "columnsFrom": [
-            "company_id",
-            "record_id",
-            "record_type"
-          ],
-          "columnsTo": [
-            "company_id",
-            "record_id",
-            "record_type"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "expense_entries_pkey": {
-          "name": "expense_entries_pkey",
-          "columns": [
-            "company_id",
-            "record_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "expense_entries_category_check": {
-          "name": "expense_entries_category_check",
-          "value": "category IN ('travel','accommodation','materials','tools_equipment','subcontractor','meals_subsistence','communication','other')"
-        },
-        "expense_entries_description_check": {
-          "name": "expense_entries_description_check",
-          "value": "length(description) BETWEEN 1 AND 500 AND description = btrim(description) AND description !~ '[\\u0001-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029]'"
-        },
-        "expense_entries_receipt_override_reason_check": {
-          "name": "expense_entries_receipt_override_reason_check",
-          "value": "length(receipt_override_reason) BETWEEN 1 AND 1000 AND receipt_override_reason = btrim(receipt_override_reason) AND receipt_override_reason !~ '[\\u0001-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029]'"
-        },
-        "expense_entries_direct_reason_check": {
-          "name": "expense_entries_direct_reason_check",
-          "value": "length(direct_reason) BETWEEN 1 AND 1000 AND direct_reason = btrim(direct_reason) AND direct_reason !~ '[\\u0001-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029]'"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "financial.inventory_mutations": {
-      "name": "inventory_mutations",
-      "schema": "financial",
-      "columns": {
-        "record_id": {
-          "name": "record_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "company_id": {
-          "name": "company_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "record_type": {
-          "name": "record_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "generated": {
-            "as": "'inventory_mutation'",
-            "type": "stored"
-          }
-        },
-        "stock_item_id": {
-          "name": "stock_item_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "quantity": {
-          "name": "quantity",
-          "type": "numeric(12, 3)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "unit": {
-          "name": "unit",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "location_id": {
-          "name": "location_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "unit_cost": {
-          "name": "unit_cost",
-          "type": "numeric(12, 4)",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "inventory_mutations_record_id_fkey": {
-          "name": "inventory_mutations_record_id_fkey",
-          "tableFrom": "inventory_mutations",
-          "tableTo": "records",
-          "schemaTo": "financial",
-          "columnsFrom": [
-            "company_id",
-            "record_id",
-            "record_type"
-          ],
-          "columnsTo": [
-            "company_id",
-            "record_id",
-            "record_type"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "inventory_mutations_pkey": {
-          "name": "inventory_mutations_pkey",
-          "columns": [
-            "company_id",
-            "record_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "inventory_mutations_quantity_check": {
-          "name": "inventory_mutations_quantity_check",
-          "value": "quantity > 0 AND quantity <> 'NaN'"
-        },
-        "inventory_mutations_unit_check": {
-          "name": "inventory_mutations_unit_check",
-          "value": "length(unit) BETWEEN 1 AND 20 AND unit = btrim(unit) AND unit !~ '[\\u0001-\\u001f\\u007f-\\u009f\\u2028\\u2029]'"
-        },
-        "inventory_mutations_unit_cost_check": {
-          "name": "inventory_mutations_unit_cost_check",
-          "value": "unit_cost >= 0 AND unit_cost <> 'NaN'"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "financial.invoice_line_items": {
-      "name": "invoice_line_items",
-      "schema": "financial",
-      "columns": {
-        "record_id": {
-          "name": "record_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "company_id": {
-          "name": "company_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "record_type": {
-          "name": "record_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "generated": {
-            "as": "'invoice_line_item'",
-            "type": "stored"
-          }
-        },
-        "source_record_id": {
-          "name": "source_record_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "description": {
-          "name": "description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "inclusion_status": {
-          "name": "inclusion_status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'pending_inclusion'"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "invoice_line_items_record_id_fkey": {
-          "name": "invoice_line_items_record_id_fkey",
-          "tableFrom": "invoice_line_items",
-          "tableTo": "records",
-          "schemaTo": "financial",
-          "columnsFrom": [
-            "company_id",
-            "record_id",
-            "record_type"
-          ],
-          "columnsTo": [
-            "company_id",
-            "record_id",
-            "record_type"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "invoice_line_items_source_record_id_fkey": {
-          "name": "invoice_line_items_source_record_id_fkey",
-          "tableFrom": "invoice_line_items",
-          "tableTo": "expense_entries",
-          "schemaTo": "financial",
-          "columnsFrom": [
-            "company_id",
-            "source_record_id"
-          ],
-          "columnsTo": [
-            "company_id",
-            "record_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "invoice_line_items_pkey": {
-          "name": "invoice_line_items_pkey",
-          "columns": [
-            "company_id",
-            "record_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "invoice_line_items_description_check": {
-          "name": "invoice_line_items_description_check",
-          "value": "length(description) BETWEEN 1 AND 500 AND description = btrim(description) AND description !~ '[\\u0001-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029]'"
-        },
-        "invoice_line_items_inclusion_status_check": {
-          "name": "invoice_line_items_inclusion_status_check",
-          "value": "inclusion_status IN ('pending_inclusion')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "financial.payroll_exports": {
-      "name": "payroll_exports",
-      "schema": "financial",
-      "columns": {
-        "export_id": {
-          "name": "export_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "company_id": {
-          "name": "company_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "period_start": {
-          "name": "period_start",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "period_end": {
-          "name": "period_end",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "clock_timestamp()"
-        },
-        "created_xact": {
-          "name": "created_xact",
-          "type": "xid8",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "pg_current_xact_id()"
-        }
-      },
-      "indexes": {
-        "payroll_exports_company_id_created_at_idx": {
-          "name": "payroll_exports_company_id_created_at_idx",
-          "columns": [
-            {
-              "expression": "company_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "export_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "payroll_exports_pkey": {
-          "name": "payroll_exports_pkey",
-          "columns": [
-            "company_id",
-            "export_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "payroll_exports_period_check": {
-          "name": "payroll_exports_period_check",
-          "value": "period_end >= period_start"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "financial.payroll_record_entries": {
-      "name": "payroll_record_entries",
-      "schema": "financial",
-      "columns": {
-        "record_id": {
-          "name": "record_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "company_id": {
-          "name": "company_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "payroll_record_id": {
-          "name": "payroll_record_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "worked_seconds": {
-          "name": "worked_seconds",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "billable_seconds": {
-          "name": "billable_seconds",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "gross_value": {
-          "name": "gross_value",
-          "type": "numeric(30, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "correction_sequence": {
-          "name": "correction_sequence",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "payroll_record_entries_company_id_payroll_record_id_idx": {
-          "name": "payroll_record_entries_company_id_payroll_record_id_idx",
-          "columns": [
-            {
-              "expression": "company_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "payroll_record_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "payroll_record_entries_record_id_fkey": {
-          "name": "payroll_record_entries_record_id_fkey",
-          "tableFrom": "payroll_record_entries",
-          "tableTo": "timesheet_entries",
-          "schemaTo": "financial",
-          "columnsFrom": [
-            "company_id",
-            "record_id"
-          ],
-          "columnsTo": [
-            "company_id",
-            "record_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "payroll_record_entries_payroll_record_id_fkey": {
-          "name": "payroll_record_entries_payroll_record_id_fkey",
-          "tableFrom": "payroll_record_entries",
-          "tableTo": "payroll_records",
-          "schemaTo": "financial",
-          "columnsFrom": [
-            "company_id",
-            "payroll_record_id"
-          ],
-          "columnsTo": [
-            "company_id",
-            "payroll_record_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "payroll_record_entries_pkey": {
-          "name": "payroll_record_entries_pkey",
-          "columns": [
-            "company_id",
-            "record_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "financial.payroll_records": {
-      "name": "payroll_records",
-      "schema": "financial",
-      "columns": {
-        "payroll_record_id": {
-          "name": "payroll_record_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "company_id": {
-          "name": "company_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "export_id": {
-          "name": "export_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "worker_id": {
-          "name": "worker_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "classification": {
-          "name": "classification",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "worked_seconds": {
-          "name": "worked_seconds",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "billable_seconds": {
-          "name": "billable_seconds",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "gross_value": {
-          "name": "gross_value",
-          "type": "numeric(30, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "entry_count": {
-          "name": "entry_count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "payroll_records_export_id_fkey": {
-          "name": "payroll_records_export_id_fkey",
-          "tableFrom": "payroll_records",
-          "tableTo": "payroll_exports",
-          "schemaTo": "financial",
-          "columnsFrom": [
-            "company_id",
-            "export_id"
-          ],
-          "columnsTo": [
-            "company_id",
-            "export_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "payroll_records_pkey": {
-          "name": "payroll_records_pkey",
-          "columns": [
-            "company_id",
-            "payroll_record_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "payroll_records_worker_key": {
-          "name": "payroll_records_worker_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "company_id",
-            "export_id",
-            "worker_id",
-            "classification"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "payroll_records_classification_check": {
-          "name": "payroll_records_classification_check",
-          "value": "classification IN ('employee','contractor')"
-        },
-        "payroll_records_entry_count_check": {
-          "name": "payroll_records_entry_count_check",
-          "value": "entry_count >= 1"
-        },
-        "payroll_records_gross_value_check": {
-          "name": "payroll_records_gross_value_check",
-          "value": "gross_value >= 0 AND gross_value <> 'NaN'"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "financial.records": {
-      "name": "records",
-      "schema": "financial",
-      "columns": {
-        "record_id": {
-          "name": "record_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "company_id": {
-          "name": "company_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "record_type": {
-          "name": "record_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "job_id": {
-          "name": "job_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "submission_id": {
-          "name": "submission_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "line_no": {
-          "name": "line_no",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "worker_id": {
-          "name": "worker_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "submitted_by": {
-          "name": "submitted_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "is_direct": {
-          "name": "is_direct",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "amount": {
-          "name": "amount",
-          "type": "numeric(30, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "currency": {
-          "name": "currency",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'normalized'"
-        },
-        "approved_by": {
-          "name": "approved_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "approved_at": {
-          "name": "approved_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "records_company_id_approved_at_idx": {
-          "name": "records_company_id_approved_at_idx",
-          "columns": [
-            {
-              "expression": "company_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "approved_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "record_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "records_company_id_job_id_approved_at_idx": {
-          "name": "records_company_id_job_id_approved_at_idx",
-          "columns": [
-            {
-              "expression": "company_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "job_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "approved_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "record_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "records_company_id_worker_id_approved_at_idx": {
-          "name": "records_company_id_worker_id_approved_at_idx",
-          "columns": [
-            {
-              "expression": "company_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "worker_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "approved_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "record_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "records_corrected_charge_idx": {
-          "name": "records_corrected_charge_idx",
-          "columns": [
-            {
-              "expression": "company_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "approved_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "record_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "status <> 'normalized' AND record_type IN ('expense_entry','invoice_line_item')",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "records_pkey": {
-          "name": "records_pkey",
-          "columns": [
-            "company_id",
-            "record_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "records_submission_key": {
-          "name": "records_submission_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "company_id",
-            "submission_id",
-            "record_type",
-            "line_no"
-          ]
-        },
-        "records_type_key": {
-          "name": "records_type_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "company_id",
-            "record_id",
-            "record_type"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "records_type_check": {
-          "name": "records_type_check",
-          "value": "record_type IN ('timesheet_entry','expense_entry','inventory_mutation','equipment_usage_record','invoice_line_item')"
-        },
-        "records_line_no_check": {
-          "name": "records_line_no_check",
-          "value": "CASE WHEN record_type IN ('inventory_mutation','equipment_usage_record') THEN line_no >= 1 ELSE line_no = 0 END"
-        },
-        "records_worker_check": {
-          "name": "records_worker_check",
-          "value": "(worker_id IS NULL) = is_direct"
-        },
-        "records_direct_check": {
-          "name": "records_direct_check",
-          "value": "NOT is_direct OR record_type IN ('expense_entry','invoice_line_item')"
-        },
-        "records_amount_check": {
-          "name": "records_amount_check",
-          "value": "amount >= 0 AND amount <> 'NaN'"
-        },
-        "records_currency_check": {
-          "name": "records_currency_check",
-          "value": "currency ~ '^[A-Z]{3}$'"
-        },
-        "records_status_check": {
-          "name": "records_status_check",
-          "value": "status IN ('normalized','voided','adjusted')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "financial.timesheet_entries": {
-      "name": "timesheet_entries",
-      "schema": "financial",
-      "columns": {
-        "record_id": {
-          "name": "record_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "company_id": {
-          "name": "company_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "record_type": {
-          "name": "record_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "generated": {
-            "as": "'timesheet_entry'",
-            "type": "stored"
-          }
-        },
-        "shift_id": {
-          "name": "shift_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "started_at": {
-          "name": "started_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "ended_at": {
-          "name": "ended_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "work_date": {
-          "name": "work_date",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "break_minutes": {
-          "name": "break_minutes",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "worked_seconds": {
-          "name": "worked_seconds",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "billable_seconds": {
-          "name": "billable_seconds",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "rate": {
-          "name": "rate",
-          "type": "numeric(10, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "rate_source": {
-          "name": "rate_source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "classification": {
-          "name": "classification",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "pm_closed": {
-          "name": "pm_closed",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "billable_adjustment_reason": {
-          "name": "billable_adjustment_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "timesheet_entries_company_id_work_date_idx": {
-          "name": "timesheet_entries_company_id_work_date_idx",
-          "columns": [
-            {
-              "expression": "company_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "work_date",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "record_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "timesheet_entries_record_id_fkey": {
-          "name": "timesheet_entries_record_id_fkey",
-          "tableFrom": "timesheet_entries",
-          "tableTo": "records",
-          "schemaTo": "financial",
-          "columnsFrom": [
-            "company_id",
-            "record_id",
-            "record_type"
-          ],
-          "columnsTo": [
-            "company_id",
-            "record_id",
-            "record_type"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "timesheet_entries_pkey": {
-          "name": "timesheet_entries_pkey",
-          "columns": [
-            "company_id",
-            "record_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "timesheet_entries_rate_source_check": {
-          "name": "timesheet_entries_rate_source_check",
-          "value": "rate_source IN ('worker_profile','job_assignment_override')"
-        },
-        "timesheet_entries_classification_check": {
-          "name": "timesheet_entries_classification_check",
-          "value": "classification IN ('employee','contractor')"
-        },
-        "timesheet_entries_billable_adjustment_reason_check": {
-          "name": "timesheet_entries_billable_adjustment_reason_check",
-          "value": "length(billable_adjustment_reason) BETWEEN 1 AND 1000 AND billable_adjustment_reason = btrim(billable_adjustment_reason) AND billable_adjustment_reason !~ '[\\u0001-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029]'"
         }
       },
       "isRLSEnabled": false
@@ -2378,43 +627,43 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "address_history_user_id_fkey": {
           "name": "address_history_user_id_fkey",
           "tableFrom": "address_history",
-          "tableTo": "users",
-          "schemaTo": "identity",
           "columnsFrom": [
             "company_id",
             "user_id"
           ],
+          "tableTo": "users",
+          "schemaTo": "identity",
           "columnsTo": [
             "company_id",
             "user_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "address_history_changed_by_fkey": {
           "name": "address_history_changed_by_fkey",
           "tableFrom": "address_history",
-          "tableTo": "users",
-          "schemaTo": "identity",
           "columnsFrom": [
             "company_id",
             "changed_by"
           ],
+          "tableTo": "users",
+          "schemaTo": "identity",
           "columnsTo": [
             "company_id",
             "user_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -2541,18 +790,18 @@
         "authenticators_user_id_fkey": {
           "name": "authenticators_user_id_fkey",
           "tableFrom": "authenticators",
-          "tableTo": "users",
-          "schemaTo": "identity",
           "columnsFrom": [
             "company_id",
             "user_id"
           ],
+          "tableTo": "users",
+          "schemaTo": "identity",
           "columnsTo": [
             "company_id",
             "user_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -2711,18 +960,18 @@
         "credentials_user_id_fkey": {
           "name": "credentials_user_id_fkey",
           "tableFrom": "credentials",
-          "tableTo": "users",
-          "schemaTo": "identity",
           "columnsFrom": [
             "company_id",
             "user_id"
           ],
+          "tableTo": "users",
+          "schemaTo": "identity",
           "columnsTo": [
             "company_id",
             "user_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -2833,11 +1082,11 @@
       "uniqueConstraints": {
         "custom_roles_company_id_custom_role_id_key": {
           "name": "custom_roles_company_id_custom_role_id_key",
-          "nullsNotDistinct": false,
           "columns": [
             "company_id",
             "custom_role_id"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -2936,10 +1185,10 @@
             }
           ],
           "isUnique": true,
-          "where": "purpose IN ('invitation','reset') AND used_at IS NULL AND superseded_at IS NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "purpose IN ('invitation','reset') AND used_at IS NULL AND superseded_at IS NULL",
+          "concurrently": false
         },
         "password_tokens_user_id_expires_at_idx": {
           "name": "password_tokens_user_id_expires_at_idx",
@@ -2958,28 +1207,28 @@
             }
           ],
           "isUnique": false,
-          "where": "used_at IS NULL AND superseded_at IS NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "used_at IS NULL AND superseded_at IS NULL",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "password_tokens_user_id_fkey": {
           "name": "password_tokens_user_id_fkey",
           "tableFrom": "password_tokens",
-          "tableTo": "users",
-          "schemaTo": "identity",
           "columnsFrom": [
             "company_id",
             "user_id"
           ],
+          "tableTo": "users",
+          "schemaTo": "identity",
           "columnsTo": [
             "company_id",
             "user_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -2993,10 +1242,10 @@
       "uniqueConstraints": {
         "password_tokens_token_hash_key": {
           "name": "password_tokens_token_hash_key",
-          "nullsNotDistinct": false,
           "columns": [
             "token_hash"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -3078,18 +1327,18 @@
         "recovery_codes_user_id_fkey": {
           "name": "recovery_codes_user_id_fkey",
           "tableFrom": "recovery_codes",
-          "tableTo": "users",
-          "schemaTo": "identity",
           "columnsFrom": [
             "company_id",
             "user_id"
           ],
+          "tableTo": "users",
+          "schemaTo": "identity",
           "columnsTo": [
             "company_id",
             "user_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -3103,11 +1352,11 @@
       "uniqueConstraints": {
         "recovery_codes_user_id_code_hash_key": {
           "name": "recovery_codes_user_id_code_hash_key",
-          "nullsNotDistinct": false,
           "columns": [
             "user_id",
             "code_hash"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -3180,28 +1429,28 @@
             }
           ],
           "isUnique": true,
-          "where": "rotated_at IS NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "rotated_at IS NULL",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "refresh_tokens_session_id_fkey": {
           "name": "refresh_tokens_session_id_fkey",
           "tableFrom": "refresh_tokens",
-          "tableTo": "sessions",
-          "schemaTo": "identity",
           "columnsFrom": [
             "company_id",
             "session_id"
           ],
+          "tableTo": "sessions",
+          "schemaTo": "identity",
           "columnsTo": [
             "company_id",
             "session_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -3215,10 +1464,10 @@
       "uniqueConstraints": {
         "refresh_tokens_token_hash_key": {
           "name": "refresh_tokens_token_hash_key",
-          "nullsNotDistinct": false,
           "columns": [
             "token_hash"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -3316,28 +1565,28 @@
             }
           ],
           "isUnique": false,
-          "where": "revoked_at IS NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "revoked_at IS NULL",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "sessions_user_id_fkey": {
           "name": "sessions_user_id_fkey",
           "tableFrom": "sessions",
-          "tableTo": "users",
-          "schemaTo": "identity",
           "columnsFrom": [
             "company_id",
             "user_id"
           ],
+          "tableTo": "users",
+          "schemaTo": "identity",
           "columnsTo": [
             "company_id",
             "user_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -3351,11 +1600,11 @@
       "uniqueConstraints": {
         "sessions_company_id_session_id_key": {
           "name": "sessions_company_id_session_id_key",
-          "nullsNotDistinct": false,
           "columns": [
             "company_id",
             "session_id"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -3412,28 +1661,28 @@
             }
           ],
           "isUnique": true,
-          "where": "released_at IS NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "released_at IS NULL",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "sign_in_addresses_user_id_fkey": {
           "name": "sign_in_addresses_user_id_fkey",
           "tableFrom": "sign_in_addresses",
-          "tableTo": "users",
-          "schemaTo": "identity",
           "columnsFrom": [
             "company_id",
             "user_id"
           ],
+          "tableTo": "users",
+          "schemaTo": "identity",
           "columnsTo": [
             "company_id",
             "user_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -3634,28 +1883,28 @@
             }
           ],
           "isUnique": false,
-          "where": "ended_at IS NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "ended_at IS NULL",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "sign_in_challenges_user_id_fkey": {
           "name": "sign_in_challenges_user_id_fkey",
           "tableFrom": "sign_in_challenges",
-          "tableTo": "users",
-          "schemaTo": "identity",
           "columnsFrom": [
             "company_id",
             "user_id"
           ],
+          "tableTo": "users",
+          "schemaTo": "identity",
           "columnsTo": [
             "company_id",
             "user_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -3669,10 +1918,10 @@
       "uniqueConstraints": {
         "sign_in_challenges_token_hash_key": {
           "name": "sign_in_challenges_token_hash_key",
-          "nullsNotDistinct": false,
           "columns": [
             "token_hash"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -3750,44 +1999,44 @@
             }
           ],
           "isUnique": true,
-          "where": "removed_at IS NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "removed_at IS NULL",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "user_custom_roles_user_id_fkey": {
           "name": "user_custom_roles_user_id_fkey",
           "tableFrom": "user_custom_roles",
-          "tableTo": "users",
-          "schemaTo": "identity",
           "columnsFrom": [
             "company_id",
             "user_id"
           ],
+          "tableTo": "users",
+          "schemaTo": "identity",
           "columnsTo": [
             "company_id",
             "user_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "user_custom_roles_custom_role_id_fkey": {
           "name": "user_custom_roles_custom_role_id_fkey",
           "tableFrom": "user_custom_roles",
-          "tableTo": "custom_roles",
-          "schemaTo": "identity",
           "columnsFrom": [
             "company_id",
             "custom_role_id"
           ],
+          "tableTo": "custom_roles",
+          "schemaTo": "identity",
           "columnsTo": [
             "company_id",
             "custom_role_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {},
@@ -3838,27 +2087,27 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "user_roles_user_id_fkey": {
           "name": "user_roles_user_id_fkey",
           "tableFrom": "user_roles",
-          "tableTo": "users",
-          "schemaTo": "identity",
           "columnsFrom": [
             "company_id",
             "user_id"
           ],
+          "tableTo": "users",
+          "schemaTo": "identity",
           "columnsTo": [
             "company_id",
             "user_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -3967,27 +2216,27 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "users_created_by_fkey": {
           "name": "users_created_by_fkey",
           "tableFrom": "users",
-          "tableTo": "users",
-          "schemaTo": "identity",
           "columnsFrom": [
             "company_id",
             "created_by"
           ],
+          "tableTo": "users",
+          "schemaTo": "identity",
           "columnsTo": [
             "company_id",
             "user_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -4001,11 +2250,11 @@
       "uniqueConstraints": {
         "users_company_id_user_id_key": {
           "name": "users_company_id_user_id_key",
-          "nullsNotDistinct": false,
           "columns": [
             "company_id",
             "user_id"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -4125,10 +2374,10 @@
             }
           ],
           "isUnique": true,
-          "where": "ended_at IS NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "ended_at IS NULL",
+          "concurrently": false
         },
         "asset_assignments_open_job_idx": {
           "name": "asset_assignments_open_job_idx",
@@ -4153,10 +2402,10 @@
             }
           ],
           "isUnique": false,
-          "where": "ended_at IS NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "ended_at IS NULL",
+          "concurrently": false
         },
         "asset_assignments_open_worker_idx": {
           "name": "asset_assignments_open_worker_idx",
@@ -4181,10 +2430,10 @@
             }
           ],
           "isUnique": false,
-          "where": "ended_at IS NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "ended_at IS NULL",
+          "concurrently": false
         },
         "asset_assignments_open_site_idx": {
           "name": "asset_assignments_open_site_idx",
@@ -4209,10 +2458,10 @@
             }
           ],
           "isUnique": false,
-          "where": "ended_at IS NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "ended_at IS NULL",
+          "concurrently": false
         },
         "asset_assignments_history_idx": {
           "name": "asset_assignments_history_idx",
@@ -4243,27 +2492,27 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "asset_assignments_asset_id_fkey": {
           "name": "asset_assignments_asset_id_fkey",
           "tableFrom": "asset_assignments",
-          "tableTo": "assets",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "asset_id"
           ],
+          "tableTo": "assets",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "asset_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -4278,12 +2527,12 @@
       "uniqueConstraints": {
         "asset_assignments_asset_key": {
           "name": "asset_assignments_asset_key",
-          "nullsNotDistinct": false,
           "columns": [
             "company_id",
             "asset_id",
             "assignment_id"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -4387,10 +2636,10 @@
             }
           ],
           "isUnique": true,
-          "where": "completed_at IS NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "completed_at IS NULL",
+          "concurrently": false
         },
         "asset_maintenance_history_idx": {
           "name": "asset_maintenance_history_idx",
@@ -4421,45 +2670,45 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "asset_maintenance_asset_id_fkey": {
           "name": "asset_maintenance_asset_id_fkey",
           "tableFrom": "asset_maintenance",
-          "tableTo": "assets",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "asset_id"
           ],
+          "tableTo": "assets",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "asset_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "asset_maintenance_ended_assignment_id_fkey": {
           "name": "asset_maintenance_ended_assignment_id_fkey",
           "tableFrom": "asset_maintenance",
-          "tableTo": "asset_assignments",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "asset_id",
             "ended_assignment_id"
           ],
+          "tableTo": "asset_assignments",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "asset_id",
             "assignment_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -4538,18 +2787,18 @@
         "asset_purchase_costs_asset_id_fkey": {
           "name": "asset_purchase_costs_asset_id_fkey",
           "tableFrom": "asset_purchase_costs",
-          "tableTo": "assets",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "asset_id"
           ],
+          "tableTo": "assets",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "asset_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -4564,21 +2813,21 @@
       "uniqueConstraints": {
         "asset_purchase_costs_set_at_key": {
           "name": "asset_purchase_costs_set_at_key",
-          "nullsNotDistinct": false,
           "columns": [
             "company_id",
             "asset_id",
             "set_at"
-          ]
+          ],
+          "nullsNotDistinct": false
         },
         "asset_purchase_costs_asset_key": {
           "name": "asset_purchase_costs_asset_key",
-          "nullsNotDistinct": false,
           "columns": [
             "company_id",
             "asset_id",
             "purchase_cost_id"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -4672,27 +2921,27 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "asset_rates_asset_id_fkey": {
           "name": "asset_rates_asset_id_fkey",
           "tableFrom": "asset_rates",
-          "tableTo": "assets",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "asset_id"
           ],
+          "tableTo": "assets",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "asset_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -4707,21 +2956,21 @@
       "uniqueConstraints": {
         "asset_rates_set_at_key": {
           "name": "asset_rates_set_at_key",
-          "nullsNotDistinct": false,
           "columns": [
             "company_id",
             "asset_id",
             "set_at"
-          ]
+          ],
+          "nullsNotDistinct": false
         },
         "asset_rates_asset_key": {
           "name": "asset_rates_asset_key",
-          "nullsNotDistinct": false,
           "columns": [
             "company_id",
             "asset_id",
             "rate_id"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -4928,10 +3177,10 @@
             }
           ],
           "isUnique": true,
-          "where": "status = 'pending'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'pending'",
+          "concurrently": false
         },
         "asset_requests_company_id_requested_at_request_id_idx": {
           "name": "asset_requests_company_id_requested_at_request_id_idx",
@@ -4956,9 +3205,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "asset_requests_company_id_requested_by_requested_at_idx": {
           "name": "asset_requests_company_id_requested_by_requested_at_idx",
@@ -4989,9 +3238,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "asset_requests_pending_requested_at_idx": {
           "name": "asset_requests_pending_requested_at_idx",
@@ -5016,116 +3265,116 @@
             }
           ],
           "isUnique": false,
-          "where": "status = 'pending'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'pending'",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "asset_requests_asset_id_fkey": {
           "name": "asset_requests_asset_id_fkey",
           "tableFrom": "asset_requests",
-          "tableTo": "assets",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "asset_id"
           ],
+          "tableTo": "assets",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "asset_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "asset_requests_location_id_fkey": {
           "name": "asset_requests_location_id_fkey",
           "tableFrom": "asset_requests",
-          "tableTo": "stock_locations",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "location_id"
           ],
+          "tableTo": "stock_locations",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "location_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "asset_requests_against_rate_id_fkey": {
           "name": "asset_requests_against_rate_id_fkey",
           "tableFrom": "asset_requests",
-          "tableTo": "asset_rates",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "asset_id",
             "against_rate_id"
           ],
+          "tableTo": "asset_rates",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "asset_id",
             "rate_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "asset_requests_rate_id_fkey": {
           "name": "asset_requests_rate_id_fkey",
           "tableFrom": "asset_requests",
-          "tableTo": "asset_rates",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "asset_id",
             "rate_id"
           ],
+          "tableTo": "asset_rates",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "asset_id",
             "rate_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "asset_requests_against_purchase_cost_id_fkey": {
           "name": "asset_requests_against_purchase_cost_id_fkey",
           "tableFrom": "asset_requests",
-          "tableTo": "asset_purchase_costs",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "asset_id",
             "against_purchase_cost_id"
           ],
+          "tableTo": "asset_purchase_costs",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "asset_id",
             "purchase_cost_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "asset_requests_purchase_cost_id_fkey": {
           "name": "asset_requests_purchase_cost_id_fkey",
           "tableFrom": "asset_requests",
-          "tableTo": "asset_purchase_costs",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "asset_id",
             "purchase_cost_id"
           ],
+          "tableTo": "asset_purchase_costs",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "asset_id",
             "purchase_cost_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -5279,27 +3528,27 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "asset_usage_asset_id_fkey": {
           "name": "asset_usage_asset_id_fkey",
           "tableFrom": "asset_usage",
-          "tableTo": "assets",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "asset_id"
           ],
+          "tableTo": "assets",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "asset_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -5437,9 +3686,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "assets_company_id_status_created_at_asset_id_idx": {
           "name": "assets_company_id_status_created_at_asset_id_idx",
@@ -5470,27 +3719,27 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "assets_location_id_fkey": {
           "name": "assets_location_id_fkey",
           "tableFrom": "assets",
-          "tableTo": "stock_locations",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "location_id"
           ],
+          "tableTo": "stock_locations",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "location_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -5604,27 +3853,27 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "stock_item_costs_stock_item_id_fkey": {
           "name": "stock_item_costs_stock_item_id_fkey",
           "tableFrom": "stock_item_costs",
-          "tableTo": "stock_items",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "stock_item_id"
           ],
+          "tableTo": "stock_items",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "stock_item_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -5639,12 +3888,12 @@
       "uniqueConstraints": {
         "stock_item_costs_set_at_key": {
           "name": "stock_item_costs_set_at_key",
-          "nullsNotDistinct": false,
           "columns": [
             "company_id",
             "stock_item_id",
             "set_at"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -5776,9 +4025,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "stock_items_company_id_status_created_at_stock_item_id_idx": {
           "name": "stock_items_company_id_status_created_at_stock_item_id_idx",
@@ -5809,9 +4058,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -5929,43 +4178,43 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "stock_levels_stock_item_id_fkey": {
           "name": "stock_levels_stock_item_id_fkey",
           "tableFrom": "stock_levels",
-          "tableTo": "stock_items",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "stock_item_id"
           ],
+          "tableTo": "stock_items",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "stock_item_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "stock_levels_location_id_fkey": {
           "name": "stock_levels_location_id_fkey",
           "tableFrom": "stock_levels",
-          "tableTo": "stock_locations",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "location_id"
           ],
+          "tableTo": "stock_locations",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "location_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -6075,10 +4324,10 @@
             }
           ],
           "isUnique": true,
-          "where": "status = 'active' AND site_id IS NOT NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'active' AND site_id IS NOT NULL",
+          "concurrently": false
         },
         "stock_locations_holder_key": {
           "name": "stock_locations_holder_key",
@@ -6097,10 +4346,10 @@
             }
           ],
           "isUnique": true,
-          "where": "status = 'active' AND holder_worker_id IS NOT NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'active' AND holder_worker_id IS NOT NULL",
+          "concurrently": false
         },
         "stock_locations_default_key": {
           "name": "stock_locations_default_key",
@@ -6113,10 +4362,10 @@
             }
           ],
           "isUnique": true,
-          "where": "is_default",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "is_default",
+          "concurrently": false
         },
         "stock_locations_company_id_created_at_location_id_idx": {
           "name": "stock_locations_company_id_created_at_location_id_idx",
@@ -6141,9 +4390,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "stock_locations_company_id_site_id_location_id_idx": {
           "name": "stock_locations_company_id_site_id_location_id_idx",
@@ -6168,10 +4417,10 @@
             }
           ],
           "isUnique": false,
-          "where": "site_id IS NOT NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "site_id IS NOT NULL",
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -6248,18 +4497,18 @@
         "stock_movement_costs_movement_id_fkey": {
           "name": "stock_movement_costs_movement_id_fkey",
           "tableFrom": "stock_movement_costs",
-          "tableTo": "stock_movements",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "movement_id"
           ],
+          "tableTo": "stock_movements",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "movement_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -6412,10 +4661,10 @@
             }
           ],
           "isUnique": true,
-          "where": "source_mutation_id IS NOT NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "source_mutation_id IS NOT NULL",
+          "concurrently": false
         },
         "stock_movements_transfer_key": {
           "name": "stock_movements_transfer_key",
@@ -6440,10 +4689,10 @@
             }
           ],
           "isUnique": true,
-          "where": "transfer_id IS NOT NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "transfer_id IS NOT NULL",
+          "concurrently": false
         },
         "stock_movements_request_key": {
           "name": "stock_movements_request_key",
@@ -6462,10 +4711,10 @@
             }
           ],
           "isUnique": true,
-          "where": "write_off_request_id IS NOT NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "write_off_request_id IS NOT NULL",
+          "concurrently": false
         },
         "stock_movements_company_id_recorded_at_movement_id_idx": {
           "name": "stock_movements_company_id_recorded_at_movement_id_idx",
@@ -6490,9 +4739,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "stock_movements_company_id_stock_item_id_recorded_at_idx": {
           "name": "stock_movements_company_id_stock_item_id_recorded_at_idx",
@@ -6523,9 +4772,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "stock_movements_company_id_location_id_recorded_at_idx": {
           "name": "stock_movements_company_id_location_id_recorded_at_idx",
@@ -6556,9 +4805,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "stock_movements_company_id_job_id_recorded_at_idx": {
           "name": "stock_movements_company_id_job_id_recorded_at_idx",
@@ -6589,10 +4838,10 @@
             }
           ],
           "isUnique": false,
-          "where": "job_id IS NOT NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "job_id IS NOT NULL",
+          "concurrently": false
         },
         "stock_movements_people_recorded_at_idx": {
           "name": "stock_movements_people_recorded_at_idx",
@@ -6617,10 +4866,10 @@
             }
           ],
           "isUnique": false,
-          "where": "recorded_by IS NOT NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "recorded_by IS NOT NULL",
+          "concurrently": false
         },
         "stock_movements_writeoffs_idx": {
           "name": "stock_movements_writeoffs_idx",
@@ -6651,60 +4900,60 @@
             }
           ],
           "isUnique": false,
-          "where": "kind = 'writeoff'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "kind = 'writeoff'",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "stock_movements_stock_item_id_fkey": {
           "name": "stock_movements_stock_item_id_fkey",
           "tableFrom": "stock_movements",
-          "tableTo": "stock_items",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "stock_item_id"
           ],
+          "tableTo": "stock_items",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "stock_item_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "stock_movements_location_id_fkey": {
           "name": "stock_movements_location_id_fkey",
           "tableFrom": "stock_movements",
-          "tableTo": "stock_locations",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "location_id"
           ],
+          "tableTo": "stock_locations",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "location_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "stock_movements_write_off_request_id_fkey": {
           "name": "stock_movements_write_off_request_id_fkey",
           "tableFrom": "stock_movements",
-          "tableTo": "write_off_requests",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "write_off_request_id"
           ],
+          "tableTo": "write_off_requests",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "request_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -6855,10 +5104,10 @@
             }
           ],
           "isUnique": true,
-          "where": "status = 'pending'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'pending'",
+          "concurrently": false
         },
         "write_off_requests_company_id_requested_at_request_id_idx": {
           "name": "write_off_requests_company_id_requested_at_request_id_idx",
@@ -6883,9 +5132,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "write_off_requests_company_id_requested_by_requested_at_idx": {
           "name": "write_off_requests_company_id_requested_by_requested_at_idx",
@@ -6916,9 +5165,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "write_off_requests_pending_requested_at_idx": {
           "name": "write_off_requests_pending_requested_at_idx",
@@ -6943,10 +5192,10 @@
             }
           ],
           "isUnique": false,
-          "where": "status = 'pending'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'pending'",
+          "concurrently": false
         },
         "write_off_requests_pending_goods_idx": {
           "name": "write_off_requests_pending_goods_idx",
@@ -6983,44 +5232,44 @@
             }
           ],
           "isUnique": false,
-          "where": "status = 'pending'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'pending'",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "write_off_requests_stock_item_id_fkey": {
           "name": "write_off_requests_stock_item_id_fkey",
           "tableFrom": "write_off_requests",
-          "tableTo": "stock_items",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "stock_item_id"
           ],
+          "tableTo": "stock_items",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "stock_item_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "write_off_requests_location_id_fkey": {
           "name": "write_off_requests_location_id_fkey",
           "tableFrom": "write_off_requests",
-          "tableTo": "stock_locations",
-          "schemaTo": "inventory",
           "columnsFrom": [
             "company_id",
             "location_id"
           ],
+          "tableTo": "stock_locations",
+          "schemaTo": "inventory",
           "columnsTo": [
             "company_id",
             "location_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -7159,10 +5408,10 @@
             }
           ],
           "isUnique": true,
-          "where": "status = 'pending'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'pending'",
+          "concurrently": false
         },
         "cancellation_requests_company_id_requested_at_request_id_idx": {
           "name": "cancellation_requests_company_id_requested_at_request_id_idx",
@@ -7187,9 +5436,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "cancellation_requests_company_id_requested_by_requested_at_idx": {
           "name": "cancellation_requests_company_id_requested_by_requested_at_idx",
@@ -7220,9 +5469,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "cancellation_requests_company_id_job_id_pending_idx": {
           "name": "cancellation_requests_company_id_job_id_pending_idx",
@@ -7241,10 +5490,10 @@
             }
           ],
           "isUnique": false,
-          "where": "status = 'pending'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'pending'",
+          "concurrently": false
         },
         "cancellation_requests_pending_queue_idx": {
           "name": "cancellation_requests_pending_queue_idx",
@@ -7269,28 +5518,28 @@
             }
           ],
           "isUnique": false,
-          "where": "status = 'pending'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'pending'",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "cancellation_requests_job_id_fkey": {
           "name": "cancellation_requests_job_id_fkey",
           "tableFrom": "cancellation_requests",
-          "tableTo": "jobs",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "job_id"
           ],
+          "tableTo": "jobs",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "job_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -7418,9 +5667,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -7617,9 +5866,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "held_shifts_company_id_job_id_received_at_idx": {
           "name": "held_shifts_company_id_job_id_received_at_idx",
@@ -7650,9 +5899,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "held_shifts_company_id_worker_id_started_at_idx": {
           "name": "held_shifts_company_id_worker_id_started_at_idx",
@@ -7683,9 +5932,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "held_shifts_company_id_worker_id_received_at_idx": {
           "name": "held_shifts_company_id_worker_id_received_at_idx",
@@ -7710,9 +5959,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "held_shifts_company_id_recorded_by_received_at_idx": {
           "name": "held_shifts_company_id_recorded_by_received_at_idx",
@@ -7737,10 +5986,10 @@
             }
           ],
           "isUnique": false,
-          "where": "recorded_by <> worker_id",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "recorded_by <> worker_id",
+          "concurrently": false
         },
         "held_shifts_queue_idx": {
           "name": "held_shifts_queue_idx",
@@ -7765,48 +6014,48 @@
             }
           ],
           "isUnique": false,
-          "where": "status = 'held'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'held'",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "held_shifts_shift_id_fkey": {
           "name": "held_shifts_shift_id_fkey",
           "tableFrom": "held_shifts",
-          "tableTo": "shift_keys",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "shift_id"
           ],
+          "tableTo": "shift_keys",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "shift_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "held_shifts_assignment_id_fkey": {
           "name": "held_shifts_assignment_id_fkey",
           "tableFrom": "held_shifts",
-          "tableTo": "job_assignments",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "assignment_id",
             "job_id",
             "worker_id"
           ],
+          "tableTo": "job_assignments",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "assignment_id",
             "job_id",
             "worker_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -7944,10 +6193,10 @@
             }
           ],
           "isUnique": true,
-          "where": "removed_at IS NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "removed_at IS NULL",
+          "concurrently": false
         },
         "job_assignments_company_id_worker_id_items_until_job_id_idx": {
           "name": "job_assignments_company_id_worker_id_items_until_job_id_idx",
@@ -7978,10 +6227,10 @@
             }
           ],
           "isUnique": false,
-          "where": "removed_at IS NOT NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "removed_at IS NOT NULL",
+          "concurrently": false
         },
         "job_assignments_company_id_worker_id_idx": {
           "name": "job_assignments_company_id_worker_id_idx",
@@ -8000,10 +6249,10 @@
             }
           ],
           "isUnique": false,
-          "where": "removed_at IS NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "removed_at IS NULL",
+          "concurrently": false
         },
         "job_assignments_company_id_job_id_worker_id_idx": {
           "name": "job_assignments_company_id_job_id_worker_id_idx",
@@ -8028,43 +6277,43 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "job_assignments_job_id_fkey": {
           "name": "job_assignments_job_id_fkey",
           "tableFrom": "job_assignments",
-          "tableTo": "jobs",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "job_id"
           ],
+          "tableTo": "jobs",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "job_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "job_assignments_worker_id_fkey": {
           "name": "job_assignments_worker_id_fkey",
           "tableFrom": "job_assignments",
-          "tableTo": "worker_profiles",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "worker_id"
           ],
+          "tableTo": "worker_profiles",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "user_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -8079,13 +6328,13 @@
       "uniqueConstraints": {
         "job_assignments_shift_key": {
           "name": "job_assignments_shift_key",
-          "nullsNotDistinct": false,
           "columns": [
             "company_id",
             "assignment_id",
             "job_id",
             "worker_id"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -8204,27 +6453,27 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "job_deliverables_job_id_fkey": {
           "name": "job_deliverables_job_id_fkey",
           "tableFrom": "job_deliverables",
-          "tableTo": "jobs",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "job_id"
           ],
+          "tableTo": "jobs",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "job_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -8367,27 +6616,27 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "job_milestones_job_id_fkey": {
           "name": "job_milestones_job_id_fkey",
           "tableFrom": "job_milestones",
-          "tableTo": "jobs",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "job_id"
           ],
+          "tableTo": "jobs",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "job_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -8481,15 +6730,15 @@
           "primaryKey": false,
           "notNull": true,
           "identity": {
-            "type": "always",
             "name": "job_worker_rates_seq_seq",
-            "schema": "operational",
             "increment": "1",
-            "startWith": "1",
             "minValue": "1",
             "maxValue": "9223372036854775807",
+            "startWith": "1",
             "cache": "1",
-            "cycle": false
+            "cycle": false,
+            "schema": "operational",
+            "type": "always"
           }
         }
       },
@@ -8523,43 +6772,43 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "job_worker_rates_job_id_fkey": {
           "name": "job_worker_rates_job_id_fkey",
           "tableFrom": "job_worker_rates",
-          "tableTo": "jobs",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "job_id"
           ],
+          "tableTo": "jobs",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "job_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "job_worker_rates_worker_id_fkey": {
           "name": "job_worker_rates_worker_id_fkey",
           "tableFrom": "job_worker_rates",
-          "tableTo": "worker_profiles",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "worker_id"
           ],
+          "tableTo": "worker_profiles",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "user_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -8737,9 +6986,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "jobs_company_id_assigned_pm_id_scheduled_date_idx": {
           "name": "jobs_company_id_assigned_pm_id_scheduled_date_idx",
@@ -8770,9 +7019,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "jobs_company_id_site_id_scheduled_date_idx": {
           "name": "jobs_company_id_site_id_scheduled_date_idx",
@@ -8803,9 +7052,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "jobs_company_id_client_id_scheduled_date_idx": {
           "name": "jobs_company_id_client_id_scheduled_date_idx",
@@ -8836,9 +7085,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "jobs_company_id_status_scheduled_date_idx": {
           "name": "jobs_company_id_status_scheduled_date_idx",
@@ -8869,9 +7118,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "jobs_company_id_assigned_pm_id_status_job_id_idx": {
           "name": "jobs_company_id_assigned_pm_id_status_job_id_idx",
@@ -8902,29 +7151,29 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "jobs_site_id_fkey": {
           "name": "jobs_site_id_fkey",
           "tableFrom": "jobs",
-          "tableTo": "sites",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "site_id",
             "client_id"
           ],
+          "tableTo": "sites",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "site_id",
             "client_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -9034,9 +7283,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -9221,9 +7470,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "previous_addresses_company_id_site_id_replaced_at_idx": {
           "name": "previous_addresses_company_id_site_id_replaced_at_idx",
@@ -9254,43 +7503,43 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "previous_addresses_client_id_fkey": {
           "name": "previous_addresses_client_id_fkey",
           "tableFrom": "previous_addresses",
-          "tableTo": "clients",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "client_id"
           ],
+          "tableTo": "clients",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "client_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "previous_addresses_site_id_fkey": {
           "name": "previous_addresses_site_id_fkey",
           "tableFrom": "previous_addresses",
-          "tableTo": "sites",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "site_id"
           ],
+          "tableTo": "sites",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "site_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -9457,10 +7706,10 @@
             }
           ],
           "isUnique": true,
-          "where": "status = 'pending' AND kind = 'normal'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'pending' AND kind = 'normal'",
+          "concurrently": false
         },
         "rate_requests_pending_special_key": {
           "name": "rate_requests_pending_special_key",
@@ -9491,10 +7740,10 @@
             }
           ],
           "isUnique": true,
-          "where": "status = 'pending' AND kind = 'special'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'pending' AND kind = 'special'",
+          "concurrently": false
         },
         "rate_requests_company_id_requested_at_request_id_idx": {
           "name": "rate_requests_company_id_requested_at_request_id_idx",
@@ -9519,9 +7768,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "rate_requests_company_id_requested_by_requested_at_idx": {
           "name": "rate_requests_company_id_requested_by_requested_at_idx",
@@ -9552,9 +7801,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "rate_requests_company_id_job_id_pending_idx": {
           "name": "rate_requests_company_id_job_id_pending_idx",
@@ -9573,10 +7822,10 @@
             }
           ],
           "isUnique": false,
-          "where": "status = 'pending'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'pending'",
+          "concurrently": false
         },
         "rate_requests_pending_queue_idx": {
           "name": "rate_requests_pending_queue_idx",
@@ -9601,76 +7850,76 @@
             }
           ],
           "isUnique": false,
-          "where": "status = 'pending'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'pending'",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "rate_requests_job_id_fkey": {
           "name": "rate_requests_job_id_fkey",
           "tableFrom": "rate_requests",
-          "tableTo": "jobs",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "job_id"
           ],
+          "tableTo": "jobs",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "job_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "rate_requests_worker_id_fkey": {
           "name": "rate_requests_worker_id_fkey",
           "tableFrom": "rate_requests",
-          "tableTo": "worker_profiles",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "worker_id"
           ],
+          "tableTo": "worker_profiles",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "user_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "rate_requests_rate_id_fkey": {
           "name": "rate_requests_rate_id_fkey",
           "tableFrom": "rate_requests",
-          "tableTo": "worker_rates",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "rate_id"
           ],
+          "tableTo": "worker_rates",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "rate_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "rate_requests_job_rate_id_fkey": {
           "name": "rate_requests_job_rate_id_fkey",
           "tableFrom": "rate_requests",
-          "tableTo": "job_worker_rates",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "job_rate_id"
           ],
+          "tableTo": "job_worker_rates",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "job_rate_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -9893,10 +8142,10 @@
             }
           ],
           "isUnique": true,
-          "where": "status = 'in_progress'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'in_progress'",
+          "concurrently": false
         },
         "shifts_company_id_job_id_started_at_idx": {
           "name": "shifts_company_id_job_id_started_at_idx",
@@ -9927,9 +8176,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "shifts_company_id_worker_id_started_at_idx": {
           "name": "shifts_company_id_worker_id_started_at_idx",
@@ -9960,9 +8209,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "shifts_company_id_worker_id_start_received_at_idx": {
           "name": "shifts_company_id_worker_id_start_received_at_idx",
@@ -9987,9 +8236,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "shifts_company_id_recorded_by_start_received_at_idx": {
           "name": "shifts_company_id_recorded_by_start_received_at_idx",
@@ -10014,48 +8263,48 @@
             }
           ],
           "isUnique": false,
-          "where": "recorded_by <> worker_id",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "recorded_by <> worker_id",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "shifts_shift_id_fkey": {
           "name": "shifts_shift_id_fkey",
           "tableFrom": "shifts",
-          "tableTo": "shift_keys",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "shift_id"
           ],
+          "tableTo": "shift_keys",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "shift_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "shifts_assignment_id_fkey": {
           "name": "shifts_assignment_id_fkey",
           "tableFrom": "shifts",
-          "tableTo": "job_assignments",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "assignment_id",
             "job_id",
             "worker_id"
           ],
+          "tableTo": "job_assignments",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "assignment_id",
             "job_id",
             "worker_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -10070,13 +8319,13 @@
       "uniqueConstraints": {
         "shifts_shift_id_job_id_worker_id_key": {
           "name": "shifts_shift_id_job_id_worker_id_key",
-          "nullsNotDistinct": false,
           "columns": [
             "company_id",
             "shift_id",
             "job_id",
             "worker_id"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -10221,27 +8470,27 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "site_contacts_site_id_fkey": {
           "name": "site_contacts_site_id_fkey",
           "tableFrom": "site_contacts",
-          "tableTo": "sites",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "site_id"
           ],
+          "tableTo": "sites",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "site_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -10429,9 +8678,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "sites_company_id_assigned_pm_id_site_id_idx": {
           "name": "sites_company_id_assigned_pm_id_site_id_idx",
@@ -10456,27 +8705,27 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "sites_client_id_fkey": {
           "name": "sites_client_id_fkey",
           "tableFrom": "sites",
-          "tableTo": "clients",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "client_id"
           ],
+          "tableTo": "clients",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "client_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -10491,12 +8740,12 @@
       "uniqueConstraints": {
         "sites_site_id_client_id_key": {
           "name": "sites_site_id_client_id_key",
-          "nullsNotDistinct": false,
           "columns": [
             "company_id",
             "site_id",
             "client_id"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -10660,15 +8909,15 @@
           "primaryKey": false,
           "notNull": true,
           "identity": {
-            "type": "always",
             "name": "worker_rates_seq_seq",
-            "schema": "operational",
             "increment": "1",
-            "startWith": "1",
             "minValue": "1",
             "maxValue": "9223372036854775807",
+            "startWith": "1",
             "cache": "1",
-            "cycle": false
+            "cycle": false,
+            "schema": "operational",
+            "type": "always"
           }
         }
       },
@@ -10696,27 +8945,27 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "worker_rates_worker_id_fkey": {
           "name": "worker_rates_worker_id_fkey",
           "tableFrom": "worker_rates",
-          "tableTo": "worker_profiles",
-          "schemaTo": "operational",
           "columnsFrom": [
             "company_id",
             "worker_id"
           ],
+          "tableTo": "worker_profiles",
+          "schemaTo": "operational",
           "columnsTo": [
             "company_id",
             "user_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -10845,43 +9094,43 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "expense_submissions_submission_id_fkey": {
           "name": "expense_submissions_submission_id_fkey",
           "tableFrom": "expense_submissions",
-          "tableTo": "submissions",
-          "schemaTo": "review",
           "columnsFrom": [
             "company_id",
             "submission_id"
           ],
+          "tableTo": "submissions",
+          "schemaTo": "review",
           "columnsTo": [
             "company_id",
             "submission_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "expense_submissions_source_issue_id_fkey": {
           "name": "expense_submissions_source_issue_id_fkey",
           "tableFrom": "expense_submissions",
-          "tableTo": "issue_logs",
-          "schemaTo": "review",
           "columnsFrom": [
             "company_id",
             "source_issue_id"
           ],
+          "tableTo": "issue_logs",
+          "schemaTo": "review",
           "columnsTo": [
             "company_id",
             "issue_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -11049,9 +9298,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "files_company_id_issue_id_idx": {
           "name": "files_company_id_issue_id_idx",
@@ -11082,9 +9331,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "files_company_id_uploaded_by_created_at_idx": {
           "name": "files_company_id_uploaded_by_created_at_idx",
@@ -11109,61 +9358,61 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "files_submission_id_fkey": {
           "name": "files_submission_id_fkey",
           "tableFrom": "files",
-          "tableTo": "submissions",
-          "schemaTo": "review",
           "columnsFrom": [
             "company_id",
             "submission_id"
           ],
+          "tableTo": "submissions",
+          "schemaTo": "review",
           "columnsTo": [
             "company_id",
             "submission_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "files_issue_id_fkey": {
           "name": "files_issue_id_fkey",
           "tableFrom": "files",
-          "tableTo": "issue_logs",
-          "schemaTo": "review",
           "columnsFrom": [
             "company_id",
             "issue_id"
           ],
+          "tableTo": "issue_logs",
+          "schemaTo": "review",
           "columnsTo": [
             "company_id",
             "issue_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "files_observation_fkey": {
           "name": "files_observation_fkey",
           "tableFrom": "files",
-          "tableTo": "report_qa_observations",
-          "schemaTo": "review",
           "columnsFrom": [
             "company_id",
             "submission_id",
             "observation_no"
           ],
+          "tableTo": "report_qa_observations",
+          "schemaTo": "review",
           "columnsTo": [
             "company_id",
             "submission_id",
             "observation_no"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -11409,9 +9658,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "issue_logs_company_id_job_id_created_at_idx": {
           "name": "issue_logs_company_id_job_id_created_at_idx",
@@ -11442,9 +9691,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "issue_logs_company_id_reported_by_created_at_idx": {
           "name": "issue_logs_company_id_reported_by_created_at_idx",
@@ -11475,9 +9724,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -11591,18 +9840,18 @@
         "item_corrections_submission_id_fkey": {
           "name": "item_corrections_submission_id_fkey",
           "tableFrom": "item_corrections",
-          "tableTo": "submissions",
-          "schemaTo": "review",
           "columnsFrom": [
             "company_id",
             "submission_id"
           ],
+          "tableTo": "submissions",
+          "schemaTo": "review",
           "columnsTo": [
             "company_id",
             "submission_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -11617,12 +9866,12 @@
       "uniqueConstraints": {
         "item_corrections_sequence_key": {
           "name": "item_corrections_sequence_key",
-          "nullsNotDistinct": false,
           "columns": [
             "company_id",
             "submission_id",
             "correction_no"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -11677,18 +9926,18 @@
         "rejections_submission_id_fkey": {
           "name": "rejections_submission_id_fkey",
           "tableFrom": "rejections",
-          "tableTo": "submissions",
-          "schemaTo": "review",
           "columnsFrom": [
             "company_id",
             "submission_id"
           ],
+          "tableTo": "submissions",
+          "schemaTo": "review",
           "columnsTo": [
             "company_id",
             "submission_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -11756,18 +10005,18 @@
         "report_equipment_lines_submission_id_fkey": {
           "name": "report_equipment_lines_submission_id_fkey",
           "tableFrom": "report_equipment_lines",
-          "tableTo": "submissions",
-          "schemaTo": "review",
           "columnsFrom": [
             "company_id",
             "submission_id"
           ],
+          "tableTo": "submissions",
+          "schemaTo": "review",
           "columnsTo": [
             "company_id",
             "submission_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -11838,18 +10087,18 @@
         "report_qa_observations_submission_id_fkey": {
           "name": "report_qa_observations_submission_id_fkey",
           "tableFrom": "report_qa_observations",
-          "tableTo": "submissions",
-          "schemaTo": "review",
           "columnsFrom": [
             "company_id",
             "submission_id"
           ],
+          "tableTo": "submissions",
+          "schemaTo": "review",
           "columnsTo": [
             "company_id",
             "submission_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -11932,18 +10181,18 @@
         "report_stock_lines_submission_id_fkey": {
           "name": "report_stock_lines_submission_id_fkey",
           "tableFrom": "report_stock_lines",
-          "tableTo": "submissions",
-          "schemaTo": "review",
           "columnsFrom": [
             "company_id",
             "submission_id"
           ],
+          "tableTo": "submissions",
+          "schemaTo": "review",
           "columnsTo": [
             "company_id",
             "submission_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -12006,18 +10255,18 @@
         "report_submissions_submission_id_fkey": {
           "name": "report_submissions_submission_id_fkey",
           "tableFrom": "report_submissions",
-          "tableTo": "submissions",
-          "schemaTo": "review",
           "columnsFrom": [
             "company_id",
             "submission_id"
           ],
+          "tableTo": "submissions",
+          "schemaTo": "review",
           "columnsTo": [
             "company_id",
             "submission_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -12111,9 +10360,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -12129,14 +10378,14 @@
       "uniqueConstraints": {
         "submission_limit_notices_key": {
           "name": "submission_limit_notices_key",
-          "nullsNotDistinct": false,
           "columns": [
             "company_id",
             "account_id",
             "job_id",
             "notice_date",
             "limit_code"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -12295,8 +10544,8 @@
           "primaryKey": false,
           "notNull": true,
           "generated": {
-            "as": "coalesce(work_of, submitter_id)",
-            "type": "stored"
+            "type": "stored",
+            "as": "coalesce(work_of, submitter_id)"
           }
         },
         "is_direct": {
@@ -12331,10 +10580,10 @@
             }
           ],
           "isUnique": true,
-          "where": "shift_id IS NOT NULL AND status IN ('pending_review','approved')",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "shift_id IS NOT NULL AND status IN ('pending_review','approved')",
+          "concurrently": false
         },
         "submissions_correction_key": {
           "name": "submissions_correction_key",
@@ -12353,10 +10602,10 @@
             }
           ],
           "isUnique": true,
-          "where": "status <> 'withdrawn'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status <> 'withdrawn'",
+          "concurrently": false
         },
         "submissions_company_id_rejected_submission_ref_idx": {
           "name": "submissions_company_id_rejected_submission_ref_idx",
@@ -12375,9 +10624,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "submissions_company_id_submitted_at_pending_idx": {
           "name": "submissions_company_id_submitted_at_pending_idx",
@@ -12402,10 +10651,10 @@
             }
           ],
           "isUnique": false,
-          "where": "status = 'pending_review'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'pending_review'",
+          "concurrently": false
         },
         "submissions_company_id_job_id_submitted_at_pending_idx": {
           "name": "submissions_company_id_job_id_submitted_at_pending_idx",
@@ -12436,10 +10685,10 @@
             }
           ],
           "isUnique": false,
-          "where": "status = 'pending_review'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'pending_review'",
+          "concurrently": false
         },
         "submissions_company_id_job_id_submitted_at_idx": {
           "name": "submissions_company_id_job_id_submitted_at_idx",
@@ -12470,9 +10719,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "submissions_company_id_submitted_at_idx": {
           "name": "submissions_company_id_submitted_at_idx",
@@ -12497,9 +10746,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "submissions_company_id_submitter_id_submitted_at_idx": {
           "name": "submissions_company_id_submitter_id_submitted_at_idx",
@@ -12530,9 +10779,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "submissions_company_id_shift_id_type_idx": {
           "name": "submissions_company_id_shift_id_type_idx",
@@ -12569,9 +10818,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "submissions_company_id_decided_at_idx": {
           "name": "submissions_company_id_decided_at_idx",
@@ -12590,10 +10839,10 @@
             }
           ],
           "isUnique": false,
-          "where": "decided_at IS NOT NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "decided_at IS NOT NULL",
+          "concurrently": false
         },
         "submissions_company_id_job_id_author_id_idx": {
           "name": "submissions_company_id_job_id_author_id_idx",
@@ -12618,10 +10867,10 @@
             }
           ],
           "isUnique": false,
-          "where": "submission_type = 'expense'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "submission_type = 'expense'",
+          "concurrently": false
         },
         "submissions_company_id_work_of_submitted_at_idx": {
           "name": "submissions_company_id_work_of_submitted_at_idx",
@@ -12652,10 +10901,10 @@
             }
           ],
           "isUnique": false,
-          "where": "work_of IS NOT NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "work_of IS NOT NULL",
+          "concurrently": false
         },
         "submissions_company_id_job_id_late_pending_idx": {
           "name": "submissions_company_id_job_id_late_pending_idx",
@@ -12674,28 +10923,28 @@
             }
           ],
           "isUnique": false,
-          "where": "status = 'pending_review' AND arrived_late",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "status = 'pending_review' AND arrived_late",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "submissions_rejected_ref_fkey": {
           "name": "submissions_rejected_ref_fkey",
           "tableFrom": "submissions",
-          "tableTo": "submissions",
-          "schemaTo": "review",
           "columnsFrom": [
             "company_id",
             "rejected_submission_ref"
           ],
+          "tableTo": "submissions",
+          "schemaTo": "review",
           "columnsTo": [
             "company_id",
             "submission_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -12835,20 +11084,20 @@
         "timesheet_pricing_submission_id_fkey": {
           "name": "timesheet_pricing_submission_id_fkey",
           "tableFrom": "timesheet_pricing",
-          "tableTo": "timesheet_submissions",
-          "schemaTo": "review",
           "columnsFrom": [
             "company_id",
             "submission_id",
             "worked_seconds"
           ],
+          "tableTo": "timesheet_submissions",
+          "schemaTo": "review",
           "columnsTo": [
             "company_id",
             "submission_id",
             "worked_seconds"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -13051,27 +11300,27 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "timesheet_submissions_submission_id_fkey": {
           "name": "timesheet_submissions_submission_id_fkey",
           "tableFrom": "timesheet_submissions",
-          "tableTo": "submissions",
-          "schemaTo": "review",
           "columnsFrom": [
             "company_id",
             "submission_id"
           ],
+          "tableTo": "submissions",
+          "schemaTo": "review",
           "columnsTo": [
             "company_id",
             "submission_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -13086,20 +11335,20 @@
       "uniqueConstraints": {
         "timesheet_submissions_worked_key": {
           "name": "timesheet_submissions_worked_key",
-          "nullsNotDistinct": false,
           "columns": [
             "company_id",
             "submission_id",
             "worked_seconds"
-          ]
+          ],
+          "nullsNotDistinct": false
         },
         "timesheet_submissions_held_shift_key": {
           "name": "timesheet_submissions_held_shift_key",
-          "nullsNotDistinct": false,
           "columns": [
             "company_id",
             "held_shift_id"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -13290,16 +11539,16 @@
         "configurations_company_id_fkey": {
           "name": "configurations_company_id_fkey",
           "tableFrom": "configurations",
-          "tableTo": "companies",
-          "schemaTo": "tenant",
           "columnsFrom": [
             "company_id"
           ],
+          "tableTo": "companies",
+          "schemaTo": "tenant",
           "columnsTo": [
             "company_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -13405,10 +11654,10 @@
       "uniqueConstraints": {
         "plans_code_key": {
           "name": "plans_code_key",
-          "nullsNotDistinct": false,
           "columns": [
             "code"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -13475,30 +11724,30 @@
         "subscriptions_company_id_fkey": {
           "name": "subscriptions_company_id_fkey",
           "tableFrom": "subscriptions",
-          "tableTo": "companies",
-          "schemaTo": "tenant",
           "columnsFrom": [
             "company_id"
           ],
+          "tableTo": "companies",
+          "schemaTo": "tenant",
           "columnsTo": [
             "company_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "subscriptions_plan_id_fkey": {
           "name": "subscriptions_plan_id_fkey",
           "tableFrom": "subscriptions",
-          "tableTo": "plans",
-          "schemaTo": "tenant",
           "columnsFrom": [
             "plan_id"
           ],
+          "tableTo": "plans",
+          "schemaTo": "tenant",
           "columnsTo": [
             "plan_id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -13512,10 +11761,10 @@
       "uniqueConstraints": {
         "subscriptions_company_id_key": {
           "name": "subscriptions_company_id_key",
-          "nullsNotDistinct": false,
           "columns": [
             "company_id"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -13527,17 +11776,16 @@
   "schemas": {
     "audit": "audit",
     "intelligence": "intelligence",
-    "financial": "financial",
     "identity": "identity",
     "inventory": "inventory",
     "operational": "operational",
     "review": "review",
     "tenant": "tenant"
   },
+  "views": {},
   "sequences": {},
   "roles": {},
   "policies": {},
-  "views": {},
   "_meta": {
     "columns": {},
     "schemas": {},
