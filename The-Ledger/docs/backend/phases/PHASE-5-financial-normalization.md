@@ -34,7 +34,7 @@ The owner's questions, numbered `OQ5-nn`, and their answers are in §12. Where s
 | 0.10 | Phase 4 is built; this text was compared with it (December 29, 2026). The only-CEO check for corrections (§4.3), audit object names (§8), tests to change first (§11.2). Money: hours above the shift are marked (§4.9), a reinstated cost asks about a second one (§4.7), an export names exactly what was shown (§4.9), a ceiling on corrected hours near D-33's (§4.7). OQ5-24, OQ5-25; G5-80, G5-81 |
 | 1.0 | The owner's answers, D-43 to D-51: pay and labour cost on hours worked; direct costs; the client charge corrected apart from its cost, with the `chargeDiffers` warning; one total for the CEO and the job's PM |
 
-**Depends on** Phase 2 (approved, v0.8.9, D-22's e-mail codes for workers included) and Phase 3 (v1.1.2, approved). Phase 4 (v0.14.3) is approved with D-32 to D-42 and built; its amendment for D-47, D-48 and D-50 is built before this phase. Phase 4a is approved with D-43 to D-46. What rests on an earlier phase's question is marked `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
+**Depends on** Phase 2 (approved, v0.8.9, D-22's e-mail codes for workers included) and Phase 3 (v1.1.2, approved). Phase 4 (v0.14.3) is approved with D-32 to D-42 and built; its amendment for D-47, D-48 and D-50 is built before this phase. Phase 4a (v1.0) is approved with D-43 to D-46. What rests on an earlier phase's question is marked `[OQ3-nn]` or `[OQ4-nn]` (§1.6).
 
 ---
 
@@ -522,7 +522,7 @@ The provider implements `review_centre.approvalEffects`. Each handler runs in th
 
 **A report never makes labour, expense or invoice records** (REPORT). QA observations and photos make none.
 
-**What may stop an approval here.** A place for stock: `LOCATION_NOT_AVAILABLE` from `priceUsage`, which the handler turns into `ApprovalRefused` with every `lineNos` (Phase 4a §4.6): the reviewer chose the location and can choose another. Inventory's refusal of a place a PM may not name (D-45), answered through its port inside the approval's unit, is translated the same way; its code, and the call that answers it, are Phase 4a's. Nothing else is a business refusal. No error raised here holds an amount, a rate or a name, in its message or its details (Phase 4 §4.7). No constraint here is stricter than the source it copies (own), and totals cannot overflow (§3.1). A missing classification is a fault (`500`): every shift's worker has a profile. A lock timeout stays `503`.
+**What may stop an approval here.** Only `LOCATION_NOT_AVAILABLE` from `priceUsage`, which the handler turns into `ApprovalRefused` with every `lineNos` (Phase 4a §4.6): the reviewer chose the location and can choose another. Nothing else is a business refusal here: a place a PM may not name (D-45) is refused by the Review Centre before the port is called (Phase 4a §4.6). No error raised here holds an amount, a rate or a name, in its message or its details (Phase 4 §4.7). No constraint here is stricter than the source it copies (own), and totals cannot overflow (§3.1). A missing classification is a fault (`500`): every shift's worker has a profile. A lock timeout stays `503`.
 
 **Job state.** Approval is refused on a `closed` or `cancelled` job, and closure and cancellation wait for pending items, with **two exceptions**, after which the job's status does not change:
 
@@ -827,7 +827,7 @@ No route, no second `lockAndConfirm` and no lock of their own: each runs in the 
 |---|---|---|---|---|
 | UC5-01 | `timesheetApproved` | `readApprovalForEffects` answers; records of the submission exist: return them | header, entry; `TimesheetEntryCreated`, `PayrollRecordContributed` | 7 |
 | UC5-02 | `expenseApproved` | the same; unless `arrivedLate`, the job is not `closed` or `cancelled` (a fault) | 1 or 2 headers, their rows; `ExpenseEntryCreated`, `InvoiceLineItemCreated` | 8 |
-| UC5-03 | `reportApproved` | the same; then one `priceUsage` call; `LOCATION_NOT_AVAILABLE`, or Inventory's refusal under D-45 (§4.5) → `ApprovalRefused` with its `lineNos` | headers, rows; per usage record one audit entry and one event | 5 + those of `priceUsage` + **2 per line**, at most 100 lines (OQ5-19) |
+| UC5-03 | `reportApproved` | the same; then one `priceUsage` call; `LOCATION_NOT_AVAILABLE` → `ApprovalRefused` with its `lineNos` | headers, rows; per usage record one audit entry and one event | 5 + those of `priceUsage` + **2 per line**, at most 100 lines (OQ5-19) |
 
 `timesheetApproved` and `expenseApproved` return `{ recordType, recordId }[]`; `reportApproved` returns `{ records, applied }` (Phase 4 §4.7), `applied` from the values just frozen. A repeat in the same transaction answers the existing records and the same `applied`: every price from the records; `locationName`, which no record stores, from a `priceUsage` call with the stored locations as overrides, its prices ignored. Phase 4 answers a repeated request before the port, so only a module test reaches this.
 
@@ -959,7 +959,7 @@ Commands answer: request and reject `RequestView`; export `ExportView`; approve 
 | `SERVICE_BUSY` | 503 | Any command: a lock wait (§4.13); UC5-07 also the password queue |
 | `ALREADY_VOIDED` | 422 | UC5-04 |
 | `BILLABLE_OUT_OF_RANGE` | 422 | UC5-04, billable time above worked time (§4.7); Phase 4's code |
-| `LOCATION_NOT_AVAILABLE`, and Phase 4a's code for a place a PM may not name (D-45) | as 4a | UC5-03, answered by Phase 4's approve route |
+| `LOCATION_NOT_AVAILABLE` | 422 | UC5-03, answered by Phase 4's approve route |
 
 A database refusal of §3.9 that slips through is `500`.
 
@@ -1250,7 +1250,7 @@ The frontend does not change in this phase (D-13). Track F meets these.
 
 ## 11. COMMIT PLAN
 
-**Before any job starts:** Phases 2 to 4a are built, gated and merged into `backend` (4a with its amendment for D-43 to D-46; Phase 4 with `work_of`, `arrivedLate` and `identity.ceoReentry`), and this document is approved. **The Phase 4 changes this phase starts from are an amendment job of Phase 4, merged first** (§1.5): pricing on worked time (D-47), direct costs (D-48) and the removal of `findPriceVisible` (D-50). Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch. Phases 0 to 4 are built and were compared with this text on December 29, 2026; 4a's code does not exist yet. Each job first repeats §11.2's search on the merged `backend` and reports any file it must change and may not.
+**Before any job starts:** Phases 2 to 4a are built, gated and merged into `backend` (4a from v1.0; Phase 4 with `work_of`, `arrivedLate` and `identity.ceoReentry`), and this document is approved. **The Phase 4 changes this phase starts from are an amendment job of Phase 4, merged first** (§1.5): pricing on worked time (D-47), direct costs (D-48) and the removal of `findPriceVisible` (D-50). Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch. Phases 0 to 4 are built and were compared with this text on December 29, 2026; 4a's code does not exist yet. Each job first repeats §11.2's search on the merged `backend` and reports any file it must change and may not.
 
 ### 11.1 Jobs
 
