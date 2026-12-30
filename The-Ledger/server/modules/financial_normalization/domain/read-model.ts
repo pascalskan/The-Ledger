@@ -9,6 +9,8 @@ export type StoredDetail =
   | {
       readonly recordType: "timesheet_entry";
       readonly shiftId: string;
+      /** From the shift's start to its end, rounded up to a second. */
+      readonly shiftSpanSeconds: number;
       readonly startedAt: Date;
       readonly endedAt: Date;
       readonly workDate: string;

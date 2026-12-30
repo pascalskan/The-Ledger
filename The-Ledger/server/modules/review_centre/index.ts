@@ -10,6 +10,7 @@ import { createSubmitterRouter } from "./api/submitter-router";
 import { approvalEffectsPort } from "./application/approval-effects";
 import { createReadApprovalForEffects } from "./application/approval-read";
 import { unfinishedAssetsPort } from "./application/unfinished-assets";
+import { unfinishedCorrectionsPort } from "./application/unfinished-corrections";
 import { usageCataloguePort, type UsageCatalogue } from "./application/usage-catalogue";
 import {
   createClosureUseCases,
@@ -39,8 +40,9 @@ export type {
   UsageQuery,
 } from "./application/usage-catalogue";
 
-export { approvalEffectsPort, unfinishedAssetsPort };
+export { approvalEffectsPort, unfinishedAssetsPort, unfinishedCorrectionsPort };
 export type { UnfinishedAsset, UnfinishedAssets } from "./application/unfinished-assets";
+export type { UnfinishedCorrection, UnfinishedCorrections } from "./application/unfinished-corrections";
 export { ApprovalRefused } from "./application/effects-answers";
 export type { ApprovedHere } from "./domain/repositories";
 export type {
@@ -57,7 +59,7 @@ export type {
 export const readApprovalForEffects = createReadApprovalForEffects(reviewRepository);
 
 /** For Phase 5 (§4.7). */
-export const { lockWorkerTime, findApprovedOverlaps, findEnteredByActor } = publicReads;
+export const { lockWorkerTime, findApprovedOverlaps, findEnteredByActor, isOnlyCeoForCorrection } = publicReads;
 
 /** Of the users given, those with a submission waiting that they sent or whose work it is. No lock. */
 export const submittersInReview = (uow: UnitOfWork, userIds: readonly string[]) =>
@@ -70,6 +72,8 @@ export interface ReviewCentreOptions {
   readonly requireApprovalEffects?: boolean;
   /** Set from Phase 4a: start-up then fails without a provider of the equipment still on a job. */
   readonly requireUnfinishedAssets?: boolean;
+  /** Set from Phase 5: start-up then fails without a provider of the corrections still waiting. */
+  readonly requireUnfinishedCorrections?: boolean;
 }
 
 export function createReviewCentreModule(options: ReviewCentreOptions = {}): ModuleRegistration {
@@ -79,6 +83,7 @@ export function createReviewCentreModule(options: ReviewCentreOptions = {}): Mod
     { token: usageCataloguePort, required: ownCatalogue === undefined },
     { token: approvalEffectsPort, required: options.requireApprovalEffects !== false },
     { token: unfinishedAssetsPort, required: options.requireUnfinishedAssets === true },
+    { token: unfinishedCorrectionsPort, required: options.requireUnfinishedCorrections === true },
   ];
   return {
     name: "review_centre",
