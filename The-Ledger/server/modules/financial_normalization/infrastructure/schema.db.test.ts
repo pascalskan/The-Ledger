@@ -662,7 +662,7 @@ describe("the catalogue (§3.2 to §3.6, §3.10)", () => {
               || array_to_string(p.proconfig, ',') || ' ' || (p.prosrc ~ 'set_config')::text AS line
          FROM pg_proc p WHERE p.pronamespace = 'financial'::regnamespace`,
     );
-    expect(found).toHaveLength(16);
+    expect(found).toHaveLength(17);
     expect(new Set(found)).toEqual(new Set(["false false search_path=pg_catalog false"]));
   });
 
@@ -1882,6 +1882,51 @@ describe("payroll (G5-11, INV5-04)", () => {
         await insert(query, "financial.payroll_record_entries", claimRow(w, mine.recordId, secondPay));
       }, pools.app),
     ).toBe("23505 payroll_record_entries_pkey");
+  });
+
+  it("asks about the entries once for each statement, when the statement writes them", async () => {
+    const w = await world();
+    const [mine, more] = [await makeTimesheet(w), await makeTimesheet(w)];
+    const theirs = await makeTimesheet(w, pools.app, w.otherId);
+    const both = { worked_seconds: 54000, billable_seconds: 54000, gross_value: "300.00", entry_count: 2 };
+    const [exportId, payrollId, otherPayroll] = [randomUUID(), randomUUID(), randomUUID()];
+    const make = (pay: Row, then: (query: Query) => Promise<unknown>) =>
+      together(async (query) => {
+        await insert(query, "financial.payroll_exports", exportRow(w, exportId));
+        await insert(query, "financial.payroll_records", payRow(w, payrollId, exportId, pay));
+        await then(query);
+      }, pools.app);
+
+    // As many entries as stated and other totals: refused by the statement, before the next one can fail.
+    expect.soft(
+      await make({ gross_value: "150.01" }, async (query) => {
+        await insert(query, "financial.payroll_record_entries", claimRow(w, mine.recordId, payrollId));
+        await query("SELECT 1/0");
+      }),
+    ).toBe(refused("payroll_records_totals"));
+    // One statement for two payroll records, of which the second alone is wrong.
+    expect.soft(
+      await make({}, async (query) => {
+        const wrong = { worker_id: w.otherId, gross_value: "150.01" };
+        await insert(query, "financial.payroll_records", payRow(w, otherPayroll, exportId, wrong));
+        const rows = [claimRow(w, mine.recordId, payrollId), claimRow(w, theirs.recordId, otherPayroll)];
+        const values = rows.flatMap((row) => Object.values(row));
+        const width = Object.keys(rows[0]!).length;
+        const tuples = rows.map((_, r) => `(${Array.from({ length: width }, (_, i) => `$${r * width + i + 1}`).join()})`);
+        await query(
+          `INSERT INTO financial.payroll_record_entries (${Object.keys(rows[0]!).join()}) VALUES ${tuples.join()}`,
+          values,
+        );
+        await query("SELECT 1/0");
+      }),
+    ).toBe(refused("payroll_records_totals"));
+    // Fewer than stated is left to the end, so the entries may come in several statements.
+    expect(
+      await make(both, async (query) => {
+        await insert(query, "financial.payroll_record_entries", claimRow(w, mine.recordId, payrollId));
+        await insert(query, "financial.payroll_record_entries", claimRow(w, more.recordId, payrollId));
+      }),
+    ).toBe("accepted");
   });
 
   it("takes a corrected entry at its current values, and never a voided one", async () => {
