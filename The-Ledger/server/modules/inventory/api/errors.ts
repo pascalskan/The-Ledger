@@ -1,6 +1,6 @@
 import type { Request, RequestHandler, Response } from "express";
 import { AppError, ValidationError } from "../../../platform";
-import { InvalidValueError, RefusedError, type FieldName, type RefusalCode } from "../application/refusals";
+import { InvalidValueError, RefusedError, type FieldName, type RefusalCode, type RefusalSentence } from "../application/refusals";
 
 // The domain's refusals as the errors of §6.4, in this one place.
 
@@ -35,6 +35,11 @@ const REFUSALS: Readonly<Record<RefusalCode, readonly [status: number, message: 
   ASSET_RETIRED: [422, "This equipment is retired."],
   ASSET_IN_MAINTENANCE: [422, "This equipment is in maintenance."],
   JOB_NOT_OPEN: [422, "This job is not open."],
+};
+
+const SENTENCES: Readonly<Record<RefusalSentence, string>> = {
+  negativeLevel: "A level here is below zero. Bring it back to zero before closing this location.",
+  declineOutdated: "The figure has changed since this was asked. Decline this request.",
 };
 
 /** Every field a domain value may be refused for: the type makes a name left out fail to compile. */
@@ -86,7 +91,8 @@ const FIELDS: Readonly<Record<FieldName, true>> = {
 export function toHttpError(error: unknown): unknown {
   if (error instanceof RefusedError) {
     const [status, message] = REFUSALS[error.code];
-    return new AppError(error.code, status, message, error.details);
+    const said = error.sentence === undefined ? message : SENTENCES[error.sentence];
+    return new AppError(error.code, status, said, error.details);
   }
   if (error instanceof InvalidValueError && Object.hasOwn(FIELDS, error.field)) {
     return new ValidationError(undefined, { [error.field]: [error.message] });

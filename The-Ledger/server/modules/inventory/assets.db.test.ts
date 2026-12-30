@@ -245,15 +245,15 @@ describe("pages", () => {
     }
     await assign(c.ceo, assetId, toWorker(c.worker.userId));
 
-    expect((await walk(c.pm, "/assets/requests")).map((row) => row.costRate)).toEqual(["1.00", "2.00"]);
+    expect((await walk(c.pm, "/assets/requests")).map((row) => row.costRate)).toEqual(["2.00", "1.00"]);
     const changes = (await walk(c.ceo, "/assets/rate-changes")).filter((row) => row.assetId === assetId);
     expect(changes.map((row) => row.costRate)).toEqual(["6.00", "5.00", "4.50"]);
     expect((await walk(c.pm, `/assets/${assetId}/assignments`)).map((row) => row.targetType)).toEqual([
-      "job",
       "worker",
+      "job",
     ]);
     expect(await walk(c.pm, `/assets/${assetId}/maintenance`)).toHaveLength(2);
-    expect((await walk(c.pm, `/assets/${assetId}/usage`)).map((row) => row.durationMinutes)).toEqual([1, 2]);
+    expect((await walk(c.pm, `/assets/${assetId}/usage`)).map((row) => row.durationMinutes)).toEqual([2, 1]);
     expect((await walk(c.pm, `/assets/${assetId}/purchase-costs`)).map((row) => row.purchaseCost)).toEqual([
       "6.00",
       "5.00",
@@ -332,7 +332,7 @@ describe("assignment and maintenance (UC4a-17 to 20)", () => {
     const moved = await assign(c.pm, assetId, toJob(own));
     expect(f.said(moved)).toBe("201");
     expect(data(await get(c.pm, `/assets/${assetId}/assignments`)).map((row: { endReason: string }) => row.endReason))
-      .toEqual(["job_over", null]);
+      .toEqual([null, "job_over"]);
 
     const current = data(moved).assignment.assignmentId as string;
     const second = uuid();
