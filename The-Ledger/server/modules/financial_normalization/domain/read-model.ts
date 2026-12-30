@@ -142,7 +142,6 @@ export interface Chain {
   readonly corrections: readonly StoredCorrection[];
 }
 
-/** A record as its usage was approved, which is what its event said (§7). */
 export interface CorrectionCandidate {
   readonly correctionId: string;
   readonly recordId: string;
@@ -161,6 +160,7 @@ export interface CorrectionCandidate {
   } | null;
 }
 
+/** A record as its usage was approved, which is what its event said (§7). */
 export interface UsageCandidate {
   readonly recordId: string;
   readonly jobId: string;
