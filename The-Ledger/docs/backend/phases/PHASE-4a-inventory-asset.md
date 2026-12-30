@@ -575,7 +575,7 @@ After each movement the same unit reads the level, which it now holds locked. `n
 | Reason | Rule |
 |---|---|
 | `negative` | The movement is `usage` and `new < 0`. Every such usage alerts, with or without a threshold |
-| `below_threshold` | The item is `active`, has a threshold `T`, `old ≥ T > new`, and the location is not an archived site's store |
+| `below_threshold` | The item is `active`, has a threshold `T`, `old ≥ T > new`, and the location is active and not an archived site's store |
 
 An alert writes `stock_low_alert_triggered` and `StockLowAlertTriggered` with the reason. It notifies only (Phase 7 chooses who); it orders nothing and makes no submission.
 
@@ -1017,8 +1017,8 @@ One unit, no lock, no write. Scope is §4.11's for the caller's role.
 | Path | Statements |
 |---|---|
 | Create item | 7 |
-| Replenish | 10 to 12 |
-| Transfer | 12 |
+| Replenish | about 20 |
+| Transfer | about 23 |
 | Assign to a job | 10; a move 12 |
 | A page of 50 items with cost and names | 3 |
 | A page of 50 assets: rows with assignment and rate; open shifts; jobs; names | 5 |
@@ -1191,11 +1191,11 @@ Every type is registered to `inventory` and written in the unit of the change; a
 | `stock_location_created` | no | UC4a-05 | — → type, `siteId`, holder, default | 4a.1 |
 | `stock_location_updated` | no | UC4a-06 to 09 (two for a default move) | holder, status, default; names of other fields | 4a.1 |
 | `stock_replenishment_recorded` | no | UC4a-10 | — → item, location, quantity, unit cost; level before and after | 4a.1 |
-| `stock_transfer_recorded` | no | UC4a-11 (one) | — → item, both locations, quantity, `transferId`; both levels before and after | 4a.1 |
+| `stock_transfer_recorded` | no | UC4a-11 (one) | — → item, both locations, quantity; both levels before and after. Metadata: `transferId`, both movement ids | 4a.1 |
 | `stock_writeoff_approved` | no | UC4a-12, 28 | — → item, location, quantity, unit cost, **reason**; level before and after. From a request, metadata `writeOffRequestId`, `requestedBy` | 4a.1 |
 | `stock_writeoff_requested` | no | UC4a-27 | — → item, location, quantity, reason, status | 4a.1 |
 | `stock_writeoff_declined`, `_withdrawn` | no | UC4a-29 | status `pending` → new; item, location, quantity | 4a.1 |
-| `stock_low_alert_triggered` | no | §4.4 | level both ways, threshold, alert reason | 4a.1 (`negative`: 4a.4) |
+| `stock_low_alert_triggered` | no | §4.4 | level both ways. Metadata: threshold, alert reason | 4a.1 (`negative`: 4a.4) |
 | `asset_created` | no | UC4a-13, 25 | — → type, status, cost model, rate, purchase cost. From a request, metadata `assetRequestId`, `requestedBy` | 4a.2 |
 | `asset_updated` | no | UC4a-14 | place, `name`, `serial_number`, `purchase_date`; names of other fields | 4a.2 |
 | `asset_cost_changed` | no | UC4a-15, 16, 25 | model and rate, or purchase cost. From a request, metadata `assetRequestId`, `requestedBy` | 4a.2 |

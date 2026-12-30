@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, ne, or, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { LocationStatus, LocationType } from "../domain/location";
@@ -102,7 +102,7 @@ export const locationRepository: LocationRepository<UnitOfWork> = {
     return row === undefined ? null : toLocation(row);
   },
 
-  async lockActiveDepots(uow) {
+  async lockDepots(uow, namedId) {
     await uow.tx
       .select({ locationId: stockLocations.locationId })
       .from(stockLocations)
@@ -110,8 +110,10 @@ export const locationRepository: LocationRepository<UnitOfWork> = {
         tenantWhere(
           stockLocations,
           uow.context,
-          eq(stockLocations.locationType, "depot"),
-          eq(stockLocations.status, "active"),
+          or(
+            and(eq(stockLocations.locationType, "depot"), eq(stockLocations.status, "active")),
+            eq(stockLocations.locationId, namedId),
+          ),
         ),
       )
       .orderBy(asc(stockLocations.locationId))
