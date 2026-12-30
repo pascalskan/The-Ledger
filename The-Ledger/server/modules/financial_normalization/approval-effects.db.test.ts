@@ -970,9 +970,46 @@ describe("approving a report", () => {
       answers = [await run(), await run()];
       return answers[1];
     });
-    await approved(w.pm, "reports", id);
+    const stockLocations = [{ lineNo: 2, locationId: made.van }];
+    expect((await approve(w.pm, "reports", id, { stockLocations })).status).toBe(200);
     expect(answers[1]).toEqual(answers[0]);
+    // The place the reviewer chose is the one named again.
+    expect(answers[1]).toMatchObject({
+      applied: { stockLines: [{ lineNo: 1, locationName: "Depot" }, { lineNo: 2, locationName: "Van" }] },
+    });
     expect([(await records(id)).length, events(id).length, entries(id).length]).toEqual([4, 4, 4]);
+  });
+
+  it("records nothing when the port is told of a line otherwise than it was approved", async () => {
+    const w = await world();
+    const made = await stocked(w);
+    const other = randomUUID();
+    await ok(w.ceo, "/stock/items", {
+      itemId: other, name: "Polish", category: "cleaning_chemicals", unit: "l", unitCost: "1.00",
+    });
+    const id = await report(w, ...two(made));
+    const otherwise: ((input: { stockLines: { stockItemId: string }[]; equipmentLines: { assetId: string }[] }) => object)[] = [
+      // Another item of the company's at that line, the two assets the other way round, a line left out, none.
+      ({ stockLines: [first, second] }) => ({ stockLines: [{ ...first!, stockItemId: other }, second!] }),
+      ({ equipmentLines: [first, second] }) => ({
+        equipmentLines: [{ ...first!, assetId: second!.assetId }, { ...second!, assetId: first!.assetId }],
+      }),
+      ({ stockLines }) => ({ stockLines: stockLines.slice(1) }),
+      () => ({ stockLines: [], equipmentLines: [] }),
+    ];
+    for (const change of otherwise) {
+      let said = "";
+      plans.set(id, async (run, _uow, input) => {
+        const lines = input as unknown as Parameters<typeof change>[0];
+        return run({ ...input, ...change(lines) }).catch((error: unknown) => {
+          said = (error as Error).message;
+          throw error;
+        });
+      });
+      expect((await approve(w.pm, "reports", id)).status).toBe(500);
+      expect(said).toContain("of the lines is not what was approved");
+      await untouched(id);
+    }
   });
 
   it("makes nothing of a report without lines", async () => {
@@ -980,7 +1017,7 @@ describe("approving a report", () => {
     const id = await report(w, [], []);
     const res = await approve(w.pm, "reports", id);
     expect([res.status, res.body.data.applied]).toEqual([200, { stockLines: [], equipmentLines: [] }]);
-    expect([await records(id), events(id), writes(id).length]).toEqual([[], [], 2]);
+    expect([await records(id), events(id), writes(id).length]).toEqual([[], [], 3]);
   });
 
   it("refuses every line whose place cannot be used, and writes nothing", async () => {
