@@ -169,7 +169,8 @@ describe('G4a-18 two transfers crossing under one id', () => {
     const pause = await pauseOn(h, 'stock_movements', 'INSERT', 'true');
     const both = [
       started(post(g, s.c1, '/transfers', move(st.itemId, st.depot, other, '1', { transferId }))),
-      started(post(g, s.c1, '/transfers', move(second, other, st.depot, '1', { transferId }))),
+      // Another user's: two of one user's would queue at that user's row, and nothing would cross.
+      started(post(g, s.p1, '/transfers', move(second, other, st.depot, '1', { transferId }))),
     ];
     try {
       await waitForLockWaiters(h, 2);
