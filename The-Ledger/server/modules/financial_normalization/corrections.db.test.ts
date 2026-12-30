@@ -60,7 +60,7 @@ beforeAll(async () => {
       createIdentityModule({ provideCeoReentry: true }),
       tenantModule,
       operationalModule,
-      createReviewCentreModule({ requireApprovalEffects: true }),
+      createReviewCentreModule({ requireApprovalEffects: true, requireUnfinishedCorrections: true }),
       createInventoryModule(),
       createFinancialNormalizationModule(),
     ],
@@ -613,5 +613,26 @@ describe("two at once", () => {
     const both = await Promise.all([request(w.pm, entry, { amount: "20.00" }), request(w.pm, entry, { amount: "21.00" })]);
     expect(both.map((made) => made.res.status).sort()).toEqual([201, 409]);
     expect((await written(w)).requests).toBe(1);
+  });
+});
+
+describe("closing a job", () => {
+  it("lists its waiting requests, oldest first, and neither decided ones nor another job's", async () => {
+    const w = await world();
+    const ids: string[] = [];
+    for (const jobId of [w.jobId, w.jobId, w.jobId, await w.job()]) {
+      const { entry } = await cost(w, { billable_to_client: false, amount: `${20 + ids.length}.00` }, {}, jobId);
+      ids.push((await requested(w.pm, entry, { kind: "void" })).requestId);
+    }
+    expect((await reject(w.ceo, ids[1]!)).status).toBe(200);
+    for (const change of ["status = 'active'", "status = 'pending_closure', completed_at = now()"]) {
+      await owner(`UPDATE operational.jobs SET ${change}, updated_at = now() WHERE job_id = $1`, [w.jobId]);
+    }
+    const preview = await call(w.ceo, "get", `/review-centre/jobs/${w.jobId}/closure`);
+    expect([preview.status, preview.body.error]).toEqual([200, undefined]);
+    expect(preview.body.data.unfinished).toEqual([
+      { kind: "correction_request", id: ids[0] },
+      { kind: "correction_request", id: ids[2] },
+    ]);
   });
 });

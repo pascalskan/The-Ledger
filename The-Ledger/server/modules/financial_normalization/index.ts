@@ -1,7 +1,7 @@
 import { bind, userAuthorityPort, type ModuleRegistration } from "../../platform";
-import { approvalEffectsPort } from "../review_centre";
+import { approvalEffectsPort, unfinishedCorrectionsPort } from "../review_centre";
 import { createRecordRouter } from "./api/record-router";
-import { createEffectsProvider } from "./dependencies";
+import { createEffectsProvider, createUnfinishedCorrections } from "./dependencies";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import { createCommands, createReads } from "./read-dependencies";
 
@@ -13,7 +13,10 @@ export function createFinancialNormalizationModule(): ModuleRegistration {
     name: "financial_normalization",
     auditEntryTypes: Object.values(AUDIT_CATALOGUE),
     producesEvents: Object.values(EVENT_CATALOGUE),
-    providesPorts: [bind(approvalEffectsPort, createEffectsProvider)],
+    providesPorts: [
+      bind(approvalEffectsPort, createEffectsProvider),
+      bind(unfinishedCorrectionsPort, createUnfinishedCorrections),
+    ],
     requiresPorts: [userAuthorityPort],
     apiRouters: {
       "/financial": (deps) => {
