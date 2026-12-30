@@ -2,7 +2,6 @@
  * Phase 4a gate: who may call what, and another company's ids (spec 9.2: G4a-11, 12), the asset routes of part 4a.2
  * included. 4a.3 adds `LOCATION_NOT_AVAILABLE` for an override.
  */
-import { archivedEquipmentPort } from '../../../modules/identity/index.ts';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createInventoryModule } from '../../../modules/inventory/index.ts';
@@ -91,9 +90,13 @@ describe('G4a-11 roles, portals and no other way in', () => {
   it('G4a-11: no system or subscriber context has a way to a command: the module exports its factory only and subscribes to nothing', () => {
     expect(Object.keys(surface)).toEqual(['createInventoryModule']);
     const registration = createInventoryModule();
+    // Until M4, which may add `consumeUsage`'s subscriber and no other.
     expect(registration.subscribers ?? []).toEqual([]);
-    // 4a.2: the one port it provides reads; it commands nothing.
-    expect((registration.providesPorts ?? []).map((p) => p.token)).toEqual([archivedEquipmentPort]);
+    // What it provides to others: these three at most (4.6), each for a person only. 4a.2 has the first.
+    const allowed = ['identity.archivedEquipment', 'review_centre.unfinishedAssets', 'review_centre.usageCatalogue'];
+    const provided = (registration.providesPorts ?? []).map((p) => p.token);
+    expect(provided.map((t) => t.name)).toContain('identity.archivedEquipment');
+    expect(provided.filter((t) => !allowed.includes(t.name) || !t.humanOnly).map((t) => t.name)).toEqual([]);
   });
 
   it.todo('G4a-11: every command of 5.2 and 5.3a called in a system and in a subscriber context is refused (no seam: commands are not exported, 5.1)');
