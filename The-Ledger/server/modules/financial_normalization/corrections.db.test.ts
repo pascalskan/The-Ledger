@@ -6,7 +6,9 @@ import { statementsDuring } from "../../scripts/tenant-statement-spy";
 import {
   buildRegistries,
   createApiApp,
+  createExecutionContext,
   createLogger,
+  createOutboxWorker,
   createTestPools,
   importAuthKeys,
   loadApiConfig,
@@ -14,6 +16,7 @@ import {
   readTestDatabaseInputs,
   seedCompanies,
   signPlatformToken,
+  toCompanyId,
   type AuthKeys,
   type TestPools,
 } from "../../platform/testing/index";
@@ -22,6 +25,7 @@ import { createInventoryModule } from "../inventory";
 import { operationalModule } from "../operational";
 import { createReviewCentreModule } from "../review_centre";
 import { tenantModule } from "../tenant";
+import { EVENT_CATALOGUE } from "./domain/catalogue";
 import { createFinancialNormalizationModule } from "./index";
 
 // UC5-04 to 06 and Q5-04, 05 (§4.7, §5.3, §5.6) against the real database, through the real routes.
@@ -36,6 +40,7 @@ const WHY_LESS = "Lunch was taken";
 
 let pools: TestPools;
 let app: ReturnType<typeof createApiApp>;
+let publisher: ReturnType<typeof buildRegistries>["runner"];
 let auth: AuthKeys;
 
 beforeAll(async () => {
@@ -76,6 +81,7 @@ beforeAll(async () => {
     emailTransport: noProviderEmailTransport,
   });
   app = createApiApp({ config, logger, db: pools.app, auth, registries });
+  publisher = registries.runner;
 });
 afterAll(async () => {
   await pools.end();
@@ -561,7 +567,10 @@ describe("reversing a void", () => {
     expect((await read(w.ceo, `/correction-requests/${back.requestId}`)).data.costsToConfirm).toEqual([
       { recordId: second.entry, jobId: w.jobId },
     ]);
-    await approved(w.ceo, back.requestId, { confirmedCosts: [second.entry] });
+    const trace = await traced(() =>
+      approved(w.ceo, back.requestId, { confirmedCosts: [second.entry, second.entry.toUpperCase()] }),
+    );
+    expect(valuesOfTrace(trace, "correction_approved")[1]).toMatchObject({ confirmedCosts: [second.entry] });
   });
 });
 
@@ -728,7 +737,9 @@ describe("one's own record, at request, approval and rejection", () => {
     for (const [recordId, decide] of [[again, approve], [direct, reject]] as const) {
       expect(refused((await request(w.ceo, recordId, { amount: "20.00" })).res)).toEqual([403, "OWN_RECORD"]);
       const made = await requested(w.pm, recordId, { amount: "20.00" });
-      expect(refused(await decide(w.ceo, made.requestId))).toEqual([403, "OWN_RECORD"]);
+      for (const act of [approve, reject]) {
+        expect(refused(await act(w.ceo, made.requestId))).toEqual([403, "OWN_RECORD"]);
+      }
       await owner("UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1", [other.userId]);
       const trace = await traced(async () => expect((await decide(w.ceo, made.requestId)).status).toBe(200));
       const type = decide === approve ? "correction_approved" : "correction_rejected";
@@ -971,18 +982,21 @@ describe("two that overlap for certain", () => {
     "SELECT 1 FROM financial.records WHERE record_id = $1 FOR NO KEY UPDATE", [recordId],
   ];
 
-  it("make one correction of two approvals, and one decision of approval against rejection", async () => {
+  // Two CEOs: one CEO twice would wait on their own user's row, before any lock of the decision.
+  it("make one decision of two that are sent at once, whichever is first", async () => {
     const w = await world();
-    for (const [hoursAgo, second, answer, corrections] of [
-      [10, approve, [200, undefined], 1],
-      [20, reject, [409, "ALREADY_DECIDED"], 1],
+    const second = await user(w.companyId, "ceo");
+    for (const [hoursAgo, first, then, answer, corrections] of [
+      [10, approve, approve, [200, undefined], 1],
+      [20, approve, reject, [409, "ALREADY_DECIDED"], 1],
+      [30, reject, approve, [409, "ALREADY_DECIDED"], 0],
     ] as const) {
       const { recordId } = await labour(w, hoursAgo);
       const made = await requested(w.pm, recordId, { workedSeconds: 1800 });
       const before = await written(w);
       expect(await behind(record(recordId), [
-        () => approve(w.ceo, made.requestId),
-        () => second(w.ceo, made.requestId),
+        () => first(w.ceo, made.requestId),
+        () => then(second, made.requestId),
       ])).toEqual([[200, undefined], answer]);
       const after = await written(w);
       expect([after.decided - before.decided, after.corrections - before.corrections]).toEqual([1, corrections]);
@@ -1020,10 +1034,202 @@ describe("two that overlap for certain", () => {
     const w = await world();
     const { recordId } = await labour(w, 10);
     const made = await requested(w.pm, recordId, { workedSeconds: 1800 });
+    const other = await labour(w, 20);
+    const decided = await requested(w.pm, other.recordId, { workedSeconds: 1800 });
+    await approved(w.ceo, decided.requestId);
     await pools.owner.inTransaction(async (client) => {
       await client.query(...(workerTime(w) as [string, unknown[]]));
       expect((await reject(w.ceo, made.requestId)).status).toBe(200);
       expect((await reject(w.ceo, made.requestId)).status).toBe(200);
+      expect((await approve(w.ceo, decided.requestId)).status).toBe(200);
     });
+  });
+});
+
+// ---- With Inventory's real subscriber (4a §4.16), delivered by the outbox worker. ----
+
+/** Runs the worker until nothing waits. An event given up is an `ERROR` line, and fails the test. */
+async function drain(): Promise<void> {
+  const lost: string[] = [];
+  const logger = createLogger({ service: "worker", level: "error", destination: { write: (line) => void lost.push(line) } });
+  const registries = buildRegistries({
+    modules: [
+      createIdentityModule({ provideCeoReentry: true }),
+      tenantModule,
+      operationalModule,
+      createReviewCentreModule(),
+      createInventoryModule({ consumeUsage: true }),
+      createFinancialNormalizationModule(),
+    ],
+    process: "worker",
+    pool: pools.worker,
+    logger,
+    nodeEnv: "test",
+    appOrigin: "http://localhost:5000",
+    emailTransport: noProviderEmailTransport,
+  });
+  const worker = createOutboxWorker({
+    pool: pools.worker,
+    runner: registries.runner,
+    subscribers: registries.subscribers,
+    settings: { maxAttempts: 1, baseBackoffMs: 20, pollIntervalMs: 20, batchSize: 50, staleLockMs: 300000 },
+    logger,
+  });
+  for (let cycle = 0; cycle < 500; cycle += 1) {
+    if ((await worker.runOnce()).claimed === 0) return expect(lost).toEqual([]);
+  }
+  throw new Error("The events were not all handled");
+}
+
+/** The usage of a seeded mutation, published as its approval would have. */
+async function used(w: World, mutationId: string) {
+  const [row] = await owner<Record<string, string>>(
+    `SELECT r.job_id, r.worker_id, r.submission_id, m.stock_item_id, m.location_id, m.quantity::text AS quantity
+       FROM financial.records r JOIN financial.inventory_mutations m USING (company_id, record_id)
+      WHERE r.record_id = $1`,
+    [mutationId],
+  );
+  const context = createExecutionContext({
+    companyId: toCompanyId(w.companyId),
+    actor: { kind: "user", userId: w.ceo.userId, role: "ceo" },
+  });
+  await publisher.forModule("financial_normalization")(context, (uow) =>
+    uow.events.record({
+      eventType: EVENT_CATALOGUE.inventoryMutationCreated.type,
+      sourceObjectType: "record",
+      sourceObjectId: mutationId,
+      jobId: row!.job_id,
+      payload: {
+        mutationId, jobId: row!.job_id!, workerId: row!.worker_id!, submissionId: row!.submission_id!,
+        stockItemId: row!.stock_item_id!, locationId: row!.location_id!, quantity: row!.quantity!,
+      },
+    }),
+  );
+}
+
+const level = async (mutationId: string) =>
+  (
+    await owner<{ quantity: string }>(
+      `SELECT l.quantity_available::text AS quantity FROM inventory.stock_levels l
+         JOIN financial.inventory_mutations m USING (company_id, stock_item_id, location_id)
+        WHERE m.record_id = $1`,
+      [mutationId],
+    )
+  )[0]?.quantity;
+
+/** The events of a correction record that `work` wrote, to publish again. */
+async function sentBy(w: World, type: "voidRecordCreated" | "adjustmentRecordCreated", work: () => Promise<unknown>) {
+  const name = EVENT_CATALOGUE[type].type;
+  const trace = await traced(work);
+  const payload = valuesOfTrace(trace, name)[0]!;
+  const context = createExecutionContext({
+    companyId: toCompanyId(w.companyId),
+    actor: { kind: "user", userId: w.ceo.userId, role: "ceo" },
+  });
+  return () =>
+    publisher.forModule("financial_normalization")(context, (uow) =>
+      uow.events.record({
+        eventType: name,
+        sourceObjectType: "correction_record",
+        sourceObjectId: payload.correctionId as string,
+        jobId: payload.jobId as string,
+        payload: payload as Record<string, string>,
+      }),
+    );
+}
+
+/** Seventeen minutes pass for the corrections of a company; no user of the database may do this. */
+const aged = (w: World) =>
+  asOwner(async (query) => {
+    await query("ALTER TABLE financial.correction_records DISABLE TRIGGER USER", []);
+    await query(
+      "UPDATE financial.correction_records SET approved_at = approved_at - interval '17 minutes' WHERE company_id = $1",
+      [w.companyId],
+    );
+    await query("ALTER TABLE financial.correction_records ENABLE TRIGGER USER", []);
+  });
+
+describe("stock corrections, as Inventory applies them", () => {
+  it("end a void and a raised quantity in the right level, once, applied before the usage or after it", async () => {
+    const w = await world();
+    const made = [await usage(w, w.jobId), await usage(w, w.jobId), await usage(w, w.jobId), await usage(w, w.jobId)];
+    const [voidFirst, raisedFirst, voidLast, raisedLast] = made.map((one) => one.mutationId) as [
+      string, string, string, string,
+    ];
+    const void_ = (id: string) => corrected(w, id, { kind: "void" });
+    const raise = (id: string) => corrected(w, id, { quantity: "4.000" });
+
+    await used(w, voidLast);
+    await used(w, raisedLast);
+    await drain();
+    expect([await level(voidLast), await level(raisedLast)]).toEqual(["-2.500", "-2.500"]);
+    const againVoid = await sentBy(w, "voidRecordCreated", () => void_(voidFirst));
+    const againRaise = await sentBy(w, "adjustmentRecordCreated", () => raise(raisedFirst));
+    await void_(voidLast);
+    await raise(raisedLast);
+    await drain();
+    expect([await level(voidFirst), await level(raisedFirst)]).toEqual(["2.500", "-1.500"]);
+    await used(w, voidFirst);
+    await used(w, raisedFirst);
+    // A second delivery of a correction or of a usage changes nothing.
+    await againVoid();
+    await againRaise();
+    await used(w, voidLast);
+    await used(w, raisedLast);
+    await drain();
+    expect(await Promise.all([voidFirst, raisedFirst, voidLast, raisedLast].map(level))).toEqual([
+      "0.000", "-4.000", "0.000", "-4.000",
+    ]);
+    expect(
+      await owner(
+        "SELECT quantity FROM inventory.stock_movements WHERE company_id = $1 AND kind = 'correction' ORDER BY quantity",
+        [w.companyId],
+      ),
+    ).toEqual(["-1.500", "-1.500", "2.500", "2.500"].map((quantity) => ({ quantity })));
+  });
+
+  it("takes a second correction's change from the first one, listed and applied", async () => {
+    const w = await world();
+    const theirs = await world();
+    await corrected(theirs, (await usage(theirs, theirs.jobId)).mutationId, { kind: "void" });
+    await aged(theirs);
+    const { mutationId } = await usage(w, w.jobId);
+    await used(w, mutationId);
+    await drain();
+    await corrected(w, mutationId, { quantity: "4.000" });
+    await corrected(w, mutationId, { baseSequence: 1, quantity: "3.000" });
+    await aged(w);
+    const path = "/attention/unapplied-corrections";
+    // Another company's, as old and not applied, is not among them.
+    const listed = (await read(w.ceo, path)).data;
+    expect(listed.map((row: Body) => row.recordId)).toEqual([mutationId, mutationId]);
+    await drain();
+    expect((await read(w.ceo, path)).data).toEqual([]);
+    expect(await level(mutationId)).toBe("-3.000");
+  });
+
+  it("lists to the CEO the old corrections the count lacks, those examined a page at a time", async () => {
+    const w = await world();
+    const { mutationId } = await usage(w, w.jobId);
+    const voided = await corrected(w, mutationId, { kind: "void" });
+    const { entry } = await cost(w);
+    await corrected(w, entry, { description: "Train" });
+    const path = "/attention/unapplied-corrections";
+    expect((await read(w.ceo, path)).data).toEqual([]);
+    await aged(w);
+    const [missing] = (await read(w.ceo, path)).data;
+    expect((await read(w.ceo, path)).data).toEqual([
+      {
+        recordId: mutationId, recordType: "inventory_mutation", jobId: w.jobId, approvedAt: missing.approvedAt,
+        correctionId: voided.correction.correctionId,
+      },
+    ]);
+    // The newer one moved no stock: its page is empty and goes on.
+    const first = await read(w.ceo, `${path}?limit=1`);
+    const next = await read(w.ceo, `${path}?limit=1&cursor=${first.pagination.nextCursor}`);
+    expect([first.data, next.data.length, next.pagination.nextCursor]).toEqual([[], 1, null]);
+    expect((await call(w.pm, "get", `/financial${path}`)).status).toBe(403);
+    await drain();
+    expect((await read(w.ceo, path)).data).toEqual([]);
   });
 });

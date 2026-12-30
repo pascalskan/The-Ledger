@@ -74,8 +74,8 @@ export interface CorrectionStore<Unit> {
   insertRequest(unit: Unit, request: NewRequest): Promise<Date | null>;
   approveRequest(unit: Unit, requestId: string, decidedBy: string): Promise<void>;
   rejectRequest(unit: Unit, requestId: string, decidedBy: string, note: string): Promise<Date>;
-  /** The line's amount as it was when the request was decided: what an approval then saw. */
-  lineAmountAtDecision(unit: Unit, lineRecordId: string, requestId: string): Promise<string>;
+  /** A client charge line's amount as a decided request found it, and as it is, in one read. */
+  lineAmounts(unit: Unit, lineRecordId: string, requestId: string): Promise<{ readonly atDecision: string; readonly now: string }>;
   /** Of an approved request: number, record and decision are copied from the rows. */
   insertCorrection(unit: Unit, correction: NewCorrection): Promise<void>;
   setStatus(unit: Unit, recordId: string, status: RecordStatus): Promise<void>;

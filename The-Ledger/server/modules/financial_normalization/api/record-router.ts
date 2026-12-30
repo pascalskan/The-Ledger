@@ -12,6 +12,7 @@ import {
   sendOne,
   sendPage,
   totalsSchema,
+  unappliedCorrectionSchema,
   unappliedUsageSchema,
 } from "./record-responses";
 import { allowing, handle, noQuery } from "./route-guards";
@@ -57,6 +58,13 @@ export function createRecordRouter(deps: ModuleDeps, { records, attention, corre
     allow("checkUnappliedUsage"),
     handle(async (req, res) =>
       sendPage(res, unappliedUsageSchema, await attention.unappliedUsage(deps.contextOf(req), req.query)),
+    ),
+  );
+  router.get(
+    "/attention/unapplied-corrections",
+    allow("checkUnappliedUsage"),
+    handle(async (req, res) =>
+      sendPage(res, unappliedCorrectionSchema, await attention.unappliedCorrections(deps.contextOf(req), req.query)),
     ),
   );
   router.get(

@@ -358,3 +358,12 @@ export function decisionStep(status: RequestStatus, asked: "approved" | "rejecte
   if (status === asked) return "repeat";
   throw new RefusalError("ALREADY_DECIDED", "This request has already been decided.");
 }
+
+/** An audit value holds 64 KB (§8): the ids of this many, with the figures beside them. */
+export const MAX_AUDITED_NAMES = 1_500;
+
+/** More than the audit entry can hold could not be written: refused before anyone names them. */
+export function assertNameable(field: "confirmedOverlaps" | "confirmedCosts", count: number): void {
+  if (count <= MAX_AUDITED_NAMES) return;
+  throw new InvalidValueError(field, "too_long", "Too many records would have to be confirmed to approve this.");
+}

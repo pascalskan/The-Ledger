@@ -142,6 +142,24 @@ export interface Chain {
   readonly corrections: readonly StoredCorrection[];
 }
 
+export interface CorrectionCandidate {
+  readonly correctionId: string;
+  readonly recordId: string;
+  readonly recordType: RecordType;
+  readonly jobId: string;
+  readonly workerId: string | null;
+  readonly submissionId: string;
+  readonly approvedAt: Date;
+  readonly position: string;
+  /** For a stock record, what its quantity was before this correction and after it. */
+  readonly stock: {
+    readonly stockItemId: string;
+    readonly locationId: string;
+    readonly previousQuantity: string;
+    readonly correctedQuantity: string;
+  } | null;
+}
+
 /** A record as its usage was approved, which is what its event said (§7). */
 export interface UsageCandidate {
   readonly recordId: string;
@@ -193,6 +211,11 @@ export interface RecordReadRepository<Unit> {
     unit: Unit,
     page: { readonly after: RecordPosition | null; readonly limit: number },
   ): Promise<readonly UsageCandidate[]>;
+  /** Every correction approved more than 15 minutes ago, newest first: those that moved no stock too. */
+  listCorrectionCandidates(
+    unit: Unit,
+    page: { readonly after: RecordPosition | null; readonly limit: number },
+  ): Promise<readonly CorrectionCandidate[]>;
   /** The current amounts of a job by kind and currency, summed by the database, one statement. */
   sumJob(unit: Unit, jobId: string): Promise<JobSums>;
 }

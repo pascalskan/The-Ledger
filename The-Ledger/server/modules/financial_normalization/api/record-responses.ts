@@ -277,6 +277,8 @@ export const unappliedUsageSchema = z.strictObject({
   approvedAt: time,
 });
 
+export const unappliedCorrectionSchema = unappliedUsageSchema.extend({ correctionId: text });
+
 /** A body that does not fit its schema is a fault of ours: a plain error, so a `500`. */
 export function shaped(schema: z.ZodTypeAny, value: unknown): unknown {
   const parsed = schema.safeParse(value);
