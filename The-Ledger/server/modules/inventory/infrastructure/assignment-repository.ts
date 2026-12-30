@@ -1,4 +1,4 @@
-import { asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gte, isNull, lte, or, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { EndReason, TargetType } from "../domain/asset";
@@ -83,6 +83,19 @@ export const assignmentRepository: AssignmentRepository<UnitOfWork> = {
     );
   },
 
+  async listTouching(uow, assetIds, from, to) {
+    if (assetIds.length === 0) return [];
+    const rows = await select(uow).where(
+      tenantWhere(
+        assignments,
+        uow.context,
+        anyOf(assignments.assetId, assetIds),
+        or(isNull(assignments.endedAt), and(gte(assignments.endedAt, from), lte(assignments.assignedAt, to))),
+      ),
+    );
+    return rows.map(toAssignment);
+  },
+
   async history(uow, assetId, after, limit) {
     const rows = await select(uow)
       .where(
@@ -98,6 +111,15 @@ export const assignmentRepository: AssignmentRepository<UnitOfWork> = {
       .orderBy(asc(assignments.assignedAt), asc(assignments.assignmentId))
       .limit(limit);
     return rows.map(toAssignment);
+  },
+
+  async listOpenOnJob(uow, jobId) {
+    const rows = await uow.tx
+      .select({ assignmentId: assignments.assignmentId })
+      .from(assignments)
+      .where(tenantWhere(assignments, uow.context, eq(assignments.jobId, jobId), isNull(assignments.endedAt)))
+      .orderBy(asc(assignments.assetId));
+    return rows.map((row) => row.assignmentId);
   },
 
   async listOpen(uow, type, after, limit) {

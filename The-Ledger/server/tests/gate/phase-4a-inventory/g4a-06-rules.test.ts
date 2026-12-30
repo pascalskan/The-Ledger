@@ -6,7 +6,7 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import { asRole } from '../../support/phase1/db-outcome.ts';
 import { scene, type Scene } from '../../support/phase4a/app.ts';
 import { atEnd, broke, byGrant, byTrigger, trial } from '../../support/phase4a/db.ts';
-import { insert, level, seedItem, seedLocation, seedMovement, seedRequest, snapshot } from '../../support/phase4a/seeds.ts';
+import { insert, level, seedItem, seedLocation, seedMovement, seedRequest, snapshot, seedAsset, type SeededAsset } from '../../support/phase4a/seeds.ts';
 
 let h: Harness;
 interface Side {
@@ -16,6 +16,8 @@ interface Side {
   van: string;
   movement: string;
   request: string;
+  held: SeededAsset;
+  free: string;
 }
 let a: Side;
 let b: Side;
@@ -27,7 +29,9 @@ async function side(): Promise<Side> {
   const van = await seedLocation(h, s, 'vehicle');
   const movement = await seedMovement(h, s, { itemId: item, locationId: depot, quantity: '5' });
   const request = await seedRequest(h, s, { itemId: item, locationId: depot, by: s.pm1.userId });
-  return { s, item, depot, van, movement, request };
+  const held = await seedAsset(h, s, { purchaseCost: '10.00', target: { jobId: s.j1 } });
+  const free = (await seedAsset(h, s)).assetId;
+  return { s, item, depot, van, movement, request, held, free };
 }
 
 beforeAll(async () => {
@@ -61,6 +65,16 @@ describe('G4a-06 a row in A naming something of B (Inv 24)', () => {
     const request = (more: Row): Row => ({
       company_id: c(), request_id: randomUUID(), stock_item_id: a.item, location_id: a.van, quantity: '1', reason: 'r', requested_by: a.s.pm2.userId, ...more,
     });
+    const now = () => new Date().toISOString();
+    const asset = (more: Row): Row => ({ company_id: c(), asset_id: randomUUID(), name: 'n', asset_type: 'other', description: 'd', created_by: a.s.ceo.userId, ...more });
+    const rate = (more: Row): Row => ({ company_id: c(), rate_id: randomUUID(), asset_id: a.free, cost_model: 'per_hour', cost_rate: '1', currency: 'GBP', set_by: a.s.ceo.userId, ...more });
+    const purchase = (more: Row): Row => ({ company_id: c(), purchase_cost_id: randomUUID(), asset_id: a.free, purchase_cost: '1', currency: 'GBP', set_by: a.s.ceo.userId, ...more });
+    const assigned = (more: Row): Row => ({ company_id: c(), assignment_id: randomUUID(), asset_id: a.free, target_type: 'job', job_id: a.s.j1, assigned_by: a.s.ceo.userId, ...more });
+    const service = (more: Row): Row => ({ company_id: c(), maintenance_id: randomUUID(), asset_id: a.free, started_by: a.s.ceo.userId, ...more });
+    const used = (more: Row): Row => ({ company_id: c(), equipment_record_id: randomUUID(), asset_id: a.free, job_id: a.s.j1, worker_id: a.s.worker1.userId, submission_id: randomUUID(), duration_minutes: 1, ...more });
+    const wanted = (more: Row): Row => ({ company_id: c(), request_id: randomUUID(), kind: 'rate', asset_id: a.held.assetId, cost_model: 'per_hour', cost_rate: '2', currency: 'GBP', against_rate_id: a.held.rateId, requested_by: a.s.pm2.userId, ...more });
+    const newOne = (more: Row): Row => wanted({ kind: 'new_asset', asset_id: null, new_asset_id: randomUUID(), name: 'n', asset_type: 'security_equipment', against_rate_id: null, ...more });
+    const approved = (): Row => ({ status: 'approved', decided_by: a.s.ceo.userId, decided_at: now() });
     const decided = (by: string): Row => ({ status: 'declined', decided_by: by, decided_at: new Date().toISOString(), decision_note: 'n' });
     // [table, column, the key, the row built around one value, A's value, B's value]
     const cases: Array<[string, string, (v: string) => Row, string, string]> = [
@@ -84,6 +98,34 @@ describe('G4a-06 a row in A naming something of B (Inv 24)', () => {
       ['write_off_requests', 'location_id', (v) => request({ location_id: v }), a.van, b.van],
       ['write_off_requests', 'requested_by', (v) => request({ requested_by: v }), a.s.pm2.userId, b.s.pm2.userId],
       ['write_off_requests', 'decided_by', (v) => request(decided(v)), a.s.ceo.userId, b.s.ceo.userId],
+      ['assets', 'created_by', (v) => asset({ created_by: v }), a.s.ceo.userId, b.s.ceo.userId],
+      ['assets', 'location_id', (v) => asset({ location_id: v }), a.depot, b.depot],
+      ['assets', 'retired_by', (v) => asset({ status: 'retired', retired_at: now(), retired_by: v }), a.s.ceo.userId, b.s.ceo.userId],
+      ['asset_rates', 'asset_id', (v) => rate({ asset_id: v }), a.free, b.free],
+      ['asset_rates', 'set_by', (v) => rate({ set_by: v }), a.s.ceo.userId, b.s.ceo.userId],
+      ['asset_purchase_costs', 'asset_id', (v) => purchase({ asset_id: v }), a.free, b.free],
+      ['asset_purchase_costs', 'set_by', (v) => purchase({ set_by: v }), a.s.ceo.userId, b.s.ceo.userId],
+      ['asset_assignments', 'asset_id', (v) => assigned({ asset_id: v }), a.free, b.free],
+      ['asset_assignments', 'job_id', (v) => assigned({ job_id: v }), a.s.j1, b.s.j1],
+      ['asset_assignments', 'worker_id', (v) => assigned({ target_type: 'worker', job_id: null, worker_id: v }), a.s.worker1.userId, b.s.worker1.userId],
+      ['asset_assignments', 'site_id', (v) => assigned({ target_type: 'site', job_id: null, site_id: v }), a.s.s1, b.s.s1],
+      ['asset_assignments', 'assigned_by', (v) => assigned({ assigned_by: v }), a.s.ceo.userId, b.s.ceo.userId],
+      ['asset_assignments', 'ended_by', (v) => assigned({ ended_at: now(), ended_by: v, end_reason: 'returned' }), a.s.ceo.userId, b.s.ceo.userId],
+      ['asset_maintenance', 'asset_id', (v) => service({ asset_id: v }), a.free, b.free],
+      ['asset_maintenance', 'started_by', (v) => service({ started_by: v }), a.s.ceo.userId, b.s.ceo.userId],
+      ['asset_maintenance', 'completed_by', (v) => service({ completed_at: now(), completed_by: v }), a.s.ceo.userId, b.s.ceo.userId],
+      ['asset_maintenance', 'ended_assignment_id', (v) => service({ asset_id: a.held.assetId, ended_assignment_id: v }), a.held.assignmentId!, b.held.assignmentId!],
+      ['asset_usage', 'asset_id', (v) => used({ asset_id: v }), a.free, b.free],
+      ['asset_usage', 'job_id', (v) => used({ job_id: v }), a.s.j1, b.s.j1],
+      ['asset_usage', 'worker_id', (v) => used({ worker_id: v }), a.s.worker1.userId, b.s.worker1.userId],
+      ['asset_requests', 'asset_id', (v) => wanted({ kind: 'purchase_cost', asset_id: v, cost_model: null, cost_rate: null, against_rate_id: null, purchase_cost: '1' }), a.free, b.free],
+      ['asset_requests', 'location_id', (v) => newOne({ location_id: v }), a.depot, b.depot],
+      ['asset_requests', 'requested_by', (v) => wanted({ requested_by: v }), a.s.pm2.userId, b.s.pm2.userId],
+      ['asset_requests', 'decided_by', (v) => wanted(decided(v)), a.s.ceo.userId, b.s.ceo.userId],
+      ['asset_requests', 'against_rate_id', (v) => wanted({ against_rate_id: v }), a.held.rateId, b.held.rateId],
+      ['asset_requests', 'against_purchase_cost_id', (v) => wanted({ kind: 'purchase_cost', cost_model: null, cost_rate: null, against_rate_id: null, purchase_cost: '1', against_purchase_cost_id: v }), a.held.purchaseCostId!, b.held.purchaseCostId!],
+      ['asset_requests', 'rate_id', (v) => wanted({ ...approved(), rate_id: v }), a.held.rateId, b.held.rateId],
+      ['asset_requests', 'purchase_cost_id', (v) => wanted({ ...approved(), kind: 'purchase_cost', cost_model: null, cost_rate: null, against_rate_id: null, purchase_cost: '1', purchase_cost_id: v }), a.held.purchaseCostId!, b.held.purchaseCostId!],
     ];
     const put = (table: string, row: (v: string) => Row, value: string) =>
       trial(h, async (client: pg.PoolClient) => {

@@ -1,10 +1,12 @@
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import os from "node:os";
+import { Router } from "express";
 import supertest from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   buildRegistries,
   createApiApp,
+  createExecutionContext,
   createLogger,
   createTestPools,
   importAuthKeys,
@@ -13,12 +15,15 @@ import {
   readTestDatabaseInputs,
   seedCompanies,
   signPlatformToken,
+  toCompanyId,
   type AuthKeys,
   type TestPools,
   type UnitOfWork,
 } from "../../platform/testing/index";
 import { userAuthorityPort, type ModuleDeps, type ModuleRegistration } from "../../platform";
 import { createIdentityModule } from "../identity";
+import { jobClosurePort, operationalModule, type JobClosure } from "../operational";
+import { createReviewCentreModule, unfinishedAssetsPort, type UnfinishedAssets } from "../review_centre";
 import { tenantModule } from "../tenant";
 import { createInventoryModule } from "./index";
 
@@ -33,7 +38,8 @@ type Statement = readonly [sql: string, values?: readonly unknown[]];
 
 export const uuid = () => randomUUID();
 
-export function inventoryFixture() {
+/** `beside` provides the Review Centre's approval port, which is then required of it. */
+export function inventoryFixture(beside: readonly ModuleRegistration[] = []) {
   let pools: TestPools;
   let app: ReturnType<typeof createApiApp>;
   let auth: AuthKeys;
@@ -48,6 +54,39 @@ export function inventoryFixture() {
     apiRouters: Object.fromEntries(
       Object.entries(module.apiRouters!).map(([path, build]) => [path, (given: ModuleDeps) => build(observing(given))]),
     ),
+  };
+  /** What each closing of a job gave Operational to record. */
+  const closings: { jobId: string; items: readonly { kind: string; id: string }[] }[] = [];
+  const operational: ModuleRegistration = {
+    ...operationalModule,
+    providesPorts: operationalModule.providesPorts!.map((binding) =>
+      binding.token !== jobClosurePort
+        ? binding
+        : {
+            ...binding,
+            create: (deps: ModuleDeps) => {
+              const real = binding.create(deps) as JobClosure;
+              const close: JobClosure["close"] = async (uow, jobId, notes, items) => {
+                await real.close(uow, jobId, notes, items);
+                closings.push({ jobId, items });
+              };
+              return { ...real, close };
+            },
+          },
+    ),
+  };
+
+  // Another module of the app, to call the port as the Review Centre does.
+  let outside: { run: ModuleDeps["runInTransaction"]; equipment: UnfinishedAssets };
+  const probe: ModuleRegistration = {
+    name: "probe",
+    optionalPorts: [unfinishedAssetsPort],
+    apiRouters: {
+      "/probe": (deps) => {
+        outside = { run: deps.runInTransaction, equipment: deps.ports.find(unfinishedAssetsPort)! };
+        return Router();
+      },
+    },
   };
 
   beforeAll(async () => {
@@ -69,7 +108,15 @@ export function inventoryFixture() {
     auth = await importAuthKeys(config);
     const logger = createLogger({ service: "api", level: "fatal" });
     const registries = buildRegistries({
-      modules: [createIdentityModule({ requireArchivedEquipment: true }), tenantModule, watched],
+      modules: [
+        createIdentityModule({ requireArchivedEquipment: true, provideCeoReentry: true }),
+        tenantModule,
+        operational,
+        createReviewCentreModule({ requireUnfinishedAssets: true, requireApprovalEffects: beside.length > 0 }),
+        watched,
+        probe,
+        ...beside,
+      ],
       process: "api",
       pool: pools.app,
       logger,
@@ -126,10 +173,18 @@ export function inventoryFixture() {
       { sub: who.userId, company_id: who.companyId, role: who.role, email: "x@example.invalid", sid },
       auth.platform,
     );
-    // A path is under `/stock` unless it names equipment or Identity.
-    const full = /^\/(assets|auth)(\/|\?|$)/.test(path) ? `/api/v1${path}` : `/api/v1/stock${path}`;
+    // A path is under `/stock` unless it names equipment, Identity or the Review Centre.
+    const full = /^\/(assets|auth|review-centre)(\/|\?|$)/.test(path) ? `/api/v1${path}` : `/api/v1/stock${path}`;
     const request = supertest(app)[method](full).set("Authorization", `Bearer ${token}`);
     return (await (body === undefined ? request : request.send(body))) as unknown as Answer;
+  }
+
+  function equipmentOnJob(who: Person, jobId: string) {
+    const context = createExecutionContext({
+      companyId: toCompanyId(who.companyId),
+      actor: { kind: "user", userId: who.userId, role: who.role },
+    });
+    return outside.run(context, (uow) => outside.equipment.listForJob(uow, jobId));
   }
 
   /** `201 created`, `409 ID_IN_USE`, `200`. */
@@ -324,7 +379,8 @@ export function inventoryFixture() {
 
   return {
     owner, user, company, call, ok, said, site, archiveSite, job, usage, depot, item, receive, level,
-    wrongLevels, audit, events, behind,
+    wrongLevels, audit, events, behind, equipmentOnJob,
+    closed: (jobId: string) => closings.filter((closing) => closing.jobId === jobId).map((closing) => closing.items),
     /** How many units the module has opened. */
     opened: () => opened,
   };

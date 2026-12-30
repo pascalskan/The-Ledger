@@ -353,5 +353,5 @@ describe('G4a-92 how many one manager may ask (4.17)', () => {
     await refusedByLimit(s, st);
   });
 
-  it.todo('G4a-92: from 4a.2, the count is spread over both request tables');
+  // The count across both request tables is in g4a-93-asset-requests.test.ts.
 });

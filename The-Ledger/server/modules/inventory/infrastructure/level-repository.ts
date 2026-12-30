@@ -101,6 +101,22 @@ export const levelRepository: LevelRepository<UnitOfWork> = {
     return rows.length === 1;
   },
 
+  async listStocked(uow, itemIds, locationIds) {
+    if (itemIds.length === 0 || locationIds.length === 0) return [];
+    return uow.tx
+      .select({ itemId: stockLevels.stockItemId, locationId: stockLevels.locationId })
+      .from(stockLevels)
+      .where(
+        tenantWhere(
+          stockLevels,
+          uow.context,
+          anyOf(stockLevels.stockItemId, itemIds),
+          anyOf(stockLevels.locationId, locationIds),
+          sql`${stockLevels.quantityAvailable} > 0`,
+        ),
+      );
+  },
+
   async listByItem(uow, itemId, afterLocationId, limit) {
     const rows = await joined(uow)
       .where(

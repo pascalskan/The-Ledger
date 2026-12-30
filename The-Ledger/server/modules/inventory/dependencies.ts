@@ -1,6 +1,7 @@
 import { userAuthorityPort, type ModuleDeps, type UnitOfWork } from "../../platform";
 import { getDisplayNames, getUserContext, getUserContexts } from "../identity";
 import {
+  getJobContext,
   getJobContexts,
   getLimitLiftedAt,
   getSiteContexts,
@@ -8,9 +9,13 @@ import {
   lockJobForSubmission,
   lockSiteForUse,
 } from "../operational";
+import { toHttpError } from "./api/errors";
 import type { InventoryDependencies } from "./application/context";
 import { describeHoldings } from "./application/equipment-holdings";
+import { createUnfinishedEquipment } from "./application/unfinished-equipment";
 import { createLimitLog } from "./application/limit-log";
+import { createUsageCatalogue } from "./application/usage-catalogue";
+import { priceUsageLines, type UsageToPrice } from "./application/usage-pricing";
 import { assetRepository } from "./infrastructure/asset-repository";
 import { assetRequestRepository } from "./infrastructure/asset-request-repository";
 import { assignmentRepository } from "./infrastructure/assignment-repository";
@@ -30,6 +35,41 @@ export function createHoldingsProvider() {
   const reads = { assets: assetRepository, assignments: assignmentRepository, locations: locationRepository };
   return Object.freeze({ describe: (uow: UnitOfWork, userId: string) => describeHoldings(reads, uow, userId) });
 }
+
+const places = {
+  locations: locationRepository,
+  levels: levelRepository,
+  operations: { getJobContext, getSiteContexts },
+};
+
+/** The provider of `review_centre.usageCatalogue`, made in both processes. It is given no cost repository. */
+export function createUsageCatalogueProvider() {
+  return createUsageCatalogue({
+    ...places,
+    items: itemRepository,
+    assets: assetRepository,
+    assignments: assignmentRepository,
+  });
+}
+
+/** `priceUsage` for another module's unit: its refusal is the platform's error, with its code and lines. */
+export async function priceUsage(uow: UnitOfWork, query: UsageToPrice) {
+  const reads = {
+    ...places,
+    items: itemRepository,
+    costs: costRepository,
+    assets: assetRepository,
+    assetCosts: assetCostRepository,
+  };
+  try {
+    return await priceUsageLines(reads, uow, query);
+  } catch (error) {
+    throw toHttpError(error);
+  }
+}
+
+/** The provider of `review_centre.unfinishedAssets`. */
+export const createUnfinishedAssetsProvider = () => createUnfinishedEquipment(assignmentRepository);
 
 /** Called while the routers are built: only then can a port be found. */
 export function createDependencies(deps: ModuleDeps): InventoryDependencies {
