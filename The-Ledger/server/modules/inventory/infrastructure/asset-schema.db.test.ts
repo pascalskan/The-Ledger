@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestPools, seedCompanies, type TestPools } from "../../../platform/testing/index";
+import { seedUsageRecord } from "../seeded-records.test";
 
 // The asset tables' constraints and triggers (Phase 4a spec §3.5 to §3.10, §3.14), tried as the app,
 // the worker and the owner. The grants are pinned in `schema.db.test.ts`.
@@ -280,11 +281,18 @@ async function job(w: World): Promise<string> {
   return jobId;
 }
 
-const usage = (w: World, jobId: string): Statement =>
-  insert("asset_usage", {
-    company_id: w.companyId, equipment_record_id: randomUUID(), asset_id: w.assetId, job_id: jobId,
-    worker_id: w.workerId, submission_id: randomUUID(), duration_minutes: 30,
+/** A row of an asset's history, with the approved record it names. */
+async function usage(w: World, jobId: string): Promise<Statement> {
+  const made = await seedUsageRecord(
+    pools.owner,
+    { companyId: w.companyId, jobId },
+    { assetId: w.assetId, durationMinutes: 30 },
+  );
+  return insert("asset_usage", {
+    company_id: w.companyId, equipment_record_id: made.recordId, asset_id: w.assetId, job_id: jobId,
+    worker_id: w.workerId, submission_id: made.submissionId, duration_minutes: 30,
   });
+}
 
 describe("rows that are only added to, and never removed (D-05)", () => {
   it("has exactly these triggers, all enabled", async () => {
@@ -317,7 +325,7 @@ describe("rows that are only added to, and never removed (D-05)", () => {
     const other = { ...w, assetId: randomUUID(), rateId: randomUUID() };
     expect(await transaction([purchase(w, randomUUID()), request(w, randomUUID())], pools.app)).toBe("accepted");
     // Only the worker's role adds a usage row.
-    expect(await transaction([usage(w, await job(w))])).toBe("accepted");
+    expect(await transaction([await usage(w, await job(w))])).toBe("accepted");
     expect(await transaction([assignment(w, assignmentId), status(w, "assigned")])).toBe("accepted");
     expect(await transaction([asset(other), rate(other)])).toBe("accepted");
     expect(await transaction([maintenance(other, randomUUID()), status(other, "maintenance")])).toBe("accepted");

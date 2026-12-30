@@ -580,7 +580,7 @@ After each movement the same unit reads the level, which it now holds locked. `n
 An alert writes `stock_low_alert_triggered` and `StockLowAlertTriggered` with the reason. It notifies only (Phase 7 chooses who); it orders nothing and makes no submission.
 
 - **How often:** once per crossing. It re-arms by itself when the level is back at or above `T`. Concurrent movements queue on the level, so exactly one sees the crossing.
-- Changing a threshold raises nothing. Lists show `belowThreshold` and `negative`, computed when read, so nothing stays hidden. `belowThreshold` is false at an inactive location and an archived site's store: they are closed, not short. A transfer or write-off learns the site's status from its lock. The usage subscriber cannot read sites, so late usage at such a store may alert once.
+- Changing a threshold raises nothing. Lists show `belowThreshold` and `negative`, computed when read, so nothing stays hidden. `belowThreshold` is false at an inactive location and an archived site's store: they are closed, not short. A transfer or write-off learns the site's status from its lock. The usage subscriber cannot read sites, so late usage at such a store may alert once, and so may late usage at an inactive location that a correction (§4.16) filled again.
 - A location that never held the item has no level and raises nothing.
 
 ### 4.5 Which location a line is drawn from
@@ -1104,12 +1104,12 @@ Filtering assets by `jobId` answers for any job of the company, since it reads a
 | `PriceChange` | `CostRow` plus the item's or asset's id and name, and `previous` (the row before it for the same item or asset, or `null`) |
 | `LocationView` | `locationId, type, name, siteId, holder: PersonRef\|null, isDefault, status, siteArchived` |
 | `LevelView` | `itemId, itemName, unit, locationId, locationName, quantity, negative, belowThreshold, updatedAt` |
-| `MovementView` | `movementId, kind, itemId, locationId, quantity, transferId, note, recordedBy: PersonRef\|null, recordedAt, unitCost, totalCost, jobId, workerId, submissionId, writeOffRequestId, requestedBy: PersonRef\|null`. Cost only on replenishments and write-offs. `jobId`, `workerId`, `submissionId` only on movements that name a job, and `null` for a PM on another PM's job. The last two only on a write-off asked by a PM |
+| `MovementView` | `movementId, kind, itemId, locationId, quantity, transferId, note, recordedBy: PersonRef\|null, recordedAt, unitCost, totalCost, jobId, jobTitle, worker: PersonRef\|null, submissionId, writeOffRequestId, requestedBy: PersonRef\|null`. Cost only on replenishments and write-offs. `jobId`, `jobTitle`, `worker` (who used it), `submissionId` only on movements that name a job, and `null` for a PM on another PM's job. The last two only on a write-off asked by a PM |
 | `AssetView` | `assetId, name, type, description, serialNumber, purchaseDate, locationId, locationInactive, status` (`in_use` included), `rate: CostRow, purchaseCost: CostRow\|null, assignment\|null, openMaintenance: MaintenanceRow\|null`, `shiftOpen` |
 | `assignment` | `assignmentId, targetType, jobId, jobTitle, managerId, workerId, worker: PersonRef\|null, siteId, assignedBy: PersonRef, assignedAt, jobOver`. `worker` is `null` exactly when `workerId` is |
 | `AssignmentRow` | `assignment` plus `endedAt, endedBy: PersonRef\|null, endReason` |
 | `MaintenanceRow` | `maintenanceId, startedAt, startedBy: PersonRef, notes, endedAssignment: assignment\|null, completedAt, completedBy: PersonRef\|null, completionNotes` |
-| `UsageRow` | `equipmentRecordId, recordedAt, durationMinutes, jobId, workerId, submissionId`, the last three `null` for a PM on another PM's job |
+| `UsageRow` | `equipmentRecordId, recordedAt, durationMinutes, jobId, jobTitle, worker: PersonRef, submissionId`, the last four `null` for a PM on another PM's job |
 | `CatalogueItem` (worker routes) | `itemId, name, sku, category, unit, active` |
 | `CatalogueAsset` (worker routes) | `assetId, name, type, serialNumber, mine, active` |
 | `AssetRequestView` | `requestId, kind, assetId, name, type, description, serialNumber, purchaseDate, locationId, costModel, costRate, purchaseCost, currency, againstRateId, againstPurchaseCostId, requestedBy: PersonRef, requestedAt, status, decidedBy: PersonRef\|null, decidedAt, decisionNote`; fields a kind does not have are `null`, except that `name` is the asset's for a `rate` or `purchase_cost`. The CEO's single read of a waiting one adds `current: {assetStatus, rate: CostRow, purchaseCost: CostRow\|null}` (`null` for `new_asset`) |
@@ -1246,7 +1246,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-09 | As owner commit one transfer leg; two items; one location; quantities not summing to zero | Refused at commit, `stock_movements_transfer_pair` |
 | G4a-10 | A replenishment or write-off with no cost row; a cost row for an earlier movement or a transfer; an item with no cost | Refused |
 | G4a-11 | Every command of §5.2 and §5.3a as a worker, with a portal token, and in system and subscriber contexts; a PM writes off directly | `403` or refused |
-| G4a-12 | Every route with B's ids, and in bodies | `404`; B's user as holder `422 HOLDER_NOT_ALLOWED`; B's location as a place or override `422 LOCATION_NOT_AVAILABLE`; each as for an unknown id |
+| G4a-12 | Every route with B's ids, and in bodies | `404`; B's user as a van's holder `422 HOLDER_NOT_ALLOWED`, as the target of an assignment `404`; B's location as a place or override `422 LOCATION_NOT_AVAILABLE`; each as for an unknown id |
 | G4a-13 | First item with no depot; deactivate the default; PM moves it; move it; two first depots at once; two default moves at once (L) | `409 NO_DEPOT`; `409`; `403`; one default; one of each; both answer, one default; no `500` |
 | G4a-14 | Second store on a site; second van for a holder; holder a PM or deactivated; store on an archived site; P1 creates a store on S2, and reads, renames, deactivates and reactivates C1's store there; deactivate with stock; reactivate over a newer store. Races (L): two vans given one holder; reactivate a site store while another is created | §6.4 codes; for P1, the read answers and the four changes are `403`; one succeeds, the other `409 HOLDER_HAS_VAN`, `409 SITE_HAS_STORE`; never `500` |
 | G4a-15 | Change `unit`; edit or re-cost a discontinued item; `other` without description; set `status` back as owner | `400`; `422`; `400`; trigger |
@@ -1386,7 +1386,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | Read names per row | G4a-26 |
 | Judge one end of a transfer only, or no store when a write-off is asked | G4a-88 |
 | Drop the site `S` lock of a movement or a write-off request, or judge the store before it | G4a-98 |
-| Drop the job-site exception, or ask D-45 of the automatic choice | G4a-96 |
+| Drop the job-site exception | G4a-96 (that the automatic choice is never asked about changes no answer: a module test counts the calls) |
 | Write the asset or the rate when it is asked | G4a-93, 94 |
 | Price an approved write-off at the cost when asked | G4a-89 |
 | Approve a write-off request without the level check under its lock | G4a-91 |

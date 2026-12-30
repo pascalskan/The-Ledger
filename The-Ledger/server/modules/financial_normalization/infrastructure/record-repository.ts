@@ -9,13 +9,13 @@ import { expenseEntries, invoiceLineItems, records, timesheetEntries } from "./s
 // could differ. The approved rows are the Review Centre's, named in the SQL only and only read.
 
 /** Every row inserted, or a fault: a source row that is missing must not pass for an empty one. */
-async function insertRows(uow: UnitOfWork, statement: SQL, expected: number): Promise<Record<string, unknown>[]> {
+export async function insertRows(uow: UnitOfWork, statement: SQL, expected: number): Promise<Record<string, unknown>[]> {
   const result = await uow.tx.execute(statement);
   if (result.rows.length !== expected) throw new Error("A financial record was not written from its source");
   return result.rows;
 }
 
-const headerColumns = sql`(company_id, record_id, record_type, job_id, submission_id,
+export const headerColumns = sql`(company_id, record_id, record_type, job_id, submission_id,
   line_no, worker_id, amount, currency, approved_by, approved_at)`;
 
 export const recordRepository: RecordRepository<UnitOfWork> = {
@@ -80,7 +80,7 @@ export const recordRepository: RecordRepository<UnitOfWork> = {
   },
 
   async insertExpenseEntry(uow, entry) {
-    await insertRows(
+    const [row] = await insertRows(
       uow,
       sql`INSERT INTO ${expenseEntries} (company_id, record_id, category, date_incurred, description,
             billable_to_client, receipt_file_id, receipt_override_reason, direct_reason)
@@ -88,9 +88,10 @@ export const recordRepository: RecordRepository<UnitOfWork> = {
                  e.billable_to_client, ${entry.receiptFileId}::uuid, e.receipt_override_reason, e.direct_reason
             FROM review.expense_submissions AS e
            WHERE e.company_id = ${uow.context.companyId} AND e.submission_id = ${entry.submissionId}
-          RETURNING record_id`,
+          RETURNING billable_to_client`,
       1,
     );
+    return row!.billable_to_client === true;
   },
 
   async insertInvoiceLine(uow, line) {

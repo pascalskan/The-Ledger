@@ -23,12 +23,13 @@ import {
   type TestPools,
 } from "../../platform/testing/index";
 import { createIdentityModule } from "../identity";
+import { createInventoryModule } from "../inventory";
 import { operationalModule } from "../operational";
 import { approvalEffectsPort, createReviewCentreModule, type ApprovalEffects } from "../review_centre";
 import { tenantModule } from "../tenant";
 import { createFinancialNormalizationModule } from "./index";
 
-// UC5-01 and 02 (§4.5): what approving hours and a cost makes, against the real database, through the
+// UC5-01 to 03 (§4.5): what approving hours, a cost and a report makes, against the real database, through the
 // real approval and the real port. The provider is the module's own, wrapped so that a test can watch
 // it, repeat it or make it fail.
 
@@ -45,10 +46,10 @@ const logged: string[] = [];
 
 function watched(real: ApprovalEffects): ApprovalEffects {
   const around =
-    (method: "timesheetApproved" | "expenseApproved") =>
+    (method: keyof ApprovalEffects) =>
     async (uow: UnitOfWork, input: never): Promise<never> => {
       const { submissionId } = input as { submissionId: string };
-      const run = (other?: object) => real[method](uow, (other ?? input) as never);
+      const run = (other?: object) => real[method](uow, (other ?? input) as never) as Promise<unknown>;
       const plan = plans.get(submissionId);
       let answer: unknown;
       const statements = await statementsDuring(spiedPool, async () => {
@@ -60,7 +61,7 @@ function watched(real: ApprovalEffects): ApprovalEffects {
   return {
     timesheetApproved: around("timesheetApproved"),
     expenseApproved: around("expenseApproved"),
-    reportApproved: (uow, input) => real.reportApproved(uow, input),
+    reportApproved: around("reportApproved"),
   };
 }
 
@@ -79,6 +80,8 @@ let pools: TestPools;
 let app: ReturnType<typeof createApiApp>;
 /** As `app`, but the second event of a timesheet cannot be written. */
 let broken: ReturnType<typeof createApiApp>;
+/** As `app`, but the event of equipment usage cannot be written. */
+let brokenUsage: ReturnType<typeof createApiApp>;
 let auth: AuthKeys;
 
 beforeAll(async () => {
@@ -107,6 +110,7 @@ beforeAll(async () => {
         tenantModule,
         operationalModule,
         createReviewCentreModule({ requireApprovalEffects: true }),
+        createInventoryModule(),
         finance(missing),
       ],
       process: "api",
@@ -123,6 +127,7 @@ beforeAll(async () => {
   };
   app = build();
   broken = build("PayrollRecordContributed");
+  brokenUsage = build("EquipmentUsageRecorded");
 });
 afterAll(async () => {
   await pools.end();
@@ -201,10 +206,10 @@ const NOW = Math.floor(Date.now() / 1000) * 1000;
 const ago = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
 
 /** A shift of one hour ended through the real routes, and its timesheet. */
-async function hours(w: World, hoursAgo: number) {
+async function hours(w: World, hoursAgo: number, times: { startedAt?: string; endedAt?: string } = {}) {
   const shift = {
     shiftId: randomUUID(), jobId: w.jobId, startedAt: ago(hoursAgo), endedAt: ago(hoursAgo - 1), breakMinutes: 0,
-    offlineQueued: false,
+    offlineQueued: false, ...times,
   };
   await ok(w.worker, "/workers/me/shifts", shift);
   const [row] = await owner<{ submission_id: string }>(
@@ -257,7 +262,7 @@ async function expense(
   return { id, fileId };
 }
 
-type Kind = "timesheets" | "expenses";
+type Kind = "timesheets" | "expenses" | "reports";
 const review = (who: Person, path: string, body?: object, target = app) =>
   call(who, "post", `/review-centre${path}`, body, target);
 
@@ -344,7 +349,7 @@ describe("approving hours", () => {
     const [entry] = await owner(
       `SELECT e.worked_seconds::int AS worked, e.billable_seconds::int AS billable, e.rate, e.rate_source AS source,
               e.classification, e.pm_closed, e.billable_adjustment_reason AS reason,
-              e.work_date = (s.started_at AT TIME ZONE 'Europe/London')::date AS dated,
+              e.work_date = (s.started_at AT TIME ZONE 'Europe/London')::date AS dated, e.work_date::text AS "workDate",
               e.started_at = s.started_at AND e.ended_at = s.ended_at AND r.approved_at = h.decided_at AS exact
          FROM financial.timesheet_entries e
          JOIN financial.records r USING (company_id, record_id)
@@ -353,7 +358,8 @@ describe("approving hours", () => {
         WHERE h.submission_id = $1`,
       [id],
     );
-    expect(entry).toEqual({
+    const { workDate, ...frozen } = entry!;
+    expect(frozen).toEqual({
       worked: 3600, billable: 1800, rate: RATE, source: "worker_profile", classification: "contractor",
       pm_closed: false, reason: "Lunch was taken", dated: true, exact: true,
     });
@@ -363,12 +369,23 @@ describe("approving hours", () => {
     const published = events(id);
     expect(published).toEqual([
       { type: "TimesheetEntryCreated", ...source, payload: ids },
-      { type: "PayrollRecordContributed", ...source, payload: { ...ids, workDate: published[1]!.payload.workDate } },
+      { type: "PayrollRecordContributed", ...source, payload: { ...ids, workDate } },
     ]);
-    expect(published[1]!.payload.workDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(JSON.stringify(published) + logged.join("")).not.toContain(MARK);
     // Seven statements and no audit entry: Phase 4's approval entries trace a timesheet entry (§4.10).
     expect(writes(id)).toHaveLength(7);
+  });
+
+  it("dates hours that begin late on a summer evening by the day it is in the UK", async () => {
+    const w = await world();
+    const id = await hours(w, 6, { startedAt: "2026-07-01T23:30:00.000Z", endedAt: "2026-07-02T00:30:00.000Z" });
+    await approved(w.pm, "timesheets", id);
+    const [entry] = await owner(
+      `SELECT e.work_date::text AS "workDate" FROM financial.timesheet_entries e
+         JOIN financial.records r USING (company_id, record_id) WHERE r.submission_id = $1`,
+      [id],
+    );
+    expect([entry, events(id)[1]!.payload.workDate]).toEqual([{ workDate: "2026-07-02" }, "2026-07-02"]);
   });
 
   it("records once when approved again or by two at once, and answers a repeat with the same records", async () => {
@@ -483,6 +500,32 @@ describe("approving hours", () => {
     expect((await records(id)).length).toBe(1);
   });
 });
+
+/** The approval's write of the header, as the app may make it, for a unit that calls the provider itself. */
+const decided = (w: World, id: string) =>
+  sql`UPDATE review.submissions SET status = 'approved', decided_by = ${w.ceo.userId},
+    decided_at = clock_timestamp() WHERE submission_id = ${id}`;
+
+/** The provider called in a unit of the test's own, told of the cost what HTTP cannot make it say. */
+async function inUnit(w: World, id: string) {
+  const real = createFinancialNormalizationModule().providesPorts![0]!.create({} as never) as ApprovalEffects;
+  const context = createExecutionContext({
+    companyId: toCompanyId(w.companyId),
+    actor: { kind: "user", userId: w.ceo.userId, role: "ceo" },
+  });
+  const input = {
+    submissionId: id, jobId: w.jobId, workerId: w.worker.userId, approvedBy: w.ceo.userId, approvedAt: new Date(),
+    submittedBy: w.worker.userId, isDirect: false, directReason: null, amount: "18.40", currency: "GBP",
+    category: "travel", dateIncurred: "2026-03-02", description: "Bus", billableToClient: true,
+    sourceIssueId: null, receiptFileId: null, receiptOverrideReason: null, arrivedLate: false,
+  };
+  const run = (first: SQL | null, told: object = {}) =>
+    createUnitOfWorkRunner({ pool: pools.app }).run("financial_normalization", context, async (uow) => {
+      if (first !== null) await uow.tx.execute(first);
+      return real.expenseApproved(uow, { ...input, ...told });
+    });
+  return { real, context, input, run };
+}
 
 describe("approving a cost", () => {
   it("makes the entry and its charge in the cost's currency, with the receipt that arrived", async () => {
@@ -615,35 +658,339 @@ describe("approving a cost", () => {
     expect(writes(id)).toHaveLength(7);
   });
 
+  it("records no ordinary cost on a cancelled job", async () => {
+    const w = await world();
+    const { id } = await expense(w);
+    await opened(w.ceo, "expenses", id);
+    await owner(
+      `UPDATE operational.jobs SET status = 'cancelled', cancelled_at = now(), cancelled_by = created_by,
+              cancellation_reason = 'The client withdrew', updated_at = now() WHERE job_id = $1`,
+      [w.jobId],
+    );
+    const { run } = await inUnit(w, id);
+    await expect(run(decided(w, id))).rejects.toThrow("only on a job still open");
+    expect(await records(id)).toEqual([]);
+  });
+
+  it("loses and adds no client charge on the port's word alone", async () => {
+    const w = await world();
+    for (const billed of [true, false]) {
+      const { id } = await expense(w, { content: { billable_to_client: billed } });
+      plans.set(id, (run, _uow, input) => run({ ...input, billableToClient: !billed }));
+      expect((await approve(w.pm, "expenses", id)).status).toBe(500);
+      await untouched(id);
+    }
+    // Without the Review Centre's own count of the records, the provider itself refuses.
+    const { id } = await expense(w);
+    await opened(w.ceo, "expenses", id);
+    const { run } = await inUnit(w, id);
+    await expect(run(decided(w, id), { billableToClient: false })).rejects.toThrow("of the client charge");
+  });
+
+  it("records the CEO's own direct cost above 25.00 with no receipt, under the reason given for it", async () => {
+    const w = await world();
+    const id = randomUUID();
+    await ok(w.ceo, "/review-centre/direct-costs", {
+      submissionId: id, jobId: w.jobId, amount: "140.00", category: "materials", dateIncurred: "2026-03-02",
+      description: "Cable", billableToClient: false, reason: "Paid at the counter",
+    });
+    const made = await records(id);
+    expect(made).toMatchObject([{ type: "expense_entry", amount: "140.00", worker_id: null, is_direct: true }]);
+    const [entry] = await owner(
+      "SELECT receipt_file_id, receipt_override_reason AS why FROM financial.expense_entries WHERE record_id = $1",
+      [made[0]!.id],
+    );
+    expect(entry).toEqual({ receipt_file_id: null, why: "Paid at the counter" });
+  });
+
   it("records nothing outside the approval's own unit, nor an ordinary cost on a closed job", async () => {
     const w = await world();
     const { id } = await expense(w);
     await opened(w.ceo, "expenses", id);
     await close(w.jobId);
-    const real = createFinancialNormalizationModule().providesPorts![0]!.create({} as never) as ApprovalEffects;
-    const context = createExecutionContext({
-      companyId: toCompanyId(w.companyId),
-      actor: { kind: "user", userId: w.ceo.userId, role: "ceo" },
-    });
-    const input = {
-      submissionId: id, jobId: w.jobId, workerId: w.worker.userId, approvedBy: w.ceo.userId, approvedAt: new Date(),
-      submittedBy: w.worker.userId, isDirect: false, directReason: null, amount: "18.40", currency: "GBP",
-      category: "travel", dateIncurred: "2026-03-02", description: "Bus", billableToClient: true,
-      sourceIssueId: null, receiptFileId: null, receiptOverrideReason: null, arrivedLate: false,
-    };
-    const run = (first: SQL | null, told: object = {}) =>
-      createUnitOfWorkRunner({ pool: pools.app }).run("financial_normalization", context, async (uow) => {
-        if (first !== null) await uow.tx.execute(first);
-        return real.expenseApproved(uow, { ...input, ...told });
-      });
+    const { run, real, context, input } = await inUnit(w, id);
     await expect(run(null)).rejects.toThrow("has not approved");
-    const decide = sql`UPDATE review.submissions SET status = 'approved', decided_by = ${w.ceo.userId},
-      decided_at = clock_timestamp() WHERE submission_id = ${id}`;
+    const decide = decided(w, id);
     await expect(run(decide)).rejects.toThrow("only on a job still open");
     // A port told the cost is late does not pass the job by: the row says it is not.
     await expect(run(decide, { arrivedLate: true })).rejects.toThrow("is not what this unit of work approved");
-    // Nor one told of another worker, before any row is tried.
-    await expect(run(decide, { workerId: w.pm.userId })).rejects.toThrow("is not what this unit of work approved");
+    // Nor one told of another worker, job or kind of cost, before any row is tried.
+    for (const told of [{ workerId: w.pm.userId }, { jobId: randomUUID() }, { isDirect: true }]) {
+      await expect(run(decide, told)).rejects.toThrow("is not what this unit of work approved");
+    }
+    // Nor is a cost taken for hours.
+    await expect(
+      createUnitOfWorkRunner({ pool: pools.app }).run("financial_normalization", context, async (uow) => {
+        await uow.tx.execute(decide);
+        return real.timesheetApproved(uow, input as never);
+      }),
+    ).rejects.toThrow("is not what this unit of work approved");
     expect(await records(id)).toEqual([]);
+  });
+});
+
+/** A depot, the worker's van, an item and two assets, one charged by the hour and one by use. */
+async function stocked(w: World) {
+  const place = async (body: object) => {
+    const locationId = randomUUID();
+    await ok(w.ceo, "/stock/locations", { locationId, ...body });
+    return locationId;
+  };
+  const depot = await place({ type: "depot", name: "Depot" });
+  const van = await place({ type: "vehicle", name: "Van", holderWorkerId: w.worker.userId });
+  const item = randomUUID();
+  await ok(w.ceo, "/stock/items", {
+    itemId: item, name: "Bleach", category: "cleaning_chemicals", unit: "l", unitCost: "9.99",
+  });
+  const asset = async (costModel: "per_hour" | "per_use", costRate: string) => {
+    const assetId = randomUUID();
+    await ok(w.ceo, "/assets", { assetId, name: "Saw", type: "security_equipment", costModel, costRate });
+    return assetId;
+  };
+  return { depot, van, item, hourly: await asset("per_hour", "0.10"), perUse: await asset("per_use", "4.00") };
+}
+
+/** The worker's report of the shift of a timesheet, sent through the real route. */
+async function report(
+  w: World,
+  stock: readonly { readonly stockItemId: string; readonly quantity: string }[],
+  equipment: readonly { readonly assetId: string; readonly durationMinutes: number }[],
+) {
+  const sheet = await hours(w, 6);
+  const [shift] = await owner<{ shift_id: string }>("SELECT shift_id FROM review.submissions WHERE submission_id = $1", [
+    sheet,
+  ]);
+  const id = randomUUID();
+  await ok(w.worker, "/review-centre/me/reports", {
+    submissionId: id, shiftId: shift!.shift_id, workSummary: "Cleaned", stockLines: stock, equipmentLines: equipment,
+    observations: [], photos: [], offlineQueued: false,
+  });
+  return id;
+}
+
+/** The audit entries the handler wrote: the writer's values are company, type, actor, role, objects, job, values. */
+const entries = (submissionId: string) =>
+  sent
+    .get(submissionId)!
+    .filter(({ values }) => /^(inventory_mutation_created|equipment_usage_recorded)$/.test(String(values[1])))
+    .map(({ values }) => ({
+      type: values[1],
+      source: [values[4], values[5]],
+      destination: [values[6], values[7]],
+      job: values[8],
+      newValue: JSON.parse(values[12] as string) as Record<string, unknown>,
+      reference: values[13],
+    }));
+
+describe("approving a report", () => {
+  const two = (made: { item: string; hourly: string; perUse: string }) =>
+    [
+      [
+        { stockItemId: made.item, quantity: "2.5" },
+        { stockItemId: made.item, quantity: "3" },
+      ],
+      [
+        { assetId: made.hourly, durationMinutes: 3 },
+        { assetId: made.perUse, durationMinutes: 90 },
+      ],
+    ] as const;
+
+  it("records each line at the price and place of the approval, rounded once, and says what was applied", async () => {
+    const w = await world();
+    const made = await stocked(w);
+    const id = await report(w, ...two(made));
+    // The cost in force at approval prices the line, not the one at the visit.
+    await ok(w.ceo, `/stock/items/${made.item}/cost`, { unitCost: "0.01" });
+    const res = await approve(w.pm, "reports", id, { stockLocations: [{ lineNo: 2, locationId: made.van }] });
+    expect([res.status, res.body.error]).toEqual([200, undefined]);
+
+    const stored = await owner<Record<string, unknown>>(
+      `SELECT r.record_id AS id, r.record_type AS type, r.line_no AS line, r.amount, r.currency, r.worker_id,
+              r.job_id, r.approved_at = h.decided_at AS exact, m.stock_item_id, m.quantity, m.unit, m.location_id,
+              m.unit_cost, e.asset_id, e.duration_minutes::int AS minutes, e.cost_model, e.cost_rate
+         FROM financial.records r
+         JOIN review.submissions h USING (company_id, submission_id)
+         LEFT JOIN financial.inventory_mutations m USING (company_id, record_id)
+         LEFT JOIN financial.equipment_usage_records e USING (company_id, record_id)
+        WHERE r.submission_id = $1 ORDER BY r.record_type, r.line_no`,
+      [id],
+    );
+    const facts = { currency: "GBP", worker_id: w.worker.userId, job_id: w.jobId, exact: true };
+    const noStock = { stock_item_id: null, quantity: null, unit: null, location_id: null, unit_cost: null };
+    const noAsset = { asset_id: null, minutes: null, cost_model: null, cost_rate: null };
+    const [u1, u2, s1, s2] = stored.map((record) => record.id as string);
+    expect(stored).toEqual([
+      {
+        id: u1, type: "equipment_usage_record", line: 1, amount: "0.01", ...facts, ...noStock, asset_id: made.hourly,
+        minutes: 3, cost_model: "per_hour", cost_rate: "0.10",
+      },
+      {
+        id: u2, type: "equipment_usage_record", line: 2, amount: "4.00", ...facts, ...noStock, asset_id: made.perUse,
+        minutes: 90, cost_model: "per_use", cost_rate: "4.00",
+      },
+      {
+        id: s1, type: "inventory_mutation", line: 1, amount: "0.03", ...facts, ...noAsset, stock_item_id: made.item,
+        quantity: "2.500", unit: "l", location_id: made.depot, unit_cost: "0.0100",
+      },
+      {
+        id: s2, type: "inventory_mutation", line: 2, amount: "0.03", ...facts, ...noAsset, stock_item_id: made.item,
+        quantity: "3.000", unit: "l", location_id: made.van, unit_cost: "0.0100",
+      },
+    ]);
+    expect(res.body.data.applied).toEqual({
+      stockLines: [
+        { lineNo: 1, locationId: made.depot, locationName: "Depot", unitCost: "0.0100", currency: "GBP" },
+        { lineNo: 2, locationId: made.van, locationName: "Van", unitCost: "0.0100", currency: "GBP" },
+      ],
+      equipmentLines: [
+        { lineNo: 1, costModel: "per_hour", costRate: "0.10", currency: "GBP" },
+        { lineNo: 2, costModel: "per_use", costRate: "4.00", currency: "GBP" },
+      ],
+    });
+
+    const common = { jobId: w.jobId, workerId: w.worker.userId, submissionId: id };
+    const stockEvent = (recordId: string, locationId: string, quantity: string) => ({
+      type: "InventoryMutationCreated", job_id: w.jobId, source: "inventory_mutation", source_id: recordId,
+      payload: { mutationId: recordId, ...common, stockItemId: made.item, locationId, quantity },
+    });
+    const usageEvent = (recordId: string, assetId: string, durationMinutes: number) => ({
+      type: "EquipmentUsageRecorded", job_id: w.jobId, source: "equipment_usage_record", source_id: recordId,
+      payload: { equipmentRecordId: recordId, ...common, assetId, durationMinutes },
+    });
+    expect(events(id)).toEqual([
+      stockEvent(s1!, made.depot, "2.500"),
+      stockEvent(s2!, made.van, "3.000"),
+      usageEvent(u1!, made.hourly, 3),
+      usageEvent(u2!, made.perUse, 90),
+    ]);
+    const traced = (type: string, recordType: string, recordId: string, newValue: object) => ({
+      type, source: ["Report", id], destination: [recordType, recordId], job: w.jobId, newValue, reference: w.jobId,
+    });
+    const stockValues = (locationId: string, quantity: string) => ({
+      stockItemId: made.item, locationId, quantity, unitCost: "0.0100", amount: "0.03",
+    });
+    expect(entries(id)).toEqual([
+      traced("inventory_mutation_created", "inventory_mutation", s1!, stockValues(made.depot, "2.500")),
+      traced("inventory_mutation_created", "inventory_mutation", s2!, stockValues(made.van, "3.000")),
+      traced("equipment_usage_recorded", "equipment_usage_record", u1!, {
+        assetId: made.hourly, durationMinutes: 3, costModel: "per_hour", costRate: "0.10", amount: "0.01",
+      }),
+      traced("equipment_usage_recorded", "equipment_usage_record", u2!, {
+        assetId: made.perUse, durationMinutes: 90, costModel: "per_use", costRate: "4.00", amount: "4.00",
+      }),
+    ]);
+    const [again] = [await review(w.pm, `/reports/${id}/approve`, { reviewToken: "x" })];
+    expect([again.status, again.body.data.applied, (await records(id)).length]).toEqual([200, null, 4]);
+  });
+
+  it("takes two statements more for each line added, up to fifty of each", async () => {
+    const counts: number[] = [];
+    for (const lines of [1, 50]) {
+      const w = await world();
+      const made = await stocked(w);
+      const id = await report(
+        w,
+        Array.from({ length: lines }, () => ({ stockItemId: made.item, quantity: "1" })),
+        Array.from({ length: lines }, () => ({ assetId: made.hourly, durationMinutes: 30 })),
+      );
+      await approved(w.pm, "reports", id);
+      expect((await records(id)).length).toBe(2 * lines);
+      counts.push(writes(id).length);
+    }
+    expect(counts[1]! - counts[0]!).toBe(2 * 98);
+  });
+
+  it("answers a repeat in the same unit with the same records and what was applied", async () => {
+    const w = await world();
+    const made = await stocked(w);
+    const id = await report(w, ...two(made));
+    let answers: unknown[] = [];
+    plans.set(id, async (run) => {
+      answers = [await run(), await run()];
+      return answers[1];
+    });
+    await approved(w.pm, "reports", id);
+    expect(answers[1]).toEqual(answers[0]);
+    expect([(await records(id)).length, events(id).length, entries(id).length]).toEqual([4, 4, 4]);
+  });
+
+  it("makes nothing of a report without lines", async () => {
+    const w = await world();
+    const id = await report(w, [], []);
+    const res = await approve(w.pm, "reports", id);
+    expect([res.status, res.body.data.applied]).toEqual([200, { stockLines: [], equipmentLines: [] }]);
+    expect([await records(id), events(id), writes(id).length]).toEqual([[], [], 2]);
+  });
+
+  it("refuses every line whose place cannot be used, and writes nothing", async () => {
+    const w = await world();
+    const made = await stocked(w);
+    const id = await report(
+      w,
+      Array.from({ length: 3 }, () => ({ stockItemId: made.item, quantity: "1" })),
+      [],
+    );
+    const elsewhere = (await stocked(await world())).depot;
+    const res = await approve(w.ceo, "reports", id, {
+      stockLocations: [
+        { lineNo: 1, locationId: randomUUID() },
+        { lineNo: 3, locationId: elsewhere },
+      ],
+    });
+    expect([res.status, res.body.error.code, res.body.error.details]).toEqual([
+      422, "LOCATION_NOT_AVAILABLE", { lineNos: [1, 3] },
+    ]);
+    await untouched(id);
+    await approved(w.ceo, "reports", id);
+  });
+
+  it("leaves the report waiting and nothing written when a late part fails", async () => {
+    const w = await world();
+    const made = await stocked(w);
+    const id = await report(w, ...two(made));
+    // The usage event cannot be written: all records, the stock entries and events came before it.
+    const reviewToken = await opened(w.pm, "reports", id);
+    let status = 0;
+    const request = await statementsDuring(spiedPool, async () => {
+      status = (await review(w.pm, `/reports/${id}/approve`, { reviewToken }, brokenUsage)).status;
+    });
+    expect(status).toBe(500);
+    const written = request.find(({ values }) => values[1] === "InventoryMutationCreated")!;
+    const after = request.slice(request.indexOf(written)).filter(({ connection }) => connection === written.connection);
+    expect(after.map(({ text }) => text.toUpperCase()).filter((text) => /^(COMMIT|ROLLBACK)/.test(text))).toEqual([
+      "ROLLBACK",
+    ]);
+    await untouched(id);
+  });
+
+  it("gives a report entered again to the worker whose work it was", async () => {
+    const w = await world();
+    const made = await stocked(w);
+    const original = await report(w, [{ stockItemId: made.item, quantity: "1" }], []);
+    expect((await review(w.ceo, `/reports/${original}/reject`, { reason: "Wrong amount." })).status).toBe(200);
+    const id = randomUUID();
+    await pools.owner.inTransaction(async (client) => {
+      const values = [w.companyId, id, original];
+      await client.query(
+        `INSERT INTO review.submissions (company_id, submission_id, submission_type, job_id, submitter_id, shift_id,
+           requires_ceo, work_of, rejected_submission_ref)
+         SELECT company_id, $2, 'report', job_id, $4, shift_id, false, submitter_id, submission_id
+           FROM review.submissions WHERE company_id = $1 AND submission_id = $3`,
+        [...values, w.pm.userId],
+      );
+      await client.query(
+        `INSERT INTO review.report_submissions (company_id, submission_id, work_summary) VALUES ($1, $2, 'Again')`,
+        [w.companyId, id],
+      );
+      await client.query(
+        `INSERT INTO review.report_stock_lines (company_id, submission_id, line_no, stock_item_id, quantity, unit)
+         VALUES ($1, $2, 1, $3, 1, 'l')`,
+        [w.companyId, id, made.item],
+      );
+    });
+    await approved(w.ceo, "reports", id);
+    expect(await records(id)).toMatchObject([{ worker_id: w.worker.userId, submitted_by: w.pm.userId }]);
+    expect(events(id)[0]!.payload.workerId).toBe(w.worker.userId);
+    expect(entries(id)).toHaveLength(1);
   });
 });

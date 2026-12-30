@@ -52,3 +52,9 @@ export const EVENT_CATALOGUE = {
   assetMaintenanceCompleted: free("AssetMaintenanceCompleted"),
   assetRetired: free("AssetRetired"),
 } as const satisfies Record<string, Registration>;
+
+/** Financial Normalization's, taken only with `consumeUsage` (§4.7). */
+export const CONSUMED_EVENTS = {
+  stockUsed: "InventoryMutationCreated",
+  equipmentUsed: "EquipmentUsageRecorded",
+} as const;

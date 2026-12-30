@@ -214,6 +214,8 @@ describe("pages", () => {
     for (const [i, target] of [toJob(jobId), toWorker(leaver.userId), toSite(siteId)].entries()) {
       for (const assetId of made.slice(i * 2, i * 2 + 2)) await assign(c.ceo, assetId, target);
     }
+    // Its history's records are made while the job is open: a report is of a shift, and a closed job takes none.
+    const used = [await f.usedAsset(c, made[0]!, jobId, 1), await f.usedAsset(c, made[0]!, jobId, 2)];
     await closeJob(c, jobId);
     await f.archiveSite(c, siteId);
     await f.owner(
@@ -237,7 +239,7 @@ describe("pages", () => {
       await f.owner(
         `INSERT INTO inventory.asset_usage (company_id, equipment_record_id, asset_id, job_id, worker_id,
            submission_id, duration_minutes) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-        [c.companyId, uuid(), assetId, jobId, c.worker.userId, uuid(), i + 1],
+        [c.companyId, used[i]!.recordId, assetId, jobId, c.worker.userId, used[i]!.submissionId, i + 1],
       );
       await post(c.pm, "/assets/requests", {
         requestId: uuid(), kind: "new_asset", ...fields(), costModel: "per_use", costRate: String(i + 1),
@@ -429,7 +431,7 @@ describe("assignment and maintenance (UC4a-17 to 20)", () => {
     const c = await f.company();
     const assetId = await create(c);
     const jobId = await f.job(c, c.otherPm);
-    const [recordId, submissionId] = [uuid(), uuid()];
+    const { recordId, submissionId } = await f.usedAsset(c, assetId, jobId, 90);
     await f.owner(
       `INSERT INTO inventory.asset_usage (company_id, equipment_record_id, asset_id, job_id, worker_id, submission_id,
          duration_minutes) VALUES ($1,$2,$3,$4,$5,$6,90)`,
@@ -438,11 +440,11 @@ describe("assignment and maintenance (UC4a-17 to 20)", () => {
     const shown = { equipmentRecordId: recordId, durationMinutes: 90 };
     for (const who of [c.otherPm, c.ceo]) {
       expect(data(await get(who, `/assets/${assetId}/usage`))).toMatchObject([
-        { ...shown, jobId, workerId: c.worker.userId, submissionId },
+        { ...shown, jobId, jobTitle: "Clean", worker: { userId: c.worker.userId, displayName: "worker person" }, submissionId },
       ]);
     }
     expect(data(await get(c.pm, `/assets/${assetId}/usage`))).toMatchObject([
-      { ...shown, jobId: null, workerId: null, submissionId: null },
+      { ...shown, jobId: null, jobTitle: null, worker: null, submissionId: null },
     ]);
     expect(f.said(await get(c.pm, `/assets/${uuid()}/usage`))).toBe("404 NOT_FOUND");
   });
@@ -693,12 +695,19 @@ describe("closing a job (D-39, F4a-7)", () => {
     const returned = await held(c, toJob(jobId));
     expect(f.said(await end(c.pm, returned.assetId, returned.assignmentId))).toBe("200");
     for (const target of [toWorker(c.worker.userId), toSite(siteId), toJob(otherJob)]) await held(c, target);
+    // Something of Operational's own, unfinished: it is listed first, in the order of the kinds.
+    const milestoneId = uuid();
+    await f.owner(
+      `INSERT INTO operational.job_milestones (company_id, milestone_id, job_id, title, status, created_by)
+       VALUES ($1, $2, $3, 'Floors', 'upcoming', $4)`,
+      [c.companyId, milestoneId, jobId, c.ceo.userId],
+    );
     await finished(c, jobId);
-    const items = both.map((one) => named(one.assignmentId));
+    const items = [{ kind: "milestone", id: milestoneId }, ...both.map((one) => named(one.assignmentId))];
     const before = await rows(c);
 
     expect(data(await get(c.ceo, closure(jobId))).unfinished).toEqual(items);
-    for (const acknowledged of [[], items.slice(1)]) {
+    for (const acknowledged of [[], items.slice(1), items.slice(0, -1)]) {
       const refused = await close(c.ceo, jobId, acknowledged);
       expect(f.said(refused)).toBe("409 UNFINISHED_ITEMS");
       expect(refused.body.error.details).toEqual({ items });

@@ -10,6 +10,7 @@ import {
 } from "../../platform/testing/index";
 import { approvalEffectsPort, ApprovalRefused, type ApprovalEffects } from "../review_centre";
 import { inventoryFixture, uuid, type Person } from "./api-fixture.test";
+import { createUsageCatalogueProvider } from "./dependencies";
 import { priceUsage, type PricedUsage, type UsageToPrice } from "./index";
 
 // Part 4a.3 from end to end: the Review Centre asking Inventory's own catalogue, and an approval whose
@@ -188,7 +189,7 @@ describe("a place named by hand", () => {
     expect(priced.get(id)!.stock.map((line) => line.locationId)).toEqual([w.otherStore, w.van, w.depot]);
   });
 
-  it("may be the job's own site store, whoever manages the site, and the automatic choice is never asked about", async () => {
+  it("may be the job's own site store, whoever manages the site, as may the automatic choice", async () => {
     // A shift has one report, so each approval has a company of its own.
     for (const named of [false, true]) {
       const w = await world();
@@ -204,27 +205,119 @@ describe("a place named by hand", () => {
   });
 });
 
-describe("priceUsage", () => {
-  it("is a CEO's or a PM's in person: refused to a worker, the system and a subscriber", async () => {
+const inUnit = <T>(context: ReturnType<typeof createSystemContext>, work: (uow: UnitOfWork) => Promise<T>) =>
+  createUnitOfWorkRunner({ pool: pools.app }).run("inventory", context, work);
+
+const person = (w: World, role: "ceo" | "pm" | "worker", userId: string) =>
+  createExecutionContext({ companyId: toCompanyId(w.c.companyId), actor: { kind: "user", userId, role } });
+
+/** Everyone who is no CEO or PM in person. */
+const nobody = (w: World) => [
+  person(w, "worker", w.c.worker.userId),
+  createSystemContext(w.c.companyId, "test"),
+  createExecutionContext({
+    companyId: toCompanyId(w.c.companyId),
+    actor: { kind: "system", component: "test" },
+    causation: { eventId: uuid(), humanActorId: w.c.ceo.userId },
+  }),
+];
+
+describe("priceUsage and judgeNamedLocations", () => {
+  it("are a CEO's or a PM's in person: refused to a worker, the system and a subscriber", async () => {
     const w = await world();
-    const runner = createUnitOfWorkRunner({ pool: pools.app });
-    const run = <T>(context: ReturnType<typeof createSystemContext>, work: (uow: UnitOfWork) => Promise<T>) =>
-      runner.run("inventory", context, work);
-    const companyId = toCompanyId(w.c.companyId);
     const query: UsageToPrice = {
       jobId: w.jobId, workerId: w.c.worker.userId, stock: [{ lineNo: 1, stockItemId: w.item }], assets: [],
     };
-    const person = (role: "ceo" | "worker", userId: string) =>
-      createExecutionContext({ companyId, actor: { kind: "user", userId, role } });
-    const answer = await run(person("ceo", w.c.ceo.userId), (uow) => priceUsage(uow, query));
+    const answer = await inUnit(person(w, "ceo", w.c.ceo.userId), (uow) => priceUsage(uow, query));
     expect(answer.stock).toEqual([
       { lineNo: 1, locationId: w.depot, locationName: "Depot", unit: "l", unitCost: "2.5000", currency: "GBP" },
     ]);
-    for (const context of [
-      person("worker", w.c.worker.userId),
-      createSystemContext(w.c.companyId, "test"),
-    ]) {
-      await expect(run(context, (uow) => priceUsage(uow, query))).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const catalogue = createUsageCatalogueProvider();
+    const named = {
+      jobId: w.jobId,
+      actor: { userId: w.c.pm.userId, role: "pm" as const },
+      lines: [{ lineNo: 1, locationId: w.otherStore }],
+    };
+    for (const context of nobody(w)) {
+      await expect(inUnit(context, (uow) => priceUsage(uow, query))).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(inUnit(context, (uow) => catalogue.judgeNamedLocations(uow, named))).rejects.toMatchObject({
+        name: "ForbiddenError",
+      });
     }
+  });
+});
+
+describe("an archived site's store and an inactive place", () => {
+  it("are passed over by the automatic choice and refused as an override", async () => {
+    const w = await world();
+    await f.receive(w.c.ceo, w.item, w.ownStore, "5");
+    await f.receive(w.c.ceo, w.item, w.van, "5");
+    const price = (locationId?: string) =>
+      inUnit(person(w, "ceo", w.c.ceo.userId), (uow) =>
+        priceUsage(uow, {
+          jobId: w.jobId, workerId: w.c.worker.userId,
+          stock: [{ lineNo: 1, stockItemId: w.item, locationId }], assets: [],
+        }),
+      );
+    const drawn = async () => (await price()).stock[0]!.locationId;
+    const refused = { code: "LOCATION_NOT_AVAILABLE", details: { lineNos: [1] } };
+    expect(await drawn()).toBe(w.ownStore);
+
+    await f.owner(
+      `UPDATE operational.sites SET status = 'archived', archived_at = now(), archived_by = $2, updated_at = now()
+        WHERE site_id = (SELECT site_id FROM operational.jobs WHERE job_id = $1)`,
+      [w.jobId, w.c.ceo.userId],
+    );
+    expect(await drawn()).toBe(w.van);
+    await expect(price(w.ownStore)).rejects.toMatchObject(refused);
+
+    await f.owner("UPDATE inventory.stock_locations SET status = 'inactive' WHERE location_id = $1", [w.van]);
+    expect(await drawn()).toBe(w.depot);
+    await expect(price(w.van)).rejects.toMatchObject(refused);
+  });
+});
+
+describe("how equipment stood to the shift", () => {
+  it("counts what is open now or overlapped it, and to another target only what is open now", async () => {
+    const w = await world();
+    const elsewhere = await f.job(w.c, w.c.otherPm);
+    const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000);
+    const asset = async (target: { job?: string; worker?: string }, endedHoursAgo: number | null, begunHoursAgo = 100) => {
+      const assetId = uuid();
+      await f.ok(w.c.ceo, "post", "/assets", {
+        assetId, name: "Drill", type: "security_equipment", costModel: "per_use", costRate: "1.00",
+      });
+      await pools.owner.inTransaction(async (client) => {
+        await client.query(
+          `INSERT INTO inventory.asset_assignments (company_id, assignment_id, asset_id, target_type, job_id, worker_id,
+             assigned_by, assigned_at, ended_at, ended_by, end_reason)
+           VALUES ($1, gen_random_uuid(), $2, $3, $4, $5, $6, $7, $8::timestamptz,
+             CASE WHEN $8::timestamptz IS NOT NULL THEN $6::uuid END, CASE WHEN $8::timestamptz IS NOT NULL THEN 'returned' END)`,
+          [
+            w.c.companyId, assetId, target.job === undefined ? "worker" : "job", target.job ?? null,
+            target.worker ?? null, w.c.ceo.userId, at(begunHoursAgo), endedHoursAgo === null ? null : at(endedHoursAgo),
+          ],
+        );
+        if (endedHoursAgo === null) {
+          await client.query("UPDATE inventory.assets SET status = 'assigned' WHERE asset_id = $1", [assetId]);
+        }
+      });
+      return assetId;
+    };
+    const assetIds = [
+      await asset({ worker: w.c.worker.userId }, 2.5),
+      await asset({ worker: w.c.worker.userId }, 4),
+      await asset({ job: elsewhere }, null),
+      await asset({ job: elsewhere }, 2.5),
+      // Begun after the shift and since ended.
+      await asset({ worker: w.c.worker.userId }, 1, 1.5),
+    ];
+    const described = await inUnit(person(w, "pm", w.c.pm.userId), (uow) =>
+      createUsageCatalogueProvider().describeUsage(uow, {
+        jobId: w.jobId, workerId: w.c.worker.userId, from: at(3), to: at(2), stockItemIds: [], assetIds,
+      }),
+    );
+    const standing = new Map(described.assets.map((one) => [one.id, one.assignment]));
+    expect(assetIds.map((id) => standing.get(id))).toEqual(["here", "none", "elsewhere", "none", "none"]);
   });
 });

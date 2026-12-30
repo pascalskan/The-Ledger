@@ -8,7 +8,9 @@ import {
   createHoldingsProvider,
   createUnfinishedAssetsProvider,
   createUsageCatalogueProvider,
+  createUsageDependencies,
 } from "./dependencies";
+import { usageSubscribers } from "./application/apply-usage";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 
 // The inventory and asset module's public surface (Phase 4a spec §4.6). No command is exported.
@@ -17,9 +19,23 @@ import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 export { priceUsage } from "./dependencies";
 export type { PricedUsage, UsageToPrice } from "./application/usage-pricing";
 
-export function createInventoryModule(): ModuleRegistration {
+/** F4a-5, for Phase 5's check, in its unit and for its company. It returns ids only. */
+export { findUnappliedUsage } from "./dependencies";
+export type { UnappliedUsage, UsageAsked } from "./application/unapplied-usage";
+export type { EquipmentRecord, Mutation } from "./domain/applied-usage";
+
+export interface InventoryModuleOptions {
+  /**
+   * Take approved usage off the count (§4.7). Off until Phase 5: start-up refuses a subscription to an
+   * event type no module registers.
+   */
+  readonly consumeUsage?: boolean;
+}
+
+export function createInventoryModule({ consumeUsage = false }: InventoryModuleOptions = {}): ModuleRegistration {
   return {
     name: "inventory",
+    ...(consumeUsage ? { subscribers: () => usageSubscribers(createUsageDependencies()) } : {}),
     auditEntryTypes: Object.values(AUDIT_CATALOGUE),
     producesEvents: Object.values(EVENT_CATALOGUE),
     requiresPorts: [userAuthorityPort],

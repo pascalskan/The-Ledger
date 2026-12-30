@@ -261,18 +261,25 @@ async function used(s: Scene) {
 }
 
 describe('G4a-64 a PM does not see who used what on another manager’s job (D-46)', () => {
-  it('G4a-64: J2’s usage shows its quantity without job, worker or submission; `jobId=J2` is 404; `madeBy=people` has makers and no usage', async () => {
+  it('G4a-64: J2’s usage shows its quantity without job, title, worker or submission; `jobId=J2` is 404; `madeBy=people` has makers and no usage', async () => {
     const s = await scene(h);
     const { st, onJ1, onJ2 } = await used(s);
+    const titles = new Map<string, string>();
+    for (const [jobId, title] of [[s.j1, 'Gate title of the first job'], [s.j2, 'Gate title of the other manager’s job']] as const) {
+      await h.ownerQuery('UPDATE operational.jobs SET title = $2 WHERE job_id = $1', [jobId, title]);
+      titles.set(jobId, title);
+    }
     for (const path of ['/movements', `/movements?itemId=${st.itemId}`, `/movements?locationId=${st.depot}`]) {
       const rows = await pages(g, s.p1, path, 2);
       const theirs = rows.find((r) => r.movementId === onJ2);
-      expect(theirs, path).toMatchObject({ kind: 'usage', quantity: '-2.000', locationId: st.depot, jobId: null, workerId: null, submissionId: null });
+      expect(theirs, path).toMatchObject({ kind: 'usage', quantity: '-2.000', locationId: st.depot, jobId: null, jobTitle: null, worker: null, submissionId: null });
       const mine = rows.find((r) => r.movementId === onJ1);
-      expect([mine.jobId, mine.workerId, typeof mine.submissionId], path).toEqual([s.j1, s.worker1.userId, 'string']);
+      expect([mine.jobId, mine.jobTitle, mine.worker.userId, typeof mine.submissionId], path).toEqual([s.j1, titles.get(s.j1), s.worker1.userId, 'string']);
       expect(JSON.stringify(rows.filter((r) => r.movementId === onJ2))).not.toContain(s.j2);
       const ceo = (await pages(g, s.c1, path, 50)).find((r) => r.movementId === onJ2);
-      expect([ceo.jobId, ceo.workerId]).toEqual([s.j2, s.worker2.userId]);
+      expect([ceo.jobId, ceo.jobTitle, ceo.worker.userId]).toEqual([s.j2, titles.get(s.j2), s.worker2.userId]);
+      expect(ceo.worker.displayName.length).toBeGreaterThan(0);
+      for (const hidden of [titles.get(s.j2)!, ceo.worker.displayName, s.worker2.userId]) expect(JSON.stringify(rows), path).not.toContain(hidden);
     }
     refused(await get(g, s.p1, `/movements?jobId=${s.j2}`), 'NOT_FOUND');
     refused(await get(g, s.p1, `/movements?jobId=${randomUUID()}`), 'NOT_FOUND', 'as an unknown one');
