@@ -15,7 +15,8 @@ import { seedMovement } from '../phase4a/seeds.ts';
 import { seedWorld, type World } from './world.ts';
 
 /** The catalogue is Inventory's: no test catalogue is injected. */
-const REVIEW = { usageCatalogue: undefined, requireUnfinishedAssets: true };
+// `requireApprovalEffects: undefined` leaves the factory's own default: `realModules` would otherwise set `false`.
+const REVIEW = { usageCatalogue: undefined, requireApprovalEffects: undefined, requireUnfinishedAssets: true, requireUnfinishedCorrections: true };
 const BESIDE = (): ModuleRegistration[] => [createInventoryModule({ consumeUsage: true }), createFinancialNormalizationModule()];
 
 export const appModules = async (): Promise<ModuleRegistration[]> => [...(await realModules(REVIEW, () => new Date(), true)), ...BESIDE()];
