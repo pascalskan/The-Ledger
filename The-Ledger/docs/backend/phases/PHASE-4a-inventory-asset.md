@@ -580,7 +580,7 @@ After each movement the same unit reads the level, which it now holds locked. `n
 An alert writes `stock_low_alert_triggered` and `StockLowAlertTriggered` with the reason. It notifies only (Phase 7 chooses who); it orders nothing and makes no submission.
 
 - **How often:** once per crossing. It re-arms by itself when the level is back at or above `T`. Concurrent movements queue on the level, so exactly one sees the crossing.
-- Changing a threshold raises nothing. Lists show `belowThreshold` and `negative`, computed when read, so nothing stays hidden. `belowThreshold` is false at an inactive location and an archived site's store: they are closed, not short. A transfer or write-off learns the site's status from its lock. The usage subscriber cannot read sites, so late usage at such a store may alert once.
+- Changing a threshold raises nothing. Lists show `belowThreshold` and `negative`, computed when read, so nothing stays hidden. `belowThreshold` is false at an inactive location and an archived site's store: they are closed, not short. A transfer or write-off learns the site's status from its lock. The usage subscriber cannot read sites, so late usage at such a store may alert once, and so may late usage at an inactive location that a correction (§4.16) filled again.
 - A location that never held the item has no level and raises nothing.
 
 ### 4.5 Which location a line is drawn from
