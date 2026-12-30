@@ -78,11 +78,17 @@ describe('G5-51 after an export', () => {
       .find((r: any) => r.worker.userId === w.worker1.userId && r.classification === 'employee').payrollRecordId;
     const text = JSON.stringify([entries[0]!.previous_value, entries[0]!.new_value, entries[0]!.metadata]);
     for (const part of [made.exportId, payrollRecord, '18.00', '0.00']) expect([part, text.includes(part)]).toEqual([part, true]);
-    expect(gone.answer.correction.correctionId).toEqual(expect.any(String));
+    const { rows: about } = await h.ownerQuery(
+      `SELECT destination_object_type AS type, destination_object_id AS id FROM audit.audit_entries
+        WHERE company_id = $1 AND entry_type = 'payroll_record_correction_required' AND source_object_id = $2`,
+      [w.companyId, voided.recordId]);
+    expect(about).toEqual([{ type: 'correction_record', id: gone.answer.correction.correctionId }]);
 
     // Reinstated at the exported figure: the row stays, at 0.00 difference.
     await correctExported(g, t, voided.recordId, { workedSeconds: 3600, billableSeconds: 3600 });
     expect(figures(await row(voided.recordId))).toEqual(['18.00', '18.00', '0.00', made.exportId]);
+    // The reinstatement changes worked time from nothing, so it flags too.
+    expect([await flags(), (await required(w.companyId)).length]).toEqual([[false, true, true, true], 3]);
     expect((await corrections(t.c1)).map((r: any) => r.recordId).sort()).toEqual([voided.recordId, second.recordId].sort());
     // Narrowed by export and by worker.
     expect((await corrections(t.c1, `?workerId=${w.worker2.userId}`)).map((r: any) => r.recordId)).toEqual([second.recordId]);

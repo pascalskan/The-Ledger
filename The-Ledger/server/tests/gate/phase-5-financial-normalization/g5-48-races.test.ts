@@ -88,7 +88,7 @@ describe('G5-48 two at once', () => {
     const { w, t, one, requestId, body } = await waiting('void');
     const [approval, exported] = await behind(one.recordId, () => approve(g, t.c1, requestId), () => sendExport(g, t.c2, body));
     expect(outcome(approval)).toEqual([200, undefined]);
-    expect(exported.status).toBe(409);
+    expect(outcome(exported)).toEqual([409, 'NOTHING_TO_EXPORT']);
     await noExport(h, w.companyId, async () => {
       const fresh = await sendExport(g, t.c2, await exportBody(g, t.c2, ukDay(), { entryCount: 0, grossValue: '0.00' }));
       expect(outcome(fresh)).toEqual([409, 'NOTHING_TO_EXPORT']);
@@ -133,8 +133,8 @@ describe('G5-48 two at once', () => {
     } finally {
       await held.release();
     }
-    expect([outcome(exported), await claimed(w.companyId)]).toEqual(
-      exported.status === 201 ? [[201, undefined], [one.recordId]] : [[409, 'RECORD_CHANGED'], []]);
+    // The export had chosen its records: it re-reads those only (4.13), and the late entry waits for the next one.
+    expect([outcome(exported), await claimed(w.companyId)]).toEqual([[201, undefined], [one.recordId]]);
     await exportPayroll(g, t.c1, ukDay());
     expect(await claimed(w.companyId)).toEqual([one.recordId, late.recordId].sort());
   });

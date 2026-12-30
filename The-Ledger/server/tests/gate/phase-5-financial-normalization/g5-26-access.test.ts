@@ -2,6 +2,7 @@
  * Phase 5 gate, part 5.3: who reads what (spec 9.4: G5-26, 27, 28, 61; 4.3, 4.4, 6.1, 6.2). Records are made through
  * the real approve routes from figures of markers that nothing else holds; corrections are seeded by the owner.
  */
+import { ukDay } from '../../support/phase5/payroll.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -187,7 +188,9 @@ describe('G5-61 every route of /financial is listed, and a CEO-only one refuses 
       expect([nameOf(method, path), res.status, res.body.error?.code, res.body.data]).toEqual([nameOf(method, path), 403, 'FORBIDDEN', undefined]);
       for (const secret of [...LABOUR_SECRETS, 'classification', a.payrollRecordId, 'exportId']) expect(res.text).not.toContain(secret);
       // The CEO is let in. Later parts' routes are given made-up ids here, so only one without an id must answer 200.
-      const twin = await send(method, filled(path, a), a.t.c1);
+      // The one read that needs its query.
+      const good = path === '/payroll/unexported' ? `${path}?periodEnd=${ukDay()}` : filled(path, a);
+      const twin = await send(method, good, a.t.c1);
       expect([nameOf(method, path), [401, 403].includes(twin.status)]).toEqual([nameOf(method, path), false]);
       if (method === 'get' && !path.includes(':')) expect([nameOf(method, path), twin.status]).toEqual([nameOf(method, path), 200]);
     }
