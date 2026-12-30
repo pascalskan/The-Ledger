@@ -12,6 +12,7 @@ const REFUSALS: Readonly<Record<RefusalCode, readonly [status: number, message: 
   ALREADY_DECIDED: [409, "This request has already been decided."],
   OVERLAP_NOT_CONFIRMED: [409, "Confirm the hours that overlap these."],
   COST_NOT_CONFIRMED: [409, "Confirm the costs that match this one."],
+  NOTHING_TO_EXPORT: [409, "There is nothing to export up to that date."],
   ALREADY_VOIDED: [422, "This record is already voided."],
   BILLABLE_OUT_OF_RANGE: [422, "Billable time cannot be more than the time worked."],
 };
