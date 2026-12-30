@@ -398,19 +398,20 @@ const decide = (query: Query, requestId: string, by: string, status = "approved"
     [requestId, by, status],
   );
 
-/** The correction record of a request, with its approval facts and job taken from the rows. */
+/** The correction record of a request, its approval facts and job taken from the rows unless stated. */
 async function correct(query: Query, requestId: string, recordId: string, values: Row): Promise<void> {
+  const copied: Row = { job_id: "r.job_id", currency: "r.currency", approved_by: "q.decided_by", approved_at: "q.decided_at" };
   const row: Row = { sequence: 1, kind: "void", previous_amount: "150.00", corrected_amount: "0.00", ...values };
-  const columns = Object.keys(row);
+  const stated = Object.entries(row);
+  const fromRows = Object.entries(copied).filter(([column]) => !(column in row));
+  const columns = [...stated, ...fromRows].map(([column]) => column);
   await query(
-    `INSERT INTO financial.correction_records
-       (company_id, correction_id, request_id, record_id, job_id, currency, approved_by, approved_at, ${columns.join(", ")})
-     SELECT q.company_id, $1, q.request_id, $3, r.job_id, r.currency, q.decided_by, q.decided_at,
-            ${columns.map((_, i) => `$${i + 4}`).join(", ")}
+    `INSERT INTO financial.correction_records (company_id, correction_id, request_id, record_id, ${columns.join(", ")})
+     SELECT q.company_id, $1, q.request_id, $3, ${[...stated.map((_, i) => `$${i + 4}`), ...fromRows.map(([, from]) => String(from))].join(", ")}
        FROM financial.correction_requests AS q
        JOIN financial.records AS r ON r.company_id = q.company_id AND r.record_id = $3
       WHERE q.request_id = $2`,
-    [randomUUID(), requestId, recordId, ...Object.values(row)],
+    [randomUUID(), requestId, recordId, ...stated.map(([, value]) => value)],
   );
 }
 const setStatus = (query: Query, recordId: string, status: string) =>
@@ -424,13 +425,13 @@ const approveCorrection = (
   recordId: string,
   values: Row,
   status = "voided",
-  pool: Pool = pools.app,
+  by = w.ceoId,
 ) =>
   together(async (query) => {
-    await decide(query, requestId, w.ceoId);
+    await decide(query, requestId, by);
     await correct(query, requestId, recordId, values);
     await setStatus(query, recordId, status);
-  }, pool);
+  }, pools.app);
 
 // ---- payroll ----------------------------------------------------------------------------------------
 
@@ -865,7 +866,7 @@ describe("no delete, no truncate, no rewrite (G5-03, G5-04)", () => {
       }
       expect.soft(await run(`DELETE FROM financial.${table}`)).toBe(refused(`${table}_no_delete`));
       // A referenced table cannot be truncated alone, so the cascade is what reaches its trigger.
-      expect.soft(await run(`TRUNCATE financial.${table} CASCADE`), table).toMatch(/^42501 \w+_no_truncate$/);
+      expect.soft(await run(`TRUNCATE financial.${table} CASCADE`), table).toBe(refused(`${table}_no_truncate`));
     }
   });
 
@@ -1166,16 +1167,17 @@ describe("direct costs in the database (G5-84, INV5-08)", () => {
       expect.soft(await blank(sub, type), type).toBe(refused("records_approved_only"));
     }
     const [entryId, lineId] = [randomUUID(), randomUUID()];
-    const make = (entryChange: Row, headerChange: Row = {}) =>
+    const make = (entryChange: Row, headerChange: Row = {}, lineChange: Row = headerChange) =>
       together(async (query) => {
         await approve(w, query, direct.id);
         await headerRow(query, direct.id, entryId, "expense_entry", "185.00", headerChange);
         await insert(query, "financial.expense_entries", expenseRow(w, entryId, direct, entryChange));
-        await headerRow(query, direct.id, lineId, "invoice_line_item", "185.00", headerChange);
+        await headerRow(query, direct.id, lineId, "invoice_line_item", "185.00", lineChange);
         await insert(query, "financial.invoice_line_items", lineRow(w, lineId, entryId));
       }, pools.app);
     const reason = { direct_reason: "Paid at the counter" };
     expect.soft(await make(reason, { worker_id: w.managerId })).toBe(refused("records_approved_only"));
+    expect.soft(await make(reason, {}, { worker_id: w.managerId })).toBe(refused("records_approved_only"));
     expect.soft(await make({})).toBe(refused("expense_entries_matches_source"));
     expect.soft(await make({ direct_reason: "Another" })).toBe(refused("expense_entries_matches_source"));
     expect(await make(reason)).toBe("accepted");
@@ -1243,6 +1245,14 @@ describe("nobody corrects their own item, in the database (G5-04, D-36, D-49)", 
     expect.soft(await together((query) => decide(query, request_id, w.managerId, "rejected"), pools.app)).toBe("accepted");
   });
 
+  it("lets the worker of a client charge ask and decide on it (D-49)", async () => {
+    const w = await world();
+    const cost = await makeExpense(w);
+    const requestId = await ask(w, cost.lineId, { requested_by: w.workerId });
+    const gone = { previous_amount: "185.00" };
+    expect(await approveCorrection(w, requestId, cost.lineId, gone, "voided", w.workerId)).toBe("accepted");
+  });
+
   it("states a cost's facts only on an adjustment of a cost", async () => {
     const w = await world();
     const sheet = await makeTimesheet(w);
@@ -1279,6 +1289,10 @@ describe("a correction is what its request makes of the record (G5-10, invariant
       { previous_amount: "149.00" },
       { sequence: 2 },
       { kind: "void" },
+      { job_id: randomUUID() },
+      { currency: "EUR" },
+      { approved_at: "2026-03-03T09:00:00Z" },
+      { approved_by: w.managerId },
       { corrected_category: "travel", corrected_date_incurred: "2026-03-01", corrected_description: "x" },
     ]) {
       expect.soft(await approveCorrection(w, raise, recordId, { ...raised, ...wrong }, "adjusted"), JSON.stringify(wrong)).toBe(
