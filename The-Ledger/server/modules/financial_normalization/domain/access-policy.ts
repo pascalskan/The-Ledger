@@ -96,6 +96,24 @@ export function decision(actor: Person, record: Ownership, requestedBy: string, 
   return { allowed: rule === "allowed" || onlyCeo, onlyCeo };
 }
 
-/** The rate, value and billable adjustment reason of a labour record are left out (§4.4). */
-export const hidesLabourValues = (actor: Person, recordType: RecordType): boolean =>
-  recordType === "timesheet_entry" && !may(actor.role, "seeLabourValues");
+/** The act that shows a record's figures; none for a cost and its charge, which every reader sees. */
+const FIGURES: Record<RecordType, Act | null> = {
+  timesheet_entry: "seeLabourValues",
+  inventory_mutation: "seeUnitCosts",
+  equipment_usage_record: "seeUnitCosts",
+  expense_entry: null,
+  invoice_line_item: null,
+};
+
+/**
+ * Whether a record's figures are left out (§4.4): its rate or unit cost, its amounts, and of hours the
+ * billable adjustment reason. An amount beside a quantity would say the unit value.
+ */
+export function hidesValues(actor: Person, recordType: RecordType): boolean {
+  const act = FIGURES[recordType];
+  return act !== null && !may(actor.role, act);
+}
+
+/** A reader who sees no figure of some kind is told when a request states one (§4.4). */
+export const marksHiddenValues = (actor: Person): boolean =>
+  Object.values(FIGURES).some((act) => act !== null && !may(actor.role, act));

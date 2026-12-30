@@ -90,6 +90,21 @@ export function isOnlyCeoException(actor: Decider, row: SubmissionToDecide): boo
   return row.requiresCeo && role !== "ceo";
 }
 
+/**
+ * Phase 5's check for a correction of one's own entry (Phase 5 spec §4.3): a CEO who sent a direct
+ * cost, or entered another's work again, is the only CEO who could decide on it. A job's manager does
+ * not count here, since a manager cannot decide a correction.
+ */
+export function isOnlyCeoForCorrection(
+  actor: { readonly userId: string; readonly role: string },
+  item: { readonly submitterId: string; readonly workOf: string | null; readonly isDirect: boolean },
+  activeCeoIds: readonly string[],
+): boolean {
+  if (actor.role !== "ceo" || actor.userId !== item.submitterId) return false;
+  if (!item.isDirect && (item.workOf === null || item.workOf === actor.userId)) return false;
+  return activeCeoIds.every((userId) => userId === actor.userId || userId === item.workOf);
+}
+
 /** Rule 3's exception for direct costs (§4.5a): a direct cost of one's own, which no action but rejecting is barred from. */
 function isOwnDirectCostToDecide(action: ApproverAction, actor: Decider, row: SubmissionToDecide): boolean {
   return action !== "reject" && row.isDirect && actor.userId === row.submitterId && mayDecideOwnDirectCost(actor);

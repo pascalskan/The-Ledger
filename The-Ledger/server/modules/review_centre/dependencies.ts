@@ -15,6 +15,7 @@ import {
 import { asPort } from "./api/errors";
 import { approvalEffectsPort } from "./application/approval-effects";
 import { unfinishedAssetsPort } from "./application/unfinished-assets";
+import { unfinishedCorrectionsPort } from "./application/unfinished-corrections";
 import { createClosure } from "./application/closure";
 import type { ReviewDependencies } from "./application/context";
 import { createAnalytics } from "./application/advisory/analytics";
@@ -79,7 +80,7 @@ export function createPendingSubmissionsProvider(): PendingSubmissions {
 }
 
 /** The public functions for Phase 5 (§4.7). */
-export const publicReads = createPublicReads({ workerTime: workerTimeRepository });
+export const publicReads = createPublicReads({ workerTime: workerTimeRepository, users: { listActiveUsers } });
 
 /** What the use cases of the routes are given. Called while the routers are built. */
 export function createReviewDependencies(
@@ -161,6 +162,7 @@ export function createClosureUseCases(deps: ModuleDeps, shared: ReviewDependenci
     closing: closureRepository,
     reads,
     equipment: deps.ports.find(unfinishedAssetsPort) ?? null,
+    waitingCorrections: deps.ports.find(unfinishedCorrectionsPort) ?? null,
   });
 }
 
