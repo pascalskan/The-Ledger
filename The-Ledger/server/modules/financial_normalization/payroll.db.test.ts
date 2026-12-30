@@ -1,7 +1,8 @@
-import { createHmac, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import os from "node:os";
 import supertest from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { statementsDuring, type SendingStatement } from "../../scripts/tenant-statement-spy";
 import {
   buildRegistries,
   createApiApp,
@@ -11,13 +12,12 @@ import {
   loadApiConfig,
   noProviderEmailTransport,
   readTestDatabaseInputs,
+  seedCompanies,
   signPlatformToken,
   type AuthKeys,
   type TestPools,
 } from "../../platform/testing/index";
 import { createIdentityModule } from "../identity";
-import { totpCode, totpStep } from "../identity/domain/totp";
-import { fakeHash, identityHarness, PASSWORD } from "../identity/use-case-harness.test";
 import { createInventoryModule } from "../inventory";
 import { operationalModule } from "../operational";
 import { createReviewCentreModule } from "../review_centre";
@@ -29,9 +29,11 @@ import { createFinancialNormalizationModule } from "./index";
 // routes, with Identity's own password and code check behind them.
 
 const ORIGIN = "http://localhost:5000";
+const PASSWORD = "a long enough password";
 const key = randomBytes(32);
-// Only for the people who must have a password and an authenticator: its app is not used.
-const h = identityHarness({ twoFactorKeys: [{ id: "k1", key }] });
+/** A bcrypt-shaped stand-in, as the password engine below compares: the database checks the shape. */
+const fakeHash = (password: string) =>
+  `$2b$12$${createHash("sha512").update(password).digest("base64").replace(/[+=]/g, ".").slice(0, 53)}`;
 
 let pools: TestPools;
 let app: ReturnType<typeof createApiApp>;
@@ -39,6 +41,12 @@ let auth: AuthKeys;
 /** The module's clock runs this far ahead: each code asked for is a step that is not yet used. */
 let ahead = 0;
 const logs: string[] = [];
+/** Every statement the pools sent: the history and the events are read from the writers' own inserts. */
+const sent: Pick<SendingStatement, "values">[] = [];
+/** Where set, takes over the sending of a statement. */
+let failing: ((statement: SendingStatement) => boolean) | undefined;
+let stopRecording: (() => void) | undefined;
+let recording: Promise<unknown>;
 
 beforeAll(async () => {
   pools = createTestPools();
@@ -84,8 +92,18 @@ beforeAll(async () => {
     emailTransport: noProviderEmailTransport,
   });
   app = createApiApp({ config, logger, db: pools.app, auth, registries });
+  recording = statementsDuring(
+    pools.app,
+    () => new Promise<void>((resolve) => (stopRecording = resolve)),
+    (statement) => {
+      sent.push({ values: statement.values });
+      return failing?.(statement) ?? false;
+    },
+  );
 });
 afterAll(async () => {
+  stopRecording?.();
+  await recording;
   await pools.end();
 });
 
@@ -138,15 +156,39 @@ async function user(companyId: string, role: Role, name = "Ada"): Promise<Person
 }
 
 const ceoOf = async (companyId: string): Promise<Ceo> => {
-  const made = await h.user(companyId, "ceo", { enrolled: true });
-  return { companyId, userId: made.userId, role: "ceo", secret: made.secret };
+  const made = await user(companyId, "ceo");
+  const secret = randomBytes(20);
+  const nonce = randomBytes(12);
+  // As Identity seals an authenticator's secret: AES-256-GCM, bound to its user, the tag at the end.
+  const cipher = createCipheriv("aes-256-gcm", key, nonce, { authTagLength: 16 });
+  cipher.setAAD(Buffer.from(made.userId, "utf8"));
+  const box = Buffer.concat([cipher.update(secret), cipher.final(), cipher.getAuthTag()]);
+  await owner(
+    `INSERT INTO identity.credentials (user_id, company_id, password_hash, password_set_at)
+     VALUES ($1, $2, $3, now())`,
+    [made.userId, companyId, fakeHash(PASSWORD)],
+  );
+  await owner(
+    `INSERT INTO identity.authenticators (user_id, company_id, secret_box, secret_nonce, key_id, confirmed_at, last_used_step)
+     VALUES ($1, $2, $3, $4, 'k1', now(), 1)`,
+    [made.userId, companyId, box, nonce],
+  );
+  return { ...made, role: "ceo", secret };
 };
 
-const hmac = (secret: Uint8Array, data: Uint8Array) => createHmac("sha1", secret).update(data).digest();
+const STEP_MS = 30_000;
+/** An RFC 6238 code: HMAC-SHA-1, 6 digits, 30-second steps. */
+function totp(secret: Uint8Array, at: number): string {
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(at / STEP_MS)));
+  const mac = createHmac("sha1", secret).update(counter).digest();
+  const offset = mac[mac.length - 1]! & 0x0f;
+  return String((mac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}
 /** A code of a step after every one asked for before. */
 const freshCode = (ceo: Ceo) => {
-  ahead += 30_000;
-  return totpCode(ceo.secret, totpStep(new Date(Date.now() + ahead)), hmac);
+  ahead += STEP_MS;
+  return totp(ceo.secret, Date.now() + ahead);
 };
 
 const NOW = Math.floor(Date.now() / 1000) * 1000;
@@ -155,7 +197,8 @@ const londonDay = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: 
 const TODAY = londonDay(new Date().toISOString());
 
 async function world(names: { employee?: string; contractor?: string; job?: string } = {}) {
-  const companyId = await h.company();
+  const companyId = randomUUID();
+  await seedCompanies(pools.owner, companyId);
   const ceo = await ceoOf(companyId);
   const [pm, worker, contractor] = [
     await user(companyId, "pm"),
@@ -260,13 +303,18 @@ const written = async (w: World) =>
       [w.companyId],
     )
   )[0]!;
+const jsonOf = (value: unknown) => (typeof value === "string" ? (JSON.parse(value) as Body) : null);
+/** The history's entries of a type, in the order written: the values the audit writer was given. */
 const audited = (w: World, type: string) =>
-  owner<{ source: string; destination: string | null; job: string | null; previous: Body | null; value: Body }>(
-    `SELECT source_object_id AS source, destination_object_id AS destination, job_id AS job,
-            previous_value AS previous, new_value AS value
-       FROM audit.audit_entries WHERE company_id = $1 AND entry_type = $2 ORDER BY occurred_at`,
-    [w.companyId, type],
-  );
+  sent
+    .filter(({ values }) => values[0] === w.companyId && values[1] === type)
+    .map(({ values }) => ({
+      source: values[5],
+      destination: values[7],
+      job: values[8],
+      previous: jsonOf(values[11]),
+      value: jsonOf(values[12])!,
+    }));
 
 /** A file as RFC 4180 reads it, one object per line under the header. */
 function parsedFile(text: string): Record<string, string>[] {
@@ -285,8 +333,14 @@ describe("an export (UC5-07)", () => {
     const ids = [await labour(w, 30), await labour(w, 20), await labour(w, 10, w.contractor)];
     const shown = await shownFor(w);
     expect(shown).toMatchObject({ entryCount: 3, grossValue: "40.00", pendingRequests: 0, hoursAboveShift: 0 });
-    expect(shown.data.map((row: Body) => row.recordId)).toEqual(ids);
-    expect(shown.data[2]).toEqual({
+    // By work date, then record id: two of the shifts can fall on one day, whatever the time of the run.
+    const days = [londonDay(ago(30)), londonDay(ago(20)), londonDay(ago(10))];
+    const order = ids
+      .map((id, at) => `${days[at]} ${id}`)
+      .sort()
+      .map((key) => key.slice(11));
+    expect(shown.data.map((row: Body) => row.recordId)).toEqual(order);
+    expect(shown.data.find((row: Body) => row.recordId === ids[2])).toEqual({
       recordId: ids[2], worker: { userId: w.contractor.userId, displayName: "Cole", archived: false },
       classification: "contractor", jobId: w.jobId, jobTitle: "Rewire", workDate: londonDay(ago(10)),
       workedSeconds: 3600, billableSeconds: 1800, grossValue: "20.00", requestWaiting: false, hoursAboveShift: false,
@@ -298,11 +352,12 @@ describe("an export (UC5-07)", () => {
       `/payroll/unexported?periodEnd=${TODAY}&limit=2&cursor=${first.pagination.nextCursor}`,
     );
     expect([first.selectionDigest, second.selectionDigest]).toEqual([shown.selectionDigest, shown.selectionDigest]);
-    expect([...first.data, ...second.data].map((row: Body) => row.recordId)).toEqual(ids);
+    expect([...first.data, ...second.data].map((row: Body) => row.recordId)).toEqual(order);
 
     const body = exportOf(shown);
     const code = freshCode(w.ceo);
     logs.length = 0;
+    sent.length = 0;
     const made = await send(w.ceo, { ...body, currentPassword: PASSWORD, code });
     expect(refused(made)).toEqual([201, undefined]);
     expect(made.body.data).toEqual({
@@ -311,7 +366,7 @@ describe("an export (UC5-07)", () => {
       entryCount: 3, grossValue: "40.00", pendingRequests: 0, hoursAboveShift: 0,
     });
     expect(await written(w)).toEqual({ exports: 1, records: 2, entries: 3 });
-    const [entry, ...more] = await audited(w, "payroll_exported");
+    const [entry, ...more] = audited(w, "payroll_exported");
     expect([entry, more]).toEqual([
       {
         source: body.exportId, destination: null, job: null, previous: null,
@@ -320,11 +375,7 @@ describe("an export (UC5-07)", () => {
       [],
     ]);
     // Neither value is in a log line, an audit entry or an event.
-    const traces = JSON.stringify([
-      logs,
-      await owner("SELECT * FROM audit.audit_entries WHERE company_id = $1", [w.companyId]),
-      await owner("SELECT * FROM intelligence.event_outbox WHERE company_id = $1", [w.companyId]),
-    ]);
+    const traces = JSON.stringify([logs, sent]);
     expect([logs.length > 0, traces.includes(PASSWORD), traces.includes(`"${code}"`)]).toEqual([true, false, false]);
 
     const again = await send(w.ceo, body);
@@ -336,7 +387,7 @@ describe("an export (UC5-07)", () => {
     expect(refused(await signed(w.ceo, exportOf(shown)))).toEqual([409, "NOTHING_TO_EXPORT"]);
     expect(await shownFor(w)).toMatchObject({ entryCount: 0, grossValue: "0.00", data: [] });
     expect(await written(w)).toEqual({ exports: 1, records: 2, entries: 3 });
-    expect(await audited(w, "payroll_exported")).toHaveLength(1);
+    expect(audited(w, "payroll_exported")).toHaveLength(1);
   });
 
   it("asks the password and a code, each code once, and writes nothing when refused", async () => {
@@ -432,7 +483,7 @@ describe("an export (UC5-07)", () => {
     for (const path of [`/payroll/exports/${id}`, `/payroll/exports/${id}/file?classification=employee`]) {
       expect(refused(await call(w.ceo, "get", `/financial${path}`))).toEqual([404, "NOT_FOUND"]);
     }
-    expect(await audited(w, "payroll_export_downloaded")).toEqual([]);
+    expect(audited(w, "payroll_export_downloaded")).toEqual([]);
   });
 });
 
@@ -482,7 +533,7 @@ describe("past exports and the file (Q5-07, UC5-08)", () => {
     await owner("UPDATE identity.users SET display_name = 'Former user' WHERE user_id = $1", [w.worker.userId]);
     const [was, is] = [parsedFile(file.text), parsedFile((await download(w, made.exportId, "employee")).text)];
     expect(is).toEqual([{ ...was[0], "Worker Name": "Former user", "Generated At": expect.any(String) }]);
-    expect((await audited(w, "payroll_export_downloaded")).map((entry) => [entry.source, entry.value])).toEqual(
+    expect((audited(w, "payroll_export_downloaded")).map((entry) => [entry.source, entry.value])).toEqual(
       [["employee", 1], ["contractor", 0], ["employee", 1]].map(([classification, rowCount]) => [
         made.exportId,
         { exportId: made.exportId, classification, rowCount },
@@ -498,19 +549,17 @@ describe("past exports and the file (Q5-07, UC5-08)", () => {
     const w = await world();
     await labour(w, 10);
     const made = await exported(w);
-    await owner(
-      `CREATE OR REPLACE FUNCTION public.m5_refuse() RETURNS trigger LANGUAGE plpgsql AS
-       $$ BEGIN IF NEW.entry_type = 'payroll_export_downloaded' THEN RAISE EXCEPTION 'no'; END IF; RETURN NEW; END $$`,
-    );
-    await owner(
-      "CREATE TRIGGER m5_refuse BEFORE INSERT ON audit.audit_entries FOR EACH ROW EXECUTE FUNCTION public.m5_refuse()",
-    );
+    // The reply to the history's insert is lost: the unit fails after the entry was sent.
+    failing = (statement) => {
+      if (statement.values[1] !== "payroll_export_downloaded") return false;
+      statement.loseReply(new Error("the connection was lost"));
+      return true;
+    };
     try {
       const file = await download(w, made.exportId, "employee");
       expect([file.status, file.text.includes("Worker ID")]).toEqual([500, false]);
     } finally {
-      await owner("DROP TRIGGER m5_refuse ON audit.audit_entries");
-      await owner("DROP FUNCTION public.m5_refuse()");
+      failing = undefined;
     }
   });
 
@@ -560,7 +609,7 @@ describe("corrections after an export (§4.9, Q5-08)", () => {
     expect(detail.grossValue).toBe("50.00");
 
     // One entry of the history for each approval that flagged: the gross as exported, then as it is now.
-    const entries = await audited(w, "payroll_record_correction_required");
+    const entries = audited(w, "payroll_record_correction_required");
     expect(entries.map((entry) => entry.source)).toEqual([second, rate, voided, voided]);
     expect(entries.map((entry) => [entry.previous, entry.value.grossValue])).toEqual([
       [{ grossValue: "10.00" }, "10.00"],
@@ -570,12 +619,11 @@ describe("corrections after an export (§4.9, Q5-08)", () => {
     ]);
     expect(entries[0]).toMatchObject({ job: w.jobId, value: { exportId: made.exportId } });
     expect(entries[0]!.value.payrollRecordId).toEqual(expect.any(String));
-    const flags = await owner<{ flagged: boolean }>(
-      `SELECT (payload->>'payFlagged')::boolean AS flagged FROM intelligence.event_outbox
-        WHERE company_id = $1 AND event_type = 'CorrectionApproved' ORDER BY occurred_at`,
-      [w.companyId],
-    );
-    expect(flags.map((row) => row.flagged)).toEqual([false, true, true, true, true, false]);
+    const flags = sent
+      .filter(({ values }) => values.includes(w.companyId) && values.includes("CorrectionApproved"))
+      .flatMap(({ values }) => values.filter((value) => typeof value === "string" && value.includes("payFlagged")))
+      .map((value) => jsonOf(value)!.payFlagged);
+    expect(flags).toEqual([false, true, true, true, true, false]);
 
     const mine = await read(w.ceo, `/payroll/corrections?workerId=${w.contractor.userId}`);
     expect(mine.data.map((row: Body) => row.recordId)).toEqual([rate]);
@@ -598,7 +646,7 @@ describe("corrections after an export (§4.9, Q5-08)", () => {
     expect((await read(w.ceo, "/payroll/corrections")).data).toEqual([]);
     await corrected(w, recordId, { billableSeconds: 600 }, true);
     expect((await read(w.ceo, "/payroll/corrections")).data).toEqual([]);
-    expect(await audited(w, "payroll_record_correction_required")).toEqual([]);
+    expect(audited(w, "payroll_record_correction_required")).toEqual([]);
   });
 });
 
@@ -683,6 +731,6 @@ describe("two at once, with the record held (§4.13)", () => {
     ]);
     expect(answers).toEqual([[201, undefined], [409, "RECORD_CHANGED"]]);
     expect(refused(await approval(w.ceo, requestId, true))).toEqual([200, undefined]);
-    expect(await audited(w, "payroll_record_correction_required")).toHaveLength(1);
+    expect(audited(w, "payroll_record_correction_required")).toHaveLength(1);
   });
 });
