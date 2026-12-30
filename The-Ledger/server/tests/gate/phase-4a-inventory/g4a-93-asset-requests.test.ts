@@ -7,7 +7,7 @@ import type { Gate } from '../../support/phase2/http.ts';
 import { auditEntries, recordedEvents } from '../../support/phase3/part-1.ts';
 import {
   aget, apost, ask, assignment, assetBody, inventoryGate, makeAsset, makeLocation, newAssetAsk, post, purchaseAsk, rateAsk, readAsset, refused, retire,
-  scene, sent, stocked, tokenFor, vanBody, type Body, type Scene,
+  scene, sent, stocked, tokenFor, vanBody, type Body, type Scene, extraCeo, outcome
 } from '../../support/phase4a/app.ts';
 import { atEnd, broke, byTrigger, trial } from '../../support/phase4a/db.ts';
 import { pauseOn, started } from '../../support/phase4a/races.ts';
@@ -26,8 +26,6 @@ afterAll(async () => {
   await h?.close();
 });
 
-const outcome = (r: { status: number; body: any }) => `${r.status} ${r.body.error?.code ?? ''}`.trim();
-const extraCeo = async (s: Scene) => tokenFor(h, await seedUser(h, { companyId: s.companyId, role: 'ceo' }));
 const raise = async (token: string, body: Body) => {
   sent(await apost(g, token, '/requests', body), 201, 'ask');
   return body.requestId as string;
@@ -222,7 +220,7 @@ describe('G4a-95 the attacks on asset requests', () => {
   it('G4a-95 (L): two approvals of one new-asset request make one asset', async () => {
     const s = await scene(h);
     const id = await raise(s.p1, newAssetAsk());
-    const c2 = await extraCeo(s);
+    const c2 = await extraCeo(h, s);
     const pause = await pauseOn(h, 'assets', 'INSERT', 'true');
     let both;
     try {
@@ -245,7 +243,7 @@ describe('G4a-95 the attacks on asset requests', () => {
     const s = await scene(h);
     const seeded = await seedAsset(h, s);
     const id = await raise(s.p1, rateAsk(seeded.assetId, seeded.rateId));
-    const c2 = await extraCeo(s);
+    const c2 = await extraCeo(h, s);
     const direct = () => (kind === 'retiring' ? retire(g, c2, seeded.assetId) : setRate(c2, seeded.assetId, '5.00'));
     const pause = await pauseOn(h, table, event, 'true');
     let both;

@@ -16,7 +16,7 @@ import {
 } from "../domain/request";
 import { command, query, type InventoryDependencies } from "./context";
 import { askBody, fieldsOf, noteBody, pageOf, requestQuery, timeCursor } from "./inputs";
-import { lockGoods, recordWriteOff, requireOpen } from "./movement-service";
+import { lockGoods, recordWriteOff, requireOpen } from "./goods";
 import { personRefs } from "./people";
 import { audit } from "./records";
 import { requireWithinLimit } from "./request-limit";

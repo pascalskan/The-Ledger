@@ -85,9 +85,9 @@ export const levelRepository: LevelRepository<UnitOfWork> = {
     return row?.quantity ?? null;
   },
 
-  async anyStock(uow, locationId) {
-    const rows = await uow.tx
-      .select({ itemId: stockLevels.stockItemId })
+  async stockHeld(uow, locationId) {
+    const [row] = await uow.tx
+      .select({ negative: sql<boolean>`${stockLevels.quantityAvailable} < 0` })
       .from(stockLevels)
       .where(
         tenantWhere(
@@ -97,8 +97,19 @@ export const levelRepository: LevelRepository<UnitOfWork> = {
           sql`${stockLevels.quantityAvailable} <> 0`,
         ),
       )
+      .orderBy(asc(stockLevels.quantityAvailable))
       .limit(1);
-    return rows.length === 1;
+    return row === undefined ? null : row.negative ? "negative" : "positive";
+  },
+
+  async totalsOf(uow, itemIds) {
+    if (itemIds.length === 0) return new Map();
+    const rows = await uow.tx
+      .select({ itemId: stockLevels.stockItemId, total: sql<string>`sum(${stockLevels.quantityAvailable})::text` })
+      .from(stockLevels)
+      .where(tenantWhere(stockLevels, uow.context, anyOf(stockLevels.stockItemId, itemIds)))
+      .groupBy(stockLevels.stockItemId);
+    return new Map(rows.map((row) => [row.itemId, row.total]));
   },
 
   async listStocked(uow, itemIds, locationIds) {
