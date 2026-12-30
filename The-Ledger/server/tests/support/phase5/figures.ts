@@ -41,14 +41,15 @@ export async function pages(g: Gate5, token: string, path: string, limit: number
 export const listed = async (g: Gate5, token: string, path = '/records'): Promise<any[]> => (await pages(g, token, path, 100)).flat();
 export const idsOf = (rows: ReadonlyArray<{ recordId: string }>) => rows.map((row) => row.recordId).sort();
 
-let shifts = 0;
+let taken = 0;
 /** An ended shift of `hours`, on a stretch of its own before the scene's base. */
 export async function shiftOf(
   h: Harness, w: World,
   more: { hours?: number; workerId?: string; jobId?: string; assignmentId?: string } = {},
 ): Promise<SeededShift> {
   const hours = more.hours ?? 1;
-  const from = -(shifts += 1) * 36_000;
+  // Each stretch ends an hour before the one made before it begins, however long it is.
+  const from = -(taken += (hours + 1) * 3600);
   const made = {
     companyId: w.companyId, jobId: more.jobId ?? w.j1, workerId: more.workerId ?? w.worker1.userId,
     assignmentId: more.assignmentId ?? w.assignments.w1j1, startedAt: at(w, from), endedAt: at(w, from + hours * 3600),
