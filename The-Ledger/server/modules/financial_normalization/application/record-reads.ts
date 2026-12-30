@@ -46,7 +46,7 @@ const listQuery = z.strictObject({
   cursor: z.string().optional(),
 });
 /** The names of what the records used, as they are now. */
-function namesOf(deps: ReadDependencies, uow: UnitOfWork, rows: readonly StoredRecord[]): Promise<UsageNames> {
+export function namesOf(deps: Pick<ReadDependencies, "inventory">, uow: UnitOfWork, rows: readonly StoredRecord[]): Promise<UsageNames> {
   const details = rows.map((row) => row.detail);
   return deps.inventory.readUsageNames(uow, {
     stockItemIds: details.flatMap((d) => (d.recordType === "inventory_mutation" ? [d.stockItemId] : [])),
@@ -77,7 +77,7 @@ function asApproved(detail: StoredDetail): StoredCurrent {
  * come between them: everything a correction changes is taken from the chain, so the two agree. The
  * other of a cost and its charge is for show only (§4.7).
  */
-function headOf(record: StoredRecord, chain: Chain): StoredRecord {
+export function headOf(record: StoredRecord, chain: Chain): StoredRecord {
   const latest = chain.corrections.at(-1);
   const currentAmount = latest?.correctedAmount ?? record.originalAmount;
   const { charge, detail } = record;

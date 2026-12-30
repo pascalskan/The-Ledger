@@ -211,6 +211,38 @@ export const recordDetailSchema = (sight: Sight): z.ZodTypeAny =>
     requests: z.array(requestSchema(sight, recordType)),
   }));
 
+/** A request with its record and what approving it would do (§6.2). */
+export const requestDetailSchema = (sight: Sight): z.ZodTypeAny => {
+  const nullable = whole.nullable();
+  const facts: z.ZodRawShape = sight.decides
+    ? {
+        exported: z.boolean(),
+        overlaps: z.array(z.strictObject({ submissionId: text, jobId: text, startedAt: time, endedAt: time })),
+        overlapsToConfirm: z.boolean(),
+        costsToConfirm: z.array(z.strictObject({ recordId: text, jobId: text })),
+        hoursAboveShift: z.boolean(),
+        confirmedOwnEntry: z.boolean().nullable(),
+      }
+    : {};
+  return byKind((recordType) => ({
+    ...requestSchema(sight, recordType).shape,
+    record: z.strictObject(recordShape(sight, recordType)),
+    ...figures(sight, recordType, { resultingAmount: money.nullable() }),
+    resultingWorkedSeconds: nullable,
+    resultingBillableSeconds: nullable,
+    chargeAfter: z
+      .strictObject({ expenseAmount: money, chargeAmount: money, chargeDiffers: z.boolean() })
+      .nullable(),
+    chargeStands: z.boolean(),
+    canDecide: z.boolean(),
+    ...facts,
+  }));
+};
+
+/** A request of a list. */
+export const listedRequestSchema = (sight: Sight): z.ZodTypeAny =>
+  byKind((recordType) => requestSchema(sight, recordType).shape);
+
 export const totalsSchema = z.strictObject({
   jobId: text,
   currency: z.literal("GBP"),
