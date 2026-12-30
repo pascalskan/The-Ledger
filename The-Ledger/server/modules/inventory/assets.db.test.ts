@@ -438,11 +438,11 @@ describe("assignment and maintenance (UC4a-17 to 20)", () => {
     const shown = { equipmentRecordId: recordId, durationMinutes: 90 };
     for (const who of [c.otherPm, c.ceo]) {
       expect(data(await get(who, `/assets/${assetId}/usage`))).toMatchObject([
-        { ...shown, jobId, workerId: c.worker.userId, submissionId },
+        { ...shown, jobId, jobTitle: "Clean", worker: { userId: c.worker.userId, displayName: "worker person" }, submissionId },
       ]);
     }
     expect(data(await get(c.pm, `/assets/${assetId}/usage`))).toMatchObject([
-      { ...shown, jobId: null, workerId: null, submissionId: null },
+      { ...shown, jobId: null, jobTitle: null, worker: null, submissionId: null },
     ]);
     expect(f.said(await get(c.pm, `/assets/${uuid()}/usage`))).toBe("404 NOT_FOUND");
   });

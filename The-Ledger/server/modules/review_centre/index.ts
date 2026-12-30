@@ -10,7 +10,7 @@ import { createSubmitterRouter } from "./api/submitter-router";
 import { approvalEffectsPort } from "./application/approval-effects";
 import { createReadApprovalForEffects } from "./application/approval-read";
 import { unfinishedAssetsPort } from "./application/unfinished-assets";
-import type { UsageCatalogue } from "./application/usage-catalogue";
+import { usageCataloguePort, type UsageCatalogue } from "./application/usage-catalogue";
 import {
   createClosureUseCases,
   createAdvisory,
@@ -27,8 +27,11 @@ import { reviewRepository } from "./infrastructure/review-repository";
 
 // The Review Centre's public surface (Phase 4 spec §4.8).
 
+export { usageCataloguePort };
 export type {
   DescribedUsage,
+  NamedLocationRefusal,
+  NamedLocations,
   ResolvedAsset,
   ResolvedStock,
   StockLocationSuggestion,
@@ -61,7 +64,7 @@ export const submittersInReview = (uow: UnitOfWork, userIds: readonly string[]) 
   reviewRepository.listSubmittersInReview(uow, userIds);
 
 export interface ReviewCentreOptions {
-  /** The catalogue and register (§4.6). Without one no stock item or asset is known. */
+  /** A catalogue and register of a test's own (§4.6). Without it `usageCataloguePort` is required. */
   readonly usageCatalogue?: UsageCatalogue;
   /** Require the approval port, for tests that bind a provider. Without it approval is refused. */
   readonly requireApprovalEffects?: boolean;
@@ -70,7 +73,10 @@ export interface ReviewCentreOptions {
 }
 
 export function createReviewCentreModule(options: ReviewCentreOptions = {}): ModuleRegistration {
+  const ownCatalogue = options.usageCatalogue;
   const ports = [
+    // With a catalogue of the test's own the port is still listed, so that Inventory may be registered beside it.
+    { token: usageCataloguePort, required: ownCatalogue === undefined },
     { token: approvalEffectsPort, required: options.requireApprovalEffects === true },
     { token: unfinishedAssetsPort, required: options.requireUnfinishedAssets === true },
   ];
@@ -83,7 +89,7 @@ export function createReviewCentreModule(options: ReviewCentreOptions = {}): Mod
     apiRouters: {
       "/review-centre": (deps) => {
         // A port can be taken only while the routers are built, so this is done inside the factory.
-        const shared = createReviewDependencies(deps, options.usageCatalogue);
+        const shared = createReviewDependencies(deps, ownCatalogue ?? deps.ports.get(usageCataloguePort));
         const review = createReviewUseCases(deps, shared);
         return Router().use(
           createSubmitterRouter(deps, shared, createTimesheetCorrection(shared)),

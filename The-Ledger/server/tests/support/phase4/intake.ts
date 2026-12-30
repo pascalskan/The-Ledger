@@ -24,6 +24,7 @@ import { seedAssignment, seedJob, type JobStatus, walkJob } from '../phase3/part
 import { seedShift, shifted, msIso } from '../phase3/shifts.ts';
 import { seedUser, signInAs, type SeededUser } from '../users.ts';
 import { at, type Scene } from './app.ts';
+import { noCatalogue } from './catalogue.ts';
 import { loadReview, testFileStorage, type FileStorage } from './seams.ts';
 import { committed, reviewState } from './seeds.ts';
 
@@ -53,7 +54,7 @@ export async function realModules(review: Record<string, unknown> = {}, clock: (
     createIdentityModule({ requireArchivedWork: true, provideCeoReentry, clock }),
     tenantModule,
     operational.operationalModule,
-    (await loadReview()).createReviewCentreModule(review),
+    (await loadReview()).createReviewCentreModule({ usageCatalogue: noCatalogue, ...review }),
   ];
 }
 

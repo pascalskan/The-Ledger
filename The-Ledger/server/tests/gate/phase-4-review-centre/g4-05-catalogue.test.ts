@@ -139,7 +139,9 @@ describe('G4-09 constraints, indexes and triggers by name', () => {
     const uniques = Object.fromEntries(found.filter((k) => k.type === 'p' || k.type === 'u').map((k) => [k.name, k.columns]));
     expect(uniques).toEqual(spec.uniques);
     const foreign = Object.fromEntries(found.filter((k) => k.type === 'f').map((k) => [k.name, [k.columns, k.ref, k.refColumns]]));
-    expect(foreign).toEqual(spec.foreign);
+    // Phase 4a adds a key from each report line to its item or asset (its §3.11): at least these.
+    if (['report_stock_lines', 'report_equipment_lines'].includes(table)) expect(foreign).toMatchObject(spec.foreign);
+    else expect(foreign).toEqual(spec.foreign);
     // Nothing is hard deleted, so no key cascades.
     expect(found.filter((k) => k.type === 'f' && !['r', 'a'].includes(k.action)).map((k) => k.name)).toEqual([]);
     expect(sorted(found.filter((k) => k.type === 'c').map((k) => k.name))).toEqual(sorted(spec.checks));

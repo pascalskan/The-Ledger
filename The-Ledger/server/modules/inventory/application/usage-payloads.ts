@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { parseQuantity } from "../domain/decimal";
 import { parseId } from "../domain/ids";
-import type { EquipmentRecord, Mutation } from "../domain/usage";
+import type { EquipmentRecord, Mutation } from "../domain/applied-usage";
 
 // The strict payloads of §4.7: every field, and no other, so no cost. What does not parse throws, and
 // its event dead-letters.

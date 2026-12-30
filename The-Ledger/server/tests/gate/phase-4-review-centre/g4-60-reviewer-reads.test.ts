@@ -23,6 +23,7 @@ import { recordedEvents, seedWorkerProfile } from '../../support/phase3/part-1.t
 import { moveJob, seedAssignment } from '../../support/phase3/part-2.ts';
 import { msIso } from '../../support/phase3/shifts.ts';
 import { at, seedScene, type Scene } from '../../support/phase4/app.ts';
+import { seedCatalogued } from '../../support/phase4/catalogue.ts';
 import {
   bulkExpenses, bulkIssues, expense, get, issue, jobIn, newHand, post, realModules, refusal, report, sent, still, tokenFor, type Hand,
 } from '../../support/phase4/intake.ts';
@@ -65,8 +66,11 @@ afterAll(async () => {
   await h?.close();
 });
 
+const catalogued = new Set<string>();
 const world = async (s?: Scene) => {
   const scene = s ?? (await seedScene(h));
+  if (!catalogued.has(scene.companyId)) await seedCatalogued(h, scene, { stock: [BOLT], assets: [LIFT, PUMP, AWAY] });
+  catalogued.add(scene.companyId);
   return {
     s: scene,
     c: await tokenFor(h, scene.ceo), p1: await tokenFor(h, scene.pm1), p2: await tokenFor(h, scene.pm2), w1: await tokenFor(h, scene.worker1),

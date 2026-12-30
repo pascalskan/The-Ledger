@@ -1,5 +1,8 @@
 // Rolling-window limits on new requests (§4.17), shaped as Phase 3's and this module's own.
 
+/** At most this many ids, or records, are asked about at once by another module (§5.5). */
+export const ASKED_MAX = 200;
+
 export type LimitWindow = "24h" | "7d";
 
 export interface WindowLimit {

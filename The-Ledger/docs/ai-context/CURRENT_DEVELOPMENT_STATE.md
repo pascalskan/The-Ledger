@@ -14,8 +14,8 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 | 2 Identity (sign-in) | Built, gated on the laptop and on Replit. Nobody can sign in until an e-mail service is chosen | `docs/handoffs/backend-phase-2-handoff-2026-12-27.md` |
 | 3 Operational (clients, sites, jobs, shifts) | Built, gated on the laptop and on Replit. Phase 4 changed some of its rules (D-32 to D-42) | `docs/handoffs/backend-phase-3-handoff-2026-12-28.md` |
 | 4 Review Centre | Built, gated on the laptop and on Replit. People can send, check, reject and correct; **approving answers "not yet" until Phase 5 exists** | `docs/handoffs/backend-phase-4-handoff-2026-12-29.md` |
-| 4a Inventory & Asset | Approved December 30, 2026 (D-43 to D-46). The plan's changed parts are in review; the first stock job is being built | `docs/backend/phases/PHASE-4a-inventory-asset.md` |
-| 5 Financial Normalization | Approved December 30, 2026 (D-47 to D-51), in review; built after 4a. With it, a Phase 4 amendment job (pay by hours worked, direct costs) | `docs/backend/phases/PHASE-5-financial-normalization.md`, Phase 4 §11.4 |
+| 4a Inventory & Asset | Approved December 30, 2026 (D-43 to D-46). Stock and equipment are built and merged; reports with real stock, and stock taken by approval, are next | `docs/backend/phases/PHASE-4a-inventory-asset.md` |
+| 5 Financial Normalization | Approved December 30, 2026 (D-47 to D-51). Its Phase 4 amendment (pay by hours worked, direct costs) is merged; its storage is in review | `docs/backend/phases/PHASE-5-financial-normalization.md`, Phase 4 §11.4 |
 | 6 to 9, Track F | Not started | `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md` |
 
 - Tests now: unit 2363, database 2268, gate 4755 (laptop and Replit, December 29, 2026). Playwright: 979 in frontend-only mode (laptop, December 29, 2026).

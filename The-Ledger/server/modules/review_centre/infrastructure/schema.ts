@@ -334,7 +334,7 @@ export const reportSubmissions = reviewSchema.table(
   ],
 );
 
-/** T4-5: stock used. The item has no key until Phase 4a creates its target. */
+/** T4-5: stock used. Its key into the stock catalogue is in a custom migration. */
 export const reportStockLines = reviewSchema.table(
   "report_stock_lines",
   {
@@ -356,7 +356,7 @@ export const reportStockLines = reviewSchema.table(
   ],
 );
 
-/** T4-6: equipment used. The asset has no key until Phase 4a creates its target. */
+/** T4-6: equipment used. Its key into the asset register is in a custom migration. */
 export const reportEquipmentLines = reviewSchema.table(
   "report_equipment_lines",
   {

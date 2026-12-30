@@ -38,7 +38,8 @@ type Statement = readonly [sql: string, values?: readonly unknown[]];
 
 export const uuid = () => randomUUID();
 
-export function inventoryFixture() {
+/** `beside` provides the Review Centre's approval port, which is then required of it. */
+export function inventoryFixture(beside: readonly ModuleRegistration[] = []) {
   let pools: TestPools;
   let app: ReturnType<typeof createApiApp>;
   let auth: AuthKeys;
@@ -111,9 +112,10 @@ export function inventoryFixture() {
         createIdentityModule({ requireArchivedEquipment: true, provideCeoReentry: true }),
         tenantModule,
         operational,
-        createReviewCentreModule({ requireUnfinishedAssets: true }),
+        createReviewCentreModule({ requireUnfinishedAssets: true, requireApprovalEffects: beside.length > 0 }),
         watched,
         probe,
+        ...beside,
       ],
       process: "api",
       pool: pools.app,
@@ -175,6 +177,15 @@ export function inventoryFixture() {
     const full = /^\/(assets|auth|review-centre)(\/|\?|$)/.test(path) ? `/api/v1${path}` : `/api/v1/stock${path}`;
     const request = supertest(app)[method](full).set("Authorization", `Bearer ${token}`);
     return (await (body === undefined ? request : request.send(body))) as unknown as Answer;
+  }
+
+  /** Work in a unit of another module of the API, as `ledger_app`. */
+  function inApiUnit<T>(who: Person, work: (uow: UnitOfWork) => Promise<T>): Promise<T> {
+    const context = createExecutionContext({
+      companyId: toCompanyId(who.companyId),
+      actor: { kind: "user", userId: who.userId, role: who.role },
+    });
+    return outside.run(context, work);
   }
 
   function equipmentOnJob(who: Person, jobId: string) {
@@ -377,7 +388,7 @@ export function inventoryFixture() {
 
   return {
     owner, user, company, call, ok, said, site, archiveSite, job, usage, depot, item, receive, level,
-    wrongLevels, audit, events, behind, equipmentOnJob,
+    wrongLevels, audit, events, behind, equipmentOnJob, inApiUnit,
     closed: (jobId: string) => closings.filter((closing) => closing.jobId === jobId).map((closing) => closing.items),
     /** How many units the module has opened. */
     opened: () => opened,

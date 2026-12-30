@@ -1,322 +1,323 @@
-import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { AppError, bind, type ModuleRegistration, type UnitOfWork } from "../../platform";
 import {
-  buildRegistries,
   createExecutionContext,
-  createLogger,
-  createOutboxWorker,
+  createSystemContext,
   createTestPools,
-  noProviderEmailTransport,
+  createUnitOfWorkRunner,
   toCompanyId,
-  type OutboxWorker,
-  type Registries,
   type TestPools,
 } from "../../platform/testing/index";
-import type { EventEnvelope, ModuleRegistration, UnitOfWork } from "../../platform";
-import { createIdentityModule } from "../identity";
-import { operationalModule } from "../operational";
-import { createReviewCentreModule } from "../review_centre";
-import { tenantModule } from "../tenant";
-import { inventoryFixture, uuid } from "./api-fixture.test";
-import { createInventoryModule, findUnappliedUsage, type EquipmentRecord, type Mutation } from "./index";
+import { approvalEffectsPort, ApprovalRefused, type ApprovalEffects } from "../review_centre";
+import { inventoryFixture, uuid, type Person } from "./api-fixture.test";
+import { createUsageCatalogueProvider } from "./dependencies";
+import { priceUsage, type PricedUsage, type UsageToPrice } from "./index";
 
-// Part 4a.4: approved usage, delivered by the real outbox worker as `ledger_worker`. A test module
-// stands where Financial Normalization will record the two events (§9.1).
+// Part 4a.3 from end to end: the Review Centre asking Inventory's own catalogue, and an approval whose
+// port prices the lines with `priceUsage`, as Financial Normalization must (§1.5, §4.6).
 
-const f = inventoryFixture();
-type Company = Awaited<ReturnType<typeof f.company>>;
+const priced = new Map<string, PricedUsage>();
+const record = (recordType: string) => ({ recordType, recordId: uuid() });
 
-const USED = "InventoryMutationCreated";
-const EQUIPMENT = "EquipmentUsageRecorded";
-/** What Inventory told the rest of the app, as another subscriber hears it. */
-const heard: EventEnvelope[] = [];
-const source: ModuleRegistration = {
-  name: "finance_probe",
-  producesEvents: [
-    { type: USED, jobRequired: false },
-    { type: EQUIPMENT, jobRequired: false },
-  ],
-  subscribers: () => [
-    {
-      name: "finance_probe.listen",
-      eventTypes: ["StockLevelUpdated", "StockLowAlertTriggered"],
-      tenantStatusPolicy: "any",
-      handle: async (event) => void heard.push(event),
-    },
-  ],
+const effects = {
+  async reportApproved(uow: UnitOfWork, input: Parameters<ApprovalEffects["reportApproved"]>[1]) {
+    let answer: PricedUsage;
+    try {
+      answer = await priceUsage(uow, {
+        jobId: input.jobId,
+        workerId: input.workerId,
+        stock: input.stockLines,
+        assets: input.equipmentLines,
+      });
+    } catch (error) {
+      if (!(error instanceof AppError) || error.code !== "LOCATION_NOT_AVAILABLE") throw error;
+      throw new ApprovalRefused("LOCATION_NOT_AVAILABLE", (error.details as { lineNos: number[] }).lineNos);
+    }
+    priced.set(input.submissionId, answer);
+    return {
+      records: [
+        ...input.stockLines.map(() => record("inventory_mutation")),
+        ...input.equipmentLines.map(() => record("equipment_usage_record")),
+      ],
+      applied: {
+        stockLines: answer.stock.map(({ unit: _unit, ...line }) => line),
+        equipmentLines: answer.assets,
+      },
+    };
+  },
+} as unknown as ApprovalEffects;
+
+const finance: ModuleRegistration = {
+  name: "financial_normalization",
+  providesPorts: [bind(approvalEffectsPort, () => effects)],
 };
 
-/** What the subscribers wrote to the audit log. */
-const audited: (Parameters<UnitOfWork["audit"]["append"]>[0] & { companyId: string })[] = [];
-const inventory = createInventoryModule({ consumeUsage: true });
-const watched: ModuleRegistration = {
-  ...inventory,
-  subscribers: (deps) =>
-    inventory.subscribers!(deps).map((subscriber) => ({
-      ...subscriber,
-      handle: (event, uow) =>
-        subscriber.handle(event, {
-          ...uow,
-          audit: {
-            async append(entry) {
-              const id = await uow.audit.append(entry);
-              audited.push({ ...entry, companyId: event.companyId });
-              return id;
-            },
-          },
-        }),
-    })),
-};
-
+const f = inventoryFixture([finance]);
 let pools: TestPools;
-let registries: Registries;
-let worker: OutboxWorker;
-const logged: string[] = [];
-const logger = createLogger({ service: "worker", level: "error", destination: { write: (c: string) => void logged.push(c) } });
-
 beforeAll(() => {
   pools = createTestPools();
-  registries = buildRegistries({
-    modules: [
-      createIdentityModule({ provideCeoReentry: true }),
-      tenantModule,
-      operationalModule,
-      createReviewCentreModule({ requireUnfinishedAssets: true }),
-      watched,
-      source,
-    ],
-    process: "worker",
-    pool: pools.worker,
-    logger,
-    nodeEnv: "test",
-    appOrigin: "http://localhost:5000",
-    emailTransport: noProviderEmailTransport,
-  });
-  worker = createOutboxWorker({
-    pool: pools.worker,
-    runner: registries.runner,
-    subscribers: registries.subscribers,
-    settings: { maxAttempts: 1, baseBackoffMs: 20, pollIntervalMs: 20, batchSize: 10, staleLockMs: 300000 },
-    logger,
-  });
 });
 afterAll(async () => {
   await pools.end();
 });
 
-/** As the approval will record it, in a unit of the company's CEO. */
-function record(c: Company, type: string, payload: object): Promise<string> {
-  const context = createExecutionContext({
-    companyId: toCompanyId(c.companyId),
-    actor: { kind: "user", userId: c.ceo.userId, role: "ceo" },
-  });
-  return registries.runner.forModule("finance_probe")(context, (uow) =>
-    uow.events.record({ eventType: type, sourceObjectType: "record", sourceObjectId: randomUUID(), payload: { ...payload } }),
-  );
-}
-
-async function drain(): Promise<void> {
-  for (let cycle = 0; cycle < 500; cycle += 1) {
-    if ((await worker.runOnce()).claimed === 0) return;
-  }
-  throw new Error("The events were not all handled");
-}
-
-/** Runs the worker until nothing waits. An event given up is named in an `ERROR` line. */
-async function delivered(eventIds: readonly string[]): Promise<string[]> {
-  await drain();
-  return eventIds.map((eventId) => (logged.some((line) => line.includes(eventId)) ? "dead_lettered" : "delivered"));
-}
-const run = async (c: Company, type: string, payload: object) => (await delivered([await record(c, type, payload)]))[0];
-
-/** A company with a job, a depot and an item with `stock` received there. */
-async function world(stock = "10", over: object = {}) {
+/** A depot, the worker's van, another PM's store, and W's job on the PM's own site. */
+async function world() {
   const c = await f.company();
   const jobId = await f.job(c, c.pm);
+  const [job] = await f.owner<{ site_id: string }>("SELECT site_id FROM operational.jobs WHERE job_id = $1", [jobId]);
+  for (const status of ["scheduled", "active"]) {
+    await f.owner("UPDATE operational.jobs SET status = $2, updated_at = now() WHERE job_id = $1", [jobId, status]);
+  }
   const depot = await f.depot(c);
-  const itemId = await f.item(c, over);
-  expect(f.said(await f.receive(c.ceo, itemId, depot, stock))).toBe("201");
-  const assetId = (await f.ok(c.ceo, "post", "/assets", {
-    assetId: uuid(), name: "Scrubber", type: "cleaning_machine", costModel: "per_hour", costRate: "4.5",
-  })).assetId as string;
-  const mutation = (quantity: string, changes: Partial<Mutation> = {}): Mutation => ({
-    mutationId: uuid(), jobId, workerId: c.worker.userId, submissionId: uuid(), stockItemId: itemId, locationId: depot,
-    quantity, ...changes,
+  const place = async (body: object) => (await f.ok(c.ceo, "post", "/locations", { locationId: uuid(), ...body })).locationId as string;
+  const van = await place({ type: "vehicle", name: "Van", holderWorkerId: c.worker.userId });
+  const ownStore = await place({ type: "site", name: "Ours", siteId: job!.site_id });
+  const otherStore = await place({ type: "site", name: "Theirs", siteId: (await f.site(c, c.otherPm)).siteId });
+  const item = await f.item(c, { unitCost: "2.50" });
+  const assetId = uuid();
+  await f.ok(c.ceo, "post", "/assets", { assetId, name: "Saw", type: "security_equipment", costModel: "per_hour", costRate: "4.00" });
+
+  const assignmentId = uuid();
+  const shiftId = uuid();
+  await f.owner("INSERT INTO operational.worker_profiles (company_id, user_id, classification, created_by) VALUES ($1,$2,'employee',$3)", [
+    c.companyId, c.worker.userId, c.ceo.userId,
+  ]);
+  await f.owner(
+    `INSERT INTO operational.worker_rates (company_id, rate_id, worker_id, rate, rate_currency, set_by, set_at)
+     VALUES ($1, gen_random_uuid(), $2, 10, 'GBP', $3, now() - interval '30 days')`,
+    [c.companyId, c.worker.userId, c.ceo.userId],
+  );
+  await f.owner(
+    `INSERT INTO operational.job_assignments (company_id, assignment_id, job_id, worker_id, assigned_by, assigned_at)
+     VALUES ($1,$2,$3,$4,$5, now() - interval '30 days')`,
+    [c.companyId, assignmentId, jobId, c.worker.userId, c.pm.userId],
+  );
+  await f.owner("INSERT INTO operational.shift_keys (company_id, shift_id) VALUES ($1,$2)", [c.companyId, shiftId]);
+  await f.owner(
+    `INSERT INTO operational.shifts (company_id, shift_id, assignment_id, job_id, worker_id, status, started_at, ended_at,
+       break_minutes, offline_queued, recorded_by, end_received_at)
+     VALUES ($1,$2,$3,$4,$5,'ended', now() - interval '3 hours', now() - interval '2 hours', 0, false, $5, now())`,
+    [c.companyId, shiftId, assignmentId, jobId, c.worker.userId],
+  );
+  return { c, jobId, depot, van, ownStore, otherStore, item, assetId, shiftId };
+}
+type World = Awaited<ReturnType<typeof world>>;
+
+const report = (w: World, items: readonly string[], assets: readonly string[]) => ({
+  submissionId: uuid(),
+  shiftId: w.shiftId,
+  workSummary: "Cleaned",
+  stockLines: items.map((stockItemId) => ({ stockItemId, quantity: "1" })),
+  equipmentLines: assets.map((assetId) => ({ assetId, durationMinutes: 30 })),
+  observations: [],
+  photos: [],
+  offlineQueued: false,
+});
+const send = (w: World, body: object) => f.call(w.c.worker, "post", "/review-centre/me/reports", body);
+
+async function sent(w: World, items: readonly string[], assets: readonly string[] = []) {
+  const body = report(w, items, assets);
+  const res = await send(w, body);
+  expect([res.status, res.body.error]).toEqual([201, undefined]);
+  return body.submissionId;
+}
+async function opened(who: Person, id: string) {
+  return f.ok(who, "post", `/review-centre/reports/${id}/open`);
+}
+async function approve(who: Person, id: string, stockLocations?: readonly string[]) {
+  const { reviewToken } = await opened(who, id);
+  return f.call(who, "post", `/review-centre/reports/${id}/approve`, {
+    reviewToken,
+    ...(stockLocations && { stockLocations: stockLocations.map((locationId, i) => ({ lineNo: i + 1, locationId })) }),
   });
-  const equipment = (changes: Partial<EquipmentRecord> = {}): EquipmentRecord => ({
-    equipmentRecordId: uuid(), jobId, workerId: c.worker.userId, submissionId: uuid(), assetId, durationMinutes: 45,
-    ...changes,
-  });
-  return { c, jobId, depot, itemId, assetId, mutation, equipment };
 }
 
-const movements = (c: Company) =>
-  f.owner<{ quantity: string; recorded_by: string | null; source_mutation_id: string }>(
-    "SELECT quantity, recorded_by, source_mutation_id FROM inventory.stock_movements WHERE company_id = $1 AND kind = 'usage' ORDER BY quantity",
-    [c.companyId],
-  );
-const usageRows = (c: Company) =>
-  f.owner("SELECT equipment_record_id, asset_id, duration_minutes FROM inventory.asset_usage WHERE company_id = $1", [
-    c.companyId,
-  ]);
-const recorded = (c: Company, type: string) =>
-  heard
-    .filter((event) => event.companyId === c.companyId && event.eventType === type)
-    .map((event) => ({ job_id: event.jobId, payload: event.payload }));
-
-describe("approved usage (UC4a-22, 23)", () => {
-  it("moves the level once, however often it arrives, and keeps the asset's history", async () => {
-    const { c, jobId, depot, itemId, mutation, equipment } = await world("10");
-    const sent = mutation("2.5");
-    const used = equipment();
-    expect(await run(c, USED, sent)).toBe("delivered");
-    expect(await run(c, EQUIPMENT, used)).toBe("delivered");
-    expect(await run(c, USED, sent)).toBe("delivered");
-    expect(await run(c, EQUIPMENT, used)).toBe("delivered");
-
-    expect(await movements(c)).toEqual([{ quantity: "-2.500", recorded_by: null, source_mutation_id: sent.mutationId }]);
-    expect(await f.level(c, itemId, depot)).toBe("7.500");
-    expect(await usageRows(c)).toEqual([
-      { equipment_record_id: used.equipmentRecordId, asset_id: used.assetId, duration_minutes: "45" },
-    ]);
-    const levels = recorded(c, "StockLevelUpdated");
-    expect(levels.filter((one) => one.payload.kind === "usage")).toEqual([
-      { job_id: jobId, payload: expect.objectContaining({ kind: "usage", quantity: "-2.500", level: "7.500" }) },
-    ]);
-  });
-
-  it("applies what a person could not: a discontinued item, closed places and a finished job, below zero", async () => {
-    const { c, jobId, depot, itemId, mutation } = await world("1");
-    await f.owner(
-      `UPDATE inventory.stock_items SET status = 'discontinued', discontinued_at = now(), discontinued_by = $2
-        WHERE company_id = $1`,
-      [c.companyId, c.ceo.userId],
+describe("a report against the real catalogue", () => {
+  it("takes anything known, in use or not and in either case of letters, and refuses an unknown id", async () => {
+    const w = await world();
+    await f.ok(w.c.ceo, "post", `/items/${w.item}/discontinue`);
+    await f.ok(w.c.ceo, "post", `/assets/${w.assetId}/retire`);
+    const unknown = await send(w, report(w, [uuid()], []));
+    expect([unknown.status, unknown.body.error.code]).toEqual([422, "USAGE_NOT_AVAILABLE"]);
+    const theirs = await world();
+    const foreign = await send(w, report(w, [], [theirs.assetId]));
+    expect([foreign.status, foreign.body.error.code]).toEqual([422, "USAGE_NOT_AVAILABLE"]);
+    const id = await sent(w, [w.item.toUpperCase()], [w.assetId.toUpperCase()]);
+    const detail = await opened(w.c.ceo, id);
+    expect(detail.flags.map((flag: { code: string }) => flag.code)).toEqual(
+      expect.arrayContaining(["item_discontinued", "asset_retired", "asset_not_assigned"]),
     );
-    await f.owner(
-      `UPDATE operational.jobs SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2
-        WHERE company_id = $1`,
-      [c.companyId, c.ceo.userId],
-    );
-    const spare = await f.ok(c.ceo, "post", "/locations", { locationId: uuid(), type: "depot", name: "Spare" });
-    await f.owner("UPDATE inventory.stock_locations SET status = 'inactive' WHERE location_id = $1", [spare.locationId]);
-    expect(await run(c, USED, mutation("3"))).toBe("delivered");
-    expect(await run(c, USED, mutation("1", { locationId: spare.locationId }))).toBe("delivered");
-    expect(await f.level(c, itemId, depot)).toBe("-2.000");
-    expect(await f.level(c, itemId, spare.locationId)).toBe("-1.000");
-    expect(await f.wrongLevels(c)).toEqual([]);
-    const alerts = recorded(c, "StockLowAlertTriggered");
-    expect(alerts.map((one) => [one.job_id, one.payload.reason, one.payload.level]).sort((a, b) => (`${a[2]}` > `${b[2]}` ? -1 : 1))).toEqual([
-      [jobId, "negative", "-2.000"],
-      [jobId, "negative", "-1.000"],
+  });
+
+  it("suggests the job's store, then the worker's van, then the default depot, and prices what it suggested", async () => {
+    const w = await world();
+    const id = await sent(w, [w.item], [w.assetId]);
+    const suggested = async () => (await opened(w.c.pm, id)).stockLines[0].suggestedLocation.locationId;
+    expect(await suggested()).toBe(w.depot);
+    await f.receive(w.c.ceo, w.item, w.van, "5");
+    expect(await suggested()).toBe(w.van);
+    await f.receive(w.c.ceo, w.item, w.ownStore, "5");
+    expect(await suggested()).toBe(w.ownStore);
+    const res = await approve(w.c.pm, id);
+    expect([res.status, res.body.data.applied]).toEqual([
+      200,
+      {
+        stockLines: [{ lineNo: 1, locationId: w.ownStore, locationName: "Ours", unitCost: "2.5000", currency: "GBP" }],
+        equipmentLines: [{ lineNo: 1, costModel: "per_hour", costRate: "4.00", currency: "GBP" }],
+      },
     ]);
-    const entry = (before: string, after: string) => ({
-      entryType: "stock_low_alert_triggered",
-      jobId,
-      externalReference: jobId,
-      previousValue: { level: before },
-      newValue: expect.objectContaining({ level: after }),
-      metadata: expect.objectContaining({ reason: "negative" }),
-    });
-    const alerted = audited.filter((one) => one.companyId === c.companyId);
-    expect(alerted).toEqual([expect.objectContaining(entry("1.000", "-2.000")), expect.objectContaining(entry("0.000", "-1.000"))]);
-  });
-
-  it("alerts once as usage takes a level under its threshold", async () => {
-    const { c, mutation } = await world("10", { reorderThreshold: 5 });
-    for (const quantity of ["5", "1", "1"]) expect(await run(c, USED, mutation(quantity))).toBe("delivered");
-    expect(recorded(c, "StockLowAlertTriggered").map((one) => one.payload.reason)).toEqual(["below_threshold"]);
-  });
-
-  it("applies what was approved before the company was suspended", async () => {
-    const { c, depot, itemId, mutation, equipment } = await world("10");
-    const ids = [await record(c, USED, mutation("1")), await record(c, EQUIPMENT, equipment())];
-    await f.owner("UPDATE tenant.companies SET status = 'suspended', status_changed_at = now(), lifecycle_version = lifecycle_version + 1 WHERE company_id = $1", [c.companyId]);
-    expect(await delivered(ids)).toEqual(["delivered", "delivered"]);
-    expect(await f.level(c, itemId, depot)).toBe("9.000");
-    expect(await usageRows(c)).toHaveLength(1);
-  });
-
-  it("dead-letters what it cannot apply, with the count unchanged", async () => {
-    const { c, depot, itemId, mutation, equipment } = await world("10");
-    const other = await world("10");
-    const sent = mutation("2");
-    const used = equipment();
-    expect(await run(c, USED, sent)).toBe("delivered");
-    expect(await run(c, EQUIPMENT, used)).toBe("delivered");
-    const before = logged.length;
-    const bad: [string, object][] = [
-      // The same id with other content.
-      [USED, { ...sent, quantity: "3" }],
-      [USED, { ...sent, submissionId: uuid() }],
-      [EQUIPMENT, { ...used, durationMinutes: 46 }],
-      // Usage is somebody's: only a direct cost has no worker, and it moves no stock (D-48).
-      [USED, { ...mutation("1"), workerId: null }],
-      [EQUIPMENT, { ...equipment(), workerId: null }],
-      // Not the payload.
-      [USED, mutation("0")],
-      [USED, mutation("-1")],
-      [USED, mutation("1.0001")],
-      [USED, mutation("1000000000")],
-      [USED, { ...mutation("1"), unitCost: "2.50" }],
-      [EQUIPMENT, equipment({ durationMinutes: 0 })],
-      [EQUIPMENT, equipment({ durationMinutes: 1.5 })],
-      // Another company's, or nobody's.
-      [USED, mutation("1", { stockItemId: other.itemId })],
-      [USED, mutation("1", { locationId: other.depot })],
-      [USED, mutation("1", { jobId: other.jobId })],
-      [USED, mutation("1", { workerId: other.c.worker.userId })],
-      [USED, mutation("1", { stockItemId: uuid() })],
-      [EQUIPMENT, equipment({ assetId: other.assetId })],
-    ];
-    for (const [type, payload] of bad) {
-      expect([payload, await run(c, type, payload)]).toEqual([payload, "dead_lettered"]);
-    }
-    expect(logged.length).toBeGreaterThan(before);
-    expect(await f.level(c, itemId, depot)).toBe("8.000");
-    expect(await movements(c)).toHaveLength(1);
-    expect(await usageRows(c)).toHaveLength(1);
-    expect(await f.wrongLevels(c)).toEqual([]);
+    expect(priced.get(id)!.stock[0]!.unit).toBe("l");
   });
 });
 
-describe("usage never applied (F4a-5)", () => {
-  it("answers exactly the records with no row or another one, in this company", async () => {
-    const { c, mutation, equipment } = await world("10");
-    const theirs = await world("10");
-    const [applied, altered, missing] = [mutation("1"), mutation("2"), mutation("3")];
-    const [kept, changed, never] = [equipment(), equipment(), equipment()];
-    for (const one of [applied, altered]) expect(await run(c, USED, one)).toBe("delivered");
-    for (const one of [kept, changed]) expect(await run(c, EQUIPMENT, one)).toBe("delivered");
-    const elsewhere = theirs.mutation("1");
-    expect(await run(theirs.c, USED, elsewhere)).toBe("delivered");
+describe("a place named by hand", () => {
+  it("is refused to a PM for another manager's store and, when no such place, for everyone, naming every line", async () => {
+    const w = await world();
+    const id = await sent(w, [w.item, w.item, w.item]);
+    const closed = await approve(w.c.pm, id, [w.otherStore, w.depot, w.otherStore]);
+    expect([closed.status, closed.body.error.code, closed.body.error.details]).toEqual([
+      422, "LOCATION_NOT_ALLOWED", { lineNos: [1, 3] },
+    ]);
+    const nowhere = await approve(w.c.pm, id, [uuid(), w.depot, (await world()).depot]);
+    expect([nowhere.status, nowhere.body.error.code, nowhere.body.error.details]).toEqual([
+      422, "LOCATION_NOT_AVAILABLE", { lineNos: [1, 3] },
+    ]);
+    const [row] = await f.owner<{ status: string }>("SELECT status FROM review.submissions WHERE submission_id = $1", [id]);
+    expect(row!.status).toBe("pending_review");
+    expect((await approve(w.c.ceo, id, [w.otherStore, w.van, w.depot])).status).toBe(200);
+    expect(priced.get(id)!.stock.map((line) => line.locationId)).toEqual([w.otherStore, w.van, w.depot]);
+  });
 
-    const ask = (who: Company, mutations: Mutation[], equipmentRecords: EquipmentRecord[]) =>
-      registries.runner.forModule("finance_probe")(
-        createExecutionContext({
-          companyId: toCompanyId(who.companyId),
-          actor: { kind: "user", userId: who.ceo.userId, role: "ceo" },
-        }),
-        (uow) => findUnappliedUsage(uow, { mutations, equipmentRecords }),
+  it("may be the job's own site store, whoever manages the site, as may the automatic choice", async () => {
+    // A shift has one report, so each approval has a company of its own.
+    for (const named of [false, true]) {
+      const w = await world();
+      await f.owner(
+        `UPDATE operational.sites SET assigned_pm_id = $2, updated_at = now()
+          WHERE site_id = (SELECT site_id FROM operational.jobs WHERE job_id = $1)`,
+        [w.jobId, w.c.otherPm.userId],
       );
-    const found = await ask(
-      c,
-      [{ ...applied, quantity: "1.0" }, { ...altered, quantity: "2.001" }, missing, elsewhere],
-      [kept, { ...changed, durationMinutes: 46 }, never],
-    );
-    expect(found).toEqual({
-      mutationIds: [altered.mutationId, missing.mutationId, elsewhere.mutationId],
-      equipmentRecordIds: [changed.equipmentRecordId, never.equipmentRecordId],
-    });
-    expect(await ask(c, [], [])).toEqual({ mutationIds: [], equipmentRecordIds: [] });
-    const many = <T>(make: () => T) => Array.from({ length: 201 }, make);
-    await expect(ask(c, many(() => missing), [])).rejects.toThrow("at most 200");
-    await expect(ask(c, [], many(() => never))).rejects.toThrow("at most 200");
+      await f.receive(w.c.ceo, w.item, w.ownStore, "5");
+      const res = await approve(w.c.pm, await sent(w, [w.item]), named ? [w.ownStore] : undefined);
+      expect([res.status, res.body.data.applied.stockLines[0].locationId]).toEqual([200, w.ownStore]);
+    }
   });
 });
 
-describe("the wiring", () => {
-  it("subscribes to nothing until it is told to", () => {
-    expect(createInventoryModule().subscribers).toBeUndefined();
-    expect(createInventoryModule({ consumeUsage: true }).subscribers).toBeDefined();
+const inUnit = <T>(context: ReturnType<typeof createSystemContext>, work: (uow: UnitOfWork) => Promise<T>) =>
+  createUnitOfWorkRunner({ pool: pools.app }).run("inventory", context, work);
+
+const person = (w: World, role: "ceo" | "pm" | "worker", userId: string) =>
+  createExecutionContext({ companyId: toCompanyId(w.c.companyId), actor: { kind: "user", userId, role } });
+
+/** Everyone who is no CEO or PM in person. */
+const nobody = (w: World) => [
+  person(w, "worker", w.c.worker.userId),
+  createSystemContext(w.c.companyId, "test"),
+  createExecutionContext({
+    companyId: toCompanyId(w.c.companyId),
+    actor: { kind: "system", component: "test" },
+    causation: { eventId: uuid(), humanActorId: w.c.ceo.userId },
+  }),
+];
+
+describe("priceUsage and judgeNamedLocations", () => {
+  it("are a CEO's or a PM's in person: refused to a worker, the system and a subscriber", async () => {
+    const w = await world();
+    const query: UsageToPrice = {
+      jobId: w.jobId, workerId: w.c.worker.userId, stock: [{ lineNo: 1, stockItemId: w.item }], assets: [],
+    };
+    const answer = await inUnit(person(w, "ceo", w.c.ceo.userId), (uow) => priceUsage(uow, query));
+    expect(answer.stock).toEqual([
+      { lineNo: 1, locationId: w.depot, locationName: "Depot", unit: "l", unitCost: "2.5000", currency: "GBP" },
+    ]);
+    const catalogue = createUsageCatalogueProvider();
+    const named = {
+      jobId: w.jobId,
+      actor: { userId: w.c.pm.userId, role: "pm" as const },
+      lines: [{ lineNo: 1, locationId: w.otherStore }],
+    };
+    for (const context of nobody(w)) {
+      await expect(inUnit(context, (uow) => priceUsage(uow, query))).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(inUnit(context, (uow) => catalogue.judgeNamedLocations(uow, named))).rejects.toMatchObject({
+        name: "ForbiddenError",
+      });
+    }
+  });
+});
+
+describe("an archived site's store and an inactive place", () => {
+  it("are passed over by the automatic choice and refused as an override", async () => {
+    const w = await world();
+    await f.receive(w.c.ceo, w.item, w.ownStore, "5");
+    await f.receive(w.c.ceo, w.item, w.van, "5");
+    const price = (locationId?: string) =>
+      inUnit(person(w, "ceo", w.c.ceo.userId), (uow) =>
+        priceUsage(uow, {
+          jobId: w.jobId, workerId: w.c.worker.userId,
+          stock: [{ lineNo: 1, stockItemId: w.item, locationId }], assets: [],
+        }),
+      );
+    const drawn = async () => (await price()).stock[0]!.locationId;
+    const refused = { code: "LOCATION_NOT_AVAILABLE", details: { lineNos: [1] } };
+    expect(await drawn()).toBe(w.ownStore);
+
+    await f.owner(
+      `UPDATE operational.sites SET status = 'archived', archived_at = now(), archived_by = $2, updated_at = now()
+        WHERE site_id = (SELECT site_id FROM operational.jobs WHERE job_id = $1)`,
+      [w.jobId, w.c.ceo.userId],
+    );
+    expect(await drawn()).toBe(w.van);
+    await expect(price(w.ownStore)).rejects.toMatchObject(refused);
+
+    await f.owner("UPDATE inventory.stock_locations SET status = 'inactive' WHERE location_id = $1", [w.van]);
+    expect(await drawn()).toBe(w.depot);
+    await expect(price(w.van)).rejects.toMatchObject(refused);
+  });
+});
+
+describe("how equipment stood to the shift", () => {
+  it("counts what is open now or overlapped it, and to another target only what is open now", async () => {
+    const w = await world();
+    const elsewhere = await f.job(w.c, w.c.otherPm);
+    const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000);
+    const asset = async (target: { job?: string; worker?: string }, endedHoursAgo: number | null, begunHoursAgo = 100) => {
+      const assetId = uuid();
+      await f.ok(w.c.ceo, "post", "/assets", {
+        assetId, name: "Drill", type: "security_equipment", costModel: "per_use", costRate: "1.00",
+      });
+      await pools.owner.inTransaction(async (client) => {
+        await client.query(
+          `INSERT INTO inventory.asset_assignments (company_id, assignment_id, asset_id, target_type, job_id, worker_id,
+             assigned_by, assigned_at, ended_at, ended_by, end_reason)
+           VALUES ($1, gen_random_uuid(), $2, $3, $4, $5, $6, $7, $8::timestamptz,
+             CASE WHEN $8::timestamptz IS NOT NULL THEN $6::uuid END, CASE WHEN $8::timestamptz IS NOT NULL THEN 'returned' END)`,
+          [
+            w.c.companyId, assetId, target.job === undefined ? "worker" : "job", target.job ?? null,
+            target.worker ?? null, w.c.ceo.userId, at(begunHoursAgo), endedHoursAgo === null ? null : at(endedHoursAgo),
+          ],
+        );
+        if (endedHoursAgo === null) {
+          await client.query("UPDATE inventory.assets SET status = 'assigned' WHERE asset_id = $1", [assetId]);
+        }
+      });
+      return assetId;
+    };
+    const assetIds = [
+      await asset({ worker: w.c.worker.userId }, 2.5),
+      await asset({ worker: w.c.worker.userId }, 4),
+      await asset({ job: elsewhere }, null),
+      await asset({ job: elsewhere }, 2.5),
+      // Begun after the shift and since ended.
+      await asset({ worker: w.c.worker.userId }, 1, 1.5),
+    ];
+    const described = await inUnit(person(w, "pm", w.c.pm.userId), (uow) =>
+      createUsageCatalogueProvider().describeUsage(uow, {
+        jobId: w.jobId, workerId: w.c.worker.userId, from: at(3), to: at(2), stockItemIds: [], assetIds,
+      }),
+    );
+    const standing = new Map(described.assets.map((one) => [one.id, one.assignment]));
+    expect(assetIds.map((id) => standing.get(id))).toEqual(["here", "none", "elsewhere", "none", "none"]);
   });
 });

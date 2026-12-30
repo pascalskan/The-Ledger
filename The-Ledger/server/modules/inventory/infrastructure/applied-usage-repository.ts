@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import { negate } from "../domain/decimal";
-import type { AppliedUsageRepository } from "../domain/usage";
+import type { AppliedUsageRepository } from "../domain/applied-usage";
 import { anyOf } from "./common";
 import { assetUsage, stockMovements } from "./schema";
 

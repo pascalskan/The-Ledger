@@ -6,7 +6,7 @@ import {
   type AppliedUsageRepository,
   type EquipmentRecord,
   type Mutation,
-} from "../domain/usage";
+} from "../domain/applied-usage";
 import { parseEquipmentRecord, parseMutation } from "./usage-payloads";
 
 // F4a-5 (§4.6): which approved records never reached the count, or reached it differently. It runs in

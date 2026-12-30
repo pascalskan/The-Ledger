@@ -1,6 +1,6 @@
 import { buildPage, NotFoundError, type ExecutionContext, type UnitOfWork } from "../../../platform";
 import { isLiveWorker } from "../domain/access-policy";
-import { isJobOver, parseAssetStatus, type TargetType } from "../domain/asset";
+import { isJobOver, isUsableAsset, parseAssetStatus, type TargetType } from "../domain/asset";
 import type { AssignmentRecord } from "../domain/asset-repositories";
 import { InvalidValueError } from "../domain/errors";
 import { parseId } from "../domain/ids";
@@ -253,7 +253,7 @@ export async function listEquipmentCatalogue(
         type: row.type,
         serialNumber: row.serialNumber,
         mine: row.mine,
-        active: row.status !== "maintenance" && row.status !== "retired",
+        active: isUsableAsset(row.status),
       })),
     };
   });

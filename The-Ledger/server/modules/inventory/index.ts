@@ -1,20 +1,28 @@
-import { bind, userAuthorityPort, type ModuleRegistration, type UnitOfWork } from "../../platform";
+import { bind, userAuthorityPort, type ModuleRegistration } from "../../platform";
 import { archivedEquipmentPort } from "../identity";
-import { unfinishedAssetsPort } from "../review_centre";
+import { unfinishedAssetsPort, usageCataloguePort } from "../review_centre";
 import { createAssetRouter } from "./api/asset-router";
 import { createStockRouter } from "./api/stock-router";
-import { createDependencies, createHoldingsProvider, createUnfinishedAssetsProvider, createUsageDependencies, findUnapplied } from "./dependencies";
+import {
+  createDependencies,
+  createHoldingsProvider,
+  createUnfinishedAssetsProvider,
+  createUsageCatalogueProvider,
+  createUsageDependencies,
+} from "./dependencies";
 import { usageSubscribers } from "./application/apply-usage";
-import type { UsageAsked } from "./application/unapplied-usage";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 
 // The inventory and asset module's public surface (Phase 4a spec §4.6). No command is exported.
 
-export type { UnappliedUsage, UsageAsked } from "./application/unapplied-usage";
-export type { EquipmentRecord, Mutation } from "./domain/usage";
+/** For Financial Normalization alone: it reads money. A test holds every other module to that. */
+export { priceUsage } from "./dependencies";
+export type { PricedUsage, UsageToPrice } from "./application/usage-pricing";
 
 /** F4a-5, for Phase 5's check, in its unit and for its company. It returns ids only. */
-export const findUnappliedUsage = (uow: UnitOfWork, asked: UsageAsked) => findUnapplied(uow, asked);
+export { findUnappliedUsage } from "./dependencies";
+export type { UnappliedUsage, UsageAsked } from "./application/unapplied-usage";
+export type { EquipmentRecord, Mutation } from "./domain/applied-usage";
 
 export interface InventoryModuleOptions {
   /**
@@ -33,6 +41,7 @@ export function createInventoryModule({ consumeUsage = false }: InventoryModuleO
     requiresPorts: [userAuthorityPort],
     providesPorts: [
       bind(archivedEquipmentPort, createHoldingsProvider),
+      bind(usageCataloguePort, createUsageCatalogueProvider),
       bind(unfinishedAssetsPort, createUnfinishedAssetsProvider),
     ],
     apiRouters: {

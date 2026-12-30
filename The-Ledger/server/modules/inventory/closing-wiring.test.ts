@@ -16,7 +16,8 @@ describe("the equipment port of closing", () => {
           createIdentityModule({ provideCeoReentry: true }),
           tenantModule,
           operationalModule,
-          createReviewCentreModule({ requireUnfinishedAssets: true }),
+          // A catalogue of its own, so that the port under test is the only one missing.
+          createReviewCentreModule({ requireUnfinishedAssets: true, usageCatalogue: {} as never }),
         ],
         process: "api",
         pool: {} as never,
