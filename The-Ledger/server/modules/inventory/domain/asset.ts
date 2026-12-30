@@ -3,13 +3,14 @@ import { cleanText, parseCode } from "./text-rule";
 
 // One physical item of equipment (§3.5 to §3.7, §4.8). `in_use` is worked out when read (§4.9).
 
+/** The seven codes of `docs/domain/ASSET_DOMAIN.md`, "Asset Types". */
 export const ASSET_TYPES = [
-  "cleaning_equipment",
-  "maintenance_tools",
+  "cleaning_machine",
+  "power_tool",
+  "horticultural_machine",
+  "safety_equipment",
   "security_equipment",
-  "horticultural_equipment",
-  "access_equipment",
-  "specialist_plant",
+  "measurement_equipment",
   "other",
 ] as const;
 export type AssetType = (typeof ASSET_TYPES)[number];

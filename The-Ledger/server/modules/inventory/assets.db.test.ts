@@ -6,7 +6,7 @@ import { inventoryFixture, uuid, type Person } from "./api-fixture.test";
 const f = inventoryFixture();
 type Company = Awaited<ReturnType<typeof f.company>>;
 
-const fields = (over: object = {}) => ({ name: "Scrubber", type: "cleaning_equipment", ...over });
+const fields = (over: object = {}) => ({ name: "Scrubber", type: "cleaning_machine", ...over });
 const newAsset = (over: object = {}) => ({
   assetId: uuid(), ...fields(), costModel: "per_hour", costRate: "4.5", ...over,
 });
@@ -87,10 +87,10 @@ describe("the register (UC4a-13 to 16, 21, Q4a-08)", () => {
     const other = await f.company();
     expect(f.said(await post(other.ceo, "/assets", body))).toBe("201");
     expect((await f.audit(c, "asset_created")).map((entry) => entry.new_value)).toEqual([
-      { type: "cleaning_equipment", status: "available", costModel: "per_hour", costRate: "4.50", purchaseCost: "120.00" },
+      { type: "cleaning_machine", status: "available", costModel: "per_hour", costRate: "4.50", purchaseCost: "120.00" },
     ]);
     expect(await f.events(c)).toEqual([
-      { event_type: "AssetCreated", payload: { assetId: body.assetId, assetType: "cleaning_equipment" } },
+      { event_type: "AssetCreated", payload: { assetId: body.assetId, assetType: "cleaning_machine" } },
     ]);
     expect(data(await get(c.pm, `/assets/${body.assetId}`)).rate.costRate).toBe("4.50");
     expect(f.said(await get(c.worker, "/assets"))).toBe("403 FORBIDDEN");
@@ -507,7 +507,7 @@ describe("lists, catalogue and holdings (Q4a-09, 10, 12, F4a-6)", () => {
     await assign(c.ceo, mine, toWorker(c.worker.userId));
     await repair(c.ceo, broken);
     const row = (assetId: string, over: object) => ({
-      assetId, name: "Scrubber", type: "cleaning_equipment", serialNumber: null, mine: false, active: true, ...over,
+      assetId, name: "Scrubber", type: "cleaning_machine", serialNumber: null, mine: false, active: true, ...over,
     });
     expect(data(await get(c.worker, "/assets/catalogue"))).toEqual([row(mine, { mine: true }), row(free, {})]);
     expect(data(await get(c.worker, `/assets/catalogue?ids=${broken}`))).toEqual([row(broken, { active: false })]);
@@ -642,7 +642,7 @@ describe("requests (UC4a-24 to 26, Q4a-14, D-43)", () => {
     await f.owner(
       `INSERT INTO inventory.asset_requests (company_id, request_id, kind, new_asset_id, name, asset_type, cost_model,
          cost_rate, currency, requested_by)
-       SELECT $1, gen_random_uuid(), 'new_asset', gen_random_uuid(), 'X', 'maintenance_tools', 'per_use', 1, 'GBP', $2
+       SELECT $1, gen_random_uuid(), 'new_asset', gen_random_uuid(), 'X', 'power_tool', 'per_use', 1, 'GBP', $2
          FROM generate_series(1, 49)`,
       [c.companyId, c.pm.userId],
     );

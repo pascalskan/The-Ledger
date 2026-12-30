@@ -62,7 +62,7 @@ interface World {
 
 const asset = (w: World, change: Row = {}): Statement =>
   insert("assets", {
-    company_id: w.companyId, asset_id: w.assetId, name: "Mower", asset_type: "horticultural_equipment",
+    company_id: w.companyId, asset_id: w.assetId, name: "Mower", asset_type: "horticultural_machine",
     created_by: w.userId, ...change,
   });
 const rate = (w: World, change: Row = {}): Statement =>

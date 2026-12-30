@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { may, mayAssignTo, mayEndAssignment, mayWithdraw, type ActorRole, type TargetFacts } from "./domain/access-policy";
-import { isJobOpenForEquipment, isJobOver, parsePurchaseDate, requireAssetDescription } from "./domain/asset";
+import { ASSET_TYPES, isJobOpenForEquipment, isJobOver, parsePurchaseDate, requireAssetDescription } from "./domain/asset";
 import { requireSameAssetAsk, type AssetAsked } from "./domain/asset-request";
 import { parseAmount } from "./domain/decimal";
 
@@ -53,6 +53,18 @@ describe("withdrawing a request", () => {
 });
 
 describe("equipment values", () => {
+  it("has the seven types of the frozen asset domain", () => {
+    expect(ASSET_TYPES).toEqual([
+      "cleaning_machine",
+      "power_tool",
+      "horticultural_machine",
+      "safety_equipment",
+      "security_equipment",
+      "measurement_equipment",
+      "other",
+    ]);
+  });
+
   it("keeps amounts as text with two decimals", () => {
     expect([parseAmount("costRate", "0"), parseAmount("costRate", "007.5")]).toEqual(["0.00", "7.50"]);
     expect(parseAmount("purchaseCost", "9999999999.99")).toBe("9999999999.99");
@@ -77,7 +89,7 @@ describe("equipment values", () => {
   it("asks what `other` is", () => {
     expect(() => requireAssetDescription("other", null)).toThrow();
     expect(() => requireAssetDescription("other", "A winch")).not.toThrow();
-    expect(() => requireAssetDescription("specialist_plant", null)).not.toThrow();
+    expect(() => requireAssetDescription("measurement_equipment", null)).not.toThrow();
   });
 });
 

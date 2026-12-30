@@ -400,7 +400,7 @@ export const assets = inventorySchema.table(
     check("assets_name_check", textRule(sql`name`, sql`200`)),
     check(
       "assets_type_check",
-      sql`asset_type IN ('cleaning_equipment','maintenance_tools','security_equipment','horticultural_equipment','access_equipment','specialist_plant','other')`,
+      sql`asset_type IN ('cleaning_machine','power_tool','horticultural_machine','safety_equipment','security_equipment','measurement_equipment','other')`,
     ),
     check(
       "assets_description_check",
@@ -668,7 +668,7 @@ export const assetRequests = inventorySchema.table(
     check("asset_requests_name_check", textRule(sql`name`, sql`200`)),
     check(
       "asset_requests_type_check",
-      sql`asset_type IN ('cleaning_equipment','maintenance_tools','security_equipment','horticultural_equipment','access_equipment','specialist_plant','other')`,
+      sql`asset_type IN ('cleaning_machine','power_tool','horticultural_machine','safety_equipment','security_equipment','measurement_equipment','other')`,
     ),
     check(
       "asset_requests_description_check",
