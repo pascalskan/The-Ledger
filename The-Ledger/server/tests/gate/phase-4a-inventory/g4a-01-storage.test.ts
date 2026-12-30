@@ -10,12 +10,12 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import { asRole } from '../../support/phase1/db-outcome.ts';
 import { scene, setSitePm, type Scene } from '../../support/phase4a/app.ts';
 import { asRuntime, atEnd, broke, byGrant, byTrigger, trial } from '../../support/phase4a/db.ts';
-import { committed, insert, inventoryTables, seedItem, seedLocation, seedMovement, seedRequest, snapshot } from '../../support/phase4a/seeds.ts';
+import { committed, insert, inventoryTables, seedItem, seedLocation, seedMovement, seedRequest, seedAsset, snapshot } from '../../support/phase4a/seeds.ts';
 
 let h: Harness;
 let s: Scene;
 /** One row in every table, so that a refusal has a row to refuse. */
-let made: { item: string; depot: string; movement: string; request: string };
+let made: { item: string; depot: string; movement: string; request: string; asset: string; free: string; freeRate: string };
 
 beforeAll(async () => {
   h = await createHarness();
@@ -25,7 +25,18 @@ beforeAll(async () => {
   const depot = await seedLocation(h, s, 'depot', { isDefault: true });
   const movement = await seedMovement(h, s, { itemId: item, locationId: depot, quantity: '5' });
   const request = await seedRequest(h, s, { itemId: item, locationId: depot, by: s.pm1.userId });
-  made = { item, depot, movement, request };
+  const held = await seedAsset(h, s, { target: { jobId: s.j1 }, purchaseCost: '100.00' });
+  const broken = await seedAsset(h, s, { status: 'maintenance' });
+  const free = await seedAsset(h, s);
+  await insert(h, 'inventory.asset_usage', {
+    company_id: s.companyId, equipment_record_id: randomUUID(), asset_id: held.assetId, job_id: s.j1, worker_id: s.worker1.userId,
+    submission_id: randomUUID(), duration_minutes: 30,
+  });
+  await insert(h, 'inventory.asset_requests', {
+    company_id: s.companyId, request_id: randomUUID(), kind: 'rate', asset_id: broken.assetId, cost_model: 'per_hour', cost_rate: '2',
+    currency: 'GBP', against_rate_id: broken.rateId, requested_by: s.pm1.userId,
+  });
+  made = { item, depot, movement, request, asset: held.assetId, free: free.assetId, freeRate: free.rateId };
 });
 afterAll(async () => {
   await h?.close();
@@ -40,9 +51,16 @@ const TABLES: Record<string, string> = {
   stock_movements: 'company_id:uuid movement_id:uuid kind:text stock_item_id:uuid location_id:uuid quantity:numeric(12,3) transfer_id:uuid? job_id:uuid? worker_id:uuid? submission_id:uuid? source_mutation_id:uuid? note:text? recorded_by:uuid? write_off_request_id:uuid? requested_by:uuid? recorded_at:timestamptz created_xact:xid8',
   stock_movement_costs: 'company_id:uuid movement_id:uuid unit_cost:numeric(12,4) currency:text',
   write_off_requests: 'company_id:uuid request_id:uuid stock_item_id:uuid location_id:uuid quantity:numeric(12,3) reason:text requested_by:uuid requested_at:timestamptz status:text decided_by:uuid? decided_at:timestamptz? decision_note:text?',
+  assets: 'company_id:uuid asset_id:uuid name:text asset_type:text description:text? serial_number:text? purchase_date:date? location_id:uuid? status:text retired_at:timestamptz? retired_by:uuid? created_by:uuid created_at:timestamptz updated_at:timestamptz',
+  asset_rates: 'company_id:uuid rate_id:uuid asset_id:uuid cost_model:text cost_rate:numeric(10,2) currency:text set_by:uuid set_at:timestamptz',
+  asset_purchase_costs: 'company_id:uuid purchase_cost_id:uuid asset_id:uuid purchase_cost:numeric(12,2) currency:text set_by:uuid set_at:timestamptz',
+  asset_assignments: 'company_id:uuid assignment_id:uuid asset_id:uuid target_type:text job_id:uuid? worker_id:uuid? site_id:uuid? assigned_by:uuid assigned_at:timestamptz ended_at:timestamptz? ended_by:uuid? end_reason:text?',
+  asset_maintenance: 'company_id:uuid maintenance_id:uuid asset_id:uuid started_at:timestamptz started_by:uuid ended_assignment_id:uuid? notes:text? completed_at:timestamptz? completed_by:uuid? completion_notes:text?',
+  asset_usage: 'company_id:uuid equipment_record_id:uuid asset_id:uuid job_id:uuid worker_id:uuid submission_id:uuid duration_minutes:bigint recorded_at:timestamptz',
+  asset_requests: 'company_id:uuid request_id:uuid kind:text new_asset_id:uuid? asset_id:uuid? name:text? asset_type:text? description:text? serial_number:text? purchase_date:date? location_id:uuid? cost_model:text? cost_rate:numeric(10,2)? purchase_cost:numeric(12,2)? currency:text against_rate_id:uuid? against_purchase_cost_id:uuid? requested_by:uuid requested_at:timestamptz status:text decided_by:uuid? decided_at:timestamptz? decision_note:text? rate_id:uuid? purchase_cost_id:uuid?',
 };
 const NAMES = Object.keys(TABLES);
-/** The only tables that may hold money (3.1 item 4). The asset three and `asset_requests` arrive in 4a.2. */
+/** The only tables that may hold money (3.1 item 4). */
 const MONEY_TABLES = ['stock_item_costs', 'stock_movement_costs', 'asset_rates', 'asset_purchase_costs', 'asset_requests'];
 
 describe('G4a-01 the columns of `inventory`', () => {
@@ -73,6 +91,13 @@ const APP_INSERT: Record<string, string> = {
   stock_movements: 'company_id movement_id kind stock_item_id location_id quantity transfer_id note recorded_by write_off_request_id requested_by',
   stock_movement_costs: 'company_id movement_id unit_cost currency',
   write_off_requests: 'company_id request_id stock_item_id location_id quantity reason requested_by',
+  assets: 'company_id asset_id name asset_type description serial_number purchase_date location_id created_by',
+  asset_rates: 'company_id rate_id asset_id cost_model cost_rate currency set_by',
+  asset_purchase_costs: 'company_id purchase_cost_id asset_id purchase_cost currency set_by',
+  asset_assignments: 'company_id assignment_id asset_id target_type job_id worker_id site_id assigned_by',
+  asset_maintenance: 'company_id maintenance_id asset_id started_by ended_assignment_id notes',
+  asset_usage: '',
+  asset_requests: 'company_id request_id kind new_asset_id asset_id name asset_type description serial_number purchase_date location_id cost_model cost_rate purchase_cost currency against_rate_id against_purchase_cost_id requested_by',
 };
 const APP_UPDATE: Record<string, string> = {
   stock_items: 'name sku category description reorder_threshold status discontinued_at discontinued_by updated_at',
@@ -82,14 +107,22 @@ const APP_UPDATE: Record<string, string> = {
   stock_movements: '',
   stock_movement_costs: '',
   write_off_requests: 'status decided_by decided_at decision_note',
+  assets: 'name asset_type description serial_number purchase_date location_id status retired_at retired_by updated_at',
+  asset_rates: '',
+  asset_purchase_costs: '',
+  asset_assignments: 'ended_at ended_by end_reason',
+  asset_maintenance: 'completed_at completed_by completion_notes',
+  asset_usage: '',
+  asset_requests: 'status asset_id rate_id purchase_cost_id decided_by decided_at decision_note',
 };
 /** 3.9: everything `ledger_worker` has, and nothing else. */
 const WORKER: Record<string, { select?: true; insert?: string; update?: string }> = {
   stock_items: { select: true },
   stock_levels: { select: true, insert: APP_INSERT.stock_levels!, update: APP_UPDATE.stock_levels! },
   stock_movements: { select: true, insert: 'company_id movement_id kind stock_item_id location_id quantity job_id worker_id submission_id source_mutation_id' },
+  asset_usage: { select: true, insert: 'company_id equipment_record_id asset_id job_id worker_id submission_id duration_minutes' },
 };
-const COST_AND_REQUEST_TABLES = ['stock_item_costs', 'stock_movement_costs', 'write_off_requests'];
+const COST_AND_REQUEST_TABLES = ['stock_item_costs', 'stock_movement_costs', 'write_off_requests', 'asset_rates', 'asset_purchase_costs', 'asset_requests'];
 
 async function privileges(role: string, table: string) {
   const found = await h.ownerQuery<{ column: string; s: boolean; i: boolean; u: boolean }>(
@@ -107,6 +140,37 @@ async function privileges(role: string, table: string) {
   return { columns: found.rows, ...whole.rows[0]! };
 }
 const granted = (rows: Array<Record<string, unknown>>, key: 's' | 'i' | 'u') => rows.filter((r) => r[key]).map((r) => r.column as string);
+
+describe('G4a-01 the codes of section 3', () => {
+  it('G4a-01: `assets` takes the seven asset types of ASSET_DOMAIN and no other', async () => {
+    const codes = ['cleaning_machine', 'power_tool', 'horticultural_machine', 'safety_equipment', 'security_equipment', 'measurement_equipment', 'other'];
+    const refusedCodes: string[] = [];
+    for (const code of [...codes, 'vehicle']) {
+      const tried = await trial(h, async (c) => {
+        await c.query('ALTER TABLE inventory.assets DISABLE TRIGGER USER');
+        await insert(c, 'inventory.assets', { company_id: s.companyId, asset_id: randomUUID(), name: 'n', asset_type: code, description: 'd', created_by: s.ceo.userId });
+      });
+      if (!tried.ok) refusedCodes.push(code);
+    }
+    expect(refusedCodes).toEqual(['vehicle']);
+  });
+
+  it('G4a-01: `stock_items` takes the eight categories of STOCK_DOMAIN and no other', async () => {
+    const codes = [
+      'cleaning_chemicals', 'cleaning_consumables', 'safety_consumables', 'maintenance_supplies', 'security_consumables',
+      'horticultural_supplies', 'building_materials', 'other',
+    ];
+    const refusedCodes: string[] = [];
+    for (const category of [...codes, 'vehicle_supplies']) {
+      const tried = await trial(h, async (c) => {
+        await c.query('ALTER TABLE inventory.stock_items DISABLE TRIGGER USER');
+        await insert(c, 'inventory.stock_items', { company_id: s.companyId, stock_item_id: randomUUID(), name: 'n', category, unit: 'u', description: 'd', created_by: s.ceo.userId });
+      });
+      if (!tried.ok) refusedCodes.push(category);
+    }
+    expect(refusedCodes).toEqual(['vehicle_supplies']);
+  });
+});
 
 describe('G4a-02 the grants of 3.9', () => {
   it.each(NAMES)('G4a-02: what each role holds on inventory.%s is exactly 3.9', async (table) => {
@@ -166,7 +230,10 @@ describe('G4a-03 nothing is deleted (D-05)', () => {
 });
 
 describe('G4a-04 the append-only tables', () => {
-  it.each([['stock_item_costs', 'currency'], ['stock_movements', 'quantity'], ['stock_movement_costs', 'unit_cost']])(
+  it.each([
+    ['stock_item_costs', 'currency'], ['stock_movements', 'quantity'], ['stock_movement_costs', 'unit_cost'],
+    ['asset_rates', 'cost_rate'], ['asset_purchase_costs', 'purchase_cost'], ['asset_usage', 'duration_minutes'],
+  ])(
     'G4a-04: an UPDATE of %s is refused to the app by grant and to the owner by trigger',
     async (table, column) => {
       const before = await snapshot(h, s.companyId);
@@ -197,6 +264,17 @@ const CONSTRAINTS: string[] = [
   ...keys('stock_movement_costs', 'movement_id'), ...checks('stock_movement_costs', 'cost', 'currency'),
   ...keys('write_off_requests', 'stock_item_id', 'location_id', 'requested_by', 'decided_by'),
   ...checks('write_off_requests', 'quantity', 'reason', 'status', 'decision'),
+  ...keys('assets', 'created_by', 'location_id', 'retired_by'), ...checks('assets', 'name', 'type', 'description', 'serial', 'status', 'retired'),
+  ...keys('asset_rates', 'asset_id', 'set_by'), 'asset_rates_set_at_key', 'asset_rates_asset_key', ...checks('asset_rates', 'model', 'rate', 'currency'),
+  ...keys('asset_purchase_costs', 'asset_id', 'set_by'), 'asset_purchase_costs_set_at_key', 'asset_purchase_costs_asset_key',
+  ...checks('asset_purchase_costs', 'cost', 'currency'),
+  ...keys('asset_assignments', 'asset_id', 'job_id', 'worker_id', 'site_id', 'assigned_by', 'ended_by'), 
+  'asset_assignments_asset_key', ...checks('asset_assignments', 'target', 'ended', 'reason'),
+  ...keys('asset_maintenance', 'asset_id', 'started_by', 'ended_assignment_id', 'completed_by'), 
+  ...checks('asset_maintenance', 'notes', 'completed'),
+  ...keys('asset_usage', 'asset_id', 'job_id', 'worker_id'), ...checks('asset_usage', 'duration'),
+  ...keys('asset_requests', 'asset_id', 'location_id', 'requested_by', 'decided_by', 'against_rate_id', 'against_purchase_cost_id', 'rate_id', 'purchase_cost_id'),
+  ...checks('asset_requests', 'kind', 'fields', 'name', 'type', 'description', 'serial', 'model', 'rate', 'cost', 'currency', 'status', 'decision', 'result'),
 ];
 const TRIGGERS: Array<[string, string]> = [
   ...NAMES.flatMap((t): Array<[string, string]> => [[t, `${t}_no_delete`], [t, `${t}_no_truncate`]]),
@@ -208,6 +286,11 @@ const TRIGGERS: Array<[string, string]> = [
   ['stock_movements', 'stock_movements_cost_present'], ['stock_items', 'stock_items_cost_present'],
   ['write_off_requests', 'write_off_requests_enforce_rules'], ['write_off_requests', 'write_off_movement_paired'],
   ['stock_movements', 'write_off_movement_paired'],
+  ['asset_rates', 'asset_rates_no_update'], ['asset_purchase_costs', 'asset_purchase_costs_no_update'], ['asset_usage', 'asset_usage_no_update'],
+  ['assets', 'assets_enforce_rules'], ['asset_assignments', 'asset_assignments_insert_rule'],
+  ['asset_assignments', 'asset_assignments_enforce_rules'], ['asset_maintenance', 'asset_maintenance_enforce_rules'],
+  ['assets', 'assets_status_pairing'], ['asset_assignments', 'assets_status_pairing'], ['asset_maintenance', 'assets_status_pairing'],
+  ['assets', 'assets_rate_present'], ['asset_requests', 'asset_requests_enforce_rules'], ['asset_requests', 'asset_request_paired'],
 ];
 /** 3.12 and 3.3: table, columns in order, and what its predicate names (unique ones marked). */
 const INDEXES: Array<{ table: string; columns: string; where?: string[]; unique?: true; name?: string }> = [
@@ -235,6 +318,23 @@ const INDEXES: Array<{ table: string; columns: string; where?: string[]; unique?
   { table: 'write_off_requests', columns: 'company_id requested_at request_id', where: ['pending'] },
   { table: 'write_off_requests', columns: 'company_id stock_item_id location_id requested_at request_id', where: ['pending'] },
   { table: 'write_off_requests', columns: 'company_id requested_by stock_item_id location_id', where: ['pending'], unique: true, name: 'write_off_requests_pending_key' },
+  { table: 'assets', columns: 'company_id created_at asset_id' },
+  { table: 'assets', columns: 'company_id status created_at asset_id' },
+  { table: 'asset_rates', columns: 'company_id asset_id set_at', unique: true, name: 'asset_rates_set_at_key' },
+  { table: 'asset_rates', columns: 'company_id set_at rate_id' },
+  { table: 'asset_purchase_costs', columns: 'company_id asset_id set_at', unique: true, name: 'asset_purchase_costs_set_at_key' },
+  { table: 'asset_assignments', columns: 'company_id asset_id', where: ['ended_at'], unique: true, name: 'asset_assignments_open_key' },
+  { table: 'asset_assignments', columns: 'company_id job_id asset_id', where: ['ended_at'] },
+  { table: 'asset_assignments', columns: 'company_id worker_id asset_id', where: ['ended_at'] },
+  { table: 'asset_assignments', columns: 'company_id site_id asset_id', where: ['ended_at'] },
+  { table: 'asset_assignments', columns: 'company_id asset_id assigned_at assignment_id' },
+  { table: 'asset_maintenance', columns: 'company_id asset_id', where: ['completed_at'], unique: true, name: 'asset_maintenance_open_key' },
+  { table: 'asset_maintenance', columns: 'company_id asset_id started_at maintenance_id' },
+  { table: 'asset_usage', columns: 'company_id asset_id recorded_at equipment_record_id' },
+  { table: 'asset_requests', columns: 'company_id requested_at request_id' },
+  { table: 'asset_requests', columns: 'company_id requested_by requested_at request_id' },
+  { table: 'asset_requests', columns: 'company_id requested_at request_id', where: ['pending'] },
+  { table: 'asset_requests', columns: 'company_id requested_by asset_id kind', where: ['pending'], unique: true, name: 'asset_requests_pending_key' },
 ];
 
 describe('G4a-05 constraints, triggers and indexes of section 3', () => {
@@ -275,6 +375,13 @@ describe('G4a-05 constraints, triggers and indexes of section 3', () => {
       case 'stock_locations': return { company_id: c, location_id: randomUUID(), location_type: 'vehicle', name: 'n', is_default: false, created_by: by };
       case 'stock_movements': return { company_id: c, movement_id: randomUUID(), kind: 'replenishment', stock_item_id: made.item, location_id: made.depot, quantity: '1', recorded_by: by };
       case 'stock_movement_costs': return { company_id: c, movement_id: randomUUID(), unit_cost: '1', currency: 'GBP' };
+      case 'assets': return { company_id: c, asset_id: randomUUID(), name: 'n', asset_type: 'security_equipment', created_by: by };
+      case 'asset_rates': return { company_id: c, rate_id: randomUUID(), asset_id: made.free, cost_model: 'per_hour', cost_rate: '1', currency: 'GBP', set_by: by };
+      case 'asset_purchase_costs': return { company_id: c, purchase_cost_id: randomUUID(), asset_id: made.free, purchase_cost: '1', currency: 'GBP', set_by: by };
+      case 'asset_assignments': return { company_id: c, assignment_id: randomUUID(), asset_id: made.free, target_type: 'job', job_id: s.j1, assigned_by: by };
+      case 'asset_maintenance': return { company_id: c, maintenance_id: randomUUID(), asset_id: made.free, started_by: by };
+      case 'asset_usage': return { company_id: c, equipment_record_id: randomUUID(), asset_id: made.free, job_id: s.j1, worker_id: s.worker1.userId, submission_id: randomUUID(), duration_minutes: 1 };
+      case 'asset_requests': return { company_id: c, request_id: randomUUID(), kind: 'rate', asset_id: made.free, cost_model: 'per_hour', cost_rate: '2', currency: 'GBP', against_rate_id: made.freeRate, requested_by: s.pm2.userId };
       default: return { company_id: c, request_id: randomUUID(), stock_item_id: made.item, location_id: made.depot, quantity: '1', reason: 'r', requested_by: s.pm2.userId };
     }
   };
@@ -283,6 +390,8 @@ describe('G4a-05 constraints, triggers and indexes of section 3', () => {
       await client.query(`ALTER TABLE inventory.${table} DISABLE TRIGGER USER`);
       await insert(client, `inventory.${table}`, { ...rowOf(table), ...change });
     });
+  /** A waiting request for a new asset. */
+  const asked = () => ({ kind: 'new_asset', asset_id: null, new_asset_id: randomUUID(), name: 'n', asset_type: 'security_equipment', against_rate_id: null });
   const usage = () => ({ kind: 'usage', quantity: '-1', recorded_by: null, job_id: s.j1, worker_id: s.worker1.userId, submission_id: randomUUID(), source_mutation_id: randomUUID() });
 
   it('G4a-05: each check breaks with 23514 and its name', async () => {
@@ -316,6 +425,27 @@ describe('G4a-05 constraints, triggers and indexes of section 3', () => {
       ['write_off_requests', 'decision', { status: 'approved' }], ['write_off_requests', 'decision', { decided_by: s.ceo.userId, decided_at: at }],
       ['write_off_requests', 'decision', { status: 'declined', decided_by: s.ceo.userId, decided_at: at }],
       ['write_off_requests', 'decision', { status: 'withdrawn', decided_by: s.ceo.userId, decided_at: at }],
+      ['assets', 'name', { name: '' }], ['assets', 'name', { name: 'x'.repeat(201) }], ['assets', 'type', { asset_type: 'toaster' }],
+      ['assets', 'description', { asset_type: 'other' }], ['assets', 'description', { description: 'x'.repeat(501) }],
+      ['assets', 'serial', { serial_number: '' }], ['assets', 'serial', { serial_number: 'x'.repeat(101) }],
+      ['assets', 'status', { status: 'in_use' }], ['assets', 'retired', { status: 'retired' }], ['assets', 'retired', { retired_at: at, retired_by: s.ceo.userId }],
+      ['asset_rates', 'model', { cost_model: 'per_day' }], ['asset_rates', 'rate', { cost_rate: '-0.01' }], ['asset_rates', 'currency', { currency: 'EUR' }],
+      ['asset_purchase_costs', 'cost', { purchase_cost: '-0.01' }], ['asset_purchase_costs', 'currency', { currency: 'EUR' }],
+      ['asset_assignments', 'target', { job_id: null }], ['asset_assignments', 'target', { worker_id: s.worker1.userId }],
+      ['asset_assignments', 'ended', { ended_at: at }],
+      ['asset_assignments', 'reason', { ended_at: at, ended_by: s.ceo.userId, end_reason: 'lost' }],
+      ['asset_maintenance', 'notes', { notes: 'x'.repeat(1001) }], ['asset_maintenance', 'completed', { completed_at: at }],
+      ['asset_usage', 'duration', { duration_minutes: 0 }],
+      ['asset_requests', 'fields', { purchase_cost: '1' }], ['asset_requests', 'fields', { against_rate_id: null }],
+      ['asset_requests', 'model', { cost_model: 'per_day' }], ['asset_requests', 'rate', { cost_rate: '-1' }],
+      ['asset_requests', 'currency', { currency: 'EUR' }],
+      ['asset_requests', 'cost', { kind: 'purchase_cost', cost_model: null, cost_rate: null, against_rate_id: null, purchase_cost: '-1' }],
+      ['asset_requests', 'name', () => ({ ...asked(), name: '' })], ['asset_requests', 'type', () => ({ ...asked(), asset_type: 'toaster' })],
+      ['asset_requests', 'serial', () => ({ ...asked(), serial_number: '' })],
+      ['asset_requests', 'description', () => ({ ...asked(), asset_type: 'other' })],
+      ['asset_requests', 'decision', { status: 'declined', decided_by: s.ceo.userId, decided_at: at }],
+      ['asset_requests', 'status', { status: 'open', decided_by: s.ceo.userId, decided_at: at }],
+      ['asset_requests', 'result', { rate_id: made.freeRate }],
     ];
     for (const [table, check, change] of cases) {
       const changed = typeof change === 'function' ? change() : change;
@@ -343,6 +473,11 @@ describe('G4a-05 constraints, triggers and indexes of section 3', () => {
       ['stock_movements', 'transfer_key', transfer, transfer],
       ['stock_movements', 'request_key', request, request],
       ['write_off_requests', 'pending_key', {}, {}],
+      ['asset_rates', 'set_at_key', { set_at: setAt }, { set_at: setAt }],
+      ['asset_purchase_costs', 'set_at_key', { set_at: setAt }, { set_at: setAt }],
+      ['asset_assignments', 'open_key', {}, {}],
+      ['asset_maintenance', 'open_key', {}, {}],
+      ['asset_requests', 'pending_key', {}, {}],
     ];
     // The seeded depot and request already hold the default and pm1's key.
     for (const [table, key, first, second] of cases) {
@@ -352,6 +487,9 @@ describe('G4a-05 constraints, triggers and indexes of section 3', () => {
     expect((await twice('stock_locations', { location_type: 'site', site_id: s.s1, status: 'inactive' }, { location_type: 'site', site_id: s.s1 })).ok).toBe(true);
     const done = { status: 'withdrawn', decided_by: s.pm2.userId, decided_at: setAt };
     expect((await twice('write_off_requests', done, {})).ok).toBe(true);
+    // Two waiting new assets of one manager have no asset, so no key holds them.
+    expect((await twice('asset_requests', asked(), asked())).ok).toBe(true);
+    expect((await twice('asset_assignments', { ended_at: setAt, ended_by: s.ceo.userId, end_reason: 'returned' }, {})).ok).toBe(true);
   });
 
   it('G4a-05: a level has no check of its own: it may be any sign (3.10)', async () => {

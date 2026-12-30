@@ -23,6 +23,8 @@ export interface ReviewAppOptions {
   readonly extraModules?: readonly ModuleRegistration[];
   /** Default true. False leaves the Review Centre out: start-up must then refuse (G4-17). */
   readonly review?: boolean;
+  /** Phase 4a part 4a.2: Identity then refuses to start without an equipment provider. */
+  readonly requireArchivedEquipment?: boolean;
 }
 
 export async function reviewModules(options: ReviewAppOptions = {}): Promise<(clock?: () => Date) => ModuleRegistration[]> {
@@ -31,6 +33,7 @@ export async function reviewModules(options: ReviewAppOptions = {}): Promise<(cl
   return (clock) => [
     createIdentityModule({
       requireArchivedWork: true,
+      requireArchivedEquipment: options.requireArchivedEquipment === true,
       provideCeoReentry: requiresCeoReentry(operational.operationalModule),
       ...(clock === undefined ? {} : { clock }),
     }),

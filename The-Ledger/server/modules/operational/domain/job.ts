@@ -191,6 +191,7 @@ export const UNFINISHED_KINDS = [
   "deliverable",
   "rate_request",
   "cancellation_request",
+  "asset_assignment",
 ] as const;
 
 export type UnfinishedKind = (typeof UNFINISHED_KINDS)[number];
