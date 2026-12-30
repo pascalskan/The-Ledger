@@ -37,6 +37,18 @@ export function parseUnitCost(field: FieldName, raw: unknown): string {
   return canonical(match, COST_SCALE);
 }
 
+/** `numeric(10,2)` for an asset's rate and `numeric(12,2)` for its purchase cost: 0 or more. */
+const AMOUNTS = { costRate: /^(\d{1,8})(?:\.(\d{1,2}))?$/, purchaseCost: /^(\d{1,10})(?:\.(\d{1,2}))?$/ } as const;
+
+/** An amount of an asset, at most 2 decimals, in the form PostgreSQL returns it. */
+export function parseAmount(field: keyof typeof AMOUNTS, raw: unknown): string {
+  const match = typeof raw === "string" ? AMOUNTS[field].exec(raw) : null;
+  if (match === null) {
+    throw new InvalidValueError(field, "format", "Enter an amount with at most two decimal places.");
+  }
+  return canonical(match, 2);
+}
+
 /** The digits of a canonical decimal as a whole number of its smallest unit. */
 function units(value: string): bigint {
   return BigInt(value.replace(".", ""));

@@ -45,7 +45,9 @@ export function inventoryFixture() {
   const module = createInventoryModule();
   const watched: ModuleRegistration = {
     ...module,
-    apiRouters: { "/stock": (given) => module.apiRouters!["/stock"]!(observing(given)) },
+    apiRouters: Object.fromEntries(
+      Object.entries(module.apiRouters!).map(([path, build]) => [path, (given: ModuleDeps) => build(observing(given))]),
+    ),
   };
 
   beforeAll(async () => {
@@ -67,7 +69,7 @@ export function inventoryFixture() {
     auth = await importAuthKeys(config);
     const logger = createLogger({ service: "api", level: "fatal" });
     const registries = buildRegistries({
-      modules: [createIdentityModule(), tenantModule, watched],
+      modules: [createIdentityModule({ requireArchivedEquipment: true }), tenantModule, watched],
       process: "api",
       pool: pools.app,
       logger,
@@ -124,7 +126,9 @@ export function inventoryFixture() {
       { sub: who.userId, company_id: who.companyId, role: who.role, email: "x@example.invalid", sid },
       auth.platform,
     );
-    const request = supertest(app)[method](`/api/v1/stock${path}`).set("Authorization", `Bearer ${token}`);
+    // A path is under `/stock` unless it names equipment or Identity.
+    const full = /^\/(assets|auth)(\/|\?|$)/.test(path) ? `/api/v1${path}` : `/api/v1/stock${path}`;
+    const request = supertest(app)[method](full).set("Authorization", `Bearer ${token}`);
     return (await (body === undefined ? request : request.send(body))) as unknown as Answer;
   }
 
