@@ -190,7 +190,6 @@ describe('G5-82 one total for the CEO and the job’s PM (D-50)', () => {
     await late(w.j1, w.assignments.w1j1, -2_100_000);
     await both(w.j1, t.p2, '166.00', 'J1 closed, late');
   });
-  it.todo('G5-82: and after C1 corrects P1’s own entry (waits for part 5.4)');
 });
 
 // ---------------------------------------------------------------------------
@@ -300,5 +299,4 @@ describe('G5-87 the warning when a cost and its charge differ (D-49)', () => {
     }
     expect(await listed(g, other.t.c1, '/records?chargeDiffers=true')).toEqual([]);
   });
-  it.todo('G5-87: the request detail (`chargeAfter`, `chargeStands`) and the approval’s answer (wait for part 5.4)');
 });
