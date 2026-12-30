@@ -734,7 +734,9 @@ describe("one's own record, at request, approval and rejection", () => {
     for (const [recordId, decide] of [[again, approve], [direct, reject]] as const) {
       expect(refused((await request(w.ceo, recordId, { amount: "20.00" })).res)).toEqual([403, "OWN_RECORD"]);
       const made = await requested(w.pm, recordId, { amount: "20.00" });
-      expect(refused(await decide(w.ceo, made.requestId))).toEqual([403, "OWN_RECORD"]);
+      for (const act of [approve, reject]) {
+        expect(refused(await act(w.ceo, made.requestId))).toEqual([403, "OWN_RECORD"]);
+      }
       await owner("UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1", [other.userId]);
       const trace = await traced(async () => expect((await decide(w.ceo, made.requestId)).status).toBe(200));
       const type = decide === approve ? "correction_approved" : "correction_rejected";
@@ -1026,10 +1028,14 @@ describe("two that overlap for certain", () => {
     const w = await world();
     const { recordId } = await labour(w, 10);
     const made = await requested(w.pm, recordId, { workedSeconds: 1800 });
+    const other = await labour(w, 20);
+    const decided = await requested(w.pm, other.recordId, { workedSeconds: 1800 });
+    await approved(w.ceo, decided.requestId);
     await pools.owner.inTransaction(async (client) => {
       await client.query(...(workerTime(w) as [string, unknown[]]));
       expect((await reject(w.ceo, made.requestId)).status).toBe(200);
       expect((await reject(w.ceo, made.requestId)).status).toBe(200);
+      expect((await approve(w.ceo, decided.requestId)).status).toBe(200);
     });
   });
 });
@@ -1105,6 +1111,27 @@ const level = async (mutationId: string) =>
     )
   )[0]?.quantity;
 
+/** The events of a correction record that `work` wrote, to publish again. */
+async function sentBy(w: World, type: "voidRecordCreated" | "adjustmentRecordCreated", work: () => Promise<unknown>) {
+  const name = EVENT_CATALOGUE[type].type;
+  const trace = await traced(work);
+  const payload = valuesOfTrace(trace, name)[0]!;
+  const context = createExecutionContext({
+    companyId: toCompanyId(w.companyId),
+    actor: { kind: "user", userId: w.ceo.userId, role: "ceo" },
+  });
+  return () =>
+    publisher.forModule("financial_normalization")(context, (uow) =>
+      uow.events.record({
+        eventType: name,
+        sourceObjectType: "correction_record",
+        sourceObjectId: payload.correctionId as string,
+        jobId: payload.jobId as string,
+        payload: payload as Record<string, string>,
+      }),
+    );
+}
+
 /** Seventeen minutes pass for the corrections of a company; no user of the database may do this. */
 const aged = (w: World) =>
   asOwner(async (query) => {
@@ -1130,15 +1157,17 @@ describe("stock corrections, as Inventory applies them", () => {
     await used(w, raisedLast);
     await drain();
     expect([await level(voidLast), await level(raisedLast)]).toEqual(["-2.500", "-2.500"]);
-    await void_(voidFirst);
-    await raise(raisedFirst);
+    const againVoid = await sentBy(w, "voidRecordCreated", () => void_(voidFirst));
+    const againRaise = await sentBy(w, "adjustmentRecordCreated", () => raise(raisedFirst));
     await void_(voidLast);
     await raise(raisedLast);
     await drain();
     expect([await level(voidFirst), await level(raisedFirst)]).toEqual(["2.500", "-1.500"]);
     await used(w, voidFirst);
     await used(w, raisedFirst);
-    // A second delivery of the usage changes nothing.
+    // A second delivery of a correction or of a usage changes nothing.
+    await againVoid();
+    await againRaise();
     await used(w, voidLast);
     await used(w, raisedLast);
     await drain();
