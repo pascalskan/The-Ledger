@@ -1,6 +1,6 @@
 # THE LEDGER — PHASE 6 SPECIFICATION: ACCOUNTING INTEGRATION MODULE
 
-Version: 0.3 — December 30, 2026
+Version: 0.4 — December 30, 2026
 Status: DRAFT for the PM's review and the owner's answers (§12)
 Author: backend architect
 Branch: `agent/backend-architect/phase-6-spec`, cut from `backend` at `6d4180f1`
@@ -10,6 +10,7 @@ Depends on: Phases 0 to 5, built and tested. Next free migration: 0066.
 |---|---|
 | 0.1 | First draft |
 | 0.2 | PM rulings on three reviews. An unknown send goes to a person; one command records what the other books hold; only expenses are sent; the worker reads two views and no table; comparison, exceptions and controls are a part that can come later (appendix) |
+| 0.4 | PM: `unchanged` refused once a later send was accepted; `prior` keeps how it was confirmed; a flag shows before an exclusion |
 | 0.3 | PM rulings on the recheck: the state rules as tables; a fourth answer `unchanged`; a late answer to an unsettled send is its answer; view timings measured |
 
 **Who is who.** "CEO" and "manager" are people at the company that uses The Ledger. "The owner" owns The Ledger.
@@ -150,7 +151,7 @@ As Phase 5 §3.1. Every table has `company_id uuid not null` with a key to `tena
 | `provider`, `reference`, `operation` (`create`, `update`, `void`), `send_key uuid` | A new key for each attempt |
 | `amount`, `currency`, `entry_date`, `category`, `job_id`, `sequence`, `correction_id` | The payload, frozen. `correction_id` null before any correction |
 | `follows_correction`, `simulated`, `request_id` and `requested_by` (both null: automatic), `created_at` | |
-| `prior` | What the row held before this send (`held_*`, `external_id`, `held_attempt_id`), frozen |
+| `prior` | What the row held before this send (`held_*`, `external_id`, `held_attempt_id`, `confirmed_how`, `confirmed_by`, `confirmed_at`), frozen |
 | `called_at` | Set by step 2, just before the call. Null means no call was made |
 | `outcome` (`accepted`, `refused`, `not_reached`, `unknown`, `not_made`), `error_code`, `external_id`, `finished_at` | Written once |
 | `late_outcome`, `late_external_id`, `late_at` | An answer arriving after `outcome` |
@@ -167,7 +168,7 @@ A row is **unsettled** (`needs_attention`, `outcome_unknown`) while `attempt_id`
 | Name | What it refuses |
 |---|---|
 | `sync_attempts_frozen` | A change to the payload; a second `outcome`, `late_outcome` or `settled_as` |
-| `sync_records_held_needs_evidence` | A change of `held_*`, `external_id` or `confirmed_*` unless (a) `confirmed_how = 'provider'` and the attempt `held_attempt_id`, **of the same row**, has `outcome` or `late_outcome` `accepted` with the same values, or (b) the database role is not `ledger_worker` and the result is `by_hand` or `nothing` |
+| `sync_records_held_needs_evidence` | A change of `held_*`, `external_id` or `confirmed_*` unless (a) `confirmed_how = 'provider'` and the attempt `held_attempt_id`, **of the same row**, has `outcome` or `late_outcome` `accepted` with the same values (`external_id` apart: an accepted send without one keeps the row's), or (b) the database role is not `ledger_worker` and the result is `by_hand`, `nothing`, or exactly the `prior` of an attempt of this row (the answer `unchanged`) |
 | `sync_records_status_check` | `synced` holding `nothing`; `syncing` without an attempt and a lease; `needs_check` in any other status than `syncing` or `needs_attention` |
 | `sync_records_fixed` | A change of `record_id` or `reference`; of `provider` unless the row holds `nothing`, is not `syncing`, not unsettled and not `needs_check`; the one exception is a role other than `ledger_worker` restoring the provider of an attempt of this row (an answer `attempt` or `unchanged`) |
 | `providers_simulated_test_only`, the same on attempts | The simulated provider unless `accounting.is_test_database(current_database())`, true only for names ending in `_test` |
@@ -248,13 +249,13 @@ The four real adapters have no network code and cannot be switched on. **The sim
 | `failed` (will be retried) | `retry_required` | Failed → Retry Required | `failed` |
 | `needs_attention`, or `needs_check` | `needs_attention` | `requires_manual_intervention` | — |
 | `not_needed` | `not_needed` | voided before it was sent | — |
-| `excluded_at`, any status but `syncing` | `do_not_send` | — | — |
+| `excluded_at`, any status but `syncing`, and no `needs_check` | `do_not_send` | — | — |
 
 **Differs:** the record is voided and `held_state = 'present'`; or it is not voided and `held_state` is not `present`, or amount, entry date or category are not the held ones. A correction of anything else sends nothing.
 
 **Worked out, never stored:** `correctionRequired` = `held_state <> 'nothing'` and differs. This is `sync_correction_required` and `*_post_sync`; `waiting`/`sending` is then the correction's `pending`, `synced` again `correction_synced`, `retry_required`/`needs_attention` `correction_sync_failed`.
 
-A never-attempted row holding `nothing` with `approved_on` before `send_from` is `not_needed`, whatever differs; nothing reopens it while that is so.
+A never-attempted row holding `nothing` with `approved_on` before `send_from` is `not_needed`, whatever differs; nothing reopens it while that is so. **Never attempted** means no attempt row exists; one that was `not_made` counts as an attempt, and such a row is stopped with "do not send".
 
 #### The state tables
 
@@ -289,7 +290,7 @@ Effects used in the cells (request; `queued_at`; `next_attempt_at`; count; `fail
 | Do not send | flag, request cleared | ✗`SENDING` | as P | as P | as P | as P | ✗`SETTLE_FIRST` | ✗`SETTLE_FIRST` | as P |
 | Undo do not send | flag off, `queued_at` now | — not excluded | as P | as P | as P | as P | as P | — not excluded | as P |
 | Answer `attempt` | ✗`NOT_UNSETTLED` | ✗`SENDING` | ✗`NOT_UNSETTLED` | ✗`NOT_UNSETTLED` | ✗`NOT_UNSETTLED` | ✗`NOT_UNSETTLED` | `fresh` or `done` | `fresh` or `done` | ✗`NOT_UNSETTLED` |
-| Answer `current` or `nothing` | `fresh` or `done` | ✗`SENDING` | as P | as P | as P | as P | as P | as P | as P |
+| Answer `current` or `nothing` | `fresh` or `done` | ✗`SENDING` | as P | as P | as P | as P | as P | as P | as P; `keep` if it still holds nothing and is `before_send_from` |
 | Answer `unchanged` (that attempt an `update` or `void`; else ✗`ANSWER_NOT_OFFERED`) | ✗ | ✗`SENDING` | ✗ | ✗ | ✗ | ✗ | `fresh` or `done` | `fresh` or `done` | ✗ |
 
 A person's answer clears `needs_check` and follows only from **differs or not**: `fresh` if the record then differs from what is held, else `done`, whatever the reason was and whether or not the value is new. So `nothing` really returns a row to waiting.
@@ -310,7 +311,7 @@ A person's answer clears `needs_check` and follows only from **differs or not**:
 
 The unit that stores a new sent value while the books hold something and it differs, or that sets `held_*` and leaves a difference, writes `accounting_sync_correction_required` if the correction is not `correction_required_for`. So each new correction that changes sent values has its entry, one that lands during `syncing` included.
 
-`not_needed` is not final: an adjustment can reinstate a voided record. An excluded row shows `do_not_send` in every status but `syncing`.
+`not_needed` is not final: an adjustment can reinstate a voided record. An excluded row shows `do_not_send` in every status but `syncing`, unless it is flagged: `needs_check` always shows as `needs_attention` and is always counted there.
 
 ### 4.4 Filling: the sweep
 
@@ -359,11 +360,11 @@ One command for every case where The Ledger cannot know or is wrong. Allowed in 
 | Answer | Held becomes | Allowed (§4.3) |
 |---|---|---|
 | `attempt` | The named attempt's values (`removed` for a `void`) | U: the unknown attempt. C: `check_attempt_id`. U with `needs_check`: either |
-| `unchanged` | What the books held **before that attempt** (its `prior`), on its provider | An `update` or `void` that did not arrive: the unknown one (U), or `check_attempt_id` (C). For a `create` only `nothing` is offered, which means the same |
+| `unchanged` | What the books held **before that attempt** (its `prior`), on its provider | An `update` or `void` that did not arrive: the unknown one (U), or `check_attempt_id` (C). For a `create` only `nothing` is offered, which means the same. Not offered (`ANSWER_NOT_OFFERED`) once a **later** attempt was accepted, in time or late: `prior` is then out of date, and `current` or `nothing` is the true answer |
 | `current` | The record's current values; `removed` with 0.00 if voided; `nothing` if voided and nothing was ever held. The CEO names the `sequence` seen | Any status but `syncing` |
 | `nothing` | `nothing` | Any status but `syncing` |
 
-`attempt` and `unchanged` put the row back on that attempt's provider, since that is whose books they describe. `external_id` and `held_attempt_id`: `attempt` takes the attempt's (an `update` or `void` with no id keeps its `prior`); `unchanged` restores `prior`; `current` keeps both while the row already held an entry, else takes only the id given; `nothing` clears both. `current`, `nothing` and `unchanged` need a short note. An optional `externalId`; an optional `doNotSend` reason, which excludes the row in the same unit and writes the exclusion's own entry, so that in automatic mode "it is not there" need not mean "send it now". An **unsettled** or flagged row must be answered before anything else is done with it. Under the shared provider lock and the row lock it reads Financial afresh, writes `settled_as` on an unsettled attempt, then `held_*` (`by_hand`, except `unchanged`), clears `needs_check`, and follows §4.3: it never says `synced` while something differs, and a never-attempted row before `send_from` stays `not_needed`. A row then holding `nothing` takes the default provider. In manual mode nothing goes until asked again.
+`attempt` and `unchanged` put the row back on that attempt's provider, since that is whose books they describe. `external_id` and `held_attempt_id`: `attempt` takes the attempt's (an `update` or `void` with no id keeps its `prior`); `unchanged` restores `prior`; `current` keeps both while the row already held an entry, else takes only the id given; `nothing` clears both. `current`, `nothing` and `unchanged` need a short note. An optional `externalId`; an optional `doNotSend` reason, which excludes the row in the same unit and writes the exclusion's own entry, so that in automatic mode "it is not there" need not mean "send it now". An **unsettled** or flagged row must be answered before anything else is done with it. Under the shared provider lock and the row lock it reads Financial afresh, writes `settled_as` on an unsettled attempt, then `held_*` (`by_hand`; `unchanged` restores `prior`, how it was confirmed included), clears `needs_check`, and follows §4.3: it never says `synced` while something differs, and a never-attempted row before `send_from` stays `not_needed`. A row then holding `nothing` takes the default provider. In manual mode nothing goes until asked again.
 
 | Dead end | How it ends |
 |---|---|
@@ -407,12 +408,12 @@ HTTP commands: one unit; authority, locks, read, check, write, audit, event. HTT
 | UC6-01 | Change settings: `version` (0 before the first save), mode, retries, `sendFrom` | Stale `version` `409 RECORD_CHANGED`; `sendFrom` not after today. An earlier date resets the sweep; a later one makes never-attempted rows before it `not_needed`, in one statement, the count audited | Same values: `200` |
 | UC6-02 | Enable: provider, `sendFrom` (if none yet; default today) | `available`, else `422 PROVIDER_NOT_AVAILABLE`. Becomes default if there is none | `200` |
 | UC6-03 | Disable | Ends its open requests. Disabling the default leaves none | `200` |
-| UC6-04 | Set the default | Enabled, else `409 PROVIDER_NOT_ENABLED`. Rows holding `nothing`, not `syncing` or unsettled, move to it, their request cleared | `200` |
+| UC6-04 | Set the default | Enabled, else `409 PROVIDER_NOT_ENABLED`. Rows holding `nothing`, not `syncing`, unsettled or `needs_check`, move to it, their request cleared | `200` |
 | UC6-05 | Ask to send: `requestId`, `provider?` (default), `all` or `recordIds` (1 to 200) | Enabled, else `409 PROVIDER_NOT_ENABLED`. `all`: `cutoff` now; no row is written. Records: each a `pending` row of that provider, not excluded (`409 NOT_WAITING`), stamped | Same content: `200`; else `409 ID_IN_USE` |
 | UC6-06 | Withdraw a request | Open | Ended: `200` |
 | UC6-07 | Retry: record | §4.3 (`409 NOT_RETRYABLE`, `SETTLE_FIRST`, `EXCLUDED`); its provider enabled (`409 PROVIDER_NOT_ENABLED`) | `pending`: `200` |
 | UC6-08 | What the other books hold (§4.6): record, `answer`, `attemptId` (for `attempt`), `sequence` (for `current`), `note`, `externalId?`, `doNotSend?` | `409 SENDING`, `NOT_UNSETTLED`, `ANSWER_NOT_OFFERED` (§4.3). Old `attemptId` or `sequence`: `409 RECORD_CHANGED` | `200` only if the row holds that already, is not unsettled or flagged, and any `doNotSend` asked is already there |
-| UC6-09 | Do not send, or undo: `recordIds` (1 to 200), reason | Each a row, not `syncing` (`409 SENDING`) nor unsettled (`409 SETTLE_FIRST`). All or none | `200` |
+| UC6-09 | Do not send, or undo: `recordIds` (1 to 200), reason | Each a row, not `syncing` (`409 SENDING`), nor unsettled or, for "do not send", `needs_check` (`409 SETTLE_FIRST`). All or none | `200` |
 
 **Tasks** (system actor): `accounting.sweep` (§4.4; one unit per record changed); `accounting.send` (§4.5; and passed leases). **Subscribers:** none. **Queries:** settings, providers, records (status, provider, job, `correctionRequired`), one record with attempts, counts by status, requests.
 
@@ -507,7 +508,7 @@ As Phase 5 §9.1; rows in `server/tests/gate/phase-6-accounting/`. Tasks are ste
 | G6-20 | Commit a record whose `approved_at` is more than 15 minutes behind the watermark; more than 500 rows in the recent window with the budget spent | Found by the full pass; the recent pass ends and the watermark moves | R |
 | G6-21 | Sweep twice; two sweeps with the row lock held | One row; no extra entry | R |
 | G6-22 | The view's values against the records route, through a chain of corrections | Equal | G |
-| G6-23 | Stale `version`; no default with rows to refresh; change the default with rows held, unsettled, failed and waiting | `409`; refreshed; only rows holding nothing and settled move | A |
+| G6-23 | Stale `version`; no default with rows to refresh; change the default with rows held, unsettled, flagged, failed and waiting | `409`; refreshed; only rows holding nothing and settled move | A |
 | G6-30 | Send, then adjust; sweep | `correctionRequired`; `_correction_required` (source record, destination correction record); one `update` of the current value. **Roadmap gate** | G |
 | G6-31 | Send, void, then reinstate | `void`, then `create` with a new send key, present in the provider; both close the correction | G |
 | G6-32 | Send, then correct the description only | No flag, nothing sent | A |
@@ -525,8 +526,8 @@ As Phase 5 §9.1; rows in `server/tests/gate/phase-6-accounting/`. Tasks are ste
 | G6-44 | Retry interval, limit 5, off; an old `next_attempt_at` then Retry; `cannot_correct`; two timeouts in a row; the time budget; `stop()` during a provider call | As §4.5; sends at once; no `AccountingSyncFailed` for a blocked one; the run ends | A, G |
 | G6-45 | Every simulated result: rows, events, audit, responses; a send not made | All say `simulated`; none says sent | A |
 | G6-46 | An open transaction while the adapter is called | None | A |
-| G6-47 | Every cell of §4.3's trigger table that a command reaches; `unchanged` on a flagged row after `attempt` then a late `refused`; ids after each answer; `current` after the record changed and on a voided record; `synced` while differing; `nothing` on a row already sent the same value; `nothing` with `doNotSend` in automatic mode; a repeat on a flagged row; each dead end of §4.6 | As the table: status, request, `queued_at`, next attempt, count, code | A, G |
-| G6-48 | Do not send a row named in an open request, then sweep, ask `all`, correct; Retry; undo | Never sent; `409 EXCLUDED`; shown `do_not_send`; then waits for a new request | A |
+| G6-47 | Every cell of §4.3's trigger table that a command reaches; `unchanged` on a flagged row after `attempt` then a late `refused`, and the same after a later accepted send (refused); ids after each answer; `current` after the record changed and on a voided record; `synced` while differing; `nothing` on a row already sent the same value; `nothing` with `doNotSend` in automatic mode; a repeat on a flagged row; each dead end of §4.6 | As the table: status, request, `queued_at`, next attempt, count, code | A, G |
+| G6-48 | Do not send a row named in an open request, then sweep, ask `all`, correct; Retry; undo | Never sent; `409 EXCLUDED`; shown `do_not_send` (`needs_attention` once flagged); then waits for a new request | A |
 | G6-49 | An unknown `update` and `void`, answered `unchanged`; `unchanged` on an unknown `create`; an `update` of an entry typed by hand | Held stays; sent again as the same operation, **no second entry** (also on a flagged row); `409 ANSWER_NOT_OFFERED`; `cannot_correct`, no call | A, G |
 | G6-60 | Take every row of `financial` **and `review`**; call every accounting route with valid, forged and repeated bodies; run every task through success and failure; take them again | Identical. **Gate 1, application** | A |
 | G6-61 | SQL in `accounting` naming a `financial` table; role names outside the policy file | None | A |
