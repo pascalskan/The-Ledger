@@ -308,10 +308,17 @@ describe("usage never applied (F4a-5)", () => {
       mutationIds: [altered.mutationId, missing.mutationId, elsewhere.mutationId],
       equipmentRecordIds: [changed.equipmentRecordId, never.equipmentRecordId],
     });
+    // The same from the API's pool, where Phase 5's check runs.
+    expect(
+      await f.inApiUnit(c.ceo, (uow) =>
+        findUnappliedUsage(uow, { mutations: [applied, missing], equipmentRecords: [kept, never] }),
+      ),
+    ).toEqual({ mutationIds: [missing.mutationId], equipmentRecordIds: [never.equipmentRecordId] });
     expect(await ask(c, [], [])).toEqual({ mutationIds: [], equipmentRecordIds: [] });
     const many = <T>(make: () => T) => Array.from({ length: 201 }, make);
-    await expect(ask(c, many(() => missing), [])).rejects.toThrow("at most 200");
-    await expect(ask(c, [], many(() => never))).rejects.toThrow("at most 200");
+    const tooMany = { code: "VALIDATION_ERROR", details: { ids: ["Ask about at most 200 records at once."] } };
+    await expect(ask(c, many(() => missing), [])).rejects.toMatchObject(tooMany);
+    await expect(ask(c, [], many(() => never))).rejects.toMatchObject(tooMany);
   });
 });
 

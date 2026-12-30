@@ -118,16 +118,22 @@ export async function movementViews(
   );
   const jobIds = movements.flatMap((movement) => (movement.jobId === null ? [] : [movement.jobId]));
   const jobs = await inBlocks(jobIds, (block) => deps.operations.getJobContexts(uow, block));
-  const managers = new Map(jobs.map((job) => [job.jobId as string, job.assignedPmId as string]));
+  const byId = new Map(jobs.map((job) => [job.jobId as string, job]));
+  // A job's content is its own manager's and the CEO's (D-46).
+  const sees = (jobId: string | null) =>
+    jobId !== null && seesJobContent(actor, (byId.get(jobId)?.assignedPmId as string | undefined) ?? null);
   const person = await personRefs(
     deps.users,
     uow,
-    movements.flatMap((movement) => [movement.recordedBy, movement.requestedBy]),
+    movements.flatMap((movement) => [
+      movement.recordedBy,
+      movement.requestedBy,
+      sees(movement.jobId) ? movement.workerId : null,
+    ]),
   );
   return movements.map((movement) => {
     const cost = costs.get(movement.movementId);
-    // A job's content is its own manager's and the CEO's (D-46).
-    const shown = movement.jobId !== null && seesJobContent(actor, managers.get(movement.jobId) ?? null);
+    const shown = sees(movement.jobId);
     return {
       movementId: movement.movementId,
       kind: movement.kind,
@@ -141,7 +147,8 @@ export async function movementViews(
       unitCost: cost?.unitCost ?? null,
       totalCost: cost === undefined ? null : totalCost(movement.quantity, cost.unitCost),
       jobId: shown ? movement.jobId : null,
-      workerId: shown ? movement.workerId : null,
+      jobTitle: shown ? byId.get(movement.jobId!)!.title : null,
+      worker: person(shown ? movement.workerId : null),
       submissionId: shown ? movement.submissionId : null,
       writeOffRequestId: movement.writeOffRequestId,
       requestedBy: person(movement.requestedBy),

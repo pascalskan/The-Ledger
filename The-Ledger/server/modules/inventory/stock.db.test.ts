@@ -458,10 +458,15 @@ describe("movements (UC4a-10 to 12, Q4a-04, 05)", () => {
     const seen = async (who: Person, query = "") =>
       (await get(who, `/movements?limit=50${query}`)).body.data.find((row: { movementId: string }) => row.movementId === used);
     for (const who of [w.ceo, w.pm]) {
-      expect(await seen(who)).toMatchObject({ jobId, workerId: w.worker.userId, recordedBy: null, unitCost: null });
+      expect(await seen(who)).toMatchObject({
+        jobId, jobTitle: "Clean", worker: { userId: w.worker.userId, displayName: "worker person", archived: false },
+        recordedBy: null, unitCost: null,
+      });
       expect(await seen(who, `&jobId=${jobId}`)).toBeDefined();
     }
-    expect(await seen(w.otherPm)).toMatchObject({ quantity: "-2.000", jobId: null, workerId: null, submissionId: null });
+    expect(await seen(w.otherPm)).toMatchObject({
+      quantity: "-2.000", jobId: null, jobTitle: null, worker: null, submissionId: null,
+    });
     expect(f.said(await get(w.otherPm, `/movements?jobId=${jobId}`))).toBe("404 NOT_FOUND");
     expect(f.said(await get(w.otherPm, `/movements?jobId=${uuid()}`))).toBe("404 NOT_FOUND");
     // The CEO is told the same of a job that is not there, or is another company's.
