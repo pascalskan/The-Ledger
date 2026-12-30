@@ -61,6 +61,7 @@ describe("the correction types", () => {
       "adjustment_request_created",
       "correction_approved",
       "correction_rejected",
+      "payroll_record_correction_required",
     ]);
     const events = Object.values(EVENT_CATALOGUE).filter((event) => /Correction|VoidRecord|AdjustmentRecord/.test(event.type));
     expect(events.map((event) => event.type)).toEqual([
