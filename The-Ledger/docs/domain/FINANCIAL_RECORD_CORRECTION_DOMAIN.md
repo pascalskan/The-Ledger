@@ -2,7 +2,7 @@
 
 ## Frozen Domain Definition
 
-Version: 1.1 — amended December 28, 2026 with the owner's approval (D-36 in BACKEND_OPEN_DECISIONS)
+Version: 1.2 — amended December 28 and 30, 2026 with the owner's approval (D-36, D-47 to D-49, D-51 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -38,11 +38,11 @@ Financial records are the immutable output of the approval workflow. They are cr
 | Record Type | Source Submission |
 |---|---|
 | `TimesheetEntry` | Approved timesheet submission |
-| `ExpenseEntry` | Approved expense submission |
+| `ExpenseEntry` | Approved expense submission, a direct cost (D-48) included |
 | `InventoryMutation` | Approved inventory usage record |
 | `EquipmentUsageRecord` | Approved equipment usage record |
 | `InvoiceLineItem` | Approved billable item (or PM/CEO invoice creation action) |
-| `FinancialMutation` | Any approved direct financial adjustment (CEO-created) |
+| `FinancialMutation` | Any approved direct financial adjustment (CEO-created). Not used in v1: a cost without a worker's submission is a direct cost, an `ExpenseEntry` (D-48) |
 | `PayrollRecord` | Aggregated from approved `TimesheetEntry` records |
 
 All of these record types are subject to the correction rules in this domain.
@@ -67,7 +67,7 @@ There are two types of correction: **Void** and **Adjustment**.
 
 A void is the complete reversal of an original financial record.
 
-A void creates a **Void Record** — a correction record that exactly offsets the original record's financial values (signs reversed). The combined effect of the original record and its void record is zero financial impact.
+A void creates a **Void Record** — a correction record that exactly offsets the original record's financial values (signs reversed). The combined effect of the original record and its void record is zero financial impact. If the record was adjusted before, the void offsets its **current** value, so that the result is still zero (D-51).
 
 ### When to Use a Void
 
@@ -84,7 +84,7 @@ A Void Record carries:
 - `original_record_id` (the ID of the record being voided)
 - `original_record_type` (the type of the original record)
 - `job_id` (same as original)
-- `amount` (negated value of the original)
+- `amount` (negated current value of the record)
 - `void_reason` (mandatory free-text — what was wrong and why the record must be voided)
 - `requested_by` (user ID of the person who identified the error and requested the void)
 - `approved_by` (CEO user ID — always)
@@ -178,6 +178,14 @@ For an adjusted record: the corrected value is used in financial reporting. The 
 
 The job mini-ledger reflects the net corrected financial position. A voided expense is not included in the job's cost total. An adjusted timesheet is reflected at its corrected gross value.
 
+### A Billable Expense and Its Client Charge (D-49)
+
+The two are corrected separately. Voiding or adjusting an `ExpenseEntry` never changes its `InvoiceLineItem`, and the reverse. Whenever their current amounts differ, the CEO is shown a warning: on both records, in a list, and before the correction is approved. The CEO corrects the charge by hand; it may be above or below the cost.
+
+### Hours (D-47)
+
+A timesheet's value is the hours worked × the rate. A correction of the hours worked or the rate changes the labour cost and the pay. A correction of the billable hours alone changes neither.
+
 ---
 
 ## ACCOUNTING SYNC IMPACT
@@ -209,7 +217,7 @@ The audit trail records: what was originally synced, that a correction was creat
 
 If an approved `TimesheetEntry` is corrected after the relevant `PayrollRecord` has been exported:
 - A void or adjustment is created against the `TimesheetEntry` as normal
-- The `PayrollRecord` is flagged as `correction_pending`
+- If the pay changes, the `PayrollRecord` is flagged as `correction_pending`
 - An audit entry is created: `payroll_record_correction_required`
 - The company is notified that a previously exported payroll period contains a corrected entry
 
@@ -293,7 +301,7 @@ All entries carry: `who`, `what`, `when`, `source_object_id` (original record ID
 2. A correction always creates a new correction record referencing the original. The original is never deleted.
 3. Only the CEO may approve a correction. No exception, no delegation in v1.
 4. A correction requires a mandatory written reason. Corrections without reasons are not permitted.
-5. A void produces a correction record with the exact negation of the original record's financial values.
+5. A void produces a correction record with the exact negation of the record's current financial values: the original's, or the corrected ones if it was adjusted before (D-51).
 6. An adjustment produces a correction record carrying the delta between the original and corrected values.
 7. Financial reporting at all levels must reflect net corrected values, not raw original values.
 8. If the original record was synced to an accounting system, a `sync_correction_required` flag is set on the correction record.

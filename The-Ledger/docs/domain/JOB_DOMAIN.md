@@ -2,7 +2,7 @@
 
 ## Frozen Domain Definition
 
-Version: 1.2 — amended December 28, 2026 with the owner's approval (D-27, D-30, D-35, D-36, D-39, D-40 in BACKEND_OPEN_DECISIONS)
+Version: 1.3 — amended December 28 and 30, 2026 with the owner's approval (D-27, D-30, D-35, D-36, D-39, D-40, D-47 to D-50 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -180,6 +180,8 @@ Worked hours that reach the platform after a job is `closed` or `cancelled` are 
 
 An expense that reaches the platform after a job is `closed` or `cancelled` is not refused, a corrected one included. It waits, marked as late, for the CEO or the job's PM, within the PM's usual limits. It is approved or rejected like any other expense. The job's status does not change. Reports and issues that arrive late are refused.
 
+A direct cost added by a PM or the CEO to a finished job (D-48) is a late cost too, and only the CEO decides it.
+
 ---
 
 ## JOB CANCELLATION
@@ -275,8 +277,8 @@ The job mini-ledger aggregates:
 
 | Record Type | Financial Dimension |
 |---|---|
-| `TimesheetEntry` | Labour cost |
-| `ExpenseEntry` | Direct expense cost |
+| `TimesheetEntry` | Labour cost: hours worked × rate (D-47) |
+| `ExpenseEntry` | Direct expense cost, direct costs added by a PM or the CEO included (D-48) |
 | `InventoryMutation` | Materials cost |
 | `EquipmentUsageRecord` | Equipment cost |
 | `InvoiceLineItem` (revenue) | Revenue |
@@ -292,7 +294,9 @@ Job financial health metrics (calculated from the above):
 - Gross Margin = Total Revenue − Total Cost
 - Gross Margin % = Gross Margin ÷ Total Revenue
 
-All corrections (voids and adjustments) are reflected in net totals as defined by the Financial Record Correction Domain.
+All corrections (voids and adjustments) are reflected in net totals as defined by the Financial Record Correction Domain. The client charge of a billable expense does not follow a correction of the expense (D-49).
+
+The CEO, and the PM of the job, see the full totals, the whole labour cost included (D-50). Margin is not shown until invoicing is designed (D-51).
 
 ---
 

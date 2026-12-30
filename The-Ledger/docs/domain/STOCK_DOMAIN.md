@@ -2,7 +2,7 @@
 
 ## Frozen Domain Definition
 
-Version: 1.0
+Version: 1.1 — amended December 30, 2026 with the owner's approval (D-44, D-45 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -192,7 +192,7 @@ When a worker records stock usage in their report, the location of the stock is 
 2. Otherwise, the worker's assigned vehicle stock is used.
 3. Otherwise, the company depot is used.
 
-The location resolution is applied at approval time and recorded on the InventoryMutation. Location resolution is advisory in v1 — the PM can override the location during review if the auto-resolution is incorrect.
+The location resolution is applied at approval time and recorded on the InventoryMutation. Location resolution is advisory in v1 — the PM can override the location during review if the auto-resolution is incorrect. A PM may not choose a store on a site they are not the manager of, except the store of the job's own site (D-45).
 
 ---
 
@@ -238,7 +238,7 @@ Replenishment creates a positive InventoryMutation (stock-in), increasing the `q
 | `recorded_at` | Timestamp |
 | `notes` | Optional — supplier name, batch reference, delivery note number |
 
-Stock replenishment does not require CEO-specific approval (unlike report approval which triggers deduction). Either the PM or CEO may record incoming stock.
+Stock replenishment does not require CEO-specific approval (unlike report approval which triggers deduction). Either the PM or CEO may record incoming stock. A PM may not record it at a store on a site they are not the manager of (D-45). There is no separate stock count: extra stock found is recorded as a receipt (D-44).
 
 **Decision:** The unit_cost on a replenishment event may differ from the catalogue unit_cost (price changes, different supplier). The catalogue unit_cost is the default used for future InventoryMutation records. When a replenishment records a different unit_cost, the PM or CEO may choose to update the catalogue unit_cost to reflect the new price. Batch cost averaging is deferred; v1 uses the catalogue unit_cost at the time of approval as the cost basis for each usage.
 
@@ -252,7 +252,7 @@ A stock transfer creates two InventoryMutation records:
 1. A negative mutation at the source location (stock-out)
 2. A positive mutation at the destination location (stock-in)
 
-Stock transfers are a PM or CEO action. They are not submissions and do not enter Review Centre. They are operational records.
+Stock transfers are a PM or CEO action. They are not submissions and do not enter Review Centre. They are operational records. A PM may not move stock into or out of a store on a site they are not the manager of (D-45); depots and vehicles are open to every PM.
 
 A stock transfer does not create a job cost. Transfers are internal logistics, not job expenses.
 
@@ -266,6 +266,8 @@ A write-off creates a negative InventoryMutation at the relevant location with `
 
 Stock write-offs require CEO approval in v1 — they reduce company assets and require governance oversight.
 
+A PM may ask for a write-off of missing, damaged or expired stock, with the reason. The request changes no level and no figure. It takes effect only when the CEO approves it: the level is checked again and the unit cost is the one in force at that moment. The CEO may decline it (D-44).
+
 ---
 
 ## RBAC
@@ -273,7 +275,7 @@ Stock write-offs require CEO approval in v1 — they reduce company assets and r
 | Role | Can View Catalogue | Can Record Usage (in Report) | Can Approve Usage | Can Replenish | Can Write Off | Can Transfer |
 |---|---|---|---|---|---|---|
 | Worker | Yes (for selection in report) | Yes | No | No | No | No |
-| PM | Yes | No (not workers) | Yes (own jobs) | Yes | No | Yes |
+| PM | Yes | No (not workers) | Yes (own jobs) | Yes (not at another PM's site) | Request only (D-44) | Yes (not at another PM's site) |
 | CEO | Yes | No | Yes (all) | Yes | Yes | Yes |
 | Client | No | No | No | No | No | No |
 
@@ -286,6 +288,7 @@ Stock write-offs require CEO approval in v1 — they reduce company assets and r
 | InventoryMutation created (job usage — approved) | `inventory_mutation_created` |
 | Stock replenishment recorded | `stock_replenishment_recorded` |
 | Stock transfer recorded | `stock_transfer_recorded` |
+| Stock write-off requested, declined or withdrawn (D-44) | `stock_writeoff_requested`, `stock_writeoff_declined`, `stock_writeoff_withdrawn` |
 | Stock write-off approved | `stock_writeoff_approved` |
 | Low stock alert triggered | `stock_low_alert_triggered` |
 | Stock item added to catalogue | `stock_item_created` |
@@ -304,7 +307,7 @@ All entries carry: `who`, `what`, `when`, `source_object_id` (mutation_id or sto
 5. Approved InventoryMutation records are immutable. Corrections follow the Financial Record Correction Domain.
 6. Stock level quantity cannot go below zero in the system. If a report approval would cause a negative quantity, the system flags this as a stock discrepancy — the approval proceeds (the operational reality is that the stock was used) but an alert is generated for the PM/CEO to investigate the discrepancy.
 7. Stock transfer records are not job costs. Job attribution on a stock transfer is null.
-8. Stock write-offs require CEO approval. PMs may not write off stock.
+8. Stock write-offs require CEO approval. PMs may request one; nothing changes until the CEO approves it (D-44).
 9. The unit cost on an InventoryMutation is frozen at approval time. Stock catalogue price changes do not retroactively affect approved records.
 10. Demo company stock data must never appear in a real-business company context.
 
@@ -338,7 +341,7 @@ All entries carry: `who`, `what`, `when`, `source_object_id` (mutation_id or sto
 | Stock locations | Depot, Vehicle, Site |
 | Location resolution | Auto-inferred from job/worker context; PM/CEO override available |
 | Stock replenishment | PM or CEO action; no Review Centre approval |
-| Stock write-off | CEO approval required |
+| Stock write-off | CEO approval required; a PM may request it (D-44) |
 | Stock transfer | PM or CEO action; no Review Centre approval |
 | Low stock alerts | Informational notification; no automatic purchasing |
 | Negative quantity | Allowed (flagged as discrepancy); alert generated |

@@ -1,7 +1,7 @@
 # THE LEDGER — EXPENSE DOMAIN
 ## Frozen Domain Definition
 
-Version: 1.1 — amended December 28, 2026 with the owner's approval (D-34 to D-37 in BACKEND_OPEN_DECISIONS)
+Version: 1.2 — amended December 28 and 30, 2026 with the owner's approval (D-34 to D-37, D-48, D-49 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -30,6 +30,14 @@ An expense is NOT:
 - A subcontractor engagement with a formal purchase order — outside scope for v1
 
 Expenses originate in field reality. A worker buys materials from a trade counter because the job requires them. A worker pays for parking at a site. A worker hires a day-rate subcontractor informally. These are expenses. They cost real money against the job. They must enter the approval chain before they become financially real.
+
+### Direct Costs (D-48)
+
+A PM, on a job they manage, or the CEO may add a cost to a job without a worker submitting anything. It is an expense submission marked as a direct cost, with the same fields and a mandatory **reason**. It goes through the Review Centre like any other:
+- **Added by a PM:** it counts only when the CEO approves it, whatever the amount.
+- **Added by the CEO:** entering it is the approval, and it counts at once. If a receipt is to be attached, it waits until the file has arrived and the CEO confirms it. This is the only case in which someone decides what they entered themselves.
+- It belongs to no worker. Nobody is reimbursed through it, and it never creates pay, hours or a stock movement.
+- On a finished job it waits as a late cost, for the CEO only.
 
 ---
 
@@ -99,6 +107,8 @@ An expense may be marked as billable to the client.
 2. A pending `InvoiceLineItem` is created against the job, referencing the expense. Status: `pending_inclusion`.
 3. The `InvoiceLineItem` must be explicitly included in an invoice by the PM or CEO before it reaches the client. Approval of the expense does not automatically add it to an invoice — it creates the line item in a pending state for deliberate inclusion.
 
+4. From then on the client charge stands by itself. It does not change when the expense is corrected or voided, because what the client is charged is agreed for the job. The CEO is warned when the two amounts no longer match, and changes the charge by hand (D-49).
+
 **Decision rationale:** Billable expenses are a common field service pattern (client reimbursable costs, rechargeable materials). Separating the expense approval from the invoice inclusion decision preserves the PM/CEO's ability to choose which period's invoice includes the recharged cost. It also prevents a worker's expense submission from accidentally appearing on a client-facing document without explicit PM/CEO review.
 
 ---
@@ -110,6 +120,7 @@ An expense may be marked as billable to the client.
 | Amount ≤ £500 AND not billable | PM (scoped to their assigned jobs) or CEO |
 | Amount > £500 AND not billable | CEO only |
 | Billable to client (any amount) | CEO only |
+| Direct cost added by a PM (any amount, D-48) | CEO only |
 
 **Decision rationale:** A £500 threshold covers the routine field expense range (materials, tools, travel, accommodation for a night) without requiring CEO involvement for every small cost. The £500 figure is appropriate for the target business size (5–200 workers). Billable expenses always require CEO approval because they directly affect client invoices, which are a financial governance matter. PMs retain approval authority for non-billable operational expenses within their job scope, consistent with their defined responsibilities.
 
@@ -155,7 +166,7 @@ Worker creates expense submission
 
 The `ExpenseEntry` carries:
 - `job_id` (attribution)
-- `worker_id` (who incurred the cost)
+- `worker_id` (who incurred the cost; none for a direct cost, D-48)
 - `amount`
 - `currency`
 - `category`
@@ -219,6 +230,7 @@ Every expense action generates an immutable audit entry. The following actions m
 | Expense entered Review Centre | `expense_pending_review` |
 | Expense approved | `expense_approved` |
 | Expense rejected (with reason) | `expense_rejected` |
+| Direct cost added, with its reason (D-48) | `expense_direct_cost_added` |
 | Expense resubmitted after rejection | `expense_resubmitted` |
 | Receipt override used during approval | `expense_receipt_override` |
 | Billable expense approved (invoice line created) | `expense_billable_approved` |
@@ -232,8 +244,8 @@ All audit entries carry: `who`, `what`, `when`, `source_object_id`, `destination
 | Role | Can Submit | Can View Own | Can Approve | Can View All |
 |---|---|---|---|---|
 | Worker | Yes | Yes (own submissions only) | No | No |
-| PM | No | No | Yes (≤ £500, non-billable, own jobs) | Yes (own jobs only) |
-| CEO | No | No | Yes (all) | Yes (all) |
+| PM | Direct costs, on own jobs (D-48) | No | Yes (≤ £500, non-billable, own jobs; never a direct cost) | Yes (own jobs only) |
+| CEO | Direct costs (D-48) | No | Yes (all) | Yes (all) |
 | Client | No | No | No | No |
 
 Workers never see financial records created from their expense submissions. They see submission status (pending, approved, rejected) only — not the financial value of normalized records or how the expense affects job margin.
@@ -242,7 +254,7 @@ Workers never see financial records created from their expense submissions. They
 
 ## CONSTRAINTS AND INVARIANTS
 
-1. An expense cannot be submitted against a job the worker is not currently assigned to. One exception: for a grace period after a worker is taken off a job, 3 days unless set otherwise at the removal, their expenses are accepted with a warning to the reviewer. What arrives later is refused and the worker is told to speak to their manager (D-34).
+1. An expense cannot be submitted against a job the worker is not currently assigned to. One exception: for a grace period after a worker is taken off a job, 3 days unless set otherwise at the removal, their expenses are accepted with a warning to the reviewer. What arrives later is refused and the worker is told to speak to their manager (D-34). A direct cost has no worker, so this does not apply to it (D-48).
 2. An expense amount must be positive. Zero-value expenses are invalid.
 3. A billable expense cannot be approved by a PM. The system must block PM approval of billable expenses at the engine level, not merely at the UI level.
 4. An approved expense cannot be deleted, voided, or modified. Corrections require a new submission process (outside this domain — see Financial Record Correction Domain, to be defined).
@@ -276,6 +288,8 @@ The following are explicitly outside this domain definition and must be addresse
 | Receipt threshold | Optional ≤ £25; Required > £25; Missing receipt above threshold = Review Centre warning, not block |
 | Receipt override | Permitted with mandatory reason, generates audit entry |
 | Billable expenses | Supported; default non-billable; billable creates pending InvoiceLineItem; CEO-only approval |
+| Direct costs | A PM or the CEO may add one with a reason; a PM's needs the CEO's approval (D-48) |
+| Client charge after a correction | Does not follow the expense; the CEO is warned and changes it by hand (D-49) |
 | PM approval threshold | ≤ £500, non-billable, on assigned jobs |
 | CEO approval threshold | > £500 OR billable (any amount) |
 | Advance payments | Out of scope for v1 |

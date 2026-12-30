@@ -246,6 +246,7 @@ There is no static permission table in v1. Permissions are derived from role + c
 | Approve timesheet (own jobs) | Yes | Yes | No | No |
 | Approve expense ≤£500, non-billable, in pounds (own jobs) | Yes | Yes | No | No |
 | Approve expense >£500, billable or in another currency | Yes | No | No | No |
+| Add a direct cost (D-48) | Yes (counts at once) | Own jobs; the CEO approves | No | No |
 | Approve report (own jobs) | Yes | Yes | No | No |
 | Reject any submission | Yes | Yes (own jobs) | No | No |
 | Approve financial correction (void/adjust) | Yes | No | No | No |
@@ -254,8 +255,10 @@ There is no static permission table in v1. Permissions are derived from role + c
 | Configure accounting provider | Yes | No | No | No |
 | Provision portal account | Yes | No | No | No |
 | Change worker classification | Yes | No | No | No |
+| Add an asset, set its cost (D-43) | Yes | Request only | No | No |
 | Retire asset | Yes | No | No | No |
-| Approve stock write-off | Yes | No | No | No |
+| Approve stock write-off | Yes | Request only (D-44) | No | No |
+| Move stock at another PM's site (D-45) | Yes | No | No | No |
 | Access Analytics Centre | Yes | No | No | No |
 | Access Reporting Centre | Yes | No | No | No |
 | Access Automation Centre | Yes | No | No | No |

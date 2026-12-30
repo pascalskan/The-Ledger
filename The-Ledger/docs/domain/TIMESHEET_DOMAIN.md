@@ -2,7 +2,7 @@
 
 ## Frozen Domain Definition
 
-Version: 1.2 — amended December 28, 2026 with the owner's approval (D-26, D-27, D-32, D-33 in BACKEND_OPEN_DECISIONS)
+Version: 1.3 — amended December 28 and 30, 2026 with the owner's approval (D-26, D-27, D-32, D-33, D-47, D-51 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -146,14 +146,16 @@ The CEO may choose to review and approve timesheets directly. This is a governan
 
 ## BILLABLE HOURS ADJUSTMENT
 
-A PM or CEO reviewing a timesheet may adjust the `billable_hours` field during review. This represents a situation where the total hours worked differs from the hours that should be charged to the job (e.g., the worker spent 30 minutes of an 8-hour shift on a different job, travel time is non-billable under the job contract).
+A PM or CEO reviewing a timesheet may adjust the `billable_hours` field during review. This represents a situation where the total hours worked differs from the hours that should be charged to the client (e.g., travel time is non-billable under the job contract). It changes only what the client is charged, never the worker's pay or the job's labour cost (D-47).
+
+If the hours *worked* are wrong — for example 30 minutes of the shift were spent on a different job — the timesheet is rejected so that it can be corrected.
 
 Rules:
 - `billable_hours` cannot exceed `total_hours`.
 - `billable_hours` cannot be negative or zero.
 - Any adjustment to `billable_hours` requires a written reason (entered during review, stored in the audit trail).
-- The gross value (`billable_hours × rate`) is computed on the adjusted `billable_hours`.
-- The worker's total hours (`total_hours`) remains unchanged in the record — it is the operational truth of time worked. Only `billable_hours` is adjusted for financial purposes.
+- The gross value is `total_hours × rate`. It does not change when `billable_hours` is adjusted (D-47).
+- The worker's total hours (`total_hours`) remains unchanged in the record — it is the operational truth of time worked. Only `billable_hours` is adjusted, for charging the client.
 
 ---
 
@@ -161,7 +163,7 @@ Rules:
 
 The Ledger does not calculate overtime in v1.
 
-The `total_hours` field captures actual hours worked. The `billable_hours` field captures hours to be financially attributed to the job. Both are passed to the payroll export as raw data.
+The `total_hours` field captures actual hours worked. The `billable_hours` field captures the hours to be charged to the client. Both are passed to the payroll export as raw data; pay follows `total_hours` (D-47).
 
 Overtime rate calculation (1.5x, 2x, etc.) is applied downstream — by the payroll system or the company's finance function — using the exported timesheet data.
 
@@ -215,7 +217,7 @@ Worker ends shift
 - `break_duration_minutes`
 - `rate`
 - `rate_source`
-- `gross_value`
+- `gross_value` (`total_hours × rate`, D-47)
 - `approved_by`
 - `approved_at`
 - `source_timesheet_id` (the timesheet submission that produced this record)
@@ -226,11 +228,11 @@ Worker ends shift
 
 A `PayrollRecord` is not created per-timesheet. Instead, each approved `TimesheetEntry` is aggregated into the worker's payroll for the relevant period (defined by the payroll export cycle — weekly or monthly in v1, configurable per company).
 
-The `PayrollRecord` is a summary object that accumulates:
+The `PayrollRecord` is a summary object, made once when the payroll export is made (D-51), of:
 - All approved `TimesheetEntry` records for the worker within the period
 - Total hours worked
 - Total gross value
-- Status: `pending_export` | `exported`
+- Status: `exported`. Entries not yet in an export are the worker's pending payroll
 
 Payroll export produces the `PayrollRecord` as a data artifact. The Ledger does not pay workers. It exports payroll data.
 
@@ -364,7 +366,8 @@ If the offline queue is lost (data loss, device failure), the worker must report
 | Rate frozen at | Submission time (shift end) |
 | Overtime calculation | Not in v1 — raw hours exported downstream |
 | Approval authority | PM (own jobs) or CEO — no amount threshold |
-| Billable hours adjustment | PM/CEO may adjust during review; requires reason; worker sees total_hours only |
+| Billable hours adjustment | PM/CEO may adjust during review; requires reason; changes only the client's charge, never pay or labour cost (D-47); worker sees total_hours only |
+| Gross value | Approved hours worked × rate (D-47) |
 | Amendment after approval | Via Financial Record Correction Domain only |
 | Payroll role | Capture and export only — not a payroll calculator |
 | Per-shift vs per-period timesheets | Per-shift in v1 |

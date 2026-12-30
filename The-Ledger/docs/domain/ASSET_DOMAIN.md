@@ -2,7 +2,7 @@
 
 ## Frozen Domain Definition
 
-Version: 1.0
+Version: 1.1 — amended December 30, 2026 with the owner's approval (D-43 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -102,6 +102,10 @@ The cost rate is determined by the company. It represents:
 - Any other basis the company chooses for internal cost attribution
 
 The platform does not calculate depreciation — it applies the configured rate.
+
+### Who Adds Equipment and Sets Its Cost (D-43)
+
+The CEO adds assets to the register and sets the cost model, the cost rate and the purchase cost. A PM may ask for a new asset with its cost, or for another cost of an existing one. The request changes nothing until the CEO approves it: until then the asset is not in the register and cannot be selected, assigned or used, and the old rate stays in force. It counts from the approval, never backwards. The CEO may decline it with a reason.
 
 ---
 
@@ -272,6 +276,7 @@ Site-stationed assets remain in `assigned` status. Their `current_location` is s
 
 | Action | Audit Entry Type |
 |---|---|
+| Asset, or a new cost for one, requested, approved, declined or withdrawn (D-43) | `asset_requested`, `asset_request_approved`, `asset_request_declined`, `asset_request_withdrawn` |
 | Asset added to register | `asset_created` |
 | Asset assigned to job | `asset_assigned_to_job` |
 | Asset assignment ended | `asset_assignment_ended` |
@@ -298,6 +303,7 @@ All entries carry: `who`, `what`, `when`, `source_object_id` (asset_id), `extern
 8. Asset retirement with an active assignment requires the assignment to be ended first.
 9. Workers may not assign assets to jobs. Assignment is a PM or CEO action.
 10. Demo company asset data must never appear in a real-business company context.
+11. An asset or a cost a PM asks for does not count before the CEO approves it (D-43).
 
 ---
 
@@ -329,6 +335,7 @@ All entries carry: `who`, `what`, `when`, `source_object_id` (asset_id), `extern
 | Financial impact | Equipment cost against job mini-ledger |
 | Client billing | Not automatic — PM/CEO adds equipment line to invoice if contract requires |
 | Asset lifecycle states | available → assigned → in_use → maintenance → retired |
+| Adding assets, setting their cost | CEO; a PM may request, and the CEO's approval makes it count (D-43) |
 | Retirement | CEO-only; terminal; history preserved |
 | Maintenance recording | PM or CEO; operational record; no automated scheduling in v1 |
 | Site-stationed assets | Supported; available to all jobs at the site |

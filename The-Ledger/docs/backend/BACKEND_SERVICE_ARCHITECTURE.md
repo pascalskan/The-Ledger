@@ -231,9 +231,9 @@ Each module corresponds to a bounded context from BACKEND_DOMAIN_ARCHITECTURE.md
 - `createStockItem()`, `updateStockItem()`, `discontinueStockItem()`
 - `createStockLocation()`
 - `recordStockReplenishment()`, `recordStockTransfer()`
-- `approveStockWriteOff()` → CEO only
+- `approveStockWriteOff()` → CEO only; `requestStockWriteOff()` → PM (D-44)
 - `getStockLevel(itemId, locationId)`
-- `createAsset()`, `assignAssetToJob()`, `endAssetAssignment()`
+- `createAsset()`, asset cost → CEO; `requestAsset()` → PM, decided by the CEO (D-43); `assignAssetToJob()`, `endAssetAssignment()`
 - `startAssetMaintenance()`, `completeAssetMaintenance()`
 - `retireAsset()` → CEO only
 

@@ -826,7 +826,8 @@ Current architecture relies heavily on:
 
 - Sees all clients, sites, jobs, workers and the schedule; pay rates only on timesheets they check
 - Changes, reviews and approves only their own jobs, sites and clients
-- Requests, and never sets, a pay rate; financial records of own jobs only
+- Requests, and never sets, a pay rate; financial records and full totals of own jobs only
+- May ask for new equipment or its cost, a stock write-off, or a cost added to a job; it counts when the CEO approves it (D-43, D-44, D-48)
 
 ## Worker
 
@@ -863,7 +864,7 @@ Worker Submission
 → Financial Explorer
 → Accounting Sync
 
-Nothing bypasses Review Center.
+Nothing bypasses Review Center. A cost that a Project Manager or the CEO adds to a job without a worker's submission goes through it too, and only the CEO approves it (D-48).
 
 ---
 

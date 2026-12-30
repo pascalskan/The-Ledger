@@ -243,6 +243,7 @@ Future    Document Intelligence Module — not part of v1
 - Approval requires an authenticated human user; `assertAutomationCannotApprove()` refuses any system or automation actor
 - Approval-effects port (D-17): approval, financial records (via the port), audit entries and the approval event in one transaction; Review Centre never imports Financial Normalization
 - Rejection: mandatory reason, frozen after rejection, never deleted; resubmission with `rejected_submission_ref`; correction window closes when the job closes, except for costs
+- Direct costs: a PM or the CEO adds a cost without a worker, through the Review Centre; only the CEO approves (D-48). Added in Phase 5
 - Late costs wait on a finished job for the CEO or its manager (D-35); costs and problems after the grace period are refused (D-34)
 - A leaver's rejected cost or report entered again; corrections on top of decided items, which never move money (D-36)
 - Withdrawal before the reviewer opens the submission only
@@ -276,10 +277,10 @@ Future    Document Intelligence Module — not part of v1
 **Includes:**
 - `inventory` schema: stock items, stock locations, stock levels, assets, asset assignments
 - Stock catalogue (items, units, unit cost), locations (depot, vehicle, site)
-- Replenishment and transfer recording; write-off with CEO approval
+- Replenishment and transfer recording, not by a PM at another PM's site (D-45); write-off with CEO approval, on a PM's request too (D-44)
 - Asset register and lifecycle `available → assigned → in_use → maintenance → retired` (retired is terminal, CEO-only)
 - Asset assignment exclusivity (one active job at a time)
-- Asset cost model (per hour or per use)
+- Asset cost model (per hour or per use); a PM may ask for an asset or its cost, the CEO approves (D-43)
 - Equipment still on a job is confirmed when it closes (D-39)
 - Low stock alert event
 - Stock level updates from `InventoryMutationCreated` (consumer completed in Phase 5)
@@ -303,12 +304,12 @@ Future    Document Intelligence Module — not part of v1
 **Includes:**
 - `financial` schema: timesheet entries, expense entries, inventory mutations, equipment usage records, invoice line items, financial mutations, void records, adjustment records, payroll records
 - Implements the Review Centre's approval-effects port (D-17); every handler runs in the approval transaction and is idempotent by submission ID
-- Timesheet → `TimesheetEntry` with rate resolution and classification frozen at approval
-- Expense → `ExpenseEntry`; billable expense → `InvoiceLineItem (pending_inclusion)`
+- Timesheet → `TimesheetEntry` with rate resolution and classification frozen at approval; value = hours worked × rate (D-47)
+- Expense → `ExpenseEntry`; billable expense → `InvoiceLineItem (pending_inclusion)`, which does not follow later corrections; the CEO is warned when they differ (D-49)
 - Report → one `InventoryMutation` per stock line (unit cost frozen) and one `EquipmentUsageRecord` per equipment line (cost rate frozen)
 - Payroll record contributions by worker, period and classification; generic CSV export per segment (per D-09)
 - Void and adjustment requests (a PM may request on own jobs, finished ones included, D-36) and CEO-only approval; nobody corrects their own items; append-only correction records; original record `status` is the only field that changes
-- Job mini-ledger query, net of corrections
+- Job mini-ledger query, net of corrections; the job's PM sees the full totals (D-50); no margin until D-07 (D-51)
 - Repository exposes no content-update methods for financial records
 - Financial Record Correction domain audit entry types
 - Events: `TimesheetEntryCreated`, `ExpenseEntryCreated`, `InventoryMutationCreated`, `EquipmentUsageRecorded`, `InvoiceLineItemCreated`, `FinancialMutationCreated`, `VoidRecordCreated`, `AdjustmentRecordCreated`, `PayrollRecordContributed`, `CorrectionRequestCreated`, `CorrectionApproved`

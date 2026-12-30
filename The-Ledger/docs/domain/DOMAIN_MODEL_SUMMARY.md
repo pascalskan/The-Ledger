@@ -2,7 +2,7 @@
 
 ## Authoritative Backend Planning Starting Point
 
-Version: 2.2 — amended December 28, 2026 with the owner's approval (D-25 to D-28, D-30, D-32 to D-42 in BACKEND_OPEN_DECISIONS)
+Version: 2.3 — amended December 28 and 30, 2026 with the owner's approval (D-25 to D-28, D-30, D-32 to D-51 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Sessions — June 4, 2026 (Round 1 + Round 2)
@@ -237,6 +237,8 @@ employee ↔ contractor (CEO may change at any time; audit entry created)
 | Expense > £500, non-billable | No | Yes |
 | Expense, billable (any amount) | No | Yes |
 | Expense in a currency other than GBP | No | Yes |
+| Direct cost added by a PM (D-48) | No (may add) | Yes only |
+| Direct cost added by the CEO (D-48) | — | Entering it is the approval |
 | Cost that arrives after a job is closed or cancelled | As any expense (own jobs) | Yes |
 | Issue Log | Not applicable (acknowledgement, not approval) | Not applicable |
 | Financial Record Correction (void/adjustment) | No (may request) | Yes only |
@@ -246,7 +248,8 @@ employee ↔ contractor (CEO may change at any time; audit entry created)
 | Hours that arrive after a job is closed or cancelled | No | Yes only |
 | Client Portal Provisioning | No | Yes only |
 | Asset Retirement | No | Yes only |
-| Stock Write-Off | No | Yes only |
+| New asset, or a new cost for one (D-43) | No (may request) | Yes only |
+| Stock Write-Off | No (may request, D-44) | Yes only |
 
 ### Automation Approval Rules
 
@@ -284,12 +287,13 @@ These are the only points in The Ledger where operational events become financia
 | Timesheet approval | CEO or PM approves timesheet submission | `TimesheetEntry`, `PayrollRecord` contribution |
 | Expense approval (non-billable) | CEO or PM approves non-billable expense | `ExpenseEntry` |
 | Expense approval (billable) | CEO approves billable expense | `ExpenseEntry` + `InvoiceLineItem (pending_inclusion)` |
+| Direct cost (D-48) | CEO approves a PM's, or enters their own | `ExpenseEntry`, + `InvoiceLineItem` if billable |
 | Report approval | CEO or PM approves report submission | `InventoryMutation` per stock item used + `EquipmentUsageRecord` per asset used |
 | Invoice creation | CEO or PM creates invoice | `InvoiceLineItem` records |
 | Financial record void | CEO approves void request | `Void Record` (offsets original) |
 | Financial record adjustment | CEO approves adjustment request | `Adjustment Record` (captures delta) |
 | Stock replenishment | PM or CEO records stock received | Positive `InventoryMutation` (stock-in, not a job cost) |
-| Stock write-off | CEO approves write-off | Negative `InventoryMutation` (no job_id) |
+| Stock write-off | CEO approves write-off, their own or a PM's request (D-44) | Negative `InventoryMutation` (no job_id) |
 
 **No other action in The Ledger creates, modifies, or deletes financial records.**
 
@@ -341,7 +345,7 @@ Report approval does NOT create: TimesheetEntry, ExpenseEntry, InvoiceLineItem.
 `report_submitted`, `report_pending_review`, `report_approved`, `report_rejected`, `report_resubmitted`, `inventory_mutation_created`, `equipment_usage_recorded`
 
 **Expense Domain:**
-`expense_submitted`, `expense_pending_review`, `expense_approved`, `expense_rejected`, `expense_resubmitted`, `expense_receipt_override`, `expense_billable_approved`
+`expense_submitted`, `expense_pending_review`, `expense_approved`, `expense_rejected`, `expense_resubmitted`, `expense_receipt_override`, `expense_billable_approved`, `expense_direct_cost_added`
 
 **Rejection Domain (universal):**
 `submission_pending_review`, `submission_rejected`, `rejection_notified`, `submission_correction_created`, `submission_resubmitted`, `submission_approved`, `submission_withdrawn`
@@ -356,10 +360,10 @@ Report approval does NOT create: TimesheetEntry, ExpenseEntry, InvoiceLineItem.
 `site_created`, `site_updated`, `site_status_changed`, `site_pm_reassigned`, `site_archived`, `job_created_at_site`
 
 **Stock Domain:**
-`inventory_mutation_created`, `stock_replenishment_recorded`, `stock_transfer_recorded`, `stock_writeoff_approved`, `stock_low_alert_triggered`, `stock_item_created`, `stock_item_discontinued`
+`inventory_mutation_created`, `stock_replenishment_recorded`, `stock_transfer_recorded`, `stock_writeoff_requested`, `stock_writeoff_declined`, `stock_writeoff_withdrawn`, `stock_writeoff_approved`, `stock_low_alert_triggered`, `stock_item_created`, `stock_item_discontinued`
 
 **Asset Domain:**
-`asset_created`, `asset_assigned_to_job`, `asset_assignment_ended`, `asset_assigned_to_worker`, `equipment_usage_recorded`, `asset_maintenance_started`, `asset_maintenance_completed`, `asset_retired`, `asset_status_changed`
+`asset_requested`, `asset_request_approved`, `asset_request_declined`, `asset_request_withdrawn`, `asset_created`, `asset_assigned_to_job`, `asset_assignment_ended`, `asset_assigned_to_worker`, `equipment_usage_recorded`, `asset_maintenance_started`, `asset_maintenance_completed`, `asset_retired`, `asset_status_changed`
 
 **Client Request Domain:**
 `client_request_submitted`, `client_request_acknowledged`, `client_request_in_progress`, `client_request_resolved`, `client_request_declined`, `client_request_escalated`, `job_created_from_client_request`
@@ -487,7 +491,9 @@ Worker Actions:
   │
   ├── Expense submitted → Review Centre → Approved
   │     → ExpenseEntry (expense cost)
-  │     → [If billable] → InvoiceLineItem (pending_inclusion)
+  │     → [If billable] → InvoiceLineItem (pending_inclusion); it does not follow later corrections (D-49)
+  │
+  ├── Direct cost added by a PM or the CEO (D-48) → Review Centre → Approved by the CEO → [same path as above]
   │
   └── Issue logged → PM acknowledgement/resolution
         → [If cost_request] → Expense submitted → [same path as above]
@@ -498,7 +504,7 @@ Client Actions:
         → [If accepted] → PM/CEO creates new Job (source_request_id)
 
 Job Mini-Ledger Aggregation:
-  ├── Total Labour Cost (sum of TimesheetEntry.gross_value)
+  ├── Total Labour Cost (sum of TimesheetEntry.gross_value = hours worked × rate, D-47)
   ├── Total Expense Cost (sum of ExpenseEntry.amount)
   ├── Total Materials Cost (sum of |InventoryMutation.total_cost| for job usage)
   ├── Total Equipment Cost (sum of EquipmentUsageRecord.total_cost)

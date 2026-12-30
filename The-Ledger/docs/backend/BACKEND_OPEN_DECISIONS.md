@@ -1,8 +1,8 @@
 # THE LEDGER — BACKEND OPEN DECISIONS
 
-Version: 1.6
-Status: APPROVED — D-01 … D-16 approved by the owner on October 20, 2026; D-17 decided by the PM under the owner's delegation the same day; D-18 … D-24 decided by the owner on December 26, 2026, D-25 … D-31 on December 27, 2026, and D-32 … D-42 on December 28, 2026
-Date: December 28, 2026
+Version: 1.7
+Status: APPROVED — D-01 … D-16 approved by the owner on October 20, 2026; D-17 decided by the PM under the owner's delegation the same day; D-18 … D-24 decided by the owner on December 26, 2026, D-25 … D-31 on December 27, 2026, D-32 … D-42 on December 28, 2026, and D-43 … D-51 on December 30, 2026
+Date: December 30, 2026
 Authority: Backend Documentation Reconciliation Pass
 
 ---
@@ -74,6 +74,15 @@ The frontend engines are reference behaviour, not specification. Where an engine
 | D-40 | Unacknowledged safety and critical problems | Phases 3, 4 | APPROVED (owner, December 28, 2026) |
 | D-41 | The CEO lifts an account's limits | Phases 2, 3, 4 | APPROVED (owner, December 28, 2026) |
 | D-42 | Only open jobs let a manager open jobs at a site | Phase 3 | APPROVED (owner, December 28, 2026) |
+| D-43 | Equipment: a manager may add it; the CEO approves | Phase 4a | APPROVED (owner, December 30, 2026) |
+| D-44 | Missing stock: a manager's write-off request | Phase 4a | APPROVED (owner, December 30, 2026) |
+| D-45 | Stock at another manager's site | Phase 4a | APPROVED (owner, December 30, 2026) |
+| D-46 | The other Phase 4a answers | Phase 4a | APPROVED (owner, December 30, 2026) |
+| D-47 | Pay follows the hours worked | Phases 3, 4, 5 | APPROVED (owner, December 30, 2026) |
+| D-48 | A cost added by a manager or the CEO | Phases 4, 5 | APPROVED (owner, December 30, 2026) |
+| D-49 | The client charge does not follow the cost | Phase 5 | APPROVED (owner, December 30, 2026) |
+| D-50 | A manager sees their job's full labour cost | Phases 4, 5 | APPROVED (owner, December 30, 2026) |
+| D-51 | The other Phase 5 answers | Phase 5 | APPROVED (owner, December 30, 2026) |
 
 ---
 
@@ -200,6 +209,8 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 **Conflict.** The domain fixes the employee/contractor split but not the export file format or field mapping (PARTIAL).
 
 **Recommendation.** Phase 5 builds `PayrollRecord` aggregation by worker, period and classification, plus one generic CSV export per classification segment, matching the prototype's payroll export columns. Provider-specific formats wait for a named payroll provider.
+
+**Amended by D-51 and D-47 (December 30, 2026).** The columns differ from the prototype's, and the file pays the hours worked.
 
 **Docs changed on approval.** BACKEND_IMPLEMENTATION_ROADMAP.md already reflects this proposal.
 
@@ -630,6 +641,123 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 **Design ruling (PM).** "Open" is every status but `closed` and `cancelled`.
 
 **Docs changed for D-32 to D-42.** REJECTION_, EXPENSE_, ISSUE_, JOB_, TIMESHEET_, SCHEDULING_, SITE_, REPORT_ and FINANCIAL_RECORD_CORRECTION_DOMAIN, DOMAIN_MODEL_SUMMARY, the roadmap, and the Phase 3, 4, 4a and 5 specifications.
+
+---
+
+## D-43 — Equipment: a manager may add it and set its cost; the CEO approves
+
+**How D-43 to D-51 came about.** The owner answered the 20 questions of the Phase 4a and Phase 5 plans on December 30, 2026 and approved both plans with those answers. The numbers in brackets are the questions. "CEO" and "manager" are people at the company that uses The Ledger.
+
+**Decision (owner, December 30, 2026; question 1).** Managers can also add equipment and set its cost, but it needs the CEO's approval before it counts. The rest is as recommended: the CEO and managers see prices; managers may add stock items and change unit prices; the CEO sees a list of recent price changes.
+
+**The rules may differ per company later**, so they must stay easy to change. No settings screen is built now.
+
+**Design rulings (PM).**
+- A manager **asks**, as for a pay rate (D-26): for new equipment with its cost model, rate, optional purchase cost and place; for another rate or cost model; for another purchase cost. The request changes nothing: until the CEO approves it, the equipment is in no register, cannot be chosen, assigned or used, and the old rate stays in force. It counts from the approval, never backwards.
+- The manager may withdraw it. The CEO approves or declines, with a reason to decline. The request and its outcome are in the history, with the amounts.
+- The CEO still does all of this directly. Correcting a name, serial number, description or place, and retiring, stay with the CEO.
+- **One place for the rules.** Who may do what, and what needs whose approval, is declared only in the module's `domain/access-policy.ts`. No route, repository, trigger or constraint names a role for them. This holds for every rule of D-43 to D-50.
+
+---
+
+## D-44 — Missing stock: a manager may ask for a write-off
+
+**Decision (owner, December 30, 2026; question 3).** No stock count screen, and extra stock goes in as a receipt. A manager can also enter a write-off for missing stock, but it only takes effect when the CEO approves it.
+
+**Design rulings (PM).**
+- The entry is a request, as in D-43: item, place, quantity and a reason. The count and every money figure stay as they are until the CEO approves.
+- At approval the count is checked again and the unit cost is the one in force then. If the count no longer covers it, it cannot be approved: the CEO declines it, or it waits.
+- The CEO sees who asked and why. A CEO writes off directly, as before.
+- A manager asks only for a store they may move stock at (D-45).
+
+---
+
+## D-45 — Stock at another manager's site
+
+**Decision (owner, December 30, 2026; question 6).** A manager can't move stock into or out of a store at another manager's site. They can take back equipment left on a finished job or held by a person, and send broken items for repair, with their name recorded.
+
+**Design rulings (PM).**
+- It covers every movement a manager makes or asks for: receipts, both ends of a transfer, and write-off requests. "Their" site is one whose assigned manager they are, as for creating the store. A store at a site without a manager is the CEO's.
+- **Approving a report.** Stock may always be drawn from the store of the job's own site, whoever manages that site, because that is where the work was done. A manager who names another place by hand is bound by this rule.
+- Depots and vans belong to no manager and are open to all, as before.
+
+---
+
+## D-46 — The other Phase 4a answers
+
+**Decision (owner, December 30, 2026; questions 2, 4 and 5), as recommended.**
+- (2) A late report naming an item no longer in use, or equipment since retired or in repair, is accepted with a warning to the reviewer.
+- (4) History entries are added for the changes the frozen documents do not name (the types marked `*` in Phase 4a §8), and for the requests of D-43 and D-44.
+- (5) A manager does not see which job or worker used materials or equipment on another manager's job.
+
+---
+
+## D-47 — Pay follows the hours worked
+
+**Decision (owner, December 30, 2026; question 9).** The worker's pay does not fall when a manager cuts the billable hours. Pay, and the job's labour cost, follow the approved hours worked. Billable hours only affect what the client is charged. If the hours worked are wrong, the manager rejects the timesheet so it can be corrected. The pay file pays the hours worked, and can still show billable hours (questions 15 and 19).
+
+**This replaces** TIMESHEET_DOMAIN's `gross value = billable hours × rate`.
+
+**Design rulings (PM).**
+- **Gross value = approved hours worked × rate**, everywhere: the price stored with a timesheet, the value the CEO sees on late hours, the labour cost entry, corrections, payroll and the file.
+- Billable hours stay as they are: 1 second up to the hours worked, equal to them unless a reviewer lowers them with a reason. Until invoicing is designed (D-07) they are recorded and change no figure.
+- Time spent on another job is not a billable cut: the hours worked on *this* job are wrong, so the timesheet is rejected and corrected.
+- **After approval** the CEO corrects the hours worked or the rate, and pay follows. A correction of billable hours alone moves no money and does not flag a pay file. Billable may never end above worked: lowering the hours worked below the billable hours needs the new billable figure in the same request.
+- (15) The CEO may pay hours above the recorded shift, with a reason, up to 16 hours or the shift's start to end, whichever is more. The mark for a shift that pays more than it lasted looks at the hours worked.
+- The worker is still not shown the billable hours. They no longer touch their pay.
+
+---
+
+## D-48 — A cost added by a manager or the CEO
+
+**Decision (owner, December 30, 2026; question 13).** Yes. A manager or the CEO can add a cost to a job without a worker submitting anything. It needs a reason and a history entry. If a manager adds it, the CEO approves it before it counts.
+
+**Design rulings (PM).**
+- It is called a **direct cost**. **It goes through the Review Centre**, as an expense submission marked as direct, so that nothing becomes financially real without a recorded human approval. It has the fields of an expense and a required reason.
+- A manager adds one only on a job they manage. The CEO approves it, whatever the amount.
+- **The CEO's own counts at once.** Entering it is the approval, recorded as such in the same transaction. With a receipt to attach, it waits until the file has arrived and the CEO confirms it. This is the only case in which someone decides what they entered themselves: a direct cost, and a CEO.
+- It is nobody's work and no worker is owed it. It creates one expense entry (and one client charge if billable): never pay, hours or stock. It has no worker, so no assignment or grace period is asked for.
+- Only an amount above zero. Taking money off a job is done by correcting the record that put it there.
+- On a finished job it is a late cost (D-35), decided by the CEO only.
+- **Correcting it** follows D-36: whoever entered it never asks for a correction, and decides on one only as the only active CEO, at someone else's request.
+
+---
+
+## D-49 — What the client is charged does not follow the cost
+
+**Decision (owner, December 30, 2026; question 14).** What the client is charged is agreed for the job, so it does not change when a cost is corrected or cancelled. The CEO is shown a warning when the charge no longer matches the cost, and changes it by hand.
+
+**Design rulings (PM).**
+- A billable cost still creates its client charge at the cost's amount when it is approved. From then on each is corrected alone. The charge may be above or below the cost, and may stand when the cost is cancelled. Its text is fixed too.
+- **The warning** is worked out when read: the two current amounts differ. It is shown on both records, in a list of the job and of the company, and **before** a correction or cancellation of a billable cost is approved. The approval screen also says that the charge will stand.
+- The danger it is there for: a cost cancelled on the wrong job and entered again on the right one leaves the first charge standing, and the client could be charged twice.
+- The warning stays while the amounts differ, also when the CEO set the charge on purpose. It blocks nothing.
+
+---
+
+## D-50 — A manager sees the full labour cost of their own job
+
+**Decision (owner, December 30, 2026; question 18).** A manager sees the full labour cost of their own job, with nothing left out, including late hours and their own hours from when they were a worker. The owner accepts that they could sometimes work out a rate from the total. Individual pay rates still follow D-26 and D-32.
+
+**Design ruling (PM).** One total for everybody. The rate and value of a single labour record or correction stay hidden from managers, as before.
+
+---
+
+## D-51 — The other Phase 5 answers
+
+**Decision (owner, December 30, 2026; questions 7, 8, 10, 11, 12, 15, 16, 17, 19 and 20), as recommended.**
+- (7) Until invoicing is designed a job shows its costs and what is marked to charge the client. No margin.
+- (8) Costs in other currencies are listed beside the pound totals, never in them.
+- (10) The stock count follows what the records say was used. Goods really gone are written off.
+- (11) A cost or hours on the wrong job are cancelled and entered again. There is no "move".
+- (12) An export takes everything approved and not yet exported up to its end date, late hours included.
+- (15) See D-47.
+- (16) Making a pay file asks for the CEO's password and authenticator code. Corrections and downloads do not.
+- (17) A payroll record adds up a person's hours across jobs; every entry in it names its job.
+- (19) **Amends D-09.** The file leaves out labour revenue, margin and the total row, and adds classification, billable hours and the earliest work date. It pays the hours worked (D-47).
+- (20) Two frozen sentences change: a void takes a record to zero from its current value, and a `PayrollRecord` is made once, at export.
+
+**Docs changed for D-43 to D-51.** The canonical context where it names these rules, STOCK_, ASSET_, TIMESHEET_, EXPENSE_, JOB_ and FINANCIAL_RECORD_CORRECTION_DOMAIN, DOMAIN_MODEL_SUMMARY, BACKEND_AUTH_, BACKEND_SERVICE_ and BACKEND_DOMAIN_ARCHITECTURE, the roadmap, and the Phase 3, 4, 4a and 5 specifications.
 
 ---
 
