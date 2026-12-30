@@ -1,4 +1,4 @@
-import { asc, eq, isNull, sql } from "drizzle-orm";
+import { desc, eq, isNull, sql } from "drizzle-orm";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { MaintenanceRecord, MaintenanceRepository, UsageRepository } from "../domain/asset-repositories";
 import { anyOf, onlyRow, positionOf } from "./common";
@@ -65,10 +65,10 @@ export const maintenanceRepository: MaintenanceRepository<UnitOfWork> = {
           eq(records.assetId, assetId),
           after === null
             ? undefined
-            : sql`(${records.startedAt}, ${records.maintenanceId}) > (${after.at}::timestamptz, ${after.id}::uuid)`,
+            : sql`(${records.startedAt}, ${records.maintenanceId}) < (${after.at}::timestamptz, ${after.id}::uuid)`,
         ),
       )
-      .orderBy(asc(records.startedAt), asc(records.maintenanceId))
+      .orderBy(desc(records.startedAt), desc(records.maintenanceId))
       .limit(limit);
   },
 };
@@ -93,10 +93,10 @@ export const usageRepository: UsageRepository<UnitOfWork> = {
           eq(usage.assetId, assetId),
           after === null
             ? undefined
-            : sql`(${usage.recordedAt}, ${usage.equipmentRecordId}) > (${after.at}::timestamptz, ${after.id}::uuid)`,
+            : sql`(${usage.recordedAt}, ${usage.equipmentRecordId}) < (${after.at}::timestamptz, ${after.id}::uuid)`,
         ),
       )
-      .orderBy(asc(usage.recordedAt), asc(usage.equipmentRecordId))
+      .orderBy(desc(usage.recordedAt), desc(usage.equipmentRecordId))
       .limit(limit);
   },
 };

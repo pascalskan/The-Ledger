@@ -9,7 +9,7 @@ import { call } from '../../support/phase3/api.ts';
 import { seedJob } from '../../support/phase3/part-2.ts';
 import {
   aget, apost, assignment, assign, complete, endIt, inventoryGate, maintain, makeAsset, readAsset, refused, retire, scene, sent, setSitePm,
-  tokenFor, type Scene, type Target,
+  tokenFor, type Scene, type Target, outcome
 } from '../../support/phase4a/app.ts';
 import { pauseOn, started } from '../../support/phase4a/races.ts';
 import { count, seedAsset, still } from '../../support/phase4a/seeds.ts';
@@ -33,7 +33,6 @@ const open = (asset: string) =>
   ).then((r) => r.rows);
 const reasonOf = async (assignmentId: string) =>
   (await h.ownerQuery<{ end_reason: string; ended_by: string }>('SELECT end_reason, ended_by FROM inventory.asset_assignments WHERE assignment_id = $1', [assignmentId])).rows[0]!;
-const outcome = (r: { status: number; body: any }) => `${r.status} ${r.body.error?.code ?? ''}`.trim();
 const on = (token: string, asset: string, target: Target, more = {}) => apost(g, token, `/${asset}/assignments`, assignment(target, more));
 const jobIn = (s: Scene, status: 'draft' | 'pending_closure' | 'closed' | 'cancelled') =>
   seedJob(h, s.companyId, { clientId: s.clientId, siteId: s.s1, createdBy: s.ceo.userId, assignedPmId: s.pm1.userId, status });
