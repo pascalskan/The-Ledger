@@ -37,7 +37,7 @@ import {
   type Person,
   type ReadDependencies,
 } from "./context";
-import { readPeople } from "./people";
+import { readPeople, type People } from "./people";
 import { headOf, namesOf } from "./record-reads";
 import { recordView, requestView, type RecordView, type RequestView } from "./record-views";
 
@@ -47,7 +47,7 @@ import { recordView, requestView, type RecordView, type RequestView } from "./re
 export interface CorrectionReadDependencies extends ReadDependencies {
   readonly corrections: Pick<
     CorrectionStore<UnitOfWork>,
-    "findRequest" | "listRequestsByStatus" | "listVoidedEntries" | "listMatchingCosts"
+    "findRequest" | "listRequestsByStatus" | "listVoidedEntries" | "listMatchingCosts" | "lineAmountAtDecision"
   >;
   readonly review: {
     readonly findApprovedOverlaps: typeof findApprovedOverlaps;
@@ -106,6 +106,15 @@ const money = (value: string) => fromUnits(toUnits(value, MONEY_SCALE), MONEY_SC
 /** What the approval would leave; only a pending request has it. */
 export const plannedBy = (record: StoredRecord, request: OwnedRequest): Planned =>
   planCorrection(request.kind, currentOf(record), valuesOf(record.detail.recordType, request), limitsOf(record));
+
+export interface Composed {
+  readonly record: StoredRecord;
+  readonly title: string;
+  readonly request: OwnedRequest;
+  readonly correction: StoredCorrection | null;
+  /** The people named, where the caller has read them with its own. */
+  readonly people?: People;
+}
 
 export function createCorrectionReads(deps: CorrectionReadDependencies) {
   /** The worker's other payable entries whose times intersect this one's (§4.7). */
@@ -173,37 +182,38 @@ export function createCorrectionReads(deps: CorrectionReadDependencies) {
     return decision(actor, ownership, request.requestedBy, onlyCeo).allowed;
   }
 
-  /** Whether the cost's charge stays behind: for an approved request, what its correction did. */
-  function standing(
+  /** Whether the cost's charge stays behind: for an approved request, as its approval found it (§6.2). */
+  async function standing(
+    uow: UnitOfWork,
     record: StoredRecord,
     request: OwnedRequest,
     planned: Planned | null,
-    correction: StoredCorrection | undefined,
-  ): boolean {
-    const charge = record.charge?.chargeAmount ?? null;
+    correction: StoredCorrection | null,
+  ): Promise<boolean> {
     const type = record.detail.recordType;
-    if (planned !== null) return chargeStands(type, record.currentAmount, planned.amount, charge);
-    if (request.status !== "approved" || correction === undefined) return false;
-    return chargeStands(type, correction.previousAmount, correction.correctedAmount, charge);
+    const { charge } = record;
+    if (planned !== null) {
+      return chargeStands(type, record.currentAmount, planned.amount, charge?.chargeAmount ?? null);
+    }
+    if (correction === null || charge === null || type !== "expense_entry") return false;
+    const then = await deps.corrections.lineAmountAtDecision(uow, charge.lineRecordId, request.requestId);
+    return chargeStands(type, correction.previousAmount, correction.correctedAmount, then);
   }
 
-  /** The detail of a request the actor reaches, or `404`. The commands answer with it too. */
-  async function detailOf(uow: UnitOfWork, actor: Person, requestId: string): Promise<RequestDetailView> {
-    const request = await deps.corrections.findRequest(uow, requestId);
-    const found = request === null ? null : await deps.records.findRecord(uow, request.recordId);
-    if (request === null || found === null) throw new NotFoundError();
-    const job = await reachedJob(deps, uow, actor, found.jobId);
-    const chain = await deps.records.readChain(uow, found.recordId);
-    const record = headOf(found, chain);
-    // The chain's row, so that the record and the request agree where a decision came between.
-    const now = { ...request, ...chain.requests.find((other) => other.requestId === requestId) };
-    const planned = now.status === "pending" ? plannedBy(record, now) : null;
+  /**
+   * The detail of what the caller has read: the record as it is, its job's title, the request, and the
+   * correction an approved request made.
+   */
+  async function compose(
+    uow: UnitOfWork,
+    actor: Person,
+    { record, title, request, correction, people: given }: Composed,
+  ): Promise<RequestDetailView> {
+    const planned = request.status === "pending" ? plannedBy(record, request) : null;
     const names = await namesOf(deps, uow, [record]);
-    const people = await readPeople(deps.users, uow, [
-      ...peopleOfRecord(record),
-      now.requestedBy,
-      now.decidedBy,
-    ]);
+    const people =
+      given ??
+      (await readPeople(deps.users, uow, [...peopleOfRecord(record), request.requestedBy, request.decidedBy]));
     const sight = sightOf(actor);
     const type = record.detail.recordType;
     const state = planned?.state.recordType === "timesheet_entry" ? planned.state : null;
@@ -216,25 +226,36 @@ export function createCorrectionReads(deps: CorrectionReadDependencies) {
             type === "expense_entry" ? money(charge.chargeAmount) : planned.amount,
           );
     return {
-      ...requestView(sight, { recordId: record.recordId, jobId: record.jobId, recordType: type }, now, people),
-      record: recordView(sight, record, job.title, people, names),
+      ...requestView(sight, { recordId: record.recordId, jobId: record.jobId, recordType: type }, request, people),
+      record: recordView(sight, record, title, people, names),
       ...(sight.hides(type) ? {} : { resultingAmount: planned?.amount ?? null }),
       resultingWorkedSeconds: state?.workedSeconds ?? null,
       resultingBillableSeconds: state?.billableSeconds ?? null,
       chargeAfter: after,
-      chargeStands: standing(
-        record,
-        now,
-        planned,
-        chain.corrections.find((correction) => correction.requestId === requestId),
-      ),
-      canDecide: await canDecide(uow, actor, record, now),
-      ...(sight.decides ? await approvalFacts(uow, actor, record, planned, now) : {}),
+      chargeStands: await standing(uow, record, request, planned, correction),
+      canDecide: await canDecide(uow, actor, record, request),
+      ...(sight.decides ? await approvalFacts(uow, actor, record, planned, request) : {}),
     };
   }
 
+  /** The detail of a request the actor reaches, or `404`. */
+  async function detailOf(uow: UnitOfWork, actor: Person, requestId: string): Promise<RequestDetailView> {
+    const request = await deps.corrections.findRequest(uow, requestId);
+    const found = request === null ? null : await deps.records.findRecord(uow, request.recordId);
+    if (request === null || found === null) throw new NotFoundError();
+    const job = await reachedJob(deps, uow, actor, found.jobId);
+    const chain = await deps.records.readChain(uow, found.recordId);
+    return compose(uow, actor, {
+      record: headOf(found, chain),
+      title: job.title,
+      // The chain's row, so that the record and the request agree where a decision came between.
+      request: { ...request, ...chain.requests.find((other) => other.requestId === requestId) },
+      correction: chain.corrections.find((other) => other.requestId === requestId) ?? null,
+    });
+  }
+
   return Object.freeze({
-    detailOf,
+    compose,
     payableOverlaps,
     matchingCosts,
 

@@ -125,7 +125,7 @@ export function createRecordRouter(deps: ModuleDeps, { records, attention, corre
     handle(async (req, res) =>
       sendOne(
         res,
-        requestDetailSchema(sight(req)),
+        listedRequestSchema(sight(req)),
         await commands.reject(deps.contextOf(req), req.params.requestId, req.body),
       ),
     ),
