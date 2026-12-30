@@ -22,7 +22,7 @@ export type { PricedUsage, UsageToPrice } from "./application/usage-pricing";
 
 /** F4a-5, for Phase 5's check, in its unit and for its company. It returns ids only. */
 export { findUnappliedUsage } from "./dependencies";
-export type { UnappliedUsage, UsageAsked } from "./application/unapplied-usage";
+export type { CorrectionPayload, UnappliedUsage, UsageAsked } from "./application/unapplied-usage";
 export type { EquipmentRecord, Mutation } from "./domain/applied-usage";
 
 /** For Financial Normalization's reads (Phase 5 spec §4.12): names only, no money. */

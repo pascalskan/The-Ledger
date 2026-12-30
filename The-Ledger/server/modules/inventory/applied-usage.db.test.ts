@@ -19,7 +19,7 @@ import { createReviewCentreModule } from "../review_centre";
 import { tenantModule } from "../tenant";
 import { inventoryFixture, uuid } from "./api-fixture.test";
 import { seedCorrectionRecord, seedUsageRecord } from "./seeded-records.test";
-import { createInventoryModule, findUnappliedUsage, type EquipmentRecord, type Mutation } from "./index";
+import { createInventoryModule, findUnappliedUsage, type CorrectionPayload, type EquipmentRecord, type Mutation } from "./index";
 
 // Part 4a.4: approved usage, delivered by the real outbox worker as `ledger_worker`. A test module
 // stands where Financial Normalization will record the two events (§9.1).
@@ -385,7 +385,7 @@ const corrections = (c: Company) =>
        FROM inventory.stock_movements WHERE company_id = $1 AND kind = 'correction' ORDER BY recorded_at, movement_id`,
     [c.companyId],
   );
-const askCorrections = (c: Company, asked: object[]) =>
+const askCorrections = (c: Company, asked: CorrectionPayload[]) =>
   registries.runner.forModule("finance_probe")(
     createExecutionContext({
       companyId: toCompanyId(c.companyId),
