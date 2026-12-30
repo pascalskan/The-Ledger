@@ -39,6 +39,7 @@ describe("who reaches the cost tables", () => {
       "application/asset-request-service.ts",
       "application/asset-service.ts",
       "application/asset-views.ts",
+      "application/usage-pricing.ts",
     ]);
     expect(using(/\bdeps\.assetRequests\b/)).toEqual([
       "application/asset-request-service.ts",
@@ -52,7 +53,27 @@ describe("who reaches the cost tables", () => {
       "application/movement-service.ts",
       "application/request-service.ts",
       "application/stock-queries.ts",
+      "application/usage-pricing.ts",
       "application/views.ts",
     ]);
+  });
+});
+
+describe("who may price usage (§4.6)", () => {
+  const modules = path.join(root, "..");
+  // A namespace import would reach it unnamed, so that is refused too.
+  const names = /\bpriceUsage\b|\*\s*(as\s+\w+\s+)?from\s+["'][^"']*\/inventory(\/index)?["']/;
+  const read = (file: string) => readFileSync(path.join(modules, file), "utf8");
+  const walked = readdirSync(modules, { recursive: true, encoding: "utf8" })
+    .map((file) => file.replaceAll("\\", "/"))
+    .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"));
+  const others = walked.filter((file) => !/^(inventory|financial_normalization)\//.test(file));
+
+  it("is Financial Normalization and no other module", () => {
+    // The scan finds nothing wrong only if it looks at something and can see what it looks for.
+    expect(others.length).toBeGreaterThan(0);
+    expect(walked).toContain("inventory/index.ts");
+    expect(names.test(read("inventory/index.ts"))).toBe(true);
+    expect(others.filter((file) => names.test(read(file)))).toEqual([]);
   });
 });

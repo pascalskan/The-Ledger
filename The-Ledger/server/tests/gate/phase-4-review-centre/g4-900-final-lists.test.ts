@@ -16,6 +16,7 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import { recordingEmail } from '../../support/phase2/email.ts';
 import { passwordEngine } from '../../support/phase2/password-engine.ts';
 import { loadOperational, providesArchivedWork, requiresCeoReentry } from '../../support/phase3/part-1.ts';
+import { noCatalogue } from '../../support/phase4/catalogue.ts';
 import { world, type World } from '../../support/phase4/closure.ts';
 import { get, post } from '../../support/phase4/intake.ts';
 import { reviewBench, type Bench } from '../../support/phase4/review.ts';
@@ -111,7 +112,7 @@ describe('G4-05, 61, 70 the final lists', () => {
         createIdentityModule({ requireArchivedWork: providesArchivedWork(operational), provideCeoReentry: requiresCeoReentry(operational) }),
         tenantModule,
         operational,
-        createReviewCentreModule(),
+        createReviewCentreModule({ usageCatalogue: noCatalogue }),
       ],
       emailTransport: recordingEmail().transport,
       passwordEngine: passwordEngine(),

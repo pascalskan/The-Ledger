@@ -27,6 +27,7 @@ import { tenantModule } from "../tenant";
 import { createClosure, type ClosingInput } from "./application/closure";
 import { createReviewReads } from "./application/review-reads";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
+import { noCatalogue } from "./catalogue-fixture.test";
 import { createReviewCentreModule } from "./index";
 import { closureRepository } from "./infrastructure/closure-repository";
 import { issueRepository } from "./infrastructure/issue-repository";
@@ -65,7 +66,7 @@ beforeAll(async () => {
   auth = await importAuthKeys(config);
   const logger = createLogger({ service: "api", level: "debug", destination: { write: (line) => void logged.push(line) } });
   const registries = buildRegistries({
-    modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, operationalModule, createReviewCentreModule()],
+    modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, operationalModule, createReviewCentreModule({ usageCatalogue: noCatalogue })],
     process: "api",
     pool: pools.app,
     logger,
