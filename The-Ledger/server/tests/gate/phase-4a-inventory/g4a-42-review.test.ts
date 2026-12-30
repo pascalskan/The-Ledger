@@ -330,7 +330,7 @@ describe('G4a-49 wiring', () => {
       }),
       tenantModule,
       operational,
-      review({}),
+      review({ requireApprovalEffects: false }),
       ...(inventory ? [createInventoryModule()] : []),
     ];
     const root = mkdtempSync(join(tmpdir(), 'ledger-gate-wiring-'));

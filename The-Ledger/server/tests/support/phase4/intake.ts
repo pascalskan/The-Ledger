@@ -58,7 +58,7 @@ export async function realModules(
     createIdentityModule({ requireArchivedWork: true, requireArchivedEquipment, provideCeoReentry, clock }),
     tenantModule,
     operational.operationalModule,
-    (await loadReview()).createReviewCentreModule({ usageCatalogue: noCatalogue, ...review }),
+    (await loadReview()).createReviewCentreModule({ usageCatalogue: noCatalogue, requireApprovalEffects: false, ...review }),
   ];
 }
 
