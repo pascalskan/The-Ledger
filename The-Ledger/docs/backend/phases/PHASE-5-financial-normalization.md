@@ -235,6 +235,7 @@ The CEO and the job's PM see the same figures (D-50). **No job shows a margin in
 | C5-22 | Phase 4a gate 2 and `INV4a-02`: a level changes only by approved usage, replenishment, transfer or write-off | **Widened** by a fifth way, the approved correction (§4.8; 4a §4.16 from part 5.4) |
 | C5-23 | CORRECTION: for a record in another currency, "conversion rate at time of correction is recorded" | Nothing is converted in v1 and no rate has a source, so none is stored; a correction stays in the record's currency |
 | C5-24 | CORRECTION: a PM may request an adjustment. D-26: only the CEO sets pay rates, and a PM's financial records show no rate | **A narrowing:** a PM's request cannot state `rate` (§4.4). A wrong past rate is corrected at the CEO's request |
+| C5-25 | CORRECTION: `delta` is "corrected_value minus original_value"; it does not say what happens on a second adjustment | Corrected minus **the amount in force**, so that the deltas of a record add up to its true change: 100, then 120, then 110 gives +20 and −10. The first adjustment is as the document says. Its request status `pending_approval` is `pending` here |
 
 ---
 
