@@ -1,6 +1,6 @@
 # THE LEDGER — CURRENT DEVELOPMENT STATE
 
-Last updated: December 29, 2026
+Last updated: December 30, 2026
 
 The one home for "where are we today?". Keep it under 60 lines: replace what is out of date, and move
 finished detail to the phase's handoff. Earlier states are in `history/DEVELOPMENT_HISTORY.md`.
@@ -14,7 +14,8 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 | 2 Identity (sign-in) | Built, gated on the laptop and on Replit. Nobody can sign in until an e-mail service is chosen | `docs/handoffs/backend-phase-2-handoff-2026-12-27.md` |
 | 3 Operational (clients, sites, jobs, shifts) | Built, gated on the laptop and on Replit. Phase 4 changed some of its rules (D-32 to D-42) | `docs/handoffs/backend-phase-3-handoff-2026-12-28.md` |
 | 4 Review Centre | Built, gated on the laptop and on Replit. People can send, check, reject and correct; **approving answers "not yet" until Phase 5 exists** | `docs/handoffs/backend-phase-4-handoff-2026-12-29.md` |
-| 4a, 5 | Draft specifications (v0.11, v0.10), compared with the built Phase 4 and reviewed; no review is owed. They wait for the owner's answers (each §12) and approval. Order: 4a, then 5. Nothing built | `docs/backend/phases/` |
+| 4a Inventory & Asset | Approved December 30, 2026 (D-43 to D-46). The plan's changed parts are in review; the first stock job is being built | `docs/backend/phases/PHASE-4a-inventory-asset.md` |
+| 5 Financial Normalization | Approved December 30, 2026 (D-47 to D-51), in review; built after 4a. With it, a Phase 4 amendment job (pay by hours worked, direct costs) | `docs/backend/phases/PHASE-5-financial-normalization.md`, Phase 4 §11.4 |
 | 6 to 9, Track F | Not started | `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md` |
 
 - Tests now: unit 2363, database 2268, gate 4755 (laptop and Replit, December 29, 2026). Playwright: 979 in frontend-only mode (laptop, December 29, 2026).
@@ -33,5 +34,4 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 3. How to close the audit-trigger gap (Phase 0 OQ-20). Needed before the first production data.
 4. The roles and permissions redesign. Until it is done, do not enforce the prototype's permission keys (decision D-02).
 5. The commercial documents domain (D-07), before any invoice-document, quote, variation, credit note or payment work.
-6. The questions of Phases 4a and 5 ("The owner's questions in plain words", in each plan's §12), and approval of both plans.
-7. Optional: the Phase 4 decisions of the Project Manager that the owner has not been asked about one by one (its handoff, §8.1; six are accepted).
+6. Optional: the Phase 4 decisions of the Project Manager that the owner has not been asked about one by one (its handoff, §8.1; six are accepted).

@@ -20,6 +20,8 @@ Only the PM edits this file.
 
 | Job | Phase | Agent | Branch | Status | Merge SHA |
 |---|---|---|---|---|---|
+| phase-4a-inventory-1 (P1, M1a, M1b, M1c) | 4a Inventory & Asset | backend-module-engineer | agent/backend-module-engineer/phase-4a-inventory-1 | Open | |
+| plans after D-43 to D-51 (4a v1.0, 5 v1.0, 4 v0.15.0, 3 v1.1.6) | 4a and 5 | three backend-architects | agent/backend-architect/phase-{4a,5,4}-amend-d43 | Merged, approved by the owner December 30, 2026; review rounds running | 016bcedc, c6fb208c, 48102b11 |
 | plans compared with the built Phase 4 (4a v0.11, 5 v0.10) | 4a and 5 | Project Manager | — | Documents only; both stay drafts | b304300c |
 | after the reviews of the whole (R1, R2, gate-r) | 4 Review Centre | two backend-module-engineers, backend-test-engineer | agent/backend-module-engineer/phase-4-r1, agent/backend-module-engineer-2/phase-4-r2, agent/backend-test-engineer/phase-4-gate-r | Merged — reviews complete | c98771b3 |
 | phase-4-m4b (M4b) | 4 Review Centre | backend-module-engineer | agent/backend-module-engineer/phase-4-m4b | Merged — reviews complete | 3ae12652 |
