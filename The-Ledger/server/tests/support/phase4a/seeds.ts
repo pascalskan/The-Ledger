@@ -154,3 +154,58 @@ export async function level(h: Harness, companyId: string, itemId: string, locat
 
 export const count = async (h: Harness, sql: string, values: unknown[] = []): Promise<number> =>
   (await h.ownerQuery<{ n: number }>(`SELECT count(*)::int AS n FROM (${sql}) q`, values)).rows[0]!.n;
+
+export interface SeedAsset {
+  readonly id?: string;
+  readonly name?: string;
+  readonly type?: string;
+  readonly status?: 'available' | 'assigned' | 'maintenance' | 'retired';
+  readonly rate?: string;
+  readonly purchaseCost?: string;
+  readonly locationId?: string;
+  readonly createdAt?: string;
+  /** An open assignment (status `assigned`). */
+  readonly target?: { jobId: string } | { workerId: string } | { siteId: string };
+}
+export interface SeededAsset {
+  readonly assetId: string;
+  readonly rateId: string;
+  readonly purchaseCostId: string | null;
+  readonly assignmentId: string | null;
+  readonly maintenanceId: string | null;
+}
+/** An asset with its rate, and the row its status needs, in one owner transaction (9.1). */
+export async function seedAsset(h: Harness, s: { companyId: string; ceo: { userId: string } }, more: SeedAsset = {}): Promise<SeededAsset> {
+  const assetId = more.id ?? randomUUID();
+  const rateId = randomUUID();
+  const purchaseCostId = more.purchaseCost === undefined ? null : randomUUID();
+  const assignmentId = more.target === undefined ? null : randomUUID();
+  const status = more.status ?? (assignmentId === null ? 'available' : 'assigned');
+  const maintenanceId = status === 'maintenance' ? randomUUID() : null;
+  const company_id = s.companyId;
+  const by = s.ceo.userId;
+  await committed(h, async (c) => {
+    await insert(c, 'inventory.assets', {
+      company_id, asset_id: assetId, name: more.name ?? 'Seeded asset', asset_type: more.type ?? 'security_equipment', location_id: more.locationId ?? null,
+      created_by: by, ...(more.createdAt ? { created_at: more.createdAt } : {}),
+    });
+    await insert(c, 'inventory.asset_rates', { company_id, rate_id: rateId, asset_id: assetId, cost_model: 'per_hour', cost_rate: more.rate ?? '4.50', currency: 'GBP', set_by: by });
+    if (purchaseCostId !== null) {
+      await insert(c, 'inventory.asset_purchase_costs', { company_id, purchase_cost_id: purchaseCostId, asset_id: assetId, purchase_cost: more.purchaseCost, currency: 'GBP', set_by: by });
+    }
+    if (assignmentId !== null) {
+      const t = more.target as { jobId?: string; workerId?: string; siteId?: string };
+      await insert(c, 'inventory.asset_assignments', {
+        company_id, assignment_id: assignmentId, asset_id: assetId, target_type: t.jobId ? 'job' : t.workerId ? 'worker' : 'site',
+        job_id: t.jobId ?? null, worker_id: t.workerId ?? null, site_id: t.siteId ?? null, assigned_by: by,
+      });
+    }
+    if (maintenanceId !== null) await insert(c, 'inventory.asset_maintenance', { company_id, maintenance_id: maintenanceId, asset_id: assetId, started_by: by });
+    if (status === 'retired') {
+      await c.query(`UPDATE inventory.assets SET status = 'retired', retired_at = now(), retired_by = $3 WHERE company_id = $1 AND asset_id = $2`, [company_id, assetId, by]);
+    } else if (status !== 'available') {
+      await c.query('UPDATE inventory.assets SET status = $3 WHERE company_id = $1 AND asset_id = $2', [company_id, assetId, status]);
+    }
+  });
+  return { assetId, rateId, purchaseCostId, assignmentId, maintenanceId };
+}
