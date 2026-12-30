@@ -4,6 +4,7 @@
  * 9.1. Part 4a.2 adds `requireUnfinishedAssets` here (M2c).
  */
 import { randomUUID } from 'node:crypto';
+import { seedUser } from '../users.ts';
 import type { Response } from 'supertest';
 import { expect } from 'vitest';
 import { createInventoryModule } from '../../../modules/inventory/index.ts';
@@ -210,3 +211,9 @@ export const rateAsk = (assetId: string, againstRateId: string, more: Body = {})
 export const purchaseAsk = (assetId: string, againstPurchaseCostId: string | null, more: Body = {}): Body => ({
   requestId: randomUUID(), kind: 'purchase_cost', assetId, purchaseCost: '250.00', againstPurchaseCostId, ...more,
 });
+
+/** An answer in one line, for races: the status and, on a refusal, its code. */
+export const outcome = (r: { status: number; body: any }) => `${r.status} ${r.body.error?.code ?? ''}`.trim();
+
+/** The token of one more CEO of the company. */
+export const extraCeo = async (h: Harness, s: Scene) => tokenFor(h, await seedUser(h, { companyId: s.companyId, role: 'ceo' }));
