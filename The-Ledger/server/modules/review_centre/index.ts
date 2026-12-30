@@ -9,6 +9,7 @@ import { createReviewRouter } from "./api/review-router";
 import { createSubmitterRouter } from "./api/submitter-router";
 import { approvalEffectsPort } from "./application/approval-effects";
 import { createReadApprovalForEffects } from "./application/approval-read";
+import { unfinishedAssetsPort } from "./application/unfinished-assets";
 import { usageCataloguePort, type UsageCatalogue } from "./application/usage-catalogue";
 import {
   createClosureUseCases,
@@ -38,7 +39,8 @@ export type {
   UsageQuery,
 } from "./application/usage-catalogue";
 
-export { approvalEffectsPort };
+export { approvalEffectsPort, unfinishedAssetsPort };
+export type { UnfinishedAsset, UnfinishedAssets } from "./application/unfinished-assets";
 export { ApprovalRefused } from "./application/effects-answers";
 export type { ApprovedHere } from "./domain/repositories";
 export type {
@@ -66,25 +68,24 @@ export interface ReviewCentreOptions {
   readonly usageCatalogue?: UsageCatalogue;
   /** Require the approval port, for tests that bind a provider. Without it approval is refused. */
   readonly requireApprovalEffects?: boolean;
+  /** Set from Phase 4a: start-up then fails without a provider of the equipment still on a job. */
+  readonly requireUnfinishedAssets?: boolean;
 }
 
 export function createReviewCentreModule(options: ReviewCentreOptions = {}): ModuleRegistration {
   const ownCatalogue = options.usageCatalogue;
+  const ports = [
+    // With a catalogue of the test's own the port is still listed, so that Inventory may be registered beside it.
+    { token: usageCataloguePort, required: ownCatalogue === undefined },
+    { token: approvalEffectsPort, required: options.requireApprovalEffects === true },
+    { token: unfinishedAssetsPort, required: options.requireUnfinishedAssets === true },
+  ];
   return {
     name: "review_centre",
     auditEntryTypes: Object.values(AUDIT_CATALOGUE),
     producesEvents: Object.values(EVENT_CATALOGUE),
-    requiresPorts: [
-      userAuthorityPort,
-      jobClosurePort,
-      ...(ownCatalogue === undefined ? [usageCataloguePort] : []),
-      ...(options.requireApprovalEffects ? [approvalEffectsPort] : []),
-    ],
-    // With a catalogue of the test's own the port is still listed, so that Inventory may be registered beside it.
-    optionalPorts: [
-      ...(ownCatalogue === undefined ? [] : [usageCataloguePort]),
-      ...(options.requireApprovalEffects ? [] : [approvalEffectsPort]),
-    ],
+    requiresPorts: [userAuthorityPort, jobClosurePort, ...ports.filter((port) => port.required).map((port) => port.token)],
+    optionalPorts: ports.filter((port) => !port.required).map((port) => port.token),
     apiRouters: {
       "/review-centre": (deps) => {
         // A port can be taken only while the routers are built, so this is done inside the factory.

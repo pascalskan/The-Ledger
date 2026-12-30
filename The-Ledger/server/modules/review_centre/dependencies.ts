@@ -14,6 +14,7 @@ import {
 } from "../operational";
 import { asPort } from "./api/errors";
 import { approvalEffectsPort } from "./application/approval-effects";
+import { unfinishedAssetsPort } from "./application/unfinished-assets";
 import { createClosure } from "./application/closure";
 import type { ReviewDependencies } from "./application/context";
 import { createAnalytics } from "./application/advisory/analytics";
@@ -159,6 +160,7 @@ export function createClosureUseCases(deps: ModuleDeps, shared: ReviewDependenci
     submissions: submissionRepository,
     closing: closureRepository,
     reads,
+    equipment: deps.ports.find(unfinishedAssetsPort) ?? null,
   });
 }
 

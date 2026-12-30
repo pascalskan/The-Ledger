@@ -8,8 +8,7 @@ import {
   toCompanyId,
   type TestPools,
 } from "../../platform/testing/index";
-import { operationalModule } from "../operational";
-import { approvalEffectsPort, ApprovalRefused, createReviewCentreModule, type ApprovalEffects } from "../review_centre";
+import { approvalEffectsPort, ApprovalRefused, type ApprovalEffects } from "../review_centre";
 import { inventoryFixture, uuid, type Person } from "./api-fixture.test";
 import { priceUsage, type PricedUsage, type UsageToPrice } from "./index";
 
@@ -52,7 +51,7 @@ const finance: ModuleRegistration = {
   providesPorts: [bind(approvalEffectsPort, () => effects)],
 };
 
-const f = inventoryFixture([operationalModule, createReviewCentreModule({ requireApprovalEffects: true }), finance]);
+const f = inventoryFixture([finance]);
 let pools: TestPools;
 beforeAll(() => {
   pools = createTestPools();

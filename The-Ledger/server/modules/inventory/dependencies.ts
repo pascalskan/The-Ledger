@@ -12,6 +12,7 @@ import {
 import { toHttpError } from "./api/errors";
 import type { InventoryDependencies } from "./application/context";
 import { describeHoldings } from "./application/equipment-holdings";
+import { createUnfinishedEquipment } from "./application/unfinished-equipment";
 import { createLimitLog } from "./application/limit-log";
 import { createUsageCatalogue } from "./application/usage-catalogue";
 import { priceUsageLines, type UsageToPrice } from "./application/usage-pricing";
@@ -66,6 +67,9 @@ export async function priceUsage(uow: UnitOfWork, query: UsageToPrice) {
     throw toHttpError(error);
   }
 }
+
+/** The provider of `review_centre.unfinishedAssets`. */
+export const createUnfinishedAssetsProvider = () => createUnfinishedEquipment(assignmentRepository);
 
 /** Called while the routers are built: only then can a port be found. */
 export function createDependencies(deps: ModuleDeps): InventoryDependencies {

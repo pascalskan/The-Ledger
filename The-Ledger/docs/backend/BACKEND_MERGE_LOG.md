@@ -20,8 +20,13 @@ Only the PM edits this file.
 
 | Job | Phase | Agent | Branch | Status | Merge SHA |
 |---|---|---|---|---|---|
-| phase-4a-inventory-1 (P1, M1a, M1b, M1c) | 4a Inventory & Asset | backend-module-engineer | agent/backend-module-engineer/phase-4a-inventory-1 | Open | |
-| plans after D-43 to D-51 (4a v1.0, 5 v1.0, 4 v0.15.0, 3 v1.1.6) | 4a and 5 | three backend-architects | agent/backend-architect/phase-{4a,5,4}-amend-d43 | Merged, approved by the owner December 30, 2026; review rounds running | 016bcedc, c6fb208c, 48102b11 |
+| phase-5-financial-1 (P, M1) | 5 Financial Normalization | backend-module-engineer | agent/backend-module-engineer/phase-5-financial-1 | In review | |
+| phase-4a-gate-prep (T0a, T0) | 4a Inventory & Asset | backend-test-engineer | agent/backend-test-engineer/phase-4a-gate-prep | T0a merged; T0 waits for M3 | 32f1fb21 |
+| phase-4a-gate-41 (T0b, G1) | 4a Inventory & Asset | backend-test-engineer (second instance) | agent/backend-test-engineer-2/phase-4a-gate-41 | Merged | 167f429c, 2ab080ec |
+| phase-4a-inventory-2 (M2a, M2b) | 4a Inventory & Asset | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-4a-inventory-2 | Merged, reviews complete; M2c open | 56007d18 |
+| phase-4-amend (A1) with its gate (A1-G) | 4 Review Centre | backend-module-engineer, backend-test-engineer | agent/backend-module-engineer/phase-4-amend, agent/backend-test-engineer/phase-4-amend-gate | Merged, reviews complete | 3106efd9 |
+| phase-4a-inventory-1 (P1, M1a, M1b, M1c) | 4a Inventory & Asset | backend-module-engineer | agent/backend-module-engineer/phase-4a-inventory-1 | Merged, reviews complete | 7583d99d |
+| plans after D-43 to D-51 (4a v1.0, 5 v1.0, 4 v0.15.0, 3 v1.1.6) | 4a and 5 | three backend-architects | agent/backend-architect/phase-{4a,5,4}-amend-d43 | Merged, approved by the owner December 30, 2026; reviews complete | 016bcedc, c6fb208c, 48102b11 |
 | plans compared with the built Phase 4 (4a v0.11, 5 v0.10) | 4a and 5 | Project Manager | — | Documents only; both stay drafts | b304300c |
 | after the reviews of the whole (R1, R2, gate-r) | 4 Review Centre | two backend-module-engineers, backend-test-engineer | agent/backend-module-engineer/phase-4-r1, agent/backend-module-engineer-2/phase-4-r2, agent/backend-test-engineer/phase-4-gate-r | Merged — reviews complete | c98771b3 |
 | phase-4-m4b (M4b) | 4 Review Centre | backend-module-engineer | agent/backend-module-engineer/phase-4-m4b | Merged — reviews complete | 3ae12652 |
@@ -156,6 +161,15 @@ Drafts: Phase 3 v0.9.3 (e292ae6), Phase 4 v0.9.5 (7d8d282), Phase 4a v0.7.3 (e57
 
 PM numbers and rulings: BACKEND_OPEN_DECISIONS.md, D-22 and D-23. These rounds cover the D-22 and D-23 changes, and round 3 of the D-18 to D-21 changes covered agreement only: one of the two rounds then owed on those was done on December 27, 2026 (below); **one is still owed before each phase is approved.**
 Known limit for the owner when Phase 4 and 5 are approved: hours claimed above a shift's own length are shown to the approver, not compared with other shifts.
+
+### Phase 4a parts 1 and 2, and the Phase 4 amendment: what the reviews found
+
+Three rounds each (the Project Manager's reading and two independent reviewers); findings that changed code:
+
+- **Stock (M1):** six findings, fixed in dcf3deeb. Full run at 167f429c: unit 2,416, database 2,314, gate 4,755, none failed.
+- **Amendment (A1):** nothing that had to be fixed; small points in 21ba846c. The tester's eight deliberate breaks were all caught. Full run at 3106efd9: unit 2,426, database 2,335, gate 4,825, none failed.
+- **Equipment (M2a, M2b):** 8eca9e10 (the holder read again under the asset's lock, the job on a status change, the policy asked when a finished job's equipment is taken over, races and triggers tested) and fed4470f. **The asset type list had been invented: five of its seven codes were not those of ASSET_DOMAIN.** Two reviewers and the Project Manager missed it; the tester found it. Since then engineers copy code lists from `docs/domain/`, reviewers compare them, and the gate pins them.
+- **The shared test database was blocked from 05:32 to 06:30 on December 30** by a session left open by a test run that had hit its time limit. The lock script now ends leftover sessions when a run takes the lock; runs of that hour were repeated.
 
 ### phase-5-spec — backend-architect — Merged as a draft
 

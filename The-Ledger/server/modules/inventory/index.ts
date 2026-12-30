@@ -1,9 +1,14 @@
 import { bind, userAuthorityPort, type ModuleRegistration } from "../../platform";
 import { archivedEquipmentPort } from "../identity";
-import { usageCataloguePort } from "../review_centre";
+import { unfinishedAssetsPort, usageCataloguePort } from "../review_centre";
 import { createAssetRouter } from "./api/asset-router";
 import { createStockRouter } from "./api/stock-router";
-import { createDependencies, createHoldingsProvider, createUsageCatalogueProvider } from "./dependencies";
+import {
+  createDependencies,
+  createHoldingsProvider,
+  createUnfinishedAssetsProvider,
+  createUsageCatalogueProvider,
+} from "./dependencies";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 
 // The inventory and asset module's public surface (Phase 4a spec §4.6). No command is exported.
@@ -21,6 +26,7 @@ export function createInventoryModule(): ModuleRegistration {
     providesPorts: [
       bind(archivedEquipmentPort, createHoldingsProvider),
       bind(usageCataloguePort, createUsageCatalogueProvider),
+      bind(unfinishedAssetsPort, createUnfinishedAssetsProvider),
     ],
     apiRouters: {
       "/stock": (deps) => createStockRouter(deps, createDependencies(deps)),

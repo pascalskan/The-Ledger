@@ -113,6 +113,15 @@ export const assignmentRepository: AssignmentRepository<UnitOfWork> = {
     return rows.map(toAssignment);
   },
 
+  async listOpenOnJob(uow, jobId) {
+    const rows = await uow.tx
+      .select({ assignmentId: assignments.assignmentId })
+      .from(assignments)
+      .where(tenantWhere(assignments, uow.context, eq(assignments.jobId, jobId), isNull(assignments.endedAt)))
+      .orderBy(asc(assignments.assetId));
+    return rows.map((row) => row.assignmentId);
+  },
+
   async listOpen(uow, type, after, limit) {
     const target = TARGET_COLUMN[type];
     const rows = await select(uow)
