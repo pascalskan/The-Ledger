@@ -604,18 +604,17 @@ describe("approving a cost", () => {
       category: "travel", dateIncurred: "2026-03-02", description: "Bus", billableToClient: true,
       sourceIssueId: null, receiptFileId: null, receiptOverrideReason: null, arrivedLate: false,
     };
-    const run = (first: SQL | null) =>
+    const run = (first: SQL | null, told: object = {}) =>
       createUnitOfWorkRunner({ pool: pools.app }).run("financial_normalization", context, async (uow) => {
         if (first !== null) await uow.tx.execute(first);
-        return real.expenseApproved(uow, input);
+        return real.expenseApproved(uow, { ...input, ...told });
       });
     await expect(run(null)).rejects.toThrow("has not approved");
-    await expect(
-      run(
-        sql`UPDATE review.submissions SET status = 'approved', decided_by = ${w.ceo.userId},
-                decided_at = clock_timestamp() WHERE submission_id = ${id}`,
-      ),
-    ).rejects.toThrow("only on a job still open");
+    const decide = sql`UPDATE review.submissions SET status = 'approved', decided_by = ${w.ceo.userId},
+      decided_at = clock_timestamp() WHERE submission_id = ${id}`;
+    await expect(run(decide)).rejects.toThrow("only on a job still open");
+    // A port told the cost is late does not pass the job by: the row says it is not.
+    await expect(run(decide, { arrivedLate: true })).rejects.toThrow("is not what this unit of work approved");
     expect(await records(id)).toEqual([]);
   });
 });
