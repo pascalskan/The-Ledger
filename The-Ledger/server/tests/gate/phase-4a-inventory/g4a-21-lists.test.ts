@@ -8,11 +8,11 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import { spyOnStatements } from '../../support/phase1/statement-spy.ts';
 import type { Gate } from '../../support/phase2/http.ts';
 import {
-  archiveSite, get, inventoryGate, makeItem, makeLocation, move, pages, patch, post, refused, replenish, scene, sent, stocked,
+  aget, apost, newAssetAsk, archiveSite, get, inventoryGate, makeItem, makeLocation, move, pages, patch, post, refused, replenish, scene, sent, stocked,
   storeBody, tokenFor, vanBody, writeOff, depotBody, type Body, type Scene,
 } from '../../support/phase4a/app.ts';
 import { holdRowLock, started, waitForLockWaiters } from '../../support/phase4a/races.ts';
-import { committed, insert, seedItem, seedLocation, seedMovement, seedRequest, still, sumsHold } from '../../support/phase4a/seeds.ts';
+import { committed, insert, seedAsset, seedItem, seedLocation, seedMovement, seedRequest, still, sumsHold } from '../../support/phase4a/seeds.ts';
 import { auditEntries, recordedEvents } from '../../support/phase3/part-1.ts';
 import { seedUser } from '../../support/users.ts';
 
@@ -261,18 +261,25 @@ async function used(s: Scene) {
 }
 
 describe('G4a-64 a PM does not see who used what on another manager’s job (D-46)', () => {
-  it('G4a-64: J2’s usage shows its quantity without job, worker or submission; `jobId=J2` is 404; `madeBy=people` has makers and no usage', async () => {
+  it('G4a-64: J2’s usage shows its quantity without job, title, worker or submission; `jobId=J2` is 404; `madeBy=people` has makers and no usage', async () => {
     const s = await scene(h);
     const { st, onJ1, onJ2 } = await used(s);
+    const titles = new Map<string, string>();
+    for (const [jobId, title] of [[s.j1, 'Gate title of the first job'], [s.j2, 'Gate title of the other manager’s job']] as const) {
+      await h.ownerQuery('UPDATE operational.jobs SET title = $2 WHERE job_id = $1', [jobId, title]);
+      titles.set(jobId, title);
+    }
     for (const path of ['/movements', `/movements?itemId=${st.itemId}`, `/movements?locationId=${st.depot}`]) {
       const rows = await pages(g, s.p1, path, 2);
       const theirs = rows.find((r) => r.movementId === onJ2);
-      expect(theirs, path).toMatchObject({ kind: 'usage', quantity: '-2.000', locationId: st.depot, jobId: null, workerId: null, submissionId: null });
+      expect(theirs, path).toMatchObject({ kind: 'usage', quantity: '-2.000', locationId: st.depot, jobId: null, jobTitle: null, worker: null, submissionId: null });
       const mine = rows.find((r) => r.movementId === onJ1);
-      expect([mine.jobId, mine.workerId, typeof mine.submissionId], path).toEqual([s.j1, s.worker1.userId, 'string']);
+      expect([mine.jobId, mine.jobTitle, mine.worker.userId, typeof mine.submissionId], path).toEqual([s.j1, titles.get(s.j1), s.worker1.userId, 'string']);
       expect(JSON.stringify(rows.filter((r) => r.movementId === onJ2))).not.toContain(s.j2);
       const ceo = (await pages(g, s.c1, path, 50)).find((r) => r.movementId === onJ2);
-      expect([ceo.jobId, ceo.workerId]).toEqual([s.j2, s.worker2.userId]);
+      expect([ceo.jobId, ceo.jobTitle, ceo.worker.userId]).toEqual([s.j2, titles.get(s.j2), s.worker2.userId]);
+      expect(ceo.worker.displayName.length).toBeGreaterThan(0);
+      for (const hidden of [titles.get(s.j2)!, ceo.worker.displayName, s.worker2.userId]) expect(JSON.stringify(rows), path).not.toContain(hidden);
     }
     refused(await get(g, s.p1, `/movements?jobId=${s.j2}`), 'NOT_FOUND');
     refused(await get(g, s.p1, `/movements?jobId=${randomUUID()}`), 'NOT_FOUND', 'as an unknown one');
@@ -312,5 +319,37 @@ describe('G4a-65 lists hold nothing of another company', () => {
     }
     const changes = await pages(g, a.c1, '/price-changes', 1);
     expect(changes.map((r) => r.previous?.unitCost ?? null)).toEqual(['2.5000', null]);
+  });
+});
+
+describe('G4a-65 equipment lists hold nothing of another company', () => {
+  it('G4a-65: assets, their attention lists, requests, rate changes with `previous` and both catalogue reads of A hold nothing of B', async () => {
+    const worlds = [];
+    for (const marker of ['1111.11', '7373.73']) {
+      const s = await scene(h);
+      const job = await seedAsset(h, s, { rate: marker, purchaseCost: marker, target: { jobId: s.j1 } });
+      const held = await seedAsset(h, s, { rate: marker, target: { workerId: s.worker1.userId } });
+      const sited = await seedAsset(h, s, { rate: marker, target: { siteId: s.s2 } });
+      sent(await apost(g, s.p1, '/requests', newAssetAsk({ costRate: marker })), 201);
+      sent(await apost(g, s.c1, `/${job.assetId}/rate`, { costModel: 'per_use', costRate: '2.00' }), 200);
+      await h.ownerQuery(`UPDATE operational.jobs SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancellation_reason = 'Gate', updated_at = now() WHERE job_id = $1`, [s.j1, s.ceo.userId]);
+      await h.ownerQuery(`UPDATE identity.users SET status = 'deactivated', deactivated_at = now(), updated_at = now() WHERE user_id = $1`, [s.worker1.userId]);
+      await archiveSite(h, s, s.s2);
+      worlds.push({ s, ids: [s.companyId, job.assetId, held.assetId, sited.assetId, job.rateId, s.j1, s.s2, s.ceo.userId, s.pm1.userId, s.worker1.userId] });
+    }
+    const [mine, theirs] = worlds as [typeof worlds[number], typeof worlds[number]];
+    const foreignAsset = theirs.ids[1]!;
+    const paths = [
+      '/', '/requests', '/rate-changes', '/catalogue', `/catalogue?ids=${foreignAsset}`, `/?workerId=${theirs.s.worker1.userId}`, `/?siteId=${theirs.s.s2}`,
+      '/attention/job-over', '/attention/holder-inactive', '/attention/site-archived',
+    ];
+    for (const path of paths) {
+      const res = await aget(g, mine.s.c1, path);
+      const text = JSON.stringify(res.status === 200 ? res.body.data : []);
+      expect([path, [200, 404].includes(res.status)]).toEqual([path, true]);
+      expect(theirs.ids.filter((x) => text.includes(x)), path).toEqual([]);
+      expect([path, text.includes('7373.73')]).toEqual([path, false]);
+    }
+    expect(sent(await aget(g, mine.s.c1, '/attention/job-over'), 200), 'the twin').toHaveLength(1);
   });
 });

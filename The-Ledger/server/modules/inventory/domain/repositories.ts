@@ -103,6 +103,8 @@ export interface LocationRepository<U> {
     limit: number,
   ): Promise<LocationRecord[]>;
   listSiteIds(uow: U): Promise<string[]>;
+  /** The active places a line may be drawn from unnamed: the site's store, the worker's van, the default depot. */
+  listUsagePlaces(uow: U, siteId: string | null, workerId: string): Promise<LocationRecord[]>;
   /** Site stores holding a level that is not 0, by site and location. */
   listStoresWithStock(uow: U, after: PairPosition | null, limit: number): Promise<LocationRecord[]>;
   /** Active vans with a holder, by holder and location. */
@@ -128,6 +130,12 @@ export interface LevelRepository<U> {
   lock(uow: U, itemId: string, locationId: string): Promise<string | null>;
   read(uow: U, itemId: string, locationId: string): Promise<string | null>;
   anyStock(uow: U, locationId: string): Promise<boolean>;
+  /** Which of the items each of the places holds above 0. */
+  listStocked(
+    uow: U,
+    itemIds: readonly string[],
+    locationIds: readonly string[],
+  ): Promise<{ readonly itemId: string; readonly locationId: string }[]>;
   listByItem(uow: U, itemId: string, afterLocationId: string | null, limit: number): Promise<LevelRecord[]>;
   listByLocation(uow: U, locationId: string, afterItemId: string | null, limit: number): Promise<LevelRecord[]>;
   listNegative(uow: U, after: PairPosition | null, limit: number): Promise<LevelRecord[]>;

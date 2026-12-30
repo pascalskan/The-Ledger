@@ -16,6 +16,7 @@ import {
 import { moveJob, seedAssignment, seedJob } from '../phase3/part-2.ts';
 import { msIso } from '../phase3/shifts.ts';
 import type { SeededUser } from '../users.ts';
+import { noCatalogue } from './catalogue.ts';
 import { loadReview } from './seams.ts';
 
 export interface ReviewAppOptions {
@@ -23,14 +24,22 @@ export interface ReviewAppOptions {
   readonly extraModules?: readonly ModuleRegistration[];
   /** Default true. False leaves the Review Centre out: start-up must then refuse (G4-17). */
   readonly review?: boolean;
+  /** Phase 4a part 4a.2: Identity then refuses to start without an equipment provider. */
+  readonly requireArchivedEquipment?: boolean;
+  /** Phase 4a part 4.6, M2c: the Review Centre then refuses to start without the equipment port's provider. */
+  readonly requireUnfinishedAssets?: boolean;
 }
 
 export async function reviewModules(options: ReviewAppOptions = {}): Promise<(clock?: () => Date) => ModuleRegistration[]> {
   const operational = await loadOperational();
-  const review = options.review === false ? undefined : (await loadReview()).createReviewCentreModule();
+  const review = options.review === false ? undefined : (await loadReview()).createReviewCentreModule({
+    usageCatalogue: noCatalogue,
+    requireUnfinishedAssets: options.requireUnfinishedAssets === true,
+  });
   return (clock) => [
     createIdentityModule({
       requireArchivedWork: true,
+      requireArchivedEquipment: options.requireArchivedEquipment === true,
       provideCeoReentry: requiresCeoReentry(operational.operationalModule),
       ...(clock === undefined ? {} : { clock }),
     }),

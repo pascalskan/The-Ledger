@@ -1,6 +1,6 @@
-import { and, asc, eq, isNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
-import type { AssetStatus, AssetType, TargetType } from "../domain/asset";
+import { USABLE_ASSET_STATUSES, type AssetStatus, type AssetType, type TargetType } from "../domain/asset";
 import type { AssetRecord, AssetRepository } from "../domain/asset-repositories";
 import type { TimePosition } from "../domain/repositories";
 import { TARGET_COLUMN } from "./assignment-repository";
@@ -160,7 +160,7 @@ export const assetRepository: AssetRepository<UnitOfWork> = {
         tenantWhere(
           assets,
           uow.context,
-          ids === null ? sql`${assets.status} NOT IN ('maintenance','retired')` : anyOf(assets.assetId, ids),
+          ids === null ? inArray(assets.status, [...USABLE_ASSET_STATUSES]) : anyOf(assets.assetId, ids),
           afterTime(after),
         ),
       )

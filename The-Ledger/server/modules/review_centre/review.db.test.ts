@@ -22,6 +22,7 @@ import { statementsDuring } from "../../scripts/tenant-statement-spy";
 import { createIdentityModule } from "../identity";
 import { operationalModule } from "../operational";
 import { tenantModule } from "../tenant";
+import { seedCatalogued } from "./catalogue-fixture.test";
 import { createReviewCentreModule, submittersInReview, type UsageCatalogue } from "./index";
 import { warningRepository } from "./infrastructure/warning-repository";
 
@@ -42,6 +43,7 @@ const usageCatalogue: UsageCatalogue = {
   }),
   suggestStockLocations: async (_uow, { stockItemIds }) =>
     stockItemIds.map((stockItemId) => ({ stockItemId, locationId: stockItemId, name: "Store" })),
+  judgeNamedLocations: async () => null,
 };
 
 let pools: TestPools;
@@ -70,7 +72,7 @@ beforeAll(async () => {
   auth = await importAuthKeys(config);
   const logger = createLogger({ service: "api", level: "debug", destination: { write: (line) => void logged.push(line) } });
   const registries = buildRegistries({
-    modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, operationalModule, createReviewCentreModule({ usageCatalogue })],
+    modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, operationalModule, createReviewCentreModule({ usageCatalogue, requireApprovalEffects: false })],
     process: "api",
     pool: pools.app,
     logger,
@@ -355,6 +357,7 @@ describe("what a detail is made of", () => {
       w.companyId,
     ]);
     const [id, itemId, assetId] = [randomUUID(), randomUUID(), randomUUID()];
+    await seedCatalogued(pools.owner, w.companyId, w.ceo.userId, { stock: [itemId], assets: [assetId] });
     await pools.owner.inTransaction(async (client) => {
       const insert = (text: string, values: unknown[]) => client.query(text, [w.companyId, id, ...values]);
       await insert(

@@ -20,6 +20,7 @@ import { statementsDuring } from "../../scripts/tenant-statement-spy";
 import { createIdentityModule } from "../identity";
 import { operationalModule } from "../operational";
 import { tenantModule } from "../tenant";
+import { noCatalogue } from "./catalogue-fixture.test";
 import { createReviewCentreModule } from "./index";
 
 // Q4-09 and Q4-10 against the real database and through real HTTP (§4.14, §5.5, §6.3).
@@ -53,7 +54,7 @@ beforeAll(async () => {
   auth = await importAuthKeys(config);
   const logger = createLogger({ service: "api", level: "debug", destination: { write: (line) => void logged.push(line) } });
   const registries = buildRegistries({
-    modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, operationalModule, createReviewCentreModule()],
+    modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, operationalModule, createReviewCentreModule({ usageCatalogue: noCatalogue, requireApprovalEffects: false })],
     process: "api",
     pool: pools.app,
     logger,

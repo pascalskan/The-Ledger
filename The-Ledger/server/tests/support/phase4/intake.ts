@@ -24,6 +24,7 @@ import { seedAssignment, seedJob, type JobStatus, walkJob } from '../phase3/part
 import { seedShift, shifted, msIso } from '../phase3/shifts.ts';
 import { seedUser, signInAs, type SeededUser } from '../users.ts';
 import { at, type Scene } from './app.ts';
+import { noCatalogue } from './catalogue.ts';
 import { loadReview, testFileStorage, type FileStorage } from './seams.ts';
 import { committed, reviewState } from './seeds.ts';
 
@@ -33,6 +34,8 @@ export interface IntakeOptions {
   /** More options of the Review Centre's factory, and test-owned modules beside the four (part 4.3). */
   readonly review?: Record<string, unknown>;
   readonly extraModules?: readonly ModuleRegistration[];
+  /** The production flag of Phase 4a part 4a.2: Identity then refuses to start without an equipment provider. */
+  readonly requireArchivedEquipment?: boolean;
   /** Another app of the same file: the same folder and store. */
   readonly store?: { root: string; storage: FileStorage };
 }
@@ -45,15 +48,17 @@ export interface IntakeGate {
 }
 
 /** The real four modules, as the app and a worker of these rows hold them. */
-export async function realModules(review: Record<string, unknown> = {}, clock: () => Date = () => new Date()): Promise<ModuleRegistration[]> {
+export async function realModules(
+  review: Record<string, unknown> = {}, clock: () => Date = () => new Date(), requireArchivedEquipment = false,
+): Promise<ModuleRegistration[]> {
   const operational = await loadOperational();
   // From job A6 Operational requires the port, and Identity refuses to bind it unrequired.
   const provideCeoReentry = (operational.operationalModule.requiresPorts ?? []).some((token) => token.name === 'identity.ceoReentry');
   return [
-    createIdentityModule({ requireArchivedWork: true, provideCeoReentry, clock }),
+    createIdentityModule({ requireArchivedWork: true, requireArchivedEquipment, provideCeoReentry, clock }),
     tenantModule,
     operational.operationalModule,
-    (await loadReview()).createReviewCentreModule(review),
+    (await loadReview()).createReviewCentreModule({ usageCatalogue: noCatalogue, ...review }),
   ];
 }
 
@@ -62,7 +67,7 @@ export async function intakeGate(h: Harness, options: IntakeOptions = {}): Promi
   const root = options.store?.root ?? mkdtempSync(join(tmpdir(), 'ledger-gate-intake-'));
   const storage = options.store?.storage ?? testFileStorage(root);
   const clock = gateClock();
-  const modules = await realModules(review, clock.now);
+  const modules = await realModules(review, clock.now, options.requireArchivedEquipment === true);
   const app = await identityApp(h, {
     clock,
     fileStorage: storage,

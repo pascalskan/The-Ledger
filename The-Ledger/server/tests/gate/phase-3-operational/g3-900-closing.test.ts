@@ -18,6 +18,7 @@ import { sessionOf, start as send } from '../../support/phase2/http.ts';
 import { passwordEngine } from '../../support/phase2/password-engine.ts';
 import { holdThenCommit, LOCK_GUARD_AND_USER } from '../../support/phase2/seed.ts';
 import { apiEnv } from '../../support/test-env.ts';
+import { noCatalogue } from '../../support/phase4/catalogue.ts';
 import { call, newSite, ROUTES, tokenOf, unchanged, type Method } from '../../support/phase3/api.ts';
 import { addUser, addWorker, closer, data, job, newJob, refused, ROUTES_32, type Closer } from '../../support/phase3/api-2.ts';
 import { auditEntries, loadOperational, providesArchivedWork, recordedEvents, requiresCeoReentry, seedSite, seedClient } from '../../support/phase3/part-1.ts';
@@ -371,7 +372,7 @@ describe('G3-10 a worker and the routes of Identity and the tenant', () => {
         tenantModule,
         operational,
         // Phase 4: registered too. Its routes are Phase 4's own rows.
-        createReviewCentreModule(),
+        createReviewCentreModule({ usageCatalogue: noCatalogue }),
       ],
       emailTransport: recordingEmail().transport,
       passwordEngine: passwordEngine(),

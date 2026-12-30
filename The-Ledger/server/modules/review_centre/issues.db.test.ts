@@ -37,8 +37,8 @@ import {
 } from "../operational";
 import { tenantModule } from "../tenant";
 import { createIssueService } from "./application/issue-service";
-import { noUsageCatalogue } from "./application/usage-catalogue";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
+import { noCatalogue } from "./catalogue-fixture.test";
 import { createReviewCentreModule } from "./index";
 import { expenseRepository } from "./infrastructure/expense-repository";
 import { fileRepository } from "./infrastructure/file-repository";
@@ -104,7 +104,7 @@ beforeAll(async () => {
       },
     },
     users: { getDisplayNames, getUserContexts, listActiveUsers },
-    usageCatalogue: noUsageCatalogue,
+    usageCatalogue: noCatalogue,
     issues: issueRepository,
     reviews: reviewRepository,
     reviewFacts: reviewFactsRepository,
@@ -146,7 +146,7 @@ beforeAll(async () => {
   auth = await importAuthKeys(config);
   const logger = createLogger({ service: "api", level: "error" });
   const registries = buildRegistries({
-    modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, operationalModule, createReviewCentreModule()],
+    modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, operationalModule, createReviewCentreModule({ usageCatalogue: noCatalogue, requireApprovalEffects: false })],
     process: "api",
     pool: pools.app,
     logger,

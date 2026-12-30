@@ -72,7 +72,8 @@ export const movement = z.strictObject({
   unitCost: maybe,
   totalCost: maybe,
   jobId: maybe,
-  workerId: maybe,
+  jobTitle: maybe,
+  worker: person,
   submissionId: maybe,
   writeOffRequestId: maybe,
   requestedBy: person,
@@ -188,7 +189,8 @@ export const usageRow = z.strictObject({
   recordedAt: time,
   durationMinutes: z.number(),
   jobId: maybe,
-  workerId: maybe,
+  jobTitle: maybe,
+  worker: person,
   submissionId: maybe,
 });
 

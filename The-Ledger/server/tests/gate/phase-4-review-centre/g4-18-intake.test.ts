@@ -19,6 +19,7 @@ import { call } from '../../support/phase3/api.ts';
 import { auditEntries, recordedEvents, seedWorkerProfile } from '../../support/phase3/part-1.ts';
 import { moveJob, seedAssignment, seedJob, walkJob, type JobStatus } from '../../support/phase3/part-2.ts';
 import { at, seedScene, type Scene } from '../../support/phase4/app.ts';
+import { seedCatalogued } from '../../support/phase4/catalogue.ts';
 import {
   expense, file, get, intakeGate, issue, jobIn, newHand, post, refusal, report, sent, shiftOn, still, tokenFor, type Body, type IntakeGate,
 } from '../../support/phase4/intake.ts';
@@ -50,6 +51,7 @@ beforeAll(async () => {
   h = await createHarness();
   await h.fixtures();
   s = await seedScene(h);
+  await seedCatalogued(h, s, { stock: [BOLT, OLD_STOCK], assets: [LIFT, RETIRED] });
   other = await seedScene(h);
   app = await intakeGate(h);
   withCatalogue = await intakeGate(h, { usageCatalogue: catalogue, store: app });
