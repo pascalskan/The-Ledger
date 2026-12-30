@@ -1,4 +1,12 @@
-import { buildPage, encodeCursor, NotFoundError, type ExecutionContext, type Page, type UnitOfWork } from "../../../platform";
+import {
+  buildPage,
+  encodeCursor,
+  MAX_LIMIT,
+  NotFoundError,
+  type ExecutionContext,
+  type Page,
+  type UnitOfWork,
+} from "../../../platform";
 import { isLiveWorker } from "../domain/access-policy";
 import { InvalidValueError } from "../domain/errors";
 import { parseId } from "../domain/ids";
@@ -19,10 +27,12 @@ export async function listItemLevels(
   rawId: unknown,
   raw: Record<string, unknown>,
 ) {
-  return query(deps, context, "seeStock", async (uow) => {
+  const parse = () => {
     const itemId = parseId("itemId", rawId);
     fieldsOf(pageQuery, raw);
-    const { limit, after } = pageOf(raw, idCursor);
+    return { itemId, ...pageOf(raw, idCursor) };
+  };
+  return query(deps, context, "seeStock", parse, async (uow, _actor, { itemId, limit, after }) => {
     if ((await deps.items.find(uow, itemId)) === null) throw new NotFoundError();
     const rows = await deps.levels.listByItem(uow, itemId, after?.id ?? null, limit + 1);
     const page = buildPage(rows, limit, (row) => ({ id: row.locationId }));
@@ -36,10 +46,12 @@ export async function listLocationLevels(
   rawId: unknown,
   raw: Record<string, unknown>,
 ) {
-  return query(deps, context, "seeStock", async (uow) => {
+  const parse = () => {
     const locationId = parseId("locationId", rawId);
     fieldsOf(pageQuery, raw);
-    const { limit, after } = pageOf(raw, idCursor);
+    return { locationId, ...pageOf(raw, idCursor) };
+  };
+  return query(deps, context, "seeStock", parse, async (uow, _actor, { locationId, limit, after }) => {
     if ((await deps.locations.find(uow, locationId)) === null) throw new NotFoundError();
     const rows = await deps.levels.listByLocation(uow, locationId, after?.id ?? null, limit + 1);
     const page = buildPage(rows, limit, (row) => ({ id: row.itemId }));
@@ -52,9 +64,11 @@ export async function listPriceChanges(
   context: ExecutionContext,
   raw: Record<string, unknown>,
 ) {
-  return query(deps, context, "seePriceChanges", async (uow) => {
+  const parse = () => {
     fieldsOf(pageQuery, raw);
-    const { limit, after } = pageOf(raw, timeCursor);
+    return pageOf(raw, timeCursor);
+  };
+  return query(deps, context, "seePriceChanges", parse, async (uow, _actor, { limit, after }) => {
     const rows = await deps.costs.recentChanges(uow, after, limit + 1);
     const page = buildPage(rows, limit, (row) => ({ at: row.position, id: row.costId }));
     const person = await personRefs(
@@ -103,11 +117,10 @@ async function matching(
 ): Promise<Page<LocationRecord>> {
   const found: LocationRecord[] = [];
   let position = after;
-  const size = limit + 1;
-  while (found.length < size) {
-    const batch = await read(position, size);
+  while (found.length <= limit) {
+    const batch = await read(position, MAX_LIMIT);
     found.push(...(await keep(batch)));
-    if (batch.length < size) break;
+    if (batch.length < MAX_LIMIT) break;
     position = keyOf(batch[batch.length - 1]!);
   }
   const data = found.slice(0, limit);
@@ -159,9 +172,11 @@ export async function listAttention(
   list: AttentionList,
   raw: Record<string, unknown>,
 ) {
-  return query(deps, context, "seeStock", async (uow) => {
+  const parse = () => {
     fieldsOf(pageQuery, raw);
-    const { limit, after } = pageOf(raw, pairCursor);
+    return pageOf(raw, pairCursor);
+  };
+  return query(deps, context, "seeStock", parse, async (uow, _actor, { limit, after }) => {
     if (list === "archived-site-stores" || list === "holder-inactive-vans") {
       const page = await (list === "archived-site-stores" ? archivedStores : unheldVans)(deps, uow, limit, after);
       return { list: "locations" as const, pagination: page.pagination, data: await locationViews(deps, uow, page.data) };
@@ -183,7 +198,7 @@ export async function listCatalogue(
   context: ExecutionContext,
   raw: Record<string, unknown>,
 ) {
-  return query(deps, context, "useReportCatalogue", async (uow) => {
+  const parse = () => {
     const sent = fieldsOf(catalogueQuery, raw).ids;
     let ids: string[] | null = null;
     if (sent !== undefined) {
@@ -193,7 +208,9 @@ export async function listCatalogue(
       }
       ids = listed.map((id) => parseId("ids", id));
     }
-    const { limit, after } = pageOf(raw, timeCursor);
+    return { ids, ...pageOf(raw, timeCursor) };
+  };
+  return query(deps, context, "useReportCatalogue", parse, async (uow, _actor, { ids, limit, after }) => {
     const rows = await deps.items.catalogue(uow, ids, after, limit + 1);
     const page = buildPage(rows, limit, (row) => ({ at: row.position, id: row.itemId }));
     return {

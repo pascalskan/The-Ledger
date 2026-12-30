@@ -127,8 +127,8 @@ async function announce(
       source: "stock_movement",
       id: movement.movementId,
       previousValue: { level: addQuantities(level, negate(movement.quantity)) },
-      newValue: { level },
-      metadata: { stockItemId: item.itemId, locationId: place.location.locationId, threshold, reason },
+      newValue: { stockItemId: item.itemId, locationId: place.location.locationId, level },
+      metadata: { threshold, reason },
     });
     await publish(uow, "stockLowAlertTriggered", movement.movementId, { ...named, reason, level, threshold });
   }
@@ -172,7 +172,7 @@ async function repeated(
 const person = (actor: Actor) => ({ recordedBy: actor.userId, writeOffRequestId: null, requestedBy: null });
 
 export async function replenish(deps: InventoryDependencies, context: ExecutionContext, input: unknown) {
-  return command(deps, context, "moveStock", async (uow, actor) => {
+  const parse = () => {
     const sent = fieldsOf(replenishmentBody, input);
     const movementId = parseId("movementId", sent.movementId);
     const itemId = parseId("itemId", sent.itemId);
@@ -181,6 +181,10 @@ export async function replenish(deps: InventoryDependencies, context: ExecutionC
     const unitCost = parseUnitCost("unitCost", sent.unitCost);
     const note = sent.note === undefined || sent.note === null ? null : movementNote(sent.note);
     const updateCost = sent.updateCatalogueCost === true;
+    return { movementId, itemId, locationId, quantity, unitCost, note, updateCost };
+  };
+  return command(deps, context, "moveStock", parse, async (uow, actor, sent) => {
+    const { movementId, itemId, locationId, quantity, unitCost, note, updateCost } = sent;
     const facts: MovementFacts = {
       kind: "replenishment",
       itemId,
@@ -256,7 +260,7 @@ export async function replenish(deps: InventoryDependencies, context: ExecutionC
 }
 
 export async function transfer(deps: InventoryDependencies, context: ExecutionContext, input: unknown) {
-  return command(deps, context, "moveStock", async (uow, actor) => {
+  const parse = () => {
     const sent = fieldsOf(transferBody, input);
     const transferId = parseId("transferId", sent.transferId);
     const itemId = parseId("itemId", sent.itemId);
@@ -267,6 +271,10 @@ export async function transfer(deps: InventoryDependencies, context: ExecutionCo
     if (fromId === toId) {
       throw new InvalidValueError("toLocationId", "format", "Choose two different locations.");
     }
+    return { transferId, itemId, fromId, toId, quantity, note };
+  };
+  return command(deps, context, "moveStock", parse, async (uow, actor, sent) => {
+    const { transferId, itemId, fromId, toId, quantity, note } = sent;
 
     const answer = async (rows: readonly MovementRecord[], created: boolean) => ({
       movements: await movementViews(
@@ -415,19 +423,24 @@ export async function recordWriteOff(
     movementId,
     stockItemId: item.itemId,
     locationId: place.location.locationId,
-    quantity: movement.quantity,
+    // What was written off, as entered: the level event carries the signed figure.
+    quantity,
   });
   return true;
 }
 
 export async function writeOff(deps: InventoryDependencies, context: ExecutionContext, input: unknown) {
-  return command(deps, context, "writeOff", async (uow, actor) => {
+  const parse = () => {
     const sent = fieldsOf(writeOffBody, input);
     const movementId = parseId("movementId", sent.movementId);
     const itemId = parseId("itemId", sent.itemId);
     const locationId = parseId("locationId", sent.locationId);
     const quantity = parseQuantity("quantity", sent.quantity);
     const reason = writeOffReason(sent.reason)!;
+    return { movementId, itemId, locationId, quantity, reason };
+  };
+  return command(deps, context, "writeOff", parse, async (uow, actor, sent) => {
+    const { movementId, itemId, locationId, quantity, reason } = sent;
     const again = () =>
       repeated(deps, uow, actor, movementId, {
         kind: "writeoff",
@@ -453,7 +466,7 @@ export async function writeOff(deps: InventoryDependencies, context: ExecutionCo
 }
 
 export async function listMovements(deps: InventoryDependencies, context: ExecutionContext, raw: Record<string, unknown>) {
-  return query(deps, context, "seeStock", async (uow, actor) => {
+  const parse = () => {
     const sent = fieldsOf(movementQuery, raw);
     const filter = {
       itemId: sent.itemId === undefined ? undefined : parseId("itemId", sent.itemId),
@@ -461,7 +474,9 @@ export async function listMovements(deps: InventoryDependencies, context: Execut
       jobId: sent.jobId === undefined ? undefined : parseId("jobId", sent.jobId),
       people: sent.madeBy === "people",
     };
-    const { limit, after } = pageOf(raw, timeCursor);
+    return { filter, ...pageOf(raw, timeCursor) };
+  };
+  return query(deps, context, "seeStock", parse, async (uow, actor, { filter, limit, after }) => {
     if (filter.jobId !== undefined) {
       const [job] = await deps.operations.getJobContexts(uow, [filter.jobId]);
       // Another's job is as unknown to a manager as one that is not there (§6.1).

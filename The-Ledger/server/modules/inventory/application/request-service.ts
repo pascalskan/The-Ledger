@@ -50,16 +50,18 @@ async function requireWithinLimit(deps: InventoryDependencies, uow: UnitOfWork, 
 }
 
 export async function askForWriteOff(deps: InventoryDependencies, context: ExecutionContext, input: unknown) {
-  return command(deps, context, "askForWriteOff", async (uow, actor) => {
+  const parse = () => {
     const sent = fieldsOf(askBody, input);
-    const asked: WriteOffAsked & { requestId: string } = {
+    return {
       requestId: parseId("requestId", sent.requestId),
-      requestedBy: actor.userId,
       itemId: parseId("itemId", sent.itemId),
       locationId: parseId("locationId", sent.locationId),
       quantity: parseQuantity("quantity", sent.quantity),
       reason: writeOffReason(sent.reason)!,
     };
+  };
+  return command(deps, context, "askForWriteOff", parse, async (uow, actor, sent) => {
+    const asked: WriteOffAsked & { requestId: string } = { ...sent, requestedBy: actor.userId };
     const { requestId, itemId, locationId, quantity, reason } = asked;
     const again = async () => {
       // Company-wide: another requester's id is in use, not unknown.
@@ -99,10 +101,12 @@ export async function approveWriteOffRequest(
   rawId: unknown,
   input: unknown,
 ) {
-  return command(deps, context, "decideRequests", async (uow, actor) => {
+  const parse = () => {
     const requestId = parseId("requestId", rawId);
     const sent = fieldsOf(noteBody, input ?? {});
-    const note = sent.note === undefined || sent.note === null ? null : decisionNote(sent.note);
+    return { requestId, note: sent.note === undefined || sent.note === null ? null : decisionNote(sent.note) };
+  };
+  return command(deps, context, "decideRequests", parse, async (uow, actor, { requestId, note }) => {
     // Item and place are read without a lock first: neither ever changes (§4.13).
     const peeked = await deps.writeOffRequests.find(uow, requestId, null);
     if (peeked === null) throw new NotFoundError();
@@ -135,9 +139,8 @@ function closeRequest(
   note: () => string | null,
 ) {
   const act = decision === "declined" ? "decideRequests" : "withdrawRequests";
-  return command(deps, context, act, async (uow, actor) => {
-    const requestId = parseId("requestId", rawId);
-    const written = note();
+  const parse = () => ({ requestId: parseId("requestId", rawId), written: note() });
+  return command(deps, context, act, parse, async (uow, actor, { requestId, written }) => {
     await deps.writeOffRequests.lock(uow, requestId);
     // Scope first: another manager's is not theirs to know of.
     const request = await deps.writeOffRequests.find(uow, requestId, requestsSeenBy(actor));
@@ -217,8 +220,9 @@ async function figures(deps: InventoryDependencies, uow: UnitOfWork, request: Wr
 }
 
 export async function getWriteOffRequest(deps: InventoryDependencies, context: ExecutionContext, rawId: unknown) {
-  return query(deps, context, "seeRequests", async (uow, actor) => {
-    const request = await deps.writeOffRequests.find(uow, parseId("requestId", rawId), requestsSeenBy(actor));
+  const parse = () => parseId("requestId", rawId);
+  return query(deps, context, "seeRequests", parse, async (uow, actor, requestId) => {
+    const request = await deps.writeOffRequests.find(uow, requestId, requestsSeenBy(actor));
     if (request === null) throw new NotFoundError();
     const [view] = await requestViews(deps, uow, [request]);
     if (request.status !== "pending" || !seesRequestFigures(actor)) return view!;
@@ -231,13 +235,12 @@ export async function listWriteOffRequests(
   context: ExecutionContext,
   raw: Record<string, unknown>,
 ) {
-  return query(deps, context, "seeRequests", async (uow, actor) => {
+  const parse = () => {
     const { status } = fieldsOf(requestQuery, raw);
-    const filter = {
-      status: status === undefined ? undefined : parseRequestStatus(status),
-      requestedBy: requestsSeenBy(actor),
-    };
-    const { limit, after } = pageOf(raw, timeCursor);
+    return { status: status === undefined ? undefined : parseRequestStatus(status), ...pageOf(raw, timeCursor) };
+  };
+  return query(deps, context, "seeRequests", parse, async (uow, actor, { status, limit, after }) => {
+    const filter = { status, requestedBy: requestsSeenBy(actor) };
     const rows = await deps.writeOffRequests.list(uow, filter, after, limit + 1);
     const page = buildPage(rows, limit, (row) => ({ at: row.position, id: row.requestId }));
     return { ...page, data: await requestViews(deps, uow, page.data) };

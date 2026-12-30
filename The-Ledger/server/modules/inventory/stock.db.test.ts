@@ -99,6 +99,102 @@ describe("items (UC4a-01 to 04, Q4a-01, 02, 06, 11)", () => {
   });
 });
 
+describe("what is sent (§5.1)", () => {
+  it("is refused before any unit opens", async () => {
+    const w = await world();
+    const before = f.opened();
+    for (const [method, path, body] of [
+      ["post", "/items", {}],
+      ["patch", `/items/${w.itemId}`, { name: 5 }],
+      ["post", "/items/nope/discontinue", undefined],
+      ["post", "/locations", { locationId: uuid(), type: "boat", name: "B" }],
+      ["post", "/replenishments", { movementId: "x" }],
+      ["post", "/transfers", {}],
+      ["post", "/write-offs", { quantity: "0" }],
+      ["post", `/write-off-requests/${uuid()}/decline`, { note: "" }],
+      ["get", "/items?cursor=rubbish", undefined],
+      ["get", "/movements?limit=0", undefined],
+      ["get", "/attention/negative?cursor=rubbish", undefined],
+      ["get", "/catalogue?ids=nope", undefined],
+    ] as const) {
+      expect(f.said(await f.call(w.ceo, method, path, body)), path).toBe("400 VALIDATION_ERROR");
+    }
+    expect(f.opened()).toBe(before);
+    expect(f.said(await get(w.ceo, "/items"))).toBe("200");
+    expect(f.opened()).toBe(before + 1);
+  });
+});
+
+describe("the four events (§7)", () => {
+  it("carry ids and quantities, and nothing else", async () => {
+    const w = await world();
+    await f.ok(w.pm, "patch", `/items/${w.itemId}`, { reorderThreshold: 5 });
+    const receiptId = uuid();
+    await f.ok(w.pm, "post", "/replenishments", {
+      movementId: receiptId, itemId: w.itemId, locationId: w.depotId, quantity: "6", unitCost: "9",
+    });
+    const writeOffId = uuid();
+    await off(w, w.depotId, "2", { movementId: writeOffId });
+    const at = (movementId: string) => ({ movementId, stockItemId: w.itemId, locationId: w.depotId });
+    const sent = await f.events(w);
+    const payloads = (type: string) => sent.filter((event) => event.event_type === type).map((event) => event.payload);
+    expect(payloads("StockLevelUpdated")).toEqual([
+      { ...at(receiptId), kind: "replenishment", quantity: "6.000", level: "6.000" },
+      { ...at(writeOffId), kind: "writeoff", quantity: "-2.000", level: "4.000" },
+    ]);
+    expect(payloads("StockReplenishmentRecorded")).toEqual([{ ...at(receiptId), quantity: "6.000" }]);
+    expect(payloads("StockWriteOffApproved")).toEqual([{ ...at(writeOffId), quantity: "2.000" }]);
+    expect(payloads("StockLowAlertTriggered")).toEqual([
+      { ...at(writeOffId), reason: "below_threshold", level: "4.000", threshold: 5 },
+    ]);
+    expect(sent).toHaveLength(5);
+  });
+});
+
+describe("lists read in batches (§4.10)", () => {
+  it("gives each van whose holder is not a live worker once, however far down they are", async () => {
+    const c = await f.company();
+    await f.depot(c);
+    await f.owner(
+      `INSERT INTO identity.users (company_id, user_id, display_name, status, activated_at)
+       SELECT $1, gen_random_uuid(), 'Bulk', 'active', now() FROM generate_series(1, 205)`,
+      [c.companyId],
+    );
+    await f.owner(
+      `INSERT INTO identity.user_roles (company_id, user_id, role)
+       SELECT company_id, user_id, 'worker' FROM identity.users WHERE company_id = $1 AND display_name = 'Bulk'`,
+      [c.companyId],
+    );
+    await f.owner(
+      `INSERT INTO inventory.stock_locations (company_id, location_id, location_type, name, holder_worker_id,
+         is_default, created_by)
+       SELECT company_id, gen_random_uuid(), 'vehicle', 'Van', user_id, false, $2
+         FROM identity.users WHERE company_id = $1 AND display_name = 'Bulk'`,
+      [c.companyId, c.ceo.userId],
+    );
+    // The first, and two past the first batch of 200.
+    const gone = await f.owner<{ user_id: string }>(
+      `UPDATE identity.users SET status = 'deactivated', deactivated_at = now()
+        WHERE company_id = $1 AND user_id IN (
+          (SELECT user_id FROM identity.users WHERE company_id = $1 AND display_name = 'Bulk' ORDER BY user_id LIMIT 1)
+          UNION ALL
+          (SELECT user_id FROM identity.users WHERE company_id = $1 AND display_name = 'Bulk'
+            ORDER BY user_id DESC LIMIT 2))
+        RETURNING user_id`,
+      [c.companyId],
+    );
+    const seen: string[] = [];
+    let cursor = "";
+    for (let pages = 0; pages < 5; pages += 1) {
+      const page = (await get(c.pm, `/attention/holder-inactive-vans?limit=1${cursor}`)).body;
+      seen.push(...page.data.map((row: { holder: { userId: string } }) => row.holder.userId));
+      if (!page.pagination.hasMore) break;
+      cursor = `&cursor=${page.pagination.nextCursor}`;
+    }
+    expect(seen).toEqual(gone.map((row) => row.user_id).sort());
+  });
+});
+
 describe("locations (UC4a-05 to 09, Q4a-03)", () => {
   it("keeps a site's store to its manager and the CEO, one for a site", async () => {
     const c = await f.company();
@@ -446,6 +542,46 @@ describe("write-off requests (UC4a-27 to 29, Q4a-15)", () => {
 });
 
 describe("two at once (§4.13)", () => {
+  it("makes a depot that lost the race for first one that is not the default", async () => {
+    const c = await f.company();
+    const other = [
+      `INSERT INTO inventory.stock_locations (company_id, location_id, location_type, name, is_default, created_by)
+       VALUES ($1, gen_random_uuid(), 'depot', 'First', true, $2)`,
+      [c.companyId, c.ceo.userId],
+    ] as const;
+    const locationId = uuid();
+    const made = () => f.call(c.pm, "post", "/locations", { locationId, type: "depot", name: "Second" });
+    expect(await f.behind(other, [made])).toEqual(["201"]);
+    expect((await get(c.pm, `/locations/${locationId}`)).body.data.isDefault).toBe(false);
+  });
+
+  it("writes one cost row for two receipts that set the same new cost", async () => {
+    const w = await world();
+    const depotB = await f.depot(w, "B");
+    const receive = (who: Person, locationId: string) => () =>
+      f.receive(who, w.itemId, locationId, "1", { unitCost: "7", updateCatalogueCost: true });
+    // Reads go on; a cost row cannot be written until this is let go.
+    const costsHeld = ["LOCK TABLE inventory.stock_item_costs IN EXCLUSIVE MODE"] as const;
+    expect(await f.behind(costsHeld, [receive(w.pm, w.depotId), receive(w.otherPm, depotB)])).toEqual(["201", "201"]);
+    expect((await f.audit(w, "stock_item_cost_changed")).length).toBe(1);
+  });
+
+  it("decides a request once when it is approved and withdrawn together", async () => {
+    const w = await world();
+    await stock(w, w.depotId, "2");
+    const requestId = (await ask(w, w.pm, w.depotId, "1")).body.data.requestId as string;
+    const held = [
+      "SELECT 1 FROM inventory.write_off_requests WHERE company_id = $1 FOR UPDATE",
+      [w.companyId],
+    ] as const;
+    const said = await f.behind(held, [
+      () => f.call(w.ceo, "post", `/write-off-requests/${requestId}/approve`),
+      () => f.call(w.pm, "post", `/write-off-requests/${requestId}/withdraw`),
+    ]);
+    expect(said).toEqual(["200", "409 REQUEST_NOT_PENDING"]);
+    expect(await f.level(w, w.itemId, w.depotId)).toBe("1.000");
+  });
+
   const holding = (w: World) =>
     ["SELECT 1 FROM inventory.stock_items WHERE company_id = $1 AND stock_item_id = $2 FOR UPDATE",
       [w.companyId, w.itemId]] as const;

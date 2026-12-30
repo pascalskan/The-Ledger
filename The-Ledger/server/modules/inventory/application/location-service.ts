@@ -77,7 +77,7 @@ async function requireLiveWorker(deps: InventoryDependencies, uow: UnitOfWork, u
 }
 
 export async function createLocation(deps: InventoryDependencies, context: ExecutionContext, input: unknown) {
-  return command(deps, context, "manageLocations", async (uow, actor) => {
+  const parse = () => {
     const sent = fieldsOf(locationBody, input);
     const locationId = parseId("locationId", sent.locationId);
     const type = parseLocationType(sent.type);
@@ -85,7 +85,10 @@ export async function createLocation(deps: InventoryDependencies, context: Execu
     const siteId = optionalId("siteId", sent.siteId);
     const holderWorkerId = optionalId("holderWorkerId", sent.holderWorkerId);
     checkLocationShape(type, siteId, holderWorkerId);
-
+    return { locationId, type, name, siteId, holderWorkerId };
+  };
+  return command(deps, context, "manageLocations", parse, async (uow, actor, sent) => {
+    const { locationId, type, name, siteId, holderWorkerId } = sent;
     const site = siteId === null ? null : await deps.operations.lockSiteForUse(uow, siteId);
     if (siteId !== null && site === null) throw new RefusedError("SITE_NOT_FOUND");
 
@@ -164,13 +167,16 @@ export async function updateLocation(
   rawId: unknown,
   input: unknown,
 ) {
-  return refusingKeys(
-    command(deps, context, "manageLocations", async (uow, actor) => {
+  const parse = () => {
       const locationId = parseId("locationId", rawId);
       const sent = fieldsOf(locationChanges, input);
       const name = sent.name === undefined ? undefined : locationName(sent.name)!;
       const holder =
         sent.holderWorkerId === undefined ? undefined : optionalId("holderWorkerId", sent.holderWorkerId);
+      return { locationId, name, holder };
+  };
+  return refusingKeys(
+    command(deps, context, "manageLocations", parse, async (uow, actor, { locationId, name, holder }) => {
       const { location } = await lockedInScope(deps, uow, actor, locationId);
       const next = {
         name: name ?? location.name,
@@ -198,8 +204,8 @@ export async function updateLocation(
 }
 
 export async function deactivateLocation(deps: InventoryDependencies, context: ExecutionContext, rawId: unknown) {
-  return command(deps, context, "manageLocations", async (uow, actor) => {
-    const locationId = parseId("locationId", rawId);
+  const parse = () => parseId("locationId", rawId);
+  return command(deps, context, "manageLocations", parse, async (uow, actor, locationId) => {
     const { location } = await lockedInScope(deps, uow, actor, locationId);
     if (location.status === "inactive") return viewOf(deps, uow, locationId);
     if (location.isDefault) throw new RefusedError("DEFAULT_LOCATION");
@@ -211,9 +217,9 @@ export async function deactivateLocation(deps: InventoryDependencies, context: E
 }
 
 export async function reactivateLocation(deps: InventoryDependencies, context: ExecutionContext, rawId: unknown) {
+  const parse = () => parseId("locationId", rawId);
   return refusingKeys(
-    command(deps, context, "manageLocations", async (uow, actor) => {
-      const locationId = parseId("locationId", rawId);
+    command(deps, context, "manageLocations", parse, async (uow, actor, locationId) => {
       const { location, siteArchived } = await lockedInScope(deps, uow, actor, locationId);
       if (location.status === "active") return viewOf(deps, uow, locationId);
       if (siteArchived) throw new RefusedError("SITE_ARCHIVED");
@@ -235,8 +241,8 @@ export async function reactivateLocation(deps: InventoryDependencies, context: E
 }
 
 export async function moveDefaultDepot(deps: InventoryDependencies, context: ExecutionContext, rawId: unknown) {
-  return command(deps, context, "moveDefaultDepot", async (uow) => {
-    const locationId = parseId("locationId", rawId);
+  const parse = () => parseId("locationId", rawId);
+  return command(deps, context, "moveDefaultDepot", parse, async (uow, _actor, locationId) => {
     await deps.locations.lockActiveDepots(uow);
     const current = await deps.locations.findDefault(uow);
     if (current?.locationId === locationId) return viewOf(deps, uow, locationId);
@@ -255,17 +261,20 @@ export async function moveDefaultDepot(deps: InventoryDependencies, context: Exe
 }
 
 export async function getLocation(deps: InventoryDependencies, context: ExecutionContext, rawId: unknown) {
-  return query(deps, context, "seeStock", (uow) => viewOf(deps, uow, parseId("locationId", rawId)));
+  const parse = () => parseId("locationId", rawId);
+  return query(deps, context, "seeStock", parse, (uow, _actor, locationId) => viewOf(deps, uow, locationId));
 }
 
 export async function listLocations(deps: InventoryDependencies, context: ExecutionContext, raw: Record<string, unknown>) {
-  return query(deps, context, "seeStock", async (uow) => {
+  const parse = () => {
     const { type, status } = fieldsOf(locationQuery, raw);
     const filter = {
       type: type === undefined ? undefined : parseLocationType(type),
       status: status === undefined ? undefined : parseCode("status", status, LOCATION_STATUSES),
     };
-    const { limit, after } = pageOf(raw, timeCursor);
+    return { filter, ...pageOf(raw, timeCursor) };
+  };
+  return query(deps, context, "seeStock", parse, async (uow, _actor, { filter, limit, after }) => {
     const rows = await deps.locations.list(uow, filter, after, limit + 1);
     const page = buildPage(rows, limit, (row) => ({ at: row.position, id: row.locationId }));
     return { ...page, data: await locationViews(deps, uow, page.data) };

@@ -44,7 +44,7 @@ const requireActive = (item: ItemRecord) => {
 };
 
 export async function createStockItem(deps: InventoryDependencies, context: ExecutionContext, input: unknown) {
-  return command(deps, context, "manageItems", async (uow, actor) => {
+  const parse = () => {
     const sent = fieldsOf(itemBody, input);
     const itemId = parseId("itemId", sent.itemId);
     const category = parseCategory(sent.category);
@@ -58,7 +58,9 @@ export async function createStockItem(deps: InventoryDependencies, context: Exec
     const unit = itemUnit(sent.unit)!;
     const unitCost = parseUnitCost("unitCost", sent.unitCost);
     requireDescription(category, fields.description);
-
+    return { itemId, category, fields, unit, unitCost };
+  };
+  return command(deps, context, "manageItems", parse, async (uow, actor, { itemId, category, fields, unit, unitCost }) => {
     const repeat = async (found: ItemRecord) => {
       if (found.createdBy !== actor.userId) throw new RefusedError("ID_IN_USE");
       return { item: (await itemViews(deps, uow, [found]))[0]!, created: false };
@@ -86,7 +88,7 @@ export async function updateStockItem(
   rawId: unknown,
   input: unknown,
 ) {
-  return command(deps, context, "manageItems", async (uow) => {
+  const parse = () => {
     const itemId = parseId("itemId", rawId);
     const sent = fieldsOf(itemChanges, input);
     const changes: Partial<ItemFields> = {
@@ -98,6 +100,9 @@ export async function updateStockItem(
         reorderThreshold: optional(sent.reorderThreshold, parseThreshold),
       }),
     };
+    return { itemId, changes };
+  };
+  return command(deps, context, "manageItems", parse, async (uow, _actor, { itemId, changes }) => {
     const item = await locked(deps, uow, itemId);
     const next: ItemFields = {
       name: item.name,
@@ -136,9 +141,11 @@ export async function setStockItemCost(
   rawId: unknown,
   input: unknown,
 ) {
-  return command(deps, context, "manageItems", async (uow, actor) => {
-    const itemId = parseId("itemId", rawId);
-    const unitCost = parseUnitCost("unitCost", fieldsOf(costBody, input).unitCost);
+  const parse = () => ({
+    itemId: parseId("itemId", rawId),
+    unitCost: parseUnitCost("unitCost", fieldsOf(costBody, input).unitCost),
+  });
+  return command(deps, context, "manageItems", parse, async (uow, actor, { itemId, unitCost }) => {
     const item = await locked(deps, uow, itemId);
     const current = (await deps.costs.costsInForce(uow, [itemId])).get(itemId)!;
     if (current.unitCost === unitCost) return viewOf(deps, uow, itemId);
@@ -156,8 +163,8 @@ export async function setStockItemCost(
 }
 
 export async function discontinueStockItem(deps: InventoryDependencies, context: ExecutionContext, rawId: unknown) {
-  return command(deps, context, "manageItems", async (uow, actor) => {
-    const itemId = parseId("itemId", rawId);
+  const parse = () => parseId("itemId", rawId);
+  return command(deps, context, "manageItems", parse, async (uow, actor, itemId) => {
     const item = await locked(deps, uow, itemId);
     if (item.status === "discontinued") return viewOf(deps, uow, itemId);
     await deps.items.discontinue(uow, itemId, actor.userId);
@@ -173,14 +180,17 @@ export async function discontinueStockItem(deps: InventoryDependencies, context:
 }
 
 export async function getStockItem(deps: InventoryDependencies, context: ExecutionContext, rawId: unknown) {
-  return query(deps, context, "seeStock", (uow) => viewOf(deps, uow, parseId("itemId", rawId)));
+  const parse = () => parseId("itemId", rawId);
+  return query(deps, context, "seeStock", parse, (uow, _actor, itemId) => viewOf(deps, uow, itemId));
 }
 
 export async function listStockItems(deps: InventoryDependencies, context: ExecutionContext, raw: Record<string, unknown>) {
-  return query(deps, context, "seeStock", async (uow) => {
+  const parse = () => {
     const { status } = fieldsOf(itemQuery, raw);
     const filter = { status: status === undefined ? undefined : parseCode("status", status, ITEM_STATUSES) };
-    const { limit, after } = pageOf(raw, timeCursor);
+    return { filter, ...pageOf(raw, timeCursor) };
+  };
+  return query(deps, context, "seeStock", parse, async (uow, _actor, { filter, limit, after }) => {
     const rows = await deps.items.list(uow, filter, after, limit + 1);
     const page = buildPage(rows, limit, (row) => ({ at: row.position, id: row.itemId }));
     return { ...page, data: await itemViews(deps, uow, page.data) };
@@ -193,10 +203,12 @@ export async function listCostHistory(
   rawId: unknown,
   raw: Record<string, unknown>,
 ) {
-  return query(deps, context, "seeStock", async (uow) => {
+  const parse = () => {
     const itemId = parseId("itemId", rawId);
     fieldsOf(pageQuery, raw);
-    const { limit, after } = pageOf(raw, timeCursor);
+    return { itemId, ...pageOf(raw, timeCursor) };
+  };
+  return query(deps, context, "seeStock", parse, async (uow, _actor, { itemId, limit, after }) => {
     if ((await deps.items.find(uow, itemId)) === null) throw new NotFoundError();
     const rows = await deps.costs.history(uow, itemId, after, limit + 1);
     const page = buildPage(rows, limit, (row) => ({ at: row.position, id: row.costId }));

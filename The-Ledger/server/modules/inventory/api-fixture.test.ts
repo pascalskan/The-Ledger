@@ -41,6 +41,7 @@ export function inventoryFixture() {
     audit: [] as (Parameters<UnitOfWork["audit"]["append"]>[0] & { companyId: string })[],
     events: [] as (Parameters<UnitOfWork["events"]["record"]>[0] & { companyId: string })[],
   };
+  let opened = 0;
   const module = createInventoryModule();
   const watched: ModuleRegistration = {
     ...module,
@@ -247,6 +248,7 @@ export function inventoryFixture() {
       async runInTransaction(context, work) {
         const unit: typeof written = { audit: [], events: [] };
         const { companyId } = context;
+        opened += 1;
         const result = await real.runInTransaction(context, (uow) => {
           const seen: UnitOfWork = {
             ...uow,
@@ -317,6 +319,8 @@ export function inventoryFixture() {
   return {
     owner, user, company, call, ok, said, site, archiveSite, job, usage, depot, item, receive, level,
     wrongLevels, audit, events, behind,
+    /** How many units the module has opened. */
+    opened: () => opened,
   };
 }
 

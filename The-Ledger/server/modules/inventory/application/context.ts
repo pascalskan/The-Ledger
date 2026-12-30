@@ -67,27 +67,34 @@ export function actorFor(context: ExecutionContext, act: Act): Actor {
   return { userId: parseId("ids", actor.userId), role: actor.role as ActorRole };
 }
 
-/** One command, one unit, its user confirmed first (§5.1). */
-export function command<T>(
+/**
+ * One command, one unit, its user confirmed first (§5.1). The role is judged, then what was sent is
+ * read by `parse`, both before the unit opens.
+ */
+export async function command<P, T>(
   deps: InventoryDependencies,
   context: ExecutionContext,
   act: Act,
-  work: (uow: UnitOfWork, actor: Actor) => Promise<T>,
+  parse: () => P,
+  work: (uow: UnitOfWork, actor: Actor, sent: P) => Promise<T>,
 ): Promise<T> {
   const actor = actorFor(context, act);
+  const sent = parse();
   return deps.run(context, async (uow) => {
     await deps.authority.lockAndConfirm(uow, rolesFor(act));
-    return work(uow, actor);
+    return work(uow, actor, sent);
   });
 }
 
-/** One query, one unit, no lock and no write (§5.6). */
-export function query<T>(
+/** One query, one unit, no lock and no write (§5.6). Refused and read the same way first. */
+export async function query<P, T>(
   deps: InventoryDependencies,
   context: ExecutionContext,
   act: Act,
-  work: (uow: UnitOfWork, actor: Actor) => Promise<T>,
+  parse: () => P,
+  work: (uow: UnitOfWork, actor: Actor, sent: P) => Promise<T>,
 ): Promise<T> {
   const actor = actorFor(context, act);
-  return deps.run(context, (uow) => work(uow, actor));
+  const sent = parse();
+  return deps.run(context, (uow) => work(uow, actor, sent));
 }
