@@ -7,18 +7,33 @@ import {
   type AppliedUsageRepository,
   type EquipmentRecord,
   type Mutation,
+  type StockChange,
 } from "../domain/applied-usage";
 import { parseCorrection, parseEquipmentRecord, parseMutation } from "./usage-payloads";
 
 // F4a-5 (§4.6): which approved records never reached the count, or reached it differently. It runs in
 // the caller's unit, for its company, writes nothing and returns ids only.
 
+/** The payload of `VoidRecordCreated` and `AdjustmentRecordCreated`. It is parsed here as the event is. */
+export interface CorrectionPayload {
+  readonly correctionId: string;
+  readonly recordId: string;
+  readonly recordType: string;
+  readonly jobId: string;
+  readonly workerId: string | null;
+  readonly submissionId: string;
+  readonly stock: StockChange | null;
+}
+
 export interface UsageAsked {
   /** Each the payload of its event. */
   readonly mutations: readonly Mutation[];
   readonly equipmentRecords: readonly EquipmentRecord[];
-  /** Each the payload of its correction's event, those that changed no stock included (§4.16). */
-  readonly corrections?: readonly unknown[];
+  /**
+   * Each the payload of its correction's event, those that changed no stock included (§4.16). One left
+   * out is not checked.
+   */
+  readonly corrections?: readonly CorrectionPayload[];
 }
 
 export interface UnappliedUsage {

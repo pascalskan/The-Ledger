@@ -342,6 +342,34 @@ describe("the movement rules (§3.10)", () => {
   });
 });
 
+describe("a movement of correction (§4.16)", () => {
+  it("has its correction, job, worker and submission, either sign, and no person, mutation or note", async () => {
+    const w = await world();
+    const jobId = await seedJob(w);
+    const correction = (change: Row = {}) =>
+      transaction([
+        movement(w, {
+          kind: "correction", quantity: "1", recorded_by: null, job_id: jobId, worker_id: w.userId,
+          submission_id: randomUUID(), source_correction_id: randomUUID(), ...change,
+        }),
+      ]);
+    // Everything else holds, so only the key to the correction record is left to refuse it.
+    const unknown = "23503 stock_movements_source_correction_id_fkey";
+    expect(await correction()).toBe(unknown);
+    expect(await correction({ quantity: "-1" })).toBe(unknown);
+    expect(await correction({ quantity: "0" })).toBe("23514 stock_movements_sign_check");
+    expect(await correction({ note: "A note" })).toBe("23514 stock_movements_note_check");
+    expect(await correction({ recorded_by: w.userId })).toBe("23514 stock_movements_usage_check");
+    expect(await correction({ source_mutation_id: randomUUID() })).toBe("23514 stock_movements_usage_check");
+    for (const column of ["job_id", "worker_id", "submission_id"]) {
+      expect([column, await correction({ [column]: null })]).toEqual([column, "23514 stock_movements_usage_check"]);
+    }
+    expect(await correction({ kind: "usage", quantity: "-1", source_mutation_id: randomUUID() })).toBe(
+      "23514 stock_movements_correction_check",
+    );
+  });
+});
+
 describe("rows that never change and are never removed (D-05)", () => {
   it("refuses delete and truncate to every role", async () => {
     const w = await world();
