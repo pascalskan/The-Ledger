@@ -79,21 +79,32 @@ const correctedAfterExport = sql`EXISTS (SELECT 1 FROM (
 
 /** Exports chosen by `chosen`, each with its sums and with what is counted now over its entries. */
 const exportStatement = (chosen: SQL) => sql`
+  WITH x AS (${chosen}),
+  -- One pass over the entries of all the chosen exports. Every entry: hours typed above a shift are above
+  -- it with no correction (D-33, D-51).
+  marks AS (
+    SELECT p.export_id, (count(*) FILTER (WHERE ${aboveShift}))::int AS above
+      FROM x
+      JOIN ${payrollRecords} AS p ON p.company_id = x.company_id AND p.export_id = x.export_id
+      JOIN ${payrollRecordEntries} AS e ON e.company_id = p.company_id AND e.payroll_record_id = p.payroll_record_id
+      JOIN ${timesheetEntries} AS t ON t.company_id = e.company_id AND t.record_id = e.record_id
+      ${latest(sql`e`)}
+     GROUP BY p.export_id)
   SELECT x.export_id, x.period_start::text AS period_start, x.period_end::text AS period_end, x.created_by,
          ${epoch(sql`x.created_at`)} AS created_at, ${micros(sql`x.created_at`)} AS position,
-         sums.entry_count, sums.gross, marks.pending, marks.above
-    FROM (${chosen}) AS x
+         sums.entry_count, sums.gross, asked.pending, coalesce(marks.above, 0) AS above
+    FROM x
    CROSS JOIN LATERAL (
      SELECT coalesce(sum(p.entry_count), 0)::int AS entry_count, ${money(sql`coalesce(sum(p.gross_value), 0)`)} AS gross
        FROM ${payrollRecords} AS p WHERE p.company_id = x.company_id AND p.export_id = x.export_id) AS sums
    CROSS JOIN LATERAL (
-     SELECT (count(*) FILTER (WHERE ${waiting(sql`e`)}))::int AS pending,
-            (count(*) FILTER (WHERE ${aboveShift}))::int AS above
-       FROM ${payrollRecords} AS p
-       JOIN ${payrollRecordEntries} AS e ON e.company_id = p.company_id AND e.payroll_record_id = p.payroll_record_id
-       JOIN ${timesheetEntries} AS t ON t.company_id = e.company_id AND t.record_id = e.record_id
-       ${latest(sql`e`)}
-      WHERE p.company_id = x.company_id AND p.export_id = x.export_id) AS marks
+     -- From the waiting requests, which are few (§3.10); an entry has one at most.
+     SELECT count(*)::int AS pending
+       FROM ${correctionRequests} AS w
+       JOIN ${payrollRecordEntries} AS e ON e.company_id = w.company_id AND e.record_id = w.record_id
+       JOIN ${payrollRecords} AS p ON p.company_id = e.company_id AND p.payroll_record_id = e.payroll_record_id
+      WHERE w.company_id = x.company_id AND w.status = 'pending' AND p.export_id = x.export_id) AS asked
+    LEFT JOIN marks ON marks.export_id = x.export_id
    ORDER BY x.created_at DESC, x.export_id DESC`;
 
 const exportOf = (row: Row): StoredExport & { readonly position: string } => ({
