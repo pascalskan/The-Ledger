@@ -301,6 +301,12 @@ describe('G5-86 a cost and its charge are corrected apart (D-49)', () => {
     expect([await original(h, other), await corrections(other), await corrections(id)]).toEqual([rows, correctionsBefore, mine + 1]);
     const now = await data(g, t.c1, `/records/${other}`);
     expect([now.status, now.currentAmount]).toEqual([shown.status, shown.currentAmount]);
+    // Each record's own words for the two amounts are what the two records now hold.
+    for (const recordId of [id, other]) {
+      const { charge } = await data(g, t.c1, `/records/${recordId}`);
+      const held = async (of: string) => (await data(g, t.c1, `/records/${of}`)).currentAmount;
+      expect([charge.expenseAmount, charge.chargeAmount]).toEqual([await held(charge.expenseRecordId), await held(charge.lineRecordId)]);
+    }
   }
 
   it('G5-86(a)(b): void and reinstate the cost; the charge above, below, after the cost’s void, and voided alone', async () => {
