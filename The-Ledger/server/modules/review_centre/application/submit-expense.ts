@@ -33,12 +33,12 @@ export async function submitExpense(
     const author = workOf ?? actor.userId;
     const status = await lockJobs(deps, uow, jobId, previous?.jobId ?? jobId);
     if (status === null) throw new RefusedError("NOT_FOUND");
-    // A direct cost is never corrected or entered again (§4.5a), whoever asks of one they may know
-    // of, assigned or not.
-    if (previous?.isDirect === true) throw new RefusedError("CORRECTION_NOT_ALLOWED");
     if (workOf !== null && !(await mayReenter(deps, uow, actor, [previous!.jobId, jobId]))) {
       throw new RefusedError("NOT_FOUND");
     }
+    // A direct cost is never corrected or entered again (§4.5a), whoever asks of one they may know
+    // of, assigned or not.
+    if (previous?.isDirect === true) throw new RefusedError("CORRECTION_NOT_ALLOWED");
     if (!(await deps.jobs.wasEverAssigned(uow, jobId, author))) throw new RefusedError("NOT_FOUND");
     const stored = async (created: boolean): Promise<IntakeResult<MySubmissionView>> => ({
       kind: "stored",
@@ -80,6 +80,7 @@ export async function submitExpense(
         type: "expense",
         amount: input.amount,
         billable: input.billableToClient,
+        isDirect: false,
         predecessorRequiredCeo: corrected?.requiresCeo ?? false,
       }),
       rejectedSubmissionRef: input.rejectedSubmissionRef,
@@ -186,7 +187,7 @@ async function assertSame(
 }
 
 /** The entries and the event of a new expense (§7, §8). No description or file reaches either. */
-async function record(
+export async function record(
   deps: ReviewDependencies,
   uow: UnitOfWork,
   e: NewExpense,
@@ -216,6 +217,13 @@ async function record(
       ...entry,
     });
   }
+  if (e.directReason !== null) {
+    await uow.audit.append({
+      ...source,
+      entryType: AUDIT_CATALOGUE.expenseDirectCostAdded.type,
+      newValue: { reason: e.directReason },
+    });
+  }
   await uow.audit.append({
     ...source,
     entryType: AUDIT_CATALOGUE.expensePendingReview.type,
@@ -243,6 +251,7 @@ async function record(
     jobId: e.jobId,
     submitterId: e.submitterId,
     requiresCeo: e.requiresCeo,
+    ...(e.isDirect ? { isDirect: true } : {}),
   };
   await uow.events.record({
     eventType: EVENT_CATALOGUE[ref === null ? "expenseSubmitted" : "expenseResubmitted"].type,

@@ -33,7 +33,12 @@ export async function withdrawSubmission(
       sourceObjectType: source.sourceObjectType,
       sourceObjectId: submissionId,
       jobId: header.jobId,
-      payload: { submissionId, jobId: header.jobId, submitterId: header.submitterId },
+      payload: {
+        submissionId,
+        jobId: header.jobId,
+        submitterId: header.submitterId,
+        ...(header.isDirect ? { isDirect: true } : {}),
+      },
     });
     return readMySubmission(deps, uow, actor.userId, submissionId);
   });

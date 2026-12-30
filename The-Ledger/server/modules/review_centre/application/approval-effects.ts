@@ -44,7 +44,14 @@ export interface ApprovedReport extends ApprovedSubmission {
   readonly equipmentLines: readonly { readonly lineNo: number; readonly assetId: string; readonly durationMinutes: number }[];
 }
 
-export interface ApprovedExpense extends ApprovedSubmission {
+export interface ApprovedExpense extends Omit<ApprovedSubmission, "workerId"> {
+  /** Null for a direct cost: it has no worker (§4.5a). */
+  readonly workerId: string | null;
+  /** Who sent it: the worker, the manager who entered it again, or who added a direct cost. */
+  readonly submittedBy: string;
+  readonly isDirect: boolean;
+  /** Why it was added by hand: present exactly on a direct cost. */
+  readonly directReason: string | null;
   readonly amount: string;
   readonly currency: string;
   readonly category: string;

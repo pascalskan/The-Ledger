@@ -168,7 +168,7 @@ async function call(who: Person, method: "get" | "post", path: string, body?: ob
 }
 
 /** The request with its session made, so that it can be sent while something is held. */
-async function signedIn(who: Person, method: "get" | "post", path: string, body?: object) {
+async function signedIn(who: Person, method: "get" | "post", path: string, body?: object, target = app) {
   const sid = randomUUID();
   await owner(
     `INSERT INTO identity.sessions (session_id, company_id, user_id, tenant_lifecycle_version, absolute_expires_at)
@@ -179,7 +179,7 @@ async function signedIn(who: Person, method: "get" | "post", path: string, body?
     { sub: who.userId, company_id: who.companyId, role: who.role, email: "x@example.invalid", sid },
     auth.platform,
   );
-  const request = supertest(app)[method](`/api/v1${path}`).set("Authorization", `Bearer ${token}`);
+  const request = supertest(target)[method](`/api/v1${path}`).set("Authorization", `Bearer ${token}`);
   return () => (body === undefined ? request : request.send(body));
 }
 
@@ -1022,5 +1022,155 @@ describe("a correction on top of an approved report", () => {
     expect([line.status, line.code]).toEqual([409, "CORRECT_THE_RECORD"]);
     const text = await correct("workSummary", "Refitted the board");
     expect([text.status, text.code]).toEqual([201, undefined]);
+  });
+});
+
+describe("direct costs (UC4-18)", () => {
+  const direct = (w: World, change: Record<string, unknown> = {}) => ({
+    submissionId: randomUUID(), jobId: w.jobId, amount: "40.00", category: "materials", dateIncurred: "2026-03-02",
+    description: "Cable", billableToClient: false, reason: "Paid at the counter", ...change,
+  });
+  const add = async (who: Person, body: object) => post(who, "/direct-costs", body);
+  const receipt = () => ({ fileId: randomUUID(), contentType: "image/jpeg", byteSize: 10 });
+  const storedOf = async (id: string) =>
+    (await owner(
+      `SELECT s.status, s.opened_at, s.decided_by, s.requires_ceo, e.receipt_override_reason AS override
+         FROM review.submissions s JOIN review.expense_submissions e USING (company_id, submission_id)
+        WHERE s.submission_id = $1`,
+      [id],
+    ))[0];
+
+  it("is added and approved in one unit for a CEO with no receipt, and a repeat changes nothing", async () => {
+    const w = await world();
+    const body = direct(w, { billableToClient: true });
+    const res = await add(w.ceo, body);
+    expect([res.status, res.code, res.data.status, res.data.openRequired, res.data.openedBy]).toEqual([
+      201, undefined, "approved", false, null,
+    ]);
+    expect(await storedOf(body.submissionId)).toEqual({
+      status: "approved", opened_at: null, decided_by: w.ceo.userId, requires_ceo: true, override: body.reason,
+    });
+    expect(callsFor(body.submissionId).map((made) => made.input)).toMatchObject([
+      {
+        workerId: null, submittedBy: w.ceo.userId, isDirect: true, directReason: body.reason,
+        receiptFileId: null, receiptOverrideReason: body.reason, billableToClient: true,
+      },
+    ]);
+    // What a provider reads inside the approval names no worker either.
+    expect(callsFor(body.submissionId)[0]!.read).toMatchObject({ workerId: null, isDirect: true });
+    const again = await add(w.ceo, body);
+    expect([again.status, again.data.status, callsFor(body.submissionId).length]).toEqual([200, "approved", 1]);
+    expect((await add(w.ceo, { ...body, reason: "Another" })).code).toBe("SUBMISSION_KEY_REUSED");
+  });
+
+  it("gives no override reason up to £25.00, and leaves nothing when the port refuses", async () => {
+    const w = await world();
+    const small = direct(w, { amount: "25.00" });
+    expect((await add(w.ceo, small)).data.receiptOverrideReason).toBeNull();
+    const refused = direct(w);
+    plans.set(refused.submissionId, () => {
+      throw new Error("the port fails");
+    });
+    expect((await add(w.ceo, refused)).status).toBeGreaterThanOrEqual(400);
+    expect(await storedOf(refused.submissionId)).toBeUndefined();
+  });
+
+  it("waits for a CEO when a PM adds it, or a CEO declares a receipt", async () => {
+    const w = await world();
+    const body = direct(w);
+    const res = await add(w.pm, body);
+    expect([res.status, res.data.status, res.data.openRequired, res.data.canDecide]).toEqual([
+      201, "pending_review", false, false,
+    ]);
+    expect((await approve(w.pm, "expense", body.submissionId, { reviewToken: res.data.reviewToken })).code).toBe(
+      "OWN_SUBMISSION",
+    );
+    expect((await approveFresh(w.ceo, "expense", body.submissionId, { receiptOverrideReason: "None" })).status).toBe(200);
+    expect(callsFor(body.submissionId)[0]!.input).toMatchObject({ workerId: null, submittedBy: w.pm.userId });
+
+    const theirs = direct(w, { receipt: receipt() });
+    const waiting = await add(w.ceo, theirs);
+    expect([waiting.data.status, waiting.data.openRequired, waiting.data.canDecide]).toEqual([
+      "pending_review", false, true,
+    ]);
+    expect((await post(w.ceo, `/expenses/${theirs.submissionId}/reject`, { reason: REASON })).code).toBe(
+      "OWN_SUBMISSION",
+    );
+    expect((await approve(w.ceo, "expense", theirs.submissionId, { reviewToken: waiting.data.reviewToken })).code).toBe(
+      "OPEN_REQUIRED",
+    );
+    expect(
+      (await approveFresh(w.ceo, "expense", theirs.submissionId, { receiptOverrideReason: "None" })).status,
+    ).toBe(200);
+  });
+
+  it("answers a sender's repeat after the job has passed on, without what a reviewer sees", async () => {
+    const w = await world();
+    const body = direct(w);
+    await add(w.pm, body);
+    const other = await user(w.companyId, "pm");
+    await owner("UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [
+      w.jobId,
+      other.userId,
+    ]);
+    await approveFresh(w.ceo, "expense", body.submissionId, { receiptOverrideReason: "None" });
+    const again = await add(w.pm, body);
+    expect(again.status).toBe(200);
+    expect(again.data).toMatchObject({
+      status: "approved", flags: [], corrections: [], canDecide: false, canApprove: false, openedBy: null,
+      decidedBy: null, decidedAt: null, receiptOverrideReason: null, reviewToken: null,
+    });
+    expect((await add(w.pm, direct(w))).code).toBe("NOT_FOUND");
+    expect((await add(w.pm, { ...body, reason: "Another" })).code).toBe("NOT_FOUND");
+    expect((await add(other, body)).code).toBe("SUBMISSION_KEY_REUSED");
+    expect((await add(w.worker, direct(w))).code).toBe("FORBIDDEN");
+  });
+
+  it("adds nothing for a CEO with no receipt where nothing can approve it", async () => {
+    const w = await world();
+    const body = direct(w);
+    const res = await (await signedIn(w.ceo, "post", "/review-centre/direct-costs", body, bare))();
+    expect([res.status, res.body.error.code]).toEqual([503, "APPROVAL_UNAVAILABLE"]);
+    expect(await storedOf(body.submissionId)).toBeUndefined();
+  });
+
+  it("flags the same cost added twice, by the same sender and after one is refused", async () => {
+    const w = await world();
+    const first = direct(w);
+    await add(w.pm, first);
+    expect((await post(w.ceo, `/expenses/${first.submissionId}/reject`, { reason: REASON })).status).toBe(200);
+    const second = await add(w.pm, direct(w));
+    expect(second.data.flags).toMatchObject([
+      { code: "receipt_missing" },
+      { code: "same_cost_other_sender", rows: [{ submissionId: first.submissionId, status: "rejected" }] },
+    ]);
+    expect(second.data.flags).toHaveLength(2);
+  });
+
+  it("keeps its id from the worker's route, its own sender's included", async () => {
+    const w = await world();
+    // Their worker, made the job's manager since: the one manager who was ever assigned to it.
+    await owner("UPDATE identity.user_roles SET role = 'pm' WHERE user_id = $1", [w.worker.userId]);
+    await owner("UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [
+      w.jobId,
+      w.worker.userId,
+    ]);
+    const promoted: Person = { ...w.worker, role: "pm" };
+    const body = direct(w);
+    expect((await add(promoted, body)).status).toBe(201);
+    const { reason: _reason, ...plain } = body;
+    expect((await post(promoted, "/me/expenses", { ...plain, offlineQueued: false })).code).toBe("SUBMISSION_KEY_REUSED");
+  });
+
+  it("is not named by a correction", async () => {
+    const w = await world();
+    const body = direct(w);
+    await add(w.pm, body);
+    expect((await post(w.ceo, `/expenses/${body.submissionId}/reject`, { reason: REASON })).status).toBe(200);
+    const res = await post(w.pm, "/me/expenses", {
+      submissionId: randomUUID(), jobId: w.jobId, amount: "40.00", category: "materials", dateIncurred: "2026-03-02",
+      description: "Cable", billableToClient: false, rejectedSubmissionRef: body.submissionId, offlineQueued: false,
+    });
+    expect(res.code).toBe("CORRECTION_NOT_ALLOWED");
   });
 });

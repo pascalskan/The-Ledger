@@ -162,6 +162,9 @@ const expense = z.strictObject({
   directReason: maybe,
 });
 
+/** The answer of an added direct cost: a sender whose scope has left the job is given no token. */
+export const directCostDetail = expense.extend({ reviewToken: maybe });
+
 const OPENED = { timesheet, report, expense } as const;
 
 /** The schema of a detail: the summary alone until a possible decider opens it (§4.2). */

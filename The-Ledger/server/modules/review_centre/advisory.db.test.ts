@@ -518,6 +518,30 @@ describe("advisory analytics (Q4-10)", () => {
     const only = await read();
     expect([only.decisions.timesheet, only.medianHoursToDecision]).toEqual([{ approved: 2, rejected: 0 }, null]);
 
+    // A direct cost approved as it was added, never opened, is left out too.
+    const direct = randomUUID();
+    await pools.owner.inTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO review.submissions (company_id, submission_id, submission_type, job_id, submitter_id,
+                                         requires_ceo, is_direct, arrived_late)
+         VALUES ($1, $2, 'expense', $3, $4, true, true, true)`,
+        [w.companyId, direct, w.jobId, w.ceo.userId],
+      );
+      await client.query(
+        `INSERT INTO review.expense_submissions (company_id, submission_id, amount, category, date_incurred,
+                                                 description, direct_reason)
+         VALUES ($1, $2, '12.50', 'travel', '2026-03-02', 'Bus', 'Paid')`,
+        [w.companyId, direct],
+      );
+      await client.query(
+        `UPDATE review.submissions SET status = 'approved', decided_by = $2, decided_at = clock_timestamp()
+          WHERE submission_id = $1`,
+        [direct, w.ceo.userId],
+      );
+    });
+    const added = await read();
+    expect([added.decisions.expense.approved, added.medianHoursToDecision]).toEqual([1, null]);
+
     const cost = await expense(w, { header: { arrived_late: true, submitted_at: ago(3) } });
     expect((await post(w.ceo, `/expenses/${cost}/reject`, { reason: REASON })).status).toBe(200);
     expect((await read()).medianHoursToDecision).toBeCloseTo(3, 0);
