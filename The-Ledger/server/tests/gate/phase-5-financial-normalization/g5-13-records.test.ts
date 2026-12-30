@@ -9,6 +9,9 @@ import { seedLocation } from '../../support/phase4a/seeds.ts';
 import {
   approval, approved, company5, eventsOf, failingInsert, footprint, gate5, recordsOf, reportSent, type Gate5,
 } from '../../support/phase5/app.ts';
+import type { Tokens } from '../../support/phase5/app.ts';
+import type { World } from '../../support/phase5/world.ts';
+import { endBody, hand, handBody, msIso, shifted, startBody, worker } from '../../support/phase3/shifts.ts';
 
 let h: Harness;
 let g: Gate5;
@@ -84,6 +87,44 @@ describe('G5-13, 14 hours', () => {
     expect([a!.amount, b!.amount]).toEqual(['18.00', '18.00']);
     expect(a!.entry).toMatchObject({ billable_seconds: 3600, billable_adjustment_reason: null });
     expect(b!.entry).toMatchObject({ worked_seconds: 3600, billable_seconds: 900, billable_adjustment_reason: 'Gate waiting time' });
+  });
+});
+
+/** A shift of `seconds` ended through the real routes: the worker's own start and end, or P1's hand entry. */
+async function ended(w: World, t: Tokens, how: 'ended' | 'by hand', seconds: number, ago: number) {
+  const startedAt = await msIso(h, -ago);
+  const times = { startedAt, endedAt: shifted(startedAt, seconds) };
+  const shiftId = randomUUID();
+  if (how === 'by hand') {
+    sent(await hand(g.gate, t.p1, w.j1, await handBody(h, w.worker1.userId, { shiftId, ...times })));
+  } else {
+    sent(await worker.start(g.gate, t.w1, await startBody(h, w.j1, { shiftId, startedAt })));
+    sent(await worker.end(g.gate, t.w1, shiftId, await endBody(h, { endedAt: times.endedAt })), 200);
+  }
+  const found = await h.ownerQuery<{ submission_id: string; work_date: string }>(
+    `SELECT submission_id, ($3::timestamptz AT TIME ZONE 'Europe/London')::date::text AS work_date
+       FROM review.submissions WHERE company_id = $1 AND shift_id = $2`, [w.companyId, shiftId, startedAt]);
+  return { id: found.rows[0]!.submission_id, workDate: found.rows[0]!.work_date };
+}
+
+describe('G5-13, 17 shifts ended through the real routes', () => {
+  it.each(['ended', 'by hand'] as const)('G5-13: a shift %s: one entry at the rate at its end, whatever is set later', async (how) => {
+    const { w, t } = await company5(h);
+    const made = await ended(w, t, how, 3600, 7200);
+    await seedWorkerRate(h, w.companyId, w.worker1.userId, w.ceo.userId, { rate: '31.00', setAt: new Date() });
+    await classify(w.companyId, w.worker1.userId, 'contractor');
+    await approved(g, t.c1, 'timesheets', made.id);
+    const [entry, ...more] = await recordsOf(h, made.id);
+    expect(more).toEqual([]);
+    expect(entry).toMatchObject({ record_type: 'timesheet_entry', worker_id: w.worker1.userId, job_id: w.j1, amount: '18.00', approved_by: w.ceo.userId });
+    expect(entry!.entry).toMatchObject({ classification: 'contractor', rate: 18, worked_seconds: 3600, billable_seconds: 3600, work_date: made.workDate });
+  });
+
+  it.each(['ended', 'by hand'] as const)('G5-17: one second, a shift %s: half a penny rounds away from zero', async (how) => {
+    const { w, t } = await company5(h);
+    const made = await ended(w, t, how, 1, 600);
+    await approved(g, t.c1, 'timesheets', made.id);
+    expect((await recordsOf(h, made.id)).map((r) => [r.amount, r.entry.worked_seconds])).toEqual([['0.01', 1]]);
   });
 });
 

@@ -12,7 +12,10 @@ import { direct, ownDate, sentExpense, timesheet } from '../../support/phase4/re
 import { at } from '../../support/phase4/app.ts';
 import { endedShift } from '../../support/phase4/seeds.ts';
 import { level } from '../../support/phase4a/seeds.ts';
-import { approved, company5, deliver5, eventsOf, gate5, recordsOf, reportSent, type Gate5 } from '../../support/phase5/app.ts';
+import { approved, appModules, company5, deliver5, eventsOf, gate5, recordsOf, reportSent, type Gate5 } from '../../support/phase5/app.ts';
+import { again } from '../../support/phase2/users-api.ts';
+import type { Gate32 } from '../../support/phase3/api-2.ts';
+import { lifecycle } from '../../support/phase3/lifecycle.ts';
 
 let h: Harness;
 let g: Gate5;
@@ -55,22 +58,30 @@ describe('G5-68 an archived worker’s hours', () => {
     const third = await timesheet(h, w, {});
     sent(await post(g.gate, t.p1, `/timesheets/${third.id}/open`), 200);
     sent(await post(g.gate, t.p1, `/timesheets/${third.id}/reject`, { reason: 'Gate rejection' }), 200);
+    const people = lifecycle(h, g.gate as unknown as Gate32, w.companyId, t.c1, appModules);
     const before = await financialRows(w.companyId);
-    await setAccount(w.worker1.userId, 'deactivated');
+    // The real command, with the CEO's password and code, then the delivery of what it told.
+    await people.archive(w.worker1.userId, again(g.gate));
+    g.gate.clock.advanceSteps();
+    await people.runOutbox();
+    const told = await h.ownerQuery<{ status: string }>(
+      `SELECT status FROM intelligence.event_outbox WHERE company_id = $1 AND event_type = 'UserDeactivated'`, [w.companyId]);
+    expect(told.rows).toEqual([{ status: 'delivered' }]);
     expect(await financialRows(w.companyId)).toEqual(before);
     await seedWorkerRate(h, w.companyId, w.worker1.userId, w.ceo.userId, { rate: '50.00', setAt: new Date() });
     await approved(g, t.p1, 'timesheets', first.id);
     const [one] = await recordsOf(h, first.id);
     await classify(w.companyId, w.worker1.userId, 'contractor');
     const archived = await financialRows(w.companyId);
-    await setAccount(w.worker1.userId, 'active');
+    await people.reactivate(w.worker1.userId, 'worker');
+    const w1 = await people.comeBack(w.worker1, 'worker');
     expect(await financialRows(w.companyId)).toEqual(archived);
     await seedWorkerRate(h, w.companyId, w.worker1.userId, w.ceo.userId, { rate: '70.00', setAt: new Date() });
     await approved(g, t.p1, 'timesheets', second.id);
-    const again = { submissionId: randomUUID(), shiftId: third.shift.shiftId, rejectedSubmissionRef: third.id, workedSeconds: 3600, breakMinutes: 0, offlineQueued: false };
-    sent(await post(g.gate, t.w1, '/me/timesheets', again));
-    await approved(g, t.c1, 'timesheets', again.submissionId);
-    const made = [one!, ...(await recordsOf(h, second.id)), ...(await recordsOf(h, again.submissionId))];
+    const sheet = { submissionId: randomUUID(), shiftId: third.shift.shiftId, rejectedSubmissionRef: third.id, workedSeconds: 3600, breakMinutes: 0, offlineQueued: false };
+    sent(await post(g.gate, w1, '/me/timesheets', sheet));
+    await approved(g, t.c1, 'timesheets', sheet.submissionId);
+    const made = [one!, ...(await recordsOf(h, second.id)), ...(await recordsOf(h, sheet.submissionId))];
     expect(made.map((r) => [r.amount, r.entry.classification])).toEqual([['18.00', 'employee'], ['18.00', 'contractor'], ['18.00', 'contractor']]);
     expect(await recordsOf(h, first.id)).toEqual([one]);
   });

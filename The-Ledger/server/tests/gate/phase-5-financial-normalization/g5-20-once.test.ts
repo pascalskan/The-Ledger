@@ -22,6 +22,7 @@ import { level, seedAsset, seedItem, seedMovement } from '../../support/phase4a/
 import {
   appModules, approval, approved, company5, deliver5, eventsOf, gate5, recordsOf, reportSent, type Gate5,
 } from '../../support/phase5/app.ts';
+import { asked, correctedByRoute, reject } from '../../support/phase5/corrections.ts';
 
 let h: Harness;
 let g: Gate5;
@@ -212,10 +213,34 @@ describe('G5-24 what each approval writes down and tells', () => {
         kind, audit.map(([type, record]) => [type, record, 'Report', id, w.j1]).sort(),
       ]);
     }
+    // The corrections of §7: a stock count lowered, a cost voided, and a change rejected.
+    const [material] = (await recordsOf(h, report)).filter((r) => r.record_type === 'inventory_mutation');
+    const [spent] = (await recordsOf(h, cost)).filter((r) => r.record_type === 'expense_entry');
+    const [entry] = await recordsOf(h, hours.id);
+    await correctedByRoute(g, t.c1, t.c1, material!.record_id, { quantity: '7' } as never, { reason: MARK });
+    await correctedByRoute(g, t.c1, t.c1, spent!.record_id, 'void', { reason: MARK });
+    const turnedDown = await asked(g, t.c1, entry!.record_id, 'void', { reason: MARK });
+    expect((await reject(g, t.c1, turnedDown.requestId, MARK)).status).toBe(200);
     await deliver5(h, g, w.companyId);
     const all = (await eventsOf(h, w.companyId)).filter((e) => e.source_module === 'financial_normalization');
+    const RECORD = ['recordId', 'submissionId', 'jobId', 'workerId'];
+    const DECIDED = ['requestId', 'recordId', 'jobId'];
+    const MADE = ['correctionId', 'recordId', 'recordType', 'jobId', 'workerId', 'submissionId', 'stock'];
+    const KEYS: Record<string, string[]> = {
+      TimesheetEntryCreated: RECORD, ExpenseEntryCreated: RECORD,
+      InvoiceLineItemCreated: ['recordId', 'sourceRecordId', 'submissionId', 'jobId'],
+      PayrollRecordContributed: [...RECORD, 'workDate'],
+      InventoryMutationCreated: ['mutationId', 'jobId', 'workerId', 'submissionId', 'stockItemId', 'locationId', 'quantity'],
+      EquipmentUsageRecorded: ['equipmentRecordId', 'jobId', 'workerId', 'submissionId', 'assetId', 'durationMinutes'],
+      CorrectionRequestCreated: ['requestId', 'recordId', 'recordType', 'jobId', 'kind', 'requestedBy'],
+      CorrectionApproved: [...DECIDED, 'payFlagged'], CorrectionRejected: DECIDED,
+      VoidRecordCreated: MADE, AdjustmentRecordCreated: MADE,
+    };
+    expect([...new Set(all.map((e) => e.event_type))].sort()).toEqual(Object.keys(KEYS).sort());
     for (const event of all) {
-      expect(Object.keys(event.payload).filter((k) => /amount|cost|rate|price|name|description|reason|note|summary/i.test(k)), event.event_type).toEqual([]);
+      expect([event.event_type, Object.keys(event.payload).sort()]).toEqual([event.event_type, [...KEYS[event.event_type]!].sort()]);
+      const stock = event.payload.stock as object | null | undefined;
+      if (stock) expect(Object.keys(stock).sort()).toEqual(['locationId', 'quantity', 'stockItemId']);
     }
     const swept = JSON.stringify([all.map((e) => e.payload), h.logs.atLevel('ERROR'), h.logs.atLevel('WARN'), h.logs.atLevel('INFO')]);
     for (const marker of [MARK, '7391.17', '7373.73']) expect(swept).not.toContain(marker);
