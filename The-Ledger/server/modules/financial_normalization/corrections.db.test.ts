@@ -9,6 +9,7 @@ import {
   createExecutionContext,
   createLogger,
   createOutboxWorker,
+  clearOutbox,
   createTestPools,
   importAuthKeys,
   loadApiConfig,
@@ -45,6 +46,7 @@ let auth: AuthKeys;
 
 beforeAll(async () => {
   pools = createTestPools();
+  await clearOutbox(pools);
   const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const config = loadApiConfig(
     {

@@ -11,6 +11,7 @@ import {
   createExecutionContext,
   createLogger,
   createOutboxWorker,
+  clearOutbox,
   createTestPools,
   createUnitOfWorkRunner,
   importAuthKeys,
@@ -87,6 +88,7 @@ let auth: AuthKeys;
 
 beforeAll(async () => {
   pools = createTestPools();
+  await clearOutbox(pools);
   spiedPool = pools.app;
   const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const config = loadApiConfig(

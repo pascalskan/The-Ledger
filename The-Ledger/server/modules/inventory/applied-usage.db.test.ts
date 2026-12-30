@@ -5,6 +5,7 @@ import {
   createExecutionContext,
   createLogger,
   createOutboxWorker,
+  clearOutbox,
   createTestPools,
   noProviderEmailTransport,
   toCompanyId,
@@ -79,8 +80,9 @@ let worker: OutboxWorker;
 const logged: string[] = [];
 const logger = createLogger({ service: "worker", level: "error", destination: { write: (c: string) => void logged.push(c) } });
 
-beforeAll(() => {
+beforeAll(async () => {
   pools = createTestPools();
+  await clearOutbox(pools);
   registries = buildRegistries({
     modules: [
       createIdentityModule({ provideCeoReentry: true }),

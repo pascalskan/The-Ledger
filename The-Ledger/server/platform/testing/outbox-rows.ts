@@ -15,3 +15,10 @@ export function outboxRows(pools: () => TestPools) {
       query("UPDATE intelligence.event_outbox SET next_attempt_at = now() - interval '1 second' WHERE event_id = $1", [eventId]),
   };
 }
+
+/**
+ * Empties the queue. A file that runs the worker until nothing waits does this first: the database may
+ * still hold every undelivered event of the files that ran before it.
+ */
+export const clearOutbox = (pools: TestPools) =>
+  pools.owner.withClient((client) => client.query("DELETE FROM intelligence.event_outbox"));
