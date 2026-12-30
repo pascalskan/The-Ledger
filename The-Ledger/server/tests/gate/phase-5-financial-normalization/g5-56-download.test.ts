@@ -103,6 +103,27 @@ describe('G5-63 (L) authority taken away while the command waits', () => {
       expect([await exportsOf(w), await auditOf(w, 'payroll_exported')]).toEqual([0, []]);
     });
 
+  // Two barriers answer this one: `lockAndConfirm` of the writing unit, and Identity's `confirm` after it, which reads
+  // the actor again. Red only with both removed; the row above, which holds the user row, is red without the first.
+  it.each(Object.keys(CHANGES) as Array<keyof typeof CHANGES>)(
+    'G5-63: C1 %s between the comparison and the write, committed at once: 403, nothing written', async (change) => {
+      const { w, t } = await ready();
+      const body = await exportBody(g, t.c1, ukDay(0));
+      const latch = g.gate.engine.hold();
+      let answer: Promise<Response>;
+      try {
+        answer = start(sendExport(g, t.c1, { ...body }));
+        await bounded(latch.reached, undefined, 'the comparison');
+        await h.ownerQuery(CHANGES[change], [w.ceo.userId]);
+      } finally {
+        latch.release();
+        g.gate.engine.clear();
+      }
+      const res = await answer;
+      expect([res.status, res.body?.error?.code]).toEqual([403, 'FORBIDDEN']);
+      expect([await exportsOf(w), await auditOf(w, 'payroll_exported')]).toEqual([0, []]);
+    });
+
   it.each(Object.keys(CHANGES) as Array<keyof typeof CHANGES>)(
     'G5-63 (L): C1 %s while the download waits: 403, no entry, no byte', async (change) => {
       const { w, t } = await ready();
