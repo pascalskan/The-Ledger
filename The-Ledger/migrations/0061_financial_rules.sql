@@ -1,8 +1,8 @@
 -- Financial database rules of part 5.1 (Phase 5 specification section 3.9). Custom migration. The use
 -- cases check every rule first; these triggers are the net under them, for direct SQL by any role. Every
 -- refusal is SQLSTATE 42501 with the trigger's name, a fixed message and no row value. No function asks
--- anyone's role (D-43). A source trigger lets a row whose header is missing through to its key, which
--- refuses it by name.
+-- anyone's role (D-43). A child whose header or payroll record is not there is refused: a key is asked
+-- only at the end of the statement, so one statement could write the child first and its parent after.
 CREATE FUNCTION financial.refuse_delete() RETURNS trigger LANGUAGE plpgsql
   SET search_path = pg_catalog AS $$
 BEGIN
@@ -55,7 +55,8 @@ BEGIN
   SELECT r.submission_id, r.line_no, r.amount, r.currency INTO h FROM financial.records AS r
    WHERE r.company_id = NEW.company_id AND r.record_id = NEW.record_id AND r.record_type = 'timesheet_entry';
   IF NOT FOUND THEN
-    RETURN NEW;
+    RAISE EXCEPTION 'the header of a record is written before the row of its kind'
+      USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
   END IF;
   IF NOT EXISTS (
       SELECT 1 FROM review.submissions AS s
@@ -86,7 +87,8 @@ BEGIN
   SELECT r.submission_id, r.line_no, r.amount, r.currency INTO h FROM financial.records AS r
    WHERE r.company_id = NEW.company_id AND r.record_id = NEW.record_id AND r.record_type = 'expense_entry';
   IF NOT FOUND THEN
-    RETURN NEW;
+    RAISE EXCEPTION 'the header of a record is written before the row of its kind'
+      USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
   END IF;
   IF NOT EXISTS (
       SELECT 1 FROM review.expense_submissions AS e
@@ -121,7 +123,8 @@ BEGIN
   SELECT r.submission_id, r.line_no, r.amount, r.currency INTO h FROM financial.records AS r
    WHERE r.company_id = NEW.company_id AND r.record_id = NEW.record_id AND r.record_type = 'inventory_mutation';
   IF NOT FOUND THEN
-    RETURN NEW;
+    RAISE EXCEPTION 'the header of a record is written before the row of its kind'
+      USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
   END IF;
   IF NOT EXISTS (
       SELECT 1 FROM review.report_stock_lines AS l
@@ -143,7 +146,8 @@ BEGIN
   SELECT r.submission_id, r.line_no, r.amount, r.currency INTO h FROM financial.records AS r
    WHERE r.company_id = NEW.company_id AND r.record_id = NEW.record_id AND r.record_type = 'equipment_usage_record';
   IF NOT FOUND THEN
-    RETURN NEW;
+    RAISE EXCEPTION 'the header of a record is written before the row of its kind'
+      USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
   END IF;
   IF NOT EXISTS (
       SELECT 1 FROM review.report_equipment_lines AS l
@@ -169,14 +173,8 @@ BEGIN
   SELECT r.submission_id, r.line_no, r.amount, r.currency INTO h FROM financial.records AS r
    WHERE r.company_id = NEW.company_id AND r.record_id = NEW.record_id AND r.record_type = 'invoice_line_item';
   IF NOT FOUND THEN
-    RETURN NEW;
-  END IF;
-  -- A source that names nothing is left to its key.
-  IF NOT EXISTS (
-      SELECT 1 FROM financial.records AS r
-       WHERE r.company_id = NEW.company_id AND r.record_id = NEW.source_record_id
-    ) THEN
-    RETURN NEW;
+    RAISE EXCEPTION 'the header of a record is written before the row of its kind'
+      USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
   END IF;
   IF NOT EXISTS (
       SELECT 1 FROM financial.records AS r
@@ -221,10 +219,13 @@ CREATE FUNCTION financial.enforce_status_only() RETURNS trigger LANGUAGE plpgsql
   SET search_path = pg_catalog AS $$
 BEGIN
   IF pg_catalog.to_jsonb(NEW) - 'status' IS DISTINCT FROM pg_catalog.to_jsonb(OLD) - 'status' OR NOT EXISTS (
-      SELECT 1 FROM financial.correction_records AS c
-       WHERE c.company_id = NEW.company_id AND c.record_id = NEW.record_id
-         AND c.created_xact = pg_catalog.pg_current_xact_id()
-         AND NEW.status = CASE c.kind WHEN 'void' THEN 'voided' ELSE 'adjusted' END
+      SELECT 1 FROM (
+        SELECT c.kind, c.created_xact FROM financial.correction_records AS c
+         WHERE c.company_id = NEW.company_id AND c.record_id = NEW.record_id
+         ORDER BY c.sequence DESC LIMIT 1
+      ) AS latest
+       WHERE latest.created_xact = pg_catalog.pg_current_xact_id()
+         AND NEW.status = CASE latest.kind WHEN 'void' THEN 'voided' ELSE 'adjusted' END
     ) THEN
     RAISE EXCEPTION 'a record changes only in status, with its correction'
       USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
@@ -243,8 +244,27 @@ BEGIN
   SELECT x.record_type, x.worker_id, x.submitted_by INTO r FROM financial.records AS x
    WHERE x.company_id = NEW.company_id AND x.record_id = NEW.record_id;
   IF TG_OP = 'INSERT' THEN
+    IF r.record_type IS NULL THEN
+      RAISE EXCEPTION 'a request names a record that is there'
+        USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
+    END IF;
     IF NEW.status IS DISTINCT FROM 'pending' OR NEW.decided_xact IS NOT NULL THEN
       RAISE EXCEPTION 'a request starts as pending'
+        USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
+    END IF;
+    -- A void states nothing, and an adjustment only what its record's type states (section 4.7).
+    IF (NEW.kind = 'void' AND pg_catalog.num_nonnulls(NEW.new_quantity, NEW.new_worked_seconds,
+          NEW.new_unit_value, NEW.new_amount, NEW.new_category, NEW.new_date_incurred, NEW.new_description) > 0)
+      OR (NEW.new_worked_seconds IS NOT NULL AND r.record_type <> 'timesheet_entry')
+      OR (pg_catalog.num_nonnulls(NEW.new_quantity, NEW.new_unit_value) > 0
+          AND r.record_type IN ('expense_entry', 'invoice_line_item'))
+      OR (NEW.new_amount IS NOT NULL AND r.record_type NOT IN ('expense_entry', 'invoice_line_item')) THEN
+      RAISE EXCEPTION 'a request states only the values of its record'
+        USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
+    END IF;
+    IF r.record_type IN ('timesheet_entry', 'equipment_usage_record')
+      AND NEW.new_quantity <> pg_catalog.trunc(NEW.new_quantity) THEN
+      RAISE EXCEPTION 'billable seconds and minutes are whole numbers'
         USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
     END IF;
     IF (NEW.new_category IS NOT NULL OR NEW.new_date_incurred IS NOT NULL OR NEW.new_description IS NOT NULL)
@@ -345,6 +365,17 @@ BEGIN
       USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
   END IF;
 
+  -- A voided record is not voided again, and is put back only with its quantity or amount stated anew.
+  IF prior.kind = 'void' AND (NEW.kind = 'void' OR CASE r.record_type
+      WHEN 'timesheet_entry' THEN q.new_worked_seconds IS NULL OR q.new_quantity IS NULL
+      WHEN 'inventory_mutation' THEN q.new_quantity IS NULL
+      WHEN 'equipment_usage_record' THEN q.new_quantity IS NULL
+      ELSE q.new_amount IS NULL
+    END) THEN
+    RAISE EXCEPTION 'a voided record is put back with its quantity or amount, and not voided twice'
+      USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
+  END IF;
+
   IF NEW.kind = 'void' THEN
     -- No formula: everything counted is zero, and the unit value stays.
     amount := 0;
@@ -433,11 +464,6 @@ BEGIN
     FROM financial.payroll_records AS p
     JOIN financial.payroll_exports AS x ON x.company_id = p.company_id AND x.export_id = p.export_id
    WHERE p.company_id = NEW.company_id AND p.payroll_record_id = NEW.payroll_record_id;
-  IF NOT FOUND OR NOT EXISTS (
-      SELECT 1 FROM financial.records AS r WHERE r.company_id = NEW.company_id AND r.record_id = NEW.record_id
-    ) THEN
-    RETURN NEW;
-  END IF;
   IF made.created_xact IS DISTINCT FROM pg_catalog.pg_current_xact_id() OR NOT EXISTS (
       SELECT 1 FROM financial.records AS r
         JOIN financial.timesheet_entries AS t ON t.company_id = r.company_id AND t.record_id = r.record_id
@@ -464,17 +490,19 @@ END $$;
 CREATE FUNCTION financial.enforce_payroll_totals() RETURNS trigger LANGUAGE plpgsql
   SET search_path = pg_catalog AS $$
 BEGIN
-  IF NOT EXISTS (
-      SELECT 1 FROM (
-        SELECT coalesce(pg_catalog.sum(e.worked_seconds), 0) AS worked,
-               coalesce(pg_catalog.sum(e.billable_seconds), 0) AS billable,
-               coalesce(pg_catalog.sum(e.gross_value), 0) AS gross,
-               pg_catalog.count(*) AS entries
-          FROM financial.payroll_record_entries AS e
-         WHERE e.company_id = NEW.company_id AND e.payroll_record_id = NEW.payroll_record_id
-      ) AS t
-       WHERE NEW.worked_seconds = t.worked AND NEW.billable_seconds = t.billable
-         AND NEW.gross_value = t.gross AND NEW.entry_count = t.entries
+  IF EXISTS (
+      SELECT 1 FROM financial.payroll_records AS p
+        CROSS JOIN LATERAL (
+          SELECT coalesce(pg_catalog.sum(e.worked_seconds), 0) AS worked,
+                 coalesce(pg_catalog.sum(e.billable_seconds), 0) AS billable,
+                 coalesce(pg_catalog.sum(e.gross_value), 0) AS gross,
+                 pg_catalog.count(*) AS entries
+            FROM financial.payroll_record_entries AS e
+           WHERE e.company_id = p.company_id AND e.payroll_record_id = p.payroll_record_id
+        ) AS t
+       WHERE p.company_id = NEW.company_id AND p.payroll_record_id = NEW.payroll_record_id
+         AND (p.worked_seconds <> t.worked OR p.billable_seconds <> t.billable
+              OR p.gross_value <> t.gross OR p.entry_count <> t.entries)
     ) THEN
     RAISE EXCEPTION 'a payroll record is the sum of its entries'
       USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
@@ -555,6 +583,10 @@ CREATE TRIGGER payroll_record_entries_rules BEFORE INSERT ON financial.payroll_r
   FOR EACH ROW EXECUTE FUNCTION financial.enforce_payroll_entry();
 --> statement-breakpoint
 CREATE CONSTRAINT TRIGGER payroll_records_totals AFTER INSERT ON financial.payroll_records
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION financial.enforce_payroll_totals();
+--> statement-breakpoint
+-- Asked after an entry too: a check asked early would miss a later one.
+CREATE CONSTRAINT TRIGGER payroll_records_totals AFTER INSERT ON financial.payroll_record_entries
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION financial.enforce_payroll_totals();
 --> statement-breakpoint
 CREATE TRIGGER timesheet_entries_no_update BEFORE UPDATE ON financial.timesheet_entries

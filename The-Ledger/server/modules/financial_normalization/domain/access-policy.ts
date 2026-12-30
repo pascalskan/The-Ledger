@@ -4,6 +4,8 @@ import type { RecordType } from "./values";
 // place. No route, use case, repository, trigger or constraint names a role (gate row G5-88): they ask
 // here. Companies may differ later, so each act is its own named rule.
 
+export type ActorRole = "ceo" | "pm" | "worker";
+
 export interface Person {
   readonly userId: string;
   readonly role: string;
@@ -37,11 +39,11 @@ const WHO = {
   seeClassification: ["ceo", "pm"],
   /** Whether an entry has been exported, and in which payroll record. */
   seePayrollFacts: ["ceo"],
-} as const satisfies Record<string, readonly string[]>;
+} as const satisfies Record<string, readonly ActorRole[]>;
 
 export type Act = keyof typeof WHO;
 
-export const rolesFor = (act: Act): readonly string[] => WHO[act];
+export const rolesFor = (act: Act): readonly ActorRole[] => WHO[act];
 
 export const may = (role: string, act: Act): boolean => (WHO[act] as readonly string[]).includes(role);
 
