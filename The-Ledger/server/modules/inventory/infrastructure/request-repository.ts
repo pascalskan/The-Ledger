@@ -1,6 +1,6 @@
 import { asc, desc, eq, gte, ne, sql } from "drizzle-orm";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
-import type { RequestStatus } from "../domain/request";
+import { isQueue, type RequestStatus } from "../domain/request";
 import type { TimePosition, WriteOffRequestRecord, WriteOffRequestRepository } from "../domain/repositories";
 import { onlyRow, positionOf } from "./common";
 import { writeOffRequests as requests } from "./schema";
@@ -73,8 +73,7 @@ export const writeOffRequestRepository: WriteOffRequestRepository<UnitOfWork> = 
   },
 
   async list(uow, { status, requestedBy }, after: TimePosition | null, limit) {
-    // Those waiting are a queue, the oldest first; every other list is newest first (§3.12).
-    const queue = status === "pending";
+    const queue = isQueue(status);
     const rows = await select(uow)
       .where(
         tenantWhere(

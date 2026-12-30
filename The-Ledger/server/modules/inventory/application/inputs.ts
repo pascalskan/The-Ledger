@@ -127,6 +127,8 @@ const isTime = (text: string) => {
   return !text.startsWith("0000") && !Number.isNaN(at) && new Date(at).toISOString() === toMillisecond;
 };
 export const timeCursor = z.strictObject({ at: z.string().regex(TIME).refine(isTime), id: z.string().uuid() });
+/** A list of requests runs either way, so its cursor says which: under the other filter it is a bad one. */
+export const requestCursor = (queue: boolean) => timeCursor.extend({ queue: z.literal(queue) });
 export const pairCursor = z.strictObject({ first: z.string().uuid(), second: z.string().uuid() });
 export const idCursor = z.strictObject({ id: z.string().uuid() });
 

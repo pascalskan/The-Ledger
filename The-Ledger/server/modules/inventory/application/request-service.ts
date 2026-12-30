@@ -8,6 +8,7 @@ import { requireEnough, writeOffReason } from "../domain/movement";
 import type { WriteOffRequestRecord } from "../domain/repositories";
 import {
   decisionNote,
+  isQueue,
   parseRequestStatus,
   planDecision,
   requireSameAsk,
@@ -15,7 +16,7 @@ import {
   type WriteOffAsked,
 } from "../domain/request";
 import { command, query, type InventoryDependencies } from "./context";
-import { askBody, fieldsOf, noteBody, pageOf, requestQuery, timeCursor } from "./inputs";
+import { askBody, fieldsOf, noteBody, pageOf, requestCursor, requestQuery } from "./inputs";
 import { lockGoods, recordWriteOff, requireOpen } from "./goods";
 import { personRefs } from "./people";
 import { audit } from "./records";
@@ -221,12 +222,13 @@ export async function listWriteOffRequests(
 ) {
   const parse = () => {
     const { status } = fieldsOf(requestQuery, raw);
-    return { status: status === undefined ? undefined : parseRequestStatus(status), ...pageOf(raw, timeCursor) };
+    const wanted = status === undefined ? undefined : parseRequestStatus(status);
+    return { status: wanted, ...pageOf(raw, requestCursor(isQueue(wanted))) };
   };
   return query(deps, context, "seeRequests", parse, async (uow, actor, { status, limit, after }) => {
     const filter = { status, requestedBy: requestsSeenBy(actor) };
     const rows = await deps.writeOffRequests.list(uow, filter, after, limit + 1);
-    const page = buildPage(rows, limit, (row) => ({ at: row.position, id: row.requestId }));
+    const page = buildPage(rows, limit, (row) => ({ at: row.position, id: row.requestId, queue: isQueue(status) }));
     return { ...page, data: await requestViews(deps, uow, page.data) };
   });
 }
