@@ -10,6 +10,7 @@ import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { asRole, type Outcome } from '../../support/phase1/db-outcome.ts';
+import { seedCatalogued } from '../../support/phase4/catalogue.ts';
 import { seedScene, type Scene } from '../../support/phase4/app.ts';
 import { SCHEMA, TABLE_NAMES } from '../../support/phase4/schema.ts';
 import {
@@ -104,12 +105,14 @@ async function contentRows(scene: Scene, shift: SeededShift): Promise<Record<str
   const claim = expenseHeader(scene);
   const claimId = claim.submission_id as string;
   const [issueId, fileId, noticeId] = [randomUUID(), randomUUID(), randomUUID()];
+  const [itemId, assetId] = [randomUUID(), randomUUID()];
+  await seedCatalogued(h, scene, { stock: [itemId], assets: [assetId] });
   const child = { company_id: companyId, submission_id: reportId };
   await committed(h, async (c) => {
     await insertRow(c, 'submissions', report);
     await insertRow(c, 'report_submissions', { ...child, work_summary: 'Gate work summary' });
-    await insertRow(c, 'report_stock_lines', { ...child, line_no: 1, stock_item_id: randomUUID(), quantity: '1.000', unit: 'each' });
-    await insertRow(c, 'report_equipment_lines', { ...child, line_no: 1, asset_id: randomUUID(), duration_minutes: 30 });
+    await insertRow(c, 'report_stock_lines', { ...child, line_no: 1, stock_item_id: itemId, quantity: '1.000', unit: 'each' });
+    await insertRow(c, 'report_equipment_lines', { ...child, line_no: 1, asset_id: assetId, duration_minutes: 30 });
     await insertRow(c, 'report_qa_observations', { ...child, observation_no: 1, observation_type: 'completed', description: 'Gate observation' });
     await insertRow(c, 'issue_logs', {
       company_id: companyId, issue_id: issueId, job_id: scene.j1, site_id: scene.siteId, reported_by: worker, issue_type: 'access',

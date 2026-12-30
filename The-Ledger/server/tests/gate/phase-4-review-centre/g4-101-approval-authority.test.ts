@@ -20,6 +20,7 @@ import { call } from '../../support/phase3/api.ts';
 import { auditEntries, seedWorkerRate, seedWorkerProfile } from '../../support/phase3/part-1.ts';
 import { moveJob, seedAssignment } from '../../support/phase3/part-2.ts';
 import { at, seedScene, type Scene } from '../../support/phase4/app.ts';
+import { seedCatalogued } from '../../support/phase4/catalogue.ts';
 import { expense, file, jobIn, post, refusal, sent, still, tokenFor, type Body } from '../../support/phase4/intake.ts';
 import {
   approve, approveFresh, headerRow, open, ownDate, ownerDecide, reject, reviewBench, reviewToken, sentExpense, sentReport, timesheet,
@@ -54,6 +55,7 @@ let w: World;
 
 async function world(): Promise<World> {
   const s = await seedScene(h);
+  await seedCatalogued(h, s, { stock: [ITEM] });
   return { s, c: await tokenFor(h, s.ceo), p1: await tokenFor(h, s.pm1), p2: await tokenFor(h, s.pm2), w1: await tokenFor(h, s.worker1) };
 }
 
