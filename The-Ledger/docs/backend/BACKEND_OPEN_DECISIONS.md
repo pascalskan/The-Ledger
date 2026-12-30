@@ -732,6 +732,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - **The warning** is worked out when read: the two current amounts differ. It is shown on both records, in a list of the job and of the company, and **before** a correction or cancellation of a billable cost is approved. The approval screen also says that the charge will stand.
 - The danger it is there for: a cost cancelled on the wrong job and entered again on the right one leaves the first charge standing, and the client could be charged twice.
 - The warning stays while the amounts differ, also when the CEO set the charge on purpose. It blocks nothing.
+- **A CEO may correct any client charge**, also where the cost was their own or one they entered. D-36 (nobody corrects their own items) still holds for the cost itself. The charge is what was agreed with the client and pays nobody at the company; without this, a company with one CEO could not put an overcharge right.
 
 ---
 
