@@ -111,7 +111,7 @@ export function inventoryFixture() {
         createIdentityModule({ requireArchivedEquipment: true, provideCeoReentry: true }),
         tenantModule,
         operational,
-        createReviewCentreModule({ requireUnfinishedAssets: true }),
+        createReviewCentreModule({ requireUnfinishedAssets: true, requireApprovalEffects: false }),
         watched,
         probe,
       ],

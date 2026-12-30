@@ -16,7 +16,7 @@ describe("the equipment port of closing", () => {
           createIdentityModule({ provideCeoReentry: true }),
           tenantModule,
           operationalModule,
-          createReviewCentreModule({ requireUnfinishedAssets: true }),
+          createReviewCentreModule({ requireUnfinishedAssets: true, requireApprovalEffects: false }),
         ],
         process: "api",
         pool: {} as never,

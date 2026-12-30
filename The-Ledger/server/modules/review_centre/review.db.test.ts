@@ -70,7 +70,7 @@ beforeAll(async () => {
   auth = await importAuthKeys(config);
   const logger = createLogger({ service: "api", level: "debug", destination: { write: (line) => void logged.push(line) } });
   const registries = buildRegistries({
-    modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, operationalModule, createReviewCentreModule({ usageCatalogue })],
+    modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, operationalModule, createReviewCentreModule({ usageCatalogue, requireApprovalEffects: false })],
     process: "api",
     pool: pools.app,
     logger,
