@@ -25,6 +25,7 @@ const row = (over: Partial<SubmissionToDecide> = {}): SubmissionToDecide => ({
   requiresCeo: false,
   actorManagesJob: true,
   workOf: null,
+  isDirect: false,
   onlyCeoFacts: null,
   ...over,
 });

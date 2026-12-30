@@ -22,10 +22,15 @@ export interface ReentryFacts {
 
 /** Whether §4.16's checks would pass for this viewer now: `canReenter`. */
 export function canReenter(
-  row: { readonly submissionId: string; readonly type: SubmissionType; readonly status: SubmissionStatus },
+  row: {
+    readonly submissionId: string;
+    readonly type: SubmissionType;
+    readonly status: SubmissionStatus;
+    readonly isDirect: boolean;
+  },
   { mayEnter, authorLeft, corrected, jobStatus, lineage }: ReentryFacts,
 ): boolean {
-  if (row.type === "timesheet" || row.status !== "rejected") return false;
+  if (row.type === "timesheet" || row.status !== "rejected" || row.isDirect) return false;
   if (!mayEnter || !authorLeft || corrected || !takesNew(row.type, jobStatus)) return false;
   return lineage === null || (!lineage.live && lineage.latestRejected === row.submissionId);
 }

@@ -1,4 +1,3 @@
-import { assertReviewerInScope, isOwn, type Reviewer } from "./approval-policy";
 
 // What a reviewer may read (§4.4): outside their scope a row does not exist, and these are the only
 // rules that say what is left out of one they may see.
@@ -8,14 +7,39 @@ export interface Viewer {
   readonly role: "ceo" | "pm";
 }
 
+/** Whether the item is the actor's own: they sent it, or it is their work entered again (D-36). */
+export function isOwn(
+  actor: { readonly userId: string },
+  row: { readonly submitterId: string; readonly workOf: string | null },
+): boolean {
+  return actor.userId === row.submitterId || actor.userId === row.workOf;
+}
+
+// Direct costs (§4.5a, D-48): who may do what with one, in this one place (D-43).
+
+/** Who may add a direct cost at all. Which jobs, `mayAddDirectCost` says. */
+export function directCostRoles(): readonly Viewer["role"][] {
+  return ["ceo", "pm"];
+}
+
+/** A CEO to any job; a PM to a job they manage now. Outside it the job is not found. */
+export function mayAddDirectCost(viewer: Viewer, jobManagerId: string): boolean {
+  return inReviewerScope(viewer, jobManagerId);
+}
+
+/** The one person who may open and approve a direct cost they added themselves; never reject it. */
+export function mayDecideOwnDirectCost(actor: { readonly role: string | null }): boolean {
+  return actor.role === "ceo";
+}
+
+/** Adding it is approving it: their own, with no receipt declared that they would have to look at. */
+export function directCostCountsAtOnce(actor: { readonly role: string | null }, hasReceipt: boolean): boolean {
+  return mayDecideOwnDirectCost(actor) && !hasReceipt;
+}
+
 /** The CEO reads all of the company; a PM what is on a job they manage now, its history included. */
 export function inReviewerScope(viewer: Viewer, jobManagerId: string): boolean {
   return viewer.role === "ceo" || viewer.userId === jobManagerId;
-}
-
-/** A problem on a job a PM does not manage now is not found; a CEO has the whole company (§5.5). */
-export function assertIssueInScope(actor: Reviewer, managesJob: boolean): void {
-  assertReviewerInScope(actor, managesJob);
 }
 
 /**

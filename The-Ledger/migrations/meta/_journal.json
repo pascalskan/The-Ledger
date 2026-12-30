@@ -337,6 +337,48 @@
       "when": 1798505992001,
       "tag": "0047_review_drop_recorded_by_index",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798600034895,
+      "tag": "0048_inventory_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1798600037254,
+      "tag": "0049_inventory_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1798600039729,
+      "tag": "0050_inventory_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1798600042065,
+      "tag": "0051_inventory_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798607155574,
+      "tag": "0052_review_pay_by_hours_worked",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1798607159727,
+      "tag": "0053_review_direct_costs",
+      "breakpoints": true
     }
   ]
 }

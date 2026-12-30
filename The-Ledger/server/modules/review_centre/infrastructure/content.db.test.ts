@@ -260,6 +260,7 @@ describe("the catalogue of part 4.2", () => {
         ...keys, "amount numeric(12,2) not null", "currency text not null default 'GBP'::text", "category text not null",
         "date_incurred date not null", "description text not null", "billable_to_client boolean not null default false",
         "source_issue_id uuid", `assignment_removed_at ${time}`, "receipt_override_reason text",
+        "direct_reason text",
       ]),
       ...of("files", [
         "file_id uuid not null", "company_id uuid not null", "submission_id uuid", "issue_id uuid",
@@ -367,7 +368,7 @@ describe("the catalogue of part 4.2", () => {
       await lines(`SELECT conname AS line FROM pg_constraint WHERE conrelid IN ${PART_4_2} AND contype = 'c' ORDER BY conname COLLATE "C"`),
     ).toEqual(
       [
-        ...["amount", "category", "currency", "description", "reason"].map((n) => `expense_submissions_${n}`),
+        ...["amount", "category", "currency", "description", "direct_reason", "reason"].map((n) => `expense_submissions_${n}`),
         ...["content_type", "observation", "owner", "position", "purpose", "size", "storage_key", "uploaded"].map((n) => `files_${n}`),
         ...["close_reason", "description", "device_id", "resolution_note", "severity", "stamps", "status", "title",
           "type"].map((n) => `issue_logs_${n}`),
@@ -909,6 +910,7 @@ describe("the repositories, as ledger_app", () => {
   const headerOf = (w: World) => ({
     submissionId: randomUUID(), jobId: w.jobId, submitterId: w.workerId, requiresCeo: false, rejectedSubmissionRef: null,
     capturedAt: AT, offlineQueued: true, deviceId: "phone", arrivedLate: false, workOf: null,
+    isDirect: false,
   });
   const reportOf = async (w: World, change: Partial<NewReport> = {}): Promise<NewReport> => ({
     ...headerOf(w),
@@ -995,12 +997,12 @@ describe("the repositories, as ledger_app", () => {
     const expense: NewExpense = {
       ...headerOf(w), requiresCeo: true, amount: "501.00", currency: "EUR", category: "materials",
       dateIncurred: "2026-03-02", description: "Cable", billableToClient: true, sourceIssueId: reported.issueId,
-      assignmentRemovedAt: null, files: [declared({ purpose: "receipt", contentType: "application/pdf" })],
+      assignmentRemovedAt: null, directReason: null, files: [declared({ purpose: "receipt", contentType: "application/pdf" })],
     };
     expect(await asApp(w, (uow) => expenseRepository.insertExpense(uow, expense))).toBe("inserted");
     expect(await asApp(w, (uow) => expenseRepository.findExpense(uow, expense.submissionId))).toEqual({
       amount: "501.00", currency: "EUR", category: "materials", dateIncurred: "2026-03-02", description: "Cable",
-      billableToClient: true, sourceIssueId: reported.issueId, assignmentRemovedAt: null, receiptOverrideReason: null,
+      billableToClient: true, sourceIssueId: reported.issueId, assignmentRemovedAt: null, receiptOverrideReason: null, directReason: null,
     });
     expect(await headers(expense.submissionId)).toEqual([
       expect.objectContaining({ submission_type: "expense", shift_id: null, requires_ceo: true }),
@@ -1038,7 +1040,7 @@ describe("the repositories, as ledger_app", () => {
   });
   const expenseOf = (w: World, change: Partial<NewExpense> = {}): NewExpense => ({
     ...headerOf(w), amount: "1.00", currency: "GBP", category: "travel", dateIncurred: "2026-03-02",
-    description: "Bus", billableToClient: false, sourceIssueId: null, assignmentRemovedAt: null,
+    description: "Bus", billableToClient: false, sourceIssueId: null, assignmentRemovedAt: null, directReason: null,
     files: [declared({ purpose: "receipt" })], ...change,
   });
 

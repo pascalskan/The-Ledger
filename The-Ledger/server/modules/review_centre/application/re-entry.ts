@@ -48,7 +48,7 @@ export async function canReenterNow(
   viewer: Actor,
   row: SubmissionHeader,
 ): Promise<boolean> {
-  if (row.type === "timesheet" || row.status !== "rejected") return false;
+  if (row.type === "timesheet" || row.status !== "rejected" || row.isDirect) return false;
   const job = (await deps.jobs.getJobContext(uow, row.jobId))!;
   return canReenter(row, {
     mayEnter: await mayReenter(deps, uow, viewer, [row.jobId]),

@@ -74,6 +74,7 @@ export function createReviewCommands(deps: ReviewCommandDependencies) {
             submitterId: header.submitterId,
             requiresCeo: header.requiresCeo,
             rejectedBy: actor.userId,
+            ...(header.isDirect ? { isDirect: true } : {}),
           },
         });
         return answer(uow, actor, submissionId);

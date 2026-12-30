@@ -1,0 +1,35 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+// Money is in the cost tables, which one repository reads; this names who may reach it (§4.11). A
+// worker's answers come from queries of their own.
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const sources = readdirSync(root, { recursive: true, encoding: "utf8" })
+  .map((file) => file.replaceAll("\\", "/"))
+  .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
+  .map((file) => ({ file, text: readFileSync(path.join(root, file), "utf8") }));
+
+const using = (pattern: RegExp) => sources.filter(({ text }) => pattern.test(text)).map(({ file }) => file).sort();
+
+describe("who reaches the cost tables", () => {
+  it("is one repository, given out by the dependencies alone", () => {
+    expect(using(/\b(stockItemCosts|stockMovementCosts)\b/)).toEqual([
+      "infrastructure/cost-repository.ts",
+      "infrastructure/schema.ts",
+    ]);
+    expect(using(/from "[./]*(infrastructure)?\/?cost-repository"/)).toEqual(["dependencies.ts"]);
+  });
+
+  it("is used by the cost commands and the management views alone", () => {
+    expect(using(/\bdeps\.costs\b/)).toEqual([
+      "application/item-service.ts",
+      "application/movement-service.ts",
+      "application/request-service.ts",
+      "application/stock-queries.ts",
+      "application/views.ts",
+    ]);
+  });
+});

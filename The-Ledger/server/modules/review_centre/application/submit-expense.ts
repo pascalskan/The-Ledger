@@ -36,6 +36,9 @@ export async function submitExpense(
     if (workOf !== null && !(await mayReenter(deps, uow, actor, [previous!.jobId, jobId]))) {
       throw new RefusedError("NOT_FOUND");
     }
+    // A direct cost is never corrected or entered again (§4.5a), whoever asks of one they may know
+    // of, assigned or not.
+    if (previous?.isDirect === true) throw new RefusedError("CORRECTION_NOT_ALLOWED");
     if (!(await deps.jobs.wasEverAssigned(uow, jobId, author))) throw new RefusedError("NOT_FOUND");
     const stored = async (created: boolean): Promise<IntakeResult<MySubmissionView>> => ({
       kind: "stored",
@@ -77,6 +80,7 @@ export async function submitExpense(
         type: "expense",
         amount: input.amount,
         billable: input.billableToClient,
+        isDirect: false,
         predecessorRequiredCeo: corrected?.requiresCeo ?? false,
       }),
       rejectedSubmissionRef: input.rejectedSubmissionRef,
@@ -85,6 +89,8 @@ export async function submitExpense(
       deviceId: input.deviceId,
       arrivedLate,
       workOf,
+      isDirect: false,
+      directReason: null,
       amount: input.amount.amount,
       currency: input.amount.currency,
       category: input.category,
@@ -171,7 +177,7 @@ async function assertSame(
   row: StoredHeader,
   input: Input,
 ): Promise<void> {
-  if (row.submitterId !== actor.userId || row.type !== "expense") throw keyReused();
+  if (row.submitterId !== actor.userId || row.type !== "expense" || row.isDirect) throw keyReused();
   const content = (await deps.expenses.findExpense(uow, row.submissionId))!;
   const files = await deps.files.listForSubmission(uow, row.submissionId);
   const sent = { ...input, amount: input.amount.amount, currency: input.amount.currency };
@@ -181,7 +187,7 @@ async function assertSame(
 }
 
 /** The entries and the event of a new expense (§7, §8). No description or file reaches either. */
-async function record(
+export async function record(
   deps: ReviewDependencies,
   uow: UnitOfWork,
   e: NewExpense,
@@ -211,6 +217,13 @@ async function record(
       ...entry,
     });
   }
+  if (e.directReason !== null) {
+    await uow.audit.append({
+      ...source,
+      entryType: AUDIT_CATALOGUE.expenseDirectCostAdded.type,
+      newValue: { reason: e.directReason },
+    });
+  }
   await uow.audit.append({
     ...source,
     entryType: AUDIT_CATALOGUE.expensePendingReview.type,
@@ -238,6 +251,7 @@ async function record(
     jobId: e.jobId,
     submitterId: e.submitterId,
     requiresCeo: e.requiresCeo,
+    ...(e.isDirect ? { isDirect: true } : {}),
   };
   await uow.events.record({
     eventType: EVENT_CATALOGUE[ref === null ? "expenseSubmitted" : "expenseResubmitted"].type,

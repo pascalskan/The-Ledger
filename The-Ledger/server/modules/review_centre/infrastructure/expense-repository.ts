@@ -31,10 +31,10 @@ export const expenseRepository: ExpenseRepository<UnitOfWork> = {
     await uow.tx.execute(
       sql`INSERT INTO ${expenseSubmissions}
             (company_id, submission_id, amount, currency, category, date_incurred, description,
-             billable_to_client, source_issue_id, assignment_removed_at)
+             billable_to_client, source_issue_id, assignment_removed_at, direct_reason)
           VALUES (${uow.context.companyId}, ${e.submissionId}, ${e.amount}, ${e.currency}, ${e.category},
                   ${e.dateIncurred}, ${e.description}, ${e.billableToClient}, ${e.sourceIssueId},
-                  ${e.assignmentRemovedAt?.toISOString() ?? null})`,
+                  ${e.assignmentRemovedAt?.toISOString() ?? null}, ${e.directReason})`,
     );
     const owner = { submissionId: e.submissionId, issueId: null, uploadedBy: e.submitterId };
     return (await insertFiles(uow, owner, e.files)) ? "inserted" : "file_id_taken";

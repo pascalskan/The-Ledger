@@ -1,0 +1,82 @@
+// The refusals the domain raises. The API layer maps them to the codes of Phase 4a spec §6.4.
+// Messages are fixed British English and never hold the refused value.
+
+export type InvalidValueRule =
+  | "type"
+  | "required"
+  | "too_long"
+  | "forbidden_characters"
+  | "format"
+  | "out_of_range";
+
+/** Every field a value may be refused for. `api/errors.ts` does not compile without each of them. */
+export type FieldName =
+  | "category"
+  | "cursor"
+  | "description"
+  | "fromLocationId"
+  | "holderWorkerId"
+  | "ids"
+  | "itemId"
+  | "jobId"
+  | "locationId"
+  | "madeBy"
+  | "movementId"
+  | "name"
+  | "note"
+  | "quantity"
+  | "reason"
+  | "reorderThreshold"
+  | "requestId"
+  | "siteId"
+  | "sku"
+  | "status"
+  | "toLocationId"
+  | "transferId"
+  | "type"
+  | "unit"
+  | "unitCost"
+  | "updateCatalogueCost";
+
+export class InvalidValueError extends Error {
+  override readonly name = "InvalidValueError";
+  constructor(
+    readonly field: FieldName,
+    readonly rule: InvalidValueRule,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export type RefusalCode =
+  | "FORBIDDEN"
+  | "NOT_FOUND"
+  | "SITE_NOT_FOUND"
+  | "ID_IN_USE"
+  | "NO_DEPOT"
+  | "DEFAULT_LOCATION"
+  | "LOCATION_HOLDS_STOCK"
+  | "SITE_HAS_STORE"
+  | "HOLDER_HAS_VAN"
+  | "INSUFFICIENT_STOCK"
+  | "REQUEST_PENDING"
+  | "REQUEST_NOT_PENDING"
+  | "REQUEST_LIMIT"
+  | "ITEM_DISCONTINUED"
+  | "LOCATION_INACTIVE"
+  | "SITE_ARCHIVED"
+  | "NOT_A_DEPOT"
+  | "HOLDER_NOT_ALLOWED"
+  | "LOCATION_NOT_AVAILABLE";
+
+export class RefusedError extends Error {
+  override readonly name = "RefusedError";
+  constructor(
+    readonly code: RefusalCode,
+    /** What §6.4 lists for the code, and nothing else. */
+    readonly details?: Readonly<Record<string, unknown>>,
+  ) {
+    super(`Refused: ${code}`);
+  }
+}

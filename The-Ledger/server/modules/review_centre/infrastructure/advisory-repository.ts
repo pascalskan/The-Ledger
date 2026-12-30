@@ -63,7 +63,8 @@ export const analyticsRepository: AnalyticsRepository<UnitOfWork> = {
   },
 
   // Two statements: the counts by type and outcome, and the median over the same rows but for hours
-  // accepted late. Those are decided as they are stored, so they never waited here; a late cost does.
+  // accepted late and for a direct cost approved as it was added, the one approval of a direct cost
+  // that was never opened. Those are decided as they are stored, so they never waited here; a late cost does.
   async summariseDecisions(uow, scope, jobIds) {
     const where = and(decisions(uow, scope), jobIds === null ? undefined : inArray(submissions.jobId, [...jobIds]));
     const counts = await uow.tx
@@ -83,6 +84,7 @@ export const analyticsRepository: AnalyticsRepository<UnitOfWork> = {
           sql`NOT EXISTS (SELECT 1 FROM ${timesheetSubmissions} AS t
                 WHERE t.company_id = ${uow.context.companyId} AND t.submission_id = ${submissions.submissionId}
                   AND t.held_shift_id IS NOT NULL)`,
+          sql`NOT (${submissions.isDirect} AND ${submissions.status} = 'approved' AND ${submissions.openedAt} IS NULL)`,
         ),
       );
     return {

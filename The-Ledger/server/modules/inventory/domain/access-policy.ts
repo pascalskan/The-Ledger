@@ -1,0 +1,71 @@
+// Who may do what, and what needs whose approval (Phase 4a spec §4.3, D-43 to D-45): the one place.
+// No route, use case, repository, trigger or constraint names a role (gate row G4a-97): they ask here.
+
+export type ActorRole = "ceo" | "pm" | "worker";
+
+export interface Person {
+  readonly userId: string;
+  readonly role: ActorRole;
+}
+
+/** Everyone who is not the CEO or a PM, clients included, reaches nothing but what is listed. */
+const WHO = {
+  seeStock: ["ceo", "pm"],
+  manageItems: ["ceo", "pm"],
+  manageLocations: ["ceo", "pm"],
+  moveDefaultDepot: ["ceo"],
+  moveStock: ["ceo", "pm"],
+  writeOff: ["ceo"],
+  askForWriteOff: ["pm"],
+  decideRequests: ["ceo"],
+  withdrawRequests: ["pm"],
+  seeRequests: ["ceo", "pm"],
+  seePriceChanges: ["ceo"],
+  useReportCatalogue: ["worker", "pm", "ceo"],
+} as const satisfies Record<string, readonly ActorRole[]>;
+
+export type Act = keyof typeof WHO;
+
+export const rolesFor = (act: Act): readonly ActorRole[] => WHO[act];
+
+export const may = (role: string, act: Act): boolean => (WHO[act] as readonly string[]).includes(role);
+
+/** A depot, a van or a site's store, with the site's assigned manager where it is a site's. */
+export interface StoreFacts {
+  readonly type: "depot" | "vehicle" | "site";
+  /** Null for a depot or a van, and for a site with no PM. */
+  readonly sitePmId: string | null;
+}
+
+/** A PM's own: every depot and van, and the store of a site they are the assigned PM of. */
+function reaches(actor: Person, store: StoreFacts): boolean {
+  if (actor.role === "ceo") return true;
+  if (actor.role !== "pm") return false;
+  return store.type !== "site" || store.sitePmId === actor.userId;
+}
+
+/** Creating or changing a location (D-25). */
+export const mayChangeStore = (actor: Person, store: StoreFacts): boolean => reaches(actor, store);
+
+/**
+ * Moving goods into or out of a place, or asking to write them off (D-45). A store of a site with no
+ * PM is the CEO's.
+ */
+export const isStoreOpenForGoods = (actor: Person, store: StoreFacts): boolean => reaches(actor, store);
+
+/** A job's mini-ledger content on a movement is hidden from another job's PM (D-46). */
+export function seesJobContent(actor: Person, jobPmId: string | null): boolean {
+  if (actor.role === "ceo") return true;
+  return actor.role === "pm" && jobPmId !== null && jobPmId === actor.userId;
+}
+
+/** Null for everyone's requests; the person's own id when they see only theirs (§4.11). */
+export const requestsSeenBy = (actor: Person): string | null => (actor.role === "ceo" ? null : actor.userId);
+
+/** What is in force now, on a waiting request read alone: the decider's (§4.17). */
+export const seesRequestFigures = (actor: Person): boolean => may(actor.role, "decideRequests");
+
+/** A live worker (§4.8): role `worker` and not archived. An `invited` account is one. */
+export function isLiveWorker(account: { readonly role: string; readonly status: string } | null | undefined): boolean {
+  return account != null && account.role === "worker" && account.status !== "deactivated";
+}

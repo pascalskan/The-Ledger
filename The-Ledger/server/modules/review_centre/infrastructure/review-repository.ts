@@ -27,6 +27,7 @@ const columns = {
   withdrawnAt: submissions.withdrawnAt,
   arrivedLate: submissions.arrivedLate,
   workOf: submissions.workOf,
+  isDirect: submissions.isDirect,
   heldShiftId: timesheetSubmissions.heldShiftId,
 };
 
@@ -219,6 +220,7 @@ export const reviewRepository: ReviewRepository<UnitOfWork> = {
         approvedBy: submissions.decidedBy,
         approvedAt: submissions.decidedAt,
         arrivedLate: submissions.arrivedLate,
+        isDirect: submissions.isDirect,
       })
       .from(submissions)
       .where(
@@ -230,7 +232,14 @@ export const reviewRepository: ReviewRepository<UnitOfWork> = {
         ),
       );
     if (row === undefined) return null;
-    return { ...row, type: row.type as SubmissionType, approvedBy: row.approvedBy!, approvedAt: row.approvedAt! };
+    return {
+      ...row,
+      type: row.type as SubmissionType,
+      // A direct cost's author column holds who added it, who is no worker of it.
+      workerId: row.isDirect ? null : row.workerId,
+      approvedBy: row.approvedBy!,
+      approvedAt: row.approvedAt!,
+    };
   },
 
   async listSubmittersInReview(uow, userIds) {

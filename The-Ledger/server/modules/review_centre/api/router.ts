@@ -26,7 +26,7 @@ export function routerFor(deps: ModuleDeps) {
   const router = Router();
   // Express would answer these two by itself.
   router.use((req, _res, next) => next(req.method === "HEAD" || req.method === "OPTIONS" ? "router" : undefined));
-  return { router, anyone: allow("ceo", "pm", "worker"), managers: allow("ceo", "pm"), ceoOnly: allow("ceo") };
+  return { router, allow, anyone: allow("ceo", "pm", "worker"), managers: allow("ceo", "pm"), ceoOnly: allow("ceo") };
 }
 
 /** A body that was sent and not parsed, as text or a form is: the parser leaves nothing of it. */
