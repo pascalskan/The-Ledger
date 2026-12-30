@@ -37,9 +37,13 @@ const costOn = async (w: World, token: string, amount: string, jobId?: string) =
 const count = async (table: 'correction_requests' | 'correction_records', companyId: string) =>
   (await h.ownerQuery<{ n: number }>(`SELECT count(*)::int AS n FROM financial.${table} WHERE company_id = $1`, [companyId])).rows[0]!.n;
 
-/** Both requests sent and seen waiting behind the record's row, one after the other, then let go. */
+/**
+ * Both requests, of two different people (one person's would queue on the user's row and never reach the record),
+ * sent and seen waiting for the record's row, one after the other, then let go. The row is held `FOR NO KEY UPDATE`:
+ * a command that does not take it goes past (a foreign key's lock does), and the wait is never seen.
+ */
 async function behindRecord(recordId: string, first: () => any, second: () => any): Promise<[any, any]> {
-  const held = await holdRowLock(h, 'SELECT 1 FROM financial.records WHERE record_id = $1 FOR UPDATE', [recordId]);
+  const held = await holdRowLock(h, 'SELECT 1 FROM financial.records WHERE record_id = $1 FOR NO KEY UPDATE', [recordId]);
   try {
     const one = start(first());
     await waitForLockWaiters(h, 1);
