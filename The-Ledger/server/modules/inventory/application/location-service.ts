@@ -209,7 +209,10 @@ export async function deactivateLocation(deps: InventoryDependencies, context: E
     const { location } = await lockedInScope(deps, uow, actor, locationId);
     if (location.status === "inactive") return viewOf(deps, uow, locationId);
     if (location.isDefault) throw new RefusedError("DEFAULT_LOCATION");
-    if (await deps.levels.anyStock(uow, locationId)) throw new RefusedError("LOCATION_HOLDS_STOCK");
+    const held = await deps.levels.stockHeld(uow, locationId);
+    if (held !== null) {
+      throw new RefusedError("LOCATION_HOLDS_STOCK", undefined, held === "negative" ? "negativeLevel" : undefined);
+    }
     await deps.locations.setStatus(uow, locationId, "inactive", location.holderWorkerId);
     await updated(uow, location, { status: "inactive" });
     return viewOf(deps, uow, locationId);

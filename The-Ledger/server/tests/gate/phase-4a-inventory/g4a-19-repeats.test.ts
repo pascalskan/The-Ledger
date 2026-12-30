@@ -5,13 +5,11 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import type { Gate } from '../../support/phase2/http.ts';
 import { seedSite } from '../../support/phase3/part-1.ts';
 import {
-  depotBody, get, inventoryGate, itemBody, makeItem, makeLocation, move, patch, post, receipt, refused, replenish, scene, sent, stocked,
-  storeBody, tokenFor, vanBody, writeOff, type Body, type Scene,
+  depotBody, get, inventoryGate, itemBody, makeItem, makeLocation, move, patch, post, receipt, refused, replenish, scene, sent, stocked, storeBody, vanBody, writeOff, type Body, type Scene, extraCeo, outcome,
 } from '../../support/phase4a/app.ts';
 import { holdRowLock, pauseOn, started, waitForLockWaiters } from '../../support/phase4a/races.ts';
 import { count, level, still, sumsHold } from '../../support/phase4a/seeds.ts';
 import { withAuditInsertRevoked } from '../../support/unit-helpers.ts';
-import { seedUser } from '../../support/users.ts';
 
 let h: Harness;
 let g: Gate;
@@ -25,8 +23,6 @@ afterAll(async () => {
   await h?.close();
 });
 
-const extraCeo = async (s: Scene) => tokenFor(h, await seedUser(h, { companyId: s.companyId, role: 'ceo' }));
-const outcome = (r: { status: number; body: any }) => `${r.status} ${r.body.error?.code ?? ''}`.trim();
 
 describe('G4a-19 the same command again', () => {
   it('G4a-19: each create and movement resent answers 200 and writes nothing', async () => {
@@ -49,7 +45,7 @@ describe('G4a-19 the same command again', () => {
   it('G4a-19: a changed movement or another sender is ID_IN_USE; a changed item or location answers the row as it is', async () => {
     const s = await scene(h);
     const st = await stocked(g, s);
-    const c2 = await extraCeo(s);
+    const c2 = await extraCeo(h, s);
     const item = itemBody({ name: 'As made' });
     const van = vanBody({ name: 'As made' });
     // Every site of the scene has its store already.

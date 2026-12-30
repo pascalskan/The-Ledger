@@ -1,4 +1,4 @@
-import { asc, eq, gte, sql } from "drizzle-orm";
+import { asc, desc, eq, gte, sql } from "drizzle-orm";
 import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { AssetType, CostModel } from "../domain/asset";
 import type { AssetRequestKind } from "../domain/asset-request";
@@ -105,6 +105,8 @@ export const assetRequestRepository: AssetRequestRepository<UnitOfWork> = {
   },
 
   async list(uow, { status, requestedBy }, after: TimePosition | null, limit) {
+    // Those waiting are a queue, the oldest first; every other list is newest first (§3.12).
+    const queue = status === "pending";
     const rows = await select(uow)
       .where(
         tenantWhere(
@@ -114,10 +116,10 @@ export const assetRequestRepository: AssetRequestRepository<UnitOfWork> = {
           status === undefined ? undefined : eq(requests.status, status),
           after === null
             ? undefined
-            : sql`(${requests.requestedAt}, ${requests.requestId}) > (${after.at}::timestamptz, ${after.id}::uuid)`,
+            : sql`(${requests.requestedAt}, ${requests.requestId}) ${queue ? sql`>` : sql`<`} (${after.at}::timestamptz, ${after.id}::uuid)`,
         ),
       )
-      .orderBy(asc(requests.requestedAt), asc(requests.requestId))
+      .orderBy(...(queue ? [asc(requests.requestedAt), asc(requests.requestId)] : [desc(requests.requestedAt), desc(requests.requestId)]))
       .limit(limit);
     return rows.map(toRequest);
   },

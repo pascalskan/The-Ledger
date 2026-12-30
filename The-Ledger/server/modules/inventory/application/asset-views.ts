@@ -150,6 +150,7 @@ export async function assetViews(
       serialNumber: asset.serialNumber,
       purchaseDate: asset.purchaseDate,
       locationId: asset.locationId,
+      locationName: asset.locationId === null ? null : places.get(asset.locationId)!.name,
       locationInactive: asset.locationId !== null && places.get(asset.locationId)?.status === "inactive",
       status: asset.status === "assigned" && used ? ("in_use" as const) : asset.status,
       rate: rateRow(rate, person),
@@ -243,6 +244,14 @@ export async function assetRequestViews(
       )
     ).map((asset) => [asset.assetId, asset.name]),
   );
+  const places = new Map(
+    (
+      await deps.locations.readByIds(
+        uow,
+        requests.flatMap((request) => (request.locationId === null ? [] : [request.locationId])),
+      )
+    ).map((place) => [place.locationId, place.name]),
+  );
   const person = await personRefs(
     deps.users,
     uow,
@@ -258,6 +267,7 @@ export async function assetRequestViews(
     serialNumber: request.serialNumber,
     purchaseDate: request.purchaseDate,
     locationId: request.locationId,
+    locationName: request.locationId === null ? null : places.get(request.locationId)!,
     costModel: request.costModel,
     costRate: request.costRate,
     purchaseCost: request.purchaseCost,

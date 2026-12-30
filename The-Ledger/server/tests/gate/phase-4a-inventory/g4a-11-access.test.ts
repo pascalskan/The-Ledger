@@ -88,10 +88,10 @@ describe('G4a-11 roles, portals and no other way in', () => {
   });
 
   it('G4a-11: no system or subscriber context has a way to a command: the module exports no command and subscribes to nothing', () => {
-    // 4.6: the factory, `priceUsage` (4a.3) and `findUnappliedUsage` (M4). A command is none of these.
+    // 4.6: the factory, `priceUsage` (4a.3), `findUnappliedUsage` (M4) and `readUsageNames` (Phase 5's reads). A command is none of these.
     const exported = Object.keys(surface);
     expect(exported).toContain('createInventoryModule');
-    expect(exported.filter((name) => !['createInventoryModule', 'priceUsage', 'findUnappliedUsage'].includes(name))).toEqual([]);
+    expect(exported.filter((name) => !['createInventoryModule', 'priceUsage', 'findUnappliedUsage', 'readUsageNames'].includes(name))).toEqual([]);
     const registration = createInventoryModule();
     // None by default; with `consumeUsage`, the two that apply approved usage (§4.7) and no other.
     expect(registration.subscribers).toBeUndefined();
@@ -109,7 +109,8 @@ describe('G4a-11 roles, portals and no other way in', () => {
     expect(provided.filter((t) => !allowed.includes(t.name) || (!t.humanOnly && t.name !== open)).map((t) => t.name)).toEqual([]);
   });
 
-  it.todo('G4a-11: every command of 5.2 and 5.3a called in a system and in a subscriber context is refused (no seam: commands are not exported, 5.1)');
+  // A system and a subscriber context cannot be given to a command from outside the module (5.1): `server/modules/inventory/context.test.ts` proves the refusal.
+  it.todo('G4a-11: every command of 5.2 and 5.3a in a system and in a subscriber context: proved in inventory/context.test.ts, no seam from the gate');
 });
 
 describe('G4a-12 another company’s ids answer as unknown ones (Inv 24)', () => {
