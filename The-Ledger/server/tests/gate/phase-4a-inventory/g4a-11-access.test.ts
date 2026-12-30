@@ -93,8 +93,13 @@ describe('G4a-11 roles, portals and no other way in', () => {
     expect(exported).toContain('createInventoryModule');
     expect(exported.filter((name) => !['createInventoryModule', 'priceUsage', 'findUnappliedUsage'].includes(name))).toEqual([]);
     const registration = createInventoryModule();
-    // Until M4, which may add `consumeUsage`'s subscriber and no other.
-    expect(registration.subscribers ?? []).toEqual([]);
+    // None by default; with `consumeUsage`, the two that apply approved usage (§4.7) and no other.
+    expect(registration.subscribers).toBeUndefined();
+    const taking = createInventoryModule({ consumeUsage: true }).subscribers!({} as never);
+    expect(taking.map((one) => [one.name, [...one.eventTypes], one.tenantStatusPolicy])).toEqual([
+      ['inventory.applyStockUsage', ['InventoryMutationCreated'], 'any'],
+      ['inventory.applyAssetUsage', ['EquipmentUsageRecorded'], 'any'],
+    ]);
     // What it provides to others: these three at most (4.6). 4a.2 has the first. Each is for a person only, but the
     // catalogue: 4.6 gives it no `humanOnly`, and it returns no money and writes nothing.
     const allowed = ['identity.archivedEquipment', 'review_centre.unfinishedAssets', 'review_centre.usageCatalogue'];
