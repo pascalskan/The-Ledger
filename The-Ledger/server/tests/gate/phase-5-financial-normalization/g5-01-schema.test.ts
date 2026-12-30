@@ -157,7 +157,8 @@ const TRIGGERS: Array<[string, string]> = [
   ...NAMES.filter((t) => t !== 'records' && t !== 'correction_requests').map((t): [string, string] => [t, `${t}_no_update`]),
   ...KINDS.map((t): [string, string] => [t, `${t}_matches_source`]),
   ['records', 'records_approved_only'], ['records', 'records_child_present'], ['records', 'records_status_only'],
-  ['payroll_record_entries', 'payroll_record_entries_rules'], ['payroll_records', 'payroll_records_totals'],
+  ['payroll_record_entries', 'payroll_record_entries_rules'], ['payroll_record_entries', 'payroll_records_totals'],
+  ['payroll_records', 'payroll_records_totals'],
   ['correction_requests', 'correction_requests_rules'], ['correction_records', 'correction_records_match_request'],
   ['correction_requests', 'correction_requests_applied'],
 ];
