@@ -33,7 +33,7 @@ describe('G4a-24 an item’s total', () => {
     await seedMovement(h, s, { itemId: st.itemId, locationId: st.store1, quantity: '2.5' });
     await seedMovement(h, s, { itemId: st.itemId, locationId: spare, quantity: '1' });
     await deactivated(spare);
-    await seedMovement(h, s, { itemId: st.itemId, locationId: st.van, quantity: '-4' });
+    await seedMovement(h, s, { itemId: st.itemId, locationId: st.van, quantity: '-4', kind: 'writeoff' });
     const bare = await makeItem(g, s.c1, { name: 'Untouched' });
     for (const token of [s.c1, s.p1]) {
       const rows = await pages(g, token, '/items', 1);
@@ -138,7 +138,7 @@ describe('G4a-13, 94 the sentences', () => {
     const s = await scene(h);
     const st = await stocked(g, s);
     const spare = await makeLocation(g, s.c1, depotBody({ name: 'Short' }));
-    await seedMovement(h, s, { itemId: st.itemId, locationId: spare, quantity: '-1' });
+    await seedMovement(h, s, { itemId: st.itemId, locationId: spare, quantity: '-1', kind: 'writeoff' });
     const res = await post(g, s.c1, `/locations/${spare}/deactivate`);
     expect([res.status, res.body.error?.code, res.body.error?.message]).toEqual(
       [409, 'LOCATION_HOLDS_STOCK', 'A level here is below zero. Bring it back to zero before closing this location.'],
