@@ -1,12 +1,13 @@
 # PHASE 4 — REVIEW CENTRE MODULE
 
-Version: v0.14.6 — the reviews of the whole phase
-Status: **Approved by the owner on December 28, 2026** (v0.13.2, with answers: D-32 to D-42). This version writes the answers in. Its changes were reviewed as usual and raised no new question. **Built and merged** (December 29, 2026).
+Version: v0.15.0 — pay by hours worked, direct costs
+Status: **APPROVED by the owner, December 30, 2026 (D-43 to D-51), PM review of the amendments running.** The plan as approved on December 28 (D-32 to D-42) is built and merged; what D-47, D-48 and D-50 change is built by §11.4 and is **not built**.
 Author: `backend-architect`
-Branch: `agent/backend-architect/phase-4-amend-d32` (from `backend` at 4fb181c; parts 4.0 and 4.1 are built)
+Branch: `agent/backend-architect/phase-4-amend-d43`
 
 | Version | What changed |
 |---|---|
+| v0.15.0 | D-47: gross value is rate × hours worked, never changed by billable time (§3.4, §3.11c). D-48: direct costs (§4.5a, §3.11c, UC4-18). D-50: `findPriceVisible` dropped. G4-134 to 144, G4-118 dropped, job §11.4 |
 | v0.14.6 | The reviews of the whole phase: a cost sent in time and moved to its right job meets no grace period (§4.5); the closing preview shows shifts in progress (§4.9, §6.3); the chain says which entries have corrections on top (§6.3); a manager who entered a leaver's work again reads its files only while they may review it (§4.4, §4.16); an index nothing used is dropped (§3.12). Before it, from the reviews of M3d, M4a, M4b and M3e: at most 100 corrections of one item, their times and dates (§3.7a, §4.16a) |
 | v0.14.5 | The only-CEO exception also where the only other CEO is the author (§4.16); its facts by set and where they are read (§4.5, §11.3); built parts of M1d struck out |
 | v0.14.4 | Files: the form of the key, who uploaded, what a carried file must match (§3.9, §3.11); `issue_logs` site key; unit 1 to 20; names the built tables use |
@@ -38,7 +39,7 @@ Branch: `agent/backend-architect/phase-4-amend-d32` (from `backend` at 4fb181c; 
 
 Every choice the sources do not settle is a question in §12, numbered `OQ4-nn`. The text describes the recommended answer. Where sources disagree, §2.3 lists the disagreement (`C4-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
-**What this rests on.** Phases 2 and 3 are built and merged into `backend`. Still unapproved: Phases 4a and 5. Phase 3 is at v1.0.10, approved with D-25 to D-31; D-32 to D-42 add to it (§1.5). Phase 5 is at draft v0.8.5. Phase 2 is approved and cited at v0.8.9. What rests on an open answer is marked `[OQ2-nn]` or `[OQ4a-nn]` (§1.6). The changes for stock and equipment rest on the Phase 4a draft, also unapproved. "The CEO" is the CEO of the company that uses The Ledger.
+**What this rests on.** Phases 2, 3 and 4 are built and merged into `backend`. The owner approved Phases 4a and 5 with D-43 to D-51; they are not built. Phase 3 was approved with D-25 to D-31; D-32 to D-42 add to it (§1.5). Phase 2 is approved and cited at v0.8.9. What rests on an open answer is marked `[OQ2-nn]` or `[OQ4a-nn]` (§1.6). The changes for stock and equipment rest on the Phase 4a plan. "The CEO" is the CEO of the company that uses The Ledger.
 
 ---
 
@@ -1862,6 +1863,24 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | G4-71 | Call every advisory route as worker; as PM; compare rows before and after | `403`; own jobs; nothing changed; no amount; no approve or reject word in `checks` |
 | G4-72 | A seeded stress run of intake (corrections and re-entry included), withdrawal, review, corrections on top, confirm, issue, shift end, removal, closure, cancelling and late-acceptance commands. The commands that may meet are sent by **different** people: one person's commands wait for each other on their own row | No `40P01`; invariants of §4.10 hold at the end |
 
+### 9.6a Pay by hours worked, and direct costs (job A1-G, §11.4)
+
+Users as §9.1. "Records" are the fake port's.
+
+| ID | Attack (protects) | Expected |
+|---|---|---|
+| G4-134 | **D-47, the database.** After a shift end at a marker rate: as app, `UPDATE gross_value`, alone and with a lowered `billable_seconds` inside an approval; as owner, insert and update a `gross_value` of rate × billable time where billable is lower (pay follows hours worked) | **G**; `timesheet_pricing_gross_check` by name (on the update, the trigger or the check); a half-penny value of rate × worked seconds is stored rounded up |
+| G4-135 | **Who may add a direct cost, and with what.** C1 on J1 and J2; P1 on J1; P1 on J2; W1; a client; another company's job; an unknown job; no reason, a blank one, 1,001 characters; amount 0 and below; each of `rejectedSubmissionRef`, `sourceIssueId`, `offlineQueued`, `deviceId`, a carried receipt; a `draft` job; `POST /me/expenses` with `reason` or `isDirect`, and as a CEO or PM never assigned to the job | `201` for the first three; `404`; `403`; `403`; `404`; `404`; `400` for each body; `422 JOB_NOT_ACTIVE`; `400`; `404`. No stored row has `is_direct` but those the route made |
+| G4-136 | **A CEO's own with no receipt**: £10, £30, and £30 billable; on open J1 and on `closed` J3 | `201`, `approved`, `opened_at` null, `decided_by` the sender, `requires_ceo` true, `arrived_late` on J3 only; `receipt_override_reason` is the direct reason above £25.00 and null otherwise; the port got `workerId: null`, `submittedBy`, `isDirect: true`, `directReason`; one record, two if billable; the audit entries of §4.5a in one unit, with `expense_direct_cost_added` and `isDirect` on the approval; `ExpenseSubmitted` and `ExpenseApproved`, both `isDirect` |
+| G4-137 | **Entering and approving are one.** A CEO's own: no effects provider; a port that throws after writing to its test table; one that answers short; no provider when the sender is at a limit. Then the same id with a working port. A PM's with no provider (Inv 8, `INV4-04`, `INV4-08`) | `503 APPROVAL_UNAVAILABLE`, `500`, `500`, `503`, each with **nothing** stored: no row, entry, event, notice or record. Then `201`. The PM's is `201`, pending |
+| G4-138 | **A PM's waits, whatever the amount:** £1, not billable. P1 opens, approves, rejects it; J1 passed to another PM, who approves; C1 approves unopened; C1 opens, rejects with a reason; another: C1 opens and approves | `pending_review`, `requires_ceo`; `403 OWN_SUBMISSION` three times; `403 CEO_REQUIRED`; `409 OPEN_REQUIRED`; rejected, the reason on P1's `/me` and detail; approved, records with `workerId: null` |
+| G4-139 | **The exception is no wider** (`INV4-01`). C1 with a receipt: upload, open, approve their own; another, reject their own. A worker's own expense after they become the only CEO: open, approve, reject. A CEO made a PM with a waiting direct cost: open, approve. A PM made a CEO with one: open, approve | `200`; `403 OWN_SUBMISSION`; `403` each; `403` each; `200` each |
+| G4-140 | **The database holds the mark.** As app: set self `decided_by` or `opened_by` on an ordinary expense and on a re-entry (the sender a CEO is covered by the re-entry rule, so use a PM's); `UPDATE is_direct`, `direct_reason`; reject a direct cost as its sender; approve a waiting direct cost unopened as another user, and as its sender in a later transaction; insert `is_direct` on a report, with `work_of`, with a reference; a direct header without a reason and a reason without the mark, at commit; a correction naming a rejected direct cost | **C** `submissions_self_decision_check`, `_self_open_check`; **G**; **C** `submissions_self_decision_check`; trigger, both; **C** `submissions_direct_check`; the content pair; the lineage trigger |
+| G4-141 | **Repeats and races.** Send a CEO's and a PM's twice, and at once; the same id with another reason; the id on `/me/expenses`, and a worker-route cost's id on `/direct-costs`; a PM's repeated after they became a CEO; C1 and C2 approve one waiting direct cost at once; C1 approves while C2 rejects | `201` then `200`, one row and one set of records; `409 SUBMISSION_KEY_REUSED` each; `200`, still pending; one decision, one set of records at most |
+| G4-142 | **Closing and finished jobs** (Inv 29). A waiting direct cost: close, cancel. Rejected and withdrawn ones: close, then acknowledged. On `closed` and `cancelled` jobs: C1 adds with no receipt; P1 adds, C1 approves, P1 tries to. **L:** add against close, both senders | `blocked`; refused; listed in `UNFINISHED_ITEMS` and in the losses of cancelling; approved late at once; waits in P1's queue as a late cost, approved, `403`; counted or stored late, never a pending ordinary row on a closed job |
+| G4-143 | **Withdrawal.** P1 withdraws unopened; after C1 opened; C1 opens their own, then withdraws; C2 opens C1's, C1 withdraws; P2 withdraws P1's; as app, withdraw a row another user opened | `200`; `409 REVIEW_STARTED`; `200`; `409`; `404`; trigger |
+| G4-144 | **Beside other costs.** C1 adds the same date and amount twice; P1 adds what W1 sent; P1 rejected direct cost, then W1's cost on the job; a direct cost at each item limit, a CEO's immediate one included; a correction on top of a rejected one by C1, by the job's other manager and by its adder, and of an approved one; a re-entry and a correction naming a rejected one, the adder archived; an archived adder's waiting one approved by C1 with an override reason | `same_cost_other_sender` on each pair; no `same_day_expenses` or `uncorrected_ceo_expense` from or on a direct cost; `429` with its notice; stored, stored, `403`, `409 CORRECT_THE_RECORD`; `422 CORRECTION_NOT_ALLOWED`; `200` |
+
 ### 9.7 Mutations that must turn a test red
 
 | Change to the implementation | Red |
@@ -1914,6 +1933,12 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | Answer only the unnamed items; skip a kind | G4-66 |
 | Skip the serious-problem check on one path | G4-132 |
 | Count rows from before a lift in a limit; leave them out of a warning | G4-133 |
+| Store gross from billable time on any path, or grant its update again | G4-48, G4-134 |
+| Let a PM, or anyone without the mark, decide their own; let the exception reject | G4-138, G4-139 |
+| Drop `is_direct` from one database condition | G4-140, G4-143 |
+| Commit a CEO's direct cost before the port answers, or answer the limit before the missing provider | G4-137 |
+| Skip the job scope on direct costs, or let a repeat approve | G4-135, G4-141 |
+| Ask the author in the same-cost flag of a direct cost, or not except it from the other two | G4-144 |
 
 ### 9.8 Coverage
 
@@ -1932,6 +1957,7 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | D-26, D-27 | 42, 43, 77, 110–116, 119–121 |
 | D-32 to D-35 | 42, 115; 54; 127; 128, 129 |
 | D-36 | 109, 126, 130, 131 |
+| D-47, D-48 | 15, 48, 134; 135–144 |
 | D-37, D-39, D-40 | 26; 66; 132 |
 | Download headers | 124 |
 | Tenant and owner separation on submissions; CEO-only items | 122; 123 |
@@ -1949,8 +1975,9 @@ Tests live in `server/tests/gate/phase-4-review-centre/`. `backend-test-engineer
 | 4.2 | 18–34, 76, 93–95, 98, 100, 107, 122, 124, 126–128, 132, 133 | 23, 30, 33, 98 (carried files, in 4.3), 122, 128 (decisions, corrections and withdrawal, in 4.3), 132 (closing, in 4.4), 133 (warnings, in 4.3), 127 (corrections, in 4.3) |
 | 4.3 | 35–62, 73–75, 77–79, 81–92, 96, 97, 99, 101–105, 108–117, 121, 123, 129–131 | 58, 59 (the advisory half lands in 4.4), 113 (its close preview, in 4.4), 129 (priorities and analytics, in 4.4), 60, 61, 90, 91 (closure and priorities land in 4.4) |
 | 4.4 | 63–72, 106, 125 | — |
+| §11.4 | 134–144 | — |
 
-"Grow later" rows are extended as tables, routes and types arrive; only the last part asserts final lists. In a row, a half that needs a later command (approval, a management route) lands with that part. A `closed` or `cancelled` job before part 4.4 is seeded as the owner.
+Number 118 is not used. "Grow later" rows are extended as tables, routes and types arrive; only the last part asserts final lists. In a row, a half that needs a later command (approval, a management route) lands with that part. A `closed` or `cancelled` job before part 4.4 is seeded as the owner.
 
 ---
 
@@ -1980,7 +2007,7 @@ The frontend does not change in this phase (D-13). Track F meets these.
 
 ## 11. COMMIT PLAN
 
-**Built and merged:** every job of this section (merge log, `../merge-log/PHASE-4.md`). Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch.
+**Built and merged:** every job of §11.1 to §11.3 (merge log, `../merge-log/PHASE-4.md`). **Not built:** §11.4. Every commit passes `npm run check`, `npm run build` and `npm test` on its own branch.
 
 Files named here were read on the merged `backend` (4fb181c). Each job searches again before its first commit and reports any file it must change and may not.
 
@@ -2068,6 +2095,40 @@ Phase 3's A3 (only open jobs open a site, D-42) needs nothing from this module a
 
 **Not for real work before Phase 5:** approvals answer `503`, and a job with a pending submission cannot close (§1.4).
 
+### 11.4 Phase 4 amendments for D-47, D-48 and D-50
+
+One module job and one gate job. It is **not split further**: `application/approval.ts`, `infrastructure/schema.ts`, `domain/repositories.ts` and `index.ts` are each touched by two of the three decisions. **Both merge before any Phase 4a or Phase 5 job that edits `review_centre`.**
+
+| Job | Agent | Branch `agent/<agent>/…` | Files it may change |
+|---|---|---|---|
+| A1 | `backend-module-engineer` | `phase-4-amend` | `server/modules/review_centre/**`; new migrations |
+| A1-G | `backend-test-engineer` | `phase-4-amend-gate` | `server/tests/**` |
+
+A1 reads Operational only through what it already uses (`lockJobForSubmission`, `isJobManager`); it changes nothing there.
+
+| Commit | Contents | Module tests that change |
+|---|---|---|
+| 1 `review: drop findPriceVisible` | `application/public-reads.ts`, its export, its wiring, `listTimesheetsOfJob` in the repository and its interface | `application/late-hours.test.ts` (the public reads), `approval.db.test.ts` (its one use) |
+| 2 `review: pay by hours worked` | The first migration of §3.11c and `schema.ts`; `pricing-repository.ts` stops writing `gross_value`; `approval.ts` drops it from the adjustment entry | `approval.test.ts` (the fake and the entry), `approval.db.test.ts` (grosses after a cut), `infrastructure/schema.db.test.ts` (the check, the lowering cases), `grants.db.test.ts` |
+| 3 `review: direct cost columns and rules` | The second migration of §3.11c and `schema.ts`; `is_direct` in the header type and reads; `planSubmissionChange` (withdrawal), flags, `findApprovedHere`, the lineage checks, the analytics median | `schema.db.test.ts`, `grants.db.test.ts`, `ports.db.test.ts`; the exact key lists of `review.db.test.ts` and `advisory.db.test.ts`; the fixtures that build a header |
+| 4 `review: direct costs` | `access-policy.ts` (who may add; the exception; counts at once); `approval-policy.ts`; `requires-ceo.ts`; the use case and route of §4.5a; the expense approval as a function both paths call; port fields; audit type; responses | `use-cases.test.ts` (the audit catalogue), `review-decisions.test.ts`, `approval.test.ts` (the port input), `api/intake.db.test.ts` (`isDirect`, `directReason` in expense answers), response and router tests |
+
+Every commit is green by itself. New unit tests cover the policy, the fingerprint and the immediate path; a database test runs the refusal block of §3.11c against a lowered row, seeded with the old check inside a transaction that is rolled back, and proves the one-unit approval of §3.11c.
+
+**Gate (A1-G)**, merged with A1:
+
+| File | Change |
+|---|---|
+| `support/phase4/schema.ts` | `is_direct`, `direct_reason`, their checks and insert grants; the pricing update columns |
+| `support/phase4/review.ts`, `intake.ts` | A direct cost in the bench; a fake port that takes `workerId: null` |
+| `g4-104-late-hours.test.ts` | G4-118's block goes |
+| `g4-06-rules.test.ts` | The lowering cases keep the gross of the hours worked |
+| `g4-35-approval.test.ts` | G4-48 as §9.5; the queue item's key list gains `isDirect` |
+| `g4-900` (final lists) | `POST /direct-costs` with `ceo`, `pm`; the audit type |
+| New file for §9.6a | G4-134 to 144 |
+
+Each job searches again for `gross`, `findPriceVisible` and exact key lists before its first commit.
+
 ---
 
 ## 12. OPEN QUESTIONS
@@ -2088,6 +2149,9 @@ Phase 3's A3 (only open jobs open a site, D-42) needs nothing from this module a
 | OQ4-33 | A departed worker's rejected report or cost | D-36: it may be entered again; and decided items may be corrected on top | §4.16, 4.16a |
 | OQ4-34 | A cost after its job is closed or cancelled | D-35: it waits | §4.5 |
 | OQ4-35 | A serious problem nobody acknowledged | D-40: it blocks closing and cancelling | §4.9 |
+| D-47 | Does cutting billable time cut pay? | **Decided:** no; pay and cost follow the hours worked | §3.4 |
+| D-48 | May a cost be added without a worker? | **Decided:** yes, with a reason; a PM's is approved by the CEO | §4.5a |
+| D-50 | Does a PM see their job's whole labour cost? | **Decided:** yes, as a total (Phase 5) | §4.4, §4.7 |
 
 ### Decided by the PM
 
