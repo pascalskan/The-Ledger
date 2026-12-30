@@ -30,6 +30,7 @@ import { recordEventOf, stockChange, type CorrectionRecordPayload } from "../dom
 import { currentOf, limitsOf, requestColumns, stateColumns, valuesOf } from "../domain/correction-state";
 import type { CorrectionStore, OwnedRequest, RequestTarget } from "../domain/correction-store";
 import { InvalidValueError, RefusalError } from "../domain/errors";
+import type { PayrollStore } from "../domain/payroll-store";
 import type { StoredRecord } from "../domain/read-model";
 import { CORRECTION_KINDS, statusAfter, type RecordType } from "../domain/values";
 import { actorFor, parsed, peopleOfRecord, reachedJob, sightOf, uuid, type Person, type ReadDependencies } from "./context";
@@ -45,6 +46,7 @@ import { correctionViews, requestView, type CorrectionView, type RequestView } f
 export interface CorrectionCommandDependencies extends ReadDependencies {
   readonly authority: UserAuthorityPort;
   readonly corrections: CorrectionStore<UnitOfWork>;
+  readonly payroll: Pick<PayrollStore<UnitOfWork>, "findExportedEntry">;
   readonly reads: Pick<CorrectionReads, "compose" | "payableOverlaps" | "matchingCosts">;
   readonly lockJob: typeof lockJobForSubmission;
   readonly review: {
@@ -433,6 +435,27 @@ export function createCorrectionCommands(deps: CorrectionCommandDependencies) {
           jobId: record.jobId,
           externalReference: record.jobId,
         });
+        // Pay already put in a file is now different (§4.9): said in the history and in the event.
+        const payFlagged = exported && flagsPay(request.kind, before.state, planned.state);
+        if (payFlagged) {
+          const claim = await deps.payroll.findExportedEntry(uow, record.recordId);
+          if (claim === null) throw new Error("An exported record has no payroll entry");
+          await uow.audit.append({
+            entryType: AUDIT_CATALOGUE.payrollRecordCorrectionRequired.type,
+            sourceObjectType: type,
+            sourceObjectId: record.recordId,
+            destinationObjectType: "correction_record",
+            destinationObjectId: correctionId,
+            previousValue: { grossValue: claim.grossValue },
+            newValue: {
+              grossValue: planned.amount,
+              exportId: claim.exportId,
+              payrollRecordId: claim.payrollRecordId,
+            },
+            jobId: record.jobId,
+            externalReference: record.jobId,
+          });
+        }
         await uow.events.record({
           eventType: EVENT_CATALOGUE.correctionApproved.type,
           sourceObjectType: "correction_request",
@@ -442,7 +465,7 @@ export function createCorrectionCommands(deps: CorrectionCommandDependencies) {
             requestId,
             recordId: record.recordId,
             jobId: record.jobId,
-            payFlagged: exported && flagsPay(request.kind, before.state, planned.state),
+            payFlagged,
           },
         });
         const payload: CorrectionRecordPayload = {

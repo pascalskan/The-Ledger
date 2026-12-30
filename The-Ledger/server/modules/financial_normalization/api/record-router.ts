@@ -1,10 +1,8 @@
-import { Router, type Request, type RequestHandler, type Response } from "express";
-import { z } from "zod";
-import { ForbiddenError, ValidationError, type ModuleDeps } from "../../../platform";
-import { may, sightOf, type Act } from "../application/context";
+import { Router, type Request } from "express";
+import type { ModuleDeps } from "../../../platform";
+import { sightOf } from "../application/context";
 import type { CorrectionCommands } from "../application/correction-commands";
 import type { Reads } from "../read-dependencies";
-import { toRouteError } from "./errors";
 import {
   approvalSchema,
   listedRequestSchema,
@@ -16,35 +14,14 @@ import {
   totalsSchema,
   unappliedUsageSchema,
 } from "./record-responses";
+import { allowing, handle, noQuery } from "./route-guards";
 
 // `/api/v1/financial` (§6.1). Each route refuses the wrong role before it looks at its path, query or
 // body; who that is, `access-policy.ts` says. No worker, client or portal route is here.
 
-/** A route that takes no query refuses one. It runs after the role check. */
-const noQuery: RequestHandler = (req, _res, next) => {
-  const known = z.strictObject({}).safeParse(req.query).success;
-  next(known ? undefined : new ValidationError(undefined, { query: ["This request takes no query."] }));
-};
-
-const handle =
-  (work: (req: Request, res: Response) => Promise<void>): RequestHandler =>
-  async (req, res, next) => {
-    try {
-      await work(req, res);
-    } catch (error) {
-      next(toRouteError(error));
-    }
-  };
-
 export function createRecordRouter(deps: ModuleDeps, { records, attention, corrections }: Reads,
   commands: CorrectionCommands): Router {
-  const allow =
-    (act: Act): RequestHandler =>
-    (req, _res, next) => {
-      const { actor } = deps.contextOf(req);
-      const allowed = actor.kind === "user" && may(actor.role, act);
-      next(allowed ? undefined : new ForbiddenError());
-    };
+  const allow = allowing(deps);
   /** The shapes of the signed-in role; asked only after the role check. */
   const sight = (req: Request) => {
     const { actor } = deps.contextOf(req);

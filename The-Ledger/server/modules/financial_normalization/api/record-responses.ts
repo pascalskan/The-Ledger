@@ -278,7 +278,7 @@ export const unappliedUsageSchema = z.strictObject({
 });
 
 /** A body that does not fit its schema is a fault of ours: a plain error, so a `500`. */
-function shaped(schema: z.ZodTypeAny, value: unknown): unknown {
+export function shaped(schema: z.ZodTypeAny, value: unknown): unknown {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new Error("A response does not fit its schema");
   return parsed.data;

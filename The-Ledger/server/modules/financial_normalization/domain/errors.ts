@@ -25,6 +25,7 @@ export type FieldName =
   | "decisionNote"
   | "description"
   | "durationMinutes"
+  | "grossValue"
   | "periodEnd"
   | "periodStart"
   | "quantity"
