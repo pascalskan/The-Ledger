@@ -8,6 +8,7 @@ import type pg from 'pg';
 import { expect } from 'vitest';
 import type { Harness } from '../harness.ts';
 import { committed } from '../phase4/seeds.ts';
+import { approvedFor } from './approved.ts';
 import type { Scene } from './app.ts';
 
 export { committed };
@@ -73,14 +74,16 @@ export async function seedMovement(h: Harness, s: Scene, m: SeedMovement): Promi
   const id = randomUUID();
   const kind = m.kind ?? (m.quantity.startsWith('-') ? 'usage' : 'replenishment');
   const usage = kind === 'usage';
+  const row = {
+    company_id: s.companyId, movement_id: id, kind, stock_item_id: m.itemId, location_id: m.locationId, quantity: m.quantity,
+    recorded_by: usage ? null : (m.by ?? s.ceo.userId), note: kind === 'writeoff' ? 'Seeded reason' : null,
+    job_id: usage ? (m.jobId ?? s.j1) : null, worker_id: usage ? (m.workerId ?? s.worker1.userId) : null,
+    submission_id: usage ? randomUUID() : null, source_mutation_id: usage ? randomUUID() : null,
+    ...(m.recordedAt ? { recorded_at: m.recordedAt } : {}),
+  };
+  if (usage) await approvedFor(h, row);
   await committed(h, async (c) => {
-    await insert(c, 'inventory.stock_movements', {
-      company_id: s.companyId, movement_id: id, kind, stock_item_id: m.itemId, location_id: m.locationId, quantity: m.quantity,
-      recorded_by: usage ? null : (m.by ?? s.ceo.userId), note: kind === 'writeoff' ? 'Seeded reason' : null,
-      job_id: usage ? (m.jobId ?? s.j1) : null, worker_id: usage ? (m.workerId ?? s.worker1.userId) : null,
-      submission_id: usage ? randomUUID() : null, source_mutation_id: usage ? randomUUID() : null,
-      ...(m.recordedAt ? { recorded_at: m.recordedAt } : {}),
-    });
+    await insert(c, 'inventory.stock_movements', row);
     if (!usage) await insert(c, 'inventory.stock_movement_costs', { company_id: s.companyId, movement_id: id, unit_cost: m.cost ?? '1.0000', currency: 'GBP' });
   });
   return id;

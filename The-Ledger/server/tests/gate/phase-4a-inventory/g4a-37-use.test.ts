@@ -10,6 +10,7 @@ import { seedShift } from '../../support/phase3/shifts.ts';
 import {
   aget, apost, assign, assignment, endIt, get, inventoryGate, kit, maintain, makeAsset, makeItem, readAsset, refused, retire, scene, sent, type Scene,
 } from '../../support/phase4a/app.ts';
+import { approvedFor } from '../../support/phase4a/approved.ts';
 import { kitIdsOf, KIT_ROUTES } from '../../support/phase4a/routes.ts';
 import { committed, insert, seedAsset, seedLocation, still } from '../../support/phase4a/seeds.ts';
 import { seedUser } from '../../support/users.ts';
@@ -139,11 +140,14 @@ describe('G4a-39 another manager’s job (D-46)', () => {
     const asset = await makeAsset(g, s.c1);
     await assign(g, s.p2, asset, { jobId: job });
     const submission = randomUUID();
-    const usage = (jobId: string, submissionId: string) =>
-      insert(h, 'inventory.asset_usage', {
+    const usage = async (jobId: string, submissionId: string) => {
+      const row = {
         company_id: s.companyId, equipment_record_id: randomUUID(), asset_id: asset, job_id: jobId, worker_id: s.worker1.userId,
         submission_id: submissionId, duration_minutes: 45,
-      });
+      };
+      await approvedFor(h, row);
+      await insert(h, 'inventory.asset_usage', row);
+    };
     await usage(job, submission);
     const one = await readAsset(g, s.p1, asset);
     expect(one.assignment).toMatchObject({ targetType: 'job', jobId: job, jobTitle: title, managerId: s.pm2.userId, jobOver: false });
