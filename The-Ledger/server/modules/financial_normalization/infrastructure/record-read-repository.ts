@@ -35,7 +35,6 @@ const whole = (value: unknown) => Number(value);
 const maybeWhole = (value: unknown) => (value === null || value === undefined ? null : Number(value));
 const at = (value: unknown) => new Date(Number(value));
 
-/** The latest correction of the record `of`, as the relation `name`; no row where there is none. */
 /** The page's headers chosen first, then each joined to what it holds. */
 function recordStatement(company: string, chosen: SQL): SQL {
   return sql`

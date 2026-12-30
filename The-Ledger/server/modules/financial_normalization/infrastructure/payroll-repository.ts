@@ -24,7 +24,6 @@ const micros = (column: SQL) => sql`to_char(${column} AT TIME ZONE 'UTC', 'YYYY-
 const money = (value: SQL) => sql`(${value})::numeric(30,2)::text`;
 const ids = (values: readonly string[]) => sql`${sql.param([...values])}::uuid[]`;
 
-/** The latest correction of the record `of`, as `c`; no row where there is none. */
 /** Of the entry `t` with its latest correction `c`: more time worked than from its start to its end. */
 const aboveShift = sql`coalesce(c.corrected_worked_seconds, t.worked_seconds)
   > ceil(extract(epoch FROM (t.ended_at - t.started_at)))`;

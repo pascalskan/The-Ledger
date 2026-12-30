@@ -703,7 +703,7 @@ Written in the unit of the change; a failed write rolls it back. §7 gives the e
 | 2 Content immutable | Grants; `_no_update`; `records_status_only` |
 | 3 Corrections append-only | Separate tables; no update or delete |
 | 4 Only the CEO approves | Code: who may is declared in `domain/access-policy.ts` alone (D-43), confirmed by `lockAndConfirm`; the database requires an approved request, not a role |
-| 5 Net values in reporting | One shared query fragment for the current amount, not a database view, used by totals, lists and export; gate |
+| 5 Net values in reporting | One shared query fragment for the latest correction (`infrastructure/latest-correction.ts`), not a database view, used by totals, lists and export; gate |
 | 6 Job attribution | `job_id` not null, equal to the submission's (C5-17 for payroll rows) |
 | 7 Cost frozen at approval | Stored on the record; immutable |
 | 23 Classification frozen | Stored on the entry; immutable |
@@ -920,7 +920,7 @@ What depends on the record type. A correction's `correctedQuantity` (billable se
 | `GET /records/:recordId` | Q5-02 | |
 | `GET /jobs/:jobId/totals` | Q5-03 | |
 | `POST /records/:recordId/correction-requests` | UC5-04 | `requestId, kind, reason, baseSequence`, and for an adjustment the values of its record type (above). A void with any value, an unknown field, or one of another type, is `400` |
-| `GET /correction-requests` | Q5-04 | `status`, required |
+| `GET /correction-requests` | Q5-04 | `status`, required. A row also has the record's `jobTitle` and `worker`, as `GET /records` gives them |
 | `GET /correction-requests/:requestId` | Q5-05 | |
 | `POST /correction-requests/:requestId/approve` (CEO) | UC5-05 | `exported`, `confirmedOverlaps?`, `confirmedCosts?: uuid[]` (each at most 5,000; a record with more than 1,500 of either to confirm is `400`: the audit entry could not hold them) |
 | `POST /correction-requests/:requestId/reject` (CEO) | UC5-06 | `decisionNote` |
