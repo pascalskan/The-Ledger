@@ -164,7 +164,8 @@ BEGIN
   RETURN NEW;
 END $$;
 --> statement-breakpoint
--- An approved request and its write-off go together: both halves are asked at commit.
+-- An approved request and its write-off go together, recorded by whoever decided: both halves are asked
+-- at commit.
 CREATE FUNCTION inventory.enforce_request_has_movement() RETURNS trigger LANGUAGE plpgsql
   SET search_path = pg_catalog AS $$
 BEGIN
@@ -174,6 +175,7 @@ BEGIN
          AND m.kind = 'writeoff' AND m.stock_item_id = NEW.stock_item_id
          AND m.location_id = NEW.location_id AND m.quantity = -NEW.quantity
          AND m.requested_by = NEW.requested_by
+         AND m.recorded_by = NEW.decided_by
     ) THEN
     RAISE EXCEPTION 'an approved request has its write-off'
       USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
@@ -190,6 +192,7 @@ BEGIN
          AND r.status = 'approved' AND r.stock_item_id = NEW.stock_item_id
          AND r.location_id = NEW.location_id AND r.quantity = -NEW.quantity
          AND r.requested_by = NEW.requested_by
+         AND r.decided_by = NEW.recorded_by
     ) THEN
     RAISE EXCEPTION 'a write-off names an approved request of the same goods'
       USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;

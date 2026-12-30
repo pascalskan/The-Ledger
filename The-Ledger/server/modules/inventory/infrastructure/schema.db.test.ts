@@ -364,6 +364,10 @@ describe("write-off requests (§3.14)", () => {
       kind: "writeoff", quantity: "-2", note: "gone", write_off_request_id: requestId, requested_by: w.userId,
     });
     expect(await transaction(off, pools.app)).toBe("42501 write_off_movement_paired");
+    // Recorded by someone other than who decides.
+    const second = randomUUID();
+    await rows("INSERT INTO identity.users (company_id, user_id, display_name) VALUES ($1, $2, 'Bo')", [w.companyId, second]);
+    expect(await transaction([...off, approve({ ...w, userId: second }, requestId)], pools.app)).toBe("42501 write_off_movement_paired");
     expect(await transaction([...off, approve(w, requestId)], pools.app)).toBe("accepted");
     expect(await transaction([["UPDATE inventory.write_off_requests SET decision_note = 'x' WHERE company_id = $1", [w.companyId]]])).toBe("42501 write_off_requests_enforce_rules");
     const born = writeOffRequest(w, randomUUID(), { status: "approved", decided_by: w.userId, decided_at: new Date() });
