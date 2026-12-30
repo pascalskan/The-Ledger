@@ -136,5 +136,5 @@ describe('G4a-27 no amount and no free text of equipment in a log, an event or a
 });
 
 describe('G4a-66 no context but a person’s runs a command', () => {
-  it.todo('G4a-66: every §5.3 and §5.3a command and read in a system and a subscriber context (no seam: commands are not exported; a portal token is G4a-11)');
+  it.todo('G4a-66: every §5.3 and §5.3a command and read in a system and a subscriber context: proved in inventory/context.test.ts, no seam from the gate (a portal token is G4a-11)');
 });
