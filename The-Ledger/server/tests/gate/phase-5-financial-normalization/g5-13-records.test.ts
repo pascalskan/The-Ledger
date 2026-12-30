@@ -27,7 +27,10 @@ afterAll(async () => {
 /** A cost with no receipt above the company's figure is approved only with a reason (Phase 4); below it, a reason is refused. */
 async function approveCost(token: string, id: string): Promise<void> {
   const res = await approval(g, token, 'expenses', id);
-  if (res.status !== 200) await approved(g, token, 'expenses', id, { receiptOverrideReason: 'Gate receipt lost' });
+  if (res.status === 200) return;
+  // The only refusal retried: the one that asks for the reason.
+  expect([res.status, res.body.error?.code]).toEqual([422, 'RECEIPT_REASON_REQUIRED']);
+  await approved(g, token, 'expenses', id, { receiptOverrideReason: 'Gate receipt lost' });
 }
 
 const classify = (companyId: string, userId: string, classification: 'employee' | 'contractor') =>
@@ -171,7 +174,8 @@ describe('G5-18, 19 an approval that cannot be completed', () => {
       const ours = `NEW.company_id = '${w.companyId}'::uuid`;
       const writes: Array<[string, string, string]> = [
         ['record', 'financial.records', ours],
-        ['audit', 'audit.audit_entries', ours],
+        // For a report, this module's own entries, so that the Review Centre's is not the one that fails.
+        ['audit', 'audit.audit_entries', kind === 'reports' ? `${ours} AND NEW.entry_type IN ('inventory_mutation_created', 'equipment_usage_recorded')` : ours],
         ['event', 'intelligence.event_outbox', `${ours} AND NEW.source_module = 'financial_normalization'`],
       ];
       for (const [label, table, when] of writes) {

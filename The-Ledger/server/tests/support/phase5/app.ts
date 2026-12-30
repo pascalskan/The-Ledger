@@ -15,7 +15,7 @@ import { seedMovement } from '../phase4a/seeds.ts';
 import { seedWorld, type World } from './world.ts';
 
 /** The catalogue is Inventory's: no test catalogue is injected. */
-const REVIEW = { usageCatalogue: undefined, requireApprovalEffects: true, requireUnfinishedAssets: true };
+const REVIEW = { usageCatalogue: undefined, requireUnfinishedAssets: true };
 const BESIDE = (): ModuleRegistration[] => [createInventoryModule({ consumeUsage: true }), createFinancialNormalizationModule()];
 
 export const appModules = async (): Promise<ModuleRegistration[]> => [...(await realModules(REVIEW, () => new Date(), true)), ...BESIDE()];

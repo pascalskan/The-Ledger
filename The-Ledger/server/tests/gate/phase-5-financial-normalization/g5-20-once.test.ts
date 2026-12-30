@@ -84,7 +84,7 @@ describe('G5-21, 22 who may, and who provides', () => {
   it('G5-22: the real registry has one provider of the approval port; the Review Centre without it does not start', async () => {
     const providers = registered.filter((m) => (m.providesPorts ?? []).some((p) => p.token.name === 'review_centre.approvalEffects'));
     expect(providers.map((m) => m.name)).toEqual(['financial_normalization']);
-    const without = await realModules({ requireApprovalEffects: true });
+    const without = await realModules({});
     await expect(h.createTestWorker({ modules: without })).rejects.toThrow(/review_centre\.approvalEffects/);
   });
 

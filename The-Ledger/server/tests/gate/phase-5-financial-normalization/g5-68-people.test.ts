@@ -64,6 +64,7 @@ describe('G5-68 an archived worker’s hours', () => {
     const archived = await financialRows(w.companyId);
     await setAccount(w.worker1.userId, 'active');
     expect(await financialRows(w.companyId)).toEqual(archived);
+    await seedWorkerRate(h, w.companyId, w.worker1.userId, w.ceo.userId, { rate: '70.00', setAt: new Date() });
     await approved(g, t.p1, 'timesheets', second.id);
     const again = { submissionId: randomUUID(), shiftId: third.shift.shiftId, rejectedSubmissionRef: third.id, workedSeconds: 3600, breakMinutes: 0, offlineQueued: false };
     sent(await post(g.gate, t.w1, '/me/timesheets', again));
@@ -117,7 +118,7 @@ describe('G5-74 hours that arrive late', () => {
     ]);
     expect([await jobStatus(w.j1), await jobStatus(w.j2)]).toEqual(['closed', 'cancelled']);
     const res = await post(g.gate, t.w1, '/me/reports', report(shift.shiftId));
-    expect(res.status).toBe(422);
+    expect([res.status, res.body.error?.code]).toEqual([422, 'JOB_NOT_OPEN']);
   });
   it.todo('G5-74: the job totals and the two exports around an acceptance, and the correction request on an accepted entry (parts 5.3 to 5.5)');
 });
@@ -147,6 +148,16 @@ describe('G5-78 costs on finished jobs, and a leaver’s entered again', () => {
       sent(await post(g.gate, t.c1, `/${kind}/${id}/reject`, { reason: 'Gate rejection' }), 200);
     }
     await setAccount(w.worker2.userId, 'deactivated');
+    // A second rejected cost, entered again once its job is closed.
+    const finished = await sentExpense(g as never, t.w1, w.j2, {});
+    sent(await post(g.gate, t.c1, `/expenses/${finished}/open`), 200);
+    sent(await post(g.gate, t.c1, `/expenses/${finished}/reject`, { reason: 'Gate rejection' }), 200);
+    await setAccount(w.worker1.userId, 'deactivated');
+    await walkJob(h, w.companyId, w.j2, 'closed', w.ceo.userId);
+    const onClosed = expense(w.j2, { dateIncurred: ownDate(), rejectedSubmissionRef: finished });
+    sent(await post(g.gate, t.c1, '/me/expenses', onClosed));
+    await approved(g, t.c2, 'expenses', onClosed.submissionId as string);
+    expect((await recordsOf(h, onClosed.submissionId as string)).map((r) => [r.worker_id, r.submitted_by])).toEqual([[w.worker1.userId, w.ceo.userId]]);
     const costAgain = expense(w.j1, { dateIncurred: ownDate(), rejectedSubmissionRef: cost });
     const sheetAgain = report(shift.shiftId, { ...lines, rejectedSubmissionRef: sheet });
     sent(await post(g.gate, t.c1, '/me/expenses', costAgain));
@@ -158,8 +169,11 @@ describe('G5-78 costs on finished jobs, and a leaver’s entered again', () => {
       expect(records.length).toBe(1);
       expect([records[0]!.worker_id, records[0]!.submitted_by]).toEqual([w.worker2.userId, w.ceo.userId]);
     }
-    const told = (await eventsOf(h, w.companyId)).filter((e) => e.source_module === 'financial_normalization');
+    const told = (await eventsOf(h, w.companyId)).filter((e) => e.source_module === 'financial_normalization' && e.payload.submissionId !== onClosed.submissionId && e.event_type !== 'InvoiceLineItemCreated');
     expect([...new Set(told.map((e) => e.payload.workerId))]).toEqual([w.worker2.userId]);
+    await deliver5(h, g, w.companyId);
+    const moved = await h.ownerQuery<{ worker_id: string }>(`SELECT worker_id FROM inventory.stock_movements WHERE company_id = $1 AND kind = 'usage'`, [w.companyId]);
+    expect(moved.rows).toEqual([{ worker_id: w.worker2.userId }]);
   });
   it.todo('G5-78: `expenseApproved` with `arrivedLate: false` on a closed job faults (a module test)');
 });
