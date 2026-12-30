@@ -95,7 +95,6 @@ describe("a void", () => {
     const made = planCorrection("void", usage("per_use"), {}, null);
     expect(made).toEqual({
       amount: "0.00",
-      delta: "-15.00",
       state: { recordType: "equipment_usage_record", durationMinutes: 0, costModel: "per_use", costRate: "15.00" },
     });
     expect(times(planCorrection("void", sheet(), {}, LIMITS).state)).toEqual([0, 0]);
@@ -105,8 +104,8 @@ describe("a void", () => {
 
 describe("an adjustment", () => {
   it("prices worked time, never billable time", () => {
-    expect(adjust(sheet(), { billableSeconds: 3600 })).toMatchObject({ amount: "160.00", delta: "0.00" });
-    expect(adjust(sheet(), { workedSeconds: 36_000 })).toMatchObject({ amount: "200.00", delta: "40.00" });
+    expect(adjust(sheet(), { billableSeconds: 3600 })).toMatchObject({ amount: "160.00" });
+    expect(adjust(sheet(), { workedSeconds: 36_000 })).toMatchObject({ amount: "200.00" });
   });
 
   it("takes billable time up with worked time only where the two are equal now and none is stated", () => {
@@ -138,7 +137,7 @@ describe("an adjustment", () => {
     expect(code(() => adjust(stock, { unitCost: "2.00", quantity: "10" }))).toBe("400 values unchanged");
     expect(code(() => adjust(sheet(), { rate: "20.00" }))).toBe("400 values unchanged");
     expect(code(() => adjust(expense(), {}))).toBe("400 values unchanged");
-    expect(adjust(sheet(), {})).toMatchObject({ amount: "160.00", delta: "0.00" });
+    expect(adjust(sheet(), {})).toMatchObject({ amount: "160.00" });
   });
 
   it("needs the values again after a void, and then puts the record back", () => {
@@ -151,19 +150,18 @@ describe("an adjustment", () => {
     expect(code(() => adjust(expense("voided"), { category: "other" }))).toBe("400 values required");
   });
 
-  it("gives a delta of nothing for minutes alone on a per-use rate, and keeps the amount of a change of text", () => {
-    expect(adjust(usage("per_use"), { durationMinutes: 5 })).toMatchObject({ amount: "15.00", delta: "0.00" });
-    expect(adjust(usage("per_hour"), { durationMinutes: 30 })).toMatchObject({ amount: "7.50", delta: "-7.50" });
+  it("keeps the amount for minutes alone on a per-use rate, and keeps the amount of a change of text", () => {
+    expect(adjust(usage("per_use"), { durationMinutes: 5 })).toMatchObject({ amount: "15.00" });
+    expect(adjust(usage("per_hour"), { durationMinutes: 30 })).toMatchObject({ amount: "7.50" });
     expect(adjust(expense(), { description: "Taxi" })).toMatchObject({
       amount: "185.00",
-      delta: "0.00",
       state: { category: "travel", description: "Taxi" },
     });
   });
 
   it("moves a charge above or below on its own", () => {
     const line: Current = { status: "normalized", amount: "185.00", state: { recordType: "invoice_line_item" } };
-    expect(adjust(line, { amount: "200.00" })).toMatchObject({ amount: "200.00", delta: "15.00" });
+    expect(adjust(line, { amount: "200.00" })).toMatchObject({ amount: "200.00" });
   });
 });
 

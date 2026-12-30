@@ -25,6 +25,7 @@ export type FieldName =
   | "decisionNote"
   | "description"
   | "durationMinutes"
+  | "grossValue"
   | "periodEnd"
   | "periodStart"
   | "quantity"
@@ -55,7 +56,8 @@ export type RefusalCode =
   | "OWN_RECORD"
   | "ID_IN_USE"
   | "CORRECTION_PENDING"
-  | "RECORD_CHANGED";
+  | "RECORD_CHANGED"
+  | "NOTHING_TO_EXPORT";
 
 /** A rule of the module said no. */
 export class RefusalError extends Error {
