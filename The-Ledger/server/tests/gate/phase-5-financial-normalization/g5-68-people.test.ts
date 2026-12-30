@@ -238,5 +238,5 @@ describe('G5-83 direct costs', () => {
     const records = await recordsOf(h, id);
     expect(records.map((r) => [r.record_type, r.worker_id, r.cost.receipt_file_id])).toEqual([['expense_entry', null, receipt.fileId]]);
   });
-  it.todo('G5-83: the payroll list shows no direct cost (part 5.5 has no route yet)');
+  // G5-83's payroll list (no direct cost in it) is covered by g5-46-export.test.ts.
 });

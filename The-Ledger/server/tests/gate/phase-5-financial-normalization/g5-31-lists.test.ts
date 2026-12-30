@@ -292,5 +292,5 @@ describe('G5-32 usage approved and never applied', () => {
     expect([refused.status, refused.body.error?.code, refused.body.data]).toEqual([403, 'FORBIDDEN', undefined]);
   });
 
-  it.todo('G5-32: corrections never applied, their own list (G5-45, waits for part 5.4)');
+  // G5-32's corrections never applied, their own list, is covered by G5-45 in g5-45-count.test.ts.
 });
