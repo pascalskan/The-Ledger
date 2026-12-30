@@ -354,7 +354,7 @@ Report approval does NOT create: TimesheetEntry, ExpenseEntry, InvoiceLineItem.
 `issue_submitted`, `issue_acknowledged`, `issue_in_progress`, `issue_resolved`, `issue_closed`, `issue_escalated`, `issue_ceo_closed`, `issue_expense_linked`
 
 **Financial Record Correction Domain:**
-`void_request_created`, `adjustment_request_created`, `correction_approved`, `correction_rejected`, `accounting_sync_correction_required`, `accounting_sync_correction_succeeded`, `accounting_sync_correction_failed`, `payroll_record_correction_required`
+`void_request_created`, `adjustment_request_created`, `correction_approved`, `correction_rejected`, `accounting_sync_correction_required`, `accounting_sync_correction_succeeded`, `accounting_sync_correction_failed`, `payroll_record_correction_required`, `payroll_exported`, `payroll_export_downloaded`
 
 **Site Domain:**
 `site_created`, `site_updated`, `site_status_changed`, `site_pm_reassigned`, `site_archived`, `job_created_at_site`

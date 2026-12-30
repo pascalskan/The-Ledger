@@ -682,7 +682,7 @@ The text of an approved report is corrected on top (Phase 4).
 
 **Names and titles** for the file are read in chunks of 200 ids: `getJobContexts` refuses more (Phase 3 §4.9). `getDisplayNames` states no limit and is read the same way. A page of any list holds at most 200 rows, so at most 200 jobs; it may name more than 200 people (a record row names a worker and an approver), and those are read in chunks too.
 
-**The file.** One per class: UTF-8, comma, one header, one row per payroll record in `worker_id` order, no total row (own: it breaks imports).
+**The file.** One per class: UTF-8 with no byte order mark (own, as the prototype's: a mark can spoil the first heading in an import; Excel opened by a double click may show an accented name wrongly, its text import does not), comma, one header, one row per payroll record in `worker_id` order, no total row (own: it breaks imports).
 
 | Export ID, Period Start, Period End, Classification, Worker ID, Worker Name, Total Hours, Billable Hours, Labour Cost (GBP), Timesheet Count, Jobs, Earliest Work Date, Generated At |
 |---|
@@ -944,7 +944,7 @@ A PM filtering by a job they do not manage gets `404`.
 | Not yet exported | `entryCount, grossValue, selectionDigest, pendingRequests, hoursAboveShift` (a count) over the whole selection, beside `data[{recordId, worker: PersonRef, classification, jobId, jobTitle, workDate, workedSeconds, billableSeconds, grossValue, requestWaiting, hoursAboveShift}]` |
 | `ExportView` | `exportId, periodStart, periodEnd, createdBy: PersonRef, createdAt, entryCount, grossValue, pendingRequests, hoursAboveShift` (the last two are counted when answered) |
 | Export detail | `ExportView` plus `data[{payrollRecordId, worker: PersonRef, classification, workedSeconds, billableSeconds, grossValue, entryCount, correctedSinceExport, requestWaiting}]` |
-| Corrections after export | `{recordId, worker: PersonRef, jobId, jobTitle, workDate, exportId, exportedGross, currentGross, difference, lastCorrectedAt}` |
+| Corrections after export | `{recordId, worker: PersonRef, jobId, jobTitle, workDate, exportId, exportedGross, currentGross, difference, lastCorrectedAt}` (its latest correction, of any kind) |
 | Unapplied | `{recordId, recordType, jobId, approvedAt}`; for corrections also `correctionId` |
 
 Commands answer: request and reject `RequestView`; export `ExportView`; approve the request detail plus `correction`, the correction record of this request, a repeat too, and `confirmedOwnEntry` as §4.7 judged it; a repeat answers `null` for it. `pendingRequests` is counted when answered.
