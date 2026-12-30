@@ -758,7 +758,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - (19) **Amends D-09.** The file leaves out labour revenue, margin and the total row, and adds classification, billable hours and the earliest work date. It pays the hours worked (D-47).
 - (20) Two frozen sentences change: a void takes a record to zero from its current value, and a `PayrollRecord` is made once, at export.
 
-**Docs changed for D-43 to D-51.** The canonical context where it names these rules, STOCK_, ASSET_, TIMESHEET_, EXPENSE_, JOB_ and FINANCIAL_RECORD_CORRECTION_DOMAIN, DOMAIN_MODEL_SUMMARY, BACKEND_AUTH_, BACKEND_SERVICE_ and BACKEND_DOMAIN_ARCHITECTURE, the roadmap, and the Phase 3, 4, 4a and 5 specifications.
+**Docs changed for D-43 to D-51.** The canonical context where it names these rules, STOCK_, ASSET_, TIMESHEET_, EXPENSE_, JOB_ and FINANCIAL_RECORD_CORRECTION_DOMAIN, DOMAIN_MODEL_SUMMARY, BACKEND_AUTH_ and BACKEND_SERVICE_ARCHITECTURE, the roadmap, and the Phase 3, 4, 4a and 5 specifications.
 
 ---
 
