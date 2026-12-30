@@ -2,6 +2,7 @@
  * Phase 4a gate, part 4a.1: who may call what, and another company's ids (spec 9.2: G4a-11, 12). Part 4a.2 adds the
  * asset routes, and `LOCATION_NOT_AVAILABLE` for a place of B; 4a.3 the same for an override.
  */
+import { archivedEquipmentPort } from '../../../modules/identity/index.ts';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createInventoryModule } from '../../../modules/inventory/index.ts';
@@ -71,7 +72,8 @@ describe('G4a-11 roles, portals and no other way in', () => {
     expect(Object.keys(surface)).toEqual(['createInventoryModule']);
     const registration = createInventoryModule();
     expect(registration.subscribers ?? []).toEqual([]);
-    expect(registration.providesPorts ?? []).toEqual([]);
+    // 4a.2: the one port it provides reads; it commands nothing.
+    expect((registration.providesPorts ?? []).map((p) => p.token)).toEqual([archivedEquipmentPort]);
   });
 
   it.todo('G4a-11: every command of 5.2 and 5.3a called in a system and in a subscriber context is refused (no seam: commands are not exported, 5.1)');
