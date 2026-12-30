@@ -658,6 +658,94 @@ describe("requests (UC4a-24 to 26, Q4a-14, D-43)", () => {
   });
 });
 
+describe("closing a job (D-39, F4a-7)", () => {
+  const closure = (jobId: string) => `/review-centre/jobs/${jobId}/closure`;
+  const close = (who: Person, jobId: string, items: readonly object[]) =>
+    post(who, closure(jobId), { acknowledged: items });
+  /** A job completed and waiting to be closed. */
+  async function finished(c: Company, jobId: string) {
+    for (const change of ["status = 'scheduled'", "status = 'active'", "status = 'pending_closure', completed_at = now()"]) {
+      await f.owner(`UPDATE operational.jobs SET ${change}, updated_at = now() WHERE job_id = $1`, [jobId]);
+    }
+  }
+  async function held(c: Company, target: object) {
+    const assetId = await create(c);
+    const assignmentId = uuid();
+    expect(f.said(await assign(c.ceo, assetId, target, { assignmentId }))).toBe("201");
+    return { assetId, assignmentId };
+  }
+  const named = (assignmentId: string) => ({ kind: "asset_assignment", id: assignmentId });
+  const rows = (c: Company) =>
+    f.owner(
+      `SELECT to_jsonb(a)::text AS row FROM inventory.asset_assignments a WHERE company_id = $1
+        UNION ALL SELECT to_jsonb(s)::text FROM inventory.assets s WHERE company_id = $1 ORDER BY 1`,
+      [c.companyId],
+    );
+
+  it("lists everything still assigned to the job, and closes only when all of it is named", async () => {
+    const c = await f.company();
+    const jobId = await f.job(c, c.pm);
+    const otherJob = await f.job(c, c.pm);
+    const { siteId } = await f.site(c, c.pm);
+    const both = [await held(c, toJob(jobId)), await held(c, toJob(jobId))].sort((a, b) =>
+      a.assetId < b.assetId ? -1 : 1,
+    );
+    const returned = await held(c, toJob(jobId));
+    expect(f.said(await end(c.pm, returned.assetId, returned.assignmentId))).toBe("200");
+    for (const target of [toWorker(c.worker.userId), toSite(siteId), toJob(otherJob)]) await held(c, target);
+    await finished(c, jobId);
+    const items = both.map((one) => named(one.assignmentId));
+    const before = await rows(c);
+
+    expect(data(await get(c.ceo, closure(jobId))).unfinished).toEqual(items);
+    for (const acknowledged of [[], items.slice(1)]) {
+      const refused = await close(c.ceo, jobId, acknowledged);
+      expect(f.said(refused)).toBe("409 UNFINISHED_ITEMS");
+      expect(refused.body.error.details).toEqual({ items });
+    }
+    expect(f.closed(jobId)).toEqual([]);
+
+    expect(data(await close(c.ceo, jobId, items))).toEqual({ outcome: "closed" });
+    // What is recorded on the closed job: both, and not the one returned.
+    expect(f.closed(jobId)).toEqual([items]);
+    // Nothing is returned or moved: nobody has confirmed where the things are.
+    expect(await rows(c)).toEqual(before);
+    for (const one of both) {
+      expect(data(await get(c.pm, `/assets/${one.assetId}`)).assignment).toMatchObject({ jobId, jobOver: true });
+    }
+  });
+
+  it("records nothing of an item that was returned after it was named", async () => {
+    const c = await f.company();
+    const jobId = await f.job(c, c.pm);
+    const one = await held(c, toJob(jobId));
+    await finished(c, jobId);
+    expect(f.said(await end(c.pm, one.assetId, one.assignmentId))).toBe("200");
+    expect(data(await close(c.ceo, jobId, [named(one.assignmentId)]))).toEqual({ outcome: "closed" });
+    expect(f.closed(jobId)).toEqual([[]]);
+  });
+
+  it("can gain nothing once it waits to be closed: equipment goes to an unfinished job alone", async () => {
+    const c = await f.company();
+    const jobId = await f.job(c, c.pm);
+    const assetId = await create(c);
+    await finished(c, jobId);
+    expect(f.said(await assign(c.ceo, assetId, toJob(jobId)))).toBe("422 JOB_NOT_OPEN");
+  });
+
+  it("answers the port for this company's job alone, to the CEO alone", async () => {
+    const c = await f.company();
+    const other = await f.company();
+    const jobId = await f.job(c, c.pm);
+    const one = await held(c, toJob(jobId));
+    expect(await f.equipmentOnJob(c.ceo, jobId.toUpperCase())).toEqual([named(one.assignmentId)]);
+    expect(await f.equipmentOnJob(other.ceo, jobId)).toEqual([]);
+    expect(await f.equipmentOnJob(c.ceo, uuid())).toEqual([]);
+    expect(await f.equipmentOnJob(c.ceo, "none")).toEqual([]);
+    await expect(f.equipmentOnJob(c.pm, jobId)).rejects.toThrow("review_centre.unfinishedAssets");
+  });
+});
+
 describe("races", () => {
   // `NO KEY UPDATE`: a key check does not wait for it, so only the module's own locks do.
   const holdAsset = (assetId: string) =>

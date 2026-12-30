@@ -9,6 +9,7 @@ import { optionalText } from "./intake-inputs";
 import { personRefs, type PersonRef } from "./people";
 import { reviewerOf, type ReviewActor } from "./review-context";
 import type { ReviewReads, Summary } from "./review-reads";
+import type { UnfinishedAssets } from "./unfinished-assets";
 
 // UC4-16 and Q4-08: the CEO's preview of closing a job, and closing it (§4.9). One unit each. Closing
 // takes the job's lock through Operational's port, as the unit's first lock on the job; the preview
@@ -22,6 +23,8 @@ export interface ClosureDependencies extends ReviewDependencies {
   readonly submissions: SubmissionRepository<UnitOfWork>;
   readonly closing: ClosureRepository<UnitOfWork>;
   readonly reads: Pick<ReviewReads, "summariesOf">;
+  /** Null where no module keeps equipment. */
+  readonly equipment: UnfinishedAssets | null;
 }
 
 export interface ClosingInput {
@@ -84,6 +87,7 @@ export function createClosure(deps: ClosureDependencies) {
       ...lost("withdrawn"),
       ...issues.map((issue): UnfinishedItem => ({ kind: "issue", id: issue.issueId })),
       ...(await deps.closure.unfinishedForJob(uow, jobId)),
+      ...((await deps.equipment?.listForJob(uow, jobId)) ?? []),
     ];
   }
 
