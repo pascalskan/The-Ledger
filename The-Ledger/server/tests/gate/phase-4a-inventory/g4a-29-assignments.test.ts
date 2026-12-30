@@ -145,6 +145,16 @@ describe('G4a-32 whose assignment it is (4.3, D-45)', () => {
     sent(await on(s.p1, two, { jobId: s.j1 }, { replaces: named }), 201, 'naming it');
   });
 
+  it('G4a-32: any manager takes back what a finished job held', async () => {
+    const s = await scene(h);
+    const asset = await makeAsset(g, s.c1);
+    const id = await assign(g, s.p2, asset, { jobId: s.j2 });
+    await still(h, s.companyId, async () => refused(await endIt(g, s.p1, asset, id), 'NOT_YOUR_ASSIGNMENT', 'while the job is open'));
+    await finish(s, s.j2);
+    expect(sent(await endIt(g, s.p1, asset, id), 200).status).toBe('available');
+    expect(await reasonOf(id)).toEqual({ end_reason: 'returned', ended_by: s.pm1.userId });
+  });
+
   it('G4a-32: after J1 passes to P2, P1’s same request is 200 with nothing written and P2’s is ID_IN_USE', async () => {
     const s = await scene(h);
     const asset = await makeAsset(g, s.c1);

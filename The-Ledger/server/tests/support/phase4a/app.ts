@@ -15,7 +15,7 @@ import { seedJob } from '../phase3/part-2.ts';
 import { reviewGate } from '../phase4/app.ts';
 import { signInAs, type SeededUser } from '../users.ts';
 
-export const inventoryGate = (h: Harness): Promise<Gate> => reviewGate(h, { extraModules: [createInventoryModule()], requireArchivedEquipment: true });
+export const inventoryGate = (h: Harness): Promise<Gate> => reviewGate(h, { extraModules: [createInventoryModule()], requireArchivedEquipment: true, requireUnfinishedAssets: true });
 
 /** 9.1: C1; P1 and P2; W1 and W2; S1 (P1) with J1, S2 (P2) with J2, S3 with no manager. */
 export interface Scene extends OperationalUsers {

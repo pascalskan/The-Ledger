@@ -6,11 +6,10 @@ import { createInventoryModule } from '../../../modules/inventory/index.ts';
 import type { ModuleDeps, ModuleRegistration } from '../../../platform/index.ts';
 import { createSystemContext } from '../../../platform/testing/index.ts';
 import { createHarness, type Harness, type TestWorker } from '../../support/harness.ts';
-import { identityWorker } from '../../support/phase2/identity-app.ts';
 import type { Gate } from '../../support/phase2/http.ts';
 import { again, deliver } from '../../support/phase2/users-api.ts';
 import { call } from '../../support/phase3/api.ts';
-import { reviewGate } from '../../support/phase4/app.ts';
+import { reviewGate, reviewModules } from '../../support/phase4/app.ts';
 import {
   aget, apost, assign, assignment, endIt, get, makeAsset, move, patch, post, refused, scene, sent, stocked, tokenFor, type Scene,
 } from '../../support/phase4a/app.ts';
@@ -41,8 +40,10 @@ const caller: ModuleRegistration = {
 beforeAll(async () => {
   h = await createHarness();
   await h.fixtures();
-  g = await reviewGate(h, { extraModules: [createInventoryModule(), caller], requireArchivedEquipment: true });
-  worker = await identityWorker(h, g.email);
+  g = await reviewGate(h, { extraModules: [createInventoryModule(), caller], requireArchivedEquipment: true, requireUnfinishedAssets: true });
+  // Every module's subscribers, Inventory's among them, so that one of its own could act on an event.
+  const modules = await reviewModules({ extraModules: [createInventoryModule()], requireArchivedEquipment: true, requireUnfinishedAssets: true });
+  worker = await h.createTestWorker({ modules: modules(g.clock.now), emailTransport: g.email.transport });
 });
 afterAll(async () => {
   await h?.close();
@@ -108,6 +109,7 @@ describe('G4a-79 an archived holder, brought back as a worker', () => {
     const listed = await inactive(s);
     expect(ids(listed)).toEqual([[assets[0]!.id], [van]]);
     expect(listed.vans[0].holder).toMatchObject({ userId: s.worker1.userId, archived: true });
+    expect(listed.assets[0].assignment.worker).toMatchObject({ userId: s.worker1.userId, archived: true });
     await reactivate(s, s.worker1.userId, 'worker');
     expect(ids(await inactive(s)), 'invited counts as live').toEqual([[], []]);
     const token = await complete(s, s.worker1, 'worker');
@@ -146,6 +148,7 @@ describe('G4a-80 brought back as a manager', () => {
     const { s, van, assets } = await holding();
     await archive(s, s.worker1.userId);
     await reactivate(s, s.worker1.userId, 'pm');
+    expect(ids(await inactive(s)), 'a manager, invited or not, holds nothing').toEqual([[assets[0]!.id], [van]]);
     await complete(s, s.worker1, 'pm');
     expect(ids(await inactive(s))).toEqual([[assets[0]!.id], [van]]);
     sent(await endIt(g, s.c1, assets[0]!.id, assets[0]!.assignmentId), 200);
@@ -183,7 +186,7 @@ describe('G4a-81 the port', () => {
     }
     await expect(
       taken.deps.runInTransaction(createSystemContext(b.companyId, 'script'), (uow) => taken.port.describe(uow, b.worker1.userId)),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ name: 'HumanActorRequiredError' });
   });
 });
 
@@ -204,7 +207,7 @@ describe('G4a-82 archiving writes nothing in inventory', () => {
         [s.companyId, type],
       );
       expect(found.rows.length, type).toBeGreaterThan(0);
-      expect(found.rows.filter((r) => r.status === 'pending' || r.status === 'failed'), type).toEqual([]);
+      expect(found.rows.map((r) => r.status), type).toEqual(found.rows.map(() => 'delivered'));
     };
     const first = await read();
     await archive(s, s.worker1.userId);
@@ -256,9 +259,5 @@ describe('G4a-86 a cancelled job asks for nothing back', () => {
       expect(sent(await aget(g, s.c1, '/attention/job-over'), 200).map((a: any) => a.assetId)).toEqual([asset]);
     });
   });
-  it.todo('G4a-86: the `review_centre.unfinishedAssets` port, called as a PM, a worker and a system context, for B’s job and an unknown one (part M2c)');
-});
-
-describe('closing a job with equipment on it', () => {
-  it.todo('G4a-85: a job with equipment on it is closed only with every item named; both assignments stay open and `job_over`; start-up requires the port (part M2c, F4a-7)');
+  // The port's half of G4a-86, and G4a-85, are in g4a-85-closing.test.ts.
 });
