@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   addQuantities,
   fromThousandths,
-  isZero,
   negate,
   parseQuantity,
   parseUnitCost,
@@ -52,7 +51,6 @@ describe("quantities and money are text (§3, §4.4)", () => {
 
   it("adds levels of either sign exactly, beyond the range of a number", () => {
     expect(addQuantities("-5.000", "5.000")).toBe("0.000");
-    expect(isZero("0.000")).toBe(true);
     expect(addQuantities("999999999999999999.999", "0.001")).toBe("1000000000000000000.000");
     expect(negate("0.001")).toBe("-0.001");
     expect(fromThousandths(thousandths("-0.040"))).toBe("-0.040");

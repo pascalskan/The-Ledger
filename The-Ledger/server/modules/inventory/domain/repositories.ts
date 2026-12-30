@@ -92,8 +92,8 @@ export interface LocationRepository<U> {
   setDefault(uow: U, locationId: string, isDefault: boolean): Promise<void>;
   hasDefault(uow: U): Promise<boolean>;
   findDefault(uow: U): Promise<LocationRecord | null>;
-  /** Every active depot `NKU`, in ascending id. */
-  lockActiveDepots(uow: U): Promise<void>;
+  /** Every active depot and the named place, whatever it is by now: `NKU`, together, in ascending id. */
+  lockDepots(uow: U, namedId: string): Promise<void>;
   hasOtherActiveStore(uow: U, siteId: string, locationId: string): Promise<boolean>;
   hasOtherActiveVan(uow: U, holderWorkerId: string, locationId: string): Promise<boolean>;
   list(

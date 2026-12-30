@@ -71,7 +71,6 @@ export function fromThousandths(value: bigint): string {
 export const addQuantities = (a: string, b: string): string => fromThousandths(thousandths(a) + thousandths(b));
 export const negate = (value: string): string => fromThousandths(-thousandths(value));
 export const isNegative = (value: string): boolean => thousandths(value) < 0n;
-export const isZero = (value: string): boolean => thousandths(value) === 0n;
 export const isAtLeast = (value: string, floor: string): boolean => thousandths(value) >= thousandths(floor);
 export const isZeroCost = (cost: string): boolean => units(cost) === 0n;
 

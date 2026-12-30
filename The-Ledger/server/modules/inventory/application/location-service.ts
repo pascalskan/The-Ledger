@@ -243,7 +243,8 @@ export async function reactivateLocation(deps: InventoryDependencies, context: E
 export async function moveDefaultDepot(deps: InventoryDependencies, context: ExecutionContext, rawId: unknown) {
   const parse = () => parseId("locationId", rawId);
   return command(deps, context, "moveDefaultDepot", parse, async (uow, _actor, locationId) => {
-    await deps.locations.lockActiveDepots(uow);
+    // The named one too, so that what is read of it here holds until the unit ends.
+    await deps.locations.lockDepots(uow, locationId);
     const current = await deps.locations.findDefault(uow);
     if (current?.locationId === locationId) return viewOf(deps, uow, locationId);
     const named = await deps.locations.find(uow, locationId);

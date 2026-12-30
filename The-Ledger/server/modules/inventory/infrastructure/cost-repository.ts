@@ -21,6 +21,16 @@ const columns = {
   position: positionOf(stockItemCosts.setAt),
 };
 
+interface CostInForceRow extends Record<string, unknown> {
+  cost_id: string;
+  item_id: string;
+  unit_cost: string;
+  currency: string;
+  set_by: string;
+  set_at_ms: number;
+  position: string;
+}
+
 interface PriceRow extends Record<string, unknown> {
   cost_id: string;
   item_id: string;
@@ -52,14 +62,34 @@ export const costRepository: CostRepository<UnitOfWork> = {
     );
   },
 
+  // One look in `stock_item_costs_set_at_key` for each item, however long its history.
   async costsInForce(uow, itemIds) {
     if (itemIds.length === 0) return new Map();
-    const rows = await uow.tx
-      .selectDistinctOn([stockItemCosts.stockItemId], columns)
-      .from(stockItemCosts)
-      .where(tenantWhere(stockItemCosts, uow.context, anyOf(stockItemCosts.stockItemId, itemIds)))
-      .orderBy(stockItemCosts.stockItemId, desc(stockItemCosts.setAt));
-    return new Map(rows.map((row) => [row.itemId, row]));
+    const result = await uow.tx.execute<CostInForceRow>(
+      sql`SELECT c.cost_id, c.stock_item_id AS item_id, c.unit_cost, c.currency, c.set_by,
+                 (extract(epoch FROM c.set_at) * 1000)::float8 AS set_at_ms, ${positionOf(sql`c.set_at`)} AS position
+            FROM unnest(${sql.param([...new Set(itemIds)])}::uuid[]) AS i(item_id)
+           CROSS JOIN LATERAL (
+              SELECT o.cost_id, o.stock_item_id, o.unit_cost, o.currency, o.set_by, o.set_at
+                FROM ${stockItemCosts} AS o
+               WHERE o.company_id = ${uow.context.companyId} AND o.stock_item_id = i.item_id
+               ORDER BY o.set_at DESC LIMIT 1
+           ) AS c`,
+    );
+    return new Map(
+      result.rows.map((row) => [
+        row.item_id,
+        {
+          costId: row.cost_id,
+          itemId: row.item_id,
+          unitCost: row.unit_cost,
+          currency: row.currency,
+          setBy: row.set_by,
+          setAt: new Date(row.set_at_ms),
+          position: row.position,
+        },
+      ]),
+    );
   },
 
   async history(uow, itemId, after, limit): Promise<CostRecord[]> {

@@ -125,6 +125,26 @@ describe("what is sent (§5.1)", () => {
   });
 });
 
+describe("a forged cursor (§6.5)", () => {
+  it("is a bad request on every list sorted by time, never a fault", async () => {
+    const w = await world();
+    for (const at of ["2026-99-99T99:99:99.000000Z", "2026-02-30T12:00:00.000000Z", "0000-01-01T00:00:00.000000Z"]) {
+      const cursor = Buffer.from(JSON.stringify({ at, id: uuid() })).toString("base64url");
+      for (const path of [
+        "/items",
+        `/items/${w.itemId}/costs`,
+        "/locations",
+        "/movements",
+        "/price-changes",
+        "/write-off-requests",
+        "/catalogue",
+      ]) {
+        expect(f.said(await get(w.ceo, `${path}?cursor=${cursor}`)), `${path} ${at}`).toBe("400 VALIDATION_ERROR");
+      }
+    }
+  });
+});
+
 describe("the four events (§7)", () => {
   it("carry ids and quantities, and nothing else", async () => {
     const w = await world();
@@ -444,6 +464,11 @@ describe("movements (UC4a-10 to 12, Q4a-04, 05)", () => {
     expect(await seen(w.otherPm)).toMatchObject({ quantity: "-2.000", jobId: null, workerId: null, submissionId: null });
     expect(f.said(await get(w.otherPm, `/movements?jobId=${jobId}`))).toBe("404 NOT_FOUND");
     expect(f.said(await get(w.otherPm, `/movements?jobId=${uuid()}`))).toBe("404 NOT_FOUND");
+    // The CEO is told the same of a job that is not there, or is another company's.
+    const elsewhere = await f.company();
+    for (const unknown of [uuid(), await f.job(elsewhere, elsewhere.pm as Person)]) {
+      expect(f.said(await get(w.ceo, `/movements?jobId=${unknown}`))).toBe("404 NOT_FOUND");
+    }
     expect(await seen(w.ceo, "&madeBy=people")).toBeUndefined();
     const first = (await get(w.ceo, `/movements?itemId=${w.itemId}&locationId=${w.depotId}&limit=1`)).body;
     expect(first.data[0].movementId).toBe(used);
@@ -566,20 +591,38 @@ describe("two at once (§4.13)", () => {
     expect((await f.audit(w, "stock_item_cost_changed")).length).toBe(1);
   });
 
-  it("decides a request once when it is approved and withdrawn together", async () => {
+  it("decides a request once when it is approved and withdrawn together, either first", async () => {
     const w = await world();
     await stock(w, w.depotId, "2");
-    const requestId = (await ask(w, w.pm, w.depotId, "1")).body.data.requestId as string;
     const held = [
       "SELECT 1 FROM inventory.write_off_requests WHERE company_id = $1 FOR UPDATE",
       [w.companyId],
     ] as const;
-    const said = await f.behind(held, [
-      () => f.call(w.ceo, "post", `/write-off-requests/${requestId}/approve`),
-      () => f.call(w.pm, "post", `/write-off-requests/${requestId}/withdraw`),
+    const approve = (id: string) => () => f.call(w.ceo, "post", `/write-off-requests/${id}/approve`);
+    const withdraw = (id: string) => () => f.call(w.pm, "post", `/write-off-requests/${id}/withdraw`);
+    const asked = async () => (await ask(w, w.pm, w.depotId, "1")).body.data.requestId as string;
+    for (const [first, second, level] of [
+      [approve, withdraw, "1.000"],
+      [withdraw, approve, "1.000"],
+    ] as const) {
+      const requestId = await asked();
+      expect(await f.behind(held, [first(requestId), second(requestId)])).toEqual(["200", "409 REQUEST_NOT_PENDING"]);
+      expect(await f.level(w, w.itemId, w.depotId)).toBe(level);
+    }
+  });
+
+  it("locks the depot a default is moved to, active or not when the move begins", async () => {
+    const w = await world();
+    const second = await f.depot(w, "Second");
+    await f.ok(w.ceo, "post", `/locations/${second}/deactivate`);
+    // Reactivated but not yet committed: the move must wait for it, then read it.
+    const reactivated = [
+      "UPDATE inventory.stock_locations SET status = 'active' WHERE company_id = $1 AND location_id = $2",
+      [w.companyId, second],
+    ] as const;
+    expect(await f.behind(reactivated, [() => f.call(w.ceo, "post", `/locations/${second}/make-default`)])).toEqual([
+      "200",
     ]);
-    expect(said).toEqual(["200", "409 REQUEST_NOT_PENDING"]);
-    expect(await f.level(w, w.itemId, w.depotId)).toBe("1.000");
   });
 
   const holding = (w: World) =>

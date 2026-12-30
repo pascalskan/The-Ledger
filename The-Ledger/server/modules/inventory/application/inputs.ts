@@ -113,7 +113,16 @@ export const movementQuery = z.strictObject({
 export const catalogueQuery = z.strictObject({ ...paging, ids: z.union([text, z.array(text)]).optional() });
 
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/;
-export const timeCursor = z.strictObject({ at: z.string().regex(TIME), id: z.string().uuid() });
+/**
+ * A real time, so that the cast in the query cannot fail. `Date` rolls 30 February over, and takes year
+ * 0000, which PostgreSQL does not. It holds milliseconds: the text is kept to the microsecond.
+ */
+const isTime = (text: string) => {
+  const toMillisecond = `${text.slice(0, 23)}Z`;
+  const at = Date.parse(toMillisecond);
+  return !text.startsWith("0000") && !Number.isNaN(at) && new Date(at).toISOString() === toMillisecond;
+};
+export const timeCursor = z.strictObject({ at: z.string().regex(TIME).refine(isTime), id: z.string().uuid() });
 export const pairCursor = z.strictObject({ first: z.string().uuid(), second: z.string().uuid() });
 export const idCursor = z.strictObject({ id: z.string().uuid() });
 

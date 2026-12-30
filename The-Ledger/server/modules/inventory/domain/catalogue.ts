@@ -52,13 +52,3 @@ export const EVENT_CATALOGUE = {
   assetMaintenanceCompleted: free("AssetMaintenanceCompleted"),
   assetRetired: free("AssetRetired"),
 } as const satisfies Record<string, Registration>;
-
-type Names<Catalogue extends Record<string, Registration>> = {
-  readonly [Key in keyof Catalogue]: Catalogue[Key]["type"];
-};
-
-const namesOf = <Catalogue extends Record<string, Registration>>(catalogue: Catalogue) =>
-  Object.fromEntries(Object.entries(catalogue).map(([key, { type }]) => [key, type])) as Names<Catalogue>;
-
-export const AUDIT_TYPES = namesOf(AUDIT_CATALOGUE);
-export const EVENT_TYPES = namesOf(EVENT_CATALOGUE);
