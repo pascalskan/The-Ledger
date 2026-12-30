@@ -148,6 +148,16 @@ describe('G5-21, 22 who may, and who provides', () => {
 });
 
 describe('G5-23 the count moves once', () => {
+  it('G5-23: the real registry’s worker takes the two usage events into Inventory', async () => {
+    const worker = await h.createTestWorker({ modules: registered });
+    try {
+      expect(['InventoryMutationCreated', 'EquipmentUsageRecorded'].map((type) => worker.registries.subscribers.subscribersFor(type).map((one) => one.name)))
+        .toEqual([['inventory.applyStockUsage'], ['inventory.applyAssetUsage']]);
+    } finally {
+      await worker.stop();
+    }
+  });
+
   it('G5-23: approve, run the real worker, redeliver, run again: one movement for each stock line, one history row for each equipment line', async () => {
     const { w, t } = await company5(h);
     const id = await reportSent(h, g, w, t.w1, {
