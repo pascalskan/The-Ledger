@@ -25,11 +25,13 @@ export interface ReviewAppOptions {
   readonly review?: boolean;
   /** Phase 4a part 4a.2: Identity then refuses to start without an equipment provider. */
   readonly requireArchivedEquipment?: boolean;
+  /** Phase 4a part 4.6, M2c: the Review Centre then refuses to start without the equipment port's provider. */
+  readonly requireUnfinishedAssets?: boolean;
 }
 
 export async function reviewModules(options: ReviewAppOptions = {}): Promise<(clock?: () => Date) => ModuleRegistration[]> {
   const operational = await loadOperational();
-  const review = options.review === false ? undefined : (await loadReview()).createReviewCentreModule();
+  const review = options.review === false ? undefined : (await loadReview()).createReviewCentreModule({ requireUnfinishedAssets: options.requireUnfinishedAssets === true });
   return (clock) => [
     createIdentityModule({
       requireArchivedWork: true,

@@ -112,6 +112,16 @@ describe('G4a-63 every equipment command and what it records', () => {
     await records(s, 'a refusal', ceo, of([]), async () => refused(await maintain(g, s.c1, id), 'ASSET_RETIRED'));
   });
 
+  it('G4a-63: ending a job assignment names the job, on both entries and the event', async () => {
+    const s = await scene(h);
+    const seeded = await seedAsset(h, s, { target: { jobId: s.j1 } });
+    await records(
+      s, 'return from a job', { userId: s.pm1.userId, role: 'pm' },
+      { sourceType: 'asset', sourceId: seeded.assetId, job: s.j1, events: ['AssetAssignmentEnded'], audit: [['asset_assignment_ended', ['returned'], s.j1], ['asset_status_changed', ['available'], s.j1]] },
+      async () => sent(await endIt(g, s.p1, seeded.assetId, seeded.assignmentId!), 200),
+    );
+  });
+
   it('G4a-63: asset requests: asked, declined, withdrawn and approved; asking and ending one record no event', async () => {
     const s = await scene(h);
     const ceo = { userId: s.ceo.userId, role: 'ceo' };
