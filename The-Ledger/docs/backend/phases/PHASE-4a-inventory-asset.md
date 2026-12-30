@@ -1437,7 +1437,7 @@ G4a-73 and 75 to 78 seed their correction records (and usage records) with the s
 | G4a-75 | Redeliver; two workers at once; the same id with another quantity; an extra field, quantity 0, 4 decimals, B's location | Applied once; dead letter for each of the rest; level unchanged |
 | G4a-76 | A correction delivered before its usage; on an inactive location, a discontinued item, a suspended company | All apply; the same sum |
 | G4a-77 | Corrections that take the level through the threshold and below 0; one that puts it back above | `below_threshold`; `negative`; no alert |
-| G4a-78 | As app insert a `correction`; as worker one with an unknown correction id; P1 reads one of J2's; `madeBy=people`; `findUnappliedUsage` with unapplied and altered corrections, and a movement seeded on a cost-only one, entered with `stock: null` | `_usage_check` or **G**; the foreign key; job, worker and submission null; not listed; exactly those |
+| G4a-78 | As app insert a `correction`; as worker one with an unknown correction id; P1 reads one of J2's; `madeBy=people`; `findUnappliedUsage` with unapplied and altered corrections, and a movement seeded on a cost-only one, entered with `stock: null` | `stock_movements_correction_check` or **G**; the foreign key; job, worker and submission null; not listed; exactly those |
 
 A mutation that negates the payload's quantity turns G4a-73 red; one that requires `workerId` turns G4a-74 red.
 
