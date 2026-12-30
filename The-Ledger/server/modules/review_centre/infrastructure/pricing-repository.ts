@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { UnitOfWork } from "../../../platform";
 import type { PricingRepository } from "../domain/repositories";
 import { timesheetPricing } from "./schema";
@@ -30,11 +30,8 @@ export const pricingRepository: PricingRepository<UnitOfWork> = {
   async adjustBillable(uow, submissionId, billableSeconds, reason) {
     await uow.tx
       .update(timesheetPricing)
-      .set({
-        billableSeconds,
-        grossValue: sql`round(${timesheetPricing.rate} * ${billableSeconds}::int / 3600, 2)`,
-        billableAdjustmentReason: reason,
-      })
+      // The value is of the hours worked and never changes (D-47).
+      .set({ billableSeconds, billableAdjustmentReason: reason })
       .where(ofTimesheet(uow, submissionId));
   },
 };

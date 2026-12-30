@@ -18,6 +18,7 @@ import { createClosure } from "./application/closure";
 import type { ReviewDependencies } from "./application/context";
 import { createAnalytics } from "./application/advisory/analytics";
 import { createPriorities } from "./application/advisory/priorities";
+import { createDirectCosts } from "./application/add-direct-cost";
 import { createApproval } from "./application/approval";
 import { createItemCorrections } from "./application/item-correction";
 import { createLateAcceptance } from "./application/late-hours";
@@ -77,11 +78,7 @@ export function createPendingSubmissionsProvider(): PendingSubmissions {
 }
 
 /** The public functions for Phase 5 (§4.7). */
-export const publicReads = createPublicReads({
-  workerTime: workerTimeRepository,
-  reviewFacts: reviewFactsRepository,
-  jobs: { getJobContext },
-});
+export const publicReads = createPublicReads({ workerTime: workerTimeRepository });
 
 /** What the use cases of the routes are given. Called while the routers are built. */
 export function createReviewDependencies(
@@ -150,6 +147,7 @@ export function createReviewUseCases(deps: ModuleDeps, shared: ReviewDependencie
     commands: createReviewCommands({ ...shared, reads }),
     approval: createApproval({ ...shared, reads, pricing: pricingRepository, effects }),
     corrections: createItemCorrections({ ...shared, corrections: itemCorrectionRepository }),
+    directCosts: createDirectCosts({ ...shared, reads, effects }),
   });
 }
 

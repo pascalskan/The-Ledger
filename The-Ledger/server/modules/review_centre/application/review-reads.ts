@@ -65,6 +65,8 @@ export interface SubmissionEntry {
   readonly type: SubmissionType;
   readonly job: JobRef;
   readonly submitter: PersonRef;
+  /** A cost added without a worker: `submitter` is who added it. */
+  readonly isDirect: boolean;
   readonly enteredFor: PersonRef | null;
   readonly submittedAt: Date;
   readonly status: SubmissionStatus;
@@ -316,6 +318,7 @@ export function createReviewReads(deps: ReviewReadDependencies) {
     type: header.type,
     job,
     submitter: person(header.submitterId),
+    isDirect: header.isDirect,
     enteredFor: header.workOf === null ? null : person(header.workOf),
     submittedAt: header.submittedAt,
     status: header.status,
@@ -332,9 +335,15 @@ export function createReviewReads(deps: ReviewReadDependencies) {
    * The detail of one submission for a viewer in scope (§4.2): a summary and no more to a possible
    * decider who has not opened it, else everything. `open` and `reject` answer with it.
    */
-  async function detailOf(uow: UnitOfWork, actor: ReviewActor, header: SubmissionHeader): Promise<SubmissionDetail> {
+  async function detailOf(
+    uow: UnitOfWork,
+    actor: ReviewActor,
+    header: SubmissionHeader,
+    // Whole even unopened: to the sender of a direct cost, who wrote what is in it (§4.5a).
+    { whole = false }: { readonly whole?: boolean } = {},
+  ): Promise<SubmissionDetail> {
     const [row] = await listed(uow, actor, [header]);
-    if (needsOpen(row!.canDecide, header.openedAt)) {
+    if (!whole && needsOpen(row!.canDecide, header.openedAt)) {
       const person = await personRefs(deps.users, uow, namedIn([row!]));
       return { ...summaryOf(row!, person), openRequired: true, canDecide: true };
     }

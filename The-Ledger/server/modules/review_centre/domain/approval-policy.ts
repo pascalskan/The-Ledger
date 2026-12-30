@@ -1,3 +1,4 @@
+import { isOwn, mayDecideOwnDirectCost } from "./access-policy";
 import { RefusedError } from "./errors";
 import { isAlreadyDone, planSubmissionChange, type SubmissionState } from "./submission";
 
@@ -28,6 +29,8 @@ export interface SubmissionToDecide extends SubmissionState {
   readonly submitterId: string;
   /** On a re-entry, the departed person whose work it is (D-36); else null. */
   readonly workOf: string | null;
+  /** A cost added without a worker (§4.5a). */
+  readonly isDirect: boolean;
   /** Needed where `needsOnlyCeoFacts` holds, else null will do. */
   readonly onlyCeoFacts: OnlyCeoFacts | null;
   readonly requiresCeo: boolean;
@@ -56,18 +59,20 @@ export function assertReviewerInScope(actor: Decider, actorManagesJob: boolean):
   if (actor.role === "pm" && !actorManagesJob) throw new RefusedError("NOT_FOUND");
 }
 
-/** Whether the item is the actor's own: they sent it, or it is their work entered again (D-36). */
-export function isOwn(actor: Pick<Decider, "userId">, row: Pick<SubmissionToDecide, "submitterId" | "workOf">): boolean {
-  return actor.userId === row.submitterId || actor.userId === row.workOf;
+export { isOwn };
+
+/** A problem on a job a PM does not manage now is not found; a CEO has the whole company (§5.5). */
+export function assertIssueInScope(actor: Reviewer, managesJob: boolean): void {
+  assertReviewerInScope(actor, managesJob);
 }
 
-/** A CEO looking at a re-entry they sent themselves of another's work: the one case rule 3 may except. */
+/** A CEO looking at a re-entry they sent themselves of another's work: the case of rule 3's exception for re-entries (D-36). */
 export function needsOnlyCeoFacts(actor: Decider, row: SubmissionToDecide): boolean {
   return actor.role === "ceo" && actor.userId === row.submitterId && row.workOf !== null && row.workOf !== actor.userId;
 }
 
 /**
- * Rule 3's one exception (D-36): that CEO decides it when no CEO who may is active, and either the
+ * Rule 3's exception for re-entries (D-36): that CEO decides it when no CEO who may is active, and either the
  * item is the CEO's alone or the job's manager is not someone who may. The sender and `work_of` count
  * as neither. Call it for the audit mark `onlyCeo` after `assertApproverAuthority` returned `proceed`.
  */
@@ -85,12 +90,19 @@ export function isOnlyCeoException(actor: Decider, row: SubmissionToDecide): boo
   return row.requiresCeo && role !== "ceo";
 }
 
+/** Rule 3's exception for direct costs (§4.5a): a direct cost of one's own, which no action but rejecting is barred from. */
+function isOwnDirectCostToDecide(action: ApproverAction, actor: Decider, row: SubmissionToDecide): boolean {
+  return action !== "reject" && row.isDirect && actor.userId === row.submitterId && mayDecideOwnDirectCost(actor);
+}
+
 /**
  * Rules 3 and 4. A manager may decide hours they typed in or closed (D-32): nothing here asks who
  * made them.
  */
-function assertMayDecide(actor: Decider, row: SubmissionToDecide): void {
-  if (isOwn(actor, row) && !isOnlyCeoException(actor, row)) throw new RefusedError("OWN_SUBMISSION");
+function assertMayDecide(action: ApproverAction, actor: Decider, row: SubmissionToDecide): void {
+  if (isOwn(actor, row) && !isOwnDirectCostToDecide(action, actor, row) && !isOnlyCeoException(actor, row)) {
+    throw new RefusedError("OWN_SUBMISSION");
+  }
   if (row.requiresCeo && actor.role === "pm") throw new RefusedError("CEO_REQUIRED");
 }
 
@@ -106,7 +118,7 @@ export function assertApproverAuthority(
 ): "already" | "proceed" {
   assertReviewerInScope(actor, row.actorManagesJob);
   if (isAlreadyDone(action, row)) return "already";
-  assertMayDecide(actor, row);
+  assertMayDecide(action, actor, row);
   planSubmissionChange(action, row);
   return "proceed";
 }
@@ -116,7 +128,7 @@ export function canDecide(actor: Decider, row: SubmissionToDecide): boolean {
   if (row.status !== "pending_review") return false;
   try {
     assertReviewerInScope(actor, row.actorManagesJob);
-    assertMayDecide(actor, row);
+    assertMayDecide("approve", actor, row);
   } catch (error) {
     if (error instanceof RefusedError) return false;
     throw error;

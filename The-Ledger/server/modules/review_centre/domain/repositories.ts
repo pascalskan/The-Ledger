@@ -148,6 +148,8 @@ export interface NewHeader {
   readonly arrivedLate: boolean;
   /** Whose work it is when the sender is not the author: a re-entry only (M3b2). */
   readonly workOf: string | null;
+  /** A cost added without a worker (§4.5a). Required: a forgotten one is a worker's cost. */
+  readonly isDirect: boolean;
 }
 
 export interface StockLine {
@@ -196,11 +198,14 @@ export interface ExpenseContent {
 }
 
 export interface NewExpense extends NewHeader, ExpenseContent {
+  /** Why a direct cost was added; null for every other. */
+  readonly directReason: string | null;
   readonly files: readonly NewFile[];
 }
 
 export interface StoredExpense extends ExpenseContent {
   readonly receiptOverrideReason: string | null;
+  readonly directReason: string | null;
 }
 
 export interface NewIssue {
@@ -352,6 +357,7 @@ export interface StoredHeader {
   readonly submitterId: string;
   readonly shiftId: string | null;
   readonly rejectedSubmissionRef: string | null;
+  readonly isDirect: boolean;
 }
 
 export interface IntakeRepository<Unit> {
@@ -393,6 +399,8 @@ export interface MySubmissionRow {
   readonly submitterId: string;
   /** Whose work it is: the sender, or the departed person a manager entered it for. */
   readonly authorId: string;
+  readonly openedBy: string | null;
+  readonly isDirect: boolean;
 }
 
 export const lineageKey = (shiftId: string, type: SubmissionType): string => `${shiftId}:${type}`;
@@ -416,7 +424,8 @@ export interface MyTimesheet {
 export interface MyContents {
   readonly timesheets: ReadonlyMap<string, MyTimesheet>;
   readonly reports: ReadonlyMap<string, ReportContent>;
-  readonly expenses: ReadonlyMap<string, ExpenseContent>;
+  /** As sent: the reviewer's override reason is not the sender's to see. */
+  readonly expenses: ReadonlyMap<string, Omit<StoredExpense, "receiptOverrideReason">>;
   readonly files: ReadonlyMap<string, readonly StoredFile[]>;
 }
 
@@ -504,6 +513,8 @@ export interface SubmissionHeader {
   readonly withdrawnAt: Date | null;
   readonly arrivedLate: boolean;
   readonly workOf: string | null;
+  /** A cost a manager added without a worker; `submitterId` is who added it. */
+  readonly isDirect: boolean;
   /** A timesheet of hours accepted late; else null. */
   readonly heldShiftId: string | null;
 }
@@ -545,11 +556,12 @@ export interface ApprovedHere {
   readonly submissionId: string;
   readonly type: SubmissionType;
   readonly jobId: string;
-  /** The author: `work_of` where set, else the sender. */
-  readonly workerId: string;
+  /** The author: `work_of` where set, else the sender. Null for a direct cost: it has no worker. */
+  readonly workerId: string | null;
   readonly approvedBy: string;
   readonly approvedAt: Date;
   readonly arrivedLate: boolean;
+  readonly isDirect: boolean;
 }
 
 export interface ReviewRepository<Unit> {
@@ -640,17 +652,7 @@ export interface RelatedExpense {
   readonly uncorrectedCeo: boolean;
 }
 
-/** What the price rule of §4.4 asks of one timesheet. */
-export interface PriceRow {
-  readonly submissionId: string;
-  readonly submitterId: string;
-  readonly workOf: string | null;
-  readonly heldShiftId: string | null;
-}
-
 export interface ReviewFactsRepository<Unit> {
-  /** Every timesheet of the job, in any status. */
-  listTimesheetsOfJob(unit: Unit, jobId: string): Promise<readonly PriceRow[]>;
   findTimesheet(unit: Unit, submissionId: string): Promise<TimesheetFacts | null>;
   // The rest by set: one statement for the rows named, and an id with nothing to tell is absent.
   findTimesheets(unit: Unit, submissionIds: readonly string[]): Promise<ReadonlyMap<string, TimesheetFacts>>;
@@ -680,7 +682,7 @@ export interface TimesheetPrice {
 
 export interface PricingRepository<Unit> {
   findPrice(unit: Unit, submissionId: string): Promise<TimesheetPrice | null>;
-  /** Bills less than was worked, at approval. The database computes the value from the frozen rate. */
+  /** Bills less than was worked, at approval. Pay and the value stay those of the hours worked (D-47). */
   adjustBillable(unit: Unit, submissionId: string, billableSeconds: number, reason: string): Promise<void>;
 }
 

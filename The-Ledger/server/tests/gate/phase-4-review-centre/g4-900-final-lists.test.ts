@@ -43,7 +43,7 @@ const AUDIT_TYPES = words(`
   submission_resubmitted report_resubmitted expense_resubmitted submission_withdrawn timesheet_approved report_approved
   expense_approved submission_approved timesheet_billable_hours_adjusted timesheet_overlap_confirmed expense_receipt_override
   expense_billable_approved timesheet_rejected report_rejected expense_rejected submission_rejected submission_corrected_on_top
-  issue_acknowledged issue_in_progress issue_resolved issue_closed issue_ceo_closed
+  issue_acknowledged issue_in_progress issue_resolved issue_closed issue_ceo_closed expense_direct_cost_added
 `);
 const EVENTS = words(`
   TimesheetSubmitted ReportSubmitted ExpenseSubmitted TimesheetResubmitted ReportResubmitted ExpenseResubmitted
@@ -65,6 +65,7 @@ const ROUTES = [
     ...KINDS.flatMap((k) => ['open', 'approve', 'reject'].map((step) => `/${k}/:submissionId/${step}`)),
     ...['acknowledge', 'start', 'resolve', 'close'].map((step) => `/issues/:issueId/${step}`),
     '/submissions/:submissionId/corrections',
+    '/direct-costs',
   ]),
   ...each(CEO, 'get', ['/jobs/:jobId/closure']),
   ...each(CEO, 'post', ['/jobs/:jobId/closure']),

@@ -88,6 +88,12 @@ describe("rejecting", () => {
     expect(w.read).toEqual([]);
   });
 
+  it("marks the event of a direct cost", async () => {
+    const w = world({ submitterId: "w", isDirect: true, requiresCeo: true }, { jobStatus: "active" });
+    await reject(w, manager("c", "ceo"));
+    expect(w.written.at(-1)).toMatchObject(["ExpenseRejected", { isDirect: true }]);
+  });
+
   it("refuses on a closed job, but for a cost that arrived after it closed", async () => {
     await expect(reject(world(), manager("m", "pm"))).rejects.toMatchObject({ code: "JOB_NOT_OPEN" });
     const late = world({ arrivedLate: true });
@@ -127,6 +133,14 @@ describe("rejecting", () => {
 });
 
 describe("withdrawing", () => {
+  it("marks the event of a direct cost", async () => {
+    const { withdraw, written } = world({ isDirect: true });
+    await withdraw(context("w"));
+    expect(written.at(-1)).toEqual([
+      "ExpenseWithdrawn", { submissionId: S, jobId: "j", submitterId: "w", isDirect: true },
+    ]);
+  });
+
   it("writes the row, one entry and one event for the sender, whatever the job's state", async () => {
     const { withdraw, written } = world();
     expect((await withdraw(context("w"))).status).toBe("withdrawn");

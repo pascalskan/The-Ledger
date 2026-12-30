@@ -365,6 +365,20 @@
       "when": 1798600042065,
       "tag": "0051_inventory_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798607155574,
+      "tag": "0052_review_pay_by_hours_worked",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1798607159727,
+      "tag": "0053_review_direct_costs",
+      "breakpoints": true
     }
   ]
 }

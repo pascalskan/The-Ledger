@@ -51,8 +51,8 @@ export type {
 /** For a handler of the port: the approval this unit made, or an error (§4.7). */
 export const readApprovalForEffects = createReadApprovalForEffects(reviewRepository);
 
-/** For Phase 5 (§4.7). `findPriceVisible` is Financial Normalization's alone. */
-export const { lockWorkerTime, findApprovedOverlaps, findEnteredByActor, findPriceVisible } = publicReads;
+/** For Phase 5 (§4.7). */
+export const { lockWorkerTime, findApprovedOverlaps, findEnteredByActor } = publicReads;
 
 /** Of the users given, those with a submission waiting that they sent or whose work it is. No lock. */
 export const submittersInReview = (uow: UnitOfWork, userIds: readonly string[]) =>

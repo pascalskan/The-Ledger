@@ -1,5 +1,5 @@
 /**
- * G4-59, 104, 105, 110 to 113, 116, 118 and 121: late hours, the public reads behind an approval, and the files that may
+ * G4-59, 104, 105, 110 to 113, 116 and 121: late hours, the public reads behind an approval, and the files that may
  * touch a price. Spec: docs/backend/phases/PHASE-4-review-centre.md 4.4 (point 1), 4.7 and 4.8. Job M3d (G4-59: the
  * scan of files arrives with M3a to M3c).
  *
@@ -13,7 +13,7 @@
  * Red under: the late timesheet left pending, opened or unmarked (110); a refusal that keeps something (111); an overlap
  * of late hours not asked, or not locked (112, 121); late hours counted as a loss or reopening the job (113); a second
  * actor or a partial write through the real accept (116); the lock keyed without the worker or not taken (104); a read
- * answering too much, or to nobody's unit (105, 118); a price in a file that may not have it (59).
+ * answering too much, or to nobody's unit (105); a price in a file that may not have it (59).
  */
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
@@ -26,7 +26,7 @@ import { waitForLockWaiters } from '../../support/phase1/race.ts';
 import { start } from '../../support/phase2/http.ts';
 import type { Gate32 } from '../../support/phase3/api-2.ts';
 import { auditEntries, recordedEvents, seedWorkerProfile } from '../../support/phase3/part-1.ts';
-import { moveJob, seedAssignment } from '../../support/phase3/part-2.ts';
+import { moveJob } from '../../support/phase3/part-2.ts';
 import { decide, seedHeld, seedShift, stored } from '../../support/phase3/shifts.ts';
 import { at, seedScene, type Scene } from '../../support/phase4/app.ts';
 import { bulkIssues, expense, jobIn, post, refusal, report, sent, still, tokenFor } from '../../support/phase4/intake.ts';
@@ -392,52 +392,6 @@ describe('G4-104, 105 the worker\'s time', () => {
       expect(outsiders(word, ['review_centre', 'financial_normalization'])).toEqual([]);
       expect(naming(word).length).toBeGreaterThan(0);
     }
-  });
-});
-
-describe('G4-118 `findPriceVisible`', () => {
-  it('G4-118: the ids whose price the user sees, and a PM\'s detail shows a price for exactly those', async () => {
-    const visible = await reviewExport<(uow: unknown, jobId: string) => Promise<string[]>>('findPriceVisible');
-    const x = await world();
-    const as = (user: 'ceo' | 'pm1' | 'pm2', jobId: string) =>
-      inUnit(user === 'ceo' ? asCeo(x) : person(x, 'pm', x.s[user].userId), async (uow) => (await visible(uow, jobId)).sort());
-    await seedWorkerProfile(h, x.s.companyId, x.s.pm1.userId, x.s.ceo.userId);
-    const assignmentId = await seedAssignment(h, x.s.companyId, x.s.j1, x.s.pm1.userId, x.s.ceo.userId, { assignedAt: at(x.s, -90 * 86400) });
-    const typed = await sheet({ by: x.s.pm1.userId }, x);
-    const closed = await sheet({ closedBy: x.s.pm1.userId }, x);
-    const own = await sheet({ worker: x.s.pm1, assignmentId }, x);
-    const ordinary = await sheet({}, x);
-    const pending = await sheet({}, x);
-    for (const id of [typed, closed, own, ordinary]) await ownerDecide(h, x.s.companyId, id, 'approved', x.s.ceo.userId);
-    const third = await jobIn(h, x.s, 'active', [x.s.worker1.userId]);
-    const onThird = { jobId: third.jobId, assignmentId: third.assignments[0]! };
-    const plain = await sheet(onThird, x);
-    const lateOne = await sheet({ ...onThird, held: true }, x);
-    for (const id of [plain, lateOne]) await ownerDecide(h, x.s.companyId, id, 'approved', x.s.ceo.userId);
-    for (const next of ['pending_closure', 'closed'] as const) await moveJob(h, x.s.companyId, third.jobId, next, x.s.ceo.userId);
-
-    expect(await as('pm1', x.s.j1)).toEqual([typed, closed, ordinary, pending].sort());
-    expect(await as('pm1', third.jobId)).toEqual([plain]);
-    expect(await as('ceo', x.s.j1)).toEqual([typed, closed, own, ordinary, pending].sort());
-    expect(await as('ceo', third.jobId)).toEqual([plain, lateOne].sort());
-    expect(await as('pm2', x.s.j1)).toEqual([]);
-
-    await h.ownerQuery('UPDATE operational.jobs SET assigned_pm_id = $2 WHERE job_id = $1', [x.s.j1, x.s.pm2.userId]);
-    await ownerDecide(h, x.s.companyId, pending, 'approved', x.s.ceo.userId);
-    const lateOnFirst = await sheet({ held: true }, x);
-    await ownerDecide(h, x.s.companyId, lateOnFirst, 'approved', x.s.ceo.userId);
-    for (const next of ['pending_closure', 'closed'] as const) await moveJob(h, x.s.companyId, x.s.j1, next, x.s.ceo.userId);
-    const listed = [typed, closed, own, ordinary, pending].sort();
-    expect(await as('pm2', x.s.j1)).toEqual(listed);
-    for (const id of [...listed, lateOnFirst]) {
-      expect([id, sent(await view(app, x.p2, 'timesheets', id), 200).pricing !== null]).toEqual([id, id !== lateOnFirst]);
-    }
-
-    expect(await as('ceo', w.s.j1)).toEqual([]);
-    expect(await as('ceo', randomUUID())).toEqual([]);
-    for (const context of noPeople(x)) await expect(inUnit(context, (uow) => visible(uow, x.s.j1))).rejects.toThrow();
-    expect(outsiders(/\bfindPriceVisible\b/, ['review_centre', 'financial_normalization'])).toEqual([]);
-    expect(naming(/\bfindPriceVisible\b/).length).toBeGreaterThan(0);
   });
 });
 

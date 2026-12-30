@@ -262,7 +262,7 @@ describe('G4-08 content is written once', () => {
     const id = oneOfEach[table] ?? (table === 'rejections' ? rejected.id : pending.id);
     // A price is refused unless it is lowered, so each column is changed beside a reduction that alone is allowed.
     const reduction =
-      table === 'timesheet_pricing' ? `billable_seconds = 1800, gross_value = 9.00, billable_adjustment_reason = 'Gate lower reason', ` : '';
+      table === 'timesheet_pricing' ? `billable_seconds = 1800, billable_adjustment_reason = 'Gate lower reason', ` : '';
     const statement = `UPDATE review.${table} SET ${reduction}${column} = ${changed(table, column)} WHERE ${KEY[table] ?? 'submission_id'} = $1`;
     byGrant(await asRole(h, 'ledger_app', statement, [id]), 'app');
     byTrigger(await trial((client) => client.query(statement, [id])), 'owner');
@@ -541,10 +541,11 @@ describe('G4-09 review.timesheet_pricing and review.rejections', () => {
     ['rate', 'NaN', () => ({ rate: 'NaN', gross_value: 'NaN' })],
     ['currency', 'euros (D-31)', () => ({ rate_currency: 'EUR' })],
     ['source', 'an unknown source', () => ({ rate_source: 'manual' })],
-    ['billable', 'nought', () => ({ billable_seconds: 0, gross_value: '0.00', billable_adjustment_reason: 'Gate reason' })],
-    ['billable', 'more than worked', () => ({ billable_seconds: 3601, gross_value: '18.01' })],
+    ['billable', 'nought', () => ({ billable_seconds: 0, billable_adjustment_reason: 'Gate reason' })],
+    ['billable', 'more than worked', () => ({ billable_seconds: 3601 })],
     ['gross', 'a penny more than the formula', () => ({ gross_value: '18.01' })],
-    ['reason', 'a reduction with no reason', () => ({ billable_seconds: 1800, gross_value: '9.00' })],
+    ['gross', 'the value of the billable time where it is lower (D-47)', () => ({ billable_seconds: 1800, gross_value: '9.00', billable_adjustment_reason: 'Gate reason' })],
+    ['reason', 'a reduction with no reason', () => ({ billable_seconds: 1800 })],
   ];
 
   it.each(CASES)('G4-09: timesheet_pricing_%s_check refuses %s', async (check, _label, more) => {
@@ -555,11 +556,11 @@ describe('G4-09 review.timesheet_pricing and review.rejections', () => {
   it('G4-09: timesheet_pricing_reason_check refuses a reason without a reduction, and 1001 characters', async () => {
     broke(await trial(price(() => ({ billable_adjustment_reason: 'Gate reason' }))), '23514', 'timesheet_pricing_reason_check');
     broke(
-      await trial(price(() => ({ billable_seconds: 1800, gross_value: '9.00', billable_adjustment_reason: 'r'.repeat(1001) }))),
+      await trial(price(() => ({ billable_seconds: 1800, billable_adjustment_reason: 'r'.repeat(1001) }))),
       '23514',
       'timesheet_pricing_reason_check',
     );
-    expect(await trial(price(() => ({ billable_seconds: 1800, gross_value: '9.00', billable_adjustment_reason: 'r'.repeat(1000) })))).toEqual({ ok: true });
+    expect(await trial(price(() => ({ billable_seconds: 1800, billable_adjustment_reason: 'r'.repeat(1000) })))).toEqual({ ok: true });
   });
 
   it('G4-09: timesheet_pricing_pkey, _submission_id_fkey and _rate_set_by_fkey', async () => {
@@ -740,33 +741,33 @@ describe('G4-80 decided content cannot grow or change back', () => {
     );
   });
 
-  const lower = (id: string, seconds: number, gross: string) => (client: pg.PoolClient) =>
+  const lower = (id: string, seconds: number) => (client: pg.PoolClient) =>
     client.query(
-      `UPDATE review.timesheet_pricing SET billable_seconds = $2, gross_value = $3, billable_adjustment_reason = 'Gate lower reason' WHERE submission_id = $1`,
-      [id, seconds, gross],
+      `UPDATE review.timesheet_pricing SET billable_seconds = $2, billable_adjustment_reason = 'Gate lower reason' WHERE submission_id = $1`,
+      [id, seconds],
     );
 
   it('G4-80: billable seconds are lowered once, while the header is pending, and never otherwise', async () => {
     const approvedWithIt = await atEnd(async (c) => {
       await c.query('SET LOCAL ROLE ledger_app');
-      await lower(pending.id, 1800, '9.00')(c);
+      await lower(pending.id, 1800)(c);
       await decide(c, pending.id, 'approved', a.ceo.userId);
     });
     expect(approvedWithIt).toEqual({ ok: true });
-    byTrigger(await appTrial(async (c) => { await lower(pending.id, 1800, '9.00')(c); await lower(pending.id, 900, '4.50')(c); }), 'a second time');
+    byTrigger(await appTrial(async (c) => { await lower(pending.id, 1800)(c); await lower(pending.id, 900)(c); }), 'a second time');
     byTrigger(
-      await appTrial((c) => c.query(`UPDATE review.timesheet_pricing SET gross_value = gross_value WHERE submission_id = $1`, [pending.id])),
+      await appTrial((c) => c.query(`UPDATE review.timesheet_pricing SET billable_seconds = billable_seconds WHERE submission_id = $1`, [pending.id])),
       'not lowered',
     );
-    byTrigger(await appTrial(lower(approved.id, 1800, '9.00')), 'approved');
-    byTrigger(await appTrial(lower(rejected.id, 1800, '9.00')), 'rejected');
+    byTrigger(await appTrial(lower(approved.id, 1800)), 'approved');
+    byTrigger(await appTrial(lower(rejected.id, 1800)), 'rejected');
   });
 
   it('G4-80: a price is lowered only inside its approval: with no decision, or with a rejection, it is refused at commit', async () => {
-    byTrigger(await atEnd(lower(pending.id, 1800, '9.00')), 'no decision');
+    byTrigger(await atEnd(lower(pending.id, 1800)), 'no decision');
     byTrigger(
       await atEnd(async (c) => {
-        await lower(pending.id, 1800, '9.00')(c);
+        await lower(pending.id, 1800)(c);
         await reject(c, a.companyId, pending.id, a.ceo.userId);
       }),
       'rejected',

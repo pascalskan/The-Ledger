@@ -42,14 +42,7 @@ describe("admitting a late acceptance", () => {
 });
 
 describe("the public reads", () => {
-  const row = (submissionId: string, submitterId: string, heldShiftId: string | null) => ({
-    submissionId, submitterId, workOf: null, heldShiftId,
-  });
   const reads = createPublicReads({
-    jobs: { getJobContext: async (_uow: unknown, id: string) => (id === "j" ? { assignedPmId: "m" } : null) },
-    reviewFacts: {
-      listTimesheetsOfJob: async () => [row("plain", "w", null), row("own", "m", null), row("late", "w", "h")],
-    },
     workerTime: {
       lockWorkerTime: async () => undefined,
       findApprovedOverlaps: async () => [],
@@ -57,22 +50,14 @@ describe("the public reads", () => {
     },
   } as unknown as PublicReadDependencies);
 
-  it("show a price to the CEO, and to the job's manager but not on late hours or their own", async () => {
-    expect(await reads.findPriceVisible(unit("c", "ceo"), "j")).toEqual(["plain", "own", "late"]);
-    expect(await reads.findPriceVisible(unit("m", "pm"), "j")).toEqual(["plain"]);
-    expect(await reads.findPriceVisible(unit("n", "pm"), "j")).toEqual([]);
-    expect(await reads.findPriceVisible(unit("c", "ceo"), "other")).toEqual([]);
+  it("ask for the acting user's own entries, and are for a CEO or a PM in person", async () => {
     expect(await reads.findEnteredByActor(unit("M", "pm"), ["plain"])).toEqual(["m"]);
-  });
-
-  it("are for a CEO or a PM in person", async () => {
     const nobody = [unit("w", "worker"), { context: { actor: { kind: "system" }, causation: null } } as unknown as UnitOfWork];
     for (const uow of nobody) {
       for (const ask of [
         () => reads.lockWorkerTime(uow, "w"),
         () => reads.findApprovedOverlaps(uow, "s"),
         () => reads.findEnteredByActor(uow, ["s"]),
-        () => reads.findPriceVisible(uow, "j"),
       ]) {
         await expect(ask()).rejects.toMatchObject({ status: 403 });
       }

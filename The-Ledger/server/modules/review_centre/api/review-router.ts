@@ -9,6 +9,8 @@ import {
   type ModuleDeps,
 } from "../../../platform";
 import type { ApprovalCommands } from "../application/approval";
+import { directCostRoles, type DirectCosts } from "../application/add-direct-cost";
+import { RefusedError } from "../application/refusals";
 import type { ItemCorrections } from "../application/item-correction";
 import type { ReviewCommands } from "../application/review-commands";
 import {
@@ -20,7 +22,7 @@ import {
   type SubmissionType,
 } from "../application/review-reads";
 import { handle } from "./errors";
-import { approvalSchema, download, detailSchema, historyItem, itemCorrection, limitNotice, queueItem } from "./review-responses";
+import { approvalSchema, directCostDetail, download, detailSchema, historyItem, itemCorrection, limitNotice, queueItem } from "./review-responses";
 import { sendOne } from "./responses";
 import { noBody, noQuery, routerFor, pathId, uuid } from "./router";
 
@@ -31,6 +33,7 @@ export interface ReviewUseCases {
   readonly commands: ReviewCommands;
   readonly approval: ApprovalCommands;
   readonly corrections: ItemCorrections;
+  readonly directCosts: DirectCosts;
 }
 
 /** A type's place in the paths. */
@@ -99,8 +102,20 @@ export function pageOf<Item>(rows: readonly Placed<Item>[], limit: number) {
   return { data: page.data.map((row) => row.item), pagination: page.pagination };
 }
 
-export function createReviewRouter(deps: ModuleDeps, { reads, commands, approval, corrections }: ReviewUseCases): Router {
-  const { router, managers } = routerFor(deps);
+export function createReviewRouter(deps: ModuleDeps, { reads, commands, approval, corrections, directCosts }: ReviewUseCases): Router {
+  const { router, allow, managers } = routerFor(deps);
+
+  router.post(
+    "/direct-costs",
+    allow(...directCostRoles()),
+    noQuery,
+    handle(async (req, res) => {
+      const added = await directCosts.add(deps.contextOf(req), req.body);
+      // Over a limit: thrown after the unit committed its notice (§4.15).
+      if (added.kind === "limited") throw new RefusedError("SUBMISSION_LIMIT_REACHED", added.details);
+      sendOne(res, directCostDetail, added.view, added.created ? 201 : 200);
+    }),
+  );
 
   router.get(
     "/queue",
