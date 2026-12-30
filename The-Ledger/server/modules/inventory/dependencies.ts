@@ -1,17 +1,35 @@
-import { userAuthorityPort, type ModuleDeps } from "../../platform";
+import { userAuthorityPort, type ModuleDeps, type UnitOfWork } from "../../platform";
 import { getDisplayNames, getUserContext, getUserContexts } from "../identity";
-import { getJobContexts, getLimitLiftedAt, getSiteContexts, lockSiteForUse } from "../operational";
+import {
+  getJobContexts,
+  getLimitLiftedAt,
+  getSiteContexts,
+  listOpenShifts,
+  lockJobForSubmission,
+  lockSiteForUse,
+} from "../operational";
 import type { InventoryDependencies } from "./application/context";
+import { describeHoldings } from "./application/equipment-holdings";
 import { createLimitLog } from "./application/limit-log";
-import { costRepository } from "./infrastructure/cost-repository";
+import { assetRepository } from "./infrastructure/asset-repository";
+import { assetRequestRepository } from "./infrastructure/asset-request-repository";
+import { assignmentRepository } from "./infrastructure/assignment-repository";
+import { assetCostRepository, costRepository } from "./infrastructure/cost-repository";
 import { itemRepository } from "./infrastructure/item-repository";
 import { levelRepository } from "./infrastructure/level-repository";
 import { locationRepository } from "./infrastructure/location-repository";
+import { maintenanceRepository, usageRepository } from "./infrastructure/maintenance-repository";
 import { movementRepository } from "./infrastructure/movement-repository";
 import { writeOffRequestRepository } from "./infrastructure/request-repository";
 
 // What the use cases are given. The cost repository is handed only to them, and no worker's answer is
 // built from it (§4.11).
+
+/** The provider of `identity.archivedEquipment`, which no router reaches. */
+export function createHoldingsProvider() {
+  const reads = { assets: assetRepository, assignments: assignmentRepository, locations: locationRepository };
+  return Object.freeze({ describe: (uow: UnitOfWork, userId: string) => describeHoldings(reads, uow, userId) });
+}
 
 /** Called while the routers are built: only then can a port be found. */
 export function createDependencies(deps: ModuleDeps): InventoryDependencies {
@@ -19,13 +37,26 @@ export function createDependencies(deps: ModuleDeps): InventoryDependencies {
     run: deps.runInTransaction,
     authority: deps.ports.get(userAuthorityPort),
     users: { getUserContext, getUserContexts, getDisplayNames },
-    operations: { lockSiteForUse, getSiteContexts, getJobContexts, getLimitLiftedAt },
+    operations: {
+      lockSiteForUse,
+      getSiteContexts,
+      getJobContexts,
+      getLimitLiftedAt,
+      lockJobForSubmission,
+      listOpenShifts,
+    },
     items: itemRepository,
     locations: locationRepository,
     levels: levelRepository,
     movements: movementRepository,
     costs: costRepository,
     writeOffRequests: writeOffRequestRepository,
+    assets: assetRepository,
+    assignments: assignmentRepository,
+    maintenance: maintenanceRepository,
+    usage: usageRepository,
+    assetCosts: assetCostRepository,
+    assetRequests: assetRequestRepository,
     logLimit: createLimitLog(deps.logger),
   } satisfies InventoryDependencies);
 }

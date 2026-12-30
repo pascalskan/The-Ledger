@@ -1,8 +1,10 @@
 import { sql, type SQL } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   check,
   customType,
+  date,
   foreignKey,
   index,
   integer,
@@ -16,7 +18,8 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
-// The inventory schema (Phase 4a spec §3): stock tables T4a-1 to 6 and write-off requests, T4a-14.
+// The inventory schema (Phase 4a spec §3): stock tables T4a-1 to 6, asset tables T4a-7 to 13 and
+// write-off requests, T4a-14.
 // Every constraint is named, and every key and reference holds company_id. The keys into other
 // schemas (tenant, identity, operational) are in a custom migration: a module imports no other
 // module's tables. Money is only in the cost tables.
@@ -365,5 +368,346 @@ export const stockMovementCosts = inventorySchema.table(
     }).onDelete("restrict"),
     check("stock_movement_costs_cost_check", sql`unit_cost >= 0 AND unit_cost <> 'NaN'`),
     check("stock_movement_costs_currency_check", sql`currency = 'GBP'`),
+  ],
+);
+
+/** T4a-7: one row is one physical item. `in_use` is worked out when read and never stored (§4.9). */
+export const assets = inventorySchema.table(
+  "assets",
+  {
+    assetId: uuid("asset_id").notNull(),
+    companyId: companyId(),
+    name: text("name").notNull(),
+    assetType: text("asset_type").notNull(),
+    description: text("description"),
+    serialNumber: text("serial_number"),
+    purchaseDate: date("purchase_date", { mode: "string" }),
+    locationId: uuid("location_id"),
+    status: text("status").notNull().default("available"),
+    retiredAt: at("retired_at"),
+    retiredBy: uuid("retired_by"),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: stamped("created_at"),
+    updatedAt: stamped("updated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "assets_pkey", columns: [table.companyId, table.assetId] }),
+    foreignKey({
+      name: "assets_location_id_fkey",
+      columns: [table.companyId, table.locationId],
+      foreignColumns: [stockLocations.companyId, stockLocations.locationId],
+    }).onDelete("restrict"),
+    check("assets_name_check", textRule(sql`name`, sql`200`)),
+    check(
+      "assets_type_check",
+      sql`asset_type IN ('cleaning_machine','power_tool','horticultural_machine','safety_equipment','security_equipment','measurement_equipment','other')`,
+    ),
+    check(
+      "assets_description_check",
+      sql`(asset_type <> 'other' OR description IS NOT NULL) AND ${textRule(sql`description`, sql`500`, forbiddenInLines)}`,
+    ),
+    check("assets_serial_check", textRule(sql`serial_number`, sql`100`)),
+    check("assets_status_check", sql`status IN ('available','assigned','maintenance','retired')`),
+    check(
+      "assets_retired_check",
+      sql`(status = 'retired') = (retired_at IS NOT NULL) AND (retired_at IS NULL) = (retired_by IS NULL)`,
+    ),
+    index("assets_company_id_created_at_asset_id_idx").on(table.companyId, table.createdAt, table.assetId),
+    index("assets_company_id_status_created_at_asset_id_idx").on(
+      table.companyId,
+      table.status,
+      table.createdAt,
+      table.assetId,
+    ),
+  ],
+);
+
+/** T4a-8, only added to. */
+export const assetRates = inventorySchema.table(
+  "asset_rates",
+  {
+    rateId: uuid("rate_id").notNull(),
+    companyId: companyId(),
+    assetId: uuid("asset_id").notNull(),
+    costModel: text("cost_model").notNull(),
+    costRate: numeric("cost_rate", { precision: 10, scale: 2 }).notNull(),
+    currency: text("currency").notNull(),
+    setBy: uuid("set_by").notNull(),
+    setAt: stamped("set_at"),
+  },
+  (table) => [
+    primaryKey({ name: "asset_rates_pkey", columns: [table.companyId, table.rateId] }),
+    unique("asset_rates_set_at_key").on(table.companyId, table.assetId, table.setAt),
+    // The target of a request's keys, so that a linked row is the same asset's.
+    unique("asset_rates_asset_key").on(table.companyId, table.assetId, table.rateId),
+    foreignKey({
+      name: "asset_rates_asset_id_fkey",
+      columns: [table.companyId, table.assetId],
+      foreignColumns: [assets.companyId, assets.assetId],
+    }).onDelete("restrict"),
+    check("asset_rates_model_check", sql`cost_model IN ('per_hour','per_use')`),
+    check("asset_rates_rate_check", sql`cost_rate >= 0 AND cost_rate <> 'NaN'`),
+    check("asset_rates_currency_check", sql`currency = 'GBP'`),
+    index("asset_rates_company_id_set_at_rate_id_idx").on(table.companyId, table.setAt, table.rateId),
+  ],
+);
+
+/** T4a-9, only added to. */
+export const assetPurchaseCosts = inventorySchema.table(
+  "asset_purchase_costs",
+  {
+    purchaseCostId: uuid("purchase_cost_id").notNull(),
+    companyId: companyId(),
+    assetId: uuid("asset_id").notNull(),
+    purchaseCost: numeric("purchase_cost", { precision: 12, scale: 2 }).notNull(),
+    currency: text("currency").notNull(),
+    setBy: uuid("set_by").notNull(),
+    setAt: stamped("set_at"),
+  },
+  (table) => [
+    primaryKey({ name: "asset_purchase_costs_pkey", columns: [table.companyId, table.purchaseCostId] }),
+    unique("asset_purchase_costs_set_at_key").on(table.companyId, table.assetId, table.setAt),
+    unique("asset_purchase_costs_asset_key").on(table.companyId, table.assetId, table.purchaseCostId),
+    foreignKey({
+      name: "asset_purchase_costs_asset_id_fkey",
+      columns: [table.companyId, table.assetId],
+      foreignColumns: [assets.companyId, assets.assetId],
+    }).onDelete("restrict"),
+    check("asset_purchase_costs_cost_check", sql`purchase_cost >= 0 AND purchase_cost <> 'NaN'`),
+    check("asset_purchase_costs_currency_check", sql`currency = 'GBP'`),
+  ],
+);
+
+/** T4a-10: at most one open assignment to an asset (invariant 20, C4a-16). */
+export const assetAssignments = inventorySchema.table(
+  "asset_assignments",
+  {
+    assignmentId: uuid("assignment_id").notNull(),
+    companyId: companyId(),
+    assetId: uuid("asset_id").notNull(),
+    targetType: text("target_type").notNull(),
+    jobId: uuid("job_id"),
+    workerId: uuid("worker_id"),
+    siteId: uuid("site_id"),
+    assignedBy: uuid("assigned_by").notNull(),
+    assignedAt: stamped("assigned_at"),
+    endedAt: at("ended_at"),
+    endedBy: uuid("ended_by"),
+    endReason: text("end_reason"),
+  },
+  (table) => [
+    primaryKey({ name: "asset_assignments_pkey", columns: [table.companyId, table.assignmentId] }),
+    uniqueIndex("asset_assignments_open_key").on(table.companyId, table.assetId).where(sql`ended_at IS NULL`),
+    unique("asset_assignments_asset_key").on(table.companyId, table.assetId, table.assignmentId),
+    foreignKey({
+      name: "asset_assignments_asset_id_fkey",
+      columns: [table.companyId, table.assetId],
+      foreignColumns: [assets.companyId, assets.assetId],
+    }).onDelete("restrict"),
+    check(
+      "asset_assignments_target_check",
+      sql`target_type IN ('job','worker','site') AND num_nonnulls(job_id, worker_id, site_id) = 1 AND (target_type = 'job') = (job_id IS NOT NULL) AND (target_type = 'worker') = (worker_id IS NOT NULL) AND (target_type = 'site') = (site_id IS NOT NULL)`,
+    ),
+    check("asset_assignments_ended_check", sql`num_nonnulls(ended_at, ended_by, end_reason) IN (0, 3)`),
+    check("asset_assignments_reason_check", sql`end_reason IN ('returned','moved','job_over','maintenance')`),
+    index("asset_assignments_open_job_idx")
+      .on(table.companyId, table.jobId, table.assetId)
+      .where(sql`ended_at IS NULL`),
+    index("asset_assignments_open_worker_idx")
+      .on(table.companyId, table.workerId, table.assetId)
+      .where(sql`ended_at IS NULL`),
+    index("asset_assignments_open_site_idx")
+      .on(table.companyId, table.siteId, table.assetId)
+      .where(sql`ended_at IS NULL`),
+    index("asset_assignments_history_idx").on(table.companyId, table.assetId, table.assignedAt, table.assignmentId),
+  ],
+);
+
+/** T4a-11: at most one open record to an asset. */
+export const assetMaintenance = inventorySchema.table(
+  "asset_maintenance",
+  {
+    maintenanceId: uuid("maintenance_id").notNull(),
+    companyId: companyId(),
+    assetId: uuid("asset_id").notNull(),
+    startedAt: stamped("started_at"),
+    startedBy: uuid("started_by").notNull(),
+    endedAssignmentId: uuid("ended_assignment_id"),
+    notes: text("notes"),
+    completedAt: at("completed_at"),
+    completedBy: uuid("completed_by"),
+    completionNotes: text("completion_notes"),
+  },
+  (table) => [
+    primaryKey({ name: "asset_maintenance_pkey", columns: [table.companyId, table.maintenanceId] }),
+    uniqueIndex("asset_maintenance_open_key").on(table.companyId, table.assetId).where(sql`completed_at IS NULL`),
+    foreignKey({
+      name: "asset_maintenance_asset_id_fkey",
+      columns: [table.companyId, table.assetId],
+      foreignColumns: [assets.companyId, assets.assetId],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "asset_maintenance_ended_assignment_id_fkey",
+      columns: [table.companyId, table.assetId, table.endedAssignmentId],
+      foreignColumns: [assetAssignments.companyId, assetAssignments.assetId, assetAssignments.assignmentId],
+    }).onDelete("restrict"),
+    check(
+      "asset_maintenance_notes_check",
+      sql`${textRule(sql`notes`, sql`1000`, forbiddenInLines)} AND ${textRule(sql`completion_notes`, sql`1000`, forbiddenInLines)}`,
+    ),
+    check(
+      "asset_maintenance_completed_check",
+      sql`(completed_at IS NULL) = (completed_by IS NULL) AND (completion_notes IS NULL OR completed_at IS NOT NULL)`,
+    ),
+    index("asset_maintenance_history_idx").on(table.companyId, table.assetId, table.startedAt, table.maintenanceId),
+  ],
+);
+
+/** T4a-12, only added to: the usage history of an asset. No money. */
+export const assetUsage = inventorySchema.table(
+  "asset_usage",
+  {
+    equipmentRecordId: uuid("equipment_record_id").notNull(),
+    companyId: companyId(),
+    assetId: uuid("asset_id").notNull(),
+    jobId: uuid("job_id").notNull(),
+    workerId: uuid("worker_id").notNull(),
+    submissionId: uuid("submission_id").notNull(),
+    durationMinutes: bigint("duration_minutes", { mode: "number" }).notNull(),
+    recordedAt: stamped("recorded_at"),
+  },
+  (table) => [
+    primaryKey({ name: "asset_usage_pkey", columns: [table.companyId, table.equipmentRecordId] }),
+    foreignKey({
+      name: "asset_usage_asset_id_fkey",
+      columns: [table.companyId, table.assetId],
+      foreignColumns: [assets.companyId, assets.assetId],
+    }).onDelete("restrict"),
+    check("asset_usage_duration_check", sql`duration_minutes > 0`),
+    index("asset_usage_history_idx").on(table.companyId, table.assetId, table.recordedAt, table.equipmentRecordId),
+  ],
+);
+
+/** T4a-13: what a manager asks the CEO for. Nothing here exists as equipment before approval. */
+export const assetRequests = inventorySchema.table(
+  "asset_requests",
+  {
+    requestId: uuid("request_id").notNull(),
+    companyId: companyId(),
+    kind: text("kind").notNull(),
+    newAssetId: uuid("new_asset_id"),
+    assetId: uuid("asset_id"),
+    name: text("name"),
+    assetType: text("asset_type"),
+    description: text("description"),
+    serialNumber: text("serial_number"),
+    purchaseDate: date("purchase_date", { mode: "string" }),
+    locationId: uuid("location_id"),
+    costModel: text("cost_model"),
+    costRate: numeric("cost_rate", { precision: 10, scale: 2 }),
+    purchaseCost: numeric("purchase_cost", { precision: 12, scale: 2 }),
+    currency: text("currency").notNull(),
+    againstRateId: uuid("against_rate_id"),
+    againstPurchaseCostId: uuid("against_purchase_cost_id"),
+    requestedBy: uuid("requested_by").notNull(),
+    requestedAt: stamped("requested_at"),
+    status: text("status").notNull().default("pending"),
+    decidedBy: uuid("decided_by"),
+    decidedAt: at("decided_at"),
+    decisionNote: text("decision_note"),
+    rateId: uuid("rate_id"),
+    purchaseCostId: uuid("purchase_cost_id"),
+  },
+  (table) => [
+    primaryKey({ name: "asset_requests_pkey", columns: [table.companyId, table.requestId] }),
+    uniqueIndex("asset_requests_pending_key")
+      .on(table.companyId, table.requestedBy, table.assetId, table.kind)
+      .where(sql`status = 'pending'`),
+    foreignKey({
+      name: "asset_requests_asset_id_fkey",
+      columns: [table.companyId, table.assetId],
+      foreignColumns: [assets.companyId, assets.assetId],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "asset_requests_location_id_fkey",
+      columns: [table.companyId, table.locationId],
+      foreignColumns: [stockLocations.companyId, stockLocations.locationId],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "asset_requests_against_rate_id_fkey",
+      columns: [table.companyId, table.assetId, table.againstRateId],
+      foreignColumns: [assetRates.companyId, assetRates.assetId, assetRates.rateId],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "asset_requests_rate_id_fkey",
+      columns: [table.companyId, table.assetId, table.rateId],
+      foreignColumns: [assetRates.companyId, assetRates.assetId, assetRates.rateId],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "asset_requests_against_purchase_cost_id_fkey",
+      columns: [table.companyId, table.assetId, table.againstPurchaseCostId],
+      foreignColumns: [assetPurchaseCosts.companyId, assetPurchaseCosts.assetId, assetPurchaseCosts.purchaseCostId],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "asset_requests_purchase_cost_id_fkey",
+      columns: [table.companyId, table.assetId, table.purchaseCostId],
+      foreignColumns: [assetPurchaseCosts.companyId, assetPurchaseCosts.assetId, assetPurchaseCosts.purchaseCostId],
+    }).onDelete("restrict"),
+    check("asset_requests_kind_check", sql`kind IN ('new_asset','rate','purchase_cost')`),
+    check(
+      "asset_requests_fields_check",
+      sql`CASE kind
+        WHEN 'new_asset' THEN num_nonnulls(new_asset_id, name, asset_type, cost_model, cost_rate) = 5
+          AND num_nonnulls(against_rate_id, against_purchase_cost_id) = 0
+        WHEN 'rate' THEN num_nonnulls(asset_id, cost_model, cost_rate, against_rate_id) = 4
+          AND num_nonnulls(new_asset_id, name, asset_type, description, serial_number, purchase_date, location_id, purchase_cost, against_purchase_cost_id) = 0
+        ELSE num_nonnulls(asset_id, purchase_cost) = 2
+          AND num_nonnulls(new_asset_id, name, asset_type, description, serial_number, purchase_date, location_id, cost_model, cost_rate, against_rate_id) = 0
+      END`,
+    ),
+    check("asset_requests_name_check", textRule(sql`name`, sql`200`)),
+    check(
+      "asset_requests_type_check",
+      sql`asset_type IN ('cleaning_machine','power_tool','horticultural_machine','safety_equipment','security_equipment','measurement_equipment','other')`,
+    ),
+    check(
+      "asset_requests_description_check",
+      sql`(asset_type <> 'other' OR description IS NOT NULL) AND ${textRule(sql`description`, sql`500`, forbiddenInLines)}`,
+    ),
+    check("asset_requests_serial_check", textRule(sql`serial_number`, sql`100`)),
+    check("asset_requests_model_check", sql`cost_model IN ('per_hour','per_use')`),
+    check("asset_requests_rate_check", sql`cost_rate >= 0 AND cost_rate <> 'NaN'`),
+    check("asset_requests_cost_check", sql`purchase_cost >= 0 AND purchase_cost <> 'NaN'`),
+    check("asset_requests_currency_check", sql`currency = 'GBP'`),
+    check("asset_requests_status_check", sql`status IN ('pending','approved','declined','withdrawn')`),
+    check(
+      "asset_requests_decision_check",
+      sql`(status = 'pending') = (decided_by IS NULL) AND (decided_by IS NULL) = (decided_at IS NULL) AND (status <> 'declined' OR decision_note IS NOT NULL) AND (status IN ('approved','declined') OR decision_note IS NULL) AND (status <> 'withdrawn' OR decided_by IS NOT DISTINCT FROM requested_by) AND ${textRule(sql`decision_note`, sql`1000`, forbiddenInLines)}`,
+    ),
+    // Written with IS NOT NULL: a check that comes out unknown passes.
+    check(
+      "asset_requests_result_check",
+      sql`CASE WHEN status = 'approved'
+        THEN asset_id IS NOT NULL
+          AND (kind <> 'new_asset' OR asset_id IS NOT DISTINCT FROM new_asset_id)
+          AND (rate_id IS NOT NULL) = (kind IN ('new_asset','rate'))
+          AND (purchase_cost_id IS NOT NULL) = (kind <> 'rate' AND purchase_cost IS NOT NULL)
+        ELSE num_nonnulls(rate_id, purchase_cost_id) = 0 AND (kind <> 'new_asset' OR asset_id IS NULL)
+      END`,
+    ),
+    index("asset_requests_company_id_requested_at_request_id_idx").on(
+      table.companyId,
+      table.requestedAt,
+      table.requestId,
+    ),
+    index("asset_requests_company_id_requested_by_requested_at_idx").on(
+      table.companyId,
+      table.requestedBy,
+      table.requestedAt,
+      table.requestId,
+    ),
+    index("asset_requests_pending_requested_at_idx")
+      .on(table.companyId, table.requestedAt, table.requestId)
+      .where(sql`status = 'pending'`),
   ],
 );

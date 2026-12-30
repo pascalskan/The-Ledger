@@ -19,6 +19,10 @@ export function fieldsOf<S extends z.ZodTypeAny>(schema: S, input: unknown): z.o
 
 const sent = z.unknown();
 const text = z.string();
+/** A field that may be left out or cleared. */
+export const optional = <T>(raw: unknown, parse: (value: unknown) => T): T | null =>
+  raw === undefined || raw === null ? null : parse(raw);
+
 const paging = { limit: text.optional(), cursor: text.optional() };
 
 const body = <S extends z.ZodRawShape>(shape: S) => z.strictObject(shape);
@@ -58,7 +62,48 @@ export const writeOffBody = body({ movementId: sent, itemId: sent, locationId: s
 export const askBody = body({ requestId: sent, itemId: sent, locationId: sent, quantity: sent, reason: sent });
 export const noteBody = body({ note: sent });
 
+const assetShape = {
+  name: sent,
+  type: sent,
+  description: sent,
+  serialNumber: sent,
+  purchaseDate: sent,
+  locationId: sent,
+};
+export const assetBody = body({ assetId: sent, ...assetShape, costModel: sent, costRate: sent, purchaseCost: sent });
+export const assetChanges = body(assetShape);
+export const rateBody = body({ costModel: sent, costRate: sent });
+export const purchaseCostBody = body({ purchaseCost: sent });
+export const assignmentBody = body({
+  assignmentId: sent,
+  targetType: sent,
+  jobId: sent,
+  workerId: sent,
+  siteId: sent,
+  replaces: sent,
+});
+export const maintenanceBody = body({ maintenanceId: sent, notes: sent });
+export const completionBody = body({ notes: sent });
+/** The kind alone, then the strict shape of that kind. */
+export const askKind = z.object({ kind: sent });
+export const askNewAssetBody = body({ requestId: sent, kind: sent, ...assetShape, costModel: sent, costRate: sent, purchaseCost: sent });
+export const askRateBody = body({ requestId: sent, kind: sent, assetId: sent, costModel: sent, costRate: sent, againstRateId: sent });
+export const askPurchaseCostBody = body({
+  requestId: sent,
+  kind: sent,
+  assetId: sent,
+  purchaseCost: sent,
+  againstPurchaseCostId: sent,
+});
+
 export const pageQuery = z.strictObject(paging);
+export const assetQuery = z.strictObject({
+  ...paging,
+  status: text.optional(),
+  jobId: text.optional(),
+  workerId: text.optional(),
+  siteId: text.optional(),
+});
 export const itemQuery = z.strictObject({ ...paging, status: text.optional() });
 export const locationQuery = z.strictObject({ ...paging, type: text.optional(), status: text.optional() });
 export const requestQuery = z.strictObject({ ...paging, status: text.optional() });
