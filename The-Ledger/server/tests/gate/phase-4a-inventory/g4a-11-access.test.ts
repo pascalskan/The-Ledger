@@ -87,11 +87,17 @@ describe('G4a-11 roles, portals and no other way in', () => {
     });
   });
 
-  it('G4a-11: no system or subscriber context has a way to a command: the module exports its factory only and subscribes to nothing', () => {
-    expect(Object.keys(surface)).toEqual(['createInventoryModule']);
+  it('G4a-11: no system or subscriber context has a way to a command: the module exports no command, and subscribes to nothing until told', () => {
+    // The factory, and F4a-5: a read for Phase 5's check, in the caller's unit. No command.
+    expect(Object.keys(surface).sort()).toEqual(['createInventoryModule', 'findUnappliedUsage']);
     const registration = createInventoryModule();
-    // Until M4, which may add `consumeUsage`'s subscriber and no other.
-    expect(registration.subscribers ?? []).toEqual([]);
+    // None by default; with `consumeUsage`, the two that apply approved usage (§4.7) and no other.
+    expect(registration.subscribers).toBeUndefined();
+    const taking = createInventoryModule({ consumeUsage: true }).subscribers!({} as never);
+    expect(taking.map((one) => [one.name, [...one.eventTypes], one.tenantStatusPolicy])).toEqual([
+      ['inventory.applyStockUsage', ['InventoryMutationCreated'], 'any'],
+      ['inventory.applyAssetUsage', ['EquipmentUsageRecorded'], 'any'],
+    ]);
     // What it provides to others: these three at most (4.6), each for a person only. 4a.2 has the first.
     const allowed = ['identity.archivedEquipment', 'review_centre.unfinishedAssets', 'review_centre.usageCatalogue'];
     const provided = (registration.providesPorts ?? []).map((p) => p.token);
