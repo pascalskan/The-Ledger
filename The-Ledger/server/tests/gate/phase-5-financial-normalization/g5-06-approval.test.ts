@@ -254,6 +254,23 @@ describe('G5-07(e) a child written before its header, by one statement', () => {
     }), 'invoice_line_items_matches_source', 'invoice_line_items');
   });
 
+  // The right values are accepted header first (G5-07), so only the header that is not there yet refuses these.
+  it.each([
+    ['timesheet_entries', 'timesheet', (c: p5.Tx) => p5.timesheetEntry(c, company, sub.timesheet)],
+    ['expense_entries', 'expense', (c: p5.Tx) => p5.expenseEntry(c, company, sub.expense)],
+    ['inventory_mutations', 'report', (c: p5.Tx) => p5.inventoryMutation(c, company, sub.report, { lineNo: 1, locationId: w.depot })],
+    ['equipment_usage_records', 'report', (c: p5.Tx) => p5.equipmentUsage(c, company, sub.report, { lineNo: 1 })],
+  ] as const)('G5-07(e): %s with the right values, its header after it', async (table, submission, make) => {
+    byTrigger(await approving(sub[submission], (c) => reversed(c, make)), `${table}_matches_source`, table);
+  });
+
+  it('G5-07(e): a client charge with the right values, its header after it', async () => {
+    byTrigger(await approving(sub.expense, async (c) => {
+      const entry = await p5.expenseEntry(c, company, sub.expense);
+      await reversed(c, (cap) => p5.invoiceLine(cap, company, sub.expense, entry));
+    }), 'invoice_line_items_matches_source');
+  });
+
   it('G5-07(e): a correction request before its record, by the record’s own worker', async () => {
     byTrigger(await approving(sub.expense, async (c) => {
       const recordId = randomUUID();

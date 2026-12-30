@@ -222,15 +222,20 @@ describe('G5-10(f) values that do not belong, and a voided record', () => {
     ] as const) {
       byTrigger(await corrected({ ...again, kind: 'adjustment', values }), MATCH, label);
     }
-    /** A cost voided and then adjusted, in one transaction. */
-    const cost = (values: Record<string, unknown>) =>
+    /** A record voided and then adjusted, in one transaction. */
+    const reversed = (recordId: string, values: Record<string, unknown>) =>
       asApp(async (c) => {
-        const spec = { companyId: company, recordId: b.direct.recordId, requestedBy: b.w.ceo2.userId, approvedBy: b.w.ceo.userId };
+        const spec = { companyId: company, recordId, requestedBy: b.w.ceo2.userId, approvedBy: b.w.ceo.userId };
         await p5.correct(c, { ...spec, kind: 'void' });
         await p5.correct(c, { ...spec, kind: 'adjustment', baseSequence: 1, values });
       });
-    await accepted('a cost with its amount', cost({ new_amount: '5.00' }));
-    byTrigger(await cost({ new_category: 'other' }), MATCH, 'a cost with only a category');
+    await accepted('a cost with its amount', reversed(b.direct.recordId, { new_amount: '5.00' }));
+    byTrigger(await reversed(b.direct.recordId, { new_category: 'other' }), MATCH, 'a cost with only a category');
+    // A per-use rate is the amount whatever the minutes: a rate alone would bring the money back.
+    for (const [label, recordId] of [['per-use equipment', b.report.usage[1]], ['a material', b.report.mutations[0]]] as const) {
+      await accepted(`${label} with quantity and rate`, reversed(recordId, { new_quantity: '30', new_unit_value: '9.00' }));
+      byTrigger(await reversed(recordId, { new_unit_value: '9.00' }), MATCH, `${label} with only a rate`);
+    }
   });
 
   it('G5-10(f): the status follows the highest sequence, also where the deferred rules were asked early', async () => {
