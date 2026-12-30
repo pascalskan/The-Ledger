@@ -1,0 +1,617 @@
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import os from "node:os";
+import supertest from "supertest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { statementsDuring } from "../../scripts/tenant-statement-spy";
+import {
+  buildRegistries,
+  createApiApp,
+  createLogger,
+  createTestPools,
+  importAuthKeys,
+  loadApiConfig,
+  noProviderEmailTransport,
+  readTestDatabaseInputs,
+  seedCompanies,
+  signPlatformToken,
+  type AuthKeys,
+  type TestPools,
+} from "../../platform/testing/index";
+import { createIdentityModule } from "../identity";
+import { createInventoryModule } from "../inventory";
+import { operationalModule } from "../operational";
+import { createReviewCentreModule } from "../review_centre";
+import { tenantModule } from "../tenant";
+import { createFinancialNormalizationModule } from "./index";
+
+// UC5-04 to 06 and Q5-04, 05 (§4.7, §5.3, §5.6) against the real database, through the real routes.
+// Stock and equipment records are written as the owner, with every trigger on.
+
+/** Figures nothing else holds: none may reach a manager's labour record. */
+const RATE = "7391.17";
+const MARK = "7391";
+const NEW_RATE = "8642.31";
+const WHY_LESS = "Lunch was taken";
+
+let pools: TestPools;
+let app: ReturnType<typeof createApiApp>;
+let auth: AuthKeys;
+
+beforeAll(async () => {
+  pools = createTestPools();
+  const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const config = loadApiConfig(
+    {
+      NODE_ENV: "test",
+      LEDGER_APP_DATABASE_URL: readTestDatabaseInputs().appTestUrl,
+      JWT_PRIVATE_KEY: pair.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+      JWT_PUBLIC_KEY: pair.publicKey.export({ type: "spki", format: "pem" }).toString(),
+      PORTAL_JWT_SECRET: randomBytes(48).toString("base64"),
+      APP_ORIGIN: "http://localhost:5000",
+      TWO_FACTOR_KEYS: `k1:${randomBytes(32).toString("base64")}`,
+    },
+    { appDir: os.tmpdir() },
+  );
+  if (config.mode !== "full") throw new Error("the API tests need full mode");
+  auth = await importAuthKeys(config);
+  const logger = createLogger({ service: "api", destination: { write: () => undefined } });
+  const registries = buildRegistries({
+    modules: [
+      createIdentityModule({ provideCeoReentry: true }),
+      tenantModule,
+      operationalModule,
+      createReviewCentreModule({ requireApprovalEffects: true }),
+      createInventoryModule(),
+      createFinancialNormalizationModule(),
+    ],
+    process: "api",
+    pool: pools.app,
+    logger,
+    nodeEnv: "test",
+    defaultLockTimeoutMs: 5000,
+    tokenKeys: auth.platform,
+    twoFactorKeys: config.twoFactorKeys,
+    appOrigin: "http://localhost:5000",
+    emailTransport: noProviderEmailTransport,
+  });
+  app = createApiApp({ config, logger, db: pools.app, auth, registries });
+});
+afterAll(async () => {
+  await pools.end();
+});
+
+type Role = "ceo" | "pm" | "worker";
+type Person = { readonly companyId: string; readonly userId: string; readonly role: Role };
+type Row = Record<string, unknown>;
+type Body = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+async function owner<T = Row>(text: string, values: unknown[] = []): Promise<T[]> {
+  return pools.owner.withClient(async (client) => (await client.query(text, values)).rows as T[]);
+}
+type Query = (text: string, values?: unknown[]) => Promise<unknown>;
+const asOwner = (work: (query: Query) => Promise<unknown>) =>
+  pools.owner.inTransaction(async (client) => {
+    await work((text, values) => client.query(text, values));
+  });
+const insert = (query: Query, table: string, row: Row) =>
+  query(
+    `INSERT INTO ${table} (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map((_, i) => `$${i + 1}`).join(", ")})`,
+    Object.values(row),
+  );
+
+async function call(who: Person, method: "get" | "post", path: string, body?: object) {
+  const sid = randomUUID();
+  await owner(
+    `INSERT INTO identity.sessions (session_id, company_id, user_id, tenant_lifecycle_version, absolute_expires_at)
+     SELECT $1, $2, $3, lifecycle_version, now() + interval '1 hour' FROM tenant.companies WHERE company_id = $2`,
+    [sid, who.companyId, who.userId],
+  );
+  const token = await signPlatformToken(
+    { sub: who.userId, company_id: who.companyId, role: who.role, email: "x@example.invalid", sid },
+    auth.platform,
+  );
+  const request = supertest(app)[method](`/api/v1${path}`).set("Authorization", `Bearer ${token}`);
+  return body === undefined ? request : request.send(body);
+}
+
+async function ok(who: Person, path: string, body: object) {
+  const res = await call(who, "post", path, body);
+  expect([path, res.status < 300, res.body.error]).toEqual([path, true, undefined]);
+  return res.body.data;
+}
+async function read(who: Person, path: string): Promise<Body> {
+  const res = await call(who, "get", `/financial${path}`);
+  expect([path, res.status, res.body.error]).toEqual([path, 200, undefined]);
+  return res.body;
+}
+const status = async (who: Person, path: string) => (await call(who, "get", `/financial${path}`)).status;
+
+async function user(companyId: string, role: Role): Promise<Person> {
+  const userId = randomUUID();
+  await owner(
+    `INSERT INTO identity.users (company_id, user_id, display_name, status, activated_at)
+     VALUES ($1, $2, 'Ada', 'active', now())`,
+    [companyId, userId],
+  );
+  await owner("INSERT INTO identity.user_roles (company_id, user_id, role) VALUES ($1, $2, $3)", [companyId, userId, role]);
+  return { companyId, userId, role };
+}
+
+async function world() {
+  const companyId = randomUUID();
+  await seedCompanies(pools.owner, companyId);
+  const [ceo, pm, otherPm, worker] = [
+    await user(companyId, "ceo"),
+    await user(companyId, "pm"),
+    await user(companyId, "pm"),
+    await user(companyId, "worker"),
+  ];
+  const [clientId, siteId] = [randomUUID(), randomUUID()];
+  await ok(ceo, "/clients", { clientId, name: "Acme" });
+  await ok(ceo, "/sites", {
+    siteId, clientId, name: "Depot", siteType: "office", assignedPmId: pm.userId,
+    address: { street: "1 High Street", city: "Leeds", postcode: "LS1 1AA", country: "GB" },
+  });
+  await ok(ceo, "/workers", { userId: worker.userId, classification: "employee", rate: RATE });
+  let day = 10;
+  const job = async (manager: Person = pm) => {
+    const jobId = randomUUID();
+    await ok(ceo, "/jobs", {
+      jobId, siteId, clientId, title: "Rewire", assignedPmId: manager.userId, scheduledDate: `2031-01-${(day += 1)}`,
+    });
+    await ok(manager, `/jobs/${jobId}/assignments`, { workerId: worker.userId });
+    await owner("UPDATE operational.jobs SET status = 'scheduled', updated_at = now() WHERE job_id = $1", [jobId]);
+    return jobId;
+  };
+  return { companyId, ceo, pm, otherPm, worker, job, jobId: await job() };
+}
+type World = Awaited<ReturnType<typeof world>>;
+
+const NOW = Math.floor(Date.now() / 1000) * 1000;
+const ago = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
+
+const review = async (who: Person, kind: "timesheets" | "expenses", id: string, more: object = {}) => {
+  const opened = await call(who, "post", `/review-centre/${kind}/${id}/open`);
+  expect([opened.status, opened.body.error]).toEqual([200, undefined]);
+  await ok(who, `/review-centre/${kind}/${id}/approve`, { reviewToken: opened.body.data.reviewToken, ...more });
+};
+
+const recordsOf = async (submissionId: string) =>
+  owner<{ record_id: string; record_type: string }>(
+    "SELECT record_id, record_type FROM financial.records WHERE submission_id = $1 ORDER BY record_type",
+    [submissionId],
+  );
+
+/** A shift of one hour, sent and approved with less billable time than worked: one labour record. */
+async function labour(w: World, hoursAgo: number, jobId = w.jobId, overlapping: string[] = []) {
+  const shift = {
+    shiftId: randomUUID(), jobId, startedAt: ago(hoursAgo), endedAt: ago(hoursAgo - 1), breakMinutes: 0,
+    offlineQueued: false,
+  };
+  await ok(w.worker, "/workers/me/shifts", shift);
+  const [row] = await owner<{ submission_id: string }>(
+    "SELECT submission_id FROM review.submissions WHERE shift_id = $1 AND submission_type = 'timesheet'",
+    [shift.shiftId],
+  );
+  await review(w.pm, "timesheets", row!.submission_id, {
+    billableSeconds: 1800,
+    billableAdjustmentReason: WHY_LESS,
+    confirmedOverlaps: overlapping,
+  });
+  const [made] = await recordsOf(row!.submission_id);
+  return { recordId: made!.record_id, shiftId: shift.shiftId };
+}
+
+/** A cost sent, or added directly by the CEO, and approved. */
+async function cost(
+  w: World,
+  content: Row = {},
+  header: Row = {},
+  jobId = w.jobId,
+): Promise<{ entry: string; line: string | null }> {
+  const id = randomUUID();
+  await asOwner(async (query) => {
+    await insert(query, "review.submissions", {
+      company_id: w.companyId, submission_id: id, submission_type: "expense", job_id: jobId,
+      submitter_id: w.worker.userId, requires_ceo: false, ...header,
+    });
+    await insert(query, "review.expense_submissions", {
+      company_id: w.companyId, submission_id: id, amount: "18.40", category: "travel", date_incurred: "2026-03-02",
+      description: "Bus", billable_to_client: true,
+      ...(header.is_direct === true ? { direct_reason: "Paid at the counter" } : {}), ...content,
+    });
+  });
+  // Above an amount, a cost with no receipt is approved only with a reason (Phase 4).
+  const opened = await call(w.ceo, "post", `/review-centre/expenses/${id}/open`);
+  const { reviewToken } = opened.body.data;
+  const approve = (more: object) => call(w.ceo, "post", `/review-centre/expenses/${id}/approve`, { reviewToken, ...more });
+  let res = await approve({});
+  if (res.body.error?.code === "RECEIPT_REASON_REQUIRED") {
+    res = await approve({ receiptOverrideReason: "The machine printed none" });
+  }
+  expect([res.status, res.body.error]).toEqual([200, undefined]);
+  const made = await recordsOf(id);
+  return {
+    entry: made.find((row) => row.record_type === "expense_entry")!.record_id,
+    line: made.find((row) => row.record_type === "invoice_line_item")?.record_id ?? null,
+  };
+}
+
+const defaultDepot = async (companyId: string) =>
+  (await owner("SELECT 1 FROM inventory.stock_locations WHERE company_id = $1 AND is_default", [companyId])).length > 0;
+
+/** A report's two records, written as the owner in the approving transaction: 3.75 and 22.50. */
+async function usage(w: World, jobId: string, approvedAt: string | null = null) {
+  const [id, shiftId, mutationId, usageId, itemId, locationId, assetId] = Array.from(
+    { length: 7 },
+    () => randomUUID(),
+  ) as [string, string, string, string, string, string, string];
+  const [assignment] = await owner<{ assignment_id: string }>(
+    "SELECT assignment_id FROM operational.job_assignments WHERE job_id = $1 AND worker_id = $2",
+    [jobId, w.worker.userId],
+  );
+  await asOwner(async (query) => {
+    const company = w.companyId;
+    await insert(query, "inventory.stock_items", {
+      company_id: company, stock_item_id: itemId, name: `Bleach ${itemId}`, category: "cleaning_chemicals",
+      unit: "litre", created_by: w.pm.userId,
+    });
+    await insert(query, "inventory.stock_item_costs", {
+      company_id: company, cost_id: randomUUID(), stock_item_id: itemId, unit_cost: "1.5", currency: "GBP",
+      set_by: w.pm.userId,
+    });
+    await insert(query, "inventory.stock_locations", {
+      company_id: company, location_id: locationId, location_type: "depot", name: `Depot ${locationId}`,
+      is_default: !(await defaultDepot(company)), created_by: w.pm.userId,
+    });
+    await insert(query, "inventory.assets", {
+      company_id: company, asset_id: assetId, name: `Scrubber ${assetId}`, asset_type: "cleaning_machine",
+      created_by: w.pm.userId,
+    });
+    await insert(query, "inventory.asset_rates", {
+      company_id: company, rate_id: randomUUID(), asset_id: assetId, cost_model: "per_hour", cost_rate: "15",
+      currency: "GBP", set_by: w.pm.userId,
+    });
+    await insert(query, "operational.shift_keys", { company_id: company, shift_id: shiftId });
+    await insert(query, "operational.shifts", {
+      company_id: company, shift_id: shiftId, assignment_id: assignment!.assignment_id, job_id: jobId,
+      worker_id: w.worker.userId, status: "ended", started_at: ago(50), ended_at: ago(49), break_minutes: 0,
+      recorded_by: w.worker.userId, start_received_at: ago(50), end_received_at: ago(49), offline_queued: false,
+    });
+    await insert(query, "review.submissions", {
+      company_id: company, submission_id: id, submission_type: "report", job_id: jobId,
+      submitter_id: w.worker.userId, shift_id: shiftId, requires_ceo: false,
+    });
+    await insert(query, "review.report_submissions", { company_id: company, submission_id: id, work_summary: "Done" });
+    await insert(query, "review.report_stock_lines", {
+      company_id: company, submission_id: id, line_no: 1, stock_item_id: itemId, quantity: "2.500", unit: "litre",
+    });
+    await insert(query, "review.report_equipment_lines", {
+      company_id: company, submission_id: id, line_no: 1, asset_id: assetId, duration_minutes: 90,
+    });
+    await query("UPDATE review.submissions SET opened_at = clock_timestamp(), opened_by = $2 WHERE submission_id = $1", [
+      id, w.ceo.userId,
+    ]);
+    await query(
+      `UPDATE review.submissions SET status = 'approved', decided_by = $2,
+         decided_at = coalesce($3::timestamptz, clock_timestamp())
+        WHERE submission_id = $1`,
+      [id, w.ceo.userId, approvedAt],
+    );
+    for (const [recordId, type, amount] of [
+      [mutationId, "inventory_mutation", "3.75"],
+      [usageId, "equipment_usage_record", "22.50"],
+    ] as const) {
+      await query(
+        `INSERT INTO financial.records (company_id, record_id, record_type, job_id, submission_id, line_no,
+           worker_id, amount, currency, approved_by, approved_at)
+         SELECT company_id, $2, $3, job_id, submission_id, 1, submitter_id, $4, 'GBP', decided_by, decided_at
+           FROM review.submissions WHERE submission_id = $1`,
+        [id, recordId, type, amount],
+      );
+    }
+    await insert(query, "financial.inventory_mutations", {
+      company_id: company, record_id: mutationId, stock_item_id: itemId, quantity: "2.500", unit: "litre",
+      location_id: locationId, unit_cost: "1.5000",
+    });
+    await insert(query, "financial.equipment_usage_records", {
+      company_id: company, record_id: usageId, asset_id: assetId, duration_minutes: 90, cost_model: "per_hour",
+      cost_rate: "15.00",
+    });
+  });
+  return { mutationId, usageId, itemId, locationId, assetId, submissionId: id };
+}
+
+
+const post = (who: Person, path: string, body: object) => call(who, "post", `/financial${path}`, body);
+
+const reasonText = "The figure was typed in wrongly";
+
+/** A request made through the route; the body is what the record's screen would send. */
+async function request(who: Person, recordId: string, more: Row = {}) {
+  const requestId = (more.requestId as string | undefined) ?? randomUUID();
+  const body = { requestId, kind: "adjustment", reason: reasonText, baseSequence: 0, ...more };
+  const res = await post(who, `/records/${recordId}/correction-requests`, body);
+  return { res, requestId, body };
+}
+async function requested(who: Person, recordId: string, more: Row = {}) {
+  const made = await request(who, recordId, more);
+  expect([made.res.status, made.res.body.error]).toEqual([201, undefined]);
+  return made;
+}
+const approve = (who: Person, requestId: string, more: Row = {}) =>
+  post(who, `/correction-requests/${requestId}/approve`, { exported: false, ...more });
+async function approved(who: Person, requestId: string, more: Row = {}) {
+  const res = await approve(who, requestId, more);
+  expect([res.status, res.body.error]).toEqual([200, undefined]);
+  return res.body.data as Body;
+}
+const reject = (who: Person, requestId: string, decisionNote = "That figure was right all along") =>
+  post(who, `/correction-requests/${requestId}/reject`, { decisionNote });
+const refused = (res: { status: number; body: Body }) => [res.status, res.body.error?.code];
+
+/** Every audit entry and event of a correction, by the type its writer's insert carries. */
+const TRACES = /^((void|adjustment)_request_created|correction_(approved|rejected)|Correction\w+|\w+RecordCreated)$/;
+
+/** The writes of the audit and event writers while `work` ran, as the values they were given. */
+async function traced(work: () => Promise<unknown>) {
+  const sent = await statementsDuring(pools.app, work);
+  return sent
+    .filter(({ values }) => TRACES.test(String(values[1])))
+    .map(({ values }) => ({ type: String(values[1]), values }));
+}
+const types = (rows: { type: string }[]) => rows.map((row) => row.type).sort();
+const jsonOf = (values: unknown[]) =>
+  values.flatMap((value) => (typeof value === "string" && value.startsWith("{") ? [JSON.parse(value) as Body] : []));
+/** An event's payload, or the two sides of an audit entry. */
+const valuesOfTrace = (rows: { type: string; values: unknown[] }[], type: string) =>
+  jsonOf(rows.find((row) => row.type === type)!.values);
+
+/** The rows a correction command may write, for "nothing was written". */
+async function written(w: World) {
+  const [row] = await owner<Record<string, number>>(
+    `SELECT (SELECT count(*) FROM financial.correction_requests WHERE company_id = $1)::int AS requests,
+            (SELECT count(*) FROM financial.correction_requests WHERE company_id = $1 AND status <> 'pending')::int AS decided,
+            (SELECT count(*) FROM financial.correction_records WHERE company_id = $1)::int AS corrections`,
+    [w.companyId],
+  );
+  return row!;
+}
+
+describe("requesting and approving", () => {
+  it("adjusts hours by a manager's request, showing them no rate, and repeats write nothing", async () => {
+    const w = await world();
+    const { recordId } = await labour(w, 10);
+    const rate = await request(w.pm, recordId, { rate: NEW_RATE });
+    const other = await request(w.pm, recordId, { rate: "not a number" });
+    expect(refused(rate.res)).toEqual([400, "VALIDATION_ERROR"]);
+    expect(other.res.body.error.details).toEqual(rate.res.body.error.details);
+
+    const made = await requested(w.pm, recordId, { workedSeconds: 1800 });
+    expect(made.res.body.data).toMatchObject({
+      status: "pending", values: { workedSeconds: 1800 }, valuesHidden: false, recordType: "timesheet_entry",
+    });
+    const before = await written(w);
+    const again = await post(w.pm, `/records/${recordId}/correction-requests`, made.body);
+    expect([again.status, again.body.data.requestId]).toEqual([200, made.requestId]);
+    expect(refused((await request(w.pm, recordId, { requestId: made.requestId, workedSeconds: 900 })).res)).toEqual([409, "ID_IN_USE"]);
+    expect(refused((await request(w.pm, recordId, { workedSeconds: 900 })).res)).toEqual([409, "CORRECTION_PENDING"]);
+    expect(await written(w)).toEqual(before);
+
+    const mine = await read(w.pm, `/correction-requests/${made.requestId}`);
+    expect(mine.data).toMatchObject({ resultingWorkedSeconds: 1800, resultingBillableSeconds: 1800, canDecide: false });
+    expect(Object.keys(mine.data)).not.toContain("resultingAmount");
+    const shown = await read(w.ceo, `/correction-requests/${made.requestId}`);
+    expect(shown.data).toMatchObject({ resultingAmount: "3695.59", canDecide: true, exported: false, overlaps: [] });
+    expect(refused(await approve(w.pm, made.requestId))).toEqual([403, "FORBIDDEN"]);
+    expect(refused(await approve(w.ceo, made.requestId, { exported: true }))).toEqual([409, "RECORD_CHANGED"]);
+    expect(refused(await approve(w.ceo, made.requestId, { confirmedOverlaps: [randomUUID()] }))).toEqual([400, "VALIDATION_ERROR"]);
+    expect(await written(w)).toEqual(before);
+
+    let done: Body = {};
+    const trace = await traced(async () => (done = await approved(w.ceo, made.requestId)));
+    expect(types(trace)).toEqual(["AdjustmentRecordCreated", "CorrectionApproved", "correction_approved"]);
+    expect(valuesOfTrace(trace, "CorrectionApproved")).toContainEqual({
+      requestId: made.requestId, recordId, jobId: w.jobId, payFlagged: false,
+    });
+    expect(valuesOfTrace(trace, "AdjustmentRecordCreated")[0]).toMatchObject({
+      recordId, workerId: w.worker.userId, stock: null,
+    });
+    const [before_, after_] = valuesOfTrace(trace, "correction_approved");
+    expect([before_!.workedSeconds, after_!.workedSeconds, after_!.status]).toEqual([3600, 1800, "adjusted"]);
+    expect(done).toMatchObject({
+      status: "approved", confirmedOwnEntry: false, record: { status: "adjusted", sequence: 1, currentAmount: "3695.59" },
+      correction: { sequence: 1, correctedAmount: "3695.59", delta: "-3695.58", correctedWorkedSeconds: 1800 },
+    });
+    const [correction] = await owner<Body>(
+      `SELECT c.approved_at = q.decided_at AS same, c.approved_by = q.decided_by AS by_same
+         FROM financial.correction_records c JOIN financial.correction_requests q USING (company_id, request_id)
+        WHERE c.company_id = $1`,
+      [w.companyId],
+    );
+    expect(correction).toEqual({ same: true, by_same: true });
+    const after = await written(w);
+    let repeated: Body = {};
+    const nothing = await traced(async () => {
+      repeated = await approved(w.ceo, made.requestId);
+      expect((await post(w.pm, `/records/${recordId}/correction-requests`, made.body)).status).toBe(200);
+    });
+    expect(nothing).toEqual([]);
+    expect([repeated.correction.correctionId, repeated.confirmedOwnEntry]).toEqual([done.correction.correctionId, null]);
+    expect(refused(await reject(w.ceo, made.requestId))).toEqual([409, "ALREADY_DECIDED"]);
+    expect(await written(w)).toEqual(after);
+    expect(refused((await request(w.pm, recordId, { workedSeconds: 900 })).res)).toEqual([409, "RECORD_CHANGED"]);
+  });
+
+  it("answers in the order of UC5-04: scope, the record, its state, then the values", async () => {
+    const w = await world();
+    const { recordId } = await labour(w, 10);
+    expect(refused((await request(w.otherPm, recordId, { workedSeconds: 900 })).res)).toEqual([404, "NOT_FOUND"]);
+    expect(refused((await request(w.pm, randomUUID(), { workedSeconds: 900 })).res)).toEqual([404, "NOT_FOUND"]);
+    expect(refused((await request(w.worker, recordId, { workedSeconds: 900 })).res)).toEqual([403, "FORBIDDEN"]);
+    expect(refused((await request(w.pm, recordId, { kind: "void", workedSeconds: 900 })).res)).toEqual([400, "VALIDATION_ERROR"]);
+    expect(refused((await request(w.pm, recordId, { amount: "1.00" })).res)).toEqual([400, "VALIDATION_ERROR"]);
+    expect(refused((await request(w.pm, recordId, { billableSeconds: 3601 })).res)).toEqual([422, "BILLABLE_OUT_OF_RANGE"]);
+    expect(refused((await request(w.pm, recordId, { billableSeconds: 1800 })).res)).toEqual([400, "VALIDATION_ERROR"]);
+    expect(refused((await request(w.pm, recordId, { workedSeconds: 900, reason: "short" })).res)).toEqual([400, "VALIDATION_ERROR"]);
+    expect((await written(w)).requests).toBe(0);
+  });
+
+  it("voids stock with the change to the count, and a voided record is not voided again", async () => {
+    const w = await world();
+    const made = await usage(w, w.jobId);
+    const asked = await requested(w.pm, made.mutationId, { kind: "void" });
+    const trace = await traced(() => approved(w.ceo, asked.requestId));
+    expect(valuesOfTrace(trace, "VoidRecordCreated")[0]).toMatchObject({
+      recordType: "inventory_mutation",
+      stock: { stockItemId: made.itemId, locationId: made.locationId, quantity: "2.500" },
+    });
+    expect(refused((await request(w.pm, made.mutationId, { kind: "void", baseSequence: 1 })).res)).toEqual([422, "ALREADY_VOIDED"]);
+  });
+});
+
+describe("rejecting", () => {
+  it("records the note, changes nothing, and frees the record", async () => {
+    const w = await world();
+    const { entry } = await cost(w);
+    const asked = await requested(w.pm, entry, { amount: "20.00" });
+    let res = { status: 0, body: {} as Body };
+    const trace = await traced(async () => (res = await reject(w.ceo, asked.requestId)));
+    expect(types(trace)).toEqual(["CorrectionRejected", "correction_rejected"]);
+    expect([res.status, res.body.data.status, res.body.data.resultingAmount]).toEqual([200, "rejected", null]);
+    const after = await written(w);
+    expect(after.corrections).toBe(0);
+    const nothing = await traced(async () => {
+      expect((await reject(w.ceo, asked.requestId, "Another note entirely")).body.data.decisionNote).toBe(
+        "That figure was right all along",
+      );
+      expect(refused(await approve(w.ceo, asked.requestId))).toEqual([409, "ALREADY_DECIDED"]);
+    });
+    expect(nothing).toEqual([]);
+    expect(await written(w)).toEqual(after);
+    await requested(w.pm, entry, { amount: "21.00" });
+  });
+});
+
+describe("one's own record", () => {
+  const direct = (w: World) => ({ is_direct: true, submitter_id: w.ceo.userId });
+
+  it("is not for whoever added it to correct, but for the only CEO deciding another's request", async () => {
+    const w = await world();
+    const { entry, line } = await cost(w, {}, direct(w));
+    expect(refused((await request(w.ceo, entry, { amount: "20.00" })).res)).toEqual([403, "OWN_RECORD"]);
+    const asked = await requested(w.pm, entry, { amount: "20.00" });
+    const second = await user(w.companyId, "ceo");
+    expect((await read(w.ceo, `/correction-requests/${asked.requestId}`)).data.canDecide).toBe(false);
+    expect(refused(await approve(w.ceo, asked.requestId))).toEqual([403, "OWN_RECORD"]);
+    expect(refused(await reject(w.ceo, asked.requestId))).toEqual([403, "OWN_RECORD"]);
+    await owner("UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1", [second.userId]);
+    expect((await read(w.ceo, `/correction-requests/${asked.requestId}`)).data.canDecide).toBe(true);
+    const trace = await traced(() => approved(w.ceo, asked.requestId));
+    expect(valuesOfTrace(trace, "correction_approved")[1]).toMatchObject({ onlyCeo: true });
+    // The client charge is the CEO's to correct, their own or not.
+    const charge = await requested(w.ceo, line!, { amount: "30.00" });
+    await approved(w.ceo, charge.requestId);
+  });
+});
+
+describe("reversing a void", () => {
+  it("of hours asks for the overlapping ones by name", async () => {
+    const w = await world();
+    const first = await labour(w, 10);
+    const gone = await requested(w.pm, first.recordId, { kind: "void" });
+    await approved(w.ceo, gone.requestId);
+    // The same hours, sent and approved again: Phase 4 asks to name the first, voided or not.
+    const [gonesOwn] = await owner<{ submission_id: string }>(
+      "SELECT submission_id FROM financial.records WHERE record_id = $1", [first.recordId],
+    );
+    const second = await labour(w, 10, w.jobId, [gonesOwn!.submission_id]);
+    const [other] = await owner<{ submission_id: string }>(
+      "SELECT submission_id FROM financial.records WHERE record_id = $1", [second.recordId],
+    );
+    const back = await requested(w.ceo, first.recordId, { baseSequence: 1, workedSeconds: 3600, billableSeconds: 3600 });
+    const shown = await read(w.ceo, `/correction-requests/${back.requestId}`);
+    expect(shown.data).toMatchObject({ overlapsToConfirm: true, confirmedOwnEntry: false });
+    expect(shown.data.overlaps.map((o: Body) => o.submissionId)).toEqual([other!.submission_id]);
+    const before = await written(w);
+    const unnamed = await approve(w.ceo, back.requestId);
+    expect(refused(unnamed)).toEqual([409, "OVERLAP_NOT_CONFIRMED"]);
+    expect(unnamed.body.error.details.records.map((o: Body) => o.submissionId)).toEqual([other!.submission_id]);
+    expect(await written(w)).toEqual(before);
+    const trace = await traced(() =>
+      approved(w.ceo, back.requestId, { confirmedOverlaps: [other!.submission_id] }),
+    );
+    expect(valuesOfTrace(trace, "correction_approved")[1]).toMatchObject({
+      confirmedOverlaps: [other!.submission_id], confirmedOwnEntry: false,
+    });
+  });
+
+  it("of a cost asks for the like costs by name", async () => {
+    const w = await world();
+    const first = await cost(w, { billable_to_client: false });
+    const gone = await requested(w.pm, first.entry, { kind: "void" });
+    await approved(w.ceo, gone.requestId);
+    const second = await cost(w, { billable_to_client: false });
+    const back = await requested(w.pm, first.entry, { baseSequence: 1, amount: "18.40" });
+    const unnamed = await approve(w.ceo, back.requestId);
+    expect(refused(unnamed)).toEqual([409, "COST_NOT_CONFIRMED"]);
+    expect(unnamed.body.error.details.records).toEqual([{ recordId: second.entry, jobId: w.jobId }]);
+    expect((await read(w.ceo, `/correction-requests/${back.requestId}`)).data.costsToConfirm).toEqual([
+      { recordId: second.entry, jobId: w.jobId },
+    ]);
+    await approved(w.ceo, back.requestId, { confirmedCosts: [second.entry] });
+  });
+});
+
+describe("the lists", () => {
+  it("queues the waiting oldest first, lists the decided newest first, and a cursor keeps its direction", async () => {
+    const w = await world();
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const { entry } = await cost(w, { billable_to_client: false, amount: `${10 + i}.00` });
+      ids.push((await requested(w.pm, entry, { kind: "void" })).requestId);
+    }
+    const of = (body: Body) => body.data.map((row: Body) => row.requestId);
+    const first = await read(w.ceo, "/correction-requests?status=pending&limit=2");
+    expect(of(first)).toEqual(ids.slice(0, 2));
+    const cursor = encodeURIComponent(first.pagination.nextCursor);
+    expect(of(await read(w.ceo, `/correction-requests?status=pending&limit=2&cursor=${cursor}`))).toEqual([ids[2]]);
+    expect(await status(w.ceo, `/correction-requests?status=approved&cursor=${cursor}`)).toBe(400);
+    for (const id of ids.slice(0, 2)) await approved(w.ceo, id);
+    expect(of(await read(w.pm, "/correction-requests?status=approved"))).toEqual([ids[1], ids[0]]);
+    expect(of(await read(w.otherPm, "/correction-requests?status=pending"))).toEqual([]);
+    expect(await status(w.otherPm, `/correction-requests/${ids[2]}`)).toBe(404);
+    expect(await status(w.ceo, "/correction-requests")).toBe(400);
+  });
+});
+
+describe("two at once", () => {
+  it("writes one correction for two approvals, and one decision for approve against reject", async () => {
+    const w = await world();
+    for (const second of ["approve", "reject"] as const) {
+      const { recordId } = await labour(w, second === "approve" ? 10 : 20);
+      const asked = await requested(w.pm, recordId, { workedSeconds: 1800 });
+      const before = await written(w);
+      const both = await Promise.all([
+        approve(w.ceo, asked.requestId),
+        second === "approve" ? approve(w.ceo, asked.requestId) : reject(w.ceo, asked.requestId),
+      ]);
+      const after = await written(w);
+      expect(after.decided - before.decided).toBe(1);
+      if (second === "approve") {
+        expect(both.map((res) => res.status)).toEqual([200, 200]);
+        expect(after.corrections - before.corrections).toBe(1);
+      } else {
+        expect(both.map((res) => res.status).sort()).toEqual([200, 409]);
+      }
+    }
+  });
+
+  it("leaves one request waiting of two made at once", async () => {
+    const w = await world();
+    const { entry } = await cost(w);
+    const both = await Promise.all([request(w.pm, entry, { amount: "20.00" }), request(w.pm, entry, { amount: "21.00" })]);
+    expect(both.map((made) => made.res.status).sort()).toEqual([201, 409]);
+    expect((await written(w)).requests).toBe(1);
+  });
+});

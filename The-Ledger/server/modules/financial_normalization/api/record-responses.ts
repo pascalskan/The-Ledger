@@ -212,7 +212,16 @@ export const recordDetailSchema = (sight: Sight): z.ZodTypeAny =>
   }));
 
 /** A request with its record and what approving it would do (§6.2). */
-export const requestDetailSchema = (sight: Sight): z.ZodTypeAny => {
+export const requestDetailSchema = (sight: Sight): z.ZodTypeAny => detailSchema(sight, () => ({}));
+
+/** The answer of an approval: the detail, with the correction it made. */
+export const approvalSchema = (sight: Sight): z.ZodTypeAny =>
+  detailSchema(sight, (recordType) => ({
+    correction: correctionSchema(sight, recordType),
+    confirmedOwnEntry: z.boolean().nullable(),
+  }));
+
+function detailSchema(sight: Sight, more: (recordType: RecordType) => z.ZodRawShape): z.ZodTypeAny {
   const nullable = whole.nullable();
   const facts: z.ZodRawShape = sight.decides
     ? {
@@ -236,8 +245,9 @@ export const requestDetailSchema = (sight: Sight): z.ZodTypeAny => {
     chargeStands: z.boolean(),
     canDecide: z.boolean(),
     ...facts,
+    ...more(recordType),
   }));
-};
+}
 
 /** A request of a list. */
 export const listedRequestSchema = (sight: Sight): z.ZodTypeAny =>
@@ -274,8 +284,8 @@ function shaped(schema: z.ZodTypeAny, value: unknown): unknown {
   return parsed.data;
 }
 
-export function sendOne(res: Response, schema: z.ZodTypeAny, value: unknown): void {
-  res.status(200).json({ data: shaped(schema, value) });
+export function sendOne(res: Response, schema: z.ZodTypeAny, value: unknown, status = 200): void {
+  res.status(status).json({ data: shaped(schema, value) });
 }
 
 export function sendPage(
