@@ -51,7 +51,11 @@ export type RefusalCode =
   | "ALREADY_DECIDED"
   | "BILLABLE_OUT_OF_RANGE"
   | "OVERLAP_NOT_CONFIRMED"
-  | "COST_NOT_CONFIRMED";
+  | "COST_NOT_CONFIRMED"
+  | "OWN_RECORD"
+  | "ID_IN_USE"
+  | "CORRECTION_PENDING"
+  | "RECORD_CHANGED";
 
 /** A rule of the module said no. */
 export class RefusalError extends Error {
@@ -59,6 +63,8 @@ export class RefusalError extends Error {
   constructor(
     readonly code: RefusalCode,
     message: string,
+    /** The records to name, of the two confirmations (§6.4). */
+    readonly details?: { readonly records: readonly Readonly<Record<string, unknown>>[] },
   ) {
     super(message);
   }

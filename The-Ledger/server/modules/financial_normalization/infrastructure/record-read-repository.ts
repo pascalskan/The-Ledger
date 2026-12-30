@@ -49,7 +49,8 @@ function recordStatement(company: string, chosen: SQL): SQL {
            coalesce(c.corrected_amount, r.amount)::text AS current_amount, r.status,
            coalesce(c.sequence, 0) AS sequence, q.request_id AS pending_request_id, r.approved_by,
            ${epoch(sql`r.approved_at`)} AS approved_at, ${micros(sql`r.approved_at`)} AS position,
-           t.shift_id, ${epoch(sql`t.started_at`)} AS started_at, ${epoch(sql`t.ended_at`)} AS ended_at,
+           t.shift_id, ceil(extract(epoch FROM (t.ended_at - t.started_at)))::int AS shift_span,
+           ${epoch(sql`t.started_at`)} AS started_at, ${epoch(sql`t.ended_at`)} AS ended_at,
            t.work_date::text AS work_date, t.break_minutes, t.worked_seconds, t.billable_seconds,
            t.rate::text AS rate, t.rate_source, t.classification, t.pm_closed, t.billable_adjustment_reason,
            e.category, e.date_incurred::text AS date_incurred, e.description, e.billable_to_client,
@@ -91,6 +92,7 @@ function detailOf(recordType: RecordType, row: Row): StoredDetail {
       return {
         recordType,
         shiftId: text(row.shift_id),
+        shiftSpanSeconds: whole(row.shift_span),
         startedAt: at(row.started_at),
         endedAt: at(row.ended_at),
         workDate: text(row.work_date),

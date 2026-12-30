@@ -57,7 +57,7 @@ export type {
 export const readApprovalForEffects = createReadApprovalForEffects(reviewRepository);
 
 /** For Phase 5 (§4.7). */
-export const { lockWorkerTime, findApprovedOverlaps, findEnteredByActor } = publicReads;
+export const { lockWorkerTime, findApprovedOverlaps, findEnteredByActor, isOnlyCeoForCorrection } = publicReads;
 
 /** Of the users given, those with a submission waiting that they sent or whose work it is. No lock. */
 export const submittersInReview = (uow: UnitOfWork, userIds: readonly string[]) =>
