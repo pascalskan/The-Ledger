@@ -8,11 +8,11 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import { spyOnStatements } from '../../support/phase1/statement-spy.ts';
 import type { Gate } from '../../support/phase2/http.ts';
 import {
-  archiveSite, get, inventoryGate, makeItem, makeLocation, move, pages, patch, post, refused, replenish, scene, sent, stocked,
+  aget, apost, newAssetAsk, archiveSite, get, inventoryGate, makeItem, makeLocation, move, pages, patch, post, refused, replenish, scene, sent, stocked,
   storeBody, tokenFor, vanBody, writeOff, depotBody, type Body, type Scene,
 } from '../../support/phase4a/app.ts';
 import { holdRowLock, started, waitForLockWaiters } from '../../support/phase4a/races.ts';
-import { committed, insert, seedItem, seedLocation, seedMovement, seedRequest, still, sumsHold } from '../../support/phase4a/seeds.ts';
+import { committed, insert, seedAsset, seedItem, seedLocation, seedMovement, seedRequest, still, sumsHold } from '../../support/phase4a/seeds.ts';
 import { auditEntries, recordedEvents } from '../../support/phase3/part-1.ts';
 import { seedUser } from '../../support/users.ts';
 
@@ -312,5 +312,37 @@ describe('G4a-65 lists hold nothing of another company', () => {
     }
     const changes = await pages(g, a.c1, '/price-changes', 1);
     expect(changes.map((r) => r.previous?.unitCost ?? null)).toEqual(['2.5000', null]);
+  });
+});
+
+describe('G4a-65 equipment lists hold nothing of another company', () => {
+  it('G4a-65: assets, their attention lists, requests, rate changes with `previous` and both catalogue reads of A hold nothing of B', async () => {
+    const worlds = [];
+    for (const marker of ['1111.11', '7373.73']) {
+      const s = await scene(h);
+      const job = await seedAsset(h, s, { rate: marker, purchaseCost: marker, target: { jobId: s.j1 } });
+      const held = await seedAsset(h, s, { rate: marker, target: { workerId: s.worker1.userId } });
+      const sited = await seedAsset(h, s, { rate: marker, target: { siteId: s.s2 } });
+      sent(await apost(g, s.p1, '/requests', newAssetAsk({ costRate: marker })), 201);
+      sent(await apost(g, s.c1, `/${job.assetId}/rate`, { costModel: 'per_use', costRate: '2.00' }), 200);
+      await h.ownerQuery(`UPDATE operational.jobs SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancellation_reason = 'Gate', updated_at = now() WHERE job_id = $1`, [s.j1, s.ceo.userId]);
+      await h.ownerQuery(`UPDATE identity.users SET status = 'deactivated', deactivated_at = now(), updated_at = now() WHERE user_id = $1`, [s.worker1.userId]);
+      await archiveSite(h, s, s.s2);
+      worlds.push({ s, ids: [s.companyId, job.assetId, held.assetId, sited.assetId, job.rateId, s.j1, s.s2, s.ceo.userId, s.pm1.userId, s.worker1.userId] });
+    }
+    const [mine, theirs] = worlds as [typeof worlds[number], typeof worlds[number]];
+    const foreignAsset = theirs.ids[1]!;
+    const paths = [
+      '/', '/requests', '/rate-changes', '/catalogue', `/catalogue?ids=${foreignAsset}`, `/?workerId=${theirs.s.worker1.userId}`, `/?siteId=${theirs.s.s2}`,
+      '/attention/job-over', '/attention/holder-inactive', '/attention/site-archived',
+    ];
+    for (const path of paths) {
+      const res = await aget(g, mine.s.c1, path);
+      const text = JSON.stringify(res.status === 200 ? res.body.data : []);
+      expect([path, [200, 404].includes(res.status)]).toEqual([path, true]);
+      expect(theirs.ids.filter((x) => text.includes(x)), path).toEqual([]);
+      expect([path, text.includes('7373.73')]).toEqual([path, false]);
+    }
+    expect(sent(await aget(g, mine.s.c1, '/attention/job-over'), 200), 'the twin').toHaveLength(1);
   });
 });

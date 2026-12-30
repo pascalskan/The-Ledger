@@ -1,6 +1,6 @@
 /**
- * Phase 4a gate, part 4a.1: who may call what, and another company's ids (spec 9.2: G4a-11, 12). Part 4a.2 adds the
- * asset routes, and `LOCATION_NOT_AVAILABLE` for a place of B; 4a.3 the same for an override.
+ * Phase 4a gate: who may call what, and another company's ids (spec 9.2: G4a-11, 12), the asset routes of part 4a.2
+ * included. 4a.3 adds `LOCATION_NOT_AVAILABLE` for an override.
  */
 import { archivedEquipmentPort } from '../../../modules/identity/index.ts';
 import { randomUUID } from 'node:crypto';
@@ -11,10 +11,10 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import { portalToken } from '../../support/keys.ts';
 import type { Gate } from '../../support/phase2/http.ts';
 import {
-  ask, inventoryGate, move, post, receipt, refused, scene, stock, stocked, storeBody, vanBody, writeOff, type Scene,
+  apatch, apost, ask, assetBody, assignment, inventoryGate, kit, move, newAssetAsk, post, receipt, refused, scene, stock, stocked, storeBody, vanBody, writeOff, type Scene,
 } from '../../support/phase4a/app.ts';
-import { idsOf, ROUTES, type Ids, type Route } from '../../support/phase4a/routes.ts';
-import { still } from '../../support/phase4a/seeds.ts';
+import { idsOf, KIT_ROUTES, kitIdsOf, ROUTES, type Ids, type KitIds, type KitRoute, type Route } from '../../support/phase4a/routes.ts';
+import { seedAsset, still } from '../../support/phase4a/seeds.ts';
 
 let h: Harness;
 let g: Gate;
@@ -22,6 +22,8 @@ let s: Scene;
 let other: Scene;
 let ids: Ids;
 let foreign: Ids;
+let kitIds: KitIds;
+let foreignKit: KitIds;
 
 beforeAll(async () => {
   h = await createHarness();
@@ -31,12 +33,15 @@ beforeAll(async () => {
   other = await scene(h);
   ids = await idsOf(h, s, await stocked(g, s));
   foreign = await idsOf(h, other, await stocked(g, other));
+  kitIds = await kitIdsOf(h, s);
+  foreignKit = await kitIdsOf(h, other);
 });
 afterAll(async () => {
   await h?.close();
 });
 
 const call = (r: Route, w: Ids, token: string | undefined, body?: unknown) => stock(g, r.method, r.path(w), token, body ?? r.body?.(w));
+const gear = (r: KitRoute, w: KitIds, token: string | undefined) => kit(g, r.method, r.path(w), token, r.body?.(w));
 
 describe('G4a-11 roles, portals and no other way in', () => {
   it('G4a-11: a worker is refused on every route of 6.1 but the catalogue, before any row is read (403), and writes nothing', async () => {
@@ -53,6 +58,21 @@ describe('G4a-11 roles, portals and no other way in', () => {
       for (const r of ROUTES.filter((x) => !x.roles.includes('pm'))) refused(await call(r, ids, s.p1), 'FORBIDDEN', r.name);
       for (const r of ROUTES.filter((x) => !x.roles.includes('ceo'))) refused(await call(r, ids, s.c1), 'FORBIDDEN', r.name);
       refused(await post(g, s.p1, '/write-offs', writeOff(ids.itemId, ids.depot, '1')), 'FORBIDDEN', 'a PM writes off');
+    });
+  });
+
+  it('G4a-11: the asset routes: a worker only the catalogue, a PM none of the CEO’s, a CEO none of the PM’s; no portal, no token', async () => {
+    const portal = portalToken({ portalAccountId: randomUUID(), companyId: s.companyId, clientId: s.clientId });
+    await still(h, s.companyId, async () => {
+      for (const [role, token] of [['worker', s.w1], ['pm', s.p1], ['ceo', s.c1]] as const) {
+        for (const r of KIT_ROUTES.filter((x) => !x.roles.includes(role))) refused(await gear(r, kitIds, token), 'FORBIDDEN', `${role} ${r.name}`);
+      }
+      for (const r of KIT_ROUTES) {
+        for (const token of [portal, undefined]) {
+          const res = await gear(r, kitIds, token);
+          expect([r.name, [401, 403].includes(res.status), res.body.data]).toEqual([r.name, true, undefined]);
+        }
+      }
     });
   });
 
@@ -95,6 +115,39 @@ describe('G4a-12 another company’s ids answer as unknown ones (Inv 24)', () =>
         refused(await call(r, unknown(), roleToken[role]), 'NOT_FOUND', `${r.name} unknown`);
       }
     }));
+  });
+
+  it('G4a-12: every asset route with B’s ids answers 404, as with unknown ones', async () => {
+    const nobody: KitIds = {
+      assetId: randomUUID(), rateId: randomUUID(), jobId: randomUUID(), assignmentId: randomUUID(), maintainedId: randomUUID(), maintenanceId: randomUUID(), requestId: randomUUID(),
+    };
+    await still(h, other.companyId, () => still(h, s.companyId, async () => {
+      for (const r of KIT_ROUTES.filter((x) => x.names)) {
+        const token = r.roles.includes('ceo') ? s.c1 : s.p1;
+        // An assignment names its target first (UC4a-17): 404 either way, and the same code for B's as for nobody's.
+        const [theirs, none] = [await gear(r, foreignKit, token), await gear(r, nobody, token)];
+        const want = r.name.endsWith('/assignments') && r.method === 'post' ? 'TARGET_NOT_FOUND' : 'NOT_FOUND';
+        refused(theirs, want, `${r.name} of B`);
+        refused(none, want, `${r.name} unknown`);
+      }
+    }));
+  });
+
+  it('G4a-12: B’s job, site, worker and place in an asset’s body answer as unknown ones', async () => {
+    const free = (await seedAsset(h, s)).assetId;
+    await still(h, s.companyId, async () => {
+      for (const [label, jobId, siteId, workerId, place] of [
+        ['B', other.j1, other.s1, other.worker1.userId, foreign.depot],
+        ['unknown', randomUUID(), randomUUID(), randomUUID(), randomUUID()],
+      ] as const) {
+        refused(await apost(g, s.c1, `/${free}/assignments`, assignment({ jobId })), 'TARGET_NOT_FOUND', `${label} job`);
+        refused(await apost(g, s.c1, `/${free}/assignments`, assignment({ siteId })), 'TARGET_NOT_FOUND', `${label} site`);
+        refused(await apost(g, s.c1, `/${free}/assignments`, assignment({ workerId })), 'TARGET_NOT_FOUND', `${label} worker`);
+        refused(await apost(g, s.c1, '/', assetBody({ locationId: place })), 'LOCATION_NOT_AVAILABLE', `${label} place, create`);
+        refused(await apatch(g, s.c1, `/${free}`, { locationId: place }), 'LOCATION_NOT_AVAILABLE', `${label} place, edit`);
+        refused(await apost(g, s.p1, '/requests', newAssetAsk({ locationId: place })), 'LOCATION_NOT_AVAILABLE', `${label} place, asked`);
+      }
+    });
   });
 
   it('G4a-12: one id of B at a time in a body is 404 (each as an unknown one)', async () => {
