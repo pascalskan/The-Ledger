@@ -12,7 +12,7 @@ import {
   type Registries,
   type TestPools,
 } from "../../platform/testing/index";
-import type { EventEnvelope, ModuleRegistration } from "../../platform";
+import type { EventEnvelope, ModuleRegistration, UnitOfWork } from "../../platform";
 import { createIdentityModule } from "../identity";
 import { operationalModule } from "../operational";
 import { createReviewCentreModule } from "../review_centre";
@@ -46,6 +46,28 @@ const source: ModuleRegistration = {
   ],
 };
 
+/** What the subscribers wrote to the audit log. */
+const audited: (Parameters<UnitOfWork["audit"]["append"]>[0] & { companyId: string })[] = [];
+const inventory = createInventoryModule({ consumeUsage: true });
+const watched: ModuleRegistration = {
+  ...inventory,
+  subscribers: (deps) =>
+    inventory.subscribers!(deps).map((subscriber) => ({
+      ...subscriber,
+      handle: (event, uow) =>
+        subscriber.handle(event, {
+          ...uow,
+          audit: {
+            async append(entry) {
+              const id = await uow.audit.append(entry);
+              audited.push({ ...entry, companyId: event.companyId });
+              return id;
+            },
+          },
+        }),
+    })),
+};
+
 let pools: TestPools;
 let registries: Registries;
 let worker: OutboxWorker;
@@ -60,7 +82,7 @@ beforeAll(() => {
       tenantModule,
       operationalModule,
       createReviewCentreModule({ requireUnfinishedAssets: true }),
-      createInventoryModule({ consumeUsage: true }),
+      watched,
       source,
     ],
     process: "worker",
@@ -187,11 +209,16 @@ describe("approved usage (UC4a-22, 23)", () => {
       [jobId, "negative", "-2.000"],
       [jobId, "negative", "-1.000"],
     ]);
-    const entries = await f.owner<{ n: string }>(
-      "SELECT count(*) AS n FROM inventory.stock_movements WHERE company_id = $1 AND kind = 'usage'",
-      [c.companyId],
-    );
-    expect(entries[0]!.n).toBe("2");
+    const entry = (before: string, after: string) => ({
+      entryType: "stock_low_alert_triggered",
+      jobId,
+      externalReference: jobId,
+      previousValue: { level: before },
+      newValue: expect.objectContaining({ level: after }),
+      metadata: expect.objectContaining({ reason: "negative" }),
+    });
+    const alerted = audited.filter((one) => one.companyId === c.companyId);
+    expect(alerted).toEqual([expect.objectContaining(entry("1.000", "-2.000")), expect.objectContaining(entry("0.000", "-1.000"))]);
   });
 
   it("alerts once as usage takes a level under its threshold", async () => {
@@ -222,6 +249,9 @@ describe("approved usage (UC4a-22, 23)", () => {
       [USED, { ...sent, quantity: "3" }],
       [USED, { ...sent, submissionId: uuid() }],
       [EQUIPMENT, { ...used, durationMinutes: 46 }],
+      // Usage is somebody's: only a direct cost has no worker, and it moves no stock (D-48).
+      [USED, { ...mutation("1"), workerId: null }],
+      [EQUIPMENT, { ...equipment(), workerId: null }],
       // Not the payload.
       [USED, mutation("0")],
       [USED, mutation("-1")],
