@@ -214,6 +214,8 @@ describe("pages", () => {
     for (const [i, target] of [toJob(jobId), toWorker(leaver.userId), toSite(siteId)].entries()) {
       for (const assetId of made.slice(i * 2, i * 2 + 2)) await assign(c.ceo, assetId, target);
     }
+    // Its history's records are made while the job is open: a report is of a shift, and a closed job takes none.
+    const used = [await f.usedAsset(c, made[0]!, jobId, 1), await f.usedAsset(c, made[0]!, jobId, 2)];
     await closeJob(c, jobId);
     await f.archiveSite(c, siteId);
     await f.owner(
@@ -237,7 +239,7 @@ describe("pages", () => {
       await f.owner(
         `INSERT INTO inventory.asset_usage (company_id, equipment_record_id, asset_id, job_id, worker_id,
            submission_id, duration_minutes) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-        [c.companyId, uuid(), assetId, jobId, c.worker.userId, uuid(), i + 1],
+        [c.companyId, used[i]!.recordId, assetId, jobId, c.worker.userId, used[i]!.submissionId, i + 1],
       );
       await post(c.pm, "/assets/requests", {
         requestId: uuid(), kind: "new_asset", ...fields(), costModel: "per_use", costRate: String(i + 1),
@@ -429,7 +431,7 @@ describe("assignment and maintenance (UC4a-17 to 20)", () => {
     const c = await f.company();
     const assetId = await create(c);
     const jobId = await f.job(c, c.otherPm);
-    const [recordId, submissionId] = [uuid(), uuid()];
+    const { recordId, submissionId } = await f.usedAsset(c, assetId, jobId, 90);
     await f.owner(
       `INSERT INTO inventory.asset_usage (company_id, equipment_record_id, asset_id, job_id, worker_id, submission_id,
          duration_minutes) VALUES ($1,$2,$3,$4,$5,$6,90)`,

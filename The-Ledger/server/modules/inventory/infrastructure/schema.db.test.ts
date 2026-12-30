@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestPools, seedCompanies, type TestPools } from "../../../platform/testing/index";
+import { seedUsageRecord } from "../seeded-records.test";
 
 // The stock tables, their grants, constraints and triggers (Phase 4a spec §3.8 to §3.10), asked of the
 // database itself and tried as the app, the worker and the owner, whom no grant stops.
@@ -267,9 +268,15 @@ describe("levels change only through a movement (§3.8)", () => {
   it("applies the worker's usage once, below zero too, whatever is redelivered, and keeps the kinds apart", async () => {
     const w = await world();
     const jobId = await seedJob(w);
+    const made = await seedUsageRecord(
+      pools.owner,
+      { companyId: w.companyId, jobId },
+      { itemId: w.itemId, locationId: w.depotId, quantity: "3" },
+    );
     const usage = {
       company_id: w.companyId, movement_id: randomUUID(), kind: "usage", stock_item_id: w.itemId, location_id: w.depotId,
-      quantity: "-3", job_id: jobId, worker_id: w.userId, submission_id: randomUUID(), source_mutation_id: randomUUID(),
+      quantity: "-3", job_id: jobId, worker_id: w.userId, submission_id: made.submissionId,
+      source_mutation_id: made.recordId,
     };
     const [sql, values] = insert("stock_movements", usage);
     const again: Statement = [`${sql} ON CONFLICT DO NOTHING`, values];
