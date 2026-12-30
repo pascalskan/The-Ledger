@@ -410,7 +410,7 @@ Names as Phase 4a §3.10 (`<table>_pkey`, `_company_id_fkey`, `_<column>_fkey`, 
 | Records whose charge differs (§4.7) | as above | `(approved_at, record_id)` where `status <> 'normalized'` and the type is `expense_entry` or `invoice_line_item` |
 | Job totals | — | the job index; corrections by `(record_id, sequence)` |
 | Corrections of a record | `sequence`, ascending | the unique key |
-| Requests: by status; of a record | `requested_at, request_id`, oldest first | `(status, requested_at, request_id)`; `(record_id, requested_at, request_id)` |
+| Requests: by status; of a record | `requested_at, request_id`: with `status=pending` oldest first, a queue; by another status newest first; of a record oldest first. The cursor holds the direction | `(status, requested_at, request_id)`; `(record_id, requested_at, request_id)` |
 | Entries not yet exported | `work_date, record_id`, oldest first | `timesheet_entries (work_date, record_id)`; the entries' primary key |
 | Corrections after export | `worker_id, work_date, record_id`, ascending | none of its own: driven from `correction_records`, joined by primary key, then sorted |
 | Exports | `created_at, export_id`, newest first | `(created_at, export_id)` |
