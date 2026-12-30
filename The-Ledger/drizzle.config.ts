@@ -17,7 +17,7 @@ export default defineConfig({
   out: "./migrations",
   schema: ["./server/platform/db/schema/*.ts", "./server/modules/*/infrastructure/schema.ts"],
   // Each later phase adds its schema here.
-  schemaFilter: ["audit", "intelligence", "tenant", "identity", "operational", "review", "inventory"],
+  schemaFilter: ["audit", "intelligence", "tenant", "identity", "operational", "review", "inventory", "financial"],
   dbCredentials: {
     host: database.host,
     port: database.port,
