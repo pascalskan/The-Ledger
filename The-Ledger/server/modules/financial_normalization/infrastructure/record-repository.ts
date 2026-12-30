@@ -5,7 +5,7 @@ import type { RecordType } from "../domain/values";
 import { expenseEntries, invoiceLineItems, records, timesheetEntries } from "./schema";
 
 // T5-1 to 3 and T5-6 at an approval. Each insert is `INSERT … SELECT` from the frozen rows of the
-// submission (§3.10): JavaScript's dates drop microseconds, and an amount read back and sent again
+// submission (§3.9): JavaScript's dates drop microseconds, and an amount read back and sent again
 // could differ. The approved rows are the Review Centre's, named in the SQL only and only read.
 
 /** Every row inserted, or a fault: a source row that is missing must not pass for an empty one. */

@@ -1,7 +1,7 @@
 import type { RecordType } from "./values";
 
 // The records an approval makes, as the use cases see them. Every amount and every time of a record is
-// copied from the approved rows by the database (§3.10): none is an argument here.
+// copied from the approved rows by the database (§3.9, "Copied in SQL"): none is an argument here.
 
 export interface RecordRef {
   readonly recordType: RecordType;
