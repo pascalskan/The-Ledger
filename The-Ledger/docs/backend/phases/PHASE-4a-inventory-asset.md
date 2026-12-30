@@ -1,6 +1,6 @@
 # PHASE 4a — INVENTORY & ASSET MODULE
 
-Version: 1.0
+Version: 1.0.1
 Status: **APPROVED** by the owner, December 30, 2026 (D-43 to D-51). PM review of the amendments running.
 Author: `backend-architect`
 Branch: `agent/backend-architect/phase-4a-amend-d43` (from `backend`)
@@ -22,6 +22,7 @@ Branch: `agent/backend-architect/phase-4a-amend-d43` (from `backend`)
 | 0.10.3 | An assignment racing a closing is only refused (§4.13, G4a-33) |
 | 0.11 | Phase 4 is built; this text was compared with it (December 29, 2026). Tests to change first, Phase 3's included (§11.2), a new job T0b; the catalogue port spelled out (§4.6); goods written off while a report waits (§4.4); stock at a closed place listed (§4.10); the owner's questions 1, 2, 3 and 6 completed |
 | 1.0 | The owner's answers (D-43 to D-46): a manager's requests for equipment, its cost and a write-off (§3.14, §4.17); a manager's stores, with `judgeNamedLocations` at approval (§4.3, §4.6); gate rows G4a-88 to 97 |
+| 1.0.1 | Review round 1: other waiting requests and later write-offs shown with a write-off request; a purchase-cost request is checked against the row it was asked on; request ids company-wide; smaller corrections |
 
 Choices the sources did not settle are numbered `OQ4a-nn` and are all decided (§12). Where sources disagree, or this document departs from one, §2.3 says so (`C4a-nn`). A rule marked **own** is this specification's, not a frozen domain's.
 
@@ -214,7 +215,7 @@ So until Phase 5 the levels leave out all usage reported so far; the opening cou
 
 1. One schema, `inventory`, in `server/modules/inventory/`. Phase 3 §3.1 items 2 to 6 apply: `company_id` on every table, composite keys that include it, no id unique on its own, staff referred to by `(company_id, user_id)`, no staff name stored, the Phase 1 text rule, no hard delete.
 2. Keys to other schemas (`tenant.companies`, `identity.users`, `operational.sites`, `operational.jobs`) are added by custom SQL. So are the two keys from `review` into this schema (§3.11).
-3. Every table has `company_id`; it is not repeated below. `created_at`, `updated_at`, `recorded_at`, `set_at`, `assigned_at` and `started_at` default to `clock_timestamp()`. A column that §3.9 leaves to a default is not granted. The one time that is granted is `stock_levels.updated_at`, which the trigger of §3.8 names.
+3. Every table has `company_id`; it is not repeated below. `created_at`, `updated_at`, `recorded_at`, `set_at`, `assigned_at`, `started_at` and `requested_at` default to `clock_timestamp()`. A column that §3.9 leaves to a default is not granted. The one time that is granted is `stock_levels.updated_at`, which the trigger of §3.8 names.
 4. **Money is only in the four cost tables and `asset_requests`** (T4a-2, T4a-6, T4a-8, T4a-9, T4a-13). No catalogue, level, movement, asset, usage or write-off request row holds any.
 
 ### 3.2 Stock: T4a-1 `stock_items`, T4a-2 `stock_item_costs`
@@ -257,7 +258,7 @@ Partial unique keys: one active location per site; one active vehicle location p
 
 | Column | Type | Null | Rules |
 |---|---|---|---|
-| `movement_id` | `uuid` | no | PK with `company_id`. Made by the caller; by the server for `usage` and for the two rows of a transfer |
+| `movement_id` | `uuid` | no | PK with `company_id`. Made by the caller; by the server for `usage`, for the two rows of a transfer and for an approved write-off request |
 | `kind` | `text` | no | `usage` \| `replenishment` \| `transfer_out` \| `transfer_in` \| `writeoff` |
 | `stock_item_id`, `location_id` | `uuid` | no | FKs |
 | `quantity` | `numeric(12,3)` | no | Never 0. Negative for `usage`, `transfer_out`, `writeoff`; positive for the others |
@@ -339,7 +340,7 @@ So for every item and location, `quantity_available = sum(quantity)`. The gate p
 | `asset_assignments` | `assignment_id, asset_id, target_type, job_id, worker_id, site_id, assigned_by` | `ended_at, ended_by, end_reason` | `assigned_at` |
 | `asset_maintenance` | `maintenance_id, asset_id, started_by, ended_assignment_id, notes` | `completed_at, completed_by, completion_notes` | `started_at` |
 | `asset_usage` | none | none | — |
-| `asset_requests` | `request_id, kind, new_asset_id, asset_id, name, asset_type, description, serial_number, purchase_date, location_id, cost_model, cost_rate, purchase_cost, currency, against_rate_id, requested_by` | `status, asset_id, rate_id, purchase_cost_id, decided_by, decided_at, decision_note` | `status, requested_at` |
+| `asset_requests` | `request_id, kind, new_asset_id, asset_id, name, asset_type, description, serial_number, purchase_date, location_id, cost_model, cost_rate, purchase_cost, currency, against_rate_id, against_purchase_cost_id, requested_by` | `status, asset_id, rate_id, purchase_cost_id, decided_by, decided_at, decision_note` | `status, requested_at` |
 | `write_off_requests` | `request_id, stock_item_id, location_id, quantity, reason, requested_by` | `status, decided_by, decided_at, decision_note` | `status, requested_at` |
 
 **`ledger_worker`** (the usage subscriber, §4.7), and nothing else:
@@ -355,7 +356,7 @@ The two insert lists for movements make the kinds separate by grant and check to
 
 ### 3.10 Constraint names and triggers
 
-Every table has `<table>_pkey`, `<table>_company_id_fkey`, and `<table>_<column>_fkey` for each reference. A check breaks with `23514`, a unique key with `23505`, a foreign key with `23503`. References to items, assets, locations, users, sites and jobs are keys, each with `company_id`. `against_rate_id`, `rate_id` and `purchase_cost_id` of a request are keys that include its `asset_id`, so the row is the same asset's. `submission_id` has none: it is copied from Phase 5's record, and Phase 5's check compares it (§4.6). `source_mutation_id` and `equipment_record_id` have none **yet**: their records are Phase 5's, which adds the keys, so that an event without a record dead-letters (§1.5).
+Every table has `<table>_pkey`, `<table>_company_id_fkey`, and `<table>_<column>_fkey` for each reference. A check breaks with `23514`, a unique key with `23505`, a foreign key with `23503`. References to items, assets, locations, users, sites and jobs are keys, each with `company_id`. `against_rate_id`, `against_purchase_cost_id`, `rate_id` and `purchase_cost_id` of a request are keys that include its `asset_id`, so the row is the same asset's. `submission_id` has none: it is copied from Phase 5's record, and Phase 5's check compares it (§4.6). `source_mutation_id` and `equipment_record_id` have none **yet**: their records are Phase 5's, which adds the keys, so that an event without a record dead-letters (§1.5).
 
 | Table | Unique keys | Checks |
 |---|---|---|
@@ -393,7 +394,7 @@ Every table has `<table>_pkey`, `<table>_company_id_fkey`, and `<table>_<column>
 | `asset_assignments_enforce_rules`, `asset_maintenance_enforce_rules` | Any change of an ended or completed row, or of an immutable column (`ended_assignment_id` included) |
 | `assets_status_pairing` (constraint trigger, deferred; on `assets`, assignments and maintenance) | A commit where `assigned` does not match an open assignment, or `maintenance` an open maintenance row |
 | `asset_requests_enforce_rules`, `write_off_requests_enforce_rules` | Any change of a decided row; a change of any column but `status`, the three decision columns, `rate_id`, `purchase_cost_id` and a new asset's `asset_id` |
-| `write_off_movement_paired` (constraint triggers, deferred; on `write_off_requests` when `approved`, on `stock_movements` `WHEN write_off_request_id IS NOT NULL`) | A commit where an approved request has no `writeoff` movement of its item, location, quantity and requester, or a movement names a request that is not approved |
+| `write_off_movement_paired` (constraint triggers, deferred; `AFTER INSERT OR UPDATE` on `write_off_requests` when `approved`, on `stock_movements` `WHEN write_off_request_id IS NOT NULL`) | A commit where an approved request has no `writeoff` movement of its item, location, quantity and requester, or a movement names a request that is not approved |
 
 ### 3.11 Keys on the report lines
 
@@ -422,6 +423,8 @@ No list sorts by a name. Every sort ends with an id, or with a `set_at` that a k
 | Assignment history of an asset | `assigned_at, assignment_id` | `(company_id, asset_id, assigned_at, assignment_id)` |
 | Maintenance and usage of an asset | `started_at, maintenance_id`; `recorded_at, equipment_record_id` | the same columns after `company_id, asset_id` |
 | Requests of either table: all; one requester's (and the count of §4.17); waiting | `requested_at, request_id` | `(company_id, requested_at, request_id)`; `(company_id, requested_by, requested_at, request_id)`; `(company_id, requested_at, request_id) WHERE status = 'pending'` |
+| Other waiting write-off requests of an item and place | `requested_at, request_id`, newest first | `write_off_requests (company_id, stock_item_id, location_id, requested_at, request_id) WHERE status = 'pending'` |
+| Write-offs of an item and place since a time | `recorded_at` | `stock_movements (company_id, stock_item_id, location_id, recorded_at) WHERE kind = 'writeoff'` |
 
 `in_use` is computed (§4.9), so no list filters by it: a filter on `assigned` includes it.
 
@@ -458,11 +461,12 @@ A request is what a manager asks the CEO for (§4.17). It is not the thing asked
 | `purchase_cost` | `numeric(12,2)` | yes | ≥ 0. Set for `purchase_cost`; optional for `new_asset` |
 | `currency` | `text` | no | `GBP` |
 | `against_rate_id` | `uuid` | yes | `rate` only: the rate row in force when asked |
+| `against_purchase_cost_id` | `uuid` | yes | `purchase_cost` only: the purchase-cost row in force when asked; null when the asset had none |
 | `requested_by`, `requested_at` | | no | |
 | `status` | `text` | no | `pending` \| `approved` \| `declined` \| `withdrawn`; default `pending` |
 | `decided_by`, `decided_at` | | yes | Set exactly when not `pending` |
 | `decision_note` | `text` | yes | 1–1,000. **Required** when `declined`; optional when `approved`; else null |
-| `rate_id`, `purchase_cost_id` | `uuid` | yes | The cost rows an approval wrote or found in force. Set exactly when `approved` and the request asked that amount |
+| `rate_id`, `purchase_cost_id` | `uuid` | yes | The cost rows an approval wrote. Set exactly when `approved` and the request asked that amount |
 
 `write_off_requests`: `request_id` (as above); `stock_item_id`, `location_id` (FKs); `quantity numeric(12,3)` > 0; `reason` (1–500, required: it becomes the movement's note); `requested_by`, `requested_at`, `status`, `decided_by`, `decided_at`, `decision_note` as above. It holds no money and no movement id: the movement names the request (§3.4).
 
@@ -815,7 +819,7 @@ After every level of Phases 3 and 4 (and Phase 5's records): **10 asset `NKU` �
 | Assign / close or cancel the job | Job lock. Against closing the assignment is refused (`JOB_NOT_OPEN`): a job closes only from `pending_closure`, which is not a target. Against cancelling it is refused, or the asset is then listed `job_over` |
 | Return or maintain / close the job | An item named that has gone is ignored |
 | Two decisions of one request | Request lock: the second is a repeat or `409 REQUEST_NOT_PENDING` |
-| Approve a rate request / set the rate, or retire | Asset lock: `409 RATE_CHANGED` or `422 ASSET_RETIRED` |
+| Approve a rate or purchase-cost request / set that value, or retire | Asset lock: `409 RATE_CHANGED` or `422 ASSET_RETIRED` |
 | Approve a write-off request / a write-off, a transfer or usage | Level lock: approval checks the new figure |
 | Two asks of one PM for one target | The acting user's row lock; the partial unique index is the net (`409 REQUEST_PENDING`) |
 | Assign / archive the person | Not locked against: an assignment that slips through is listed `holder_inactive` |
@@ -836,7 +840,7 @@ As Phase 3 §4.11: authority, locks, read by id, **then the repeat rule, before 
 | Transfer | `transfer_id`, the same way |
 | Assign, move; start maintenance | `assignment_id`; `maintenance_id`; the same sender, asset and target, even if since ended |
 | Cost, rate, status | The value already in force |
-| Ask (either request) | `request_id`; the same `requested_by` and the same asked values, `againstRateId` included: `200` with the row in its present state |
+| Ask (either request) | `request_id`, looked up company-wide (another requester's is `409 ID_IN_USE`); the same `requested_by` and the same asked values, `againstRateId` and `againstPurchaseCostId` included: `200` with the row in its present state |
 | Approve, decline, withdraw | The row already has that status, decided by the same person: `200`, nothing written, before any other check |
 
 Anything else with a known id is `409 ID_IN_USE`. A doubled click never doubles stock. The repeat is answered before state checks.
@@ -888,13 +892,13 @@ A PM asks; the CEO decides. A request changes nothing until approved: no asset, 
 |---|---|---|---|
 | `new_asset`: every field of UC4a-13 but the id | `description` when `other` (`400`); the place is an active location (`422 LOCATION_NOT_AVAILABLE`) | the place | As UC4a-13, with `new_asset_id` |
 | `rate`: `assetId`, `costModel`, `costRate`, `againstRateId` (the rate row the PM was shown) | asset (`404`); retired (`422 ASSET_RETIRED`); `againstRateId` not in force (`409 RATE_CHANGED`); model and rate already in force (`422 REQUEST_NOT_NEEDED`); one of theirs waiting for this asset's rate (`409 REQUEST_PENDING`) | retired; `againstRateId` still in force (`409 RATE_CHANGED`) | As UC4a-15 |
-| `purchase_cost`: `assetId`, `purchaseCost` | asset; retired; amount in force (`REQUEST_NOT_NEEDED`); one waiting (`REQUEST_PENDING`) | retired | As UC4a-16; an amount by then in force writes no row and links that one |
+| `purchase_cost`: `assetId`, `purchaseCost`, `againstPurchaseCostId` (the row the PM was shown; `null` if none) | asset (`404`); retired (`422 ASSET_RETIRED`); `againstPurchaseCostId` not the row in force, both `null` included (`409 RATE_CHANGED`); amount in force (`422 REQUEST_NOT_NEEDED`); one waiting (`409 REQUEST_PENDING`) | retired; `againstPurchaseCostId` still the row in force (`409 RATE_CHANGED`) | As UC4a-16 |
 | Write-off: `itemId`, `locationId`, `quantity`, `reason` | item and location (`404`); store not open to them (`403`, §4.3); one of theirs waiting for this item and location (`REQUEST_PENDING`); quantity above the level (`409 INSUFFICIENT_STOCK`) | quantity ≤ the level, under its lock; else `INSUFFICIENT_STOCK` and it stays `pending` | As UC4a-12: the same movement, the unit cost in force **then**, note = the reason, `write_off_request_id`, `requested_by` |
 
 - **An approval is the CEO's own command,** run through the same code with its checks and its entries. `created_by`, `set_by` and `recorded_by` are the approving CEO; who asked stays on the request.
 - **A request that cannot be approved** stays `pending` until declined or withdrawn. After `RATE_CHANGED` it never can be: the PM asks again.
 - **The requester is not judged again:** not their status, role or store. The CEO is deciding and could do it directly (D-23). A former PM who is now the CEO may decide their own. Withdrawal is by the requester, in a role that may ask.
-- **What the CEO sees.** A waiting write-off request read alone also gives the present level, the present unit cost and the value (`quantity × unit cost`, computed as `totalCost` is). A waiting `rate` or `purchase_cost` request gives the asset's present status, rate and purchase cost.
+- **What the CEO sees.** A waiting write-off request read alone by the CEO adds `current`: the present level, the present unit cost and the value (`quantity × unit cost`, computed as `totalCost` is); `otherWaiting`, the other waiting requests for this item and place, at most 20, newest first; and `writtenOffSince`, the count and quantity of write-offs of this item at this place since `requestedAt`. So the same missing goods are not written off twice unseen (two PMs asking, or a direct write-off before the approval); nothing is refused for it. A waiting `rate` or `purchase_cost` request gives the asset's present status, rate and purchase cost.
 - **Limits** (as Phase 3 §4.13). One account makes at most 50 requests in 24 hours and 100 in 7 days, both tables together, by `requested_at`, whatever became of them, counting only those after its latest limit lift (`getLimitLiftedAt`, D-41). Over: `429 REQUEST_LIMIT`, with `Retry-After`, `details.retryAfterSeconds` and a `WARN` line. The rule and the line are this module's own, shaped as Phase 3's, on the database clock. Checked for a new id only, after every other check; the acting user's row lock makes two requests of one account run in turn.
 
 ---
@@ -907,7 +911,7 @@ One use case is one Unit of Work. A failed check writes nothing. Every command r
 
 1. A live human user with no causation; `lockAndConfirm` with the roles of the "Who" column. No use case catches its refusal.
 2. The locks of §4.13, in order.
-3. Read by id in a new statement. **Scope first** (§4.3), then the repeat rule of §4.14 or "already in that state", which answers with the row and writes nothing.
+3. Read by id in a new statement; a request id is looked up company-wide, and another requester's is `409 ID_IN_USE`. **Scope first** (§4.3), then the repeat rule of §4.14 or "already in that state", which answers with the row and writes nothing.
 4. State checks, and for a create the parent's scope and state.
 5. The write, then audit and events (§7, §8).
 
@@ -1075,7 +1079,7 @@ A PM filtering movements by a job they do not manage gets `404`, as for an unkno
 | `GET /:assetId/{rates\|purchase-costs}` | Q4a-09 | | Cost history |
 | `GET /rate-changes` (CEO) | Q4a-13 | | Recent rate changes |
 | `GET /requests`, `GET /requests/:requestId` | Q4a-14 | `status` | Requests |
-| `POST /requests` (PM) | UC4a-24 | `requestId, kind`, then by kind, strictly: `new_asset`: `name, type, description?, serialNumber?, purchaseDate?, locationId?, costModel, costRate, purchaseCost?`; `rate`: `assetId, costModel, costRate, againstRateId`; `purchase_cost`: `assetId, purchaseCost` | — |
+| `POST /requests` (PM) | UC4a-24 | `requestId, kind`, then by kind, strictly: `new_asset`: `name, type, description?, serialNumber?, purchaseDate?, locationId?, costModel, costRate, purchaseCost?`; `rate`: `assetId, costModel, costRate, againstRateId`; `purchase_cost`: `assetId, purchaseCost, againstPurchaseCostId` (nullable, required) | — |
 | `POST /requests/:requestId/approve` (CEO) | UC4a-25 | `note?` | — |
 | `POST /requests/:requestId/decline` (CEO) | UC4a-26 | `note` | — |
 | `POST /requests/:requestId/withdraw` (PM) | UC4a-26 | — | — |
@@ -1103,8 +1107,8 @@ Filtering assets by `jobId` answers for any job of the company, since it reads a
 | `UsageRow` | `equipmentRecordId, recordedAt, durationMinutes, jobId, workerId, submissionId`, the last three `null` for a PM on another PM's job |
 | `CatalogueItem` (worker routes) | `itemId, name, sku, category, unit, active` |
 | `CatalogueAsset` (worker routes) | `assetId, name, type, serialNumber, mine, active` |
-| `AssetRequestView` | `requestId, kind, assetId, name, type, description, serialNumber, purchaseDate, locationId, costModel, costRate, purchaseCost, currency, againstRateId, requestedBy: PersonRef, requestedAt, status, decidedBy: PersonRef\|null, decidedAt, decisionNote`; fields a kind does not have are `null`, except that `name` is the asset's for a `rate` or `purchase_cost`. The CEO's single read of a waiting one adds `current: {assetStatus, rate: CostRow, purchaseCost: CostRow\|null}` (`null` for `new_asset`) |
-| `WriteOffRequestView` | `requestId, itemId, itemName, unit, locationId, locationName, quantity, reason, requestedBy: PersonRef, requestedAt, status, decidedBy, decidedAt, decisionNote, movementId`. The CEO's single read of a waiting one adds `current: {level, unitCost, value, currency}` |
+| `AssetRequestView` | `requestId, kind, assetId, name, type, description, serialNumber, purchaseDate, locationId, costModel, costRate, purchaseCost, currency, againstRateId, againstPurchaseCostId, requestedBy: PersonRef, requestedAt, status, decidedBy: PersonRef\|null, decidedAt, decisionNote`; fields a kind does not have are `null`, except that `name` is the asset's for a `rate` or `purchase_cost`. The CEO's single read of a waiting one adds `current: {assetStatus, rate: CostRow, purchaseCost: CostRow\|null}` (`null` for `new_asset`) |
+| `WriteOffRequestView` | `requestId, itemId, itemName, unit, locationId, locationName, quantity, reason, requestedBy: PersonRef, requestedAt, status, decidedBy: PersonRef\|null, decidedAt, decisionNote, movementId`. The CEO's single read of a waiting one adds `current: {level, unitCost, value, currency, otherWaiting: [{requestId, quantity, requestedBy: PersonRef, requestedAt}], writtenOffSince: {count, quantity}}` (§4.17; `quantity` positive) |
 
 Attention lists answer `LevelView` (`negative`, `below-threshold`, `inactive-locations`), `LocationView` (`archived-site-stores`, `holder-inactive-vans`) and `AssetView` (the three equipment lists). `mine` is true when the caller holds the asset by an open worker assignment.
 
@@ -1248,11 +1252,11 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-22 | Make the audit append fail for a transfer | No movement, level, cost or event |
 | G4a-71 | (L), both orders: deactivate a location against a transfer into it; discontinue against a replenishment with `updateCatalogueCost` | One waits and sees the other: no stock in an inactive location; no cost row after discontinuation; never `500` |
 | G4a-88 | **D-45.** P1 replenishes S2's store and S3's; transfers out of each and into each; asks to write off at each; replenishes S2's store at a level of −5. P1 does the same at S1's store, a depot and a van; P2 and C1 at S2's. P1 replenishes S1's store, C1 gives S1 to P2, P1 sends the same request and then a new one | `403 FORBIDDEN`, S, for each at S2 and S3; all the rest succeed; `200` with nothing written, then `403` |
-| G4a-89 | **A write-off request.** P1 asks; read levels, movements, costs, events. C1 reads it; the unit cost changes; C1 approves; approves again. A second request for more than a later write-off leaves: approve, receive the goods, approve. C1 also writes off directly | Nothing but the request and its entry. The detail has the level, the cost and the value. One movement at the **new** cost, `recorded_by` C1, `requested_by` P1, the request id; `stock_writeoff_approved` with `writeOffRequestId`; events; `200`, nothing written. `409 INSUFFICIENT_STOCK`, still `pending`, then approved. The direct write-off works and names no request |
+| G4a-89 | **A write-off request.** P1 asks at a depot; read levels, movements, costs, events. C1 reads it; the unit cost changes; C1 approves; approves again. A second request for more than a later write-off leaves: approve, receive the goods, approve. C1 also writes off directly. P1 and P2 each ask for the same item and place; C1 writes some off directly, then reads P1's; then again with 21 other waiting requests seeded as owner | Nothing but the request and its entry. The detail has the level, the cost and the value. One movement at the **new** cost, `recorded_by` C1, `requested_by` P1, the request id; `stock_writeoff_approved` with `writeOffRequestId`; events; `200`, nothing written. `409 INSUFFICIENT_STOCK`, still `pending`, then approved. The direct write-off works and names no request. `otherWaiting` lists P2's, `writtenOffSince` that count and quantity; then the 20 newest |
 | G4a-90 | Decline with no reason; decline, withdraw and approve twice; approve a declined one; P1 approves; P2 reads and withdraws P1's; C1 withdraws; C1 asks; ask above the level; a second waiting request for one item and location; P1 asks, becomes CEO, approves. Resend a request unchanged, with another quantity, and P2 with its id. As owner: update a decided row; set an approved row with no movement; insert a movement naming a waiting request | `400`; `200` with nothing written; `409 REQUEST_NOT_PENDING`; `403`; `404`; `403`; `403`; `409 INSUFFICIENT_STOCK`; `409 REQUEST_PENDING`; approved. `200`; `409 ID_IN_USE` twice. Triggers, by name |
-| G4a-91 | (L): two approvals of one request; approve against withdraw; approvals of two requests for the same last units; approve against a direct write-off of them | One decision; one movement; the second is `409 INSUFFICIENT_STOCK` and stays `pending`; no deadlock, never `500` |
+| G4a-91 | (L): two approvals of one request; approve against withdraw; approvals of a P1 and a P2 request for the same last units, at a depot or a van; approve against a direct write-off of them | One decision; one movement; the second is `409 INSUFFICIENT_STOCK` and stays `pending`; no deadlock, never `500` |
 | G4a-92 | P1's 51st request in 24 hours and 101st in 7 days, earlier ones declined or withdrawn (inserted as owner); a repeat; P2's; after C1 lifts P1's limits. From 4a.2: the count spread over both tables | `429 REQUEST_LIMIT`, `Retry-After`, S; `200`; succeeds; succeeds |
-| G4a-97 | **Roles in one place** (D-43). Scan the module's source outside `domain/access-policy.ts` and its tests, and its migrations, for `ceo` and `pm` as string literals; read every constraint and trigger function of `inventory` | None found |
+| G4a-97 | **Roles in one place** (D-43). Scan the module's source outside `domain/access-policy.ts` and every test file (`*.test.ts`, `*.db.test.ts`), and its migrations, for `ceo` and `pm` as string literals; read every constraint and trigger function of `inventory` | None found |
 | G4a-62 | **Table of every stock command,** write-off requests included: run it, read audit and events | Type, actor, source and values (previous → new, levels) of §8; events of §7; none on a repeat |
 | G4a-64 | P1 lists all movements, filters by item, location and `jobId=J2`; `madeBy=people` | J2's usage without job, worker or submission; `404`; every person's movement with its maker, no usage |
 | G4a-65 | Seed rows in B; read A's lists, attention lists, request lists, price list with `previous`, and catalogue | Nothing of B, and no `previous` from B |
@@ -1286,7 +1290,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | G4a-85 | J1 holds two assets by job assignment and one ended one; a crew worker holds one, S1 has one, J2 has one. C1 closes J1 naming nothing, then one, then both. A second job: name an item, return the asset, close. Start with `requireUnfinishedAssets` and no Inventory provider; build the production registry | `409 UNFINISHED_ITEMS` both times, each listing both items (everything unfinished at that moment, named or not); nothing written. Closed, `job_closed` lists both; both assignments still open and `job_over`; no `inventory` row changed. The second closes. Start-up is refused, naming the port. The production registry requires it and Inventory provides it |
 | G4a-86 | The port called as a PM, a worker and a system context, for B's job and an unknown one. C1 cancels a job holding an asset | Refused; `[]`; cancelled with no asset named, listed `job_over` |
 | G4a-93 | **A new-asset request.** P1 asks; C1 and P1 list assets, rates, purchase costs and the catalogue, and try to assign the reserved id. C1 approves, twice. Others: C1 deactivates the named place first; C1 declines one | Nothing in `assets` or the cost tables, no event; `404`. One asset with `new_asset_id`, its rate and purchase cost, `created_by` C1; `asset_created` with `assetRequestId`, `asset_request_approved`, `AssetCreated`; `200`. `422 LOCATION_NOT_AVAILABLE`, still `pending`. No asset |
-| G4a-94 | **Rate and purchase-cost requests.** Read the rate while waiting; approve. Ask with an `againstRateId` no longer in force; ask the values in force; C1 changes the rate, then approves the waiting request; retire the asset, then approve, decline and withdraw waiting ones. C1 sets the asked purchase cost first, then approves | The old rate in force until approval, then one row, `set_by` C1, `asset_cost_changed` with `assetRequestId`. `409 RATE_CHANGED`; `422 REQUEST_NOT_NEEDED`; `409 RATE_CHANGED`, `pending`; `422 ASSET_RETIRED`, then declined and withdrawn. Approved with no new row, linked |
+| G4a-94 | **Rate and purchase-cost requests.** Read the values while waiting; approve. Ask with an `againstRateId` or `againstPurchaseCostId` no longer in force, `null` for an asset that has a purchase cost included; ask the values in force; C1 changes the rate, then approves the waiting request; C1 sets a purchase cost, the first one included, then approves a waiting request; retire the asset, then approve, decline and withdraw waiting ones | The old value in force until approval, then one row, `set_by` C1, `asset_cost_changed` with `assetRequestId`. `409 RATE_CHANGED`; `422 REQUEST_NOT_NEEDED`; `409 RATE_CHANGED`, `pending`; the same; `422 ASSET_RETIRED`, then declined and withdrawn |
 | G4a-95 | The attacks of G4a-90 on asset requests, a new asset's included; a second waiting `rate` request of one PM for one asset; a PM's direct create and re-rate. (L): two approvals of one new-asset request; approve a rate against setting it, and against retiring. As owner: link another asset's rate row | As G4a-90; `409 REQUEST_PENDING`; `403`. One asset; `409 RATE_CHANGED`, `422 ASSET_RETIRED`, never `500`; foreign key, by name |
 | G4a-37 | Start and end shifts on a job-held and a worker-held asset; a completed record; a shift never ended; return, move, maintain, retire while `in_use`; a site-held asset during a shift | `in_use` and back; return, move and maintain succeed, `shiftOpen` true; retire `409 ASSIGNMENT_OPEN`; site asset stays `assigned` |
 | G4a-38 | W1 holds an asset (worker assignment) and works on J2; P1 lists, reads, returns it | `in_use`; no shift in any answer; returned |
@@ -1377,7 +1381,7 @@ Tests live in `server/tests/gate/phase-4a-inventory/`. `backend-test-engineer` w
 | Write the asset or the rate when it is asked | G4a-93, 94 |
 | Price an approved write-off at the cost when asked | G4a-89 |
 | Approve a write-off request without the level check under its lock | G4a-91 |
-| Skip the `against_rate_id` check at approval | G4a-94 |
+| Skip the `against_rate_id` or `against_purchase_cost_id` check at approval | G4a-94 |
 | Skip the not-pending check, or the request lock | G4a-90, 91, 95 |
 | Count one request table only, or ignore a lift | G4a-92 |
 | Name a role in a route or a use case instead of asking `access-policy.ts` | G4a-97 |
