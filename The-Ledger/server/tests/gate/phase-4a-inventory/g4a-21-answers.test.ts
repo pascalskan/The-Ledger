@@ -8,6 +8,7 @@ import {
   aget, apost, assetBody, assign, complete, depotBody, endIt, get, inventoryGate, maintain, makeAsset, makeItem, makeLocation, move,
   newAssetAsk, outcome, pages, post, rateAsk, replenish, scene, sent, stocked, type Scene,
 } from '../../support/phase4a/app.ts';
+import { approvedFor } from '../../support/phase4a/approved.ts';
 import { pauseOn, started } from '../../support/phase4a/races.ts';
 import { insert, seedMovement, sumsHold } from '../../support/phase4a/seeds.ts';
 
@@ -94,10 +95,12 @@ describe('G4a-34, 39, 89, 93 the order of lists', () => {
       sent(await complete(g, s.c1, assetId, maintenanceId), 200);
       repaired.push(maintenanceId);
       const record = randomUUID();
-      await insert(h, 'inventory.asset_usage', {
+      const row = {
         company_id: s.companyId, equipment_record_id: record, asset_id: assetId, job_id: s.j1, worker_id: s.worker1.userId,
         submission_id: randomUUID(), duration_minutes: 1, recorded_at: new Date(Date.UTC(2026, 0, 1 + i)).toISOString(),
-      });
+      };
+      await approvedFor(h, row);
+      await insert(h, 'inventory.asset_usage', row);
       used.push(record);
     }
     const read = (path: string) => aget(g, s.c1, path);

@@ -1,12 +1,13 @@
 /** Phase 5 gate, part 5.2: leavers, late work and direct costs (spec 9.3: G5-68, 71, 74, 78, 83; 4.5). */
 import { randomUUID } from 'node:crypto';
+import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { call } from '../../support/phase3/api.ts';
 import { seedWorkerRate } from '../../support/phase3/part-1.ts';
 import { walkJob } from '../../support/phase3/part-2.ts';
 import { seedHeld } from '../../support/phase3/shifts.ts';
-import { expense, post, report, sent } from '../../support/phase4/intake.ts';
+import { expense, file, post, report, sent } from '../../support/phase4/intake.ts';
 import { direct, ownDate, sentExpense, timesheet } from '../../support/phase4/review.ts';
 import { at } from '../../support/phase4/app.ts';
 import { endedShift } from '../../support/phase4/seeds.ts';
@@ -175,7 +176,7 @@ describe('G5-78 costs on finished jobs, and a leaver’s entered again', () => {
     const moved = await h.ownerQuery<{ worker_id: string }>(`SELECT worker_id FROM inventory.stock_movements WHERE company_id = $1 AND kind = 'usage'`, [w.companyId]);
     expect(moved.rows).toEqual([{ worker_id: w.worker2.userId }]);
   });
-  it.todo('G5-78: `expenseApproved` with `arrivedLate: false` on a closed job faults (a module test)');
+  it.todo('G5-78: `expenseApproved` with `arrivedLate: false` on a closed job faults: proved in financial_normalization/approval-effects.db.test.ts, no seam from the gate');
 });
 
 describe('G5-83 direct costs', () => {
@@ -211,5 +212,19 @@ describe('G5-83 direct costs', () => {
     expect(told.filter((e) => e.event_type === 'ExpenseEntryCreated').map((e) => e.payload.workerId)).toEqual([null, null, null]);
     expect((await h.ownerQuery(`SELECT 1 FROM inventory.stock_movements WHERE company_id = $1 AND kind = 'usage'`, [w.companyId])).rowCount).toBe(0);
   });
-  it.todo('G5-83 (c): a direct cost with a receipt is made only when the CEO opens and approves it (needs the file upload); the payroll list (5.5)');
+  it('G5-83 (c): a direct cost with a receipt is made only when the CEO opens and approves it', async () => {
+    const { w, t } = await company5(h);
+    const receipt = file(100);
+    const id = await directCost(t.c1, w.j1, { amount: '30.00', receipt });
+    expect(await recordsOf(h, id)).toEqual([]);
+    const to = sent(await post(g.gate, t.c1, `/me/files/${receipt.fileId}/upload`), 200);
+    const bytes = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(receipt.byteSize - 3)]);
+    expect((await request(g.gate.app).put(to.url).set('Content-Type', 'image/jpeg').set(to.headers ?? {}).send(bytes)).status).toBe(204);
+    sent(await post(g.gate, t.c1, `/me/files/${receipt.fileId}/confirm`), 200);
+    expect(await recordsOf(h, id)).toEqual([]);
+    await approved(g, t.c1, 'expenses', id);
+    const records = await recordsOf(h, id);
+    expect(records.map((r) => [r.record_type, r.worker_id, r.cost.receipt_file_id])).toEqual([['expense_entry', null, receipt.fileId]]);
+  });
+  it.todo('G5-83: the payroll list shows no direct cost (part 5.5 has no route yet)');
 });

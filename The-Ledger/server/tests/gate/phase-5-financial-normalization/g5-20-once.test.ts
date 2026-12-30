@@ -2,19 +2,25 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
+import { Router } from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as financial from '../../../modules/financial_normalization/index.ts';
+import { approvalEffectsPort } from '../../../modules/review_centre/index.ts';
+import type { ModuleDeps, UnitOfWork } from '../../../platform/index.ts';
+import { createExecutionContext, createSystemContext, toCompanyId, type ModuleRegistration } from '../../../platform/testing/index.ts';
 import { modules as registered } from '../../../modules/registry.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { spyOnStatements } from '../../support/phase1/statement-spy.ts';
 import { waitForLockWaiters } from '../../support/phase1/race.ts';
 import { auditEntries } from '../../support/phase3/part-1.ts';
+import { identityApp } from '../../support/phase2/identity-app.ts';
 import { post, realModules, sent } from '../../support/phase4/intake.ts';
 import { sentExpense, timesheet } from '../../support/phase4/review.ts';
 import { holdRowLock, started } from '../../support/phase4a/races.ts';
 import { level, seedAsset, seedItem, seedMovement } from '../../support/phase4a/seeds.ts';
 import {
-  approval, approved, company5, deliver5, eventsOf, gate5, recordsOf, reportSent, type Gate5,
+  appModules, approval, approved, company5, deliver5, eventsOf, gate5, recordsOf, reportSent, type Gate5,
 } from '../../support/phase5/app.ts';
 
 let h: Harness;
@@ -79,12 +85,54 @@ describe('G5-21, 22 who may, and who provides', () => {
       expect(await recordsOf(h, id)).toEqual([]);
     }
   });
-  it.todo('G5-21: the handlers in a system, subscriber or script context (no seam from outside the module)');
+  it('G5-21: every handler refuses a system, subscriber and script unit, and nothing is written; a worker process cannot hold the port', async () => {
+    let taken: { deps: ModuleDeps; effects: Record<string, (uow: UnitOfWork, given: never) => Promise<unknown>> } | undefined;
+    const caller: ModuleRegistration = {
+      name: 'gate_effects_caller',
+      requiresPorts: [approvalEffectsPort],
+      apiRouters: {
+        '/__effects': (deps) => {
+          taken = { deps, effects: deps.ports.get(approvalEffectsPort) as never };
+          return Router();
+        },
+      },
+    };
+    const wired = [...(await appModules()), caller];
+    await identityApp(h, { modules: () => wired });
+    const { w } = await company5(h);
+    const companyId = toCompanyId(w.companyId);
+    const caused = { eventId: randomUUID(), humanActorId: w.ceo.userId };
+    const contexts = {
+      system: createSystemContext(w.companyId, 'script'),
+      worker: createExecutionContext({ companyId, actor: { kind: 'system', component: 'worker' } }),
+      subscriber: createExecutionContext({ companyId, actor: { kind: 'system', component: 'subscriber' }, causation: caused }),
+    };
+    const count = async () => (await h.ownerQuery('SELECT 1 FROM financial.records WHERE company_id = $1', [w.companyId])).rowCount;
+    const before = await count();
+    for (const [label, context] of Object.entries(contexts)) {
+      for (const name of ['timesheetApproved', 'expenseApproved', 'reportApproved']) {
+        await expect(taken!.deps.runInTransaction(context, (uow) => taken!.effects[name]!(uow, {} as never)), `${label} ${name}`)
+          .rejects.toMatchObject({ name: 'HumanActorRequiredError' });
+      }
+    }
+    expect(await count()).toBe(before);
+
+    const holder: ModuleRegistration = {
+      name: 'gate_effects_holder',
+      requiresPorts: [approvalEffectsPort],
+      subscribers: (deps) => {
+        deps.ports.get(approvalEffectsPort);
+        return [];
+      },
+    };
+    await expect(h.createTestWorker({ modules: [...(await appModules()), holder] })).rejects.toThrow(/human-only/);
+  });
 
   it('G5-22: the real registry has one provider of the approval port; the Review Centre without it does not start', async () => {
     const providers = registered.filter((m) => (m.providesPorts ?? []).some((p) => p.token.name === 'review_centre.approvalEffects'));
     expect(providers.map((m) => m.name)).toEqual(['financial_normalization']);
-    const without = await realModules({});
+    // `undefined` leaves the factory's own default, which `realModules` would otherwise set to `false`.
+    const without = await realModules({ requireApprovalEffects: undefined });
     await expect(h.createTestWorker({ modules: without })).rejects.toThrow(/review_centre\.approvalEffects/);
   });
 
