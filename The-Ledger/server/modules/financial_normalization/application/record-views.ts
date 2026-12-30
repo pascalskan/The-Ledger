@@ -214,6 +214,9 @@ export type ManagerRequestView = RequestHead & { readonly valuesHidden: boolean 
   );
 export type RequestView = WholeRequestView | ManagerRequestView;
 
+/** A request of a list also says whose record it is, and of which job, as a record does. */
+export type ListedRequestView = RequestView & { readonly jobTitle: string; readonly worker: PersonRef | null };
+
 export type RecordDetailView = RecordView & {
   readonly corrections: readonly CorrectionView[];
   readonly requests: readonly RequestView[];

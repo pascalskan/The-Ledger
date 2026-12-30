@@ -27,6 +27,8 @@ export interface ListedRequest extends OwnedRequest {
   readonly jobId: string;
   /** `requested_at` to the microsecond. */
   readonly position: string;
+  /** Whose record it is; null for a direct cost and its charge. */
+  readonly workerId: string | null;
 }
 
 export interface NewRequest {

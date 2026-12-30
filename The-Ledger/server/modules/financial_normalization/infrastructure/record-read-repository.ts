@@ -18,6 +18,7 @@ import {
   records,
   timesheetEntries,
 } from "./schema";
+import { latestCorrection as latest } from "./latest-correction";
 
 // The reads of §5.6 over the module's own tables. Every table of a statement is held to the unit's
 // company. A record's current state is that of its correction of highest sequence, else its own.
@@ -35,11 +36,6 @@ const maybeWhole = (value: unknown) => (value === null || value === undefined ? 
 const at = (value: unknown) => new Date(Number(value));
 
 /** The latest correction of the record `of`, as the relation `name`; no row where there is none. */
-const latest = (of: SQL, name: SQL) => sql`LEFT JOIN LATERAL (
-  SELECT x.* FROM ${correctionRecords} AS x
-   WHERE x.company_id = ${of}.company_id AND x.record_id = ${of}.record_id
-   ORDER BY x.sequence DESC LIMIT 1) AS ${name} ON true`;
-
 /** The page's headers chosen first, then each joined to what it holds. */
 function recordStatement(company: string, chosen: SQL): SQL {
   return sql`

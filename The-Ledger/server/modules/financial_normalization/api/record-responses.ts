@@ -249,9 +249,17 @@ function detailSchema(sight: Sight, more: (recordType: RecordType) => z.ZodRawSh
   }));
 }
 
-/** A request of a list. */
-export const listedRequestSchema = (sight: Sight): z.ZodTypeAny =>
+/** A request on its own: what asking and rejecting answer. */
+export const requestAnswerSchema = (sight: Sight): z.ZodTypeAny =>
   byKind((recordType) => requestSchema(sight, recordType).shape);
+
+/** A request of a list: with whose record it is, and of which job. */
+export const listedRequestSchema = (sight: Sight): z.ZodTypeAny =>
+  byKind((recordType) => ({
+    ...requestSchema(sight, recordType).shape,
+    jobTitle: text,
+    worker: person.nullable(),
+  }));
 
 export const totalsSchema = z.strictObject({
   jobId: text,
