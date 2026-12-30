@@ -804,6 +804,8 @@ It keeps the division Identity has already built (`proveAgain`, then `confirmPro
 
 `password-again.ts`, `codes.ts`, `errors.ts`, `inputs.ts`, `dependencies.ts` and the user use cases do not change. **The option is off by default**, as Identity's other such options are: a provided port that nobody requires stops start-up. `server/modules/registry.ts` passes `provideCeoReentry: true` in the commit that adds the first requirement, Operational's.
 
+**For the screen.** It sends the figures of the list's **first** page and starts the list again when a later page shows others: a page's figures are those of the whole selection at that moment, so a later page's may include an entry the CEO was not shown. If the same export is sent twice at once, or the connection is lost while the password is compared, the export may be made although the answer is `403 CODE_INCORRECT` or none: the screen first sends the same `exportId` again with no password or code (`200` if it was made) before it asks for a new code.
+
 UC5-07 runs a short unit (`lockAndConfirm`; a repeat of this `exportId` is answered at once, **with no password or code**; else `prepare`), then `compare(req, …)` with no unit open, then the writing unit (`lockAndConfirm`, the locks, `confirm`, the repeat check again, the write).
 
 ### 4.16 Requests waiting when a job closes (D-39)
