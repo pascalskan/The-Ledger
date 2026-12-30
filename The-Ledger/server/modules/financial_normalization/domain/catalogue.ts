@@ -1,4 +1,4 @@
-// The audit entry types and event types this module owns (Phase 5 spec §7, §8): those of parts 5.2 and 5.4.
+// The audit entry types and event types this module owns (Phase 5 spec §7, §8): those of parts 5.2, 5.4 and 5.5.
 // The use cases name them from here, so a type cannot be written that was not registered. Timesheet and
 // expense entries and invoice lines have no creation entry: Phase 4's approval entries name them (§4.10).
 
@@ -14,6 +14,10 @@ export const AUDIT_CATALOGUE = {
   adjustmentRequestCreated: { type: "adjustment_request_created", jobRequired: true },
   correctionApproved: { type: "correction_approved", jobRequired: true },
   correctionRejected: { type: "correction_rejected", jobRequired: true },
+  payrollRecordCorrectionRequired: { type: "payroll_record_correction_required", jobRequired: true },
+  // An export and its file are of many jobs (C5-17, D-51).
+  payrollExported: { type: "payroll_exported", jobRequired: false },
+  payrollExportDownloaded: { type: "payroll_export_downloaded", jobRequired: false },
 } as const satisfies Record<string, Registration>;
 
 export const EVENT_CATALOGUE = {
