@@ -517,3 +517,193 @@ Registered to `accounting`. Actor: the CEO, or `system` with the task's name, wi
 | `financial_control_requested` / `_approved` / `_rejected` / `_ended` | no | UC6-13 to 15 | kind, amounts; the reason |
 
 The four types that CORRECTION names are used as named.
+
+---
+
+## 9. GATE TESTS
+
+As Phase 5 §9.1. Rows live in `server/tests/gate/phase-6-accounting/`. Tasks are stepped by hand, never by timers. The simulated provider is test-scripted: it can accept, refuse, not be reached, answer late, hang, hold its own list, and declare any capability. **A** = attack refused, **G** = allowed, **R** = race.
+
+### 9.1 Part 6.1: storage and platform
+
+| Row | Attempt | Expected | Kind |
+|---|---|---|---|
+| G6-01 | Compare every column, key, check and grant of `accounting` with §3; `DELETE`, `TRUNCATE` by each role | Equal; refused | A |
+| G6-02 | As `ledger_worker`: `INSERT`, `UPDATE`, `DELETE`, `SELECT … FOR UPDATE` on every `financial` table; `SELECT` of every column not in §3.4 | All refused. **Gate 1** | A |
+| G6-03 | Each trigger of §3.3 as each role: change a payload; a second outcome; set `held_state` with no accepted attempt; `synced` holding nothing; change provider after an attempt; change a decided control | All refused | A |
+| G6-04 | `is_test_database` with `ledger`, `ledger_test_x`, `ledger_test`; the use-case guard given a name without `_test` | False, false, true; refused | A |
+| G6-05 | A task that opens units; asserts that no transaction is open around it, that its context is `system` without causation, and that it ran for each active company only, not a suspended one | As stated | A |
+| G6-06 | A task throws; a slow task and its next time; `stop()` mid-step | Loop goes on; never overlapping; stop waits | G, R |
+| G6-07 | Worker pool with one event subscriber and one task both holding a connection, and the company read | Nothing waits for ever; `max` is 3 | R |
+| G6-08 | Two tasks of one name; a task with no interval | Start-up refuses | A |
+
+### 9.2 Part 6.2: settings and filling
+
+| Row | Attempt | Expected | Kind |
+|---|---|---|---|
+| G6-15 | PM, worker, client, another company on every route of §6.1 | `403`; `404` | A |
+| G6-16 | Enable each real provider; enable `simulated` on an app built without the factory option (as production is), on a `_test` database | `422`; nothing written | A |
+| G6-17 | A body with `apiKey`, `client_secret`, `token`, or one nested; look in the database and the logs | `400`; the value nowhere | A |
+| G6-18 | Records before and after `send_from`, of each kind; charges, stock, equipment; a voided record never seen | Only the sent kinds from the date; no row for the rest | A, G |
+| G6-19 | No provider enabled; then enable: records made before, a given-up event, and records made while the company was suspended | Nothing; then all queued | G |
+| G6-20 | A record committed after the watermark passed its `approved_at` | Queued by the full pass | R |
+| G6-21 | Sweep twice; two sweeps at once | One row per record; no extra audit | A, R |
+| G6-22 | The port's amount, date, category and voided against the records route, through a chain of corrections | Equal | G |
+| G6-23 | A stale `version`; a changed default with attempted and never-attempted rows | `409`; only the never-attempted move | A |
+
+### 9.3 Part 6.3: sending and corrections
+
+| Row | Attempt | Expected | Kind |
+|---|---|---|---|
+| G6-30 | Send, then adjust the amount (approve in Phase 5); sweep | `correctionRequired`; audit `accounting_sync_correction_required`; one `update` carrying the current value. **Roadmap gate** | G |
+| G6-31 | Send, then void; then reinstate by an adjustment | One `void`; then one `create`, same reference | G |
+| G6-32 | Send, then correct billable hours, description, or give a reason only | No flag, nothing sent | A |
+| G6-33 | A correction whose send is refused | `correctionRequired` stays; `held` is the old value; `accounting_sync_correction_failed` | A |
+| G6-34 | (a) Hold the adapter's answer; approve a correction; let it answer | Approval does not wait; old value held, then `pending` with the new | R |
+| G6-35 | (b) Correct before the first sweep; deliver events in reverse or not at all | One `create` of the corrected value | R |
+| G6-36 | (c) Refuse the first correction; approve a second | One send from the original straight to the latest | G |
+| G6-37 | (d, e) Stop after the provider accepted; expire the lease: with `find`; idempotent without; neither | Recorded; the same frozen payload again, before a newer one; `needs_attention` and nothing sent | A, R |
+| G6-38 | A late answer after the lease passed, for each capability | Kept on its attempt; never overwrites; flags where not idempotent | R |
+| G6-39 | (f) Two tasks claim one row; retry while `syncing`; settle twice | One attempt; `409`; one change | R |
+| G6-40 | (g) Disable or replace the provider with a call out and rows waiting | Call recorded; rows stay, never rerouted | R |
+| G6-41 | (h) Void before the sweep; while `pending`; after a refused send; while `syncing`; while unknown | No row; `not_needed`; `not_needed`; as (a); settled first | A, R |
+| G6-42 | (i) Demote the asker, or suspend the company, after asking; after the claim and before the call; automatic mode after its setter's demotion | Nothing sent, request lapsed; `not_reached`, no call; still sends | A, R |
+| G6-43 | Manual mode, nobody asks; a new value after a request; `all` over rows queued later | Nothing sent; waits for a new request | A |
+| G6-44 | Retries: interval, limit of 5, off; `cannot_correct`; corrected by hand with a stale `sequence` | As §4.5; `409` | A, G |
+| G6-45 | Every result of a simulated send: rows, events, audit, responses; a send that was `not_reached` | All say `simulated`; none says sent | A |
+| G6-46 | Look for an open transaction while the adapter is called | None | A |
+
+### 9.4 Part 6.4: comparison, exceptions, controls
+
+| Row | Attempt | Expected | Kind |
+|---|---|---|---|
+| G6-50 | Each finding of §4.8 | As the table | G |
+| G6-51 | A provider list with hundreds of items without a Ledger reference | Ignored; no exception | A |
+| G6-52 | A list that fails on page 3; an empty list from a failure | `failed`; nothing `missing_in_accounting` | A |
+| G6-53 | A correction waiting to be sent; a row confirmed during the run | No mismatch; skipped | R |
+| G6-54 | Run twice; resolve, reject, accept, then run; then change an amount | §4.8 steps 2 to 5 | A |
+| G6-55 | A control approved after the amounts changed; two pending; a leave-out, then ended | `409`; `409`; skipped, then compared | A, R |
+| G6-56 | Link a correction request of another record or company; look for any task or decision that creates a request | `404`; none exists. Invariant 9 | A |
+
+### 9.5 Across the module
+
+| Row | Attempt | Expected | Kind |
+|---|---|---|---|
+| G6-60 | Take every `financial` row; call every accounting route with valid, forged and repeated bodies, exception and control decisions included; run every task through success and failure; take them again | Identical. **Gate 1, application** | A |
+| G6-61 | No SQL in `accounting` names schema `financial` outside the migrations' keys and grants; no role name outside `access-policy.ts` | None | A |
+| G6-62 | 100,000 records: page every list; a send request for all; one sweep run | Stable pages; one insert; each run bounded | G |
+| G6-63 | Fail the audit write of a command and of an outcome | Nothing changes; the send is then unknown and handled as (e) | A |
+
+### 9.6 Mutations that must turn a row red
+
+| Mutation | Row |
+|---|---|
+| Grant the worker a whole `financial` table, or `UPDATE` anywhere there | G6-02 |
+| Send the stored amount and not the current one | G6-30 |
+| Compare sequence numbers only | G6-32 |
+| Set `held_*` from the current value, not from the attempt | G6-34 |
+| Return a stale `syncing` row to `pending` | G6-37 |
+| Drop the `attempt_id` fence | G6-38 |
+| Drop `SKIP LOCKED` or the status test at claim | G6-39 |
+| Re-point an attempted row at the new default | G6-40 |
+| Call inside the claim's unit | G6-46 |
+| Do not read the asker's authority at claim | G6-42 |
+| Remove the full pass | G6-20 |
+| Mark missing after a partial read | G6-52 |
+| Let an accepted difference return | G6-54 |
+| Drop the database-name check, or register the simulated adapter always | G6-04, G6-16 |
+
+### 9.7 Coverage and rows by part
+
+| Item | Rows |
+|---|---|
+| Roadmap gate 1; gate 2 | G6-02, 60; G6-30 to 33 |
+| Cases a to i | 34, 35, 36, 37, 37, 39, 40, 41, 42 |
+| PM rulings 1 to 10 | 30; 16, 45; 17; 55, 60; 03, 34; 34 to 42; 19, 20; 50 to 54; 02, 46, 60; 15, 43 |
+| Sync and reconciliation never create or change financial records; automation never approves | 56, 60 |
+
+Parts: 6.1 = 01 to 08; 6.2 = 15 to 23; 6.3 = 30 to 46; 6.4 = 50 to 56; final = 60 to 63.
+
+---
+
+## 10. PROTOTYPE DIFFERENCES
+
+| Prototype | Build | Why |
+|---|---|---|
+| Providers show `connected`, `requires_reconnect`, with dates | `available` / `not available yet`, enabled or not | No connection exists (ruling 3) |
+| `simulateMockSync` gives `synced` with an external id | Only on a test database, marked simulated | Ruling 2 |
+| Entities invoice, payroll, customer, job | Costs from expense entries, and time if switched on | C6-08, D-07 |
+| Mapping per entity with "mapped / partial / unmapped" | Which kinds are sent; no account mapping | No real provider |
+| Error types `customer_missing`, `mapping_missing`, `duplicate_entity` | An adapter's short code | Belong to a real adapter |
+| Sync health and average duration panel, failure queue page | Counts and filtered record lists | Phase 8 |
+| Exceptions with assignee, numbers, `sync_failure`, `variance_threshold_breach`, `duplicate_record` | No assignee or number; four kinds from comparison | C6-12; no source |
+| Controls of type revenue, cost, payroll, invoice override with a typed GBP impact and a `draft` state | Accept a difference, or leave out; amounts come from the exception | C6-04 |
+| Reconciliation shows one row per entity with free-text mismatch | Latest finding per item with two amounts | §4.8 |
+| Seeded KPIs and audit lists | From real rows; empty on a real company | No provider |
+
+Screens to design for Track F: not available yet, `needs_attention` with its three answers, blocked rows, "correction waiting", and the simulated label.
+
+---
+
+## 11. COMMIT PLAN
+
+### 11.1 Jobs, in order
+
+| Job | Agent | Contents | May change |
+|---|---|---|---|
+| **P1** | `backend-platform-engineer` | `platform: periodic worker tasks` (§4.1), pool 3, its tests; `drizzle.config.ts` gains `accounting` | `server/platform/**`, `drizzle.config.ts` |
+| T0 | `backend-test-engineer` | §11.2 | `server/tests/**` |
+| M1 | `backend-module-engineer` | Domain, policy, tables, triggers, grants (0066 on) | `server/modules/accounting/**`, its migrations |
+| G1 | test | §9.1 | `server/tests/**` |
+| M2 | module | §4.6 functions, the named-column read, the worker's column grants | `server/modules/financial_normalization/**`, its migration |
+| M3 | module | Settings, providers, sweep, lists, registry line | `accounting/**`, `server/modules/registry.ts` |
+| G2 | test | §9.2 | |
+| M4 | module | Send task, adapters, send requests, retry, settle | `accounting/**` |
+| G3 | test | §9.3 | |
+| M5 | module | Comparison, exceptions, controls | `accounting/**` |
+| G4 | test | §9.4, §9.5 | |
+
+Each commit passes `npm run check`, `npm run build` and `npm test`. Each job first searches the merged `backend` for tests that pin old behaviour and reports any file it may not change.
+
+### 11.2 Existing tests that pin old behaviour
+
+| Test | Pins | Change | Before |
+|---|---|---|---|
+| `server/platform/process/worker-pool.test.ts` | `max: 2` | 3 | P1 |
+| `wiring.test.ts`, `entry-points.db.test.ts`, G0-36 | What the worker starts | The task loop, if they list it | P1 |
+| `migrate.db.test.ts` | Declared schemas | `accounting` | P1 |
+| G5-02 (`g5-01-schema.test.ts`) | The worker has no `USAGE` on `financial` and nothing on its tables | Exactly §3.4's columns for the worker | M2 (T0 first, "at most these") |
+| `server/tests/support/unit-helpers.ts` (`assertGrantsIntact`), G0-21, G2-05 and the other gate files that list the worker's grants | The worker's grants | Allow §3.4 | M2 |
+| G5-88 and any list of exports of `financial_normalization/index.ts` | Registration only | The three reads | M2 |
+| G3-10 and other lists of registered modules, audit or event types | Exact lists | "At least" or own module | M3 |
+| G1-76 | A `company_id` key on each table | Custom SQL in M1 | M1 |
+
+---
+
+## 12. QUESTIONS
+
+### For the owner
+
+"CEO" means the CEO of the company using The Ledger.
+
+| # | Question | Recommendation | If you decide the other way |
+|---|---|---|---|
+| 1 | Nothing is sent to real accounting software in this phase: the four names show "not available yet". Is that right, and which one comes first later? | Yes. Name the one your first customer uses | Building a real connection now needs keys, the provider's rules and a test account: a separate job, probably larger than this one |
+| 2 | Which costs are sent? If the payroll system already posts wages to the accounts, sending time counts them twice | Expenses only. Time is a switch the CEO turns on. Stock and equipment use are never sent: they are not new purchases | Time on by default risks double wages. Stock and equipment would need two more kinds, their dates, and a way to tell the accounts they are not bills |
+| 3 | Client charges wait until invoices are designed (D-07)? | Yes | Sending charges as sales now means inventing what an invoice is, and redoing it later |
+| 4 | May managers see or work on mismatches? | No, CEO only | One line in the policy file for seeing; assigning work to a manager needs a new field, a list for them and rules on what money they see |
+| 5 | "Financial controls" only accept a difference or leave an item out of the comparison. Changing an approved figure stays a correction | Yes | A control that changes figures is a second way to alter approved money, needing changes to two frozen documents |
+| 6 | When a provider is switched on, which older records go? | From a date the CEO chooses, today by default | "Everything" may duplicate what is already in their books; "new only" leaves a gap if they started late |
+
+### Settled by the architect ("own")
+
+One state table and no `sync_queue`; no subscriber; one destination per record; the status names; 5 retries; a send request lapses with its asker's authority; automatic mode stands whoever set it; an unknown send goes to a person unless the adapter can prove otherwise; the daily comparison is on by default; a late approval can be queued hours later (full pass); exceptions resolve from any undecided state; a CEO may approve their own control; closing a job gates nothing.
+
+### Inherited by later phases
+
+- **The real-connection job:** where keys live (environment or `configureProvider`), OAuth, connection expiry and reconnecting, `401` and rate limits (`Retry-After`), account and customer mapping, how each provider handles void and update, whether its references are idempotent, refusing connection for a demo company.
+- **Phase 6a:** the portal shows no sync state.
+- **Phase 7:** notices for `AccountingSyncFailed`, `needs_attention` and new exceptions.
+- **Phase 8:** uses the worker tasks of §4.1; sync health figures.
+- **Phase 9:** rate limits, Row Level Security on `accounting`, watching that tasks run, rows stuck `syncing` over 30 minutes.
+- **Track F:** the screens of §10.
