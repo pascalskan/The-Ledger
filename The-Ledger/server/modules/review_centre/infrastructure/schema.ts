@@ -243,8 +243,8 @@ export const timesheetPricing = reviewSchema.table(
     check("timesheet_pricing_currency_check", sql`rate_currency = 'GBP'`),
     check("timesheet_pricing_source_check", sql`rate_source IN ('worker_profile','job_assignment_override')`),
     check("timesheet_pricing_billable_check", sql`billable_seconds BETWEEN 1 AND worked_seconds`),
-    // The expression the insert and the approval compute the value with.
-    check("timesheet_pricing_gross_check", sql`gross_value = round(rate * billable_seconds / 3600, 2)`),
+    // Pay follows the hours worked (D-47): the expression the insert computes the value with.
+    check("timesheet_pricing_gross_check", sql`gross_value = round(rate * worked_seconds / 3600, 2)`),
     check(
       "timesheet_pricing_reason_check",
       sql`(billable_adjustment_reason IS NOT NULL) = (billable_seconds < worked_seconds) AND ${textRule(sql`billable_adjustment_reason`, sql`1000`, forbiddenInLines)}`,

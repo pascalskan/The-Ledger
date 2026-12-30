@@ -46,7 +46,7 @@ const TABLES = [
     insert: words(
       "company_id submission_id worked_seconds rate rate_currency rate_source rate_set_by billable_seconds gross_value",
     ),
-    update: words("billable_seconds gross_value billable_adjustment_reason"),
+    update: words("billable_seconds billable_adjustment_reason"),
   },
   {
     table: "timesheet_submissions",

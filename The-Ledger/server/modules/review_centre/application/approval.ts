@@ -162,7 +162,6 @@ export function createTimesheetApproval(deps: TimesheetApprovalDependencies) {
       });
     }
     if (lower) await deps.pricing.adjustBillable(uow, submissionId, billable, reason!);
-    // Read back: the gross value is the database's.
     const price = lower ? (await deps.pricing.findPrice(uow, submissionId))! : before;
 
     const entered = async (ids: readonly string[]) =>
@@ -171,12 +170,8 @@ export function createTimesheetApproval(deps: TimesheetApprovalDependencies) {
     if (lower) {
       further.push({
         type: AUDIT_CATALOGUE.timesheetBillableHoursAdjusted.type,
-        previousValue: { billableSeconds: before.billableSeconds, grossValue: before.grossValue },
-        newValue: {
-          billableSeconds: price.billableSeconds,
-          grossValue: price.grossValue,
-          reason: reason!,
-        },
+        previousValue: { billableSeconds: before.billableSeconds },
+        newValue: { billableSeconds: price.billableSeconds, reason: reason! },
       });
     }
     if (named.size > 0) {

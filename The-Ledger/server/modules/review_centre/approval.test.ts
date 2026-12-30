@@ -104,7 +104,7 @@ function world(setup: Setup = {}) {
     pricing: {
       findPrice: async () => ({ ...price }),
       adjustBillable: async (_u: unknown, _id: string, billable: number, reason: string) => {
-        Object.assign(price, { billableSeconds: billable, grossValue: "9.00", billableAdjustmentReason: reason });
+        Object.assign(price, { billableSeconds: billable, billableAdjustmentReason: reason });
       },
     },
     expenses: {
@@ -179,7 +179,7 @@ describe("approving hours", () => {
         previousValue: status("pending_review"),
         newValue: {
           status: "approved", flags: ["resubmission"], arrivedFileIds: [], workedSeconds: 3600, billableSeconds: 1800,
-          rate: "18.00", rateCurrency: "GBP", grossValue: "9.00", approverEnteredHours: false,
+          rate: "18.00", rateCurrency: "GBP", grossValue: "18.00", approverEnteredHours: false,
         },
         destinationObjectType: made.recordType,
         destinationObjectId: made.recordId,
@@ -188,8 +188,8 @@ describe("approving hours", () => {
       { entryType: "submission_approved", previousValue: status("pending_review"), newValue: status("approved") },
       {
         entryType: "timesheet_billable_hours_adjusted",
-        previousValue: { billableSeconds: 3600, grossValue: "18.00" },
-        newValue: { billableSeconds: 1800, grossValue: "9.00", reason: REASON },
+        previousValue: { billableSeconds: 3600 },
+        newValue: { billableSeconds: 1800, reason: REASON },
       },
       {
         entryType: "timesheet_overlap_confirmed",
@@ -198,7 +198,7 @@ describe("approving hours", () => {
       },
       ["TimesheetApproved", { submissionId: ID, jobId: "j", submitterId: "w", requiresCeo: false, approvedBy: "m" }],
     ]);
-    expect(w.given).toMatchObject([{ workerId: "w", approvedAt: hour, billableSeconds: 1800, grossValue: "9.00" }]);
+    expect(w.given).toMatchObject([{ workerId: "w", approvedAt: hour, billableSeconds: 1800, grossValue: "18.00" }]);
   });
 
   it("marks hours the approver typed, and writes nothing more on a repeat", async () => {

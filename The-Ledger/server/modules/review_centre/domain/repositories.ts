@@ -670,7 +670,7 @@ export interface TimesheetPrice {
 
 export interface PricingRepository<Unit> {
   findPrice(unit: Unit, submissionId: string): Promise<TimesheetPrice | null>;
-  /** Bills less than was worked, at approval. The database computes the value from the frozen rate. */
+  /** Bills less than was worked, at approval. Pay and the value stay those of the hours worked (D-47). */
   adjustBillable(unit: Unit, submissionId: string, billableSeconds: number, reason: string): Promise<void>;
 }
 

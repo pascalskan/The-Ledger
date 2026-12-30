@@ -337,6 +337,13 @@
       "when": 1798505992001,
       "tag": "0047_review_drop_recorded_by_index",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798600740593,
+      "tag": "0048_review_pay_by_hours_worked",
+      "breakpoints": true
     }
   ]
 }

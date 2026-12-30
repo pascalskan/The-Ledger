@@ -458,11 +458,12 @@ describe("approving hours", () => {
       200, "approved", w.pm.userId, false,
     ]);
     expect("applied" in res.data).toBe(false);
-    expect(await price(id)).toEqual({ billable: 1800, gross: "3695.59", reason });
+    // Pay follows the hours worked (D-47).
+    expect(await price(id)).toEqual({ billable: 1800, gross: RATE, reason });
     expect(callsFor(id).map((made) => [made.method, made.input, made.read])).toMatchObject([
       [
         "timesheetApproved",
-        { workerId: w.worker.userId, approvedBy: w.pm.userId, billableSeconds: 1800, rate: RATE, grossValue: "3695.59" },
+        { workerId: w.worker.userId, approvedBy: w.pm.userId, billableSeconds: 1800, rate: RATE, grossValue: RATE },
         { workerId: w.worker.userId, arrivedLate: false, approvedBy: w.pm.userId },
       ],
     ]);
