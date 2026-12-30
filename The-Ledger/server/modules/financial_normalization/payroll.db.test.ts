@@ -57,7 +57,7 @@ beforeAll(async () => {
   );
   if (config.mode !== "full") throw new Error("the API tests need full mode");
   auth = await importAuthKeys(config);
-  const logger = createLogger({ service: "api", level: "trace", destination: { write: (line) => void logs.push(line) } });
+  const logger = createLogger({ service: "api", level: "debug", destination: { write: (line) => void logs.push(line) } });
   const registries = buildRegistries({
     modules: [
       createIdentityModule({ provideCeoReentry: true, clock: () => new Date(Date.now() + ahead) }),
