@@ -124,7 +124,12 @@ export async function assertGrantsIntact(h: Harness): Promise<void> {
                  AND has_column_privilege(e.role, e.tbl::regclass, a.attname, e.priv)
            GROUP BY e.role, e.tbl, e.priv) x) AS columns,
        (SELECT json_agg(y) FROM (
-          SELECT r.role, t.tbl, has_table_privilege(r.role, t.tbl, 'SELECT') AS sel,
+          SELECT r.role, t.tbl,
+                 -- The worker may read the audit log only by audit_id, for an append's RETURNING (Phase 5 11.3): a
+                 -- column grant, which has_table_privilege does not see.
+                 CASE WHEN r.role = 'ledger_worker' AND t.tbl = 'audit.audit_entries'
+                      THEN has_column_privilege(r.role, t.tbl, 'audit_id', 'SELECT')
+                      ELSE has_table_privilege(r.role, t.tbl, 'SELECT') END AS sel,
                  has_table_privilege(r.role, t.tbl, 'DELETE') AS del, has_table_privilege(r.role, t.tbl, 'TRUNCATE') AS trunc
             FROM unnest($${params.length + 1}::text[]) AS r(role) CROSS JOIN unnest($${params.length + 2}::text[]) AS t(tbl)) y) AS tables`,
     [...params, roles, tables],
