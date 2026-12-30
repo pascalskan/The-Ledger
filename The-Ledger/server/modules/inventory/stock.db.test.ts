@@ -327,6 +327,8 @@ describe("movements (UC4a-10 to 12, Q4a-04, 05)", () => {
     await f.owner("UPDATE inventory.stock_locations SET status = 'inactive' WHERE company_id = $1 AND location_id = $2", [
       w.companyId, aVan,
     ]);
+    // Closed, not short.
+    expect(await short()).not.toContain(aVan);
     expect((await get(w.pm, "/attention/inactive-locations")).body.data).toEqual([
       expect.objectContaining({ locationId: aVan }),
     ]);
@@ -463,12 +465,15 @@ describe("two at once (§4.13)", () => {
 
   it("writes off the last units once", async () => {
     const w = await world();
+    // Two people: one account's two commands would run in turn on its own row.
+    const second = await f.user(w.companyId, "ceo");
     await stock(w, w.depotId, "2");
     const levelHeld = [
       "SELECT 1 FROM inventory.stock_levels WHERE company_id = $1 FOR UPDATE",
       [w.companyId],
     ] as const;
-    expect(await f.behind(levelHeld, [() => off(w, w.depotId, "2"), () => off(w, w.depotId, "2")])).toEqual([
+    const bySecond = () => off({ ...w, ceo: second }, w.depotId, "2");
+    expect(await f.behind(levelHeld, [() => off(w, w.depotId, "2"), bySecond])).toEqual([
       "201",
       "409 INSUFFICIENT_STOCK",
     ]);
@@ -479,12 +484,12 @@ describe("two at once (§4.13)", () => {
     await stock(w, w.depotId, "2");
     const first = (await ask(w, w.pm, w.depotId, "2")).body.data.requestId as string;
     const second = (await ask(w, w.otherPm, w.depotId, "2")).body.data.requestId as string;
-    const approve = (id: string) => () => f.call(w.ceo, "post", `/write-off-requests/${id}/approve`);
-    // The acting CEO's two commands: the second waits on the first's level.
+    const otherCeo = await f.user(w.companyId, "ceo");
+    const approve = (id: string, who = w.ceo) => () => f.call(who, "post", `/write-off-requests/${id}/approve`);
     const held = ["SELECT 1 FROM inventory.stock_levels WHERE company_id = $1 FOR UPDATE", [w.companyId]] as const;
-    expect(await f.behind(held, [approve(first), approve(first)])).toEqual(["200", "200"]);
+    expect(await f.behind(held, [approve(first), approve(second, otherCeo)])).toEqual(["200", "409 INSUFFICIENT_STOCK"]);
+    expect((await Promise.all([approve(first)(), approve(first)()])).map(f.said)).toEqual(["200", "200"]);
     expect((await f.audit(w, "stock_writeoff_approved")).length).toBe(1);
-    expect(f.said(await approve(second)())).toBe("409 INSUFFICIENT_STOCK");
   });
 
   it("refuses a deactivation or the transfer into the place, never both", async () => {
@@ -518,8 +523,14 @@ describe("two at once (§4.13)", () => {
     const first = await van(c);
     const second = await van(c);
     const hold = (id: string) => () => f.call(c.pm, "patch", `/locations/${id}`, { holderWorkerId: c.worker.userId });
-    const said = await Promise.all([hold(first)(), hold(second)()]);
-    expect(said.map(f.said).sort()).toEqual(["200", "409 HOLDER_HAS_VAN"]);
+    // Another van takes the holder, unseen until committed: the update meets the key, not the check.
+    const third = await van(c);
+    const taken = [
+      "UPDATE inventory.stock_locations SET holder_worker_id = $3 WHERE company_id = $1 AND location_id = $2",
+      [c.companyId, third, c.worker.userId],
+    ] as const;
+    expect(await f.behind(taken, [hold(first)])).toEqual(["409 HOLDER_HAS_VAN"]);
+    expect(f.said(await hold(second)())).toBe("409 HOLDER_HAS_VAN");
     const { siteId } = await f.site(c, c.pm);
     const made = await Promise.all([store(c, c.pm, siteId), store(c, c.ceo, siteId)]);
     expect(made.map(f.said).sort()).toEqual(["201", "409 SITE_HAS_STORE"]);
