@@ -123,7 +123,7 @@ const PART_41: Readonly<Record<string, Table>> = {
       billable_adjustment_reason: opt(text),
     },
     insert: words('company_id submission_id worked_seconds rate rate_currency rate_source rate_set_by billable_seconds gross_value'),
-    update: words('billable_seconds gross_value billable_adjustment_reason'),
+    update: words('billable_seconds billable_adjustment_reason'),
     uniques: { timesheet_pricing_pkey: 'company_id, submission_id' },
     foreign: {
       timesheet_pricing_company_id_fkey: company.company_id,
