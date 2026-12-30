@@ -74,8 +74,11 @@ export interface UsageRecords {
 }
 
 export interface UsageRecordRepository<Unit> {
-  /** Each frozen line of the report: its kind, number and the item or asset it names, as one word each. */
-  listLines(unit: Unit, submissionId: string): Promise<readonly string[]>;
+  /**
+   * Whether the report has its records, and each of its frozen lines: kind, number and the item or
+   * asset it names, as one word each. One statement.
+   */
+  readReport(unit: Unit, submissionId: string): Promise<{ readonly recorded: boolean; readonly lines: readonly string[] }>;
   /** By line. */
   listUsage(unit: Unit, submissionId: string): Promise<UsageRecords>;
   /**

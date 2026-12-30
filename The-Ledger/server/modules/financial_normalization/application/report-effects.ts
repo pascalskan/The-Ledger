@@ -127,12 +127,12 @@ export function createReportEffect(deps: ReportDependencies): ApprovalEffects["r
       ...report.stockLines.map((line) => `stock ${line.lineNo} ${line.stockItemId}`),
       ...report.equipmentLines.map((line) => `equipment ${line.lineNo} ${line.assetId}`),
     ];
-    const frozen = await deps.usage.listLines(uow, submissionId);
-    if (told.sort().join() !== [...frozen].sort().join()) {
+    const { recorded, lines } = await deps.usage.readReport(uow, submissionId);
+    if (told.sort().join() !== [...lines].sort().join()) {
       throw new Error("What the approval port was told of the lines is not what was approved");
     }
 
-    if ((await deps.records.listOfSubmission(uow, submissionId)).length > 0) {
+    if (recorded) {
       const made = await deps.usage.listUsage(uow, submissionId);
       const { locations } = await deps.names(uow, {
         stockItemIds: [],

@@ -966,8 +966,11 @@ describe("approving a report", () => {
     const made = await stocked(w);
     const id = await report(w, ...two(made));
     let answers: unknown[] = [];
-    plans.set(id, async (run) => {
-      answers = [await run(), await run()];
+    plans.set(id, async (run, uow) => {
+      const first = await run();
+      // A place closed since refuses a repeat nothing: it prices nothing.
+      await uow.tx.execute(sql`UPDATE inventory.stock_locations SET status = 'inactive' WHERE location_id = ${made.van}`);
+      answers = [first, await run()];
       return answers[1];
     });
     const stockLocations = [{ lineNo: 2, locationId: made.van }];
@@ -1017,7 +1020,7 @@ describe("approving a report", () => {
     const id = await report(w, [], []);
     const res = await approve(w.pm, "reports", id);
     expect([res.status, res.body.data.applied]).toEqual([200, { stockLines: [], equipmentLines: [] }]);
-    expect([await records(id), events(id), writes(id).length]).toEqual([[], [], 3]);
+    expect([await records(id), events(id), writes(id).length]).toEqual([[], [], 2]);
   });
 
   it("refuses every line whose place cannot be used, and writes nothing", async () => {
