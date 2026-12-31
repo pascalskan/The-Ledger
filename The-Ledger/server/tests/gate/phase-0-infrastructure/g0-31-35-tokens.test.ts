@@ -10,14 +10,27 @@
  * - the cases sent to the full-mode app over Supertest: status and code, `WWW-Authenticate`, the request ID in
  *   the envelope, that the probe handler never ran, and that no token or header value was logged.
  *
+ * G0-34 also holds the platform's part of the client portal (D-59, spec 4.11.5): `sid` in a portal token, the
+ * `platform.portalAuthority` check on every portal request, and the request limit per portal account.
+ *
  * All data is synthetic.
  */
-import { createHmac, verify as cryptoVerify } from 'node:crypto';
+import { createHmac, randomUUID, verify as cryptoVerify } from 'node:crypto';
+import { sql } from 'drizzle-orm';
 import type { Express } from 'express';
 import request from 'supertest';
+import {
+  bind,
+  buildRegistries,
+  portalAuthorityPort,
+  RegistryError,
+  type ExecutionContext,
+  type ModuleRegistration,
+  type PortalAuthority,
+} from '../../../platform/testing/index.ts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
-import { gateIds, syntheticEmail } from '../../support/ids.ts';
+import { GATE_PORTAL_SESSION_ID, gateIds, seededClientId, syntheticEmail } from '../../support/ids.ts';
 import { gateKeys, nowSeconds, platformToken, portalToken } from '../../support/keys.ts';
 import {
   G035_CASES,
@@ -30,6 +43,7 @@ import {
   type CaseContext,
   type TokenCase,
 } from '../../support/token-cases.ts';
+import { PORTAL_AUTHORITY_STUB_MODULE, withPlatformStubs } from '../../support/probe-modules.ts';
 
 const ctx: CaseContext = { ids: gateIds(), keys: gateKeys(), now: nowSeconds() };
 
@@ -209,7 +223,7 @@ describe('G0-33 and G0-35 case generators - controls (section 9.9)', () => {
     const [portalOnApi, platformOnPortal] = g033Cases(ctx);
     const portal = decode(portalOnApi.token!);
     expect(portal.header.alg).toBe('HS256');
-    expect(portal.payload).toMatchObject({ aud: 'ledger-portal', role: 'client', client_id: ctx.ids.clientId, sub: ctx.ids.portalAccount });
+    expect(portal.payload).toMatchObject({ aud: 'ledger-portal', role: 'client', client_id: ctx.ids.clientId, sub: ctx.ids.portalAccount, sid: GATE_PORTAL_SESSION_ID });
     expect(verifiesHs256(portalOnApi.token!, ctx.keys.portalSecretBytes)).toBe(true);
     expect(portalOnApi.path).toBe(PROBE_PATHS.apiContext);
     expect(portalOnApi.token).toBe(validPortalToken(ctx));
@@ -352,6 +366,185 @@ describe('G0-34 portal middleware', () => {
       causation: null,
       requestId: res.headers['x-request-id'],
     });
+  });
+});
+
+/** What the portal's authority port does next, and what it was asked. Company A is at lifecycle version 1. */
+interface Portal {
+  answer: (accountId: string, uow: Parameters<PortalPortCheck>[0]) => Promise<PortalAuthority | null>;
+  readonly calls: Array<{ accountId: string; sessionId: string; context: ExecutionContext }>;
+}
+type PortalPortCheck = import('../../../platform/testing/index.ts').PortalAuthorityPort['check'];
+
+const liveAt = (accountId: string, tenantLifecycleVersion = 1): PortalAuthority => ({
+  clientId: seededClientId(accountId),
+  session: { live: true, tenantLifecycleVersion },
+});
+
+/** A full app whose portal authority port answers as the returned switch says. A new app: a new request count. */
+async function portalApp(portalRequestClock?: () => number): Promise<{ app: Express; portal: Portal }> {
+  const portal: Portal = { answer: async (accountId) => liveAt(accountId), calls: [] };
+  const own: ModuleRegistration = {
+    name: 'gate_own_portal',
+    providesPorts: [
+      bind(portalAuthorityPort, () => ({
+        async check(uow, accountId, sessionId) {
+          portal.calls.push({ accountId, sessionId, context: uow.context });
+          return portal.answer(accountId, uow);
+        },
+      })),
+    ],
+  };
+  const built = await gate.buildApp({
+    modules: [...gate.kit.modules, own],
+    ...(portalRequestClock === undefined ? {} : { portalRequestClock }),
+  });
+  return { app: built.app, portal };
+}
+
+const asPortal = (app: Express, token: string) => request(app).get(PROBE_PATHS.portalContext).set('Authorization', `Bearer ${token}`);
+
+const accountToken = (portalAccountId: string): string =>
+  portalToken({ portalAccountId, companyId: ctx.ids.companyA, clientId: seededClientId(portalAccountId) });
+
+describe('G0-34 portal tokens name a session (PA6a-02)', () => {
+  it.each([
+    ['no sid', { omit: ['sid'] }],
+    ['a sid that is not a UUID', { set: { sid: 'not-a-uuid' } }],
+  ] as const)('G0-34(sid): %s -> 401 before the port is asked', async (_case, overrides) => {
+    const { app, portal } = await portalApp();
+    const token = validPortalToken(ctx, overrides);
+    const before = gate.kit.runs('context');
+    const res = await asPortal(app, token);
+    expect([res.status, res.body.error.code]).toEqual([401, 'UNAUTHENTICATED']);
+    expect(res.headers['www-authenticate']).toBeTruthy();
+    expect(portal.calls).toEqual([]);
+    expect(gate.kit.runs('context')).toBe(before);
+    expect(gate.logs.leaks([token])).toEqual([]);
+    // Control: the same claims with the sid are accepted.
+    expect((await asPortal(app, validPortalToken(ctx))).status).toBe(200);
+  });
+});
+
+describe('G0-34 the portal authority check, on every request (PA6a-03)', () => {
+  it('G0-34(port): each request asks once, for the account and session of the token, in a system context of its company', async () => {
+    const { app, portal } = await portalApp();
+    const token = validPortalToken(ctx);
+    const first = await asPortal(app, token);
+    const second = await asPortal(app, token);
+    expect([first.status, second.status]).toEqual([200, 200]);
+    expect(portal.calls.map((c) => [c.accountId, c.sessionId, c.context.companyId, c.context.actor])).toEqual(
+      Array.from({ length: 2 }, () => [ctx.ids.portalAccount, GATE_PORTAL_SESSION_ID, ctx.ids.companyA, { kind: 'system', component: 'platform.portalAuthority' }]),
+    );
+  });
+
+  const session = (live: boolean, tenantLifecycleVersion: number) => ({ live, tenantLifecycleVersion });
+  const REFUSED: Array<[string, (accountId: string) => PortalAuthority | null]> = [
+    ['no such account', () => null],
+    ['another client than the token names', (id) => ({ ...liveAt(id), clientId: randomUUID() })],
+    ['a session that is unknown', (id) => ({ clientId: seededClientId(id), session: null })],
+    ['a session that is not live', (id) => ({ clientId: seededClientId(id), session: session(false, 1) })],
+    ["a session older than the company's lifecycle version", (id) => liveAt(id, 0)],
+  ];
+
+  it.each(REFUSED)('G0-34(refused): the port answers %s -> the 401 of an ended staff session, and nothing runs', async (_case, answer) => {
+    const { app, portal } = await portalApp();
+    const token = validPortalToken(ctx);
+    expect((await asPortal(app, token)).status).toBe(200); // control: the same token, a live account
+    portal.answer = async (accountId) => answer(accountId);
+    const before = gate.kit.runs('context');
+    const res = await asPortal(app, token);
+    // A staff token whose session is unknown: what an ended staff session answers.
+    const staff = await request(app)
+      .get(PROBE_PATHS.apiContext)
+      .set('Authorization', `Bearer ${validPlatformToken(ctx, { set: { sid: randomUUID() } })}`);
+    expect([staff.status, staff.body.error.code]).toEqual([401, 'UNAUTHENTICATED']);
+    const seen = (r: request.Response) => [r.status, r.headers['www-authenticate'], { ...r.body.error, requestId: undefined }];
+    expect(seen(res)).toEqual(seen(staff));
+    expect(gate.kit.runs('context')).toBe(before);
+    expect(gate.logs.leaks([token])).toEqual([]);
+  });
+
+  it("G0-34(version): a session newer than the company's cached version is accepted", async () => {
+    const { app, portal } = await portalApp();
+    portal.answer = async (accountId) => liveAt(accountId, 2);
+    expect((await asPortal(app, validPortalToken(ctx))).status).toBe(200);
+  });
+
+  const FAILED: Array<[string, Portal['answer']]> = [
+    ['throws', async () => { throw new Error('gate: the portal read failed'); }],
+    ['answers nothing', async () => undefined as never],
+    ['answers a lifecycle version that is not an integer', async (id) => liveAt(id, 1.5)],
+  ];
+
+  it.each(FAILED)('G0-34(closed): the port %s -> 500 INTERNAL_ERROR, and nothing runs', async (_case, answer) => {
+    const { app, portal } = await portalApp();
+    const token = validPortalToken(ctx);
+    portal.answer = answer;
+    const before = gate.kit.runs('context');
+    const res = await asPortal(app, token);
+    expect([res.status, res.body.error.code]).toEqual([500, 'INTERNAL_ERROR']);
+    expect(gate.kit.runs('context')).toBe(before);
+    expect(gate.logs.leaks([token])).toEqual([]);
+  });
+
+  it('G0-34(closed): the port does not answer within 2 seconds -> 500 INTERNAL_ERROR, and nothing runs', async () => {
+    const { app, portal } = await portalApp();
+    // A read that is stuck in the database, as G2-64 makes the staff one.
+    portal.answer = async (accountId, uow) => {
+      await uow.tx.execute(sql`SELECT pg_sleep(6)`);
+      return liveAt(accountId);
+    };
+    const before = gate.kit.runs('context');
+    const started = Date.now();
+    const res = await asPortal(app, validPortalToken(ctx));
+    expect([res.status, res.body.error.code]).toEqual([500, 'INTERNAL_ERROR']);
+    expect(Date.now() - started).toBeLessThan(5_000); // the limit cut it short, not the read's end
+    expect(gate.kit.runs('context')).toBe(before);
+  });
+
+  it('G0-34(provider): an API with portal routers and no provider of the port does not start', () => {
+    const modules = withPlatformStubs(gate.kit.modules).filter((m) => m.name !== PORTAL_AUTHORITY_STUB_MODULE);
+    const build = (list: ModuleRegistration[]) => () =>
+      buildRegistries({ modules: list, process: 'api', pool: gate.pools.app, logger: gate.logger, nodeEnv: 'test' });
+    expect(build(modules)).toThrow(RegistryError);
+    expect(build(modules)).toThrow(/platform\.portalAuthority/);
+    expect(build(withPlatformStubs(gate.kit.modules))).not.toThrow(); // control
+  });
+});
+
+describe('G0-34 the request limit per portal account (PA6a-09)', () => {
+  const statuses = async (app: Express, token: string, count: number): Promise<number[]> => {
+    const seen: number[] = [];
+    for (let i = 0; i < count; i += 1) seen.push((await asPortal(app, token)).status);
+    return seen;
+  };
+  const passes = Array.from({ length: 60 }, () => 200);
+
+  it('G0-34(limit): 60 in a minute pass, the next is 429 with Retry-After, another account is unaffected, and a new minute starts over', async () => {
+    let now = 1_000_000;
+    const { app } = await portalApp(() => now);
+    const token = accountToken(randomUUID());
+    expect(await statuses(app, token, 60)).toEqual(passes);
+    now += 15_000;
+    const before = gate.kit.runs('context');
+    const over = await asPortal(app, token);
+    expect([over.status, over.body.error.code, over.headers['retry-after']]).toEqual([429, 'RATE_LIMITED', '45']);
+    expect(gate.kit.runs('context')).toBe(before);
+    expect((await asPortal(app, accountToken(randomUUID()))).status).toBe(200);
+    now += 44_999;
+    expect((await asPortal(app, token)).status).toBe(429);
+    now += 1;
+    expect((await asPortal(app, token)).status).toBe(200);
+  });
+
+  it('G0-34(limit): a request the check refuses uses up none of the allowance', async () => {
+    const { app, portal } = await portalApp(() => 1_000_000);
+    const token = accountToken(randomUUID());
+    portal.answer = async (accountId) => ({ clientId: seededClientId(accountId), session: null });
+    expect(await statuses(app, token, 61)).toEqual(Array.from({ length: 61 }, () => 401));
+    portal.answer = async (accountId) => liveAt(accountId);
+    expect(await statuses(app, token, 61)).toEqual([...passes, 429]);
   });
 });
 
