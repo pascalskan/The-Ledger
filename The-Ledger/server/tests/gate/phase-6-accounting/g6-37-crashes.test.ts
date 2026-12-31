@@ -45,6 +45,7 @@ describe('G6-37 (d, e) the process stops', () => {
     await s.ask(c);
     await s.a.crashing();
     await restore();
+    await s.restart();
     expect(await s.row(c)).toMatchObject({ status: 'syncing', held_state: 'nothing' });
     await s.expire(c);
     await s.b.send();
@@ -65,6 +66,7 @@ describe('G6-37 (d, e) the process stops', () => {
     await s.ask(c);
     await s.a.crashing();
     await restore();
+    await s.restart();
     await s.expire(c);
     await s.b.send();
     expect(await s.row(c)).toMatchObject({ ...unsettled, held_state: 'present' });
@@ -270,23 +272,27 @@ describe('a person’s `nothing` and the old accepted create', () => {
   it('after `nothing`, the worker cannot take up the old send again, and nothing is entered twice', async () => {
     const c = await s.company();
     await s.sendAll(c);
-    const [attempt] = await s.attempts(c);
+    // the date as text: a `Date` would carry this machine's time zone into the statement
+    const attempt = { ...(await s.attempts(c))[0]!, ...(await s.rows('SELECT entry_date::text AS entry_date FROM accounting.sync_attempts WHERE company_id = $1', [c.id]))[0] };
     const sentId = (await s.row(c)).external_id;
     s.books.delete(c.reference); // the person removed it there
     await s.answered(c, { answer: 'nothing' });
     const row = await s.row(c);
     expect([row.held_state, row.confirmed_how, row.confirmed_at !== null]).toEqual(['nothing', 'by_hand', true]);
     // exactly what the accepted send would have made the books hold
-    const held = heldFrom(attempt!.attempt_id, sentId, {
-      held_amount: attempt!.amount, held_entry_date: attempt!.entry_date, held_category: attempt!.category, held_sequence: attempt!.sequence,
+    const held = heldFrom(attempt.attempt_id, sentId, {
+      held_amount: attempt.amount, held_entry_date: attempt.entry_date, held_category: attempt.category, held_sequence: attempt.sequence,
     });
     const asWorker = (set: Record<string, unknown>) => asRole(h, 'ledger_worker', ...update('sync_records', set, { sync_id: row.sync_id }));
-    expect((await asWorker({ status: 'needs_attention', attempt_id: attempt!.attempt_id })).ok).toBe(true);
+    const takeUp = { status: 'needs_attention', attempt_id: attempt.attempt_id };
+    expect((await asWorker(takeUp)).ok).toBe(true);
+    // the trial is rolled back: the step is put in place for good
+    await s.rows(...update('sync_records', takeUp, { sync_id: row.sync_id }));
     const taken = await asWorker(held);
     expect([taken.ok, taken.constraint]).toEqual([false, 'sync_records_held_needs_evidence']);
     // the control: with the row's confirmation as it was before the send, the same statement is taken
     await s.rows(`UPDATE accounting.sync_records SET confirmed_how = $2::jsonb->>'confirmed_how', confirmed_by = NULL,
-      confirmed_at = ($2::jsonb->>'confirmed_at')::timestamptz WHERE sync_id = $1`, [row.sync_id, JSON.stringify(attempt!.prior)]);
+      confirmed_at = ($2::jsonb->>'confirmed_at')::timestamptz WHERE sync_id = $1`, [row.sync_id, JSON.stringify(attempt.prior)]);
     expect((await asWorker(held)).ok).toBe(true);
     expect(s.books.callsOf(c.reference)).toHaveLength(1);
     expect(s.books.entries(c.reference)).toEqual([]);
@@ -323,6 +329,7 @@ describe('G6-63 the audit write fails', () => {
     await s.ask(c);
     await s.a.crashing();
     await restore!();
+    await s.restart();
     s.books.onCall = undefined;
     expect(await s.row(c)).toMatchObject({ status: 'syncing', held_state: 'nothing' });
     expect(await outcomes(c)).toEqual([null]);

@@ -181,7 +181,8 @@ describe('G6-41 (h) a void for a record on its way', () => {
     run.catch(() => undefined);
     await out.latch.reached;
     await s.correct(c, 'void');
-    await s.a.sweep();
+    // the other worker: the first one's run is out
+    await s.b.sweep();
     out.latch.release();
     await run;
     await s.sendAll(c);

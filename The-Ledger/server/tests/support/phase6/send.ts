@@ -221,6 +221,12 @@ export class Stage {
 
   // --- the owner: time, the asker, the company -----------------------------------------------------------------------
 
+  /** The first worker's process ends, and with it whatever answer it still held; another starts. */
+  async restart(): Promise<void> {
+    await this.a.stop();
+    this.a = await this.worker();
+  }
+
   /** The lease of the record's send has passed. */
   async expire(c: Company, record = c.record): Promise<void> {
     await this.rows(`UPDATE accounting.sync_records SET leased_until = clock_timestamp() - interval '1 second' WHERE company_id = $1 AND record_id = $2`, [c.id, record]);
