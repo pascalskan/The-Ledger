@@ -191,7 +191,8 @@ describe('G6-03 `sync_attempts_frozen`', () => {
   ];
   const IDENTITY: Array<[string, unknown]> = [
     ['attempt_no', 9], ['provider', 'xero'], ['reference', 'ledger:x'], ['operation', 'void'], ['send_key', randomUUID()], ['sync_id', randomUUID()],
-    ['requested_by', randomUUID()], ['request_id', randomUUID()], ['simulated', false],
+    ['requested_by', randomUUID()], ['request_id', randomUUID()], ['simulated', false], ['attempt_id', randomUUID()],
+    ['company_id', randomUUID()], ['follows_correction', true], ['created_at', '2020-01-01'],
   ];
 
   beforeAll(async () => {
@@ -204,14 +205,11 @@ describe('G6-03 `sync_attempts_frozen`', () => {
     });
   });
 
-  it('G6-03: the payload is never changed, by the owner either, and neither role holds a grant to', async () => {
-    for (const [column, value] of PAYLOAD) {
+  it('G6-03: nothing written at insert is changed, by the owner either, and neither role holds a grant to', async () => {
+    for (const [column, value] of [...PAYLOAD, ...IDENTITY]) {
       const change = setAttempt(r, open, { [column]: value });
       byRule(await as('owner', change), 'sync_attempts_frozen', `owner ${column}`);
       for (const who of ['ledger_app', 'ledger_worker'] as const) byGrant(await as(who, change), `${who} ${column}`);
-    }
-    for (const [column, value] of IDENTITY) {
-      for (const who of ['ledger_app', 'ledger_worker'] as const) byGrant(await as(who, setAttempt(r, open, { [column]: value })), `${who} ${column}`);
     }
   });
 
