@@ -204,7 +204,9 @@ describe('G0-36(o) the entry points scrub the owner variables after loading (RB2
       const hardened = mode === 'api' ? HARDENED_API : HARDENED_WORKER;
       const kept = mode === 'api' ? SCRUB_KEPT_API : SCRUB_KEPT_WORKER;
       const base = mode === 'api' ? apiEnv() : workerEnv();
-      const env = { ...base, ...owner(), PORT: '5999', OUTBOX_BATCH_SIZE: '7' } as Record<string, string | undefined>;
+      // D-57: a made-up key, which the entry sequence must remove; on a test database nothing is sent.
+      const email = { RESEND_API_KEY: 're_gate_made_up', EMAIL_FROM: 'no-reply@gate.example.invalid' };
+      const env = { ...base, ...owner(), ...email, PORT: '5999', OUTBOX_BATCH_SIZE: '7' } as Record<string, string | undefined>;
       const watched = [...SCRUB_NAMES, ...hardened];
       const report = await runScrubSequence(mode, env, watched, kept);
       expect(report.started, 'the entry sequence did not complete').toBe(true);

@@ -1,5 +1,5 @@
-// PA2-05, Phase 0 §4.11.3: what the platform hands to whatever actually sends e-mail. No provider
-// is chosen yet (OQ2-07).
+// PA2-05, Phase 0 §4.11.3: what the platform hands to whatever actually sends e-mail. The provider
+// is Resend (D-57, resend-transport.ts), when it is configured.
 
 /** What a transport receives. The platform has already built the link, or the subject and text. */
 export type OutgoingEmail =
@@ -27,7 +27,7 @@ export class EmailRefused extends Error {
   }
 }
 
-/** Until a provider is chosen: `isConfigured()` is false and nothing can be sent. */
+/** With no provider configured: `isConfigured()` is false and nothing can be sent. */
 export const noProviderEmailTransport: EmailTransport = Object.freeze({
   send: async () => {
     throw new EmailRefused();

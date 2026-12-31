@@ -27,7 +27,7 @@ Every choice the sources do not settle is a recommendation in §12, numbered `OQ
 
 Read these first, because they are departures or gaps that change what the owner gets:
 
-1. **Until an e-mail provider is chosen, nobody can set a first password or set up two-factor sign-in, and no site worker can sign in at all** (D-22). So nobody can sign in outside the tests. The frontend stays on mock data (D-13), so no user is waiting for it in this phase (OQ2-07; D-21).
+1. **Until the e-mail service is switched on (Resend, D-57; Phase 0 §4.11.3), nobody can set a first password or set up two-factor sign-in, and no site worker can sign in at all** (D-22). So nobody can sign in outside the tests. The frontend stays on mock data (D-13), so no user is waiting for it in this phase (OQ2-07; D-21; D-57).
 2. **Each company has its own installation and database (D-18).** `provision` refuses a second company (Phase 1 UC-01).
 3. **The initial CEO is created by the provisioning script, not by a `TenantProvisioned` subscriber** as the roadmap says (OQ2-06).
 4. **Two-factor sign-in protects an account once it is set up, not before.** Until a person has set it up, whoever holds their mailbox can reset the password and set it up themselves (§4.13).
@@ -1811,7 +1811,7 @@ Done.
 |---|---|
 | One company per address, and per installation (OQ2-01) | Each company has its own installation and database; an address is unique within it (D-18) |
 | Someone who has left (OQ2-02) | The account is archived and holds its address; a CEO can reactivate it (D-19) |
-| The e-mail service (OQ2-07) | Chosen later (D-21) |
+| The e-mail service (OQ2-07) | Resend (D-57); switched on by the owner's key and sender |
 | Erasing a former member of staff (OQ2-27) | Archive period set by the company, then an anonymous label; a real erase command for legal requests. May be built in Phase 9 (D-19) |
 | `bcryptjs` (OQ2-43) | Yes, exactly 3.0.3 (D-21) |
 | Rescuing a company that lost its CEO (OQ2-40) | Yes, by the operator (D-21) |
@@ -1829,7 +1829,7 @@ Done.
 
 **What you should know.** No answer is needed.
 
-- **Until an e-mail service is chosen (OQ2-07), nobody can set a password or sign in.**
+- **Until the e-mail service is switched on (OQ2-07, D-57), nobody can set a password or sign in.**
 - **Site workers cannot sign in without the e-mail service**, and at each sign-in they wait for an e-mail. If it stops one morning, those already signed in carry on and the others wait.
 - **A worker's password reset and sign-in code go to the same mailbox, so whoever controls that mailbox can get in.** The code protects against a password that was guessed, reused or overheard.
 - A project manager made a site worker signs in with e-mailed codes. Their authenticator is kept, unused, and works again if they are promoted back.

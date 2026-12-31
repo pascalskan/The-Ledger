@@ -14,7 +14,8 @@ import { createRuntimePool, type DbPool } from "../db/client";
 import { installDefaultRunner } from "../db/default-runner";
 import type { UnitOfWorkRunner } from "../db/unit-of-work";
 import { ConfigError } from "../errors/config-error";
-import { noProviderEmailTransport, type EmailTransport } from "../email/transport";
+import { configuredEmailTransport } from "../email/configured-transport";
+import type { EmailTransport } from "../email/transport";
 import { createApiApp } from "../http/app";
 import { createLogger } from "../logging/logger";
 import { installCrashHandlers, type RegisterCrashHandlers } from "./crash-handlers";
@@ -38,7 +39,7 @@ import type { ModuleRegistration } from "../registry/types";
 
 export interface StartApiOptions {
   readonly modules: readonly ModuleRegistration[];
-  /** Default: no provider, so `deps.email.isConfigured()` is false. Tests inject their own. */
+  /** Default: what the configuration names (D-57), else no provider. Tests inject their own. */
   readonly emailTransport?: EmailTransport;
   /** Tests only. */
   readonly passwordThreadOptions?: BuildRegistriesOptions["passwordThreadOptions"];
@@ -120,7 +121,7 @@ export async function startApi(options: StartApiOptions): Promise<RunningApi | u
         ...(config.passwordThreads === undefined ? {} : { passwordThreads: config.passwordThreads }),
         ...(options.passwordThreadOptions === undefined ? {} : { passwordThreadOptions: options.passwordThreadOptions }),
         appOrigin: config.appOrigin,
-        emailTransport: options.emailTransport ?? noProviderEmailTransport,
+        emailTransport: options.emailTransport ?? configuredEmailTransport(config, logger),
       });
       // Before the API listens. No working thread stops it (Phase 0 §4.11.3(g)).
       await registries.startPasswords();

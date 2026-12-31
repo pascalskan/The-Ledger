@@ -14,7 +14,8 @@ import { ConfigError } from "../errors/config-error";
 import { createOutboxWorker, newInstanceId, type OutboxWorker } from "../events/outbox-worker";
 import { createLogger } from "../logging/logger";
 import { installCrashHandlers, type RegisterCrashHandlers } from "./crash-handlers";
-import { noProviderEmailTransport, type EmailTransport } from "../email/transport";
+import { configuredEmailTransport } from "../email/configured-transport";
+import type { EmailTransport } from "../email/transport";
 import { buildRegistries, type Registries } from "../registry/build-registries";
 import { RegistryError } from "../registry/registry-error";
 import { createTaskLoop, type TaskLoop } from "../tasks/task-loop";
@@ -38,7 +39,7 @@ import type { ModuleRegistration } from "../registry/types";
 
 export interface StartWorkerOptions {
   readonly modules: readonly ModuleRegistration[];
-  /** Default: no provider, so `deps.email.isConfigured()` is false. Tests inject their own. */
+  /** Default: what the configuration names (D-57), else no provider. Tests inject their own. */
   readonly emailTransport?: EmailTransport;
   readonly env?: Env;
   readonly loadOptions?: LoadOptions;
@@ -107,7 +108,7 @@ export async function startWorker(options: StartWorkerOptions): Promise<RunningW
       logger,
       nodeEnv: config.nodeEnv,
       appOrigin: config.appOrigin,
-      emailTransport: options.emailTransport ?? noProviderEmailTransport,
+      emailTransport: options.emailTransport ?? configuredEmailTransport(config, logger),
     });
     (options.installRunner ?? installDefaultRunner)(registries.runner);
 

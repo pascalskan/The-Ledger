@@ -415,8 +415,8 @@ export const SCRUB_NAMES: readonly string[] = Object.freeze([
  * (accepted beyond the spec, as a narrowing of accidental use). The API consumes the four backend variables; the
  * worker consumes its URL.
  */
-export const HARDENED_API: readonly string[] = Object.freeze([...BACKEND_VARIABLES]);
-export const HARDENED_WORKER: readonly string[] = Object.freeze(['LEDGER_WORKER_DATABASE_URL']);
+export const HARDENED_API: readonly string[] = Object.freeze([...BACKEND_VARIABLES, 'RESEND_API_KEY']);
+export const HARDENED_WORKER: readonly string[] = Object.freeze(['LEDGER_WORKER_DATABASE_URL', 'RESEND_API_KEY']);
 
 /** Variables neither the scrub nor the hardening removes (4.6: "NODE_ENV is not touched"), so they must survive. */
 export const SCRUB_KEPT_API: readonly string[] = Object.freeze(['NODE_ENV', 'LOG_LEVEL', 'PORT']);

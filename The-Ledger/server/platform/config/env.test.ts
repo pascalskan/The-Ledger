@@ -592,6 +592,59 @@ describe("scrubOwnerVariables (RB2-02)", () => {
   });
 });
 
+describe("RESEND_API_KEY and EMAIL_FROM (D-57)", () => {
+  const email = { RESEND_API_KEY: "re_MARKERkey", EMAIL_FROM: "no-reply@mail.example.invalid" };
+  const loaders: readonly [string, (extra: Record<string, string>) => { email?: unknown }][] = [
+    ["API", (extra) => loadApiConfig(backend(extra), options()) as { email?: unknown }],
+    ["worker", (extra) => loadWorkerConfig(workerEnv(extra), options())],
+  ];
+
+  it.each(loaders)("%s: neither, or both empty, is no provider", (_name, load) => {
+    expect(load({})).not.toHaveProperty("email");
+    expect(load({ RESEND_API_KEY: " ", EMAIL_FROM: "" })).not.toHaveProperty("email");
+  });
+
+  it.each(loaders)("%s: both, as address or Name <address>", (_name, load) => {
+    for (const from of ["no-reply@mail.example.invalid", "The Ledger <no-reply@mail.example.invalid>"]) {
+      expect(load({ ...email, EMAIL_FROM: from }).email).toEqual({ apiKey: "re_MARKERkey", from });
+    }
+  });
+
+  it.each(loaders)("%s: one alone, or a bad one, names the variable and never its value", (_name, load) => {
+    const bad: readonly [Record<string, string>, string][] = [
+      [{ RESEND_API_KEY: email.RESEND_API_KEY }, "EMAIL_FROM"],
+      [{ EMAIL_FROM: email.EMAIL_FROM }, "RESEND_API_KEY"],
+      [{ ...email, RESEND_API_KEY: "re_MARKER key" }, "RESEND_API_KEY"],
+      ...[
+        "MARKER",
+        "MARKER@localhost",
+        "a@MARKER.invalid, b@MARKER.invalid",
+        "a@MARKER.invalid b@MARKER.invalid",
+        "MARKER <a@b.invalid> <c@d.invalid>",
+        "MARKER, x <a@b.invalid>",
+        "MARKER\r\nBcc: a@b.invalid",
+        "MARKER\u0007 <a@b.invalid>",
+        `MARKER${"x".repeat(320)} <a@b.invalid>`,
+      ].map((from): [Record<string, string>, string] => [{ ...email, EMAIL_FROM: from }, "EMAIL_FROM"]),
+    ];
+    for (const [extra, variable] of bad) {
+      const error = configError(() => load(extra));
+      expect(error.variables, JSON.stringify(extra)).toEqual([variable]);
+      expect(`${error.message}${JSON.stringify(error.issues)}`).not.toContain("MARKER");
+    }
+  });
+
+  it("the frontend-only mode reads neither", () => {
+    expect(loadApiConfig({ RESEND_API_KEY: "re_x" }, options())).not.toHaveProperty("email");
+  });
+
+  it("a client/.env* file may name neither", () => {
+    mkdirSync(path.join(appDir, "client"), { recursive: true });
+    writeFileSync(path.join(appDir, "client", ".env"), "RESEND_API_KEY=x\nEMAIL_FROM=x\n");
+    expect(scanClientEnvFiles(appDir).map((issue) => issue.variable).sort()).toEqual(["EMAIL_FROM", "RESEND_API_KEY"]);
+  });
+});
+
 describe("hardenEnvironment (review round 2, minor 7)", () => {
   const names = [
     "LEDGER_APP_DATABASE_URL",
@@ -602,6 +655,7 @@ describe("hardenEnvironment (review round 2, minor 7)", () => {
     "JWT_PUBLIC_KEY",
     "PORTAL_JWT_SECRET",
     "TWO_FACTOR_KEYS",
+    "RESEND_API_KEY",
   ];
 
   it("removes the consumed and the other role's credentials and nothing else", () => {

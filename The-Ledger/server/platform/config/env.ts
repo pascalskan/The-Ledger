@@ -55,6 +55,13 @@ interface BaseConfig {
   readonly warnings: readonly string[];
 }
 
+/** RESEND_API_KEY and EMAIL_FROM (D-57): both or neither. Never given to a module. */
+export interface EmailSettings {
+  readonly apiKey: string;
+  /** `address` or `Name <address>`. */
+  readonly from: string;
+}
+
 export interface FullApiConfig extends BaseConfig {
   readonly mode: "full";
   readonly port: number;
@@ -74,6 +81,8 @@ export interface FullApiConfig extends BaseConfig {
   readonly passwordThreads?: number;
   /** TWO_FACTOR_KEYS (§4.11.8): the first is the current key. Never given to a module. */
   readonly twoFactorKeys: readonly TwoFactorKey[];
+  /** Absent: no e-mail provider. */
+  readonly email?: EmailSettings;
 }
 
 export interface TwoFactorKey {
@@ -110,6 +119,8 @@ export interface WorkerConfig extends BaseConfig {
   readonly outbox: OutboxSettings;
   /** APP_ORIGIN, for the links the worker e-mails. */
   readonly appOrigin: string;
+  /** Absent: no e-mail provider. */
+  readonly email?: EmailSettings;
 }
 
 /** What an operator script (PA-03) is configured from: the ledger_app URL, NODE_ENV and LOG_LEVEL. */
@@ -246,7 +257,7 @@ function variableNamesIn(file: string): string[] {
 }
 
 const BACKEND_NAME =
-  /^(LEDGER_|PG[A-Z]|OUTBOX_)|^(JWT_PRIVATE_KEY|JWT_PUBLIC_KEY|PORTAL_JWT_SECRET|TWO_FACTOR_KEYS|DATABASE_URL)$/i;
+  /^(LEDGER_|PG[A-Z]|OUTBOX_)|^(JWT_PRIVATE_KEY|JWT_PUBLIC_KEY|PORTAL_JWT_SECRET|TWO_FACTOR_KEYS|RESEND_API_KEY|EMAIL_FROM|DATABASE_URL)$/i;
 // Case-insensitive: "VITE_jwt_secret" is exposed to the browser exactly like "VITE_JWT_SECRET".
 const SECRET_LOOKING = /DATABASE|JWT|SECRET|KEY|PASSWORD|TOKEN/i;
 
@@ -435,6 +446,26 @@ function readAppOrigin(env: Env, issues: ConfigIssue[]): string {
   return text ?? "";
 }
 
+// Printable ASCII with no space: what can go in a header.
+const API_KEY = /^[\x21-\x7e]{1,200}$/;
+const ADDRESS = String.raw`[^\s<>@,;:"()\[\]\\\x00-\x1f\x7f-\x9f]+@[^\s<>@,;:"()\[\]\\\x00-\x1f\x7f-\x9f]+\.[^\s<>@,;:"()\[\]\\\x00-\x1f\x7f-\x9f]+`;
+// `address` or `Name <address>`; the name can hold no comma, quote or second address.
+const EMAIL_FROM = new RegExp(String.raw`^(?:${ADDRESS}|[^<>@,;:"\\\x00-\x1f\x7f-\x9f]*<${ADDRESS}>)$`);
+
+/** Neither variable: no provider. One without the other, or a bad one, is refused (D-57). */
+function readEmailSettings(env: Env, issues: ConfigIssue[]): EmailSettings | undefined {
+  const apiKey = value(env, "RESEND_API_KEY");
+  const from = value(env, "EMAIL_FROM");
+  if (apiKey === undefined && from === undefined) return undefined;
+  if (apiKey === undefined) issues.push({ variable: "RESEND_API_KEY", problem: "missing: EMAIL_FROM is set" });
+  else if (!API_KEY.test(apiKey)) issues.push({ variable: "RESEND_API_KEY", problem: "is not an API key" });
+  if (from === undefined) issues.push({ variable: "EMAIL_FROM", problem: "missing: RESEND_API_KEY is set" });
+  else if (from.length > 320 || !EMAIL_FROM.test(from)) {
+    issues.push({ variable: "EMAIL_FROM", problem: "must be one address, or Name <address>" });
+  }
+  return apiKey === undefined || from === undefined ? undefined : Object.freeze({ apiKey, from });
+}
+
 const KEY_ID = /^[A-Za-z0-9_-]{1,32}$/;
 
 /** `<key id>:<key>` entries. Never throws and never echoes any part of the value. */
@@ -590,9 +621,12 @@ export function loadApiConfig(env: Env = process.env, options: LoadOptions = {})
     else twoFactorKeys = Object.freeze(parsed);
   }
 
+  const email = readEmailSettings(env, issues);
+
   if (issues.length > 0 || !databaseResult.ok) fail(issues);
 
   return Object.freeze({
+    ...(email === undefined ? {} : { email }),
     mode: "full",
     nodeEnv,
     port,
@@ -641,9 +675,11 @@ export function loadWorkerConfig(env: Env = process.env, options: LoadOptions = 
   };
 
   const appOrigin = readAppOrigin(env, issues);
+  const email = readEmailSettings(env, issues);
 
   if (issues.length > 0 || database === undefined) fail(issues);
   return Object.freeze({
+    ...(email === undefined ? {} : { email }),
     nodeEnv,
     logLevel,
     warnings: Object.freeze(warnings),
@@ -721,7 +757,8 @@ export function loadMigrationConfig(
  * its environment: its own are consumed, the other role's are not its business.
  *  - the API consumes LEDGER_APP_DATABASE_URL, JWT_PRIVATE_KEY, JWT_PUBLIC_KEY, PORTAL_JWT_SECRET,
  *    TWO_FACTOR_KEYS and has no use for LEDGER_WORKER_DATABASE_URL;
- *  - the worker consumes LEDGER_WORKER_DATABASE_URL and has no use for the other four.
+ *  - the worker consumes LEDGER_WORKER_DATABASE_URL and has no use for the other four;
+ *  - both consume RESEND_API_KEY.
  * The `_TEST` variants belong to the test-database guard and are credentials all the same.
  */
 const RUNTIME_CREDENTIALS = [
@@ -733,6 +770,7 @@ const RUNTIME_CREDENTIALS = [
   "JWT_PUBLIC_KEY",
   "PORTAL_JWT_SECRET",
   "TWO_FACTOR_KEYS",
+  "RESEND_API_KEY",
 ] as const;
 
 /**

@@ -95,7 +95,7 @@ describe("startApi", () => {
   });
 
   it("(review round 2, minor 7) removes the credentials it has read and the worker's, keeping the configuration", async () => {
-    const env: Record<string, string | undefined> = fullEnv({ LEDGER_APP_DATABASE_URL_TEST: "a", LEDGER_WORKER_DATABASE_URL_TEST: "a" });
+    const env: Record<string, string | undefined> = fullEnv({ LEDGER_APP_DATABASE_URL_TEST: "a", LEDGER_WORKER_DATABASE_URL_TEST: "a", RESEND_API_KEY: "re_made_up", EMAIL_FROM: "a@b.invalid" });
     const { logger } = capture();
     const api = await startApi({ modules: [stubTenantModule()], env, loadOptions, exit: vi.fn(), logger, installRunner: vi.fn(), listen: false });
     expect(api).toBeDefined();
@@ -109,6 +109,7 @@ describe("startApi", () => {
       "JWT_PUBLIC_KEY",
       "PORTAL_JWT_SECRET",
       "TWO_FACTOR_KEYS",
+      "RESEND_API_KEY",
     ]) {
       expect(env[name], name).toBeUndefined();
     }
@@ -116,6 +117,21 @@ describe("startApi", () => {
     // the API is up on its configuration alone: the authenticated surface answers 401, not 500
     expect((await request(api!.server).get("/api/v1/x")).status).toBe(401);
     expect(api!.config.mode === "full" && api!.config.jwt.privateKeyPem.includes("PRIVATE KEY")).toBe(true);
+  });
+
+  it("(D-57) both entry points build the configured transport, which a test database keeps silent", async () => {
+    const email = { RESEND_API_KEY: "re_made_up", EMAIL_FROM: "a@b.invalid" };
+    for (const start of [
+      async (logger: ReturnType<typeof capture>["logger"]) =>
+        started.push((await startApi({ modules: [stubTenantModule()], env: fullEnv(email), loadOptions, exit: vi.fn(), logger, installRunner: vi.fn(), listen: false }))!),
+      async (logger: ReturnType<typeof capture>["logger"]) =>
+        (await startWorker({ modules: [stubTenantModule()], env: fullEnv(email), loadOptions, exit: vi.fn(), logger, installRunner: vi.fn(), handleSignals: false, startLoop: false }))!.stop(),
+    ]) {
+      const { logger, records, lines } = capture();
+      await start(logger);
+      expect(records().filter((r) => r.level === "WARN" && String(r.message).includes("nothing will be sent"))).toHaveLength(1);
+      expect(lines.join("\n")).not.toContain("re_made_up");
+    }
   });
 
   it("starts, installs the registry's runner once, mounts the frontend last and listens", async () => {
@@ -193,7 +209,7 @@ describe("startWorker", () => {
   });
 
   it("scrubs the owner's variables and installs the registry's runner once", async () => {
-    const env: Record<string, string | undefined> = fullEnv({ DATABASE_URL: "postgresql://postgres:x@helium/heliumdb", PGPASSWORD: "x" });
+    const env: Record<string, string | undefined> = fullEnv({ DATABASE_URL: "postgresql://postgres:x@helium/heliumdb", PGPASSWORD: "x", RESEND_API_KEY: "re_made_up", EMAIL_FROM: "a@b.invalid" });
     const { logger } = capture();
     const installRunner = vi.fn();
     const worker = await startWorker({ modules: [stubTenantModule()], env, loadOptions, exit: vi.fn(), logger, installRunner, handleSignals: false, startLoop: false });
@@ -201,7 +217,7 @@ describe("startWorker", () => {
     expect(env.DATABASE_URL).toBeUndefined();
     expect(env.PGPASSWORD).toBeUndefined();
     // review round 2, minor 7: the worker holds neither its own URL (read) nor the API's credentials
-    for (const name of ["LEDGER_APP_DATABASE_URL", "LEDGER_WORKER_DATABASE_URL", "JWT_PRIVATE_KEY", "JWT_PUBLIC_KEY", "PORTAL_JWT_SECRET", "TWO_FACTOR_KEYS"]) {
+    for (const name of ["LEDGER_APP_DATABASE_URL", "LEDGER_WORKER_DATABASE_URL", "JWT_PRIVATE_KEY", "JWT_PUBLIC_KEY", "PORTAL_JWT_SECRET", "TWO_FACTOR_KEYS", "RESEND_API_KEY"]) {
       expect(env[name], name).toBeUndefined();
     }
     expect(installRunner).toHaveBeenCalledWith(worker!.registries.runner);
