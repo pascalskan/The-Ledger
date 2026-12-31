@@ -530,7 +530,13 @@ describe("what a client reads of its requests", () => {
     const about = async (jobId: string) =>
       (await portalCall(w.client, "get", `/requests?jobId=${jobId}`)).body.data.map((r: { requestId: string }) => r.requestId);
     expect(await about(w.live)).toEqual([first]);
-    expect(await about(w.theirJob)).toEqual([]);
+    const absent = async (jobId: string) => {
+      const res = await portalCall(w.client, "get", `/requests?jobId=${jobId}`);
+      return [res.status, { ...res.body.error, requestId: undefined }];
+    };
+    const unknown = await absent(randomUUID());
+    expect(unknown[0]).toBe(404);
+    for (const jobId of [w.theirJob, "nonsense"]) expect(await absent(jobId)).toEqual(unknown);
     for (const query of ["status=open", "cursor=nonsense", "limit=201"]) {
       expect((await portalCall(w.client, "get", `/requests?${query}`)).status).toBe(400);
     }
@@ -544,7 +550,8 @@ describe("what a client reads of its requests", () => {
     expect(narrowed.map((r: { requestId: string }) => r.requestId)).toEqual([third, first]);
     expect([narrowed[1].job, narrowed[1].site.name]).toEqual([null, "Depot"]);
     expect((await portalCall(w.client, "get", `/requests/${second}`)).status).toBe(404);
-    expect(await about(w.live)).toEqual([]);
+    // The job is cancelled now, so not there.
+    expect((await portalCall(w.client, "get", `/requests?jobId=${w.live}`)).status).toBe(404);
   });
 
   it("shows the answer, never who gave it or any linked job, and reads as closed after seven days", async () => {

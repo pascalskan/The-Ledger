@@ -15,6 +15,7 @@ import type {
   JobCrewMember,
   JobOwner,
   JobPosition,
+  ManagedCrewMember,
   PortalReadRepository,
   SiteOwner,
   SiteSelection,
@@ -182,6 +183,28 @@ export async function listUpcomingClientJobs(
 /** Every site whose manager the person is, whatever its status. */
 export async function listManagedSiteIds(deps: Reads, uow: UnitOfWork, userId: string): Promise<string[]> {
   return knownUserId(userId) === null ? [] : deps.portal.listManagedSiteIds(uow, userId);
+}
+
+/** The most workers one manager's crew is read for. */
+export const MANAGED_CREW_MAX = 2000;
+
+/**
+ * The workers assigned now to jobs the person manages in the statuses given, each with those jobs;
+ * one worker's alone when named. Over the bound it fails rather than leave some out.
+ */
+export async function listManagedJobCrew(
+  deps: Reads,
+  uow: UnitOfWork,
+  managerId: string,
+  statuses: readonly string[],
+  workerId?: string,
+): Promise<ManagedCrewMember[]> {
+  const only = statuses.map(parseJobStatus);
+  const worker = workerId === undefined ? null : knownUserId(workerId);
+  if (knownUserId(managerId) === null || only.length === 0 || (workerId !== undefined && worker === null)) return [];
+  const crew = await deps.portal.listManagedCrew(uow, managerId, only, worker, MANAGED_CREW_MAX + 1);
+  if (crew.length > MANAGED_CREW_MAX) throw new Error("A manager's crew is over the bound of the read");
+  return crew;
 }
 
 /** Current assignments only, on those of the jobs that are the client's. */

@@ -187,6 +187,11 @@ export const sessionRepository: SessionRepository<UnitOfWork> = {
 };
 
 export const linkRepository: LinkRepository<UnitOfWork> = {
+  // An advisory lock: the worker may lock no account row.
+  async hold(uow, accountId) {
+    await uow.tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`portal.links:${accountId}`}, 0))`);
+  },
+
   async supersedeAll(uow, accountId, now) {
     const open = tenantWhere(
       passwordTokens,

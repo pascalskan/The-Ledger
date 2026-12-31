@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { statementsDuring } from "../../scripts/tenant-statement-spy";
 import type { UnitOfWork } from "../../platform/testing/index";
 import { companyDate, addDays } from "./domain/calendar-date";
 import {
@@ -16,6 +17,7 @@ import {
   listClientJobs,
   listClientSiteRefs,
   listClientSites,
+  listManagedJobCrew,
   listManagedSiteIds,
   listUpcomingClientJobs,
   type ClientJobFilter,
@@ -249,6 +251,62 @@ describe("the portal's reads", () => {
       await expect(listClientSites(uow, sites, { after: null, limit: 202 })).rejects.toThrow("1 to 201");
       await expect(listClientJobCrew(uow, s.clientId, Array.from({ length: 201 }, uuid))).rejects.toThrow("at most 200");
     });
+  });
+
+  it("give a manager's crew by worker, from their own jobs in the statuses asked, and one worker's alone", async () => {
+    const s = await world();
+    const unfinished = ["draft", "scheduled", "active", "pending_closure"];
+    const also = await w.job(s, { title: "Also", scheduledDate: on(4) });
+    await w.assign(s.ceo, also, s.worker.userId);
+    const stranger = await w.company();
+    const both = [s.live, also].sort();
+    const expected = [
+      { internalWorkerUserId: s.worker.userId, jobIds: [...both, s.otherJob].sort() },
+      { internalWorkerUserId: s.worker2.userId, jobIds: [s.live] },
+    ].sort((a, b) => a.internalWorkerUserId.localeCompare(b.internalWorkerUserId));
+    let sent: Awaited<ReturnType<typeof statementsDuring>> = [];
+    await inUnit(s.ceo, async (uow) => {
+      sent = await statementsDuring(h.appPool(), async () => {
+        expect(await listManagedJobCrew(uow, s.pm.userId, unfinished)).toStrictEqual(expected);
+      });
+      expect(await listManagedJobCrew(uow, s.pm.userId, unfinished, s.worker2.userId)).toStrictEqual([
+        { internalWorkerUserId: s.worker2.userId, jobIds: [s.live] },
+      ]);
+      expect(await listManagedJobCrew(uow, s.pm.userId, ["active"])).toStrictEqual(
+        [s.worker.userId, s.worker2.userId].sort().map((id) => ({ internalWorkerUserId: id, jobIds: [s.live] })),
+      );
+      for (const [manager, statuses, worker] of [
+        [s.ceo.userId, unfinished, undefined],
+        [s.pm.userId, [], undefined],
+        [s.pm.userId, unfinished, "nonsense"],
+        ["nonsense", unfinished, undefined],
+      ] as const) {
+        expect(await listManagedJobCrew(uow, manager, statuses, worker)).toEqual([]);
+      }
+    });
+    await inUnit(stranger.ceo, async (uow) => {
+      expect(await listManagedJobCrew(uow, s.pm.userId, unfinished)).toEqual([]);
+    });
+    // One statement, and through the indexes of a manager's jobs and of their assignments. The planner
+    // needs a company with many jobs of others to choose as it would.
+    expect(sent).toHaveLength(1);
+    await h.owner(
+      `WITH made AS (
+         INSERT INTO operational.jobs (company_id, job_id, client_id, site_id, title, assigned_pm_id, scheduled_date, created_by)
+         SELECT $1, gen_random_uuid(), $2, $3, 'Bulk', $4::uuid, date '2031-01-01', $4::uuid FROM generate_series(1, 3000)
+         RETURNING job_id)
+       INSERT INTO operational.job_assignments (company_id, job_id, worker_id, assigned_by)
+       SELECT $1, job_id, $5, $4::uuid FROM made`,
+      [s.companyId, s.clientId, s.siteId, s.ceo.userId, s.worker.userId],
+    );
+    await h.owner("ANALYZE operational.jobs, operational.job_assignments");
+    const plan = await h.appPool().withClient(async (client) => {
+      const { rows } = await client.query(`EXPLAIN (COSTS OFF) ${sent[0]!.text}`, sent[0]!.values);
+      return (rows as Record<string, string>[]).map((row) => row["QUERY PLAN"]).join("\n");
+    });
+    expect(plan).not.toContain("Seq Scan");
+    expect(plan).toMatch(/jobs_company_id_assigned_pm_id_/);
+    expect(plan).toMatch(/job_assignments_(current_key|company_id_job_id_worker_id_idx)/);
   });
 
   it("say whose a job and a site are, and nothing of another company's", async () => {

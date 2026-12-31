@@ -103,6 +103,12 @@ export interface JobPosition {
   readonly jobId: string;
 }
 
+/** A worker now assigned to jobs of one manager, and those jobs. */
+export interface ManagedCrewMember {
+  readonly internalWorkerUserId: string;
+  readonly jobIds: readonly string[];
+}
+
 /** Every filter arrives checked: ids are ids, and no list is empty. */
 export interface PortalReadRepository<Unit> {
   readClient(unit: Unit, clientId: string): Promise<ClientSummary | null>;
@@ -118,6 +124,14 @@ export interface PortalReadRepository<Unit> {
   listJobsFrom(unit: Unit, filter: ClientJobFilter, from: CalendarDate, limit: number): Promise<ClientJob[]>;
   countJobs(unit: Unit, filter: ClientJobFilter): Promise<ClientJobCount[]>;
   listManagedSiteIds(unit: Unit, userId: string): Promise<string[]>;
+  /** By worker; `workerId` null for all of them. */
+  listManagedCrew(
+    unit: Unit,
+    managerId: string,
+    statuses: readonly JobStatus[],
+    workerId: string | null,
+    limit: number,
+  ): Promise<ManagedCrewMember[]>;
   listCrew(unit: Unit, clientId: string, jobIds: readonly string[]): Promise<JobCrewMember[]>;
   listMilestones(unit: Unit, clientId: string, jobId: string): Promise<ClientMilestone[]>;
   listDeliverables(unit: Unit, clientId: string, jobId: string): Promise<ClientDeliverable[]>;

@@ -34,6 +34,7 @@ function world(account: Account | null, options: { configured?: boolean; during?
       readNow: async () => new Date(),
     },
     links: {
+      hold: async () => undefined,
       supersedeAll: async () => void calls.push("supersede"),
       async insert(_uow: unknown, link: { purpose: string; tokenHash: Buffer; lifetimeMs: number }) {
         calls.push("insert");
@@ -84,12 +85,12 @@ describe("portal.sendLink", () => {
     }
   });
 
-  it("stores nothing when the account was written while it was sending, as by a second reset", async () => {
+  it("fails, to be retried, when the account was written while it was sending", async () => {
     const w = world(
       { email: "bea@example.com", status: "invited" },
       { during: () => void (w.current.account = { ...w.current.account!, updatedAt: new Date(1) }) },
     );
-    await sendPortalLink(w.deps, event("invitation"), uow);
+    await expect(sendPortalLink(w.deps, event("invitation"), uow)).rejects.toThrow("written while");
     expect(w.sent).toHaveLength(1);
     expect(w.calls).toEqual([]);
   });

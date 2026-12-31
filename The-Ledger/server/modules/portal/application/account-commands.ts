@@ -74,6 +74,8 @@ export function createAccountCommands(deps: Dependencies) {
     accountId: string,
     reason: "address_changed" | "password_reset" | "reactivated" | "deactivated",
   ): Promise<number> {
+    // Before the links are read: one the worker is storing is then there to be superseded.
+    await deps.links.hold(uow, accountId);
     const now = await deps.accounts.readNow(uow);
     const revokedSessions = await deps.sessions.revokeAll(uow, accountId, reason, now);
     await deps.links.supersedeAll(uow, accountId, now);
@@ -140,7 +142,11 @@ export function createAccountCommands(deps: Dependencies) {
         });
         if (!changed) throw new RefusedError("ADDRESS_IN_USE");
         const revokedSessions = newEmail === undefined ? 0 : await endAccess(uow, id, "address_changed");
-        if (newEmail !== undefined) await countInvitation(deps, uow, newEmail);
+        if (newEmail !== undefined) {
+          const retryAfterSeconds = await tryCountInvitation(deps, uow, newEmail);
+          // Thrown inside the unit: all of the change rolls back.
+          if (retryAfterSeconds !== null) throw new RefusedError("ADDRESS_CHANGE_OVER_LIMIT", { retryAfterSeconds });
+        }
         const changedFields = [...(newName === undefined ? [] : ["contactName"]), ...(newEmail === undefined ? [] : ["email"])];
         await audit(uow, account, {
           entryType: AUDIT_CATALOGUE.accountChanged.type,
