@@ -856,6 +856,21 @@ describe("what changes between the claim and the call", () => {
     });
   });
 
+  it("a corrected value not yet swept starts the count again at the claim", async () => {
+    const own = await company();
+    const recordId = await waiting(own);
+    const { adapter } = scripted([refused(), refused()]);
+    const process = worker(adapter);
+    await process.run(own);
+    await correct(own, recordId, 1, "15");
+    await sql(
+      "UPDATE accounting.sync_records SET attempt_count = 4, next_attempt_at = now() WHERE company_id = $1",
+      [own.id],
+    );
+    await process.run(own);
+    expect(await rowOf(own, recordId)).toMatchObject({ status: "failed", attempt_count: 1, current_amount: "15.00" });
+  });
+
   it("a default changed during the call moves a refused row, to wait afresh", async () => {
     const own = await company();
     const recordId = await waiting(own);
@@ -1089,6 +1104,7 @@ describe("two workers and locks held", () => {
     const recordId = await waiting(own);
     let release!: () => void;
     let holding: Promise<unknown> = Promise.resolve();
+    let seenWhileHeld: unknown = "not looked";
     const { adapter, calls } = scripted([
       async () => {
         let held!: () => void;
@@ -1100,12 +1116,19 @@ describe("two workers and locks held", () => {
           await new Promise<void>((resolve) => (release = resolve));
         });
         await locked;
-        setTimeout(() => release(), 500);
+        // While it is held, nothing of the answer is written.
+        setTimeout(() => {
+          void attemptsOf(own, recordId).then(([attempt]) => {
+            seenWhileHeld = attempt!.outcome;
+            release();
+          });
+        }, 500);
         return accepted("HELD-1");
       },
     ]);
     await worker(adapter).run(own, { lockTimeoutMs: 100 });
     await holding;
+    expect(seenWhileHeld).toBeNull();
     expect(await rowOf(own, recordId)).toMatchObject({ status: "synced", external_id: "HELD-1" });
     expect(calls).toHaveLength(1);
   });
