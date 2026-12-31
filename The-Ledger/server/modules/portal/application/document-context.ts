@@ -35,12 +35,13 @@ export const auditShare = (
 
 /** What an entry records of a share: §8's kind, category, source ids and correction number. */
 export const shareFacts = (
-  share: Pick<ShareRecord, "kind" | "category" | "reportSubmissionId" | "sourceFileId" | "correctionNo">,
+  share: Pick<ShareRecord, "kind" | "category" | "reportSubmissionId" | "sourceFileId" | "uploadId" | "correctionNo">,
 ) => ({
   kind: share.kind,
   category: share.category,
   ...(share.reportSubmissionId === null ? {} : { submissionId: share.reportSubmissionId }),
   ...(share.sourceFileId === null ? {} : { fileId: share.sourceFileId }),
+  ...(share.uploadId === null ? {} : { uploadId: share.uploadId }),
   ...(share.correctionNo === null ? {} : { correctionNo: share.correctionNo }),
 });
 

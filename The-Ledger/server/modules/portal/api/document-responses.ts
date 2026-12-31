@@ -1,5 +1,6 @@
 import type { ClientDocument, ClientDocumentDetail } from "../application/document-portal";
 import type { Shareable, StaffShare } from "../application/document-staff";
+import type { CompletedUpload, UploadLink } from "../application/document-uploads";
 
 // The document shapes of §4.4 and §6.2, field by field: nothing reaches a body by being on an object.
 
@@ -32,6 +33,7 @@ export const staffShareBody = (share: StaffShare) => ({
   site: { siteId: share.site.siteId, name: share.site.name },
   job: share.job === null ? null : { jobId: share.job.jobId, title: share.job.title },
   submissionId: share.submissionId,
+  uploadId: share.uploadId,
   contentType: share.contentType,
   sizeBytes: share.sizeBytes,
   sharedAt: share.sharedAt,
@@ -40,8 +42,26 @@ export const staffShareBody = (share: StaffShare) => ({
   correctedSince: share.correctedSince,
 });
 
+export const uploadLinkBody = (link: UploadLink) => ({
+  uploadId: link.uploadId,
+  url: link.url,
+  method: link.method,
+  headers: link.headers,
+  expiresAt: link.expiresAt,
+});
+
+export const uploadBody = (upload: CompletedUpload) => ({
+  uploadId: upload.uploadId,
+  siteId: upload.siteId,
+  jobId: upload.jobId,
+  contentType: upload.contentType,
+  sizeBytes: upload.sizeBytes,
+  keptAsItIs: upload.keptAsItIs,
+});
+
 export const shareableBody = (shareable: Shareable) => ({
   hasPortalAccess: shareable.hasPortalAccess,
+  uploads: shareable.uploads.map((u) => ({ ...uploadBody(u), uploadedBy: u.uploadedBy, createdAt: u.createdAt })),
   reports: shareable.data.map((report) => ({
     submissionId: report.submissionId,
     submittedAt: report.submittedAt,

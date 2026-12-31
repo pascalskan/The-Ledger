@@ -5,6 +5,7 @@ import {
   NotFoundError,
   storedFileKey,
   UnreadablePictureError,
+  ValidationError,
   type ExecutionContext,
   type FileContentType,
   type Page,
@@ -16,9 +17,12 @@ import {
   getJobContexts,
   getJobOwner,
   getSiteNames,
+  getSiteOwner,
   isJobManager,
   listManagedJobIds,
+  listManagedSiteIds,
   lockJobForSubmission,
+  lockSiteForUse,
 } from "../../operational";
 import {
   getApprovedReport,
@@ -26,19 +30,21 @@ import {
   getReportCorrectionNumbers,
   listApprovedReports,
 } from "../../review_centre";
-import { VISIBLE_JOB_STATUSES } from "../domain/access-policy";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "../domain/catalogue";
 import { SHARE_TITLE_MAX, type ShareCategory, type ShareKind, type ShareLine } from "../domain/document";
 import type { NewShare, ShareRecord } from "../domain/document-repository";
 import { InvalidValueError, RefusedError } from "../domain/errors";
+import type { UploadRecord } from "../domain/upload-repository";
 import { requestText } from "../domain/request";
 import { actorFor, idOf, runAs } from "./context";
-import { auditShare, shareEvent, shareFacts, type DocumentDependencies } from "./document-context";
+import { auditShare, shareEvent, shareFacts } from "./document-context";
 import { documentFields, documentFilters, documentQuery, shareFields, shareKey } from "./document-inputs";
+import { completedUpload, type CompletedUpload, type UploadDependencies } from "./document-uploads";
+import { isVisibleStatus, sharingJob, sharingPlace, type Sharer } from "./sharing-authority";
 
-// UC6a-08 for approved reports and their photos (§4.5): what staff share, revoke and read. The CEO,
-// or the PM who manages the job at that moment, under the job's lock. The client, site and job come
-// from the source, never from the request.
+// UC6a-08 (§4.5): what staff share, revoke and read: approved reports, their photos and uploaded files.
+// The CEO, or the manager of the job or site at that moment, under its lock. The client, site and job
+// come from the source, never from the request.
 
 interface Named {
   readonly userId: string;
@@ -55,6 +61,7 @@ export interface StaffShare {
   readonly site: { readonly siteId: string; readonly name: string };
   readonly job: { readonly jobId: string; readonly title: string } | null;
   readonly submissionId: string | null;
+  readonly uploadId: string | null;
   readonly contentType: string | null;
   readonly sizeBytes: number | null;
   readonly sharedAt: Date;
@@ -76,18 +83,15 @@ export interface ShareableReport {
 }
 
 export interface Shareable extends Page<ShareableReport> {
+  /** Completed uploads: a site's own are paged, a job's are its newest, on the first page. */
+  readonly uploads: readonly (CompletedUpload & { readonly uploadedBy: string; readonly createdAt: Date })[];
   /** Whether the client can sign in to the portal, and no more about the account. */
   readonly hasPortalAccess: boolean;
 }
 
 const SHAREABLE_PAGE_MAX = 50;
 
-interface Actor {
-  readonly userId: string;
-  readonly role: string;
-}
-
-const actorOf = (context: ExecutionContext): Actor => {
+const actorOf = (context: ExecutionContext): Sharer => {
   const userId = actorFor(context, "shareDocuments");
   return { userId, role: context.actor.kind === "user" ? context.actor.role : "" };
 };
@@ -95,21 +99,7 @@ const actorOf = (context: ExecutionContext): Actor => {
 const distinct = (values: readonly (string | null)[]): string[] =>
   [...new Set(values.filter((value): value is string => value !== null))];
 
-const isVisible = (status: string) => (VISIBLE_JOB_STATUSES as readonly string[]).includes(status);
-
-/**
- * The job's owner, if the actor may share from it now (§5.4): the job is locked first, so that
- * neither its manager nor its status changes until this unit ends.
- */
-async function sharingJob(uow: UnitOfWork, jobId: string, actor: Actor) {
-  if ((await lockJobForSubmission(uow, jobId)) === null) throw new RefusedError("NOT_SHAREABLE");
-  const owner = (await getJobOwner(uow, jobId))!;
-  if (actor.role !== "ceo" && !(await isJobManager(uow, jobId, actor.userId))) throw new ForbiddenError();
-  if (!isVisible(owner.status)) throw new RefusedError("NOT_SHAREABLE");
-  return { clientId: owner.clientId, siteId: owner.siteId, jobId: owner.jobId };
-}
-
-export function createStaffDocuments(deps: DocumentDependencies) {
+export function createStaffDocuments(deps: UploadDependencies) {
   async function shown(uow: UnitOfWork, shares: readonly ShareRecord[]): Promise<StaffShare[]> {
     const jobs = await getJobContexts(uow, distinct(shares.map((s) => s.jobId)));
     const sites = await getSiteNames(uow, distinct(shares.map((s) => s.siteId)));
@@ -134,6 +124,7 @@ export function createStaffDocuments(deps: DocumentDependencies) {
         site: sites.find((found) => found.siteId === s.siteId)!,
         job: job === undefined ? null : { jobId: job.jobId, title: job.title },
         submissionId: s.reportSubmissionId,
+        uploadId: s.uploadId,
         contentType: s.contentType,
         sizeBytes: s.sizeBytes,
         sharedAt: s.sharedAt,
@@ -143,6 +134,18 @@ export function createStaffDocuments(deps: DocumentDependencies) {
       };
     });
   }
+
+  async function canSignIn(uow: UnitOfWork, clientId: string): Promise<boolean> {
+    const client = await deps.clients.read(uow, clientId);
+    const account = await deps.accounts.findByClient(uow, clientId);
+    return client?.status === "active" && account?.status === "active";
+  }
+
+  const listed = (upload: UploadRecord) => ({
+    ...completedUpload(upload),
+    uploadedBy: upload.uploadedBy,
+    createdAt: upload.createdAt,
+  });
 
   /** The row, its lines, its entry and its event, in the caller's unit. */
   async function record(uow: UnitOfWork, share: NewShare, lines: readonly ShareLine[]): Promise<StaffShare> {
@@ -159,7 +162,7 @@ export function createStaffDocuments(deps: DocumentDependencies) {
 
   function shareSummary(
     context: ExecutionContext,
-    actor: Actor,
+    actor: Sharer,
     fields: Extract<Fields, { kind: "report_summary" }>,
     title: string,
   ): Promise<StaffShare> {
@@ -186,6 +189,7 @@ export function createStaffDocuments(deps: DocumentDependencies) {
           title,
           reportSubmissionId: report.submissionId,
           sourceFileId: null,
+          uploadId: null,
           correctionNo: report.correctionNo,
           workSummary: report.workSummary,
           storageKey: null,
@@ -199,7 +203,7 @@ export function createStaffDocuments(deps: DocumentDependencies) {
   }
 
   /** The photo, its job's owner and the actor's right to share it, all as they are now. */
-  async function sharingPhoto(uow: UnitOfWork, fileId: string, actor: Actor) {
+  async function sharingPhoto(uow: UnitOfWork, fileId: string, actor: Sharer) {
     const seen = await getApprovedReportPhoto(uow, fileId);
     if (seen === null) throw new RefusedError("NOT_SHAREABLE");
     const job = await sharingJob(uow, seen.internalJobId, actor);
@@ -225,7 +229,7 @@ export function createStaffDocuments(deps: DocumentDependencies) {
    */
   async function sharePhoto(
     context: ExecutionContext,
-    actor: Actor,
+    actor: Sharer,
     fields: Extract<Fields, { kind: "report_photo" }>,
     title: string,
   ): Promise<StaffShare> {
@@ -256,6 +260,7 @@ export function createStaffDocuments(deps: DocumentDependencies) {
             title,
             reportSubmissionId: now.submissionId,
             sourceFileId: now.fileId,
+            uploadId: null,
             correctionNo: null,
             workSummary: null,
             storageKey: copy,
@@ -278,14 +283,66 @@ export function createStaffDocuments(deps: DocumentDependencies) {
     }
   }
 
+  /** A completed upload is one kept file, which each share of it names: nothing is copied. */
+  function shareUpload(
+    context: ExecutionContext,
+    actor: Sharer,
+    fields: Extract<Fields, { kind: "file" }>,
+    title: string,
+  ): Promise<StaffShare> {
+    return runAs(deps, context, "shareDocuments", async (uow) => {
+      const seen = await deps.uploads.find(uow, fields.uploadId);
+      if (seen === null) throw new RefusedError("NOT_SHAREABLE");
+      const place = await sharingPlace(uow, seen, actor);
+      // Again under the lock. Once named, the file never changes.
+      const upload = (await deps.uploads.find(uow, fields.uploadId))!;
+      if (upload.storageKey === null) throw new RefusedError("NOT_SHAREABLE");
+      return record(
+        uow,
+        {
+          ...place,
+          kind: "file",
+          category: fields.category,
+          title,
+          reportSubmissionId: null,
+          sourceFileId: null,
+          uploadId: upload.uploadId,
+          correctionNo: null,
+          workSummary: null,
+          storageKey: upload.storageKey,
+          contentType: upload.contentType,
+          sizeBytes: upload.sizeBytes,
+          sharedBy: actor.userId,
+        },
+        [],
+      );
+    });
+  }
+
+  /** A PM's revoke of a share they do not manage now is of a share not found. */
+  async function assertManages(uow: UnitOfWork, share: ShareRecord, actor: Sharer): Promise<void> {
+    if (actor.role === "ceo") return;
+    if (share.jobId !== null) {
+      await lockJobForSubmission(uow, share.jobId);
+      if (!(await isJobManager(uow, share.jobId, actor.userId))) throw new NotFoundError();
+      return;
+    }
+    if ((await lockSiteForUse(uow, share.siteId))?.assignedPmId !== actor.userId) throw new NotFoundError();
+  }
+
   return {
     async share(context: ExecutionContext, body: unknown): Promise<StaffShare> {
       const actor = actorOf(context);
       const fields = documentFields(shareFields, body);
       const title = requestText("title", fields.title, SHARE_TITLE_MAX);
-      return fields.kind === "report_summary"
-        ? shareSummary(context, actor, fields, title)
-        : sharePhoto(context, actor, fields, title);
+      switch (fields.kind) {
+        case "report_summary":
+          return shareSummary(context, actor, fields, title);
+        case "report_photo":
+          return sharePhoto(context, actor, fields, title);
+        case "file":
+          return shareUpload(context, actor, fields, title);
+      }
     },
 
     /**
@@ -298,11 +355,7 @@ export function createStaffDocuments(deps: DocumentDependencies) {
       return runAs(deps, context, "shareDocuments", async (uow) => {
         const found = await deps.shares.find(uow, shareId);
         if (found === null) throw new NotFoundError();
-        if (actor.role !== "ceo") {
-          if (found.jobId === null) throw new NotFoundError();
-          await lockJobForSubmission(uow, found.jobId);
-          if (!(await isJobManager(uow, found.jobId, actor.userId))) throw new NotFoundError();
-        }
+        await assertManages(uow, found, actor);
         const share = (await deps.shares.lock(uow, shareId))!;
         if (share.status === "active") {
           await deps.shares.revoke(uow, shareId, actor.userId);
@@ -325,7 +378,13 @@ export function createStaffDocuments(deps: DocumentDependencies) {
         const found = await deps.shares.listForStaff(
           uow,
           {
-            managedJobIds: actor.role === "ceo" ? null : await listManagedJobIds(uow, actor.userId),
+            managed:
+              actor.role === "ceo"
+                ? null
+                : {
+                    jobIds: await listManagedJobIds(uow, actor.userId),
+                    siteIds: await listManagedSiteIds(uow, actor.userId),
+                  },
             jobId: filters.jobId ?? null,
             siteId: filters.siteId ?? null,
           },
@@ -337,20 +396,41 @@ export function createStaffDocuments(deps: DocumentDependencies) {
       });
     },
 
-    /** The job's approved reports, for a job the actor may share from. */
+    /** What the actor may share of one job, or of one site's own documents. */
     async shareable(context: ExecutionContext, query: Readonly<Record<string, unknown>>): Promise<Shareable> {
       const actor = actorOf(context);
-      const asked = documentQuery(query, documentFilters.shareable, "submissionId");
+      const bySite = query.siteId !== undefined;
+      const asked = documentQuery(query, documentFilters.shareable, bySite ? "uploadId" : "submissionId");
       const { after, filters } = asked;
+      if ((filters.jobId === undefined) === (filters.siteId === undefined)) {
+        throw new ValidationError(undefined, { query: ["Name a job or a site."] });
+      }
       // Each report of a page is read by a statement of its own.
       const limit = Math.min(asked.limit, SHAREABLE_PAGE_MAX);
       return deps.run(context, async (uow) => {
-        const owner = await getJobOwner(uow, filters.jobId);
+        if (filters.siteId !== undefined) {
+          const site = await getSiteOwner(uow, filters.siteId);
+          if (site === null) throw new NotFoundError();
+          if (actor.role !== "ceo" && site.internalManagerUserId !== actor.userId) throw new ForbiddenError();
+          const found = await deps.uploads.listCompleted(
+            uow,
+            { siteId: site.siteId, jobId: null },
+            after && { position: after.position, uploadId: after.id },
+            limit + 1,
+          );
+          const page = buildPage(found, limit, (row) => ({ at: row.position, uploadId: row.uploadId }));
+          return {
+            data: [],
+            pagination: page.pagination,
+            uploads: page.data.map(listed),
+            hasPortalAccess: await canSignIn(uow, site.clientId),
+          };
+        }
+        const owner = await getJobOwner(uow, filters.jobId!);
         if (owner === null) throw new NotFoundError();
         if (actor.role !== "ceo" && !(await isJobManager(uow, owner.jobId, actor.userId))) throw new ForbiddenError();
-        const client = await deps.clients.read(uow, owner.clientId);
-        const account = await deps.accounts.findByClient(uow, owner.clientId);
-        const found = isVisible(owner.status)
+        const visible = isVisibleStatus(owner.status);
+        const found = visible
           ? await listApprovedReports(uow, owner.jobId, {
               after: after && { position: after.position, submissionId: after.id },
               limit: limit + 1,
@@ -371,10 +451,15 @@ export function createStaffDocuments(deps: DocumentDependencies) {
             photos: report.photos,
           });
         }
+        const uploads =
+          visible && after === null
+            ? await deps.uploads.listCompleted(uow, { siteId: owner.siteId, jobId: owner.jobId }, null, limit)
+            : [];
         return {
           data,
           pagination: page.pagination,
-          hasPortalAccess: client?.status === "active" && account?.status === "active",
+          uploads: uploads.map(listed),
+          hasPortalAccess: await canSignIn(uow, owner.clientId),
         };
       });
     },

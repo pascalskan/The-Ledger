@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, or, sql, type SQL } from "drizzle-orm";
 import { tenantScope, tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { ShareCategory, ShareKind } from "../domain/document";
 import type { ClientShares, SharePosition, ShareRecord, ShareRepository } from "../domain/document-repository";
@@ -18,6 +18,7 @@ const columns = {
   title: table.title,
   reportSubmissionId: table.reportSubmissionId,
   sourceFileId: table.sourceFileId,
+  uploadId: table.uploadId,
   correctionNo: table.correctionNo,
   workSummary: table.workSummary,
   storageKey: table.storageKey,
@@ -73,9 +74,9 @@ export const shareRepository: ShareRepository<UnitOfWork> = {
     const row = tenantValues(table, uow.context, share);
     const result = await uow.tx.execute(
       sql`INSERT INTO ${table} (company_id, client_id, site_id, job_id, kind, category, title, report_submission_id,
-            source_file_id, correction_no, work_summary, storage_key, content_type, size_bytes, shared_by)
+            source_file_id, upload_id, correction_no, work_summary, storage_key, content_type, size_bytes, shared_by)
           VALUES (${row.companyId}, ${row.clientId}, ${row.siteId}, ${row.jobId}, ${row.kind}, ${row.category},
-                  ${row.title}, ${row.reportSubmissionId}, ${row.sourceFileId}, ${row.correctionNo},
+                  ${row.title}, ${row.reportSubmissionId}, ${row.sourceFileId}, ${row.uploadId}, ${row.correctionNo},
                   ${row.workSummary}, ${row.storageKey}, ${row.contentType}, ${row.sizeBytes}, ${row.sharedBy})
           RETURNING share_id`,
     );
@@ -116,11 +117,13 @@ export const shareRepository: ShareRepository<UnitOfWork> = {
       .where(tenantWhere(shareObservations, uow.context, eq(shareObservations.shareId, shareId)))
       .orderBy(asc(shareObservations.lineNo)),
 
-  listForStaff: (uow, { managedJobIds, jobId, siteId }, after, limit) =>
+  listForStaff: (uow, { managed, jobId, siteId }, after, limit) =>
     records(
       rows(
         uow,
-        managedJobIds === null ? undefined : anyOf(table.jobId, managedJobIds),
+        managed === null
+          ? undefined
+          : or(anyOf(table.jobId, managed.jobIds), and(isNull(table.jobId), anyOf(table.siteId, managed.siteIds))),
         jobId === null ? undefined : eq(table.jobId, jobId),
         siteId === null ? undefined : eq(table.siteId, siteId),
         before(after),

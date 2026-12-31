@@ -94,6 +94,10 @@ let afterCopy: () => Promise<unknown> = async () => {};
 let deleteFails = false;
 const logged: string[] = [];
 const copies: string[] = [];
+/** Every key the store was asked to write a copy to. */
+const copied: string[] = [];
+/** What a test lets happen between the taking of an uploaded file and the check of what was taken. */
+let afterTaken: () => Promise<unknown> = async () => {};
 const removed: string[] = [];
 const sent: unknown[][] = [];
 let stopRecording: (() => void) | undefined;
@@ -130,8 +134,15 @@ beforeAll(async () => {
         ...store,
         copyWithoutMetadata: async (from, to, type) => {
           copies.push(to);
+          copied.push(to);
           const made = await store.copyWithoutMetadata(from, to, type);
           await afterCopy();
+          return made;
+        },
+        copy: async (from, to) => {
+          copied.push(to);
+          const made = await store.copy(from, to);
+          await afterTaken();
           return made;
         },
         delete: async (key) => {
@@ -428,7 +439,7 @@ describe("sharing a report's summary", () => {
     expect(made).toStrictEqual({
       shareId: expect.any(String), kind: "report_summary", category: "work_report", title: "Hall visit",
       status: "active", client: { clientId: w.acme, name: "Acme" }, site: { siteId: w.depot, name: "Depot" },
-      job: { jobId: w.live, title: "Rewire" }, submissionId: r.id, contentType: null, sizeBytes: null,
+      job: { jobId: w.live, title: "Rewire" }, submissionId: r.id, uploadId: null, contentType: null, sizeBytes: null,
       sharedAt: expect.any(String), sharedBy: { userId: w.pm.userId, name: "Pat" }, revoked: null, correctedSince: false,
     });
     const detail = await portalCall(w.client, "get", `/documents/${made.shareId}`);
@@ -830,6 +841,7 @@ describe("revoking, and the staff reads", () => {
     const res = await call(w.pm, "get", `/client-portal/shareable?jobId=${w.live}`);
     expect(res.body.data).toStrictEqual({
       hasPortalAccess: true,
+      uploads: [],
       reports: [
         {
           submissionId: r.id, submittedAt: expect.any(String), capturedAt: null, correctionNo: 0,
@@ -1029,5 +1041,286 @@ describe("what can be shared", () => {
     );
     const cancelled = await shareable(w.pm, `jobId=${w.live}`);
     expect([cancelled.status, cancelled.body.data.reports]).toEqual([200, []]);
+  });
+});
+
+// --- uploads (M4b) ---
+
+const PDF = bytes("%PDF-1.7\n1 0 obj <</Author (SECRET-author)>> endobj\n%%EOF\n");
+type Kind = "application/pdf" | "image/jpeg" | "image/png";
+
+const asked = (who: Person, siteId: string, content: Buffer, contentType: Kind, change: Record<string, unknown> = {}) =>
+  call(who, "post", "/client-portal/uploads", { siteId, contentType, sizeBytes: content.length, ...change });
+const put = (url: string, content: Buffer, type: Kind) => supertest(app).put(url).set({ "Content-Type": type }).send(content);
+const complete = (who: Person, uploadId: string) => call(who, "post", `/client-portal/uploads/${uploadId}/complete`);
+
+/** Asked for and put, not completed. */
+async function sending(who: Person, siteId: string, content: Buffer, type: Kind, change: Record<string, unknown> = {}) {
+  const res = await asked(who, siteId, content, type, change);
+  expect([res.status, res.body.error]).toEqual([201, undefined]);
+  expect((await put(res.body.data.url, content, type)).status).toBe(204);
+  return res.body.data as { uploadId: string; url: string };
+}
+async function uploaded(who: Person, siteId: string, content: Buffer, type: Kind, change: Record<string, unknown> = {}) {
+  const { uploadId } = await sending(who, siteId, content, type, change);
+  const res = await complete(who, uploadId);
+  expect([res.status, res.body.error]).toEqual([200, undefined]);
+  return res.body.data as { uploadId: string; sizeBytes: number; keptAsItIs: boolean };
+}
+const fileShare = (uploadId: string, change: Record<string, unknown> = {}) => ({
+  kind: "file", uploadId, title: "Certificate", category: "certificate", ...change,
+});
+const rowOf = async (uploadId: string) =>
+  (await owner<{ storage_key: string | null; job_id: string | null; size_bytes: number }>(
+    "SELECT storage_key, job_id, size_bytes FROM portal.uploads WHERE upload_id = $1", [uploadId],
+  ))[0]!;
+const uploadsOf = async (companyId: string) =>
+  Number((await owner<{ n: string }>("SELECT count(*) AS n FROM portal.uploads WHERE company_id = $1", [companyId]))[0]!.n);
+/** The keys of this company that the store was asked to copy to, and what is left of them. */
+const left = async (companyId: string) => {
+  const keys = copied.filter((key) => key.startsWith(companyId));
+  const there = [];
+  for (const key of keys) if ((await disk.inspect(key)) !== null) there.push(key);
+  return there;
+};
+
+describe("uploading a file for a client", () => {
+  it("keeps a PDF as it is, shares it as a download, and says it is as it was", async () => {
+    const w = await world();
+    const made = await uploaded(w.pm, w.depot, PDF, "application/pdf", { jobId: w.live });
+    expect(made).toStrictEqual({
+      uploadId: made.uploadId, siteId: w.depot, jobId: w.live, contentType: "application/pdf",
+      sizeBytes: PDF.length, keptAsItIs: true,
+    });
+    const share1 = await shared(w.pm, fileShare(made.uploadId));
+    expect([share1.kind, share1.uploadId, share1.client.clientId, share1.job.jobId, share1.contentType]).toEqual([
+      "file", made.uploadId, w.acme, w.live, "application/pdf",
+    ]);
+    const detail = (await portalCall(w.client, "get", `/documents/${share1.shareId}`)).body.data;
+    expect([detail.workSummary, detail.observations, detail.sizeBytes]).toEqual([null, [], PDF.length]);
+    const link = await portalCall(w.client, "post", `/documents/${share1.shareId}/download`);
+    const file = await download(link.body.data.url);
+    expect([file.status, file.headers["content-type"], file.headers["content-disposition"]?.split(";")[0]]).toEqual([
+      200, "application/pdf", "attachment",
+    ]);
+    expect(file.headers["x-content-type-options"]).toBe("nosniff");
+    expect((file.body as Buffer).equals(PDF)).toBe(true);
+    // Sharing again, after a revoke or beside it, names the same kept file.
+    expect((await revoke(w.pm, share1.shareId)).status).toBe(200);
+    const share2 = await shared(w.ceo, fileShare(made.uploadId, { title: "Again" }));
+    expect((await portalCall(w.client, "get", "/documents")).body.data.map((d: { shareId: string }) => d.shareId)).toEqual([
+      share2.shareId,
+    ]);
+    expect(audits(share2.shareId).some((v) => JSON.stringify(v).includes(made.uploadId))).toBe(true);
+  });
+
+  it("strips a picture and keeps nothing of one that cannot be read", async () => {
+    const w = await world();
+    for (const [content, type] of [[PHOTO, "image/jpeg"], [PNG, "image/png"]] as const) {
+      const made = await uploaded(w.ceo, w.depot, content, type);
+      const row = await rowOf(made.uploadId);
+      const url = (await disk.signDownload(row.storage_key!, type)).url;
+      const kept = (await download(url)).body as Buffer;
+      expect([kept.includes("SECRET"), kept.length, made.keptAsItIs]).toEqual([false, made.sizeBytes, false]);
+      expect(row.size_bytes).toBe(kept.length);
+    }
+    const before = (await left(w.companyId)).length;
+    const { uploadId, url } = await sending(w.ceo, w.depot, BROKEN, "image/jpeg");
+    expect(code(await complete(w.ceo, uploadId))).toEqual([422, "NOT_SHAREABLE"]);
+    expect((await rowOf(uploadId)).storage_key).toBeNull();
+    expect((await left(w.companyId)).length).toBe(before);
+    // The incoming object is gone: there is nothing to complete from.
+    expect(code(await complete(w.ceo, uploadId))).toEqual([409, "STEP_NOT_ALLOWED"]);
+    expect(url).toContain(uploadId);
+  });
+
+  it("refuses a type or size not taken, content that is not what was declared, and a file not sent", async () => {
+    const w = await world();
+    for (const change of [{ contentType: "text/html" }, { sizeBytes: 10 * 1024 * 1024 + 1 }, { sizeBytes: 0 }, { clientId: w.acme }]) {
+      expect((await asked(w.ceo, w.depot, PDF, "application/pdf", change)).status).toBe(400);
+    }
+    expect(await uploadsOf(w.companyId)).toBe(0);
+    const html = bytes("<html><script>alert(1)</script></html>");
+    const liar = await sending(w.ceo, w.depot, html, "application/pdf");
+    expect(code(await complete(w.ceo, liar.uploadId))).toEqual([422, "NOT_SHAREABLE"]);
+    // The signed link takes the declared size only; the type is checked in the content.
+    const res = await asked(w.ceo, w.depot, PDF, "application/pdf");
+    expect((await put(res.body.data.url, bytes(PDF, "more"), "application/pdf")).status).not.toBe(204);
+    expect(code(await complete(w.ceo, res.body.data.uploadId))).toEqual([409, "STEP_NOT_ALLOWED"]);
+    for (const id of [liar.uploadId, res.body.data.uploadId]) {
+      expect(code(await share(w.ceo, fileShare(id)))).toEqual([422, "NOT_SHAREABLE"]);
+    }
+    expect(await left(w.companyId)).toEqual([]);
+    expect(await sharesOf(w.companyId)).toBe(0);
+  });
+
+  it("is completed once: at once, after success, and keeps what was checked", async () => {
+    const w = await world();
+    const { uploadId, url } = await sending(w.pm, w.depot, PDF, "application/pdf");
+    const both = await Promise.all([complete(w.pm, uploadId), complete(w.pm, uploadId)]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    const row = await rowOf(uploadId);
+    expect(await left(w.companyId)).toEqual([row.storage_key]);
+    // The link still works: another file put under it changes nothing.
+    expect((await put(url, bytes("%PDF-", "x".repeat(PDF.length - 5)), "application/pdf")).status).toBe(204);
+    expect(code(await complete(w.pm, uploadId))).toEqual([409, "STEP_NOT_ALLOWED"]);
+    expect(await rowOf(uploadId)).toEqual(row);
+    expect(((await download((await disk.signDownload(row.storage_key!, "application/pdf")).url)).body as Buffer).equals(PDF)).toBe(true);
+  });
+
+  it("checks the copy it keeps, not an incoming file replaced after it was taken", async () => {
+    const w = await world();
+    const { uploadId, url } = await sending(w.pm, w.depot, PDF, "application/pdf");
+    const other = bytes("<html>", " ".repeat(PDF.length - 6));
+    afterTaken = () => put(url, other, "application/pdf");
+    const res = await complete(w.pm, uploadId);
+    afterTaken = async () => {};
+    expect(res.status).toBe(200);
+    const row = await rowOf(uploadId);
+    expect(((await download((await disk.signDownload(row.storage_key!, "application/pdf")).url)).body as Buffer).equals(PDF)).toBe(true);
+    // And a replacement before the completion is what is checked.
+    const second = await sending(w.pm, w.depot, PDF, "application/pdf");
+    expect((await put(second.url, other, "application/pdf")).status).toBe(204);
+    expect(code(await complete(w.pm, second.uploadId))).toEqual([422, "NOT_SHAREABLE"]);
+  });
+
+  it("is for the CEO or the manager of the job or site, asked at each step", async () => {
+    const w = await world();
+    const stranger = await world();
+    const gates = await w.job(w.acme, w.yard, w.otherPm, "Gates");
+    for (const who of [w.otherPm, w.worker]) {
+      expect((await asked(who, w.depot, PDF, "application/pdf")).status).toBe(403);
+      expect((await asked(who, w.depot, PDF, "application/pdf", { jobId: w.live })).status).toBe(403);
+    }
+    // The site's manager is not thereby the job's, nor the job's the site's.
+    expect((await asked(w.pm, w.yard, PDF, "application/pdf", { jobId: gates })).status).toBe(403);
+    expect((await asked(w.otherPm, w.yard, PDF, "application/pdf")).status).toBe(403);
+    expect((await asked(w.otherPm, w.yard, PDF, "application/pdf", { jobId: gates })).status).toBe(201);
+    // Another company's site, and a job that is not on the site named.
+    expect((await asked(w.ceo, stranger.depot, PDF, "application/pdf")).status).toBe(404);
+    expect((await asked(w.ceo, w.depot, PDF, "application/pdf", { jobId: gates })).status).toBe(404);
+    expect((await asked(w.ceo, w.theirs, PDF, "application/pdf", { jobId: w.live })).status).toBe(404);
+
+    const site = await sending(w.pm, w.depot, PDF, "application/pdf");
+    const job = await sending(w.pm, w.depot, PDF, "application/pdf", { jobId: w.live });
+    // Another's upload, and another company's, is not found.
+    for (const who of [w.ceo, stranger.ceo]) expect(code(await complete(who, job.uploadId))).toEqual([404, "NOT_FOUND"]);
+    await owner("UPDATE operational.sites SET assigned_pm_id = $2 WHERE site_id = $1", [w.depot, w.otherPm.userId]);
+    await owner("UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [w.live, w.otherPm.userId]);
+    for (const id of [site.uploadId, job.uploadId]) expect((await complete(w.pm, id)).status).toBe(403);
+    await owner("UPDATE operational.sites SET assigned_pm_id = $2 WHERE site_id = $1", [w.depot, w.pm.userId]);
+    await owner("UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [w.live, w.pm.userId]);
+    for (const id of [site.uploadId, job.uploadId]) expect((await complete(w.pm, id)).status).toBe(200);
+    // Once completed: shared by whoever manages it then, and by nobody of another company.
+    expect(code(await share(stranger.ceo, fileShare(job.uploadId)))).toEqual([422, "NOT_SHAREABLE"]);
+    await owner("UPDATE operational.sites SET assigned_pm_id = $2 WHERE site_id = $1", [w.depot, w.otherPm.userId]);
+    expect((await share(w.pm, fileShare(site.uploadId))).status).toBe(403);
+    const made = await shared(w.otherPm, fileShare(site.uploadId));
+    expect([made.job, made.client.clientId]).toEqual([null, w.acme]);
+    // A site's own document is listed and revoked by the site's manager alone, among the PMs.
+    const listedBy = async (who: Person) =>
+      (await call(who, "get", "/client-portal/shares")).body.data.map((s: { shareId: string }) => s.shareId);
+    expect(await listedBy(w.otherPm)).toEqual([made.shareId]);
+    expect(await listedBy(w.pm)).toEqual([]);
+    expect(code(await revoke(w.pm, made.shareId))).toEqual([404, "NOT_FOUND"]);
+    expect((await revoke(w.otherPm, made.shareId)).status).toBe(200);
+  });
+
+  it("asks the manager again under the lock, after the copy and at the share", async () => {
+    const w = await world();
+    const { uploadId } = await sending(w.pm, w.depot, PDF, "application/pdf", { jobId: w.live });
+    const move = (to: Person) =>
+      owner("UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [w.live, to.userId]);
+    afterTaken = () => move(w.otherPm);
+    const res = await complete(w.pm, uploadId);
+    afterTaken = async () => {};
+    expect(res.status).toBe(403);
+    expect((await rowOf(uploadId)).storage_key).toBeNull();
+    expect(await left(w.companyId)).toEqual([]);
+    await move(w.pm);
+    expect((await complete(w.pm, uploadId)).status).toBe(200);
+    const late = await whileHolding(lockJob(w.live), () => share(w.pm, fileShare(uploadId)), [
+      ["UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [w.live, w.otherPm.userId]],
+    ]);
+    expect(late.status).toBe(403);
+    const siteDoc = await uploaded(w.ceo, w.yard, PDF, "application/pdf");
+    const lockSite: [string, unknown[]] = ["SELECT 1 FROM operational.sites WHERE site_id = $1 FOR UPDATE", [w.yard]];
+    const moved = await whileHolding(lockSite, () => share(w.pm, fileShare(siteDoc.uploadId)), [
+      ["UPDATE operational.sites SET assigned_pm_id = $2 WHERE site_id = $1", [w.yard, w.otherPm.userId]],
+    ]);
+    expect(moved.status).toBe(403);
+    expect(await sharesOf(w.companyId)).toBe(0);
+  });
+
+  it("shows staff the completed ones, and a client none that is not shared", async () => {
+    const w = await world();
+    const siteDoc = await uploaded(w.pm, w.depot, PDF, "application/pdf");
+    const jobDoc = await uploaded(w.pm, w.depot, PNG, "image/png", { jobId: w.live });
+    await sending(w.pm, w.depot, PDF, "application/pdf");
+    await sending(w.pm, w.depot, PDF, "application/pdf", { jobId: w.live });
+    const ids = (body: { data: { uploads: { uploadId: string }[] } }) => body.data.uploads.map((u) => u.uploadId);
+    const ofSite = (await call(w.pm, "get", `/client-portal/shareable?siteId=${w.depot}`)).body;
+    expect([ids(ofSite), ofSite.data.reports, ofSite.data.hasPortalAccess]).toEqual([[siteDoc.uploadId], [], true]);
+    expect(ofSite.data.uploads[0]).toMatchObject({ keptAsItIs: true, uploadedBy: w.pm.userId, jobId: null });
+    expect(ids((await call(w.pm, "get", `/client-portal/shareable?jobId=${w.live}`)).body)).toEqual([jobDoc.uploadId]);
+    expect((await call(w.otherPm, "get", `/client-portal/shareable?siteId=${w.depot}`)).status).toBe(403);
+    for (const query of ["", `?jobId=${w.live}&siteId=${w.depot}`]) {
+      expect((await call(w.ceo, "get", `/client-portal/shareable${query}`)).status).toBe(400);
+    }
+    expect((await call(w.ceo, "get", `/client-portal/shareable?siteId=${randomUUID()}`)).status).toBe(404);
+    expect((await portalCall(w.client, "get", "/documents")).body.data).toEqual([]);
+    expect((await portalCall(w.client, "get", `/documents/${siteDoc.uploadId}`)).status).toBe(404);
+  });
+
+  it("limits what one person asks to upload, and counts no one else's", async () => {
+    const w = await world();
+    await owner(
+      `INSERT INTO portal.uploads (company_id, upload_id, site_id, content_type, size_bytes, uploaded_by)
+       SELECT $1, gen_random_uuid(), $2, 'application/pdf', 10, $3 FROM generate_series(1, 300)`,
+      [w.companyId, w.depot, w.pm.userId],
+    );
+    const res = await asked(w.pm, w.depot, PDF, "application/pdf");
+    expect(code(res)).toEqual([429, "RATE_LIMITED"]);
+    expect(Number(res.headers["retry-after"])).toBeGreaterThan(86_000);
+    expect((await asked(w.ceo, w.depot, PDF, "application/pdf")).status).toBe(201);
+    expect(await uploadsOf(w.companyId)).toBe(301);
+  });
+
+  it("has the database name an upload's file once and share no other", async () => {
+    const w = await world();
+    const made = await uploaded(w.ceo, w.depot, PDF, "application/pdf");
+    const open = await sending(w.ceo, w.depot, PDF, "application/pdf");
+    const fresh = () => storedFileKey(w.companyId, randomUUID());
+    const set = (uploadId: string, assignment: string, value: unknown) =>
+      owner(`UPDATE portal.uploads SET ${assignment} WHERE upload_id = $1 AND $2::text IS NOT NULL`, [uploadId, value]);
+    for (const [id, assignment, value] of [
+      [made.uploadId, "storage_key = $2", fresh()],
+      [made.uploadId, "size_bytes = 1 + length($2) * 0", "x"],
+      [open.uploadId, "size_bytes = 1 + length($2) * 0", "x"],
+      [open.uploadId, "site_id = $2::uuid", w.yard],
+    ] as const) {
+      await expect(set(id, assignment, value)).rejects.toMatchObject({ code: "23514" });
+    }
+    const gates = await w.job(w.acme, w.yard, w.pm, "Gates");
+    await expect(
+      owner(
+        `INSERT INTO portal.uploads (company_id, upload_id, site_id, job_id, content_type, size_bytes, uploaded_by)
+         VALUES ($1, gen_random_uuid(), $2, $3, 'application/pdf', 10, $4)`,
+        [w.companyId, w.depot, gates, w.ceo.userId],
+      ),
+    ).rejects.toMatchObject({ constraint: "uploads_job_site" });
+    const insert = (uploadId: string, key: string, siteId = w.depot) =>
+      owner(
+        `INSERT INTO portal.document_shares (company_id, client_id, site_id, kind, category, title, upload_id,
+           storage_key, content_type, size_bytes, shared_by)
+         VALUES ($1, $2, $3, 'file', 'certificate', 'x', $4, $5, 'application/pdf', $6, $7)`,
+        [w.companyId, w.acme, siteId, uploadId, key, PDF.length, w.ceo.userId],
+      );
+    const refused = { constraint: "document_shares_completed_upload" };
+    const key = (await rowOf(made.uploadId)).storage_key!;
+    await expect(insert(open.uploadId, fresh())).rejects.toMatchObject(refused);
+    await expect(insert(made.uploadId, fresh())).rejects.toMatchObject(refused);
+    await expect(insert(made.uploadId, key, w.yard)).rejects.toMatchObject(refused);
+    await insert(made.uploadId, key);
   });
 });
