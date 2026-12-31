@@ -81,7 +81,7 @@ export const settingsRepository: SettingsRepository<UnitOfWork> = {
   },
 
   async resetSweep(uow, from) {
-    const start = new Date(`${from}T00:00:00Z`);
+    const start = `${from}T00:00:00Z`;
     await uow.tx
       .update(sweepState)
       .set({

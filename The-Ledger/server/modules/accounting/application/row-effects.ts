@@ -43,6 +43,8 @@ function write(
   row: LockedRow,
   decision: Decision,
   defaultProvider: Provider | null,
+  /** Any send of the row, whichever it names: while one is unsettled the row stays with its provider. */
+  anyUnsettled: boolean,
 ): { readonly patch: RowPatch; readonly provider: Provider | null } {
   if (decision.kind !== "change") return { patch: {}, provider: null };
   const { change } = decision;
@@ -54,7 +56,8 @@ function write(
     ...(change.queuedAt === "now" ? { queuedNow: true as const } : {}),
     ...(change.nextAttempt === "cleared" && row.nextAttempt ? { clearNextAttempt: true as const } : {}),
   };
-  const moves = change.provider === "default" && defaultProvider !== null && defaultProvider !== row.provider;
+  const moves =
+    change.provider === "default" && !anyUnsettled && defaultProvider !== null && defaultProvider !== row.provider;
   return { patch, provider: moves ? defaultProvider : null };
 }
 
@@ -83,8 +86,9 @@ export async function applyToRows(
     const patches = new Map<string, { patch: RowPatch; syncIds: string[] }>();
     const moving: string[] = [];
     for (const row of page) {
-      const facts = factsOf(row, attempts.get(row.syncId) ?? [], settings.sendFrom);
-      const { patch, provider } = write(row, decide(facts, trigger), settings.defaultProvider);
+      const sends = attempts.get(row.syncId) ?? [];
+      const facts = factsOf(row, sends, settings.sendFrom);
+      const { patch, provider } = write(row, decide(facts, trigger), settings.defaultProvider, sends.some(isUnsettled));
       if (provider !== null) moving.push(row.syncId);
       if (patch.status === "not_needed") notNeeded += 1;
       if (Object.keys(patch).length === 0) continue;
