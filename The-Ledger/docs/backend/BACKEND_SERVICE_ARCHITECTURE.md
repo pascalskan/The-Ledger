@@ -1,6 +1,6 @@
 # THE LEDGER — BACKEND SERVICE ARCHITECTURE
 
-Version: 2.3
+Version: 2.4
 Status: AUTHORITATIVE
 Date: June 4, 2026
 Authority: Backend Architecture Refinement Pass
@@ -16,6 +16,7 @@ Authority: Backend Architecture Refinement Pass
 | 2.1 | October 20, 2026 | Owner-approved decisions applied (BACKEND_OPEN_DECISIONS.md, October 20, 2026): worker outcome notices (D-01), Review Centre closure use case (D-06), commercial documents pending (D-07), portal conversations, document revocation and job milestones/deliverables (D-08) |
 | 2.2 | October 20, 2026 | Approval creates financial records in the same transaction through an approval-effects port (D-17) |
 | 2.3 | December 26, 2026 | Phase 2 approved: sign-in takes no company and has a second step |
+| 2.4 | December 31, 2026 | The accounting module's surface (D-52, D-53) |
 
 ---
 
@@ -284,14 +285,14 @@ Each module corresponds to a bounded context from BACKEND_DOMAIN_ARCHITECTURE.md
 **Owns:** AccountingProviderConfig, SyncRecord, ReconciliationRecord, ExceptionRecord, FinancialControlRecord
 
 **Public API Surface:**
-- `configureProvider(providerId, credentials, ceoId)`
+- `configureProvider(providerId, ceoId)` — credentials come with the first real connection (D-52)
 - `queueSync(financialRecordIds, providerId)`
 - `executeSyncBatch()` → processes queued records
 - `retryFailedSync(syncRecordId)`
 - `runReconciliation(providerId)` → ReconciliationReport
 - `createException(discrepancy)` → ExceptionRecord
 - `resolveException(exceptionId, resolution, ceoId)`
-- `createFinancialControl(financialRecordId, requesterId)`
+- `createFinancialControl(comparisonItem, requesterId)`
 - `approveFinancialControl(controlId, ceoId)`
 
 **Internal Services:**
@@ -299,7 +300,7 @@ Each module corresponds to a bounded context from BACKEND_DOMAIN_ARCHITECTURE.md
 - `SyncQueueService` — queues records, manages sync lifecycle
 - `ReconciliationService` — compares Ledger records with provider data
 - `ExceptionResolutionService` — lifecycle management for discrepancies
-- `FinancialControlService` — override request and CEO approval workflow
+- `FinancialControlService` — accepts a difference or leaves an item out of the comparison, with the CEO's approval; never changes a financial record (D-53)
 
 **Provider Adapters (Infrastructure Layer):**
 - `QuickBooksAdapter`

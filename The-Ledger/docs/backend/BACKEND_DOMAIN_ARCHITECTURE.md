@@ -1,6 +1,6 @@
 # THE LEDGER — BACKEND DOMAIN ARCHITECTURE
 
-Version: 2.5
+Version: 2.6
 Status: AUTHORITATIVE
 Date: June 4, 2026
 Authority: Backend Architecture Refinement Pass
@@ -18,6 +18,7 @@ Authority: Backend Architecture Refinement Pass
 | 2.3 | October 20, 2026 | Financial Normalization runs inside the approval transaction instead of consuming approval events (D-17) |
 | 2.4 | December 26, 2026 | Phase 2 approved: the provisioning script creates the first CEO, not a subscriber; three Identity events added |
 | 2.5 | December 28, 2026 | The owner's Phase 4 answers (D-32 to D-42): late costs, corrections on top, what closing confirms |
+| 2.6 | December 31, 2026 | How the accounting queue is filled, and what a financial control may do (D-53) |
 
 ---
 
@@ -339,7 +340,7 @@ Financial Normalization transforms operational events into financial records —
 - Enforce sync lifecycle: Pending → Syncing → Synced | Failed → Retry
 - Run reconciliation against downstream provider data
 - Surface exceptions with traceable source events
-- Manage financial controls (CEO-approved overrides of approved records)
+- Manage financial controls (accept a difference, or leave an item out of the comparison; never a change to an approved record, D-53)
 - Enforce: sync never creates or modifies financial records in The Ledger
 - Enforce: accounting systems are downstream consumers only
 
@@ -351,8 +352,7 @@ Financial Normalization transforms operational events into financial records —
 - `ExceptionResolved`, `ExceptionRejected`
 - `FinancialControlApproved`, `FinancialControlRejected`
 
-**Consumes Events:**
-- `TimesheetEntryCreated`, `ExpenseEntryCreated`, `InvoiceLineItemCreated`, `VoidRecordCreated`, `AdjustmentRecordCreated` (from Financial Normalization) — to queue sync
+**Consumes Events:** none. It fills its queue by checking the approved records at short intervals (D-53).
 
 ---
 

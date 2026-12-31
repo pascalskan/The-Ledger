@@ -1,6 +1,6 @@
 # THE LEDGER — BACKEND EVENT ARCHITECTURE
 
-Version: 2.3
+Version: 2.4
 Status: AUTHORITATIVE
 Date: June 4, 2026
 Authority: Backend Architecture Refinement Pass
@@ -16,6 +16,7 @@ Authority: Backend Architecture Refinement Pass
 | 2.1 | October 20, 2026 | Financial Normalization no longer subscribes to approval events; it runs inside the approval transaction (D-17) |
 | 2.2 | December 26, 2026 | Phase 2 approved: `UserReactivated`, `TwoFactorChanged` and `PasswordLinkRequested` added; Identity no longer subscribes to `TenantProvisioned` or `TenantReactivated` (nothing has to be restored). No module reacts to `UserDeactivated` by changing work (D-23) |
 | 2.3 | December 28, 2026 | `SubmissionCorrected` added (D-36) |
+| 2.4 | December 31, 2026 | Accounting Integration subscribes to nothing, and Financial Normalization to none of its events (D-53) |
 
 ---
 
@@ -211,16 +212,16 @@ Outbox record marked delivered
 
 | Event | Producer | Consumers |
 |---|---|---|
-| `TimesheetEntryCreated` | Financial Normalization | Accounting Integration (queue sync), **Financial Intelligence** (update margin/KPI models), Intelligence, Reporting |
-| `ExpenseEntryCreated` | Financial Normalization | Accounting Integration (queue sync), **Financial Intelligence** (update margin/KPI models), Intelligence, Reporting |
-| `InventoryMutationCreated` | Financial Normalization | Inventory & Asset (update stock levels), Accounting Integration, **Financial Intelligence**, Intelligence |
-| `EquipmentUsageRecorded` | Financial Normalization | Inventory & Asset (update asset history), Accounting Integration, **Financial Intelligence**, Intelligence |
-| `InvoiceLineItemCreated` | Financial Normalization | Accounting Integration, **Financial Intelligence** (update revenue models), Intelligence, Reporting |
-| `VoidRecordCreated` | Financial Normalization | Inventory & Asset (correct stock level and usage history), Accounting Integration (sync correction), **Financial Intelligence** (recalculate net values), Intelligence, Reporting |
-| `AdjustmentRecordCreated` | Financial Normalization | Inventory & Asset (correct stock level and usage history), Accounting Integration (sync correction), **Financial Intelligence** (recalculate net values), Intelligence, Reporting |
+| `TimesheetEntryCreated` | Financial Normalization | **Financial Intelligence** (update margin/KPI models), Intelligence, Reporting |
+| `ExpenseEntryCreated` | Financial Normalization | **Financial Intelligence** (update margin/KPI models), Intelligence, Reporting |
+| `InventoryMutationCreated` | Financial Normalization | Inventory & Asset (update stock levels), **Financial Intelligence**, Intelligence |
+| `EquipmentUsageRecorded` | Financial Normalization | Inventory & Asset (update asset history), **Financial Intelligence**, Intelligence |
+| `InvoiceLineItemCreated` | Financial Normalization | **Financial Intelligence** (update revenue models), Intelligence, Reporting |
+| `VoidRecordCreated` | Financial Normalization | Inventory & Asset (correct stock level and usage history), **Financial Intelligence** (recalculate net values), Intelligence, Reporting |
+| `AdjustmentRecordCreated` | Financial Normalization | Inventory & Asset (correct stock level and usage history), **Financial Intelligence** (recalculate net values), Intelligence, Reporting |
 | `PayrollRecordContributed` | Financial Normalization | **Financial Intelligence** (update labour cost models), Intelligence, Reporting |
 | `CorrectionRequestCreated` | Financial Normalization | Intelligence (pending CEO approval notification) |
-| `CorrectionApproved` | Financial Normalization | Accounting Integration, **Financial Intelligence**, Intelligence |
+| `CorrectionApproved` | Financial Normalization | **Financial Intelligence**, Intelligence |
 | `CorrectionRejected` | Financial Normalization | Intelligence (tell the person who asked) |
 
 ---
@@ -262,14 +263,14 @@ Outbox record marked delivered
 | Event | Producer | Consumers |
 |---|---|---|
 | `AccountingSyncRequested` | Accounting Integration | Intelligence |
-| `AccountingSyncSucceeded` | Accounting Integration | Intelligence, Financial Normalization (status update) |
+| `AccountingSyncSucceeded` | Accounting Integration | Intelligence |
 | `AccountingSyncFailed` | Accounting Integration | Intelligence (alert) |
 | `AccountingSyncRetryQueued` | Accounting Integration | Intelligence |
 | `ReconciliationRunCompleted` | Accounting Integration | Intelligence, Reporting |
 | `ReconciliationExceptionDetected` | Accounting Integration | Intelligence (notification to CEO) |
 | `ExceptionResolved` | Accounting Integration | Intelligence |
 | `ExceptionRejected` | Accounting Integration | Intelligence |
-| `FinancialControlApproved` | Accounting Integration | Intelligence, Financial Normalization |
+| `FinancialControlApproved` | Accounting Integration | Intelligence |
 | `FinancialControlRejected` | Accounting Integration | Intelligence |
 
 ---
@@ -363,7 +364,7 @@ Financial records are not created by a subscriber: the Review Centre's approval 
 | **Financial Intelligence** | All `*EntryCreated`, `*RecordCreated`, `VoidRecordCreated`, `AdjustmentRecordCreated` | Update margin, KPI, exposure, and forecast models |
 | **Financial Intelligence** | `JobClosed` | Finalise job-level profitability analysis |
 | Inventory & Asset | `InventoryMutationCreated`, `EquipmentUsageRecorded`, `VoidRecordCreated`, `AdjustmentRecordCreated` | Update stock levels / asset history |
-| Accounting Integration | `*EntryCreated`, `*RecordCreated`, `VoidRecordCreated`, `AdjustmentRecordCreated` | Queue for sync |
+| Accounting Integration | None | It fills its queue by checking the records themselves at short intervals (D-53): an event delivered before accounting was switched on, or given up, would leave a gap |
 | Client Portal | `JobCreated`, `JobClosed`, `SiteCreated` | Update portal visibility |
 | Intelligence (Activity Feed) | All events | Populate activity feed |
 | **Intelligence (Notification Centre)** | Submission submitted events, approval/rejection events, `AccountingSyncFailed`, `ReconciliationExceptionDetected`, `ExposureAlertTriggered`, `GovernanceStatusChanged`, `ClientRequestSubmitted`, `SchedulingConflictDetected`, `StockLowAlertTriggered` | Create typed notifications routed to appropriate user inboxes |

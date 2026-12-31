@@ -2,7 +2,7 @@
 
 ## Frozen Domain Definition
 
-Version: 1.2 — amended December 28 and 30, 2026 with the owner's approval (D-36, D-47 to D-49, D-51 in BACKEND_OPEN_DECISIONS)
+Version: 1.3 — amended December 28, 30 and 31, 2026 with the owner's approval (D-36, D-47 to D-49, D-51, D-53 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Session — June 4, 2026
@@ -89,7 +89,6 @@ A Void Record carries:
 - `requested_by` (user ID of the person who identified the error and requested the void)
 - `approved_by` (CEO user ID — always)
 - `approved_at` (timestamp)
-- `accounting_sync_status` (if original was synced — see Accounting Sync Impact below)
 
 ### Void Approval Authority
 
@@ -103,7 +102,7 @@ Only the CEO may approve a void. There are no exceptions.
 PM or CEO identifies error in approved financial record
     → Creates void request (populates reason, references original record)
     → If requester is not CEO:
-        → Void request enters Financial Controls queue (status: pending_approval)
+        → Void request waits in the list of correction requests (status: pending)
         → CEO reviews void request
             → If approved: Void Record created, original record status updated
             → If rejected: Void request archived; original record unchanged
@@ -141,7 +140,6 @@ An Adjustment Record carries:
 - `requested_by`
 - `approved_by` (CEO user ID — always)
 - `approved_at`
-- `accounting_sync_status`
 
 ### Adjustment Approval Authority
 
@@ -155,8 +153,9 @@ When a void or adjustment is approved, the original record's status is updated t
 
 | Original Status | After Void | After Adjustment |
 |---|---|---|
-| `normalized` (pre-sync) | `voided` | `adjusted` |
-| `synced` | `voided_post_sync` | `adjusted_post_sync` |
+| `normalized` | `voided` | `adjusted` |
+
+Whether the record had been sent to an accounting system is kept by the accounting module alone and is never written on a financial record. A corrected record that had been sent is shown as such (`*_post_sync`), worked out when it is read (D-53).
 
 The original record's content — all field values — is never changed. Only the status field is updated to flag that a correction exists. The correction record carries all correction details.
 
@@ -201,13 +200,13 @@ If the original financial record has not been exported to the accounting system:
 
 If the original financial record has already been synced to QuickBooks, Xero, or another accounting system:
 - The void or adjustment takes effect in The Ledger
-- A `sync_correction_required` flag is set on the correction record
-- The next sync cycle attempts to push the correction to the accounting system
-- The correction's `accounting_sync_status` tracks the correction sync lifecycle: `pending` → `synced` | `failed`
+- The accounting module finds that what was sent differs from the record's current value: `sync_correction_required`. It is worked out from the accounting module's own rows, not stored on the correction
+- The current value is queued by itself. It is sent when sending is allowed: at once if the CEO chose automatic sending, else when asked
+- Its progress is `pending` → `synced` | `failed`, kept by the accounting module
 
 **The Ledger cannot automatically correct an accounting system record without the accounting system's cooperation.** Some accounting systems (QuickBooks, Xero) support API-based record correction or deletion. Others may require manual accounting system action. The accounting settings and sync engine must handle this per provider.
 
-The audit trail records: what was originally synced, that a correction was created, and whether the correction has been synced to the accounting system. If the correction sync fails, it is flagged in the Reconciliation Centre for manual resolution.
+The audit trail records: what was originally synced, that a correction was created, and whether the correction has been synced to the accounting system. If the correction sync fails, the record is listed as needing the CEO's attention.
 
 **Decision:** The Ledger always creates its correction record regardless of whether the accounting sync succeeds. The correction is real in The Ledger from the moment of CEO approval. Whether the accounting system reflects it is a sync problem, not a correction domain problem.
 
@@ -230,7 +229,7 @@ The platform does not re-export or modify the already-exported `PayrollRecord` a
 All financial record corrections — void or adjustment — require CEO approval without exception.
 
 **Reason:** Approved financial records are the platform's financial truth. Modifying financial truth is the most consequential action in the entire platform. CEO authority for all corrections is consistent with:
-- The Financial Controls Doctrine: financial controls require CEO approval
+- The rule that only the CEO approves a change to an approved figure. A financial control never makes one (D-53)
 - The Exception Resolution Doctrine: CEO has final authority over all exception resolutions
 - The Job Mini-Ledger Doctrine: the CEO governs the financial integrity of all job records
 
@@ -256,9 +255,9 @@ For PM-initiated correction requests:
 ```
 PM identifies error
     → PM creates correction request (void or adjustment, with reason)
-    → Request enters Financial Controls queue (status: pending_approval)
+    → Request waits in the list of correction requests (status: pending)
     → CEO receives notification: financial_correction_requested
-    → CEO reviews in Financial Controls
+    → CEO reviews the request
         → Approved: correction record created; original record status updated; PM notified
         → Rejected: request archived with reason; original record unchanged; PM notified
 ```
@@ -304,7 +303,7 @@ All entries carry: `who`, `what`, `when`, `source_object_id` (original record ID
 5. A void produces a correction record with the exact negation of the record's current financial values: the original's, or the corrected ones if it was adjusted before (D-51).
 6. An adjustment produces a correction record carrying the delta between the original and corrected values.
 7. Financial reporting at all levels must reflect net corrected values, not raw original values.
-8. If the original record was synced to an accounting system, a `sync_correction_required` flag is set on the correction record.
+8. If the original record was synced to an accounting system and a sent value changed, the accounting module shows `sync_correction_required` for it. Nothing is written on the financial record.
 9. Automation may not create, request, or approve corrections. Corrections are a human governance act.
 10. Corrections are permanent. There is no "uncorrect" action. If a correction is found to be itself erroneous, a further correction of the correction is created, following the same rules.
 11. Demo company correction records must never appear in a real-business company context.
@@ -345,7 +344,7 @@ There is no depth limit on correction chains. The platform does not prevent a co
 | Reason mandatory? | Yes — always |
 | Original record after correction | Content unchanged; status updated to `voided` or `adjusted` |
 | Financial reporting reflects | Net corrected values |
-| Accounting sync impact | Correction flagged as sync_correction_required; sync attempted on next cycle |
+| Accounting sync impact | The accounting module shows sync_correction_required and queues the current value |
 | Payroll correction | Flags affected PayrollRecord as correction_pending; external reconciliation |
 | Corrections of corrections | Permitted; correction chain preserved |
 | Deletion of financial records | Never — corrections only |

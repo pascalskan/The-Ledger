@@ -329,19 +329,21 @@ Future    Document Intelligence Module — not part of v1
 
 **What:** Downstream sync, reconciliation, exception resolution and financial controls.
 
+**Built in two parts (D-52, December 31, 2026).** Now: settings, filling the queue, sending, corrections. With the first real accounting system: reconciliation, exceptions and financial controls (the appendix of `phases/PHASE-6-accounting-integration.md`), and the real connection itself.
+
 **Reference engines:** `accountingSyncEngine.ts`, `accountingSettingsEngine.ts`, `accountingProviders.ts`, `syncLogEngine.ts`, `syncOperationsEngine.ts`, `syncEventStore.ts`, `reconciliationEngine.ts`, `exceptionResolutionEngine.ts`, `financialControlsEngine.ts`, `integrationService.ts`.
 
 **Includes:**
-- `accounting` schema: provider configs, sync queue, sync records, reconciliation records, exception records, financial control records
+- `accounting` schema: provider configs, sync records (which are the queue) and attempts; later reconciliation, exception and financial control records
 - Provider configuration (CEO only); adapter interface with stub adapters for QuickBooks, Xero, FreshBooks and Zoho
-- Sync queue consumer for financial record events; sync worker; lifecycle `pending → syncing → synced | failed → retry`; `requires_manual_intervention` after max retries
+- A repeated check that fills the queue with approved expenses (D-53); sync worker; lifecycle `pending → syncing → synced | failed → retry`; `needs_attention` after max retries or an unknown outcome
 - Reconciliation run (statuses: matched, unmatched, requires review, missing in Ledger, missing in accounting)
 - Exception lifecycle `open → under_investigation → awaiting_approval → resolved | rejected`
 - Financial controls `pending_approval → approved | rejected` (CEO only)
 - Audit entries and events per BACKEND_EVENT_ARCHITECTURE.md
 
 **Gate:**
-- Sync and reconciliation never write to the `financial` schema (database grant test plus application test)
+- Sync and reconciliation never write to the `financial` schema (database grant test plus application test); for reconciliation when it is built
 - Corrections made after sync produce `sync_correction_required` (test)
 
 ---

@@ -20,7 +20,7 @@ Only the PM edits this file.
 
 | Job | Phase | Agent | Branch | Status | Merge SHA |
 |---|---|---|---|---|---|
-| phase-6-spec (plan, draft 0.4) | 6 Accounting Integration | backend-architect | agent/backend-architect/phase-6-spec | Merged as a draft, waiting for the owner | cc954e19 |
+| phase-6-spec (plan, draft 0.4) | 6 Accounting Integration | backend-architect | agent/backend-architect/phase-6-spec | Merged; approved by the owner December 31, 2026 (v1.0) | cc954e19 |
 | phase-5 closing points (0065, list of exports, list of requests) | 5 Financial Normalization | backend-module-engineer (two instances) | agent/backend-module-engineer-2/phase-5-financial-5; agent/backend-module-engineer/phase-5-financial-6 | Merged, reviews complete | f5f119c7 and 5f414eb1, in 1700beb8 |
 | phase-5 gate job G5, in two halves | 5 Financial Normalization | backend-test-engineer (two instances) | agent/backend-test-engineer/phase-5-gate-5; agent/backend-test-engineer-2/phase-5-gate-4 | Merged | 8a09450d |
 | phase-5-financial-5 (M5) | 5 Financial Normalization | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-5-financial-5 | Merged, reviews complete | 5ffc36d5 |

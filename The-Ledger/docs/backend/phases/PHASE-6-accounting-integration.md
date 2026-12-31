@@ -1,7 +1,7 @@
 # THE LEDGER — PHASE 6 SPECIFICATION: ACCOUNTING INTEGRATION MODULE
 
-Version: 0.4 — December 30, 2026
-Status: DRAFT for the PM's review and the owner's answers (§12)
+Version: 1.0 — December 31, 2026
+Status: APPROVED by the owner on December 31, 2026 with every recommendation of §12 (D-52, D-53). Parts 6.1 to 6.3 are built now; part 6.4 later
 Author: backend architect
 Branch: `agent/backend-architect/phase-6-spec`, cut from `backend` at `6d4180f1`
 Depends on: Phases 0 to 5, built and tested. Next free migration: 0066.
@@ -10,6 +10,7 @@ Depends on: Phases 0 to 5, built and tested. Next free migration: 0066.
 |---|---|
 | 0.1 | First draft |
 | 0.2 | PM rulings on three reviews. An unknown send goes to a person; one command records what the other books hold; only expenses are sent; the worker reads two views and no table; comparison, exceptions and controls are a part that can come later (appendix) |
+| 1.0 | Approved. Answers recorded as D-52 and D-53 |
 | 0.4 | PM: `unchanged` refused once a later send was accepted; `prior` keeps how it was confirmed; a flag shows before an exclusion |
 | 0.3 | PM rulings on the recheck: the state rules as tables; a fourth answer `unchanged`; a late answer to an unsettled send is its answer; view timings measured |
 
@@ -107,7 +108,7 @@ Canonical context. `FINANCIAL_RECORD_CORRECTION_DOMAIN.md` v1.2, `DOMAIN_MODEL_S
 | C6-19 | Scheduler Doctrine, INFRASTRUCTURE: every scheduled execution is audited | A task every few seconds would fill the log with nothing | Those rules are for the CEO's automation schedules. A task audits what it changes or sends |
 | C6-20 | CORRECTION: a failed correction sync is flagged in the Reconciliation Centre. This plan: it is a record that needs attention, not an exception, and comparison may come later | Where it shows | On the records list (`needs_attention`, `correctionRequired`), which the reconciliation screen shows too |
 
-**Wording changes to propose after approval** (nothing is edited now): CORRECTION "Original record status after correction", "Accounting sync impact" and "enters the Financial Controls queue" (C6-03, 05, 06, 20); canonical Financial Controls Doctrine (C6-04); DOMAIN SUMMARY record lifecycle (C6-01, 03); EVENT consumers (C6-03, 09); DATA and INFRASTRUCTURE queue tables and pipeline (C6-02, 09, 10); SERVICE module 9 surface (C6-07, 15); the roadmap, if 6.4 comes later.
+**Wording changes, made on December 31, 2026 with the owner's approval:** CORRECTION "Original record status after correction", "Accounting sync impact" and "enters the Financial Controls queue" (C6-03, 05, 06, 20); canonical Financial Controls Doctrine (C6-04); DOMAIN SUMMARY record lifecycle (C6-01, 03); EVENT consumers (C6-03, 09); DATA and INFRASTRUCTURE queue tables and pipeline (C6-02, 09, 10); SERVICE module 9 surface (C6-07, 15); the roadmap, if 6.4 comes later.
 
 ---
 
@@ -598,7 +599,7 @@ Screens to design for Track F: not available yet; needs attention with "what do 
 | M4b | module | Requests, retry, "what the other books hold", do not send | `accounting/**` |
 | G3 | test | 30 to 49, 60 to 63; 15 and 17 again on the new routes; the rest of 23 | |
 
-Then 6.4 (appendix), if wanted now. Each commit passes `npm run check`, `npm run build` and `npm test`; each job first searches the merged `backend` for tests that pin old behaviour.
+6.4 (appendix) is not built now (D-52). Each commit passes `npm run check`, `npm run build` and `npm test`; each job first searches the merged `backend` for tests that pin old behaviour.
 
 ### 11.2 Existing tests that pin old behaviour
 
@@ -617,7 +618,7 @@ Then 6.4 (appendix), if wanted now. Each commit passes `npm run check`, `npm run
 
 ## 12. QUESTIONS
 
-### For the owner
+### For the owner: answered on December 31, 2026, each as suggested (D-52: 1; D-53: 2 to 6)
 
 "CEO" means the CEO of the company using The Ledger.
 

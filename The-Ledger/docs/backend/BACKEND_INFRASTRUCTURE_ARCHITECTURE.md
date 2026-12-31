@@ -1,6 +1,6 @@
 # THE LEDGER — BACKEND INFRASTRUCTURE ARCHITECTURE
 
-Version: 1.3
+Version: 1.4
 Status: AUTHORITATIVE
 Date: December 26, 2026
 Authority: Backend Architecture Definition Phase
@@ -15,6 +15,7 @@ Authority: Backend Architecture Definition Phase
 | 1.1 | October 20, 2026 | Reconciliation pass: notification queue and records moved to the `notification` schema; sync pipeline trigger names the events Accounting Integration consumes |
 | 1.2 | October 20, 2026 | Owner-approved decisions applied (BACKEND_OPEN_DECISIONS.md, October 20, 2026): worker outcome notices (D-01), no Redis in v1 (D-10), FileStorage interface (D-11), test database (D-12), libraries and tooling (D-14) |
 | 1.3 | December 26, 2026 | One instance per company (D-18); a two-factor key (D-20) |
+| 1.4 | December 31, 2026 | The accounting pipeline and adapter as Phase 6 builds them (D-52, D-53) |
 
 ---
 
@@ -91,7 +92,7 @@ Background workers process jobs from the queue. The worker process runs continuo
 - After 5 failures: marks event as `dead_lettered`, alerts via monitoring
 
 **2. Accounting Sync Worker**
-- Polls `accounting.sync_queue` for records with status `pending`
+- Polls `accounting.sync_records`, which is the queue, for records that may be sent. A send whose outcome is unknown is never sent again by itself; the CEO says what happened (D-53)
 - Executes sync to configured accounting provider
 - Updates sync record status (syncing → synced | failed)
 - Handles rate limits from accounting providers (respects Retry-After headers)
@@ -142,7 +143,7 @@ The Ledger uses a **database-backed queue** in v1 (PostgreSQL as the queue store
 | Queue | Table | Description |
 |---|---|---|
 | Event Outbox | `intelligence.event_outbox` | Domain events awaiting delivery |
-| Sync Queue | `accounting.sync_queue` | Financial records awaiting sync |
+| Sync Queue | `accounting.sync_records` | Financial records awaiting sync |
 | Notification Queue | `notification.notification_queue` | Notifications awaiting delivery |
 | Distribution Queue | `reporting.distribution_queue` | Report exports awaiting distribution |
 | Scheduled Jobs | `intelligence.scheduled_job_executions` | Scheduled evaluations due for processing |
@@ -190,14 +191,14 @@ The Ledger integrates with downstream accounting providers as an outbound-only i
 ### Integration Processing Pipeline
 
 ```
-1. Financial record created → `TimesheetEntryCreated`, `ExpenseEntryCreated`, `InvoiceLineItemCreated`, `VoidRecordCreated` or `AdjustmentRecordCreated` event
-2. Accounting Integration Module consumes event
-3. SyncQueue record created (status: pending)
-4. Sync Worker picks up pending record
+1. An expense is approved, or corrected
+2. The Accounting Integration Module finds it by a repeated check of the records (D-53)
+3. Sync record created or updated (status: pending)
+4. Sync Worker picks up a pending record, if sending is automatic or the CEO asked
 5. Provider adapter called (QuickBooks/Xero/FreshBooks/Zoho)
 6. Success: SyncRecord status → synced; AccountingSyncSucceeded event published
 7. Failure: SyncRecord status → failed; retry queued; AccountingSyncFailed event published
-8. Max retries exceeded: SyncRecord status → requires_manual_intervention; alert created
+8. Max retries exceeded, or outcome unknown: SyncRecord status → needs_attention, for the CEO
 ```
 
 ### Provider Adapter Interface
@@ -206,12 +207,9 @@ Each provider adapter implements a common interface:
 
 ```
 interface AccountingProviderAdapter {
-  pushTimesheetEntry(entry: TimesheetEntry): Promise<SyncResult>
-  pushExpenseEntry(entry: ExpenseEntry): Promise<SyncResult>
-  pushInvoiceLineItem(item: InvoiceLineItem): Promise<SyncResult>
-  pushVoidRecord(record: VoidRecord): Promise<SyncResult>
-  pushAdjustmentRecord(record: AdjustmentRecord): Promise<SyncResult>
-  pullReconciliationData(since: Date): Promise<ProviderRecords>
+  // what it can do: availability, update, void
+  send(operation: 'create' | 'update' | 'void', reference, sendKey, payload): Promise<SendResult>
+  list(cursor): Promise<ProviderItems>   // with comparison (D-52)
 }
 ```
 

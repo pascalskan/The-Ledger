@@ -194,7 +194,9 @@ Exception statuses:
 
 ## Financial Controls Doctrine
 
-Financial Controls govern override requests that would alter approved financial records.
+Financial Controls govern what is done about a difference between The Ledger and an accounting system. A control only accepts a difference or leaves an item out of the comparison.
+
+A control never changes a financial record. An approved figure changes only by a correction (Financial Record Correction Domain, D-53).
 
 All controls require CEO approval.
 

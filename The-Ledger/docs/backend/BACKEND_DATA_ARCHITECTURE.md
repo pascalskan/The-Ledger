@@ -1,6 +1,6 @@
 # THE LEDGER — BACKEND DATA ARCHITECTURE
 
-Version: 2.3
+Version: 2.4
 Status: AUTHORITATIVE
 Date: June 4, 2026
 Authority: Backend Architecture Refinement Pass
@@ -16,6 +16,7 @@ Authority: Backend Architecture Refinement Pass
 | 2.1 | October 20, 2026 | Reconciliation pass: change log schema count corrected to 13; notification source of truth points at `notification.notification_records` |
 | 2.2 | October 20, 2026 | Owner-approved decisions applied (BACKEND_OPEN_DECISIONS.md, October 20, 2026): identity role aggregates (D-02), no hard deletes (D-05), closure transaction (D-06), commercial documents pending (D-07), portal conversations and job milestones/deliverables (D-08) |
 | 2.3 | December 28, 2026 | What the closing transaction checks (D-39, D-40) |
+| 2.4 | December 31, 2026 | How the accounting queue is filled; part of the accounting schema comes later (D-52, D-53) |
 
 ---
 
@@ -154,7 +155,7 @@ Each aggregate root is persisted in the schema owned by its module. No other mod
 | Portal access | portal.* | Client Portal Module only |
 | Client requests | portal.client_requests | Client Portal Module only |
 | Sync state | accounting.sync_records | Accounting Integration Module only |
-| Reconciliation state | accounting.reconciliation_records | Accounting Integration Module only |
+| Reconciliation state | accounting.reconciliation_records | Accounting Integration Module only (built with the first real accounting system, D-52) |
 | Automation rules | intelligence.automation_rules | Intelligence & Automation Module only |
 | Notifications | notification.notification_records | Intelligence & Automation Module (Notification Centre sub-domain) only |
 | Reports and exports | reporting.* | Reporting Module only |
@@ -260,7 +261,7 @@ Each of the following operations must complete as a single ACID transaction:
 10. **Sync record creation**: Sync record + queued record reference + audit entry
 11. **Automation rule save**: Rule record + governance check result + audit entry
 
-Operations that span multiple modules (e.g. approval creating financial records that are then queued for sync) use the transactional outbox: the financial record is created in one transaction, and the sync queue entry is created when the `TimesheetEntryCreated` event is consumed by the Accounting Integration Module.
+Operations that span multiple modules (e.g. approval creating financial records that are then queued for sync) use the transactional outbox: the financial record is created in one transaction, and reactions elsewhere follow from its event. The accounting queue is the exception: the Accounting Integration Module fills it by checking the records at short intervals (D-53).
 
 ---
 
@@ -361,7 +362,7 @@ This is the central data flow of The Ledger:
    Payroll record contribution is recorded
 
 6. ACCOUNTING SYNC (accounting schema)
-   TimesheetEntryCreated event consumed by Accounting Integration Module
+   Accounting Integration Module finds approved expense entries by a repeated check (D-53)
    Sync record queued
    On execution: exported to downstream accounting provider
    accounting.sync_records: status → synced

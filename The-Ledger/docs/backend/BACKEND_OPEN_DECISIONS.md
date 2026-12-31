@@ -1,7 +1,7 @@
 # THE LEDGER — BACKEND OPEN DECISIONS
 
 Version: 1.7
-Status: APPROVED — D-01 … D-16 approved by the owner on October 20, 2026; D-17 decided by the PM under the owner's delegation the same day; D-18 … D-24 decided by the owner on December 26, 2026, D-25 … D-31 on December 27, 2026, D-32 … D-42 on December 28, 2026, and D-43 … D-51 on December 30, 2026
+Status: APPROVED — D-01 … D-16 approved by the owner on October 20, 2026; D-17 decided by the PM under the owner's delegation the same day; D-18 … D-24 decided by the owner on December 26, 2026, D-25 … D-31 on December 27, 2026, D-32 … D-42 on December 28, 2026, D-43 … D-51 on December 30, 2026, and D-52 and D-53 on December 31, 2026
 Date: December 30, 2026
 Authority: Backend Documentation Reconciliation Pass
 
@@ -83,6 +83,8 @@ The frontend engines are reference behaviour, not specification. Where an engine
 | D-49 | The client charge does not follow the cost | Phase 5 | APPROVED (owner, December 30, 2026) |
 | D-50 | A manager sees their job's full labour cost | Phases 4, 5 | APPROVED (owner, December 30, 2026) |
 | D-51 | The other Phase 5 answers | Phase 5 | APPROVED (owner, December 30, 2026) |
+| D-52 | Phase 6 is built in part | Phase 6 | APPROVED (owner, December 31, 2026) |
+| D-53 | What accounting receives, and who sees it | Phase 6 | APPROVED (owner, December 31, 2026) |
 
 ---
 
@@ -759,6 +761,38 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - (20) Two frozen sentences change: a void takes a record to zero from its current value, and a `PayrollRecord` is made once, at export.
 
 **Docs changed for D-43 to D-51.** The canonical context where it names these rules, STOCK_, ASSET_, TIMESHEET_, EXPENSE_, JOB_ and FINANCIAL_RECORD_CORRECTION_DOMAIN, DOMAIN_MODEL_SUMMARY, BACKEND_AUTH_ and BACKEND_SERVICE_ARCHITECTURE, the roadmap, and the Phase 3, 4, 4a and 5 specifications.
+
+---
+
+## D-52 — Phase 6 is built in part
+
+**Decision (owner, December 31, 2026; question 1).** Phase 6 builds the part that keeps track, sends and handles corrections (parts 6.1 to 6.3 of its plan). Comparing the two sets of books, exceptions and financial controls (part 6.4, the plan's appendix) wait until the first real accounting system is connected. No real company can send anything until then.
+
+**Design rulings (PM).**
+- Nothing in 6.1 to 6.3 depends on 6.4. The roadmap gate "sync and reconciliation never write to `financial`" is proved for sending now, and for comparison when it is built.
+- Connecting a real system is its own job. It also decides where its keys live.
+
+---
+
+## D-53 — What accounting receives, and who sees it
+
+**Decision (owner, December 31, 2026; questions 2 to 6), as recommended.**
+- (2) Only expenses are sent. Hours worked are not, nor stock and equipment use.
+- (3) Charges to clients wait until invoices are designed (D-07).
+- (4) Only the CEO sees any of it. Managers do not.
+- (5) A financial control only accepts a difference or leaves an item out of the comparison. An approved figure changes only by a correction (Phase 5).
+- (6) When accounting is switched on, the expenses approved on or after a date the CEO chooses are sent; the date is today unless changed.
+
+**Design rulings (PM), told to the owner with the plan.**
+- Sending is manual until the CEO makes it automatic.
+- A send whose outcome is unknown waits for the CEO and is never sent again by itself.
+- Each expense goes to one accounting system only.
+- A request to send ends if the person who asked may no longer send.
+- What was sent is recorded only in `accounting`, never on a financial record. The names `synced`, `*_post_sync` and `sync_correction_required` are worked out for display.
+- The queue is filled by a repeated check of the records, not by events, because an event delivered earlier or given up would leave a gap.
+- A CEO decides their own control only while no other CEO is active (as D-36).
+
+**Docs changed for D-52 and D-53.** The canonical context (Financial Controls), FINANCIAL_RECORD_CORRECTION_DOMAIN, DOMAIN_MODEL_SUMMARY, BACKEND_EVENT_, BACKEND_DATA_, BACKEND_INFRASTRUCTURE_ and BACKEND_SERVICE_ARCHITECTURE, the roadmap, and the Phase 6 specification.
 
 ---
 

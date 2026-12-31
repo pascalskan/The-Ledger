@@ -2,7 +2,7 @@
 
 ## Authoritative Backend Planning Starting Point
 
-Version: 2.3 — amended December 28 and 30, 2026 with the owner's approval (D-25 to D-28, D-30, D-32 to D-51 in BACKEND_OPEN_DECISIONS)
+Version: 2.4 — amended December 28, 30 and 31, 2026 with the owner's approval (D-25 to D-28, D-30, D-32 to D-51, D-53 in BACKEND_OPEN_DECISIONS)
 Status: FROZEN
 Date: June 4, 2026
 Authority: Domain Definition Sessions — June 4, 2026 (Round 1 + Round 2)
@@ -170,11 +170,11 @@ pending_review → withdrawn (worker, before reviewer opens)
 ### Financial Record Lifecycle
 
 ```
-normalized → synced (accounting export)
-normalized or synced → voided (CEO-approved void correction)
-normalized or synced → adjusted (CEO-approved adjustment correction)
-voided/adjusted post-sync → sync_correction_required → correction_synced | correction_sync_failed
+normalized → voided (CEO-approved void correction)
+normalized → adjusted (CEO-approved adjustment correction)
 ```
+
+What was sent to an accounting system is kept by the accounting module, never on the financial record (D-53). For a record that was sent and then corrected it shows `sync_correction_required → correction_synced | correction_sync_failed`, worked out when read.
 
 ### Shift / Timesheet / Report Lifecycle
 
