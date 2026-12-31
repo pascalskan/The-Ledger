@@ -90,7 +90,7 @@ export function createTaskLoop(deps: TaskLoopDeps): TaskLoop {
     const context = createExecutionContext({ companyId, actor: { kind: "system", component: task.name }, runId });
     let ended = false;
     let open: Promise<unknown> | undefined;
-    const runInTransaction: RunInTransaction = async <T>(
+    const openUnit = async <T>(
       given: ExecutionContext,
       work: (uow: UnitOfWork) => Promise<T>,
     ): Promise<T> => {
@@ -104,23 +104,32 @@ export function createTaskLoop(deps: TaskLoopDeps): TaskLoop {
         open = undefined;
       }
     };
+    const runInTransaction: RunInTransaction = <T>(given: ExecutionContext, work: (uow: UnitOfWork) => Promise<T>) => {
+      const unit = openUnit(given, work);
+      // A task that does not await a unit must not take the process down when it fails or is
+      // refused (an unhandled rejection ends it, the outbox with it). Who awaits still gets the error.
+      unit.catch(() => undefined);
+      return unit;
+    };
     inHand = context;
     return runWithLogContext({ runId, companyId }, async () => {
       try {
         await task.run(Object.freeze({ companyId, context, runInTransaction, stopSignal }));
-        return true;
+        if (open === undefined) return true;
+        logger.error({ task: task.name, companyId, runId }, "Worker task returned with a unit still open");
+        return false;
       } catch (error) {
         logger.error({ err: error, task: task.name, companyId, runId }, "Worker task failed; it will run again");
         return false;
       } finally {
         ended = true;
-        expireContext(context);
-        // A unit the task started and did not await ends before the next company begins. Its
-        // failure reaches whoever holds its promise; here only the waiting matters.
+        // A unit the task left open finishes, on a context still live, before the next company
+        // begins. Only a stop that gives up expires the context under it.
         await open?.then(
           () => undefined,
           () => undefined,
         );
+        expireContext(context);
         inHand = undefined;
       }
     });
@@ -198,7 +207,8 @@ export function createTaskLoop(deps: TaskLoopDeps): TaskLoop {
         logger.error({ stopTimeoutMs }, "A worker task did not finish in time; stopping without it");
       }
       loop = undefined;
-      // A later start() or runOnce() works again.
+      // The signal is fresh for a later start() or runOnce(). After a give-up they still wait
+      // behind the hung pass.
       if (stopping === controller) stopping = new AbortController();
       return { finished };
     },
