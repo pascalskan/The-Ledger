@@ -261,6 +261,19 @@ export const tenantRepository: TenantRepository<UnitOfWork> = {
     };
   },
 
+  async readContact(uow) {
+    const [row] = await uow.tx
+      .select({
+        name: companies.name,
+        contactEmail: configurations.contactEmail,
+        contactPhone: configurations.contactPhone,
+      })
+      .from(companies)
+      .innerJoin(configurations, eq(configurations.companyId, companies.companyId))
+      .where(tenantWhere(companies, uow.context, tenantWhere(configurations, uow.context)));
+    return row ?? null;
+  },
+
   async readSummary(uow) {
     const [row] = await uow.tx
       .select({ company: companyColumns, planCode: plans.code })

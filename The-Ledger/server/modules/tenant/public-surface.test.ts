@@ -7,6 +7,7 @@ describe("the tenant module's public surface", () => {
   it("is exactly this", () => {
     expect(Object.keys(surface).sort()).toEqual([
       "assertTenantActive",
+      "getCompanyContact",
       "getPlan",
       "getTenantConfiguration",
       "getTenantContext",

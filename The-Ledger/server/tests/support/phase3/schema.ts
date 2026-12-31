@@ -73,12 +73,12 @@ export const SCHEMA: Readonly<Record<string, Table>> = {
   clients: {
     columns: {
       company_id: uuid, client_id: uuid, name: text, status: c('text', false, { fallback: "'active'::text" }), email: textN,
-      phone: textN, billing_address: textN, payment_terms_days: c('integer', true), created_by: uuid, created_at: stamp, updated_at: stamp,
+      phone: textN, billing_address: textN, payment_terms_days: c('integer', true), switch_offs: c('integer', false, { fallback: '0' }), created_by: uuid, created_at: stamp, updated_at: stamp,
     },
     insert: words('company_id,client_id,name,email,phone,billing_address,payment_terms_days,created_by'),
     update: words('name,status,email,phone,billing_address,payment_terms_days,updated_at'),
     keys: { clients_pkey: pk('company_id', 'client_id'), clients_company_id_fkey: companyFk, clients_created_by_fkey: userFk('created_by') },
-    checks: checksOf('clients', 'name', 'status', 'email', 'phone', 'billing_address', 'payment_terms_days'),
+    checks: checksOf('clients', 'name', 'status', 'email', 'phone', 'billing_address', 'payment_terms_days', 'switch_offs'),
     indexes: ['company_id, client_id', 'company_id, status, client_id'],
     triggers: triggers('clients'),
     immutable: [...BASE_IMMUTABLE, 'client_id'],
@@ -222,6 +222,7 @@ export const SCHEMA: Readonly<Record<string, Table>> = {
     ),
     keys: {
       jobs_pkey: pk('company_id', 'job_id'),
+      jobs_job_id_site_id_client_id_key: 'UNIQUE (company_id, job_id, site_id, client_id)',
       jobs_site_id_fkey: 'FOREIGN KEY (company_id, site_id, client_id) REFERENCES operational.sites(company_id, site_id, client_id)',
       jobs_company_id_fkey: companyFk,
       jobs_created_by_fkey: userFk('created_by'),
