@@ -127,8 +127,12 @@ export const sameEntry = (held: HeldRecord, other: HeldRecord): boolean =>
 
 /**
  * Whether an attempt's `prior` is still the last word on the books, so that `unchanged` may restore it
- * (§4.6): what is held equals it, or is held from that very attempt.
+ * (§4.6): what is held equals it, or is just what that very attempt made. The attempt's id alone does not
+ * say so: a value a person typed over it (`current`) keeps the id, with a later sequence.
  */
-export const priorStillStands = (held: HeldRecord, attempt: Pick<SentAttempt, "attemptId" | "prior">): boolean =>
-  held.attemptId === attempt.attemptId ||
+export const priorStillStands = (
+  held: HeldRecord,
+  attempt: Pick<SentAttempt, "attemptId" | "sequence" | "prior">,
+): boolean =>
+  (held.attemptId === attempt.attemptId && held.sequence === attempt.sequence) ||
   (sameEntry(held, attempt.prior) && held.externalId === attempt.prior.externalId);

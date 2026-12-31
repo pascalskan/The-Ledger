@@ -1,6 +1,6 @@
 # THE LEDGER — PHASE 6 SPECIFICATION: ACCOUNTING INTEGRATION MODULE
 
-Version: 1.0.5 — December 31, 2026
+Version: 1.0.6 — December 31, 2026
 Status: APPROVED by the owner on December 31, 2026 with every recommendation of §12 (D-52, D-53). Parts 6.1 to 6.3 are built now; part 6.4 later
 Author: backend architect
 Branch: `agent/backend-architect/phase-6-spec`, cut from `backend` at `6d4180f1`
@@ -10,6 +10,7 @@ Depends on: Phases 0 to 5, built and tested. Next free migration: 0066.
 |---|---|
 | 0.1 | First draft |
 | 0.2 | PM rulings on three reviews. An unknown send goes to a person; one command records what the other books hold; only expenses are sent; the worker reads two views and no table; comparison, exceptions and controls are a part that can come later (appendix) |
+| 1.0.6 | PM, after the reviews of M3b, M4a, M4b and the joined module: an answer names the version it saw; a request keeps its ids; when `unchanged` is offered; a stopped row takes a new value afresh; codes, not sentences; the claim's index |
 | 1.0.5 | PM, after the review of M3a: a request to send ends as `done`; setting a default where there was none resets the sweep; small clarifications |
 | 1.0.4 | PM, while building settings: the sweep and the recording of an answer take the provider lock; how recording survives a long switch; what a switch over 100,000 rows costs |
 | 1.0.3 | PM, after the database review of M1 and M2: evidence only from the send in hand, tighter rules on attempts and provider changes, the first view in cursor order |
@@ -370,7 +371,7 @@ One command for every case where The Ledger cannot know or is wrong. Allowed in 
 | Answer | Held becomes | Allowed (§4.3) |
 |---|---|---|
 | `attempt` | The named attempt's values (`removed` for a `void`) | U: the unknown attempt. C: `check_attempt_id`. U with `needs_check`: either. Not offered (`ANSWER_NOT_OFFERED`) for a send the provider refused and never accepted: `current` says it |
-| `unchanged` | What the books held **before that attempt** (its `prior`), on its provider | An `update` or `void` that did not arrive: the unknown one (U), or `check_attempt_id` (C). For a `create` only `nothing` is offered, which means the same. Offered only while `prior` is still the last word on the books: what is held equals it (state, values, id), or is held from that very attempt. Else (a later send was accepted or answered `attempt`, or a person said `current` or `nothing` since) `ANSWER_NOT_OFFERED`: `current` or `nothing` is then the true answer |
+| `unchanged` | What the books held **before that attempt** (its `prior`), on its provider | An `update` or `void` that did not arrive: the unknown one (U), or `check_attempt_id` (C). For a `create` only `nothing` is offered, which means the same. Offered only while `prior` is still the last word on the books: what is held equals it (state, values, id), or is exactly what that very attempt made (its id and its sequence: a newer value typed over it keeps the id). Else (a later send was accepted or answered `attempt`, or a person said `current` or `nothing` since) `ANSWER_NOT_OFFERED`: `current` or `nothing` is then the true answer |
 | `current` | The record's current values; `removed` with 0.00 if voided; `nothing` if voided and nothing was ever held. The CEO names the `sequence` seen | Any status but `syncing` |
 | `nothing` | `nothing` | Any status but `syncing` |
 

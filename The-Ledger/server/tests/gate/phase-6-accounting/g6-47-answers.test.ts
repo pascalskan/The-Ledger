@@ -315,6 +315,25 @@ describe('G6-47 what an answer leaves', () => {
     expect(await s.row(c)).toEqual(before);
   });
 
+  it('G6-47: `unchanged` is not offered once a person typed a newer value over what that very send made', async () => {
+    const c = await corrected();
+    await s.ask(c);
+    const answer = await s.unknownWithAnswerPending(c, REFUSE);
+    const first = (await s.attempts(c))[1]!.attempt_id;
+    await s.answered(c, { answer: 'attempt', attemptId: first });
+    await s.correct(c, { amount: '31.00' });
+    await s.b.sweep();
+    await s.answered(c, { answer: 'current', sequence: (await s.row(c)).current_sequence });
+    // back to what the books held before that send: `unchanged` would call it `synced`
+    await s.correct(c, { amount: '12.50' });
+    await s.b.sweep();
+    await answer();
+    const before = await s.row(c);
+    expect(before).toMatchObject({ needs_check: true, check_attempt_id: first, held_amount: '31.00', held_attempt_id: first });
+    await s.refusedWith(s.answer(c, { answer: 'unchanged', attemptId: first }), 409, 'ANSWER_NOT_OFFERED');
+    expect(await s.row(c)).toEqual(before);
+  });
+
   it('G6-47: `attempt` is not offered for a send refused and never accepted', async () => {
     const c = await s.company();
     await s.ask(c);
