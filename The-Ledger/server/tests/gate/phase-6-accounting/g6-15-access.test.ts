@@ -6,9 +6,9 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import { portalToken } from '../../support/keys.ts';
 import { type IntakeGate } from '../../support/phase4/intake.ts';
 import { type Gate5, type Tokens } from '../../support/phase5/app.ts';
-import { seedBooks } from '../../support/phase5/books.ts';
+import { seedBooks, type Books } from '../../support/phase5/books.ts';
 import { tokenFor } from '../../support/phase4/intake.ts';
-import { acct, company6, enable, footprint6, gate6, good, productionGate, sweeper, syncRows } from '../../support/phase6/app.ts';
+import { acct, company6, enable, footprint6, gate6, good, productionGate, putSettings, sweeper, syncRows } from '../../support/phase6/app.ts';
 import { day } from '../../support/phase6/expenses.ts';
 
 let h: Harness;
@@ -32,11 +32,13 @@ afterAll(async () => {
 });
 
 type Method = 'get' | 'post' | 'put';
-const routes = (recordId: string): Array<[Method, string]> => [
+type Route = [Method, string];
+/** The routes of settings and providers, and those of the record lists and the summary (built after them). */
+const SWITCHES: Route[] = [
   ['get', '/settings'], ['put', '/settings'], ['get', '/providers'],
   ['post', '/providers/simulated/enable'], ['post', '/providers/simulated/disable'], ['post', '/providers/simulated/default'],
-  ['get', '/records'], ['get', `/records/${recordId}`], ['get', '/summary'],
 ];
+const lists = (recordId: string): Route[] => [['get', '/records'], ['get', `/records/${recordId}`], ['get', '/summary']];
 const settingsBody = { version: 0, syncMode: 'manual', retryEnabled: true, retryMinutes: 60, sendFrom: null };
 const PROVIDERS = ['quickbooks', 'xero', 'freshbooks', 'zoho'];
 
@@ -50,29 +52,54 @@ async function filled() {
   return { b, ceo };
 }
 
-describe('G6-15 the roles and the other company', () => {
-  it('G6-15: a PM and a worker get `403` on every route, whatever is sent; a portal token or none gets nothing', async () => {
-    const { b } = await filled();
-    const [pm, worker] = [await tokenFor(h, b.w.pm1), await tokenFor(h, b.w.worker1)];
-    const portal = portalToken({ portalAccountId: randomUUID(), companyId: b.w.companyId, clientId: b.w.clientId });
-    const before = await footprint6(h, b.w.companyId);
-    // good ids, then ids, a query and a body nobody may use: the role is asked first
-    const targets = [...routes(b.direct.recordId), ...routes('not-an-id').map(([m, p]): [Method, string] => [m, `${p}?x=1`])];
-    for (const [method, path] of targets) {
-      for (const token of [pm, worker]) {
-        const res = await acct(g, method, path, token, method === 'get' ? undefined : { ...settingsBody, x: 1 });
-        expect([method, path, res.status, res.body.error?.code, res.body.data]).toEqual([method, path, 403, 'FORBIDDEN', undefined]);
-      }
-      // the platform answers a portal token on its own routes `401` (as G5-26)
-      for (const token of [portal, undefined]) {
-        const res = await acct(g, method, path, token, method === 'get' ? undefined : settingsBody);
-        expect([method, path, [401, 403].includes(res.status), res.body.data]).toEqual([method, path, true, undefined]);
-      }
+/** PM, worker, a portal and nobody, on each route: nothing is read or written. */
+async function shutOut(b: Books, targets: Route[]) {
+  const [pm, worker] = [await tokenFor(h, b.w.pm1), await tokenFor(h, b.w.worker1)];
+  const portal = portalToken({ portalAccountId: randomUUID(), companyId: b.w.companyId, clientId: b.w.clientId });
+  const before = await footprint6(h, b.w.companyId);
+  for (const [method, path] of targets) {
+    for (const token of [pm, worker]) {
+      const res = await acct(g, method, path, token, method === 'get' ? undefined : { ...settingsBody, x: 1 });
+      expect([method, path, res.status, res.body.error?.code, res.body.data]).toEqual([method, path, 403, 'FORBIDDEN', undefined]);
     }
+    // the platform answers a portal token on its own routes `401` (as G5-26)
+    for (const token of [portal, undefined]) {
+      const res = await acct(g, method, path, token, method === 'get' ? undefined : settingsBody);
+      expect([method, path, [401, 403].includes(res.status), res.body.data]).toEqual([method, path, true, undefined]);
+    }
+  }
+  expect(await footprint6(h, b.w.companyId)).toEqual(before);
+}
+/** Good ids, then ids and a query nobody may use: the role is asked first. */
+const badly = (routes: Route[]): Route[] => routes.map(([m, p]) => [m, `${p}?x=1`]);
+
+describe('G6-15 the roles and the other company', () => {
+  it('G6-15 settings and providers: a PM and a worker get `403`, whatever is sent; a portal token or none gets nothing', async () => {
+    const b = await seedBooks(h);
+    await enable(g, await tokenFor(h, b.w.ceo), day(-1));
+    const unknown: Route[] = [['post', '/providers/nobody/enable']];
+    await shutOut(b, [...SWITCHES, ...badly(SWITCHES), ...unknown]);
+  });
+
+  it('G6-15 lists and summary: a PM and a worker get `403`; a portal token or none gets nothing', async () => {
+    const { b } = await filled();
+    await shutOut(b, [...lists(b.direct.recordId), ...badly(lists('not-an-id'))]);
+  });
+
+  it('G6-15 settings and providers: another company’s CEO sees and changes only their own', async () => {
+    const b = await seedBooks(h);
+    await enable(g, await tokenFor(h, b.w.ceo), day(-1));
+    const other = await company6(h);
+    const before = await footprint6(h, b.w.companyId);
+    expect((await good(g, 'get', '/settings', other.t.c1)).version).toBe(0);
+    expect((await good(g, 'get', '/providers', other.t.c1)).filter((p: any) => p.enabled)).toEqual([]);
+    await enable(g, other.t.c1);
+    await putSettings(g, other.t.c1, { retryMinutes: 30 });
+    await good(g, 'post', '/providers/simulated/disable', other.t.c1);
     expect(await footprint6(h, b.w.companyId)).toEqual(before);
   });
 
-  it('G6-15: another company’s CEO gets `404` for a record, and sees and changes only their own', async () => {
+  it('G6-15 lists and summary: another company’s CEO gets `404` for a record, and lists and counts nothing of it', async () => {
     const a = await filled();
     const other = await company6(h);
     const before = await footprint6(h, a.b.w.companyId);
@@ -82,16 +109,11 @@ describe('G6-15 the roles and the other company', () => {
     }
     const list = await acct(g, 'get', '/records', other.t.c1);
     expect([list.status, list.body.data]).toEqual([200, []]);
-    // their summary counts nothing of the first company
     const numbers = (value: unknown): number[] =>
       typeof value === 'number' ? [value] : value !== null && typeof value === 'object' ? Object.values(value).flatMap(numbers) : [];
     const counted = numbers(await good(g, 'get', '/summary', other.t.c1));
     expect(counted.filter((n) => n !== 0)).toEqual([]);
     expect(numbers(await good(g, 'get', '/summary', a.ceo)).some((n) => n > 0)).toBe(true);
-    expect((await good(g, 'get', '/settings', other.t.c1)).version).toBe(0);
-    expect((await good(g, 'get', '/providers', other.t.c1)).filter((p: any) => p.enabled)).toEqual([]);
-    await enable(g, other.t.c1);
-    await good(g, 'post', '/providers/simulated/disable', other.t.c1);
     expect(await footprint6(h, a.b.w.companyId)).toEqual(before);
     // control: the company's own CEO reads the record
     expect((await good(g, 'get', `/records/${a.b.direct.recordId}`, a.ceo)).recordId).toBe(a.b.direct.recordId);

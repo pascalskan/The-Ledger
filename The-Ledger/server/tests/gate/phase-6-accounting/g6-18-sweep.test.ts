@@ -11,7 +11,8 @@ import { insert } from '../../support/phase4a/seeds.ts';
 import { approved, type Gate5 } from '../../support/phase5/app.ts';
 import { seedBooks } from '../../support/phase5/books.ts';
 import { correctedByRoute, type Values } from '../../support/phase5/corrections.ts';
-import { acct, company6, enable, gate6, good, putSettings, sweeper, syncRow, syncRows } from '../../support/phase6/app.ts';
+import { acct, company6, enable, footprint6, gate6, good, putSettings, sweeper, syncRow, syncRows } from '../../support/phase6/app.ts';
+import { seedAttempt, seedRecord } from '../../support/phase6/seeds.ts';
 import { at, cost, day, expenseIds, manyCosts, voidCost } from '../../support/phase6/expenses.ts';
 
 let h: Harness;
@@ -319,13 +320,15 @@ describe('G6-23 settings and the default (without the attempted rows)', () => {
     expect(await good(g, 'get', `/records/${b.direct.recordId}`, ceo)).toMatchObject({ blocked: 'provider_off', provider: 'simulated' });
   });
 
-  it('G6-23: a new default takes the rows holding nothing, their request cleared, and no row that holds something', async () => {
+  it('G6-23 route: a new default takes the rows holding nothing, their request cleared, and no row that holds something', async () => {
     const { b, ceo } = await books();
     const company = b.w.companyId;
     const extra = await cost(h, b);
     await enable(g, ceo, day(-1));
-    await sweep();
-    // no other provider is available: a second enabled one is written by the owner
+    // the rows as a sweep would leave them, and no other provider is available: a second enabled one; all by the owner
+    await seedRecord(h, b, 'direct');
+    await seedRecord(h, b, 'expense');
+    await seedRecord(h, b, 'direct', { record_id: extra, reference: `ledger:${extra}` });
     await insert(h, 'accounting.providers', { company_id: company, provider: 'xero', enabled: true, changed_by: b.w.ceo.userId, changed_at: at(0) });
     const notEnabled = await acct(g, 'post', '/providers/zoho/default', ceo, {});
     expect([notEnabled.status, notEnabled.body.error?.code]).toEqual([409, 'PROVIDER_NOT_ENABLED']);
@@ -345,10 +348,39 @@ describe('G6-23 settings and the default (without the attempted rows)', () => {
     await good(g, 'post', '/providers/xero/default', ceo);
     expect((await good(g, 'get', '/settings', ceo)).defaultProvider).toBe('xero');
     expect(await syncRow(h, company, waiting)).toMatchObject({ provider: 'xero', status: 'pending', send_request_id: null });
-    expect((await syncRow(h, company, dropped))!.provider).toBe('xero');
+    expect((await syncRow(h, company, dropped))).toMatchObject({ provider: 'xero', status: 'not_needed' });
     expect(await syncRow(h, company, held)).toEqual(before);
-    await sweep();
-    expect(await syncRow(h, company, held)).toEqual(before);
-    expect((await syncRow(h, company, waiting))!.provider).toBe('xero');
+  });
+});
+
+describe('G6-18 and G6-19 on the settings and provider routes', () => {
+  it('G6-19 route: the first provider enabled is the default and sets `sendFrom` to today; a repeat changes nothing', async () => {
+    const { w, t } = await company6(h);
+    await enable(g, t.c1);
+    expect(await good(g, 'get', '/settings', t.c1)).toMatchObject({ defaultProvider: 'simulated', sendFrom: day(0) });
+    const before = await footprint6(h, w.companyId);
+    await enable(g, t.c2);
+    expect(await footprint6(h, w.companyId)).toEqual(before);
+  });
+
+  it('G6-18 route: `sendFrom` moved later drops the never-attempted rows before it, and only those, the count audited', async () => {
+    const { b, ceo } = await books();
+    const company = b.w.companyId;
+    await enable(g, ceo, '2026-01-01');
+    const extra = await cost(h, b);
+    const attempted = await cost(h, b);
+    // approved_on 2026-01-05 unless said otherwise
+    await seedRecord(h, b, 'direct');
+    await seedRecord(h, b, 'expense');
+    await seedRecord(h, b, 'direct', { record_id: extra, reference: `ledger:${extra}`, approved_on: day(0) });
+    const tried = await seedRecord(h, b, 'direct', { record_id: attempted, reference: `ledger:${attempted}` });
+    await seedAttempt(h, tried, { outcome: 'not_made' });
+    await putSettings(g, ceo, { sendFrom: day(-1) });
+    for (const id of [b.direct.recordId, b.expense.recordId]) expect(await statusOf(company, id)).toEqual(['not_needed', 'before_send_from']);
+    for (const id of [extra, attempted]) expect(await statusOf(company, id)).toEqual(['pending', null]);
+    const written = await auditEntries(h, company, { type: 'accounting_settings_updated' });
+    const last = written.at(-1)!;
+    // 8 names no key for the count: the two rows are the only 2 once the version is left out
+    expect(JSON.stringify([last.new_value, last.metadata], (key, value) => (/version/i.test(key) ? undefined : value))).toMatch(/:2[,}\]]/);
   });
 });
