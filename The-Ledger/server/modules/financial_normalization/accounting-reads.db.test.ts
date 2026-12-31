@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   createTestPools,
@@ -86,28 +87,27 @@ const inUnit = <T>(role: "app" | "worker", companyId: string, work: (uow: UnitOf
     work,
   ) as Promise<T>;
 
-/** One statement of the role, with the company set for it. Autocommit puts both in one transaction. */
-const as = async (role: "app" | "worker", companyId: string | null, text: string): Promise<Record<string, unknown>[]> =>
-  pools[role].withClient(async (client) => {
-    await client.query("SELECT set_config('app.company_id', $1, false)", [companyId ?? ""]);
-    try {
-      return (await client.query(text)).rows as Record<string, unknown>[];
-    } finally {
-      await client.query("SELECT set_config('app.company_id', '', false)");
-    }
-  });
-
-const attempt = async (companyId: string, text: string): Promise<string> => {
+const attempt = async (text: string): Promise<string> => {
   try {
-    await as("worker", companyId, text);
+    await pools.worker.withClient((client) => client.query(text));
     return "accepted";
   } catch (error) {
     return String(((error as { cause?: { code?: string } }).cause ?? (error as { code?: string })).code);
   }
 };
 
-const count = async (role: "app" | "worker", view: string, companyId: string | null) =>
-  (await as(role, companyId, `SELECT count(*)::int AS n FROM financial.${view}`))[0]!.n;
+/** A view's rows for the role: within a unit of the company, or on a bare connection with none set. */
+async function count(role: "app" | "worker", view: string, companyId: string | null): Promise<number> {
+  const text = `SELECT count(*)::int AS n FROM financial.${view}`;
+  if (companyId === null) {
+    return pools[role].withClient(async (client) => (await client.query(text)).rows[0].n as number);
+  }
+  const relation = view === "accounting_expenses" ? sql`financial.accounting_expenses` : sql`financial.accounting_expense_changes`;
+  return inUnit(role, companyId, async (uow) => {
+    const result = await uow.tx.execute(sql`SELECT count(*)::int AS n FROM ${relation}`);
+    return Number((result.rows as { n: number }[])[0]!.n);
+  });
+}
 
 describe.each(["worker", "app"] as const)("the views as %s", (role) => {
   it("show nothing without a company, and only the company's", async () => {
@@ -139,11 +139,11 @@ describe("the worker in financial", () => {
     ]);
     expect(found.filter((row) => row.remove)).toEqual([]);
     for (const view of ["accounting_expenses", "accounting_expense_changes"]) {
-      expect(await attempt(own.companyId, `UPDATE financial.${view} SET record_id = record_id`)).not.toBe(
+      expect(await attempt(`UPDATE financial.${view} SET record_id = record_id`)).not.toBe(
         "accepted",
       );
     }
-    expect(await attempt(own.companyId, "SELECT * FROM financial.records")).toBe("42501");
+    expect(await attempt("SELECT * FROM financial.records")).toBe("42501");
   });
 
   it("can run no function of the schema", async () => {
