@@ -1,6 +1,7 @@
 import type { UnitOfWork } from "../../../platform";
 import type { Provider } from "../domain/providers";
-import { decide, isUnsettled, type Decision, type RowFacts, type Trigger } from "../domain/state-machine";
+import { columnsOf } from "../domain/row-changes";
+import { decide, isUnsettled, type RowFacts, type Trigger } from "../domain/state-machine";
 import type { AttemptFacts, Candidates, LockedRow, RowPatch, RowRepository } from "../domain/change-store";
 
 // What a new default provider (§4.3, §4.5 g) and a later `sendFrom` do to the rows. The domain's `decide`
@@ -38,22 +39,6 @@ function factsOf(row: LockedRow, attempts: readonly AttemptFacts[], sendFrom: st
   };
 }
 
-/** The one place a `Decision` of these two triggers becomes columns. */
-function write(row: LockedRow, decision: Decision, defaultProvider: Provider | null): RowPatch {
-  if (decision.kind !== "change") return {};
-  const { change } = decision;
-  const moves = change.provider === "default" && defaultProvider !== null && defaultProvider !== row.provider;
-  return {
-    ...(change.status === row.status ? {} : { status: change.status }),
-    ...(change.attemptCount === row.attemptCount ? {} : { attemptCount: change.attemptCount }),
-    ...(change.failureCode === row.failureCode ? {} : { failureCode: change.failureCode }),
-    ...(change.request === "cleared" && row.sendRequestId !== null ? { clearRequest: true as const } : {}),
-    ...(change.queuedAt === "now" ? { queuedNow: true as const } : {}),
-    ...(change.nextAttempt === "cleared" && row.nextAttempt ? { clearNextAttempt: true as const } : {}),
-    ...(moves ? { provider: defaultProvider } : {}),
-  };
-}
-
 export async function applyToRows(
   rows: RowRepository<UnitOfWork>,
   uow: UnitOfWork,
@@ -79,7 +64,7 @@ export async function applyToRows(
     const patches = new Map<string, { patch: RowPatch; syncIds: string[] }>();
     for (const row of page) {
       const facts = factsOf(row, attempts.get(row.syncId) ?? [], settings.sendFrom);
-      const patch = write(row, decide(facts, trigger), settings.defaultProvider);
+      const patch = columnsOf(row, [decide(facts, trigger)], { default: settings.defaultProvider });
       if (patch.provider !== undefined) moved += 1;
       if (patch.status === "not_needed") notNeeded += 1;
       if (Object.keys(patch).length === 0) continue;

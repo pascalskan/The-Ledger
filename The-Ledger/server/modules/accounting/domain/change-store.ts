@@ -1,4 +1,5 @@
 import type { Provider } from "./providers";
+import type { RowColumns } from "./row-changes";
 import type {
   HeldState,
   LateOutcome,
@@ -34,6 +35,8 @@ export interface SettingsRepository<Unit> {
   lockProvidersExclusively(uow: Unit): Promise<void>;
   /** The defaults at version 0 while nothing has been saved. */
   read(uow: Unit): Promise<Settings>;
+  /** Lock 10a of §4.8, shared: no switch of provider or settings while a row is being written. */
+  lockProvidersShared(uow: Unit): Promise<void>;
   write(uow: Unit, settings: Settings, updatedBy: string): Promise<void>;
   enabledProviders(uow: Unit): Promise<readonly Provider[]>;
   setEnabled(uow: Unit, provider: Provider, enabled: boolean, changedBy: string): Promise<void>;
@@ -73,17 +76,14 @@ export interface AttemptFacts {
   readonly lateOutcome: LateOutcome | null;
 }
 
-/** Only what differs from the row. */
-export interface RowPatch {
-  readonly status?: SyncStatus;
-  readonly attemptCount?: number;
-  readonly failureCode?: string | null;
-  readonly clearRequest?: true;
-  readonly queuedNow?: true;
-  readonly clearNextAttempt?: true;
-  /** In the same statement: these rows hold nothing before and after (§3.3). */
-  readonly provider?: Provider;
-}
+/**
+ * Of a row's changes, what a settings or provider change makes. A new provider goes in the same statement:
+ * these rows hold nothing before and after (§3.3).
+ */
+export type RowPatch = Pick<
+  RowColumns,
+  "status" | "attemptCount" | "failureCode" | "clearRequest" | "queuedNow" | "clearNextAttempt" | "provider"
+>;
 
 /**
  * The rows that may be touched; the state machine says which are. Both hold nothing, are not `syncing` and
