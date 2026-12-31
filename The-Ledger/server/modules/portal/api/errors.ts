@@ -1,0 +1,38 @@
+import type { Request, RequestHandler, Response } from "express";
+import { AppError, ValidationError } from "../../../platform";
+import { IdentityValueError, InvalidValueError, RefusedError, type RefusalCode } from "../application/refusals";
+
+// The portal's refusals as the errors of §6.3, in this one place.
+
+const REFUSALS: Readonly<Record<RefusalCode, readonly [status: number, message: string]>> = {
+  CLIENT_HAS_ACCOUNT: [409, "This client already has a portal account."],
+  ADDRESS_IN_USE: [409, "That e-mail address cannot be used."],
+  ACCOUNT_DEACTIVATED: [409, "This portal account is deactivated."],
+  STEP_NOT_ALLOWED: [409, "This cannot be done at this stage."],
+  CLIENT_INACTIVE: [422, "This client is inactive, so no link can be sent."],
+  TOO_MANY_ATTEMPTS: [429, "Too many links have been requested for this address. Try again later."],
+};
+
+/** Sets `Retry-After` on the answers that carry one. Anything unknown passes unchanged. */
+export function toHttpError(error: unknown, res: Pick<Response, "setHeader">): unknown {
+  if (error instanceof RefusedError) {
+    const [status, message] = REFUSALS[error.code];
+    if (error.retryAfterSeconds !== undefined) res.setHeader("Retry-After", String(error.retryAfterSeconds));
+    return new AppError(error.code, status, message);
+  }
+  if (error instanceof InvalidValueError || error instanceof IdentityValueError) {
+    return new ValidationError(undefined, { [error.field]: [error.message] });
+  }
+  return error;
+}
+
+/** A route's handler, with every refusal mapped. */
+export const handle =
+  (work: (req: Request, res: Response) => Promise<void>): RequestHandler =>
+  async (req, res, next) => {
+    try {
+      await work(req, res);
+    } catch (error) {
+      next(toHttpError(error, res));
+    }
+  };
