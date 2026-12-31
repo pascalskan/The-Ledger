@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { testFileStorage } from '../../support/files/storage.ts';
+import { testFileStorage } from '../../support/phase4/seams.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { portalToken } from '../../support/keys.ts';
 import { appModules } from '../../support/phase5/app.ts';

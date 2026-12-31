@@ -180,7 +180,7 @@ describe('G6-38 a late answer', () => {
     expect(await flag(c)).toEqual(['needs_attention', true, first]);
   });
 
-  it.each([['accepted', ACCEPT, 'needs_attention'], ['refused', REFUSE, 'needs_attention'], ['unknown', LOST, 'needs_attention']] as const)(
+  it.each([['accepted', ACCEPT], ['refused', REFUSE], ['unknown', LOST]] as const)(
     'G6-38: the old send answers while a newer one is out; the newer ends `%s`: recorded, flagged, never `syncing`', async (_name, script) => {
       const { c, answer, first } = await late(ACCEPT);
       await s.answered(c, { answer: 'nothing' });
