@@ -19,11 +19,11 @@ export async function sendPortalLink(deps: WorkerDependencies, event: EventEnvel
     return;
   }
 
-  const recipient = async (): Promise<{ email: string; kind: LinkPurpose } | null> => {
+  const recipient = async (): Promise<{ email: string; kind: LinkPurpose; changed: number } | null> => {
     const account = await deps.accounts.find(uow, accountId);
     if (account === null) return null;
     const kind = linkToSend(requested, account.status);
-    return kind === null ? null : { email: account.email, kind };
+    return kind === null ? null : { email: account.email, kind, changed: account.updatedAt.getTime() };
   };
 
   const before = await recipient();
@@ -35,9 +35,11 @@ export async function sendPortalLink(deps: WorkerDependencies, event: EventEnvel
     token: token.reveal(),
   });
 
-  // New statements: what changed during the send makes the link just sent a dead one.
+  // New statements: what changed during the send makes the link just sent a dead one. Every command
+  // that ends access writes the account, a reset of an account already `invited` too.
   const after = await recipient();
   if (after === null || after.kind !== before.kind || after.email !== before.email) return;
+  if (after.changed !== before.changed) return;
   await deps.links.supersedeAll(uow, accountId, await deps.accounts.readNow(uow));
   await deps.links.insert(uow, {
     accountId,

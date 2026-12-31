@@ -236,7 +236,7 @@ The check refuses with what staff's ended session answers (`user-authority-check
 | Share: `shareId`, `title`, `category`, `site`, `job`, `sharedAt`, `contentType`, `sizeBytes` | `document_shares` | Yes | Only `active` shares. Lists carry no report text |
 | In the share detail only: `workSummary`, `observations {type, description}` | `document_shares` | Yes | The detail is audited |
 | Share: who shared, source ids, `correction_no`, storage key, revoked shares | | No | Internal |
-| Request: `requestId`, `type`, `subject`, `site`, `job`, `status`, `submittedAt`, `resolutionNote`, `declineReason`, `resolvedAt`, `declinedAt`; `details` in the detail only | `client_requests` | Yes | Frozen |
+| Request: `requestId`, `type`, `subject`, `site`, `job`, `status`, `submittedAt`, `resolutionNote`, `declineReason`, `resolvedAt`, `declinedAt`; `details` in the detail only; `companyPhone` only in the answer to sending an emergency | `client_requests`; `tenant` | Yes | Frozen; D-59, 2 |
 | Request routing, escalation, who acted, linked job | | No | Frozen |
 | Money of any kind; unapproved, rejected or withdrawn work; reasons for rejection; issues; expenses; timesheets; review comments; audit entries; sync state; stock and equipment | | **Never** | D-07; canonical |
 
@@ -301,7 +301,7 @@ One unit each: authority, locks, read, check, write, audit, event. A repeat that
 | UC | Command | Who |
 |---|---|---|
 | UC6a-13 | Acknowledge, start, resolve, decline, close | CEO; the routed PM. `409 STEP_NOT_ALLOWED` |
-| UC6a-15 | Link a job to an `additional_service` or `emergency` request (`resulting_job_id`). The job is made first, by a person, on the normal route | CEO; the routed PM, who also manages the job. Same client, same site when the request names one; `409 ALREADY_LINKED` |
+| UC6a-15 | Link a job to an `additional_service` or `emergency` request (`resulting_job_id`). The job is made first, by a person, on the normal route | CEO; the routed PM, who also manages the job. Same client, same site when the request names one; `409 ALREADY_LINKED`; not a cancelled job, nor the job the request itself names: `409 STEP_NOT_ALLOWED` |
 
 A request creates and changes nothing outside `portal`, and nothing about it enters the Review Centre.
 

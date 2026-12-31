@@ -7,10 +7,10 @@ import {
   type Page,
   type UnitOfWork,
 } from "../../../platform";
-import { getClientJob, listClientJobs, listClientSites } from "../../operational";
+import { getClientJob, listClientJobs, listClientSiteRefs, listClientSites } from "../../operational";
 import { VISIBLE_JOB_STATUSES } from "../domain/access-policy";
 import { AUDIT_CATALOGUE } from "../domain/catalogue";
-import type { ShareCategory } from "../domain/document";
+import { SHARE_CATEGORIES, type ShareCategory } from "../domain/document";
 import type { ShareRecord } from "../domain/document-repository";
 import { idOf } from "./context";
 import { auditShare, type DocumentDependencies } from "./document-context";
@@ -38,6 +38,9 @@ export interface ClientDocumentDetail extends ClientDocument {
   readonly workSummary: string | null;
   readonly observations: readonly { readonly type: string; readonly description: string }[];
 }
+
+// The values the answers' schemas allow.
+export { SHARE_CATEGORIES };
 
 const ALL_SITES = ["active", "inactive", "archived"] as const;
 const distinct = (values: readonly (string | null)[]): string[] =>
@@ -92,23 +95,24 @@ export function createPortalDocuments(deps: DocumentDependencies) {
       const { limit, after, filters } = documentQuery(query, documentFilters.client, "shareId");
       return deps.run(context, async (uow) => {
         const scope = await readPortalScope(deps.accounts, uow);
-        // A job no longer visible is asked for as one that does not exist: a share's link to it is hidden.
-        const hidden =
-          filters.jobId !== undefined &&
-          (await getClientJob(
-            uow,
-            { clientId: scope.clientId, siteIds: scope.siteIds, statuses: VISIBLE_JOB_STATUSES },
-            filters.jobId,
-          )) === null;
-        const found = hidden
-          ? []
-          : await deps.shares.listForClient(
-              uow,
-              scope,
-              { siteId: filters.siteId ?? null, jobId: filters.jobId ?? null, category: filters.category ?? null },
-              after && { position: after.position, shareId: after.id },
-              limit + 1,
-            );
+        // A job not visible or a site out of scope is named as one that does not exist: 404, not an
+        // empty list. An archived site in scope still lists what belongs to it.
+        const { siteId, jobId } = filters;
+        if (siteId !== undefined) {
+          if (scope.siteIds !== "all" && !scope.siteIds.includes(siteId)) throw new NotFoundError();
+          if ((await listClientSiteRefs(uow, scope.clientId, [siteId])).length === 0) throw new NotFoundError();
+        }
+        if (jobId !== undefined) {
+          const visible = { clientId: scope.clientId, siteIds: scope.siteIds, statuses: VISIBLE_JOB_STATUSES };
+          if ((await getClientJob(uow, visible, jobId)) === null) throw new NotFoundError();
+        }
+        const found = await deps.shares.listForClient(
+          uow,
+          scope,
+          { siteId: siteId ?? null, jobId: jobId ?? null, category: filters.category ?? null },
+          after && { position: after.position, shareId: after.id },
+          limit + 1,
+        );
         const page = buildPage(found, limit, shareKey);
         return { data: await shown(uow, scope, page.data), pagination: page.pagination };
       });

@@ -7,7 +7,7 @@ import { RefusedError } from "../domain/errors";
 import type { AccountDetail } from "./account-reads";
 import { actorFor, idOf, runAs, type Dependencies } from "./context";
 import { changeFields, fieldsOf, provisionFields, reactivateFields, scopeFields, scopeOf } from "./inputs";
-import { countInvitation, requestLink } from "./links";
+import { countInvitation, requestLink, tryCountInvitation } from "./links";
 
 // UC6a-01 to UC6a-05, the CEO's alone. One unit each: the CEO's row, Operational's reads, the
 // account (locked), the other portal rows, the audit entry and the event. A repeat that changes
@@ -250,11 +250,14 @@ export function createAccountCommands(deps: Dependencies) {
       });
     },
 
-    /** UC6a-05: the password is cleared, every way in ends and a new link is sent. */
+    /**
+     * UC6a-05: the password is cleared, every way in ends and a new link is sent. Over the link
+     * limit the access still ends, and is committed, before the refusal: only the link is left out.
+     */
     async resetPassword(context: ExecutionContext, accountId: unknown): Promise<void> {
       actorFor(context, "manageAccounts");
       const id = idOf(accountId);
-      await runAs(deps, context, "manageAccounts", async (uow) => {
+      const retryAfterSeconds = await runAs(deps, context, "manageAccounts", async (uow) => {
         const seen = await found(uow, id);
         const client = await deps.clients.read(uow, seen.clientId);
         const account = await locked(uow, id);
@@ -262,15 +265,17 @@ export function createAccountCommands(deps: Dependencies) {
         if (client?.status !== "active") throw new RefusedError("CLIENT_INACTIVE");
         await deps.accounts.update(uow, id, { status: "invited" });
         const revokedSessions = await endAccess(uow, id, "password_reset");
-        await countInvitation(deps, uow, account.email);
+        const wait = await tryCountInvitation(deps, uow, account.email);
         await audit(uow, account, {
           entryType: AUDIT_CATALOGUE.linkRequested.type,
           previousValue: { status: account.status },
           newValue: { status: "invited" },
-          metadata: { passwordCleared: true, revokedSessions },
+          metadata: { passwordCleared: true, revokedSessions, linkRequested: wait === null },
         });
-        await requestLink(uow, id, "invitation");
+        if (wait === null) await requestLink(uow, id, "invitation");
+        return wait;
       });
+      if (retryAfterSeconds !== null) throw new RefusedError("PASSWORD_CLEARED_NO_LINK", { retryAfterSeconds });
     },
 
     /** UC6a-05. Allowed whatever the client's status: it only takes access away. */

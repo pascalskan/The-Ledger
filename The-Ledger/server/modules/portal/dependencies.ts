@@ -1,8 +1,12 @@
 import { userAuthorityPort, type ModuleDeps, type PortalAuthorityPort } from "../../platform";
 import { createResetBucket } from "../identity";
-import { getClientSummary, listClientSiteRefs } from "../operational";
+import * as identity from "../identity";
+import * as operational from "../operational";
+import { getCompanyContact } from "../tenant";
 import { getTenantContext } from "../tenant";
 import type { AuthDependencies } from "./application/auth-context";
+import type { ContentDependencies } from "./application/client-content";
+import type { ClientReadDependencies } from "./application/client-reads";
 import { createPortalAuthority } from "./application/authority";
 import type { Clients, Dependencies, WorkerDependencies } from "./application/context";
 import type { RequestDependencies } from "./application/request-context";
@@ -18,15 +22,16 @@ import {
 } from "./infrastructure/access-repositories";
 import { requestRepository } from "./infrastructure/request-repository";
 import { accountRepository, addressRepository } from "./infrastructure/account-repository";
+import { crewNameRepository, jobSummaryRepository } from "./infrastructure/content-repositories";
 
 // What the use cases are given: the platform's members, Operational's reads and the module's own
 // repositories.
 
 const clients: Clients = {
-  read: getClientSummary,
+  read: operational.getClientSummary,
   async ownsSites(uow, clientId, siteIds) {
     // The ids are distinct: the read answers only those that are the client's.
-    return (await listClientSiteRefs(uow, clientId, siteIds)).length === siteIds.length;
+    return (await operational.listClientSiteRefs(uow, clientId, siteIds)).length === siteIds.length;
   },
 };
 
@@ -107,3 +112,19 @@ export function createAuthDependencies(deps: ModuleDeps): AuthDependencies {
 /** The port asks for no capability: the platform calls it, and the worker has none. */
 export const portalAuthority = (): PortalAuthorityPort =>
   createPortalAuthority({ clients, sessions: sessionRepository });
+
+/** The signed-in client's reads and the staff's text for them. */
+export function createContentDependencies(deps: ModuleDeps): ClientReadDependencies & ContentDependencies {
+  return {
+    run: deps.runInTransaction,
+    authority: deps.ports.get(userAuthorityPort),
+    accounts: accountRepository,
+    summaries: jobSummaryRepository,
+    crewNames: crewNameRepository,
+    requests: requestRepository,
+    shares: shareRepository,
+    operational,
+    people: identity,
+    company: { getCompanyContact },
+  };
+}

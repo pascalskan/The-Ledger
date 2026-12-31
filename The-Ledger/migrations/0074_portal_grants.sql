@@ -32,7 +32,7 @@ GRANT INSERT (company_id, account_id, password_hash) ON portal.credentials TO le
 GRANT UPDATE (password_hash, changed_at) ON portal.credentials TO ledger_app;
 --> statement-breakpoint
 GRANT INSERT (company_id, account_id, purpose, token_hash, address_hash, expires_at)
-  ON portal.password_tokens TO ledger_app, ledger_worker;
+  ON portal.password_tokens TO ledger_worker;
 --> statement-breakpoint
 GRANT UPDATE (superseded_at) ON portal.password_tokens TO ledger_app, ledger_worker;
 --> statement-breakpoint

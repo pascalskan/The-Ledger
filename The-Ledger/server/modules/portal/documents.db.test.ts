@@ -705,8 +705,15 @@ describe("what a client may see", () => {
 
     const list = await portalCall(w.client, "get", "/documents");
     expect(list.body.data.map((d: { shareId: string }) => d.shareId)).toEqual([kept.shareId]);
-    for (const query of [`?siteId=${w.yard}`, `?siteId=${w.theirs}`, `?jobId=${yardJob}`, "?category=work_report"]) {
-      expect((await portalCall(w.client, "get", `/documents${query}`)).body.data).toEqual([]);
+    expect((await portalCall(w.client, "get", "/documents?category=work_report")).body.data).toEqual([]);
+    // A site out of scope and a job not visible answer as ids that do not exist.
+    const unknown = await portalCall(w.client, "get", `/documents?siteId=${randomUUID()}`);
+    expect(unknown.status).toBe(404);
+    for (const query of [`siteId=${w.yard}`, `siteId=${w.theirs}`, `jobId=${yardJob}`, `jobId=${theirJob}`, `jobId=${randomUUID()}`]) {
+      const res = await portalCall(w.client, "get", `/documents?${query}`);
+      expect([query, res.status, res.body.error.code, res.body.error.message]).toEqual([
+        query, 404, "NOT_FOUND", unknown.body.error.message,
+      ]);
     }
     for (const query of [`?siteId=${w.depot}`, `?jobId=${w.live}`, "?category=other"]) {
       expect((await portalCall(w.client, "get", `/documents${query}`)).body.data).toHaveLength(1);
@@ -734,7 +741,33 @@ describe("what a client may see", () => {
     );
     expect((await portalCall(w.client, "get", "/documents")).body.data[0].job).toBeNull();
     expect((await portalCall(w.client, "get", `/documents/${made.shareId}`)).body.data.job).toBeNull();
-    expect((await portalCall(w.client, "get", `/documents?jobId=${w.live}`)).body.data).toEqual([]);
+    expect((await portalCall(w.client, "get", `/documents?jobId=${w.live}`)).status).toBe(404);
+    // An archived site in scope still lists what belongs to it.
+    await owner("UPDATE operational.sites SET status = 'archived', archived_at = now(), archived_by = $2 WHERE site_id = $1", [
+      w.depot, w.ceo.userId,
+    ]);
+    expect((await portalCall(w.client, "get", `/documents?siteId=${w.depot}`)).body.data).toHaveLength(1);
+  });
+
+  it("has the latest five in scope on the dashboard, none of them revoked", async () => {
+    const w = await world();
+    const r = await report(w);
+    const yardJob = await w.job(w.acme, w.yard, w.pm, "Gates");
+    const elsewhere = (await report(w, { jobId: yardJob })).id;
+    const ids: string[] = [];
+    for (let n = 0; n < 7; n += 1) ids.push((await shared(w.ceo, summaryShare(r.id))).shareId);
+    const outside = (await shared(w.ceo, summaryShare(elsewhere))).shareId;
+    const latest = async () =>
+      (await portalCall(w.client, "get", "/dashboard")).body.data.latestDocuments.map((d: { shareId: string }) => d.shareId);
+    expect(await latest()).toEqual([outside, ...ids.slice(-4).reverse()]);
+    // An account of all the client's sites: a site that is not theirs is still not found.
+    expect((await portalCall(w.client, "get", `/documents?siteId=${w.theirs}`)).status).toBe(404);
+    await revoke(w.ceo, ids[6]!);
+    await owner("UPDATE portal.accounts SET all_sites = false WHERE account_id = $1", [w.client.accountId]);
+    await owner("INSERT INTO portal.account_sites (company_id, account_id, site_id, added_by) VALUES ($1, $2, $3, $4)", [
+      w.companyId, w.client.accountId, w.depot, w.ceo.userId,
+    ]);
+    expect(await latest()).toEqual(ids.slice(1, 6).reverse());
   });
 
   it("pages newest first", async () => {

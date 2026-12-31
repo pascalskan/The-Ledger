@@ -11,6 +11,11 @@ const REFUSALS: Readonly<Record<RefusalCode, readonly [status: number, message: 
   STEP_NOT_ALLOWED: [409, "This cannot be done at this stage."],
   CLIENT_INACTIVE: [422, "This client is inactive, so no link can be sent."],
   TOO_MANY_ATTEMPTS: [429, "Too many links have been requested for this address. Try again later."],
+  PASSWORD_CLEARED_NO_LINK: [
+    429,
+    "The password was cleared and the account signed out, but no link could be requested yet. Send a link later.",
+    "TOO_MANY_ATTEMPTS",
+  ],
   // Requests (M3).
   ID_IN_USE: [409, "That id has already been used."],
   ALREADY_LINKED: [409, "A job is already linked."],

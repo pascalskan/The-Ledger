@@ -27,10 +27,7 @@ import { createIdentityModule } from "../identity";
 import { operationalModule } from "../operational";
 import { createReviewCentreModule, type UsageCatalogue } from "../review_centre";
 import { tenantModule } from "../tenant";
-import { createPortalRequestRouter } from "./api/request-portal-router";
 import { readPortalScope } from "./application/portal-scope";
-import { createPortalRequests } from "./application/request-portal";
-import { createRequestDependencies } from "./dependencies";
 import { createPortalModule } from "./index";
 import { accountRepository } from "./infrastructure/account-repository";
 
@@ -77,12 +74,6 @@ beforeAll(async () => {
   const logger = createLogger({ service: "api", level: "fatal" });
   const portal = {
     ...createPortalModule(),
-    portalRouters: {
-      // The module's own namespaces stay: its public routes are inside one.
-      ...createPortalModule().portalRouters,
-      "/requests": (deps: Parameters<typeof createRequestDependencies>[0]) =>
-        createPortalRequestRouter(deps, createPortalRequests(createRequestDependencies(deps))),
-    },
     providesPorts: [
       bind(portalAuthorityPort, () => ({
         check: async (uow, accountId) => {

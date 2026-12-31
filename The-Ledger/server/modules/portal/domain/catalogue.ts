@@ -30,6 +30,11 @@ export const AUDIT_CATALOGUE = {
   passwordSet: { type: "client_portal_password_set", jobRequired: false },
   login: { type: "client_portal_login", jobRequired: false },
   logout: { type: "client_portal_logout", jobRequired: false },
+  viewedDashboard: { type: "client_viewed_dashboard", jobRequired: false },
+  viewedSite: { type: "client_viewed_site", jobRequired: false },
+  viewedJob: { type: "client_viewed_job", jobRequired: false },
+  jobSummaryChanged: { type: "client_job_summary_changed", jobRequired: false },
+  crewNameChanged: { type: "client_crew_name_changed", jobRequired: false },
 } as const satisfies Record<string, Registration>;
 
 export const EVENT_CATALOGUE = {
