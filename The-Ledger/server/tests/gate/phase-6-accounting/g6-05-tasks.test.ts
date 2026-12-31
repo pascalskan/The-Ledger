@@ -28,8 +28,8 @@ const latch = () => {
   releases.push(made);
   return made;
 };
-async function started(tasks: Task[], more = {}) {
-  const made = await startTasks([taskModule('gate_tasks', tasks, more)]);
+async function started(tasks: Task[], more = {}, options: { startLoop?: boolean } = {}) {
+  const made = await startTasks([taskModule('gate_tasks', tasks, more)], options);
   expect(made.exits).toEqual([]);
   let stopped: Promise<void> | undefined;
   const stop = () => (stopped ??= made.running!.stop());
@@ -49,9 +49,9 @@ describe('G6-05 a task’s units, context and companies', () => {
     const inUnit: unknown[] = [];
     const hold = latch();
     const failures: unknown[] = [];
-    await started([{
+    const { running } = await started([{
       name: 'gate_tasks.look',
-      everyMs: 20,
+      everyMs: 60_000,
       run: async (job) => {
         seen.push(job.companyId);
         if (job.companyId !== active || contexts.length > 0) return;
@@ -64,7 +64,8 @@ describe('G6-05 a task’s units, context and companies', () => {
         }
         await hold.wait();
       },
-    }]);
+    }], {}, { startLoop: false });
+    const first = running!.tasks.runOnce('gate_tasks.look');
     await bounded(hold.reached, CYCLE_BOUND_MS, 'the task reached the company');
     // With `run` held and no unit of its own open, no worker transaction stays open. One that wraps `run` would.
     const open = async () => (await h.ownerQuery<{ key: string }>(
@@ -78,15 +79,31 @@ describe('G6-05 a task’s units, context and companies', () => {
     }
     expect(stayed).toEqual([]);
     hold.release();
-    await pollUntil(async () => seen.filter((id) => id === active).length >= 3, { timeoutMs: CYCLE_BOUND_MS, label: 'three rounds' });
+    const passes = [await bounded(first, CYCLE_BOUND_MS, 'first pass'), await bounded(running!.tasks.runOnce('gate_tasks.look'), CYCLE_BOUND_MS, 'second pass')];
     expect(failures).toEqual([]);
-    expect(seen).not.toContain(suspended);
+    for (const pass of passes) {
+      expect([pass.ran.includes(active as never), pass.ran.includes(suspended as never), pass.failed]).toEqual([true, false, []]);
+      expect(new Set(pass.ran).size).toBe(pass.ran.length);
+    }
+    expect(seen).toEqual(passes.flatMap((pass) => pass.ran));
     expect(contexts).toEqual([{ companyId: active, actor: { kind: 'system', component: 'gate_tasks.look' }, causation: null }]);
     expect(inUnit).toEqual([{ company: active, lock: '5s' }]);
   });
 });
 
 describe('G6-06 a failing and a slow task, and stop', () => {
+  it('G6-06: a task runs when its interval has passed, not sooner', async () => {
+    const company = await freshCompany(h);
+    let often = 0;
+    let seldom = 0;
+    await started([
+      { name: 'gate_tasks.often', everyMs: 10, run: async (job) => { if (job.companyId === company) often += 1; } },
+      { name: 'gate_tasks.seldom', everyMs: 600_000, run: async (job) => { if (job.companyId === company) seldom += 1; } },
+    ]);
+    await pollUntil(async () => often >= 5 && seldom >= 1, { timeoutMs: CYCLE_BOUND_MS, label: 'five rounds of the short interval' });
+    expect(seldom).toBe(1);
+  });
+
   it('G6-06: a task that throws is logged and runs again, and the others go on', async () => {
     const company = await freshCompany(h);
     let thrown = 0;
