@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { bounded, CYCLE_BOUND_MS, Latch, pollUntil } from '../../support/latch.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
-import { startTasks, taskModule, type Job, type Task } from '../../support/phase6/tasks.ts';
+import { startTasks, taskModule, unit, type Job, type Task } from '../../support/phase6/tasks.ts';
 
 let h: Harness;
 beforeAll(async () => {
@@ -37,7 +37,7 @@ async function started(tasks: Task[], more = {}) {
 }
 const settle = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const rows = async <T>(job: Job, query: ReturnType<typeof sql>): Promise<T[]> =>
-  job.runInTransaction(async (uow) => (await uow.tx.execute(query)).rows as T[]);
+  unit(job, async (uow) => (await uow.tx.execute(query)).rows as T[]);
 
 describe('G6-05 a task’s units, context and companies', () => {
   it('G6-05: every active company and no suspended one, a system context of the task, short units, none around `run`', async () => {
@@ -115,7 +115,7 @@ describe('G6-06 a failing and a slow task, and stop', () => {
         most = Math.max(most, running);
         try {
           if (name === 'gate_tasks.slow' && job.companyId === company && signal === undefined) {
-            signal = job.signal;
+            signal = job.stopSignal;
             await hold.wait();
             // the step in hand can still use the database after stop() was asked
             finished.push(...(await rows<{ ok: string }>(job, sql`SELECT 'yes' AS ok`)).map((r) => r.ok));
@@ -161,10 +161,10 @@ describe('G6-07 the outbox and a task both holding connections', () => {
       run: async (job) => {
         if (job.companyId !== company || done) return;
         done = true;
-        await job.runInTransaction(async (uow) => {
+        await unit(job, async (uow) => {
           await uow.events.record({ eventType: 'GateTaskTold', sourceObjectType: 'probe', sourceObjectId: randomUUID(), payload: {} });
         });
-        await job.runInTransaction(async (uow) => {
+        await unit(job, async (uow) => {
           await uow.tx.execute(sql`SELECT 1`);
           await inTask.wait();
         });

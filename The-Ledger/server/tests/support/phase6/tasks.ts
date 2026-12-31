@@ -1,8 +1,6 @@
 /**
- * The only place that knows the form of PHASE-6 4.1's periodic tasks. The worker is the real one (`startWorker` with its
- * own pool and loops); tests watch it through latches inside `run`. The plan names `workerTasks`, `name`, `everyMs`,
- * `run(job)` and `runInTransaction`; `job.companyId`, `job.context`, `job.signal` and `runInTransaction(work)` are
- * assumed until job P1 lands.
+ * The only place that knows the form of PHASE-6 4.1's periodic tasks, with job P1's public names (`platform/tasks/types.ts`).
+ * The worker is the real one (`startWorker` with its own pool and loops); tests watch it through latches inside `run`.
  */
 import { createLogger, startWorker, type ModuleRegistration, type ExecutionContext, type UnitOfWork } from '../../../platform/testing/index.ts';
 import { createLogCapture } from '../log-capture.ts';
@@ -12,9 +10,10 @@ import { workerEnv } from '../test-env.ts';
 export interface Job {
   readonly companyId: string;
   readonly context: ExecutionContext;
-  readonly signal: AbortSignal;
-  runInTransaction<T>(work: (uow: UnitOfWork) => Promise<T>): Promise<T>;
+  readonly stopSignal: AbortSignal;
+  runInTransaction<T>(context: ExecutionContext, work: (uow: UnitOfWork) => Promise<T>): Promise<T>;
 }
+export const unit = <T>(job: Job, work: (uow: UnitOfWork) => Promise<T>): Promise<T> => job.runInTransaction(job.context, work);
 export interface Task {
   readonly name: string;
   readonly everyMs?: number;
