@@ -17,9 +17,9 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 | 4a Inventory & Asset | Built, gated on the laptop and on Replit (D-43 to D-46) | `docs/handoffs/backend-phase-4a-handoff-2026-12-30.md` |
 | 5 Financial Normalization | Built, gated on the laptop and on Replit (D-47 to D-51) | `docs/handoffs/backend-phase-5-handoff-2026-12-30.md` |
 | 6 Accounting | Parts 6.1 to 6.3 built, gated on the laptop and on Replit (D-52, D-53). Only a simulated accounting system, on test databases. Comparison, exceptions and controls (6.4) wait for the first real one | `docs/handoffs/backend-phase-6-handoff-2026-12-31.md` |
-| 6a to 9, Track F | 6a (client portal): its plan is being written, no code before the owner's approval. 6b waits for invoices (D-58). The rest not started. Track F may start since the Phase 5 gate | `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md` |
+| 6a to 9, Track F | 6a (client portal): the plan (`docs/backend/phases/PHASE-6a-client-portal.md`) waits for the owner's approval and seven answers; no code before that. 6b waits for invoices (D-58). The rest not started. Track F may start since the Phase 5 gate | `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md` |
 
-- Tests now (end of Phase 6): unit 2925, database 2782, gate 5718 (laptop and Replit, December 31, 2026). Playwright: 979 in frontend-only mode (laptop, December 29, 2026).
+- Tests now: unit 2997, database 2782, gate 5720 (laptop, December 31, 2026, with D-55 and D-57). Last run on Replit: the end of Phase 6 (2925, 2782, 5718). Playwright: 979 in frontend-only mode (laptop, December 29, 2026).
 - Job-by-job record: `docs/backend/BACKEND_MERGE_LOG.md`; closed phases in `docs/backend/merge-log/`.
 
 ## Frontend — on `main`
@@ -30,7 +30,8 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 
 ## Waiting for the owner
 
-1. Agree the text of `docs/backend/OPERATOR_IDENTITY_CHECK.md`. Open the Resend account, confirm a web domain in it, and put the key and the sender's address in Replit's Secrets (D-57): nobody can sign in before that.
+0. The Phase 6a plan and its seven questions (its §12).
+1. Agree the text of `docs/backend/OPERATOR_IDENTITY_CHECK.md`. Open the Resend account, confirm a web domain in it, and put the key and the sender's address in Replit's Secrets as `RESEND_API_KEY` and `EMAIL_FROM` (D-57; the sending is built and switched off): nobody can sign in before that.
 2. When to do the zod 4 upgrade. Best before sign-in is exposed.
 3. How to close the audit-trigger gap (Phase 0 OQ-20). Needed before the first production data.
 4. The roles and permissions redesign. Until it is done, do not enforce the prototype's permission keys (decision D-02).

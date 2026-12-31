@@ -4,7 +4,7 @@ Version: 0.3.1 — December 31, 2026 (PM rulings after reviews A, B and C, and t
 Status: DRAFT for the owner. Nothing is built before the questions of §12 are answered and the plan is approved
 Author: backend architect
 Branch: `agent/backend-architect/phase-6a-spec`, cut from `backend` at `16cbd565`
-Depends on: Phases 0 to 5 and 6.1 to 6.3, built and tested, and the branch `agent/backend-platform-engineer/email-and-clock` (D-55, D-57), not yet merged. Next free migration: 0071. D-55 and D-57 are built on that branch only.
+Depends on: Phases 0 to 5 and 6.1 to 6.3, built and tested, and D-55 and D-57 (merged December 31, 2026). Next free migration: 0071.
 
 **Who is who.** "CEO" and "manager" (PM) are people at the company that uses The Ledger. A "client" is that company's customer; a "portal user" is the person signing in for a client. "The owner" owns The Ledger.
 
@@ -41,7 +41,7 @@ Order: 6a.1 first; 6a.2 and 6a.3 in either order; 6a.3u after 6a.3; 6a.4 last.
 
 | Needs | Until then |
 |---|---|
-| The `email-and-clock` branch merged, and Resend configured (D-57) | Nobody, staff or client, can get a link |
+| Resend configured (D-57) | Nobody, staff or client, can get a link |
 | zod 4 upgrade (CURRENT_DEVELOPMENT_STATE: before sign-in is exposed) | Sign-in is not opened to the internet |
 | A production file store (Phase 9; `default-storage.ts` refuses in production) | 6a.3 photos and 6a.3u work only in development |
 | Phase 9 lock-out fix (roadmap) | Someone who knows an address can keep its owner from signing in, client or staff |
@@ -510,7 +510,7 @@ No screen may say that somebody "has been notified". Screens must also: say on e
 
 | Job | Agent | Contents | May change |
 |---|---|---|---|
-| P2 | platform | **First, after `email-and-clock` is merged:** PA6a-07 | `server/platform/**`, its migration |
+| P2 | platform | **First:** PA6a-07 | `server/platform/**`, its migration |
 | I0 | module | **With P2:** Identity's part of §4.6 | `identity/**`, its migration, its pins in §11.2 |
 | G0 | test | 32, 33, the staff half of 12 | tests |
 | P1, T0 | platform, test | PA6a-01 to 06, 08, 09; port optional; §11.2. **Merged together** | `server/platform/**`, `server/tests/**` |
