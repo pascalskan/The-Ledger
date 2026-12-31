@@ -65,7 +65,7 @@ The `company_id` field is present on every record in every module schema.
 
 Track O of the roadmap builds these as scripts and checklists. What each one must do is fixed here.
 
-**What differs per company:** the database and its role passwords; the platform and portal signing keys; the two-factor key; the web address (`APP_ORIGIN`); the e-mail service and file storage settings; the accounting provider's keys. The company's name, currency, plan and archive period are data inside its database.
+**What differs per company:** the database and its role passwords; the platform and portal signing keys; the two-factor key; the web address (`APP_ORIGIN`); the e-mail service and file storage settings; the accounting provider's keys, once there is a real one (where they live is decided then, D-52). The company's name, currency, plan and archive period are data inside its database.
 
 | Process | Must do |
 |---|---|

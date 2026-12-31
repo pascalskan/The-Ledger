@@ -286,9 +286,10 @@ Each module corresponds to a bounded context from BACKEND_DOMAIN_ARCHITECTURE.md
 
 **Public API Surface:**
 - `configureProvider(providerId, ceoId)` — credentials come with the first real connection (D-52)
-- `queueSync(financialRecordIds, providerId)`
-- `executeSyncBatch()` → processes queued records
-- `retryFailedSync(syncRecordId)`
+- `requestSend(requestId, providerId, all | recordIds)` — a repeated check fills the queue; nobody else does (D-53)
+- `retryRecord(recordId)`, `recordWhatIsHeld(recordId, answer)`, `doNotSend(recordIds, reason)` — CEO only
+
+Later (built with the first real accounting system, D-52):
 - `runReconciliation(providerId)` → ReconciliationReport
 - `createException(discrepancy)` → ExceptionRecord
 - `resolveException(exceptionId, resolution, ceoId)`
@@ -298,9 +299,9 @@ Each module corresponds to a bounded context from BACKEND_DOMAIN_ARCHITECTURE.md
 **Internal Services:**
 - `ProviderAdapterRegistry` — maps provider IDs to adapter implementations
 - `SyncQueueService` — queues records, manages sync lifecycle
-- `ReconciliationService` — compares Ledger records with provider data
-- `ExceptionResolutionService` — lifecycle management for discrepancies
-- `FinancialControlService` — accepts a difference or leaves an item out of the comparison, with the CEO's approval; never changes a financial record (D-53)
+- `ReconciliationService` (later) — compares Ledger records with provider data
+- `ExceptionResolutionService` (later) — lifecycle management for discrepancies
+- `FinancialControlService` (later) — accepts a difference or leaves an item out of the comparison, with the CEO's approval; never changes a financial record (D-53)
 
 **Provider Adapters (Infrastructure Layer):**
 - `QuickBooksAdapter`
@@ -435,7 +436,7 @@ Example: `ReviewCentreModule.approveSubmission()` calls `IdentityModule.resolveP
 
 A module publishes a domain event; subscriber modules handle it asynchronously via the transactional outbox pattern.
 
-Example: Review Centre approves a timesheet; in the same transaction Financial Normalization (through the approval-effects port, D-17) creates the `TimesheetEntry` and both `TimesheetApproved` and `TimesheetEntryCreated` are written to the outbox → the Notification Centre routes `review_approved` to the worker, and Accounting Integration queues the entry for sync.
+Example: Review Centre approves a timesheet; in the same transaction Financial Normalization (through the approval-effects port, D-17) creates the `TimesheetEntry` and both `TimesheetApproved` and `TimesheetEntryCreated` are written to the outbox → the Notification Centre routes `review_approved` to the worker. Accounting Integration does not subscribe: its repeated check queues approved expenses only, and hours are not sent (D-53).
 
 ### Event Bus Guarantee
 

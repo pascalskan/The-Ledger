@@ -273,6 +273,8 @@ Outbox record marked delivered
 | `FinancialControlApproved` | Accounting Integration | Intelligence |
 | `FinancialControlRejected` | Accounting Integration | Intelligence |
 
+The reconciliation, exception and financial control events are not built; they come with the first real accounting system (D-52).
+
 ---
 
 ### Financial Intelligence Module Events
