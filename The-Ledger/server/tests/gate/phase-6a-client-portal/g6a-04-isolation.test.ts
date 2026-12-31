@@ -98,6 +98,10 @@ const send = (route: MountedRoute, token: string | undefined) => {
 };
 
 describe('G6a-04: a token of one surface is nothing on the other', () => {
+  it('the portal module is given its own capability and e-mail, and never the staff tokens\'', () => {
+    expect([...(createPortalModule().capabilities ?? [])].sort()).toEqual(['email', 'portal_auth']);
+  });
+
   it('a portal token is 401 on every /api/v1 route behind a token, and nothing is written', async () => {
     const { session } = await signedIn();
     expect(routes.api.length).toBeGreaterThan(80);
