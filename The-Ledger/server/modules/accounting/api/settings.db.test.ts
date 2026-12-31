@@ -486,9 +486,48 @@ describe("providers", () => {
     expect(await bad(of.ceo, "post", "/providers/simulated/enable", { sendFrom: "2999-01-01" })).toEqual([400, "VALIDATION_ERROR"]);
     await good(of.ceo, "post", "/providers/simulated/enable", { sendFrom: "2026-02-01" });
     expect((await good(of.ceo, "get", "/settings")).sendFrom).toBe("2026-02-01");
+    // Already on: the same date or none is a repeat, another is refused as it is when off.
+    const on = await snapshot(of);
+    await good(of.ceo, "post", "/providers/simulated/enable", { sendFrom: "2026-02-01" });
+    await good(of.ceo, "post", "/providers/simulated/enable", {});
+    expect(await bad(of.ceo, "post", "/providers/simulated/enable", { sendFrom: "2026-03-01" })).toEqual([400, "VALIDATION_ERROR"]);
+    expect(await snapshot(of)).toEqual(on);
     await good(of.ceo, "post", "/providers/simulated/disable", {});
     expect(await bad(of.ceo, "post", "/providers/simulated/enable", { sendFrom: "2026-03-01" })).toEqual([400, "VALIDATION_ERROR"]);
     await good(of.ceo, "post", "/providers/simulated/enable", { sendFrom: "2026-02-01" });
+  });
+
+  it("a default where there was none starts the sweep again from the date", async () => {
+    const of = await company();
+    await good(of.ceo, "post", "/providers/simulated/enable", { sendFrom: "2026-02-01" });
+    await good(of.ceo, "post", "/providers/simulated/disable", {});
+    const passed = () =>
+      owner(
+        `UPDATE accounting.sweep_state SET records_recent_watermark = now(), corrections_recent_watermark = now()
+          WHERE company_id = $1`,
+        [of.companyId],
+      );
+    await seeded(
+      `INSERT INTO accounting.sweep_state (company_id, records_recent_watermark, corrections_recent_watermark)
+       VALUES ($1, now(), now())`,
+      [of.companyId],
+    );
+    const fromTheDate = async () =>
+      (
+        await owner(
+          `SELECT records_recent_watermark = '2026-02-01T00:00:00Z' AS records,
+                  corrections_recent_watermark = '2026-02-01T00:00:00Z' AS corrections
+             FROM accounting.sweep_state WHERE company_id = $1`,
+          [of.companyId],
+        )
+      )[0];
+    await good(of.ceo, "post", "/providers/simulated/enable", {});
+    expect(await fromTheDate()).toEqual({ records: true, corrections: true });
+    // Enabled already, or the default already: nothing starts again.
+    await passed();
+    await good(of.ceo, "post", "/providers/simulated/enable", {});
+    await good(of.ceo, "post", "/providers/simulated/default", {});
+    expect(await fromTheDate()).toEqual({ records: false, corrections: false });
   });
 
   it("a new default takes the rows that hold nothing and are settled, and no other", async () => {

@@ -83,6 +83,10 @@ export function createProviderUseCases(deps: Dependencies) {
     const saved: Settings = { ...stored, ...next, version: stored.version + 1 };
     await deps.settings.write(uow, saved, userId);
     if (saved.defaultProvider === stored.defaultProvider) return;
+    // With no default no new rows were made, so the sweep may have passed expenses by.
+    if (stored.defaultProvider === null && saved.sendFrom !== null) {
+      await deps.settings.resetSweep(uow, saved.sendFrom);
+    }
     const moved =
       saved.defaultProvider === null
         ? 0
@@ -135,11 +139,11 @@ export function createProviderUseCases(deps: Dependencies) {
         const listed = (await listIn(uow)).find((entry) => entry.provider === provider);
         if (listed?.availability !== "available") throw notAvailable();
         const stored = await deps.settings.read(uow);
-        if ((await deps.settings.enabledProviders(uow)).includes(provider)) return;
         // A date already set is changed in the settings alone: ignoring this one would mislead.
         if (sendFrom !== undefined && stored.sendFrom !== null && sendFrom !== stored.sendFrom) {
           throw new ValidationError(undefined, { sendFrom: ["A start date is already set. Change it in the settings."] });
         }
+        if ((await deps.settings.enabledProviders(uow)).includes(provider)) return;
         await deps.settings.setEnabled(uow, provider, true, userId);
         const from = stored.sendFrom ?? sendFrom ?? today(deps);
         await audit(
@@ -198,7 +202,7 @@ export function createProviderUseCases(deps: Dependencies) {
         parsed(emptyBody, input ?? {}, "body");
         const listed = (await listIn(uow)).some((entry) => entry.provider === provider);
         if (!listed || !(await deps.settings.enabledProviders(uow)).includes(provider)) {
-          throw new AppError("PROVIDER_NOT_ENABLED", 409, "Switch this provider on first.");
+          throw new AppError("PROVIDER_NOT_ENABLED", 409, "This provider is not switched on.");
         }
         const stored = await deps.settings.read(uow);
         if (stored.defaultProvider === provider) return;
