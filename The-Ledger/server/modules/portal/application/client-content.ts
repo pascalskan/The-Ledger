@@ -10,6 +10,7 @@ import {
   type UnitOfWork,
   type UserAuthorityPort,
   type RunInTransaction,
+  ValidationError,
 } from "../../../platform";
 import { isCrewMember, isLimitedToOwnJobs, UNFINISHED_JOB_STATUSES } from "../domain/access-policy";
 import { AUDIT_CATALOGUE } from "../domain/catalogue";
@@ -42,6 +43,7 @@ export interface SummaryView {
 }
 
 const nameCursor = z.strictObject({ userId: z.string().uuid() });
+const nameQuery = z.strictObject({ limit: z.unknown(), cursor: z.unknown() }).partial();
 
 function chunks<T>(all: readonly T[]): T[][] {
   const out: T[][] = [];
@@ -144,6 +146,9 @@ export function createClientContent(deps: ContentDependencies) {
 
     async crewNames(context: ExecutionContext, query: Readonly<Record<string, unknown>>): Promise<Page<CrewNameRecord>> {
       const actorId = actorFor(context, "writeClientText");
+      if (!nameQuery.safeParse(query).success) {
+        throw new ValidationError(undefined, { query: ["This request's query is not valid."] });
+      }
       const { limit, cursor } = parsePageQuery(query);
       const after = cursor === undefined ? null : decodeCursor(cursor, nameCursor).userId;
       return runAs(deps, context, "writeClientText", async (uow) => {

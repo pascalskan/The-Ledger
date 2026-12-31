@@ -118,6 +118,11 @@ async function user(companyId: string, role: Role, displayName = secret("name"))
     [companyId, userId, displayName],
   );
   await owner("INSERT INTO identity.user_roles (company_id, user_id, role) VALUES ($1, $2, $3)", [companyId, userId, role]);
+  await owner("INSERT INTO identity.sign_in_addresses (user_id, company_id, email) VALUES ($1, $2, $3)", [
+    userId,
+    companyId,
+    `${secret("mail").toLowerCase()}@x.test`,
+  ]);
   return { companyId, userId, role };
 }
 
@@ -140,6 +145,11 @@ async function company() {
     "INSERT INTO operational.worker_profiles (company_id, user_id, classification, profile_label, created_by) VALUES ($1, $2, 'employee', $3, $4)",
     [companyId, worker.userId, secret("label"), ceo.userId],
   );
+  await seeded(
+    "INSERT INTO operational.worker_rates (company_id, worker_id, rate, rate_currency, set_by) VALUES ($1, $2, 8117.13, 'GBP', $3)",
+    [companyId, worker.userId, ceo.userId],
+  );
+  hidden.push("8117.13");
   return { companyId, ceo, pm, worker };
 }
 type Company = Awaited<ReturnType<typeof company>>;
@@ -342,6 +352,9 @@ describe("every portal route", () => {
   let w: World & { requestId: string };
   beforeAll(async () => {
     const made = await world();
+    // So that the summary's and the crew name's writers are stored too.
+    await staff(made.own.ceo, "put", `/job-summaries/${made.x.jobs.active.jobId}`, { summary: "Work planned." });
+    await staff(made.own.ceo, "put", `/crew-names/${made.own.worker.userId}`, { firstName: "Sam", roleLabel: "Fitter" });
     w = { ...made, requestId: (await submit(made.me, made.x.jobs.active.jobId)).body.data.requestId };
   });
 
@@ -360,6 +373,12 @@ describe("every portal route", () => {
     ]);
     expect([...hidden, ...foreign].filter((text) => whole.includes(text))).toEqual([]);
     expect(whole).not.toMatch(/internal|UserId|rate|switchOffs|latitude|accessNotes/i);
+  });
+
+  it("answers a closed job, which holds closure notes, with none of them", async () => {
+    const res = await portal(w.me, `/jobs/${w.x.jobs.closed.jobId}`);
+    expect(res.status).toBe(200);
+    expect(hidden.filter((text) => res.text.includes(text))).toEqual([]);
   });
 
   it("refuses a staff token and takes no query but its own", async () => {
@@ -527,6 +546,18 @@ describe("what a client sees", () => {
   });
 });
 
+/** Resolves once a statement of the application waits for a lock. */
+async function lockWaiter(): Promise<void> {
+  for (let tries = 0; tries < 200; tries += 1) {
+    const [row] = await owner<{ n: number }>(
+      "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND usename = 'ledger_app' AND wait_event_type = 'Lock'",
+    );
+    if (row!.n > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("No statement waited for a lock");
+}
+
 describe("UC6a-06 job summaries", () => {
   it("are the CEO's and the job's manager's, on any status, recorded without their text", async () => {
     const w = await world();
@@ -570,13 +601,7 @@ describe("UC6a-06 job summaries", () => {
     });
     await locked;
     const writing = staff(w.own.pm, "put", `/job-summaries/${jobId}`, { summary: "Too late" }).then((res) => res);
-    for (let tries = 0; tries < 200; tries += 1) {
-      const [row] = await owner<{ n: number }>(
-        "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND usename = 'ledger_app' AND wait_event_type = 'Lock'",
-      );
-      if (row!.n > 0) break;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
+    await lockWaiter();
     release();
     await change;
     expect((await writing).status).toBe(403);
@@ -585,6 +610,37 @@ describe("UC6a-06 job summaries", () => {
 });
 
 describe("UC6a-07 client names", () => {
+  it("refuses a PM removed from the only job of that worker while their request waits", async () => {
+    const w = await world();
+    const next = await user(w.own.companyId, "pm");
+    const starter = await user(w.own.companyId, "worker");
+    const jobId = w.x.jobs.scheduled.jobId;
+    await assign(w.own, jobId, starter.userId);
+    let release!: () => void;
+    const freed = new Promise<void>((resolve) => (release = resolve));
+    let taken!: () => void;
+    const locked = new Promise<void>((resolve) => (taken = resolve));
+    const change = pools.owner.inTransaction(async (client) => {
+      await client.query("SET LOCAL session_replication_role = replica");
+      await client.query("UPDATE operational.jobs SET assigned_pm_id = $2 WHERE job_id = $1", [jobId, next.userId]);
+      taken();
+      await freed;
+    });
+    await locked;
+    const writing = staff(w.own.pm, "put", `/crew-names/${starter.userId}`, { firstName: "Al", roleLabel: "Fitter" }).then(
+      (res) => res,
+    );
+    await lockWaiter();
+    release();
+    await change;
+    expect((await writing).status).toBe(403);
+  });
+
+  it("takes no query but the page's", async () => {
+    const w = await world();
+    expect(await answer(w.own.ceo, "get", "/crew-names?userId=x")).toEqual([400, "VALIDATION_ERROR"]);
+  });
+
   it("are the CEO's for any worker, and a PM's for those now on their own unfinished jobs", async () => {
     const w = await world();
     const idle = await user(w.own.companyId, "worker");
