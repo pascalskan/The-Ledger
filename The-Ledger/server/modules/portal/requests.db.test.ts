@@ -25,8 +25,7 @@ import {
 import { statementsDuring } from "../../scripts/tenant-statement-spy";
 import { createIdentityModule } from "../identity";
 import { operationalModule } from "../operational";
-import { createReviewCentreModule } from "../review_centre";
-import { noCatalogue } from "../review_centre/catalogue-fixture.test";
+import { createReviewCentreModule, type UsageCatalogue } from "../review_centre";
 import { tenantModule } from "../tenant";
 import { createPortalRequestRouter } from "./api/request-portal-router";
 import { readPortalScope } from "./application/portal-scope";
@@ -39,6 +38,20 @@ import { accountRepository } from "./infrastructure/account-repository";
 // sign-in that makes sessions and the port that admits them are not here: accounts and sessions are
 // made as the owner, and the port is a stub that admits every session, so that what a use case
 // refuses is its own doing.
+
+/** A catalogue that holds nothing: no case here submits a report. */
+const usageCatalogue: UsageCatalogue = {
+  resolveStock: async () => [],
+  resolveAssets: async () => [],
+  describeUsage: async () => ({ stock: [], assets: [] }),
+  suggestStockLocations: async () => [],
+  judgeNamedLocations: async () => null,
+};
+
+/** The values of every statement sent: the history and events are read from the writers' own inserts. */
+const sent: unknown[][] = [];
+let stopRecording: (() => void) | undefined;
+let recording: Promise<unknown>;
 
 let pools: TestPools;
 let auth: AuthKeys;
@@ -89,7 +102,7 @@ beforeAll(async () => {
     db: pools.app,
     auth,
     registries: buildRegistries({
-      modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, operationalModule, createReviewCentreModule({ usageCatalogue: noCatalogue, requireApprovalEffects: false }), portal],
+      modules: [createIdentityModule({ provideCeoReentry: true }), tenantModule, operationalModule, createReviewCentreModule({ usageCatalogue, requireApprovalEffects: false }), portal],
       process: "api",
       pool: pools.app,
       logger,
@@ -102,8 +115,18 @@ beforeAll(async () => {
       emailTransport: noProviderEmailTransport,
     }),
   });
+  recording = statementsDuring(
+    pools.app,
+    () => new Promise<void>((resolve) => (stopRecording = resolve)),
+    (statement) => {
+      sent.push(statement.values);
+      return false;
+    },
+  );
 });
 afterAll(async () => {
+  stopRecording?.();
+  await recording;
   await pools.end();
 });
 
@@ -253,19 +276,16 @@ async function submit(who: Portal, change: Record<string, unknown> = {}) {
 const count = async (companyId: string) =>
   Number((await owner<{ n: string }>("SELECT count(*) AS n FROM portal.client_requests WHERE company_id = $1", [companyId]))[0]!.n);
 
-const history = async (requestId: string) =>
-  (
-    await owner<{ entry_type: string }>(
-      "SELECT entry_type FROM audit.audit_entries WHERE source_object_id = $1 ORDER BY entry_type",
-      [requestId],
-    )
-  ).map((row) => row.entry_type);
-
-const events = async (requestId: string) =>
-  owner<{ event_type: string; payload: Record<string, unknown> }>(
-    "SELECT event_type, payload FROM intelligence.event_outbox WHERE source_object_id = $1 ORDER BY event_type",
-    [requestId],
-  );
+// The writers' inserts, by the values they send: an audit entry has its type second and its source
+// sixth, an event its type second and its source seventh.
+const audits = (requestId: string) =>
+  sent.filter((values) => values[4] === "ClientRequest" && values[5] === requestId);
+const history = (requestId: string) => audits(requestId).map((values) => String(values[1])).sort();
+const events = (requestId: string) =>
+  sent
+    .filter((values) => values[5] === "ClientRequest" && values[6] === requestId)
+    .map((values) => ({ event_type: String(values[1]), payload: JSON.parse(String(values[8])) as unknown }))
+    .sort((a, b) => a.event_type.localeCompare(b.event_type));
 
 /** A request as the owner, triggers off: for counts and ages no route can make. */
 async function seedRequest(who: Portal, change: Record<string, unknown> = {}) {
@@ -309,8 +329,8 @@ describe("submitting a request", () => {
       resolutionNote: null, declineReason: null, resolvedAt: null, declinedAt: null,
     });
     const id = res.body.data.requestId as string;
-    expect(await history(id)).toEqual(["client_request_submitted"]);
-    expect(await events(id)).toEqual([
+    expect(history(id)).toEqual(["client_request_submitted"]);
+    expect(events(id)).toEqual([
       {
         event_type: "ClientRequestSubmitted",
         payload: { requestId: id, clientId: w.acme, type: "quality_complaint", siteId: w.depot, jobId: w.live },
@@ -369,8 +389,8 @@ describe("submitting a request", () => {
     expect(new Set(all.map((res) => res.body.data.requestId)).size).toBe(1);
     expect(await count(w.companyId)).toBe(1);
     const id = all[0]!.body.data.requestId as string;
-    expect(await history(id)).toEqual(["client_request_submitted"]);
-    expect(await events(id)).toHaveLength(1);
+    expect(history(id)).toEqual(["client_request_submitted"]);
+    expect(events(id)).toHaveLength(1);
     // Later, with the job gone from view, and with its own site named.
     await owner("UPDATE operational.jobs SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancellation_reason = 'x' WHERE job_id = $1", [w.live, w.ceo.userId]);
     const again = await portalCall(w.client, "post", "/requests", { ...sent, siteId: w.depot });
@@ -549,7 +569,7 @@ describe("what a client reads of its requests", () => {
     expect([resolved.status, resolved.resolutionNote, resolved.job]).toEqual(["resolved", "Booked", null]);
     expect(JSON.stringify(resolved)).not.toContain(w.ceo.userId);
     expect(JSON.stringify(resolved)).not.toContain(w.live);
-    expect(await history(id)).toContain("client_viewed_request");
+    expect(history(id)).toContain("client_viewed_request");
     await age(id, "resolved_at", 7 * 24 + 1);
     expect((await read()).status).toBe("closed");
   });
@@ -595,18 +615,18 @@ describe("staff and a request", () => {
     expect(await refusal(w.pm, `${path}/decline`, { reason: "No" })).toBe("409 STEP_NOT_ALLOWED");
     expect((await ok2(w.pm, `${path}/close`)).status).toBe("closed");
     await ok2(w.pm, `${path}/close`);
-    expect(await history(id)).toEqual([
+    expect(history(id)).toEqual([
       "client_request_acknowledged", "client_request_closed", "client_request_in_progress",
       "client_request_resolved", "client_request_submitted",
     ]);
-    expect((await events(id)).map((e) => e.event_type)).toEqual([
+    expect((events(id)).map((e) => e.event_type)).toEqual([
       "ClientRequestAcknowledged", "ClientRequestInProgress", "ClientRequestResolved", "ClientRequestSubmitted",
     ]);
-    const [entry] = await owner<{ previous_value: unknown; new_value: unknown; metadata: unknown; job_id: string }>(
-      "SELECT previous_value, new_value, metadata, job_id FROM audit.audit_entries WHERE source_object_id = $1 AND entry_type = 'client_request_resolved'",
-      [id],
-    );
-    expect(entry).toMatchObject({ previous_value: { status: "in_progress" }, new_value: { status: "resolved" }, job_id: w.live });
+    const entry = audits(id).find((values) => values[1] === "client_request_resolved")!;
+    // Job, previous and new value.
+    expect([entry[8], JSON.parse(String(entry[11])), JSON.parse(String(entry[12]))]).toEqual([
+      w.live, { status: "in_progress" }, { status: "resolved" },
+    ]);
     expect(JSON.stringify(entry)).not.toContain("Done");
 
     const declined = await submit(w.client, { jobId: w.live });
@@ -653,7 +673,7 @@ describe("staff and a request", () => {
     await owner("UPDATE identity.user_roles SET role = 'worker' WHERE user_id = $1", [w.otherPm.userId]);
     const now = (await call(w.ceo, "get", "/client-requests")).body.data.map((r: { routedTo: unknown }) => r.routedTo);
     expect(now).toEqual([null, null, null]);
-    expect(await history(byJob)).toEqual(["client_request_submitted"]);
+    expect(history(byJob)).toEqual(["client_request_submitted"]);
   });
 
   it("stands escalated after its type's hours, and reads closed after seven days, with no row changed", async () => {
@@ -700,7 +720,7 @@ describe("staff and a request", () => {
       call(w.pm, "post", `${path}/decline`, { reason: "No" }),
     ]);
     expect(answers.map((res) => res.status).sort()).toEqual([200, 409]);
-    expect((await history(id)).filter((type) => type !== "client_request_submitted")).toHaveLength(2);
+    expect((history(id)).filter((type) => type !== "client_request_submitted")).toHaveLength(2);
   });
 
   it.each([
@@ -714,7 +734,7 @@ describe("staff and a request", () => {
       call(w.pm, "post", `/client-requests/${id}/acknowledge`),
     );
     expect(res.status).toBe(404);
-    expect(await history(id)).toEqual(["client_request_submitted"]);
+    expect(history(id)).toEqual(["client_request_submitted"]);
   });
 
   it("is read without waiting for a change of its job, and keeps the names of people since gone", async () => {
@@ -780,8 +800,8 @@ describe("staff and a request", () => {
     await ok2(w.ceo, `/client-requests/${second}/decline`, { reason: "No" });
     expect(await refusal(w.ceo, `/client-requests/${second}/job`, { jobId: notMine })).toBe("409 STEP_NOT_ALLOWED");
     expect(await jobs()).toEqual(before);
-    expect((await history(id)).filter((type) => type === "job_created_from_client_request")).toHaveLength(1);
-    expect((await events(id)).find((e) => e.event_type === "ClientRequestJobCreated")?.payload).toEqual({
+    expect((history(id)).filter((type) => type === "job_created_from_client_request")).toHaveLength(1);
+    expect((events(id)).find((e) => e.event_type === "ClientRequestJobCreated")?.payload).toEqual({
       requestId: id, clientId: w.acme, jobId: w.live,
     });
   });
