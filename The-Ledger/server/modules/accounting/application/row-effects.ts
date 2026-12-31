@@ -1,6 +1,7 @@
 import type { UnitOfWork } from "../../../platform";
 import type { Provider } from "../domain/providers";
-import { decide, isUnsettled, type Decision, type RowFacts, type Trigger } from "../domain/state-machine";
+import { queuePatch, rowFacts } from "../domain/row-change";
+import { decide, isUnsettled, type Decision, type Trigger } from "../domain/state-machine";
 import type { AttemptFacts, Candidates, LockedRow, RowPatch, RowRepository } from "../domain/change-store";
 
 // What a new default provider (§4.3, §4.5 g) and a later `sendFrom` do to the rows. The domain's `decide`
@@ -16,42 +17,12 @@ export interface RowsChanged {
   readonly notNeeded: number;
 }
 
-function factsOf(row: LockedRow, attempts: readonly AttemptFacts[], sendFrom: string | null): RowFacts {
-  return {
-    status: row.status,
-    failureCode: row.failureCode,
-    needsCheck: row.needsCheck,
-    // Any send of the row, whichever it names: while one is unsettled the row stays as it is.
-    unsettled: attempts.some(isUnsettled),
-    excluded: row.excluded,
-    attemptCount: row.attemptCount,
-    held: { state: row.heldState, amount: row.heldAmount, entryDate: row.heldEntryDate, category: row.heldCategory },
-    current: {
-      voided: row.currentVoided,
-      amount: row.currentAmount,
-      entryDate: row.currentEntryDate,
-      category: row.currentCategory,
-    },
-    neverAttempted: attempts.length === 0,
-    approvedOn: row.approvedOn,
-    sendFrom,
-  };
-}
-
 /** The one place a `Decision` of these two triggers becomes columns. */
 function write(row: LockedRow, decision: Decision, defaultProvider: Provider | null): RowPatch {
   if (decision.kind !== "change") return {};
-  const { change } = decision;
-  const moves = change.provider === "default" && defaultProvider !== null && defaultProvider !== row.provider;
-  return {
-    ...(change.status === row.status ? {} : { status: change.status }),
-    ...(change.attemptCount === row.attemptCount ? {} : { attemptCount: change.attemptCount }),
-    ...(change.failureCode === row.failureCode ? {} : { failureCode: change.failureCode }),
-    ...(change.request === "cleared" && row.sendRequestId !== null ? { clearRequest: true as const } : {}),
-    ...(change.queuedAt === "now" ? { queuedNow: true as const } : {}),
-    ...(change.nextAttempt === "cleared" && row.nextAttempt ? { clearNextAttempt: true as const } : {}),
-    ...(moves ? { provider: defaultProvider } : {}),
-  };
+  const moves =
+    decision.change.provider === "default" && defaultProvider !== null && defaultProvider !== row.provider;
+  return { ...queuePatch(row, [decision.change]), ...(moves ? { provider: defaultProvider } : {}) };
 }
 
 export async function applyToRows(
@@ -78,7 +49,13 @@ export async function applyToRows(
 
     const patches = new Map<string, { patch: RowPatch; syncIds: string[] }>();
     for (const row of page) {
-      const facts = factsOf(row, attempts.get(row.syncId) ?? [], settings.sendFrom);
+      const sends = attempts.get(row.syncId) ?? [];
+      // While any send is unsettled the row stays as it is.
+      const facts = rowFacts(
+        row,
+        { unsettled: sends.some(isUnsettled), neverAttempted: sends.length === 0 },
+        settings.sendFrom,
+      );
       const patch = write(row, decide(facts, trigger), settings.defaultProvider);
       if (patch.provider !== undefined) moved += 1;
       if (patch.status === "not_needed") notNeeded += 1;
