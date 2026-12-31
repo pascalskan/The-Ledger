@@ -165,7 +165,7 @@ Indexes: `accounts (company_id, created_at, account_id)`; `password_tokens (acco
 
 | Table | Columns | Keys, checks | Grants |
 |---|---|---|---|
-| `intelligence.email_daily_counts` | `day date` (UTC), and `integer` columns `code`, `ceo_public`, `staff_person`, `staff_public`, `portal_person`, `portal_public` | Primary key `(day)`; each `>= 0`, default 0 | `ledger_app`, `ledger_worker`: `SELECT`, `INSERT`, `UPDATE` |
+| `intelligence.email_daily_counts` | `day date` (UTC), and `integer` columns `code`, `ceo_public`, `staff_person`, `staff_public` (job P2); `portal_person`, `portal_public` (added by job P1) | Primary key `(day)`; each `>= 0`, default 0 | `ledger_app`, `ledger_worker`: `SELECT`, `INSERT`, `UPDATE` |
 
 ### 3.6 Personal data and erasure (D-19, D-29; the command is Phase 9's)
 
@@ -187,17 +187,17 @@ Module `server/modules/portal`. It uses the public surfaces of `identity`, `oper
 | PA6a-04 | Portal refresh cookie `ledger_portal_refresh`: `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/portal/v1/auth/refresh` |
 | PA6a-05 | A public route under `/auth` must declare its origin rule on **both** surfaces |
 | PA6a-06 | E-mail: the capability is opened to `portal` with its own kinds, `portal_invitation` and `portal_reset` (words in `linkEmail`, link `<origin>/portal/set-password#token=`). A module can send only its own kinds |
-| PA6a-07 | The daily e-mail budget of §4.6; `EmailDeliveryError` gains `dayLimit` |
+| PA6a-07 | The daily e-mail budget of §4.6; `EmailRefused` and `EmailDeliveryError` gain `dayLimit` (the Resend transport sets it for `daily_quota_exceeded`, which it now reduces to a plain refusal) |
 | PA6a-08 | Password queue: calls for the portal hold at most 5 places, waiting or working. Above that, `SERVICE_BUSY` |
 | PA6a-09 | A request limit per portal account, in the process: 60 a minute, 1,000 a day; `429 RATE_LIMITED` |
 | PA6a-10 | `FileStorage`: a copy that removes photo metadata (§4.5), and a download link with a shorter life (the portal asks for 60 s). The Phase 9 adapter must keep both |
-| PA6a-11 | A subscriber may declare its own retry schedule (§4.6): the outbox worker and its stale-lock recovery use it for a row whose failing subscribers all declare one |
+| PA6a-11 | An event type may be registered with a retry rule: **attempt, `occurredAt` and error in; next time or "give up" out**. The outbox worker uses it in place of 5 attempts, and so does stale-lock recovery, row by row, with no error. `PasswordLinkRequested` and `PortalPasswordLinkRequested` have one |
 
 **In other modules.**
 
 | Module | Change |
 |---|---|
-| `identity` | Its index exports, for application code only (Phase 0 import rule 3 keeps them out of `domain/`): password rules, address normalisation, secret token, sensitive wrapper, link and attempt figures, refresh judgement. `portal` writes none of these again. They are plain functions and value types, not Identity's records, so import rule 7 holds. The platform is not made their owner, because Identity's `domain/` uses them and may not import platform code (rule 3). For §4.6: column `users.link_requested_at` (set with each link event), `linkWaitingSince` in its user answers, the asker and recipient's role on each link message, and the day-spent answer |
+| `identity` | Its index exports, for application code only (Phase 0 import rule 3 keeps them out of `domain/`): password rules, address normalisation, secret token, sensitive wrapper, link and attempt figures, refresh judgement. `portal` writes none of these again. They are plain functions and value types, not Identity's records, so import rule 7 holds. The platform is not made their owner, because Identity's `domain/` uses them and may not import platform code (rule 3). For §4.6: column `users.link_requested_at` (set in the unit that records a link event), `linkWaitingSince` in its user answers, the worker's read of `password_tokens.created_at` and `used_at` where not yet granted, the asker and recipient's role on each link message, and the day-spent answer |
 | `operational` | Public reads, each filtering in SQL: client name, status and `inactivated_at`; sites of a client (ids optional, paged); jobs of a client for a **set** of sites and a set of statuses, paged, and one job; job counts by status and the next jobs, for the dashboard; the sites a manager manages (`listManagedJobIds` exists); current crew (assignments not removed) of up to 200 jobs; milestones and deliverables not removed. One column, `clients.inactivated_at`, set when a client becomes `inactive`; the unique key of §3.3 |
 | `review_centre` | Public reads: approved reports of a job; one approved report with its corrections applied and its last correction number, **from one statement**; one arrived photo of an approved report; last correction numbers of up to 200 reports. **Nothing of a pending, rejected or withdrawn item** |
 | `tenant` | A public read of the company's name, contact e-mail and phone |
@@ -272,7 +272,7 @@ Text written by staff (titles, summaries, notes) is shown as written and could i
 
 100 messages a day cover the whole Resend account, sign-in codes included. **The portal adds** one for each invitation, resend or address change and one for each reset; signing in adds none. **The risk**, true of Identity today: public forms send e-mail, five a day per address, so 20 known addresses would use all 100 and no worker could sign in.
 
-**The budget** (platform, for both modules). A unit is reserved **before** the provider is called, by **one conditional upsert** on the day's row: PostgreSQL locks the row and tests the condition on its latest version, so no older snapshot decides and no other lock is needed. The counter has **its own one-connection pool** in each process (the worker's three connections may all be held during sends): one committed statement that holds nothing else and waits for nothing. A unit is **given back** when the service surely refused (`EmailDeliveryError.refused`), and kept when the outcome is unknown.
+**The budget** (platform, for both modules). A unit is reserved **before** the provider is called, by **one conditional upsert** on the day's row: PostgreSQL locks the row and tests the condition on its latest version, so no older snapshot decides and no other lock is needed. The counter has **its own one-connection pool** in each process (the worker's three connections may all be held during sends): one committed statement that holds nothing else and waits for nothing. A unit is **given back**, to the day it was reserved on, only if one was reserved and the service surely refused (`EmailDeliveryError.refused`). It is kept when the outcome is unknown, a time-out included: a long outage can use up an allowance for that day (accepted).
 
 Settings and defaults: total `T` 90 (instances sharing one Resend account get shares adding to under 100); kept for signing in `R` 50; kept for CEOs' own resets `C` 5; staff public `S` 10; portal `P` 20, of which public `Q` 10. Every class also needs the day's total under `T`.
 
@@ -285,15 +285,15 @@ Settings and defaults: total `T` 90 (instances sharing one Resend account get sh
 | `portal_person` | Portal links asked by the CEO | as `staff_person`, and both portal columns < `P` |
 | `portal_public` | Portal links asked while signed out | as `portal_person`, and own < `Q` |
 
-Every setting is at least 1, `R + C < T`, `Q ≤ P ≤ T−R−C` and `S + Q ≤ T−R−C`, else the start stops with a `ConfigError`. So 50 messages always stay for signing in, and an outsider can use at most 25, five of which go to a CEO's own mailbox.
+Every setting is at least 1, `R + C < T`, `S ≤ T−R−C`, and with the portal `Q ≤ P ≤ T−R−C` and `S + Q ≤ T−R−C`, else the start stops with a `ConfigError`. **P2 has no portal column, setting or condition; P1 adds them.** So 50 messages always stay for signing in, and an outsider can use at most 25, five of which go to a CEO's own mailbox.
 
-- **A CEO's own reset** is kept possible by `C`, because no operator command sends a reset to an active CEO (`resend-invitation` is for the invited; `create-recovery-ceo` makes another account).
+- **A CEO's own reset:** `C` protects it from requests for other people's addresses, not from a day's total used up by codes, nor from five requests for that CEO's own address. Units are kept rather than an operator command because no operator command sends a reset to an active CEO (`resend-invitation` is for the invited; `create-recovery-ceo` makes another account).
 - **Public or person** is read from the event's envelope: public means no actor and purpose `reset`. Identity's payload does not change.
 - A counter error, a busy counter pool and a budget refusal all leave as `EmailDeliveryError(refused)`, and a sign-in challenge ends as today. With `dayLimit` (the day's budget, or Resend's daily quota) Identity answers `503 EMAIL_UNAVAILABLE` saying that no more codes can be sent today, `Retry-After` to midnight UTC, not 60 seconds.
 
-**Late links** (PA6a-11, link subscribers only). Retried after 1, 5 and 15 minutes, then hourly; after `dayLimit`, not before 00:05 UTC. Given up (dead-lettered, logged): an invitation 48 hours after it was asked for, a reset or set-up link after 1 hour. The token is made when it is sent, so a late link has its full life. It is dropped, unsent, if the person has asked again since (`link_requested_at` later than the event, to the millisecond), has set a password since, is deactivated or no longer qualifies, or the company is not active. A waiting row is not claimed, so it delays nothing; after a send fails as unreachable or unknown, link subscribers make no call for 60 seconds and fail at once, so an outage costs the queue one slow send a minute.
+**Late links** (the retry rule of PA6a-11). Retried after 1, 5 and 15 minutes, then hourly; after `dayLimit`, not before 00:05 UTC. Given up (dead-lettered, logged) once the next time would be more than 48 hours after an invitation was asked for, or 1 hour after a reset or set-up link: **a reset held back by `dayLimit` is normally given up**, and in practice only invitations reach the next day. The token is made when it is sent, so a late link has its full life. An event is dropped, unsent, only if a link of its sort (password, or set-up) has been made since it was asked for, a password link has been used since, the person is deactivated or no longer qualifies, or the company is not active. A request alone cancels nothing, so a stranger's cannot cancel a CEO's invitation. A waiting row is not claimed, so it delays nothing. After a send fails as unreachable or unknown, link subscribers fail at once for 60 seconds, **before reserving a unit**, so an outage costs the queue one slow send a minute.
 
-**What the CEO sees.** `linkWaitingSince` on a user, and on a portal account, is `link_requested_at` while no link token has been made since: a link held back or still failing, invitation or reset.
+**What the CEO sees.** `linkWaitingSince` on a user, and on a portal account, is `link_requested_at` while no link token has been made or used since: held back, still failing or given up. It ends when a link is sent or a password set, and is `null` for a deactivated person.
 
 ### 4.7 Other limits
 
@@ -328,7 +328,7 @@ One unit each: authority, locks, read, check, write, audit, event. A repeat that
 | UC | Command | Checks |
 |---|---|---|
 | UC6a-09 | Sign in, refresh, sign out, ask for a reset, set a password by link | §4.2 |
-| UC6a-10 | Submit a request: `requestKey`, `type`, `subject`, `details`, `siteId?`, `jobId?` | A named site is listed; a named job is visible and on that site (`404`). Same key and content: `200`; else `409 ID_IN_USE`. `429` |
+| UC6a-10 | Submit a request: `requestKey`, `type`, `subject`, `details`, `siteId?`, `jobId?` | A named job is visible and gives the site, archived or not (a different `siteId` is `404`); a site named alone is listed. Same key and content: `200`; else `409 ID_IN_USE`. `429` |
 | UC6a-11 | Start a thread; send a message | As above; the thread in scope |
 | UC6a-12 | Read (§6), download | Scope |
 
@@ -423,7 +423,7 @@ Every entry has who (`client` with the account id, or the staff role and user), 
 | Type | When | Values |
 |---|---|---|
 | `client_portal_provisioned` / `_deactivated` | UC6a-01, 04 | account, sites; previous → new status |
-| `client_portal_reactivated` / `_scope_changed` / `_account_changed` / `_link_sent` / `_sessions_ended` (**new**) | UC6a-02 to 05, reuse of a token | changed field names, statuses, site ids; no name or address |
+| `client_portal_reactivated` / `_scope_changed` / `_account_changed` / `_link_requested` / `_sessions_ended` (**new**) | UC6a-02 to 05, reuse of a token | changed field names, statuses, site ids; no name or address |
 | `client_portal_password_set` (**new**), `_login`, `_logout` | §4.2 | session |
 | `client_viewed_dashboard`, `client_viewed_job`, `client_viewed_document`, `client_viewed_thread`, `client_viewed_site`, `client_viewed_request` (the last two **new**) | Each detail read and each download (`downloaded: true`); lists are not logged. Growth is bounded by PA6a-09 | the object |
 | `client_request_submitted`, `_acknowledged`, `_in_progress`, `_resolved`, `_declined`; `client_request_closed` (**new**) | UC6a-10, 13 | previous → new status; no note or reason |
@@ -450,7 +450,7 @@ Rows in `server/tests/gate/phase-6a-client-portal/`. **A** attack refused, **G**
 | G6a-04 | Staff tokens (CEO, PM, worker) on every portal route; a portal token on **every** `/api/v1` route; either signed with the other key, algorithm or audience; a portal token with no `sid` | `401` | A |
 | G6a-05 | An ended session, deactivated account, `inactive` client, suspended company, changed address: each with a still-valid token and with its refresh cookie, on every route | Refused on the next request; sessions of a suspended company stay dead after reactivation | A |
 | G6a-06 | Port throws, times out or answers another client id | Refused (fail closed) | A |
-| G6a-07 | Draft and cancelled jobs; archived site; narrowed scope; cancel a job that has a share and a request | Absent or `404`; `job: null` | A |
+| G6a-07 | Draft and cancelled jobs; archived site; narrowed scope; cancel a job that has a share and a request | Absent or `404`; `job: null`; an archived site's jobs, shares, requests and threads stay readable, and a new request about its job is taken | A, G |
 | G6a-08 | Sign-in: unknown, wrong, invited, deactivated, switched off; guesses; parallel guesses | One answer; blocked at five; a decoy compare each time | A |
 | G6a-09 | Refresh token reused; 21st session; refresh racing deactivation | Session revoked; oldest ended; nothing issued | A, R |
 | G6a-10 | A set-password link used twice, expired, after an address change; a staff link on the portal and the reverse | Refused | A |
@@ -477,7 +477,7 @@ Rows in `server/tests/gate/phase-6a-client-portal/`. **A** attack refused, **G**
 | G6a-31 | The same routes as a PM who does not manage the job or site, crew names included | `403` or `404`, or an empty list; nothing written | A |
 | G6a-32 | Client `inactive`, then `active`: old access and refresh tokens; the password; a set-password link used meanwhile | Old sessions dead; password works; link refused | A, G |
 | G6a-33 | Budget: parallel reservations at a limit; a refused and an unknown send; counter down; day spent at sign-in; impossible settings | Never over; refunded and kept; challenge ended; "today"; start refused | A, R |
-| G6a-34 | Provider down past five attempts, then up; day spent; asked twice; user deactivated meanwhile; past 48 hours and 1 hour; another event queued behind | Sent late once; after midnight; the newer only; none; dead-lettered; not delayed beyond one send | A, G |
+| G6a-34 | Provider down past five attempts, then up; day spent; asked twice; **a public reset for an invited user while the CEO's invitation waits**; a set-up and a reset waiting together; user deactivated meanwhile; past 48 hours and 1 hour; a killed worker's stale row; another event queued behind | Sent late once; after midnight; once; **the invitation still goes**; each goes; none; dead-lettered; recovered by the rule; not delayed beyond one send | A, G |
 
 ### 9.1 Deliberate breaks (each must turn a row red)
 
@@ -509,10 +509,10 @@ Screens must also: say on every field staff write for clients that the client re
 
 | Job | Agent | Contents | May change |
 |---|---|---|---|
-| P1 | platform | PA6a-01 to 06, 08, 09; port optional | `server/platform/**` |
 | P2 | platform | **First, after `email-and-clock` is merged:** PA6a-07 and 11 | `server/platform/**`, its migration |
 | I0 | module | **With P2:** Identity's part of §4.6 | `identity/**`, its migration |
 | G0 | test | 33, 34, the staff half of 12 | tests |
+| P1 | platform | PA6a-01 to 06, 08, 09; the portal columns and settings of §4.6; port optional | `server/platform/**`, its migration |
 | T0 | test | §11.2 | `server/tests/**` |
 | I1 | module | Identity's exports | `identity/**` |
 | O1 | module | Operational reads, column and key; tenant contact read | `operational/**`, `tenant/**`, migration |
