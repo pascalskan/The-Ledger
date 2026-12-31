@@ -8,6 +8,10 @@ import { createStaffRouter } from "./api/router";
 import { createStaffRequestRouter } from "./api/request-router";
 import { createPortalRequests } from "./application/request-portal";
 import { createStaffRequests } from "./application/request-staff";
+import { createPortalDocumentRouter } from "./api/document-portal-router";
+import { createStaffDocumentRouter } from "./api/document-router";
+import { createPortalDocuments } from "./application/document-portal";
+import { createStaffDocuments } from "./application/document-staff";
 import { createAccountCommands } from "./application/account-commands";
 import { createAccountReads } from "./application/account-reads";
 import { createClientContent } from "./application/client-content";
@@ -18,6 +22,7 @@ import {
   createAuthDependencies,
   createContentDependencies,
   createDependencies,
+  createDocumentDependencies,
   createRequestDependencies,
   createWorkerDependencies,
   portalAuthority,
@@ -55,12 +60,16 @@ export function createPortalModule(): ModuleRegistration {
       "/sites": (deps) => portalRouter(deps).sites,
       "/jobs": (deps) => portalRouter(deps).jobs,
       "/requests": (deps) => createPortalRequestRouter(deps, createPortalRequests(createRequestDependencies(deps))),
+      "/documents": (deps) => createPortalDocumentRouter(deps, createPortalDocuments(createDocumentDependencies(deps))),
     },
     apiRouters: {
       "/client-portal": (deps) => {
         const given = createDependencies(deps);
         const router = createStaffRouter(deps, createAccountReads(given), createAccountCommands(given));
-        return addContentRoutes(deps, router, createClientContent(createContentDependencies(deps)));
+        addContentRoutes(deps, router, createClientContent(createContentDependencies(deps)));
+        // Documents (M4a): sharing is under the same path.
+        const documents = createStaffDocumentRouter(deps, createStaffDocuments(createDocumentDependencies(deps)));
+        return Router().use(router, documents);
       },
       // Requests (M3).
       "/client-requests": (deps) => createStaffRequestRouter(deps, createStaffRequests(createRequestDependencies(deps))),

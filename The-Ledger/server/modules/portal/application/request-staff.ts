@@ -295,7 +295,10 @@ export function createStaffRequests(deps: RequestDependencies) {
         if (request.resultingJobId === jobId) return detailOf(uow, request);
         if (request.resultingJobId !== null) throw new RefusedError("ALREADY_LINKED");
         const now = await deps.requests.readNow(uow);
-        if (!JOB_LINK_TYPES.includes(request.type) || request.status === "declined") {
+        // The link says the job came from the request: a cancelled job did not, nor the job the
+        // request is about.
+        const never = job.status === "cancelled" || request.jobId === jobId;
+        if (!JOB_LINK_TYPES.includes(request.type) || request.status === "declined" || never) {
           throw new RefusedError("STEP_NOT_ALLOWED");
         }
         const linked = await deps.requests.update(uow, requestId, { linked: { by: actor.userId, at: now, jobId } });

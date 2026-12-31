@@ -1,24 +1,13 @@
-import { Router, type Request, type RequestHandler } from "express";
-import { z } from "zod";
-import { ForbiddenError, ValidationError, type ModuleDeps } from "../../../platform";
+import { type Router, type RequestHandler } from "express";
+import { ForbiddenError, type ModuleDeps } from "../../../platform";
 import { may } from "../application/context";
 import type { StaffRequests } from "../application/request-staff";
 import { handle } from "./errors";
+import { newRouter, noBody, noQuery } from "./guards";
 import { staffRequestBody, staffRequestDetailBody } from "./request-responses";
 
 // `/api/v1/client-requests` (§6.2). The wrong role is refused before the path, query or body is
 // looked at; the use case confirms the actor again under its locks.
-
-const noQuery: RequestHandler = (req, _res, next) => {
-  const known = z.strictObject({}).safeParse(req.query).success;
-  next(known ? undefined : new ValidationError(undefined, { query: ["This request takes no query."] }));
-};
-
-const noBody: RequestHandler = (req: Request, _res, next) => {
-  const sent = req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? 0) > 0;
-  const empty = req.body === undefined ? !sent : z.strictObject({}).safeParse(req.body).success;
-  next(empty ? undefined : new ValidationError(undefined, { body: ["This request takes no body."] }));
-};
 
 export function createStaffRequestRouter(deps: ModuleDeps, requests: StaffRequests): Router {
   const allow: RequestHandler = (req, _res, next) => {
@@ -26,8 +15,7 @@ export function createStaffRequestRouter(deps: ModuleDeps, requests: StaffReques
     next(actor.kind === "user" && may(actor.role, "handleRequests") ? undefined : new ForbiddenError());
   };
 
-  const router = Router();
-  router.use((req, _res, next) => next(req.method === "HEAD" || req.method === "OPTIONS" ? "router" : undefined));
+  const router = newRouter();
 
   router.get(
     "/",
