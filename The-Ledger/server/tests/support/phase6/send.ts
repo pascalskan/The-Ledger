@@ -16,7 +16,7 @@ import { testUrls } from '../test-env.ts';
 import { acct, enable, good, putSettings } from './app.ts';
 import { cost, day } from './expenses.ts';
 import { FakeBooks, type Script } from './provider.ts';
-import { startTasks } from './tasks.ts';
+import { setOthersAside, startTasks } from './tasks.ts';
 
 export interface Row {
   [column: string]: any;
@@ -53,6 +53,7 @@ export class Stage {
   private constructor(readonly h: Harness) {}
 
   static async open(h: Harness): Promise<Stage> {
+    await setOthersAside(h);
     const stage = new Stage(h);
     stage.g = await gate5(h, [stage.module()]);
     stage.a = await stage.worker();

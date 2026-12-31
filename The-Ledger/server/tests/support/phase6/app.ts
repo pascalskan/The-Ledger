@@ -9,7 +9,7 @@ import { intakeGate, sent, type IntakeGate } from '../phase4/intake.ts';
 import { call } from '../phase3/api.ts';
 import { appModules, company5, gate5, type Gate5, type Tokens } from '../phase5/app.ts';
 import type { World } from '../phase5/world.ts';
-import { startTasks } from './tasks.ts';
+import { setOthersAside, startTasks } from './tasks.ts';
 
 /** No row of G2 sends anything. */
 export const simulated: AccountingAdapter = {
@@ -23,7 +23,10 @@ export const simulated: AccountingAdapter = {
 };
 const withSimulated = () => createAccountingModule({ simulatedProvider: simulated });
 
-export const gate6 = (h: Harness): Promise<Gate5> => gate5(h, [withSimulated()]);
+export async function gate6(h: Harness): Promise<Gate5> {
+  await setOthersAside(h);
+  return gate5(h, [withSimulated()]);
+}
 
 /** The registry's own Accounting module: what production runs. */
 export async function productionGate(h: Harness): Promise<IntakeGate> {
