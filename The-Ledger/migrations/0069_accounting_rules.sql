@@ -52,12 +52,16 @@ BEGIN
     RAISE EXCEPTION 'a row keeps its record and reference'
       USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
   END IF;
+  -- The row as it was and as it will be: clearing a flag or an attempt in the same statement frees nothing.
   IF NEW.provider IS DISTINCT FROM OLD.provider
     AND NOT (
-      NEW.held_state = 'nothing' AND OLD.status <> 'syncing' AND NEW.status <> 'syncing' AND NOT NEW.needs_check
+      OLD.held_state = 'nothing' AND NEW.held_state = 'nothing'
+      AND OLD.status <> 'syncing' AND NEW.status <> 'syncing'
+      AND NOT OLD.needs_check AND NOT NEW.needs_check
       AND NOT EXISTS (
         SELECT 1 FROM accounting.sync_attempts AS a
-         WHERE a.company_id = NEW.company_id AND a.sync_id = NEW.sync_id AND a.attempt_id = NEW.attempt_id
+         WHERE a.company_id = OLD.company_id AND a.sync_id = OLD.sync_id
+           AND a.attempt_id IN (OLD.attempt_id, NEW.attempt_id)
            AND a.outcome = 'unknown' AND a.settled_as IS NULL
            AND (a.late_outcome IS NULL OR a.late_outcome = 'unknown'))
     )

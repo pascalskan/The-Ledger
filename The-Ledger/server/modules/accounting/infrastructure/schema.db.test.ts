@@ -260,6 +260,11 @@ describe("evidence", () => {
     expect(await set(row, `held_amount = 99, ${byHand()}`, "app")).toBe("accepted");
   });
 
+  it("is not given by a new time of confirmation alone", async () => {
+    const row = await sent();
+    expect(await set(row, "confirmed_at = now() + interval '1 day'", "worker")).toBe(EVIDENCE);
+  });
+
   it("is needed by a new row", async () => {
     const recordId = await seedExpense(company);
     expect(
@@ -358,6 +363,23 @@ describe("sync_records_fixed", () => {
   });
 });
 
+describe("sync_records_fixed judges the row as it was", () => {
+  it("is not freed by clearing the flag or the attempt in the same statement", async () => {
+    const flagged = await waiting();
+    await ok("UPDATE accounting.sync_records SET status = 'needs_attention', needs_check = true WHERE sync_id = $1", [flagged.syncId], "worker");
+    expect(await set(flagged, "needs_check = false, status = 'pending', provider = 'xero'", "worker")).toBe(FIXED);
+    const open = await unsettled();
+    expect(await set(open, "attempt_id = NULL, status = 'pending', provider = 'xero'", "worker")).toBe(FIXED);
+  });
+
+  it("lets a person's answer `nothing` move the row afterwards", async () => {
+    const row = await unsettled();
+    await settle(row.attemptId, "nothing");
+    expect(await set(row, "status = 'pending', failure_code = NULL", "app")).toBe("accepted");
+    expect(await set(row, "provider = 'xero'", "app")).toBe("accepted");
+  });
+});
+
 describe("sync_attempts", () => {
   it("freezes the payload and writes each answer once", async () => {
     const row = await unsettled();
@@ -400,6 +422,38 @@ describe("the simulated provider", () => {
     ["ledger_test", true],
   ])("%s is a test database: %s", async (name, is) => {
     expect((await rows("SELECT accounting.is_test_database($1) AS is", [name], "app"))[0]).toEqual({ is });
+  });
+});
+
+describe("on a database that is no test database", () => {
+  it("neither a provider nor an attempt is the simulated one", async () => {
+    const row = await waiting();
+    const attemptId = await claim(row);
+    const statements: [string, unknown[]][] = [
+      [
+        "INSERT INTO accounting.providers (company_id, provider, enabled, changed_by) VALUES ($1, 'simulated', true, $2)",
+        [company.id, company.userId],
+      ],
+      ["UPDATE accounting.sync_attempts SET outcome = 'unknown' WHERE attempt_id = $1", [attemptId]],
+    ];
+    const found: (string | undefined)[] = [];
+    for (const [text, values] of statements) {
+      await pools.owner
+        .inTransaction(async (client) => {
+          await client.query(
+            "CREATE OR REPLACE FUNCTION accounting.is_test_database(name text) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT false'",
+          );
+          try {
+            await client.query(text, values);
+            found.push("accepted");
+          } catch (error) {
+            found.push((error as { constraint?: string }).constraint);
+          }
+          throw new Error("roll back");
+        })
+        .catch(() => undefined);
+    }
+    expect(found).toEqual(["providers_simulated_test_only", "sync_attempts_simulated_test_only"]);
   });
 });
 
