@@ -164,6 +164,7 @@ describe("one company never reaches another", () => {
       expect(await repository.readConfiguration(uow)).toBeNull();
       expect(await repository.readTenantInfo(uow)).toBeNull();
       expect(await repository.readSummary(uow)).toBeNull();
+      expect(await repository.readContact(uow)).toBeNull();
       expect(await repository.lockCompanyForLifecycle(uow)).toBeNull();
       expect(await repository.lockForPlanChange(uow)).toBeNull();
       expect(await repository.lockForConfigurationUpdate(uow)).toBeNull();
@@ -197,6 +198,7 @@ describe("one company never reaches another", () => {
       readStatusAndVersion: (uow) => repository.readStatusAndVersion(uow),
       readTenantInfo: (uow) => repository.readTenantInfo(uow),
       readSummary: (uow) => repository.readSummary(uow),
+      readContact: (uow) => repository.readContact(uow),
       lockForConfigurationUpdate: (uow) => repository.lockForConfigurationUpdate(uow),
       saveConfiguration: async (uow) => {
         // The company exists by now: an earlier call of this list inserted it.

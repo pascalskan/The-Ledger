@@ -1,6 +1,6 @@
 import type { CompanyStatus } from "./company-status";
 import type { Company, Configuration, Plan, Subscription } from "./records";
-import type { TenantInfo } from "./tenant-info";
+import type { CompanyContact, TenantInfo } from "./tenant-info";
 import type { Address, CompanyName, ContactEmail, ContactPhone, CurrencyCode, LegalName, PlanCode, WebsiteUrl } from "./values";
 
 /** The fields to change; a missing field is left alone and null clears it. */
@@ -56,5 +56,7 @@ export interface TenantRepository<Unit> {
   readStatusAndVersion(unit: Unit): Promise<{ status: CompanyStatus; lifecycleVersion: number } | null>;
   /** One statement, reading only what ledger_worker may read. */
   readTenantInfo(unit: Unit): Promise<TenantInfo | null>;
+  /** One statement: the name and the two contacts, and nothing else of the company. */
+  readContact(unit: Unit): Promise<CompanyContact | null>;
   readSummary(unit: Unit): Promise<{ company: Company; planCode: string } | null>;
 }

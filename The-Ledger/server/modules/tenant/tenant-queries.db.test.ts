@@ -16,7 +16,7 @@ import type { CompanyStatus } from "./domain/company-status";
 import { TenantNotActiveError, TenantNotFoundError } from "./domain/errors";
 import { CompanyName, CurrencyCode, LegalName } from "./domain/values";
 import { tenantStatusPort } from "../../platform";
-import { assertTenantActive, getPlan, getTenantContext, tenantModule } from "./index";
+import { assertTenantActive, getCompanyContact, getPlan, getTenantContext, tenantModule } from "./index";
 import { tenantRepository as repository } from "./infrastructure/tenant-repository";
 import { statementsDuring } from "../../scripts/tenant-statement-spy";
 
@@ -89,6 +89,17 @@ async function tenantStatements(work: () => Promise<unknown>): Promise<string[]>
   const sent = await statementsDuring(pools.owner, work);
   return sent.map(({ text }) => text).filter((text) => text.includes('"tenant".'));
 }
+
+describe("the company's contact, for a client of it (Phase 6a section 4.4)", () => {
+  it("is the name, e-mail and phone of the unit's own company, and nothing else", async () => {
+    const a = await company("Alpha");
+    const b = await company("Bravo");
+    await owner("UPDATE tenant.configurations SET contact_email = 'a@alpha.co', contact_phone = '0113 1' WHERE company_id = $1", [a.id]);
+    expect(await inUnit(a.id, getCompanyContact)).toStrictEqual({ name: "Alpha", contactEmail: "a@alpha.co", contactPhone: "0113 1" });
+    expect(await inUnit(b.id, getCompanyContact)).toStrictEqual({ name: "Bravo", contactEmail: null, contactPhone: null });
+    await expect(inUnit(randomUUID(), getCompanyContact)).rejects.toThrow(TenantNotFoundError);
+  });
+});
 
 const ROLES = [
   ["ledger_app", () => app],
