@@ -808,6 +808,88 @@ describe("staff and a request", () => {
     });
   });
 
+  it("links no cancelled job, and not the job the request is about", async () => {
+    const w = await world();
+    const about = await submit(w.client, { type: "additional_service", jobId: w.live });
+    const cancelled = await w.job(w.acme, w.depot, w.pm, "cancelled");
+    for (const jobId of [w.live, cancelled]) {
+      expect(await refusal(w.ceo, `/client-requests/${about}/job`, { jobId })).toBe("409 STEP_NOT_ALLOWED");
+    }
+    await ok2(w.ceo, `/client-requests/${about}/job`, { jobId: await w.job(w.acme, w.depot, w.pm) });
+  });
+
+  it("refuses a job given to another manager while the link waits for its lock", async () => {
+    const w = await world();
+    const id = await submit(w.client, { type: "additional_service", siteId: w.depot });
+    let pending!: Promise<{ status: number }>;
+    await pools.owner.inTransaction(async (client) => {
+      await client.query("SELECT 1 FROM operational.jobs WHERE job_id = $1 FOR UPDATE", [w.live]);
+      pending = call(w.pm, "post", `/client-requests/${id}/job`, { jobId: w.live });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await client.query("UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [
+        w.live, w.otherPm.userId,
+      ]);
+    });
+    expect((await pending).status).toBe(404);
+  });
+
+  it("puts no subject, details, note or reason in any history entry or event", async () => {
+    const w = await world();
+    const marked = { subject: "MARK-subject", details: "MARK-details" };
+    const done = await submit(w.client, { ...marked, type: "additional_service", siteId: w.depot });
+    for (const step of ["acknowledge", "start"]) await ok2(w.ceo, `/client-requests/${done}/${step}`);
+    await ok2(w.ceo, `/client-requests/${done}/job`, { jobId: w.live });
+    await ok2(w.ceo, `/client-requests/${done}/resolve`, { note: "MARK-note" });
+    await ok2(w.ceo, `/client-requests/${done}/close`);
+    const no = await submit(w.client, marked);
+    await ok2(w.ceo, `/client-requests/${no}/acknowledge`);
+    await ok2(w.ceo, `/client-requests/${no}/start`);
+    // From in progress too.
+    expect((await ok2(w.ceo, `/client-requests/${no}/decline`, { reason: "MARK-reason" })).status).toBe("declined");
+    await portalCall(w.client, "get", `/requests/${no}`);
+    const written = JSON.stringify([audits(done), audits(no), events(done), events(no)]);
+    expect(history(done).length).toBeGreaterThanOrEqual(6);
+    expect(written).not.toContain("MARK");
+  });
+
+  it("pages the staff list across requests sent at the same moment", async () => {
+    const w = await world();
+    const submitted_at = ago(1);
+    const made = [];
+    for (let n = 0; n < 3; n += 1) made.push(await seedRequest(w.client, { submitted_at }));
+    const seen: string[] = [];
+    let cursor = "";
+    do {
+      const res = await call(w.ceo, "get", `/client-requests?limit=1${cursor}`);
+      seen.push(...res.body.data.map((r: { requestId: string }) => r.requestId));
+      cursor = res.body.pagination.nextCursor === null ? "" : `&cursor=${res.body.pagination.nextCursor}`;
+    } while (cursor !== "" && seen.length < 10);
+    expect([...seen].sort()).toEqual([...made].sort());
+  });
+
+  it("answers a repeated key whose site has left the account's list as none, and reads the list after its lock", async () => {
+    const w = await world();
+    const sent = ask({ siteId: w.yard });
+    expect((await portalCall(w.client, "post", "/requests", sent)).status).toBe(201);
+    const narrow = [
+      ["UPDATE portal.accounts SET all_sites = false WHERE account_id = $1", [w.client.accountId]],
+      [
+        "INSERT INTO portal.account_sites (company_id, account_id, site_id, added_by) VALUES ($1, $2, $3, $4)",
+        [w.companyId, w.client.accountId, w.depot, w.ceo.userId],
+      ],
+    ] as const;
+    let pending!: Promise<{ status: number }>;
+    await pools.owner.inTransaction(async (client) => {
+      await client.query("SELECT 1 FROM portal.accounts WHERE account_id = $1 FOR UPDATE", [w.client.accountId]);
+      pending = portalCall(w.client, "post", "/requests", ask({ siteId: w.yard }));
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      for (const [text, values] of narrow) await client.query(text, [...values]);
+    });
+    expect((await pending).status).toBe(404);
+    expect((await portalCall(w.client, "post", "/requests", sent)).status).toBe(404);
+    expect(await count(w.companyId)).toBe(1);
+  });
+
   it("gives one job to one of two requests linked at once", async () => {
     const w = await world();
     const ids = [
