@@ -310,3 +310,41 @@ export async function acrossAccountLock(h: Harness, accountId: string, request: 
     }
   });
 }
+
+export interface MountedRoute {
+  readonly method: 'get' | 'post' | 'put' | 'patch' | 'delete';
+  /** The full path, parameters as written. */
+  readonly path: string;
+}
+
+type Layer = { route?: { path: string; methods: Record<string, boolean> }; handle?: { stack?: Layer[] } };
+
+function routesOf(stack: Layer[], out: Array<{ method: string; path: string }> = []) {
+  for (const layer of stack) {
+    if (layer.route) for (const method of Object.keys(layer.route.methods)) out.push({ method, path: layer.route.path });
+    else if (layer.handle?.stack) routesOf(layer.handle.stack, out);
+  }
+  return out;
+}
+
+/** Every route the gate app's registry holds: those behind a token by surface, and the public ones. */
+export async function mountedRoutes(h: Harness): Promise<{ api: MountedRoute[]; portal: MountedRoute[]; public: Array<MountedRoute & { surface: string }> }> {
+  const { registries } = await h.buildApp({ modules: [...(await portalModules(() => new Date())), portalProbe] });
+  const found = registries as unknown as {
+    apiRouters: Array<{ namespace: string; router: { stack: Layer[] } }>;
+    portalRouters: Array<{ namespace: string; router: { stack: Layer[] } }>;
+    publicRoutes: Array<{ surface: 'api' | 'portal'; method: string; path: string }>;
+  };
+  const mounted = (root: string, list: Array<{ namespace: string; router: { stack: Layer[] } }>): MountedRoute[] =>
+    list.flatMap((m) =>
+      routesOf(m.router.stack).map((r) => ({ method: r.method as MountedRoute['method'], path: `${root}${m.namespace}${r.path === '/' ? '' : r.path}` })),
+    );
+  return {
+    api: mounted(STAFF, found.apiRouters),
+    portal: mounted(PORTAL, found.portalRouters),
+    public: found.publicRoutes.map((r) => ({ surface: r.surface, method: r.method.toLowerCase() as MountedRoute['method'], path: `${r.surface === 'api' ? STAFF : PORTAL}${r.path}` })),
+  };
+}
+
+/** A route's path with an id that names nothing in place of each parameter. */
+export const withIds = (path: string): string => path.replace(/:[A-Za-z]+/g, () => randomUUID());
