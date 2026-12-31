@@ -197,7 +197,7 @@ describe("when there is no lookup", () => {
         .setExpirationTime(anHourAgo() + 900)
         .sign(auth.platform.privateKey),
     "/portal/v1": () =>
-      new SignJWT({ company_id: company, client_id: randomUUID(), role: "client" })
+      new SignJWT({ company_id: company, client_id: TEST_PORTAL_CLIENT_ID, role: "client", sid: TEST_PORTAL_SESSION_ID })
         .setProtectedHeader({ alg: "HS256" })
         .setSubject(randomUUID())
         .setIssuer(TOKEN_ISSUER)

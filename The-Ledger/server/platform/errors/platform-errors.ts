@@ -99,8 +99,8 @@ export class TenantStatusLookupError extends Error {
  * or an answer that cannot be judged (Phase 0 §4.11.5). Answered as TenantStatusLookupError is.
  */
 export class UserAuthorityCheckError extends Error {
-  constructor(options: { cause: unknown }) {
-    super("The user authority check failed", options);
+  constructor(options: { cause: unknown }, message = "The user authority check failed") {
+    super(message, options);
     this.name = "UserAuthorityCheckError";
   }
 }
@@ -111,9 +111,8 @@ export class UserAuthorityCheckError extends Error {
  */
 export class PortalAuthorityCheckError extends UserAuthorityCheckError {
   constructor(options: { cause: unknown }) {
-    super(options);
+    super(options, "The portal authority check failed");
     this.name = "PortalAuthorityCheckError";
-    this.message = "The portal authority check failed";
   }
 }
 

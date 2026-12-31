@@ -11,8 +11,10 @@ import type { AuthCapability, PortalAuthCapability } from "../registry/capabilit
 import { buildRegistries } from "../registry/build-registries";
 import type { ModuleDeps } from "../registry/types";
 import { stubTenantModule } from "../testing/stub-tenant-module";
+import { ServiceBusyError } from "../errors/platform-errors";
 import { verifyPlatformToken, verifyPortalToken } from "./jwt";
 import { importAuthKeys, type AuthKeys } from "./keys";
+import { PORTAL_PASSWORD_PLACES } from "./portal-auth-capability";
 
 // PA6a-01: `portal` cannot sign a staff token or make a staff context, and `identity` cannot do the
 // portal's. The `@ts-expect-error` lines are the type half: `npm run check` fails if one stops failing.
@@ -80,6 +82,44 @@ describe("each module gets its own member and no other (PA6a-01)", () => {
     expect(Object.keys(identity).sort()).toEqual(
       ["open", "passwords", "runForSend", "runWithoutCompany", "seal", "signAccessToken", "systemContext", "userContext"],
     );
+  });
+
+  it("(PA6a-08) gives the portal its share of the one queue, and Identity the whole of it", async () => {
+    const held: ((match: boolean) => void)[] = [];
+    const deps = new Map<string, ModuleDeps>();
+    const observed = (name: string, capability: "auth" | "portal_auth") => ({
+      name,
+      capabilities: [capability],
+      apiRouters: {
+        [`/${name}`]: (given: ModuleDeps) => (deps.set(name, given), ((_q: unknown, _s: unknown, next: () => void) => next()) as never),
+      },
+    });
+    buildRegistries({
+      modules: [observed("identity", "auth"), observed("portal", "portal_auth"), stubTenantModule()],
+      process: "api",
+      pool: { role: "ledger_app" } as DbPool,
+      logger: createLogger({ service: "api", level: "fatal" }),
+      nodeEnv: "test",
+      tokenKeys: auth.platform,
+      twoFactorKeys: [{ id: "k1", key: randomBytes(32) }],
+      portalTokenKey: auth.portal,
+      passwordEngine: {
+        threads: 1,
+        hashMs: 200,
+        hash: async () => "hashed",
+        compare: () => new Promise<boolean>((resolve) => held.push(resolve)),
+      },
+    });
+    const compare = (passwords: AuthCapability["passwords"]) => passwords.withTurn(undefined, (turn) => turn.compare("p", "h"));
+    const portalCalls = Array.from({ length: PORTAL_PASSWORD_PLACES }, () => compare(deps.get("portal")!.portalAuth!.passwords));
+    expect(PORTAL_PASSWORD_PLACES).toBe(5);
+    await expect(compare(deps.get("portal")!.portalAuth!.passwords)).rejects.toBeInstanceOf(ServiceBusyError);
+    const staff = compare(deps.get("identity")!.auth!.passwords);
+    for (let done = 0; done < 6; done += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+      held.shift()!(true);
+    }
+    await expect(Promise.all([...portalCalls, staff])).resolves.toEqual(Array(6).fill(true));
   });
 
   it("has no type for the other's doings", () => {

@@ -786,7 +786,7 @@ Source: BACKEND_AUTH_ARCHITECTURE.md, Access Token Claims, Portal Token Claims, 
 | `email` | string | — |
 | `iat`, `exp` | set by `jose` | set by `jose` |
 
-The platform token also gains a session id claim, `sid`. *(v0.8, Phase 2: §4.11.1.)*
+The platform token also gains a session id claim, `sid`. *(v0.8, Phase 2: §4.11.1.)* So does the portal token, which is refused without it. *(D-59, Phase 6a.)*
 
 The algorithms follow the two sources as written: D-14 gives ES256 keys to the platform token and "a separate key" to the portal token, and the environment variable list names that key `PORTAL_JWT_SECRET`, a shared secret. The owner approved HS256 with `PORTAL_JWT_SECRET` for the portal token (OQ-02).
 
@@ -1457,7 +1457,7 @@ For public routes at or under `/api/v1/auth` (Phase 2 §6) and `/portal/v1/auth`
 |---|---|---|---|
 | `required` | refused | refused | login, `login/code`, `login/code/resend`, `two-factor/setup`, `two-factor/setup/confirm`, refresh, logout |
 | `same_if_sent` | accepted | refused | the two password-reset routes |
-| not declared | no check | no check | none at or under `/api/v1/auth` |
+| not declared | no check | no check | none at or under `/api/v1/auth` or `/portal/v1/auth` |
 
 A refusal is `403 FORBIDDEN`; the handler never runs, so nothing is written or counted. **`buildRegistries` refuses (`RegistryError`) a public route on either surface whose path is `/auth` or is under `/auth/` and declares no `origin`** (D-59). Like the inputs of §4.11.3, the origin is an optional input of `buildRegistries`: in the API, a route that declares the field without it stops start-up with one `FATAL` line (the table of §4.11.3). After the check comes the handler's shape and length validation.
 

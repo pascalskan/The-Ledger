@@ -458,7 +458,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
     });
   }
 
-  // One queue and one set of threads per process, made only if some module gets deps.auth.
+  // One queue and one set of threads per process, made only if some module gets deps.auth or deps.portalAuth.
   let passwordService: PasswordService | undefined;
   const passwords = () =>
     (passwordService ??= createPasswords({

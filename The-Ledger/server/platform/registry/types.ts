@@ -26,8 +26,8 @@ export interface PublicRoute {
   handler: (deps: ModuleDeps) => RequestHandler;
   /**
    * The Origin rule the platform enforces before the handler (Phase 0 §4.11.4). `required` refuses a
-   * request with no Origin or another one; `same_if_sent` refuses another one. An api route at or
-   * under /auth must declare one.
+   * request with no Origin or another one; `same_if_sent` refuses another one. A route at or under
+   * /auth, on either surface, must declare one.
    */
   origin?: "required" | "same_if_sent";
 }
