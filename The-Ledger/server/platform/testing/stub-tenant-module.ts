@@ -2,8 +2,10 @@ import type { PlatformRole } from "../context/execution-context";
 import { ForbiddenError } from "../errors/app-error";
 import type { Registries } from "../registry/build-registries";
 import {
+  portalAuthorityPort,
   tenantStatusPort,
   userAuthorityPort,
+  type PortalAuthorityPort,
   type TenantStatus,
   type TenantStatusPort,
   type UserAuthorityPort,
@@ -37,6 +39,28 @@ export const stubUserAuthority: UserAuthorityPort = Object.freeze({
     if (actor.kind !== "user" || !roles.includes(actor.role as PlatformRole)) throw new ForbiddenError();
   },
 });
+
+/** Tests only: the client and the session a portal test token names for the stub below. */
+export const TEST_PORTAL_CLIENT_ID = "7e570000-0000-4000-8000-0000000000c1";
+export const TEST_PORTAL_SESSION_ID = "7e570000-0000-4000-8000-0000000000d1";
+
+/**
+ * Tests only: a `platform.portalAuthority` for tests with no portal module. Every account is of
+ * TEST_PORTAL_CLIENT_ID, and TEST_PORTAL_SESSION_ID is live; any other session is unknown.
+ */
+export const stubPortalAuthority: PortalAuthorityPort = Object.freeze({
+  async check(_uow: unknown, _accountId: string, sessionId: string) {
+    return {
+      clientId: TEST_PORTAL_CLIENT_ID,
+      session: sessionId === TEST_PORTAL_SESSION_ID ? { live: true, tenantLifecycleVersion: 1 } : null,
+    };
+  },
+});
+
+/** Tests only: the provider an API with portal routers needs. Not part of `stubTenantModule`. */
+export function stubPortalModule(): ModuleRegistration {
+  return { name: "portal_stub", providesPorts: [bind(portalAuthorityPort, () => stubPortalAuthority)] };
+}
 
 /** A status port that answers `getStatus()` for both methods, at lifecycle version 1. */
 export function stubStatusPort(
@@ -73,6 +97,10 @@ export function withoutStatusLookup(registries: Registries): Registries {
   return {
     ...registries,
     runner: { ...registries.runner, run: (_module, context, work) => work({ context } as never) },
-    platformPorts: { tenantStatus: () => stubStatusPort(), userAuthority: () => stubUserAuthority },
+    platformPorts: {
+      tenantStatus: () => stubStatusPort(),
+      userAuthority: () => stubUserAuthority,
+      portalAuthority: () => stubPortalAuthority,
+    },
   };
 }

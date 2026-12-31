@@ -96,8 +96,11 @@ export function createEmailCapability(input: {
     async send(message: EmailMessage): Promise<void> {
       let outgoing: OutgoingEmail;
       try {
-        if (!kinds.includes(message.kind)) throw new Error("not this module's message");
-        outgoing = compose(appOrigin, message);
+        // Each named field is read once: what is checked is what is composed.
+        const { kind, to, token, code } = message as Partial<Record<"kind" | "to" | "token" | "code", unknown>>;
+        const copy = { kind, to, token, code } as unknown as EmailMessage;
+        if (!kinds.includes(copy.kind)) throw new Error("not this module's message");
+        outgoing = compose(appOrigin, copy);
       } catch {
         throw new EmailDeliveryError(true); // nothing was handed over
       }

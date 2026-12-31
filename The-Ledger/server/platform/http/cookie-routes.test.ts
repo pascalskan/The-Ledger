@@ -8,7 +8,7 @@ import { importAuthKeys } from "../auth/keys";
 import { buildRegistries, type BuildRegistriesOptions, type ProcessKind } from "../registry/build-registries";
 import { RegistryError } from "../registry/registry-error";
 import type { ModuleRegistration, PublicRoute } from "../registry/types";
-import { stubTenantModule } from "../testing/stub-tenant-module";
+import { stubPortalModule, stubTenantModule } from "../testing/stub-tenant-module";
 import { testKeyEnv } from "../testing/test-env";
 import { createApiApp } from "./app";
 import {
@@ -73,7 +73,8 @@ describe("the origin field (G2-145)", () => {
       publicRoutes: [route("/auth/login", origin, "portal")],
     });
     expect(() => build([portal()], process, { appOrigin: ORIGIN })).toThrow(/declares no origin/);
-    expect(() => build([portal("required")], process, { appOrigin: ORIGIN })).not.toThrow();
+    const provided = process === "script" ? [] : [stubPortalModule()];
+    expect(() => build([portal("required"), ...provided], process, { appOrigin: ORIGIN })).not.toThrow();
   });
 
   it("a route elsewhere need declare none", () => {

@@ -77,8 +77,10 @@ export type {
 export type { PortBinding, PortToken, Ports } from "./registry/ports";
 export type { WorkerTask, WorkerTaskJob } from "./tasks/types";
 export { bind, definePort } from "./registry/ports";
-export { tenantStatusPort, userAuthorityPort } from "./registry/platform-ports";
+export { portalAuthorityPort, tenantStatusPort, userAuthorityPort } from "./registry/platform-ports";
 export type {
+  PortalAuthority,
+  PortalAuthorityPort,
   TenantStatus,
   TenantStatusAndVersion,
   TenantStatusPort,
@@ -95,7 +97,10 @@ export type {
   Capability,
   EmailCapability,
   EmailMessage,
+  PortalAccessTokenClaims,
+  PortalAuthCapability,
   SealedSecret,
+  VerifiedPortalAccount,
   VerifiedUser,
 } from "./registry/capabilities";
 

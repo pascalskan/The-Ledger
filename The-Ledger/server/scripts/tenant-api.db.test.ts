@@ -138,7 +138,7 @@ const token = (companyId: string, role: "ceo" | "pm" | "worker" = "ceo", sub = u
     keys.platform,
   );
 const portalToken = (companyId: string) =>
-  signPortalToken({ sub: randomUUID(), company_id: companyId, client_id: randomUUID(), role: "client" }, keys.portal);
+  signPortalToken({ sub: randomUUID(), company_id: companyId, client_id: randomUUID(), role: "client", sid: randomUUID() }, keys.portal);
 
 const URL = "/api/v1/tenant/configuration";
 type Method = "get" | "post" | "put" | "patch" | "delete" | "head" | "options";

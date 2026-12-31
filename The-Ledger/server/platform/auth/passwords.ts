@@ -50,8 +50,19 @@ export interface PasswordsOptions {
   readonly createThreads?: typeof createPasswordThreads;
 }
 
+/** A share of the queue: at most `places` calls of it wait or work at once. */
+interface Share {
+  readonly places: number;
+  held: number;
+}
+
 export interface PasswordService {
   readonly passwords: Passwords;
+  /**
+   * The same queue, for callers that together may hold at most `places` of it, waiting or working
+   * (PA6a-08). Above that, SERVICE_BUSY. A place is held as long as its turn is.
+   */
+  limited(places: number): Passwords;
   /** Starts the threads, once. The API calls it before it listens; otherwise the first use does. */
   start(): Promise<void>;
   /** For tests. */
@@ -174,25 +185,43 @@ export function createPasswords(options: PasswordsOptions): PasswordService {
     while (active < capacity && waiting.length > 0) waiting.shift()!.grant();
   }
 
-  async function withTurn<T>(req: Request | undefined, work: (turn: PasswordTurn) => Promise<T>): Promise<T> {
+  async function withTurn<T>(
+    share: Share | undefined,
+    req: Request | undefined,
+    work: (turn: PasswordTurn) => Promise<T>,
+  ): Promise<T> {
     // Without the response a waiter whose client has gone could not be dropped.
     if (req !== undefined && req.res === undefined) throw new Error("A password turn needs the request's response");
     const res = req?.res;
     if (gone(res)) throw new ClientGoneError();
+    // Counted before the first await, so that calls made together cannot all pass.
+    if (share !== undefined) {
+      if (share.held >= share.places) throw new ServiceBusyError();
+      share.held += 1;
+    }
+    const giveBack = () => {
+      if (share !== undefined) share.held -= 1;
+    };
     let queue: Ready;
     try {
-      queue = await ready();
-    } catch {
-      throw new ServiceBusyError();
+      try {
+        queue = await ready();
+      } catch {
+        throw new ServiceBusyError();
+      }
+      if (gone(res)) throw new ClientGoneError();
+      await acquire(queue, res);
+    } catch (error) {
+      giveBack(); // no turn was had
+      throw error;
     }
-    if (gone(res)) throw new ClientGoneError();
-    await acquire(queue, res);
 
     let over = false;
     let released = false;
     const releaseOnce = () => {
       if (released) return;
       released = true;
+      giveBack();
       release(queue.capacity);
     };
     let job: Promise<unknown> | undefined;
@@ -253,8 +282,14 @@ export function createPasswords(options: PasswordsOptions): PasswordService {
     }
   }
 
+  const view = (share?: Share): Passwords =>
+    Object.freeze({
+      withTurn: <T>(req: Request | undefined, work: (turn: PasswordTurn) => Promise<T>) => withTurn(share, req, work),
+    });
+
   return Object.freeze({
-    passwords: Object.freeze({ withTurn }),
+    passwords: view(),
+    limited: (places: number) => view({ places, held: 0 }),
     start: async () => void (await ready()),
     async close() {
       await threads?.close();

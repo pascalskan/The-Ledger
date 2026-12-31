@@ -57,5 +57,29 @@ export interface UserAuthorityPort {
 /** Required by the platform in the api and worker. */
 export const userAuthorityPort = definePort<UserAuthorityPort>("platform.userAuthority");
 
+/** What `check` read about a portal account and the session a token names. */
+export interface PortalAuthority {
+  /** The account's client. The platform compares it with the token's. */
+  readonly clientId: string;
+  /**
+   * The named session, or null when it is unknown: no such session, or not this account's in the
+   * unit's company. `live` is true only for a session that may still be used: neither revoked nor
+   * expired, its account active, its client active and not switched off since the session began.
+   */
+  readonly session: { readonly live: boolean; readonly tenantLifecycleVersion: number } | null;
+}
+
+/**
+ * Who a signed-in portal account is now (PA6a-03). The portal implements it. Not `humanOnly`:
+ * `check` runs for the platform, under a system context, before the request is admitted.
+ */
+export interface PortalAuthorityPort {
+  /** Null when the unit's company has no such account. No lock, no cache. */
+  check(uow: UnitOfWork, accountId: string, sessionId: string): Promise<PortalAuthority | null>;
+}
+
+/** Required of an API that has portal routers. */
+export const portalAuthorityPort = definePort<PortalAuthorityPort>("platform.portalAuthority");
+
 /** How the platform is named when it is recorded as a port's requirer. */
 export const PLATFORM_REQUIRER = "platform";

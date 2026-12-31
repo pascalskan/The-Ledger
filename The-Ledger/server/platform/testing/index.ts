@@ -67,7 +67,10 @@ export {
 export { bind, definePort, type PortBinding, type PortToken, type Ports } from "../registry/ports";
 export { RegistryError } from "../registry/registry-error";
 export {
+  portalAuthorityPort,
   userAuthorityPort,
+  type PortalAuthority,
+  type PortalAuthorityPort,
   type TenantStatusAndVersion,
   type UserAuthority,
   type UserAuthorityPort,
@@ -80,7 +83,10 @@ export {
   type Capability,
   type EmailCapability,
   type EmailMessage,
+  type PortalAccessTokenClaims,
+  type PortalAuthCapability,
   type SealedSecret,
+  type VerifiedPortalAccount,
   type VerifiedUser,
 } from "../registry/capabilities";
 export type {

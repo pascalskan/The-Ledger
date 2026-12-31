@@ -1,6 +1,7 @@
 import express, { Router, type Express, type RequestHandler } from "express";
 import type { Logger } from "pino";
 import { createPlatformAuth, createPortalAuth } from "../auth/tenant-context";
+import { createPortalAuthorityCheck } from "../auth/portal-authority-check";
 import { createUserAuthorityCheck } from "../auth/user-authority-check";
 import type { AuthKeys } from "../auth/keys";
 import { API_BACKEND_VARIABLES, type ApiConfig } from "../config/env";
@@ -17,6 +18,7 @@ import { createTenantStatusCheck } from "../tenant-status/tenant-status-check";
 import { createTenantStandingLookup } from "../tenant-status/tenant-status-lookup";
 import { createHealthHandler } from "./health";
 import { notFoundHandler } from "./not-found";
+import { createPortalRequestLimit } from "./portal-request-limit";
 import { requestId } from "./request-id";
 import { requestLogger } from "./request-logger";
 import { securityHeaders } from "./security-headers";
@@ -39,6 +41,8 @@ export interface CreateApiAppOptions {
   readonly emailTransport?: EmailTransport;
   /** Used only when the registries are built here; giving both throws. */
   readonly fileStorage?: PlatformFileStorage;
+  /** Tests only: the clock of the portal request limit, in milliseconds. */
+  readonly portalRequestClock?: () => number;
 }
 
 // JSON only, 1 MB (BACKEND_API_ARCHITECTURE.md, API Security Standards). Mounted on
@@ -108,6 +112,7 @@ export function createApiApp(options: CreateApiAppOptions): Express {
       nodeEnv: config.nodeEnv,
       defaultLockTimeoutMs: config.apiLockTimeoutMs,
       tokenKeys: auth.platform,
+      portalTokenKey: auth.portal,
       twoFactorKeys: config.twoFactorKeys,
       ...(config.passwordThreads === undefined ? {} : { passwordThreads: config.passwordThreads }),
       appOrigin: config.appOrigin,
@@ -125,7 +130,7 @@ export function createApiApp(options: CreateApiAppOptions): Express {
 
   const surfaces = [
     { surface: "api" as const, mount: "/api/v1", authenticate: createPlatformAuth(auth, checkTenant, createUserAuthorityCheck(wired)), routers: wired.apiRouters },
-    { surface: "portal" as const, mount: "/portal/v1", authenticate: createPortalAuth(auth, checkTenant), routers: wired.portalRouters },
+    { surface: "portal" as const, mount: "/portal/v1", authenticate: createPortalAuth(auth, checkTenant, createPortalAuthorityCheck(wired), createPortalRequestLimit(options.portalRequestClock)), routers: wired.portalRouters },
   ];
   for (const { surface, mount, authenticate, routers } of surfaces) {
     const publicRouter = Router();
