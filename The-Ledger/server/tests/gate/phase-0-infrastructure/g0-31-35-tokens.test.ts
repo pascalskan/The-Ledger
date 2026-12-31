@@ -17,7 +17,7 @@
  */
 import { createHmac, randomUUID, verify as cryptoVerify } from 'node:crypto';
 import { sql } from 'drizzle-orm';
-import type { Express } from 'express';
+import { Router, type Express } from 'express';
 import request from 'supertest';
 import {
   bind,
@@ -513,6 +513,22 @@ describe('G0-34 the portal authority check, on every request (PA6a-03)', () => {
   });
 });
 
+describe('G0-34 public portal routes (D-59)', () => {
+  it('G0-34(public): a public portal route outside /auth is refused at start-up', () => {
+    const own = (publicRoutes: ModuleRegistration['publicRoutes']): ModuleRegistration => ({
+      name: 'gate_own_public',
+      portalRouters: { '/__own': () => Router() },
+      publicRoutes,
+    });
+    const build = (module: ModuleRegistration) => () =>
+      buildRegistries({ modules: withPlatformStubs([module]), process: 'api', pool: gate.pools.app, logger: gate.logger, nodeEnv: 'test' });
+    const route = { surface: 'portal', method: 'POST', path: '/__own/open', handler: () => (_req: unknown, res: { end(): void }) => res.end() } as const;
+    expect(build(own([route as never]))).toThrow(RegistryError);
+    expect(build(own([route as never]))).toThrow(/outside \/auth/);
+    expect(build(own([]))).not.toThrow(); // control: the same module without the route
+  });
+});
+
 describe('G0-34 the request limit per portal account (PA6a-09)', () => {
   const statuses = async (app: Express, token: string, count: number): Promise<number[]> => {
     const seen: number[] = [];
@@ -523,14 +539,16 @@ describe('G0-34 the request limit per portal account (PA6a-09)', () => {
 
   it('G0-34(limit): 60 in a minute pass, the next is 429 with Retry-After, another account is unaffected, and a new minute starts over', async () => {
     let now = 1_000_000;
-    const { app } = await portalApp(() => now);
+    const { app, portal } = await portalApp(() => now);
     const token = accountToken(randomUUID());
     expect(await statuses(app, token, 60)).toEqual(passes);
     now += 15_000;
     const before = gate.kit.runs('context');
+    const asked = portal.calls.length;
     const over = await asPortal(app, token);
     expect([over.status, over.body.error.code, over.headers['retry-after']]).toEqual([429, 'RATE_LIMITED', '45']);
     expect(gate.kit.runs('context')).toBe(before);
+    expect(portal.calls.length, 'an account over its limit costs no unit: the port is not asked').toBe(asked);
     expect((await asPortal(app, accountToken(randomUUID()))).status).toBe(200);
     now += 44_999;
     expect((await asPortal(app, token)).status).toBe(429);
