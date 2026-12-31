@@ -16,7 +16,14 @@ import { readAccountingFacts } from "../../financial_normalization";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "../domain/catalogue";
 import type { CommandRepository, RequestKey } from "../domain/command-store";
 import { sameSentValue } from "../domain/differs";
-import { heldAfterAnswer, type AnswerGiven, type HeldRecord, type SentAttempt } from "../domain/held";
+import {
+  heldAfterAnswer,
+  priorStillStands,
+  sameEntry,
+  type AnswerGiven,
+  type HeldRecord,
+  type SentAttempt,
+} from "../domain/held";
 import { PROVIDERS, type Provider } from "../domain/providers";
 import { applied, columnsOf } from "../domain/send-columns";
 import {
@@ -188,18 +195,9 @@ const sentAttempt = (attempt: Attempt): SentAttempt => ({
   externalId: attempt.externalId ?? attempt.lateExternalId,
 });
 
-/** Whether the two say the same is in the books: the state and the values. */
-const sameEntryValues = (held: HeldRecord, other: HeldRecord): boolean =>
-  held.state === other.state &&
-  (held.state === "nothing" ||
-    sameSentValue(
-      { voided: false, amount: held.amount!, entryDate: held.entryDate!, category: held.category! },
-      { voided: false, amount: other.amount!, entryDate: other.entryDate!, category: other.category! },
-    ));
-
 /** Whether the books are already recorded as holding this; who said so is not compared. */
 const holds = (held: HeldRecord, wanted: HeldRecord): boolean =>
-  sameEntryValues(held, wanted) && held.externalId === wanted.externalId && held.attemptId === wanted.attemptId;
+  sameEntry(held, wanted) && held.externalId === wanted.externalId && held.attemptId === wanted.attemptId;
 
 const heldValues = ({ state, amount, entryDate, category, externalId }: HeldRecord): JsonValue => ({
   state,
@@ -255,6 +253,7 @@ export function createCommandUseCases(deps: CommandDependencies) {
         scope,
         recordCount,
         ...(named === null ? {} : { recordIds: [...named] }),
+        simulated: provider === "simulated",
       },
     });
     await uow.events.record({
@@ -308,12 +307,7 @@ export function createCommandUseCases(deps: CommandDependencies) {
         // Without a named send the state alone refuses.
         held: held ?? row.held,
         operation: named?.operation ?? "update",
-        laterAccepted: attempts.some(
-          (other) =>
-            named !== undefined &&
-            other.attemptNo > named.attemptNo &&
-            (other.outcome === "accepted" || other.lateOutcome === "accepted"),
-        ),
+        priorSuperseded: named !== undefined && !priorStillStands(row.held, named),
         refusedSend: named !== undefined && wasRefused(named.outcome, named.lateOutcome),
       };
     };
@@ -358,7 +352,7 @@ export function createCommandUseCases(deps: CommandDependencies) {
       default: settings.defaultProvider,
       ...(named === undefined ? {} : { attempt: named.provider }),
     });
-    const notice = noticeFor(row, values, after, !sameSentValue(row.stored, values) || !sameEntryValues(row.held, after));
+    const notice = noticeFor(row, values, after, !sameSentValue(row.stored, values) || !sameEntry(row.held, after));
     const note = input.answer === "attempt" ? undefined : input.note;
     await commands.write(uow, row.syncId, {
       ...columns,
@@ -389,7 +383,7 @@ export function createCommandUseCases(deps: CommandDependencies) {
       await uow.audit.append({
         ...about(row),
         entryType: AUDIT_CATALOGUE.excluded.type,
-        newValue: { reason: input.doNotSend! },
+        newValue: { reason: input.doNotSend!, simulated },
       });
     }
     return view(uow, recordId);
@@ -424,7 +418,7 @@ export function createCommandUseCases(deps: CommandDependencies) {
         await uow.audit.append({
           ...about(row),
           entryType: excluding ? AUDIT_CATALOGUE.excluded.type : AUDIT_CATALOGUE.included.type,
-          newValue: { reason },
+          newValue: { reason, simulated: row.provider === "simulated" },
         });
       }
       return recordViews(deps, uow, ids);
@@ -502,7 +496,7 @@ export function createCommandUseCases(deps: CommandDependencies) {
           entryType: AUDIT_CATALOGUE.requestEnded.type,
           sourceObjectType: REQUEST_SOURCE,
           sourceObjectId: requestId,
-          newValue: { requestId, provider, scope, recordCount, endedHow: "withdrawn" },
+          newValue: { requestId, provider, scope, recordCount, endedHow: "withdrawn", simulated: provider === "simulated" },
         });
         return viewOf(ended);
       });

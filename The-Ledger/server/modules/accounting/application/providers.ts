@@ -18,6 +18,7 @@ import {
   refuseFutureDay,
   today,
   type Dependencies,
+  simulatedIf,
 } from "./context";
 import type { Settings } from "../domain/change-store";
 import { providerList, type ListedProvider } from "./provider-list";
@@ -95,7 +96,11 @@ export function createProviderUseCases(deps: Dependencies) {
       uow,
       AUDIT_CATALOGUE.providerDefaultChanged.type,
       { defaultProvider: stored.defaultProvider },
-      { defaultProvider: saved.defaultProvider, rowsMoved: moved },
+      {
+        defaultProvider: saved.defaultProvider,
+        rowsMoved: moved,
+        ...simulatedIf(stored.defaultProvider, saved.defaultProvider),
+      },
     );
   }
 
@@ -150,7 +155,7 @@ export function createProviderUseCases(deps: Dependencies) {
           uow,
           AUDIT_CATALOGUE.providerEnabled.type,
           { provider, enabled: false },
-          { provider, enabled: true, sendFrom: from },
+          { provider, enabled: true, sendFrom: from, ...simulatedIf(provider) },
         );
         if (stored.defaultProvider === null || stored.sendFrom === null) {
           await changeDefault(
@@ -181,14 +186,14 @@ export function createProviderUseCases(deps: Dependencies) {
             entryType: AUDIT_CATALOGUE.requestEnded.type,
             sourceObjectType: "accounting_send_request",
             sourceObjectId: request.requestId,
-            newValue: { ...request, endedHow: "provider_off" },
+            newValue: { ...request, endedHow: "provider_off", ...simulatedIf(provider) },
           });
         }
         await audit(
           uow,
           AUDIT_CATALOGUE.providerDisabled.type,
           { provider, enabled: true },
-          { provider, enabled: false, requestsEnded: ended.length },
+          { provider, enabled: false, requestsEnded: ended.length, ...simulatedIf(provider) },
         );
         if (stored.defaultProvider === provider) await changeDefault(uow, stored, { defaultProvider: null }, userId);
       });

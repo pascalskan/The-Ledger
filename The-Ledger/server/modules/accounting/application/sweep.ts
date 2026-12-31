@@ -199,7 +199,7 @@ async function apply(
     await uow.audit.append({
       ...subject,
       entryType: AUDIT_CATALOGUE.queued.type,
-      newValue: { status: "pending", provider: judged.row.provider },
+      newValue: { status: "pending", provider: judged.row.provider, simulated: judged.row.provider === "simulated" },
     });
     return;
   }
@@ -214,7 +214,12 @@ async function apply(
       ...subject,
       entryType: AUDIT_CATALOGUE.queueChanged.type,
       previousValue: { status: row.status, provider: row.provider },
-      newValue: { status: patch.status ?? row.status, provider: moveTo ?? row.provider },
+      newValue: {
+        status: patch.status ?? row.status,
+        provider: moveTo ?? row.provider,
+        // The row concerns the simulated provider where it was or where it goes.
+        simulated: row.provider === "simulated" || moveTo === "simulated",
+      },
       metadata: { why: "sweep", ...(closed ? { correctionClosed: row.correctionRequiredFor } : {}) },
     });
   }

@@ -1,3 +1,4 @@
+import { sameSentValue } from "./differs";
 import type { Held, SentValue } from "./differs";
 import type { Answer, ConfirmedHow, Operation } from "./values";
 
@@ -114,3 +115,20 @@ export function heldAfterAnswer(given: AnswerGiven, before: HeldRecord): HeldRec
 /** An entry a person typed: no send of The Ledger made it, and no id of it is known. */
 export const typedByHand = (held: HeldRecord): boolean =>
   held.confirmedHow === "by_hand" && held.attemptId === null && held.externalId === null;
+
+/** Whether the two say the same is in the books: the state and the values. */
+export const sameEntry = (held: HeldRecord, other: HeldRecord): boolean =>
+  held.state === other.state &&
+  (held.state === "nothing" ||
+    sameSentValue(
+      { voided: false, amount: held.amount!, entryDate: held.entryDate!, category: held.category! },
+      { voided: false, amount: other.amount!, entryDate: other.entryDate!, category: other.category! },
+    ));
+
+/**
+ * Whether an attempt's `prior` is still the last word on the books, so that `unchanged` may restore it
+ * (§4.6): what is held equals it, or is held from that very attempt.
+ */
+export const priorStillStands = (held: HeldRecord, attempt: Pick<SentAttempt, "attemptId" | "prior">): boolean =>
+  held.attemptId === attempt.attemptId ||
+  (sameEntry(held, attempt.prior) && held.externalId === attempt.prior.externalId);

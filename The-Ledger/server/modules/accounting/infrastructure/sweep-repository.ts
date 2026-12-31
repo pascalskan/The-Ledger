@@ -7,18 +7,16 @@ import type { StoredValues, SweepRow } from "../domain/sweep";
 import type { Feed, SweepRepository } from "../domain/sweep-store";
 import type { HeldState, LateOutcome, Outcome, SettledAs, SyncStatus } from "../domain/values";
 import { settingsRepository } from "./settings-repository";
-import { TOUCHED } from "./row-version";
+import { micros, TOUCHED } from "./row-version";
 import { providers, settings, sweepState, syncAttempts, syncRecords } from "./schema";
 
 /** How far behind its watermark a recent pass reads (§4.4). */
 const OVERLAP = sql`interval '15 minutes'`;
 const NIL = "00000000-0000-0000-0000-000000000000";
 
-/** The row's version: any update gives it a new one. */
-const VERSION = sql<string>`xmin::text`;
+/** What the sweep's state is taken back by: any update gives the row a new `xmin`. */
+const XMIN = sql<string>`xmin::text`;
 const unchanged = (token: string) => sql`${sweepState}.xmin::text = ${token}`;
-
-const micros = (time: SQL) => sql<string>`to_char(${time} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
 const COLUMNS = {
   records: {
@@ -39,7 +37,7 @@ const COLUMNS = {
 const from = (feed: Feed) => {
   const { watermark, cursorAt, cursorId } = COLUMNS[feed];
   return {
-    at: micros(sql`coalesce(${cursorAt}, ${watermark} - ${OVERLAP})`),
+    at: micros<string>(sql`coalesce(${cursorAt}, ${watermark} - ${OVERLAP})`),
     id: sql<string>`coalesce(${cursorId}, ${NIL}::uuid)`,
   };
 };
@@ -148,8 +146,8 @@ export const sweepRepository: SweepRepository<UnitOfWork> = {
         recordsId: records.id,
         correctionsAt: corrections.at,
         correctionsId: corrections.id,
-        token: VERSION,
-        fullAt: micros(sql`${sweepState.recordsFullCursorAt}`),
+        token: XMIN,
+        fullAt: micros<string>(sql`${sweepState.recordsFullCursorAt}`),
         fullId: sweepState.recordsFullCursorId,
       })
       .from(sweepState)
@@ -178,7 +176,7 @@ export const sweepRepository: SweepRepository<UnitOfWork> = {
           : {}),
       })
       .where(tenantWhere(sweepState, uow.context, unchanged(token)))
-      .returning({ token: VERSION });
+      .returning({ token: XMIN });
     return saved[0]?.token ?? null;
   },
 
@@ -187,7 +185,7 @@ export const sweepRepository: SweepRepository<UnitOfWork> = {
       .update(sweepState)
       .set({ recordsFullCursorAt: cursor?.approvedAt ?? null, recordsFullCursorId: cursor?.id ?? null })
       .where(tenantWhere(sweepState, uow.context, unchanged(token)))
-      .returning({ token: VERSION });
+      .returning({ token: XMIN });
     return saved[0]?.token ?? null;
   },
 

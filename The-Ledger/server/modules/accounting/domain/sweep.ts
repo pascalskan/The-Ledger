@@ -1,5 +1,6 @@
 import { correctionNotice, sameSentValue, type SentValue } from "./differs";
 import type { Provider } from "./providers";
+import { applied } from "./send-columns";
 import { queuePatch, rowFacts, type QueuePatch, type RowColumns } from "./row-change";
 import { decide, mayMoveProvider, type Decision, type RowFacts } from "./state-machine";
 
@@ -79,16 +80,6 @@ const storedValues = (facts: ExpenseFacts): StoredValues => ({
   correctionId: facts.correctionId,
 });
 
-const after = (row: RowFacts, decision: Decision): RowFacts =>
-  decision.kind === "change"
-    ? {
-        ...row,
-        status: decision.change.status,
-        failureCode: decision.change.failureCode,
-        attemptCount: decision.change.attemptCount,
-      }
-    : row;
-
 export function judge(row: SweepRow | null, facts: ExpenseFacts, settings: SweepSettings): Judgement | null {
   const { defaultProvider, sendFrom } = settings;
   const values = storedValues(facts);
@@ -109,14 +100,14 @@ export function judge(row: SweepRow | null, facts: ExpenseFacts, settings: Sweep
   };
   const before: RowFacts = { ...rowFacts(row, row, sendFrom), current: values };
   const swept = decide(before, { type: "sweep", previous: stored });
-  let now = after(before, swept);
+  let now = applied(before, swept);
   const decisions = [swept];
   // A row the table lets move, holding nothing, takes the default provider, however it came to be elsewhere.
   const moves = defaultProvider !== null && defaultProvider !== row.provider && mayMoveProvider(now);
   if (moves) {
     const moved = decide(now, { type: "new_default" });
     decisions.push(moved);
-    now = after(now, moved);
+    now = applied(now, moved);
   }
   const changes = decisions.flatMap((decision) => (decision.kind === "change" ? [decision.change] : []));
 

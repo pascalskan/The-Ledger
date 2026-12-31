@@ -577,7 +577,7 @@ describe("providers", () => {
     });
     expect(await Promise.all(staying.map(stateOf))).toEqual(kept);
     const changed = audits(of).find((entry) => entry.type === "accounting_provider_default_changed")!;
-    expect(changed.next).toEqual({ defaultProvider: "simulated", rowsMoved: 5 });
+    expect(changed.next).toEqual({ defaultProvider: "simulated", rowsMoved: 5, simulated: true });
   });
 
   it("switching the default off ends its open requests and leaves the rows and no default", async () => {

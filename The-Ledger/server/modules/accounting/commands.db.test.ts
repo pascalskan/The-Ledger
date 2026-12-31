@@ -326,7 +326,7 @@ async function lateAnswerOf(
   of: Company,
   recordId: string,
   attemptId: string,
-  outcome: "accepted" | "not_reached",
+  outcome: "accepted" | "refused" | "not_reached",
   externalId: string | null,
 ) {
   const catalogueOf = (entries: Record<string, { type: string; jobRequired: boolean }>) =>
@@ -677,8 +677,12 @@ describe("what the other books hold", () => {
 
     const later = await row(own, { ...sentBefore, status: "needs_attention", needs_check: true });
     const first = await attempt(own, later, { operation: "update", outcome: "unknown", late: "accepted" });
-    await attempt(own, later, { operation: "update", outcome: "accepted" });
-    await seeded("UPDATE accounting.sync_records SET check_attempt_id = $2 WHERE record_id = $1", [later, first]);
+    const second = await attempt(own, later, { operation: "update", outcome: "accepted" });
+    // As the later send left the row: its values are held, from it.
+    await seeded(
+      "UPDATE accounting.sync_records SET check_attempt_id = $2, held_amount = 12, held_attempt_id = $3 WHERE record_id = $1",
+      [later, first, second],
+    );
     expect(await answerRefused(own, later, { answer: "unchanged", attemptId: first, note })).toEqual([409, "ANSWER_NOT_OFFERED"]);
 
     const refused = await row(own, { ...sentBefore, status: "needs_attention", needs_check: true });
@@ -948,6 +952,71 @@ describe("an answer names the version it saw", () => {
     );
     await answer(own, recordId, { answer: "unchanged", attemptId, note });
     expect(types(own)).toEqual(["accounting_sync_recorded_by_hand"]);
+  });
+});
+
+describe("`unchanged` once what was held before the send is out of date", () => {
+  /** A1 takes the books from 10.00 to 12.00, unknown, and is answered `unchanged`; A2 sends the same. */
+  async function twice(of: Company) {
+    const { recordId, attemptId: first } = await unsettled(of, "update");
+    await answer(of, recordId, { answer: "unchanged", attemptId: first, note });
+    const second = await attempt(of, recordId, { operation: "update" });
+    await seeded(
+      "UPDATE accounting.sync_records SET status = 'needs_attention', failure_code = 'outcome_unknown' WHERE record_id = $1",
+      [recordId],
+    );
+    return { recordId, first, second };
+  }
+  /** The correction goes back to 10.00, then A1's late `refused` flags the row. */
+  async function refusedLate(of: Company, recordId: string, first: string) {
+    await seeded(
+      `INSERT INTO financial.correction_records (company_id, correction_id, request_id, record_id, sequence, kind,
+         job_id, currency, previous_amount, corrected_amount, approved_by, approved_at)
+       VALUES ($1, $2, $3, $4, 1, 'adjustment', $5, 'GBP', 12, 10, $6, clock_timestamp())`,
+      [of.companyId, randomUUID(), randomUUID(), recordId, of.jobId, of.ceo.userId],
+    );
+    await lateAnswerOf(of, recordId, first, "refused", null);
+    expect(await stored(recordId)).toMatchObject({ needs_check: true, check_attempt_id: first });
+  }
+  const restoring = (first: string) => ({ answer: "unchanged", attemptId: first, note });
+
+  it("is not offered after a later send was answered `attempt`", async () => {
+    const own = await company();
+    const { recordId, first, second } = await twice(own);
+    await answer(own, recordId, { answer: "attempt", attemptId: second });
+    await refusedLate(own, recordId, first);
+    expect(await answerRefused(own, recordId, restoring(first))).toEqual([409, "ANSWER_NOT_OFFERED"]);
+    expect(await stored(recordId)).toMatchObject({ status: "needs_attention", held_amount: "12.00" });
+  });
+
+  it("is not offered after a later `current` by hand", async () => {
+    const own = await company();
+    const { recordId, first } = await twice(own);
+    await answer(own, recordId, { answer: "current", sequence: 0, note });
+    await refusedLate(own, recordId, first);
+    expect(await answerRefused(own, recordId, restoring(first))).toEqual([409, "ANSWER_NOT_OFFERED"]);
+    expect(await stored(recordId)).toMatchObject({ status: "needs_attention", held_amount: "12.00" });
+  });
+
+  it("is offered while what is held is from that very send", async () => {
+    const own = await company();
+    const { recordId, attemptId } = await unsettled(own, "update");
+    await answer(own, recordId, { answer: "attempt", attemptId });
+    await lateAnswerOf(own, recordId, attemptId, "refused", null);
+    expect(await answer(own, recordId, restoring(attemptId))).toMatchObject({ held: { amount: "10.00" } });
+  });
+});
+
+describe("the history says what is simulated", () => {
+  it("of a request made and withdrawn, and of a record excluded and included", async () => {
+    const own = await company();
+    const recordId = await row(own);
+    const requestId = randomUUID();
+    await ask(own, { requestId, recordIds: [recordId] });
+    await good(own.ceo, "post", `/send-requests/${requestId}/withdraw`);
+    await good(own.ceo, "post", "/do-not-send", { recordIds: [recordId], reason });
+    await good(own.ceo, "post", "/send-again", { recordIds: [recordId], reason });
+    expect(audits(own).map((entry) => (entry.next as { simulated?: boolean }).simulated)).toEqual([true, true, true, true]);
   });
 });
 

@@ -75,3 +75,7 @@ export function refuseFutureDay(deps: Pick<Dependencies, "now">, sendFrom: strin
     throw new ValidationError(undefined, { sendFrom: ["This date cannot be after today."] });
   }
 }
+
+/** `simulated: true` for an entry about providers, when one of them is the simulated one (§8). */
+export const simulatedIf = (...providers: readonly (string | null)[]): Record<string, true> =>
+  providers.includes("simulated") ? { simulated: true } : {};

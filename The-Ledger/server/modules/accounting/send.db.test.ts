@@ -235,6 +235,8 @@ interface Run {
   readonly after?: (unit: number) => Promise<void> | void;
   readonly stopSignal?: AbortSignal;
   readonly lockTimeoutMs?: number;
+  /** The history refuses this entry: the unit that writes it fails, for no reason of a lock. */
+  readonly refuses?: (entry: AuditEntryInput) => boolean;
   /** The nth unit commits and its reply is lost, once: the process goes on. */
   readonly lostReply?: number;
 }
@@ -291,6 +293,7 @@ function worker(adapter: AccountingAdapter | undefined, limits: Partial<SendLimi
             ...uow,
             audit: {
               append: (entry) => {
+                if (given.refuses?.(entry)) throw new Error("the history refused it");
                 entries.push(entry);
                 return uow.audit.append(entry);
               },
@@ -1285,6 +1288,37 @@ describe("the limits of a run", () => {
       await worker(adapter).run(own, { lockTimeoutMs: 100 });
     });
     expect(await rowOf(own, recordId)).toMatchObject({ status: "syncing" });
+  });
+
+  it("counts one try of an answer a run, however often the run tries it", async () => {
+    const own = await company();
+    const first = await waiting(own, 20);
+    for (let i = 12; i > 0; i -= 1) await waiting(own, i);
+    const { adapter } = scripted();
+    const process = worker(adapter);
+    const refuses = (entry: AuditEntryInput) =>
+      entry.entryType === AUDIT_CATALOGUE.syncSucceeded.type && entry.sourceObjectId === first;
+    await expect(process.run(own, { refuses })).rejects.toThrow("could not finish");
+    expect(await rowOf(own, first)).toMatchObject({ status: "syncing" });
+    await process.run(own);
+    expect(await rowOf(own, first)).toMatchObject({ status: "synced" });
+  });
+
+  it("an old request for all does not send a new value of a row that had stopped", async () => {
+    const own = await company("manual");
+    const recordId = await waiting(own, 120);
+    await sql(
+      `UPDATE accounting.sync_records SET status = 'needs_attention', failure_code = 'max_retries', attempt_count = 5
+        WHERE record_id = $1`,
+      [recordId],
+    );
+    await request(own, "all");
+    await correct(own, recordId, 1, "15");
+    await sweep(own);
+    expect(await rowOf(own, recordId)).toMatchObject({ status: "pending", attempt_count: 0 });
+    const { adapter, calls } = scripted();
+    await worker(adapter).run(own);
+    expect(calls).toEqual([]);
   });
 
   it("a stop finishes the send in hand and starts no other", async () => {

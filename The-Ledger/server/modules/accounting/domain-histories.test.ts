@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { differs, type SentValue } from "./domain/differs";
-import { heldAfterAnswer, heldFromAccepted, typedByHand, type HeldRecord, type SentAttempt } from "./domain/held";
+import { heldAfterAnswer, heldFromAccepted, typedByHand, type HeldRecord, type SentAttempt, priorStillStands } from "./domain/held";
 import {
   decide,
   isUnsettled,
@@ -260,7 +260,7 @@ function steps(w: World): Step[] {
   ];
   for (const index of offered) {
     const attempt = sentAttempt(w, index);
-    const laterAccepted = w.attempts.slice(index + 1).some((a) => a.outcome === "accepted" || a.late === "accepted");
+    const priorSuperseded = !priorStillStands(w.held, attempt);
     for (const given of ["attempt", "unchanged"] as const) {
       const held = heldAfterAnswer(
         given === "attempt" ? { answer: given, attempt, externalId: null } : { answer: given, attempt },
@@ -268,7 +268,7 @@ function steps(w: World): Step[] {
       );
       const refusedSend = wasRefused(w.attempts[index]!.outcome, w.attempts[index]!.late);
       const { operation } = attempt;
-      const trigger = { type: "answer", answer: given, held, operation, laterAccepted, refusedSend } as const;
+      const trigger = { type: "answer", answer: given, held, operation, priorSuperseded, refusedSend } as const;
       answer(given, held, trigger, index);
     }
   }

@@ -181,8 +181,8 @@ export type Trigger =
       readonly answer: Extract<Answer, "attempt" | "unchanged">;
       readonly held: Held;
       readonly operation: Operation;
-      /** A later attempt of the row was accepted, in time or late. */
-      readonly laterAccepted: boolean;
+      /** The named attempt's `prior` is out of date: see `priorStillStands`. */
+      readonly priorSuperseded: boolean;
       /** `wasRefused` of the named attempt: `attempt` is then not offered. */
       readonly refusedSend: boolean;
     };
@@ -213,8 +213,9 @@ function swept(row: RowFacts, state: StateName, previous: SentValue): Decision {
   if (sameSentValue(previous, row.current)) return keep;
   if (differs(row.current, row.held)) {
     if (shutOut(row)) return keep;
-    if (state === "Y") return changed(row, fresh);
-    return state === "F" || state === "M" || state === "K" ? changed(row, again) : keep;
+    // A stopped row (M, K) is as new: an older request, maybe still open, was not for this value.
+    if (state === "Y" || state === "M" || state === "K") return changed(row, fresh);
+    return state === "F" ? changed(row, again) : keep;
   }
   return state === "P" || state === "F" || state === "M" || state === "K" ? changed(row, done(row.held)) : keep;
 }
@@ -268,7 +269,7 @@ function answered(row: RowFacts, state: StateName, given: AnswerTrigger): Decisi
   if (given.answer === "attempt" || given.answer === "unchanged") {
     if (state !== "C" && state !== "U") return refused("NOT_UNSETTLED");
     if (given.answer === "attempt" && given.refusedSend) return refused("ANSWER_NOT_OFFERED");
-    if (given.answer === "unchanged" && (given.operation === "create" || given.laterAccepted)) {
+    if (given.answer === "unchanged" && (given.operation === "create" || given.priorSuperseded)) {
       return refused("ANSWER_NOT_OFFERED");
     }
   }

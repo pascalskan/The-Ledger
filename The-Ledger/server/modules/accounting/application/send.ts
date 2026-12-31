@@ -347,6 +347,8 @@ export function createSendTask(deps: SendDependencies): WorkerTask {
   async function run(job: WorkerTaskJob): Promise<void> {
     const { companyId, stopSignal } = job;
     const failures: unknown[] = [];
+    /** The answers this run has already counted a failed try of. */
+    const counted = new Set<string>();
     const unit = <T>(work: (uow: UnitOfWork) => Promise<T>) => job.runInTransaction(job.context, work);
 
     const failed = (error: unknown, what: string) => {
@@ -371,7 +373,9 @@ export function createSendTask(deps: SendDependencies): WorkerTask {
             await sleep(limits.retryPauseMs);
             continue;
           }
-          const tries = rolledBack(error) ? pending.tries : pending.tries + 1;
+          const counts = !rolledBack(error) && !counted.has(pending.attemptId);
+          if (counts) counted.add(pending.attemptId);
+          const tries = counts ? pending.tries + 1 : pending.tries;
           if (tries < MOST_TRIES) hold(companyId, { ...pending, tries });
           failed(error, "An answer could not be recorded");
           return;
