@@ -174,8 +174,8 @@ describe('G6a-19: what a client is refused', () => {
   }, 60_000);
 });
 
-// Not yet in this branch: a list filter naming a job the account does not see answers as an unknown id does.
-it.fails('G6a-01: /requests?jobId= with another client\'s job, a hidden one or none at all is 404', async () => {
+// A list filter naming a job the account does not see answers as an unknown id does.
+it('G6a-01: /requests?jobId= with another client\'s job, a hidden one or none at all is 404', async () => {
   // X's own account: X's draft and cancelled jobs are hidden from it, not merely somebody else's.
   const account = await activate(gate, { companyId: f.x.companyId, clientId: f.x.clientId, siteId: f.x.sites[0].siteId, ceo: f.users.ceo });
   const { accessToken: token } = await signInPortal(gate, account);
