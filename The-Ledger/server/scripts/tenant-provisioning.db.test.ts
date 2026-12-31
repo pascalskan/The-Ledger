@@ -248,11 +248,13 @@ describe("G1-14: a partial tenant never exists", () => {
 
   it.each(["audit", "event"] as const)("still rolls back when a caller swallows the failed %s insert", async (write) => {
     const id = randomUUID();
-    const work = inUnit(scriptContext(id), async (uow) => {
-      await admin.provisionTenant(uow, input()).catch(() => undefined);
-      return "carried on";
-    });
-    await expect(withFault(write, () => work)).rejects.toMatchObject({ name: REFUSED_WRITE[write] });
+    // Started by withFault, once the right is gone: started before it, the write can still succeed.
+    const work = () =>
+      inUnit(scriptContext(id), async (uow) => {
+        await admin.provisionTenant(uow, input()).catch(() => undefined);
+        return "carried on";
+      });
+    await expect(withFault(write, work)).rejects.toMatchObject({ name: REFUSED_WRITE[write] });
     expect(await everything(id)).toEqual(NOTHING);
   });
 });
